@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----------/lager//labelprint_includes/newlabel.php--lap 4.1.0---2024-01-23	---
+// ----------/lager//labelprint_includes/newlabel.php--ver 5.1.1---2026-11-16	---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2020-2024 saldi.dk aps
+// Copyright (c) 2020-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 
 // 20200702 PHR Added support for more labels.
@@ -51,6 +51,7 @@
 // 20260916 LOE SST-790: $dkkpris is blanked on a zero price too (review follow-up).
 // 20261009 CL/NTR $enhedspris/$enhed branch reads $r['salgspris'] instead of the non-existent
 //                 $r['pris'] (varer has no pris column), matching the sibling else branch.
+// 20261116 CL/MMR SST-1020 The account taken from a kommission item number or barcode is all digits after the shop code, not 4, so kbsil10000 gives 10000.
 
 $line=explode("\n",$txt);
 $top=$txt='';
@@ -102,12 +103,12 @@ if ($printIds) {
 if (($varenr || $stregkode) && (!$account || !$condition)) {
 	if ($varenr) {
 		$a = substr($varenr,1,1);
-		$b = substr($varenr,5,4);
+		$b = (string)substr($varenr,5);
 	} else {
 		$a = substr($stregkode,1,1);
-		$b = substr($stregkode,5,4);
+		$b = (string)substr($stregkode,5);
 	}
-	if (($a == 'b' || $a == 'n')  && is_numeric($b)) {
+	if (($a == 'b' || $a == 'n')  && ctype_digit($b)) {
 		$condition=$a;
 		$account=$b;
 	}
