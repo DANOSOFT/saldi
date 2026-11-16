@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.12.14 --
+// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.12.17 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -72,6 +72,7 @@
 // 20261130 CL/MMR MB-179 Opening a posted sale no longer stores the missing sale time for a user with read-only POS rights.
 //                 The time is still shown; a user with write rights stores it on the order as before.
 // 20261214 CL/SS MB-222 The "er udgået" alert uses item_is_closed(), as the item card and the item list do.
+// 20261217 CL/MMR SST-1020 The customer check on a kommission item reads all digits after the shop code, not 4, so kbsil10000 is checked against customer 10000.
 
 require_once __DIR__ . '/../../includes/stdFunc/itemClosed.php';
 
@@ -312,11 +313,11 @@ function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$r
 				} else $myAc=$myDe=$myPr=NULL;
 			} 
 		}
-		if ((substr($varenr_ny,0,2) == 'kb' || substr($varenr_ny,0,2) == 'kn') && is_numeric(substr($varenr_ny,5,4))) {
+		if ((substr($varenr_ny,0,2) == 'kb' || substr($varenr_ny,0,2) == 'kn') && ctype_digit((string)substr($varenr_ny,5))) {
 			$qtxt = "select salgspris,kostpris from varer where varenr = '$varenr_ny'";
 			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 			if (!$r['salgspris'] && $r['kostpris'] > 0 && $r['kostpris'] < 1) {
-				$qtxt = "select id from adresser where art = 'D' and kontonr = '". substr($varenr_ny,5,4) ."'";
+				$qtxt = "select id from adresser where art = 'D' and kontonr = '". db_escape_string(substr($varenr_ny,5)) ."'";
 				$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 				if (!$r['id']) alert("Varenr $varenr_ny er ikke tilknyttet en kunde"); 
 			}
