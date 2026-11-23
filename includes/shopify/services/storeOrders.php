@@ -33,6 +33,7 @@
 // 20261118 CL/SS SD-804: the date key is Delivery Date, and pickup and delivery orders carry Leveringstype (DTAILS).
 // 20261123 LH SD-804: store orders write the web orders' metafield names (saldi.ordre_nr, faktura_nr, faktura_link); fakturanr, kassebon and faktura_url are gone.
 // 20261123 CL/LH SD-804: the delivery date is formatted YYYY-MM-DD by the database, whatever the session's DateStyle.
+// 20261123 CL/LH SD-804 follow-up: a pickup with a wished date carries Delivery Date too (K36 (2), Lui 23/11); the undated note stays for deliveries.
 // 20261127 CDX/NTR SD-804: reuse the web-order metafield builder without ownerId for orderCreate.
 
 require_once __DIR__ . '/../config.php';
@@ -412,12 +413,16 @@ function shopify_store_orders_build_payload(array $snap, array $customer, array 
 			array('key' => SHOPIFY_STORE_ORDER_ATTR_TYPE, 'value' => $mode),
 		);
 	}
+	// A pickup and a delivery both carry the wished date when there is one (K34, K36 (2): pickup goes "med
+	// leveringsmåde og eventuel dato"). Only a delivery gets the address, and the note when it has no date.
+	// levdato_ymd is the snapshot's oensket_levdato as YYYY-MM-DD (to_char), so the session's DateStyle never reaches the key
+	$dated = $mode !== 'taget_med' && trim((string)($o['levdato_ymd'] ?? '')) !== '';
+	if ($dated) {
+		$order['customAttributes'][] = array('key' => SHOPIFY_STORE_ORDER_ATTR_DATE, 'value' => trim((string)$o['levdato_ymd']));
+	}
 	if ($mode === 'levering') {
 		$order['shippingAddress'] = shopify_store_orders_address($o, $phone);
-		// levdato_ymd is the snapshot's oensket_levdato as YYYY-MM-DD (to_char), so the session's DateStyle never reaches the key
-		if (trim((string)($o['levdato_ymd'] ?? '')) !== '') {
-			$order['customAttributes'][] = array('key' => SHOPIFY_STORE_ORDER_ATTR_DATE, 'value' => trim((string)$o['levdato_ymd']));
-		} else {
+		if (!$dated) {
 			$order['note'] = SHOPIFY_STORE_ORDER_UNDATED_NOTE;
 		}
 	}
