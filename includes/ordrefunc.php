@@ -183,7 +183,7 @@
 // 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
 // 20261124 CL/LH MB-177 ansatopslag() sends the contact name URL-encoded, so a name with & or ' arrives whole.
-//                It sorts only by its four headings (the link's sort went into ORDER BY as it came) and reads konto_id as an integer.
+//                It sorts only by its four headings (the link's sort went into ORDER BY as it came) and reads the order id and konto_id as integers.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -3980,7 +3980,7 @@ function ansatopslag($sort, $fokus, $id)
 
 	if (!$id)
 		$id = '0';
-	$query = db_select("select konto_id from ordrer where id = $id", __FILE__ . " linje " . __LINE__);
+	$query = db_select("select konto_id from ordrer where id = " . (int) $id, __FILE__ . " linje " . __LINE__);
 	$row = db_fetch_array($query);
 	$konto_id = $row['konto_id'];
 
