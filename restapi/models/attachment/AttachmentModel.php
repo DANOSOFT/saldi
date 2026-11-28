@@ -23,6 +23,7 @@
 // 20261004 CL/SZ SD-727: a bilag posted again while archived in the pool is restored to the pool's list (poolArchiveRestoreOnArrival()); the copy is still not kept.
 // 20261124 CL/LH The app's date goes through poolExtractedDate() before it is stored: a receipt's "21 11 26" read as 2021-11-26 is stored as 2026-11-21.
 //                It was stored exactly as the app sent it, and an impossible date is now stored as none, as a pool upload does.
+// 20261128 LH Clarified poolExtractedDate() comment: valid year-first ISO dates like 2022-11-26 stay unchanged while day-first receipts like "21 11 26" resolve day-first.
 require_once __DIR__ . "/../../../includes/docsIncludes/poolAmountNormalizer.php";
 require_once __DIR__ . "/../../../includes/docsIncludes/poolDateNormalizer.php";
 require_once __DIR__ . "/../../../includes/docsIncludes/poolVendorMatcher.php";
@@ -742,8 +743,8 @@ class AttachmentModel
                 $account = isset($metadata['accountnr']) ? $metadata['accountnr'] : '';
                 $amount = isset($metadata['amount']) ? $metadata['amount'] : '';
                 if (isset($metadata['date']) && is_scalar($metadata['date']) && (string) $metadata['date'] !== '') {
-                    // The app's AI read the date; a year-first misreading is corrected against today, the upload day.
-                    // As on a pool upload: an impossible date is stored as none rather than rolled over.
+                    // Normalize the app's extracted date: day-first receipts ("21 11 26") resolve day-first,
+                    // valid year-first ISO dates ("2022-11-26") are kept, and impossible dates become ''.
                     $fileDate = poolExtractedDate((string) $metadata['date']);
                 }
                 $invoiceNumber = isset($metadata['invoiceNumber']) ? $metadata['invoiceNumber'] : '';

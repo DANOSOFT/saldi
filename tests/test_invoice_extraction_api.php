@@ -2,6 +2,7 @@
 // 20260910 CDX/PHR Cover local UBL extraction without an API key and reject unsafe XML.
 // 20260922 CL/LAH Cover the seller/buyer identity fields (vendorCvr, vendorIban, vendorBankReg,
 //                  vendorBankKonto, customerCvr) from the API response and from UBL XML.
+// 20261128 LH Cover spaced day-first receipt date ("21 11 26") and unchanged old ISO date ("2022-11-26").
 /**
  * Focused tests for includes/docsIncludes/invoiceExtractionApi.php.
  * Run: php tests/test_invoice_extraction_api.php
@@ -115,6 +116,24 @@ $invoiceExtractionApiDependencies['transport'] = function () {
 };
 $result = extractInvoiceData($pdfPath, 'identity-null-test');
 check($result !== null && $result['vendorCvr'] === null && $result['vendorIban'] === null && $result['customerCvr'] === null, 'treats empty/"null"/"N/A" identity values as absent');
+
+$invoiceExtractionApiDependencies['transport'] = function () {
+	return array('response' => json_encode(array(
+		'status' => 'success',
+		'extracted_data' => array('total_amount' => '212.60', 'invoice_date' => '21 11 26', 'vendor' => 'jem & fix')
+	)), 'http_code' => 200);
+};
+$result = extractInvoiceData($pdfPath, 'spaced-date-test');
+check($result !== null && $result['date'] === '2026-11-21', 'reads space-separated day-first receipt date ("21 11 26")');
+
+$invoiceExtractionApiDependencies['transport'] = function () {
+	return array('response' => json_encode(array(
+		'status' => 'success',
+		'extracted_data' => array('total_amount' => '500.00', 'invoice_date' => '2022-11-26', 'vendor' => 'Old Supplier')
+	)), 'http_code' => 200);
+};
+$result = extractInvoiceData($pdfPath, 'old-iso-date-test');
+check($result !== null && $result['date'] === '2022-11-26', 'keeps a valid old year-first ISO date ("2022-11-26")');
 
 $transportCalls = 0;
 $invoiceExtractionApiDependencies = array(
