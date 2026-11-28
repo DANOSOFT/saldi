@@ -24,6 +24,7 @@
 // 20261124 CL/LH A receipt printing "21 11 26" (dd mm yy with spaces) became 2021-11-26 in the pool.
 //                A space-separated triple and a time after the date are read like the dotted forms.
 //                poolExtractedDate() takes the day-first reading of an AI-read date that is more than a year before the upload or in the future, when that reading falls in the three months before the upload.
+// 20261128 LH Stop turning valid year-first YYYY-MM-DD dates day-first in poolExtractedDate(), so genuine old invoices like 2022-11-26 uploaded in 2026 stay unchanged.
 
 if (!function_exists('poolDateFromParts')) {
 	/**
@@ -190,54 +191,21 @@ if (!function_exists('normalizeDateFormat')) {
 
 if (!function_exists('poolExtractedDate')) {
 	/**
-	 * Normalize a date read from a document by the AI scan, and correct a year-first misreading.
+	 * Normalize a date read from a document by the AI scan.
 	 *
-	 * A till receipt printing "21 11 26" (21 November 2026) comes back from the scan as
-	 * 2021-11-26 as often as not: the model read the triple year-first. Nothing in that ISO
-	 * date says it was misread, but a bilag is seldom more than a year old when it is
-	 * uploaded, and never from the future. When the date read is either, and reading its
-	 * day as the two-digit year (and its year as the day) gives a date in that window,
-	 * the scan misread the triple, and that reading is the one returned.
-	 *
-	 * Only for dates the AI read, and only when it returned them year-first: a date the user typed, or
- * one read day-first ("26.11.2021"), is never second-guessed. A misread that still looks recent
- * (2025-11-26 for "25 11 26" uploaded 2026-11-25) cannot be told from a real date and stays.
+	 * Delegates to normalizeDateFormat() so day-first receipts ("21 11 26", "21 11 26 13:02")
+	 * resolve day-first and impossible dates yield ''. A date already returned in a valid
+	 * year-first YYYY-MM-DD shape (such as an old invoice dated "2022-11-26" uploaded in 2026)
+	 * is kept as read rather than swapped day-first: once the upstream scan emits ISO, Saldi
+	 * cannot tell a genuine historical date from a misread two-digit-year receipt without the
+	 * raw document text.
 	 *
 	 * @param string|null $dateStr Raw or normalized date from the extraction.
-	 * @param string|null $referenceDate Y-m-d the document arrived (upload or file date); today when null.
-	 * @return string As normalizeDateFormat(), with a misread year corrected.
+	 * @param string|null $referenceDate Unused; kept for caller compatibility.
+	 * @return string As normalizeDateFormat().
 	 */
 	function poolExtractedDate($dateStr, $referenceDate = null)
 	{
-		$date = normalizeDateFormat($dateStr);
-		if (!preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts)) {
-			return $date;
-		}
-		// Only a date the scan returned year-first can be a misread triple. "26.11.2021" was read day-first
-		// with its year in full: that is the date on the document, however old.
-		if (!preg_match('/\A\s*\d{4}\D/', (string) $dateStr)) {
-			return $date;
-		}
-		$reference = DateTimeImmutable::createFromFormat('!Y-m-d', (string) ($referenceDate ?: date('Y-m-d')));
-		if ($reference === false) {
-			return $date;
-		}
-		$earliest = $reference->modify('-1 year')->format('Y-m-d');
-		// Some invoices are dated ahead (a month's rent, a subscription); a month is not "the future".
-		$latest = $reference->modify('+1 month')->format('Y-m-d');
-		if ($date >= $earliest && $date <= $latest) {
-			return $date;
-		}
-		if (substr($parts[1], 0, 2) !== '20') {
-			return $date;
-		}
-		// The misread receipt was recent: its day-first reading must fall within a quarter before the upload. A wider
-		// window turned real dates around ("2027-01-26", an advance invoice, became 2026-01-27).
-		$recent = $reference->modify('-3 months')->format('Y-m-d');
-		$dayFirst = poolDateFromParts(poolDateExpandYear($parts[3]), $parts[2], substr($parts[1], 2));
-		if ($dayFirst !== '' && $dayFirst >= $recent && $dayFirst <= $latest) {
-			return $dayFirst;
-		}
-		return $date;
+		return normalizeDateFormat($dateStr);
 	}
 }

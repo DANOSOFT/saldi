@@ -3,6 +3,7 @@
 // Run with SALDI_TEST_PG_DSN (or libpq PG* environment variables plus SALDI_TEST_PG=1).
 // 20261027 CL/LH Account 0 is not set; a stored suggestion the journal can't use is left out on attach instead of 422.
 // 20261124 CL/LH The row editor's exact save for bilag 784 (ssl3 /master): the stored app account 9310 is not in the kontoplan.
+// 20261128 LH Verify rollback on the voucher row itself when rejecting voucher-1795.pdf.
 if (!getenv('SALDI_TEST_PG_DSN') && !getenv('SALDI_TEST_PG')) {
 	fwrite(STDOUT, "SKIP: configure a PostgreSQL test connection\n");
 	exit(0);
@@ -29,13 +30,14 @@ function check($condition, $label) {
 	$GLOBALS['checks']++;
 }
 function metadataRow() { return db_fetch_array(db_select("SELECT * FROM pool_files WHERE filename='invoice.pdf'")); }
-function rejected($call, $code, $label) {
-	$before = metadataRow();
+function rejected($call, $code, $label, $reader = null) {
+	$readRow = $reader ?? 'metadataRow';
+	$before = $readRow();
 	try {
 		$call();
 	} catch (InvalidArgumentException | RuntimeException $error) {
 		check($error->getCode() === $code, "$label status");
-		check(metadataRow() === $before, "$label rollback");
+		check($readRow() === $before, "$label rollback");
 		return;
 	}
 	throw new RuntimeException("$label was accepted");
@@ -84,5 +86,5 @@ poolMetadataSave('voucher-1795.pdf', ['subject'=>'jem & fix','account'=>'9310','
 $row = $voucher();
 check($row['account']==='9310' && $row['file_date']==='2026-11-21' && $row['norm_amount']==='212.6', 'Row editor save keeps the stored app account');
 check($row['subject']==='jem & fix' && $row['description']==='Første stop' && poolMetadataIsManual($row), 'Row editor save stores the text as typed');
-rejected(fn()=>poolMetadataSave('voucher-1795.pdf', ['account'=>'9311'], true, poolMetadataVersion($voucher()), 9), 422, 'Changed account outside the kontoplan');
+rejected(fn()=>poolMetadataSave('voucher-1795.pdf', ['account'=>'9311'], true, poolMetadataVersion($voucher()), 9), 422, 'Changed account outside the kontoplan', $voucher);
 printf("PASS: %d PostgreSQL metadata and account checks\n", $checks);
