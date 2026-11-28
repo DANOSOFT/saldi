@@ -373,7 +373,7 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 		if (isset($extractedData['invoice_number'])) $invoiceNumber = $extractedData['invoice_number'];
 		if (isset($extractedData['invoice_description'])) $description = $extractedData['invoice_description'];
 
-		if (isset($extractedData['invoice_date'])) {
+		if (isset($extractedData['invoice_date']) && is_scalar($extractedData['invoice_date'])) {
 			$rawDate = (string) $extractedData['invoice_date'];
 			$date = poolExtractedDate($rawDate);
 			// An impossible date stays what was read, so the upload stores no date (normalizeDateFormat() says '')
