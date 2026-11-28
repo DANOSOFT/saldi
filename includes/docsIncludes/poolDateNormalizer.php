@@ -141,9 +141,10 @@ if (!function_exists('normalizeDateFormat')) {
 		// A time after the date ("21 11 26 13:02" on a till receipt) says nothing about the day. A slashed date
 		// with a time is left to strtotime() as before: it reads "11/12/26 13:02" month-first, as US receipts print it.
 		if (strpos($dateStr, '/') === false) {
-			$dateStr = preg_replace('/\s+\d{1,2}[:.]\d{2}(?:[:.]\d{2})?$/', '', $dateStr);
-			// An ISO timestamp ("2026-02-30T13:02:00Z") is checked as a date too, not rolled over by strtotime().
-			$dateStr = preg_replace('/^(\d{4}-\d{1,2}-\d{1,2})T\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+\-]\d{2}:?\d{2})?$/', '$1', $dateStr);
+			$clock = '(?:[01]?\d|2[0-3])[:.][0-5]\d(?:[:.][0-5]\d)?';
+			$dateStr = preg_replace('/\s+' . $clock . '$/', '', $dateStr);
+			// An ISO/SQL timestamp ("2026-02-30T13:02:00Z", "2026-02-30 13:02:00.125 +01:00") is checked as a date too, not rolled over by strtotime().
+			$dateStr = preg_replace('/^(\d{4}-\d{1,2}-\d{1,2})(?:[Tt]|\s+)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:\s*(?:[Zz]|UTC|GMT|[+\-]\d{2}(?::?\d{2})?))?$/', '$1', $dateStr);
 		}
 		// Between the parts: . - or /, or only spaces, as till receipts print "21 11 26".
 		$separator = '(?:\s*[.\-\/]\s*|\s+)';

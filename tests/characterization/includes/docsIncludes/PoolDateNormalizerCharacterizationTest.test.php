@@ -175,9 +175,15 @@ final class PoolDateNormalizerCharacterizationTest extends TestCase
 
 	public function testImpossibleIsoTimestampIsNotRolledOver(): void
 	{
-		// strtotime() made 2026-03-02 of this.
+		// strtotime() made 2026-03-02 of these.
 		$this->assertSame('', normalizeDateFormat('2026-02-30T13:02:00Z'));
+		$this->assertSame('', normalizeDateFormat('2026-02-30 13:02:00+01:00'));
+		$this->assertSame('', normalizeDateFormat('2026-02-30 13:02:00.125 +01:00'));
 		$this->assertSame('2026-11-21', normalizeDateFormat('2026-11-21T13:02:00+01:00'));
+		$this->assertSame('2026-11-21', normalizeDateFormat('2026-11-21 13:02:00+01:00'));
+		$this->assertSame('2026-11-21', normalizeDateFormat('2026-11-21 13:02:00.125 +01:00'));
+		// Malformed clock values are not silently stripped into a valid date.
+		$this->assertSame('2026-11-21 99:99', normalizeDateFormat('2026-11-21 99:99'));
 	}
 
 	public function testTypedDateIsNotSecondGuessed(): void

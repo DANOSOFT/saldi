@@ -135,6 +135,15 @@ $invoiceExtractionApiDependencies['transport'] = function () {
 $result = extractInvoiceData($pdfPath, 'old-iso-date-test');
 check($result !== null && $result['date'] === '2022-11-26', 'keeps a valid old year-first ISO date ("2022-11-26")');
 
+$invoiceExtractionApiDependencies['transport'] = function () {
+	return array('response' => json_encode(array(
+		'status' => 'success',
+		'extracted_data' => array('total_amount' => '100.00', 'invoice_date' => array('2026-11-21'), 'vendor' => 'Bad Shape')
+	)), 'http_code' => 200);
+};
+$result = extractInvoiceData($pdfPath, 'non-scalar-date-test');
+check($result !== null && $result['date'] === null, 'ignores a non-scalar invoice_date instead of casting Array');
+
 $transportCalls = 0;
 $invoiceExtractionApiDependencies = array(
 	'key_resolver' => function () { return null; },
