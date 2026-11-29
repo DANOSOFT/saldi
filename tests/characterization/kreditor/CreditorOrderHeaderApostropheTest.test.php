@@ -1,6 +1,7 @@
 <?php
 // 20261120 CL/SZ MB-139 Pins that a creditor order keeps a header value with an apostrophe, on screen and through Gem.
 // 20261126 CL/SZ MB-139 A value with a byte the charset can't read shows with a replacement character, not as an empty field.
+// 20261129 CL/SZ MB-139 Gem from an item number on a blank order saves the supplier's city escaped once, not twice.
 //
 // kreditor/orderIncludes/openOrderData.php printed each header value raw inside value='...', so O'Brien Trading showed as O and Gem saved O over the full name.
 // Once the full value reached the server, postnr, bynavn, lev_postnr, lev_bynavn, cvrnr and kundeordnr went into update ordrer unescaped and the whole save failed.
@@ -44,6 +45,7 @@ namespace Saldi\Tests\CreditorOrderHeaderApostrophe {
     {
         private const ORDRE = __DIR__ . '/../../../kreditor/ordre.php';
         private const OPEN_ORDER_DATA = __DIR__ . '/../../../kreditor/orderIncludes/openOrderData.php';
+        private const INSERT_ACCOUNT = __DIR__ . '/../../../kreditor/orderIncludes/insertAccount.php';
         private const FIXTURE = 'CreditorOrderHeaderApostropheFixture';
 
         /** The values from the ticket, plus one per field so every input is covered. */
@@ -180,13 +182,19 @@ namespace Saldi\Tests\CreditorOrderHeaderApostrophe {
          *
          * @param array<string, string> $post
          */
-        private function saveSql(array $post): string
+        private function saveSql(array $post, ?array $supplier = null): string
         {
             $read = self::slice(self::ORDRE, "\$firmanavn = db_escape_string(trim(ifset(\$_POST, 'firmanavn')));", "\$betalingsbet = ifset(\$_POST, 'betalingsbet');");
             $update = self::slice(self::ORDRE, "\$qtxt=\"update ordrer set firmanavn=", "db_modify(\$qtxt");
 
             $_POST = $post;
             eval($read);
+            if ($supplier !== null) {
+                // Item-first Gem: insertAccount() fills the header globals from the supplier card before the same request reaches update ordrer.
+                $fill = self::slice(self::INSERT_ACCOUNT, "\$kontonr       = trim(\$r['kontonr']);", "\$gruppe        = trim(\$r['gruppe']);");
+                $r = $supplier;
+                eval($fill);
+            }
 
             $id = 1;
             $betalingsdage = $betalingsbet = $momssats = $notes = $art = $status = $ref = $lager = $afd = '';
@@ -224,6 +232,23 @@ namespace Saldi\Tests\CreditorOrderHeaderApostrophe {
             }
             // Outside the escaped pairs, every quote opens or closes a value.
             self::assertSame(0, substr_count(str_replace("''", '', $sql), "'") % 2, 'update ordrer has an unbalanced quote');
+        }
+
+        /**
+         * A new order with only an item number: the item's supplier fills the header in insertAccount(), and the same Gem then runs update ordrer.
+         * insertAccount() used to escape bynavn in the global, so update ordrer escaped it a second time and saved King''s Lynn.
+         */
+        public function testItemFirstGemSavesTheSupplierCityOnce(): void
+        {
+            $post = array_fill_keys(array_keys(self::VALUES), '') + array('kontakt' => '', 'ordredato' => '', 'levdato' => '');
+            $supplier = array(
+                'kontonr' => '91175', 'firmanavn' => 'Lynn Supplies', 'addr1' => '1 Quay St', 'addr2' => '',
+                'postnr' => 'PE30', 'bynavn' => "King's Lynn", 'land' => 'England', 'betalingsdage' => '8',
+                'betalingsbet' => 'Netto', 'cvrnr' => '', 'notes' => '', 'gruppe' => '1', 'mailfakt' => '',
+            );
+            $sql = $this->saveSql($post, $supplier);
+
+            self::assertStringContainsString("bynavn='King''s Lynn'", $sql, 'the supplier city is escaped twice, so King\'s Lynn is saved as King\'\'s Lynn');
         }
 
         /** The order account lookup escapes what it is given, so postnr and bynavn must still reach it unescaped. */
