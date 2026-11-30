@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.0 --- 2026-10-30 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -223,6 +223,13 @@
 //                It saved only the first row and left the unsaved split rows out without a word. "Gem og næste" is unchanged.
 // 20261029 CL/LH "Opdatér alle" scans only the documents not read yet (poolListData() unscanned=1), not the whole pool again.
 // 20261030 CDX/NTR Stop bulk extraction when the unscanned list cannot be loaded, so captured documents are never retried from cached rows.
+// 20261130 CL/LH The folder sync keeps what a .info file says about a document, its date too.
+//                The files were deleted before the insert read them, and the file's mtime overwrote the date as well.
+//                The amount, norm_amount and file_date of the sync's inserts and of the row editor's save come from poolRowAmountDate().
+//                The row editor's save without a rename stored the amount but not norm_amount, so Bilagsmatch could not match the corrected amount.
+//                "Opdatér alle" sends auto=1, and a document the server read meanwhile (poolAutoScan.php) counts as read instead of being read again.
+//                The fast folder check (checkIfAllPoolFilesAreInDatabase()) keeps a .info file's data as the full sync does (poolInfoValues()).
+//                A .info file is used only for the one document with its name (poolInfoBaseCount()): with X.pdf and X.xml both there, neither gets it.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -540,11 +547,14 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 		return;
 	}
 	// Always clean up .info files if directory exists (do this before any early returns)
+	// What one says is kept for the document's row below: the date it gives is the document's date, not the file's (Rotary)
+	$infoLines = array();
 	if (is_dir($puljePath)) {
 		$infoFiles = glob("$puljePath/*.info");
 		if ($infoFiles) {
 			foreach ($infoFiles as $infoFile) {
 				if (is_file($infoFile)) {
+					$infoLines[pathinfo($infoFile, PATHINFO_FILENAME)] = file($infoFile, FILE_IGNORE_NEW_LINES) ?: array();
 					unlink($infoFile);
 					docPoolLog("syncPuljeFilesToDatabase: Deleted info file: $infoFile");
 				}
@@ -725,33 +735,21 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 				}
 			}
 			
-			// Check for .info file for additional data
-			$infoFile      = "$puljePath/$baseName.info";
-			$subject       = $baseName;
-			$account       = '';
-			$amount        = '';
-			$invoiceNumber = '';
-			$description   = '';
-			
-			if (file_exists($infoFile)) {
-				$lines   = file($infoFile, FILE_IGNORE_NEW_LINES);
-				$subject = (isset($lines[0]) && trim($lines[0]) !== '') ? trim($lines[0]) : $baseName;
-				$account = isset($lines[1]) ? trim($lines[1]) : '';
-				$amount  = isset($lines[2]) ? trim($lines[2]) : '';
-				if (isset($lines[3]) && trim($lines[3]) !== '') {
-					$fileDate = trim($lines[3]);
-				}
-				$invoiceNumber = isset($lines[4]) ? trim($lines[4]) : '';
-				$description   = isset($lines[5]) ? trim($lines[5]) : '';
-			}
-			// get date from file
-			$fileDate = date("Y-m-d H:i:s", filemtime("$puljePath/$file"));
+			// The .info file's data, read before the cleanup above deleted it; its date normalised, the file's own date only when it gives none.
+			// Only for the one document with its name: with X.pdf and X.xml both there, it can't tell which of them it describes.
+			$syncInfo      = (isset($infoLines[$baseName]) && poolInfoBaseCount($pdfFiles, $baseName) === 1) ? $infoLines[$baseName] : array();
+			$syncValues    = poolInfoValues($syncInfo, $baseName, filemtime($fullPath));
+			$subject       = $syncValues['subject'];
+			$account       = $syncValues['account'];
+			$amount        = $syncValues['amount'];
+			$invoiceNumber = $syncValues['invoice_number'];
+			$description   = $syncValues['description'];
+			$fileDate      = $syncValues['file_date'];
 
 			// Insert into database. 
 			// ON CONFLICT is PostgreSQL-only syntax; 
 			// MySQL's basically equivalent no-op-on-duplicate-key is DUPLICATE KEY UPDATE id = id.
-			$syncNormAmount = normalizePoolAmount($amount);
-			$syncNormAmountSql = ($syncNormAmount === null) ? 'NULL' : db_escape_string((string) $syncNormAmount);
+			$syncNormAmountSql = $syncValues['norm_amount_sql'];
 			$insertVerb =  'INSERT';
 			$onConflictClause = ($db_type == 'mysql' || $db_type == 'mysqli') 
 					? ' ON DUPLICATE KEY UPDATE id = id' 
@@ -883,8 +881,6 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		if (isset($dbFiles[$file])) {
 			continue;
 		}
-		// get date from file
-		$fileDate = date("Y-m-d H:i:s", filemtime("$puljePath/$file"));
 		// Same content check as syncPuljeFilesToDatabase(): a second copy of a bilag already in the
 		// pool is dropped rather than inserted (MB-42).
 		$contentHash = poolContentHashColumnExists() ? poolContentHashForFile("$puljePath/$file") : '';
@@ -904,11 +900,61 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		}
 		$contentHashColumn = ($contentHash) ? ', content_sha256' : '';
 		$contentHashSql = ($contentHash) ? ", '" . db_escape_string($contentHash) . "'" : '';
-		$query = "INSERT INTO pool_files (filename, file_date" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '" . db_escape_string($fileDate) . "'" . $contentHashSql . ")";
+		// A .info file beside it gives its data, as in the full sync; the full sync deletes the file later
+		// (only for the one document with its name, as there)
+		$infoPath = "$puljePath/" . pathinfo($file, PATHINFO_FILENAME) . ".info";
+		$infoOwn = is_file($infoPath) && poolInfoBaseCount($files, pathinfo($file, PATHINFO_FILENAME)) === 1;
+		$info = poolInfoValues($infoOwn ? (file($infoPath, FILE_IGNORE_NEW_LINES) ?: array()) : array(), pathinfo($file, PATHINFO_FILENAME), filemtime("$puljePath/$file"));
+		$query = "INSERT INTO pool_files (filename, subject, account, amount, norm_amount, file_date, invoice_number, description" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '"
+			. db_escape_string($info['subject']) . "', '" . db_escape_string($info['account']) . "', '" . db_escape_string($info['amount']) . "', " . $info['norm_amount_sql'] . ", '"
+			. db_escape_string($info['file_date']) . "', '" . db_escape_string($info['invoice_number']) . "', '" . db_escape_string($info['description']) . "'" . $contentHashSql . ")";
 		db_modify($query, __FILE__ . " line " . __LINE__);
 	}
 	// Only now is the folder as seen: every file listed has its row
 	poolFolderChanged($puljePath, true, $observedMtime, $scanStart);
+}
+
+/**
+ * How many of the folder's documents have this name without their extension. A .info file (X.info) belongs to a document
+ * only when that is one: with X.pdf and X.xml both there it is not known which of them it describes, and neither gets it.
+ *
+ * @param string[] $files    The documents in the pool folder.
+ * @param string   $baseName The name without extension.
+ * @return int
+ */
+function poolInfoBaseCount(array $files, $baseName) {
+	$count = 0;
+	foreach ($files as $file) {
+		if (pathinfo((string)$file, PATHINFO_FILENAME) === (string)$baseName) {
+			$count++;
+		}
+	}
+	return $count;
+}
+
+/**
+ * A pool document's row values from the lines of its .info file (subject, account, amount, date, fakturanr., description),
+ * with norm_amount and a normalised date from poolRowAmountDate(). Without a .info file: the file's name and its time.
+ *
+ * @param string[] $lines        The .info file's lines, or none.
+ * @param string   $baseName     The document's name without extension.
+ * @param int      $fallbackTime The file's mtime, for a missing date.
+ * @return array{subject: string, account: string, amount: string, norm_amount_sql: string, file_date: string, invoice_number: string, description: string}
+ */
+function poolInfoValues(array $lines, $baseName, $fallbackTime) {
+	$line = function ($i) use ($lines) {
+		return isset($lines[$i]) ? trim((string)$lines[$i]) : '';
+	};
+	$values = poolRowAmountDate($line(2), $line(3), $fallbackTime);
+	return array(
+		'subject' => $line(0) !== '' ? $line(0) : (string)$baseName,
+		'account' => $line(1),
+		'amount' => $values['amount'],
+		'norm_amount_sql' => $values['norm_amount_sql'],
+		'file_date' => $values['file_date'],
+		'invoice_number' => $line(4),
+		'description' => $line(5),
+	);
 }
 
 /**
@@ -1772,8 +1818,9 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			$qtxt = "UPDATE pool_files SET updated = CURRENT_TIMESTAMP, manually_edited = true";
 			if ($newSubject) $qtxt .= ", subject = '" . db_escape_string($newSubject) . "'";
 			if ($newAccount) $qtxt .= ", account = '" . db_escape_string($newAccount) . "'";
-			if ($newAmount) $qtxt .= ", amount = '" . db_escape_string($newAmount) . "'";
-			if ($newDate) $qtxt .= ", file_date = '" . db_escape_string($newDate) . "'";
+			$editValues = poolRowAmountDate($newAmount, $newDate);
+			if ($newAmount) $qtxt .= ", amount = '" . db_escape_string($editValues['amount']) . "', norm_amount = " . $editValues['norm_amount_sql'];
+			if ($newDate) $qtxt .= ", file_date = '" . db_escape_string($editValues['file_date']) . "'";
 			if ($newInvoiceNumber) $qtxt .= ", invoice_number = '" . db_escape_string($newInvoiceNumber) . "'";
 			if ($newInvoiceDescription) $qtxt .= ", description = '" . db_escape_string($newInvoiceDescription) . "'";
 
@@ -1786,12 +1833,14 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			$baseName = pathinfo($poolFile, PATHINFO_FILENAME);
 			$subject = $newSubject ?: $baseName;
 
-			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, file_date, invoice_number, description, manually_edited) VALUES (
+			$insertValues = poolRowAmountDate($newAmount, $newDate);
+			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, norm_amount, file_date, invoice_number, description, manually_edited) VALUES (
 				'" . db_escape_string($poolFile) . "',
 				'" . db_escape_string($subject) . "',
 				'" . db_escape_string($newAccount ?: '') . "',
-				'" . db_escape_string($newAmount ?: '') . "',
-				'" . db_escape_string($newDate ?: '') . "',
+				'" . db_escape_string($insertValues['amount']) . "',
+				" . $insertValues['norm_amount_sql'] . ",
+				'" . db_escape_string($insertValues['file_date']) . "',
 				'" . db_escape_string($newInvoiceNumber ?: '') . "',
 				'" . db_escape_string($newInvoiceDescription ?: '') . "',
 				true
@@ -4788,6 +4837,8 @@ window.extractAllPoolFiles = async function() {
 				extractFormData.append('action', 'extract');
 				extractFormData.append('poolFile', poolFile);
 				extractFormData.append('db', db);
+				// Only unread documents: one the server read meanwhile is answered alreadyRead and not read again (poolAutoScan.php)
+				extractFormData.append('auto', '1');
 
 				const extractResponse = await fetch('docsIncludes/extractInvoiceHandler.php', {
 					method: 'POST',
@@ -4796,7 +4847,10 @@ window.extractAllPoolFiles = async function() {
 
 				const extractResult = await extractResponse.json();
 
-				if (extractResult.success && extractResult.data) {
+				if (extractResult.success && extractResult.alreadyRead) {
+					// Read by the server meanwhile: counted as read, the page reloads after the batch
+					successful++;
+				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
 					// Only save if we got some data. amount uses a null/undefined check (not
