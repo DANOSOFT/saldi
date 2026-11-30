@@ -9,6 +9,7 @@
 // 20261130 CL/MMR SD-831 Created. Review round 5 on PR #1139: a failed batch rolls the whole series back, so the next run still finishes the block.
 //                 Before, the inserted batches moved the series' last item past the customer, and the retry reported success with the block part-filled.
 //                 Also covered: a failure inside a caller's transaction (savepoint), and a phone number used as account number creates nothing.
+// 20261130 CL/MMR SD-831 Review round 6: a commit the database refuses (deferred constraint) is a failure, with no items counted or kept, and the retry finishes the block.
 
 declare(strict_types=1);
 
@@ -130,6 +131,29 @@ final class CommissionItemSeriesRetryTest extends TestCase
         self::assertSame(0, (int)$GLOBALS['db_transaktion_depth']);
 
         pg_query($this->connection, 'ALTER TABLE varer DROP CONSTRAINT sd831_fail');
+        self::assertSame(10000, $this->runForDebitors());
+        self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kb'));
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
+    }
+
+    /** Codex round 6: every insert works, but the database refuses the commit (a deferred constraint trigger). */
+    public function testACommitTheDatabaseRefusesIsAFailureAndTheRetryFinishesTheBlock(): void
+    {
+        pg_query($this->connection, "INSERT INTO adresser (kontonr, art, firmanavn) VALUES ('5000', 'D', 'Test C')");
+        pg_query($this->connection, "CREATE FUNCTION pg_temp.sd831_refuse() RETURNS trigger LANGUAGE plpgsql AS
+            \$\$ BEGIN IF NEW.varenr = 'kbsil5250' THEN RAISE EXCEPTION 'sd831 refused at commit'; END IF; RETURN NULL; END \$\$");
+        pg_query($this->connection, 'CREATE CONSTRAINT TRIGGER sd831_refuse AFTER INSERT ON varer
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.sd831_refuse()');
+
+        self::assertSame(0, $this->runForDebitors());
+        self::assertTrue($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kb'));
+        // The run stops at the refused series, so kn is not touched either
+        self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kn'));
+        self::assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($this->connection));
+
+        pg_query($this->connection, 'DROP TRIGGER sd831_refuse ON varer');
         self::assertSame(10000, $this->runForDebitors());
         self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
         self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kb'));

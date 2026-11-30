@@ -30,6 +30,7 @@
 //                 The PostgreSQL lock waits at most 30 seconds, like MySQL.
 // 20261130 CL/MMR SD-831 Review round 5: each series is filled in one transaction (a savepoint inside a caller's transaction), so a failed batch leaves the series as it was.
 //                 Before, the batches already inserted moved the series' last item, and the next run stopped short of the block's end.
+// 20261130 CL/MMR SD-831 Review round 6: begin, commit, savepoint and rollback are checked, so a commit the database refuses (e.g. a deferred constraint) counts as a failure, not as created items.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -204,7 +205,10 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$lastNo = commissionItemSeriesLastNo($topNo, $accountNo);
 		// All or nothing: inserted batches move the series' last item, so a part block would never be finished later
 		$savepoint = !empty($GLOBALS['db_transaktion_depth']);
-		commissionItemSeriesTransaction('begin', $savepoint);
+		if (!commissionItemSeriesTransaction('begin', $savepoint)) {
+			$GLOBALS['commissionItemSeriesFailed'] = true;
+			return 0;
+		}
 		$created = 0;
 		$itemNos = array();
 		for ($n = $topNo + 1; $n <= $lastNo; $n++) {
@@ -225,7 +229,12 @@ if (!function_exists('commissionItemSeriesFill')) {
 			commissionItemSeriesTransaction('rollback', $savepoint);
 			return 0;
 		}
-		commissionItemSeriesTransaction('commit', $savepoint);
+		if (!commissionItemSeriesTransaction('commit', $savepoint)) {
+			// The database refused the commit and rolled the series back (a savepoint is rolled back here)
+			$GLOBALS['commissionItemSeriesFailed'] = true;
+			commissionItemSeriesTransaction('rollback', $savepoint);
+			return 0;
+		}
 		return $created;
 	}
 }
@@ -234,21 +243,24 @@ if (!function_exists('commissionItemSeriesTransaction')) {
 	/**
 	 * Begin, commit or roll back the transaction one series is filled in.
 	 *
+	 * Runs through db_modify(), not transaktion(), because transaktion() does not say whether the statement worked.
+	 * A rollback after a refused commit is harmless: the database has already ended the transaction.
+	 *
 	 * @param string $action    'begin', 'commit' or 'rollback'.
 	 * @param bool   $savepoint True when the caller already has a transaction open (transaktion()): a savepoint is used,
 	 *                          so the caller's transaction is neither committed nor rolled back here.
+	 * @return bool False when the database refused the statement (db_modify returns the error text when $webservice
+	 *              is set; otherwise it ends the request and the database rolls the open transaction back).
 	 */
 	function commissionItemSeriesTransaction($action, $savepoint) {
-		if (!$savepoint) {
-			transaktion($action);
-			return;
-		}
-		$statements = array(
-			'begin'    => 'savepoint commission_item_series',
-			'commit'   => 'release savepoint commission_item_series',
-			'rollback' => 'rollback to savepoint commission_item_series',
-		);
-		db_modify($statements[$action], __FILE__ . " linje " . __LINE__);
+		$statements = $savepoint
+			? array(
+				'begin'    => 'savepoint commission_item_series',
+				'commit'   => 'release savepoint commission_item_series',
+				'rollback' => 'rollback to savepoint commission_item_series',
+			)
+			: array('begin' => 'begin', 'commit' => 'commit', 'rollback' => 'rollback');
+		return is_int(db_modify($statements[$action], __FILE__ . " linje " . __LINE__, false, null, true));
 	}
 }
 
