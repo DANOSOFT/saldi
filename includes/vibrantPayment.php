@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.0 --- 2026-11-03 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-11-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,20 +33,48 @@
 // 20261103 CL/MMR SST-841 Review (PR #969): approving claims the row with UPDATE ... RETURNING, so a booking the expiry cleanup deleted is not invoiced.
 //                 An approved booking with a bound payment is invoiced (once) without asking Vibrant again.
 //                 Vibrant is only asked while the booking is pending, and rental_payment_ready() counts distinct columns.
+// 20261104 CL/MMR SST-841 CodeRabbit (PR #969): a failed advisory lock query is a failed invoice attempt, so two approvals never invoice unlocked.
+//                 Deleting a rejected booking and its order is one transaction; a failed order delete rolls the booking back and answers pending.
+//                 Both statements run through booking_query_quiet(), which logs a failure instead of printing db_select()'s alert into the JSON answer.
+// 20261110 CL/MMR SST-841 CodeRabbit (PR #969): rental_payment_ready() only counts the columns of rentalperiod in the active schema (current_schema()).
+// 20261111 CL/MMR SST-841 Codex final re-test (PR #969): the booking DELETE also runs through booking_query_quiet(); a failure rolls back and answers pending.
+// 20261111 CL/MMR SST-841 Codex round 19 (PR #969): a list or object as id or status counts as missing, so no PHP warning breaks the JSON answer.
+// 20261118 CL/MMR SST-841 Codex round 22: update_booking_payment() reads the request id and status once through ifset() (std_func.php).
 //
+
+if (!function_exists('booking_query_quiet')) {
+/**
+ * Runs one statement whose failure the caller handles itself, for the JSON booking APIs. db_select() answers a failed
+ * query with a JavaScript alert in the page (and stops the request when the same error repeats), which breaks the JSON
+ * answer; here a failure is only logged on the server and returned as false. The statements are fixed SQL with
+ * integer ids, so no user text goes through it.
+ *
+ * @param string $qtxt  The SQL statement.
+ * @return resource|\PgSql\Result|false  The result, or false when the statement failed.
+ */
+function booking_query_quiet($qtxt) {
+	$result = @pg_query(db_query_connection(false), $qtxt);
+	if ($result === false) {
+		error_log("SST-841 booking query failed: " . pg_last_error(db_query_connection(false)) . " | $qtxt");
+	}
+	return $result;
+}
+}
 
 if (!function_exists('rental_payment_ready')) {
 /**
- * Whether rentalperiod already has payment_id and payment_url. Read only: the columns are added by
+ * Whether rentalperiod in the active schema already has payment_id and payment_url. Read only: the columns are added by
  * includes/betweenUpdates.php at login and by includes/opretfunc.php for new accounts, never at request time.
  *
  * @param string $db  The account database, already validated by public_tenant_db().
  * @return bool  true when both columns exist.
  */
 function rental_payment_ready($db) {
-	$name = db_escape_string($db);
-	// DISTINCT: a second schema with its own rentalperiod must not make the count 4 (review on PR #969)
-	$qtxt = "SELECT count(DISTINCT column_name) AS n FROM information_schema.columns WHERE (table_schema = '$name' OR table_catalog = '$name')";
+	global $db_type;
+	// Only the active schema: a rentalperiod table in another schema must not answer for this one (CodeRabbit on PR #969).
+	// On MySQL the schema is the account database itself.
+	$schema = in_array($db_type, ['mysql', 'mysqli'], true) ? "'" . db_escape_string($db) . "'" : "current_schema()";
+	$qtxt = "SELECT count(DISTINCT column_name) AS n FROM information_schema.columns WHERE table_schema = $schema";
 	$qtxt.= " AND table_name = 'rentalperiod' AND column_name IN ('payment_id', 'payment_url')";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 	return $r && (int)$r['n'] === 2;
@@ -136,7 +164,11 @@ function booking_invoice_once($orderId, $invoice) {
 	if ($orderId <= 0) {
 		return false;
 	}
-	db_select("SELECT pg_advisory_lock(841, $orderId)", __FILE__ . " linje " . __LINE__);
+	// Without the lock two approvals could invoice at the same time, so a failed lock query is a failed attempt
+	// (invoice_failed, a later call retries). No lock was taken, so there is nothing to release.
+	if (!booking_query_quiet("SELECT pg_advisory_lock(841, $orderId)")) {
+		return false;
+	}
 	$done = false;
 	try {
 		$order = db_fetch_array(db_select("SELECT fakturanr FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
@@ -176,7 +208,13 @@ if (!function_exists('update_booking_payment')) {
  * }
  */
 function update_booking_payment($db, $data, $invoice) {
-	$bookingId = (int)($data['id'] ?? 0);
+	// The body is JSON from a public page, so id and status can be lists or objects. Only a scalar counts; anything
+	// else is treated as missing (id 0, no status), which avoids PHP's "Array to string conversion" warning in the
+	// JSON answer and an array id silently becoming booking 1.
+	$rawId = ifset($data, 'id');
+	$rawStatus = ifset($data, 'status');
+	$bookingId = is_scalar($rawId) ? (int)$rawId : 0;
+	$status = is_scalar($rawStatus) ? (string)$rawStatus : '';
 	if (!rental_payment_ready($db)) {
 		return array('status' => 'not_ready');
 	}
@@ -189,7 +227,7 @@ function update_booking_payment($db, $data, $invoice) {
 		$r = db_fetch_array(db_select("SELECT apikey FROM rentalpayment WHERE id = 1", __FILE__ . " linje " . __LINE__));
 		$paymentState = vibrant_payment_state($r ? (string)$r['apikey'] : '', (string)$booking['payment_id']);
 	}
-	$decision = booking_payment_decision($booking, (string)($data['status'] ?? ''), $paymentState);
+	$decision = booking_payment_decision($booking, $status, $paymentState);
 	$orderId = $booking ? (int)$booking['order_id'] : 0;
 	if ($decision === 'approve') {
 		// Claim the row: the expiry cleanup (rental/rental.php cleanUpExpiredBookings()) may have deleted the booking
@@ -211,15 +249,27 @@ function update_booking_payment($db, $data, $invoice) {
 		return array('status' => 'approved');
 	}
 	if ($decision === 'delete') {
-		// only the binding the decision was made on: a payment bound meanwhile keeps the booking
+		// Only the binding the decision was made on: a payment bound meanwhile keeps the booking. The booking and its
+		// order go in one transaction, so a failed order delete keeps the booking and leaves no order without a booking.
 		$checked = db_escape_string((string)$booking['payment_id']);
+		transaktion('begin');
 		$qtxt = "DELETE FROM rentalperiod WHERE id = $bookingId AND expiry_time IS NOT NULL AND COALESCE(payment_id, '') = '$checked' RETURNING order_id";
-		$deleted = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+		// Quiet as well: a failed booking DELETE must answer pending, not put db_select()'s alert in front of the JSON.
+		$result = booking_query_quiet($qtxt);
+		if (!$result) {
+			transaktion('rollback');
+			return array('status' => 'pending');
+		}
+		$deleted = db_fetch_array($result);
+		if ($deleted && !booking_query_quiet("DELETE FROM ordrer WHERE id = " . (int)$deleted['order_id'])) {
+			transaktion('rollback');
+			return array('status' => 'pending');
+		}
+		transaktion($deleted ? 'commit' : 'rollback');
 		if (!$deleted) {
 			$still = db_fetch_array(db_select("SELECT expiry_time FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
 			return array('status' => !$still ? 'deleted' : ($still['expiry_time'] ? 'pending' : 'approved'));
 		}
-		db_modify("DELETE FROM ordrer WHERE id = " . (int)$deleted['order_id'], __FILE__ . " linje " . __LINE__);
 		return array('status' => 'deleted');
 	}
 	return array('status' => $decision);
