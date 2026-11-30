@@ -6,6 +6,7 @@
 // 20261130 CDX/NTR Match MySQL column names without case sensitivity while retaining their stored spelling.
 // 20261130 CDX/NTR Preserve MariaDB expression and literal defaults using its SQL-form metadata.
 // 20261130 CDX/NTR Keep schema write failures catchable through the production database adapter.
+// 20261130 CDX/NTR Centralize column lookup keys and detect the database version once per repair.
 
 require_once __DIR__ . '/compatibility.php';
 
@@ -82,8 +83,11 @@ final class DB_ENSURE {
 				self::write("CREATE TABLE $name (" . implode(', ', $definitions) . ')');
 				return true;
 			}
+			$mariaDb = false;
 			if (db_is_mysql()) {
-				$mode = db_fetch_array(self::read('SELECT @@SESSION.sql_mode AS mode'))['mode'];
+				$session = db_fetch_array(self::read('SELECT @@SESSION.sql_mode AS mode, VERSION() AS version'));
+				$mode = $session['mode'];
+				$mariaDb = stripos($session['version'], 'MariaDB') !== false;
 				self::write("SET SESSION sql_mode = '" . db_escape_string($mode . ',STRICT_ALL_TABLES') . "'");
 				self::write("LOCK TABLES $name WRITE");
 				$tableLock = true;
@@ -99,7 +103,7 @@ final class DB_ENSURE {
 				$type = $declaration->type;
 				$quoted = self::identifier($column);
 				$sqlType = self::sqlType($type);
-				$key = db_is_mysql() ? strtolower($column) : $column;
+				$key = self::columnKey($column);
 				if (!isset($metadata[$key])) {
 					$actions[] = "ADD COLUMN $quoted $sqlType";
 					continue;
@@ -114,7 +118,7 @@ final class DB_ENSURE {
 					($declaration->beforeAlter)($table, $column, $oldType, $sqlType);
 				}
 				if (db_is_mysql()) {
-					$actions[] = "MODIFY COLUMN $quoted $sqlType" . self::mysqlAttributes($table, $column, $type, $row);
+					$actions[] = "MODIFY COLUMN $quoted $sqlType" . self::mysqlAttributes($table, $column, $type, $row, $mariaDb);
 				} else {
 					if (($row['is_generated'] ?? 'NEVER') !== 'NEVER') {
 						throw new RuntimeException("Generated column $table.$column needs an explicit migration.");
@@ -194,6 +198,11 @@ final class DB_ENSURE {
 		return db_is_mysql() && $type === self::TEXT ? 'longtext' : $type;
 	}
 
+	/** @return string Metadata lookup key respecting the current database's column-name case rules. */
+	private static function columnKey(string $column): string {
+		return db_is_mysql() ? strtolower($column) : $column;
+	}
+
 	/** @return array<string, array<string, mixed>> Metadata restricted to the current schema/database. */
 	private static function metadata(string $table): array {
 		$fields = array('column_name', 'data_type', 'numeric_precision', 'numeric_scale', 'is_nullable', 'column_default');
@@ -203,8 +212,7 @@ final class DB_ENSURE {
 		$result = self::read("SELECT $select FROM information_schema.columns WHERE table_name = '" . db_escape_string($table) . "'" . opdat_schema_filter(db_type()));
 		$columns = array();
 		while ($row = db_fetch_array($result)) {
-			$key = db_is_mysql() ? strtolower($row['column_name']) : $row['column_name'];
-			$columns[$key] = $row;
+			$columns[self::columnKey($row['column_name'])] = $row;
 		}
 		return $columns;
 	}
@@ -213,7 +221,7 @@ final class DB_ENSURE {
 	private static function changes(array $columns, array $metadata): array {
 		return array_filter($columns, static function ($declaration, $column) use ($metadata) {
 			$type = $declaration->type;
-			$key = db_is_mysql() ? strtolower($column) : $column;
+			$key = self::columnKey($column);
 			if (!isset($metadata[$key])) {
 				return true;
 			}
@@ -236,7 +244,7 @@ final class DB_ENSURE {
 	}
 
 	/** @return string Existing MySQL attributes, which MODIFY would otherwise discard. */
-	private static function mysqlAttributes(string $table, string $column, string $type, array $row): string {
+	private static function mysqlAttributes(string $table, string $column, string $type, array $row, bool $mariaDb): string {
 		$extra = strtolower($row['extra']);
 		if ($extra !== '' && $extra !== 'auto_increment' && $extra !== 'default_generated') {
 			throw new RuntimeException("Column $table.$column has attributes that need an explicit migration.");
@@ -251,9 +259,8 @@ final class DB_ENSURE {
 		$attributes .= $row['is_nullable'] === 'YES' ? ' NULL' : ' NOT NULL';
 		$default = $row['column_default'];
 		if ($default !== null) {
-			$version = db_fetch_array(self::read('SELECT VERSION() AS version'))['version'];
 			// MariaDB quotes literals in COLUMN_DEFAULT; expressions are already SQL too.
-			if (stripos($version, 'MariaDB') === false) {
+			if (!$mariaDb) {
 				$shown = db_fetch_array(self::read('SHOW FULL COLUMNS FROM ' . self::identifier($table) . " WHERE Field = '" . db_escape_string($column) . "'"));
 				// MySQL escapes quotes in expression metadata; do not guess how to decode SQL.
 				if ($extra === 'default_generated' && str_contains($shown['Default'], '\\')) {
