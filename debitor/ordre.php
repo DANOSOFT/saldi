@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -195,6 +195,7 @@
 //                 The sign change is credit_note_payment_amount() in orderIncludes/orderPayment.php. The payment check before Fakturér/Kreditér is unchanged.
 // 20261124 CL/MMR SST-1049 The delivery-address dropdown's "Choose delivery address" and "No delivery address" options are translated (texts 8530 and 8531).
 // 20261126 CDX/NTR Pass original browser search text to item lookup without SQL escaping, with an explicit encoding marker.
+// 20261130 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the payment fields it copies change sign too (CodeRabbit).
 @session_start();
 $s_id = session_id();
 
@@ -1839,6 +1840,10 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			(findtekst('246|Ordrefelt 3', $sprog_id) == findtekst('257|Ekstrafelt 3', $sprog_id)) ? $felt_3 = db_escape_string($row['felt_3']) : $felt_3 = '';
 			(findtekst('247|Ordrefelt 4', $sprog_id) == findtekst('258|Ekstrafelt 4', $sprog_id)) ? $felt_4 = db_escape_string($row['felt_4']) : $felt_4 = '';
 			(findtekst('248|Ordrefelt 5', $sprog_id) == findtekst('259|Ekstrafelt 5', $sprog_id)) ? $felt_5 = db_escape_string($row['felt_5']) : $felt_5 = '';
+			if ($creditNotePaymentsTurned ?? false) { # SST-1018 the account card's payment fields replaced the turned ones
+				$felt_2 = credit_note_payment_amount($felt_2);
+				$felt_4 = credit_note_payment_amount($felt_4);
+			}
 
 			if ($gruppe) {
 				$qtxt = "select box1,box3,box4,box6 from grupper ";
