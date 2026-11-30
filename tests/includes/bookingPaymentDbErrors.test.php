@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
  * 20261118 CL/MMR Codex round 22: loads the real std_func.php, as update_booking_payment() now uses ifset().
  * 20261130 CL/MMR Codex round 26: an invoice attempt that throws with its own transaction open or failed is rolled back,
  *                 the lock is free for another session, nothing is printed and the retry invoices once.
+ * 20261130 CL/MMR Codex round 27: the depth assertion reads the global through ifset() (the real std_func.php is loaded).
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -207,7 +208,7 @@ final class bookingPaymentDbErrors extends TestCase
             $this->assertSame('', $out, "nothing in front of the JSON answer (attempt $i)");
             $this->assertSame(['status' => 'invoice_failed'], $answer);
             $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), 'the attempt\'s transaction is rolled back');
-            $this->assertSame(0, (int)($GLOBALS['db_transaktion_depth'] ?? 0), 'the transaction bookkeeping is reset');
+            $this->assertSame(0, (int)ifset($GLOBALS, 'db_transaktion_depth', 0), 'the transaction bookkeeping is reset');
             $this->assertSame('t', pg_fetch_result(pg_query($this->holder, 'SELECT pg_try_advisory_lock(841, 8)'), 0, 0), 'another session gets the order lock while this connection is still open');
             pg_query($this->holder, 'SELECT pg_advisory_unlock(841, 8)');
             $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 8 AND fakturanr = ''"), 'the partial write is dropped');

@@ -42,6 +42,7 @@
 // 20261118 CL/MMR SST-841 Codex round 22: update_booking_payment() reads the request id and status once through ifset() (std_func.php).
 // 20261130 CL/MMR SST-841 Codex round 26: a failed invoice attempt that leaves its own transaction open or failed is rolled back.
 //                 The advisory unlock runs through booking_query_quiet(), so the lock is released and nothing is printed before the JSON answer.
+// 20261130 CL/MMR SST-841 Codex round 27: the transaction depth is read as a function global, not through an inline isset() lookup.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -181,6 +182,7 @@ if (!function_exists('booking_invoice_once')) {
  * @return bool  true when the order is invoiced (now or before), false when invoicing failed.
  */
 function booking_invoice_once($orderId, $invoice) {
+	global $db_transaktion_depth; // transaktion()'s nesting count (includes/db_query.php)
 	$orderId = (int)$orderId;
 	if ($orderId <= 0) {
 		return false;
@@ -196,7 +198,7 @@ function booking_invoice_once($orderId, $invoice) {
 		$done = $order && !in_array(trim((string)$order['fakturanr']), array('', '0'), true);
 		if (!$done && $order) {
 			$stateBefore = booking_transaction_status();
-			$depthBefore = isset($GLOBALS['db_transaktion_depth']) ? $GLOBALS['db_transaktion_depth'] : 0;
+			$depthBefore = (int)$db_transaktion_depth;
 			try {
 				$done = (string)call_user_func($invoice, $orderId) === (string)$orderId;
 			} catch (Throwable $e) {
@@ -211,7 +213,7 @@ function booking_invoice_once($orderId, $invoice) {
 			if (!$done && $stateBefore !== null && $stateBefore === PGSQL_TRANSACTION_IDLE
 				&& in_array(booking_transaction_status(), array(PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR), true)) {
 				booking_query_quiet("ROLLBACK");
-				$GLOBALS['db_transaktion_depth'] = $depthBefore;
+				$db_transaktion_depth = $depthBefore;
 			}
 		}
 	} finally {
