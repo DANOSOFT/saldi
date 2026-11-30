@@ -284,6 +284,8 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
         $printed = $this->page($kladdeId, $query);
         $this->assertSame(12, self::gridRows($printed), 'the print view lists every line whatever the request carries');
         $this->assertSame(0, $printed->query("//div[starts-with(@id, 'datatable-wrapper-kass_')]//form")->length, 'no column editor in the print view');
+        $scripts = implode("\n", array_map(static fn(\DOMNode $n): string => $n->textContent, iterator_to_array($printed->query('//script'))));
+        $this->assertStringNotContainsString('scrollpos-datatable', $scripts, 'the print view neither saves nor resets the screen\'s scroll position');
 
         $this->assertSame(12, self::gridRows($this->page($kladdeId)), 'the screen is not filtered by a search sent to the print view');
     }
