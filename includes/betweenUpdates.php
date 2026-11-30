@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.11.24
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.11.30
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -55,6 +55,7 @@
 // 20261113 CDX/NTR Name the built-in role flag is_built_in and rename existing system columns before role seeding.
 // 20261118 CL/MMR SST-898 (review 4) The form and text step skips an account without the formularer or tekster table instead of failing, and writes nothing when nothing is left to change (formularFaxToMobileTekster()).
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261130 CL/MMR SST-898 Merge of master: the SST-898 form/text step stays after migrateTillAccounts(), and the SD-731 operator-panel block stays last in the file.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
