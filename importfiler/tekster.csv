@@ -7209,3 +7209,5 @@
 8489	%s er tilknyttet: %s.	%s is linked to: %s.	%s er knyttet til: %s.
 8490	Denne seddel er overført af	This slip has been transferred by	Denne seddelen er overført av
 8511	Lageret på linjen findes ikke længere. Vælg et aktivt lager i feltet Lager på linjen, og prøv igen:	The warehouse on the line no longer exists. Choose an active warehouse in the line's Inventory field and try again:	Lageret på linjen finnes ikke lenger. Velg et aktivt lager i feltet Lager på linjen, og prøv igjen:
+8530	Vælg leveringsadresse	Choose delivery address	Velg leveringsadresse
+8531	Ingen leveringsadresse	No delivery address	Ingen leveringsadresse
