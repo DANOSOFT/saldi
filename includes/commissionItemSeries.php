@@ -35,10 +35,16 @@
 //                 No caller does that today; the series is then filled on the next debitor card load.
 // 20261130 CL/MMR SD-831 Review round 8: on MySQL/MariaDB the server is asked whether a transaction is open too (a plain START TRANSACTION), since our begin would commit the caller's work.
 //                 When the server cannot tell, nothing is created. The check takes the connection, database type and transaktion() depth as parameters.
+// 20261130 CL/MMR SD-831 Review round 9: no begin/commit of our own any more. The new numbers go into a temporary table and one insert ... select copies them, so each series gets its whole block or nothing.
+//                 MariaDB's @@in_transaction and PostgreSQL's status still keep the run out of a caller's transaction. On MySQL, which cannot tell, the run joins it and keeps the lock until the request ends.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
 	define('COMMISSION_ITEM_SERIES_BLOCK', 5000);
+}
+if (!defined('COMMISSION_ITEM_SERIES_LOCK_WAIT')) {
+	// Seconds a run waits for another run's lock before it gives up (the next card load tries again).
+	define('COMMISSION_ITEM_SERIES_LOCK_WAIT', 30);
 }
 if (!defined('COMMISSION_ITEM_SERIES_MAX_JUMP')) {
 	// SD-831 review (PR #1139): a customer number further past the series' last item than this is not a kommission
@@ -79,20 +85,24 @@ if (!function_exists('commissionItemSeriesRun')) {
 	/**
 	 * Fill the kb and kn series under the lock.
 	 *
+	 * Each series is filled by one statement (commissionItemSeriesFill()), so no transaction of our own is begun.
+	 * Inside a caller's transaction nothing is done when the database can tell (PostgreSQL, MariaDB): the series is
+	 * filled on the next debitor card load. MySQL cannot tell; there the statements join a caller's transaction, if
+	 * there is one, and the lock is kept until the connection closes at the end of the request, so a second request
+	 * cannot create the same numbers before the caller's commit or rollback.
+	 *
 	 * @param int  $accountNo    The customer's account number; with $fromDebitors the highest saved debitor number.
 	 * @param bool $fromDebitors True when the number is the highest saved debitor number (the card's run): a series it
 	 *                           is out of reach for uses the highest saved customer within reach instead.
 	 * @return int Number of items created. $GLOBALS['commissionItemSeriesFailed'] is true when the lock was not taken
-	 *             within 30 seconds or an insert failed.
+	 *             within COMMISSION_ITEM_SERIES_LOCK_WAIT seconds or a statement failed.
 	 */
 	function commissionItemSeriesRun($accountNo, $fromDebitors) {
 		$GLOBALS['commissionItemSeriesFailed'] = false;
-		$connection = db_query_connection(false);
 		$dbType = isset($GLOBALS['db_type']) ? (string)$GLOBALS['db_type'] : '';
 		$depth = isset($GLOBALS['db_transaktion_depth']) ? (int)$GLOBALS['db_transaktion_depth'] : 0;
-		if (commissionItemSeriesInTransaction($connection, $dbType, $depth)) {
-			// The lock ends with this call, before the caller's commit, and until then a second run cannot see the new
-			// items and would create them again. So nothing here; the next debitor card load fills the series.
+		$state = commissionItemSeriesTransactionState(db_query_connection(false), $dbType, $depth);
+		if ($state === 'open') {
 			return 0;
 		}
 		if (!commissionItemSeriesLock()) {
@@ -101,70 +111,66 @@ if (!function_exists('commissionItemSeriesRun')) {
 		}
 		$created = 0;
 		foreach (array('kb', 'kn') as $prefix) {
-			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors);
+			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors, $dbType);
 			if ($GLOBALS['commissionItemSeriesFailed']) {
 				break;
 			}
 		}
-		commissionItemSeriesUnlock();
+		if ($state === 'idle') {
+			// Our statements are committed, so the next run sees the items
+			commissionItemSeriesUnlock();
+		}
 		return $created;
 	}
 }
 
-if (!function_exists('commissionItemSeriesInTransaction')) {
+if (!function_exists('commissionItemSeriesTransactionState')) {
 	/**
-	 * Whether a transaction is already open on the connection, or that cannot be told; either way the series is not
-	 * filled now. Our own begin would otherwise commit the caller's work (MySQL/MariaDB) or end the lock before the
-	 * caller's commit.
+	 * Whether the connection has a transaction open.
 	 *
 	 * @param PgSql\Connection|mysqli|resource|false|null $connection The connection db_modify() writes on (db_query_connection()).
 	 * @param string $dbType 'postgresql', 'mysqli' or 'mysql' ($db_type from connect.php).
 	 * @param int    $depth  transaktion()'s nesting depth ($db_transaktion_depth).
-	 * @return bool True when a transaction is open or the state is unknown.
+	 * @return string 'idle'; 'open' (also when there is no connection or only the old mysql extension, so nothing is
+	 *                done); or 'unknown' on a MySQL server, which has no way to tell (MariaDB has @@in_transaction).
 	 */
-	function commissionItemSeriesInTransaction($connection, $dbType, $depth) {
+	function commissionItemSeriesTransactionState($connection, $dbType, $depth) {
 		if ($depth > 0 || !$connection) {
-			return true;
+			return 'open';
 		}
 		if ($dbType == 'mysqli') {
-			return commissionItemSeriesMysqliInTransaction($connection);
+			return commissionItemSeriesMysqliTransactionState($connection);
 		}
 		if ($dbType == 'mysql' || !function_exists('pg_transaction_status')) {
-			// The old mysql extension (not in PHP 7+) has no way to ask
-			return true;
+			return 'open';
 		}
-		return pg_transaction_status($connection) !== PGSQL_TRANSACTION_IDLE;
+		return pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE ? 'idle' : 'open';
 	}
 }
 
-if (!function_exists('commissionItemSeriesMysqliInTransaction')) {
+if (!function_exists('commissionItemSeriesMysqliTransactionState')) {
 	/**
-	 * Ask MySQL/MariaDB whether the connection has a transaction open (also one begun with a plain START TRANSACTION).
-	 *
-	 * MariaDB has @@in_transaction. MySQL does not; there a transaction shows in information_schema.innodb_trx once
-	 * it has read or written, and one that has done neither has no work our begin could commit.
+	 * Ask MariaDB 10.3 or later whether the connection has a transaction open (also a plain START TRANSACTION).
 	 *
 	 * @param mysqli $connection
-	 * @return bool True when a transaction is open, or when neither query can be run (then nothing is created).
+	 * @return string 'idle', 'open', or 'unknown' on MySQL and older MariaDB, which have no such variable.
 	 */
-	function commissionItemSeriesMysqliInTransaction($connection) {
-		$queries = array(
-			'select @@in_transaction as open',
-			'select count(*) as open from information_schema.innodb_trx where trx_mysql_thread_id = connection_id()',
-		);
-		foreach ($queries as $qtxt) {
-			try {
-				// Straight on the connection: db_select() would report the expected error on MySQL as a fault
-				$q = @mysqli_query($connection, $qtxt);
-				$r = $q ? mysqli_fetch_assoc($q) : null;
-			} catch (Throwable $e) {
-				$r = null;
-			}
-			if ($r && isset($r['open'])) {
-				return (int)$r['open'] > 0;
-			}
+	function commissionItemSeriesMysqliTransactionState($connection) {
+		if (!preg_match('/(\d+)\.(\d+)\.\d+-MariaDB/i', (string)mysqli_get_server_info($connection), $m)
+			|| (int)$m[1] * 100 + (int)$m[2] < 1003) {
+			return 'unknown';
 		}
-		return true;
+		try {
+			// On the connection given; MariaDB 10.3+ always has the variable, so a failure here is a real one
+			$q = mysqli_query($connection, 'select @@in_transaction as open');
+			$r = $q ? mysqli_fetch_assoc($q) : null;
+		} catch (mysqli_sql_exception $e) {
+			$r = null;
+		}
+		if (!$r || !isset($r['open'])) {
+			return 'unknown';
+		}
+		return (int)$r['open'] > 0 ? 'open' : 'idle';
 	}
 }
 
@@ -215,9 +221,10 @@ if (!function_exists('commissionItemSeriesFill')) {
 	 * @param int    $accountNo    The new customer's account number, or with $fromDebitors the highest saved one.
 	 * @param bool   $fromDebitors When $accountNo is out of reach of the series, use the highest saved debitor number
 	 *                             within reach (commissionItemSeriesDebitorTop()) instead of creating nothing.
+	 * @param string $dbType       'postgresql' or 'mysqli' ($db_type), for the temporary table's syntax.
 	 * @return int Number of items created.
 	 */
-	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false) {
+	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false, $dbType = 'postgresql') {
 		if ($prefix !== 'kb' && $prefix !== 'kn') {
 			return 0;
 		}
@@ -270,86 +277,50 @@ if (!function_exists('commissionItemSeriesFill')) {
 		// The other columns are copied from the last item in the database, so the text keeps its bytes (LATIN9 too).
 		$columnList = 'varenr, beholdning' . ($columns ? ', ' . implode(', ', $columns) : '');
 		$copiedColumns = $columns ? ', t.' . implode(', t.', $columns) : '';
-		$insert = "insert into varer ($columnList) select n.varenr, 0$copiedColumns from varer t, (%s) n where t.id = '$topId'";
 		$lastNo = commissionItemSeriesLastNo($topNo, $accountNo);
-		// All or nothing: inserted batches move the series' last item, so a part block would never be finished later
-		if (!commissionItemSeriesTransaction('begin')) {
-			$GLOBALS['commissionItemSeriesFailed'] = true;
-			return 0;
-		}
-		$created = 0;
 		$itemNos = array();
 		for ($n = $topNo + 1; $n <= $lastNo; $n++) {
 			$itemNo = $prefix . $shopCode . $n;
-			if (isset($existing[strtolower($itemNo)])) {
-				continue;
-			}
-			$itemNos[] = $itemNo;
-			if (count($itemNos) == 250) {
-				if (!commissionItemSeriesInsert($insert, $itemNos, $created)) {
-					commissionItemSeriesTransaction('rollback');
-					return 0;
-				}
-				$itemNos = array();
+			if (!isset($existing[strtolower($itemNo)])) {
+				$itemNos[] = $itemNo;
 			}
 		}
-		if ($itemNos && !commissionItemSeriesInsert($insert, $itemNos, $created)) {
-			commissionItemSeriesTransaction('rollback');
+		if (!$itemNos) {
 			return 0;
 		}
-		if (!commissionItemSeriesTransaction('commit')) {
-			// The database refused the commit and has rolled the series back
+		// All or nothing: inserted items move the series' last item, so a part block would never be finished later.
+		// The numbers go into a temporary table, and one statement copies the last item for all of them.
+		// The temporary table lives until the connection closes at the end of the request; each run empties it first.
+		$table = 'commission_item_series_new';
+		$create = ($dbType == 'mysql' || $dbType == 'mysqli') ? 'create temporary table if not exists' : 'create temp table if not exists';
+		$clear = "delete from $table";
+		$ok = is_int(db_modify("$create $table (varenr varchar(25))", __FILE__ . " linje " . __LINE__, false, null, true))
+			&& is_int(db_modify($clear, __FILE__ . " linje " . __LINE__, false, null, true));
+		foreach (array_chunk($itemNos, 1000) as $chunk) {
+			if (!$ok) {
+				break;
+			}
+			$values = array();
+			foreach ($chunk as $itemNo) {
+				$values[] = "('" . db_escape_string($itemNo) . "')";
+			}
+			$ok = is_int(db_modify("insert into $table (varenr) values " . implode(', ', $values), __FILE__ . " linje " . __LINE__, false, null, true));
+		}
+		$created = 0;
+		if ($ok) {
+			$qtxt = "insert into varer ($columnList) select n.varenr, 0$copiedColumns from varer t, $table n where t.id = '$topId'";
+			$inserted = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
+			$ok = is_int($inserted);
+			$created = $ok ? $inserted : 0;
+		}
+		if (!$ok) {
+			// The statement that failed changed nothing in varer, so the next run creates the whole block
 			$GLOBALS['commissionItemSeriesFailed'] = true;
-			commissionItemSeriesTransaction('rollback');
 			return 0;
 		}
+		// Only tidying: varer is done, and the next run empties the table before it uses it
+		db_modify($clear, __FILE__ . " linje " . __LINE__, false, null, true);
 		return $created;
-	}
-}
-
-if (!function_exists('commissionItemSeriesTransaction')) {
-	/**
-	 * Begin, commit or roll back the transaction one series is filled in.
-	 *
-	 * Runs through db_modify(), not transaktion(), because transaktion() does not say whether the statement worked.
-	 * A rollback after a refused commit is harmless: the database has already ended the transaction.
-	 *
-	 * Only used outside a caller's transaction (commissionItemSeriesRun() checks commissionItemSeriesInTransaction()).
-	 *
-	 * @param string $action 'begin', 'commit' or 'rollback'.
-	 * @return bool False when the database refused the statement (db_modify returns the error text when $webservice
-	 *              is set; otherwise it ends the request and the database rolls the open transaction back).
-	 */
-	function commissionItemSeriesTransaction($action) {
-		if (!in_array($action, array('begin', 'commit', 'rollback'), true)) {
-			return false;
-		}
-		return is_int(db_modify($action, __FILE__ . " linje " . __LINE__, false, null, true));
-	}
-}
-
-if (!function_exists('commissionItemSeriesInsert')) {
-	/**
-	 * Insert one batch of items as copies of the series' last item.
-	 *
-	 * @param string   $insert   The insert ... select statement, with %s for the list of new item numbers.
-	 * @param string[] $itemNos  The new item numbers.
-	 * @param int      &$created Number of items created so far; the inserted rows are added.
-	 * @return bool False when the insert failed (db_modify returns the error text when $webservice is set); the series
-	 *              is then rolled back, the run stops and commissionItemSeriesFailed is set for the caller.
-	 */
-	function commissionItemSeriesInsert($insert, $itemNos, &$created) {
-		$selects = array();
-		foreach ($itemNos as $itemNo) {
-			$selects[] = "select '" . db_escape_string($itemNo) . "' as varenr";
-		}
-		$inserted = db_modify(sprintf($insert, implode(' union all ', $selects)), __FILE__ . " linje " . __LINE__, false, null, true);
-		if (!is_int($inserted)) {
-			$GLOBALS['commissionItemSeriesFailed'] = true;
-			return false;
-		}
-		$created += $inserted;
-		return true;
 	}
 }
 
@@ -380,7 +351,7 @@ if (!function_exists('commissionItemSeriesLock')) {
 	/**
 	 * Take the lock that keeps two requests from creating the same series at the same time.
 	 *
-	 * Both databases wait at most 30 seconds; the PostgreSQL lock is per database, and each regnskab is its own database.
+	 * Both databases wait at most COMMISSION_ITEM_SERIES_LOCK_WAIT seconds; the PostgreSQL lock is per database, and each regnskab is its own database.
 	 *
 	 * @return bool True when the lock is held.
 	 */
@@ -388,12 +359,12 @@ if (!function_exists('commissionItemSeriesLock')) {
 		global $db_type;
 		if ($db_type == 'mysql' || $db_type == 'mysqli') {
 			// GET_LOCK names are server-wide, so the database is part of the name
-			$q = db_select("SELECT GET_LOCK(CONCAT('saldi:commissionItemSeries:', MD5(DATABASE())), 30) AS locked", __FILE__ . " linje " . __LINE__);
+			$q = db_select("SELECT GET_LOCK(CONCAT('saldi:commissionItemSeries:', MD5(DATABASE())), " . (int)COMMISSION_ITEM_SERIES_LOCK_WAIT . ") AS locked", __FILE__ . " linje " . __LINE__);
 			$r = $q ? db_fetch_array($q) : null;
 			return ($r && (int)$r['locked'] === 1);
 		}
-		// pg_advisory_lock() waits without a limit, so try every 0.2 seconds for 30 seconds
-		$deadline = microtime(true) + 30;
+		// pg_advisory_lock() waits without a limit, so try every 0.2 seconds until the deadline
+		$deadline = microtime(true) + COMMISSION_ITEM_SERIES_LOCK_WAIT;
 		do {
 			$q = db_select("SELECT pg_try_advisory_lock(hashtext('saldi_commission_item_series')) AS locked", __FILE__ . " linje " . __LINE__);
 			$r = $q ? db_fetch_array($q) : null;

@@ -53,13 +53,13 @@ final class commissionItemSeries extends TestCase
         $this->assertFalse(commissionItemSeriesInReach(4999, 0));
     }
 
-    public function testNothingIsCreatedWhenTheTransactionStateIsOpenOrUnknown(): void
+    public function testNothingIsDoneWhenATransactionIsOpenOrThereIsNoWayToAsk(): void
     {
         // An open transaktion(), no connection, or the old mysql extension (no way to ask) all mean: not now
-        $this->assertTrue(commissionItemSeriesInTransaction(null, 'postgresql', 1));
-        $this->assertTrue(commissionItemSeriesInTransaction(null, 'postgresql', 0));
-        $this->assertTrue(commissionItemSeriesInTransaction(false, 'mysqli', 0));
-        $this->assertTrue(commissionItemSeriesInTransaction(new stdClass(), 'mysql', 0));
+        $this->assertSame('open', commissionItemSeriesTransactionState(null, 'postgresql', 1));
+        $this->assertSame('open', commissionItemSeriesTransactionState(null, 'postgresql', 0));
+        $this->assertSame('open', commissionItemSeriesTransactionState(false, 'mysqli', 0));
+        $this->assertSame('open', commissionItemSeriesTransactionState(new stdClass(), 'mysql', 0));
     }
 
     public function testOneRunCreatesAtMostThreeBlocksPerSeries(): void

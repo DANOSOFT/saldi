@@ -21,7 +21,9 @@ $allowed = [
 	// CI has no MySQL/MariaDB server; the test runs where SALDI_TEST_MYSQL_SOCKET points at one (SST-1017).
 	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
 	// Same: the kommission item series against a caller's open MySQL/MariaDB transaction (SD-831).
-	'CommissionItemSeriesMysqlTest',
+	'CommissionItemSeriesMysqlTest::testACallersTransactionKeepsItsOwnWork',
+	'CommissionItemSeriesMysqlTest::testASecondConnectionCannotCreateTheSameNumbers',
+	'CommissionItemSeriesMysqlTest::testTheTransactionStateComesFromTheServer',
 ];
 
 $file = $argv[1] ?? '';

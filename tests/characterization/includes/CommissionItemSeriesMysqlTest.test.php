@@ -1,13 +1,15 @@
 <?php
 // tests/characterization/includes/CommissionItemSeriesMysqlTest.test.php
 //
-// SD-831: includes/commissionItemSeries.php on MySQL/MariaDB (mysqli, InnoDB). Our own begin would commit a caller's
-// open transaction there, so the series must not be filled while the caller has one open, whether it was begun with
-// transaktion() or with a plain START TRANSACTION. CI has no MySQL/MariaDB server: the test runs where
-// SALDI_TEST_MYSQL_SOCKET points at one and is on the skip allowlist in tools/ci/check-skips.php.
+// SD-831: includes/commissionItemSeries.php on MySQL/MariaDB (mysqli, InnoDB). A caller's open transaction must keep
+// its own work: nothing of it may be committed by the series, whether it was begun with transaktion() or with a plain
+// START TRANSACTION. MariaDB can tell and the series waits for the next run; MySQL cannot, so the series joins the
+// caller's transaction and keeps its lock until the connection closes. Either way every item number exists once.
+// CI has no MySQL/MariaDB server: the tests run where SALDI_TEST_MYSQL_SOCKET points at one (optionally
+// SALDI_TEST_MYSQL_USER and SALDI_TEST_MYSQL_PASS) and are on the skip allowlist in tools/ci/check-skips.php.
 //
 // History:
-// 20261130 CL/MMR SD-831 Created. Review round 8 on PR #1139.
+// 20261130 CL/MMR SD-831 Created. Review rounds 8 and 9 on PR #1139.
 
 declare(strict_types=1);
 
@@ -28,20 +30,21 @@ final class CommissionItemSeriesMysqlTest extends TestCase
 
     private string $schema = '';
 
+    private string $socket = '';
+
     protected function setUp(): void
     {
         $socket = getenv('SALDI_TEST_MYSQL_SOCKET');
         if (!extension_loaded('mysqli') || $socket === false || $socket === '') {
             self::markTestSkipped('needs the mysqli extension and SALDI_TEST_MYSQL_SOCKET (a MySQL/MariaDB test server)');
         }
-        $user = getenv('SALDI_TEST_MYSQL_USER') ?: 'root';
-        $password = getenv('SALDI_TEST_MYSQL_PASS') ?: '';
+        $this->socket = $socket;
         $this->schema = 'saldi_sd831_test_' . getmypid();
-        $admin = new mysqli('localhost', $user, $password, '', 0, $socket);
+        $admin = $this->connect('');
         $admin->query("CREATE DATABASE {$this->schema} CHARACTER SET utf8mb4");
         $admin->close();
-        $this->caller = new mysqli('localhost', $user, $password, $this->schema, 0, $socket);
-        $this->observer = new mysqli('localhost', $user, $password, $this->schema, 0, $socket);
+        $this->caller = $this->connect($this->schema);
+        $this->observer = $this->connect($this->schema);
         // A transaction left open by a regression must fail the test, not hang it on a lock
         $this->observer->query('SET SESSION lock_wait_timeout = 5, innodb_lock_wait_timeout = 5');
 
@@ -57,8 +60,11 @@ final class CommissionItemSeriesMysqlTest extends TestCase
         $GLOBALS['webservice'] = true;
         $_SERVER['REQUEST_URI'] = $_SERVER['REQUEST_URI'] ?? '/debitor/commissionItemSeries.php';
         $_SERVER['REMOTE_ADDR'] = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        // A second connection waits 2 seconds for the lock, not 30
+        define('COMMISSION_ITEM_SERIES_LOCK_WAIT', 2);
         require_once __DIR__ . '/../../../includes/db_query.php';
         require_once __DIR__ . '/../../../includes/commissionItemSeries.php';
+        $this->createTables();
     }
 
     protected function tearDown(): void
@@ -71,6 +77,18 @@ final class CommissionItemSeriesMysqlTest extends TestCase
             $this->observer->query("DROP DATABASE IF EXISTS {$this->schema}");
             $this->observer->close();
         }
+    }
+
+    private function connect(string $schema): mysqli
+    {
+        $user = getenv('SALDI_TEST_MYSQL_USER') ?: 'root';
+        $password = getenv('SALDI_TEST_MYSQL_PASS') ?: '';
+        return new mysqli('localhost', $user, $password, $schema, 0, $this->socket);
+    }
+
+    private function isMariaDb(): bool
+    {
+        return stripos($this->observer->server_info, 'MariaDB') !== false;
     }
 
     /** Both series end at 4999 and customer 4999 is saved, so a run creates 5000-9999 of each; edits is the caller's own table. */
@@ -97,9 +115,10 @@ final class CommissionItemSeriesMysqlTest extends TestCase
         return array_map('intval', $row);
     }
 
-    /** Runs the card's call with db_modify()'s printed error text captured. */
-    private function runForDebitors(): int
+    /** Runs the card's call on $connection with db_modify()'s printed error text captured. */
+    private function runOn(mysqli $connection): int
     {
+        $GLOBALS['connection'] = $connection;
         ob_start();
         try {
             return commissionItemSeriesEnsureForDebitors();
@@ -108,12 +127,16 @@ final class CommissionItemSeriesMysqlTest extends TestCase
         }
     }
 
-    public function testNothingIsCreatedWhileTheCallerHasATransactionOpen(): void
+    public function testACallersTransactionKeepsItsOwnWork(): void
     {
         foreach (array('raw', 'transaktion') as $begin) {
             foreach (array('rollback', 'commit') as $end) {
                 $case = "$begin + $end";
+                // A fresh caller connection each time, so a lock kept by the previous case is gone (MySQL)
+                $this->caller->close();
+                $this->caller = $this->connect($this->schema);
                 $this->createTables();
+                $GLOBALS['connection'] = $this->caller;
                 if ($begin === 'transaktion') {
                     transaktion('begin');
                 } else {
@@ -121,9 +144,11 @@ final class CommissionItemSeriesMysqlTest extends TestCase
                 }
                 $this->caller->query("INSERT INTO edits VALUES ('caller')");
 
-                self::assertSame(0, $this->runForDebitors(), $case);
+                $inside = $this->runOn($this->caller);
                 self::assertFalse($GLOBALS['commissionItemSeriesFailed'], $case);
-                // The caller's write is still its own, and no items were made
+                // MariaDB (and transaktion()) wait for the next run; MySQL joins the caller's transaction
+                self::assertSame(($begin === 'raw' && !$this->isMariaDb()) ? 10000 : 0, $inside, $case);
+                // Nothing of the caller's transaction is visible before it ends
                 self::assertSame(array(0, 2, 0), $this->observed(), $case);
 
                 if ($begin === 'transaktion') {
@@ -131,25 +156,51 @@ final class CommissionItemSeriesMysqlTest extends TestCase
                 } else {
                     $this->caller->query(strtoupper($end));
                 }
-                self::assertSame(array($end === 'commit' ? 1 : 0, 2, 0), $this->observed(), $case);
+                $kept = ($end === 'commit') ? $inside : 0;
+                self::assertSame(array($end === 'commit' ? 1 : 0, 2 + $kept, 0), $this->observed(), $case);
 
-                // The next run outside the transaction creates the block once
-                self::assertSame(10000, $this->runForDebitors(), $case);
+                // The next run outside the transaction finishes the block, once
+                self::assertSame(10000 - $kept, $this->runOn($this->caller), $case);
                 self::assertSame(array($end === 'commit' ? 1 : 0, 10002, 0), $this->observed(), $case);
-                self::assertSame(0, $this->runForDebitors(), $case);
+                self::assertSame(0, $this->runOn($this->caller), $case);
             }
         }
     }
 
-    public function testTheTransactionCheckAsksTheServer(): void
+    /** A second request while the caller's transaction is open: every number is created once, whoever creates it. */
+    public function testASecondConnectionCannotCreateTheSameNumbers(): void
     {
-        $this->createTables();
-        self::assertFalse(commissionItemSeriesInTransaction($this->caller, 'mysqli', 0));
+        $other = $this->connect($this->schema);
+        try {
+            $this->caller->query('START TRANSACTION');
+            $this->caller->query("INSERT INTO edits VALUES ('caller')");
+            $byCaller = $this->runOn($this->caller);
+            // On MySQL the caller holds the lock until its connection closes, so the other request gives up after 2 s
+            $byOther = $this->runOn($other);
+            self::assertSame(10000, $byCaller + $byOther);
+            $this->caller->query('COMMIT');
+            $this->caller->close();
+            $this->caller = null;
+            self::assertSame(array(1, 10002, 0), $this->observed());
+            self::assertSame(0, $this->runOn($other));
+            self::assertSame(array(1, 10002, 0), $this->observed());
+        } finally {
+            $other->close();
+            if ($this->caller === null) {
+                $this->caller = $this->connect($this->schema);
+            }
+        }
+    }
+
+    public function testTheTransactionStateComesFromTheServer(): void
+    {
+        $expected = $this->isMariaDb() ? array('idle', 'open') : array('unknown', 'unknown');
+        self::assertSame($expected[0], commissionItemSeriesTransactionState($this->caller, 'mysqli', 0));
         $this->caller->query('START TRANSACTION');
         $this->caller->query("INSERT INTO edits VALUES ('caller')");
-        self::assertTrue(commissionItemSeriesInTransaction($this->caller, 'mysqli', 0));
+        self::assertSame($expected[1], commissionItemSeriesTransactionState($this->caller, 'mysqli', 0));
         $this->caller->query('ROLLBACK');
-        self::assertFalse(commissionItemSeriesInTransaction($this->caller, 'mysqli', 0));
-        self::assertTrue(commissionItemSeriesInTransaction($this->caller, 'mysqli', 1));
+        self::assertSame($expected[0], commissionItemSeriesTransactionState($this->caller, 'mysqli', 0));
+        self::assertSame('open', commissionItemSeriesTransactionState($this->caller, 'mysqli', 1));
     }
 }
