@@ -27,6 +27,7 @@
 // 20261130 CL/MMR MB-80 (review): a mixed-rate EUR invoice whose lines have no VAT account; a ledger-only rounding on an øre account that is not kontotype D posts as before, a control difference on it is refused before writing.
 // 20261130 CL/MMR MB-80 (CodeRabbit): lines billed at 0% and 50%; a VAT-only group on an account without a VAT code is refused before writing; the project code keeps its LATIN9 bytes.
 // 20261130 CL/MMR MB-80 (Codex round 11): 50 lines billed at 0% do not let a real VAT difference into the allocation.
+// 20261130 CL/MMR MB-80 (Codex round 12): nor do 50 fully billed lines at VAT rate 0 (read as '0.000'); the 0.25 difference goes to the currency account.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1055,6 +1056,45 @@ final class SalesPostingPrecisionTest extends TestCase
             CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrer SET valutakurs = 745 WHERE id = $1', [$id]);
             $out = $this->runInvoiceChild('preflight', $id);
             $this->assertNull($out['preflight']['vatAllocations'], "allocation declined with $unbilled unbilled lines");
+        }
+    }
+
+    /**
+     * Codex round 12: the same real 0.25 EUR difference (net 100.00, stated VAT 25.25, one line at 25%) with 50
+     * fully billed lines at VAT rate 0 (+1.00 / -1.00 in pairs, momsfri blank, the rate read back as '0.000') on the
+     * same accounts. They carry no VAT, so they do not widen the tolerance: the allocation is declined and the
+     * invoice posts as without them, with 1.86 on the currency difference account (on 3054529bc all 188.11 went onto 7680).
+     * Posted directly (the REST send), as momsupdat() in the order page path would rewrite the single-rate header VAT.
+     */
+    public function test_zero_rate_lines_do_not_let_a_real_vat_difference_into_the_allocation(): void
+    {
+        foreach ([0, 50] as $zeroRate) {
+            $lines = [self::line(self::REVENUE, self::VAT25, 25, 100)];
+            for ($n = 0; $n < $zeroRate; $n++) {
+                $lines[] = self::line(self::REVENUE, self::VAT25, 0, ($n % 2) ? -1 : 1);
+            }
+            $id = $this->createOrder('EUR', 'DO', $lines, 100, 25.25);
+            CharacterizationEnv::rows(
+                self::$tenant,
+                "UPDATE ordrer SET status = 2, valutakurs = 745, fakturadate = ordredate, fakturanr = (90000 + id)::text WHERE id = $1",
+                [$id]
+            );
+            CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrelinjer SET leveret = antal, leveres = 0 WHERE ordre_id = $1', [$id]);
+            $out = $this->runInvoiceChild('preflight', $id);
+            $this->assertNull($out['preflight']['vatAllocations'], "allocation declined with $zeroRate zero-rate lines");
+            $this->assertSame(1, $out['preflight']['postingLines']['groups'][1][1][1]['vatLines']);
+            $this->assertEqualsWithDelta(1.86, (float)$out['preflight']['rounding'], 0.001);
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+            $this->assertSame('OK', $result['out']['bogfor']);
+            $this->assertSame('4', $result['status']);
+            $this->assertSame(1, $result['openItems']);
+            $rows = $result['rows'];
+            $this->assertSame(self::rows(
+                [self::DEBTOR, '933.11', '0.00'],
+                [self::REVENUE, '0.00', '745.00'],
+                [(string)self::VAT25, '0.00', '186.25'],
+                [self::CURRENCY_DIFF, '0.00', '1.86']
+            ), $rows, "$zeroRate zero-rate lines");
         }
     }
 }

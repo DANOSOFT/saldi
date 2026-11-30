@@ -11,6 +11,7 @@
 //                 The tolerance is the most that per-line rounding of the header VAT can give.
 // 20261130 CL/MMR MB-80 (CodeRabbit): VAT on the billed part of a line (procent); no øre is allocated across zero.
 // 20261130 CL/MMR MB-80 (Codex round 11): lines billed at 0% or priced 0 do not widen the tolerance.
+// 20261130 CL/MMR MB-80 (Codex round 12): nor do lines with a zero VAT rate read as '0.000'.
 
 declare(strict_types=1);
 
@@ -241,6 +242,17 @@ final class salesPostingVat extends TestCase
 
         $groups = salesPostingGroupLines([$billed, self::line(1010, 7680, 0.001)]);
         self::assertSame(2, $groups[1]['vatLines'], 'a tiny billed amount still counts');
+
+        // Codex round 12: PostgreSQL returns a zero rate as '0.000' (true in PHP) with momsfri blank
+        $zeroRate = [];
+        for ($n = 0; $n < 25; $n++) {
+            $zeroRate[] = self::line(1010, 7680, 1, 25, 1, ['momssats' => '0.000', 'momsfri' => '']);
+            $zeroRate[] = self::line(1010, 7680, -1, 25, 1, ['momssats' => '0.000', 'momsfri' => '']);
+        }
+        $groups = salesPostingGroupLines(array_merge([$billed], $zeroRate));
+        self::assertSame(1, $groups[1]['vatLines'], 'a zero rate read as 0.000 carries no VAT');
+        self::assertEqualsWithDelta(25, $groups[1]['linjemoms'], 0.000001);
+        self::assertNull(salesPostingVatAllocations([1 => $groups], 25.25, 745));
     }
 
     public function testAllocateCentsKeepsTheTotal(): void

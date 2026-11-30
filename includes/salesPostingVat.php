@@ -35,6 +35,7 @@
 //                 salesPostingLoadGroups() quotes the project code without db_escape_string()'s Windows-1252 conversion, so a LATIN9 project code matches as before.
 //                 salesPostingAllocateCents() never moves an amount across zero.
 // 20261130 CL/MMR MB-80 (Codex round 11): only a line with a non-zero billed amount counts towards the VAT rounding tolerance.
+// 20261130 CL/MMR MB-80 (Codex round 12): the VAT rate is compared as a number, so a zero rate read as '0.000' carries no VAT and does not count either.
 
 require_once __DIR__ . '/std_func.php';
 
@@ -129,7 +130,8 @@ if (!function_exists('salesPostingGroupLines')) {
 			}
 			$billed = ($r['procent'] || $r['procent'] != '');
 			$net = $billed ? $linjesum * $r['procent'] / 100 : $linjesum;
-			$hasVat = ($r['momssats'] && !$r['momsfri']);
+			# the rate is compared as a number: PostgreSQL returns a zero rate as '0.000', which PHP takes as true
+			$hasVat = ((float)$r['momssats'] != 0 && !$r['momsfri']);
 			# the VAT on the billed part of the line, as momsupdat() and the order page compute ordrer.moms; a line
 			# billed at 100% keeps the full line sum, so its VAT is computed exactly as before
 			$vatBase = ($billed && $r['procent'] != 100) ? $net : $linjesum;
