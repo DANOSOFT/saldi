@@ -63,6 +63,7 @@
 // 20261108 CL/ASR css/saldi-theme.css linked as ?v=8, css/saldi-kit.css and css/unified-components.css as ?v=20261108: the page ground is Saldi's classic page colour #eeeef0, the panels and fields stay white (owner, 8 Nov 2026).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261130 CL/MMR SST-1052 settings_section_save(): an FTP field with a control character shows text 5211, also when it is only that character (secret) or otherwise equals the stored value.
+//                 The FTP test reports a stored folder the voucher transfers refuse (ftp=folder, text 5211 with the folder labels).
 /**
  * Injected by ../includes/connect.php and ../includes/online.php, included below:
  * @var int    $sprog_id
@@ -551,7 +552,14 @@ function settings_section_view(string $sectionId, array $section, array $defs, a
 		unset($_SESSION['settings_newkey']);
 	}
 	if (isset($_GET['ftp'])) {
-		$flash[] = ($_GET['ftp'] === 'ok') ? array('ok', st_txt(6212)) : array('err', st_txt(6213));
+		if ($_GET['ftp'] === 'ok') {
+			$flash[] = array('ok', st_txt(6212));
+		} elseif ($_GET['ftp'] === 'folder') {
+			// SST-1052: a stored folder holds a character the voucher transfers refuse; named by the two folder labels.
+			$flash[] = array('err', st_txt(5211) . ': ' . st_txt(1350) . ' / ' . st_txt(1351));
+		} else {
+			$flash[] = array('err', st_txt(6213));
+		}
 	}
 	if (isset($_GET['qr'])) {
 		$flash[] = array('ok', sprintf(st_txt(6133), (int) $_GET['qr']));

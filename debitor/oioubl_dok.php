@@ -31,7 +31,7 @@ $s_id=session_id();
 //
 #$testdok="Tester"; # Skal slettes naar test er faerdig
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-// 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpRun() (no shell).
+// 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); one alert per outcome.
 $css="../css/standard.css";
 
 #$form=array();
@@ -104,17 +104,19 @@ if ($r['box8']) {
 	list($oiourl,$oiobruger,$oiokode)=explode(chr(9),$r['box8']);
 	if ($oiourl&&$oiobruger&&$oiokode) {
 		require_once(__DIR__ . '/../includes/ncftpFunc.php');
-		// The XML file stays in temp, so "sent" also needs this request's put to have worked.
-		$sent = ncftpRun($oiourl, $oiobruger, $oiokode, array("set confirm-close no", "put $printfilnavn", "bye"), "../temp/$db", "oioftplog");
-		ncftpRun($oiourl, $oiobruger, $oiokode, array("get $printfilnavn", "bye"), "../temp/$db", "oioftplog", true);
+		// Sent and checked by downloading it again into a fresh folder (ncftpPutVerified()); the local XML is kept.
+		$sent = ncftpPutVerified($oiourl, $oiobruger, $oiokode, array("set confirm-close no"), array(), "../temp/$db", $printfilnavn, $printfilnavn, "oioftplog");
 		$langt_filnavn="../temp/$db/".$printfilnavn;
+		// One message per outcome (the credential hint used to follow every send, also a successful one).
 		if ($sent && file_exists($langt_filnavn)) {
 			$printfilnavn=db_escape_string($printfilnavn);
 			print "<BODY onLoad=\"javascript:alert('$printfilnavn er afsendt')\">";
 		} else {
-			print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet')\">";
+			print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
 		}
-	} print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
+	} else {
+		print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
+	}
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=$returside\">";
 
 } else {

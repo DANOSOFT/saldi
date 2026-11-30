@@ -160,10 +160,33 @@ final class ncftpFunc extends TestCase
     {
         $this->assertTrue(ncftpCanRun('h', 'u', 'p', array('cd bilag', 'bye')));
         $this->assertTrue(ncftpCanRun('h', 'u;x', 'p`x`', array('cd a b', 'bye')));
+        $this->assertFalse(ncftpCanRun('h', 'u', 'p', array('cd a;b', 'bye')));
         $this->assertFalse(ncftpCanRun('h', 'u', 'p', array("cd bilag\t", 'bye')));
         $this->assertFalse(ncftpCanRun("h\n", 'u', 'p', array('bye')));
         $this->assertFalse(ncftpCanRun('h', 'u', 'p', false));
         $this->assertFalse($this->stubRan());
+    }
+
+    /**
+     * ncftp's command parser ends a command at ";", so folder and file names on a command line must not contain it.
+     * Other characters stay ordinary text.
+     */
+    public function testCommandLinesRefuseSemicolonOnly(): void
+    {
+        foreach (array('cd bilag;x', 'cd bilag ; x', 'put a;b', ';') as $line) {
+            $this->assertFalse(ncftpCanRun('h', 'u', 'p', array($line, 'bye')), $line);
+            $this->assertFalse(ncftpRun('h', 'u', 'p', array($line, 'bye'), $this->work, 'ftplog'), $line);
+        }
+        $this->assertFalse($this->stubRan());
+        foreach (array('set confirm-close no', 'put kreditor.csv kreditor.csv', ' delete afdelinger.csv', 'cd Bilag 2026', 'cd Arkiv+2026',
+            'cd Salg & Marketing', 'cd a!b', 'cd (2026)', 'cd a,b=c@d:e%f#g', "cd bilag\xc3\xa6", "cd bilag\xe6") as $line) {
+            $this->assertTrue(ncftpCanRun('h', 'u', 'p', array($line, 'bye')), $line);
+        }
+        $this->assertTrue(ftpCommandValueIsSafe('Arkiv+2026'));
+        $this->assertFalse(ftpCommandValueIsSafe('bilag;x'));
+        $this->assertFalse(ftpCommandValueIsSafe("bilag\nx"));
+        // Server, user and password are in the URL argument, not on a command line.
+        $this->assertTrue(ncftpCanRun('h', 'u;x', 'p;!$`x`', array('bye')));
     }
 
     public function testMissingWorkFolderRunsNothing(): void

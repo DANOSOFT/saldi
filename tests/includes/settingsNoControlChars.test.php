@@ -81,6 +81,18 @@ final class settingsNoControlChars extends TestCase
         $this->assertStringContainsString("|| st_refuses_control_chars(\$def, \$posted[\$key])) {", $source);
     }
 
+    public function testFolderFieldsAlsoRefuseSemicolonButKeepOtherCharacters(): void
+    {
+        $folder = array('type' => 'text', 'validate' => array('ftp_folder'), 'maxlength' => 0, 'ensure_suffix' => '');
+        $this->assertSame(5211, st_posted_to_raw($folder, 'bilag;x', array())['error']);
+        $this->assertSame(5211, st_posted_to_raw($folder, "bilag\nx", array())['error']);
+        foreach (array('bilag', 'Arkiv+2026', 'Salg & Marketing', 'Bilag 2026', 'a!b') as $value) {
+            $this->assertSame(array('raw' => $value, 'error' => null), st_posted_to_raw($folder, $value, array()), $value);
+        }
+        // The server and the user travel in the URL argument, where ";" is ordinary text.
+        $this->assertNull(st_posted_to_raw($this->ftpServerDef(), 'ftp.example.test;x', array())['error']);
+    }
+
     public function testOtherTextFieldsAreNotChecked(): void
     {
         $def = array('type' => 'text', 'validate' => null, 'maxlength' => 0, 'ensure_suffix' => '');
@@ -90,9 +102,10 @@ final class settingsNoControlChars extends TestCase
     public function testTheFtpFieldsUseTheCheck(): void
     {
         $source = (string) file_get_contents(__DIR__ . '/../../systemdata/settingsDefinitions.php');
-        foreach (array('ftp_server' => 'box1', 'ftp_user' => 'box2', 'ftp_password' => 'box3', 'ftp_folder_vouchers' => 'box4', 'ftp_folder_documents' => 'box5') as $key => $box) {
+        foreach (array('ftp_server' => array('box1', 'no_control_chars'), 'ftp_user' => array('box2', 'no_control_chars'), 'ftp_password' => array('box3', 'no_control_chars'),
+            'ftp_folder_vouchers' => array('box4', 'ftp_folder'), 'ftp_folder_documents' => array('box5', 'ftp_folder')) as $key => list($box, $rule)) {
             $this->assertMatchesRegularExpression(
-                "/'finance\\.document_storage\\.$key' => array\\(.*?'$box', '(raw|urlencode)'.*?'validate' => array\\('no_control_chars'\\)/s",
+                "/'finance\\.document_storage\\.$key' => array\\(.*?'$box', '(raw|urlencode)'.*?'validate' => array\\('$rule'\\)/s",
                 $source,
                 $key
             );

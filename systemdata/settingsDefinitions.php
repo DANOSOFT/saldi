@@ -79,7 +79,7 @@
 // The registry is also read without a database connection (tools/check_settings_registry.php): the same cast
 // as includes/db_query.php's db_cast(), so the definitions load either way.
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
-// 20261130 CL/MMR SST-1052 Finans › Bilagsopbevaring: FTP server, user, password and folders are refused with a line break or other control character.
+// 20261130 CL/MMR SST-1052 Finans › Bilagsopbevaring: FTP server, user, password and folders are refused with a line break or other control character (folders also with ";").
 if (!function_exists('db_cast')) {
 	function db_cast($expr, $type) {
 		global $db_type;
@@ -1371,11 +1371,11 @@ if (!function_exists('getSettingsSections')) {
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'adgangskode', 'password')),
 			'finance.document_storage.ftp_folder_vouchers' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1350, 'help' => 6218, 'default' => 'bilag',
-				'storage' => array('grupper', 'bilag', 1, 'box4', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('no_control_chars'),
+				'storage' => array('grupper', 'bilag', 1, 'box4', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('ftp_folder'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'mappe', 'folder', 'bilag')),
 			'finance.document_storage.ftp_folder_documents' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1351, 'help' => 6218, 'default' => 'dokumenter',
-				'storage' => array('grupper', 'bilag', 1, 'box5', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('no_control_chars'),
+				'storage' => array('grupper', 'bilag', 1, 'box5', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('ftp_folder'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'mappe', 'folder', 'dokumenter')),
 			'finance.document_storage.ftp_test' => array('sub' => 'ftp', 'type' => 'action', 'label' => 6208, 'help' => 6209,

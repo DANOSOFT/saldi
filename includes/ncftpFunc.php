@@ -18,7 +18,7 @@
 // Copyright (c) 2026-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261130 CL/MMR SST-1052 New file. ncftpRun() runs ncftp with the stored FTP settings without a shell, and ftpValueIsSafe() refuses values that would add lines to the ncftp commands.
-//                 ncftpCanRun() lets a caller check the values before it moves local files.
+//                 ncftpCanRun() lets a caller check the values before it moves local files; ftpCommandValueIsSafe() also refuses ";" in folder and file names.
 //                 ncftpPutVerified() uploads a file and checks it by downloading it again into a fresh folder.
 
 if (!function_exists('ftpValueIsSafe')) {
@@ -34,9 +34,26 @@ if (!function_exists('ftpValueIsSafe')) {
 	}
 }
 
+if (!function_exists('ftpCommandValueIsSafe')) {
+	/**
+	 * Tells whether a value may be part of an ncftp command line (a folder or file name): it holds no control
+	 * character and no ";", which ncftp's command parser reads as the end of a command. Nothing else is checked;
+	 * how ncftp reads other characters (for example quotes) is unchanged from the old command files.
+	 *
+	 * @param mixed $value
+	 * @return bool
+	 */
+	function ftpCommandValueIsSafe($value) {
+		return ftpValueIsSafe($value) && strpos((string) $value, ';') === false;
+	}
+}
+
 if (!function_exists('ncftpCanRun')) {
 	/**
 	 * Tells whether ncftpRun() would start ncftp with these values, so a caller can check before it moves local files.
+	 * Server, user and password travel in the URL argument and only need to be free of control characters.
+	 * Each command line is read by ncftp's own command parser, which ends a command at ";", so a command line
+	 * must pass ftpCommandValueIsSafe().
 	 *
 	 * @param mixed $host
 	 * @param mixed $user
@@ -50,6 +67,11 @@ if (!function_exists('ncftpCanRun')) {
 		}
 		foreach (array_merge(array($host, $user, $pass), $commands) as $value) {
 			if (!ftpValueIsSafe($value)) {
+				return false;
+			}
+		}
+		foreach ($commands as $command) {
+			if (!ftpCommandValueIsSafe($command)) {
 				return false;
 			}
 		}

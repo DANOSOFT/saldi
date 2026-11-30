@@ -45,7 +45,7 @@
 // 20261110 CL/SZ SST-879 Quoted the firmanavn key in the stamdata sync update; the bare constant was a fatal error on PHP 8 (white screen).
 //                The sync checkboxes are now read by form row ($x), not by found-order count ($y), so an order dropped from the list no longer shifts them onto the wrong order.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-// 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpRun() (no shell).
+// 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); the XML is only removed after a verified transfer.
 print "<script>
 	function fokuser(that, fgcolor, bgcolor){
 	that.style.color = fgcolor;
@@ -344,10 +344,8 @@ if ($_GET['ordreliste']) {
 							list($oiourl,$oiobruger,$oiokode)=explode(chr(9),$r['box8']);
 							if ($oiourl&&$oiobruger&&$oiokode) {
 								require_once(__DIR__ . '/../includes/ncftpFunc.php');
-								ncftpRun($oiourl, $oiobruger, $oiokode, array("set confirm-close no", "put $printfilnavn", "bye"), "../temp/$db", "oioftplog.$ordreliste[$x]");
-								unlink("../temp/$db/$printfilnavn"); 
-								ncftpRun($oiourl, $oiobruger, $oiokode, array("set confirm-close no", "get $printfilnavn", "bye"), "../temp/$db", "oioftplog.$ordreliste[$x]", true);
-								if (file_exists("../temp/$db/$printfilnavn")) {
+								// Sent and checked by downloading it again (ncftpPutVerified()); the XML is only removed after that check.
+								if (ncftpPutVerified($oiourl, $oiobruger, $oiokode, array("set confirm-close no"), array("set confirm-close no"), "../temp/$db", $printfilnavn, $printfilnavn, "oioftplog.$ordreliste[$x]")) {
 									unlink("../temp/$db/$printfilnavn"); 
 #cho 'unlink(\"../temp/$db/$printfilnavn\")';
 									print "<tr><td>$printfilnavn overført til $oiourl</td></tr>";
