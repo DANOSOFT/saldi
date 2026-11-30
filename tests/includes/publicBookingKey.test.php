@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 //                 New cases: an empty or broken oldest secret row, and two first bookings storing a secret at the same time.
 // 20261130 CL/MMR SST-1045 Codex round 2: creating the secret takes the lock first; a request that waited for it reuses the stored secret.
 //                 Only broken rows: the oldest is repaired instead of a new row added. The session test starts its session without @.
+// 20261130 CL/MMR SST-1045 Codex round 3: MySQL GET_LOCK() success (1), timeout (0) and error (NULL); no write without the lock.
 
 /**
  * Stubbed tables for the separate test process: settings (the secret) and rentalperiod (id => cust_id).
@@ -27,6 +28,8 @@ final class PublicBookingKeyFakeDb
     public static string $racingSecret = '';
     /** @var string[] Lock statements in the order they ran. */
     public static array $locks = [];
+    /** What MySQL's GET_LOCK() answers: '1', '0' (timeout) or null (error). */
+    public static ?string $mysqlLock = '1';
 }
 
 #[RunTestsInSeparateProcesses]
@@ -40,6 +43,14 @@ final class publicBookingKey extends TestCase
                 if (preg_match('/FROM rentalperiod WHERE id = (\d+)/', $qtxt, $m)) {
                     $id = (int)$m[1];
                     return new ArrayIterator(isset(PublicBookingKeyFakeDb::$bookings[$id]) ? [['cust_id' => PublicBookingKeyFakeDb::$bookings[$id]]] : []);
+                }
+                if (preg_match('/^SELECT GET_LOCK\((.+), 30\) AS locked$/', $qtxt, $m)) {
+                    PublicBookingKeyFakeDb::$locks[] = 'GET_LOCK(' . $m[1];
+                    return new ArrayIterator([['locked' => PublicBookingKeyFakeDb::$mysqlLock]]);
+                }
+                if (preg_match('/^SELECT RELEASE_LOCK\((.+)\)$/', $qtxt, $m)) {
+                    PublicBookingKeyFakeDb::$locks[] = 'RELEASE_LOCK(' . $m[1];
+                    return new ArrayIterator([[1]]);
                 }
                 if (preg_match('/pg_advisory(_xact)?_(un)?lock\(/', $qtxt, $m)) {
                     PublicBookingKeyFakeDb::$locks[] = $m[0];
@@ -86,7 +97,9 @@ final class publicBookingKey extends TestCase
         PublicBookingKeyFakeDb::$inserts = 0;
         PublicBookingKeyFakeDb::$racingSecret = '';
         PublicBookingKeyFakeDb::$locks = [];
+        PublicBookingKeyFakeDb::$mysqlLock = '1';
         unset($GLOBALS['db_transaktion_depth']);
+        $GLOBALS['db_type'] = 'postgresql';
     }
 
     public function testKeyFitsOnlyItsOwnBooking(): void
@@ -175,6 +188,46 @@ final class publicBookingKey extends TestCase
         $this->assertSame(1, PublicBookingKeyFakeDb::$inserts);
         $this->assertSame(['pg_advisory_xact_lock('], PublicBookingKeyFakeDb::$locks, 'the commit releases the lock, not an unlock call');
         $this->assertTrue(public_booking_key_valid(7, $key));
+    }
+
+    public function testMySqlWritesOnlyWithTheLock(): void
+    {
+        $GLOBALS['db_type'] = 'mysqli';
+        $key = public_booking_key(7);
+        $this->assertSame(1, PublicBookingKeyFakeDb::$inserts);
+        $this->assertTrue(public_booking_key_valid(7, $key));
+        $name = "CONCAT('saldi:publicBookingKeySecret:', MD5(DATABASE()))";
+        $this->assertSame(['GET_LOCK(' . $name, 'RELEASE_LOCK(' . $name], PublicBookingKeyFakeDb::$locks, 'the lock name holds the account database');
+    }
+
+    public function testMySqlLockTimeoutWritesNothing(): void
+    {
+        $GLOBALS['db_type'] = 'mysqli';
+        PublicBookingKeyFakeDb::$mysqlLock = '0';
+        $this->assertSame('', public_booking_key(7));
+        $this->assertSame(0, PublicBookingKeyFakeDb::$inserts);
+        $this->assertSame([], PublicBookingKeyFakeDb::$settings);
+        $this->assertCount(1, PublicBookingKeyFakeDb::$locks, 'no RELEASE_LOCK for a lock this request does not hold');
+        $this->assertFalse(public_booking_key_valid(7, str_repeat('0', 64)));
+    }
+
+    public function testMySqlLockErrorWritesNothing(): void
+    {
+        $GLOBALS['db_type'] = 'mysql';
+        PublicBookingKeyFakeDb::$mysqlLock = null;
+        PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => ''];
+        $this->assertSame('', public_booking_key(7));
+        $this->assertSame(0, PublicBookingKeyFakeDb::$inserts);
+        $this->assertSame('', PublicBookingKeyFakeDb::$settings[0]['var_value'], 'the broken row is not repaired without the lock');
+    }
+
+    public function testMySqlLockIsKeptInsideATransaction(): void
+    {
+        $GLOBALS['db_type'] = 'mysqli';
+        $GLOBALS['db_transaktion_depth'] = 1;
+        public_booking_key(7);
+        $this->assertSame(1, PublicBookingKeyFakeDb::$inserts);
+        $this->assertCount(1, PublicBookingKeyFakeDb::$locks, 'released when the connection closes, after the commit');
     }
 
     public function testNoLockWhenTheSecretExists(): void

@@ -29,6 +29,7 @@
 // 20261130 CL/MMR SST-1045 Codex round 1: the oldest valid secret is used, so an empty or broken row no longer blocks the keys.
 //                 std_func.php (ifset()) is loaded here.
 // 20261130 CL/MMR SST-1045 Codex round 2: the secret is created under a lock per account, so two first bookings can never use two secrets.
+// 20261130 CL/MMR SST-1045 Codex round 3: MySQL only writes when GET_LOCK() returned 1; the lock name holds the account database.
 //
 
 include_once(__DIR__ . '/std_func.php');
@@ -38,11 +39,14 @@ if (!function_exists('public_booking_key_secret')) {
  * The account's secret for booking keys, created on first use. It is stored in the account's own settings table
  * (var_grp 'rental', var_name 'publicBookingKeySecret') and is never sent to a browser.
  * The oldest valid row (64 hex characters) is used; empty or broken rows are skipped.
- * Creating it runs under a lock per account database (pg_advisory_lock; GET_LOCK on MySQL): a request that waited for
- * the lock reads the secret the first one stored and does not store its own. Inside an open transaction the lock is
- * pg_advisory_xact_lock, which is held until the commit makes the new row visible to the others.
+ * Creating it runs under a lock per account database: a request that waited for the lock reads the secret the first
+ * one stored and does not store its own.
+ * - PostgreSQL: pg_advisory_lock (advisory locks are per database); inside an open transaction pg_advisory_xact_lock,
+ *   held until the commit makes the new row visible to the others.
+ * - MySQL: GET_LOCK() on a name with the account database. Nothing is written unless it returned 1; then no secret
+ *   and no keys are issued in this request. Inside an open transaction the lock is kept until the connection closes.
  *
- * @return string 64 hex characters.
+ * @return string 64 hex characters, or '' when no secret could be stored.
  */
 function public_booking_key_secret() {
 	global $db_type;
@@ -53,7 +57,12 @@ function public_booking_key_secret() {
 		$mysql = ($db_type == 'mysql' || $db_type == 'mysqli');
 		$inTransaction = !empty($GLOBALS['db_transaktion_depth']);
 		if ($mysql) {
-			db_select("SELECT GET_LOCK('saldi:publicBookingKeySecret', 30)", __FILE__ . " linje " . __LINE__);
+			$lockName = "CONCAT('saldi:publicBookingKeySecret:', MD5(DATABASE()))";
+			$r = db_fetch_array(db_select("SELECT GET_LOCK($lockName, 30) AS locked", __FILE__ . " linje " . __LINE__));
+			if (!$r || (string)$r['locked'] !== '1') {
+				// timeout (0) or error (NULL): no lock, so nothing is written; the caller gets no key
+				return '';
+			}
 		} else {
 			$lock = $inTransaction ? 'pg_advisory_xact_lock' : 'pg_advisory_lock';
 			db_select("SELECT $lock(hashtext('saldi:publicBookingKeySecret'))", __FILE__ . " linje " . __LINE__);
@@ -75,7 +84,7 @@ function public_booking_key_secret() {
 			$value = public_booking_key_stored_secret();
 		}
 		if ($mysql) {
-			db_select("SELECT RELEASE_LOCK('saldi:publicBookingKeySecret')", __FILE__ . " linje " . __LINE__);
+			if (!$inTransaction) db_select("SELECT RELEASE_LOCK($lockName)", __FILE__ . " linje " . __LINE__);
 		} elseif (!$inTransaction) {
 			db_select("SELECT pg_advisory_unlock(hashtext('saldi:publicBookingKeySecret'))", __FILE__ . " linje " . __LINE__);
 		}
