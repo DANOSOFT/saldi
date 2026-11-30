@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde_includes/bilagsmatch.php --- ver 5.0.0 --- 2026-10-12 ---
+// --- finans/kassekladde_includes/bilagsmatch.php --- ver 5.1.1 --- 2026-11-30 ---
 // verifying fork target points to DANOSOFT/saldi
 // LICENSE
 //
@@ -21,7 +21,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2026 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260507 NTR - Added batch invoice matching (this)
 // 20260513 PK - Changed padding from 20px to 8px
@@ -144,6 +144,12 @@
 // 20261012 CL/SZ SD-730 "Match valgte" attached nothing: since SST-777 docPool.php needs the pool row's version
 //                   (poolAttachVersion), which AttachAll() didn't send. It now sends it (hidden column from fetchbilagsmatch.php),
 //                   and a refused attach is shown in an alert instead of disappearing in the reload.
+// 20261130 CL/LH Bilagsmatch no longer needs "Opdatér alle" in the pool first.
+//                Opening it reads up to five unread new documents on the server (poolFolderSync.php wait=1) and fetches the matches again when any were read.
+//                While documents remain unread it says how many and offers "Aflæs nu", which reads them as "Opdatér alle" does.
+//                The kassekladde also asks the server to read new documents in the background when it is opened.
+//                A reading that ends while the dialog is open brings the matches in again, unless the user already changed a selection: then "Nye bilag er aflæst. Vis forslag" is offered.
+//                A reading from an earlier opening of the dialog, or a match fetch still on its way when it is closed, no longer acts on it.
 ?>
 
 <?php
@@ -193,6 +199,10 @@ $bm_pin_close         = findtekst('2172|Luk', $sprog_id);
 $bm_pin_download      = findtekst('2708|Download', $sprog_id);
 $bm_pin_retry         = findtekst('3303|Prøv igen', $sprog_id);
 $bm_pin_loading       = findtekst('3277|Indlæser', $sprog_id);
+$bm_unread_tpl        = findtekst('bilagsmatch.unread|%d bilag er ikke aflæst endnu', $sprog_id);
+$bm_read_now          = findtekst('bilagsmatch.read_now|Aflæs nu', $sprog_id);
+$bm_reading           = findtekst('bilagsmatch.reading|Aflæser bilag …', $sprog_id);
+$bm_show_new          = findtekst('bilagsmatch.show_new|Nye bilag er aflæst. Vis forslag', $sprog_id);
 ?>
 
 <script src='../javascript/popupManager.js'></script>
@@ -450,7 +460,7 @@ $bm_pin_loading       = findtekst('3277|Indlæser', $sprog_id);
         preSelectFn: (row) => row.precision === 'high',
         summaryFn: (selected, total) => <?= json_encode($bm_summary_tpl) ?>.replace('$n', selected).replace('$m', total),
         summaryExtraHtml: () => bmRenderSettingsToggle(),
-        toolbarHtml: () => bmRenderSettingsPanel(),
+        toolbarHtml: () => bmRenderScanNotice() + bmRenderSettingsPanel(),
         footerTextFn: (selected, total) => <?= json_encode($bm_footer_count_tpl) ?>.replace('$m', total),
         // Green (100% match) rows go through without asking. Anything else selected
         // (a yellow "Dato matcher"/"Beløb matcher" row) is the case most likely to be a
@@ -504,6 +514,14 @@ $bm_pin_loading       = findtekst('3277|Indlæser', $sprog_id);
         // the panel/toggle markup itself is rebuilt fresh each time by summaryExtraHtml/
         // toolbarHtml). Opening/closing the panel is a plain style toggle, not a re-render,
         // so it never disturbs row checkboxes the user has already changed.
+        bmWireScanNotice(container);
+        // A fresh list: nothing changed by the user yet
+        bmTouched = false;
+        // PopupManager toggles a row's checkbox on mousedown without a change event, so both are listened to
+        container.querySelectorAll('input[type=checkbox], .autocomplete-item').forEach(el => {
+            el.addEventListener(el.matches('input') ? 'change' : 'mousedown', () => { bmTouched = true; });
+        });
+
         const settingsToggle = container.querySelector('#bm-settings-toggle');
         if (settingsToggle) {
             settingsToggle.addEventListener('click', function(e) {
@@ -546,6 +564,9 @@ $bm_pin_loading       = findtekst('3277|Indlæser', $sprog_id);
     });
 
     popuper.onClose.push(function(container){
+        bmOpen = false;
+        // A match fetch still on its way is dropped: it would open the dialog again
+        bmRequestSeq++;
         // Open question 3 (kravsspecifikation popup fast.pdf, unresolved in the spec):
         // closing the dialog also closes the pinned preview, rather than leaving an
         // orphaned floating window with no parent context.
@@ -615,11 +636,142 @@ $bm_pin_loading       = findtekst('3277|Indlæser', $sprog_id);
             });
     }
 
+    // Unread documents in the pool, as poolFolderSync.php last counted them, and whether a reading is running
+    let bmUnread = 0;
+    let bmReading = false;
+    // Whether the dialog is open: a reading that ends after it was closed must not open it again
+    let bmOpen = false;
+    // Which opening of the dialog a reading belongs to: one from an earlier opening must not act on this one
+    let bmOpenId = 0;
+    /** Whether the dialog is still the opening a callback was started for. */
+    function bmStillOpen(opening) {
+        return bmOpen && opening === bmOpenId;
+    }
+    // Whether the user changed a selection since the matches were shown: new documents then wait for "Vis nye forslag"
+    let bmTouched = false;
+    let bmFresh = false;
+
+    /**
+     * Asks the server to read the pool's unread documents before it answers (includes/poolFolderSync.php wait=1).
+     * Automatically only the new arrivals, a few at a time; manual ("Aflæs nu") every unread document, as "Opdatér alle".
+     *
+     * @param {boolean} manual
+     * @returns {Promise<{read?: number, unread?: number}>}
+     */
+    function bmReadPool(manual) {
+        const body = new URLSearchParams({ wait: '1' });
+        if (manual) body.append('manual', '1');
+        return fetch('../includes/poolFolderSync.php', { method: 'POST', credentials: 'same-origin', body: body })
+            .then(res => res.ok ? res.json() : {})
+            .catch(() => ({}));
+    }
+
+    /** "N bilag er ikke aflæst endnu" with "Aflæs nu", or "Aflæser bilag …" while the server reads (PopupManager's toolbarHtml). */
+    function bmRenderScanNotice() {
+        let inner = '';
+        if (bmReading) {
+            inner = <?= json_encode($bm_reading) ?>;
+        } else if (bmFresh) {
+            inner = `<button type="button" id="bm-show-new" class="saldi-button popup-btn-secondary"><?= $bm_show_new ?></button>`;
+        } else if (bmUnread > 0) {
+            inner = PopupManager.escapeHtml(<?= json_encode($bm_unread_tpl) ?>.replace('%d', String(bmUnread)))
+                + ` <button type="button" id="bm-read-now" class="saldi-button popup-btn-secondary"><?= $bm_read_now ?></button>`;
+        }
+        return `<div id="bm-scan-notice" class="bm-scan-notice" style="display:${inner ? 'block' : 'none'}">${inner}</div>`;
+    }
+
+    /** Puts the notice in place without fetching the matches again, and wires its button. */
+    function bmWireScanNotice(container) {
+        const notice = container.querySelector('#bm-scan-notice');
+        if (!notice) return;
+        const fresh = document.createElement('div');
+        fresh.innerHTML = bmRenderScanNotice();
+        notice.replaceWith(fresh.firstElementChild);
+        const showNew = container.querySelector('#bm-show-new');
+        if (showNew) {
+            showNew.addEventListener('click', function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                bmFresh = false;
+                bmRefetch();
+            });
+        }
+        const button = container.querySelector('#bm-read-now');
+        if (!button) return;
+        button.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const opening = bmOpenId;
+            bmReading = true;
+            bmWireScanNotice(container);
+            bmReadPool(true).then(result => {
+                if (!bmStillOpen(opening)) return;
+                // What "Aflæs nu" handed to the background run is waited for as well
+                bmAwaitReading(opening, 0, true);
+            });
+        });
+    }
+
+    /** New documents were read: the matches are fetched again, unless the user already changed a selection, who then gets "Vis nye forslag". */
+    function bmShowNew() {
+        if (!bmOpen) return;
+        if (bmTouched) {
+            bmFresh = true;
+            bmWireScanNotice(document);
+        } else {
+            bmRefetch();
+        }
+    }
+
     function openPopup(){
         let params = new URLSearchParams(document.location.search);
         bmKladdeId = params.get("kladde_id");
+        // The matches are shown at once; documents the server reads meanwhile bring them in again
+        bmOpen = true;
+        const opening = ++bmOpenId;
+        bmTouched = false;
+        bmFresh = false;
+        bmReading = true;
         bmRefetch();
+        bmAwaitReading(opening, 0, false);
     }
+
+    /**
+     * Lets the server read new documents, and while another request (the kassekladde's background call) is still reading,
+     * asks again every five seconds, for up to three minutes (an extraction may take two). The matches are fetched again
+     * once anything was read or the folder check added documents (a .info file can make one matchable without a reading).
+     *
+     * @param {number} opening The dialog's opening (bmOpenId) this belongs to.
+     * @param {number} round How many times it has asked.
+     * @param {boolean} readAny Whether an earlier round saw anything read or added.
+     */
+    function bmAwaitReading(opening, round, readAny) {
+        bmReadPool(false).then(result => {
+            if (!bmStillOpen(opening)) return;
+            // A reading another request was doing counts too: when it is over, its document may match
+            const busy = Number(result.reading || 0) > 0;
+            const read = readAny || busy || Number(result.read || 0) > 0 || result.changed === true;
+            if (busy && round < 35) {
+                setTimeout(() => { if (bmStillOpen(opening)) bmAwaitReading(opening, round + 1, read); }, 5000);
+                return;
+            }
+            bmReading = false;
+            bmUnread = Number(result.unread || 0);
+            if (read) {
+                bmShowNew();
+            } else {
+                // Not popuper.getPopupContainer(): it would make a new dimmer if the dialog was closed
+                bmWireScanNotice(document);
+            }
+        });
+    }
+
+    // A document that came by mail is read in the background when the kassekladde is opened, so it is ready when Bilagsmatch is
+    document.addEventListener('DOMContentLoaded', function () {
+        if (document.querySelector("input[name='bilagsmatch']")) {
+            fetch('../includes/poolFolderSync.php', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+        }
+    });
 </script>
 <style>
     #popup-results tbody tr:nth-child(even) {
@@ -729,6 +881,14 @@ $bm_pin_loading       = findtekst('3277|Indlæser', $sprog_id);
         background: #f0f0f0;
     }
 
+    .bm-scan-notice {
+        margin: 6px 0;
+        padding: 6px 10px;
+        background: #fff8e1;
+        border: 1px solid #f0d58c;
+        border-radius: 6px;
+        font-size: 13px;
+    }
     #popup-summary-bar {
         display: flex;
         align-items: center;
