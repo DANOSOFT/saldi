@@ -1,5 +1,6 @@
 <?php
 // 20261125 CDX/NTR Exercise grouped schema declarations against PostgreSQL and optional MySQL/MariaDB fixtures.
+// 20261130 CDX/NTR Cover database-specific column-name casing during repair.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -251,6 +252,24 @@ final class DatabaseEnsureTest extends TestCase {
 			self::assertSame('latin1_bin', $columns['description']['Collation']);
 			self::assertSame('column note', $columns['description']['Comment']);
 		}
+	}
+
+	#[DataProvider('drivers')]
+	public function testColumnNamesFollowTheDatabaseCaseRules(string $driver): void {
+		$this->boot($driver);
+		$quote = $driver === 'postgresql' ? '"' : '`';
+		$this->connection->exec("CREATE TABLE ensure_lines ({$quote}Amount{$quote} integer)");
+		$this->connection->exec('INSERT INTO ensure_lines VALUES (7)');
+		$types = array(new DB_ENSURE(DB_ENSURE::INTEGER, array('amount')));
+		self::assertSame($driver === 'postgresql', db_ensure_table('ensure_lines', $types));
+		self::assertFalse(db_ensure_table('ensure_lines', $types));
+		$calls = 0;
+		$before = static function () use (&$calls): void { $calls++; };
+		self::assertTrue(db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::BIGINT, array('amount'), $before))));
+		self::assertSame(1, $calls);
+		$row = $this->connection->query('SELECT * FROM ensure_lines')->fetch(PDO::FETCH_ASSOC);
+		self::assertSame(7, (int)$row['Amount']);
+		self::assertCount($driver === 'postgresql' ? 2 : 1, $row);
 	}
 
 	#[DataProvider('drivers')]

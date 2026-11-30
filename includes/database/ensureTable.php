@@ -1,8 +1,9 @@
 <?php
-// --- includes/database/ensureTable.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- includes/database/ensureTable.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE: GNU GPL v2 or later. Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261125 CDX/NTR Declare portable table columns by type and repair missing or incorrectly typed columns.
+// 20261130 CDX/NTR Match MySQL column names without case sensitivity while retaining their stored spelling.
 
 require_once __DIR__ . '/compatibility.php';
 
@@ -96,11 +97,13 @@ final class DB_ENSURE {
 				$type = $declaration->type;
 				$quoted = self::identifier($column);
 				$sqlType = self::sqlType($type);
-				if (!isset($metadata[$column])) {
+				$key = db_is_mysql() ? strtolower($column) : $column;
+				if (!isset($metadata[$key])) {
 					$actions[] = "ADD COLUMN $quoted $sqlType";
 					continue;
 				}
-				$row = $metadata[$column];
+				$row = $metadata[$key];
+				$quoted = self::identifier($row['column_name']);
 				if ($declaration->beforeAlter !== null) {
 					$oldType = db_is_mysql() ? $row['column_type'] : $row['data_type'];
 					if (!db_is_mysql() && $oldType === 'numeric' && $row['numeric_precision'] !== null) {
@@ -198,7 +201,8 @@ final class DB_ENSURE {
 		$result = self::read("SELECT $select FROM information_schema.columns WHERE table_name = '" . db_escape_string($table) . "'" . opdat_schema_filter(db_type()));
 		$columns = array();
 		while ($row = db_fetch_array($result)) {
-			$columns[$row['column_name']] = $row;
+			$key = db_is_mysql() ? strtolower($row['column_name']) : $row['column_name'];
+			$columns[$key] = $row;
 		}
 		return $columns;
 	}
@@ -207,10 +211,11 @@ final class DB_ENSURE {
 	private static function changes(array $columns, array $metadata): array {
 		return array_filter($columns, static function ($declaration, $column) use ($metadata) {
 			$type = $declaration->type;
-			if (!isset($metadata[$column])) {
+			$key = db_is_mysql() ? strtolower($column) : $column;
+			if (!isset($metadata[$key])) {
 				return true;
 			}
-			$row = $metadata[$column];
+			$row = $metadata[$key];
 			$actual = strtolower($row['data_type']);
 			if (str_contains($row['column_type'] ?? '', 'unsigned')) {
 				return true;
