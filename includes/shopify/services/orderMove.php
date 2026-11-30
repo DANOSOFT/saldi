@@ -37,12 +37,13 @@
 //
 // 20261113 CL/MJ SD-760: created (WP10-2).
 // 20261126 CL/MJ SD-760 (review): the sweep abandons the order.move of an order whose move job died, so saldi-behandlet is not held back for good.
-// 20261127 CL/MJ SD-760 (review): a read the client stops at the pass deadline yields like a move does, so a throttled read no longer uses up an attempt.
-// 20261130 CL/MJ SD-760 (review): after the barrier expired, such a read yields too instead of abandoning with an alarm; the next pass reads again.
 //                Any exception or error in the move is a failed attempt, and a move the client stops at the deadline yields.
 //                An expired barrier with nothing left to move is done without an alarm, and a line that can't be planned is never unresolved.
 // 20261126 CL/MJ SD-760 (Sol): the sweep abandons a pending order.move only once no order.move job is left to run it.
 //                A queued move still reads after the sweep and resolves the alarm when nothing needed moving.
+// 20261127 CL/MJ SD-760 (review): a read the client stops at the pass deadline yields like a move does, so a throttled read no longer uses up an attempt.
+// 20261130 CL/MJ SD-760 (review): after the barrier expired, such a read yields too instead of abandoning with an alarm; the next pass reads again.
+//                It yields at most SHOPIFY_MOVE_EXPIRED_READ_YIELDS times per order, then the move is abandoned as before (Sol).
 
 require_once __DIR__ . '/../noteAppend.php';
 require_once __DIR__ . '/../errors.php';
@@ -62,6 +63,9 @@ const SHOPIFY_MOVE_LATE_SECONDS = 60;
 
 /** shopify_order_links.flags namespace holding pending_until: until when a move sent may still be applied. */
 const SHOPIFY_MOVE_NAMESPACE = 'move_v1';
+
+/** Passes an order whose barrier expired may wait when its read runs out of time; then it is abandoned as before. */
+const SHOPIFY_MOVE_EXPIRED_READ_YIELDS = 3;
 
 const SHOPIFY_MOVE_READ = 'query orderMoveRead($id: ID!, $after: String) { order(id: $id) {
 	fulfillmentOrders(first: 1, after: $after) { pageInfo { hasNextPage endCursor } nodes { id status
@@ -327,8 +331,11 @@ function shopify_move_job(array $job, array $link, array $shop, array $rt): arra
 			$needed = is_array($alloc);
 			if ($needed) {
 				$read = shopify_move_read($shop, shopify_gid((string)$link['order_gid'], 'Order'), $rt);
-				if (!empty($read['deadline'])) {
-					// out of time is not a failed read: the next pass reads again, and is done or abandons then
+				$yields = (int)(shopify_writeback_flags($link, SHOPIFY_MOVE_NAMESPACE)['expired_read_yields'] ?? 0);
+				if (!empty($read['deadline']) && $yields < SHOPIFY_MOVE_EXPIRED_READ_YIELDS) {
+					// out of time is not a failed read: the next pass reads again, and is done or abandons then; counted,
+					// so a read that never finishes in time (a long Retry-After) does not hold saldi-behandlet back for good
+					shopify_writeback_flag_set((int)$link['id'], SHOPIFY_MOVE_NAMESPACE, 'expired_read_yields', (string)($yields + 1));
 					return array('outcome' => 'yield', 'run_after' => 1);
 				}
 				$plan = $read['errors'] ? null : shopify_plan_moves($alloc, $read['fulfillment_orders'], shopify_move_locations($shopId));

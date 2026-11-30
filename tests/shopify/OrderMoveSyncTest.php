@@ -11,6 +11,7 @@
 //                An expired barrier with nothing to move is done without an alarm.
 // 20261126 CL/MJ SD-760 (Sol): a move still queued when the sweep ran reads the order and resolves the alarm.
 // 20261130 CL/MJ SD-760: an expired barrier whose read ran out of time yields, then is done without an alarm.
+//                One whose read keeps running out of time is abandoned after SHOPIFY_MOVE_EXPIRED_READ_YIELDS passes (Sol).
 
 use PHPUnit\Framework\TestCase;
 
@@ -400,6 +401,29 @@ final class OrderMoveSyncTest extends TestCase
         $this->assertContains(['order.move', 'done'], $run['results'][0]);
         $this->assertSame('done', $this->writeback($order['order'])['order.move']);
         $this->assertSame([], $this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move'"));
+    }
+
+    /** A read that never finishes in time (a long Retry-After) waits a bounded number of passes, then the move is abandoned. */
+    public function testAnExpiredBarrierWhoseReadKeepsRunningOutOfTimeIsAbandonedInTheEnd(): void
+    {
+        $order = $this->steps(['web_order', [['STOL-X', 1, [0 => 5]]]])['results'][0];
+        $ordreId = $this->invoiced($order['order'], [['gid' => $order['lines']['STOL-X'], 'rows' => [['STOL-X', 91, 1]]]]);
+        $this->sql("UPDATE shopify_move_barriers SET expires_at = now() - interval '1 day'");
+
+        for ($pass = 1; $pass <= 3; $pass++) { // SHOPIFY_MOVE_EXPIRED_READ_YIELDS, in the child
+            $late = $this->steps(['pass', 'move_out_of_time']);
+            $this->assertContains(['order.move', 'yielded'], $late['results'][0], "pass $pass");
+            $this->retryNow();
+        }
+        $last = $this->steps(['pass', 'move_out_of_time']);
+
+        $this->assertContains(['order.move', 'done'], $last['results'][0]);
+        $this->assertSame('abandoned', $this->writeback($order['order'])['order.move']);
+        $this->assertContains('abandoned', $this->barriers($ordreId));
+        $this->assertSame([(string)$ordreId], array_column($this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move'"), 'ref'));
+        $this->retryNow();
+        $this->steps(['pass']);
+        $this->assertSame('done', $this->writeback($order['order'])['order.processed'] ?? null, 'saldi-behandlet is not held back');
     }
 
     /** A cancelled order has no move to wait for: its barriers go, but nobody is alarmed. */
