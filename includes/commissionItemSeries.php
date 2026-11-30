@@ -28,6 +28,8 @@
 //                 The card's run uses the highest saved customer within that reach instead.
 //                 The items are copied in the database (insert ... select), so the text keeps its bytes on a LATIN9 regnskab, and a failed insert stops the run.
 //                 The PostgreSQL lock waits at most 30 seconds, like MySQL.
+// 20261130 CL/MMR SD-831 Review round 5: each series is filled in one transaction (a savepoint inside a caller's transaction), so a failed batch leaves the series as it was.
+//                 Before, the batches already inserted moved the series' last item, and the next run stopped short of the block's end.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -200,6 +202,9 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$copiedColumns = $columns ? ', t.' . implode(', t.', $columns) : '';
 		$insert = "insert into varer ($columnList) select n.varenr, 0$copiedColumns from varer t, (%s) n where t.id = '$topId'";
 		$lastNo = commissionItemSeriesLastNo($topNo, $accountNo);
+		// All or nothing: inserted batches move the series' last item, so a part block would never be finished later
+		$savepoint = !empty($GLOBALS['db_transaktion_depth']);
+		commissionItemSeriesTransaction('begin', $savepoint);
 		$created = 0;
 		$itemNos = array();
 		for ($n = $topNo + 1; $n <= $lastNo; $n++) {
@@ -210,15 +215,40 @@ if (!function_exists('commissionItemSeriesFill')) {
 			$itemNos[] = $itemNo;
 			if (count($itemNos) == 250) {
 				if (!commissionItemSeriesInsert($insert, $itemNos, $created)) {
-					return $created;
+					commissionItemSeriesTransaction('rollback', $savepoint);
+					return 0;
 				}
 				$itemNos = array();
 			}
 		}
-		if ($itemNos) {
-			commissionItemSeriesInsert($insert, $itemNos, $created);
+		if ($itemNos && !commissionItemSeriesInsert($insert, $itemNos, $created)) {
+			commissionItemSeriesTransaction('rollback', $savepoint);
+			return 0;
 		}
+		commissionItemSeriesTransaction('commit', $savepoint);
 		return $created;
+	}
+}
+
+if (!function_exists('commissionItemSeriesTransaction')) {
+	/**
+	 * Begin, commit or roll back the transaction one series is filled in.
+	 *
+	 * @param string $action    'begin', 'commit' or 'rollback'.
+	 * @param bool   $savepoint True when the caller already has a transaction open (transaktion()): a savepoint is used,
+	 *                          so the caller's transaction is neither committed nor rolled back here.
+	 */
+	function commissionItemSeriesTransaction($action, $savepoint) {
+		if (!$savepoint) {
+			transaktion($action);
+			return;
+		}
+		$statements = array(
+			'begin'    => 'savepoint commission_item_series',
+			'commit'   => 'release savepoint commission_item_series',
+			'rollback' => 'rollback to savepoint commission_item_series',
+		);
+		db_modify($statements[$action], __FILE__ . " linje " . __LINE__);
 	}
 }
 
@@ -229,8 +259,8 @@ if (!function_exists('commissionItemSeriesInsert')) {
 	 * @param string   $insert   The insert ... select statement, with %s for the list of new item numbers.
 	 * @param string[] $itemNos  The new item numbers.
 	 * @param int      &$created Number of items created so far; the inserted rows are added.
-	 * @return bool False when the insert failed (db_modify returns the error text when $webservice is set); the run
-	 *              then stops and commissionItemSeriesFailed is set for the caller.
+	 * @return bool False when the insert failed (db_modify returns the error text when $webservice is set); the series
+	 *              is then rolled back, the run stops and commissionItemSeriesFailed is set for the caller.
 	 */
 	function commissionItemSeriesInsert($insert, $itemNos, &$created) {
 		$selects = array();

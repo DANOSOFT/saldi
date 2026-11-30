@@ -1,0 +1,173 @@
+<?php
+// tests/characterization/includes/CommissionItemSeriesRetryTest.test.php
+//
+// SD-831: includes/commissionItemSeries.php creates the next block of kommission items (kb/kn + shop code + customer
+// number) when the highest saved customer reaches the series' last item. Runs the real functions against temporary
+// varer/adresser/settings tables in a test database.
+//
+// History:
+// 20261130 CL/MMR SD-831 Created. Review round 5 on PR #1139: a failed batch rolls the whole series back, so the next run still finishes the block.
+//                 Before, the inserted batches moved the series' last item past the customer, and the retry reported success with the block part-filled.
+//                 Also covered: a failure inside a caller's transaction (savepoint), and a phone number used as account number creates nothing.
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\TestCase;
+
+// Separate processes: other suites may already have stubbed db_select()/db_fetch_array() in this process.
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
+final class CommissionItemSeriesRetryTest extends TestCase
+{
+    /** @var PgSql\Connection|null */
+    private $connection = null;
+
+    protected function setUp(): void
+    {
+        $helper = __DIR__ . '/../support/database/TestDatabase.php';
+        if (!is_file($helper)) {
+            self::markTestSkipped('tests/characterization/support/database/TestDatabase.php is not available on this branch');
+        }
+        require_once $helper;
+        $reason = TestDatabase::unavailableReason();
+        if ($reason !== null) {
+            self::markTestSkipped($reason);
+        }
+        $database = TestDatabase::sqlFixture(static::class)->name();
+        $this->connection = TestDatabase::connect($database);
+        $GLOBALS['connection'] = $this->connection;
+        $GLOBALS['db_type'] = 'postgresql';
+        $GLOBALS['db_encode'] = 'UTF8';
+        $GLOBALS['db'] = $database;
+        // 'develop' makes db_modify() print a failed statement instead of mailing it to the error address
+        $GLOBALS['sqdb'] = 'develop';
+        $GLOBALS['db_skriv_id'] = 0;
+        $GLOBALS['brugernavn'] = '';
+        $GLOBALS['s_id'] = '';
+        $GLOBALS['db_transaktion_depth'] = 0;
+        // As debitor/commissionItemSeries.php: a failed statement returns its error text instead of ending the request
+        $GLOBALS['webservice'] = true;
+        // db_query.php logs the request's address and path, which a CLI run does not have
+        $_SERVER['REQUEST_URI'] = $_SERVER['REQUEST_URI'] ?? '/debitor/commissionItemSeries.php';
+        $_SERVER['REMOTE_ADDR'] = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        require_once __DIR__ . '/../../../includes/db_query.php';
+        require_once __DIR__ . '/../../../includes/commissionItemSeries.php';
+
+        foreach (array('varer', 'adresser', 'settings') as $table) {
+            pg_query($this->connection, "DROP TABLE IF EXISTS pg_temp.$table");
+        }
+        pg_query($this->connection, 'CREATE TEMP TABLE settings (id SERIAL PRIMARY KEY, var_name TEXT, var_grp TEXT, var_value TEXT)');
+        pg_query($this->connection, "INSERT INTO settings (var_name, var_grp, var_value) VALUES ('useCommission', 'items', 'on')");
+        pg_query($this->connection, 'CREATE TEMP TABLE adresser (id SERIAL PRIMARY KEY, kontonr VARCHAR(15), art VARCHAR(2), firmanavn TEXT)');
+        pg_query($this->connection, 'CREATE TEMP TABLE varer (id SERIAL PRIMARY KEY, varenr VARCHAR(25), beholdning NUMERIC(15,3),
+            beskrivelse TEXT, salgspris NUMERIC(15,3), trademark TEXT, modtime TIMESTAMP DEFAULT now())');
+        // Both series end at 4999, as a shop's series made in advance
+        pg_query($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
+            ('kbsil4998', 1, 'Brugt kommission æøå', 0, 'Stand 7'),
+            ('kbsil4999', 1, 'Brugt kommission æøå', 0, 'Stand 9'),
+            ('knsil4999', 0, 'Ny kommission', 0, '')");
+        pg_query($this->connection, "INSERT INTO adresser (kontonr, art, firmanavn) VALUES ('4999', 'D', 'Test A'), ('abc', 'D', 'Test B'), ('5000', 'K', 'Supplier')");
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->connection !== null) {
+            pg_query($this->connection, 'ROLLBACK');
+            foreach (array('varer', 'adresser', 'settings') as $table) {
+                pg_query($this->connection, "DROP TABLE IF EXISTS pg_temp.$table");
+            }
+            pg_close($this->connection);
+        }
+    }
+
+    /** @return array{count:int, max:int, dupes:int} The items of one series above 4999. */
+    private function series(string $prefix): array
+    {
+        $q = pg_query($this->connection, "SELECT count(*) AS n, coalesce(max(substring(varenr from 6)::int), 4999) AS top
+            FROM varer WHERE varenr ~ '^{$prefix}sil[0-9]+$' AND substring(varenr from 6)::int > 4999");
+        $r = pg_fetch_assoc($q);
+        $d = pg_fetch_assoc(pg_query($this->connection, "SELECT count(*) AS n FROM (SELECT lower(varenr) FROM varer
+            WHERE varenr ~* '^k[bn]sil' GROUP BY 1 HAVING count(*) > 1) x"));
+        return array('count' => (int)$r['n'], 'max' => (int)$r['top'], 'dupes' => (int)$d['n']);
+    }
+
+    /** Runs the card's call with db_modify()'s printed error text captured. */
+    private function runForDebitors(): int
+    {
+        ob_start();
+        try {
+            return commissionItemSeriesEnsureForDebitors();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    public function testTheLastItemGivesTheNextBlockForBothSeries(): void
+    {
+        self::assertSame(10000, $this->runForDebitors());
+        self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kb'));
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
+        // Copies of the last item, without its stand number and with no stock
+        $r = pg_fetch_assoc(pg_query($this->connection, "SELECT beskrivelse, beholdning, trademark FROM varer WHERE varenr = 'kbsil5000'"));
+        self::assertSame(array('beskrivelse' => 'Brugt kommission æøå', 'beholdning' => '0.000', 'trademark' => null), $r);
+        self::assertSame(0, $this->runForDebitors());
+    }
+
+    /** Codex round 5: a batch fails after an earlier batch already holds the customer's number and the next one. */
+    public function testAFailedBatchLeavesTheSeriesAsItWasAndTheRetryFinishesTheBlock(): void
+    {
+        pg_query($this->connection, "INSERT INTO adresser (kontonr, art, firmanavn) VALUES ('5000', 'D', 'Test C')");
+        pg_query($this->connection, "ALTER TABLE varer ADD CONSTRAINT sd831_fail CHECK (varenr <> 'kbsil5250')");
+
+        self::assertSame(0, $this->runForDebitors());
+        self::assertTrue($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kb'));
+        self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kn'));
+        self::assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($this->connection));
+        self::assertSame(0, (int)$GLOBALS['db_transaktion_depth']);
+
+        pg_query($this->connection, 'ALTER TABLE varer DROP CONSTRAINT sd831_fail');
+        self::assertSame(10000, $this->runForDebitors());
+        self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kb'));
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
+    }
+
+    /** Inside a caller's transaction only the series is rolled back (savepoint); the caller's own writes stay. */
+    public function testAFailureInsideACallersTransactionOnlyRollsBackTheSeries(): void
+    {
+        pg_query($this->connection, "ALTER TABLE varer ADD CONSTRAINT sd831_fail CHECK (varenr <> 'kbsil9999')");
+        transaktion('begin');
+        db_modify("insert into adresser (kontonr, art, firmanavn) values ('5000', 'D', 'Test C')", __FILE__ . ' linje ' . __LINE__);
+
+        ob_start();
+        $created = commissionItemSeriesEnsure('5000');
+        ob_end_clean();
+        self::assertSame(0, $created);
+        self::assertTrue($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(PGSQL_TRANSACTION_INTRANS, pg_transaction_status($this->connection));
+        transaktion('commit');
+
+        $r = pg_fetch_assoc(pg_query($this->connection, "SELECT count(*) AS n FROM adresser WHERE kontonr = '5000' AND art = 'D'"));
+        self::assertSame('1', $r['n']);
+        self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kb'));
+    }
+
+    /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */
+    public function testANumberFarPastTheSeriesIsPassedOver(): void
+    {
+        pg_query($this->connection, "INSERT INTO adresser (kontonr, art, firmanavn) VALUES ('12345678', 'D', 'Test D')");
+        self::assertSame(10000, $this->runForDebitors());
+        self::assertSame(9999, $this->series('kb')['max']);
+        self::assertSame(0, $this->runForDebitors());
+
+        ob_start();
+        $created = commissionItemSeriesEnsure('12345678');
+        ob_end_clean();
+        self::assertSame(0, $created);
+        self::assertSame(9999, $this->series('kn')['max']);
+    }
+}
