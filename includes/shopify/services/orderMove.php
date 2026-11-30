@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/orderMove.php --- ver 5.1.1 --- 2026.11.27
+// --- includes/shopify/services/orderMove.php --- ver 5.1.1 --- 2026.11.30
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,7 @@
 // 20261113 CL/MJ SD-760: created (WP10-2).
 // 20261126 CL/MJ SD-760 (review): the sweep abandons the order.move of an order whose move job died, so saldi-behandlet is not held back for good.
 // 20261127 CL/MJ SD-760 (review): a read the client stops at the pass deadline yields like a move does, so a throttled read no longer uses up an attempt.
+// 20261130 CL/MJ SD-760 (review): after the barrier expired, such a read yields too instead of abandoning with an alarm; the next pass reads again.
 //                Any exception or error in the move is a failed attempt, and a move the client stops at the deadline yields.
 //                An expired barrier with nothing left to move is done without an alarm, and a line that can't be planned is never unresolved.
 // 20261126 CL/MJ SD-760 (Sol): the sweep abandons a pending order.move only once no order.move job is left to run it.
@@ -326,6 +327,10 @@ function shopify_move_job(array $job, array $link, array $shop, array $rt): arra
 			$needed = is_array($alloc);
 			if ($needed) {
 				$read = shopify_move_read($shop, shopify_gid((string)$link['order_gid'], 'Order'), $rt);
+				if (!empty($read['deadline'])) {
+					// out of time is not a failed read: the next pass reads again, and is done or abandons then
+					return array('outcome' => 'yield', 'run_after' => 1);
+				}
 				$plan = $read['errors'] ? null : shopify_plan_moves($alloc, $read['fulfillment_orders'], shopify_move_locations($shopId));
 				$needed = $plan === null || $plan['moves'] || $plan['unresolved'];
 			}

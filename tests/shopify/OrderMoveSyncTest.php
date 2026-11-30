@@ -10,6 +10,7 @@
 // 20261126 CL/MJ SD-760: a move job that died no longer holds saldi-behandlet back, and a bug in the move is a failed attempt.
 //                An expired barrier with nothing to move is done without an alarm.
 // 20261126 CL/MJ SD-760 (Sol): a move still queued when the sweep ran reads the order and resolves the alarm.
+// 20261130 CL/MJ SD-760: an expired barrier whose read ran out of time yields, then is done without an alarm.
 
 use PHPUnit\Framework\TestCase;
 
@@ -375,6 +376,28 @@ final class OrderMoveSyncTest extends TestCase
 
         $this->assertContains(['order.move', 'done'], $run['results'][0]);
         $this->assertSame(['metafieldsSet', 'tagsAdd'], self::mutations($run));
+        $this->assertSame('done', $this->writeback($order['order'])['order.move']);
+        $this->assertSame([], $this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move'"));
+    }
+
+    /** The barrier expired and the read ran out of time: not abandoned, the next pass reads and is done without an alarm. */
+    public function testAnExpiredBarrierWhoseReadRunsOutOfTimeYieldsAndIsDoneOnTheNextPass(): void
+    {
+        $order = $this->steps(['web_order', [['STOL-X', 1, [0 => 5]]]])['results'][0];
+        $ordreId = $this->invoiced($order['order'], [['gid' => $order['lines']['STOL-X'], 'rows' => [['STOL-X', 91, 1]]]]);
+        $this->sql("UPDATE shopify_move_barriers SET expires_at = now() - interval '1 day'");
+
+        $late = $this->steps(['pass', 'move_out_of_time']);
+
+        $this->assertContains(['order.move', 'yielded'], $late['results'][0]);
+        $this->assertNotSame('abandoned', $this->writeback($order['order'])['order.move'] ?? null);
+        $this->assertNotContains('abandoned', $this->barriers($ordreId));
+        $this->assertSame([], $this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move'"));
+
+        $this->retryNow();
+        $run = $this->steps(['pass']);
+
+        $this->assertContains(['order.move', 'done'], $run['results'][0]);
         $this->assertSame('done', $this->writeback($order['order'])['order.move']);
         $this->assertSame([], $this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move'"));
     }

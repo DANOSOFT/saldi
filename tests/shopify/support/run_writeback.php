@@ -7,6 +7,7 @@
 //   php run_writeback.php <test_db> <state file> '<steps json>'
 // Steps: ["order", note] (an order in the shop, its GID is the result),
 //        ["pass"] (one worker pass with the write-back handlers, as tools/shopify_worker.php wires them),
+//        ["pass", "move_out_of_time"] (the same, but order.move gets a deadline that has already passed),
 //        ["fail", root_field, mode] (the store's next answer to root_field fails, see FakeShopifyStore::takeFailure()),
 //        ["untag", order_gid, tag] (staff remove a tag in Shopify),
 //        ["location", name] (one more location in the shop, its GID is the result),
@@ -20,6 +21,7 @@
 // History:
 // 20261109 CL/MJ SD-759: created.
 // 20261113 CL/MJ SD-760: order.move and barrier.sweep in the pass; the steps location, web_order, unstock and movelist.
+// 20261130 CL/MJ SD-760: a pass can give order.move no time ("move_out_of_time").
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_writeback.php <test_db> <state file> '<steps json>'\n");
@@ -81,9 +83,12 @@ try {
                     break;
                 case 'pass':
                     $registry = [];
+                    $outOfTime = ($step[1] ?? null) === 'move_out_of_time';
                     foreach (['order.tags', 'order.move', 'order.references', 'order.note', 'order.processed'] as $type) {
                         shopify_worker_register($registry, $type, fn(array $job, float $deadline, callable $heartbeat): array
-                            => shopify_writeback_job($job, $deadline, $heartbeat, ['graphql' => $store->opts()]));
+                            => shopify_writeback_job($job, $deadline, $heartbeat,
+                                // the store's clock is its own, so the passed deadline goes in its opts
+                                ['graphql' => $store->opts($outOfTime && $type === 'order.move' ? ['deadline' => 0.0] : [])]));
                     }
                     shopify_worker_register($registry, 'barrier.sweep', 'shopify_barrier_sweep_job');
                     $summary = shopify_worker_run(['db' => $testDb, 'shops' => [], 'heartbeat_file' => $stateFile . '.heartbeat'], $registry, [], 50);

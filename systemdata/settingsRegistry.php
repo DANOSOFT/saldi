@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-16 ----
+// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-30 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -104,6 +104,7 @@
 // 20261102 CL/ASR Review: search shows Ekstra felter under Brugere & ansatte, as Roller and Audit-log ('searchGroup'), not under Organisation.
 // 20261103 CL/ASR The heading is Brugere & roller again with the rows Brugere, Roller, Audit-log and Ekstra felter (owner, 3 Nov 2026): the brugere entry is called Brugere (5549, no 'renamedFrom': Brugere & roller is the heading now, not an old name), and the users group and Ekstra felter's search group are Brugere & roller (5536); the employee section's entry (ansatte, the list of a user without usersRoles.php) is called Brugere too.
 //                 'Brugere & roller' is a keyword of Brugere, so the top-bar search, which does not search headings, still finds the page by its old name.
+// 20261130 CL/MJ SD-760: the move list (shopify_flytteliste) needs lager.rapporter, the right lager/flytteliste.php checks (Varerapport), so the hub and the search show it only to users who can open it.
 
 if (!function_exists('getSettingsRegistry')) {
 	function getSettingsRegistry() {
@@ -207,7 +208,7 @@ if (!function_exists('getSettingsRegistry')) {
 				'keywords' => array('qr code login','app login','mobile app authentication','one time access qr','saldi app login','scan to login')),
 			array('key' => 'shopify',               'group' => 'integrations', 'url' => 'shopify/shops.php',                        'category' => 'integrations', 'labelDa' => 'Shopify', 'labelEn' => 'Shopify', 'labelNo' => 'Shopify', 'visibilityRule' => 'shopify',
 				'keywords' => array('shopify','webshop','web shop','nettbutikk','shop domain','access token','webhook secret','sellable warehouse','salgbart lager','udstillingslager','warehouse priority','lagerprioritet')),
-			array('key' => 'shopify_flytteliste',   'group' => 'integrations', 'url' => '../lager/flytteliste.php',                 'category' => 'integrations', 'labelDa' => 'Flytteliste', 'labelEn' => 'Move list', 'labelNo' => 'Flytteliste', 'visibilityRule' => 'shopify',
+			array('key' => 'shopify_flytteliste',   'group' => 'integrations', 'url' => '../lager/flytteliste.php',                 'category' => 'integrations', 'labelDa' => 'Flytteliste', 'labelEn' => 'Move list', 'labelNo' => 'Flytteliste', 'visibilityRule' => 'shopify', 'permission' => 'lager.rapporter',
 				'keywords' => array('flytteliste','move list','web order','webordre','nettordre','lager flytning','warehouse transfer','split set','delt sæt','ships from','sendes fra')),
 			array('key' => 'sprog',                 'group' => 'company', 'url' => 'settingsSection.php?s=company.localisation', 'section' => 'company.localisation', 'category' => 'company', 'textId' => 7736,
 				'keywords' => array('lokalisering', 'localisation', 'localization', 'language','languages','change language','select language','preferred language','edit translation texts','ui language','current language','sprogindstillinger','sprog','språk','språkinnstillinger')),
