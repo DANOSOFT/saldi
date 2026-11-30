@@ -238,7 +238,7 @@
 // 20261127 CDX/NTR Default an unlocked journal's missing timestamp seconds through ifset().
 // 20261127 CDX/NTR Convert the parsed timestamp fraction to a number before decrementing an empty value.
 // 20261130 CL/LH Printouts name the journal again: the JOB-055 print header (Kassekladde N - date - note), lost in #468, is back.
-//                An open journal prints its balance status as a plain line under the lines.
+//                An open journal prints its balance status as a plain line under the lines (left out while changes are unsaved).
 //                The print icon of a posted journal opens the print view with every line (udskriv=1), not the grid page on screen.
 //                Print hides the grid's search row, pager, filler row and undo column.
 //                Print targets classes, not the third column: Bilagstekst prints as wrapping text (kkPrintText()).
@@ -2763,6 +2763,9 @@ print '<style>
             margin-top: 6px;
             font-size: 9pt;
         }
+        .kk-print-balance.kk-print-stale {
+            display: none !important;
+        }
         /* A posted journal prints its lines without the grid controls */
         .datatable thead tr:nth-child(2),
         .datatable tfoot,
@@ -3065,6 +3068,9 @@ window.addEventListener('beforeprint', function () {
 		var input = cell.querySelector('input'), text = cell.querySelector('.kk-print-text');
 		if (input && text) text.textContent = input.value;
 	});
+	// The balance line was computed from the saved lines; with unsaved changes it may not match the paper
+	var balance = document.querySelector('.kk-print-balance');
+	if (balance) balance.classList.toggle('kk-print-stale', typeof docChange !== 'undefined' && !!docChange);
 });
 </script>";
 //For grid print, use the customized grid print.
