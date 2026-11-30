@@ -1,0 +1,81 @@
+<?php
+// 20261130 CL/MMR MB-162 The POS user-switch dialog preselects exactly the user the Ekspedient button asked for.
+//                 The real skift_bruger() runs in a child process (support/run_pos_user_switch_dialog.php) with the database stood in for.
+//                 It needs no database, so it also runs in CI.
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\TestCase;
+
+final class PosUserSwitchDialogTest extends TestCase
+{
+    /**
+     * Shows the dialog for one case.
+     *
+     * @param list<string> $users
+     * @return list<array{name: string, selected: bool}>
+     */
+    private static function dialog(array $users, string $active, string $preselect): array
+    {
+        $case = json_encode(['users' => $users, 'active' => $active, 'preselect' => $preselect]);
+        $process = proc_open([PHP_BINARY, __DIR__ . '/support/run_pos_user_switch_dialog.php', $case],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $output = (string)stream_get_contents($pipes[1]);
+        $errors = (string)stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+        $lines = array_values(array_filter(explode("\n", trim($output))));
+        $result = $lines ? json_decode((string)end($lines), true) : null;
+        self::assertIsArray($result, "runner output: $output $errors");
+        self::assertSame('', $errors, 'PHP warnings: ' . $errors);
+        return $result['options'];
+    }
+
+    /**
+     * @param list<array{name: string, selected: bool}> $options
+     * @return list<string>
+     */
+    private static function selected(array $options): array
+    {
+        return array_values(array_map(fn($o) => $o['name'], array_filter($options, fn($o) => $o['selected'])));
+    }
+
+    /**
+     * The user names 01 and 1 are different users: asking for one preselects only that one.
+     */
+    public function testNumericLookingUserNamesAreNotConfused(): void
+    {
+        $users = ['01', '1', 'anna'];
+        self::assertSame(['01'], self::selected(self::dialog($users, 'anna', '01')));
+        self::assertSame(['1'], self::selected(self::dialog($users, 'anna', '1')));
+    }
+
+    /**
+     * The active user is listed first and once; with 01 active, the user 1 is still offered, and the other way round.
+     */
+    public function testTheActiveUserIsListedOnceAndTheOtherNumericUserStaysInTheList(): void
+    {
+        $users = ['01', '1', 'anna'];
+        $options = self::dialog($users, '01', '1');
+        self::assertSame(['01', '1', 'anna'], array_map(fn($o) => $o['name'], $options));
+        self::assertSame(['1'], self::selected($options));
+
+        $options = self::dialog($users, '1', '01');
+        self::assertSame(['1', '01', 'anna'], array_map(fn($o) => $o['name'], $options));
+        self::assertSame(['01'], self::selected($options));
+    }
+
+    /**
+     * The match ignores case, an unknown name preselects nothing, and no name keeps the active user first and unselected.
+     */
+    public function testCaseUnknownAndEmptyPreselection(): void
+    {
+        $users = ['Anna', 'bo'];
+        self::assertSame(['Anna'], self::selected(self::dialog($users, 'bo', 'ANNA')));
+        self::assertSame([], self::selected(self::dialog($users, 'bo', 'nosuch')));
+        $options = self::dialog($users, 'bo', '');
+        self::assertSame([], self::selected($options));
+        self::assertSame('bo', $options[0]['name']);
+    }
+}

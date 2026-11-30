@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.11.25 ---
+// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -136,6 +136,7 @@
 //                 skift_bruger=2 (the Ekspedient button) now only preselects that user in the password dialog, and the user name is escaped in the password check.
 // 20261124 CL/MJ MB-188: A payment on account, or an amount ending in k, without a customer opens the customer lookup (kontoopslag()) instead of stopping on the undefined pos_kontoopslag().
 // 20261125 CL/SS MB-49: The terminal and day-end refusal alerts go through jsString(), so a LATIN9 text with æøå is not blank.
+// 20261130 CL/MMR MB-162 The switch dialog compares user names as strings, so the user 01 does not also preselect the user 1.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -2110,8 +2111,9 @@ function skift_bruger($ny_bruger, $kode, $pwtjek, $forvalgtBruger = '') {
 		$forvalgt = strtolower($forvalgtBruger);
 		print "<option>$brugernavn</option>\n";
 		for ($x = 0; $x < count($loginnavn); $x++) {
-			if ($loginnavn[$x] != $brugernavn) {
-				$valgt = ($forvalgt !== '' && strtolower($loginnavn[$x]) == $forvalgt) ? ' selected' : '';
+			if ((string) $loginnavn[$x] !== (string) $brugernavn) {
+				// strict: a loose == would treat the user names 01 and 1 as the same user
+				$valgt = ($forvalgt !== '' && strtolower($loginnavn[$x]) === $forvalgt) ? ' selected' : '';
 				print "<option$valgt>$loginnavn[$x]</option>\n";
 			}
 		}
