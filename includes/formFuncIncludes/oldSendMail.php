@@ -33,7 +33,7 @@
 // 20260909 Sawaneh SST-759: Rejected recipient feedback names the offending character
 //                  and offers the ASCII suggestion via emailLookalike.php.
 // 20261130 CL/MMR SST-1052 The FTP attachment is fetched with ncftpRun() (no shell) and renamed in PHP.
-	
+//
 /*if(!class_exists('phpmailer')) {
 	ini_set("include_path", ".:../phpmailer");
 	require_once("class.phpmailer.php");

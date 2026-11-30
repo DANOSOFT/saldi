@@ -17,10 +17,9 @@
 //
 // Copyright (c) 2026-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-// 20261130 CL/MMR SST-1052 New file. ncftpRun() runs ncftp with the stored FTP settings without a shell,
-//                  and ftpValueIsSafe() refuses values that would add lines to the ncftp commands.
-//                  ncftpCanRun() lets a caller check the values before it moves local files.
-//                  ncftpPutVerified() uploads a file and checks it by downloading it again into a fresh folder.
+// 20261130 CL/MMR SST-1052 New file. ncftpRun() runs ncftp with the stored FTP settings without a shell, and ftpValueIsSafe() refuses values that would add lines to the ncftp commands.
+//                 ncftpCanRun() lets a caller check the values before it moves local files.
+//                 ncftpPutVerified() uploads a file and checks it by downloading it again into a fresh folder.
 
 if (!function_exists('ftpValueIsSafe')) {
 	/**
