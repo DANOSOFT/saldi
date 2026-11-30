@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 // 20261104 CL/MJ SST-882 On an ISO-8859-1 page the message keeps characters outside Latin-1, such as €, as entities.
 // 20261106 CL/MJ SST-882 The production files are loaded with require_once instead of cut out by marker (CodeRabbit on PR #985).
 // 20261113 CL/MJ SST-882 A longer E-APS code is not read as E-APS24003 or E-APS24007 (CodeRabbit on PR #985).
+// 20261130 CDX/NTR Check rejection text with the mapped Latin-9 encoding as well as the legacy page charset.
 final class EinvoiceRejectionTest extends TestCase
 {
     public static function setUpBeforeClass(): void
@@ -112,15 +113,19 @@ final class EinvoiceRejectionTest extends TestCase
         self::assertStringContainsString('30-10-2026 09:15', $html);
     }
 
-    /** A LATIN9 tenant keeps EasyUBL's UTF-8 bytes; on its ISO-8859-1 page no character of the message is lost. */
+    /** EasyUBL's UTF-8 bytes keep every character with both legacy page and actual Latin-9 encoding names. */
     public function testOnAnIso88591PageTheMessageKeepsEveryCharacter(): void
     {
-        $html = einvoiceRejectionHtml(
-            ['status' => 'Rejected', 'message' => 'Beløb 100 € <b>', 'class' => 'unknown', 'created' => ''],
-            ['title' => 'E-fakturaen blev afvist', 'message' => 'Besked'],
-            'ISO-8859-1'
-        );
-        self::assertStringContainsString('Besked: Bel&#248;b 100 &#8364; &lt;b&gt;', $html);
+        foreach (['ISO-8859-1', dbEncodingToPhp('LATIN9')] as $charset) {
+            $title = mb_convert_encoding('Faktura afvist: æøå', 'ISO-8859-1', 'UTF-8');
+            $html = einvoiceRejectionHtml(
+                ['status' => 'Rejected', 'message' => 'Beløb 100 € <b>', 'class' => 'unknown', 'created' => ''],
+                ['title' => $title, 'message' => 'Besked'],
+                $charset
+            );
+            self::assertStringContainsString($title, $html);
+            self::assertStringContainsString('Besked: Bel&#248;b 100 &#8364; &lt;b&gt;', $html);
+        }
     }
 
     public function testAnUnknownRejectionShowsOnlyTheMessage(): void

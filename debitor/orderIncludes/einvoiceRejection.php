@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/einvoiceRejection.php --- ver 5.1.1 --- 2026-11-11 ---
+// --- debitor/orderIncludes/einvoiceRejection.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,8 +26,10 @@
 // 20261104 CL/MJ SST-882 On an ISO-8859-1 order page, EasyUBL's UTF-8 message is converted before it is printed (CodeRabbit).
 //                It is escaped as UTF-8 and every character outside ASCII becomes an HTML entity, so a € no longer turns into ?.
 //                The message comes from einvoice_events, and a short explanation per kind of rejection says what to do.
+// 20261130 CDX/NTR Resolve database encoding names through the shared mapping.
 
 include_once(__DIR__ . '/../../includes/stdFunc/einvoiceEvents.php');
+require_once(__DIR__ . '/../../includes/stdFunc/encoding.php');
 
 if (!function_exists('einvoiceRejectionTexts')) {
 	/**
@@ -55,7 +57,7 @@ if (!function_exists('einvoiceRejectionHtml')) {
 	 *
 	 * @param array{status: string, message: string, class: string, created: string} $rejection From einvoice_latest_rejection().
 	 * @param array<string, string> $texts   From einvoiceRejectionTexts().
-	 * @param string                $charset Charset of the page, for htmlspecialchars().
+	 * @param string                $charset Encoding of the text, for htmlspecialchars().
 	 * @return string
 	 */
 	function einvoiceRejectionHtml(array $rejection, array $texts, $charset = 'UTF-8') {
@@ -89,7 +91,7 @@ if (!function_exists('einvoiceRejectionView')) {
 	 * @param string     $art      ordrer.art.
 	 * @param int|string $status   ordrer.status.
 	 * @param int|string $sprogId  $sprog_id.
-	 * @param string     $dbEncode $db_encode; anything other than 'UTF8' means the page is ISO-8859-1.
+	 * @param string     $dbEncode $db_encode; unknown names default to UTF-8.
 	 * @return void
 	 */
 	function einvoiceRejectionView($ordreId, $art, $status, $sprogId, $dbEncode) {
@@ -98,7 +100,7 @@ if (!function_exists('einvoiceRejectionView')) {
 		}
 		$rejection = einvoice_latest_rejection($ordreId);
 		if ($rejection) {
-			print einvoiceRejectionHtml($rejection, einvoiceRejectionTexts($sprogId), $dbEncode == 'UTF8' ? 'UTF-8' : 'ISO-8859-1');
+			print einvoiceRejectionHtml($rejection, einvoiceRejectionTexts($sprogId), dbEncodingToPhp($dbEncode));
 		}
 	}
 }
