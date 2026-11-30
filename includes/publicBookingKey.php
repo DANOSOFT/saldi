@@ -1,0 +1,164 @@
+<?php
+//                ___   _   _   ___  _     ___  _ _
+//               / __| / \ | | |   \| |   |   \| / /
+//               \__ \/ _ \| |_| |) | | _ | |) |  <
+//               |___/_/ \_|___|___/|_||_||___/|_\_\
+//
+// --- includes/publicBookingKey.php --- ver 5.1.1 --- 2026-11-30 ---
+// LICENSE
+//
+// This program is free software. You can redistribute it and / or
+// modify it under the terms of the GNU General Public License (GPL)
+// which is published by The Free Software Foundation; either in version 2
+// of this license or later version of your choice.
+// However, respect the following:
+//
+// It is forbidden to use this program in competition with Saldi.DK ApS
+// or other proprietor of the program without prior written agreement.
+//
+// The program is published with the hope that it will be beneficial,
+// but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
+// See GNU General Public License for more details.
+// http://www.saldi.dk/dok/GNU_GPL_v2.html
+//
+// Copyright (c) 2026-2026 Danosoft ApS
+// ----------------------------------------------------------------------
+// 20261130 CL/MMR SST-1045: New. A key per booking for the login-free booking pages (remoteBooking/, mysale/).
+//                 createBooking hands it to the browser that made the booking; changing, reading, paying and mailing a booking need it.
+//                 Mit Salg customer data is only answered for the customer logged in to that account.
+//
+
+if (!function_exists('public_booking_key_secret')) {
+/**
+ * The account's secret for booking keys, created on first use. It is stored in the account's own settings table
+ * (var_grp 'rental', var_name 'publicBookingKeySecret') and is never sent to a browser.
+ * When two first bookings create it at the same time, both read back the oldest row, so they use the same secret.
+ *
+ * @return string 64 hex characters.
+ */
+function public_booking_key_secret() {
+	global $db_type;
+	static $secret = null;
+	if ($secret !== null) return $secret;
+	$qtxt = "SELECT var_value FROM settings WHERE var_grp = 'rental' AND var_name = 'publicBookingKeySecret' ORDER BY id LIMIT 1";
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	$value = $r ? (string)$r['var_value'] : '';
+	if (!preg_match('/^[0-9a-f]{64}$/', $value)) {
+		$new = bin2hex(random_bytes(32));
+		$qtxt = "INSERT INTO settings (var_name, var_grp, var_value, var_description, user_id) VALUES ";
+		$qtxt.= "('publicBookingKeySecret', 'rental', '$new', 'Secret for the per-booking keys of the public booking (SST-1045). Do not share.', 0)";
+		if ($db_type != 'mysql' && $db_type != 'mysqli') $qtxt .= " ON CONFLICT DO NOTHING";
+		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		$qtxt = "SELECT var_value FROM settings WHERE var_grp = 'rental' AND var_name = 'publicBookingKeySecret' ORDER BY id LIMIT 1";
+		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+		$value = $r ? (string)$r['var_value'] : '';
+		if (!preg_match('/^[0-9a-f]{64}$/', $value)) $value = '';
+	}
+	$secret = $value;
+	return $secret;
+}
+}
+
+if (!function_exists('public_booking_key')) {
+/**
+ * The key of one booking: an HMAC of the booking id and its customer with the account's secret.
+ *
+ * @param int $bookingId rentalperiod.id
+ * @return string 64 hex characters, or '' when the booking does not exist or no secret could be stored.
+ */
+function public_booking_key($bookingId) {
+	$bookingId = (int)$bookingId;
+	if ($bookingId <= 0) return '';
+	$r = db_fetch_array(db_select("SELECT cust_id FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
+	if (!$r) return '';
+	$secret = public_booking_key_secret();
+	if ($secret === '') return '';
+	return hash_hmac('sha256', 'booking|' . $bookingId . '|' . (int)$r['cust_id'], $secret);
+}
+}
+
+if (!function_exists('public_booking_key_valid')) {
+/**
+ * Whether $key is the key of the booking (constant-time comparison).
+ *
+ * @param int   $bookingId rentalperiod.id
+ * @param mixed $key       The key the browser sent.
+ * @return bool
+ */
+function public_booking_key_valid($bookingId, $key) {
+	if (!is_string($key) || !preg_match('/^[0-9a-f]{64}$/', $key)) return false;
+	$expected = public_booking_key($bookingId);
+	return $expected !== '' && hash_equals($expected, $key);
+}
+}
+
+if (!function_exists('public_booking_deny')) {
+/**
+ * Stops the request with 403 before any data is read or changed.
+ *
+ * @return void
+ */
+function public_booking_deny() {
+	http_response_code(403);
+	header('Content-Type: application/json');
+	echo json_encode(array('error' => 'Forbidden'));
+	exit;
+}
+}
+
+if (!function_exists('public_booking_require_key')) {
+/**
+ * Stops the request with 403 unless $key is the key of the booking.
+ *
+ * @param int   $bookingId rentalperiod.id
+ * @param mixed $key       The key the browser sent.
+ * @return void
+ */
+function public_booking_require_key($bookingId, $key) {
+	if (!public_booking_key_valid($bookingId, $key)) public_booking_deny();
+}
+}
+
+if (!function_exists('public_booking_guard')) {
+/**
+ * Access check for remoteBooking/api.php and mysale/api.php, run before the actions.
+ * - updateBooking (JSON body {"id", "key"}) and getOrder (?getOrder=<id>&key=<key>) need the booking's key.
+ * - getUser and getAllBookingsByUser (mysale) need a Mit Salg login to the same account and customer.
+ * Other actions are not affected.
+ *
+ * @param string $db The validated account database (public_tenant_db()).
+ * @return void
+ */
+function public_booking_guard($db) {
+	if (isset($_GET['updateBooking'])) {
+		$data = json_decode(file_get_contents('php://input'), true);
+		if (!is_array($data)) $data = array();
+		public_booking_require_key((int)ifset($data, 'id', 0), ifset($data, 'key', ''));
+	}
+	if (isset($_GET['getOrder'])) {
+		public_booking_require_key((int)$_GET['getOrder'], ifset($_GET, 'key', ''));
+	}
+	foreach (array('getUser', 'getAllBookingsByUser') as $action) {
+		if (isset($_GET[$action]) && !public_booking_mysale_customer((int)$_GET[$action], $db)) public_booking_deny();
+	}
+}
+}
+
+if (!function_exists('public_booking_mysale_customer')) {
+/**
+ * Whether this request comes from the Mit Salg customer $customerId, logged in to account $db
+ * (session values set by mysale/mysale.php).
+ *
+ * @param int    $customerId adresser.id
+ * @param string $db         The account database.
+ * @return bool
+ */
+function public_booking_mysale_customer($customerId, $db) {
+	if ($customerId <= 0 || !isset($_COOKIE[session_name()])) return false;
+	if (session_status() !== PHP_SESSION_ACTIVE) session_start(array('read_and_close' => true));
+	return session_id() !== ''
+		&& ifset($_SESSION, 'mySalePw') === session_id()
+		&& (int)ifset($_SESSION, 'mySaleAcId', 0) === $customerId
+		&& (string)ifset($_SESSION, 'mySaleDb', '') === (string)$db;
+}
+}

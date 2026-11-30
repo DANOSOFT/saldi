@@ -2,6 +2,7 @@
 // 20261015 CL/LH SST-842: reject the booking (deletes the order and rentalperiod) when no payment link is returned.
 // 20261111 CL/MMR SST-995: the calendar shows without closed days, and closed days are blocked (map returned nothing).
 //                 A start date whose rental would end on a closed day is refused with a message (no onChange loop).
+// 20261130 CL/MMR SST-1045: send the booking's key from createBooking with the payment link, status updates and the confirmation mail.
 const productsView = async (main, db) => {
     const products = await fetch(`api.php?getAllProducts&db=${db}`,{
         method: "GET",
@@ -348,6 +349,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                 body: JSON.stringify({
                     "price": price,
                     "id": bookingId,
+                    "key": response.key,
                     "db": db
                 })
             }).then(response => {
@@ -364,6 +366,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                     },
                     body: JSON.stringify({
                         "id": bookingId,
+                        "key": response.key,
                         "status": "rejected"
                     })
                 }).then(response => {
@@ -402,6 +405,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                         },
                         body: JSON.stringify({
                             "id": bookingId,
+                            "key": response.key,
                             "status": "approved",
                             "custId": userID
                         })
@@ -422,6 +426,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                         },
                         body: JSON.stringify({
                             "booking_id": bookingId,
+                            "key": response.key,
                             "price": price,
                             "product_id": product.id,
                             "start_date": startDate,
@@ -446,6 +451,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                         },
                         body: JSON.stringify({
                             "id": bookingId,
+                            "key": response.key,
                             "status": "rejected"
                         })
                     }).then(response => {
@@ -464,6 +470,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                         },
                         body: JSON.stringify({
                             "id": bookingId,
+                            "key": response.key,
                             "status": "timeout"
                         })
                     }).then(response => {
