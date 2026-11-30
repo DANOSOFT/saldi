@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/poolListData.php --- ver 5.0.0 --- 2026-10-29 ---
+// --- includes/docsIncludes/poolListData.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,7 @@
 // 20261007 CL/SZ SD-727 An archived document carries the date it will be deleted (deletes), as _docPoolData.php sent it.
 // 20261029 CL/LH filesOnly with unscanned=1 lists only the files "Opdatér alle" still has to scan: never read by the extraction
 //                (no captured snapshot), no amount and not corrected by hand. It used to scan every file in the pool again.
+// 20261130 CL/MMR SST-930 (CodeRabbit) A fakturanr. "0" is listed as 0, not as blank: only a missing (NULL) number is blank.
 
 require_once __DIR__ . '/poolVendorMatcher.php';
 require_once __DIR__ . '/poolDuplicateMarker.php';
@@ -85,7 +86,7 @@ function poolListData(array $q) {
         $account = $row['account'] ?: '';
         $amount = $row['amount'] ?? '';
         $modDate = $row['file_date'] ?: '';
-        $invoiceNumber = $row['invoice_number'] ?: '';
+        $invoiceNumber = $row['invoice_number'] ?? ''; // SST-930 (CodeRabbit): a fakturanr. "0" is shown, not blanked
         $description = $row['description'] ?: '';
         $currency = $row['currency'] ?: '';
 

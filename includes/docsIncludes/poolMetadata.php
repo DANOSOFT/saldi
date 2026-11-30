@@ -3,6 +3,7 @@
 // 20261027 CL/LH Account 0 is "not set", as the journal stores an empty account. A stored account the journal can't use
 //                (0, another year's, closed, or an app's suggestion that isn't in kontoplan) no longer refuses "Indsæt" and
 //                Bilagsmatch with 422; the line keeps its empty Debet. A typed Debet/Kredit is still checked (#732).
+// 20261130 CL/MMR SST-930 (CodeRabbit) poolMetadataSave() $activeOnly: an automatic save skips an archived document under the row lock.
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
 
@@ -43,9 +44,11 @@ function poolMetadataAccount($account, int $year): string {
 /**
  * Persist metadata under a row lock. Manual requests must name the version shown to the user.
  *
- * @return array{success: bool, skipped: bool, version: string}
+ * @param bool $activeOnly An automatic save that must leave an archived document alone (SST-930): checked under the row lock,
+ *                         so an archive made while the document was being read wins.
+ * @return array{success: bool, skipped: bool, version: string, archived?: bool}
  */
-function poolMetadataSave(string $filename, array $input, bool $manual, ?string $version, int $year): array {
+function poolMetadataSave(string $filename, array $input, bool $manual, ?string $version, int $year, bool $activeOnly = false): array {
 	if ($filename === '' || basename($filename) !== $filename || str_contains($filename, '\\')) {
 		throw new InvalidArgumentException('Invalid filename', 422);
 	}
@@ -65,6 +68,10 @@ function poolMetadataSave(string $filename, array $input, bool $manual, ?string 
 		if (!$manual && poolMetadataIsManual($row)) {
 			transaktion('commit');
 			return ['success' => true, 'skipped' => true, 'version' => $currentVersion];
+		}
+		if (!$manual && $activeOnly && trim((string)($row['archived'] ?? '')) !== '') {
+			transaktion('commit');
+			return ['success' => true, 'skipped' => true, 'archived' => true, 'version' => $currentVersion];
 		}
 		$fields = ['subject', 'account', 'amount', 'file_date', 'invoice_number', 'description', 'currency'];
 		foreach ($fields as $field) {

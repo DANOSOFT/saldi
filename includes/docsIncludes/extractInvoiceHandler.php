@@ -27,7 +27,7 @@
 // 20260923 CL/NTR The non-JSON fallback no longer echoes the raw error/alert text to the
 //             client (CodeRabbit); it now sends a short random ref id and logs the full
 //             reason against that same id, so the incident can still be found in the log.
-
+//
 // 20260914 CDX/LH Share atomic metadata saves and reject stale confirmations.
 // 20260930 CL/SZ SST-777 (CodeRabbit): an automatic save right after upload always 409'd
 //             because the pool_files row didn't exist yet (syncPuljeFilesToDatabase() only
@@ -42,7 +42,9 @@
 // 20261004 LOE Register automatic-save fallback rows with a stored-file hash.
 // 20261006 CL/SZ SD-717 (CodeRabbit) $brugernavn was escaped here and again by audit_log_write(), which double-escaped a name
 //             with an apostrophe (audit_log.brugernavn stored '' where the name had a single '). Kept raw; only escaped at the query below.
-
+// 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1 (the automatic readings) 'extract' does not read an archived document and answers archived: true.
+//                 'save' skips an archived document under the row lock (poolMetadataSave()).
+//
 // Set JSON response header FIRST
 header('Content-Type: application/json');
 
@@ -177,8 +179,23 @@ function extractInvoiceMatchVendorUnsafe(array $identity) {
 }
 
 
+/**
+ * Whether an automatic reading must leave this document alone because it is archived (SST-930).
+ * "Opdatér alle" and the reading of documents that came by mail send activeOnly=1; the row's own scan icon does not.
+ *
+ * @param array<string, mixed>|false|null $metadata The document's pool_files row, if it has one.
+ * @param bool $activeOnly Whether the request asked for active documents only.
+ * @return bool True when the row is archived and only active documents were asked for.
+ */
+function extractInvoiceSkipArchived($metadata, bool $activeOnly): bool {
+	return $activeOnly && is_array($metadata) && trim((string)($metadata['archived'] ?? '')) !== '';
+}
+
 // Get action and poolFile from POST
 $action = isset($_POST['action']) ? $_POST['action'] : '';
+// SST-930: the automatic readings ("Opdatér alle", the reading of documents that came by mail) only read and save a document
+// that is not archived. The row's own scan icon does not send it.
+$activeOnly = ($_POST['activeOnly'] ?? '') === '1';
 $poolFile = isset($_POST['poolFile']) ? $_POST['poolFile'] : '';
 
 if (!is_string($poolFile) || $poolFile === '') {
@@ -237,6 +254,10 @@ if (!file_exists($filePath)) {
 if ($action === 'extract') {
 	$metadata = db_fetch_array(db_select("SELECT * FROM pool_files WHERE filename = '" . db_escape_string($poolFile) . "'", __FILE__ . ' line ' . __LINE__));
 	$metadataVersion = $metadata ? poolMetadataVersion($metadata) : null;
+	if (extractInvoiceSkipArchived($metadata, $activeOnly)) {
+		echo json_encode(['success' => false, 'archived' => true, 'error' => 'Arkiveret: ' . $poolFile], JSON_INVALID_UTF8_SUBSTITUTE);
+		exit;
+	}
 	// Check if file exists
 	if (!file_exists($filePath)) {
 		echo json_encode(['success' => false, 'error' => 'Fil ikke fundet: ' . $poolFile]);
@@ -324,7 +345,7 @@ if ($action === 'save') {
 			}
 		}
 
-		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar);
+		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar, $activeOnly);
 
 		// Vendor identity is only (re)matched when the caller is one of the scanning paths
 		// (vendorScan=1); a plain metadata save/correction leaves the vendor_* columns

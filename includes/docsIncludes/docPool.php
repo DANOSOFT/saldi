@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -230,6 +230,10 @@
 //                 Only a row the sync's own insert added (poolFolderSyncInsert()) and that is still unread is listed.
 //                 A reading that finds only a fakturanr. is now saved too.
 //                 "Opdatér alle" and the reading of new arrivals skip a document the other is reading or has read, so it is read once.
+// 20261130 CL/MMR SST-930 (CodeRabbit) The sync's in-window check inserts with the full sync's conflict clause (poolFolderSyncInsert()).
+//                 A row another writer added first no longer ends the request, and a failed insert leaves the folder unseen.
+//                 A fakturanr. "0" is saved and shown. A document archived while it waits or is read is neither read nor saved (activeOnly=1).
+//                 "Opdatér alle" reads a document it left to the reading of new arrivals when that reading could not save it.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -857,7 +861,7 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 	if (!$skip) {
 		return;
 	}
-	global $db, $docFolder;
+	global $db, $db_type, $docFolder;
 	$puljePath = "$docFolder/$db/pulje";
 	// SD-718: inside the sync window, only read the folder when something was added or removed
 	$observedMtime = poolFolderMtime($puljePath);
@@ -918,8 +922,17 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		}
 		$contentHashColumn = ($contentHash) ? ', content_sha256' : '';
 		$contentHashSql = ($contentHash) ? ", '" . db_escape_string($contentHash) . "'" : '';
-		$query = "INSERT INTO pool_files (filename, file_date" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '" . db_escape_string($fileDate) . "'" . $contentHashSql . ")";
-		if (substr((string)db_modify($query, __FILE__ . " line " . __LINE__), 0, 1) === '0') poolFolderSyncNoteAdded($file);
+		// SST-930 (CodeRabbit): the same conflict-safe insert as the full sync. Another writer that gave the file its row first
+		// makes it a no-op instead of an error that ends the request before the arrivals noted so far are answered.
+		$onConflictClause = ($db_type == 'mysql' || $db_type == 'mysqli') ? ' ON DUPLICATE KEY UPDATE id = id' : ' ON CONFLICT (filename) DO NOTHING';
+		$query = "INSERT INTO pool_files (filename, file_date" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '" . db_escape_string($fileDate) . "'" . $contentHashSql . ")" . $onConflictClause;
+		$inserted = poolFolderSyncInsert($query);
+		if ($inserted === null) {
+			// The folder is not stored as seen, so the next load retries this file; the rows added before it stay listed
+			docPoolLog("checkIfAllPoolFilesAreInDatabase: inserting the row for $file failed, the folder is read again on the next load");
+			return;
+		}
+		if ($inserted) poolFolderSyncNoteAdded($file);
 	}
 	// Only now is the folder as seen: every file listed has its row
 	poolFolderChanged($puljePath, true, $observedMtime, $scanStart);
@@ -1000,7 +1013,7 @@ function poolFolderSyncNoteAdded($filename) {
  * Only those still unread, as "Opdatér alle" counts them (poolListData()): no snapshot, no amount, not corrected by hand.
  * A name that is not valid UTF-8 is left out: it can't be sent in the JSON answer, and the document stays for "Opdatér alle".
  *
- * @return string[] File names in the pool folder.
+ * @return string[]|null File names in the pool folder; null when the unread lookup failed (the documents stay for "Opdatér alle").
  */
 function poolFolderSyncAdded() {
 	$names = array_values(array_filter(array_map('strval', array_keys($GLOBALS['poolFolderSyncAdded'] ?? array())), function ($name) {
@@ -1013,6 +1026,10 @@ function poolFolderSyncAdded() {
 	$captureSelect = poolCaptureReady() ? ", captured" : "";
 	$unread = array();
 	$result = db_select("SELECT filename, amount, manually_edited$captureSelect FROM pool_files WHERE filename IN ($inClause)", __FILE__ . " line " . __LINE__);
+	if ($result === false) {
+		docPoolLog("poolFolderSyncAdded: the unread lookup failed, " . count($names) . " new document(s) are left for \"Opdatér alle\"");
+		return null;
+	}
 	while ($row = db_fetch_array($result)) {
 		if (empty($row['captured']) && trim((string)$row['amount']) === '' && !poolMetadataIsManual($row)) {
 			$unread[$row['filename']] = true;
@@ -4839,7 +4856,10 @@ window.poolReadDone = new Set();
 // so a field the user corrected by hand is kept (SST-777). Used by "Opdatér alle" and, for documents that came by mail,
 // when the pool is opened (SST-930). onProgress(processed, total) is called first and after each document.
 // Returns how many were saved and failed, and the total: the documents it read, without those skipped as above.
+// skipped lists those left out because the other reading was busy with them, for the caller to check again once that is over.
+// Both requests carry activeOnly=1: a document archived in the meantime is neither read nor saved (SST-930, CodeRabbit).
 window.poolReadDocuments = async function(files, onProgress) {
+	const skipped = files.filter(function(file) { return poolReadBusy.has(file) && !poolReadDone.has(file); });
 	const queue = files.filter(function(file) { return !poolReadBusy.has(file) && !poolReadDone.has(file); });
 	queue.forEach(function(file) { poolReadBusy.add(file); });
 	const total = queue.length;
@@ -4859,6 +4879,7 @@ window.poolReadDocuments = async function(files, onProgress) {
 				extractFormData.append('action', 'extract');
 				extractFormData.append('poolFile', poolFile);
 				extractFormData.append('db', db);
+				extractFormData.append('activeOnly', '1');
 
 				const extractResponse = await fetch('docsIncludes/extractInvoiceHandler.php', {
 					method: 'POST',
@@ -4867,22 +4888,28 @@ window.poolReadDocuments = async function(files, onProgress) {
 
 				const extractResult = await extractResponse.json();
 
-				if (extractResult.success && extractResult.data) {
+				if (extractResult.archived) {
+					// Archived since the list was fetched: nothing to read (SST-930)
+					poolReadDone.add(poolFile);
+				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
 					// Only save if we got some data. amount uses a null/undefined check (not
 					// truthiness) so an explicit 0 still counts as extracted data (CodeRabbit).
 					// A fakturanr. alone is data too: the reading is already stored, so "Opdatér alle" would not try it again (SST-930)
-					if ((extracted.amount !== null && extracted.amount !== undefined) || extracted.date || extracted.vendor || extracted.invoiceNumber) {
+					// A fakturanr. is any non-blank text, also 0 (CodeRabbit)
+					const hasInvoiceNumber = extracted.invoiceNumber !== null && extracted.invoiceNumber !== undefined && String(extracted.invoiceNumber).trim() !== '';
+					if ((extracted.amount !== null && extracted.amount !== undefined) || extracted.date || extracted.vendor || hasInvoiceNumber) {
 						// Save the extracted data to the .info file
 						const saveData = new FormData();
 						saveData.append('action', 'save');
 						saveData.append('poolFile', poolFile);
 						saveData.append('db', db);
+						saveData.append('activeOnly', '1');
 						if (extracted.amount !== null && extracted.amount !== undefined) saveData.append('newAmount', extracted.amount);
 						if (extracted.date) saveData.append('newDate', extracted.date);
 						if (extracted.vendor) saveData.append('newSubject', extracted.vendor);
-						if (extracted.invoiceNumber) saveData.append('newInvoiceNumber', extracted.invoiceNumber);
+						if (hasInvoiceNumber) saveData.append('newInvoiceNumber', String(extracted.invoiceNumber));
 						if (extracted.description) saveData.append('newDescription', extracted.description);
 						if (extracted.currency) saveData.append('newCurrency', extracted.currency);
 						appendVendorIdentity(saveData, extracted);
@@ -4893,7 +4920,10 @@ window.poolReadDocuments = async function(files, onProgress) {
 						});
 						
 						const saveResult = await saveResponse.json();
-						if (saveResult.success) {
+						if (saveResult.success && saveResult.archived) {
+							// Archived while it was read: nothing was saved (SST-930)
+							poolReadDone.add(poolFile);
+						} else if (saveResult.success) {
 							successful++;
 							poolReadDone.add(poolFile);
 						} else {
@@ -4918,7 +4948,7 @@ window.poolReadDocuments = async function(files, onProgress) {
 		}
 	});
 	await Promise.all(promises);
-	return { successful: successful, failed: failed, total: total };
+	return { successful: successful, failed: failed, total: total, skipped: skipped };
 };
 
 // Extract invoice data from ALL pool files
@@ -4954,12 +4984,22 @@ window.extractAllPoolFiles = async function() {
 	}
 
 	// A document the reading of new arrivals has read or is reading is left to it (SST-930)
-	const counts = await poolReadDocuments(activeDocs, function(processed, total) {
+	const showProgress = function(processed, total) {
 		btn.innerHTML = poolReadProgressHtml(processed, total);
-	});
+	};
+	const counts = await poolReadDocuments(activeDocs, showProgress);
 	// The folder check and its reading of new arrivals are finished first, so the reload below can't cut them off
 	while (window.poolArrivalRead) {
 		await window.poolArrivalRead;
+	}
+	// SST-930 (CodeRabbit): a document left to the reading of new arrivals, which that reading could not save, is read here after all.
+	// One it saved is in poolReadDone and is not read again.
+	const leftUnread = counts.skipped.filter(function(file) { return !poolReadDone.has(file); });
+	if (leftUnread.length) {
+		const more = await poolReadDocuments(leftUnread, showProgress);
+		counts.successful += more.successful;
+		counts.failed += more.failed;
+		counts.total += more.total;
 	}
 	restoreButton();
 	if (counts.total === 0) {

@@ -2,6 +2,7 @@
 // 20260914 CDX/LH Exercise document corrections against PostgreSQL temporary tables.
 // Run with SALDI_TEST_PG_DSN (or libpq PG* environment variables plus SALDI_TEST_PG=1).
 // 20261027 CL/LH Account 0 is not set; a stored suggestion the journal can't use is left out on attach instead of 422.
+// 20261130 CL/MMR SST-930 poolMetadataSave() activeOnly: an automatic save skips an archived document.
 if (!getenv('SALDI_TEST_PG_DSN') && !getenv('SALDI_TEST_PG')) {
 	fwrite(STDOUT, "SKIP: configure a PostgreSQL test connection\n");
 	exit(0);
@@ -77,4 +78,14 @@ foreach (['0','9999','3000','4000','5000','unknown'] as $account) {
 }
 poolMetadataSave('invoice.pdf', ['account'=>'0'], true, poolMetadataVersion(metadataRow()), 9);
 check(metadataRow()['account']==='', 'Account 0 is saved as not set');
+// SST-930: an automatic save with activeOnly leaves an archived document alone; without it, or for an active one, it saves as before
+db_modify("ALTER TABLE pool_files ADD COLUMN archived timestamp");
+db_modify("INSERT INTO pool_files (filename, archived) VALUES ('archived.pdf', CURRENT_TIMESTAMP), ('active.pdf', NULL)");
+$archivedRow = fn($name) => db_fetch_array(db_select("SELECT * FROM pool_files WHERE filename='$name'"));
+$result = poolMetadataSave('archived.pdf', ['invoice_number'=>'A-1'], false, null, 9, true);
+check($result['skipped'] && !empty($result['archived']) && $archivedRow('archived.pdf')['invoice_number']===null, 'Automatic activeOnly save skips an archived document');
+$result = poolMetadataSave('active.pdf', ['invoice_number'=>'0'], false, null, 9, true);
+check(!$result['skipped'] && empty($result['archived']) && $archivedRow('active.pdf')['invoice_number']==='0', 'Automatic activeOnly save of an active document saves, fakturanr. 0 kept');
+$result = poolMetadataSave('archived.pdf', ['invoice_number'=>'A-2'], false, null, 9);
+check(!$result['skipped'] && $archivedRow('archived.pdf')['invoice_number']==='A-2', 'Without activeOnly an archived document is saved as before');
 printf("PASS: %d PostgreSQL metadata and account checks\n", $checks);
