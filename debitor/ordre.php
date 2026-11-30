@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -202,6 +202,8 @@
 //                 All invoices without a usable rate are named in one alert after the page has loaded, instead of one onload per post where only the first was shown.
 // 20261124 CL/MMR SST-1049 The delivery-address dropdown's "Choose delivery address" and "No delivery address" options are translated (texts 8530 and 8531).
 // 20261126 CDX/NTR Pass original browser search text to item lookup without SQL escaping, with an explicit encoding marker.
+// 20261130 CL/MMR SST-1013 Credit limit: a post in a foreign currency without a positive rate (empty, 0, negative) gives the no-rate alert and adds 0.
+//                 Before, an empty or "0" rate was read as 100 and "0.00" silently added 0. Only a base-currency post defaults to 100 (CodeRabbit).
 @session_start();
 $s_id = session_id();
 
@@ -6596,10 +6598,12 @@ function ordreside($id, $regnskab)
 				$noRateInvoices = array(); // invoices whose post could not be converted, shown in one alert after the loop
 				while ($r = db_fetch_array($q)) {
 					if (!$r['valuta']) $r['valuta'] = $baseCurrency;
-					if (!$r['valutakurs']) $r['valutakurs'] = 100;
-					// NULL or NaN cannot be calculated with: such an amount counts as 0, and such a rate means the post cannot be converted
+					if (!$r['valutakurs'] && $r['valuta'] == $baseCurrency) $r['valutakurs'] = 100; // only a base-currency post may default to 100
+					// NULL or NaN cannot be calculated with: such an amount counts as 0
 					$postAmount = is_numeric($r['amount']) ? (float)$r['amount'] : 0;
-					$postRate = is_numeric($r['valutakurs']) ? (float)$r['valutakurs'] : null;
+					// a foreign post needs a positive rate; a missing, zero, negative or non-numeric rate means it cannot be converted
+					$postRate = is_numeric($r['valutakurs']) ? (float)$r['valutakurs'] : 0;
+					if (!is_finite($postRate) || $postRate <= 0) $postRate = null;
 					$opp_amount = 0; // a post that cannot be converted adds nothing, and the previous post's amount is not counted again
 					$noRate = false;
 					if ($valuta == $baseCurrency && $r['valuta'] != $baseCurrency) {
