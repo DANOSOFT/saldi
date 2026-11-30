@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-24 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -166,17 +166,30 @@
 //                With a reference it raises rest on the batches the original line sold from.
 //                The rest of that return, and a return without a reference, gets a batch of its own at the line's cost.
 // 20261106 CDX/NTR Use the shared file writer for momslog.log to apply shared runtime permissions.
+// 20261112 CL/SS MB-49 bogfor_nu(): a POS sale with a card payment that posts nothing is refused instead of set to status 4.
+//                A card name without a card account on a 0-kr sale (cash withdrawal) wrote no rows, so the cash count couldn't see the sale.
+// 20261116 CL/SS MB-49 bogfor_nu(): the nothing-posted check counts the rows this posting wrote on the till.
+//                Day-end posting writes several sales' rows with ordre_id 0, and it is no longer refused.
+// 20261117 CL/SS MB-49 bogfor_nu(): the nothing-posted check counts the rows this call inserted, not rows read back from transaktioner.
+//                Rows another checkout commits on the same till meanwhile can no longer hide a sale that posted nothing.
+// 20261118 CL/SS MB-49 pos_lines_amount(): an order's lines as absolute amounts after discount, for afslut()'s card-0 refusal.
+// 20261118 CL/SS MB-49 bogfor_nu(): a card payment on a 0-kr sale with no card account is refused per sale, before the day-end batch adds them up.
+//                Another sale's rows in the same batch no longer hide it.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261113 CDX/NTR SD-599: Extract GLS labels into their dedicated module.
 // 20261113 CDX/NTR SD-599 Load card payment registration from its dedicated module.
 // 20261117 CDX/NTR Filter stored order-text lookup HTML, preserving only attribute-free bold and italic formatting.
-// 20261113 CDX/NTR SD-599: Extract GLS labels into their dedicated module.
 // 20261119 CDX/NTR Merge master while preserving the SD-599 extraction and both file histories.
 // 20261124 CDX/NTR Resolve the master merge by loading both extracted card payment and GLS modules.
+// 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
+// 20261130 CDX/NTR Quote the default employee lookup sort column to avoid an undefined constant on PHP 8.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
+require_once __DIR__ . '/orderFuncIncludes/commissionSettlement.php';
 require_once __DIR__ . '/orderFuncIncludes/cardPayment.php';
 require_once __DIR__ . '/orderFuncIncludes/glsLabel.php';
+require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
 
 /**
  * Check whether a delivery date invalidly precedes its order date.
@@ -2518,6 +2531,16 @@ function forkontrolPosteringsbalance($id, $headerTotal, $valuta, $valutakurs)
 		return NULL;
 	return $diff;
 }
+/**
+ * The order's lines added up as absolute amounts after discount, worked out as bogfor_nu() does.
+ * 0 means no line carries an amount; an exchange of +100 and -100 gives 200.
+ */
+function pos_lines_amount(int $ordreId): float {
+	$qtxt = "select coalesce(sum(abs(case when rabatart = 'amount' then antal * (pris - coalesce(rabat, 0)) ";
+	$qtxt .= "else antal * pris * (100 - coalesce(rabat, 0)) / 100 end)), 0) as lines from ordrelinjer where ordre_id = '$ordreId'";
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	return (float)($r['lines'] ?? 0);
+}
 ######################################################################################################################################
 /**
  * Posts one or more orders' lines to the ledger (transaktioner/kontoplan), validating VAT/account
@@ -2539,8 +2562,9 @@ function bogfor_nu($id, $kilde) {
 	global $valutakurs;
 	global $difkto;
 	global $title;
+	global $sprog_id;
 
-	$korttyper = $kortkonti = $vatAccount = array();
+	$korttyper = $kortkonti = $vatAccount = $cardPosted = $zeroTotalPayments = array();
 	// 20260312 next 2 lines
 	if (!$valuta)    $valuta      = $baseCurrency;
 	if (!$valutakurs) $valutakurs = 100;
@@ -2675,17 +2699,26 @@ function bogfor_nu($id, $kilde) {
 			// -----
 			$qtxt = "select * from pos_betalinger where ordre_id='$ordre_id' order by betalingstype";
 			$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+			$orderPaid = array();
 			while ($r2 = db_fetch_array($q2)) {
 				if (in_array($r2['betalingstype'], $betaling)) {
 					for ($c = 0; $c < count($betaling); $c++) {
 						if ($betaling[$c] == $r2['betalingstype']) {
 							$modtaget[$c] += $r2['amount'];
+							$b = $c;
 						}
 					}
 				} else {
 					$bnr++;
 					$betaling[$bnr] = $r2['betalingstype'];
 					$modtaget[$bnr] = $r2['amount'];
+					$b = $bnr;
+				}
+				$orderPaid[$b] = ($orderPaid[$b] ?? 0) + (float)$r2['amount'];
+			}
+			if (!afrund((float)$r['sum'] + (float)$r['moms'], 2)) {
+				foreach ($orderPaid as $b => $paid) {
+					$zeroTotalPayments[] = array($b, $paid);
 				}
 			}
 			$kasse = (int)$r['felt_5'];
@@ -2812,6 +2845,7 @@ function bogfor_nu($id, $kilde) {
 		print "<BODY onLoad=\"javascript:alert('$tekst')\">";
 		return ($tekst);
 	}
+	$postedRows = 0;
 	$hmlog = fopen("../temp/$db/hmlog.log", "a");
 	if (is_numeric($id))
 		$id *= 1;
@@ -2910,28 +2944,6 @@ function bogfor_nu($id, $kilde) {
 		$kortkonti = explode(chr(9), $r['box6']);
 		$kortnavn = NULL;
 
-		/*
-					  if ($div_kort_kto) { #20140129
-						  $i=count($korttyper); #20231210
-						  $qtxt = "select distinct(betalingstype) as paymenttype from pos_betalinger, ordrer ";
-						  $qtxt.= "where betalingstype != 'Kontant' and betalingstype != 'Konto' and betalingstype != '!' ";
-						  $qtxt.= "and pos_betalinger.amount != 0 ";
-						  $qtxt.= "and ordre_id = pos_betalinger.ordre_id and ordrer.status = 3";
-						  $q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
-						  while ($r = db_fetch_array($q)) {
-							  if (!in_array(strtolower($r['paymenttype']),$l_cartTypes)) {
-								  if ($div_kort_kto) {
-									  $korttyper[$i] = $r['paymenttype'];
-									  $kortkonti[$i] = $div_kort_kto;
-									  $i++;
-								  } else {
-									  alert("Konto for $r[paymenttype] mangler");
-									  return "Konto for $r[paymenttype] mangler";		
-								  }
-							  }
-						  }
-					  }
-			  */
 		if ($div_kort_kto) { #20140129
 			for ($b = 0; $b < count($betaling); $b++) {
 				if (
@@ -2956,6 +2968,7 @@ function bogfor_nu($id, $kilde) {
 			for ($b = 0; $b < count($betaling); $b++) {
 				$cardVat = $cardVatPercent = $cardVatAccount = 0;
 				if (strtolower($betaling[$b]) == strtolower($korttyper[$x])) { #20170816
+					$cardPosted[$b] = true;
 					$kontonr = $kortkonti[$x]; #20150507
 					$qtxt = "select moms from kontoplan where kontonr='$kontonr' and regnskabsaar = '$regnaar'";
 					if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
@@ -2984,6 +2997,7 @@ function bogfor_nu($id, $kilde) {
 						$qtxt .= "'$projekt[0]','$ansat','$reportNumber','$kasse','$cardVat',";
 						(is_numeric($id)) ? $qtxt .= "'$fakturanr','$id')" : $qtxt .= "'0','0')";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+						$postedRows++;
 						$qtxt = "update kontoplan set saldo=saldo+'$debet' where kontonr='$kontonr' and regnskabsaar='$regnaar'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
@@ -2994,6 +3008,7 @@ function bogfor_nu($id, $kilde) {
 						$qtxt .= "'$projekt[0]','$ansat','$reportNumber','$kasse','0',";
 						(is_numeric($id)) ? $qtxt .= "'$fakturanr','$id')" : $qtxt .= "'0','0')";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+						$postedRows++;
 						$qtxt = "update kontoplan set saldo=saldo+'$cardVat' where kontonr='$cardVatAccount' and regnskabsaar='$regnaar'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
@@ -3029,6 +3044,7 @@ function bogfor_nu($id, $kilde) {
 		fwrite($hmlog, __LINE__ . "  $qtxt\n");
 		fclose($hmlog);
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		$postedRows++;
 		$tmp = $debet - $kredit;
 		$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$kontonr' and regnskabsaar='$regnaar'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -3166,6 +3182,7 @@ function bogfor_nu($id, $kilde) {
 						$qtxt .= "'$logtime','$projekt[$p]','$ansat','0','$kasse',$vat)";
 					}
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+					$postedRows++;
 					$tmp = $debet - $kredit;
 					$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$bogf_konto[$y]' and regnskabsaar='$regnaar'";
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -3217,6 +3234,7 @@ function bogfor_nu($id, $kilde) {
 						if ($vat_account[$y] == '1')
 							exit;
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+						$postedRows++;
 						$tmp = $debet - $kredit;
 						$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$vat_account[$y]' and regnskabsaar='$regnaar'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -3260,83 +3278,32 @@ function bogfor_nu($id, $kilde) {
 		exit;
 	}
 
-	#xit;
-#				$exVatAmount[$v]+=$lineTotal;
-#				$vatAmount[$v]+=$lineVat;
-#				$lineVatTotal+=$lineVat;
-/*
-		for ($v=0;$v<count($vatAccount);$v++) {
-			if ($vatAmount[$v] > 0) {$kredit=$vatAmount[$v]; $debet='0';}
-			else {$kredit='0'; $debet=$vatAmount[$v]*-1;}
-			if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKR.
-			$kredit=afrund($kredit,3);$debet=afrund($debet,3);
-			$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-			$diff=afrund($d_kontrol-$k_kontrol,3);
-			$absdiff=abs($diff);
-			if ($vatAmount[$v] && $valutakurs && $valutakurs!=100 && $absdiff>=0.01 && $absdiff<=0.05) {
-				if ($debet > 0) {
-					$debet=$debet+$diff;
-					$d_kontrol=$d_kontrol+$diff;
-				} elseif ($kredit > 0) {
-					$kredit=$kredit+$diff;
-					$k_kontrol=$k_kontrol+$diff;
-				}
-			}
-			if ($debet || $kredit) { # 20190220
-				if (is_numeric($id)) {
-					$qtxt ="insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr)";
-					$qtxt.=" values ";
-					$qtxt.="('0', '$transdate', '$beskrivelse', '$vatAccount[$v]', '$fakturanr', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '$id','$kasse')";
-				} else {
-					$qtxt ="insert into transaktioner (bilag, transdate, beskrivelse, kontonr, faktura, debet, kredit, kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr)";
-					$qtxt.=" values ";
-					$qtxt.="('0', '$transdate', '$beskrivelse', '$vatAccount[$v]', '0', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '0','$kasse')";
-				}
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				$tmp=$debet-$kredit;
-				$qtxt="update kontoplan set saldo=saldo+'$tmp' where kontonr='$vatAccount[$v]' and regnskabsaar='$regnaar'";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+	if ($art == 'PO') {
+		foreach ($zeroTotalPayments as list($b, $paid)) {
+			if (afrund($paid, 2) && empty($cardPosted[$b]) && pos_payment_is_card($betaling[$b])) {
+				$txt = findtekst('pos.posting.card_account_missing|Betalingen med %s kan ikke bogføres, da %s ikke har en konto under kortbetalinger. Salget er ikke afsluttet.', $sprog_id);
+				return sprintf($txt, $betaling[$b], $betaling[$b]);
 			}
 		}
-*/
-	/*
-						if ($momskode) {
-							$query = db_select("select box1 from grupper where art='SM' and kodenr='$momskode'",__FILE__ . " linje " . __LINE__);
-							$row = db_fetch_array($query);
-							if ($box1=trim($row['box1'])) {# 20150522 
-								if ($moms > 0) {$kredit=$moms; $debet='0';}
-								else {$kredit='0'; $debet=$moms*-1;}
-								if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKR.
-								$kredit=afrund($kredit,3);$debet=afrund($debet,3);
-								$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-								$diff=afrund($d_kontrol-$k_kontrol,3);
-								$absdiff=abs($diff);
-								if ($moms && $valutakurs && $valutakurs!=100 && $absdiff>=0.01 && $absdiff<=0.05) {
-									if ($debet > 0) {
-										$debet=$debet+$diff;
-										$d_kontrol=$d_kontrol+$diff;
-									} elseif ($kredit > 0) {
-										$kredit=$kredit+$diff;
-										$k_kontrol=$k_kontrol+$diff;
-									}
-								}
-								$moms=afrund($moms,2);
-								if ($moms) {
-									if (is_numeric($id)) {
-										$qtxt="insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '$fakturanr', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '$id','$kasse')";
-									} else {
-										$qtxt="insert into transaktioner (bilag, transdate, beskrivelse, kontonr, faktura, debet, kredit, kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '0', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '0','$kasse')";
-									}
-									db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-									$tmp=$debet-$kredit;
-									$qtxt="update kontoplan set saldo=saldo+'$tmp' where kontonr='$box1' and regnskabsaar='$regnaar'";
-									db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-								}
-								$valutakurs=$valutakurs*1;
-							} elseif ($moms) return ("Fejl i momsopsætning");
-				 
-						}
-				*/
+		$cardTotal = 0;
+		$unpostedCard = '';
+		for ($b = 0; $b < count($betaling); $b++) {
+			if (!pos_payment_is_card($betaling[$b])) {
+				continue;
+			}
+			$cardTotal += abs((float)$modtaget[$b]);
+			if (afrund($modtaget[$b], 2) && empty($cardPosted[$b]) && !$unpostedCard) {
+				$unpostedCard = $betaling[$b];
+			}
+		}
+		if (afrund($cardTotal, 2) && !$postedRows) {
+			if ($unpostedCard) {
+				$txt = findtekst('pos.posting.card_account_missing|Betalingen med %s kan ikke bogføres, da %s ikke har en konto under kortbetalinger. Salget er ikke afsluttet.', $sprog_id);
+				return sprintf($txt, $unpostedCard, $unpostedCard);
+			}
+			return findtekst('pos.posting.nothing_posted|Salget kunne ikke bogføres, da der ikke blev dannet nogen posteringer. Salget er ikke afsluttet.', $sprog_id);
+		}
+	}
 	if (is_numeric($id)) {
 		$tmp = "id = '" . $id . "'";
 	} else {
@@ -3377,99 +3344,7 @@ function bogfor_nu($id, $kilde) {
 			$kredit = $diff;
 		$debet = afrund($debet, 2);
 		$kredit = afrund($kredit, 2);
-		/*if ($brugernavn == 'saldi') {
-				  echo __LINE__ . " Valuta $valuta - Diff $diff - D $debet K $kredit<br>";
-				  #	exit;
-			  }
-			  if ($art == 'PO') { #20140628
-				  $r = db_fetch_array(db_select("select box9 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__)); #20170826 +4 linjer
-				  $diffkonti = explode(chr(9), $r['box9']);
-				  $difkto = $diffkonti[$kasse - 1];
-				  $maxdiff = 0.5;
-				  /* 20170826
-								   $r= db_fetch_array(db_select("select box1,box2 from grupper where grupper.art='OreDif'",__FILE__ . " linje " . __LINE__));
-								   $difkto=$r['box2']*1;
-								   $maxdif=$r['box1']*100;
-						   *//*
-				  if (!db_fetch_array(db_select("select id from kontoplan where kontonr='$difkto' and regnskabsaar='$regnaar'", __FILE__ . " linje " . __LINE__))) {
-					  return ("Kontonr $difkto (Øredifferencer) eksisterer ikke");
-				  }
-				  $diff = 0;
-
-				  $q = db_select("select debet,kredit from transaktioner where beskrivelse='$beskrivelse' and logdate='$logdate' and logtime='$logtime' and kasse_nr='$kasse'", __FILE__ . " linje " . __LINE__);
-				  while ($r = db_fetch_array($q)) {
-					  $d = afrund($r['debet'], 2);
-					  $k = afrund($r['kredit'], 2);
-					  $diff += $d - $k;
-				  }
-				  if ($diff) {
-					  if ($diff < 0)
-						  $debet = $diff * -1;
-					  else
-						  $kredit = $diff;
-					  $debet = afrund($debet, 2);
-					  $kredit = afrund($kredit, 2);
-					  $qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
-					  $qtxt .= "kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr,report_number) values ";
-					  if (is_numeric($id)) {
-						  $qtxt .= "('0','$transdate','$beskrivelse','$difkto','$fakturanr','$debet','$kredit',";
-						  $qtxt .= "'0','$afd','$logdate','$logtime','$projekt[0]','$ansat','$id','$kasse','$reportNumber')";
-					  } else {
-						  $qtxt .= "('0','$transdate','$beskrivelse','$difkto','0','$debet','$kredit',";
-						  $qtxt .= "'0','$afd','$logdate','$logtime','$projekt[0]','$ansat','0','$kasse','$reportNumber')";
-					  }
-					  $moms = afrund($moms, 2);
-					  if ($moms) {
-						  if (is_numeric($id)) {
-							  $qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '$fakturanr', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '$id','$kasse')";
-						  } else {
-							  $qtxt = "insert into transaktioner (bilag, transdate, beskrivelse, kontonr, faktura, debet, kredit, kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '0', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '0','$kasse')";
-						  }
-						  db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-						  $tmp = $debet - $kredit;
-						  $qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$box1' and regnskabsaar='$regnaar'";
-						  db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-					  }
-					  $valutakurs = $valutakurs * 1;
-				  } elseif ($moms)
-					  return ("Fejl i momsopsætning");
-
-			  }
-			  if (is_numeric($id)) {
-				  $tmp = "id = '" . $id . "'";
-			  } else {
-				  $idliste = explode(",", $id);
-				  $antal = count($idliste);
-				  $tmp = "(id = '" . $idliste[0] . "'";
-				  for ($x = 1; $x < $antal; $x++)
-					  $tmp .= " or id = '" . $idliste[$x] . "'";
-				  $tmp .= ")";
-			  }
-			  $tidspkt = date("H:i");
-			  $qtxt = "update ordrer set status='4',report_number='$reportNumber',valutakurs='$valutakurs' where $tmp";
-			  db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-			  if (is_numeric($id))
-				  $tmp = "ordre_id = '" . $id . "'";
-			  else {
-				  $idliste = explode(",", $id);
-				  $antal = count($idliste);
-				  $tmp = "(ordre_id = '" . $idliste[0] . "'";
-				  for ($x = 1; $x < $antal; $x++)
-					  $tmp .= " or ordre_id = '" . $idliste[$x] . "'";
-				  $tmp .= ")";
-			  }
-			  db_modify("delete from ordrelinjer where $tmp and posnr < 0", __FILE__ . " linje " . __LINE__);
-			  $d_kontrol = afrund($d_kontrol, 2);
-			  $k_kontrol = afrund($k_kontrol, 2);
-			  if ($diff = afrund($d_kontrol - $k_kontrol, 2)) {
-				  $debet = 0;
-				  $kredit = 0;
-				  if ($diff < 0)
-					  $debet = $diff * -1;
-				  else
-					  $kredit = $diff;
-				  $debet = afrund($debet, 2);
-				  $kredit = afrund($kredit, 2);*/
+		
 		if ($art == 'PO') { #20140628
 			$r = db_fetch_array(db_select("select box9 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__)); #20170826 +4 linjer
 			$diffkonti = explode(chr(9), $r['box9']);
@@ -3686,11 +3561,6 @@ function stamkunder($art, $sort, $fokus, $id, $kontonr, $firmanavn, $addr1, $add
 			print "</tr><tr>";
 			$linje++;
 			if ($linje == $linjer) {
-				#			print "<td>";
-#			$style=$stil."yellow\"";
-#			$tmp=0; #$x-($linjer*2);
-#			print "<input type=\"button\" $style onclick=\"window.location.href='$href?fokus=$fokus&id=$id&stamkunder=$tmp'\" value=\"Forrige side\">";
-#			print "</td>";
 				break 1;
 			}
 			$y = 0;
@@ -3708,11 +3578,6 @@ function stamkunder($art, $sort, $fokus, $id, $kontonr, $firmanavn, $addr1, $add
 				print "</tr><tr>";
 				$linje++;
 				if ($linje == $linjer) {
-					#				if ($stamkunder) {
-#					$style=$stil."yellow\"";
-#					$tmp=0;
-#					print "</td>";
-#				}
 					break 1;
 				}
 				$y = 0;
@@ -3930,7 +3795,7 @@ function ansatopslag($sort, $fokus, $id)
 
 	$sort = $_GET['sort'];
 	if (!$sort) {
-		$sort = navn;
+		$sort = 'navn';
 	}
 
 	if (!$id) {
@@ -6058,39 +5923,6 @@ if (!function_exists('find_nextfakt')) {
 	}
 }# endfunc find_nextfakt							
 
-if (!function_exists('settleCommision')) {
-	function settleCommision($idOrder)
-	{
-		return;
-		exit;
-		global $db;
-		$customer = array();
-		$x = 0;
-		$qtxt = "select * from ordrelinjer where ordre_id='$idOrder' and fast_db > 0 and (varenr like 'kb%' or varenr like 'kn%')";
-		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-		while ($r = db_fetch_array($q)) {
-			(is_numeric(substr($r['varenr'], 5))) ? $tmp = substr($r['varenr'], 5) : $tmp = NULL;
-			if ($tmp) {
-				if (in_array($tmp, $kundenr)) {
-					for ($k = 0; $k < count($kundenr); $k++) {
-						if ($kundenr[$k] == $tmp) {
-							$amnt = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat']);
-							$amount[$k] += $amnt;
-							$commission[$k] += $amnt - ($amnt * $r['fast_db']);
-						}
-					}
-				} else {
-					$kundenr[$x] = $tmp;
-					$amount[$x] = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
-					$commission[$x] = $amount[$x] * $r['fast_db'];
-					$x++;
-				}
-			}
-		}
-		for ($k = 0; $k < count($kundenr); $k++) {
-		}
-	}
-}
 /*  // if uri contains rental
 if (strpos($_SERVER['REQUEST_URI'], 'rental') !== false || strpos($_SERVER['REQUEST_URI'], 'mysale' !== false)) {
 	// do nothing
