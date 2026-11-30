@@ -1,6 +1,6 @@
 <?php
 // 20261125 CDX/NTR Exercise grouped schema declarations against PostgreSQL and optional MySQL/MariaDB fixtures.
-// 20261130 CDX/NTR Cover database-specific column-name casing during repair.
+// 20261130 CDX/NTR Cover column-name casing and expression versus literal defaults during repair.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -270,6 +270,30 @@ final class DatabaseEnsureTest extends TestCase {
 		$row = $this->connection->query('SELECT * FROM ensure_lines')->fetch(PDO::FETCH_ASSOC);
 		self::assertSame(7, (int)$row['Amount']);
 		self::assertCount($driver === 'postgresql' ? 2 : 1, $row);
+	}
+
+	#[DataProvider('drivers')]
+	public function testRepairsKeepExpressionAndLiteralDefaultsDistinct(string $driver): void {
+		$this->boot($driver);
+		$literal = "concat('A','B')";
+		$this->connection->exec("CREATE TABLE ensure_lines (expression_value varchar(40) DEFAULT (concat('A','B')), literal_value varchar(40) DEFAULT " . $this->connection->quote($literal) . ", null_word varchar(40) DEFAULT 'NULL', nullable_value varchar(40) DEFAULT NULL)");
+		$types = array(new DB_ENSURE(DB_ENSURE::TEXT, array('expression_value', 'literal_value', 'null_word', 'nullable_value')));
+		$version = $this->connection->getAttribute(PDO::ATTR_SERVER_VERSION);
+		if ($driver === 'mysqli' && stripos($version, 'MariaDB') === false) {
+			try {
+				db_ensure_table('ensure_lines', $types);
+				self::fail('Escaped MySQL expression metadata was accepted');
+			} catch (RuntimeException $error) {
+				self::assertStringContainsString('Expression default', $error->getMessage());
+			}
+			$column = $this->connection->query("SHOW COLUMNS FROM ensure_lines WHERE Field = 'expression_value'")->fetch(PDO::FETCH_ASSOC);
+			self::assertSame('varchar(40)', $column['Type']);
+			$types = array(new DB_ENSURE(DB_ENSURE::TEXT, array('literal_value', 'null_word', 'nullable_value')));
+		}
+		self::assertTrue(db_ensure_table('ensure_lines', $types));
+		$this->connection->exec('INSERT INTO ensure_lines (expression_value) VALUES (DEFAULT)');
+		self::assertSame(array('expression_value' => 'AB', 'literal_value' => $literal, 'null_word' => 'NULL', 'nullable_value' => null), $this->connection->query('SELECT * FROM ensure_lines')->fetch(PDO::FETCH_ASSOC));
+		self::assertFalse(db_ensure_table('ensure_lines', $types));
 	}
 
 	#[DataProvider('drivers')]

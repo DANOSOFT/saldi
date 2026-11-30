@@ -4,6 +4,7 @@
 // ----------------------------------------------------------------------
 // 20261125 CDX/NTR Declare portable table columns by type and repair missing or incorrectly typed columns.
 // 20261130 CDX/NTR Match MySQL column names without case sensitivity while retaining their stored spelling.
+// 20261130 CDX/NTR Preserve MariaDB expression and literal defaults using its SQL-form metadata.
 
 require_once __DIR__ . '/compatibility.php';
 
@@ -247,10 +248,18 @@ final class DB_ENSURE {
 			$attributes .= ' CHARACTER SET ' . self::identifier($row['character_set_name']) . ' COLLATE ' . self::identifier($row['collation_name']);
 		}
 		$attributes .= $row['is_nullable'] === 'YES' ? ' NULL' : ' NOT NULL';
-		// SHOW COLUMNS returns literal defaults without MariaDB's information_schema quoting.
-		$shown = db_fetch_array(self::read('SHOW FULL COLUMNS FROM ' . self::identifier($table) . " WHERE Field = '" . db_escape_string($column) . "'"));
-		if ($shown['Default'] !== null) {
-			$default = $extra === 'default_generated' ? $shown['Default'] : "'" . db_escape_string($shown['Default']) . "'";
+		$default = $row['column_default'];
+		if ($default !== null) {
+			$version = db_fetch_array(self::read('SELECT VERSION() AS version'))['version'];
+			// MariaDB quotes literals in COLUMN_DEFAULT; expressions are already SQL too.
+			if (stripos($version, 'MariaDB') === false) {
+				$shown = db_fetch_array(self::read('SHOW FULL COLUMNS FROM ' . self::identifier($table) . " WHERE Field = '" . db_escape_string($column) . "'"));
+				// MySQL escapes quotes in expression metadata; do not guess how to decode SQL.
+				if ($extra === 'default_generated' && str_contains($shown['Default'], '\\')) {
+					throw new RuntimeException("Expression default for $table.$column needs an explicit migration.");
+				}
+				$default = $extra === 'default_generated' ? $shown['Default'] : "'" . db_escape_string($shown['Default']) . "'";
+			}
 			$attributes .= " DEFAULT ($default)";
 		}
 		if ($extra === 'auto_increment') {

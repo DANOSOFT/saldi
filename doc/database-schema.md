@@ -77,6 +77,9 @@ strings and overflow fail under PostgreSQL and the helper's temporary MySQL
 strict mode. Conversion details differ by database; normalize special data in a
 callback when a migration needs consistent results. Generated columns and uncommon
 MySQL column attributes require an explicit migration when their type changes.
+MariaDB expression defaults remain expressions. MySQL expression defaults whose
+metadata contains escaped SQL require an explicit migration; the helper rejects
+them before issuing `MODIFY` rather than guessing how to decode the expression.
 Constraints that cannot survive the requested type change cause the database
 operation to fail; the helper does not drop them to force a conversion.
 
