@@ -26,6 +26,7 @@
 // 20261125 CL/MMR MB-80 (Codex round 1): ten half-øre revenue groups in DKK (invoice and credit note) and EUR; the pre-flight must accept each invoice and the order must reach status 4.
 // 20261130 CL/MMR MB-80 (review): a mixed-rate EUR invoice whose lines have no VAT account; a ledger-only rounding on an øre account that is not kontotype D posts as before, a control difference on it is refused before writing.
 // 20261130 CL/MMR MB-80 (CodeRabbit): lines billed at 0% and 50%; a VAT-only group on an account without a VAT code is refused before writing; the project code keeps its LATIN9 bytes.
+// 20261130 CL/MMR MB-80 (Codex round 11): 50 lines billed at 0% do not let a real VAT difference into the allocation.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1034,6 +1035,26 @@ final class SalesPostingPrecisionTest extends TestCase
         } finally {
             [$GLOBALS['connection'], $GLOBALS['db_type']] = $saved;
             pg_close($latin9);
+        }
+    }
+
+    /**
+     * Codex round 11: an EUR invoice with net 100.00 and stated VAT 25.25 against 25.00 on its one billed line is a
+     * real difference. The pre-flight declines the VAT allocation, so the existing difference rules decide, with or
+     * without 50 lines billed at 0% on the same accounts (before, they widened the tolerance to 0.26 and the 0.25
+     * went onto the VAT account).
+     */
+    public function test_unbilled_lines_do_not_let_a_real_vat_difference_into_the_allocation(): void
+    {
+        foreach ([0, 50] as $unbilled) {
+            $lines = [self::line(self::REVENUE, self::VAT25, 25, 100)];
+            for ($n = 0; $n < $unbilled; $n++) {
+                $lines[] = self::line(self::REVENUE, self::VAT25, 25, 100, 1, ['procent' => 0]);
+            }
+            $id = $this->createOrder('EUR', 'DO', $lines, 100, 25.25);
+            CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrer SET valutakurs = 745 WHERE id = $1', [$id]);
+            $out = $this->runInvoiceChild('preflight', $id);
+            $this->assertNull($out['preflight']['vatAllocations'], "allocation declined with $unbilled unbilled lines");
         }
     }
 }

@@ -10,6 +10,7 @@
 // 20261130 CL/MMR MB-80 (review): lines without a VAT account are split per the VAT account their revenue account posts on.
 //                 The tolerance is the most that per-line rounding of the header VAT can give.
 // 20261130 CL/MMR MB-80 (CodeRabbit): VAT on the billed part of a line (procent); no øre is allocated across zero.
+// 20261130 CL/MMR MB-80 (Codex round 11): lines billed at 0% or priced 0 do not widen the tolerance.
 
 declare(strict_types=1);
 
@@ -219,6 +220,27 @@ final class salesPostingVat extends TestCase
         $lines[] = self::line(1200, 7700, 0.004);
         $allocation = salesPostingVatAllocations([1 => salesPostingGroupLines($lines)], 25.00, 745);
         self::assertEqualsWithDelta([1 => [1 => 186.25, 2 => 0.00]], $allocation, 0.000001);
+    }
+
+    /**
+     * Codex round 11: lines that carry no VAT on their billed part (billed at 0%, or priced 0) do not widen the
+     * tolerance. One line of 100.00 at 25% against an invoice VAT of 25.25 is a real 0.25 difference: declined
+     * with or without 50 unbilled lines on the same accounts. A tiny billed amount whose VAT rounds to 0 counts.
+     */
+    public function testLinesWithoutVatOnTheirBilledPartDoNotWidenTheTolerance(): void
+    {
+        $billed = self::line(1010, 7680, 100);
+        self::assertNull(self::allocate([1 => [$billed]], 25.25, 745));
+
+        $groups = salesPostingGroupLines(array_merge([$billed], array_fill(0, 50, self::line(1010, 7680, 100, 25, 1, ['procent' => '0']))));
+        self::assertSame(1, $groups[1]['vatLines']);
+        self::assertNull(salesPostingVatAllocations([1 => $groups], 25.25, 745));
+
+        $groups = salesPostingGroupLines(array_merge([$billed], array_fill(0, 50, self::line(1010, 7680, 0))));
+        self::assertSame(1, $groups[1]['vatLines'], 'a line priced 0 carries no VAT');
+
+        $groups = salesPostingGroupLines([$billed, self::line(1010, 7680, 0.001)]);
+        self::assertSame(2, $groups[1]['vatLines'], 'a tiny billed amount still counts');
     }
 
     public function testAllocateCentsKeepsTheTotal(): void

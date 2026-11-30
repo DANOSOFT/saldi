@@ -34,6 +34,7 @@
 // 20261130 CL/MMR MB-80 (CodeRabbit): a line's VAT is on its billed part (procent), as momsupdat() and the order page compute ordrer.moms.
 //                 salesPostingLoadGroups() quotes the project code without db_escape_string()'s Windows-1252 conversion, so a LATIN9 project code matches as before.
 //                 salesPostingAllocateCents() never moves an amount across zero.
+// 20261130 CL/MMR MB-80 (Codex round 11): only a line with a non-zero billed amount counts towards the VAT rounding tolerance.
 
 require_once __DIR__ . '/std_func.php';
 
@@ -113,7 +114,7 @@ if (!function_exists('salesPostingGroupLines')) {
 	 *   vat_account: int,     VAT account (0 when the line has none).
 	 *   pris: float,          Net amount in the invoice currency.
 	 *   linjemoms: float,     VAT in the invoice currency, sum of the lines' VAT (on the billed part) rounded to 3 decimals.
-	 *   vatLines: int,        Number of lines with VAT.
+	 *   vatLines: int,        Number of lines that can carry VAT (a VAT rate on a non-zero billed amount).
 	 * }> 1-based, like the arrays bogfor_nu() posts from.
 	 */
 	function salesPostingGroupLines(array $lines)
@@ -133,6 +134,9 @@ if (!function_exists('salesPostingGroupLines')) {
 			# billed at 100% keeps the full line sum, so its VAT is computed exactly as before
 			$vatBase = ($billed && $r['procent'] != 100) ? $net : $linjesum;
 			$vat = $hasVat ? afrund($vatBase / 100 * $r['momssats'], 3) : 0;
+			# only a line that can carry VAT on its billed part counts towards the VAT rounding tolerance; a tiny
+			# amount whose VAT rounds to 0 still counts, a line billed at 0% or priced 0 does not
+			$vatLine = ($hasVat && $vatBase != 0) ? 1 : 0;
 			$key = $r['bogf_konto'] . '|' . ($r['vat_account'] * 1);
 			if (!isset($groupNo[$key])) {
 				$y = count($groups) + 1;
@@ -142,13 +146,13 @@ if (!function_exists('salesPostingGroupLines')) {
 					'vat_account' => $r['vat_account'] * 1,
 					'pris' => ($r['rabatart'] == 'amount') ? $net : afrund($net, 3),
 					'linjemoms' => $vat,
-					'vatLines' => $hasVat ? 1 : 0,
+					'vatLines' => $vatLine,
 				);
 			} else {
 				$y = $groupNo[$key];
 				$groups[$y]['pris'] = afrund($groups[$y]['pris'] + $net, 3);
 				$groups[$y]['linjemoms'] += $vat;
-				$groups[$y]['vatLines'] += $hasVat ? 1 : 0;
+				$groups[$y]['vatLines'] += $vatLine;
 			}
 		}
 		return $groups;
