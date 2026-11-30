@@ -50,6 +50,7 @@
 // 20261130 CL/MMR SD-831 Review round 15: the insert only copies the last item while its varenr is still the one that was read (md5 from the same read), so a rename in between makes nothing.
 //                 That counts as a failure, and the next card load reads the series again. The copy is its own function, commissionItemSeriesCopy().
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer (e.g. the item card) has saved in the range by the time the insert runs are skipped and left as they are, case-insensitively.
+// 20261130 CL/MMR SD-831 Review round 18: the run always uses db_modify()'s webservice mode, so a refused statement is a reported failure and never ends the caller's request (e.g. the booking signup).
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -111,6 +112,32 @@ if (!function_exists('commissionItemSeriesRun')) {
 	 *             within COMMISSION_ITEM_SERIES_LOCK_WAIT seconds or a statement failed.
 	 */
 	function commissionItemSeriesRun($accountNo, $fromDebitors) {
+		// A refused statement must come back as a failure here, not end the caller's request (db_modify() without
+		// $webservice shows the error box and exits): the caller's own flags are put back afterwards
+		$previous = array(
+			'webservice'     => array_key_exists('webservice', $GLOBALS) ? $GLOBALS['webservice'] : null,
+			'db_modify_fejl' => array_key_exists('db_modify_fejl', $GLOBALS) ? $GLOBALS['db_modify_fejl'] : null,
+		);
+		$GLOBALS['webservice'] = true;
+		try {
+			return commissionItemSeriesRunUnderLock((int)$accountNo, $fromDebitors);
+		} finally {
+			foreach ($previous as $name => $value) {
+				$GLOBALS[$name] = $value;
+			}
+		}
+	}
+}
+
+if (!function_exists('commissionItemSeriesRunUnderLock')) {
+	/**
+	 * The body of commissionItemSeriesRun(), with db_modify() in webservice mode.
+	 *
+	 * @param int  $accountNo    See commissionItemSeriesRun().
+	 * @param bool $fromDebitors See commissionItemSeriesRun().
+	 * @return int Number of items created.
+	 */
+	function commissionItemSeriesRunUnderLock($accountNo, $fromDebitors) {
 		$GLOBALS['commissionItemSeriesFailed'] = false;
 		$dbType = isset($GLOBALS['db_type']) ? (string)$GLOBALS['db_type'] : '';
 		$depth = isset($GLOBALS['db_transaktion_depth']) ? (int)$GLOBALS['db_transaktion_depth'] : 0;

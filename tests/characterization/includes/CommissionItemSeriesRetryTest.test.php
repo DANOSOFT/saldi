@@ -17,6 +17,7 @@
 // 20261130 CL/MMR SD-831 Review round 14: the logged statements are plain ASCII and make the same items from a session with another client encoding (LATIN9).
 // 20261130 CL/MMR SD-831 Review round 15: a last item renamed after it was read makes the copy do nothing and fail, and the next run makes the right block.
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer saves in the range after the read are skipped and kept as that writer saved them.
+// 20261130 CL/MMR SD-831 Review round 18: outside webservice mode (the booking signup) a refused write is a failure that returns; the caller's flags are put back.
 
 declare(strict_types=1);
 
@@ -430,6 +431,34 @@ final class CommissionItemSeriesRetryTest extends TestCase
         $r = pg_fetch_assoc(pg_query($this->connection, "SELECT min(varenr) AS first, max(varenr) AS last FROM varer WHERE varenr ~ '^kbab-[0-9]{4}$' AND varenr <> 'kbab-4999'"));
         self::assertSame(array('first' => 'kbab-5000', 'last' => 'kbab-9999'), $r);
         self::assertSame(0, $this->runForDebitors());
+    }
+
+    /**
+     * Codex round 18: the booking signup runs without $webservice, where a refused db_modify() shows the error box and
+     * ends the request. The series must turn that into a failure that returns, and put the caller's flags back.
+     */
+    public function testARefusedWriteOutsideWebserviceModeReturnsAFailure(): void
+    {
+        pg_query($this->connection, "ALTER TABLE varer ADD CONSTRAINT sd831_fail CHECK (varenr <> 'kbsil5250') NOT VALID");
+        $GLOBALS['webservice'] = false;
+        $GLOBALS['db_modify_fejl'] = null;
+        ob_start();
+        $created = commissionItemSeriesEnsure('4999');
+        ob_end_clean();
+        self::assertSame(0, $created);
+        self::assertTrue($GLOBALS['commissionItemSeriesFailed']);
+        self::assertFalse($GLOBALS['webservice']);
+        self::assertNull($GLOBALS['db_modify_fejl']);
+        self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kb'));
+
+        // Once the cause is gone, the next run (e.g. the same signup again) makes the block
+        pg_query($this->connection, 'ALTER TABLE varer DROP CONSTRAINT sd831_fail');
+        ob_start();
+        $created = commissionItemSeriesEnsure('4999');
+        ob_end_clean();
+        self::assertSame(10000, $created);
+        self::assertFalse($GLOBALS['webservice']);
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */
