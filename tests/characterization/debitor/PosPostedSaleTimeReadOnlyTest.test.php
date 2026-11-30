@@ -82,7 +82,7 @@ final class PosPostedSaleTimeReadOnlyTest extends TestCase
         $block = liftBlock(shipped('debitor/func/pos_ordre_itemscan.php'), 'if (!$tidspkt) {');
         $withPermissions = str_replace("function_exists('perm_can')", 'true', $block);
         $withoutPermissions = str_replace("function_exists('perm_can')", 'false', $block);
-        $body = '$r = db_fetch_array(db_select("select * from ordrer where id = \'$id\'")); '
+        $body = '$r = db_fetch_array(db_select("select * from ordrer where id = " . (int) $id)); '
             . '$tidspkt = substr($r[\'tidspkt\'], -5); ';
         eval('namespace ' . __NAMESPACE__ . '; '
             . 'function posted_sale_time($id) { ' . $body . $withPermissions . "\n return \$tidspkt; } "
@@ -131,6 +131,19 @@ final class PosPostedSaleTimeReadOnlyTest extends TestCase
         self::assertSame('17:40', posted_sale_time_without_permissions(self::SALE));
         self::assertSame('2026-10-29 17:40', $this->storedTime());
         self::assertSame([], $GLOBALS['mb179PermCalls'], 'perm_can() is not called where it does not exist');
+    }
+
+    public function testTheOrderIdIsAnIntegerInBothStatements(): void
+    {
+        $GLOBALS['mb179PosLevels'] = ['pos.kasse' => 'write'];
+
+        self::assertSame('17:40', posted_sale_time(self::SALE . "' or '1'='1"));
+        $block = array_values(array_filter($GLOBALS['posCallSitesSql'],
+            static fn($sql) => stripos($sql, 'transaktioner') !== false || stripos($sql, 'update ordrer') !== false));
+        self::assertSame([
+            "select logtime from transaktioner where ordre_id = '" . self::SALE . "'",
+            "update ordrer set tidspkt = '2026-10-29 17:40' where id = '" . self::SALE . "'",
+        ], $block);
     }
 
     public function testAStoredTimeIsShownAndNothingIsWritten(): void

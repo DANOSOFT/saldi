@@ -125,7 +125,7 @@ function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$r
 			$fakturadato=dkdato(substr($r['fakturadate'],0,10));
 			$tidspkt=substr($r['tidspkt'],-5);
 			if (!$tidspkt) {
-				$r2=db_fetch_array(db_select("select logtime from transaktioner where ordre_id = '$id'",__FILE__ . " linje " . __LINE__));
+				$r2=db_fetch_array(db_select("select logtime from transaktioner where ordre_id = '" . (int) $id . "'",__FILE__ . " linje " . __LINE__));
 				$tidspkt=substr($r2['logtime'],0,5);
 				# MB-179 Opening a posted sale is a read: the missing time is shown from the posting log either way,
 				# but only a user who may change POS sales (pos.kasse write) stores it on the order, as before.
