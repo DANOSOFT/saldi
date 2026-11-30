@@ -26,13 +26,18 @@
 // 20261130 CL/MMR SST-1045: New. A key per booking for the login-free booking pages (remoteBooking/, mysale/).
 //                 createBooking hands it to the browser that made the booking; changing, reading, paying and mailing a booking need it.
 //                 Mit Salg customer data is only answered for the customer logged in to that account.
+// 20261130 CL/MMR SST-1045 Codex round 1: the oldest valid secret is used, so an empty or broken row no longer blocks the keys.
+//                 std_func.php (ifset()) is loaded here.
 //
+
+include_once(__DIR__ . '/std_func.php');
 
 if (!function_exists('public_booking_key_secret')) {
 /**
  * The account's secret for booking keys, created on first use. It is stored in the account's own settings table
  * (var_grp 'rental', var_name 'publicBookingKeySecret') and is never sent to a browser.
- * When two first bookings create it at the same time, both read back the oldest row, so they use the same secret.
+ * The oldest valid row (64 hex characters) is used; empty or broken rows are skipped. When two first bookings
+ * create it at the same time, both read back the oldest valid row afterwards, so they use the same secret.
  *
  * @return string 64 hex characters.
  */
@@ -40,22 +45,35 @@ function public_booking_key_secret() {
 	global $db_type;
 	static $secret = null;
 	if ($secret !== null) return $secret;
-	$qtxt = "SELECT var_value FROM settings WHERE var_grp = 'rental' AND var_name = 'publicBookingKeySecret' ORDER BY id LIMIT 1";
-	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	$value = $r ? (string)$r['var_value'] : '';
-	if (!preg_match('/^[0-9a-f]{64}$/', $value)) {
+	$value = public_booking_key_stored_secret();
+	if ($value === '') {
 		$new = bin2hex(random_bytes(32));
 		$qtxt = "INSERT INTO settings (var_name, var_grp, var_value, var_description, user_id) VALUES ";
 		$qtxt.= "('publicBookingKeySecret', 'rental', '$new', 'Secret for the per-booking keys of the public booking (SST-1045). Do not share.', 0)";
 		if ($db_type != 'mysql' && $db_type != 'mysqli') $qtxt .= " ON CONFLICT DO NOTHING";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		$qtxt = "SELECT var_value FROM settings WHERE var_grp = 'rental' AND var_name = 'publicBookingKeySecret' ORDER BY id LIMIT 1";
-		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		$value = $r ? (string)$r['var_value'] : '';
-		if (!preg_match('/^[0-9a-f]{64}$/', $value)) $value = '';
+		// read back instead of using $new: a request that stored its secret a moment earlier has the older row
+		$value = public_booking_key_stored_secret();
 	}
 	$secret = $value;
 	return $secret;
+}
+}
+
+if (!function_exists('public_booking_key_stored_secret')) {
+/**
+ * The oldest valid stored secret (64 lowercase hex characters), skipping empty or broken rows.
+ *
+ * @return string The secret, or '' when no valid row exists.
+ */
+function public_booking_key_stored_secret() {
+	$qtxt = "SELECT var_value FROM settings WHERE var_grp = 'rental' AND var_name = 'publicBookingKeySecret' ORDER BY id";
+	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+	while ($r = db_fetch_array($q)) {
+		$value = (string)$r['var_value'];
+		if (preg_match('/^[0-9a-f]{64}$/', $value)) return $value;
+	}
+	return '';
 }
 }
 

@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 // 20261130 CL/MMR SST-1045 Created. The per-booking key of the public booking (includes/publicBookingKey.php):
 //                 a key fits only its own booking, the secret is created once and reused, and the Mit Salg check needs
 //                 the same session, customer and account. The DB functions are stubbed in a separate process.
+// 20261130 CL/MMR SST-1045 Codex round 1: the real ifset() from includes/std_func.php is used (no stub).
+//                 New cases: an empty or broken oldest secret row, and two first bookings storing a secret at the same time.
 
 /**
  * Stubbed tables for the separate test process: settings (the secret) and rentalperiod (id => cust_id).
@@ -19,6 +21,8 @@ final class PublicBookingKeyFakeDb
     /** @var array<int, int> */
     public static array $bookings = [];
     public static int $inserts = 0;
+    /** A secret another request stores just before ours (two first bookings at the same moment), or '' for none. */
+    public static string $racingSecret = '';
 }
 
 #[RunTestsInSeparateProcesses]
@@ -34,8 +38,10 @@ final class publicBookingKey extends TestCase
                     return new ArrayIterator(isset(PublicBookingKeyFakeDb::$bookings[$id]) ? [['cust_id' => PublicBookingKeyFakeDb::$bookings[$id]]] : []);
                 }
                 if (strpos($qtxt, "var_name = 'publicBookingKeySecret'") !== false) {
-                    $rows = array_values(PublicBookingKeyFakeDb::$settings);
-                    return new ArrayIterator($rows ? [['var_value' => $rows[0]['var_value']]] : []);
+                    // all rows, oldest first (ORDER BY id)
+                    return new ArrayIterator(array_map(function ($row) {
+                        return ['var_value' => $row['var_value']];
+                    }, array_values(PublicBookingKeyFakeDb::$settings)));
                 }
                 throw new RuntimeException('unexpected query ' . $qtxt);
             }
@@ -50,10 +56,10 @@ final class publicBookingKey extends TestCase
                     throw new RuntimeException('unexpected statement ' . $qtxt);
                 }
                 PublicBookingKeyFakeDb::$inserts++;
+                if (PublicBookingKeyFakeDb::$racingSecret !== '') {
+                    PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => PublicBookingKeyFakeDb::$racingSecret];
+                }
                 PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => $m[1]];
-            }
-            function ifset($arr, $key = null, $default = null) {
-                return is_array($arr) && array_key_exists($key, $arr) ? $arr[$key] : $default;
             }
             PHP);
         }
@@ -61,6 +67,7 @@ final class publicBookingKey extends TestCase
         PublicBookingKeyFakeDb::$settings = [];
         PublicBookingKeyFakeDb::$bookings = [7 => 3, 8 => 3, 9 => 4];
         PublicBookingKeyFakeDb::$inserts = 0;
+        PublicBookingKeyFakeDb::$racingSecret = '';
     }
 
     public function testKeyFitsOnlyItsOwnBooking(): void
@@ -103,6 +110,39 @@ final class publicBookingKey extends TestCase
         PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => $secret];
         $this->assertSame(hash_hmac('sha256', 'booking|7|3', $secret), public_booking_key(7));
         $this->assertSame(0, PublicBookingKeyFakeDb::$inserts);
+    }
+
+    public function testEmptyOrBrokenOldestSecretIsSkipped(): void
+    {
+        PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => ''];
+        PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => 'not-a-secret'];
+        $key = public_booking_key(7);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $key);
+        $this->assertSame(1, PublicBookingKeyFakeDb::$inserts);
+        $this->assertSame(hash_hmac('sha256', 'booking|7|3', PublicBookingKeyFakeDb::$settings[2]['var_value']), $key);
+        $this->assertTrue(public_booking_key_valid(7, $key));
+    }
+
+    public function testOldestValidSecretWinsOverNewerOnes(): void
+    {
+        $old = str_repeat('12', 32);
+        PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => ''];
+        PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => $old];
+        PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => str_repeat('34', 32)];
+        $this->assertSame(hash_hmac('sha256', 'booking|7|3', $old), public_booking_key(7));
+        $this->assertSame(0, PublicBookingKeyFakeDb::$inserts);
+    }
+
+    public function testTwoFirstBookingsAtOnceUseOneSecret(): void
+    {
+        // another request stores its secret after our empty read and before our insert: we must use its (older) row
+        $other = str_repeat('cd', 32);
+        PublicBookingKeyFakeDb::$racingSecret = $other;
+        $key = public_booking_key(7);
+        $this->assertCount(2, PublicBookingKeyFakeDb::$settings);
+        $this->assertSame(hash_hmac('sha256', 'booking|7|3', $other), $key, 'the key must come from the oldest stored secret');
+        // the other request computes its keys from the same row, so a key it handed out is accepted here
+        $this->assertTrue(public_booking_key_valid(8, hash_hmac('sha256', 'booking|8|3', $other)));
     }
 
     public function testMySaleCustomerNeedsSameSessionCustomerAndAccount(): void

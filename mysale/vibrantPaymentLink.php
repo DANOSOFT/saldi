@@ -11,7 +11,7 @@ $connection = db_connect($sqhost, $squser, $sqpass, public_tenant_db($customerDa
 
 $bookingId = (int)($customerData["id"] ?? 0);
 include_once(__DIR__ . "/../includes/publicBookingKey.php");
-public_booking_require_key($bookingId, $customerData["key"] ?? '');
+public_booking_require_key($bookingId, ifset($customerData, "key", ''));
 $query = db_select("SELECT * FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
 $res = db_fetch_array($query);
 $orderId = $res ? (int)$res["order_id"] : 0;

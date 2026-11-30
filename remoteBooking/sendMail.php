@@ -16,7 +16,7 @@
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
     // 20261130 CL/MMR SST-1045: only the browser that made the booking (its key from createBooking) can have the confirmation sent
     include_once(__DIR__ . "/../includes/publicBookingKey.php");
-    public_booking_require_key($bookingId, $data['key'] ?? '');
+    public_booking_require_key($bookingId, ifset($data, 'key', ''));
 
     $query = db_select("SELECT * FROM adresser WHERE art = 'S'", __FILE__ . " linje " . __LINE__);
     $row = db_fetch_array($query);
