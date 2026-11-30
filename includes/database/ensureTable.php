@@ -5,6 +5,7 @@
 // 20261125 CDX/NTR Declare portable table columns by type and repair missing or incorrectly typed columns.
 // 20261130 CDX/NTR Match MySQL column names without case sensitivity while retaining their stored spelling.
 // 20261130 CDX/NTR Preserve MariaDB expression and literal defaults using its SQL-form metadata.
+// 20261130 CDX/NTR Keep schema write failures catchable through the production database adapter.
 
 require_once __DIR__ . '/compatibility.php';
 
@@ -279,7 +280,19 @@ final class DB_ENSURE {
 
 	/** @return void Stop on a legacy write failure instead of reporting a successful repair. */
 	private static function write(string $sql): void {
-		$result = db_modify($sql, __FILE__ . ' linje ' . __LINE__);
+		global $webservice, $db_modify_fejl;
+		$previousWebservice = $webservice;
+		$previousFailure = $db_modify_fejl;
+		try {
+			// The legacy webservice path returns failures rather than rendering an error and exiting.
+			$webservice = true;
+			$result = db_modify($sql, __FILE__ . ' linje ' . __LINE__);
+		} catch (mysqli_sql_exception $error) {
+			throw new RuntimeException('Schema change failed.', 0, $error);
+		} finally {
+			$webservice = $previousWebservice;
+			$db_modify_fejl = $previousFailure;
+		}
 		if ($result === false || (is_string($result) && str_starts_with($result, "1\t"))) {
 			throw new RuntimeException('Schema change failed.');
 		}

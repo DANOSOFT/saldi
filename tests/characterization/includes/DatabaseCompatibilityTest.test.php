@@ -1,5 +1,6 @@
 <?php
 // 20261124 CDX/NTR Verify shared database helpers and the relocated operator-panel structure builder.
+// 20261130 CDX/NTR Exercise schema failure rollback and lock cleanup through the production query adapter.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -111,6 +112,59 @@ final class DatabaseCompatibilityTest extends TestCase
         }
         $GLOBALS['sqdb'] = 'fixture';
         self::assertSame('saldi:' . md5('fixture:catalog_seed'), db_lock_name('catalog_seed'));
+    }
+
+    public function testSchemaWriteFailureThrowsAndCleansUpThroughTheRealAdapter(): void
+    {
+        $this->postgres();
+        require_once __DIR__ . '/../../../includes/database/ensureTable.php';
+        $schema = pg_fetch_assoc($this->sql('SELECT current_schema() AS name'))['name'];
+        $this->sql("CREATE TABLE ensure_lines (amount varchar(40))");
+        $this->sql("INSERT INTO ensure_lines VALUES ('invalid')");
+        $this->sql('COMMIT');
+        $this->sql("SET search_path TO $schema");
+        // The development error route prints diagnostics instead of mailing support.
+        $GLOBALS['sqdb'] = 'develop';
+        $GLOBALS['db_modify_fejl'] = false;
+        unset($GLOBALS['webservice']);
+        $warnings = array();
+        $error = null;
+        set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            if ($level === E_WARNING && str_contains($message, 'pg_query(): Query failed:')) {
+                $warnings[] = $message;
+                return true;
+            }
+            return false;
+        });
+        ob_start();
+        try {
+            try {
+                db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::FLOAT3, array('amount'))));
+            } catch (RuntimeException $caught) {
+                $error = $caught;
+            }
+        } finally {
+            $diagnostic = ob_get_clean();
+            restore_error_handler();
+        }
+        try {
+            self::assertInstanceOf(RuntimeException::class, $error);
+            self::assertStringContainsString('invalid input syntax', implode('\n', $warnings));
+            self::assertStringContainsString('invalid input syntax', $diagnostic);
+            self::assertNull($GLOBALS['webservice'] ?? null);
+            self::assertFalse($GLOBALS['db_modify_fejl']);
+            self::assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($this->connection));
+            self::assertSame('invalid', pg_fetch_assoc($this->sql('SELECT amount FROM ensure_lines'))['amount']);
+            $this->competitor = TestDatabase::connect($GLOBALS['db']);
+            self::assertSame('t', pg_fetch_assoc(pg_query($this->competitor, "SELECT pg_try_advisory_lock(hashtext('db_ensure_table:ensure_lines')) AS ok"))['ok']);
+            pg_query($this->competitor, "SELECT pg_advisory_unlock(hashtext('db_ensure_table:ensure_lines'))");
+            $GLOBALS['webservice'] = 'existing mode';
+            self::assertTrue(db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::TEXT, array('amount')))));
+            self::assertSame('existing mode', $GLOBALS['webservice']);
+            self::assertFalse($GLOBALS['db_modify_fejl']);
+        } finally {
+            $this->sql("DROP SCHEMA $schema CASCADE");
+        }
     }
 
     public function testInsertsAndMetadataChecksUseTheCurrentSchema(): void
