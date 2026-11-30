@@ -3068,8 +3068,19 @@ window.addEventListener('beforeprint', function () {
 		if (input && text) text.textContent = input.value;
 	});
 	// The balance line was computed from the saved lines; with unsaved changes it may not match the paper
+	// A field still being typed in has not fired change (docChange) yet, so compare every field with its loaded value too
 	var balance = document.querySelector('.kk-print-balance');
-	if (balance) balance.classList.toggle('kk-print-stale', typeof docChange !== 'undefined' && !!docChange);
+	if (balance) {
+		var edited = Array.prototype.some.call(document.querySelectorAll('table.dataTableForm input, table.dataTableForm select'), function (field) {
+			if (field.type === 'checkbox' || field.type === 'radio') return field.checked !== field.defaultChecked;
+			if (field.tagName === 'SELECT') {
+				var loaded = Array.prototype.findIndex.call(field.options, function (o) { return o.defaultSelected; });
+				return field.selectedIndex !== (loaded < 0 ? 0 : loaded);
+			}
+			return field.type !== 'hidden' && field.value !== field.defaultValue;
+		});
+		balance.classList.toggle('kk-print-stale', edited || (typeof docChange !== 'undefined' && !!docChange));
+	}
 });
 </script>";
 //For grid print, use the customized grid print.
