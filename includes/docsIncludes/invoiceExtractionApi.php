@@ -18,6 +18,9 @@
 //                The pool stores it as the document's snapshot (poolCapture.php); the return value is unchanged.
 // 20261124 CL/LH The service's invoice_date goes through poolExtractedDate(): "21 11 26" is read day-first, and a date read year-first (2021-11-26 for a receipt uploaded 2026-11-24) gets its day-first reading.
 // 20261128 LH Stop passing file mtime to poolExtractedDate(): valid year-first ISO dates are kept as read instead of swapped against the upload date.
+// 20261130 CL/LH An extraction that reads nothing writes one line to the PHP error log with the tenant, the HTTP code and the reason (invoiceExtractionApiLogFailure(): "Invoice extraction failed: tenant=... http=... reason=..."), so failures can be counted per tenant.
+//                A 200 answer with nothing in it was not logged at all.
+//                invoice_number and invoice_description are taken only as text: "null", "n/a" or a list is not a fakturanr.
 
 require_once __DIR__ . '/poolDateNormalizer.php';
 
@@ -85,6 +88,41 @@ function invoiceExtractionApiCurlTransport($apiUrl, $headers, $body, $options) {
 	curl_close($ch);
 
 	return $result;
+}
+
+/**
+ * Logs an extraction that returned nothing, as one line that can be counted per tenant and reason:
+ * "Invoice extraction failed: tenant=<db> http=<code> reason=<reason> file=<name> detail=<text>".
+ *
+ * @param string $reason Short code: no_api_key, transport, timeout, curl_error, http_error, invalid_json, status, empty_result.
+ * @param int $httpCode The service's HTTP code, 0 when no answer came.
+ * @param string $filePath The document sent.
+ * @param string $detail What the transport or the service said, cut to 300 characters on one line.
+ * @return string The line written.
+ */
+function invoiceExtractionApiLogFailure($reason, $httpCode, $filePath, $detail = '') {
+	$tenant = isset($GLOBALS['db']) && is_scalar($GLOBALS['db']) && trim((string) $GLOBALS['db']) !== '' ? trim((string) $GLOBALS['db']) : '-';
+	$oneLine = function ($value, $length) {
+		return substr(trim(preg_replace('/\s+/', ' ', (string) $value)), 0, $length);
+	};
+	$line = 'Invoice extraction failed: tenant=' . $oneLine($tenant, 64) . ' http=' . (int) $httpCode . ' reason=' . $oneLine($reason, 40)
+		. ' file=' . $oneLine(basename((string) $filePath), 120);
+	if (trim((string) $detail) !== '') $line .= ' detail=' . $oneLine($detail, 300);
+	error_log($line);
+	return $line;
+}
+
+/**
+ * A text field the service returned, or null for nothing: a list, an empty string or a "null"/"n/a" placeholder.
+ *
+ * @param array $extractedData The service's extracted_data.
+ * @param string $key Field name.
+ * @return string|null
+ */
+function invoiceExtractionApiText(array $extractedData, $key) {
+	if (!isset($extractedData[$key]) || !is_scalar($extractedData[$key]) || is_bool($extractedData[$key])) return null;
+	$value = trim((string) $extractedData[$key]);
+	return ($value === '' || in_array(strtolower($value), array('null', 'none', 'n/a', 'unknown'), true)) ? null : $value;
 }
 
 function invoiceExtractionApiDependencies() {
@@ -299,7 +337,7 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 
 	$apiKey = call_user_func($keyResolver);
 	if (empty($apiKey)) {
-		error_log("Invoice extraction API key is not configured");
+		invoiceExtractionApiLogFailure('no_api_key', 0, $filePath, 'Invoice extraction API key is not configured');
 		return null;
 	}
 
@@ -325,7 +363,7 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 	$transportResult = call_user_func($transport, call_user_func($urlResolver), $headers, $requestBody, $options);
 
 	if (!is_array($transportResult)) {
-		error_log("Invoice extraction API transport returned an invalid result");
+		invoiceExtractionApiLogFailure('transport', 0, $filePath, 'The transport returned an invalid result');
 		return null;
 	}
 
@@ -334,24 +372,23 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 	$curlError = $transportResult['error'] ?? '';
 	$curlErrorNo = (int) ($transportResult['errno'] ?? 0);
 	if ($curlError !== '') {
-		if ($curlErrorNo === 28) error_log("Invoice extraction API request timed out: $curlError");
-		else error_log("cURL error calling invoice extraction API: $curlError");
+		invoiceExtractionApiLogFailure($curlErrorNo === 28 ? 'timeout' : 'curl_error', $httpCode, $filePath, $curlError);
 		return null;
 	}
 
 	if ($httpCode < 200 || $httpCode >= 300) {
-		error_log("Invoice extraction API returned HTTP $httpCode. Response: " . substr((string) $response, 0, 500));
+		invoiceExtractionApiLogFailure('http_error', $httpCode, $filePath, (string) $response);
 		return null;
 	}
 
-	$responseData = json_decode($response, true);
-	if (json_last_error() !== JSON_ERROR_NONE) {
-		error_log("Failed to parse JSON response from invoice extraction API: " . json_last_error_msg());
+	$responseData = json_decode((string) $response, true);
+	if (json_last_error() !== JSON_ERROR_NONE || !is_array($responseData)) {
+		invoiceExtractionApiLogFailure('invalid_json', $httpCode, $filePath, json_last_error_msg());
 		return null;
 	}
 
 	if (isset($responseData['status']) && !in_array($responseData['status'], array('success', 'partial_success'), true)) {
-		error_log("Invoice extraction API returned non-success status: " . $responseData['status']);
+		invoiceExtractionApiLogFailure('status', $httpCode, $filePath, is_scalar($responseData['status']) ? (string) $responseData['status'] : 'status');
 		return null;
 	}
 	$GLOBALS['invoiceExtractionLastRaw'] = is_array($responseData) ? $responseData : null;
@@ -367,11 +404,11 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 	$vendorBankReg = null;
 	$vendorBankKonto = null;
 	$customerCvr = null;
-	if (isset($responseData['extracted_data'])) {
+	if (isset($responseData['extracted_data']) && is_array($responseData['extracted_data'])) {
 		$extractedData = $responseData['extracted_data'];
 		if (isset($extractedData['total_amount'])) $amount = $extractedData['total_amount'];
-		if (isset($extractedData['invoice_number'])) $invoiceNumber = $extractedData['invoice_number'];
-		if (isset($extractedData['invoice_description'])) $description = $extractedData['invoice_description'];
+		$invoiceNumber = invoiceExtractionApiText($extractedData, 'invoice_number');
+		$description = invoiceExtractionApiText($extractedData, 'invoice_description');
 
 		if (isset($extractedData['invoice_date']) && is_scalar($extractedData['invoice_date'])) {
 			$rawDate = (string) $extractedData['invoice_date'];
@@ -416,6 +453,8 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 		);
 	}
 
+	// A 200 answer that read nothing: the pool shows the document as not read, and the log says so
+	invoiceExtractionApiLogFailure('empty_result', $httpCode, $filePath, isset($responseData['status']) && is_scalar($responseData['status']) ? 'status ' . $responseData['status'] : '');
 	return null;
 }
 ?>
