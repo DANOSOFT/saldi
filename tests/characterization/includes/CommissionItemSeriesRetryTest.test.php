@@ -10,6 +10,7 @@
 //                 Before, the inserted batches moved the series' last item past the customer, and the retry reported success with the block part-filled.
 //                 Also covered: a failure inside a caller's transaction (savepoint), and a phone number used as account number creates nothing.
 // 20261130 CL/MMR SD-831 Review round 6: a commit the database refuses (deferred constraint) is a failure, with no items counted or kept, and the retry finishes the block.
+// 20261130 CL/MMR SD-831 Review round 7: inside a caller's open transaction nothing is created, and a second connection's run then creates each number once.
 
 declare(strict_types=1);
 
@@ -59,17 +60,28 @@ final class CommissionItemSeriesRetryTest extends TestCase
         foreach (array('varer', 'adresser', 'settings') as $table) {
             pg_query($this->connection, "DROP TABLE IF EXISTS pg_temp.$table");
         }
-        pg_query($this->connection, 'CREATE TEMP TABLE settings (id SERIAL PRIMARY KEY, var_name TEXT, var_grp TEXT, var_value TEXT)');
-        pg_query($this->connection, "INSERT INTO settings (var_name, var_grp, var_value) VALUES ('useCommission', 'items', 'on')");
-        pg_query($this->connection, 'CREATE TEMP TABLE adresser (id SERIAL PRIMARY KEY, kontonr VARCHAR(15), art VARCHAR(2), firmanavn TEXT)');
-        pg_query($this->connection, 'CREATE TEMP TABLE varer (id SERIAL PRIMARY KEY, varenr VARCHAR(25), beholdning NUMERIC(15,3),
-            beskrivelse TEXT, salgspris NUMERIC(15,3), trademark TEXT, modtime TIMESTAMP DEFAULT now())');
-        // Both series end at 4999, as a shop's series made in advance
-        pg_query($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
+        self::createTables($this->connection, 'TEMP TABLE');
+    }
+
+    /**
+     * The tables the series reads, with both series ending at 4999 as a shop's series made in advance.
+     *
+     * @param PgSql\Connection $connection
+     * @param string           $kind 'TEMP TABLE' (this connection only) or 'TABLE' (in the connection's search_path).
+     */
+    private static function createTables($connection, string $kind): void
+    {
+        // No unique index on varenr, as in a regnskab: only the code keeps the numbers unique
+        pg_query($connection, "CREATE $kind settings (id SERIAL PRIMARY KEY, var_name TEXT, var_grp TEXT, var_value TEXT)");
+        pg_query($connection, "INSERT INTO settings (var_name, var_grp, var_value) VALUES ('useCommission', 'items', 'on')");
+        pg_query($connection, "CREATE $kind adresser (id SERIAL PRIMARY KEY, kontonr VARCHAR(15), art VARCHAR(2), firmanavn TEXT)");
+        pg_query($connection, "CREATE $kind varer (id SERIAL PRIMARY KEY, varenr VARCHAR(25), beholdning NUMERIC(15,3),
+            beskrivelse TEXT, salgspris NUMERIC(15,3), trademark TEXT, modtime TIMESTAMP DEFAULT now())");
+        pg_query($connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
             ('kbsil4998', 1, 'Brugt kommission æøå', 0, 'Stand 7'),
             ('kbsil4999', 1, 'Brugt kommission æøå', 0, 'Stand 9'),
             ('knsil4999', 0, 'Ny kommission', 0, '')");
-        pg_query($this->connection, "INSERT INTO adresser (kontonr, art, firmanavn) VALUES ('4999', 'D', 'Test A'), ('abc', 'D', 'Test B'), ('5000', 'K', 'Supplier')");
+        pg_query($connection, "INSERT INTO adresser (kontonr, art, firmanavn) VALUES ('4999', 'D', 'Test A'), ('abc', 'D', 'Test B'), ('5000', 'K', 'Supplier')");
     }
 
     protected function tearDown(): void
@@ -160,24 +172,74 @@ final class CommissionItemSeriesRetryTest extends TestCase
         self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
     }
 
-    /** Inside a caller's transaction only the series is rolled back (savepoint); the caller's own writes stay. */
-    public function testAFailureInsideACallersTransactionOnlyRollsBackTheSeries(): void
+    /**
+     * Codex round 7: inside a caller's open transaction the lock would end before the caller's commit, so nothing is
+     * created there (transaktion() or a plain begin); the caller's transaction is left as it was and a later run
+     * creates the block, after a commit and after a rollback alike.
+     */
+    public function testInsideACallersTransactionNothingIsCreated(): void
     {
-        pg_query($this->connection, "ALTER TABLE varer ADD CONSTRAINT sd831_fail CHECK (varenr <> 'kbsil9999')");
         transaktion('begin');
         db_modify("insert into adresser (kontonr, art, firmanavn) values ('5000', 'D', 'Test C')", __FILE__ . ' linje ' . __LINE__);
-
-        ob_start();
-        $created = commissionItemSeriesEnsure('5000');
-        ob_end_clean();
-        self::assertSame(0, $created);
-        self::assertTrue($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(0, commissionItemSeriesEnsure('5000'));
+        self::assertSame(0, $this->runForDebitors());
+        self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
         self::assertSame(PGSQL_TRANSACTION_INTRANS, pg_transaction_status($this->connection));
-        transaktion('commit');
-
-        $r = pg_fetch_assoc(pg_query($this->connection, "SELECT count(*) AS n FROM adresser WHERE kontonr = '5000' AND art = 'D'"));
-        self::assertSame('1', $r['n']);
         self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kb'));
+        transaktion('rollback');
+
+        // A transaction begun without transaktion() counts too
+        pg_query($this->connection, 'BEGIN');
+        self::assertSame(0, $this->runForDebitors());
+        pg_query($this->connection, 'COMMIT');
+        self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kb'));
+
+        self::assertSame(10000, $this->runForDebitors());
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kb'));
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
+    }
+
+    /**
+     * Codex round 7, two connections on shared tables without a unique varenr: A runs inside its own open transaction
+     * and waits; B runs meanwhile. Every number exists once after A commits, and once after A rolls back.
+     */
+    public function testARunInsideAnOpenTransactionCannotRaceASecondConnection(): void
+    {
+        $schema = 'sd831_' . bin2hex(random_bytes(6));
+        $a = $this->connection;
+        $b = TestDatabase::connect($GLOBALS['db']);
+        try {
+            foreach (array('varer', 'adresser', 'settings') as $table) {
+                pg_query($a, "DROP TABLE IF EXISTS pg_temp.$table");
+            }
+            pg_query($a, "CREATE SCHEMA $schema");
+            foreach (array($a, $b) as $connection) {
+                pg_query($connection, "SET search_path TO $schema");
+            }
+            self::createTables($a, 'TABLE');
+
+            foreach (array('COMMIT', 'ROLLBACK') as $end) {
+                pg_query($a, "DELETE FROM varer WHERE substring(varenr from 6)::int > 4999");
+                transaktion('begin');
+                self::assertSame(0, $this->runForDebitors());
+                // B is another request: its own connection, and transaktion()'s depth counter is per request
+                $GLOBALS['connection'] = $b;
+                $GLOBALS['db_transaktion_depth'] = 0;
+                self::assertSame(10000, $this->runForDebitors(), "B while A is open ($end)");
+                $GLOBALS['connection'] = $a;
+                $GLOBALS['db_transaktion_depth'] = 1;
+                transaktion(strtolower($end));
+                self::assertSame(0, $this->runForDebitors(), "A again after $end");
+                self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kb'));
+                self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
+            }
+        } finally {
+            $GLOBALS['connection'] = $a;
+            $GLOBALS['db_transaktion_depth'] = 0;
+            pg_query($a, 'ROLLBACK');
+            pg_query($a, "DROP SCHEMA IF EXISTS $schema CASCADE");
+            pg_close($b);
+        }
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */
