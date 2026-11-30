@@ -33,6 +33,8 @@
 // 20261130 CL/MMR SD-831 Review round 6: begin, commit, savepoint and rollback are checked, so a commit the database refuses (e.g. a deferred constraint) counts as a failure, not as created items.
 // 20261130 CL/MMR SD-831 Review round 7: inside a caller's open transaction nothing is created (no savepoint any more), because the lock would end before the caller's commit and a second run could create the same numbers.
 //                 No caller does that today; the series is then filled on the next debitor card load.
+// 20261130 CL/MMR SD-831 Review round 8: on MySQL/MariaDB the server is asked whether a transaction is open too (a plain START TRANSACTION), since our begin would commit the caller's work.
+//                 When the server cannot tell, nothing is created. The check takes the connection, database type and transaktion() depth as parameters.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -85,7 +87,10 @@ if (!function_exists('commissionItemSeriesRun')) {
 	 */
 	function commissionItemSeriesRun($accountNo, $fromDebitors) {
 		$GLOBALS['commissionItemSeriesFailed'] = false;
-		if (commissionItemSeriesInTransaction()) {
+		$connection = db_query_connection(false);
+		$dbType = isset($GLOBALS['db_type']) ? (string)$GLOBALS['db_type'] : '';
+		$depth = isset($GLOBALS['db_transaktion_depth']) ? (int)$GLOBALS['db_transaktion_depth'] : 0;
+		if (commissionItemSeriesInTransaction($connection, $dbType, $depth)) {
 			// The lock ends with this call, before the caller's commit, and until then a second run cannot see the new
 			// items and would create them again. So nothing here; the next debitor card load fills the series.
 			return 0;
@@ -108,19 +113,58 @@ if (!function_exists('commissionItemSeriesRun')) {
 
 if (!function_exists('commissionItemSeriesInTransaction')) {
 	/**
-	 * Whether the connection already has a transaction open: one begun with transaktion(), or on PostgreSQL any.
+	 * Whether a transaction is already open on the connection, or that cannot be told; either way the series is not
+	 * filled now. Our own begin would otherwise commit the caller's work (MySQL/MariaDB) or end the lock before the
+	 * caller's commit.
 	 *
-	 * @return bool
+	 * @param PgSql\Connection|mysqli|resource|false|null $connection The connection db_modify() writes on (db_query_connection()).
+	 * @param string $dbType 'postgresql', 'mysqli' or 'mysql' ($db_type from connect.php).
+	 * @param int    $depth  transaktion()'s nesting depth ($db_transaktion_depth).
+	 * @return bool True when a transaction is open or the state is unknown.
 	 */
-	function commissionItemSeriesInTransaction() {
-		global $connection, $db_type;
-		if (!empty($GLOBALS['db_transaktion_depth'])) {
+	function commissionItemSeriesInTransaction($connection, $dbType, $depth) {
+		if ($depth > 0 || !$connection) {
 			return true;
 		}
-		if ($db_type == 'mysql' || $db_type == 'mysqli' || !$connection || !function_exists('pg_transaction_status')) {
-			return false;
+		if ($dbType == 'mysqli') {
+			return commissionItemSeriesMysqliInTransaction($connection);
+		}
+		if ($dbType == 'mysql' || !function_exists('pg_transaction_status')) {
+			// The old mysql extension (not in PHP 7+) has no way to ask
+			return true;
 		}
 		return pg_transaction_status($connection) !== PGSQL_TRANSACTION_IDLE;
+	}
+}
+
+if (!function_exists('commissionItemSeriesMysqliInTransaction')) {
+	/**
+	 * Ask MySQL/MariaDB whether the connection has a transaction open (also one begun with a plain START TRANSACTION).
+	 *
+	 * MariaDB has @@in_transaction. MySQL does not; there a transaction shows in information_schema.innodb_trx once
+	 * it has read or written, and one that has done neither has no work our begin could commit.
+	 *
+	 * @param mysqli $connection
+	 * @return bool True when a transaction is open, or when neither query can be run (then nothing is created).
+	 */
+	function commissionItemSeriesMysqliInTransaction($connection) {
+		$queries = array(
+			'select @@in_transaction as open',
+			'select count(*) as open from information_schema.innodb_trx where trx_mysql_thread_id = connection_id()',
+		);
+		foreach ($queries as $qtxt) {
+			try {
+				// Straight on the connection: db_select() would report the expected error on MySQL as a fault
+				$q = @mysqli_query($connection, $qtxt);
+				$r = $q ? mysqli_fetch_assoc($q) : null;
+			} catch (Throwable $e) {
+				$r = null;
+			}
+			if ($r && isset($r['open'])) {
+				return (int)$r['open'] > 0;
+			}
+		}
+		return true;
 	}
 }
 
