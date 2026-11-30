@@ -20,6 +20,7 @@
 // 20261102 CDX/NTR Document admin/opret.php alongside includes/opretfunc.php in the creation exception.
 // 20261124 CDX/NTR Allow structure builders in includes/structure alongside the existing update helpers.
 // 20261125 CDX/NTR Permit the shared ensureTable implementation and check its callers as schema writes.
+// 20261130 CDX/NTR Match multiline schema calls against file contents with changed-line attribution.
 
 import { splitLines } from "../lib/changeset.mjs";
 
@@ -60,8 +61,15 @@ export default {
       }
 
       if (!SCHEMA_FILES.test(file.path)) {
-        for (const [line, text] of file.added) {
-          if (COMMENT.test(text) || !DDL.test(text) || TEMPORARY.test(text)) continue;
+        const lines = splitLines(ctx.readHead(file.path));
+        const source = lines.map((text) => COMMENT.test(text) || TEMPORARY.test(text) ? " ".repeat(text.length) : text).join("\n");
+        const reported = new Set();
+        for (const match of source.matchAll(new RegExp(DDL.source, "gi"))) {
+          const first = source.slice(0, match.index).split("\n").length;
+          const last = first + match[0].split("\n").length - 1;
+          const line = [...file.added.keys()].find((changed) => changed >= first && changed <= last);
+          if (line === undefined || reported.has(line)) continue;
+          reported.add(line);
           findings.push({
             path: file.path,
             line,
