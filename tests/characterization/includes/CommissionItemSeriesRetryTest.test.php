@@ -12,6 +12,7 @@
 // 20261130 CL/MMR SD-831 Review round 6: a commit the database refuses (deferred constraint) is a failure, with no items counted or kept, and the retry finishes the block.
 // 20261130 CL/MMR SD-831 Review round 7: inside a caller's open transaction nothing is created, and a second connection's run then creates each number once.
 // 20261130 CL/MMR SD-831 Review round 11: a shop code with a hyphen, above lower plain-letter rows, still gets its block; the new numbers keep kb/kn in lower case.
+// 20261130 CL/MMR SD-831 Review round 12: a last item with a line feed after its number, and a shop code with a multibyte letter, get exactly the next block.
 
 declare(strict_types=1);
 
@@ -258,6 +259,34 @@ final class CommissionItemSeriesRetryTest extends TestCase
         $q = pg_query($this->connection, "SELECT count(*) AS n FROM varer WHERE varenr ~ '^knab-[0-9]+$'");
         self::assertSame('5000', pg_fetch_assoc($q)['n']);
         self::assertSame(0, $this->runForDebitors());
+    }
+
+    /**
+     * Codex round 12: the series parser also accepts a line feed after the number ($ in PHP) and reads the shop code
+     * byte by byte, so «æb» is a code. Exactly kb/kn + that code + 5000..9999 must be made, nothing else.
+     */
+    public function testTheNewNumbersUseTheShopCodeAsTheSeriesReadsIt(): void
+    {
+        foreach (array("ab-|4999\n" => 'ab-', 'æb|4999' => 'æb') as $seed => $code) {
+            [$seedCode, $seedTail] = explode('|', $seed);
+            pg_query($this->connection, 'DELETE FROM varer');
+            $kb = 'kb' . $seedCode . $seedTail;
+            $kn = 'KN' . $seedCode . $seedTail;
+            pg_query_params($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
+                ('kbsil1200', 1, 'Lower series', 0, ''), ($1, 1, 'Brugt', 0, 'Stand 9'), ($2, 0, 'Ny', 0, '')", array($kb, $kn));
+            self::assertSame(10000, $this->runForDebitors(), $code);
+            foreach (array('kb', 'kn') as $prefix) {
+                $r = pg_fetch_assoc(pg_query_params($this->connection, "SELECT count(*) AS n, count(DISTINCT varenr) AS d,
+                    min(substring(varenr from char_length($1) + 1)::int) AS first, max(substring(varenr from char_length($1) + 1)::int) AS last
+                    FROM varer WHERE varenr LIKE $1 || '%' AND substring(varenr from char_length($1) + 1) ~ '^[0-9]+$'
+                    AND varenr NOT IN ($2, $3)", array($prefix . $code, $kb, $kn)));
+                self::assertSame(array('n' => '5000', 'd' => '5000', 'first' => '5000', 'last' => '9999'), $r, "$code $prefix");
+            }
+            // Nothing else was made (e.g. 45000-49999 from a code read with the line feed), and the seeds are as they were
+            self::assertSame('10003', pg_fetch_assoc(pg_query($this->connection, 'SELECT count(*) AS n FROM varer'))['n'], $code);
+            self::assertSame('2', pg_fetch_assoc(pg_query_params($this->connection, 'SELECT count(*) AS n FROM varer WHERE varenr IN ($1, $2)', array($kb, $kn)))['n'], $code);
+            self::assertSame(0, $this->runForDebitors(), $code);
+        }
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */

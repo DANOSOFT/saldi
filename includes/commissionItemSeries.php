@@ -42,6 +42,8 @@
 //                 The shop code must be three letters, so no escaping is needed (db_escape_string() fails with $db_type 'mysql').
 // 20261130 CL/MMR SD-831 Review round 11: any shop code the series accepts works again (e.g. with a hyphen).
 //                 The new item number is built in the statement from the last item's own varenr (kb/kn + its shop code + the number), so no text from the database is put into the SQL.
+// 20261130 CL/MMR SD-831 Review round 12: kb/kn + the shop code the series parser read is passed to the statement as a bound parameter, so it is exactly the parsed code.
+//                 Cutting it from varenr in SQL took a line feed after the number (which PHP's $ allows) as part of the code.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -116,7 +118,7 @@ if (!function_exists('commissionItemSeriesRun')) {
 		}
 		$created = 0;
 		foreach (array('kb', 'kn') as $prefix) {
-			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors);
+			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors, $dbType);
 			if ($GLOBALS['commissionItemSeriesFailed']) {
 				break;
 			}
@@ -227,9 +229,10 @@ if (!function_exists('commissionItemSeriesFill')) {
 	 * @param int    $accountNo    The new customer's account number, or with $fromDebitors the highest saved one.
 	 * @param bool   $fromDebitors When $accountNo is out of reach of the series, use the highest saved debitor number
 	 *                             within reach (commissionItemSeriesDebitorTop()) instead of creating nothing.
+	 * @param string $dbType       $db_type: 'mysql'/'mysqli' use ? as the parameter placeholder, PostgreSQL $1.
 	 * @return int Number of items created.
 	 */
-	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false) {
+	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false, $dbType = 'postgresql') {
 		if ($prefix !== 'kb' && $prefix !== 'kn') {
 			return 0;
 		}
@@ -243,12 +246,14 @@ if (!function_exists('commissionItemSeriesFill')) {
 		}
 		$topNo = 0;
 		$topId = 0;
+		$shopCode = '';
 		$q = db_select("select id, varenr from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$itemNo = (string)$r['varenr'];
 			if (preg_match('/^' . $prefix . '([^0-9]{3})([1-9][0-9]{0,8})$/i', $itemNo, $m) && (int)$m[2] > $topNo) {
 				$topNo = (int)$m[2];
 				$topId = (int)$r['id'];
+				$shopCode = $m[1];
 			}
 		}
 		if (!$topId) {
@@ -292,13 +297,14 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$number = "d1.d + 10 * d2.d + 100 * d3.d + 1000 * d4.d + 10000 * d5.d";
 		$numbers = "(select $number + " . ($topNo + 1) . " as nr from $digit d1, $digit d2, $digit d3, $digit d4, $digit d5 "
 			. "where $number < $count) n";
-		// kb/kn (a constant here) + the shop code taken from the last item's own varenr (characters 3 to 5, before its
-		// number) + the new number: no text from the database goes into the statement, and the code keeps its bytes.
-		$shopCodeSql = "substring(t.varenr, 3, char_length(t.varenr) - " . (2 + strlen((string)$topNo)) . ")";
-		$qtxt = "insert into varer ($columnList) select concat('$prefix', $shopCodeSql, n.nr), 0$copiedColumns "
+		// kb/kn + the shop code as the parser read it, as a bound parameter: no text from the database is put into the
+		// statement, the code keeps its bytes, and no escaping helper is needed (it fails with $db_type 'mysql').
+		$mysql = ($dbType == 'mysql' || $dbType == 'mysqli');
+		$itemPrefix = $mysql ? 'cast(? as char)' : 'cast($1 as varchar)';
+		$qtxt = "insert into varer ($columnList) select concat($itemPrefix, n.nr), 0$copiedColumns "
 			. "from varer t, $numbers where t.id = '$topId'";
 		try {
-			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
+			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, array($prefix . $shopCode), true);
 		} catch (mysqli_sql_exception $e) {
 			// mysqli in strict mode (the PHP 8.1+ default) throws instead of returning the error
 			error_log('SD-831 kommission item series: ' . $e->getMessage());

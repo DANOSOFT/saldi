@@ -26,6 +26,7 @@ $allowed = [
 	'CommissionItemSeriesMysqlTest::testTheTransactionStateComesFromTheServer',
 	'CommissionItemSeriesMysqlTest::testARefusedInsertCreatesNothingAndTheRetryFinishesTheBlock',
 	'CommissionItemSeriesMysqlTest::testAShopCodeWithAHyphenGetsItsBlock',
+	'CommissionItemSeriesMysqlTest::testTheNewNumbersUseTheShopCodeAsTheSeriesReadsIt',
 ];
 
 $file = $argv[1] ?? '';

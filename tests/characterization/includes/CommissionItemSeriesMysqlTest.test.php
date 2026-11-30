@@ -12,6 +12,7 @@
 // 20261130 CL/MMR SD-831 Created. Review rounds 8 and 9 on PR #1139.
 // 20261130 CL/MMR SD-831 Review round 10: every case also with $db_type 'mysql' (db_query.php serves it with mysqli), and a refused insert (CHECK constraint) creates nothing.
 // 20261130 CL/MMR SD-831 Review round 11: a shop code with a hyphen, above lower plain-letter rows, gets its block with both $db_type values.
+// 20261130 CL/MMR SD-831 Review round 12: a last item with a line feed after its number, and a shop code with a multibyte letter, get exactly the next block.
 
 declare(strict_types=1);
 
@@ -91,7 +92,10 @@ final class CommissionItemSeriesMysqlTest extends TestCase
     {
         $user = getenv('SALDI_TEST_MYSQL_USER') ?: 'root';
         $password = getenv('SALDI_TEST_MYSQL_PASS') ?: '';
-        return new mysqli('localhost', $user, $password, $schema, 0, $this->socket);
+        $connection = new mysqli('localhost', $user, $password, $schema, 0, $this->socket);
+        // As db_connect() does (SET NAMES), whatever the server's default character set is
+        $connection->set_charset('utf8mb4');
+        return $connection;
     }
 
     private function isMariaDb(): bool
@@ -220,6 +224,45 @@ final class CommissionItemSeriesMysqlTest extends TestCase
             $row = $this->observer->query("SELECT COUNT(*) FROM varer WHERE varenr LIKE BINARY 'knab-%'")->fetch_row();
             self::assertSame('5000', (string)$row[0], $dbType);
             self::assertSame(0, $this->runOn($this->caller), $dbType);
+        }
+    }
+
+    /**
+     * Codex round 12: the series parser also accepts a line feed after the number ($ in PHP) and reads the shop code
+     * byte by byte, so «æb» is a code. Exactly kb/kn + that code + 5000..9999 must be made, nothing else.
+     */
+    public function testTheNewNumbersUseTheShopCodeAsTheSeriesReadsIt(): void
+    {
+        foreach (array('mysqli', 'mysql') as $dbType) {
+            $GLOBALS['db_type'] = $dbType;
+            foreach (array("ab-|4999\n" => 'ab-', 'æb|4999' => 'æb') as $seed => $code) {
+                [$seedCode, $seedTail] = explode('|', $seed);
+                $case = "$dbType $code";
+                $kb = 'kb' . $seedCode . $seedTail;
+                $kn = 'KN' . $seedCode . $seedTail;
+                $this->observer->query('DELETE FROM varer');
+                $insert = $this->observer->prepare("INSERT INTO varer (varenr, beholdning, beskrivelse, trademark) VALUES
+                    ('kbsil1200', 1, 'Lower series', ''), (?, 1, 'Brugt', 'Stand 9'), (?, 0, 'Ny', '')");
+                $insert->bind_param('ss', $kb, $kn);
+                $insert->execute();
+                self::assertSame(10000, $this->runOn($this->caller), $case);
+                foreach (array('kb', 'kn') as $prefix) {
+                    $find = $this->observer->prepare("SELECT COUNT(*), COUNT(DISTINCT varenr), MIN(CAST(SUBSTRING(varenr, CHAR_LENGTH(?) + 1) AS UNSIGNED)),
+                        MAX(CAST(SUBSTRING(varenr, CHAR_LENGTH(?) + 1) AS UNSIGNED)) FROM varer
+                        WHERE LEFT(varenr, CHAR_LENGTH(?)) = BINARY ? AND SUBSTRING(varenr, CHAR_LENGTH(?) + 1) REGEXP '^[0-9]+$' AND varenr NOT IN (?, ?)");
+                    $full = $prefix . $code;
+                    $find->bind_param('sssssss', $full, $full, $full, $full, $full, $kb, $kn);
+                    $find->execute();
+                    self::assertSame(array('5000', '5000', '5000', '9999'), array_map('strval', $find->get_result()->fetch_row()), "$case $prefix");
+                }
+                // Nothing else was made (e.g. 45000-49999 from a code read with the line feed), and the seeds are as they were
+                self::assertSame('10003', (string)$this->observer->query('SELECT COUNT(*) FROM varer')->fetch_row()[0], $case);
+                $seeds = $this->observer->prepare('SELECT COUNT(*) FROM varer WHERE varenr = BINARY ? OR varenr = BINARY ?');
+                $seeds->bind_param('ss', $kb, $kn);
+                $seeds->execute();
+                self::assertSame('2', (string)$seeds->get_result()->fetch_row()[0], $case);
+                self::assertSame(0, $this->runOn($this->caller), $case);
+            }
         }
     }
 
