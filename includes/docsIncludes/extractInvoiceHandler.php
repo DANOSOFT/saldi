@@ -182,6 +182,8 @@ function extractInvoiceMatchVendorUnsafe(array $identity) {
 // Get action and poolFile from POST
 $action = isset($_POST['action']) ? $_POST['action'] : '';
 $poolFile = isset($_POST['poolFile']) ? $_POST['poolFile'] : '';
+// SST-930: sent by the automatic readings ("Opdatér alle", documents that came by mail), not by the row's scan icon
+$activeOnly = ($_POST['activeOnly'] ?? '') === '1';
 
 if (!is_string($poolFile) || $poolFile === '') {
 	echo json_encode(['success' => false, 'error' => 'Ingen fil angivet']);
@@ -255,7 +257,7 @@ function extractInvoiceRefuseArchived(string $poolFile) {
 		exit;
 	}
 }
-if ($action === 'extract' && ($_POST['activeOnly'] ?? '') === '1') {
+if ($action === 'extract' && $activeOnly) {
 	extractInvoiceRefuseArchived($poolFile);
 }
 

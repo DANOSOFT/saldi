@@ -4890,8 +4890,8 @@ window.poolReadDocuments = async function(files, onProgress) {
 				const extractResult = await extractResponse.json();
 
 				if (extractResult.archived) {
-					// Archived since the list was fetched: nothing to read (SST-930)
-					poolReadDone.add(poolFile);
+					// Archived since the list was fetched: not read, and neither saved nor failed (SST-930). It is not marked done,
+					// so after a restore "Opdatér alle" in this tab reads it.
 				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
