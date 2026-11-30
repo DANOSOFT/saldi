@@ -58,7 +58,13 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
 
     private function page(int $kladdeId, string $query = ''): \DOMXPath
     {
-        $res = self::runChild('run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId(), $query]);
+        // Not runChild(): the page's own JavaScript contains the words "Fatal error", which runChild() reads as a crash.
+        $res = CharacterizationEnv::runChild(
+            dirname(__DIR__) . '/support/run_kassekladde_page.php',
+            [$kladdeId, CharacterizationEnv::sessionId(), $query]
+        );
+        $this->assertNotSame(255, $res['exit'], "the page crashed.\nstderr: {$res['stderr']}");
+        $this->assertStringNotContainsString('Fatal error', $res['stderr'], 'the page crashed');
         $this->assertStringContainsString("kladde_id", $res['stdout'], "the page must render.\nstderr: {$res['stderr']}");
         $dom = new \DOMDocument();
         $previous = libxml_use_internal_errors(true);
@@ -126,17 +132,86 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
     public function testPrintHidesTheGridControls(): void
     {
         $kladdeId = self::journal(2, 'V', 'Rotary controls');
-        $css = implode("\n", array_map(
-            static fn(\DOMNode $n): string => $n->textContent,
-            iterator_to_array($this->page($kladdeId, 'udskriv=1')->query('//style'))
-        ));
-        $css = preg_replace('/\s+/', ' ', $css);
+        $css = self::css($this->page($kladdeId, 'udskriv=1'));
 
         foreach (['.kassekladde-print-header', '.kk-print-balance'] as $shown) {
-            $this->assertMatchesRegularExpression('/@media print\s*\{[^@]*' . preg_quote($shown, '/') . '\s*\{\s*display:\s*block\s*!important/', $css, "$shown is shown in print");
+            $this->assertMatchesRegularExpression('/@media print\s*\{[^@]*' . preg_quote($shown, '/') . '[^{]*\{\s*display:\s*block\s*!important/', $css, "$shown is shown in print");
         }
         foreach (['.datatable thead tr:nth-child(2)', '.datatable tfoot', '#footer-box', '.datatable .filler-row', '.kk-undo'] as $hidden) {
             $this->assertMatchesRegularExpression('/@media print\s*\{[^@]*' . preg_quote($hidden, '/') . '[^{]*\{\s*display:\s*none\s*!important/', $css, "$hidden is hidden in print");
+        }
+    }
+
+    /** Every style block of the page, whitespace collapsed. */
+    private static function css(\DOMXPath $xp): string
+    {
+        $css = implode("\n", array_map(
+            static fn(\DOMNode $n): string => $n->textContent,
+            iterator_to_array($xp->query('//style'))
+        ));
+        return preg_replace('/\s+/', ' ', $css);
+    }
+
+    public function testAnOpenJournalPrintsItsTextsAndNoEditingColumns(): void
+    {
+        $kladdeId = self::journal(3, '', 'Rotary columns');
+        $xp = $this->page($kladdeId);
+
+        $css = self::css($xp);
+        $this->assertStringNotContainsString('td:nth-child(3)', $css, 'print styles target classes, not a column position');
+        $this->assertDoesNotMatchRegularExpression('/\.drag-handle[^{]*\{\s*display:\s*table-cell/', $css, 'the position handle is not forced onto paper');
+        foreach (['.drag-handle', '.clip-cell', '.kk-print-off', '.dataTableForm td.kk-besk input'] as $hidden) {
+            $this->assertMatchesRegularExpression('/@media print\s*\{[^@]*' . preg_quote($hidden, '/') . '[^{]*\{\s*display:\s*none\s*!important/', $css, "$hidden is hidden in print");
+        }
+        $this->assertMatchesRegularExpression('/@media print\s*\{[^@]*\.kk-print-text\s*\{\s*display:\s*inline\s*!important;\s*white-space:\s*normal/', $css, 'the text wraps on paper');
+
+        for ($row = 1; $row <= 3; $row++) {
+            $cell = $xp->query("//input[@name='besk$row']/ancestor::td[1]")->item(0);
+            $this->assertNotNull($cell, "row $row has a Bilagstekst");
+            $this->assertStringContainsString('kk-besk', $cell->getAttribute('class'), "row $row Bilagstekst carries its class");
+            $text = $xp->query(".//span[@class='kk-print-text']", $cell)->item(0);
+            $this->assertNotNull($text, "row $row has its print text");
+            $this->assertSame(self::LONG_TEXT . " $row", $text->textContent);
+        }
+
+        // On paper, Bilagstekst stays under its header in every row once the hidden cells are gone
+        $printed = "./td[not(contains(@class, 'kk-print-off')) and not(contains(@class, 'drag-handle')) and not(contains(@class, 'clip-cell'))]";
+        $header = $xp->query("//table[contains(@class, 'dataTableForm')]/thead/tr[td[contains(@class, 'kk-besk')]]")->item(0);
+        $this->assertNotNull($header, 'the Bilagstekst header carries its class');
+        $position = static function (\DOMNode $tr) use ($xp, $printed): int {
+            foreach ($xp->query($printed, $tr) as $i => $td) {
+                if (str_contains($td->getAttribute('class'), 'kk-besk')) {
+                    return $i;
+                }
+            }
+            return -1;
+        };
+        $expected = $position($header);
+        $rows = $xp->query("//table[contains(@class, 'dataTableForm')]/tbody/tr[.//input[starts-with(@name, 'besk')]]");
+        $this->assertGreaterThanOrEqual(4, $rows->length, 'the lines and the blank line are rendered');
+        foreach ($rows as $tr) {
+            $this->assertSame($expected, $position($tr), 'Bilagstekst is under its header on paper');
+        }
+    }
+
+    public function testAPrintedPostedJournalKeepsItsColumnsUnderTheirHeaders(): void
+    {
+        $kladdeId = self::journal(3, 'V', 'Rotary grid columns');
+        $xp = $this->page($kladdeId, 'udskriv=1');
+
+        $css = self::css($xp);
+        foreach (['.datatable th.clip', '.datatable th.pos', '.kk-print-off', '.clip-cell'] as $hidden) {
+            $this->assertMatchesRegularExpression('/@media print\s*\{[^@]*' . preg_quote($hidden, '/') . '[^{]*\{\s*display:\s*none\s*!important/', $css, "$hidden is hidden in print");
+        }
+
+        $table = "//table[contains(concat(' ', normalize-space(@class), ' '), ' datatable ')]";
+        $headers = $xp->query("$table/thead/tr[1]/th[not(contains(@class, 'filler-row')) and not(contains(concat(' ', @class, ' '), ' clip ')) and not(contains(concat(' ', @class, ' '), ' pos '))]");
+        $this->assertGreaterThan(5, $headers->length);
+        $rows = $xp->query("$table/tbody/tr[not(contains(@class, 'filler-row'))]");
+        $this->assertSame(3, $rows->length);
+        foreach ($rows as $tr) {
+            $cells = $xp->query("./td[not(contains(@class, 'kk-print-off')) and not(contains(@class, 'clip-cell'))]", $tr);
+            $this->assertSame($headers->length, $cells->length, 'every printed line has one cell per printed header');
         }
     }
 }

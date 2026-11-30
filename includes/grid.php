@@ -43,6 +43,8 @@ Regards:) 20260220 LOE
 //                Only displayed texts are decoded, including the placeholders of a column added since the setup.
 // 20261125 CDX/NTR Escape all text and dropdown cell values with the shared grid text helper before rendering.
 // 20261126 CDX/NTR Pass the database encoding when preparing text and search highlighting.
+// 20261130 CL/LH create_datagrid() takes 'printAll' in $grid_data, so a print view lists every row on one page.
+//                The user's saved page size and offset stay as they are.
 ######################### >>>>>>>EndNotice<<<<<<<<<<<<##############################
 include_once(__DIR__ . '/grid/text.php');
 
@@ -298,6 +300,7 @@ $defaultValues = [
  *
  * @param string $id The unique identifier for the data grid.
  * @param array $grid_data Configuration data for the grid, including columns, filters, and styling.
+ *                         'printAll' => true renders every row on one page for a print view.
  * @return array The fetched rows from the database for display.
  */
 function create_datagrid($id, $grid_data) {
@@ -375,6 +378,12 @@ function create_datagrid($id, $grid_data) {
      #$selectedrowcount = if_isset($_GET["rowcount"][$id], if_isset($r["rowcount"], 100));
     $defaultRowCount = if_isset($grid_data, 100, 'defaultRowCount');
     $selectedrowcount = if_isset($rowCId, if_isset($rowCdb, $defaultRowCount));
+    // A print view ('printAll') lists every row on one page. The page size and offset the user keeps
+    // for the screen are left as they are: nothing below stores them unless a search is submitted.
+    $printAll = !empty($grid_data['printAll']);
+    if ($printAll) {
+        $selectedrowcount = 999999999;
+    }
   
     // Check if search has actually changed (not just submitted)
     // Decode stored search for proper comparison
@@ -412,7 +421,7 @@ function create_datagrid($id, $grid_data) {
     
     // Use isset to avoid zero triggering if
     // Reset offset to 0 only when search actually changed, otherwise respect pagination
-    if ($search_actually_changed) {
+    if ($search_actually_changed || $printAll) {
         $offset = 0;
     } else {
         $offset = isset($_GET["offset"][$id]) ? $_GET["offset"][$id] : (
@@ -431,7 +440,7 @@ function create_datagrid($id, $grid_data) {
     }
 
     // Update search configuration in the database
-    if (isset($_GET["search"][$id])) {
+    if (isset($_GET["search"][$id]) && !$printAll) {
         $qtxt = "UPDATE datatables SET search_setup='".($search_json)."', rowcount=$selectedrowcount, \"offset\"=$offset, \"sort\"='".str_replace("'", "''", $sort)."' WHERE user_id = $bruger_id AND tabel_id='$id'";
         db_modify($qtxt, __FILE__ . " line " . __LINE__);
     }
