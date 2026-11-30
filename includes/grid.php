@@ -1,8 +1,8 @@
 <?php
-
+//
 #..includes/grid.php
 ######################### >>>>>>>Notice before editing this file<<<<<<###############
-
+//
 // This file contains the core logic for creating and managing data grids on Saldi.
 // If you have a specific logic or feature you want to implement just for a single file, please consider the following before making changes:
 // 1. If the logic is specific to a single page, consider implementing it directly in that page's PHP file instead of here.
@@ -41,6 +41,8 @@ Regards:) 20260220 LOE
 //                 A stored legacy header is matched against the code's texts in decoded form.
 // 20261113 CL/LH SST-990 review: the kolonner editor's own header and description inputs use grid_html_exact(), so a saved text round-trips unchanged.
 //                Only displayed texts are decoded, including the placeholders of a column added since the setup.
+// 20261130 CL/LH create_datagrid() takes 'printAll' in $grid_data, so a print view lists every row on one page.
+//                The user's saved page size and offset stay as they are.
 ######################### >>>>>>>EndNotice<<<<<<<<<<<<##############################
 /**
  * Extracts values from a specific column in a multi-dimensional array.
@@ -294,6 +296,7 @@ $defaultValues = [
  *
  * @param string $id The unique identifier for the data grid.
  * @param array $grid_data Configuration data for the grid, including columns, filters, and styling.
+ *                         'printAll' => true renders every row on one page for a print view.
  * @return array The fetched rows from the database for display.
  */
 function create_datagrid($id, $grid_data) {
@@ -371,6 +374,12 @@ function create_datagrid($id, $grid_data) {
      #$selectedrowcount = if_isset($_GET["rowcount"][$id], if_isset($r["rowcount"], 100));
     $defaultRowCount = if_isset($grid_data, 100, 'defaultRowCount');
     $selectedrowcount = if_isset($rowCId, if_isset($rowCdb, $defaultRowCount));
+    // A print view ('printAll') lists every row on one page. The page size and offset the user keeps
+    // for the screen are left as they are: nothing below stores them unless a search is submitted.
+    $printAll = !empty($grid_data['printAll']);
+    if ($printAll) {
+        $selectedrowcount = 999999999;
+    }
   
     // Check if search has actually changed (not just submitted)
     // Decode stored search for proper comparison
@@ -408,7 +417,7 @@ function create_datagrid($id, $grid_data) {
     
     // Use isset to avoid zero triggering if
     // Reset offset to 0 only when search actually changed, otherwise respect pagination
-    if ($search_actually_changed) {
+    if ($search_actually_changed || $printAll) {
         $offset = 0;
     } else {
         $offset = isset($_GET["offset"][$id]) ? $_GET["offset"][$id] : (
@@ -427,7 +436,7 @@ function create_datagrid($id, $grid_data) {
     }
 
     // Update search configuration in the database
-    if (isset($_GET["search"][$id])) {
+    if (isset($_GET["search"][$id]) && !$printAll) {
         $qtxt = "UPDATE datatables SET search_setup='".($search_json)."', rowcount=$selectedrowcount, \"offset\"=$offset, \"sort\"='".str_replace("'", "''", $sort)."' WHERE user_id = $bruger_id AND tabel_id='$id'";
         db_modify($qtxt, __FILE__ . " line " . __LINE__);
     }
