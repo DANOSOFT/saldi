@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../../includes/stdFunc/rentalOverlap.php';
 //                 The last test checks that both createBooking store through rental_store_booking() and answer 409.
 // 20261120 CL/MMR SST-1000 (review) Both approvals go through rental_approve_booking(), and both pages key the free units by the local day.
 //                 An approval answers approved only when the order is invoiced, and only the call that approves the booking invoices it.
+// 20261130 CL/MMR SST-1000 (review) The booking page labels use the local day, and mysale's createBooking skips a closed day without a date.
 final class RentalOverlapTest extends TestCase
 {
     private const NOW = 1794481200; // 2026-11-12 12:00 Europe/Copenhagen
@@ -185,5 +186,13 @@ final class RentalOverlapTest extends TestCase
             self::assertStringContainsString('if (!res || res.status !== "approved") {', $src, $file);
             self::assertStringContainsString('}).catch(() => null) // SST-1000 (review)', $src, $file);
         }
+        $remote = (string)file_get_contents(__DIR__ . '/../../../remoteBooking/index.js');
+        self::assertStringContainsString('startDate = localDay(startDate)' . "\n" . '            if (endDate) endDate = localDay(endDate)' . "\n" . "            document.querySelector('.from')", $remote, 'remoteBooking/index.js: the From/To labels show the local day');
+    }
+
+    public function testMysaleSkipsAClosedDayWithoutADate(): void
+    {
+        $src = (string)file_get_contents(__DIR__ . '/../../../mysale/api.php');
+        self::assertMatchesRegularExpression('/while\(\$row = db_fetch_array\(\$query\)\)\{\s*(?:\/\/[^\n]*\n\s*)*if \(\$row\["day"\] === null \|\| \$row\["day"\] === \'\'\) \{\s*continue;\s*\}\s*\$closedDate = strtotime\(\$row\["day"\]\);/', $src);
     }
 }

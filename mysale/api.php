@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/api.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- mysale/api.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,24 +23,25 @@
 //
 // Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-// 20261016 SS Review (PR #803): a discount row from the old page (DG/VG) still applies when the pair has no matrix row (NR).
 // 20261029 CL/MMR SST-840: The account name from the request is validated, and every request value is cast or escaped before it reaches SQL.
 //                 The includes in the entry block now use __DIR__.
 // 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
 // 20261030 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
 //                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
+//
+// 20261016 SS Review (PR #803): a discount row from the old page (DG/VG) still applies when the pair has no matrix row (NR).
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261111 CL/MMR SST-1000 createBooking stores the booking only when the unit has no other booking or reservation in the period.
 //                 Otherwise it answers 409 and the page tells the customer. A start or end date that is not a 'Y-m-d' calendar date is refused (400).
 //                 The action is now the handler handleCreateBooking().
 //                 It reads rentalclosed itself as remoteBooking does, since the entry block's query is not in scope there.
-// 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261120 CL/MMR SST-1000 (review) updateBooking "approved" goes through rental_approve_booking(), so a payment that came back after the booking expired is approved only when the unit is still free.
 //                 Otherwise it answers 409 "refused" and nothing is invoiced.
 //                 A booking approved before is not invoiced again, and a deleted booking (order 0) is refused instead of invoiced.
 //                 The action is now the handler handleUpdateBooking().
 //                 createBooking answers HTTP 500 "storage" (no order) when the booking row was not stored.
 //                 It answers "approved" only when the order is invoiced; a failed invoice gives HTTP 500 "failed", and a repeated approval never invoices again.
-//
+// 20261130 CL/MMR SST-1000 (review) createBooking skips a closed day without a date (NULL), which gave a PHP 8 deprecation in strtotime().
 
 $header = "nix";
 $bg = "nix";
@@ -187,6 +188,11 @@ function handleCreateBooking() {
     $query = db_select("SELECT * FROM rentalclosed", __FILE__ . " linje " . __LINE__);
     // if there is closed dates between the selected dates extend the end date by the number of days closed
     while($row = db_fetch_array($query)){
+        // SST-1000 (review): a closed day without a date (NULL) is skipped; strtotime(null) is deprecated on PHP 8.
+        // How closed days move the end of a booking is SST-999 (rentalclosed.day is a unix time).
+        if ($row["day"] === null || $row["day"] === '') {
+            continue;
+        }
         $closedDate = strtotime($row["day"]);
         if($closedDate >= $from && $closedDate <= $to){
             $to = strtotime("+1 day", $to);
