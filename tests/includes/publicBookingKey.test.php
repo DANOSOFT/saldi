@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 // 20261130 CL/MMR SST-1045 Codex round 2: creating the secret takes the lock first; a request that waited for it reuses the stored secret.
 //                 Only broken rows: the oldest is repaired instead of a new row added. The session test starts its session without @.
 // 20261130 CL/MMR SST-1045 Codex round 3: MySQL GET_LOCK() success (1), timeout (0) and error (NULL); no write without the lock.
+// 20261130 CL/MMR SST-1045 Codex round 4: public_booking_guard_problem(): createBooking 503 without a secret, key and login checks.
 
 /**
  * Stubbed tables for the separate test process: settings (the secret) and rentalperiod (id => cust_id).
@@ -228,6 +229,32 @@ final class publicBookingKey extends TestCase
         public_booking_key(7);
         $this->assertSame(1, PublicBookingKeyFakeDb::$inserts);
         $this->assertCount(1, PublicBookingKeyFakeDb::$locks, 'released when the connection closes, after the commit');
+    }
+
+    public function testCreateBookingIsRefusedBeforeStoringWhenNoSecretIsAvailable(): void
+    {
+        $GLOBALS['db_type'] = 'mysqli';
+        PublicBookingKeyFakeDb::$mysqlLock = '0';
+        $this->assertSame([503, 'Booking is not available right now, try again'], public_booking_guard_problem('shop_1', ['createBooking' => ''], ''));
+        $this->assertSame(0, PublicBookingKeyFakeDb::$inserts);
+        // the lock is free again: the retry gets a secret, and the booking may be stored
+        PublicBookingKeyFakeDb::$mysqlLock = '1';
+        $this->assertNull(public_booking_guard_problem('shop_1', ['createBooking' => ''], ''));
+        $this->assertSame(1, PublicBookingKeyFakeDb::$inserts);
+    }
+
+    public function testGuardChecksKeysAndLogin(): void
+    {
+        $key = public_booking_key(7);
+        $this->assertSame([403, 'Forbidden'], public_booking_guard_problem('shop_1', ['updateBooking' => ''], json_encode(['id' => 7, 'status' => 'rejected'])));
+        $this->assertSame([403, 'Forbidden'], public_booking_guard_problem('shop_1', ['updateBooking' => ''], 'not json'));
+        $this->assertSame([403, 'Forbidden'], public_booking_guard_problem('shop_1', ['updateBooking' => ''], json_encode(['id' => 8, 'status' => 'approved', 'key' => $key])));
+        $this->assertNull(public_booking_guard_problem('shop_1', ['updateBooking' => ''], json_encode(['id' => 7, 'status' => 'approved', 'key' => $key])));
+        $this->assertSame([403, 'Forbidden'], public_booking_guard_problem('shop_1', ['getOrder' => '7'], ''));
+        $this->assertNull(public_booking_guard_problem('shop_1', ['getOrder' => '7', 'key' => $key], ''));
+        $this->assertSame([403, 'Forbidden'], public_booking_guard_problem('shop_1', ['getUser' => '5'], ''));
+        $this->assertSame([403, 'Forbidden'], public_booking_guard_problem('shop_1', ['getAllBookingsByUser' => '5'], ''));
+        $this->assertNull(public_booking_guard_problem('shop_1', ['getAllProducts' => ''], ''));
     }
 
     public function testNoLockWhenTheSecretExists(): void

@@ -5,6 +5,7 @@
 // 20261111 CL/MMR SST-992: also read the account from ?id=, the form older «Ekstern booking» links use.
 // 20261111 CL/MMR SST-992 (review): the account comes from index.php (validated), not from the link, and is URL-encoded where it is used.
 // 20261130 CL/MMR SST-1045: send the booking's key from createBooking with the payment link, status updates and the confirmation mail.
+// 20261130 CL/MMR SST-1045 Codex round 4: stop before the payment when createBooking gave no booking or no key (e.g. 503, try again).
 const productsView = async (main, db) => {
     const products = await fetch(`api.php?getAllProducts&id=${encodeURIComponent(db)}`,{
         method: "GET",
@@ -423,6 +424,13 @@ const calendarView = async (main, product, weeks, price, db) => {
             const bookingId = response.id
             const loading = document.querySelector("#loading")
             loading.style.display = "flex"
+            if (!response || !response.id || !response.key) {
+                // SST-1045: nothing was booked (the server refused or could not store it): no payment
+                loading.style.display = "none"
+                button.disabled = false
+                alert("Bookingen kunne ikke oprettes lige nu. Prøv igen om lidt.")
+                return
+            }
             const quickRes = await fetch("vibrantPaymentLink.php", {
                 method: "POST",
                 headers: {

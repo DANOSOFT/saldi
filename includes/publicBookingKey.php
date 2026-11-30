@@ -30,6 +30,8 @@
 //                 std_func.php (ifset()) is loaded here.
 // 20261130 CL/MMR SST-1045 Codex round 2: the secret is created under a lock per account, so two first bookings can never use two secrets.
 // 20261130 CL/MMR SST-1045 Codex round 3: MySQL only writes when GET_LOCK() returned 1; the lock name holds the account database.
+// 20261130 CL/MMR SST-1045 Codex round 4: createBooking is refused with 503 before anything is stored when no secret is available.
+//                 The checks are in public_booking_guard_problem(), so they can be tested without exit.
 //
 
 include_once(__DIR__ . '/std_func.php');
@@ -151,9 +153,22 @@ if (!function_exists('public_booking_deny')) {
  * @return void
  */
 function public_booking_deny() {
-	http_response_code(403);
+	public_booking_stop(array(403, 'Forbidden'));
+}
+}
+
+if (!function_exists('public_booking_stop')) {
+/**
+ * Stops the request with a JSON error.
+ *
+ * @param array{0: int, 1: string} $problem HTTP status and error text.
+ * @return void
+ */
+function public_booking_stop($problem) {
+	http_response_code($problem[0]);
+	if ($problem[0] == 503) header('Retry-After: 5');
 	header('Content-Type: application/json');
-	echo json_encode(array('error' => 'Forbidden'));
+	echo json_encode(array('error' => $problem[1]));
 	exit;
 }
 }
@@ -173,26 +188,47 @@ function public_booking_require_key($bookingId, $key) {
 
 if (!function_exists('public_booking_guard')) {
 /**
- * Access check for remoteBooking/api.php and mysale/api.php, run before the actions.
- * - updateBooking (JSON body {"id", "key"}) and getOrder (?getOrder=<id>&key=<key>) need the booking's key.
- * - getUser and getAllBookingsByUser (mysale) need a Mit Salg login to the same account and customer.
- * Other actions are not affected.
+ * Access check for remoteBooking/api.php and mysale/api.php, run before the actions: stops the request with the
+ * problem public_booking_guard_problem() finds, before anything is read or stored.
  *
  * @param string $db The validated account database (public_tenant_db()).
  * @return void
  */
 function public_booking_guard($db) {
-	if (isset($_GET['updateBooking'])) {
-		$data = json_decode(file_get_contents('php://input'), true);
-		if (!is_array($data)) $data = array();
-		public_booking_require_key((int)ifset($data, 'id', 0), ifset($data, 'key', ''));
+	$problem = public_booking_guard_problem($db, $_GET, file_get_contents('php://input'));
+	if ($problem !== null) public_booking_stop($problem);
+}
+}
+
+if (!function_exists('public_booking_guard_problem')) {
+/**
+ * What public_booking_guard() refuses:
+ * - createBooking: 503 when no secret for the keys is available (nothing is stored, the page may try again).
+ * - updateBooking (JSON body {"id", "key"}) and getOrder (?getOrder=<id>&key=<key>): 403 without the booking's key.
+ * - getUser and getAllBookingsByUser (mysale): 403 without a Mit Salg login to the same account and customer.
+ * Other actions are not affected.
+ *
+ * @param string $db    The validated account database (public_tenant_db()).
+ * @param array  $get   The query parameters ($_GET).
+ * @param string $body  The raw request body.
+ * @return array{0: int, 1: string}|null HTTP status and error text, or null when the request may go on.
+ */
+function public_booking_guard_problem($db, $get, $body) {
+	if (isset($get['createBooking']) && public_booking_key_secret() === '') {
+		return array(503, 'Booking is not available right now, try again');
 	}
-	if (isset($_GET['getOrder'])) {
-		public_booking_require_key((int)$_GET['getOrder'], ifset($_GET, 'key', ''));
+	if (isset($get['updateBooking'])) {
+		$data = json_decode((string)$body, true);
+		if (!is_array($data)) $data = array();
+		if (!public_booking_key_valid((int)ifset($data, 'id', 0), ifset($data, 'key', ''))) return array(403, 'Forbidden');
+	}
+	if (isset($get['getOrder']) && !public_booking_key_valid((int)$get['getOrder'], ifset($get, 'key', ''))) {
+		return array(403, 'Forbidden');
 	}
 	foreach (array('getUser', 'getAllBookingsByUser') as $action) {
-		if (isset($_GET[$action]) && !public_booking_mysale_customer((int)$_GET[$action], $db)) public_booking_deny();
+		if (isset($get[$action]) && !public_booking_mysale_customer((int)$get[$action], $db)) return array(403, 'Forbidden');
 	}
+	return null;
 }
 }
 
