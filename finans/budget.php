@@ -50,6 +50,7 @@
 //                 A «%s» typed into the hint translation can no longer stop the page.
 //                 Hjælp asks first when figures are not saved.
 //                 The arrow keys move the cursor in a field instead of the guide.
+//                 A refused fill keeps the typed month figures and shows its message in the page.
 
 if (!isset($_POST['udfyld']) && isset($_POST['gem']) && !isset($_POST['kontoantal'], $_POST['maanedantal'])) {
 	http_response_code(400);
@@ -110,9 +111,20 @@ $procentInput=trim((string) ifset($_POST, ['procent'], ''));
 // Anything else that is not a plain number (fx «+ 10,5») stops the fill: a (float) cast would make it 0 %.
 $procentValid=($procentInput === '' || preg_match('/^[+-]?[0-9]+([.,][0-9]+)?$/', $procentInput));
 $procent=$procentValid ? (float) str_replace(',', '.', $procentInput) : 0;
-if ($udfyld && !$procentValid) {
+// A refused fill shows the month figures as they were posted (not saved), with a message by the percent field.
+$fillRejected=($udfyld && !$procentValid);
+$postedByKonto=array();
+if ($fillRejected) {
 	$udfyld='';
-	alert(findtekst('budget.fill.invalid_percent|Skriv procenten som et tal, fx 10 eller 10,5. Tallene er ikke ændret.', $sprog_id));
+	$postedKontonr=ifset($_POST, ['kontonr'], array());
+	$postedAmount=ifset($_POST, ['amount'], array());
+	if (is_array($postedKontonr) && is_array($postedAmount)) {
+		foreach ($postedKontonr as $postedX => $postedKonto) {
+			if (isset($postedAmount[$postedX]) && is_array($postedAmount[$postedX])) {
+				$postedByKonto[trim((string) $postedKonto)]=$postedAmount[$postedX];
+			}
+		}
+	}
 }
 $plusminus=ifset($_POST, ['plusminus']);
 
@@ -263,6 +275,20 @@ for ($x=1; $x<=$kontoantal; $x++) {
 		if (!$udfyld) $amount[$x][$b]=$r['amount'];
 	}
 }
+// Refused fill: the posted month figures replace the saved ones on screen. $amountShown keeps the text as typed
+// (fx «5000*»); $amount gets its value, read the same way as Gem does, for the total and the CSV file.
+$amountShown=array();
+for ($x=1; $x<=$kontoantal; $x++) {
+	if (!isset($postedByKonto[$kontonr[$x]])) continue;
+	for ($z=1; $z<=$maanedantal; $z++) {
+		if (!isset($postedByKonto[$kontonr[$x]][$z]) || is_array($postedByKonto[$kontonr[$x]][$z])) continue;
+		$typed=trim((string) $postedByKonto[$kontonr[$x]][$z]);
+		$amountShown[$x][$z]=$typed;
+		$value=str_replace('*', '', $typed);
+		if (strpos(substr($value, -4), ',') !== false) $value=usdecimal($value);
+		$amount[$x][$z]=is_numeric($value) ? round((float) $value, 0) : 0;
+	}
+}
 
 $query = db_select("select * from grupper where kodenr='$regnaar' and art='RA'",__FILE__ . " linje " . __LINE__);
 $r = db_fetch_array($query);
@@ -353,6 +379,10 @@ print "</select>";
 // A rejected percent is shown as typed, so it can be corrected.
 $procentShown = $procentValid ? str_replace('.', ',', (string) $procent) : htmlspecialchars($procentInput, ENT_QUOTES, $htmlCharset);
 print " &nbsp;<input class=\"inputbox\" type=\"text\" style=\"text-align:right\" size=2 name=\"procent\" value=\"$procentShown\">% &nbsp;";
+if ($fillRejected) {
+	// Printed in the page, not alert(): the message must also show without JavaScript.
+	print "<span id='budget-fill-error' style='color:#c00000; font-weight:bold;'>".htmlspecialchars(findtekst('budget.fill.invalid_percent|Skriv procenten som et tal, fx 10 eller 10,5. Tallene er ikke ændret.', $sprog_id), ENT_QUOTES, $htmlCharset)."</span> &nbsp;";
+}
 // Ask before replacing figures, but only when a month field holds a figure (an empty budget has nothing to lose).
 print "<input class='button blue small' type=submit name=udfyld value=OK onclick=\"return budgetConfirmFill(this.form, ".htmlspecialchars(json_encode($fillConfirm), ENT_QUOTES).", ".htmlspecialchars(json_encode($fillInvalidPercent), ENT_QUOTES).");\">";
 
@@ -409,12 +439,13 @@ for ($x=1; $x<=$kontoantal; $x++){
 				$tal=$amount[$x][$z];
 				$ultimo[$x]+=$tal;
 				if (!$tal) $tal="";
+				$talShown = isset($amountShown[$x][$z]) ? htmlspecialchars($amountShown[$x][$z], ENT_QUOTES, $htmlCharset) : $tal;
 				// Plain replace, not sprintf(): an edited translation with two «%s» would stop the page.
 				($z==1)?$title=str_replace('%s', $kontonr[$x], findtekst('budget.star.hint|Sæt * efter værdien for at få samme beløb i alle felter for konto %s', $sprog_id)):$title=NULL;
 				// The guide's «*» step needs exactly one target: the first month field of the first account row.
 				$firstAmount = (!$firstAmountShown && $z==1) ? " id='budget-first-amount'" : '';
 				if ($firstAmount) $firstAmountShown = true;
-				print "<td title=\"".htmlspecialchars((string) $title, ENT_QUOTES, $htmlCharset)."\" align='right'><input$firstAmount type=\"text\" size=\"6\" style=\"text-align:right\" name=\"amount[$x][$z]\" value=\"$tal\"></td>";
+				print "<td title=\"".htmlspecialchars((string) $title, ENT_QUOTES, $htmlCharset)."\" align='right'><input$firstAmount type=\"text\" size=\"6\" style=\"text-align:right\" name=\"amount[$x][$z]\" value=\"$talShown\"></td>";
 				$tmp=$id[$x][$z];
 				print "<input type = \"hidden\" name=\"id[$x][$z]\" value=\"$tmp\">"; 
 			}	else print "<td align=right>$tal<br></td>";
@@ -480,8 +511,8 @@ print "</form>\n";
 print "</div>";
 ?>
 <script>
-// The month fields show last year's figures that are not saved yet (the page is the result of «Udfyld»).
-var budgetFilled = <?php print $udfyld ? 'true' : 'false'; ?>;
+// The month fields show figures that are not saved yet: last year's figures after «Udfyld», or the posted figures after a refused fill.
+var budgetFilled = <?php print ($udfyld || $fillRejected) ? 'true' : 'false'; ?>;
 
 function budgetConfirmFill(form, question, invalidPercent) {
 	// Same rule as the server: empty, or a number with an optional sign and decimal comma or point.
