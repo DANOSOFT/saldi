@@ -10,6 +10,8 @@ use PHPUnit\Framework\TestCase;
 //                 the same session, customer and account. The DB functions are stubbed in a separate process.
 // 20261130 CL/MMR SST-1045 Codex round 1: the real ifset() from includes/std_func.php is used (no stub).
 //                 New cases: an empty or broken oldest secret row, and two first bookings storing a secret at the same time.
+// 20261130 CL/MMR SST-1045 Codex round 2: creating the secret takes the lock first; a request that waited for it reuses the stored secret.
+//                 Only broken rows: the oldest is repaired instead of a new row added. The session test starts its session without @.
 
 /**
  * Stubbed tables for the separate test process: settings (the secret) and rentalperiod (id => cust_id).
@@ -21,8 +23,10 @@ final class PublicBookingKeyFakeDb
     /** @var array<int, int> */
     public static array $bookings = [];
     public static int $inserts = 0;
-    /** A secret another request stores just before ours (two first bookings at the same moment), or '' for none. */
+    /** A secret another request stores while ours waits for the lock (two first bookings at the same moment), or ''. */
     public static string $racingSecret = '';
+    /** @var string[] Lock statements in the order they ran. */
+    public static array $locks = [];
 }
 
 #[RunTestsInSeparateProcesses]
@@ -36,6 +40,18 @@ final class publicBookingKey extends TestCase
                 if (preg_match('/FROM rentalperiod WHERE id = (\d+)/', $qtxt, $m)) {
                     $id = (int)$m[1];
                     return new ArrayIterator(isset(PublicBookingKeyFakeDb::$bookings[$id]) ? [['cust_id' => PublicBookingKeyFakeDb::$bookings[$id]]] : []);
+                }
+                if (preg_match('/pg_advisory(_xact)?_(un)?lock\(/', $qtxt, $m)) {
+                    PublicBookingKeyFakeDb::$locks[] = $m[0];
+                    if ($m[0] !== 'pg_advisory_unlock(' && PublicBookingKeyFakeDb::$racingSecret !== '') {
+                        // the other request held the lock and stored its secret before releasing it
+                        PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => PublicBookingKeyFakeDb::$racingSecret];
+                    }
+                    return new ArrayIterator([[1]]);
+                }
+                if (strpos($qtxt, "SELECT id FROM settings") !== false) {
+                    $ids = array_keys(PublicBookingKeyFakeDb::$settings);
+                    return new ArrayIterator($ids ? [['id' => $ids[0]]] : []);
                 }
                 if (strpos($qtxt, "var_name = 'publicBookingKeySecret'") !== false) {
                     // all rows, oldest first (ORDER BY id)
@@ -52,13 +68,14 @@ final class publicBookingKey extends TestCase
                 return $row;
             }
             function db_modify($qtxt, $spor, $global = false) {
+                if (preg_match("/^UPDATE settings SET var_value = '([0-9a-f]{64})' WHERE id = (\d+)$/", $qtxt, $m)) {
+                    PublicBookingKeyFakeDb::$settings[(int)$m[2]]['var_value'] = $m[1];
+                    return;
+                }
                 if (!preg_match("/INSERT INTO settings .*VALUES \('publicBookingKeySecret', 'rental', '([0-9a-f]{64})'/", $qtxt, $m)) {
                     throw new RuntimeException('unexpected statement ' . $qtxt);
                 }
                 PublicBookingKeyFakeDb::$inserts++;
-                if (PublicBookingKeyFakeDb::$racingSecret !== '') {
-                    PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => PublicBookingKeyFakeDb::$racingSecret];
-                }
                 PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => $m[1]];
             }
             PHP);
@@ -68,6 +85,8 @@ final class publicBookingKey extends TestCase
         PublicBookingKeyFakeDb::$bookings = [7 => 3, 8 => 3, 9 => 4];
         PublicBookingKeyFakeDb::$inserts = 0;
         PublicBookingKeyFakeDb::$racingSecret = '';
+        PublicBookingKeyFakeDb::$locks = [];
+        unset($GLOBALS['db_transaktion_depth']);
     }
 
     public function testKeyFitsOnlyItsOwnBooking(): void
@@ -118,8 +137,10 @@ final class publicBookingKey extends TestCase
         PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => 'not-a-secret'];
         $key = public_booking_key(7);
         $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $key);
-        $this->assertSame(1, PublicBookingKeyFakeDb::$inserts);
-        $this->assertSame(hash_hmac('sha256', 'booking|7|3', PublicBookingKeyFakeDb::$settings[2]['var_value']), $key);
+        $this->assertSame(0, PublicBookingKeyFakeDb::$inserts, 'the oldest broken row is repaired, no row is added');
+        $this->assertCount(2, PublicBookingKeyFakeDb::$settings);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', PublicBookingKeyFakeDb::$settings[0]['var_value']);
+        $this->assertSame(hash_hmac('sha256', 'booking|7|3', PublicBookingKeyFakeDb::$settings[0]['var_value']), $key);
         $this->assertTrue(public_booking_key_valid(7, $key));
     }
 
@@ -135,22 +156,44 @@ final class publicBookingKey extends TestCase
 
     public function testTwoFirstBookingsAtOnceUseOneSecret(): void
     {
-        // another request stores its secret after our empty read and before our insert: we must use its (older) row
+        // another request stores its secret while ours waits for the lock: ours must reuse it and store nothing
         $other = str_repeat('cd', 32);
         PublicBookingKeyFakeDb::$racingSecret = $other;
         $key = public_booking_key(7);
-        $this->assertCount(2, PublicBookingKeyFakeDb::$settings);
-        $this->assertSame(hash_hmac('sha256', 'booking|7|3', $other), $key, 'the key must come from the oldest stored secret');
+        $this->assertSame(0, PublicBookingKeyFakeDb::$inserts);
+        $this->assertCount(1, PublicBookingKeyFakeDb::$settings);
+        $this->assertSame(['pg_advisory_lock(', 'pg_advisory_unlock('], PublicBookingKeyFakeDb::$locks);
+        $this->assertSame(hash_hmac('sha256', 'booking|7|3', $other), $key, 'the key must come from the stored secret');
         // the other request computes its keys from the same row, so a key it handed out is accepted here
         $this->assertTrue(public_booking_key_valid(8, hash_hmac('sha256', 'booking|8|3', $other)));
+    }
+
+    public function testInsideATransactionTheLockIsHeldUntilCommit(): void
+    {
+        $GLOBALS['db_transaktion_depth'] = 1;
+        $key = public_booking_key(7);
+        $this->assertSame(1, PublicBookingKeyFakeDb::$inserts);
+        $this->assertSame(['pg_advisory_xact_lock('], PublicBookingKeyFakeDb::$locks, 'the commit releases the lock, not an unlock call');
+        $this->assertTrue(public_booking_key_valid(7, $key));
+    }
+
+    public function testNoLockWhenTheSecretExists(): void
+    {
+        PublicBookingKeyFakeDb::$settings[] = ['var_name' => 'publicBookingKeySecret', 'var_grp' => 'rental', 'var_value' => str_repeat('ef', 32)];
+        public_booking_key(7);
+        $this->assertSame([], PublicBookingKeyFakeDb::$locks);
     }
 
     public function testMySaleCustomerNeedsSameSessionCustomerAndAccount(): void
     {
         $this->assertFalse(public_booking_mysale_customer(5, 'shop_1'), 'no session cookie');
+        // no cookie or cache headers are needed in this CLI process, so the session starts after PHPUnit's output
+        ini_set('session.use_cookies', '0');
+        ini_set('session.cache_limiter', '');
+        ini_set('session.save_path', sys_get_temp_dir());
         session_id('sst1045testsession');
         $_COOKIE[session_name()] = 'sst1045testsession';
-        @session_start(); // headers are already sent by PHPUnit in this process
+        $this->assertTrue(session_start());
         $_SESSION = ['mySalePw' => 'sst1045testsession', 'mySaleAcId' => '5', 'mySaleDb' => 'shop_1'];
         $this->assertTrue(public_booking_mysale_customer(5, 'shop_1'));
         $this->assertFalse(public_booking_mysale_customer(6, 'shop_1'), 'another customer');
@@ -160,5 +203,6 @@ final class publicBookingKey extends TestCase
         $_SESSION['mySaleDb'] = 'shop_1';
         $_SESSION['mySalePw'] = 'another-session';
         $this->assertFalse(public_booking_mysale_customer(5, 'shop_1'), 'not logged in in this session');
+        session_destroy();
     }
 }
