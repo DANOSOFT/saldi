@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/salesPostingVat.php ---ver 5.1.1 ----2026-11-25 ---
+//--- includes/salesPostingVat.php ---ver 5.1.1 ----2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,8 @@
 //                 ifset() for the two array lookups with a default.
 // 20261125 CL/MMR MB-80 (Codex round 3): salesPostingControlSide() keeps the debit and credit control totals apart for the pre-flight.
 // 20261125 CL/MMR MB-80 (Codex round 7): salesPostingLoadGroups() orders the lines by bogf_konto, vat_account and id.
+// 20261130 CL/MMR MB-80 (review): salesPostingVatAllocations() splits the VAT per the VAT account bogfor_nu() posts on.
+//                 A line without one gets its revenue account's VAT account first (findAccountVat()), so a mixed-rate invoice is rounded per account.
 
 require_once __DIR__ . '/std_func.php';
 
@@ -235,13 +237,15 @@ if (!function_exists('salesPostingVatAllocations')) {
 	 * @param array<int, array<int, array<string, mixed>>> $groups Phase-1 groups per project (salesPostingLoadGroups()).
 	 * @param float|string $invoiceVat ordrer.moms in the invoice currency.
 	 * @param float|string $currencyRate ordrer.valutakurs.
+	 * @param callable|null $vatAccountOf Finds the VAT account of a revenue account for a group without one, as
+	 *                                    bogfor_nu() does before it posts (findAccountVat()); null leaves it 0.
 	 * @return array<int, array<int, float>>|null Base-currency VAT per [project][group], or null when the lines' VAT
 	 *                                            is more than rounding away from the invoice VAT (then bogfor_nu()
 	 *                                            posts the lines' VAT as before and the control check decides).
 	 */
-	function salesPostingVatAllocations(array $groups, $invoiceVat, $currencyRate)
+	function salesPostingVatAllocations(array $groups, $invoiceVat, $currencyRate, $vatAccountOf = null)
 	{
-		$raw = $taxRaw = $taxMembers = $result = array();
+		$raw = $taxRaw = $taxMembers = $result = $foundVatAccount = array();
 		$vatLines = 0;
 		foreach ($groups as $p => $projectGroups) {
 			foreach ($projectGroups as $y => $group) {
@@ -250,7 +254,16 @@ if (!function_exists('salesPostingVatAllocations')) {
 					continue;
 				}
 				$key = $p . ':' . $y;
-				$taxKey = (string)$group['vat_account'];
+				$vatAccount = $group['vat_account'];
+				if (!$vatAccount && $vatAccountOf !== null) {
+					# the account bogfor_nu() will post this group's VAT on
+					$account = (string)$group['bogf_konto'];
+					if (!array_key_exists($account, $foundVatAccount)) {
+						$foundVatAccount[$account] = (int)call_user_func($vatAccountOf, $account);
+					}
+					$vatAccount = $foundVatAccount[$account];
+				}
+				$taxKey = (string)$vatAccount;
 				$raw[$key] = $group['linjemoms'];
 				$taxRaw[$taxKey] = ifset($taxRaw, $taxKey, 0) + $group['linjemoms'];
 				$taxMembers[$taxKey][$key] = array($p, $y);

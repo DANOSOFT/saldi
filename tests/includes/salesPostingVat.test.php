@@ -7,6 +7,8 @@
 //
 // History:
 // 20261125 CL/MMR MB-80: created.
+// 20261130 CL/MMR MB-80 (review): lines without a VAT account are split per the VAT account their revenue account posts on.
+//                 The tolerance is the most that per-line rounding of the header VAT can give.
 
 declare(strict_types=1);
 
@@ -144,6 +146,45 @@ final class salesPostingVat extends TestCase
         self::assertNull(self::allocate($projects, 510, 745));
         self::assertNull(self::allocate([1 => [self::line(1200, 0, 100, 0)]], 25, 745), 'invoice VAT without any VAT on the lines');
         self::assertSame([1 => [1 => 0]], self::allocate([1 => [self::line(1200, 0, 100, 0)]], 0, 745), 'no VAT at all');
+    }
+
+    /**
+     * Review (Hugin, risk 1): lines with VAT account 0 get their revenue account's VAT account, as bogfor_nu() posts
+     * them, before the VAT is rounded per VAT account. Without it both shared one bucket: 1862.55 + 745.02.
+     */
+    public function testLinesWithoutAVatAccountAreSplitPerTheVatAccountTheyPostOn(): void
+    {
+        $groups = [1 => salesPostingGroupLines([self::line(1010, 0, 1000.02), self::line(1200, 0, 1000.02, 10)])];
+        $asked = [];
+        $vatAccountOf = function (string $account) use (&$asked) {
+            $asked[] = $account;
+            return ['1010' => '7680', '1200' => '7700'][$account];
+        };
+
+        self::assertEqualsWithDelta([1 => [1 => 1862.57, 2 => 745.00]], salesPostingVatAllocations($groups, 350.01, 745, $vatAccountOf), 0.00001);
+        self::assertSame(['1010', '1200'], $asked, 'each revenue account is looked up once');
+        self::assertEqualsWithDelta([1 => [1 => 1862.55, 2 => 745.02]], salesPostingVatAllocations($groups, 350.01, 745), 0.00001, 'without the lookup');
+
+        $asked = [];
+        $explicit = [1 => salesPostingGroupLines([self::line(1010, 7680, 1000.02), self::line(1200, 7700, 1000.02, 10)])];
+        self::assertEqualsWithDelta([1 => [1 => 1862.57, 2 => 745.00]], salesPostingVatAllocations($explicit, 350.01, 745, $vatAccountOf), 0.00001);
+        self::assertSame([], $asked, 'a line with its own VAT account is not looked up');
+    }
+
+    /**
+     * Review (Hugin, risk 3): on a mixed-rate order the invoice VAT is the lines' VAT each rounded to 2 decimals
+     * (momsupdat() leaves it so), up to 0.005 from the 3-decimal line VAT bogfor_nu() sums. 50 lines of 0.02 at 25%
+     * carry 0.005 each: 0.25 on the lines, 0.50 on the invoice, which is within the tolerance and is allocated.
+     * A header 0.02 further off is not rounding and is left to the control check, as before.
+     */
+    public function testTheToleranceIsWhatPerLineRoundingOfTheInvoiceVatCanGive(): void
+    {
+        $lines = array_fill(0, 50, self::line(1010, 7680, 0.02));
+        $groups = [1 => salesPostingGroupLines($lines)];
+
+        self::assertEqualsWithDelta(0.25, $groups[1][1]['linjemoms'], 0.000001);
+        self::assertEqualsWithDelta([1 => [1 => 3.73]], salesPostingVatAllocations($groups, 0.50, 745), 0.00001);
+        self::assertNull(salesPostingVatAllocations($groups, 0.52, 745));
     }
 
     public function testAllocateCentsKeepsTheTotal(): void

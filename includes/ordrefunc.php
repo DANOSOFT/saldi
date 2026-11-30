@@ -196,6 +196,8 @@
 // 20261125 CL/MMR MB-80 (Codex round 6): a difference account is only required when a difference row is written; a control difference within the limits with balanced posted rows needs none.
 // 20261125 CL/MMR MB-80 (Codex round 7): bogfor_nu() posts the groups, projects and VAT the pre-flight computed instead of reading the lines again, and the lines are read in a fixed order (id breaks ties).
 // 20261130 CL/MMR MB-80 Merge master, keeping the SD-599 commission settlement extraction next to the sales posting VAT include.
+// 20261130 CL/MMR MB-80 (review): forkontrolPosteringsdifference() splits a foreign-currency invoice's VAT per the VAT account bogfor_nu() posts on (findAccountVat() for a line without one).
+//                 forkontrolDifferenceAccount() requires kontotype D on the øre account only for a control difference; a ledger-only rounding posts on any existing account, as before MB-80.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2506,7 +2508,10 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 	$postingLines = salesPostingLoadGroups($tmp, $projekt, $projektantal);
 	$vatAllocations = null;
 	if (is_numeric($id) && $valutakurs != 100) {
-		$vatAllocations = salesPostingVatAllocations($postingLines['groups'][1], $headerVat, $valutakurs);
+		$vatAllocations = salesPostingVatAllocations($postingLines['groups'][1], $headerVat, $valutakurs, function ($account) {
+			include_once(__DIR__ . '/stdFunc/findAccountVat.php');
+			return findAccountVat($account);
+		});
 	}
 	# Debit and credit control totals as bogfor_nu() keeps them
 	$control = array('d' => 0, 'k' => 0);
@@ -2594,8 +2599,9 @@ function pos_lines_amount(int $ordreId): float {
  * currency account it goes to the øre difference account (the caller's $difkto, else OreDif), as the stored-row
  * check did before MB-80. Otherwise the currency account is required for a foreign currency, as the old currency
  * difference posting required it. Every account is checked in kontoplan before it is returned: the currency
- * account as the old currency difference posting checked it, the øre account as the old øre difference posting
- * did (kontotype D).
+ * account as the old currency difference posting checked it; the øre account for a control difference as the old
+ * øre difference posting did (kontotype D), and for a ledger-only rounding only that it exists in the year, since
+ * the old stored-row check posted it on the configured account whatever its type.
  *
  * @param string $valuta The invoice currency.
  * @param float $sideDifference forkontrolPosteringsdifference()'s 'sideDifference'.
@@ -2626,8 +2632,13 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 		# the old stored-row check took the øre account set by the caller first
 		$account = trim((string)$difkto);
 	}
-	# checked as the old øre difference posting checked it: an existing kontotype D account in this year
-	$qtxt = "select id from kontoplan where kontotype = 'D' and kontonr = '" . db_escape_string($account) . "' and regnskabsaar='" . (int)$regnaar . "'";
+	# a control difference is checked as the old øre difference posting checked it (an existing kontotype D account
+	# in this year); a ledger-only rounding only needs the account to exist, as the old stored-row check posted it
+	# on any type (MB-80 review)
+	$qtxt = "select id from kontoplan where kontonr = '" . db_escape_string($account) . "' and regnskabsaar='" . (int)$regnaar . "'";
+	if ($sideDifference) {
+		$qtxt .= " and kontotype = 'D'";
+	}
 	if ($account && db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		return array('account' => $account, 'error' => NULL);
 	}

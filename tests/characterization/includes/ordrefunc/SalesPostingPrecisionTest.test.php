@@ -24,6 +24,7 @@
 // 20261125 CL/MMR MB-80 (Codex round 3): orders that fail only the rounded-sides check (99.961/-0.005), and a table of edge prices decided as on origin/master.
 // 20261125 CL/MMR MB-80 (Codex round 2): the cutoff of the pre-flight check, DKK and EUR, invoice and credit note, refused and accepted as on origin/master.
 // 20261125 CL/MMR MB-80 (Codex round 1): ten half-øre revenue groups in DKK (invoice and credit note) and EUR; the pre-flight must accept each invoice and the order must reach status 4.
+// 20261130 CL/MMR MB-80 (review): a mixed-rate EUR invoice whose lines have no VAT account; a ledger-only rounding on an øre account that is not kontotype D posts as before, a control difference on it is refused before writing.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -40,6 +41,8 @@ final class SalesPostingPrecisionTest extends TestCase
     private const VAT10 = 7700;
     private const CURRENCY_DIFF = '3610';
     private const ORE_DIFF = '2720';
+    /** An existing account that is not kontotype D, set as the øre account by the review tests. */
+    private const ORE_DIFF_STATUS = '2795';
 
     /** @var resource|\PgSql\Connection */
     private static $tenant;
@@ -66,6 +69,12 @@ final class SalesPostingPrecisionTest extends TestCase
             $t,
             "INSERT INTO grupper (beskrivelse, kode, kodenr, art, box1, box2, fiscal_year) VALUES ('Salgsmoms 10', 'S', 2, 'SM', $1, '10', $2)",
             [(string)self::VAT10, self::$regnaar]
+        );
+
+        CharacterizationEnv::rows(
+            $t,
+            "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, regnskabsaar, moms, saldo) VALUES ($1, 'MB-80 øre (status)', 'S', $2, '', 0)",
+            [self::ORE_DIFF_STATUS, self::$regnaar]
         );
 
         $debtor = CharacterizationEnv::one(
@@ -832,5 +841,111 @@ final class SalesPostingPrecisionTest extends TestCase
             [self::ORE_DIFF, '0.00', '0.01']
         ), $rows);
         $this->assertPreflightMatchesPosting($id, $rows);
+    }
+
+    /**
+     * Runs $fn with OreDif box2 set to $account and restores the class setup afterwards.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function withOreAccount(string $account, callable $fn)
+    {
+        CharacterizationEnv::rows(self::$tenant, "UPDATE grupper SET box2 = $1 WHERE art = 'OreDif'", [$account]);
+        try {
+            return $fn();
+        } finally {
+            CharacterizationEnv::rows(self::$tenant, "UPDATE grupper SET box2 = $1 WHERE art = 'OreDif'", [self::ORE_DIFF]);
+        }
+    }
+
+    /**
+     * Review (Hugin, risk 1): the same invoice as test_eur_invoice_with_two_vat_rates_posts_each_rate_rounded_in_euro,
+     * but the lines have no VAT account, so bogfor_nu() posts each line's VAT on its revenue account's VAT account
+     * (kontoplan.moms S1 -> 7680, S2 -> 7700). Each VAT account is rounded in euro first, exactly as with explicit
+     * VAT accounts. Before the review fix both shared one bucket and posted 1862.55 and 745.02.
+     */
+    public function test_eur_invoice_with_two_vat_rates_and_no_vat_account_on_the_lines_posts_each_rate_rounded_in_euro(): void
+    {
+        $t = self::$tenant;
+        $before = CharacterizationEnv::rows(
+            $t,
+            'SELECT kontonr, moms FROM kontoplan WHERE kontonr IN ($1, $2) AND regnskabsaar = $3',
+            [self::REVENUE, self::REVENUE_ABROAD, self::$regnaar]
+        );
+        $this->assertCount(2, $before);
+        CharacterizationEnv::rows($t, "UPDATE kontoplan SET moms = 'S1' WHERE kontonr = $1 AND regnskabsaar = $2", [self::REVENUE, self::$regnaar]);
+        CharacterizationEnv::rows($t, "UPDATE kontoplan SET moms = 'S2' WHERE kontonr = $1 AND regnskabsaar = $2", [self::REVENUE_ABROAD, self::$regnaar]);
+        try {
+            $id = $this->createOrder('EUR', 'DO', [
+                self::line(self::REVENUE, 0, 25, 1000.02),
+                self::line(self::REVENUE_ABROAD, 0, 10, 1000.02),
+            ], 2000.04, 350.01);
+            $rows = $this->invoiceRows($id);
+            $this->assertSame(self::rows(
+                [self::DEBTOR, '17507.87', '0.00'],
+                [self::REVENUE, '0.00', '7450.15'],
+                [(string)self::VAT25, '0.00', '1862.57'],
+                [self::REVENUE_ABROAD, '0.00', '7450.15'],
+                [(string)self::VAT10, '0.00', '745.00']
+            ), $rows);
+            $this->assertPreflightMatchesPosting($id, $rows);
+        } finally {
+            foreach ($before as $row) {
+                CharacterizationEnv::rows(
+                    $t,
+                    'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3',
+                    [$row['moms'], $row['kontonr'], self::$regnaar]
+                );
+            }
+        }
+    }
+
+    /**
+     * Review (Hugin, risk 2): a ledger-only rounding (the control sides balance, the posted 2-decimal rows do not:
+     * ten groups at 100.005) on an øre account that exists but is not kontotype D. origin/master's stored-row check
+     * posted it there whatever the type; it still does.
+     */
+    public function test_dkk_ledger_only_rounding_posts_on_an_existing_ore_account_of_any_type(): void
+    {
+        [$id, $accounts] = $this->createTenGroupOrder('DKK', 'DO', 1);
+        $rows = $this->withOreAccount(self::ORE_DIFF_STATUS, fn() => $this->invoiceRows($id));
+        $expected = [[self::DEBTOR, '1000.05', '0.00']];
+        foreach ($accounts as $account) {
+            $expected[] = [$account, '0.00', '100.01'];
+        }
+        $expected[] = [self::ORE_DIFF_STATUS, '0.05', '0.00'];
+        $this->assertSame($expected, $rows);
+    }
+
+    /** The same for a foreign invoice without a usable currency account, sent directly (the REST send). */
+    public function test_eur_direct_ledger_only_rounding_posts_on_an_existing_ore_account_of_any_type(): void
+    {
+        $id = $this->createDeliveredEurOrder();
+        $result = $this->postDirectly($id, '0', self::ORE_DIFF_STATUS);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(1, $result['openItems']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '1490.15', '0.00'],
+            [self::REVENUE, '0.00', '745.07'],
+            [self::REVENUE_EXEMPT, '0.00', '745.07'],
+            [self::ORE_DIFF_STATUS, '0.00', '0.01']
+        ), $result['rows']);
+    }
+
+    /**
+     * A control difference (the rounded sides differ by 0.04) still needs a kontotype D øre account, as origin/master's
+     * øre difference posting required (it refused after writing). Refused before anything is written.
+     */
+    public function test_dkk_control_difference_on_an_ore_account_that_is_not_kontotype_d_is_refused_before_writing(): void
+    {
+        $id = $this->createCutoffOrder('DKK', 'DO', 99.960, 1);
+        $out = $this->withOreAccount(self::ORE_DIFF_STATUS, fn() => $this->runInvoiceChild('invoice', $id));
+        $this->assertStringContainsString('Manglende kontonummer til &oslash;redifferencer', (string)$out['bogfor']);
+        $this->assertNotSame('4', (string)$out['status'], 'the order is not invoiced');
+        $this->assertSame([], CharacterizationEnv::rows(self::$tenant, 'SELECT id FROM transaktioner WHERE ordre_id = $1', [$id]), 'no ledger rows');
+        $this->assertSame([], CharacterizationEnv::rows(self::$tenant, 'SELECT id FROM openpost WHERE refnr = $1', [$id]), 'no open items');
     }
 }
