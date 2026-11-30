@@ -1,5 +1,5 @@
 <?php
-// --- finans/kassekladde_includes/bilagNumber.php --- 20261127 LOE SST-906 ---
+// --- finans/kassekladde_includes/bilagNumber.php --- 20261130 LOE SST-906 ---
 //
 // Voucher number (bilag) allocation for the cash journal.
 //
@@ -47,6 +47,9 @@
 //              It answers per line, so a number the operator typed on another line stays his, and it reports a line the year has no number left for so the save can refuse it.
 //              A staged date without a year (ddmm) is read the way usdate() reads it, and a year's window is built from its own box row, so a legacy one-digit month or a retired year (box10) cannot hide a year from the lookup.
 // 20261127 LOE SST-906 (review) A staged date is read only in the syntax the journal itself reads, a yearless value takes the journal's own year, a target equal to the number the line carries is no move, and the pass reports the taken replacements it frees.
+// 20261130 LOE SST-906 (review) A typed number that is the number this pass moves, on a line dated in the year it moves into, is the same voucher and moves with it, so a two-line voucher cannot split.
+//              Such a line counts as moved when deciding whether a taken replacement is freed.
+//              A line dated outside that year keeps the number it has.
 //              A staged row keeps the taken-proposal replacement reserved whether its number was proposed or typed, and a day its month does not have is clamped the way usdate() clamps it.
 /**
  * @param int|string $journal_max     Highest voucher number already used in the journal (0 when none).
@@ -189,9 +192,12 @@ function bilagReplaceTakenProposals($kladde_id, $proposed, $from = 0, $own_ids =
  * stands in the closing year) leaves a number from the wrong series on the line. A number the operator did
  * not type is a proposal, so the save takes it from the year the line is dated in instead.
  *
- * Only a line the save will actually store, that is new, staged, and still carrying the proposal it was posted
- * with, is touched: a typed number is kept, so is a proposal whose date belongs to the same fiscal year as the
- * line's date, and so is a row the save skips (it never gets a line to renumber, so announcing one would be a
+ * Only a line the save will actually store, that is new, and staged, is touched. A line that still carries the
+ * proposal it was posted with moves when its own date belongs to another fiscal year than the proposal's; a
+ * number the operator typed is kept, except when it is the number this pass is moving and the line is dated in
+ * the year it moves into - that is how two lines are put on one voucher by typing the proposed number below it,
+ * and splitting them would leave one voucher as two. A proposal whose date belongs to the line's own year is
+ * left alone, and so is a row the save skips (it never gets a line to renumber, so announcing one would be a
  * lie). Rows that share a proposal share the replacement, because they are lines of one voucher.
  *
  * The answer is per line, not per number, because only the line that still carries its proposal may have it
@@ -236,6 +242,27 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 			break;
 		}
 	}
+	# first, which proposals this pass moves and the fiscal year each one moves into. No target is computed yet,
+	# because a line's own number does not decide whether it moves - the year it is dated in does
+	$movedProposal = array();
+	$movedIntoYear = array();
+	foreach ($rows as $r) {
+		$bilag = (int)$r['bilag'];
+		$lobenr = (int)$r['lobenr'];
+		if (!bilagStagedRowWillBeSaved($r) || (int)$r['id'] > 0 || $bilag <= 0
+			|| !isset($proposed[$lobenr]) || (int)$proposed[$lobenr] !== $bilag) {
+			continue;
+		}
+		$lineDate = bilagForeignYearMove($r, $proposedDates, $activeBounds);
+		if ($lineDate === '') {
+			continue;
+		}
+		$movedProposal[$bilag] = true;
+		$movedIntoYear[$bilag] = bilagFiscalYearForDate($lineDate);
+	}
+	# then, who still stores under a number another save took. A line moves away from that replacement when it is
+	# one of the moved proposals, or when it carries a moved proposal's number and is dated in the year it moves
+	# into - that line joins the voucher instead of keeping the taken number
 	$moved = array();
 	$stayed = array();
 	foreach ($rows as $r) {
@@ -246,14 +273,19 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 		if (!bilagStagedRowWillBeSaved($r) || (int)$r['id'] > 0 || $bilag <= 0 || !isset($alreadyUsed[$bilag])) {
 			continue;
 		}
-		# this pass moves only a line that still carries its proposal. Every other line keeps the number it
-		# has - proposed or typed - and is stored under $alreadyUsed[$bilag], so it keeps that replacement taken
-		$isUntouchedProposal = isset($proposed[$lobenr]) && (int)$proposed[$lobenr] === $bilag;
-		if ($isUntouchedProposal && bilagForeignYearMove($r, $proposedDates, $activeBounds)) {
+		$carriesProposal = isset($proposed[$lobenr]) && (int)$proposed[$lobenr] === $bilag;
+		if (isset($movedProposal[$bilag]) && $carriesProposal) {
 			$moved[$bilag] = true;
-		} else {
-			$stayed[$bilag] = true;
+			continue;
 		}
+		if (isset($movedProposal[$bilag])) {
+			$lineDate = bilagStagedDate($r['transdate'] ?? '', $activeBounds);
+			if ($lineDate !== '' && bilagFiscalYearForDate($lineDate) === (int)$movedIntoYear[$bilag]) {
+				$moved[$bilag] = true;   # the second line of the voucher, typed with its number
+				continue;
+			}
+		}
+		$stayed[$bilag] = true;
 	}
 	$freed = array();
 	foreach (array_keys($moved) as $bilag) {
@@ -270,8 +302,10 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 		}
 		$used[] = (int)$taken_number;
 	}
-	# a proposal number => the number its lines move to, so the lines of one voucher share it
+	# a proposal number => the number its lines move to, so the lines of one voucher share it, and the fiscal
+	# year that number belongs to, so a line that joined the voucher by typing the number can be recognised
 	$targets = array();
+	$targetYears = array();
 	foreach ($rows as $r) {
 		$bilag = (int)$r['bilag'];
 		$lobenr = (int)$r['lobenr'];
@@ -303,6 +337,7 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 		# no number left in that year (its series is at the column maximum): the line is refused by the caller
 		# rather than stored under a number that belongs to another year
 		$targets[$bilag] = (int)$target;
+		$targetYears[$bilag] = bilagFiscalYearForDate($lineDate);
 		if ($target <= 0) {
 			$replacements[$lobenr] = array('from' => $bilag, 'to' => 0);   # refused by the caller
 		} elseif ($target !== $bilag) {
@@ -310,6 +345,27 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 		}
 		# a journal that already has numbered rows answers with its own next number whatever the date, so the
 		# target can be the number the line already carries: nothing to change, nothing to announce
+	}
+	# SST-906 (review) typing the number the page proposed on the line below is how an operator puts two lines on
+	# one voucher, so a line carrying a moved proposal's number and dated in the year it moves into belongs to
+	# that voucher and moves with it. A typed number nothing is moving stays the operator's, and so does one
+	# whose own date keeps it in the year the number came from.
+	foreach ($rows as $r) {
+		$bilag = (int)$r['bilag'];
+		$lobenr = (int)$r['lobenr'];
+		if (isset($replacements[$lobenr]) || !bilagStagedRowWillBeSaved($r) || (int)$r['id'] > 0 || $bilag <= 0
+			|| !isset($targetYears[$bilag])) {
+			continue;   # already placed, or a number this pass is not moving
+		}
+		$lineDate = bilagStagedDate($r['transdate'] ?? '', $activeBounds);
+		if ($lineDate === '' || bilagFiscalYearForDate($lineDate) !== (int)$targetYears[$bilag]) {
+			continue;   # no date, or a line that stays in the year its number came from
+		}
+		if ((int)$targets[$bilag] <= 0) {
+			$replacements[$lobenr] = array('from' => $bilag, 'to' => 0);   # refused with the voucher
+		} elseif ((int)$targets[$bilag] !== $bilag) {
+			$replacements[$lobenr] = array('from' => $bilag, 'to' => (int)$targets[$bilag]);
+		}
 	}
 	return $replacements;
 }
