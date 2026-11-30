@@ -10,6 +10,7 @@
 //
 // History:
 // 20261130 CL/MMR SD-831 Created. Review rounds 8 and 9 on PR #1139.
+// 20261130 CL/MMR SD-831 Review round 10: every case also with $db_type 'mysql' (db_query.php serves it with mysqli), and a refused insert (CHECK constraint) creates nothing.
 
 declare(strict_types=1);
 
@@ -60,6 +61,8 @@ final class CommissionItemSeriesMysqlTest extends TestCase
         $GLOBALS['webservice'] = true;
         $_SERVER['REQUEST_URI'] = $_SERVER['REQUEST_URI'] ?? '/debitor/commissionItemSeries.php';
         $_SERVER['REMOTE_ADDR'] = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        // db_modify() and the series log a refused statement with error_log(); keep it out of the test's output
+        ini_set('error_log', sys_get_temp_dir() . '/saldi_sd831_test_' . getmypid() . '.log');
         // A second connection waits 2 seconds for the lock, not 30
         define('COMMISSION_ITEM_SERIES_LOCK_WAIT', 2);
         require_once __DIR__ . '/../../../includes/db_query.php';
@@ -76,6 +79,10 @@ final class CommissionItemSeriesMysqlTest extends TestCase
         if ($this->observer !== null) {
             $this->observer->query("DROP DATABASE IF EXISTS {$this->schema}");
             $this->observer->close();
+        }
+        $log = sys_get_temp_dir() . '/saldi_sd831_test_' . getmypid() . '.log';
+        if (is_file($log)) {
+            unlink($log);
         }
     }
 
@@ -129,40 +136,43 @@ final class CommissionItemSeriesMysqlTest extends TestCase
 
     public function testACallersTransactionKeepsItsOwnWork(): void
     {
-        foreach (array('raw', 'transaktion') as $begin) {
-            foreach (array('rollback', 'commit') as $end) {
-                $case = "$begin + $end";
-                // A fresh caller connection each time, so a lock kept by the previous case is gone (MySQL)
-                $this->caller->close();
-                $this->caller = $this->connect($this->schema);
-                $this->createTables();
-                $GLOBALS['connection'] = $this->caller;
-                if ($begin === 'transaktion') {
-                    transaktion('begin');
-                } else {
-                    $this->caller->query('START TRANSACTION');
+        foreach (array('mysqli', 'mysql') as $dbType) {
+            foreach (array('raw', 'transaktion') as $begin) {
+                foreach (array('rollback', 'commit') as $end) {
+                    $case = "$dbType, $begin + $end";
+                    $GLOBALS['db_type'] = $dbType;
+                    // A fresh caller connection each time, so a lock kept by the previous case is gone (MySQL)
+                    $this->caller->close();
+                    $this->caller = $this->connect($this->schema);
+                    $this->createTables();
+                    $GLOBALS['connection'] = $this->caller;
+                    if ($begin === 'transaktion') {
+                        transaktion('begin');
+                    } else {
+                        $this->caller->query('START TRANSACTION');
+                    }
+                    $this->caller->query("INSERT INTO edits VALUES ('caller')");
+
+                    $inside = $this->runOn($this->caller);
+                    self::assertFalse($GLOBALS['commissionItemSeriesFailed'], $case);
+                    // MariaDB (and transaktion()) wait for the next run; MySQL joins the caller's transaction
+                    self::assertSame(($begin === 'raw' && !$this->isMariaDb()) ? 10000 : 0, $inside, $case);
+                    // Nothing of the caller's transaction is visible before it ends
+                    self::assertSame(array(0, 2, 0), $this->observed(), $case);
+
+                    if ($begin === 'transaktion') {
+                        transaktion($end);
+                    } else {
+                        $this->caller->query(strtoupper($end));
+                    }
+                    $kept = ($end === 'commit') ? $inside : 0;
+                    self::assertSame(array($end === 'commit' ? 1 : 0, 2 + $kept, 0), $this->observed(), $case);
+
+                    // The next run outside the transaction finishes the block, once
+                    self::assertSame(10000 - $kept, $this->runOn($this->caller), $case);
+                    self::assertSame(array($end === 'commit' ? 1 : 0, 10002, 0), $this->observed(), $case);
+                    self::assertSame(0, $this->runOn($this->caller), $case);
                 }
-                $this->caller->query("INSERT INTO edits VALUES ('caller')");
-
-                $inside = $this->runOn($this->caller);
-                self::assertFalse($GLOBALS['commissionItemSeriesFailed'], $case);
-                // MariaDB (and transaktion()) wait for the next run; MySQL joins the caller's transaction
-                self::assertSame(($begin === 'raw' && !$this->isMariaDb()) ? 10000 : 0, $inside, $case);
-                // Nothing of the caller's transaction is visible before it ends
-                self::assertSame(array(0, 2, 0), $this->observed(), $case);
-
-                if ($begin === 'transaktion') {
-                    transaktion($end);
-                } else {
-                    $this->caller->query(strtoupper($end));
-                }
-                $kept = ($end === 'commit') ? $inside : 0;
-                self::assertSame(array($end === 'commit' ? 1 : 0, 2 + $kept, 0), $this->observed(), $case);
-
-                // The next run outside the transaction finishes the block, once
-                self::assertSame(10000 - $kept, $this->runOn($this->caller), $case);
-                self::assertSame(array($end === 'commit' ? 1 : 0, 10002, 0), $this->observed(), $case);
-                self::assertSame(0, $this->runOn($this->caller), $case);
             }
         }
     }
@@ -195,12 +205,36 @@ final class CommissionItemSeriesMysqlTest extends TestCase
     public function testTheTransactionStateComesFromTheServer(): void
     {
         $expected = $this->isMariaDb() ? array('idle', 'open') : array('unknown', 'unknown');
-        self::assertSame($expected[0], commissionItemSeriesTransactionState($this->caller, 'mysqli', 0));
-        $this->caller->query('START TRANSACTION');
-        $this->caller->query("INSERT INTO edits VALUES ('caller')");
-        self::assertSame($expected[1], commissionItemSeriesTransactionState($this->caller, 'mysqli', 0));
-        $this->caller->query('ROLLBACK');
-        self::assertSame($expected[0], commissionItemSeriesTransactionState($this->caller, 'mysqli', 0));
-        self::assertSame('open', commissionItemSeriesTransactionState($this->caller, 'mysqli', 1));
+        foreach (array('mysqli', 'mysql') as $dbType) {
+            self::assertSame($expected[0], commissionItemSeriesTransactionState($this->caller, $dbType, 0), $dbType);
+            $this->caller->query('START TRANSACTION');
+            $this->caller->query("INSERT INTO edits VALUES ('caller')");
+            self::assertSame($expected[1], commissionItemSeriesTransactionState($this->caller, $dbType, 0), $dbType);
+            $this->caller->query('ROLLBACK');
+            self::assertSame($expected[0], commissionItemSeriesTransactionState($this->caller, $dbType, 0), $dbType);
+            self::assertSame('open', commissionItemSeriesTransactionState($this->caller, $dbType, 1), $dbType);
+        }
+    }
+
+    /**
+     * A refused insert (here a CHECK constraint, enforced by MySQL 8.0.16+ and MariaDB; a trigger would need SUPER under
+     * binary logging; mysqli in strict mode throws it as an exception) is a failure: nothing is
+     * created, and once the cause is gone the next run creates the whole block, once.
+     */
+    public function testARefusedInsertCreatesNothingAndTheRetryFinishesTheBlock(): void
+    {
+        self::assertTrue($this->observer->query("ALTER TABLE varer ADD CONSTRAINT sd831_refuse CHECK (varenr <> 'kbsil5250')"));
+        foreach (array(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT, MYSQLI_REPORT_OFF) as $report) {
+            mysqli_report($report);
+            self::assertSame(0, $this->runOn($this->caller), "report $report");
+            self::assertTrue($GLOBALS['commissionItemSeriesFailed'], "report $report");
+            self::assertSame(array(0, 2, 0), $this->observed(), "report $report");
+        }
+        mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+        self::assertTrue($this->observer->query('ALTER TABLE varer DROP CONSTRAINT sd831_refuse'));
+        self::assertSame(10000, $this->runOn($this->caller));
+        self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(array(0, 10002, 0), $this->observed());
+        self::assertSame(0, $this->runOn($this->caller));
     }
 }

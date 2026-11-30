@@ -37,6 +37,9 @@
 //                 When the server cannot tell, nothing is created. The check takes the connection, database type and transaktion() depth as parameters.
 // 20261130 CL/MMR SD-831 Review round 9: no begin/commit of our own any more. The new numbers go into a temporary table and one insert ... select copies them, so each series gets its whole block or nothing.
 //                 MariaDB's @@in_transaction and PostgreSQL's status still keep the run out of a caller's transaction. On MySQL, which cannot tell, the run joins it and keeps the lock until the request ends.
+// 20261130 CL/MMR SD-831 Review round 10: no temporary table (it needs its own privilege); the one insert ... select makes the numbers itself, as the missing numbers are always one range after the last item.
+//                 A refused write that mysqli throws as an exception is a failure like any other, and $db_type 'mysql' with a mysqli connection is asked like 'mysqli'.
+//                 The shop code must be three letters, so no escaping is needed (db_escape_string() fails with $db_type 'mysql').
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -62,7 +65,7 @@ if (!function_exists('commissionItemSeriesEnsure')) {
 	 * is created with the account number of the series' last item or a higher one, the items up to the end of the next
 	 * block of COMMISSION_ITEM_SERIES_BLOCK numbers are created (4999 gives 5000-9999, 9999 gives 10000-14999) as copies
 	 * of the last item, without stand number («Varemærke»), offer dates, barcode, alias, notes and picture, and with
-	 * stock 0. Numbers that already exist are skipped and not changed. Does nothing when commission is not enabled
+	 * stock 0. Existing items are not changed (only numbers after the last item are made). Does nothing when commission is not enabled
 	 * (settings useCommission), the shop has no series for the prefix, or the number is more than
 	 * COMMISSION_ITEM_SERIES_MAX_JUMP past the series' last item.
 	 *
@@ -111,7 +114,7 @@ if (!function_exists('commissionItemSeriesRun')) {
 		}
 		$created = 0;
 		foreach (array('kb', 'kn') as $prefix) {
-			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors, $dbType);
+			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors);
 			if ($GLOBALS['commissionItemSeriesFailed']) {
 				break;
 			}
@@ -131,17 +134,18 @@ if (!function_exists('commissionItemSeriesTransactionState')) {
 	 * @param PgSql\Connection|mysqli|resource|false|null $connection The connection db_modify() writes on (db_query_connection()).
 	 * @param string $dbType 'postgresql', 'mysqli' or 'mysql' ($db_type from connect.php).
 	 * @param int    $depth  transaktion()'s nesting depth ($db_transaktion_depth).
-	 * @return string 'idle'; 'open' (also when there is no connection or only the old mysql extension, so nothing is
-	 *                done); or 'unknown' on a MySQL server, which has no way to tell (MariaDB has @@in_transaction).
+	 * @return string 'idle'; 'open' (also when there is no connection, or a MySQL type without a mysqli connection, so
+	 *                nothing is done); or 'unknown' on a MySQL server, which has no way to tell (MariaDB has @@in_transaction).
 	 */
 	function commissionItemSeriesTransactionState($connection, $dbType, $depth) {
 		if ($depth > 0 || !$connection) {
 			return 'open';
 		}
-		if ($dbType == 'mysqli') {
+		if ($connection instanceof mysqli) {
+			// db_query.php serves both 'mysqli' and 'mysql' with a mysqli connection
 			return commissionItemSeriesMysqliTransactionState($connection);
 		}
-		if ($dbType == 'mysql' || !function_exists('pg_transaction_status')) {
+		if ($dbType == 'mysql' || $dbType == 'mysqli' || !function_exists('pg_transaction_status')) {
 			return 'open';
 		}
 		return pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE ? 'idle' : 'open';
@@ -221,10 +225,9 @@ if (!function_exists('commissionItemSeriesFill')) {
 	 * @param int    $accountNo    The new customer's account number, or with $fromDebitors the highest saved one.
 	 * @param bool   $fromDebitors When $accountNo is out of reach of the series, use the highest saved debitor number
 	 *                             within reach (commissionItemSeriesDebitorTop()) instead of creating nothing.
-	 * @param string $dbType       'postgresql' or 'mysqli' ($db_type), for the temporary table's syntax.
 	 * @return int Number of items created.
 	 */
-	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false, $dbType = 'postgresql') {
+	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false) {
 		if ($prefix !== 'kb' && $prefix !== 'kn') {
 			return 0;
 		}
@@ -236,21 +239,21 @@ if (!function_exists('commissionItemSeriesFill')) {
 		if (!db_fetch_array(db_select("select id from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__))) {
 			return 0;
 		}
-		$existing = array();
 		$topNo = 0;
 		$topId = 0;
 		$shopCode = '';
 		$q = db_select("select id, varenr from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$itemNo = (string)$r['varenr'];
-			$existing[strtolower($itemNo)] = true;
 			if (preg_match('/^' . $prefix . '([^0-9]{3})([1-9][0-9]{0,8})$/i', $itemNo, $m) && (int)$m[2] > $topNo) {
 				$topNo = (int)$m[2];
 				$topId = (int)$r['id'];
 				$shopCode = $m[1];
 			}
 		}
-		if (!$topId) {
+		if (!$topId || !preg_match('/^[a-z]{3}$/i', $shopCode)) {
+			// A shop code is three letters (e.g. sil); anything else is not a series this code extends. It also makes the
+			// code safe to put in the statement as it is (db_escape_string() cannot run with $db_type 'mysql' on PHP 7+).
 			return 0;
 		}
 		if ($fromDebitors && !commissionItemSeriesInReach($topNo, $accountNo)) {
@@ -278,48 +281,33 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$columnList = 'varenr, beholdning' . ($columns ? ', ' . implode(', ', $columns) : '');
 		$copiedColumns = $columns ? ', t.' . implode(', t.', $columns) : '';
 		$lastNo = commissionItemSeriesLastNo($topNo, $accountNo);
-		$itemNos = array();
-		for ($n = $topNo + 1; $n <= $lastNo; $n++) {
-			$itemNo = $prefix . $shopCode . $n;
-			if (!isset($existing[strtolower($itemNo)])) {
-				$itemNos[] = $itemNo;
-			}
-		}
-		if (!$itemNos) {
+		$count = $lastNo - $topNo;
+		if ($count < 1 || $count > 99999) {
+			// Never more than three blocks (COMMISSION_ITEM_SERIES_MAX_JUMP); the number table below has 100000 rows
 			return 0;
 		}
-		// All or nothing: inserted items move the series' last item, so a part block would never be finished later.
-		// The numbers go into a temporary table, and one statement copies the last item for all of them.
-		// The temporary table lives until the connection closes at the end of the request; each run empties it first.
-		$table = 'commission_item_series_new';
-		$create = ($dbType == 'mysql' || $dbType == 'mysqli') ? 'create temporary table if not exists' : 'create temp table if not exists';
-		$clear = "delete from $table";
-		$ok = is_int(db_modify("$create $table (varenr varchar(25))", __FILE__ . " linje " . __LINE__, false, null, true))
-			&& is_int(db_modify($clear, __FILE__ . " linje " . __LINE__, false, null, true));
-		foreach (array_chunk($itemNos, 1000) as $chunk) {
-			if (!$ok) {
-				break;
-			}
-			$values = array();
-			foreach ($chunk as $itemNo) {
-				$values[] = "('" . db_escape_string($itemNo) . "')";
-			}
-			$ok = is_int(db_modify("insert into $table (varenr) values " . implode(', ', $values), __FILE__ . " linje " . __LINE__, false, null, true));
+		// All or nothing in one statement: inserted items move the series' last item, so a part block would never be
+		// finished later. No number after the last item exists (it is the highest), so the new items are exactly
+		// topNo + 1 to lastNo; a cross join of five digit tables makes those numbers in the database.
+		$digit = '(select 0 as d union all select 1 union all select 2 union all select 3 union all select 4 union all '
+			. 'select 5 union all select 6 union all select 7 union all select 8 union all select 9)';
+		$number = "d1.d + 10 * d2.d + 100 * d3.d + 1000 * d4.d + 10000 * d5.d";
+		$numbers = "(select $number + " . ($topNo + 1) . " as nr from $digit d1, $digit d2, $digit d3, $digit d4, $digit d5 "
+			. "where $number < $count) n";
+		$qtxt = "insert into varer ($columnList) select concat('$prefix$shopCode', n.nr), 0$copiedColumns "
+			. "from varer t, $numbers where t.id = '$topId'";
+		try {
+			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
+		} catch (mysqli_sql_exception $e) {
+			// mysqli in strict mode (the PHP 8.1+ default) throws instead of returning the error
+			error_log('SD-831 kommission item series: ' . $e->getMessage());
+			$created = null;
 		}
-		$created = 0;
-		if ($ok) {
-			$qtxt = "insert into varer ($columnList) select n.varenr, 0$copiedColumns from varer t, $table n where t.id = '$topId'";
-			$inserted = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
-			$ok = is_int($inserted);
-			$created = $ok ? $inserted : 0;
-		}
-		if (!$ok) {
-			// The statement that failed changed nothing in varer, so the next run creates the whole block
+		if (!is_int($created)) {
+			// The statement changed nothing in varer, so the next run creates the whole block
 			$GLOBALS['commissionItemSeriesFailed'] = true;
 			return 0;
 		}
-		// Only tidying: varer is done, and the next run empties the table before it uses it
-		db_modify($clear, __FILE__ . " linje " . __LINE__, false, null, true);
 		return $created;
 	}
 }
