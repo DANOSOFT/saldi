@@ -137,6 +137,7 @@
 // 20261123 CL/MJ SD-844 K61: Forfra also clears the phone number, so the previous customer's phone can't satisfy the contact rule for pickup or delivery.
 // 20261124 CL/LH K33 A refused delivery also clears the tendered amount, so a c, g or k suffix cannot pay the sale; a sale moved onto a table's sale takes its delivery along (pos_move_sale_delivery()).
 // 20261124 CL/MJ SD-844 K61: a "på beløb" payment is skipped once the contact refusal was shown in the request, so a refused gift card on amount shows one alert, not two.
+// 20261124 CL/MJ MB-188: A payment on account, or an amount ending in k, without a customer opens the customer lookup (kontoopslag()) instead of stopping on the undefined pos_kontoopslag().
 // 20261125 CL/SS MB-49: The terminal and day-end refusal alerts go through jsString(), so a LATIN9 text with æøå is not blank.
 // 20261126 CL/MJ SD-844 K61: a table's sale emptied by a move and reused clears the email and phone too, so the previous customer's contact can't satisfy the contact rule.
 // 20261126 CDX/NTR Return a contact-refused payment to the editable sale, preserving its customer, items and delivery choice (#1183).
@@ -1374,7 +1375,7 @@ if ($vare_id) {
 		elseif (!is_numeric(substr($modtaget, -1)))
 			$modtaget = substr($modtaget, 0, strlen($modtaget) - 1);
 		if (!$modtaget || !$kontonr)
-			pos_kontoopslag('PO', "", $fokus, $id, "", "", "");
+			kontoopslag('PO', "", "kontonr", $id, "", "", "", "", "", "", "", "", "", "", "", "", "");
 	} elseif (isset($_POST['debitoropslag']) || isset($_POST['kreditoropslag'])) {
 		(isset($_POST['debitoropslag']) && $db != 'test_31') ? $tmp = 'PO' : $tmp = 'KO';
 		kontoopslag($tmp, "", "kontonr", $id, "", "", "", "", "", "", "", "", "", "", "", "", "");
