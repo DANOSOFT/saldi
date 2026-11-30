@@ -25,17 +25,47 @@
 // ----------------------------------------------------------------------
 // 20261130 CL/MMR MB-178 Tells whether a debitor/ordre.php link with konto_id and no fokus moves an order to another customer.
 //                 The page asks online.php's permission gate for write when it does.
+//                 Codex round 2: only the order the page itself resolves (kundeordnr, else id, else ordre_id) is compared.
 
 /**
- * True when a GET link to debitor/ordre.php with konto_id and an order id, but no fokus, would move an order to another
+ * The order debitor/ordre.php works on for a GET link, resolved the way the page does it before the customer move:
+ * id, else ordre_id (debitor/ordre.php:375 and :501-504); a kundeordnr replaces it with the newest order carrying that
+ * number, or none (:516-520); with no order then, ordre_id is used (:568). Raw values, as the page uses them: an id that is
+ * not a whole positive number names no order the page can move.
+ *
+ * @param array<string, mixed> $get The request's query values ($_GET).
+ * @return int The order id, or 0 when the link names no order the page could move.
+ */
+function orderGetLinkOrderId(array $get): int
+{
+	$id = !empty($get['id']) ? $get['id'] : null;
+	if (!$id) {
+		$id = !empty($get['ordre_id']) ? $get['ordre_id'] : null;
+	}
+	if (!empty($get['kundeordnr'])) {
+		if (!is_scalar($get['kundeordnr'])) {
+			return 0;
+		}
+		$qtxt = "select max(id) as id from ordrer where kundeordnr = '" . db_escape_string((string) $get['kundeordnr']) . "'";
+		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+		$id = $r ? $r['id'] : null;
+	}
+	if (!$id) {
+		$id = !empty($get['ordre_id']) ? $get['ordre_id'] : null;
+	}
+	return (is_scalar($id) && ctype_digit(trim((string) $id)) && (int) $id > 0) ? (int) $id : 0;
+}
+
+/**
+ * True when a GET link to debitor/ordre.php with konto_id and an order id, but no fokus, would move the order to another
  * customer. The page then writes the new customer onto the order, so the link needs write. The case pages (Sager) open an
  * order with its own customer, which changes nothing, so those links stay read.
  *
- * The page finds the order from id, ordre_id or kundeordnr, so every one of them is checked. Called from online.php, once
- * the company database is open and before any output (see $permission_level_check in debitor/ordre.php).
+ * Called from online.php, once the company database is open and before any output (see $permission_level_check in
+ * debitor/ordre.php).
  *
  * @param array<string, mixed> $get The request's query values ($_GET).
- * @return bool True when at least one order the link can name has another customer than konto_id.
+ * @return bool True when the order the page works on exists and has another customer than konto_id.
  */
 function orderGetMovesCustomer(array $get): bool
 {
@@ -44,25 +74,15 @@ function orderGetMovesCustomer(array $get): bool
 	if (!is_scalar($kontoId) || !is_numeric($kontoId) || !$kontoId) {
 		return false;
 	}
-	$orderIds = array();
-	foreach (array('id', 'ordre_id') as $key) {
-		if (isset($get[$key]) && is_scalar($get[$key]) && is_numeric($get[$key]) && (int) $get[$key] > 0) {
-			$orderIds[] = (int) $get[$key];
-		}
+	// A text lookup link (ret_tekst with an id) shows the lookup and stops (tekstopslag() exits) before the move.
+	if (!empty($get['ret_tekst']) && !empty($get['id'])) {
+		return false;
 	}
-	if (!empty($get['kundeordnr']) && is_scalar($get['kundeordnr'])) {
-		$qtxt = "select max(id) as id from ordrer where kundeordnr = '" . db_escape_string((string) $get['kundeordnr']) . "'";
-		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r && (int) $r['id'] > 0) {
-			$orderIds[] = (int) $r['id'];
-		}
+	$orderId = orderGetLinkOrderId($get);
+	if (!$orderId) {
+		return false;
 	}
-	foreach ($orderIds as $orderId) {
-		$r = db_fetch_array(db_select("select konto_id from ordrer where id = '$orderId'", __FILE__ . " linje " . __LINE__));
-		// The same loose comparison as the move in debitor/ordre.php, so both agree on «another customer».
-		if ($r && $r['konto_id'] != $kontoId) {
-			return true;
-		}
-	}
-	return false;
+	$r = db_fetch_array(db_select("select konto_id from ordrer where id = '$orderId'", __FILE__ . " linje " . __LINE__));
+	// The same loose comparison as the move in debitor/ordre.php, so both agree on «another customer».
+	return $r && $r['konto_id'] != $kontoId;
 }

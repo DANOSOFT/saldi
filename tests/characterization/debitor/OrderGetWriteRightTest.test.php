@@ -3,6 +3,7 @@
 //                 A read-only user is refused when role enforcement is 'deny'; in 'log' mode the request is logged.
 //                 debitor/ordre.php prints on include, so the permission block is lifted from the source and run with a test $_GET.
 //                 The customer move (konto_id without fokus) is decided by orderGetMovesCustomer() inside online.php's gate (Codex round 1).
+//                 Codex round 2: the helper must find the same order as the page, which the test checks against the page's own id lines.
 
 declare(strict_types=1);
 
@@ -57,6 +58,9 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
     use OrderGetWriteRightFixture\Rec;
     use PHPUnit\Framework\Attributes\DataProvider;
     use PHPUnit\Framework\TestCase;
+
+    // The page's id lines use the real if_isset() (doc/ai/convention_ifset.md: require it, never stub it).
+    require_once __DIR__ . '/../../../includes/std_func.php';
 
     final class OrderGetWriteRightTest extends TestCase
     {
@@ -153,20 +157,80 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertFalse(self::declared(array('kundeordnr' => 'KO-77', 'konto_id' => '3'))['check'], 'no order id: already write');
         }
 
-        /** Runs orderGetMovesCustomer() against Rec::$orders. */
+        /** Loads debitor/orderIncludes/orderGetMovesCustomer.php into the fixture namespace, so its queries reach the stubs. */
+        private static function loadHelper(): void
+        {
+            if (function_exists('OrderGetWriteRightFixture\orderGetMovesCustomer')) {
+                return;
+            }
+            $src = self::source(self::MOVES);
+            self::assertStringStartsWith('<?php', $src);
+            eval("namespace OrderGetWriteRightFixture;\n" . substr($src, 5));
+        }
+
+        /** @param array<string, mixed> $get */
         private static function moves(array $get): bool
         {
-            $src = self::source(self::MOVES);
-            $at = strpos($src, 'function orderGetMovesCustomer(');
-            self::assertNotFalse($at);
-            $code = substr($src, $at);
-            $code = str_replace('function orderGetMovesCustomer(', 'return function (', $code);
-            $code = rtrim($code) . ';';
-            foreach (array('db_select', 'db_fetch_array', 'db_escape_string') as $fn) {
-                $code = preg_replace('/(?<![\w\\\\>$])' . $fn . '\(/', '\\OrderGetWriteRightFixture\\' . $fn . '(', $code);
+            self::loadHelper();
+            return \OrderGetWriteRightFixture\orderGetMovesCustomer($get);
+        }
+
+        /**
+         * The order debitor/ordre.php itself works on: its own id lines (the first $id read, the sag_id block, the kundeordnr
+         * lookup and the ordre_id fallback) lifted from the page and run with this query string.
+         *
+         * @param array<string, mixed> $get
+         */
+        private static function pageOrderId(array $get, $sagId): int
+        {
+            $src = self::source(self::ORDRE);
+            $parts = array(
+                "\$id        = if_isset(\$_GET, NULL, 'id');\n",
+                "if (empty(\$sag_id)) { #20210715\n\t\$id = if_isset(\$_GET['id']);\n\tif (!\$id) \$id = if_isset(\$_GET['ordre_id']);\n}\n",
+                "if (isset(\$_GET['kundeordnr']) && \$_GET['kundeordnr']) { #20200407\n\t\$qtxt = \"select max(id) as id from ordrer where kundeordnr ='\" . db_escape_string(\$_GET['kundeordnr']) . \"'\";\n\t\$r = db_fetch_array(db_select(\$qtxt, __FILE__ . \" linje \" . __LINE__));\n\t\$id = \$r['id'];\n}\n",
+                "\nif (!\$id) \$id = if_isset(\$_GET['ordre_id']);\n",
+            );
+            $at = 0;
+            foreach ($parts as $part) {
+                $found = strpos($src, $part, $at);
+                self::assertNotFalse($found, "debitor/ordre.php no longer has: $part");
+                $at = $found + strlen($part);
             }
-            $fn = eval($code);
-            return $fn($get);
+            // The stub keeps kundeordnr as given; the page's query text differs only in spacing from the helper's.
+            $code = str_replace("kundeordnr ='", "kundeordnr = '", implode('', $parts));
+            $_GET = $get;
+            $sag_id = $sagId;
+            $id = null;
+            // The page's legacy lines pass $_GET['id'] by value, which warns when the key is missing. That is today's page
+            // behaviour, not part of what is compared, so only that warning is let through here.
+            set_error_handler(function (int $no, string $msg): bool {
+                return $no === E_WARNING && strpos($msg, 'Undefined array key') === 0;
+            });
+            try {
+                eval("namespace OrderGetWriteRightFixture;\n" . $code);
+            } finally {
+                restore_error_handler();
+            }
+            return (is_scalar($id) && ctype_digit(trim((string) $id)) && (int) $id > 0) ? (int) $id : 0;
+        }
+
+        public function testTheHelperFindsTheSameOrderAsThePage(): void
+        {
+            self::loadHelper();
+            Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => 'KO-77'), 7002 => array('konto_id' => '5', 'kundeordnr' => ''));
+            $values = array(null, '', '0', '7001', '7002', 'abc', array('7001'));
+            $numbers = array(null, '', 'KO-77', 'none');
+            foreach ($values as $id) {
+                foreach ($values as $ordreId) {
+                    foreach ($numbers as $kundeordnr) {
+                        $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr), function ($v) { return $v !== null; });
+                        foreach (array(null, '4') as $sagId) {
+                            $label = json_encode($get) . ' sag_id ' . var_export($sagId, true);
+                            self::assertSame(self::pageOrderId($get, $sagId), \OrderGetWriteRightFixture\orderGetLinkOrderId($get), $label);
+                        }
+                    }
+                }
+            }
         }
 
         public function testTheCheckIsTrueOnlyWhenTheCustomerDiffers(): void
@@ -174,11 +238,17 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             Rec::$queries = array();
             Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => "KO-'77"), 7002 => array('konto_id' => '5', 'kundeordnr' => ''));
             self::assertFalse(self::moves(array('id' => '7001', 'konto_id' => '2')), 'own customer: the case pages');
+            self::assertFalse(self::moves(array('sag_id' => '4', 'konto_id' => '2', 'tjek' => '7001', 'id' => '7001', 'returside' => 'sager')), 'case page link');
             self::assertTrue(self::moves(array('id' => '7001', 'konto_id' => '3')));
             self::assertTrue(self::moves(array('ordre_id' => '7001', 'konto_id' => '3')));
-            self::assertTrue(self::moves(array('id' => '7002', 'ordre_id' => '7001', 'konto_id' => '5')), 'either order id can be the one moved');
-            self::assertFalse(self::moves(array('id' => '7001', 'kundeordnr' => "KO-'77", 'konto_id' => '2')), 'both name order 7001, own customer');
-            self::assertTrue(self::moves(array('id' => '7002', 'kundeordnr' => "KO-'77", 'konto_id' => '5')), 'the kundeordnr order is checked too');
+            // Codex round 2: only the order the page works on counts. id wins over ordre_id, a kundeordnr wins over both.
+            self::assertFalse(self::moves(array('id' => '7001', 'ordre_id' => '7002', 'konto_id' => '2')), 'id is the order; ordre_id is not used');
+            self::assertTrue(self::moves(array('id' => '7001', 'ordre_id' => '7002', 'konto_id' => '5')));
+            self::assertFalse(self::moves(array('id' => '7002', 'kundeordnr' => "KO-'77", 'konto_id' => '2')), 'the kundeordnr order is the order');
+            self::assertTrue(self::moves(array('id' => '7002', 'kundeordnr' => "KO-'77", 'konto_id' => '5')));
+            self::assertTrue(self::moves(array('id' => '7002', 'kundeordnr' => 'none', 'ordre_id' => '7001', 'konto_id' => '5')), 'no kundeordnr match: ordre_id');
+            self::assertFalse(self::moves(array('id' => '7002', 'kundeordnr' => 'none', 'konto_id' => '2')), 'no kundeordnr match, no ordre_id: no order');
+            self::assertFalse(self::moves(array('id' => '7001', 'ret_tekst' => '7001', 'konto_id' => '3')), 'the text lookup stops before the move');
             self::assertFalse(self::moves(array('id' => '9999', 'konto_id' => '3')), 'no such order: nothing to move');
             self::assertFalse(self::moves(array('id' => '7001', 'konto_id' => 'abc')), 'the page only moves for a numeric konto_id');
             self::assertFalse(self::moves(array('id' => '7001', 'konto_id' => '0')));
