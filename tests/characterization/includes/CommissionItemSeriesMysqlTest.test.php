@@ -14,6 +14,7 @@
 // 20261130 CL/MMR SD-831 Review round 11: a shop code with a hyphen, above lower plain-letter rows, gets its block with both $db_type values.
 // 20261130 CL/MMR SD-831 Review round 12: a last item with a line feed after its number, and a shop code with a multibyte letter, get exactly the next block.
 // 20261130 CL/MMR SD-831 Review round 13: with the tenant's SQL write log on, the logged inserts are whole statements that make the same rows again.
+// 20261130 CL/MMR SD-831 Review round 14: the logged statements are plain ASCII and make the same items from a session with another character set (latin1).
 
 declare(strict_types=1);
 
@@ -289,7 +290,7 @@ final class CommissionItemSeriesMysqlTest extends TestCase
                 $GLOBALS['db_skriv_id'] = 2;
                 $this->observer->query('DELETE FROM varer');
                 $this->observer->query("INSERT INTO varer (varenr, beholdning, beskrivelse, trademark) VALUES
-                    ('kbsil1200', 1, 'Lower series', ''), ('kbab-4999\n', 1, 'Brugt', 'Stand 9'), ('KNab-4999\n', 0, 'Ny', '')");
+                    ('kbsil1200', 1, 'Lower series', ''), ('kbæb4999\n', 1, 'Brugt', 'Stand 9'), ('KNæb4999\n', 0, 'Ny', '')");
                 self::assertSame(10000, $this->runOn($this->caller), $dbType);
                 $GLOBALS['db_skriv_id'] = 0;
                 chdir($cwd);
@@ -303,17 +304,22 @@ final class CommissionItemSeriesMysqlTest extends TestCase
                     }
                 }
                 self::assertCount(2, $inserts, $dbType);
-                self::assertStringContainsString(bin2hex('kbab-'), $inserts[0], $dbType);
-                self::assertStringContainsString(bin2hex('knab-'), $inserts[1], $dbType);
+                self::assertStringContainsString("concat('kb', substring(t.varenr, 3,", $inserts[0], $dbType);
+                self::assertStringContainsString("concat('kn', substring(t.varenr, 3,", $inserts[1], $dbType);
                 foreach ($inserts as $statement) {
-                    self::assertDoesNotMatchRegularExpression('/\$[0-9]|\?/', $statement, $dbType);
+                    // Whole statements: no placeholders, and only ASCII, so no character set can change them
+                    self::assertDoesNotMatchRegularExpression('/\$[0-9]|\?|[^\x00-\x7f]/', $statement, $dbType);
                 }
+                self::assertContains('kbæb5000', $written, $dbType);
+                self::assertContains('knæb9999', $written, $dbType);
 
-                // Back to the seeds, and the logged statements alone make the same items
-                $this->observer->query("DELETE FROM varer WHERE varenr NOT IN ('kbsil1200', 'kbab-4999\n', 'KNab-4999\n')");
+                // Back to the seeds, and the logged statements alone, run from a latin1 session, make the same items
+                $this->observer->query("DELETE FROM varer WHERE varenr NOT IN ('kbsil1200', 'kbæb4999\n', 'KNæb4999\n')");
+                $this->observer->set_charset('latin1');
                 foreach ($inserts as $statement) {
                     self::assertTrue($this->observer->query($statement), $dbType);
                 }
+                $this->observer->set_charset('utf8mb4');
                 self::assertSame($written, $this->itemNumbers(), $dbType);
             }
         } finally {

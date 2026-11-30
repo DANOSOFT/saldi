@@ -45,6 +45,8 @@
 // 20261130 CL/MMR SD-831 Review round 12: kb/kn + the shop code the series parser read is passed to the statement as a bound parameter, so it is exactly the parsed code.
 //                 Cutting it from varenr in SQL took a line feed after the number (which PHP's $ allows) as part of the code.
 // 20261130 CL/MMR SD-831 Review round 13: the same bytes go into the statement as a hex literal instead of a bound parameter, so the tenant's SQL write log (.ht_modify.log) has the whole statement.
+// 20261130 CL/MMR SD-831 Review round 14: the shop code is cut from the last item's varenr in the statement again, now without the line feed PHP's $ allows after the number.
+//                 Only numbers go into the SQL, so the logged statement gives the same items whatever character set a later session uses.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -119,7 +121,7 @@ if (!function_exists('commissionItemSeriesRun')) {
 		}
 		$created = 0;
 		foreach (array('kb', 'kn') as $prefix) {
-			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors, $dbType);
+			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors);
 			if ($GLOBALS['commissionItemSeriesFailed']) {
 				break;
 			}
@@ -230,10 +232,9 @@ if (!function_exists('commissionItemSeriesFill')) {
 	 * @param int    $accountNo    The new customer's account number, or with $fromDebitors the highest saved one.
 	 * @param bool   $fromDebitors When $accountNo is out of reach of the series, use the highest saved debitor number
 	 *                             within reach (commissionItemSeriesDebitorTop()) instead of creating nothing.
-	 * @param string $dbType       $db_type: 'mysql'/'mysqli' get a MySQL hex literal, otherwise PostgreSQL's decode().
 	 * @return int Number of items created.
 	 */
-	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false, $dbType = 'postgresql') {
+	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false) {
 		if ($prefix !== 'kb' && $prefix !== 'kn') {
 			return 0;
 		}
@@ -247,14 +248,14 @@ if (!function_exists('commissionItemSeriesFill')) {
 		}
 		$topNo = 0;
 		$topId = 0;
-		$shopCode = '';
+		$topItemNo = '';
 		$q = db_select("select id, varenr from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$itemNo = (string)$r['varenr'];
 			if (preg_match('/^' . $prefix . '([^0-9]{3})([1-9][0-9]{0,8})$/i', $itemNo, $m) && (int)$m[2] > $topNo) {
 				$topNo = (int)$m[2];
 				$topId = (int)$r['id'];
-				$shopCode = $m[1];
+				$topItemNo = $itemNo;
 			}
 		}
 		if (!$topId) {
@@ -298,14 +299,12 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$number = "d1.d + 10 * d2.d + 100 * d3.d + 1000 * d4.d + 10000 * d5.d";
 		$numbers = "(select $number + " . ($topNo + 1) . " as nr from $digit d1, $digit d2, $digit d3, $digit d4, $digit d5 "
 			. "where $number < $count) n";
-		// kb/kn + the shop code exactly as the parser read it (bytes in the connection's encoding), as a hex literal: no
-		// text from the database goes into the statement as it is, no escaping helper is needed (it fails with $db_type
-		// 'mysql'), and the statement stays whole for the SQL write log (db_modify() logs the text, not parameters).
-		$hex = bin2hex($prefix . $shopCode);
-		$itemPrefix = ($dbType == 'mysql' || $dbType == 'mysqli')
-			? "cast(x'$hex' as char)"
-			: "convert_from(decode('$hex', 'hex'), pg_client_encoding())";
-		$qtxt = "insert into varer ($columnList) select concat($itemPrefix, n.nr), 0$copiedColumns "
+		// kb/kn (a constant here) + the shop code cut from the last item's own varenr in the database + the number. The cut
+		// counts characters in the database: varenr is kb/kn (2), the shop code, the number's digits and, when PHP's $
+		// accepted one, a line feed. Only numbers go into the statement, so it needs no escaping, keeps the code's bytes
+		// and gives the same items when the SQL write log (.ht_modify.log) is run again, in any character set.
+		$codeLength = "char_length(t.varenr) - " . (2 + strlen((string)$topNo) + (substr($topItemNo, -1) === "\n" ? 1 : 0));
+		$qtxt = "insert into varer ($columnList) select concat('$prefix', substring(t.varenr, 3, $codeLength), n.nr), 0$copiedColumns "
 			. "from varer t, $numbers where t.id = '$topId'";
 		try {
 			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);

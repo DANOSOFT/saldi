@@ -14,6 +14,7 @@
 // 20261130 CL/MMR SD-831 Review round 11: a shop code with a hyphen, above lower plain-letter rows, still gets its block; the new numbers keep kb/kn in lower case.
 // 20261130 CL/MMR SD-831 Review round 12: a last item with a line feed after its number, and a shop code with a multibyte letter, get exactly the next block.
 // 20261130 CL/MMR SD-831 Review round 13: with the tenant's SQL write log on, the logged inserts are whole statements that make the same rows again.
+// 20261130 CL/MMR SD-831 Review round 14: the logged statements are plain ASCII and make the same items from a session with another client encoding (LATIN9).
 
 declare(strict_types=1);
 
@@ -305,7 +306,7 @@ final class CommissionItemSeriesRetryTest extends TestCase
         chdir($dir);
         try {
             $GLOBALS['db_skriv_id'] = 2;
-            $seeds = array('kbsil1200', "kbab-4999\n", "KNab-4999\n");
+            $seeds = array('kbsil1200', "kbæb4999\n", "KNæb4999\n");
             pg_query($this->connection, 'DELETE FROM varer');
             pg_query_params($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
                 ($1, 1, 'Lower series', 0, ''), ($2, 1, 'Brugt', 0, 'Stand 9'), ($3, 0, 'Ny', 0, '')", $seeds);
@@ -320,17 +321,22 @@ final class CommissionItemSeriesRetryTest extends TestCase
                 }
             }
             self::assertCount(2, $inserts);
-            self::assertStringContainsString(bin2hex('kbab-'), $inserts[0]);
-            self::assertStringContainsString(bin2hex('knab-'), $inserts[1]);
+            self::assertStringContainsString("concat('kb', substring(t.varenr, 3,", $inserts[0]);
+            self::assertStringContainsString("concat('kn', substring(t.varenr, 3,", $inserts[1]);
             foreach ($inserts as $statement) {
-                self::assertDoesNotMatchRegularExpression('/\$[0-9]|\?/', $statement);
+                // Whole statements: no placeholders, and only ASCII, so no client encoding can change them
+                self::assertDoesNotMatchRegularExpression('/\$[0-9]|\?|[^\x00-\x7f]/', $statement);
             }
+            self::assertContains("kbæb5000", $written);
+            self::assertContains("knæb9999", $written);
 
-            // Back to the seeds, and the logged statements alone make the same items
+            // Back to the seeds, and the logged statements alone, run from a LATIN9 session, make the same items
             pg_query_params($this->connection, 'DELETE FROM varer WHERE varenr NOT IN ($1, $2, $3)', $seeds);
+            pg_query($this->connection, "SET client_encoding TO 'LATIN9'");
             foreach ($inserts as $statement) {
                 self::assertNotFalse(pg_query($this->connection, $statement));
             }
+            pg_query($this->connection, "SET client_encoding TO 'UTF8'");
             self::assertSame($written, $this->itemNumbers());
         } finally {
             $GLOBALS['db_skriv_id'] = 0;
