@@ -18,6 +18,7 @@
 // 20261125 LOE SST-906: the year choice and the staged-date conversion are pinned as behaviour, and no proposal site may fall back to the session year or to a hardcoded today.
 // 20261127 LOE SST-906 (review): the separators the save reads and the ones it does not are pinned, so the helper and opdater() cannot disagree about a staged date.
 //              The clamped days are pinned too: a day the month does not have lands on its last one, and an impossible month does not.
+// 20261130 LOE SST-906 (review): a year typed as 00 is 2000, the year usdate() reads from it, while a value with no year stays yearless.
 
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -168,6 +169,15 @@ final class BilagNumberCharacterizationTest extends TestCase
         $this->assertSame('2024-02-29', bilagStagedDate('29-02-2024'), 'while a real leap day stays where it is');
         $this->assertSame('2025-04-30', bilagStagedDate('31-04-2025'), 'a thirty-first of April becomes the thirtieth');
         $this->assertSame('', bilagStagedDate('13-13-2026'), 'an impossible month is not clamped into another month');
+        $this->assertSame('2000-06-13', bilagStagedDate('130600'),
+            'a compact date whose year is 00 is 2000, the year usdate() reads from it');
+        $this->assertSame('2000-06-13', bilagStagedDate('13-06-00'), 'and so is a separated one');
+        $this->assertSame('2000-06-13', bilagStagedDate('13-06-00', array('2026-10-01', '2027-09-30')),
+            'a typed 00 is a year of its own, not an omitted one that would take the active year');
+        $this->assertSame('2000-06-13', bilagStagedDate('130600', array('2026-10-01', '2027-09-30')),
+            'the compact form agrees with the separated one about that');
+        $this->assertSame('2026-06-13', bilagStagedDate('13-06', array('2025-10-01', '2026-09-30')),
+            'while a value the operator gave no year to still takes the journal year');
     }
 
     /**

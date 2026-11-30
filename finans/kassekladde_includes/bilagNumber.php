@@ -48,8 +48,10 @@
 //              A staged date without a year (ddmm) is read the way usdate() reads it, and a year's window is built from its own box row, so a legacy one-digit month or a retired year (box10) cannot hide a year from the lookup.
 // 20261127 LOE SST-906 (review) A staged date is read only in the syntax the journal itself reads, a yearless value takes the journal's own year, a target equal to the number the line carries is no move, and the pass reports the taken replacements it frees.
 // 20261130 LOE SST-906 (review) A typed number that is the number this pass moves, on a line dated in the year it moves into, is the same voucher and moves with it, so a two-line voucher cannot split.
-//              Such a line counts as moved when deciding whether a taken replacement is freed.
+//              Such a line counts as moved only when its own date moves it, so a second line that carries the number and stays in its year keeps the replacement reserved.
 //              A line dated outside that year keeps the number it has.
+//              A year typed as 00 is 2000, the way the save's usdate() reads it, while a value the operator gave no year to stays yearless.
+//              The lines the save has already inserted are not the journal's series, so the allocator can be told their ids and leaves them out of both counts.
 //              A staged row keeps the taken-proposal replacement reserved whether its number was proposed or typed, and a day its month does not have is clamped the way usdate() clamps it.
 /**
  * @param int|string $journal_max     Highest voucher number already used in the journal (0 when none).
@@ -79,14 +81,25 @@ function bilagNextNumberAfter($journal_max, $fiscal_year_max = 0) {
  * @param string|null $regnslut  Fiscal year end (Y-m-d); derived from $regnaar when not given.
  * @param string|null $lineDate  The date the proposed line carries (Y-m-d); its fiscal year's series is
  *                               continued instead of the active year's one (SST-906).
+ * @param array<int, int> $own_ids Lines this save already inserted ("<bilag>+N"): they carry the number of
+ *                               the row they belong to, so they are no part of the series the journal has
+ *                               used and must not decide where the next number starts (SST-906 review).
  * @return int The voucher number to offer, or allocate, for the next line.
  */
-function bilagNextNumberForJournal($kladde_id, $regnstart = null, $regnslut = null, $lineDate = null) {
+function bilagNextNumberForJournal($kladde_id, $regnstart = null, $regnslut = null, $lineDate = null, $own_ids = array()) {
 	$kladde_id = (int)$kladde_id;
+	# SST-906 (review) the ids of the lines this save inserted, as a "NOT IN" list for the two counts below
+	$own_list = array();
+	foreach ((array)$own_ids as $own_id) {
+		if ((int)$own_id > 0) {
+			$own_list[] = (int)$own_id;
+		}
+	}
+	$own_not_in = $own_list ? " AND id NOT IN (" . implode(',', $own_list) . ")" : '';
 	$journal_max = 0;
 	if ($kladde_id > 0) {
 		$row = db_fetch_array(db_select(
-			"SELECT COALESCE(MAX(bilag), 0) AS bilag FROM kassekladde WHERE kladde_id = '$kladde_id' AND bilag > 0",
+			"SELECT COALESCE(MAX(bilag), 0) AS bilag FROM kassekladde WHERE kladde_id = '$kladde_id' AND bilag > 0$own_not_in",
 			__FILE__ . " linje " . __LINE__
 		));
 		if ($row) {
@@ -117,7 +130,7 @@ function bilagNextNumberForJournal($kladde_id, $regnstart = null, $regnslut = nu
 		$regnstart = db_escape_string($regnstart);
 		$regnslut = db_escape_string($regnslut);
 		$row = db_fetch_array(db_select(
-			"SELECT COALESCE(MAX(bilag), 0) AS bilag FROM kassekladde WHERE transdate >= '$regnstart' AND transdate <= '$regnslut' AND bilag > 0",
+			"SELECT COALESCE(MAX(bilag), 0) AS bilag FROM kassekladde WHERE transdate >= '$regnstart' AND transdate <= '$regnslut' AND bilag > 0$own_not_in",
 			__FILE__ . " linje " . __LINE__
 		));
 		if ($row) {
@@ -215,11 +228,13 @@ function bilagReplaceTakenProposals($kladde_id, $proposed, $from = 0, $own_ids =
  *                                          of this save stores, because every line carrying it moved to another
  *                                          year. The caller can hand that number out again, and must not
  *                                          announce it.
+ * @param array<int, int>    $own_ids       Lines this save already inserted ("<bilag>+N"), passed on to the
+ *                                          allocator: they are not the journal's series (SST-906 review).
  * @return array<int, array{from: int, to: int}> Line number => the number it carries and the number to save it
  *                                               under; 'to' = 0 when that year has no number left. Lines this
  *                                               does not touch are absent.
  */
-function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates, $from = 0, $alreadyUsed = array(), &$freed = array()) {
+function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates, $from = 0, $alreadyUsed = array(), &$freed = array(), $own_ids = array()) {
 	$kladde_id = (int)$kladde_id;
 	$replacements = array();
 	if ($kladde_id <= 0 || !$proposed || !$proposedDates) {
@@ -274,7 +289,10 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 			continue;
 		}
 		$carriesProposal = isset($proposed[$lobenr]) && (int)$proposed[$lobenr] === $bilag;
-		if (isset($movedProposal[$bilag]) && $carriesProposal) {
+		# SST-906 (review) a line carrying a moved proposal is part of that voucher only when its own date moves it
+		# into the year the voucher moves into: a second line that stays in the year the number came from is still
+		# stored under the taken replacement, so it must keep the replacement reserved
+		if (isset($movedProposal[$bilag]) && $carriesProposal && bilagForeignYearMove($r, $proposedDates, $activeBounds) !== '') {
 			$moved[$bilag] = true;
 			continue;
 		}
@@ -329,7 +347,7 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 		# the line's own year's next number, past the numbers this save already holds or hands out
 		$heldHere = $held;
 		unset($heldHere[$bilag]);
-		$target = bilagNextNumberForJournal($kladde_id, null, null, $lineDate);
+		$target = bilagNextNumberForJournal($kladde_id, null, null, $lineDate, $own_ids);
 		if ((int)$from > 0 && $target <= 0) {
 			$target = (int)$from;
 		}
@@ -371,6 +389,36 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 }
 
 /**
+ * The number the "<bilag>+N" lines of a moved line take (SST-906 review).
+ *
+ * opdater() inserts those lines into kassekladde before it moves the staged lines, under the number the row
+ * carried then. They are lines of that row's voucher, so they take the number it moves onto instead of keeping
+ * a number of the year it came from - and they are removed with it when the year has no number left, or they
+ * would stay behind as a voucher of their own.
+ *
+ * Only a row the year pass touched appears in the answer: a row that stays in its own year keeps the number it
+ * has, and its companion lines already carry it.
+ *
+ * @param array<int, array<int, int>>          $plusLineIds  Form row (tmpkassekl.lobenr) => ids of the lines
+ *                                                          "<bilag>+N" inserted under it.
+ * @param array<int, array{from: int, to: int}> $replacements What bilagReplaceForeignYearProposals() answered.
+ * @return array<int, array{ids: array<int, int>, to: int}> Line number => the companion lines and the number
+ *                                                         they take; 'to' = 0 when the line is refused and they
+ *                                                         are removed with it. Untouched rows are absent.
+ */
+function bilagCompanionNumbers($plusLineIds, $replacements) {
+	$updates = array();
+	foreach ((array)$plusLineIds as $lobenr => $ids) {
+		$ids = array_values(array_filter(array_map('intval', (array)$ids), function ($id) { return $id > 0; }));
+		if (!$ids || !isset($replacements[(int)$lobenr])) {
+			continue;
+		}
+		$updates[(int)$lobenr] = array('ids' => $ids, 'to' => (int)$replacements[(int)$lobenr]['to']);
+	}
+	return $updates;
+}
+
+/**
  * A staged date as Y-m-d.
  *
  * tmpkassekl keeps what the operator typed, so this reads the forms the journal itself accepts: Y-m-d,
@@ -404,18 +452,18 @@ function bilagStagedDate($date, $activeBounds = null) {
 	}
 	# day and month, with or without a separator: the year is the one the journal gives such a value
 	if (preg_match('/^(\d{1,2})[.\-\/ ](\d{1,2})$/', $date, $dm)) {
-		return bilagStagedDateFromParts((int)$dm[1], (int)$dm[2], 0, $activeBounds);
+		return bilagStagedDateFromParts((int)$dm[1], (int)$dm[2], null, $activeBounds);
 	}
 	# the compacts: ddmmyy, ddmmyyyy, ddmm, and a bare day
 	if (preg_match('/^(\d{2})(\d{2})(\d{2}|\d{4})$/', $date, $compact)) {
 		return bilagStagedDateFromParts((int)$compact[1], (int)$compact[2], (int)$compact[3], $activeBounds);
 	}
 	if (preg_match('/^(\d{2})(\d{2})$/', $date, $ddmm)) {
-		return bilagStagedDateFromParts((int)$ddmm[1], (int)$ddmm[2], 0, $activeBounds);
+		return bilagStagedDateFromParts((int)$ddmm[1], (int)$ddmm[2], null, $activeBounds);
 	}
 	if (preg_match('/^(\d{1,2})$/', $date, $day)) {
 		# a bare day is the day of the month the journal is in now, which is what usdate() makes of it
-		return bilagStagedDateFromParts((int)$day[1], (int)date('n'), 0, $activeBounds);
+		return bilagStagedDateFromParts((int)$day[1], (int)date('n'), null, $activeBounds);
 	}
 	return '';
 }
@@ -423,21 +471,23 @@ function bilagStagedDate($date, $activeBounds = null) {
 /**
  * A staged date from its parts, with the year rules the journal's own converter applies.
  *
- * A year of 0 means the operator typed none: the value then takes the active fiscal year's opening year from
+ * A year of null means the operator typed none: the value then takes the active fiscal year's opening year from
  * its opening month onwards (January 2026 belongs to 2025/26 when that year opens in October), otherwise the
- * closing year. A two-digit year is 20xx below 80 and 19xx above, as elsewhere in the journal.
+ * closing year. A two-digit year is 20xx below 80 and 19xx above, as elsewhere in the journal, so a year typed
+ * as 00 is 2000 - the same year usdate() reads from '13-06-00'. Only a value the operator left the year out of
+ * is yearless; 00 is a year the operator typed.
  *
  * @param int   $day         Day of the month.
  * @param int   $month       Month, 1-12.
- * @param int   $year        Year, 0 when the operator typed none.
- * @param array|null $activeBounds The active fiscal year's window (start, end), needed when $year is 0.
+ * @param int|null $year     Year, null when the operator typed none.
+ * @param array|null $activeBounds The active fiscal year's window (start, end), needed when $year is null.
  * @return string Y-m-d, or '' when the parts are not a date or the year cannot be settled.
  */
 function bilagStagedDateFromParts($day, $month, $year, $activeBounds = null) {
-	if ($year > 0 && $year < 100) {
+	if ($year !== null && $year < 100) {
 		$year += $year < 80 ? 2000 : 1900;
 	}
-	if ($year === 0) {
+	if ($year === null) {
 		if ($activeBounds === null) {
 			# the caller hands the window in, so this stays a pure function: without one it cannot give a
 			# yearless date a year, and the line's number is left alone
