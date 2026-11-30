@@ -137,7 +137,7 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
         foreach (['.kassekladde-print-header', '.kk-print-balance'] as $shown) {
             $this->assertMatchesRegularExpression('/@media print\s*\{[^@]*' . preg_quote($shown, '/') . '[^{]*\{\s*display:\s*block\s*!important/', $css, "$shown is shown in print");
         }
-        foreach (['.datatable thead tr:nth-child(2)', '.datatable tfoot', '#footer-box', '.datatable .filler-row', '.kk-undo'] as $hidden) {
+        foreach (['.datatable thead tr:nth-child(2)', '.datatable tfoot', '#footer-box', '.datatable .filler-row', '.kk-undo', '.kk-print-balance.kk-print-stale'] as $hidden) {
             $this->assertMatchesRegularExpression('/@media print\s*\{[^@]*' . preg_quote($hidden, '/') . '[^{]*\{\s*display:\s*none\s*!important/', $css, "$hidden is hidden in print");
         }
     }
