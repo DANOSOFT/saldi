@@ -17,6 +17,7 @@
 // 20261123 CL/MMR SST-1008 A sale against a purchase reservation posts the cost lines under the sale line's project (Codex).
 // 20261123 CL/MMR SST-1008 The reservation test makes the tenant temp folder bogfor_nu() logs to; fixture return shape documented (Codex).
 // 20261130 CL/MMR SST-1008 A stopped invoice leaves the order's status, invoice number and invoice date as they were (CodeRabbit).
+// 20261130 CL/MMR SST-1008 saleWithoutPurchaseAccount() documents its return shape, incl. the state reader (Codex).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -191,7 +192,31 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
         $this->assertSame([$saleProject, $saleProject], array_column($rows, 'projekt'), "under the sale line's project");
     }
 
-    /** A sale of 4 of an item whose group has no purchase account, and a reader of its stock and the order's invoice state. */
+    /**
+     * A sale of 4 of an item whose group has no purchase account, and a reader of its stock and the order's invoice state.
+     *
+     * @return array{
+     *   0: array{
+     *     id: int,         The item (varer.id); the other keys come from Fixtures::item().
+     *     gruppe: int,     Its own item group (VG kodenr) with batch control and no purchase account (box3).
+     *     stock: string,   The group's stock account (box2).
+     *     purchase: string, The purchase account the fixture made but left out of the group.
+     *   },
+     *   1: array{
+     *     id: int,         The sale order (ordrer.id); the other keys come from Fixtures::order().
+     *   },
+     *   2: callable(): array{
+     *     0: float,        varer.beholdning of the item.
+     *     1: float,        The item's summed lagerstatus.beholdning.
+     *     2: float,        The item's summed batch_kob.rest.
+     *     3: array{
+     *       status: string|null,      ordrer.status of the sale.
+     *       fakturanr: string|null,   ordrer.fakturanr of the sale.
+     *       fakturadate: string|null, ordrer.fakturadate of the sale.
+     *     },
+     *   },
+     * }
+     */
     private function saleWithoutPurchaseAccount(): array
     {
         $item = $this->batchItem(50.00, false);
