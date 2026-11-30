@@ -16,18 +16,24 @@ require_once __DIR__ . '/../../includes/docsIncludes/invoiceExtractionApi.php';
 
 final class invoiceExtractionDate extends TestCase
 {
+    private static string $tmp;
     private static string $pdf;
 
     public static function setUpBeforeClass(): void
     {
-        self::$pdf = tempnam(sys_get_temp_dir(), 'sst948') . '.pdf';
+        self::$tmp = tempnam(sys_get_temp_dir(), 'sst948');
+        self::$pdf = self::$tmp . '.pdf';
         file_put_contents(self::$pdf, "%PDF-1.7\nkassebon\n%%EOF");
     }
 
     public static function tearDownAfterClass(): void
     {
-        @unlink(self::$pdf);
-        unset($GLOBALS['invoiceExtractionApiDependencies']);
+        foreach ([self::$pdf, self::$tmp] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+        unset($GLOBALS['invoiceExtractionApiDependencies'], $GLOBALS['invoiceExtractionLastRaw']);
     }
 
     /** The date extractInvoiceData() returns when the service read $serviceDate off the voucher. */
@@ -47,6 +53,7 @@ final class invoiceExtractionDate extends TestCase
     {
         return [
             'a Netto receipt, dd.mm.yy' => ['22.10.26', '2026-10-22'],
+            'a Netto receipt with its time' => ['22.10.26 11:53', '2026-10-22'],
             'dd.mm.yyyy' => ['22.10.2026', '2026-10-22'],
             'dd-mm-yy' => ['22-10-26', '2026-10-22'],
             'dd/mm/yy' => ['22/10/26', '2026-10-22'],

@@ -14,6 +14,7 @@
 //
 // History:
 // 20260909 CDX/MJ SST-775: created.
+// 20261130 CL/SS SST-948: a time after the date is dropped before the date is read.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -93,6 +94,24 @@ final class PoolDateNormalizerCharacterizationTest extends TestCase
 		// Nothing parsed it, so there is no impossible date to suppress - and strtotime()
 		// rejects it downstream as well, so it cannot become a wrong journal date.
 		$this->assertSame('ikke en dato', normalizeDateFormat('ikke en dato'));
+	}
+
+	public static function dateWithTimeProvider(): array
+	{
+		return [
+			'receipt, two-digit year'   => ['22.10.26 11:53', '2026-10-22'],
+			'slashes, four-digit year'  => ['22/10/2026 11:53', '2026-10-22'],
+			'with kl.'                  => ['22.10.26 kl. 11:53', '2026-10-22'],
+			'danish month name'         => ['22. oktober 2026 11:53', '2026-10-22'],
+			'iso with seconds'          => ['2026-10-22 11:53:00', '2026-10-22'],
+		];
+	}
+
+	// SST-948: a receipt prints the time after the date; it no longer keeps the date from being read.
+	#[DataProvider('dateWithTimeProvider')]
+	public function testATimeAfterTheDateIsDropped(string $input, string $expected): void
+	{
+		$this->assertSame($expected, normalizeDateFormat($input));
 	}
 
 	public function testEmptyInputReturnsEmptyString(): void

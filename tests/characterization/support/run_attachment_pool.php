@@ -19,7 +19,7 @@ $tenantDb = $argv[1];
 $path = $argv[2];
 $readDate = $argv[3];
 
-error_reporting(E_ERROR | E_PARSE);
+error_reporting(E_ALL);
 $_SERVER['REQUEST_URI'] = '/saldi/restapi/endpoints/v1/attachment/index.php';
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 chdir(dirname(__DIR__, 3) . '/includes');
@@ -67,6 +67,19 @@ $row = db_fetch_array(db_select("SELECT file_date FROM pool_files WHERE filename
 db_modify("DELETE FROM pool_files WHERE filename = '" . db_escape_string($name) . "'", __FILE__ . ' linje ' . __LINE__);
 if ($name !== '' && is_file($file)) {
 	unlink($file);
+}
+// The app path creates the tenant's pool folder and its lock; leave the installation as it was.
+if ($path === 'app') {
+	$pool = dirname($file);
+	$tenantDir = dirname($pool);
+	if (is_file($tenantDir . '/.uploads.lock')) {
+		unlink($tenantDir . '/.uploads.lock');
+	}
+	foreach (array($pool, $tenantDir) as $dir) {
+		if (is_dir($dir) && count(scandir($dir)) === 2) {
+			rmdir($dir);
+		}
+	}
 }
 ob_end_clean();
 echo json_encode(array('saved' => (bool)$saved, 'error' => $error, 'file_date' => $row ? $row['file_date'] : null)), "\n";

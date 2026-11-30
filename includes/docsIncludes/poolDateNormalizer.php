@@ -15,12 +15,13 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2026 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260909 CDX/MJ SST-775 Moved normalizeDateFormat() here out of extractInvoiceHandler.php,
 //                  which cannot be included without connecting to a database and exiting, so the
 //                  date handling had no test coverage. Same shape as poolAmountNormalizer.php.
 //                  Three extraction defects fixed at the same time - see normalizeDateFormat().
+// 20261130 CL/SS SST-948 A time after the date ("22.10.26 11:53", "kl. 11:53") is dropped before the date is read.
 
 if (!function_exists('poolDateFromParts')) {
 	/**
@@ -117,6 +118,8 @@ if (!function_exists('normalizeDateFormat')) {
 		// Clean up the date string
 		$dateStr = trim($dateStr);
 		$originalDate = $dateStr;
+		// A receipt prints the time after the date ("22.10.26 11:53"); the date alone is what is read.
+		$dateStr = preg_replace('/\s+(kl\.?\s*)?\d{1,2}:\d{2}(:\d{2})?$/i', '', $dateStr);
 
 		// Convert to lowercase for matching
 		$lowerDate = strtolower($dateStr);

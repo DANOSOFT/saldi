@@ -16,7 +16,7 @@ final class AttachmentPoolDateTest extends CharacterizationTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
-        // As includes/opdat_5.0.php gives every tenant; the test template predates it.
+        // As includes/opdat_5.0.php adds to every tenant; the installer schema (opretfunc.php) lacks both.
         self::rows('ALTER TABLE pool_files ADD COLUMN IF NOT EXISTS norm_amount NUMERIC(15,3)');
         self::rows('CREATE UNIQUE INDEX IF NOT EXISTS pool_files_filename_uidx ON pool_files (filename)');
     }
@@ -31,9 +31,10 @@ final class AttachmentPoolDateTest extends CharacterizationTestCase
     public function test_a_receipt_date_from_the_app_is_read_day_first(): void
     {
         $this->assertSame('2026-10-22', $this->storedDate('app', '22.10.26'));
+        $this->assertSame('2026-10-22', $this->storedDate('app', '22.10.26 11:53'));
     }
 
-    public function test_dates_the_app_already_sends_correctly_are_kept(): void
+    public function test_other_date_forms_from_the_app_are_stored_as_iso(): void
     {
         $this->assertSame('2026-10-22', $this->storedDate('app', '2026-10-22'));
         $this->assertSame('2026-10-22', $this->storedDate('app', '22-10-2026'));
@@ -47,6 +48,7 @@ final class AttachmentPoolDateTest extends CharacterizationTestCase
     public function test_a_receipt_date_read_by_the_scan_at_upload_is_read_day_first(): void
     {
         $this->assertSame('2026-10-22', $this->storedDate('scan', '22.10.26'));
+        $this->assertSame('2026-10-22', $this->storedDate('scan', '22.10.26 11:53'));
     }
 
     public function test_an_impossible_date_read_by_the_scan_at_upload_stores_no_date_not_the_upload_day(): void
