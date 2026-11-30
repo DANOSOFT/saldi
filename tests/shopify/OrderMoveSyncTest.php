@@ -12,6 +12,7 @@
 // 20261126 CL/MJ SD-760 (Sol): a move still queued when the sweep ran reads the order and resolves the alarm.
 // 20261130 CL/MJ SD-760: an expired barrier whose read ran out of time yields, then is done without an alarm.
 //                One whose read keeps running out of time is abandoned after SHOPIFY_MOVE_EXPIRED_READ_YIELDS passes (Sol).
+//                A barrier that expires while the read runs out of time yields the same way (Sol).
 
 use PHPUnit\Framework\TestCase;
 
@@ -389,6 +390,27 @@ final class OrderMoveSyncTest extends TestCase
         $this->sql("UPDATE shopify_move_barriers SET expires_at = now() - interval '1 day'");
 
         $late = $this->steps(['pass', 'move_out_of_time']);
+
+        $this->assertContains(['order.move', 'yielded'], $late['results'][0]);
+        $this->assertNotSame('abandoned', $this->writeback($order['order'])['order.move'] ?? null);
+        $this->assertNotContains('abandoned', $this->barriers($ordreId));
+        $this->assertSame([], $this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move'"));
+
+        $this->retryNow();
+        $run = $this->steps(['pass']);
+
+        $this->assertContains(['order.move', 'done'], $run['results'][0]);
+        $this->assertSame('done', $this->writeback($order['order'])['order.move']);
+        $this->assertSame([], $this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move'"));
+    }
+
+    /** The barrier expires while a throttled read runs out of time: the pass yields, and the next is done without an alarm. */
+    public function testABarrierThatExpiresDuringAnOutOfTimeReadYieldsAndIsDoneOnTheNextPass(): void
+    {
+        $order = $this->steps(['web_order', [['STOL-X', 1, [0 => 5]]]])['results'][0];
+        $ordreId = $this->invoiced($order['order'], [['gid' => $order['lines']['STOL-X'], 'rows' => [['STOL-X', 91, 1]]]]);
+
+        $late = $this->steps(['pass', 'move_out_of_time', 'expire_during_read']);
 
         $this->assertContains(['order.move', 'yielded'], $late['results'][0]);
         $this->assertNotSame('abandoned', $this->writeback($order['order'])['order.move'] ?? null);

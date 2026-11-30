@@ -44,6 +44,7 @@
 // 20261127 CL/MJ SD-760 (review): a read the client stops at the pass deadline yields like a move does, so a throttled read no longer uses up an attempt.
 // 20261130 CL/MJ SD-760 (review): after the barrier expired, such a read yields too instead of abandoning with an alarm; the next pass reads again.
 //                It yields at most SHOPIFY_MOVE_EXPIRED_READ_YIELDS times per order, then the move is abandoned as before (Sol).
+//                A pass that runs out of time while the barrier expires yields within the same limit (Sol).
 
 require_once __DIR__ . '/../noteAppend.php';
 require_once __DIR__ . '/../errors.php';
@@ -64,7 +65,7 @@ const SHOPIFY_MOVE_LATE_SECONDS = 60;
 /** shopify_order_links.flags namespace holding pending_until: until when a move sent may still be applied. */
 const SHOPIFY_MOVE_NAMESPACE = 'move_v1';
 
-/** Passes an order whose barrier expired may wait when its read runs out of time; then it is abandoned as before. */
+/** Passes an order whose barrier has expired may wait when the pass runs out of time; then it is abandoned as before. */
 const SHOPIFY_MOVE_EXPIRED_READ_YIELDS = 3;
 
 const SHOPIFY_MOVE_READ = 'query orderMoveRead($id: ID!, $after: String) { order(id: $id) {
@@ -324,6 +325,16 @@ function shopify_move_job(array $job, array $link, array $shop, array $rt): arra
 	if ($pendingUntil > microtime(true)) {
 		return array('outcome' => 'yield', 'run_after' => (int)ceil($pendingUntil - microtime(true)));
 	}
+	// out of time is not a failed read: the next pass reads again, and is done or abandons then. Counted, so a read
+	// that never finishes in time (a long Retry-After) does not hold saldi-behandlet back for good.
+	$expiredYields = (int)(shopify_writeback_flags($link, SHOPIFY_MOVE_NAMESPACE)['expired_read_yields'] ?? 0);
+	$expiredYield = static function () use ($link, $expiredYields): ?array {
+		if ($expiredYields >= SHOPIFY_MOVE_EXPIRED_READ_YIELDS) {
+			return null;
+		}
+		shopify_writeback_flag_set((int)$link['id'], SHOPIFY_MOVE_NAMESPACE, 'expired_read_yields', (string)($expiredYields + 1));
+		return array('outcome' => 'yield', 'run_after' => 1);
+	};
 	try {
 		// once the barrier has expired its stock is published again, so nothing is moved after that; it is
 		// abandoned only when the read shows a move is still needed
@@ -331,12 +342,8 @@ function shopify_move_job(array $job, array $link, array $shop, array $rt): arra
 			$needed = is_array($alloc);
 			if ($needed) {
 				$read = shopify_move_read($shop, shopify_gid((string)$link['order_gid'], 'Order'), $rt);
-				$yields = (int)(shopify_writeback_flags($link, SHOPIFY_MOVE_NAMESPACE)['expired_read_yields'] ?? 0);
-				if (!empty($read['deadline']) && $yields < SHOPIFY_MOVE_EXPIRED_READ_YIELDS) {
-					// out of time is not a failed read: the next pass reads again, and is done or abandons then; counted,
-					// so a read that never finishes in time (a long Retry-After) does not hold saldi-behandlet back for good
-					shopify_writeback_flag_set((int)$link['id'], SHOPIFY_MOVE_NAMESPACE, 'expired_read_yields', (string)($yields + 1));
-					return array('outcome' => 'yield', 'run_after' => 1);
+				if (!empty($read['deadline']) && ($yield = $expiredYield()) !== null) {
+					return $yield;
 				}
 				$plan = $read['errors'] ? null : shopify_plan_moves($alloc, $read['fulfillment_orders'], shopify_move_locations($shopId));
 				$needed = $plan === null || $plan['moves'] || $plan['unresolved'];
@@ -363,8 +370,15 @@ function shopify_move_job(array $job, array $link, array $shop, array $rt): arra
 	if ($result['status'] === 'uncertain') {
 		return array('outcome' => 'yield', 'run_after' => max(1, (int)ceil($pendingUntil - microtime(true))));
 	}
-	if ($result['status'] === 'yield' && !shopify_move_expired($shopId, $ordreId)) {
-		return array('outcome' => 'yield', 'run_after' => 1);
+	if ($result['status'] === 'yield') {
+		if (!shopify_move_expired($shopId, $ordreId)) {
+			return array('outcome' => 'yield', 'run_after' => 1);
+		}
+		// the barrier expired during this pass: nothing is moved any more, and the next pass reads the order as an
+		// expired barrier's, within the same limit
+		if (($yield = $expiredYield()) !== null) {
+			return $yield;
+		}
 	}
 	if ($result['status'] === 'done') {
 		shopify_db_transaction(function () use ($link, $shopId, $ordreId): void {
