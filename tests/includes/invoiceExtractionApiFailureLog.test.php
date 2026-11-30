@@ -57,26 +57,46 @@ final class invoiceExtractionApiFailureLog extends TestCase
     public function testAnHttpErrorIsLoggedWithTenantCodeAndReason(): void
     {
         $this->assertNull($this->extract(['response' => "Bad gateway\n<html>", 'http_code' => 502]));
-        $this->assertStringContainsString('Invoice extraction failed: tenant=saldi_1091 http=502 reason=http_error file=bilag.pdf detail=Bad gateway <html>', $this->logged());
+        $this->assertStringContainsString("Invoice extraction failed: tenant=saldi_1091 http=502 reason=http_error\n", $this->logged());
+    }
+
+    public function testTheLogHoldsNeitherTheBodyNorTheFileNameNorControlCharacters(): void
+    {
+        // An error answer that echoes the document must not reach the log; only its JSON reason does.
+        $body = json_encode(['error' => "quota\x1b[31m exceeded\nnext", 'echo' => 'CVR 12345678 Lena Hansen']);
+        $GLOBALS['db'] = "saldi_1091\x1b[2J";
+        $this->assertNull($this->extract(['response' => $body, 'http_code' => 429]));
+        $logged = $this->logged();
+        $this->assertStringContainsString('tenant=saldi_1091 [2J http=429 reason=http_error detail=quota [31m exceeded next', $logged);
+        $this->assertStringNotContainsString('Lena', $logged);
+        $this->assertStringNotContainsString('bilag.pdf', $logged);
+        $this->assertStringNotContainsString("\x1b", $logged);
     }
 
     public function testATimeoutIsLoggedAsTimeout(): void
     {
         $this->assertNull($this->extract(['error' => 'Operation timed out after 120001 milliseconds', 'errno' => 28]));
-        $this->assertStringContainsString('tenant=saldi_1091 http=0 reason=timeout file=bilag.pdf', $this->logged());
+        $this->assertStringContainsString('tenant=saldi_1091 http=0 reason=timeout detail=curl 28: Operation timed out after 120001 milliseconds', $this->logged());
     }
 
     public function testAnAnswerThatReadNothingIsLogged(): void
     {
         $empty = json_encode(['status' => 'partial_success', 'extracted_data' => ['total_amount' => null, 'invoice_number' => 'null']]);
         $this->assertNull($this->extract(['response' => $empty, 'http_code' => 200]));
-        $this->assertStringContainsString('tenant=saldi_1091 http=200 reason=empty_result file=bilag.pdf detail=status partial_success', $this->logged());
+        $this->assertStringContainsString('tenant=saldi_1091 http=200 reason=empty_result detail=status partial_success', $this->logged());
+    }
+
+    public function testAnAnswerOfEmptyStringsIsAnEmptyResult(): void
+    {
+        $empty = json_encode(['status' => 'success', 'extracted_data' => ['total_amount' => '', 'invoice_date' => ' ', 'vendor' => '', 'currency' => '']]);
+        $this->assertNull($this->extract(['response' => $empty, 'http_code' => 200]));
+        $this->assertStringContainsString('tenant=saldi_1091 http=200 reason=empty_result', $this->logged());
     }
 
     public function testAFailedStatusIsLogged(): void
     {
         $this->assertNull($this->extract(['response' => json_encode(['status' => 'error']), 'http_code' => 200]));
-        $this->assertStringContainsString('tenant=saldi_1091 http=200 reason=status file=bilag.pdf detail=error', $this->logged());
+        $this->assertStringContainsString('tenant=saldi_1091 http=200 reason=status detail=error', $this->logged());
     }
 
     public function testTheInvoiceNumberIsReadAsTextOnly(): void

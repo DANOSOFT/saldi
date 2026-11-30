@@ -208,8 +208,9 @@ function poolUploadRegisterFile($path, $sourceHash = '', $extracted = null) {
 	$normSql = $normAmount === null ? 'NULL' : db_escape_string((string)$normAmount);
 	// Nothing read: file_date is the arrival time, which keeps its time of day so it is never taken for the
 	// document's date (poolDocumentDate()). It used to be the upload day as a plain date, which Dato then received.
-	$readDate = (string) poolUploadExtractedValue($data, 'date', '');
-	$date = $readDate === '' ? poolArrivalTime(filemtime($path)) : normalizeDateFormat($readDate);
+	// A read value that is not a real day ("N/A", "2026-02-30") is no date either.
+	$date = poolDocumentDate(normalizeDateFormat((string) poolUploadExtractedValue($data, 'date', '')));
+	if ($date === '') $date = poolArrivalTime(filemtime($path));
 	$currency = normalizePoolCurrency(poolUploadExtractedValue($data, 'currency', ''));
 	$values = array($filename, (string) poolUploadExtractedValue($data, 'vendor', pathinfo($filename, PATHINFO_FILENAME)), '', $amount,
 		$date, (string) poolUploadExtractedValue($data, 'invoiceNumber', ''), (string) poolUploadExtractedValue($data, 'description', ''),

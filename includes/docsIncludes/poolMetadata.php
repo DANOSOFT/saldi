@@ -6,8 +6,10 @@
 // 20261124 CL/LH The pool row and card editors post the stored account back with every save, so a stored suggestion the kontoplan doesn't have (the Saldi app stores its own unchecked) refused any edit of that row with 422.
 //                An account left as stored is saved as it is; only a changed account is checked (poolMetadataEditedAccount()).
 //                poolMetadataErrorText() says which field a refused save was refused for.
+// 20261130 CL/LH A save that posts a stored arrival time back unchanged or empty keeps it an arrival time (an old row's arrival day becomes "<day> 00:00:00"), so editing another field no longer makes it a document date that reaches Dato.
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
+require_once __DIR__ . '/poolTransfer.php';
 
 /** @return bool Whether the metadata was explicitly accepted or corrected by a user. */
 function poolMetadataIsManual(array $row): bool {
@@ -116,6 +118,10 @@ function poolMetadataSave(string $filename, array $input, bool $manual, ?string 
 			return ['success' => true, 'skipped' => true, 'version' => $currentVersion];
 		}
 		$storedAccount = $row['account'] ?? '';
+		// A stored date that is not the document's (the arrival time, or an old row's arrival day, poolTransferDate())
+		// stays an arrival time when the save posts it back unchanged or empty: the editors show it as empty
+		$storedDate = trim((string)($row['file_date'] ?? ''));
+		$storedArrival = $storedDate !== '' && poolTransferDate($row) === '';
 		$fields = ['subject', 'account', 'amount', 'file_date', 'invoice_number', 'description', 'currency'];
 		foreach ($fields as $field) {
 			$value = array_key_exists($field, $input) ? $input[$field] : ($row[$field] ?? '');
@@ -129,8 +135,9 @@ function poolMetadataSave(string $filename, array $input, bool $manual, ?string 
 		if ($row['amount'] !== '' && $amount === null) {
 			throw new InvalidArgumentException('Invalid amount', 422);
 		}
-		$date = normalizeDateFormat($row['file_date']);
-		if ($row['file_date'] !== '' && (!preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts)
+		$keepsArrival = $storedArrival && ($row['file_date'] === '' || $row['file_date'] === $storedDate);
+		$date = $keepsArrival ? (strlen($storedDate) > 10 ? $storedDate : "$storedDate 00:00:00") : normalizeDateFormat($row['file_date']);
+		if ($row['file_date'] !== '' && !$keepsArrival && (!preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts)
 			|| !checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1]))) {
 			throw new InvalidArgumentException('Invalid date', 422);
 		}

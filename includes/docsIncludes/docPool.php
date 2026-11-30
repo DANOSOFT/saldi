@@ -1103,10 +1103,12 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 		
 		// File data only fills fields the user left empty, and only on a new line (typed values win).
 		// Only a document date reaches Dato: an arrival time (it has a time of day, poolDocumentDate()) is never one.
+		$datoFromPool = false;
 		if (!$sourceId && $postedBlank('dato') && poolDocumentDate($newDate) !== '') {
 			$formattedDate = date("d-m-Y", strtotime(poolDocumentDate($newDate)));
 			$dato = $formattedDate;
 			$_POST['dato'] = $dato;
+			$datoFromPool = true;
 			docPoolLog("docPool INSERT - Setting date from pool file: newDate=$newDate, formatted=$formattedDate");
 		} else {
 			docPoolLog("docPool INSERT - NOT setting date. sourceId=$sourceId, newDate=$newDate, strtotime result=" . (strtotime($newDate ?? '') ?: 'false'));
@@ -1214,6 +1216,11 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 				}
 				// What the document may hand the line: only values read on it (poolTransferValues())
 				$poolTransfer = poolTransferValues($poolData);
+				// A tab opened before 20261130 posts the stored date as it was listed: the row decides whether it is the document's
+				if ($datoFromPool && poolDocumentDate($newDate) !== $poolTransfer['date']) {
+					unset($_POST['dato']);
+					$dato = null;
+				}
 				if (!$sourceId && $postedBlank('dato') && $poolTransfer['date'] !== '') {
 					$_POST['dato'] = date("d-m-Y", strtotime($poolTransfer['date']));
 				}
@@ -1277,12 +1284,10 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 					$infoLines = file($infoFile, FILE_IGNORE_NEW_LINES);
 					// Line 0: subject, Line 1: account, Line 2: amount, Line 3: date, Line 4: invoiceNumber, Line 5: invoiceDescription
 					if ($postedBlank('dato') && isset($infoLines[3]) && !empty(trim($infoLines[3]))) {
-						$infoDate = trim($infoLines[3]);
-						// Try to parse the date
-						$timestamp = strtotime($infoDate);
-						if ($timestamp !== false && $timestamp > 0) {
-							$formattedDate = date("d-m-Y", $timestamp);
-							$_POST['dato'] = $formattedDate;
+						// Only a real day (poolDocumentDate()): strtotime() rolled 2026-02-30 into March
+						$infoDate = poolDocumentDate(normalizeDateFormat(trim($infoLines[3])));
+						if ($infoDate !== '') {
+							$_POST['dato'] = date("d-m-Y", strtotime($infoDate));
 						}
 					}
 					if ($postedBlank('sum') && isset($infoLines[2]) && !empty(trim($infoLines[2]))) {
@@ -3495,7 +3500,8 @@ print <<<JS
 			const isAmountMatch = hasAmountToMatch && !isNaN(normalizedAmount) && Math.abs(normalizedAmount - normalizedTotal) < 0.01;
 			
 			// Check if this row's date matches the target date
-			const rowDate = normalizeDate(row.date);
+			// Only a document date matches the line's date, never the arrival time (poolTransferDate())
+			const rowDate = normalizeDate(row.transfer ? row.transfer.date : row.date);
 			const isDateMatch = hasDateToMatch && rowDate === normalizedTargetDate;
 			
 			// Check for perfect match (both amount AND date)
@@ -3562,7 +3568,7 @@ print <<<JS
 			const deleteUrl = row.href.replace(/poolFile=[^&]*/, '') + (row.href.includes('?') ? '&' : '?') + 'unlink=1&unlinkFile=' + encodeURIComponent(poolFileFromHref);
 			
 			const actionsCell = "<div style='display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap;'>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, " + [poolFileFromHref, row.subject, row.account, row.amount, row.date.split(' ')[0], row.invoiceNumber, row.description].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, " + [poolFileFromHref, row.subject, row.account, row.amount, (row.transfer && row.transfer.date) || '', row.invoiceNumber, row.description].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
 				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(" + [poolFileFromHref, row.subject, deleteUrl].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
 				(window.poolArchive ? window.poolArchive.button(poolFileFromHref, 'row') : '') +
 				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(" + poolOnclickArg(poolFileFromHref) + "); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
@@ -3841,6 +3847,8 @@ print <<<JS
 			const parsedAmt = parseFloat(amount);
 			const formattedAmount = (!isNaN(parsedAmt) && amount) ? parsedAmt.toLocaleString('da-DK', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : amount;
 			const dateFormatted = (row.date || '').split(' ')[0];
+			// The editor shows only a document date: an arrival time left as it is stays one (poolMetadataSave())
+			const editDate = (row.transfer && row.transfer.date) || '';
 			
 			// Apply search filter
 			if (searchFilter) {
@@ -3936,7 +3944,7 @@ print <<<JS
 			
 			// Actions
 			html += '<div class="card-actions" style="flex-shrink: 0; display: flex; gap: 4px;" onclick="event.stopPropagation();">';
-			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); enableCardEdit(' + [filename, subject, account, amount, dateFormatted].map(poolOnclickArg).join(', ') + '); return false;" style="padding: 6px 10px; background: ' + buttonColor + '; color: ' + buttonTxtColor + '; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt13}">' + svgIcons.pencil + '</button>';
+			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); enableCardEdit(' + [filename, subject, account, amount, editDate].map(poolOnclickArg).join(', ') + '); return false;" style="padding: 6px 10px; background: ' + buttonColor + '; color: ' + buttonTxtColor + '; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt13}">' + svgIcons.pencil + '</button>';
 			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); deletePoolFile(' + [filename, subject, deleteUrl].map(poolOnclickArg).join(', ') + '); return false;" style="padding: 6px 10px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt12}">' + svgIcons.trash + '</button>';
 			if (window.poolArchive) html += window.poolArchive.button(filename, 'card');
 			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); extractPoolFile(' + poolOnclickArg(filename) + '); return false;" style="padding: 6px 10px; background: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt25}">' + svgIcons.scan + '</button>';

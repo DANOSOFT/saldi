@@ -47,6 +47,16 @@ final class poolListQuery extends TestCase
         $this->assertArrayNotHasKey('d.pdf', $m['byFile']);
     }
 
+    public function testOnlyADocumentDateMatchesTheLinesDate(): void
+    {
+        // The arrival time is not the document's date (poolTransferDate()): an unread scan on the line's day is no date match.
+        $rows = [$this->row('a.pdf', '100.00', '2026-10-03 09:00:00', ['transfer' => ['date' => '']]), $this->row('b.pdf', '50.00', '2026-10-03', ['transfer' => ['date' => '2026-10-03']])];
+        $m = poolListMatches($rows, '100,00', '03-10-2026');
+        $this->assertSame(['a.pdf'], $m['amount']);
+        $this->assertSame(['b.pdf'], $m['date']);
+        $this->assertSame([], $m['perfect']);
+    }
+
     public function testCombinationsOnlyWhenNothingMatchesTheAmount(): void
     {
         $rows = [$this->row('a.pdf', '60.00'), $this->row('b.pdf', '40.00'), $this->row('c.pdf', '25.00')];
