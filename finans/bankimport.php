@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankimport.php --- ver 5.1.1 --- 2026.11.16 ---
+// --- finans/bankimport.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,6 +54,11 @@
 //                 «Vis» with a new splitter saves nothing and shows the choices saved for the new number of columns.
 //                 vis_data() splits each line with bank_import_split_line() (its own loop, moved unchanged), so the saved choices count the columns the preview shows.
 // 20261116 CL/LH Informational notice when the chosen bank posting account is also fed by the Enable Banking bank feed: shows the covered period and warns that overlapping CSV lines may duplicate feed lines.
+// 20261130 CL/LH A file with a line dated outside the active open fiscal year imports nothing, like manual entry in the journal (checkOpenFiscalYear()).
+//                flyt_data() reads the prepared file once, first checks every line's date (nothing is written yet), and only when all are inside the year writes, as before.
+//                The refusal names the lines by date, text and amount and shows the preview again.
+//                The preview marks the lines red and lists them, using that same first reading of the prepared file (flyt_data() with $scanOnly).
+//                The posting account must be digits or a shortcut; it is looked up in the active fiscal year only, and that account's number is the one imported.
 
 ini_set("auto_detect_line_endings", true);
 
@@ -70,6 +75,7 @@ include("../includes/std_func.php");
 include_once(__DIR__ . '/../includes/stdFunc/bankImportEncoding.php');
 include_once(__DIR__ . '/../includes/stdFunc/bankImportColumns.php');
 require_once __DIR__ . '/../bank_integration/includes/ebCoverage.php';
+include_once(__DIR__ . '/../includes/stdFunc/bankImportFiscalYear.php');
 
 global $menu;
 
@@ -125,10 +131,11 @@ if(($_GET)||($_POST)) {
 		print "</td></tr>";
 	}
 
+	$importKontonr = $kontonr; // the account the import writes; the form keeps what was typed
 	if (($kontonr) && (strlen($kontonr)==1)) {
 		$kontonr=strtoupper($kontonr);
 		$query = db_select("select * from kontoplan where genvej='$kontonr' and regnskabsaar='$regnaar'",__FILE__ . " linje " . __LINE__);
-		if ($row = db_fetch_array($query)) $kontonr=$row['kontonr'];
+		if ($row = db_fetch_array($query)) $kontonr=$importKontonr=$row['kontonr'];
 		else {
 			alert("Genvejen $kontonr findes ikke i kontoplanen");
 			$kontonr='';
@@ -136,10 +143,12 @@ if(($_GET)||($_POST)) {
 	}
 	elseif ($kontonr)	 {
 		$tmp=(int)$kontonr;
-		if (!$row=db_fetch_array(db_select("select id from kontoplan where kontonr=$tmp",__FILE__ . " linje " . __LINE__))) {
+		if (!ctype_digit(trim((string)$kontonr)) || !$row=db_fetch_array(db_select("select id, kontonr from kontoplan where kontonr=$tmp and regnskabsaar='" . (int)$regnaar . "'",__FILE__ . " linje " . __LINE__))) {
 			alert("Kontonummer $kontonr findes ikke i kontoplanen");
 			$show='Vis';
 			$import=NULL;
+		} else {
+			$importKontonr = (int)$row['kontonr']; // the active year's account, e.g. 1234 for 01234
 		}
 	}
 	if (basename($_FILES['uploadedfile']['name'])) {
@@ -178,7 +187,10 @@ if(($_GET)||($_POST)) {
 	}
 	elseif($import){
 		if (($kladde_id)&&($filnavn)&&($splitter)&&($kontonr))	{
-			flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd[0]);
+			$refused = flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$importKontonr,$gebyrkonto,$bilag,$currencyCode,$afd[0]);
+			if ($refused) { // nothing was written: show the preview again with the reason
+				vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd,$refused);
+			}
 		} else {
 			vis_data($kladde_id, $filnavn, $splitter, $feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd);
 		}
@@ -214,8 +226,14 @@ print "</tbody></table>";
 print "</td></tr>";
 }
 
-function vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd){
-global $baseCurrency,$bruger_id,$charset,$sprog_id;
+/**
+ * The preview.
+ *
+ * @param array<int, array{line: int, date: string, text: string, amount: string}>|null $refusedLines After a refused
+ *        «Importér»: the lines flyt_data() refused, for the message. The red rows always come from this preview's own file.
+ */
+function vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd,$refusedLines=NULL){
+global $baseCurrency,$bruger_id,$charset,$regnaar,$sprog_id;
 
 #if (!count($feltnavn)) $feltnavn=array('','','','','','','','');
 $bankName = '';
@@ -440,6 +458,10 @@ for ($y=0; $y<=$feltantal; $y++) {
 	print "</select>";
 }
 print "</form>";
+// The lines «Importér» would refuse: flyt_data() reads the prepared file written above with the columns chosen above.
+$outsideYear = (in_array('dato', $feltnavn) && in_array('belob', $feltnavn) && bank_import_fiscal_year($regnaar)['found']) ? flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,0,true) : array();
+$outsideLine = array();
+foreach ($outsideYear as $outsideRow) $outsideLine[$outsideRow['line']] = true;
 $fp=fopen($filnavn."2","r");
 if ($fp) {
 	$x=0;
@@ -523,7 +545,15 @@ if ($fp) {
 				}
 			}
 
-			if ($skriv_linje==1){
+			if (isset($outsideLine[$x])) { // a line «Importér» refuses: red, including cells the preview would grey out
+				print "<tr class='bankimport-outside-year' style='color: #c00; font-weight: bold;'><td>" . ($skriv_linje==1 ? $bilag : '-') . "</td>";
+				for ($y=0; $y<count($feltnavn); $y++) {
+					$align = (isset($feltnavn[$y]) && ($feltnavn[$y]=='belob' || $feltnavn[$y]=='saldo')) ? 'right' : ($feltnavn[$y] ? 'left' : 'center');
+					print "<td align=$align>$felt[$y]&nbsp;</td>\n";
+				}
+				print "</tr>";
+				if ($skriv_linje==1) $bilag++;
+			} elseif ($skriv_linje==1){
 				print "<tr><td>$bilag</td>";
 				for ($y=0; $y<count($feltnavn); $y++) {
 					if (isset($feltnavn[$y]) && ($feltnavn[$y]=='belob' || $feltnavn[$y]=='saldo')) {
@@ -548,6 +578,20 @@ if ($fp) {
 	}
 }
 fclose($fp);
+// After a refusal: what the import refused, and the red lines of this preview too when they are not the same
+// (the splitter, «Vend» or columns were changed without «Vis»).
+$messages = array();
+if ($refusedLines) $messages[] = array($refusedLines, true);
+if ($outsideYear && serialize($outsideYear) !== serialize($refusedLines)) { // line numbers included: equal-looking lines can differ
+	$messages[] = array($outsideYear, false);
+}
+$alertText = array();
+foreach ($messages as list($messageLines, $refused)) {
+	$outsideText = bank_import_outside_year_message($messageLines, $regnaar, $sprog_id, $refused);
+	print "<tr><td colspan=$cols class='bankimport-outside-year-list' style='color: #c00; font-weight: bold;'>" . htmlspecialchars($outsideText, ENT_QUOTES, $charset) . "</td></tr>";
+	$alertText[] = bank_import_outside_year_message($messageLines, $regnaar, $sprog_id, $refused, 10);
+}
+if ($alertText) print "<script>alert(" . jsString(array(implode("\n\n", $alertText))) . ");</script>";
 print "</tbody></table>";
 print "</td></tr>";
 db_modify("update grupper set box1='$kontonr', box2='$feltantal',box11='$gebyrkonto' where ART='KASKL' and kode='3' and kodenr='$bruger_id'",__FILE__ . " linje " . __LINE__);
@@ -560,7 +604,17 @@ for ($y=0; $y<=$feltantal; $y++) {
 }
 } # endfunc # vis_data
 
-function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd) {
+/**
+ * «Importér»: writes the prepared file's lines into the journal.
+ *
+ * It reads the file twice. The first reading only checks each line it would write against the active open fiscal year
+ * (checkOpenFiscalYear(), as manual entry); the second writes, and runs only when no line is outside the year.
+ *
+ * @param bool $scanOnly true: only the first reading (the preview uses it to mark the lines).
+ * @return array<int, array{line: int, date: string, text: string, amount: string}> The lines outside the year (nothing was
+ *         written when this is not empty); empty after a completed import.
+ */
+function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd,$scanOnly=false) {
 	global $baseCurrency,	$charset;
 
 	$afd*=1;
@@ -577,10 +631,21 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 			$x++;
 		}
 	}
-	transaktion('begin');
 	$splitter=chr(9);
-	$fp=fopen($filnavn."2","r");
+	$outsideYear = array();
+	$firstCurrencyCode = $currencyCode;
+	$prepared = @file_get_contents($filnavn."2"); // read once: both passes see the same lines, even if another session prepares a new file meanwhile
+	for ($pass = 1; $pass <= 2; $pass++) { // 20261130 1: check every line's date, 2: write (body not re-indented)
+	if ($pass == 2) {
+		if ($scanOnly || $outsideYear) return $outsideYear;
+		transaktion('begin');
+	}
+	$currencyCode = $firstCurrencyCode;
+	$bankName = $amount = $transdate = $beskrivelse = $recieverAccount = $kundenr = $saldo = $currency = NULL;
+	$fp = $prepared === false ? false : fopen('php://memory', 'r+');
 	if ($fp) {
+		fwrite($fp, $prepared);
+		rewind($fp);
 		$x=0;
 		while (!feof($fp)) {
 			$kortgebyr=0;
@@ -594,6 +659,7 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 				$felt=array();
 				$felt = explode($splitter, $linje);
 				for ($y=0; $y<=$feltantal; $y++) {
+					if (!isset($felt[$y])) $felt[$y] = ''; // 20261130 a line whose last fields are empty has fewer fields (trim() above)
 					$felt[$y]=trim($felt[$y]);
 					if ((substr($felt[$y],0,1) == '"')&&(substr($felt[$y],-1) == '"')) $felt[$y]=substr($felt[$y],1,strlen($felt[$y])-2);
 					if ($feltnavn[$y]=='dato') { # 20140203 + 20220617
@@ -673,6 +739,14 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 					elseif ($feltnavn[$y]=='saldo')           $saldo           = usdecimal($felt[$y]);
 					elseif ($feltnavn[$y]=='currency')        $currency        = db_escape_string($felt[$y]);
 				}
+				if ($amount != 0 && !checkOpenFiscalYear($transdate)) {
+					$outsideYear[] = array('line' => $x, 'date' => dkdato($transdate), 'text' => bank_import_line_text($felt, $feltnavn, 'beskrivelse'), 'amount' => bank_import_line_text($felt, $feltnavn, 'belob'));
+					if ($pass == 2) { // the fiscal year was changed meanwhile: undo what this pass wrote
+						transaktion('rollback');
+						return $outsideYear;
+					}
+				}
+				if ($pass == 1) continue;
 				$qtxt=NULL;
 				$beskrivelse = trim($beskrivelse);
 				$saldo = (float)$saldo;
@@ -855,11 +929,13 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 #
 
 fclose($fp);
+	} # pass
 #xit;
 	unlink($filnavn); # sletter filen.
 	unlink($filnavn."2"); # sletter filen.
 	transaktion('commit');
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=kassekladde.php?kladde_id=$kladde_id\">";
+	return array();
 }
 function nummertjek ($nummer){
 	$nummer=(float)$nummer;
