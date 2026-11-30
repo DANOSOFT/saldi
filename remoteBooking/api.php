@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-11 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,6 +32,8 @@
 // 20261030 CL/MMR SST-913: CreateOrder() passes its VAT rate on to opret_ordrelinje(), and the order's VAT follows that rate.
 // 20261111 CL/MMR SST-993 createCust no longer fails when an account number is not a number.
 //                 The next free number comes from bookingNextFreeKontonr(), which only reads four-digit numeric kontonr.
+// 20261130 CL/MMR SST-913: A booking's item line keeps the booking's own discount, also none, so the account's group discount no longer makes the paid header and the line differ.
+//                 fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
 //
 
 
@@ -311,12 +313,17 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 #	$betalt=$r['sum']+$r['moms'];
 #	$korttype=$r['felt_1'];
 	$varesum=$varemoms=0;
-	$qtxt="select antal,pris,rabat,momssats from ordrelinjer where ordre_id='$saldi_id' and vare_id > 0";
+	$qtxt="select antal,pris,rabat,rabatart,momssats from ordrelinjer where ordre_id='$saldi_id' and vare_id > 0";
 	fwrite($log,__line__." $qtxt\n");
 	$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 	while($r=db_fetch_array($q)) {
-		$linjepris=$r['antal']*($r['pris']-$r['pris']*$r['rabat']/100);
-		fwrite($log,__line__." Svar : $linjepris=$r[antal]*($r[pris]-$r[pris]*$r[rabat]/100)\n");
+		// An 'amount' discount is kroner per unit, as levering() and bogfor() post it; any other is a percentage.
+		if ($r['rabatart'] == 'amount') {
+			$linjepris=$r['antal']*($r['pris']-$r['rabat']);
+		} else {
+			$linjepris=$r['antal']*($r['pris']-$r['pris']*$r['rabat']/100);
+		}
+		fwrite($log,__line__." Svar : $linjepris ($r[antal] x $r[pris], rabat $r[rabat] $r[rabatart])\n");
 		$linjemoms=$linjepris*$r['momssats']/100;
 		$varesum+=afrund($linjepris,3);
 		$varemoms+=afrund($linjemoms,3);
@@ -585,7 +592,9 @@ function CreateOrder($data){
     }
     $query = db_select("SELECT id FROM ordrer WHERE ordrenr = $ordrenr AND art LIKE 'D%'", __FILE__ . " linje " . __LINE__);
     $order_id = db_fetch_array($query)["id"];
-    opret_ordrelinje($order_id, $product["product_id"], $product["product_number"], $paidWeeks, $product["description"], $basePrice, $discount, '100', 'D', '', '1', '', '', '', $rabatart, '0', '', '', '', '', __LINE__, 25);
+    // The customer pays the order header (sum + moms) through Vibrant, so the item line must carry the booking's own discount.
+    // $kopi = '1' makes opret_ordrelinje() keep $discount/$rabatart as given, also 0, instead of the account's group discount (rabat table).
+    opret_ordrelinje($order_id, $product["product_id"], $product["product_number"], $paidWeeks, $product["description"], $basePrice, $discount, '100', 'D', '', '1', '', '', '', $rabatart, '1', '', '', '', '', __LINE__, 25);
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 2, 0, 0, 0, $order_id, '" . db_escape_string("Stand: " . $product["name"]) . "')", __FILE__ . " linje " . __LINE__);
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 3, 0, 0, 0, $order_id, 'Udlejning: Fra $data[fromDate] til $data[toDate]')", __FILE__ . " linje " . __LINE__);
     if($discountAmount > 0){
