@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-11-26--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-11-30--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -88,6 +88,9 @@
 // 20261125 CL/SZ db_escape_string(): $db_type 'mysql' escapes with mysqli_real_escape_string(), as #1199 does (MB-135).
 //                db_connect() opens a mysqli connection for it, and PHP 7 removed mysql_real_escape_string().
 // 20261126 CDX/NTR Allow bound SELECT parameters on the existing read path, preserving connection-encoded bytes.
+// 20261130 CDX/NTR Use MySQLi for database creation and existence checks with the legacy mysql driver setting.
+// 20261130 CDX/NTR Route the remaining legacy mysql helpers through MySQLi and preserve scalar field metadata.
+// 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -271,17 +274,19 @@ if (!function_exists('db_query_connection')) {
 
 if (!function_exists('db_error')) {
 	function db_error() {
-		if ($db_type=='mysqli') echo mysqli_error(). "\n";
-		else if ($db_type=='mysql') echo mysql_error(). "\n";
-		else  echo pg_last_error($connection). "\n";
+		global $db_type, $connection;
+		if ($db_type=='mysql' || $db_type=='mysqli') {
+			echo mysqli_error($connection). "\n";
+		} else {
+			echo pg_last_error($connection). "\n";
+		}
 	}
 }
 
 if (!function_exists('db_close')) {
 	function db_close($qtext) {
 		global $db_type;
-		if ($db_type=="mysql") mysql_close($qtext);
-		else if ($db_type=="mysqli") mysqli_close($qtext); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") mysqli_close($qtext);
 		else pg_close($qtext);
 	}
 }
@@ -661,28 +666,64 @@ if (!function_exists('db_fetch_array')) {
 
 
 if (!function_exists('db_field_name')) {
-	function db_field_name($a,$b) {
+	/**
+	 * Get a column name from a query result.
+	 *
+	 * @param mysqli_result|\PgSql\Result $result Query result containing the column.
+	 * @param int $fieldIndex Zero-based column index.
+	 * @return string|false Column name, or false when field metadata is unavailable.
+	 */
+	function db_field_name($result, $fieldIndex) {
 		global $db_type;
-		if ($db_type=="mysql") return mysql_field_name($a,$b);
-		else if ($db_type=="mysqli") return mysqli_fetch_field_direct($a,$b); #20190704
-		else return pg_field_name($a,$b);
+		if ($db_type=="mysql" || $db_type=="mysqli") {
+			$field = mysqli_fetch_field_direct($result, $fieldIndex);
+			return $field === false ? false : $field->name;
+		}
+		return pg_field_name($result, $fieldIndex);
 	}
 }
 
 if (!function_exists('db_field_type')) {
-	function db_field_type($a,$b) {
+	/**
+	 * Get a column type from a query result.
+	 *
+	 * @param mysqli_result|\PgSql\Result $result Query result containing the column.
+	 * @param int $fieldIndex Zero-based column index.
+	 * @return string|false Legacy MySQL type label or PostgreSQL type name, or false when metadata is unavailable.
+	 */
+	function db_field_type($result, $fieldIndex) {
 		global $db_type;
-		if ($db_type=="mysql") return mysql_field_type($a,$b);
-		else if ($db_type=="mysqli") return mysqli_fetch_field_direct($a,$b); #20190704
-		else return pg_field_type($a,$b);
+		if ($db_type=="mysql" || $db_type=="mysqli") {
+			$field = mysqli_fetch_field_direct($result, $fieldIndex);
+			if ($field === false) {
+				return false;
+			}
+			// Keep the labels returned by the original mysql_field_type() for API/export headers.
+			return match ($field->type) {
+				MYSQLI_TYPE_TINY, MYSQLI_TYPE_SHORT, MYSQLI_TYPE_LONG, MYSQLI_TYPE_LONGLONG, MYSQLI_TYPE_INT24, MYSQLI_TYPE_BIT => 'int',
+				MYSQLI_TYPE_FLOAT, MYSQLI_TYPE_DOUBLE, MYSQLI_TYPE_DECIMAL, MYSQLI_TYPE_NEWDECIMAL => 'real',
+				MYSQLI_TYPE_STRING, MYSQLI_TYPE_VAR_STRING => 'string',
+				MYSQLI_TYPE_TINY_BLOB, MYSQLI_TYPE_MEDIUM_BLOB, MYSQLI_TYPE_LONG_BLOB, MYSQLI_TYPE_BLOB => 'blob',
+				MYSQLI_TYPE_DATE, MYSQLI_TYPE_NEWDATE => 'date',
+				MYSQLI_TYPE_TIME => 'time',
+				MYSQLI_TYPE_DATETIME => 'datetime',
+				MYSQLI_TYPE_TIMESTAMP => 'timestamp',
+				MYSQLI_TYPE_YEAR => 'year',
+				MYSQLI_TYPE_NULL => 'null',
+				MYSQLI_TYPE_ENUM => 'enum',
+				MYSQLI_TYPE_SET => 'set',
+				MYSQLI_TYPE_GEOMETRY => 'geometry',
+				default => 'unknown',
+			};
+		}
+		return pg_field_type($result, $fieldIndex);
 	}
 }
 
 if (!function_exists('db_fetch_row')) {
 	function db_fetch_row($qtext) {
 		global $db_type;
-		if ($db_type=="mysql") return mysql_fetch_row($qtext);
-		else if ($db_type=="mysqli") return mysqli_fetch_row($qtext); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_fetch_row($qtext);
 		else return pg_fetch_row($qtext);
 	}
 }
@@ -690,8 +731,7 @@ if (!function_exists('db_fetch_row')) {
 if (!function_exists('db_num_rows')) {
 	function db_num_rows($qtext){
 		global $db_type;
-		if ($db_type=="mysql") return mysql_num_rows($qtext);
-		else if ($db_type=="mysqli") return mysqli_num_rows($qtext); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_num_rows($qtext);
 		else return pg_num_rows($qtext);
 	}
 }
@@ -699,8 +739,7 @@ if (!function_exists('db_num_rows')) {
 if (!function_exists('db_num_fields')) {
 	function db_num_fields($qtext) {
 		global $db_type;
-		if ($db_type=="mysql") return mysql_num_fields($qtext);
-		else if ($db_type=="mysqli") return mysqli_num_fields($qtext); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_num_fields($qtext);
 		else return pg_num_fields($qtext);
 	}
 }
@@ -779,11 +818,9 @@ if (!function_exists('db_escape_like_pattern')) {
 
 if (!function_exists('db_exists')) {
 	function db_exists($tmpDb) {
-		global$connection,$db,$db_type;
-		if ($db_type=="mysql") {
-			(mysql_select_db($tmpDb))?$db_exists=1:$db_exists=0;
-			mysql_select_db($db);
-		}	elseif ($db_type=="mysqli") { #20221106
+		global $db_type;
+		$tmpDb = db_escape_string($tmpDb);
+		if ($db_type=="mysql" || $db_type=="mysqli") {
 			$qtxt="SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = '$tmpDb'";
 			$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 			(db_fetch_array($q))?$db_exists=1:$db_exists=0;
@@ -862,8 +899,7 @@ if (!function_exists('db_create')) {
 		if ($db_type=="mysql" or $db_type=="mysqli") { #RG_mysqli
 			if ($db_encode=="UTF8") db_modify("CREATE DATABASE $db CHARACTER SET utf8mb4",__FILE__ . " linje " . __LINE__); #20261109 not the server default (MB-135)
 			else db_modify("CREATE DATABASE $db",__FILE__ . " linje " . __LINE__);
-			if ($db_type=="mysql") mysql_select_db($db);
-			else mysqli_select_db($connection,$db);
+			db_select_database($connection, $db);
 			if ($db_encode=="UTF8") db_modify("SET character_set_client = 'utf8mb4'",__FILE__ . " linje " . __LINE__); #20261109 match db_connect() (MB-135)
 			else db_modify("SET character_set_client = 'LATIN1'",__FILE__ . " linje " . __LINE__);
 		} else {
