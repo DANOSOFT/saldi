@@ -234,7 +234,7 @@
 //                Print hides the grid's search row, pager, filler row and undo column.
 //                Print targets classes, not the third column: Bilagstekst prints as wrapping text (kkPrintText()).
 //                The clip, position handle and line buttons are hidden in print instead of forced visible.
-//                The print view leaves the journal lock of the tab it was opened from alone (no token refresh, no unload beacon).
+//                The print view leaves the journal lock of the tab it was opened from alone (no tjek, no token refresh, no unload beacon).
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
 require_once __DIR__ . '/kassekladde_includes/invoiceReuse.php';
@@ -880,7 +880,8 @@ $returside = null;
 
 $visipop = if_isset($_GET, null, 'visipop');
 $udskriv = if_isset($_GET, null, 'udskriv');
-if ($tjek = if_isset($_GET, null, 'tjek')) {
+// The print view (udskriv) never takes or renews the journal lock
+if ($tjek = ($udskriv ? null : if_isset($_GET, null, 'tjek'))) {
 	$tidspkt = microtime();
 	list($a, $b) = explode(" ", $tidspkt);
 	$qtxt = "select bogfort,tidspkt,hvem from kladdeliste where (bogfort = '-' or bogfort = 'S') and id = $tjek";

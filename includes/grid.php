@@ -46,6 +46,7 @@ Regards:) 20260220 LOE
 // 20261130 CL/LH create_datagrid() takes 'printAll' in $grid_data, so a print view lists every row on one page.
 //                The print view ignores the saved search and renders no form, search row, sorting or pager (render_print_datagrid()).
 //                The user's saved search, page size, offset and sorting stay as they are.
+//                A print view also ignores clear_grid and menu requests and saves no search or scroll position.
 ######################### >>>>>>>EndNotice<<<<<<<<<<<<##############################
 include_once(__DIR__ . '/grid/text.php');
 
@@ -309,8 +310,12 @@ function create_datagrid($id, $grid_data) {
     global $bruger_id;
     global $db;
 
+    // A print view ('printAll') lists every row on one page, with no search and no controls. The search, page size,
+    // offset and sorting the user keeps for the screen are neither applied nor stored.
+    $printAll = !empty($grid_data['printAll']);
+
     // If clear_grid is requested for this grid, delete the user's datatable entry to reset everything
-    if (isset($_GET['clear_grid']) && $_GET['clear_grid'] === $id) {
+    if (!$printAll && isset($_GET['clear_grid']) && $_GET['clear_grid'] === $id) {
         db_modify("DELETE FROM datatables WHERE user_id = $bruger_id AND tabel_id='$id'", __FILE__ . " line " . __LINE__);
         // Redirect to the base URL without the clear_grid parameter
         $url = strtok($_SERVER['REQUEST_URI'], '?');
@@ -326,10 +331,6 @@ function create_datagrid($id, $grid_data) {
         return !$item["hidden"];
     });
 
-    // A print view ('printAll') lists every row on one page, with no search and no controls. The search, page size,
-    // offset and sorting the user keeps for the screen are neither applied nor stored.
-    $printAll = !empty($grid_data['printAll']);
-
     // Retrieve filters
     $filters = $grid_data["filters"];
     $searchId1 = if_isset($_GET, NULL, "search");
@@ -338,7 +339,7 @@ function create_datagrid($id, $grid_data) {
     list($columns_setup, $search_setup, $filter_setup) = fetch_grid_setup(
         $id,
         $columns_filtered,
-        if_isset($searchId2, array()),
+        $printAll ? array() : if_isset($searchId2, array()),
         $filters
     );
     $stored_column_setup = $columns_setup;
@@ -457,7 +458,7 @@ function create_datagrid($id, $grid_data) {
     $metaColumnHeaders = if_isset($grid_data, NULL,'metaColumnHeaders');
     $totalWidth = calculate_total_width($columns_updated);
     $menuData = if_isset($_GET, [], 'menu');
-    $menu = if_isset($menuData, "main", $id);// ['main', 'kolonner', 'filtre']
+    $menu = $printAll ? "main" : if_isset($menuData, "main", $id);// ['main', 'kolonner', 'filtre']; a print view only lists rows
 
     $rows = array();
     $query = "";
@@ -505,8 +506,10 @@ function create_datagrid($id, $grid_data) {
         // Render additional styles and scripts
         render_search_style();
         render_dropdown_style();
-        render_pagination_script($id);
-        render_sort_script($id);
+        if (!$printAll) {
+            render_pagination_script($id);
+            render_sort_script($id);
+        }
 
     } else if ($menu == "kolonner") {
         if ($_SERVER["REQUEST_METHOD"] == "POST") {
@@ -554,8 +557,10 @@ function create_datagrid($id, $grid_data) {
         render_move_script();
     }
  
-    // Render dropdown script for interactions
-    render_dropdown_script($id, $query);
+    // Render dropdown script for interactions; a print view has none, and must not save its scroll position
+    if (!$printAll) {
+        render_dropdown_script($id, $query);
+    }
 
     return $rows;
 }
