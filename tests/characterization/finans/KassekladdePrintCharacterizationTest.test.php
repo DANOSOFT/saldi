@@ -253,7 +253,8 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
             self::rows("UPDATE kladdeliste SET lock_token = 'tab-one' WHERE id = $1", [$kladdeId]);
         }
 
-        $html = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId(), 'udskriv=1'])['stdout'];
+        // tjek is the lock-taking parameter of the journal's own URL; the print view must ignore it too
+        $html = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId(), "udskriv=1&tjek=$kladdeId"])['stdout'];
         $this->assertStringContainsString('kassekladde-print-header', $html, 'the print view rendered');
         $this->assertStringNotContainsString('unlockKassekladdeBeacon', $html, 'closing the print tab must not release the lock');
         $row = self::one('SELECT hvem, tidspkt' . ($column !== null ? ', lock_token' : '') . ' FROM kladdeliste WHERE id = $1', [$kladdeId]);
@@ -265,5 +266,25 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
 
         $screen = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId()])['stdout'];
         $this->assertStringContainsString('unlockKassekladdeBeacon', $screen, 'the journal tab itself still releases its lock');
+    }
+
+    public function testAPrintRequestWithGridParametersStoresNothing(): void
+    {
+        $kladdeId = self::journal(12, 'V', 'Rotary crafted print');
+        // The grid id is kass_<user>_<journal>; read the user's part from another journal's grid
+        $other = self::journal(1, 'V', 'Rotary grid id');
+        $table = $this->page($other)->query("//table[starts-with(@id, 'datatable-kass_')]")->item(0);
+        $gridId = preg_replace('/_\d+$/', "_$kladdeId", substr($table->getAttribute('id'), strlen('datatable-')));
+
+        // First request for this journal's grid, so its setup row is created by the print request itself
+        $query = 'udskriv=1&' . http_build_query([
+            'search' => [$gridId => ['beskrivelse' => self::LONG_TEXT . ' 7']],
+            'menu' => [$gridId => 'kolonner'],
+        ]);
+        $printed = $this->page($kladdeId, $query);
+        $this->assertSame(12, self::gridRows($printed), 'the print view lists every line whatever the request carries');
+        $this->assertSame(0, $printed->query("//div[starts-with(@id, 'datatable-wrapper-kass_')]//form")->length, 'no column editor in the print view');
+
+        $this->assertSame(12, self::gridRows($this->page($kladdeId)), 'the screen is not filtered by a search sent to the print view');
     }
 }
