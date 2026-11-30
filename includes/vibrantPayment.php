@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -40,6 +40,8 @@
 // 20261111 CL/MMR SST-841 Codex final re-test (PR #969): the booking DELETE also runs through booking_query_quiet(); a failure rolls back and answers pending.
 // 20261111 CL/MMR SST-841 Codex round 19 (PR #969): a list or object as id or status counts as missing, so no PHP warning breaks the JSON answer.
 // 20261118 CL/MMR SST-841 Codex round 22: update_booking_payment() reads the request id and status once through ifset() (std_func.php).
+// 20261130 CL/MMR SST-841 Codex round 26: a failed invoice attempt that leaves its own transaction open or failed is rolled back.
+//                 The advisory unlock runs through booking_query_quiet(), so the lock is released and nothing is printed before the JSON answer.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -58,6 +60,25 @@ function booking_query_quiet($qtxt) {
 		error_log("SST-841 booking query failed: " . pg_last_error(db_query_connection(false)) . " | $qtxt");
 	}
 	return $result;
+}
+}
+
+if (!function_exists('booking_transaction_status')) {
+/**
+ * The transaction state of the request's PostgreSQL connection, so booking_invoice_once() can tell whether a failed
+ * invoice attempt left a transaction of its own behind.
+ *
+ * @return int|null  A PGSQL_TRANSACTION_* value, or null when there is no PostgreSQL connection to ask.
+ */
+function booking_transaction_status() {
+	if (!function_exists('db_query_connection') || !function_exists('pg_transaction_status')) {
+		return null;
+	}
+	$connection = db_query_connection(false);
+	if (!($connection instanceof \PgSql\Connection)) {
+		return null;
+	}
+	return pg_transaction_status($connection);
 }
 }
 
@@ -154,8 +175,8 @@ if (!function_exists('booking_invoice_once')) {
  *
  * @param int      $orderId  ordrer.id of the booking.
  * @param callable $invoice  Invoices and mails the order; returns the order id on success (fakturer_ordre()).
- * An error thrown by $invoice (also an undefined function) counts as a failed attempt and is logged; the lock is
- * released in every case.
+ * An error thrown by $invoice (also an undefined function) counts as a failed attempt and is logged; a transaction the
+ * failed attempt left open or failed is rolled back, and the lock is released in every case.
  *
  * @return bool  true when the order is invoiced (now or before), false when invoicing failed.
  */
@@ -174,6 +195,8 @@ function booking_invoice_once($orderId, $invoice) {
 		$order = db_fetch_array(db_select("SELECT fakturanr FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
 		$done = $order && !in_array(trim((string)$order['fakturanr']), array('', '0'), true);
 		if (!$done && $order) {
+			$stateBefore = booking_transaction_status();
+			$depthBefore = isset($GLOBALS['db_transaktion_depth']) ? $GLOBALS['db_transaktion_depth'] : 0;
 			try {
 				$done = (string)call_user_func($invoice, $orderId) === (string)$orderId;
 			} catch (Throwable $e) {
@@ -182,10 +205,19 @@ function booking_invoice_once($orderId, $invoice) {
 				error_log("booking_invoice_once: invoicing order $orderId failed: " . $e->getMessage());
 				$done = false;
 			}
+			// A failed attempt can leave the transaction it opened (transaktion('begin') in fakturer_ordre()) open or
+			// failed. It is rolled back, so its partial writes are dropped and the unlock below and a later call get a
+			// usable connection. Only a transaction the attempt opened itself: the connection was idle before it.
+			if (!$done && $stateBefore !== null && $stateBefore === PGSQL_TRANSACTION_IDLE
+				&& in_array(booking_transaction_status(), array(PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR), true)) {
+				booking_query_quiet("ROLLBACK");
+				$GLOBALS['db_transaktion_depth'] = $depthBefore;
+			}
 		}
 	} finally {
-		// The lock is per database session, so it is released even when invoicing threw.
-		db_select("SELECT pg_advisory_unlock(841, $orderId)", __FILE__ . " linje " . __LINE__);
+		// The lock is per database session, so it is released even when invoicing threw. A failed unlock is logged
+		// (booking_query_quiet()) instead of printed into the JSON answer; the lock then ends with the connection.
+		booking_query_quiet("SELECT pg_advisory_unlock(841, $orderId)");
 	}
 	return $done;
 }

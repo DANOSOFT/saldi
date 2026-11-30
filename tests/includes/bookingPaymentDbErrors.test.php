@@ -17,6 +17,8 @@ use PHPUnit\Framework\TestCase;
  * 20261111 CL/MMR A failed booking DELETE answers pending without output (Codex final re-test on PR #969).
  * 20261111 CL/MMR Uses the harness' owned SQL fixture database (TestDatabase::sqlFixture()) instead of SALDI_CHAR_PG_DSN.
  * 20261118 CL/MMR Codex round 22: loads the real std_func.php, as update_booking_payment() now uses ifset().
+ * 20261130 CL/MMR Codex round 26: an invoice attempt that throws with its own transaction open or failed is rolled back,
+ *                 the lock is free for another session, nothing is printed and the retry invoices once.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -180,5 +182,48 @@ final class bookingPaymentDbErrors extends TestCase
             return $orderId;
         });
         $this->assertSame(['', ['status' => 'approved'], [8]], [$out, $answer, $invoiced], 'the retry invoices once');
+    }
+
+    /** @return array<string, array{string}> how the failed invoice attempt leaves its transaction */
+    public static function abandonedTransactions(): array
+    {
+        return ['left open' => ['open'], 'left failed' => ['failed']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('abandonedTransactions')]
+    public function testAnInvoiceThatThrowsInsideItsOwnTransactionIsRolledBackAndCanBeRetried(string $how): void
+    {
+        $main = $GLOBALS['connection'];
+        for ($i = 1; $i <= 2; $i++) {
+            [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], static function (int $orderId) use ($how) {
+                // as fakturer_ordre(): opens a transaction, writes, then fails before its commit
+                transaktion('begin');
+                pg_query($GLOBALS['connection'], "UPDATE ordrer SET fakturanr = 'partial' WHERE id = $orderId");
+                if ($how === 'failed') {
+                    @pg_query($GLOBALS['connection'], 'SELECT no_such_column FROM ordrer');
+                }
+                throw new RuntimeException('invoice step failed');
+            });
+            $this->assertSame('', $out, "nothing in front of the JSON answer (attempt $i)");
+            $this->assertSame(['status' => 'invoice_failed'], $answer);
+            $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), 'the attempt\'s transaction is rolled back');
+            $this->assertSame(0, (int)($GLOBALS['db_transaktion_depth'] ?? 0), 'the transaction bookkeeping is reset');
+            $this->assertSame('t', pg_fetch_result(pg_query($this->holder, 'SELECT pg_try_advisory_lock(841, 8)'), 0, 0), 'another session gets the order lock while this connection is still open');
+            pg_query($this->holder, 'SELECT pg_advisory_unlock(841, 8)');
+            $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 8 AND fakturanr = ''"), 'the partial write is dropped');
+            $this->assertSame(1, self::rows('SELECT count(*) FROM rentalperiod WHERE id = 3 AND expiry_time IS NULL'), 'the booking stays approved');
+        }
+        $this->assertStringContainsString('invoicing order 8 failed: invoice step failed', (string)file_get_contents($this->work . '/php.log'));
+
+        $invoiced = [];
+        $invoice = static function (int $orderId) use (&$invoiced) {
+            $invoiced[] = $orderId;
+            pg_query($GLOBALS['connection'], "UPDATE ordrer SET fakturanr = '1001' WHERE id = $orderId");
+            return $orderId;
+        };
+        [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], $invoice);
+        $this->assertSame(['', ['status' => 'approved'], [8]], [$out, $answer, $invoiced], 'the retry invoices once');
+        [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], $invoice);
+        $this->assertSame(['', ['status' => 'approved'], [8]], [$out, $answer, $invoiced], 'a repeated call does not invoice again');
     }
 }
