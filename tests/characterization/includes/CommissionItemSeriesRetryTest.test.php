@@ -15,6 +15,7 @@
 // 20261130 CL/MMR SD-831 Review round 12: a last item with a line feed after its number, and a shop code with a multibyte letter, get exactly the next block.
 // 20261130 CL/MMR SD-831 Review round 13: with the tenant's SQL write log on, the logged inserts are whole statements that make the same rows again.
 // 20261130 CL/MMR SD-831 Review round 14: the logged statements are plain ASCII and make the same items from a session with another client encoding (LATIN9).
+// 20261130 CL/MMR SD-831 Review round 15: a last item renamed after it was read makes the copy do nothing and fail, and the next run makes the right block.
 
 declare(strict_types=1);
 
@@ -361,6 +362,40 @@ final class CommissionItemSeriesRetryTest extends TestCase
         $numbers = pg_fetch_all_columns(pg_query($this->connection, 'SELECT varenr FROM varer ORDER BY varenr'));
         self::assertCount(10003, $numbers);
         return $numbers;
+    }
+
+    /**
+     * Codex round 15: another writer renames the last item between the read and the insert (here: a line feed added,
+     * or the hyphen removed). The copy must make nothing and report it, never a block under the wrong numbers.
+     */
+    public function testALastItemRenamedAfterTheReadMakesNothing(): void
+    {
+        foreach (array("kbab-4999\n" => 'kbab-5000', 'kbab4999' => null) as $renamed => $firstAfter) {
+            pg_query($this->connection, 'DELETE FROM varer');
+            pg_query($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
+                ('kbab-4999', 1, 'Brugt', 0, 'Stand 9')");
+            $read = pg_fetch_assoc(pg_query($this->connection, "SELECT id, varenr, md5(varenr) AS fingerprint FROM varer"));
+            pg_query_params($this->connection, 'UPDATE varer SET varenr = $1 WHERE id = $2', array($renamed, $read['id']));
+
+            $GLOBALS['commissionItemSeriesFailed'] = false;
+            ob_start();
+            $created = commissionItemSeriesCopy('kb', (int)$read['id'], 4999, $read['varenr'], $read['fingerprint'], 9999);
+            ob_end_clean();
+            self::assertSame(0, $created, $renamed);
+            self::assertTrue($GLOBALS['commissionItemSeriesFailed'], $renamed);
+            self::assertSame('1', pg_fetch_assoc(pg_query($this->connection, 'SELECT count(*) AS n FROM varer'))['n'], $renamed);
+
+            // The next run reads the item as it is now
+            $created = $this->runForDebitors();
+            if ($firstAfter === null) {
+                // «ab4» has a digit, so kbab4999 is not a series item any more: nothing is made
+                self::assertSame(0, $created, $renamed);
+            } else {
+                self::assertSame(5000, $created, $renamed);
+                $r = pg_fetch_assoc(pg_query($this->connection, "SELECT min(varenr) AS first, max(varenr) AS last, count(*) AS n FROM varer WHERE varenr ~ '^kbab-[0-9]{4}$'"));
+                self::assertSame(array('first' => $firstAfter, 'last' => 'kbab-9999', 'n' => '5000'), $r, $renamed);
+            }
+        }
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */

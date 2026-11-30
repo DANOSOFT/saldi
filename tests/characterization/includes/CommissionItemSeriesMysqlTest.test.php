@@ -15,6 +15,7 @@
 // 20261130 CL/MMR SD-831 Review round 12: a last item with a line feed after its number, and a shop code with a multibyte letter, get exactly the next block.
 // 20261130 CL/MMR SD-831 Review round 13: with the tenant's SQL write log on, the logged inserts are whole statements that make the same rows again.
 // 20261130 CL/MMR SD-831 Review round 14: the logged statements are plain ASCII and make the same items from a session with another character set (latin1).
+// 20261130 CL/MMR SD-831 Review round 15: a last item renamed after it was read makes the copy do nothing and fail, and the next run makes the right block.
 
 declare(strict_types=1);
 
@@ -351,6 +352,36 @@ final class CommissionItemSeriesMysqlTest extends TestCase
         }
         self::assertCount(10003, $numbers);
         return $numbers;
+    }
+
+    /**
+     * Codex round 15: another writer renames the last item between the read and the insert (here: a line feed added).
+     * The copy must make nothing and report it, never a block under the wrong numbers.
+     */
+    public function testALastItemRenamedAfterTheReadMakesNothing(): void
+    {
+        foreach (array('mysqli', 'mysql') as $dbType) {
+            $GLOBALS['db_type'] = $dbType;
+            $GLOBALS['connection'] = $this->caller;
+            $this->observer->query('DELETE FROM varer');
+            $this->observer->query("INSERT INTO varer (varenr, beholdning, beskrivelse, trademark) VALUES ('kbab-4999', 1, 'Brugt', 'Stand 9')");
+            $read = $this->observer->query('SELECT id, varenr, MD5(varenr) FROM varer')->fetch_row();
+            $this->observer->query("UPDATE varer SET varenr = CONCAT(varenr, '\n') WHERE id = " . (int)$read[0]);
+
+            $GLOBALS['commissionItemSeriesFailed'] = false;
+            ob_start();
+            $created = commissionItemSeriesCopy('kb', (int)$read[0], 4999, $read[1], $read[2], 9999);
+            ob_end_clean();
+            self::assertSame(0, $created, $dbType);
+            self::assertTrue($GLOBALS['commissionItemSeriesFailed'], $dbType);
+            self::assertSame('1', (string)$this->observer->query('SELECT COUNT(*) FROM varer')->fetch_row()[0], $dbType);
+
+            // The next run reads the item as it is now and makes kbab-5000..9999
+            self::assertSame(5000, $this->runOn($this->caller), $dbType);
+            // Not the renamed last item itself: REGEXP's $ also matches before its line feed
+            $row = $this->observer->query("SELECT MIN(varenr), MAX(varenr), COUNT(*) FROM varer WHERE varenr REGEXP '^kbab-[0-9]{4}$' AND id <> " . (int)$read[0])->fetch_row();
+            self::assertSame(array('kbab-5000', 'kbab-9999', '5000'), array_map('strval', $row), $dbType);
+        }
     }
 
     public function testTheTransactionStateComesFromTheServer(): void

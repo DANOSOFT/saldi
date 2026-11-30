@@ -28,6 +28,7 @@ $allowed = [
 	'CommissionItemSeriesMysqlTest::testAShopCodeWithAHyphenGetsItsBlock',
 	'CommissionItemSeriesMysqlTest::testTheNewNumbersUseTheShopCodeAsTheSeriesReadsIt',
 	'CommissionItemSeriesMysqlTest::testTheWriteLogHoldsWholeStatementsThatMakeTheSameItems',
+	'CommissionItemSeriesMysqlTest::testALastItemRenamedAfterTheReadMakesNothing',
 ];
 
 $file = $argv[1] ?? '';

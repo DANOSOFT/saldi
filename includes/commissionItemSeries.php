@@ -47,6 +47,8 @@
 // 20261130 CL/MMR SD-831 Review round 13: the same bytes go into the statement as a hex literal instead of a bound parameter, so the tenant's SQL write log (.ht_modify.log) has the whole statement.
 // 20261130 CL/MMR SD-831 Review round 14: the shop code is cut from the last item's varenr in the statement again, now without the line feed PHP's $ allows after the number.
 //                 Only numbers go into the SQL, so the logged statement gives the same items whatever character set a later session uses.
+// 20261130 CL/MMR SD-831 Review round 15: the insert only copies the last item while its varenr is still the one that was read (md5 from the same read), so a rename in between makes nothing.
+//                 That counts as a failure, and the next card load reads the series again. The copy is its own function, commissionItemSeriesCopy().
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -249,13 +251,16 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$topNo = 0;
 		$topId = 0;
 		$topItemNo = '';
-		$q = db_select("select id, varenr from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__);
+		$topFingerprint = '';
+		// md5 is taken by the database in the same read, so the copy can check that the last item is still this text
+		$q = db_select("select id, varenr, md5(varenr) as fingerprint from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$itemNo = (string)$r['varenr'];
 			if (preg_match('/^' . $prefix . '([^0-9]{3})([1-9][0-9]{0,8})$/i', $itemNo, $m) && (int)$m[2] > $topNo) {
 				$topNo = (int)$m[2];
 				$topId = (int)$r['id'];
 				$topItemNo = $itemNo;
+				$topFingerprint = strtolower((string)$r['fingerprint']);
 			}
 		}
 		if (!$topId) {
@@ -268,8 +273,34 @@ if (!function_exists('commissionItemSeriesFill')) {
 		if (!commissionItemSeriesInReach($topNo, $accountNo)) {
 			return 0;
 		}
+		return commissionItemSeriesCopy($prefix, $topId, $topNo, $topItemNo, $topFingerprint, commissionItemSeriesLastNo($topNo, $accountNo));
+	}
+}
+
+if (!function_exists('commissionItemSeriesCopy')) {
+	/**
+	 * Create kb/kn + shop code + topNo + 1 .. $lastNo as copies of the series' last item, in one statement.
+	 *
+	 * @param string $prefix      'kb' or 'kn'.
+	 * @param int    $topId       varer.id of the series' last item.
+	 * @param int    $topNo       Its number (e.g. 4999).
+	 * @param string $topItemNo   Its varenr as it was read (kb/kn + 3-character shop code + number, maybe a line feed).
+	 * @param string $fingerprint md5(varenr) from the same read; nothing is copied when the item has been renamed since.
+	 * @param int    $lastNo      The last number to create (commissionItemSeriesLastNo()).
+	 * @return int Number of items created; 0 with $GLOBALS['commissionItemSeriesFailed'] set when the statement failed or
+	 *             the last item has changed since it was read (the next run reads the series again).
+	 */
+	function commissionItemSeriesCopy($prefix, $topId, $topNo, $topItemNo, $fingerprint, $lastNo) {
+		$topId = (int)$topId;
+		$topNo = (int)$topNo;
+		if (($prefix !== 'kb' && $prefix !== 'kn') || !preg_match('/^[0-9a-f]{32}$/', (string)$fingerprint)) {
+			$GLOBALS['commissionItemSeriesFailed'] = true;
+			return 0;
+		}
 		$template = db_fetch_array(db_select("select * from varer where id = '$topId'", __FILE__ . " linje " . __LINE__));
 		if (!$template) {
+			// Deleted since it was read: the next run reads the series again
+			$GLOBALS['commissionItemSeriesFailed'] = true;
 			return 0;
 		}
 		// Per-item data that must not be copied to the other customers' items; varenr and beholdning are set below.
@@ -285,8 +316,7 @@ if (!function_exists('commissionItemSeriesFill')) {
 		// The other columns are copied from the last item in the database, so the text keeps its bytes (LATIN9 too).
 		$columnList = 'varenr, beholdning' . ($columns ? ', ' . implode(', ', $columns) : '');
 		$copiedColumns = $columns ? ', t.' . implode(', t.', $columns) : '';
-		$lastNo = commissionItemSeriesLastNo($topNo, $accountNo);
-		$count = $lastNo - $topNo;
+		$count = (int)$lastNo - $topNo;
 		if ($count < 1 || $count > 99999) {
 			// Never more than three blocks (COMMISSION_ITEM_SERIES_MAX_JUMP); the number table below has 100000 rows
 			return 0;
@@ -305,7 +335,7 @@ if (!function_exists('commissionItemSeriesFill')) {
 		// and gives the same items when the SQL write log (.ht_modify.log) is run again, in any character set.
 		$codeLength = "char_length(t.varenr) - " . (2 + strlen((string)$topNo) + (substr($topItemNo, -1) === "\n" ? 1 : 0));
 		$qtxt = "insert into varer ($columnList) select concat('$prefix', substring(t.varenr, 3, $codeLength), n.nr), 0$copiedColumns "
-			. "from varer t, $numbers where t.id = '$topId'";
+			. "from varer t, $numbers where t.id = '$topId' and md5(t.varenr) = '$fingerprint'";
 		try {
 			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
 		} catch (mysqli_sql_exception $e) {
@@ -313,8 +343,9 @@ if (!function_exists('commissionItemSeriesFill')) {
 			error_log('SD-831 kommission item series: ' . $e->getMessage());
 			$created = null;
 		}
-		if (!is_int($created)) {
-			// The statement changed nothing in varer, so the next run creates the whole block
+		if (!is_int($created) || $created === 0) {
+			// The statement changed nothing in varer (refused, or the last item was renamed after it was read), so the
+			// next run reads the series again and creates the whole block
 			$GLOBALS['commissionItemSeriesFailed'] = true;
 			return 0;
 		}
