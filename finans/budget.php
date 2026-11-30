@@ -51,6 +51,7 @@
 //                 Hjælp asks first when figures are not saved.
 //                 The arrow keys move the cursor in a field instead of the guide.
 //                 A refused fill keeps the typed month figures and shows its message in the page.
+//                 Gem and that page read the amounts with the same function, budgetRowAmounts().
 
 if (!isset($_POST['udfyld']) && isset($_POST['gem']) && !isset($_POST['kontoantal'], $_POST['maanedantal'])) {
 	http_response_code(400);
@@ -75,22 +76,43 @@ include("../includes/grid.php");
 
 include_once '../includes/oldDesign/header.php';
 
+/**
+ * The amounts Gem stores for one account row of the posted form. Gem and the redisplay after a refused fill both
+ * use this, so the total and the CSV file shown then match what the next Gem stores.
+ * A first month ending in «*» (fx «5000*») gives every month that amount. A comma in the last four characters,
+ * but not as the first of them, is a decimal comma (usdecimal()); otherwise the text is cast to float.
+ *
+ * @param mixed $row The posted amount[x] row: month number => typed text.
+ * @param int $maanedantal Number of months in the fiscal year.
+ * @return array<int, float> Month number (1..$maanedantal) => amount rounded to whole kroner.
+ */
+function budgetRowAmounts($row, $maanedantal) {
+	if (!is_array($row)) $row=array();
+	$amounts=array();
+	$setall=NULL;
+	for ($z=1;$z<=$maanedantal;$z++) {
+		$value=isset($row[$z]) ? $row[$z] : 0;
+		if ($z==1 && substr($value,-1)=='*') {
+			$setall=str_replace('*','',$value);
+		}
+		if ($setall || $setall=='0') $value=$setall;
+		$tmp=substr($value,-4);
+		if (strpos($tmp,",")) $value=usdecimal($value);
+		$amounts[$z]=round((float)$value, 0);
+	}
+	return $amounts;
+}
+
 if (!isset($_POST['udfyld']) && isset($_POST['gem'])) {
 	$kontoantal=$_POST['kontoantal'];
 	$maanedantal=$_POST['maanedantal'];
 	$kontonr=$_POST['kontonr'];
 	$amount=$_POST['amount'];
 	for ($x=1;$x<=$kontoantal;$x++) {
+		$rowAmounts=budgetRowAmounts(ifset($amount, [$x], array()), $maanedantal);
 		for ($z=1;$z<=$maanedantal;$z++) {
-			if (!isset($amount[$x][$z])) $amount[$x][$z]=0;
 			$b_id=(int) ifset($_POST, ['id',$x,$z], 0);
-			if ($z==1 && substr($amount[$x][$z],-1)=='*') {
-				$setall[$x]=str_replace('*','',$amount[$x][$z]);
-			} elseif($z==1) $setall[$x]=NULL;
-			if ($setall[$x] || $setall[$x]=='0') $amount[$x][$z]=$setall[$x];
-			$tmp=substr($amount[$x][$z],-4);
-			if(strpos($tmp,",")) $amount[$x][$z]=usdecimal($amount[$x][$z]);
-			$tal=round((float)ifset($amount, [$x,$z], 0), 0);
+			$tal=$rowAmounts[$z];
 			if ($b_id) {
 				db_modify("update budget set amount='$tal' where id='$b_id'",__FILE__ . " linje " . __LINE__);
 			} elseif ($tal) {
@@ -275,18 +297,26 @@ for ($x=1; $x<=$kontoantal; $x++) {
 		if (!$udfyld) $amount[$x][$b]=$r['amount'];
 	}
 }
-// Refused fill: the posted month figures replace the saved ones on screen. $amountShown keeps the text as typed
-// (fx «5000*»); $amount gets its value, read the same way as Gem does, for the total and the CSV file.
+// Refused fill: the posted month figures replace the saved ones on screen. $amountShown keeps the text exactly as
+// typed (fx «5000* » with its space, which Gem does not read as «*»). $amount gets what the next Gem would store
+// from this form, via budgetRowAmounts(), for the total and the CSV file.
 $amountShown=array();
 for ($x=1; $x<=$kontoantal; $x++) {
 	if (!isset($postedByKonto[$kontonr[$x]])) continue;
+	$formRow=array();
 	for ($z=1; $z<=$maanedantal; $z++) {
-		if (!isset($postedByKonto[$kontonr[$x]][$z]) || is_array($postedByKonto[$kontonr[$x]][$z])) continue;
-		$typed=trim((string) $postedByKonto[$kontonr[$x]][$z]);
-		$amountShown[$x][$z]=$typed;
-		$value=str_replace('*', '', $typed);
-		if (strpos(substr($value, -4), ',') !== false) $value=usdecimal($value);
-		$amount[$x][$z]=is_numeric($value) ? round((float) $value, 0) : 0;
+		if (isset($postedByKonto[$kontonr[$x]][$z]) && !is_array($postedByKonto[$kontonr[$x]][$z])) {
+			$amountShown[$x][$z]=(string) $postedByKonto[$kontonr[$x]][$z];
+			$formRow[$z]=$amountShown[$x][$z];
+		} else {
+			$formRow[$z]=ifset($amount, [$x,$z], 0);
+		}
+	}
+	try {
+		$amount[$x]=budgetRowAmounts($formRow, $maanedantal);
+	} catch (TypeError $e) {
+		// Text Gem cannot read either (fx «a,bc»): the fields still show it, the total counts it as 0.
+		for ($z=1; $z<=$maanedantal; $z++) $amount[$x][$z]=0;
 	}
 }
 
