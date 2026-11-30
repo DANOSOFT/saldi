@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/online.php --- ver 5.1.1 --- 2026-11-16---
+// --- includes/online.php --- ver 5.1.1 --- 2026-11-30---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -89,6 +89,7 @@
 // 20261113 CDX/NTR Merge translated session messages with role enforcement and error reporting.
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
 // 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
+// 20261130 CL/MMR MB-178 A page may set $permission_level_check (a Closure) that decides write once the company database is open and before any output.
 include_once(__DIR__ . '/stdFunc/cookie.php'); // 20261009 Sawaneh saldi_setcookie() on every page, also before login
 
 #include("../includes/connect.php"); #20211001
@@ -414,6 +415,12 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 	// enforcement to 'deny', this only records what would have been refused in audit_log.
 	// The helpers (perm_require_post_csrf, audit_log) are available on every page; the gate itself runs as before.
 	include_once(__DIR__ . "/permissions.php");
+	// MB-178 A page whose GET link writes only when stored data differs sets $permission_level_check to a Closure that
+	// returns true for a write. It runs here, with the company database open and before any output, so a refusal is a
+	// clean HTTP 403. Only a Closure counts, never a function name, which a request could not supply anyway.
+	if (isset($permission_level_check) && $permission_level_check instanceof Closure && $permission_level_check()) {
+		$permission_level = 'write';
+	}
 	if (!$webservice && !$nextver) {
 		perm_enforce_request(
 			isset($permission_key) ? (string) $permission_key : null,

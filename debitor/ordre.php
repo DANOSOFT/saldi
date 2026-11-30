@@ -211,6 +211,7 @@
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
 // 20261130 CL/MMR MB-178 The links that change an order by GET need write: vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost and godkendt=OK.
 //                 A link with konto_id that moves the order to another customer needs write too, also without fokus.
+//                 That check runs in online.php's permission gate (Codex round 1), so a refusal comes before any output.
 @session_start();
 $s_id = session_id();
 
@@ -244,6 +245,14 @@ $modulnr = 5;
 // delivery address, an item pick (vare_id) removes the discount line, tekst_id and tekst_sag_id add a text line (with
 // slet_tekst, tekst_id deletes a standard text), updateOrderCost recalculates the cost, and godkendt=OK saves a card payment.
 $ordreGetId = !empty($_GET['id']) || !empty($_GET['ordre_id']);
+// MB-178 konto_id with an order id and no fokus moves the order only when the customer differs (the case pages link to an
+// order with its own customer). online.php runs this check once the company database is open and before any output.
+if ($ordreGetId && !empty($_GET['konto_id']) && empty($_GET['fokus'])) {
+	$permission_level_check = function () {
+		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+		return orderGetMovesCustomer($_GET);
+	};
+}
 if ((!$ordreGetId && (!empty($_GET['konto_id']) || in_array((string) (isset($_GET['funktion']) ? $_GET['funktion'] : ''), array('opret_ordre', 'opret_ordre_kopi'), true)))
 	|| ($ordreGetId && !empty($_GET['konto_id']) && !empty($_GET['fokus']))
 	|| isset($_GET['vis_lev_addr']) || isset($_GET['vare_id']) || !empty($_GET['tekst_id']) || !empty($_GET['tekst_sag_id'])
@@ -874,11 +883,6 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 	if ($id) {
 		$r = db_fetch_array(db_select("select konto_id from ordrer where id='$id'", __FILE__ . " linje " . __LINE__));
 		if ($konto_id && $r['konto_id'] != $konto_id) {
-			// MB-178 Moving the order to another customer (a link with konto_id) needs write, also without fokus. The case
-			// pages link to an order with its own customer, which changes nothing, so the check is made here.
-			if (function_exists('perm_enforce_request')) {
-				perm_enforce_request(null, 'write', false, (int) $modulnr);
-			}
 			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='$kontonr',kundeordnr='$kundeordnr',";
 			$qtxt .= "firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',bynavn='$bynavn',";
 			$qtxt .= "land='$land',kontakt='$kontakt',lev_navn='$lev_navn',lev_addr1='$lev_addr1',";
