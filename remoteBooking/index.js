@@ -9,6 +9,7 @@
 //                 A start day without a free unit stops with a message instead of a JavaScript error.
 //                 A payment approved too late for a unit that is no longer free, or whose order could not be invoiced, shows a message instead of the order confirmation and mail.
 //                 A booking the server could not save (or any answer that is not a booking) shows its own message; only "unavailable" says the unit is taken.
+// 20261130 CL/MMR SST-1000 (review): the selected From/To dates are shown as the local day, the same day the booking request sends.
 const productsView = async (main, db) => {
     const products = await fetch(`api.php?getAllProducts&id=${encodeURIComponent(db)}`,{
         method: "GET",
@@ -283,9 +284,9 @@ const calendarView = async (main, product, weeks, price, db) => {
                 instance.setDate([startDate, endDate], true)
             }
 
-            // Format startDate and endDate to YYYY-MM-DD
-            startDate = startDate.toISOString().slice(0, 10)
-            if (endDate) endDate = endDate.toISOString().slice(0, 10)
+            // Format startDate and endDate to YYYY-MM-DD, as the local day that is booked (not the UTC day)
+            startDate = localDay(startDate)
+            if (endDate) endDate = localDay(endDate)
             document.querySelector('.from').innerHTML = `${startDate}`
             document.querySelector('.to').innerHTML = `${endDate}`
         }
