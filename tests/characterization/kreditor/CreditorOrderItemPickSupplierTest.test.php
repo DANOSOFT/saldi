@@ -9,6 +9,7 @@
 // 20261119 CL/MMR SST-1041 Codex round 6: the Enter-path message shows the typed number, not the SQL-escaped one.
 // 20261119 CL/MMR SST-1041 Review (CodeRabbit): the pick sends the supplier row id (vare_lev_id), not the number.
 // 20261119 CL/MMR SST-1041 Codex review round: the write check and the vare_id branch read the order id the same way; a non-numeric id is refused.
+// 20261130 CL/MMR MB-178 An item pick on an existing order needs write as well.
 namespace CreditorOrderItemPickFixture {
 
     final class Rec
@@ -289,7 +290,7 @@ namespace Saldi\Tests\CreditorOrderItemPick {
                 self::assertSame('write', $this->declaredLevel(array('id' => $odd, 'vare_id' => '887')), "id '$odd' is a new order for the vare_id branch, so it needs write");
             }
             self::assertSame('write', $this->declaredLevel(array('id' => array('1'), 'vare_id' => '887')), 'an array id is no order id');
-            self::assertNull($this->declaredLevel(array('id' => '169791', 'vare_id' => '887')), 'an existing order stays as before');
+            self::assertSame('write', $this->declaredLevel(array('id' => '169791', 'vare_id' => '887')), 'MB-178: a pick on an existing order adds a line, so it needs write too');
         }
 
         /**

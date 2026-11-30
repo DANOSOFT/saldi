@@ -209,6 +209,8 @@
 // 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
 // 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
+// 20261130 CL/MMR MB-178 The links that change an order by GET need write: vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost and godkendt=OK.
+//                 A link with konto_id that moves the order to another customer needs write too, also without fokus.
 @session_start();
 $s_id = session_id();
 
@@ -238,9 +240,14 @@ require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
 $modulnr = 5;
 // GET links that change data need write: konto_id without an order id (or funktion opret_ordre / opret_ordre_kopi) creates an
 // order, and konto_id with fokus (the account lookup) moves an existing order to that customer.
+// MB-178 So do these links, whichever way the order is found (id, ordre_id or kundeordnr): vis_lev_addr shows or hides the
+// delivery address, an item pick (vare_id) removes the discount line, tekst_id and tekst_sag_id add a text line (with
+// slet_tekst, tekst_id deletes a standard text), updateOrderCost recalculates the cost, and godkendt=OK saves a card payment.
 $ordreGetId = !empty($_GET['id']) || !empty($_GET['ordre_id']);
 if ((!$ordreGetId && (!empty($_GET['konto_id']) || in_array((string) (isset($_GET['funktion']) ? $_GET['funktion'] : ''), array('opret_ordre', 'opret_ordre_kopi'), true)))
-	|| ($ordreGetId && !empty($_GET['konto_id']) && !empty($_GET['fokus']))) {
+	|| ($ordreGetId && !empty($_GET['konto_id']) && !empty($_GET['fokus']))
+	|| isset($_GET['vis_lev_addr']) || isset($_GET['vare_id']) || !empty($_GET['tekst_id']) || !empty($_GET['tekst_sag_id'])
+	|| !empty($_GET['updateOrderCost']) || (isset($_GET['godkendt']) && $_GET['godkendt'] === 'OK')) {
 	$permission_level = 'write';
 }
 
@@ -867,6 +874,11 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 	if ($id) {
 		$r = db_fetch_array(db_select("select konto_id from ordrer where id='$id'", __FILE__ . " linje " . __LINE__));
 		if ($konto_id && $r['konto_id'] != $konto_id) {
+			// MB-178 Moving the order to another customer (a link with konto_id) needs write, also without fokus. The case
+			// pages link to an order with its own customer, which changes nothing, so the check is made here.
+			if (function_exists('perm_enforce_request')) {
+				perm_enforce_request(null, 'write', false, (int) $modulnr);
+			}
 			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='$kontonr',kundeordnr='$kundeordnr',";
 			$qtxt .= "firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',bynavn='$bynavn',";
 			$qtxt .= "land='$land',kontakt='$kontakt',lev_navn='$lev_navn',lev_addr1='$lev_addr1',";

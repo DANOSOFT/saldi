@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -109,6 +109,7 @@
 //                 Codex review round: the write check reads the order id as an integer like the vare_id branch.
 //                 An item pick with an id that is not a whole number (or not a string) is refused before the contact update and the item branch.
 //                 Review (Saul): a picked supplier row with price 0 gives 0 on the line, like the supplier lookup on the other paths.
+// 20261130 CL/MMR MB-178 An item pick (vare_id) on an existing order needs write, as it adds an order line by GET.
 @session_start();
 $s_id=session_id();
 
@@ -140,8 +141,9 @@ $modulnr=7;
 // A konto_id without an order id creates a purchase order from a GET link, so it needs write.
 // SST-1041 So does a vare_id without an order id: the item's supplier is looked up and the order created.
 // The order id is read as an integer, as the vare_id branch below reads it, so the check and the creation agree.
+// MB-178 An item pick on an existing order adds the item as an order line, so a vare_id needs write with or without an order id.
 $requestedOrderId = (isset($_GET['id']) && is_scalar($_GET['id'])) ? (int) $_GET['id'] : 0;
-if (!$requestedOrderId && (!empty($_GET['konto_id']) || !empty($_GET['vare_id']))) {
+if ((!$requestedOrderId && !empty($_GET['konto_id'])) || !empty($_GET['vare_id'])) {
 	$permission_level = 'write';
 }
 
