@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -239,6 +239,8 @@
 //                 Its two multi-line if bodies have braces.
 // 20261125 CL/MMR MB-86 (Codex round 4) opdater() takes the amount and the swap from journalAmountToSave(): an amount left as drawn keeps its exact value, whatever its sign.
 //                 A stored negative amount is still saved as its magnitude on swapped accounts, as before, so -999999999999.995 no longer blocks the save either.
+// 20261130 CL/MMR MB-86 (CodeRabbit) A refused save shows every Beløb as typed (journalAmountRedrawn()), so 0,006 over a stored 0.005 is not shown as 0,01 and kept as 0.005 on the retry.
+//                 An untouched stored amount past the column's range counts in the totals of that page again.
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
 require_once __DIR__ . '/kassekladde_includes/invoiceReuse.php';
@@ -3521,13 +3523,14 @@ if ($kladde_id) {
 			}
 			// 20260907 CL/LH  A rejected amount is shown as the operator typed it; usdecimal() would turn
 			// "1234.56" into 123456 and the field would come back as 123.456,00, which then passes validation.
-			# MB-86 also an amount refused because it rounds past what the column holds
-			if (journalAmountIsValid($row['amount'])) {
-				$amount[$x] = usdecimal($row['amount']);
-			} else {
-				$amount[$x] = 0;
-				$belobRaw[$x] = $row['amount'];
+			# MB-86 (CodeRabbit) every amount is shown as typed, see journalAmountRedrawn(): drawn with two decimals,
+			# 0,006 over a stored 0.005 came back as 0,01 and the retry kept 0.005
+			$kk_gemt_belob = null;
+			if (!journalAmountIsValid($row['amount']) && (int)$row['id'] > 0) {
+				$kk_gemt = db_fetch_array(db_select("select amount from kassekladde where id = '" . (int)$row['id'] . "' and kladde_id = '" . (int)$kladde_id . "'", __FILE__ . " linje " . __LINE__));
+				$kk_gemt_belob = $kk_gemt ? $kk_gemt['amount'] : null;
 			}
+			list($amount[$x], $belobRaw[$x]) = journalAmountRedrawn($row['amount'], $kk_gemt_belob);
 		} else {
 			$transdate[$x] = $row['transdate'];
 			$dato[$x] = dkdato($row['transdate']);

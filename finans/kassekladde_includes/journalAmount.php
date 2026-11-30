@@ -26,6 +26,8 @@
 // 20261125 CL/MMR MB-86 (Codex round 4) One rule for both signs: an amount left as drawn is never rounded or range checked, and its value is kept exactly.
 //                 journalAmountToSave() replaces journalAmountKept() and also decides the debit/credit swap.
 //                 A stored negative amount is still saved as its exact magnitude on swapped accounts, because bogfor.php only splits VAT on a positive amount.
+// 20261130 CL/MMR MB-86 (CodeRabbit) journalAmountRedrawn(): a refused save draws the Beløb field again with the text as typed, so 0,006 over a stored 0.005 is not lost on the retry.
+//                 A stored amount left as drawn counts in the page's totals also when it is past the column's range.
 //
 // usdecimal() itself is not changed: it is used all over Saldi, also where three decimals are wanted
 // (quantities, prices). Only the journal's save path rounds to øre.
@@ -139,6 +141,31 @@ function journalAmountToSave($typed, $storedAmount = null) {
 		return ((float)$tal < 0) ? array(ltrim($tal, '-'), true) : array($tal, false);
 	}
 	return array(abs(journalAmountFromInput($typed)), journalAmountIsNegative($typed));
+}
+
+/**
+ * How a refused save draws a line's Beløb field again, and the amount the page's totals count for the line.
+ *
+ * The field gets back the text exactly as it was staged, so the next Gem posts the same text and opdater() decides
+ * on what the user typed. Drawn with two decimals, 0,006 typed over a stored 0.005 came back as 0,01, the stored
+ * amount's own text, and the retry kept 0.005. An empty field is drawn from the amount, as on any page.
+ *
+ * The totals count a valid text as usdecimal() reads it, and a stored amount left as drawn as the stored amount
+ * (1.000.000.000.000,00 for a stored 999999999999.995 is valid only with it). Any other text counts as 0.
+ *
+ * @param string|null           $staged       The field's text as staged in tmpkassekl.
+ * @param string|int|float|null $storedAmount The line's amount in the database; only needed when the text is not
+ *                                            valid on its own, null for a new line.
+ * @return array{
+ *   0: float,        The amount the totals count.
+ *   1: string|null,  The text the field is drawn with, or null to draw it from the amount.
+ * }
+ */
+function journalAmountRedrawn($staged, $storedAmount = null) {
+	$text = trim((string)$staged) === '' ? null : (string)$staged;
+	if (journalAmountIsValid($staged)) return array((float)usdecimal($staged), $text);
+	if (journalAmountDrawn($storedAmount, $staged)) return array((float)trim((string)$storedAmount), $text);
+	return array(0.0, $text);
 }
 
 /**

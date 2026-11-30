@@ -19,6 +19,7 @@
 // 20261125 CL/MMR MB-86 (Codex round 2) The column's range limit and the typed sign that decides the debit/credit swap.
 // 20261125 CL/MMR MB-86 (Codex round 3) A stored amount at the limit, left as drawn, is not range checked and is kept.
 // 20261125 CL/MMR MB-86 (Codex round 4) One rule for both signs (journalAmountToSave()), tested at +-999999999999.995 through the decision opdater() makes.
+// 20261130 CL/MMR MB-86 (CodeRabbit) A refused save draws the Beløb field again as typed (journalAmountRedrawn()); the retry of an edited legacy amount saves the edit.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -257,6 +258,41 @@ final class JournalAmountTest extends TestCase
     public function testADescriptionChangeKeepsTheExactStoredAmountAtTheLimit(): void
     {
         $this->assertSame(array('999999999999.995', false, false), self::saveLine('999999999999.995', '1.000.000.000.000,00', 'Porto, rettet'));
+    }
+
+    public function testARefusedSaveShowsAnEditedLegacyAmountAsTypedAndTheRetrySavesTheEdit(): void
+    {
+        // The user types 0,006 over a stored 0.005 (shown 0,01), and another field of the save is refused.
+        list($counted, $shown) = journalAmountRedrawn('0,006', '0.005');
+        $this->assertSame('0,006', $shown);
+        $this->assertSame(0.006, $counted);
+        // Drawn with two decimals it was the stored amount's own text, and the retry kept 0.005.
+        $this->assertSame(array('0.005', true, false), self::saveLine('0.005', journalAmountShown('0.005')));
+        // The user corrects the refused field and saves again: the field posts what it was drawn with.
+        $this->assertSame(array(0.01, false, false), self::saveLine('0.005', $shown, 'Porto, rettet'));
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string|null, 2: float, 3: string|null}>
+     */
+    public static function redrawnAmounts(): array
+    {
+        return array(
+            'a valid amount keeps its text'                => array('100', null, 100.0, '100'),
+            'three decimals are counted as typed'          => array('-12,345', null, -12.345, '-12,345'),
+            'a refused text counts as 0'                   => array('1234.56', null, 0.0, '1234.56'),
+            'an empty field is drawn from the amount'      => array('', null, 0.0, null),
+            'past the range, typed on a new line'          => array('1.000.000.000.000,00', null, 0.0, '1.000.000.000.000,00'),
+            'past the range, typed over a stored amount'   => array('999.999.999.999,995', '999999999999.995', 0.0, '999.999.999.999,995'),
+            'a stored amount at the limit left as drawn'   => array('1.000.000.000.000,00', '999999999999.995', 999999999999.995, '1.000.000.000.000,00'),
+            'a negative one at the limit left as drawn'    => array('-1.000.000.000.000,00', '-999999999999.995', -999999999999.995, '-1.000.000.000.000,00'),
+        );
+    }
+
+    #[DataProvider('redrawnAmounts')]
+    public function testARefusedSaveDrawsTheFieldAsTypedAndCountsTheAmount(string $staged, ?string $stored, float $counted, ?string $shown): void
+    {
+        $this->assertSame(array($counted, $shown), journalAmountRedrawn($staged, $stored));
     }
 
     /**
