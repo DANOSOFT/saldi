@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -------------finans/budget.php ----------- ver 5.1.1 --- 2026.11.18 ---
+// -------------finans/budget.php ----------- ver 5.1.1 --- 2026.11.30 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,11 @@
 // 20261118 CL/MMR SST-1034 The Hjælp button now opens a guide to the page; before, it did nothing.
 //                 «Udfyld med sidste års tal» is explained and asks before it replaces figures.
 //                 The percent accepts a decimal comma.
+// 20261130 CL/MMR SST-1034 A percent that is not a number (fx «+ 10,5») stops the fill instead of filling with 0 %.
+//                 The fill question and hints keep their text on ISO-8859-1 accounts.
+//                 A «%s» typed into the hint translation can no longer stop the page.
+//                 Hjælp asks first when figures are not saved.
+//                 The arrow keys move the cursor in a field instead of the guide.
 
 if (!isset($_POST['udfyld']) && isset($_POST['gem']) && !isset($_POST['kontoantal'], $_POST['maanedantal'])) {
 	http_response_code(400);
@@ -100,9 +105,15 @@ $help_icon = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -
 $icon_budget = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="#ffffff"><path d="M560-440q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85t-85 35ZM280-320q-33 0-56.5-23.5T200-400v-320q0-33 23.5-56.5T280-800h560q33 0 56.5 23.5T920-720v320q0 33-23.5 56.5T840-320H280Zm80-80h400q0-33 23.5-56.5T840-480v-160q-33 0-56.5-23.5T760-720H360q0 33-23.5 56.5T280-640v160q33 0 56.5 23.5T360-400Zm440 240H120q-33 0-56.5-23.5T40-240v-440h80v440h680v80ZM280-400v-320 320Z"/></svg>';
 
 $udfyld=ifset($_POST, ['udfyld'], '');
-$procent=ifset($_POST, ['procent']);
+$procentInput=trim((string) ifset($_POST, ['procent'], ''));
 // Danish users type «10,5»: the comma is the decimal separator here, so 10,5 % stays 10,5 % (it became 10 before).
-$procent=(float) str_replace(',', '.', trim((string) $procent));
+// Anything else that is not a plain number (fx «+ 10,5») stops the fill: a (float) cast would make it 0 %.
+$procentValid=($procentInput === '' || preg_match('/^[+-]?[0-9]+([.,][0-9]+)?$/', $procentInput));
+$procent=$procentValid ? (float) str_replace(',', '.', $procentInput) : 0;
+if ($udfyld && !$procentValid) {
+	$udfyld='';
+	alert(findtekst('budget.fill.invalid_percent|Skriv procenten som et tal, fx 10 eller 10,5. Tallene er ikke ændret.', $sprog_id));
+}
 $plusminus=ifset($_POST, ['plusminus']);
 
 $query = db_select("select * from grupper where kodenr='$regnaar' and art='RA'",__FILE__ . " linje " . __LINE__);
@@ -328,18 +339,22 @@ print "<form name=budget action='budget.php?regnaar=$regnaar&returside=$retursid
 print "<button type='submit' name='gem' value='1' tabindex='-1' aria-hidden='true' style='position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;'></button>";
 print "<table width='100%' cellpadding='0' cellspacing='1px' border='0' valign='top'>";
 print "<thead>";
+// json_encode() and htmlspecialchars() need the page's encoding: an ISO-8859-1 account would otherwise get an empty question and tooltip.
+$htmlCharset = ($db_encode == 'UTF8') ? 'UTF-8' : 'ISO-8859-1';
 $fillHint = findtekst('budget.fill.hint|Henter sidste års bogførte tal for hver konto og måned og lægger procenten til (+) eller trækker den fra (-). Tallene i felterne bliver erstattet. Intet gemmes, før du trykker Gem.', $sprog_id);
-$fillConfirm = findtekst('budget.fill.confirm|Tallene i felterne bliver erstattet med sidste års tal. Konti uden tal sidste år bliver tomme, og når du trykker Gem, slettes deres gemte budget. Vil du fortsætte?', $sprog_id);
-print "<tr><td><br></td><td id='budget-fill' colspan=15 title=\"".htmlspecialchars($fillHint, ENT_QUOTES)."\">".findtekst(806, $sprog_id)." ";
+$fillConfirm = findtekst_utf8('budget.fill.confirm|Tallene i felterne bliver erstattet med sidste års tal. Konti uden tal sidste år bliver tomme, og når du trykker Gem, slettes deres gemte budget. Vil du fortsætte?', $sprog_id);
+$fillInvalidPercent = findtekst_utf8('budget.fill.invalid_percent|Skriv procenten som et tal, fx 10 eller 10,5. Tallene er ikke ændret.', $sprog_id);
+print "<tr><td><br></td><td id='budget-fill' colspan=15 title=\"".htmlspecialchars($fillHint, ENT_QUOTES, $htmlCharset)."\">".findtekst(806, $sprog_id)." ";
 print "<select class=\"inputbox\" NAME=\"plusminus\">";
 if ($plusminus) print "<option value=\"$plusminus\">$plusminus</option>";
 if ($plusminus != "+") print "<option value=\"+\">+</option>";
 if ($plusminus != "-") print "<option value=\"-\">-</option>";
 print "</select>";
-$procentShown = str_replace('.', ',', (string) $procent);
+// A rejected percent is shown as typed, so it can be corrected.
+$procentShown = $procentValid ? str_replace('.', ',', (string) $procent) : htmlspecialchars($procentInput, ENT_QUOTES, $htmlCharset);
 print " &nbsp;<input class=\"inputbox\" type=\"text\" style=\"text-align:right\" size=2 name=\"procent\" value=\"$procentShown\">% &nbsp;";
 // Ask before replacing figures, but only when a month field holds a figure (an empty budget has nothing to lose).
-print "<input class='button blue small' type=submit name=udfyld value=OK onclick=\"return budgetConfirmFill(this.form, ".htmlspecialchars(json_encode($fillConfirm), ENT_QUOTES).");\">";
+print "<input class='button blue small' type=submit name=udfyld value=OK onclick=\"return budgetConfirmFill(this.form, ".htmlspecialchars(json_encode($fillConfirm), ENT_QUOTES).", ".htmlspecialchars(json_encode($fillInvalidPercent), ENT_QUOTES).");\">";
 
 print "</td></tr>";
 print "<tr>";
@@ -394,11 +409,12 @@ for ($x=1; $x<=$kontoantal; $x++){
 				$tal=$amount[$x][$z];
 				$ultimo[$x]+=$tal;
 				if (!$tal) $tal="";
-				($z==1)?$title=sprintf(findtekst('budget.star.hint|Sæt * efter værdien for at få samme beløb i alle felter for konto %s', $sprog_id), $kontonr[$x]):$title=NULL;
+				// Plain replace, not sprintf(): an edited translation with two «%s» would stop the page.
+				($z==1)?$title=str_replace('%s', $kontonr[$x], findtekst('budget.star.hint|Sæt * efter værdien for at få samme beløb i alle felter for konto %s', $sprog_id)):$title=NULL;
 				// The guide's «*» step needs exactly one target: the first month field of the first account row.
 				$firstAmount = (!$firstAmountShown && $z==1) ? " id='budget-first-amount'" : '';
 				if ($firstAmount) $firstAmountShown = true;
-				print "<td title=\"".htmlspecialchars((string) $title, ENT_QUOTES)."\" align='right'><input$firstAmount type=\"text\" size=\"6\" style=\"text-align:right\" name=\"amount[$x][$z]\" value=\"$tal\"></td>";
+				print "<td title=\"".htmlspecialchars((string) $title, ENT_QUOTES, $htmlCharset)."\" align='right'><input$firstAmount type=\"text\" size=\"6\" style=\"text-align:right\" name=\"amount[$x][$z]\" value=\"$tal\"></td>";
 				$tmp=$id[$x][$z];
 				print "<input type = \"hidden\" name=\"id[$x][$z]\" value=\"$tmp\">"; 
 			}	else print "<td align=right>$tal<br></td>";
@@ -464,14 +480,53 @@ print "</form>\n";
 print "</div>";
 ?>
 <script>
-function budgetConfirmFill(form, question) {
+// The month fields show last year's figures that are not saved yet (the page is the result of «Udfyld»).
+var budgetFilled = <?php print $udfyld ? 'true' : 'false'; ?>;
+
+function budgetConfirmFill(form, question, invalidPercent) {
+	// Same rule as the server: empty, or a number with an optional sign and decimal comma or point.
+	if (!/^\s*([+-]?[0-9]+([.,][0-9]+)?)?\s*$/.test(form.procent.value)) {
+		window.alert(invalidPercent);
+		return false;
+	}
 	var fields = form.querySelectorAll("input[name^='amount[']");
 	for (var i = 0; i < fields.length; i++) {
-		if (fields[i].value.trim() !== '') {
+		// A regex, not trim(): trim() is missing in old Internet Explorer, and the form would then fill without asking.
+		if (/\S/.test(fields[i].value)) {
 			return window.confirm(question);
 		}
 	}
 	return true;
+}
+
+function budgetHasUnsaved(form) {
+	if (budgetFilled) return true;
+	var fields = form.querySelectorAll("input[name^='amount[']");
+	for (var i = 0; i < fields.length; i++) {
+		if (fields[i].value !== fields[i].defaultValue) return true;
+	}
+	return false;
+}
+
+if (document.addEventListener) {
+	// Hjælp restarts the guide by reloading the page, which drops figures that are not saved: ask first.
+	// Capture phase on the document, so this runs before the guide's own click handler on #tutorial-help.
+	document.addEventListener('click', function (event) {
+		var help = document.getElementById('tutorial-help');
+		if (!help || !help.contains(event.target)) return;
+		if (budgetHasUnsaved(document.forms.budget) && !window.confirm(<?php print json_encode(findtekst_utf8('budget.help.unsaved|Du har tal, der ikke er gemt. Hjælp genindlæser siden, og så går de tabt. Vil du fortsætte?', $sprog_id), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>)) {
+			event.stopPropagation();
+			event.preventDefault();
+		}
+	}, true);
+	// Left/Right arrow in a field moves the cursor; without this the guide's keydown handler on the document
+	// would also jump to the previous or next step.
+	document.forms.budget.addEventListener('keydown', function (event) {
+		var key = event.key || event.keyCode;
+		if ((key === 'ArrowLeft' || key === 'ArrowRight' || key === 37 || key === 39) && /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) {
+			event.stopPropagation();
+		}
+	});
 }
 </script>
 <?php
