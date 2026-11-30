@@ -25,6 +25,7 @@ $allowed = [
 	'CommissionItemSeriesMysqlTest::testASecondConnectionCannotCreateTheSameNumbers',
 	'CommissionItemSeriesMysqlTest::testTheTransactionStateComesFromTheServer',
 	'CommissionItemSeriesMysqlTest::testARefusedInsertCreatesNothingAndTheRetryFinishesTheBlock',
+	'CommissionItemSeriesMysqlTest::testAShopCodeWithAHyphenGetsItsBlock',
 ];
 
 $file = $argv[1] ?? '';

@@ -11,6 +11,7 @@
 //                 Also covered: a failure inside a caller's transaction (savepoint), and a phone number used as account number creates nothing.
 // 20261130 CL/MMR SD-831 Review round 6: a commit the database refuses (deferred constraint) is a failure, with no items counted or kept, and the retry finishes the block.
 // 20261130 CL/MMR SD-831 Review round 7: inside a caller's open transaction nothing is created, and a second connection's run then creates each number once.
+// 20261130 CL/MMR SD-831 Review round 11: a shop code with a hyphen, above lower plain-letter rows, still gets its block; the new numbers keep kb/kn in lower case.
 
 declare(strict_types=1);
 
@@ -240,6 +241,23 @@ final class CommissionItemSeriesRetryTest extends TestCase
             pg_query($a, "DROP SCHEMA IF EXISTS $schema CASCADE");
             pg_close($b);
         }
+    }
+
+    /** Codex round 11: any three-character shop code the series accepts, e.g. «ab-», above lower plain-letter rows. */
+    public function testAShopCodeWithAHyphenGetsItsBlock(): void
+    {
+        pg_query($this->connection, 'DELETE FROM varer');
+        pg_query($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
+            ('kbsil1200', 1, 'Lower series', 0, ''), ('knsil1200', 1, 'Lower series', 0, ''),
+            ('kbab-4999', 1, 'Brugt æøå', 0, 'Stand 9'), ('KNab-4999', 0, 'Ny', 0, '')");
+        self::assertSame(10000, $this->runForDebitors());
+        self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
+        $q = pg_query($this->connection, "SELECT count(*) AS n, min(varenr) AS first, max(varenr) AS last, count(DISTINCT varenr) AS d
+            FROM varer WHERE varenr LIKE 'kbab-%' AND varenr <> 'kbab-4999'");
+        self::assertSame(array('n' => '5000', 'first' => 'kbab-5000', 'last' => 'kbab-9999', 'd' => '5000'), pg_fetch_assoc($q));
+        $q = pg_query($this->connection, "SELECT count(*) AS n FROM varer WHERE varenr ~ '^knab-[0-9]+$'");
+        self::assertSame('5000', pg_fetch_assoc($q)['n']);
+        self::assertSame(0, $this->runForDebitors());
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */

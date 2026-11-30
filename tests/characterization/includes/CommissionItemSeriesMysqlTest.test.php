@@ -11,6 +11,7 @@
 // History:
 // 20261130 CL/MMR SD-831 Created. Review rounds 8 and 9 on PR #1139.
 // 20261130 CL/MMR SD-831 Review round 10: every case also with $db_type 'mysql' (db_query.php serves it with mysqli), and a refused insert (CHECK constraint) creates nothing.
+// 20261130 CL/MMR SD-831 Review round 11: a shop code with a hyphen, above lower plain-letter rows, gets its block with both $db_type values.
 
 declare(strict_types=1);
 
@@ -199,6 +200,26 @@ final class CommissionItemSeriesMysqlTest extends TestCase
             if ($this->caller === null) {
                 $this->caller = $this->connect($this->schema);
             }
+        }
+    }
+
+    /** Codex round 11: any three-character shop code the series accepts, e.g. «ab-», above lower plain-letter rows. */
+    public function testAShopCodeWithAHyphenGetsItsBlock(): void
+    {
+        foreach (array('mysqli', 'mysql') as $dbType) {
+            $GLOBALS['db_type'] = $dbType;
+            $this->observer->query('DELETE FROM varer');
+            $this->observer->query("INSERT INTO varer (varenr, beholdning, beskrivelse, trademark) VALUES
+                ('kbsil1200', 1, 'Lower series', ''), ('knsil1200', 1, 'Lower series', ''),
+                ('kbab-4999', 1, 'Brugt æøå', 'Stand 9'), ('KNab-4999', 0, 'Ny', '')");
+            self::assertSame(10000, $this->runOn($this->caller), $dbType);
+            self::assertFalse($GLOBALS['commissionItemSeriesFailed'], $dbType);
+            $row = $this->observer->query("SELECT COUNT(*), MIN(varenr), MAX(varenr), COUNT(DISTINCT varenr) FROM varer
+                WHERE varenr LIKE BINARY 'kbab-%' AND varenr <> 'kbab-4999'")->fetch_row();
+            self::assertSame(array('5000', 'kbab-5000', 'kbab-9999', '5000'), array_map('strval', $row), $dbType);
+            $row = $this->observer->query("SELECT COUNT(*) FROM varer WHERE varenr LIKE BINARY 'knab-%'")->fetch_row();
+            self::assertSame('5000', (string)$row[0], $dbType);
+            self::assertSame(0, $this->runOn($this->caller), $dbType);
         }
     }
 

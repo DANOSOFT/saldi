@@ -40,6 +40,8 @@
 // 20261130 CL/MMR SD-831 Review round 10: no temporary table (it needs its own privilege); the one insert ... select makes the numbers itself, as the missing numbers are always one range after the last item.
 //                 A refused write that mysqli throws as an exception is a failure like any other, and $db_type 'mysql' with a mysqli connection is asked like 'mysqli'.
 //                 The shop code must be three letters, so no escaping is needed (db_escape_string() fails with $db_type 'mysql').
+// 20261130 CL/MMR SD-831 Review round 11: any shop code the series accepts works again (e.g. with a hyphen).
+//                 The new item number is built in the statement from the last item's own varenr (kb/kn + its shop code + the number), so no text from the database is put into the SQL.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -241,19 +243,15 @@ if (!function_exists('commissionItemSeriesFill')) {
 		}
 		$topNo = 0;
 		$topId = 0;
-		$shopCode = '';
 		$q = db_select("select id, varenr from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$itemNo = (string)$r['varenr'];
 			if (preg_match('/^' . $prefix . '([^0-9]{3})([1-9][0-9]{0,8})$/i', $itemNo, $m) && (int)$m[2] > $topNo) {
 				$topNo = (int)$m[2];
 				$topId = (int)$r['id'];
-				$shopCode = $m[1];
 			}
 		}
-		if (!$topId || !preg_match('/^[a-z]{3}$/i', $shopCode)) {
-			// A shop code is three letters (e.g. sil); anything else is not a series this code extends. It also makes the
-			// code safe to put in the statement as it is (db_escape_string() cannot run with $db_type 'mysql' on PHP 7+).
+		if (!$topId) {
 			return 0;
 		}
 		if ($fromDebitors && !commissionItemSeriesInReach($topNo, $accountNo)) {
@@ -294,7 +292,10 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$number = "d1.d + 10 * d2.d + 100 * d3.d + 1000 * d4.d + 10000 * d5.d";
 		$numbers = "(select $number + " . ($topNo + 1) . " as nr from $digit d1, $digit d2, $digit d3, $digit d4, $digit d5 "
 			. "where $number < $count) n";
-		$qtxt = "insert into varer ($columnList) select concat('$prefix$shopCode', n.nr), 0$copiedColumns "
+		// kb/kn (a constant here) + the shop code taken from the last item's own varenr (characters 3 to 5, before its
+		// number) + the new number: no text from the database goes into the statement, and the code keeps its bytes.
+		$shopCodeSql = "substring(t.varenr, 3, char_length(t.varenr) - " . (2 + strlen((string)$topNo)) . ")";
+		$qtxt = "insert into varer ($columnList) select concat('$prefix', $shopCodeSql, n.nr), 0$copiedColumns "
 			. "from varer t, $numbers where t.id = '$topId'";
 		try {
 			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
