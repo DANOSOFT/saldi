@@ -42,10 +42,8 @@
 // 20261004 LOE Register automatic-save fallback rows with a stored-file hash.
 // 20261006 CL/SZ SD-717 (CodeRabbit) $brugernavn was escaped here and again by audit_log_write(), which double-escaped a name
 //             with an apostrophe (audit_log.brugernavn stored '' where the name had a single '). Kept raw; only escaped at the query below.
-// 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1 (the automatic readings) 'extract' does not read an archived document and answers archived: true.
-//                 'save' skips an archived document under the row lock (poolMetadataSave()).
-//                 The snapshot of an automatic reading is not stored once the document is archived (poolCaptureStore()).
-//                 The 'extract' and 'save' branches are the named handlers extractInvoiceActionExtract() and extractInvoiceActionSave().
+// 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1 (the automatic readings) 'extract' does not start on an archived document and answers archived: true.
+//                 A reading already under way when the document is archived finishes as before, so the document is complete if it is restored.
 //
 // Set JSON response header FIRST
 header('Content-Type: application/json');
@@ -181,23 +179,8 @@ function extractInvoiceMatchVendorUnsafe(array $identity) {
 }
 
 
-/**
- * Whether an automatic reading must leave this document alone because it is archived (SST-930).
- * "Opdatér alle" and the reading of documents that came by mail send activeOnly=1; the row's own scan icon does not.
- *
- * @param array<string, mixed>|false|null $metadata The document's pool_files row, if it has one.
- * @param bool $activeOnly Whether the request asked for active documents only.
- * @return bool True when the row is archived and only active documents were asked for.
- */
-function extractInvoiceSkipArchived($metadata, bool $activeOnly): bool {
-	return $activeOnly && is_array($metadata) && trim((string)($metadata['archived'] ?? '')) !== '';
-}
-
 // Get action and poolFile from POST
 $action = isset($_POST['action']) ? $_POST['action'] : '';
-// SST-930: the automatic readings ("Opdatér alle", the reading of documents that came by mail) only read and save a document
-// that is not archived. The row's own scan icon does not send it.
-$activeOnly = ($_POST['activeOnly'] ?? '') === '1';
 $poolFile = isset($_POST['poolFile']) ? $_POST['poolFile'] : '';
 
 if (!is_string($poolFile) || $poolFile === '') {
@@ -252,23 +235,34 @@ if (!file_exists($filePath)) {
 	}
 }
 
-// Action: extract - Call the invoice extraction API
 /**
- * Action 'extract': reads the document with the extraction API, stores its snapshot (SD-722) and answers what was read.
- * Named handler (SST-930); the body is the former inline branch.
+ * Ends an automatic reading (activeOnly=1) of an archived document before it starts (SST-930): answers archived: true.
+ * "Opdatér alle" and the reading of documents that came by mail send activeOnly=1; the row's own scan icon does not.
+ * Only the start is guarded. A reading already under way finishes its snapshot and save: stopping one of the two would leave a
+ * document that, once restored, has a snapshot but no fields, and "Opdatér alle" skips a document with a snapshot.
  *
- * @param string $poolFile   The document's file name in the pool folder.
- * @param string $filePath   Its path on disk.
- * @param bool   $activeOnly An automatic reading: an archived document is not read, and no snapshot is stored once it is archived.
- * @return never Answers the JSON and ends the request.
+ * @param string $poolFile The document's file name in the pool folder.
+ * @return void Returns when the document may be read.
  */
-function extractInvoiceActionExtract(string $poolFile, string $filePath, bool $activeOnly) {
-	$metadata = db_fetch_array(db_select("SELECT * FROM pool_files WHERE filename = '" . db_escape_string($poolFile) . "'", __FILE__ . ' line ' . __LINE__));
-	$metadataVersion = $metadata ? poolMetadataVersion($metadata) : null;
-	if (extractInvoiceSkipArchived($metadata, $activeOnly)) {
+function extractInvoiceRefuseArchived(string $poolFile) {
+	require_once __DIR__ . '/poolArchive.php';
+	$archived = db_fetch_array(db_select(
+		"SELECT id FROM pool_files WHERE filename = '" . db_escape_string($poolFile) . "' AND NOT (" . poolArchiveActiveSql() . ")",
+		__FILE__ . ' line ' . __LINE__
+	));
+	if ($archived) {
 		echo json_encode(['success' => false, 'archived' => true, 'error' => 'Arkiveret: ' . $poolFile], JSON_INVALID_UTF8_SUBSTITUTE);
 		exit;
 	}
+}
+if ($action === 'extract' && ($_POST['activeOnly'] ?? '') === '1') {
+	extractInvoiceRefuseArchived($poolFile);
+}
+
+// Action: extract - Call the invoice extraction API
+if ($action === 'extract') {
+	$metadata = db_fetch_array(db_select("SELECT * FROM pool_files WHERE filename = '" . db_escape_string($poolFile) . "'", __FILE__ . ' line ' . __LINE__));
+	$metadataVersion = $metadata ? poolMetadataVersion($metadata) : null;
 	// Check if file exists
 	if (!file_exists($filePath)) {
 		echo json_encode(['success' => false, 'error' => 'Fil ikke fundet: ' . $poolFile]);
@@ -297,7 +291,7 @@ function extractInvoiceActionExtract(string $poolFile, string $filePath, bool $a
 
 		// SD-722: what was read, kept before anything is saved or corrected. Never fails the extraction.
 		try {
-			poolCaptureStore($poolFile, $filePath, poolCaptureSnapshot($result, $GLOBALS['invoiceExtractionLastRaw'] ?? null, $vendorMatch), $GLOBALS['invoiceExtractionLastRaw'] ?? null, $activeOnly);
+			poolCaptureStore($poolFile, $filePath, poolCaptureSnapshot($result, $GLOBALS['invoiceExtractionLastRaw'] ?? null, $vendorMatch), $GLOBALS['invoiceExtractionLastRaw'] ?? null);
 		} catch (Throwable $e) {
 			error_log("extractInvoiceHandler capture snapshot for $poolFile failed: " . $e->getMessage());
 		}
@@ -325,22 +319,9 @@ function extractInvoiceActionExtract(string $poolFile, string $filePath, bool $a
 	}
 	exit;
 }
-if ($action === 'extract') {
-	extractInvoiceActionExtract($poolFile, $filePath, $activeOnly);
-}
 
 // Action: save - Save extracted data to the database
-/**
- * Action 'save': saves the read or corrected fields through poolMetadataSave() and, for a scan, the kreditor match.
- * Named handler (SST-930); the body is the former inline branch.
- *
- * @param string $poolFile   The document's file name in the pool folder.
- * @param string $filePath   Its path on disk.
- * @param bool   $activeOnly An automatic save that leaves an archived document alone.
- * @return never Answers the JSON and ends the request.
- */
-function extractInvoiceActionSave(string $poolFile, string $filePath, bool $activeOnly) {
-	global $db, $regnaar, $sprog_id;
+if ($action === 'save') {
 	$input = [];
 	foreach (['newSubject' => 'subject', 'newAccount' => 'account', 'newAmount' => 'amount',
 		'newDate' => 'file_date', 'newInvoiceNumber' => 'invoice_number',
@@ -369,7 +350,7 @@ function extractInvoiceActionSave(string $poolFile, string $filePath, bool $acti
 			}
 		}
 
-		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar, $activeOnly);
+		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar);
 
 		// Vendor identity is only (re)matched when the caller is one of the scanning paths
 		// (vendorScan=1); a plain metadata save/correction leaves the vendor_* columns
@@ -422,9 +403,6 @@ function extractInvoiceActionSave(string $poolFile, string $filePath, bool $acti
 		echo json_encode(['success' => false, 'error' => $message]);
 	}
 	exit;
-}
-if ($action === 'save') {
-	extractInvoiceActionSave($poolFile, $filePath, $activeOnly);
 }
 
 // Action: archive / restore - "Arkivér" / "Gendan". The file stays in the pool folder; only pool_files.archived changes.

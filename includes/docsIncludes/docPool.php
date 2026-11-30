@@ -232,7 +232,7 @@
 //                 "Opdatér alle" and the reading of new arrivals skip a document the other is reading or has read, so it is read once.
 // 20261130 CL/MMR SST-930 (CodeRabbit) The sync's in-window check inserts with the full sync's conflict clause (poolFolderSyncInsert()).
 //                 A row another writer added first no longer ends the request, and a failed insert leaves the folder unseen.
-//                 A fakturanr. "0" is saved and shown. A document archived while it waits or is read is neither read nor saved (activeOnly=1).
+//                 A fakturanr. "0" is saved and shown. A document archived since it was listed is not read (activeOnly=1).
 //                 "Opdatér alle" reads a document it left to the reading of new arrivals when that reading could not save it.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
@@ -4857,7 +4857,8 @@ window.poolReadDone = new Set();
 // when the pool is opened (SST-930). onProgress(processed, total) is called first and after each document.
 // Returns how many were saved and failed, and the total: the documents it read, without those skipped as above.
 // skipped lists those left out because the other reading was busy with them, for the caller to check again once that is over.
-// Both requests carry activeOnly=1: a document archived in the meantime is neither read nor saved (SST-930, CodeRabbit).
+// The extract carries activeOnly=1: a document archived since it was listed is not read (SST-930, CodeRabbit).
+// A reading already under way finishes, so a document archived meanwhile has its fields when it is restored.
 window.poolReadDocuments = async function(files, onProgress) {
 	const skipped = files.filter(function(file) { return poolReadBusy.has(file) && !poolReadDone.has(file); });
 	const queue = files.filter(function(file) { return !poolReadBusy.has(file) && !poolReadDone.has(file); });
@@ -4905,7 +4906,6 @@ window.poolReadDocuments = async function(files, onProgress) {
 						saveData.append('action', 'save');
 						saveData.append('poolFile', poolFile);
 						saveData.append('db', db);
-						saveData.append('activeOnly', '1');
 						if (extracted.amount !== null && extracted.amount !== undefined) saveData.append('newAmount', extracted.amount);
 						if (extracted.date) saveData.append('newDate', extracted.date);
 						if (extracted.vendor) saveData.append('newSubject', extracted.vendor);
@@ -4920,10 +4920,7 @@ window.poolReadDocuments = async function(files, onProgress) {
 						});
 						
 						const saveResult = await saveResponse.json();
-						if (saveResult.success && saveResult.archived) {
-							// Archived while it was read: nothing was saved (SST-930)
-							poolReadDone.add(poolFile);
-						} else if (saveResult.success) {
+						if (saveResult.success) {
 							successful++;
 							poolReadDone.add(poolFile);
 						} else {
