@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//---includes/orderFuncIncludes/accountLookup.php ---ver 5.1.1 ----2026-11-20 ---
+//---includes/orderFuncIncludes/accountLookup.php ---ver 5.1.1 ----2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,6 +33,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261120 CL/MJ SD-844 K31: at the till, where customers belong to Shopify, the create form posts to debitor/posCreateCustomer.php and the number is assigned there.
 //                The seller stays on the sale instead of landing on the order page, and a resent form creates one customer.
+// 20261130 CL/MJ SD-844 K31: «Kundenummer tildeles automatisk» is escaped in the tenant's charset, so a LATIN9 text keeps its æøå (Hugin).
 
 function kontoopslag($o_art, $sort, $fokus, $id, $kontonr, $firmanavn, $addr1, $addr2, $postnr, $bynavn, $land, $kontakt, $email, $cvrnr, $ean, $betalingsbet, $betalingsdage)
 {
@@ -377,7 +378,8 @@ HTML;
     if ($posShopifyCreate) {
         // the number comes from the shared Shopify allocator when the customer is saved
         $createAction = 'posCreateCustomer.php';
-        $kontonrField = htmlspecialchars(findtekst('pos.customer.create.number_auto|Kundenummer tildeles automatisk', $sprog_id));
+        global $charset;
+        $kontonrField = htmlspecialchars(findtekst('pos.customer.create.number_auto|Kundenummer tildeles automatisk', $sprog_id), ENT_QUOTES, $charset ?: 'UTF-8');
         $createToken = "<input type=\"hidden\" name=\"pos_create_token\" value=\"" . pos_customer_create_token() . "\">";
     }
 

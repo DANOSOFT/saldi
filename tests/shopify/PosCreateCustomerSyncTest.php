@@ -189,6 +189,37 @@ final class PosCreateCustomerSyncTest extends TestCase
             fn(array $r): string => (string)$this->sql('SELECT tlf FROM adresser WHERE id = $1', [$r['konto_id']])[0]['tlf'], $results));
     }
 
+    public function testAnEmailThatIsNotAnAddressCreatesNothing(): void
+    {
+        // The export sends the field's first e-mail, and Shopify refuses one that isn't an address, so the
+        // customer would park on the error list with every sale.
+        $refused = $this->steps(
+            ['create', $this->form(['email' => 'anna@']), $this->token()],
+            ['create', $this->form(['email' => 'anna.example.test']), $this->token()],
+            ['create', $this->form(['email' => 'anna @example.test']), $this->token()],
+            ['create', $this->form(['email' => 'nej; anna@example.test']), $this->token()],
+            ['create', $this->form(['email' => ' ; ']), $this->token()]
+        );
+
+        foreach ($refused as $result) {
+            self::assertSame('InvalidArgumentException', $result['error']);
+            self::assertSame(3, $result['code'], 'POS_CUSTOMER_CREATE_BAD_EMAIL');
+        }
+        self::assertSame([], $this->sql("SELECT id FROM adresser WHERE firmanavn LIKE 'SD844%'"));
+    }
+
+    public function testAnEmailTheExportCanSendIsKept(): void
+    {
+        [$one, $two] = $this->steps(
+            ['create', $this->form(['firmanavn' => 'SD844 Mail', 'email' => 'anna@example.test']), $this->token()],
+            // the export sends the first; a second address after it is kept as typed, as debitorkort.php keeps it
+            ['create', $this->form(['firmanavn' => 'SD844 To', 'email' => 'anna@example.test; bo@example.test']), $this->token()]
+        );
+
+        self::assertSame(['anna@example.test', 'anna@example.test; bo@example.test'], array_map(
+            fn(array $r): string => $this->sql('SELECT email FROM adresser WHERE id = $1', [$r['konto_id']])[0]['email'], [$one, $two]));
+    }
+
     public function testPaymentTermsTheFormDoesNotOfferCreateNothing(): void
     {
         // opdater_konto() puts the customer's betalingsbet into the sale's SQL unescaped, so only the

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/createCustomer.php --- ver 5.1.1 --- 2026.11.26 ---
+// --- debitor/pos_ordre_includes/createCustomer.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,7 @@
 // 20261126 CL/MJ SD-844 K31: only the form's payment terms are stored (opdater_konto() puts them into SQL unescaped), the group must be an active debtor group of the year, and text is cut in the tenant's encoding (Hugin, Saul).
 // 20261126 CL/MJ SD-844 K31: a debtor group stored as zero-padded text ('01') is found (Sol).
 // 20261126 CL/MJ SD-844 K31: text fields are stored without backslashes (injecttjek() in opdater_konto() could log the cashier out), and betalingsdage is kept within 0-999 (Hugin).
+// 20261130 CL/MJ SD-844 K31: an e-mail the Shopify export would send and Shopify would refuse (not an address) is refused here, as a bad phone is (Hugin, Saul).
 
 include_once(__DIR__ . "/../../includes/shopify/schema.php");
 
@@ -49,6 +50,9 @@ const POS_CUSTOMER_CREATE_TERMS = array('Kontant', 'Netto', 'Lb. md.', 'Forud');
 
 /** InvalidArgumentException code for a phone the Shopify export would drop (pos_create_customer()). */
 const POS_CUSTOMER_CREATE_BAD_PHONE = 2;
+
+/** InvalidArgumentException code for an e-mail that isn't an address (pos_create_customer()). */
+const POS_CUSTOMER_CREATE_BAD_EMAIL = 3;
 
 /** adresser column widths on a fresh install; a longer value is cut to fit rather than refused. */
 const POS_CUSTOMER_CREATE_WIDTHS = array('firmanavn' => 90, 'addr1' => 60, 'addr2' => 60, 'postnr' => 10, 'bynavn' => 60,
@@ -119,8 +123,9 @@ function pos_customer_create_token_issued($token) {
  *                                 email, phone, kontakt, cvrnr, ean, grp, betalingsbet, betalingsdage.
  * @param string $token The form's token from pos_customer_create_token().
  * @return array{konto_id: int, kontonr: string, created: bool}
- * @throws InvalidArgumentException for a missing name or group, or (code POS_CUSTOMER_CREATE_BAD_PHONE) a
- *                                  phone the Shopify export would drop
+ * @throws InvalidArgumentException for a missing name or group, (code POS_CUSTOMER_CREATE_BAD_PHONE) a
+ *                                  phone the Shopify export would drop, or (code POS_CUSTOMER_CREATE_BAD_EMAIL)
+ *                                  an e-mail that isn't an address
  * @throws UnexpectedValueException for a malformed token, or payment terms the form doesn't offer
  */
 function pos_create_customer(array $c, $token) {
@@ -158,6 +163,15 @@ function pos_create_customer(array $c, $token) {
 		if (shopify_customer_export_phone($fields['tlf'], '') === ''
 			|| shopify_customer_export_phone(mb_substr($fields['tlf'], 0, 50, 'UTF-8'), '') === '') {
 			throw new InvalidArgumentException('the phone cannot be sent to Shopify', POS_CUSTOMER_CREATE_BAD_PHONE);
+		}
+	}
+	if ($fields['email'] !== '') {
+		// The export sends the field's first e-mail (shopify_customer_emails()), and Shopify refuses one that isn't an
+		// address, so the customer would park on the error list with every sale. Checked here while the cashier can fix it.
+		require_once __DIR__ . '/../../includes/shopify/services/customers.php';
+		$first = shopify_customer_emails($fields['email'])[0] ?? '';
+		if (filter_var($first, FILTER_VALIDATE_EMAIL) === false) {
+			throw new InvalidArgumentException('the e-mail is not an address', POS_CUSTOMER_CREATE_BAD_EMAIL);
 		}
 	}
 	$fields['oprettet'] = date('Y-m-d');

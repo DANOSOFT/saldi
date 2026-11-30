@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/posCreateCustomer.php --- ver 5.1.1 --- 2026.11.26 ---
+// --- debitor/posCreateCustomer.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,7 @@
 // 20261126 CL/MJ SD-844 K31: a submitted form that creates nothing (expired, sale settled, Shopify no longer has the customers) tells the cashier, instead of returning to the sale without a word.
 // 20261126 CL/MJ SD-844 K31: the alert goes through jsString() (pos_customer_create_alert_script()), so a LATIN9 text with æøå is not blank.
 // 20261126 CL/MJ SD-844 K31: a phone the Shopify export would drop gets its own message.
+// 20261130 CL/MJ SD-844 K31: an e-mail that isn't an address gets its own message too.
 
 /**
  * Session/account context supplied by includes/online.php.
@@ -85,9 +86,13 @@ $message = '';
 try {
 	$customer = pos_create_customer($_POST, $_POST['pos_create_token'] ?? '');
 } catch (InvalidArgumentException $e) {
-	$message = $e->getCode() === POS_CUSTOMER_CREATE_BAD_PHONE
-		? findtekst('pos.customer.create.phone|Kunden blev ikke oprettet: telefonnummeret kan ikke bruges i Shopify. Skriv 8 cifre eller nummeret med landekode, fx +46 701234567.', $sprog_id)
-		: findtekst('pos.customer.create.incomplete|Kunden blev ikke oprettet: navn og gruppe skal udfyldes.', $sprog_id);
+	if ($e->getCode() === POS_CUSTOMER_CREATE_BAD_PHONE) {
+		$message = findtekst('pos.customer.create.phone|Kunden blev ikke oprettet: telefonnummeret kan ikke bruges i Shopify. Skriv 8 cifre eller nummeret med landekode, fx +46 701234567.', $sprog_id);
+	} elseif ($e->getCode() === POS_CUSTOMER_CREATE_BAD_EMAIL) {
+		$message = findtekst('pos.customer.create.email|Kunden blev ikke oprettet: e-mailadressen kan ikke bruges i Shopify. Ret den, eller lad feltet stå tomt.', $sprog_id);
+	} else {
+		$message = findtekst('pos.customer.create.incomplete|Kunden blev ikke oprettet: navn og gruppe skal udfyldes.', $sprog_id);
+	}
 } catch (Throwable $e) {
 	error_log("posCreateCustomer: " . $e->getMessage());
 	$message = findtekst('pos.customer.create.failed|Kunden kunne ikke oprettes. Prøv igen.', $sprog_id);
