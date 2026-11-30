@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------------finans/bogfor.php---------- ver 5.1.0 --- 2026-11-02 ---
+// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -77,6 +77,9 @@
 // 20261028 CL/LH MB-72: openpost() settles a payment naming several invoices ("A;B") only when they and the payment
 //                net to zero, and writes the payment row once instead of once per settled invoice.
 // 20261102 CL/ASR The old "+1000 postings for kr. 30,-" offer is not shown to accounts with a package from the self-service signup.
+// 20261130 CL/LH bogfor() refuses a journal with a line it would post dated outside the active fiscal year (first to last day), naming the voucher (postingFiscalYearBounds(), outsideFiscalYearMessage()).
+//                Saving a line in the journal already refuses such a date; a bank import let it through.
+//                The posting and simulation refusal alerts go through jsString(), so a text from a non-UTF8 database is not lost.
 
 
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
@@ -269,7 +272,7 @@ if ($_POST['bogfor'] || $_POST['simuler']) {
 			if ($postingError || $db_modify_fejl) {
 				transaktion('rollback');
 				$bogfor = false;
-				print "<BODY onLoad=\"javascript:alert('" . addslashes($postingError ?: "Bogfoering fejlede - databasen afviste transaktionen. Ingen posteringer er gemt.") . "')\">";
+				print "<script>alert(" . jsString(array($postingError ?: "Bogfoering fejlede - databasen afviste transaktionen. Ingen posteringer er gemt.")) . ");</script>";
 			} else {
 				transaktion('commit');
 				genberegn($regnaar);
@@ -283,7 +286,7 @@ if ($_POST['bogfor'] || $_POST['simuler']) {
 		if ($postingError || $db_modify_fejl) {
 			transaktion('rollback');
 			$simuler = false;
-			print "<script>alert(" . json_encode($postingError ?: 'Simulering fejlede. Ingen posteringer er gemt.') . ");</script>";
+			print "<script>alert(" . jsString(array($postingError ?: 'Simulering fejlede. Ingen posteringer er gemt.')) . ");</script>";
 		} else {
 			transaktion('commit');
 			if ($popup) {
@@ -765,6 +768,7 @@ function bogfor($kladde_id,$kladdenote,$simuler) {
 	// Refuse before anything is written: an unfinished row would otherwise be skipped and lost.
 	$unfinishedVouchers = unfinishedJournalVouchers($kladde_id);
 	if ($unfinishedVouchers) return unfinishedJournalMessage($unfinishedVouchers);
+	$yearBounds = postingFiscalYearBounds($regnaar); // checked on every row posted below; the caller rolls back on a refusal
 
 	$d_momsart=array(); $k_momsart=array();
 	if ($kladdenote) db_modify("update kladdeliste set kladdenote = '$kladdenote' where id = '$kladde_id'",__FILE__ . " linje " . __LINE__);
@@ -798,6 +802,9 @@ function bogfor($kladde_id,$kladdenote,$simuler) {
 			if (!isset ($valutakurs[$y])) $valutakurs[$y] = NULL;
 			if (!$valutakurs[$y]) $valutakurs[$y]=100;
 			$transdate[$y]=$row['transdate'];
+			if ($yearBounds && $transdate[$y] && ($transdate[$y] < $yearBounds[0] || $transdate[$y] > $yearBounds[1])) {
+				return outsideFiscalYearMessage($bilag[$y], $transdate[$y], $yearBounds);
+			}
 			$forfaldsdate[$y]=$row['forfaldsdate'];
 			$betal_id[$y]=$row['betal_id'];
 			if (!isset ($bilag[$y-1])) $bilag[$y-1] = NULL;
@@ -1308,6 +1315,39 @@ function unfinishedJournalMessage($vouchers) {
 	$txt.= ': ' . implode(', ', $vouchers) . '. ';
 	$txt.= findtekst('5441|Udfyld kontoen, eller slet linjen ved at skrive - i bilagsfeltet.', $sprog_id);
 	return $txt;
+}
+######################################################################################################################################
+/**
+ * First and last day of a fiscal year (grupper art RA), as Y-m-d.
+ *
+ * @param int|string $regnaar grupper.kodenr of the year.
+ * @return array{0: string, 1: string}|null null when the year is missing or its months/years are not set.
+ */
+function postingFiscalYearBounds($regnaar) {
+	$r = db_fetch_array(db_select("select box1, box2, box3, box4 from grupper where art = 'RA' and kodenr = '" . (int)$regnaar . "'", __FILE__ . " linje " . __LINE__));
+	if (!$r) return null;
+	$startMonth = (int)$r['box1'];
+	$startYear = (int)$r['box2'];
+	$endMonth = (int)$r['box3'];
+	$endYear = (int)$r['box4'];
+	if ($startMonth < 1 || $startMonth > 12 || $endMonth < 1 || $endMonth > 12 || !$startYear || !$endYear) return null;
+	return array(sprintf('%04d-%02d-01', $startYear, $startMonth), date('Y-m-t', mktime(0, 0, 0, $endMonth, 1, $endYear)));
+}
+/**
+ * Message refusing a posting with a row outside the active fiscal year. Print it through jsString().
+ *
+ * @param int|string $bilag Voucher number of the row.
+ * @param string $transdate The row's date, Y-m-d.
+ * @param array{0: string, 1: string} $bounds From postingFiscalYearBounds().
+ * @return string
+ */
+function outsideFiscalYearMessage($bilag, $transdate, $bounds) {
+	global $sprog_id;
+
+	return sprintf(
+		findtekst('journal.post.outside_fiscal_year|Kladden er ikke bogført. Bilag %s har datoen %s, som ligger uden for det aktive regnskabsår (%s - %s).', $sprog_id),
+		(int)$bilag, dkdato($transdate), dkdato($bounds[0]), dkdato($bounds[1])
+	);
 }
 ######################################################################################################################################
 
