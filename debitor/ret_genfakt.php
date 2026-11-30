@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ret_genfakt.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- debitor/ret_genfakt.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -45,6 +45,7 @@
 // 20261110 CL/SZ SST-879 Quoted the firmanavn key in the stamdata sync update; the bare constant was a fatal error on PHP 8 (white screen).
 //                The sync checkboxes are now read by form row ($x), not by found-order count ($y), so an order dropped from the list no longer shifts them onto the wrong order.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpRun() (no shell).
 print "<script>
 	function fokuser(that, fgcolor, bgcolor){
 	that.style.color = fgcolor;
@@ -342,24 +343,10 @@ if ($_GET['ordreliste']) {
 						if ($r['box8']) {
 							list($oiourl,$oiobruger,$oiokode)=explode(chr(9),$r['box8']);
 							if ($oiourl&&$oiobruger&&$oiokode) {
-								$fp=fopen("../temp/$db/oioftpscript1.$ordreliste[$x]","w");
-								if ($fp) {
-									fwrite ($fp, "set confirm-close no\nput $printfilnavn\nbye\n");
-								}
-								fclose($fp);
-								$fp=fopen("../temp/$db/oioftplog.$ordreliste[$x]","w");
-								fwrite ($fp, "cd ../temp/$db\n\r$exec_path/ncftp ftp://$oiobruger:$oiokode@$oiourl\n\r");
-								fclose($fp);
-								$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$oiobruger.":".$oiokode."@".$oiourl." < oioftpscript1.$ordreliste[$x] >> oioftplog.$ordreliste[$x]\n";
-#								echo "<br>A ".str_replace("\n","<br>",$kommando)."<br>";
-								system ($kommando);
+								require_once(__DIR__ . '/../includes/ncftpFunc.php');
+								ncftpRun($oiourl, $oiobruger, $oiokode, array("set confirm-close no", "put $printfilnavn", "bye"), "../temp/$db", "oioftplog.$ordreliste[$x]");
 								unlink("../temp/$db/$printfilnavn"); 
-								$fp=fopen("../temp/$db/oioftpscript2.$ordreliste[$x]","w");
-								if ($fp) fwrite ($fp, "set confirm-close no\nget $printfilnavn\nbye\n");
-								fclose($fp);
-								$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$oiobruger.":".$oiokode."@".$oiourl." < oioftpscript2.$ordreliste[$x] >> oioftplog.$ordreliste[$x]\n";
-#cho "<br>B ".str_replace("\n","<br>",$kommando)."<br>";
-								system ($kommando);
+								ncftpRun($oiourl, $oiobruger, $oiokode, array("set confirm-close no", "get $printfilnavn", "bye"), "../temp/$db", "oioftplog.$ordreliste[$x]", true);
 								if (file_exists("../temp/$db/$printfilnavn")) {
 									unlink("../temp/$db/$printfilnavn"); 
 #cho 'unlink(\"../temp/$db/$printfilnavn\")';

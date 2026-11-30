@@ -2,7 +2,7 @@
 @session_start();
 $s_id=session_id();
 
-// ---------debitor/oioubl_dok.php----ver 5.1.1---2026-11-13---------
+// ---------debitor/oioubl_dok.php----ver 5.1.1---2026-11-30---------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -31,6 +31,7 @@ $s_id=session_id();
 //
 #$testdok="Tester"; # Skal slettes naar test er faerdig
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpRun() (no shell).
 $css="../css/standard.css";
 
 #$form=array();
@@ -102,25 +103,12 @@ $r=db_fetch_array(db_select("select box8 from grupper where art = 'DIV' and kode
 if ($r['box8']) {
 	list($oiourl,$oiobruger,$oiokode)=explode(chr(9),$r['box8']);
 	if ($oiourl&&$oiobruger&&$oiokode) {
-		$fp=fopen("../temp/$db/oioftpscript.$bruger_id","w");
-		if ($fp) {
-			fwrite ($fp, "set confirm-close no\nput $printfilnavn\nbye\n");
-		}
-		fclose($fp);
-		$fp=fopen("../temp/$db/oioftplog","w");
-		fwrite ($fp, "cd ../temp/$db\n\r$exec_path/ncftp ftp://$oiobruger:$oiokode@$oiourl\n\rrm $printfilnavn\n\r");
-		fclose($fp);
-		$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$oiobruger.":".$oiokode."@".$oiourl." < oioftpscript.$bruger_id >> oioftplog\n";#rm ftpscript.$bruger_id";
-		system ($kommando);
-		$fp=fopen("../temp/$db/oioftpscript.$bruger_id","w");
-		if ($fp) {
-			fwrite ($fp, "get $printfilnavn\nbye\n");
-		}
-		fclose($fp);
-		$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$oiobruger.":".$oiokode."@".$oiourl." < oioftpscript.$bruger_id >> oioftplog\n";
-		system ($kommando);
+		require_once(__DIR__ . '/../includes/ncftpFunc.php');
+		// The XML file stays in temp, so "sent" also needs this request's put to have worked.
+		$sent = ncftpRun($oiourl, $oiobruger, $oiokode, array("set confirm-close no", "put $printfilnavn", "bye"), "../temp/$db", "oioftplog");
+		ncftpRun($oiourl, $oiobruger, $oiokode, array("get $printfilnavn", "bye"), "../temp/$db", "oioftplog", true);
 		$langt_filnavn="../temp/$db/".$printfilnavn;
-		if (file_exists($langt_filnavn)) {
+		if ($sent && file_exists($langt_filnavn)) {
 			$printfilnavn=db_escape_string($printfilnavn);
 			print "<BODY onLoad=\"javascript:alert('$printfilnavn er afsendt')\">";
 		} else {

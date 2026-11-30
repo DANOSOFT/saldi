@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- systemdata/settingsSection.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- systemdata/settingsSection.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -62,6 +62,7 @@
 //                 A row error no longer saves the page's fields (dry run, spec §7.3).
 // 20261108 CL/ASR css/saldi-theme.css linked as ?v=8, css/saldi-kit.css and css/unified-components.css as ?v=20261108: the page ground is Saldi's classic page colour #eeeef0, the panels and fields stay white (owner, 8 Nov 2026).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 settings_section_save(): an FTP field with a control character shows text 5211, also when it is only that character (secret) or otherwise equals the stored value.
 /**
  * Injected by ../includes/connect.php and ../includes/online.php, included below:
  * @var int    $sprog_id
@@ -442,14 +443,16 @@ function settings_section_save(string $sectionId, array $defs, array $post, bool
 		if (in_array($def['type'], array('action', 'info', 'link', 'mini'), true) || !isset($posted[$key]) || st_locked($def, null, trim((string) $posted[$key])) || !st_visible($def, $posted) || st_field_access($def) !== 'write') {
 			continue;
 		}
-		if ($def['type'] === 'secret' && trim($posted[$key]) === '') {
+		// An empty secret keeps the stored one; a control character alone is refused below (SST-1052).
+		if ($def['type'] === 'secret' && trim($posted[$key]) === '' && !st_refuses_control_chars($def, $posted[$key])) {
 			continue;
 		}
 		$res = st_posted_to_raw($def, $posted[$key], $posted);
 		$unchanged = (st_current_form_value($def) === trim($posted[$key]));
 		if ($res['error'] !== null) {
 			// A value that was already stored and is left untouched is not this user's error.
-			if (!$unchanged || (is_array($def['validate']) && $def['validate'][0] === 'requires')) {
+			// A control character is, even when the rest matches the stored value (SST-1052).
+			if (!$unchanged || (is_array($def['validate']) && $def['validate'][0] === 'requires') || st_refuses_control_chars($def, $posted[$key])) {
 				$errors[$key] = $res['error'];
 			}
 			continue;

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/std_func.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/std_func.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -126,6 +126,7 @@
 // 20261105 CL/MMR SD-807 tekstboks(), bokshjoerne() and infoboks() show the close button and tooltips in the user's language.
 //                 The texts are escaped in the page charset (findtekst() + $charset), so æøå also show correctly on a non-UTF8 database.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 ftptest() runs ncftp through ncftpRun() (no shell).
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
@@ -1608,7 +1609,7 @@ if (!function_exists('ftptest')) {
 		 *
 		 * This function performs a basic test of an FTP connection by:
 		 * 1. Creating a temporary test file on the server.
-		 * 2. Uploading the test file to the FTP server using the `ncftp` command-line tool.
+		 * 2. Uploading the test file to the FTP server with ncftp (ncftpRun(), no shell).
 		 * 3. Attempting to download the test file back from the FTP server.
 		 * If the file is successfully downloaded, it confirms that the FTP connection works.
 		 * If there is an issue with the connection, it will alert with an error message.
@@ -1621,26 +1622,18 @@ if (!function_exists('ftptest')) {
 		 */
 
 		global $db;
-		global $exec_path;
+		require_once(__DIR__ . '/ncftpFunc.php');
 		$fp = fopen("../temp/$db/test.txt", "w");
 		fwrite($fp, "Hej der\n");
 		fclose($fp);
-		$fp = fopen("../temp/$db/ftpscript1", "w");
-		fwrite($fp, "set confirm-close no\nput test.txt\nbye\n");
-		fclose($fp);
-		$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://" . $bruger . ":" . $kode . "@" . $server . " < ftpscript1 > ftp1.log ";
-		system($kommando);
+		ncftpRun($server, $bruger, $kode, array('set confirm-close no', 'put test.txt', 'bye'), "../temp/$db", 'ftp1.log');
 		unlink("../temp/$db/test.txt");
-		$fp = fopen("../temp/$db/ftpscript2", "w");
-		fwrite($fp, "set confirm-close no\nget test.txt\nbye\n");
-		fclose($fp);
-		$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://" . $bruger . ":" . $kode . "@" . $server . " < ftpscript2 > ftp2.log ";
-		system($kommando);
+		ncftpRun($server, $bruger, $kode, array('set confirm-close no', 'get test.txt', 'bye'), "../temp/$db", 'ftp2.log');
 		(file_exists("../temp/$db/test.txt")) ? $txt = "FTP tjek OK" : $txt = "Fejl i FTP oplysninger";
 		print "<BODY onLoad=\"JavaScript:alert('$txt')\">";
-		unlink("../temp/$db/test.txt");
-		unlink("../temp/$db/ftpscript1");
-		unlink("../temp/$db/ftpscript2");
+		if (file_exists("../temp/$db/test.txt")) {
+			unlink("../temp/$db/test.txt");
+		}
 	}
 }
 if (!function_exists('valutaopslag')) {
