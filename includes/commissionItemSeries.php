@@ -49,6 +49,7 @@
 //                 Only numbers go into the SQL, so the logged statement gives the same items whatever character set a later session uses.
 // 20261130 CL/MMR SD-831 Review round 15: the insert only copies the last item while its varenr is still the one that was read (md5 from the same read), so a rename in between makes nothing.
 //                 That counts as a failure, and the next card load reads the series again. The copy is its own function, commissionItemSeriesCopy().
+// 20261130 CL/MMR SD-831 Review round 16: numbers another writer (e.g. the item card) has saved in the range by the time the insert runs are skipped and left as they are, case-insensitively.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -334,8 +335,12 @@ if (!function_exists('commissionItemSeriesCopy')) {
 		// accepted one, a line feed. Only numbers go into the statement, so it needs no escaping, keeps the code's bytes
 		// and gives the same items when the SQL write log (.ht_modify.log) is run again, in any character set.
 		$codeLength = "char_length(t.varenr) - " . (2 + strlen((string)$topNo) + (substr($topItemNo, -1) === "\n" ? 1 : 0));
-		$qtxt = "insert into varer ($columnList) select concat('$prefix', substring(t.varenr, 3, $codeLength), n.nr), 0$copiedColumns "
-			. "from varer t, $numbers where t.id = '$topId' and md5(t.varenr) = '$fingerprint'";
+		$newItemNo = "concat('$prefix', substring(t.varenr, 3, $codeLength), n.nr)";
+		// Numbers saved by another writer (e.g. the item card) after the series was read are skipped and left as they are.
+		// The subquery is not correlated, so the database looks the numbers up in one set (no index on lower(varenr)).
+		$qtxt = "insert into varer ($columnList) select $newItemNo, 0$copiedColumns "
+			. "from varer t, $numbers where t.id = '$topId' and md5(t.varenr) = '$fingerprint' "
+			. "and lower($newItemNo) not in (select lower(v.varenr) from varer v where v.varenr is not null and lower(v.varenr) like '$prefix%')";
 		try {
 			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
 		} catch (mysqli_sql_exception $e) {

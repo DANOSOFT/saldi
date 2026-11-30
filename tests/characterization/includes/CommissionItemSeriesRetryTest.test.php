@@ -16,6 +16,7 @@
 // 20261130 CL/MMR SD-831 Review round 13: with the tenant's SQL write log on, the logged inserts are whole statements that make the same rows again.
 // 20261130 CL/MMR SD-831 Review round 14: the logged statements are plain ASCII and make the same items from a session with another client encoding (LATIN9).
 // 20261130 CL/MMR SD-831 Review round 15: a last item renamed after it was read makes the copy do nothing and fail, and the next run makes the right block.
+// 20261130 CL/MMR SD-831 Review round 16: numbers another writer saves in the range after the read are skipped and kept as that writer saved them.
 
 declare(strict_types=1);
 
@@ -396,6 +397,39 @@ final class CommissionItemSeriesRetryTest extends TestCase
                 self::assertSame(array('first' => $firstAfter, 'last' => 'kbab-9999', 'n' => '5000'), $r, $renamed);
             }
         }
+    }
+
+    /**
+     * Codex round 16: after the series is read, another writer (the item card) saves kbab-5250 and, in other letter
+     * case, KBAB-5251. The copy must skip both and leave them as they are: one item per number, case-insensitively.
+     */
+    public function testNumbersSavedByAnotherWriterAfterTheReadAreSkipped(): void
+    {
+        pg_query($this->connection, 'DELETE FROM varer');
+        pg_query($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
+            ('kbab-4999', 1, 'Brugt', 0, 'Stand 9')");
+        $read = pg_fetch_assoc(pg_query($this->connection, "SELECT id, varenr, md5(varenr) AS fingerprint FROM varer"));
+        // The other writer's items, committed before the copy runs (the temporary tables belong to this connection, so
+        // they are written here; the copy's read of the series is the one above)
+        pg_query($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris) VALUES
+            ('kbab-5250', 3, 'Saved on the item card', 10), ('KBAB-5251', 4, 'Saved in capitals', 11)");
+
+        $GLOBALS['commissionItemSeriesFailed'] = false;
+        ob_start();
+        $created = commissionItemSeriesCopy('kb', (int)$read['id'], 4999, $read['varenr'], $read['fingerprint'], 9999);
+        ob_end_clean();
+        self::assertSame(4998, $created);
+        self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
+        $r = pg_fetch_assoc(pg_query($this->connection, "SELECT count(*) AS n, count(DISTINCT lower(varenr)) AS d FROM varer"));
+        self::assertSame(array('n' => '5001', 'd' => '5001'), $r);
+        $kept = pg_fetch_all(pg_query($this->connection, "SELECT varenr, beholdning, beskrivelse FROM varer WHERE lower(varenr) IN ('kbab-5250', 'kbab-5251') ORDER BY varenr"));
+        self::assertSame(array(
+            array('varenr' => 'KBAB-5251', 'beholdning' => '4.000', 'beskrivelse' => 'Saved in capitals'),
+            array('varenr' => 'kbab-5250', 'beholdning' => '3.000', 'beskrivelse' => 'Saved on the item card'),
+        ), $kept);
+        $r = pg_fetch_assoc(pg_query($this->connection, "SELECT min(varenr) AS first, max(varenr) AS last FROM varer WHERE varenr ~ '^kbab-[0-9]{4}$' AND varenr <> 'kbab-4999'"));
+        self::assertSame(array('first' => 'kbab-5000', 'last' => 'kbab-9999'), $r);
+        self::assertSame(0, $this->runForDebitors());
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */

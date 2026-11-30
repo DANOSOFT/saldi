@@ -16,6 +16,7 @@
 // 20261130 CL/MMR SD-831 Review round 13: with the tenant's SQL write log on, the logged inserts are whole statements that make the same rows again.
 // 20261130 CL/MMR SD-831 Review round 14: the logged statements are plain ASCII and make the same items from a session with another character set (latin1).
 // 20261130 CL/MMR SD-831 Review round 15: a last item renamed after it was read makes the copy do nothing and fail, and the next run makes the right block.
+// 20261130 CL/MMR SD-831 Review round 16: numbers another writer saves in the range after the read are skipped and kept as that writer saved them.
 
 declare(strict_types=1);
 
@@ -381,6 +382,35 @@ final class CommissionItemSeriesMysqlTest extends TestCase
             // Not the renamed last item itself: REGEXP's $ also matches before its line feed
             $row = $this->observer->query("SELECT MIN(varenr), MAX(varenr), COUNT(*) FROM varer WHERE varenr REGEXP '^kbab-[0-9]{4}$' AND id <> " . (int)$read[0])->fetch_row();
             self::assertSame(array('kbab-5000', 'kbab-9999', '5000'), array_map('strval', $row), $dbType);
+        }
+    }
+
+    /**
+     * Codex round 16: after the series is read, another connection (the item card) saves kbab-5250 and, in other letter
+     * case, KBAB-5251, and commits. The copy must skip both and leave them as they are: one item per number.
+     */
+    public function testNumbersSavedByAnotherWriterAfterTheReadAreSkipped(): void
+    {
+        foreach (array('mysqli', 'mysql') as $dbType) {
+            $GLOBALS['db_type'] = $dbType;
+            $GLOBALS['connection'] = $this->caller;
+            $this->observer->query('DELETE FROM varer');
+            $this->observer->query("INSERT INTO varer (varenr, beholdning, beskrivelse, trademark) VALUES ('kbab-4999', 1, 'Brugt', 'Stand 9')");
+            $read = $this->observer->query('SELECT id, varenr, MD5(varenr) FROM varer')->fetch_row();
+            $this->observer->query("INSERT INTO varer (varenr, beholdning, beskrivelse) VALUES
+                ('kbab-5250', 3, 'Saved on the item card'), ('KBAB-5251', 4, 'Saved in capitals')");
+
+            $GLOBALS['commissionItemSeriesFailed'] = false;
+            ob_start();
+            $created = commissionItemSeriesCopy('kb', (int)$read[0], 4999, $read[1], $read[2], 9999);
+            ob_end_clean();
+            self::assertSame(4998, $created, $dbType);
+            self::assertFalse($GLOBALS['commissionItemSeriesFailed'], $dbType);
+            $row = $this->observer->query('SELECT COUNT(*), COUNT(DISTINCT LOWER(varenr)) FROM varer')->fetch_row();
+            self::assertSame(array('5001', '5001'), array_map('strval', $row), $dbType);
+            $kept = $this->observer->query("SELECT varenr, beholdning, beskrivelse FROM varer WHERE LOWER(varenr) IN ('kbab-5250', 'kbab-5251') ORDER BY BINARY varenr")->fetch_all();
+            self::assertSame(array(array('KBAB-5251', '4.000', 'Saved in capitals'), array('kbab-5250', '3.000', 'Saved on the item card')), $kept, $dbType);
+            self::assertSame(0, $this->runOn($this->caller), $dbType);
         }
     }
 
