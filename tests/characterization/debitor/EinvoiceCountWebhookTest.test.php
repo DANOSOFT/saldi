@@ -20,10 +20,9 @@ use PHPUnit\Framework\TestCase;
 //
 // History:
 // 20261116 CL/MMR SST-984 created.
-// 20261130 CL/MMR SST-984 (CodeRabbit on PR #1055): a master connection that cannot be opened makes db_modify() throw;
-//                 the counter catches it, logs and reports it, and the webhook goes on.
-//                 Teardown cleans up after a setUp() that stopped half-way, and the quoted-name case must run without
-//                 a warning or a failure flag.
+// 20261130 CL/MMR SST-984 (CodeRabbit on PR #1055): a master connection that cannot be opened makes db_modify() throw, and the counter catches it, logs and reports it, and the webhook goes on.
+//                 Teardown cleans up after a setUp() that stopped half-way.
+//                 The quoted-name case must run without a warning or a failure flag.
 
 #[RunTestsInSeparateProcesses]
 final class EinvoiceCountWebhookTest extends TestCase

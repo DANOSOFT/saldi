@@ -66,7 +66,7 @@
             $lastmail = file_exists("$temp/modifyfejl.txt") ? trim((string)file_get_contents("$temp/modifyfejl.txt")) : 0;
             if ($lastmail != date("U")) {
                 if ($sqdb == 'develop') {
-                    echo "$message<br>";
+                    echo $message . "\n";
                 } else {
                     $headers = 'From: fejl@saldi.dk' . "\r\n" . 'Reply-To: fejl@saldi.dk' . "\r\n" . 'X-Mailer: PHP/' . phpversion();
                     mail('fejl@saldi.dk', 'SALDI Fejl - modify', $message, $headers);
