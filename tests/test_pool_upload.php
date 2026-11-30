@@ -1,9 +1,10 @@
 <?php
-// --- tests/test_pool_upload.php --- 2026-10-04 ---
+// --- tests/test_pool_upload.php --- 2026-11-30 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261004 LOE Cover pool upload deduplication: identical bytes are refused once, different
 //                 bytes with the same name still get _N, and concurrent uploads register one row.
+// 20261130 CL/LH A row whose extraction read no date stores the arrival time (poolArrivalTime()), not the upload day as a plain date.
 //
 // Runs against the real database layer (db_select()/db_modify() from includes/connect.php), the
 // same way the application does - no database abstraction of its own.
@@ -318,8 +319,8 @@ $nullRows = poolTestRows(array($nullFile));
 $nullRow = isset($nullRows[$nullFile]) ? $nullRows[$nullFile] : array();
 poolTestCheck(ifset($nullRow, 'subject', '') === pathinfo($nullFile, PATHINFO_FILENAME),
 	'a row whose extraction read nothing keeps the file name as its subject');
-poolTestCheck(ifset($nullRow, 'file_date', '') === normalizeDateFormat(date('Y-m-d', filemtime($poolDir . '/' . $nullFile))),
-	'and keeps the file date instead of storing an empty one');
+poolTestCheck(ifset($nullRow, 'file_date', '') === poolArrivalTime(filemtime($poolDir . '/' . $nullFile)),
+	'and keeps the arrival time instead of storing an empty one, never as a plain date that passes for the document date');
 
 // ---- cleanup ---------------------------------------------------------------------------
 foreach (array_unique($created) as $name) {

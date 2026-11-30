@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-28 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -227,11 +227,15 @@
 //                A refused save says why (<pool-save-problem>, poolMetadataErrorText()) instead of "Fejl ved gemning (Status: 422)".
 //                The edit button passes its values as JavaScript strings (poolOnclickArg()), and the date input escapes its value, so a " or ' in a subject or a stored date no longer breaks out.
 // 20261128 LH Escape all row and card inline onclick arguments via poolOnclickArg(), and escape the saved row's date cell.
+// 20261130 CL/LH Lena: the fakturanr. landed in Beskrivelse and the upload date in Dato.
+//                "Overfør data" and "Indsæt" now hand the line only values read on the document (poolTransferValues(), the list's transfer): Beskrivelse only from the read description, never the subject (the vendor, or the file name of an unread document), and Dato only from a document date, never the arrival time.
+//                The folder sync no longer overwrites a .info file's date with the file's mtime (poolInfoFileValues()).
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
 require_once __DIR__ . "/poolUpload.php";
 require_once __DIR__ . "/poolMetadata.php";
+require_once __DIR__ . "/poolTransfer.php";
 include_once(__DIR__ . "/docFileFunc.php");
 include_once(__DIR__ . "/poolVendorSuggestion.php");
 include_once(__DIR__ . "/../kreditorFromCvr.php");
@@ -703,7 +707,6 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 		if (!isset($existingFiles[$file])) {
 			$fullPath = "$puljePath/$file";
 			$baseName = pathinfo($file, PATHINFO_FILENAME);
-			$fileDate = date("Y-m-d H:i:s", filemtime($fullPath));
 
 			// MB-42: the same bilag lands here under several names (the mail client forwards it, the
 			// uploader sanitises the name, the endpoint adds a random suffix). A filename is therefore
@@ -729,27 +732,15 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 				}
 			}
 			
-			// Check for .info file for additional data
-			$infoFile      = "$puljePath/$baseName.info";
-			$subject       = $baseName;
-			$account       = '';
-			$amount        = '';
-			$invoiceNumber = '';
-			$description   = '';
-			
-			if (file_exists($infoFile)) {
-				$lines   = file($infoFile, FILE_IGNORE_NEW_LINES);
-				$subject = (isset($lines[0]) && trim($lines[0]) !== '') ? trim($lines[0]) : $baseName;
-				$account = isset($lines[1]) ? trim($lines[1]) : '';
-				$amount  = isset($lines[2]) ? trim($lines[2]) : '';
-				if (isset($lines[3]) && trim($lines[3]) !== '') {
-					$fileDate = trim($lines[3]);
-				}
-				$invoiceNumber = isset($lines[4]) ? trim($lines[4]) : '';
-				$description   = isset($lines[5]) ? trim($lines[5]) : '';
-			}
-			// get date from file
-			$fileDate = date("Y-m-d H:i:s", filemtime("$puljePath/$file"));
+			// A .info file next to the document gives its row the values it holds; its date is the document's date,
+			// and without one file_date is the arrival time (poolInfoFileValues(), which no longer overwrites the .info date)
+			$infoValues    = poolInfoFileValues("$puljePath/$baseName.info", $baseName, (int)filemtime($fullPath));
+			$subject       = $infoValues['subject'];
+			$account       = $infoValues['account'];
+			$amount        = $infoValues['amount'];
+			$fileDate      = $infoValues['file_date'];
+			$invoiceNumber = $infoValues['invoice_number'];
+			$description   = $infoValues['description'];
 
 			// Insert into database. 
 			// ON CONFLICT is PostgreSQL-only syntax; 
@@ -1110,9 +1101,10 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			"docPool INSERT - newAmount: " . ($newAmount ?? 'NOT SET');
 		docPoolLog($postDebugMsg);
 		
-		// File data only fills fields the user left empty, and only on a new line (typed values win)
-		if (!$sourceId && $postedBlank('dato') && $newDate && strtotime($newDate) !== false && strtotime($newDate) > 0) {
-			$formattedDate = date("d-m-Y", strtotime($newDate));
+		// File data only fills fields the user left empty, and only on a new line (typed values win).
+		// Only a document date reaches Dato: an arrival time (it has a time of day, poolDocumentDate()) is never one.
+		if (!$sourceId && $postedBlank('dato') && poolDocumentDate($newDate) !== '') {
+			$formattedDate = date("d-m-Y", strtotime(poolDocumentDate($newDate)));
 			$dato = $formattedDate;
 			$_POST['dato'] = $dato;
 			docPoolLog("docPool INSERT - Setting date from pool file: newDate=$newDate, formatted=$formattedDate");
@@ -1220,12 +1212,10 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 					print htmlspecialchars(findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id), ENT_QUOTES, 'UTF-8');
 					return;
 				}
-				if (!$sourceId && $postedBlank('dato') && $poolData['file_date']) {
-					// format date from Y-m-d H:i:s to d-m-Y
-					$ts = strtotime($poolData['file_date']);
-					if ($ts !== false && $ts > 0) {
-						$_POST['dato'] = date("d-m-Y", $ts);
-					}
+				// What the document may hand the line: only values read on it (poolTransferValues())
+				$poolTransfer = poolTransferValues($poolData);
+				if (!$sourceId && $postedBlank('dato') && $poolTransfer['date'] !== '') {
+					$_POST['dato'] = date("d-m-Y", strtotime($poolTransfer['date']));
 				}
 				if (!$sourceId && $postedBlank('sum') && $poolData['amount']) {
 					$poolAmt = $poolData['amount'];
@@ -1239,11 +1229,11 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 					}
 					$_POST['sum'] = $poolAmt;
 				}
-				if (!$sourceId && $postedBlank('fakturanr') && $poolData['invoice_number']) {
-					$_POST['fakturanr'] = $poolData['invoice_number'];
+				if (!$sourceId && $postedBlank('fakturanr') && $poolTransfer['invoiceNumber'] !== '') {
+					$_POST['fakturanr'] = $poolTransfer['invoiceNumber'];
 				}
-				if (!$sourceId && $postedBlank('beskrivelse') && $poolData['description']) {
-					$_POST['beskrivelse'] = $poolData['description'];
+				if (!$sourceId && $postedBlank('beskrivelse') && $poolTransfer['description'] !== '') {
+					$_POST['beskrivelse'] = $poolTransfer['description'];
 				}
 				// Kreditor-forslag (kravspec afsnit 6): only the automatic tier - a typed Kredit wins.
 				if (!$sourceId && $postedBlank('kredit') && !empty($poolData['vendor_konto_id']) && !empty($poolData['vendor_match'])) {
@@ -4274,31 +4264,33 @@ print <<<JS
 			console.log('File data found:', fileData);
 			
 			if (fileData) {
+				// Only values read on the document (poolTransferValues()): no arrival time as Dato, no file name as Beskrivelse
+				const transfer = fileData.transfer || {};
 				// Transfer date if available
-				if (fileData.date && typedEmpty('dato')) {
-					formData.append('newDate', fileData.date);
-					console.log('Transferring date from pool file:', fileData.date);
+				if (transfer.date && typedEmpty('dato')) {
+					formData.append('newDate', transfer.date);
+					console.log('Transferring date from pool file:', transfer.date);
 				} else {
 					console.log('No date in fileData');
 				}
 				// Transfer amount if available
-				if (fileData.amount && typedEmpty('sum')) {
-					formData.append('newAmount', fileData.amount);
-					console.log('Transferring amount from pool file:', fileData.amount);
+				if (transfer.amount && typedEmpty('sum')) {
+					formData.append('newAmount', transfer.amount);
+					console.log('Transferring amount from pool file:', transfer.amount);
 				} else {
 					console.log('No amount in fileData');
 				}
 				// Transfer invoice number if available
-				if (fileData.invoiceNumber && typedEmpty('fakturanr')) {
-					formData.append('newInvoiceNumber', fileData.invoiceNumber);
-					console.log('Transferring invoice number from pool file:', fileData.invoiceNumber);
+				if (transfer.invoiceNumber && typedEmpty('fakturanr')) {
+					formData.append('newInvoiceNumber', transfer.invoiceNumber);
+					console.log('Transferring invoice number from pool file:', transfer.invoiceNumber);
 				} else {
 					console.log('No invoiceNumber in fileData');
 				}
 				// Transfer invoice description if available
-				if (fileData.description && typedEmpty('beskrivelse')) {
-					formData.append('newInvoiceDescription', fileData.description);
-					console.log('Transferring invoice description from pool file:', fileData.description);
+				if (transfer.description && typedEmpty('beskrivelse')) {
+					formData.append('newInvoiceDescription', transfer.description);
+					console.log('Transferring invoice description from pool file:', transfer.description);
 				} else {
 					console.log('No description in fileData');
 				}
@@ -6653,10 +6645,13 @@ HTML;
 			return;
 		}
 
+		// Only values read on the document, as poolTransferValues() gives them in the list data (transfer)
+		const transferValues = sourceData.transfer || {};
+
 		// Parse and format values from sourceData
 		let transferAmount = '';
-		if (sourceData.amount) {
-			const raw = sourceData.amount.toString().trim();
+		if (transferValues.amount) {
+			const raw = transferValues.amount.toString().trim();
 			const parsed = parseAmountToFloat(raw);
 			if (!isNaN(parsed)) {
 				// Reformat to Danish display format matching what the input field expects
@@ -6669,21 +6664,17 @@ HTML;
 			}
 		}
 
-		// Date: convert yyyy-mm-dd to dd-mm-yyyy for the Danish date input
+		// Date: only the document's own date (yyyy-mm-dd, poolTransferDate()), as dd-mm-yyyy for the Danish date input.
+		// The time the file arrived in the pool is never a document date.
 		let transferDate = '';
-		if (sourceData.date) {
-			const datePart = sourceData.date.split(' ')[0]; // strip time if present
-			const parts = datePart.split('-');
-			if (parts.length === 3 && parts[0].length === 4) {
-				transferDate = parts[2] + '-' + parts[1] + '-' + parts[0];
-			} else {
-				transferDate = datePart;
-			}
+		const documentDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(transferValues.date || '').trim());
+		if (documentDate) {
+			transferDate = documentDate[3] + '-' + documentDate[2] + '-' + documentDate[1];
 		}
 
-		const transferInvoice     = sourceData.invoiceNumber || '';
-		const transferDescription = sourceData.description || sourceData.subject || '';
-		const transferSubject     = sourceData.subject       || '';
+		// Beskrivelse only from the description read on the document: the subject is the vendor or the file name
+		const transferInvoice     = transferValues.invoiceNumber || '';
+		const transferDescription = transferValues.description || '';
 
 		// Kreditor-forslag (kravspec afsnit 6) from the vendor object on the file. Mirrors
 		// poolVendorSuggestion() in poolVendorSuggestion.php.
