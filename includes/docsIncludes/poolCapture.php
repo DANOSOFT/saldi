@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/poolCapture.php --- ver 5.1.0 --- 2026-11-10 ---
+// --- includes/docsIncludes/poolCapture.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,8 @@
 //                lands under a suffixed name, and the snapshot is still read from the pool row under the old one.
 // 20261026 CL/LH poolCaptureClientTexts(): the texts of the Debet suggestion line and its list of other accounts.
 // 20261110 CDX/NTR Document the client text payload and its count placeholders.
+// 20261130 CL/MMR SST-930 poolCaptureStore() $activeOnly: an automatic reading stores no snapshot on an archived row.
+//                 The condition is part of the UPDATE, so an archive committed while it waits for the row wins.
 
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
@@ -335,9 +337,11 @@ if (!function_exists('poolCaptureStore')) {
 	 * @param string     $filePath Full path of the file, for the minimal row's date.
 	 * @param array      $snapshot poolCaptureSnapshot()'s result.
 	 * @param array|null $raw      The service's answer, stored as it came.
+	 * @param bool       $activeOnly An automatic reading (SST-930): no snapshot on an archived row. The condition is in the UPDATE itself,
+	 *                               so an archive committed while the update waits for the row wins.
 	 * @return bool Whether a snapshot was stored.
 	 */
-	function poolCaptureStore($filename, $filePath, array $snapshot, $raw) {
+	function poolCaptureStore($filename, $filePath, array $snapshot, $raw, $activeOnly = false) {
 		if (!poolCaptureReady() || $filename === '' || basename($filename) !== $filename) return false;
 		$nameSql = db_escape_string($filename);
 		if (!db_fetch_array(db_select("SELECT id FROM pool_files WHERE filename = '$nameSql'", __FILE__ . " linje " . __LINE__))) {
@@ -353,8 +357,13 @@ if (!function_exists('poolCaptureStore')) {
 		// The service's answer is small; a cap keeps a misbehaving answer out of the row
 		if ($rawJson === false || strlen($rawJson) > 65535) $rawJson = null;
 		$valuesJson = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+		$activeSql = '';
+		if ($activeOnly) {
+			require_once __DIR__ . '/poolArchive.php';
+			$activeSql = ' AND ' . poolArchiveActiveSql();
+		}
 		db_modify("UPDATE pool_files SET capture_raw = " . poolCaptureSql($rawJson) . ", capture_values = " . poolCaptureSql($valuesJson)
-			. ", captured = '" . date('Y-m-d H:i:s') . "' WHERE filename = '$nameSql' AND capture_values IS NULL", __FILE__ . " linje " . __LINE__);
+			. ", captured = '" . date('Y-m-d H:i:s') . "' WHERE filename = '$nameSql' AND capture_values IS NULL" . $activeSql, __FILE__ . " linje " . __LINE__);
 		return true;
 	}
 }

@@ -62,16 +62,16 @@ function poolMetadataSave(string $filename, array $input, bool $manual, ?string 
 			throw new RuntimeException('Document changed', 409);
 		}
 		$currentVersion = poolMetadataVersion($row);
+		if (!$manual && $activeOnly && trim((string)($row['archived'] ?? '')) !== '') {
+			transaktion('commit');
+			return ['success' => true, 'skipped' => true, 'archived' => true, 'version' => $currentVersion];
+		}
 		if ($manual && ($version === null || !hash_equals($currentVersion, $version))) {
 			throw new RuntimeException('Document changed', 409);
 		}
 		if (!$manual && poolMetadataIsManual($row)) {
 			transaktion('commit');
 			return ['success' => true, 'skipped' => true, 'version' => $currentVersion];
-		}
-		if (!$manual && $activeOnly && trim((string)($row['archived'] ?? '')) !== '') {
-			transaktion('commit');
-			return ['success' => true, 'skipped' => true, 'archived' => true, 'version' => $currentVersion];
 		}
 		$fields = ['subject', 'account', 'amount', 'file_date', 'invoice_number', 'description', 'currency'];
 		foreach ($fields as $field) {
