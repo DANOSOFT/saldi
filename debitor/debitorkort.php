@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/debitorkort.php --- ver 5.1.1 --- 2026-11-16 ---
+// --- debitor/debitorkort.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -143,6 +143,7 @@
 //                They are stored as plain text, so the first view and Gem no longer turn æøå into HTML entities (debitorkortFillPrivateNames()).
 //                A refused save keeps the card's way back (returside, ordre_id, fokus); split_navn() starts from an empty first name.
 // 20261116 CL/MMR SD-831 When kommission is used, the drawn card posts to commissionItemSeries.php, which creates the next block of kommission items once the highest saved customer number reaches the last item (e.g. 4999).
+// 20261130 CL/MMR SD-831 Review (PR #1139): the post sends the session's CSRF token (X-CSRF-Token).
 @session_start();
 $s_id = session_id();
 
@@ -167,7 +168,11 @@ include_once(__DIR__ . '/../includes/commissionItemSeries.php');
 
 // SD-831 The kommission items for new customers are created by debitor/commissionItemSeries.php, posted to once the card is drawn.
 if (commissionItemSeriesEnabled()) {
-	print "<script>window.addEventListener('load', function () { if (window.fetch) fetch('commissionItemSeries.php', {method: 'POST', credentials: 'same-origin'}).catch(function () {}); });</script>\n";
+	if (empty($_SESSION['csrf_token'])) {
+		$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+	}
+	$commissionCsrf = json_encode((string)$_SESSION['csrf_token']);
+	print "<script>window.addEventListener('load', function () { if (window.fetch) fetch('commissionItemSeries.php', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF-Token': $commissionCsrf}}).catch(function () {}); });</script>\n";
 }
 $packagingModuleEnabled = (get_settings_value("packagingModuleEnabled", "items", "off") === "on");
 if ($packagingModuleEnabled) ensure_emballage_schema();

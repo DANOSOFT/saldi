@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/commissionItemSeries.php --- ver 5.1.1 --- 2026-11-16 ---
+// --- debitor/commissionItemSeries.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,8 @@
 // ----------------------------------------------------------------------
 // 20261116 CL/MMR SD-831 Created. The debitor card posts here after it is drawn; the next block of kommission items is created for the highest stored customer number (includes/commissionItemSeries.php) and the answer is JSON.
 //                 Only customers already saved count, nothing from the request is used. Needs a logged-in user with debitor rights (online.php, module 6, as the card).
+// 20261130 CL/MMR SD-831 Review (PR #1139): the card's CSRF token is required, and the roles gate checks write access to debitors where includes/permissions.php exists.
+//                 The answer is ok: false when the lock was not taken or an insert failed.
 
 /**
  * Injected by ../includes/connect.php, included below:
@@ -65,4 +67,21 @@ if (empty($brugernavn) || empty($db) || $db == $sqdb) {
 	print json_encode(array('ok' => false, 'error' => 'session'));
 	exit;
 }
-print json_encode(array('ok' => true, 'created' => commissionItemSeriesEnsureForDebitors()));
+// The token the card sends (debitorkort.php), so another site cannot make a logged-in browser post here
+$csrfToken = isset($_SERVER['HTTP_X_CSRF_TOKEN']) ? (string)$_SERVER['HTTP_X_CSRF_TOKEN'] : '';
+if ($csrfToken === '' || empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], $csrfToken)) {
+	http_response_code(403);
+	print json_encode(array('ok' => false, 'error' => 'csrf'));
+	exit;
+}
+// $webservice skips the roles gate in online.php; this post creates items, so it needs write access to debitors
+if (function_exists('perm_enforce_request')) {
+	perm_enforce_request(null, 'write', false, (int)$modulnr);
+}
+$created = commissionItemSeriesEnsureForDebitors();
+if (!empty($GLOBALS['commissionItemSeriesFailed'])) {
+	http_response_code(500);
+	print json_encode(array('ok' => false, 'error' => 'series', 'created' => $created));
+	exit;
+}
+print json_encode(array('ok' => true, 'created' => $created));
