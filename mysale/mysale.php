@@ -276,9 +276,9 @@ if ($account && !$resetPW) {
 			}
 			if ($acPw) {
 				if ($pw && saldikrypt($accountId,$pw) == $acPw) {
-				$_SESSION['mySalePw'] = $s_id;
-				$_SESSION['mySaleAcId'] = $accountId;
-				$_SESSION['mySaleDb'] = $db; # 20261130 SST-1045: the account the customer logged in to
+					$_SESSION['mySalePw'] = $s_id;
+					$_SESSION['mySaleAcId'] = $accountId;
+					$_SESSION['mySaleDb'] = $db; # 20261130 SST-1045: the account the customer logged in to
 					print "<meta http-equiv=\"refresh\" content=\"0;URL='mysale.php?id=$id'\">";
 				} else {
 					$askPW = 1;
