@@ -87,6 +87,13 @@ final class poolMetadataSaveArrival extends TestCase
         $this->assertStringContainsString("file_date = '2026-11-30 00:00:00'", $this->save(['subject' => 'Jem og Fix', 'file_date' => '']));
     }
 
+    public function testTheArrivalDayTypedOnAnOldRowIsTheDocumentDate(): void
+    {
+        // The editor showed the date empty; typing the upload day is the user saying the document is dated that day.
+        $GLOBALS['pool_test_row']['file_date'] = '2026-11-30';
+        $this->assertStringContainsString("file_date = '2026-11-30'", $this->save(['file_date' => '2026-11-30']));
+    }
+
     public function testATypedImpossibleDateIsStillRefused(): void
     {
         $this->expectExceptionMessage('Invalid date');

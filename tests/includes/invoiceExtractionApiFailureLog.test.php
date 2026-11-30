@@ -62,12 +62,12 @@ final class invoiceExtractionApiFailureLog extends TestCase
 
     public function testTheLogHoldsNeitherTheBodyNorTheFileNameNorControlCharacters(): void
     {
-        // An error answer that echoes the document must not reach the log; only its JSON reason does.
-        $body = json_encode(['error' => "quota\x1b[31m exceeded\nnext", 'echo' => 'CVR 12345678 Lena Hansen']);
+        // Nothing from an error answer reaches the log: it can echo the document.
+        $body = json_encode(['error' => 'Lena Hansen, CVR 12345678', 'echo' => 'CVR 12345678 Lena Hansen']);
         $GLOBALS['db'] = "saldi_1091\x1b[2J";
         $this->assertNull($this->extract(['response' => $body, 'http_code' => 429]));
         $logged = $this->logged();
-        $this->assertStringContainsString('tenant=saldi_1091 [2J http=429 reason=http_error detail=quota [31m exceeded next', $logged);
+        $this->assertStringContainsString("tenant=saldi_1091 [2J http=429 reason=http_error\n", $logged);
         $this->assertStringNotContainsString('Lena', $logged);
         $this->assertStringNotContainsString('bilag.pdf', $logged);
         $this->assertStringNotContainsString("\x1b", $logged);
@@ -91,6 +91,14 @@ final class invoiceExtractionApiFailureLog extends TestCase
         $empty = json_encode(['status' => 'success', 'extracted_data' => ['total_amount' => '', 'invoice_date' => ' ', 'vendor' => '', 'currency' => '']]);
         $this->assertNull($this->extract(['response' => $empty, 'http_code' => 200]));
         $this->assertStringContainsString('tenant=saldi_1091 http=200 reason=empty_result', $this->logged());
+    }
+
+    public function testASellerIdentityAloneIsARead(): void
+    {
+        // Blank invoice fields but a seller CVR: the upload still matches the kreditor with it.
+        $answer = json_encode(['status' => 'success', 'extracted_data' => ['vendor' => '', 'vendor_vat_number' => 'DK12345678']]);
+        $this->assertSame('DK12345678', $this->extract(['response' => $answer, 'http_code' => 200])['vendorCvr']);
+        $this->assertSame('', $this->logged());
     }
 
     public function testAFailedStatusIsLogged(): void

@@ -20,7 +20,7 @@
 // 20261128 LH Stop passing file mtime to poolExtractedDate(): valid year-first ISO dates are kept as read instead of swapped against the upload date.
 // 20261130 CL/LH An extraction that reads nothing writes one line to the PHP error log with the tenant, the HTTP code and the reason (invoiceExtractionApiLogFailure(): "Invoice extraction failed: tenant=... http=... reason=..."), so failures can be counted per tenant.
 //                A 200 answer with nothing in it (or only empty strings) was not logged at all.
-//                The line holds no file name and no response body, which can hold the document's own data, only an error answer's JSON reason.
+//                The line holds no file name and nothing from an error answer's body, which can hold the document's own data.
 //                invoice_number and invoice_description are taken only as text: "null", "n/a" or a list is not a fakturanr.
 
 require_once __DIR__ . '/poolDateNormalizer.php';
@@ -98,7 +98,7 @@ function invoiceExtractionApiCurlTransport($apiUrl, $headers, $body, $options) {
  *
  * @param string $reason Short code: no_api_key, transport, timeout, curl_error, http_error, invalid_json, status, empty_result.
  * @param int $httpCode The service's HTTP code, 0 when no answer came.
- * @param string $detail A short reason from the transport or the service (an error code or status), cut to 120 characters on one line.
+ * @param string $detail A short reason from the transport or the service (curl's error, a status), cut to 120 characters on one line.
  * @return string The line written.
  */
 function invoiceExtractionApiLogFailure($reason, $httpCode, $detail = '') {
@@ -111,21 +111,6 @@ function invoiceExtractionApiLogFailure($reason, $httpCode, $detail = '') {
 	if (trim((string) $detail) !== '') $line .= ' detail=' . $oneLine($detail, 120);
 	error_log($line);
 	return $line;
-}
-
-/**
- * The reason an error answer gives in its JSON (error, message or detail), without the rest of the body.
- *
- * @param mixed $response The raw response body.
- * @return string The reason, or ''.
- */
-function invoiceExtractionApiErrorReason($response) {
-	$decoded = is_string($response) ? json_decode($response, true) : null;
-	if (!is_array($decoded)) return '';
-	foreach (array('error', 'message', 'detail') as $key) {
-		if (isset($decoded[$key]) && is_scalar($decoded[$key])) return (string) $decoded[$key];
-	}
-	return '';
 }
 
 /**
@@ -393,7 +378,7 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 	}
 
 	if ($httpCode < 200 || $httpCode >= 300) {
-		invoiceExtractionApiLogFailure('http_error', $httpCode, invoiceExtractionApiErrorReason($response));
+		invoiceExtractionApiLogFailure('http_error', $httpCode);
 		return null;
 	}
 
@@ -457,7 +442,8 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 	$read = function ($value) {
 		return $value !== null && !(is_string($value) && trim($value) === '');
 	};
-	if ($read($amount) || $read($date) || $read($vendor) || $invoiceNumber !== null || $description !== null || $read($currency)) {
+	if ($read($amount) || $read($date) || $read($vendor) || $invoiceNumber !== null || $description !== null || $read($currency)
+		|| $vendorCvr !== null || $vendorIban !== null || $vendorBankReg !== null || $vendorBankKonto !== null) {
 		return array(
 			'amount' => $amount,
 			'date' => $date,
