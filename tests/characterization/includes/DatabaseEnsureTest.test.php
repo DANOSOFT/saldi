@@ -1,6 +1,7 @@
 <?php
 // 20261125 CDX/NTR Exercise grouped schema declarations against PostgreSQL and optional MySQL/MariaDB fixtures.
 // 20261130 CDX/NTR Cover column-name casing and expression versus literal defaults during repair.
+// 20261130 CDX/NTR Regress repeated literal-default repairs and validation before conversion callbacks.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -294,6 +295,39 @@ final class DatabaseEnsureTest extends TestCase {
 		$this->connection->exec('INSERT INTO ensure_lines (expression_value) VALUES (DEFAULT)');
 		self::assertSame(array('expression_value' => 'AB', 'literal_value' => $literal, 'null_word' => 'NULL', 'nullable_value' => null), $this->connection->query('SELECT * FROM ensure_lines')->fetch(PDO::FETCH_ASSOC));
 		self::assertFalse(db_ensure_table('ensure_lines', $types));
+	}
+
+	#[DataProvider('drivers')]
+	public function testLiteralDefaultsSurviveSuccessiveNumericRepairs(string $driver): void {
+		$this->boot($driver);
+		$this->connection->exec("CREATE TABLE ensure_lines (amount varchar(40) DEFAULT '1')");
+		self::assertTrue(db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::FLOAT3, array('amount')))));
+		self::assertTrue(db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::INTEGER, array('amount')))));
+		$this->connection->exec('INSERT INTO ensure_lines (amount) VALUES (DEFAULT)');
+		self::assertSame(1, (int)$this->connection->query('SELECT amount FROM ensure_lines')->fetchColumn());
+		if ($driver !== 'postgresql') {
+			$row = $this->connection->query('SHOW COLUMNS FROM ensure_lines')->fetch(PDO::FETCH_ASSOC);
+			self::assertSame('', $row['Extra']);
+		}
+	}
+
+	#[DataProvider('drivers')]
+	public function testEveryChangedColumnIsValidatedBeforeCallbacksRun(string $driver): void {
+		$this->boot($driver);
+		$this->connection->exec('CREATE TABLE ensure_lines (amount varchar(40), generated_value integer GENERATED ALWAYS AS (1) STORED)');
+		$this->connection->exec("INSERT INTO ensure_lines (amount) VALUES ('original')");
+		$calls = 0;
+		$before = static function () use (&$calls): void {
+			$calls++;
+			db_modify("UPDATE ensure_lines SET amount = 'changed'");
+		};
+		try {
+			db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::TEXT, array('amount', 'generated_value'), $before)));
+			self::fail('Unsupported generated column accepted');
+		} catch (RuntimeException $error) {
+			self::assertSame(0, $calls);
+			self::assertSame('original', $this->connection->query('SELECT amount FROM ensure_lines')->fetchColumn());
+		}
 	}
 
 	#[DataProvider('drivers')]

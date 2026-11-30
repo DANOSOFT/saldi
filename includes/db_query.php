@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-11-18--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-11-30--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -75,6 +75,7 @@
 // 20261118 CDX/NTR Preserve escape-string continuations and normalize LIKE after qualified AS columns.
 // 20261118 CDX/NTR Optionally report affected write rows while preserving legacy status returns.
 // 20261118 CDX/NTR Track expression operands so LIKE function calls retain their original names.
+// 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -447,6 +448,9 @@ if (!function_exists('db_modify')) {
 				"-- Fejl!! ".$qtext." | $errtxt;\n",
 			]);
 			$message=$db." | ".$qtext." | ".$spor." | ".$brugernavn." ".date("Y-m-d H:i:s")." | $errtxt";
+			if (!empty($GLOBALS['db_throw_errors'])) {
+				throw new RuntimeException('Database write failed.');
+			}
 			if (strstr($spor,"includes/opdat")) {
 				if (file_exists("$temp/opdatfejl.txt")) {
 					$ff=fopen("$temp/opdatfejl.txt","r");
@@ -543,7 +547,7 @@ if (!function_exists('db_select')) {
 			$qtext = db_normalize_like_operators($qtext, pg_parameter_status($use_connection, 'standard_conforming_strings') !== 'off');
 			$query = pg_query($use_connection, $qtext);
 			$errtxt = pg_last_error($use_connection);
-			if ($errtxt) {
+			if ($errtxt && empty($GLOBALS['db_throw_errors'])) {
 				error_log("db_select failed: $qtext");
 				// 20260907 CL/LH Removed the ROLLBACK added 20260824 (#503, SST-672): db_select() only alerts and
 				// continues on the first error, so the rollback discarded the work already done inside a
@@ -554,6 +558,10 @@ if (!function_exists('db_select')) {
 		}
 
 		if ($errtxt)	{		
+			if (!empty($GLOBALS['db_throw_errors'])) {
+				db_log_append("$temp/.ht_select.log", "-- Fejl!! $qtext | $errtxt;\n");
+				throw new RuntimeException('Database query failed.');
+			}
 			$db=trim($db);
 			$linje="";
 			if (file_exists("$temp/lasterror.txt")) {
@@ -718,11 +726,17 @@ if (!function_exists('transaktion')) {
 }
 
 if (!function_exists('db_escape_string')) {
-	function db_escape_string($qtext) {
+	/**
+	 * Escape SQL string contents, normally normalizing application text to UTF-8 first.
+	 * @param string $qtext String contents, without surrounding SQL quotes.
+	 * @param bool $normalizeEncoding False for values already returned in the connection encoding.
+	 * @return string Escaped contents, without surrounding SQL quotes.
+	 */
+	function db_escape_string($qtext, bool $normalizeEncoding = true) {
 		global $db_type;
 		global $connection; #20190704
 		$qtext = str_replace("\0", "", $qtext);
-		if (!mb_check_encoding($qtext, 'UTF-8')) {
+		if ($normalizeEncoding && !mb_check_encoding($qtext, 'UTF-8')) {
 			$qtext = mb_convert_encoding($qtext, 'UTF-8', 'Windows-1252');
 		}
 		if ($db_type=="mysql") return mysql_real_escape_string("$qtext");

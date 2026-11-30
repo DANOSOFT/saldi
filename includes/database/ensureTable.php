@@ -7,6 +7,7 @@
 // 20261130 CDX/NTR Preserve MariaDB expression and literal defaults using its SQL-form metadata.
 // 20261130 CDX/NTR Keep schema write failures catchable through the production database adapter.
 // 20261130 CDX/NTR Centralize column lookup keys and detect the database version once per repair.
+// 20261130 CDX/NTR Preflight column changes and use shared metadata quoting and scoped query exceptions.
 
 require_once __DIR__ . '/compatibility.php';
 
@@ -98,7 +99,7 @@ final class DB_ENSURE {
 			}
 			// Re-read after taking the table lock; another schema writer may have finished meanwhile.
 			$metadata = self::metadata($table);
-			$actions = array();
+			$actions = $callbacks = array();
 			foreach (self::changes($columns, $metadata) as $column => $declaration) {
 				$type = $declaration->type;
 				$quoted = self::identifier($column);
@@ -115,7 +116,7 @@ final class DB_ENSURE {
 					if (!db_is_mysql() && $oldType === 'numeric' && $row['numeric_precision'] !== null) {
 						$oldType .= '(' . (int)$row['numeric_precision'] . ',' . (int)$row['numeric_scale'] . ')';
 					}
-					($declaration->beforeAlter)($table, $column, $oldType, $sqlType);
+					$callbacks[] = static fn() => ($declaration->beforeAlter)($table, $column, $oldType, $sqlType);
 				}
 				if (db_is_mysql()) {
 					$actions[] = "MODIFY COLUMN $quoted $sqlType" . self::mysqlAttributes($table, $column, $type, $row, $mariaDb);
@@ -132,6 +133,9 @@ final class DB_ENSURE {
 						$actions[] = "ALTER COLUMN $quoted SET DEFAULT (($default)::$sqlType)";
 					}
 				}
+			}
+			foreach ($callbacks as $callback) {
+				db_with_exceptions($callback);
 			}
 			if ($actions) {
 				self::write("ALTER TABLE $name " . implode(', ', $actions));
@@ -257,28 +261,16 @@ final class DB_ENSURE {
 			$attributes .= ' CHARACTER SET ' . self::identifier($row['character_set_name']) . ' COLLATE ' . self::identifier($row['collation_name']);
 		}
 		$attributes .= $row['is_nullable'] === 'YES' ? ' NULL' : ' NOT NULL';
-		$default = $row['column_default'];
-		if ($default !== null) {
-			// MariaDB quotes literals in COLUMN_DEFAULT; expressions are already SQL too.
-			if (!$mariaDb) {
-				$shown = db_fetch_array(self::read('SHOW FULL COLUMNS FROM ' . self::identifier($table) . " WHERE Field = '" . db_escape_string($column) . "'"));
-				// MySQL escapes quotes in expression metadata; do not guess how to decode SQL.
-				if ($extra === 'default_generated' && str_contains($shown['Default'], '\\')) {
-					throw new RuntimeException("Expression default for $table.$column needs an explicit migration.");
-				}
-				$default = $extra === 'default_generated' ? $shown['Default'] : "'" . db_escape_string($shown['Default']) . "'";
-			}
-			$attributes .= " DEFAULT ($default)";
-		}
+		$attributes .= db_mysql_default_clause($row, $mariaDb, $type === self::TEXT);
 		if ($extra === 'auto_increment') {
 			$attributes .= ' AUTO_INCREMENT';
 		}
-		return $attributes . " COMMENT '" . db_escape_string($row['column_comment']) . "'";
+		return $attributes . ' COMMENT ' . db_quote_literal($row['column_comment']);
 	}
 
 	/** @return mixed A successful legacy database result; false never reaches metadata readers. */
 	private static function read(string $sql) {
-		$result = db_select($sql, __FILE__ . ' linje ' . __LINE__);
+		$result = db_with_exceptions(static fn() => db_select($sql, __FILE__ . ' linje ' . __LINE__));
 		if ($result === false) {
 			throw new RuntimeException('Schema query failed.');
 		}
@@ -287,19 +279,7 @@ final class DB_ENSURE {
 
 	/** @return void Stop on a legacy write failure instead of reporting a successful repair. */
 	private static function write(string $sql): void {
-		global $webservice, $db_modify_fejl;
-		$previousWebservice = $webservice;
-		$previousFailure = $db_modify_fejl;
-		try {
-			// The legacy webservice path returns failures rather than rendering an error and exiting.
-			$webservice = true;
-			$result = db_modify($sql, __FILE__ . ' linje ' . __LINE__);
-		} catch (mysqli_sql_exception $error) {
-			throw new RuntimeException('Schema change failed.', 0, $error);
-		} finally {
-			$webservice = $previousWebservice;
-			$db_modify_fejl = $previousFailure;
-		}
+		$result = db_with_exceptions(static fn() => db_modify($sql, __FILE__ . ' linje ' . __LINE__));
 		if ($result === false || (is_string($result) && str_starts_with($result, "1\t"))) {
 			throw new RuntimeException('Schema change failed.');
 		}

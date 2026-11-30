@@ -51,6 +51,9 @@ supported types; raw SQL definitions are rejected.
 - Unspecified columns and stored rows remain. Existing defaults and nullability
   are retained; MySQL column comments, text collation and compatible integer
   auto-increment attributes are carried into `MODIFY COLUMN`.
+- MySQL numeric literal defaults stay literals across successive repairs.
+  MariaDB keeps its SQL-form defaults. Metadata is quoted in the active
+  connection encoding, preserving single-byte Danish defaults and comments.
 - A repeat call returns `false` without DDL or locks when all types match. A call
   that changes the schema returns `true`. Failed queries/conversions throw;
   callers must not mark a migration complete after an exception.
@@ -90,6 +93,10 @@ type differs**, before the helper issues ALTER. It receives the unquoted table
 name, column name, old SQL type and target SQL type, in that order. It is not
 called for missing columns, new tables or a repeat whose types already match.
 Its return value is ignored. Throw an exception to stop the migration.
+All changed columns are checked for unsupported attributes before any callback
+runs. SQL failures in callbacks throw too: the helper uses the shared
+`db_with_exceptions()` compatibility scope for its own SQL and each callback.
+The legacy query helpers retain their existing behavior outside that scope.
 
 ```php
 $beforeAlter = function (string $table, string $column, string $oldType, string $newType): void {
@@ -110,6 +117,9 @@ transaction control. PostgreSQL rolls callback writes back if the migration
 fails. MySQL callback writes can persist even when the later ALTER fails, because
 DDL implicitly commits; make callbacks safe to retry. The callback is not a
 per-row transformer and does not return replacement SQL.
+Row normalization does not redefine defaults. An existing default that cannot
+convert to the target type (such as an empty string becoming numeric) requires
+an explicit default migration.
 
 Large tables may be scanned and locked while checking/converting values. Review
 the conversion and run it on disposable data before shipping a new declaration.

@@ -1,9 +1,11 @@
 <?php
 // 20261124 CDX/NTR Verify shared database helpers and the relocated operator-panel structure builder.
 // 20261130 CDX/NTR Exercise schema failure rollback and lock cleanup through the production query adapter.
+// 20261130 CDX/NTR Cover callback failures and single-byte metadata through production query helpers.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 #[RunTestsInSeparateProcesses]
@@ -12,6 +14,8 @@ final class DatabaseCompatibilityTest extends TestCase
 {
     private ?\PgSql\Connection $connection = null;
     private ?\PgSql\Connection $competitor = null;
+    private ?mysqli $mysql = null;
+    private ?string $mysqlDatabase = null;
     private string $runtimeDir;
     private string $originalDirectory;
     private string|false $originalGroup;
@@ -67,6 +71,10 @@ final class DatabaseCompatibilityTest extends TestCase
 
     protected function tearDown(): void
     {
+        if ($this->mysql !== null) {
+            $this->mysql->query("DROP DATABASE {$this->mysqlDatabase}");
+            $this->mysql->close();
+        }
         if ($this->competitor !== null) {
             pg_close($this->competitor);
         }
@@ -114,7 +122,14 @@ final class DatabaseCompatibilityTest extends TestCase
         self::assertSame('saldi:' . md5('fixture:catalog_seed'), db_lock_name('catalog_seed'));
     }
 
-    public function testSchemaWriteFailureThrowsAndCleansUpThroughTheRealAdapter(): void
+    /** @return array<string, array{string}> The helper ALTER and writes/reads in a caller's normalization callback. */
+    public static function schemaFailures(): array
+    {
+        return array('alter' => array('alter'), 'callback' => array('callback'), 'callback read' => array('read'));
+    }
+
+    #[DataProvider('schemaFailures')]
+    public function testSchemaWriteFailureThrowsAndCleansUpThroughTheRealAdapter(string $failure): void
     {
         $this->postgres();
         require_once __DIR__ . '/../../../includes/database/ensureTable.php';
@@ -129,6 +144,7 @@ final class DatabaseCompatibilityTest extends TestCase
         unset($GLOBALS['webservice']);
         $warnings = array();
         $error = null;
+        $callbackFailure = $failure !== 'alter';
         set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
             if ($level === E_WARNING && str_contains($message, 'pg_query(): Query failed:')) {
                 $warnings[] = $message;
@@ -139,7 +155,14 @@ final class DatabaseCompatibilityTest extends TestCase
         ob_start();
         try {
             try {
-                db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::FLOAT3, array('amount'))));
+                $before = $callbackFailure ? static function () use ($failure): void {
+                    if ($failure === 'read') {
+                        db_select('SELECT nonexistent_column FROM ensure_lines', __FILE__);
+                    } else {
+                        db_modify('UPDATE ensure_lines SET amount = nonexistent_column', __FILE__);
+                    }
+                } : null;
+                db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::FLOAT3, array('amount'), $before)));
             } catch (RuntimeException $caught) {
                 $error = $caught;
             }
@@ -149,10 +172,11 @@ final class DatabaseCompatibilityTest extends TestCase
         }
         try {
             self::assertInstanceOf(RuntimeException::class, $error);
-            self::assertStringContainsString('invalid input syntax', implode('\n', $warnings));
-            self::assertStringContainsString('invalid input syntax', $diagnostic);
+            self::assertStringContainsString($callbackFailure ? 'nonexistent_column' : 'invalid input syntax', implode('\n', $warnings));
+            self::assertSame('', $diagnostic);
             self::assertNull($GLOBALS['webservice'] ?? null);
             self::assertFalse($GLOBALS['db_modify_fejl']);
+            self::assertFalse($GLOBALS['db_throw_errors']);
             self::assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($this->connection));
             self::assertSame('invalid', pg_fetch_assoc($this->sql('SELECT amount FROM ensure_lines'))['amount']);
             $this->competitor = TestDatabase::connect($GLOBALS['db']);
@@ -165,6 +189,64 @@ final class DatabaseCompatibilityTest extends TestCase
         } finally {
             $this->sql("DROP SCHEMA $schema CASCADE");
         }
+    }
+
+    /** @return array<string, array{string}> Always exercise PostgreSQL; add MySQL only with explicit credentials. */
+    public static function metadataDrivers(): array
+    {
+        $drivers = array('PostgreSQL' => array('postgresql'));
+        if (getenv('SALDI_SCHEMA_MYSQL_DSN')) {
+            $drivers['MySQL'] = array('mysqli');
+        }
+        return $drivers;
+    }
+
+    #[DataProvider('metadataDrivers')]
+    public function testRepairsPreserveSingleByteMetadataThroughTheRealAdapter(string $driver): void
+    {
+        $text = mb_convert_encoding("æøå 'quoted' \\ path", 'ISO-8859-15', 'UTF-8');
+        if ($driver === 'postgresql') {
+            $this->postgres();
+            $schema = pg_fetch_assoc($this->sql('SELECT current_schema() AS name'))['name'];
+            $this->sql('COMMIT');
+            $this->sql("SET search_path TO $schema");
+            pg_set_client_encoding($this->connection, 'LATIN9');
+            require_once __DIR__ . '/../../../includes/database/ensureTable.php';
+            try {
+                $literal = pg_escape_literal($this->connection, $text);
+                self::assertSame($text, pg_fetch_assoc($this->sql('SELECT ' . db_quote_literal($text) . ' AS value'))['value']);
+                $this->sql("CREATE TABLE ensure_lines (description varchar(80) DEFAULT $literal)");
+                self::assertTrue(db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::TEXT, array('description')))));
+                $this->sql('INSERT INTO ensure_lines DEFAULT VALUES');
+                self::assertSame($text, pg_fetch_assoc($this->sql('SELECT description FROM ensure_lines'))['description']);
+            } finally {
+                $this->sql("DROP SCHEMA $schema CASCADE");
+            }
+            return;
+        }
+        $dsn = getenv('SALDI_SCHEMA_MYSQL_DSN');
+        parse_str(str_replace(';', '&', substr($dsn, strlen('mysql:'))), $settings);
+        $this->mysql = new mysqli($settings['host'] ?? 'localhost', getenv('SALDI_SCHEMA_MYSQL_USER'), getenv('SALDI_SCHEMA_MYSQL_PASSWORD'), '', (int)($settings['port'] ?? 3306), $settings['unix_socket'] ?? null);
+        $this->mysqlDatabase = 'ensure_' . bin2hex(random_bytes(8));
+        $this->mysql->query("CREATE DATABASE {$this->mysqlDatabase} CHARACTER SET latin1");
+        $this->mysql->select_db($this->mysqlDatabase);
+        $this->mysql->set_charset('latin1');
+        $GLOBALS['connection'] = $this->mysql;
+        $GLOBALS['db_type'] = 'mysqli';
+        $GLOBALS['db'] = $GLOBALS['sqdb'] = $this->mysqlDatabase;
+        $GLOBALS['db_skriv_id'] = 1;
+        $GLOBALS['brugernavn'] = $GLOBALS['s_id'] = '';
+        $GLOBALS['db_transaktion_depth'] = 0;
+        $_SERVER['REQUEST_URI'] = '/tests';
+        $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+        require_once __DIR__ . '/../../../includes/db_query.php';
+        require_once __DIR__ . '/../../../includes/database/ensureTable.php';
+        $literal = "'" . $this->mysql->real_escape_string($text) . "'";
+        $this->mysql->query("CREATE TABLE ensure_lines (description varchar(80) DEFAULT $literal COMMENT $literal)");
+        self::assertTrue(db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::TEXT, array('description')))));
+        $this->mysql->query('INSERT INTO ensure_lines (description) VALUES (DEFAULT)');
+        self::assertSame($text, $this->mysql->query('SELECT description FROM ensure_lines')->fetch_assoc()['description']);
+        self::assertSame($text, $this->mysql->query('SHOW FULL COLUMNS FROM ensure_lines')->fetch_assoc()['Comment']);
     }
 
     public function testInsertsAndMetadataChecksUseTheCurrentSchema(): void
