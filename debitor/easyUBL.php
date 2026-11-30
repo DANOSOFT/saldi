@@ -6,6 +6,8 @@
 // 20261109 CL/MMR SST-984 The e-invoice counter is updated here instead of by an HTTP call to debitor/increaseInvoiceNumber.php, which is removed.
 //                 That file needed no login and put ?db= unescaped into SQL against the master database.
 //                 A failed counter update is logged and reported by mail but does not stop the webhook, so an incoming invoice is still stored and mailed.
+// 20261130 CL/MMR SST-984 The counter also catches an error that db_modify() throws (for example when the master connection cannot be opened).
+//                 It is logged and reported by the same rate-limited mail, and the webhook goes on to store and mail the invoice.
 //
     // This file is used to receive webhooks from EasyUBL
 
@@ -40,13 +42,38 @@
      * Counts one e-invoice for the account in the master database (regnskab.invoices).
      * SST-984: this used to be an HTTP call to debitor/increaseInvoiceNumber.php, which anyone could call.
      * The webhook calls it in webservice mode, so a failed update is logged and reported by mail but does not stop the webhook.
+     * If db_modify() throws instead (no master connection, or a driver that throws on errors), the error is caught here,
+     * logged in the account's .ht_modify.log and reported by the same mail as db_modify(), at most once per second per account.
      *
      * @param string $db The account database name the locator answered with.
+     * @param string $sqdb The master database name from includes/connect.php; 'develop' prints the report instead of mailing it, as db_modify() does.
      * @return void
      */
-    function increaseEinvoiceCount($db) {
+    function increaseEinvoiceCount($db, $sqdb) {
         $qtxt = "UPDATE regnskab SET invoices = COALESCE(invoices, 0) + 1 WHERE db = '" . db_escape_string($db) . "'";
-        db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
+        $spor = __FILE__ . " linje " . __LINE__;
+        try {
+            db_modify($qtxt, $spor, true);
+        } catch (Throwable $error) {
+            $errtxt = get_class($error) . ': ' . $error->getMessage();
+            error_log("E-invoice counter update failed for $db: $errtxt");
+            $temp = get_relative() . 'temp/' . $db;
+            db_log_append("$temp/.ht_modify.log", [
+                "-- webhook " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
+                "-- Fejl!! " . $qtxt . " | $errtxt;\n",
+            ]);
+            $message = $db . " | " . $qtxt . " | " . $spor . " | webhook " . date("Y-m-d H:i:s") . " | $errtxt";
+            $lastmail = file_exists("$temp/modifyfejl.txt") ? trim((string)file_get_contents("$temp/modifyfejl.txt")) : 0;
+            if ($lastmail != date("U")) {
+                if ($sqdb == 'develop') {
+                    echo "$message<br>";
+                } else {
+                    $headers = 'From: fejl@saldi.dk' . "\r\n" . 'Reply-To: fejl@saldi.dk' . "\r\n" . 'X-Mailer: PHP/' . phpversion();
+                    mail('fejl@saldi.dk', 'SALDI Fejl - modify', $message, $headers);
+                }
+                db_log_append("$temp/modifyfejl.txt", date("U") . "\n", 'w');
+            }
+        }
     }
 
     // Retrieving webhook data
@@ -142,7 +169,7 @@
             // In webservice mode db_modify() logs the error and reports it by mail, then returns instead of exiting.
             $previousWebservice = isset($webservice) ? $webservice : null;
             $webservice = true;
-            increaseEinvoiceCount($db);
+            increaseEinvoiceCount($db, $sqdb);
             $webservice = $previousWebservice;
         }
         file_put_contents("../temp/$db/.ht_res-$timestamp.json", $webhookData);

@@ -20,6 +20,10 @@ use PHPUnit\Framework\TestCase;
 //
 // History:
 // 20261116 CL/MMR SST-984 created.
+// 20261130 CL/MMR SST-984 (CodeRabbit on PR #1055): a master connection that cannot be opened makes db_modify() throw;
+//                 the counter catches it, logs and reports it, and the webhook goes on.
+//                 Teardown cleans up after a setUp() that stopped half-way, and the quoted-name case must run without
+//                 a warning or a failure flag.
 
 #[RunTestsInSeparateProcesses]
 final class EinvoiceCountWebhookTest extends TestCase
@@ -27,8 +31,10 @@ final class EinvoiceCountWebhookTest extends TestCase
     private string $master = '';
     private string $tenant = '';
     private string $work = '';
-    /** @var \PgSql\Connection */
-    private $masterConnection;
+    /** @var \PgSql\Connection|null */
+    private $masterConnection = null;
+    /** @var \PgSql\Connection|null */
+    private $tenantConnection = null;
 
     protected function setUp(): void
     {
@@ -43,8 +49,10 @@ final class EinvoiceCountWebhookTest extends TestCase
         $this->tenant = 'einv_tenant_' . $suffix;
 
         // The tenant connection is the script's $connection; the master connection is what db_modify(..., true) uses.
-        $tenantConnection = TestDatabase::connect($name);
+        // Each connection is kept on the test as soon as it opens, so tearDown() can clean up after a setUp() that stops half-way.
+        $this->tenantConnection = TestDatabase::connect($name);
         $this->masterConnection = TestDatabase::connect($name);
+        $tenantConnection = $this->tenantConnection;
         TestDatabase::query($tenantConnection, "CREATE SCHEMA {$this->tenant}");
         TestDatabase::query($tenantConnection, "SET search_path TO {$this->tenant}");
         TestDatabase::query($tenantConnection, 'CREATE TABLE adresser (id serial PRIMARY KEY, art varchar(2), email text)');
@@ -71,6 +79,8 @@ final class EinvoiceCountWebhookTest extends TestCase
         $this->work = sys_get_temp_dir() . '/' . $this->tenant;
         mkdir($this->work . '/temp/tenant_1', 0700, true);
         chdir($this->work);
+        // PHP's own error log goes to a file here, so the counter's error_log() line can be checked.
+        ini_set('error_log', $this->work . '/php-error.log');
         // The real alert() prints a script element; the same output here shows when the alert path is taken.
         eval('function alert($msg) { echo "<script>alert(\'$msg\');</script>"; }');
         require_once __DIR__ . '/../../../includes/db_query.php';
@@ -79,13 +89,23 @@ final class EinvoiceCountWebhookTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->master !== '') {
-            pg_query($this->masterConnection, "DROP SCHEMA IF EXISTS {$this->master} CASCADE");
-            pg_query($GLOBALS['connection'], "DROP SCHEMA IF EXISTS {$this->tenant} CASCADE");
-            pg_close($this->masterConnection);
-            pg_close($GLOBALS['connection']);
-            exec('rm -rf ' . escapeshellarg($this->work));
+        // Every step runs on its own and only for what setUp() got to, so a failed step neither stops the rest
+        // nor hides the error that stopped setUp().
+        $steps = [
+            fn () => $this->masterConnection && pg_query($this->masterConnection, "DROP SCHEMA IF EXISTS {$this->master} CASCADE"),
+            fn () => $this->tenantConnection && pg_query($this->tenantConnection, "DROP SCHEMA IF EXISTS {$this->tenant} CASCADE"),
+            fn () => $this->masterConnection && pg_close($this->masterConnection),
+            fn () => $this->tenantConnection && pg_close($this->tenantConnection),
+            fn () => $this->work !== '' && exec('rm -rf ' . escapeshellarg($this->work)),
+        ];
+        foreach ($steps as $step) {
+            try {
+                $step();
+            } catch (Throwable $error) {
+                fwrite(STDERR, 'EinvoiceCountWebhookTest cleanup: ' . $error->getMessage() . "\n");
+            }
         }
+        $this->masterConnection = $this->tenantConnection = null;
     }
 
     /**
@@ -98,7 +118,7 @@ final class EinvoiceCountWebhookTest extends TestCase
         // The file has Windows line endings.
         $source = (string)file_get_contents(__DIR__ . '/../../../debitor/easyUBL.php');
         $pattern = $part === 'function'
-            ? '/^ *function increaseEinvoiceCount\(\$db\) \{\r?\n.*?^ *\}\r?$/ms'
+            ? '/^ *function increaseEinvoiceCount\(\$db, \$sqdb\) \{\r?\n.*?^    \}\r?$/ms'
             : '/^ *\$previousWebservice = .*?^ *\$webservice = \$previousWebservice;\r?$/ms';
         self::assertSame(1, preg_match($pattern, $source, $match), "the $part is in debitor/easyUBL.php");
         return $match[0];
@@ -123,8 +143,8 @@ final class EinvoiceCountWebhookTest extends TestCase
         }, E_WARNING);
         ob_start();
         try {
-            // The script runs at file scope, so its $webservice and $db are globals.
-            eval('global $webservice, $db; ' . self::committedCode('call'));
+            // The script runs at file scope, so its $webservice, $db and $sqdb are globals.
+            eval('global $webservice, $db, $sqdb; ' . self::committedCode('call'));
         } finally {
             $out = (string)ob_get_clean();
             restore_error_handler();
@@ -204,6 +224,46 @@ final class EinvoiceCountWebhookTest extends TestCase
         $GLOBALS['db'] = "tenant_1' OR '1'='1";
         mkdir($this->work . "/temp/tenant_1' OR '1'='1", 0700, true);
         self::runCallBlock(null);
+        $this->assertSame([], $GLOBALS['__warnings'], 'the escaped UPDATE is valid SQL');
+        $this->assertArrayNotHasKey('db_modify_fejl', $GLOBALS, 'the escaped UPDATE ran without a database error');
         $this->assertSame(['2', '41'], [$this->invoices('tenant_1'), $this->invoices('tenant_2')]);
+    }
+
+    public function testAMasterConnectionThatCannotBeOpenedDoesNotStopTheWebhook(): void
+    {
+        // No cached master connection, and the master server refuses the connection: db_connect() returns false
+        // and db_modify() throws an Error (pg_parameter_status() on false) before its own error handling.
+        unset($GLOBALS['global_connection']);
+        $GLOBALS['sqhost'] = '127.0.0.1 port=1';
+        $GLOBALS['squser'] = 'nobody';
+        $GLOBALS['sqpass'] = '';
+        foreach (self::priorModes() as $mode) {
+            if (file_exists($this->work . '/temp/tenant_1/modifyfejl.txt')) {
+                unlink($this->work . '/temp/tenant_1/modifyfejl.txt');
+            }
+            $out = self::runCallBlock($mode);
+            $this->assertStringNotContainsString('<script>alert(', $out, 'no alert, so no exit');
+            // sqdb 'develop' prints the report that would otherwise be mailed.
+            $this->assertStringContainsString('tenant_1 | UPDATE regnskab SET invoices', $out, 'the failure is reported');
+            $this->assertStringContainsString('pg_parameter_status()', $out, 'the report names the error');
+            $this->assertSame($mode, $GLOBALS['webservice'] ?? null, 'the mode from before the count is back');
+            $this->assertSame('1', pg_fetch_result(pg_query($GLOBALS['connection'], 'SELECT count(*) FROM adresser'), 0, 0), 'the tenant connection still works');
+            $this->assertNotEmpty($GLOBALS['__warnings'], 'the refused connection warned');
+            $this->assertStringContainsString('pg_connect()', $GLOBALS['__warnings'][0]);
+        }
+        $log = (string)file_get_contents($this->work . '/temp/tenant_1/.ht_modify.log');
+        $this->assertSame(3, substr_count($log, '-- Fejl!! UPDATE regnskab SET invoices'), 'each failure is logged');
+        $this->assertSame(3, substr_count((string)file_get_contents($this->work . '/php-error.log'), 'E-invoice counter update failed for tenant_1'));
+
+        // A report already sent in this second is not repeated. Retried if the clock passes a second boundary mid-check.
+        for ($try = 0; $try < 3; $try++) {
+            $second = date('U');
+            file_put_contents($this->work . '/temp/tenant_1/modifyfejl.txt', $second . "\n");
+            $out = self::runCallBlock(null);
+            if (date('U') === $second) {
+                break;
+            }
+        }
+        $this->assertSame('', $out, 'a report already sent in this second is not repeated');
     }
 }
