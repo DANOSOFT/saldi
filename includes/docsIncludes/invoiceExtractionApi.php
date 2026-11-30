@@ -1,7 +1,7 @@
 <?php
 // --- includes/docsIncludes/invoiceExtractionApi.php -----
 // Helper functions for invoice extraction API integration
-
+//
 // 20260910 CDX/PHR Enable local UBL XML invoice upload and extraction.
 // 20260922 CL/LAH Leverandørforslag fra AI-scan: return the seller's CVR/VAT number, IBAN and
 //                  reg.nr./kontonr. plus the buyer's CVR (vendorCvr, vendorIban, vendorBankReg,
@@ -16,6 +16,10 @@
 //                This shouldn't be a problem, since we only have https calls and it's a setting that's not accessable to the user.
 // 20261003 CL/SZ SD-722 extractInvoiceData() keeps what the extraction itself returned in $GLOBALS['invoiceExtractionLastRaw']: the service's decoded answer, or for UBL XML array('source' => 'ubl', 'values' => ...).
 //                The pool stores it as the document's snapshot (poolCapture.php); the return value is unchanged.
+// 20261130 CL/SS SST-948 The date the service reads is read day first through normalizeDateFormat(), so "22.10.26" is 2026-10-22, not the time 22:10:26 today.
+//                A date that is no real day is returned as read, so the callers store no date rather than the upload day.
+
+require_once __DIR__ . '/poolDateNormalizer.php';
 
 function invoiceExtractionApiResolveApiKey() {
 	if (!function_exists('db_select') || !function_exists('db_fetch_array')) {
@@ -370,15 +374,11 @@ function extractInvoiceData($filePath, $invoiceId = null) {
 		if (isset($extractedData['invoice_description'])) $description = $extractedData['invoice_description'];
 
 		if (isset($extractedData['invoice_date'])) {
-			$rawDate = $extractedData['invoice_date'];
-			if (preg_match('/^(\d{2})[-\/](\d{2})[-\/](\d{2})$/', $rawDate, $matches)) {
-				$date = '20' . $matches[3] . '-' . $matches[2] . '-' . $matches[1];
-			} elseif (preg_match('/^(\d{2})[-\/](\d{2})[-\/](\d{4})$/', $rawDate, $matches)) {
-				$date = $matches[3] . '-' . $matches[2] . '-' . $matches[1];
-			} else {
-				$timestamp = strtotime($rawDate);
-				$date = $timestamp !== false && $timestamp > 0 ? date('Y-m-d', $timestamp) : $rawDate;
-			}
+			$rawDate = trim((string) $extractedData['invoice_date']);
+			$date = normalizeDateFormat($rawDate);
+			// A date that is no real day stays as read, so the callers' own normalizeDateFormat() stores no date
+			// instead of taking '' for "nothing read" and falling back to the upload day (poolUploadRegisterFile()).
+			if ($date === '' && $rawDate !== '') $date = $rawDate;
 		}
 
 		if (isset($extractedData['vendor'])) $vendor = $extractedData['vendor'];
