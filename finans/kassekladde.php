@@ -234,6 +234,7 @@
 //                Print hides the grid's search row, pager, filler row and undo column.
 //                Print targets classes, not the third column: Bilagstekst prints as wrapping text (kkPrintText()).
 //                The clip, position handle and line buttons are hidden in print instead of forced visible.
+//                The print view leaves the journal lock of the tab it was opened from alone (no token refresh, no unload beacon).
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
 require_once __DIR__ . '/kassekladde_includes/invoiceReuse.php';
@@ -2073,7 +2074,8 @@ if ($kladde_id) {
 $sessionLockToken = bin2hex(random_bytes(16));
 $lockTidspkt = NULL;
 $lockToken = NULL;
-if ($kladde_id) {
+// The print view (udskriv) opens in its own tab beside the journal; it must not take over or release that tab's lock
+if ($kladde_id && !$udskriv) {
 	$lockRow = db_fetch_array(db_select("select tidspkt from kladdeliste where id=" . (int)$kladde_id . " and hvem='$brugernavn'", __FILE__ . " linje " . __LINE__));
 	if ($lockRow && $lockRow['tidspkt'] !== '' && $lockRow['tidspkt'] !== null) {
 		$lockTidspkt = $lockRow['tidspkt'];
@@ -2106,10 +2108,10 @@ if (!$simuler) {
 		print "<div class='print-view'>";
 	}
 	if ($kladde_id) {
-		$printHead = "<b>" . findtekst('601|Kassekladde', $sprog_id) . " $kladde_id</b>";
-		if ($kladdedate) $printHead .= " &ndash; " . implode('-', array_reverse(explode('-', $kladdedate)));
-		if ($kladdenote) $printHead .= " &ndash; $kladdenote";
-		if ($bogfort == 'S') $printHead .= " (" . findtekst('1085|Simuleret', $sprog_id) . ")";
+		$printHead = "<b>" . htmlspecialchars(findtekst('601|Kassekladde', $sprog_id), ENT_QUOTES, $charset, false) . " " . (int)$kladde_id . "</b>";
+		if ($kladdedate) $printHead .= " &ndash; " . htmlspecialchars(implode('-', array_reverse(explode('-', $kladdedate))), ENT_QUOTES, $charset);
+		if ($kladdenote) $printHead .= " &ndash; $kladdenote"; # already htmlentities() above
+		if ($bogfort == 'S') $printHead .= " (" . htmlspecialchars(findtekst('1085|Simuleret', $sprog_id), ENT_QUOTES, $charset, false) . ")";
 		print "<div class='kassekladde-print-header' style='display:none; font-size:12pt; margin-bottom:6px;'>$printHead</div>";
 	}
 	if ($menu != 'T') {
@@ -2638,7 +2640,7 @@ $columns = array(
 		'defaultSortDirection' => 'asc',
 		// The position only orders the lines on screen; print leaves it out
 		'render' => function($value, $row, $column) {
-			return "<td align='center' class='kk-print-off'>" . (is_numeric($value) ? (int)$value : '') . "</td>";
+			return "<td align='" . grid_align($column['align'] ?? 'center') . "' class='kk-print-off'>" . (is_numeric($value) ? (int)$value : '') . "</td>";
 		}
 	)
 );
@@ -6501,7 +6503,7 @@ document.addEventListener('DOMContentLoaded', function() {
 // since then) - see the exit-link block earlier in this file for why.
 $beaconKladdeId = (int)if_isset($kladde_id, 0);
 $beaconLockToken = NULL;
-if ($beaconKladdeId) {
+if ($beaconKladdeId && !$udskriv) {
 	$beaconRow = db_fetch_array(db_select("select tidspkt from kladdeliste where id=" . $beaconKladdeId . " and hvem='$brugernavn'", __FILE__ . " linje " . __LINE__));
 	if ($beaconRow && $beaconRow['tidspkt'] !== '' && $beaconRow['tidspkt'] !== null) {
 		$beaconLockToken = $sessionLockToken;

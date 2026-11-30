@@ -214,4 +214,53 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
             $this->assertSame($headers->length, $cells->length, 'every printed line has one cell per printed header');
         }
     }
+
+    public function testThePrintViewIgnoresASavedSearchAndKeepsIt(): void
+    {
+        $kladdeId = self::journal(12, 'V', 'Rotary search');
+        $table = $this->page($kladdeId)->query("//table[starts-with(@id, 'datatable-kass_')]")->item(0);
+        $this->assertNotNull($table);
+        $gridId = substr($table->getAttribute('id'), strlen('datatable-'));
+
+        $search = http_build_query(['search' => [$gridId => ['beskrivelse' => self::LONG_TEXT . ' 7']]]);
+        $this->assertSame(1, self::gridRows($this->page($kladdeId, $search)), 'the search finds one line on screen');
+
+        $this->assertSame(12, self::gridRows($this->page($kladdeId, 'udskriv=1')), 'the print view lists every line, not the searched one');
+        $this->assertSame(1, self::gridRows($this->page($kladdeId)), 'the screen keeps the saved search');
+    }
+
+    public function testThePrintViewHasNoGridControls(): void
+    {
+        $kladdeId = self::journal(3, 'V', 'Rotary no controls');
+        $xp = $this->page($kladdeId, 'udskriv=1');
+        $wrapper = "//div[starts-with(@id, 'datatable-wrapper-kass_')]";
+        $this->assertSame(1, $xp->query($wrapper)->length);
+        $this->assertSame(0, $xp->query("$wrapper//form")->length, 'nothing in the print view can submit grid settings');
+        $this->assertSame(0, $xp->query("$wrapper//input | $wrapper//select | $wrapper//button | $wrapper//tfoot")->length);
+        $this->assertSame(0, $xp->query("$wrapper//th[@onclick]")->length, 'headers do not sort in the print view');
+        $this->assertSame(1, $xp->query("$wrapper//thead/tr")->length, 'only the header row, no search row');
+    }
+
+    public function testThePrintViewLeavesTheJournalLockAlone(): void
+    {
+        $kladdeId = self::journal(2, 'S', 'Rotary simulated');
+        self::rows("UPDATE kladdeliste SET hvem = 'chartest', tidspkt = '1764490000.5' WHERE id = $1", [$kladdeId]);
+        $column = self::one("SELECT 1 AS x FROM information_schema.columns WHERE table_name = 'kladdeliste' AND column_name = 'lock_token'");
+        if ($column !== null) {
+            self::rows("UPDATE kladdeliste SET lock_token = 'tab-one' WHERE id = $1", [$kladdeId]);
+        }
+
+        $html = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId(), 'udskriv=1'])['stdout'];
+        $this->assertStringContainsString('kassekladde-print-header', $html, 'the print view rendered');
+        $this->assertStringNotContainsString('unlockKassekladdeBeacon', $html, 'closing the print tab must not release the lock');
+        $row = self::one('SELECT hvem, tidspkt' . ($column !== null ? ', lock_token' : '') . ' FROM kladdeliste WHERE id = $1', [$kladdeId]);
+        $this->assertSame('chartest', $row['hvem']);
+        $this->assertSame('1764490000.5', $row['tidspkt']);
+        if ($column !== null) {
+            $this->assertSame('tab-one', $row['lock_token'], 'the print view does not take over the lock token');
+        }
+
+        $screen = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId()])['stdout'];
+        $this->assertStringContainsString('unlockKassekladdeBeacon', $screen, 'the journal tab itself still releases its lock');
+    }
 }
