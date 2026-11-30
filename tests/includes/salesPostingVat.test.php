@@ -9,6 +9,7 @@
 // 20261125 CL/MMR MB-80: created.
 // 20261130 CL/MMR MB-80 (review): lines without a VAT account are split per the VAT account their revenue account posts on.
 //                 The tolerance is the most that per-line rounding of the header VAT can give.
+// 20261130 CL/MMR MB-80 (CodeRabbit): VAT on the billed part of a line (procent); no øre is allocated across zero.
 
 declare(strict_types=1);
 
@@ -185,6 +186,39 @@ final class salesPostingVat extends TestCase
         self::assertEqualsWithDelta(0.25, $groups[1][1]['linjemoms'], 0.000001);
         self::assertEqualsWithDelta([1 => [1 => 3.73]], salesPostingVatAllocations($groups, 0.50, 745), 0.00001);
         self::assertNull(salesPostingVatAllocations($groups, 0.52, 745));
+    }
+
+    /**
+     * CodeRabbit: a line's VAT is on its billed part (procent), as momsupdat() computes ordrer.moms. A line billed at
+     * 0% adds neither net nor VAT, so its group is not posted; before, its full VAT made a VAT-only group.
+     */
+    public function testVatIsOnTheBilledPartOfTheLine(): void
+    {
+        $groups = salesPostingGroupLines([
+            self::line(1010, 7680, 100, 25, 1, ['procent' => '100']),
+            self::line(1200, 7680, 100, 25, 1, ['procent' => '0']),
+            self::line(1050, 7680, 200, 25, 1, ['procent' => '50']),
+            self::line(1300, 7680, 100, 25, 1, ['procent' => '']),
+        ]);
+
+        self::assertEqualsWithDelta([100, 0, 100, 100], array_column($groups, 'pris'), 0.000001);
+        self::assertEqualsWithDelta([25, 0, 25, 25], array_column($groups, 'linjemoms'), 0.000001);
+    }
+
+    /**
+     * CodeRabbit: four lines of 6.254 EUR VAT on one account and 0.001 on another, invoice VAT 25.00. The two øre
+     * taken off must not make the second account's share negative (it was 25.01 and -0.01 EUR, -0.07 DKK).
+     */
+    public function testAnOreIsNeverAllocatedAcrossZero(): void
+    {
+        self::assertEqualsWithDelta(['a' => 25.00, 'b' => 0.00], salesPostingAllocateCents(['a' => 25.016, 'b' => 0.001], 25.00), 0.000001);
+        self::assertEqualsWithDelta(['a' => -25.00, 'b' => 0.00], salesPostingAllocateCents(['a' => -25.016, 'b' => -0.001], -25.00), 0.000001);
+        self::assertEqualsWithDelta(['a' => 0.00, 'b' => -0.01], salesPostingAllocateCents(['a' => 0.004, 'b' => 0.003], -0.01), 0.000001, 'only when nothing else can take it, so the total holds');
+
+        $lines = array_fill(0, 4, self::line(1010, 7680, 25.016));
+        $lines[] = self::line(1200, 7700, 0.004);
+        $allocation = salesPostingVatAllocations([1 => salesPostingGroupLines($lines)], 25.00, 745);
+        self::assertEqualsWithDelta([1 => [1 => 186.25, 2 => 0.00]], $allocation, 0.000001);
     }
 
     public function testAllocateCentsKeepsTheTotal(): void

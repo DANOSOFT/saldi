@@ -198,6 +198,7 @@
 // 20261130 CL/MMR MB-80 Merge master, keeping the SD-599 commission settlement extraction next to the sales posting VAT include.
 // 20261130 CL/MMR MB-80 (review): forkontrolPosteringsdifference() splits a foreign-currency invoice's VAT per the VAT account bogfor_nu() posts on (findAccountVat() for a line without one).
 //                 forkontrolDifferenceAccount() requires kontotype D on the øre account only for a control difference; a ledger-only rounding posts on any existing account, as before MB-80.
+// 20261130 CL/MMR MB-80 (CodeRabbit): forkontrolVatAccounts() finds the VAT account of every VAT row before anything is written; bogfor_nu() refuses an order without one there, with the posting loop's message.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2644,6 +2645,38 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 	}
 	return array('account' => NULL, 'error' => $missing);
 }
+/**
+ * Finds the VAT account of every VAT row bogfor_nu() will post from the pre-flight's groups, before anything is
+ * written: the line's own VAT account, else its revenue account's (findAccountVat()), as the posting loop does.
+ * The found account is stored in the group, so the posting uses the same one.
+ *
+ * @param array $postingControl forkontrolPosteringsdifference()'s result, updated in place.
+ * @param int|string $id The order id(s), for the message.
+ * @return string|null Why the order cannot be posted (the posting loop's own message), or null.
+ */
+function forkontrolVatAccounts(array &$postingControl, $id)
+{
+	foreach ($postingControl['postingLines']['groups'] as $t => $projects) {
+		foreach ($projects as $p => $groups) {
+			foreach ($groups as $y => $group) {
+				if (!$group['bogf_konto'] || (!$group['pris'] && !$group['linjemoms'])) {
+					continue;
+				}
+				$postedVat = ($t == 1 && $postingControl['vatAllocations'] !== null) ? $postingControl['vatAllocations'][$p][$y] : null;
+				if (!(($postedVat !== null) ? $postedVat != 0 : $group['linjemoms']) || $group['vat_account']) {
+					continue;
+				}
+				include_once(__DIR__ . '/stdFunc/findAccountVat.php');
+				$vatAccount = (int)findAccountVat($group['bogf_konto']);
+				if (!$vatAccount) {
+					return "Kontroller moms & momsopsætning: kontonr $group[bogf_konto] har ingen momskode, men ordre $id har en linje med moms";
+				}
+				$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'] = $vatAccount;
+			}
+		}
+	}
+	return NULL;
+}
 ######################################################################################################################################
 /**
  * Posts one or more orders' lines to the ledger (transaktioner/kontoplan), validating VAT/account
@@ -2889,6 +2922,11 @@ function bogfor_nu($id, $kilde) {
 		if ($differenceAccount['error']) {
 			return ($differenceAccount['error']);
 		}
+	}
+	# MB-80 (CodeRabbit): every VAT row's account is found before anything is written, so an order with VAT on an
+	# account without a VAT code is refused here and not after its first rows (a net-0 group now posts its VAT too)
+	if ($postingControl !== NULL && ($vatAccountError = forkontrolVatAccounts($postingControl, $id))) {
+		return ($vatAccountError);
 	}
 	if ($konto_id && $kontonr) {
 		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'", __FILE__ . " linje " . __LINE__));

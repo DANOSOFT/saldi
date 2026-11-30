@@ -25,6 +25,7 @@
 // 20261125 CL/MMR MB-80 (Codex round 2): the cutoff of the pre-flight check, DKK and EUR, invoice and credit note, refused and accepted as on origin/master.
 // 20261125 CL/MMR MB-80 (Codex round 1): ten half-øre revenue groups in DKK (invoice and credit note) and EUR; the pre-flight must accept each invoice and the order must reach status 4.
 // 20261130 CL/MMR MB-80 (review): a mixed-rate EUR invoice whose lines have no VAT account; a ledger-only rounding on an øre account that is not kontotype D posts as before, a control difference on it is refused before writing.
+// 20261130 CL/MMR MB-80 (CodeRabbit): lines billed at 0% and 50%; a VAT-only group on an account without a VAT code is refused before writing; the project code keeps its LATIN9 bytes.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -947,5 +948,92 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertNotSame('4', (string)$out['status'], 'the order is not invoiced');
         $this->assertSame([], CharacterizationEnv::rows(self::$tenant, 'SELECT id FROM transaktioner WHERE ordre_id = $1', [$id]), 'no ledger rows');
         $this->assertSame([], CharacterizationEnv::rows(self::$tenant, 'SELECT id FROM openpost WHERE refnr = $1', [$id]), 'no open items');
+    }
+
+    /** @return array<string, array{array<int, array<string, mixed>>, float, float}> lines, header net, header VAT */
+    public static function billedPercentOrders(): array
+    {
+        return [
+            'one line at 100%, one at 0% on another account' => [[
+                ['1010', 100, ['procent' => 100]],
+                ['1200', 100, ['procent' => 0]],
+            ], 100, 25],
+            'one line billed at 50%' => [[['1010', 200, ['procent' => 50]]], 100, 25],
+        ];
+    }
+
+    /**
+     * CodeRabbit: the VAT of a line is on its billed part (procent), as on the invoice (momsupdat()). A line billed
+     * at 0% posts nothing; before the fix its full VAT made a VAT-only group and the invoice was refused (25,00 DKK);
+     * origin/master refused the 50% line the same way (VAT on the whole line).
+     *
+     * @param array<int, array{0: string, 1: float, 2: array<string, mixed>}> $lines
+     */
+    #[DataProvider('billedPercentOrders')]
+    public function test_dkk_invoice_posts_the_vat_of_the_billed_part_of_each_line(array $lines, float $net, float $vat): void
+    {
+        $orderLines = [];
+        foreach ($lines as [$account, $price, $extra]) {
+            $orderLines[] = self::line($account, self::VAT25, 25, $price, 1, $extra);
+        }
+        $id = $this->createOrder('DKK', 'DO', $orderLines, $net, $vat);
+        $rows = $this->invoiceRows($id);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '125.00', '0.00'],
+            [self::REVENUE, '0.00', '100.00'],
+            [(string)self::VAT25, '0.00', '25.00']
+        ), $rows);
+        $this->assertPreflightMatchesPosting($id, $rows);
+    }
+
+    /**
+     * CodeRabbit: a VAT-only group (net 0, VAT 25) on an account without a VAT code and a line without a VAT
+     * account is refused before anything is written, also when bogfor_nu() runs without a caller transaction
+     * (the REST send). Before, the debtor row and the open item were written first.
+     */
+    public function test_vat_only_group_on_an_account_without_a_vat_code_is_refused_before_writing(): void
+    {
+        $id = $this->createOrder('DKK', 'DO', [
+            self::line(self::REVENUE_EXEMPT, 0, 25, 100),
+            self::line(self::REVENUE_EXEMPT, 0, 25, -100, 1, ['momsfri' => 'on']),
+        ], 0, 25.00);
+        CharacterizationEnv::rows(
+            self::$tenant,
+            "UPDATE ordrer SET status = 2, valutakurs = 100, fakturadate = ordredate, fakturanr = (90000 + id)::text WHERE id = $1",
+            [$id]
+        );
+        CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrelinjer SET leveret = antal, leveres = 0 WHERE ordre_id = $1', [$id]);
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame(
+            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE_EXEMPT . " har ingen momskode, men ordre $id har en linje med moms",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
+    }
+
+    /**
+     * CodeRabbit: the project code reaches SQL with its bytes unchanged. db_escape_string() converts a value that is
+     * not valid UTF-8 from Windows-1252, so on a LATIN9 connection 'Å1' (C5 31) became C3 85 31 and matched nothing.
+     */
+    public function test_project_code_is_quoted_with_its_latin9_bytes_unchanged(): void
+    {
+        require_once CharacterizationEnv::repoRoot() . '/includes/salesPostingVat.php';
+        $latin9 = CharacterizationEnv::connect(CharacterizationEnv::testDb());
+        $this->assertSame(0, pg_set_client_encoding($latin9, 'LATIN9'));
+        $saved = [$GLOBALS['connection'] ?? null, $GLOBALS['db_type'] ?? null];
+        $GLOBALS['connection'] = $latin9;
+        $GLOBALS['db_type'] = 'postgres';
+        try {
+            $this->assertSame("\xC5" . '1', salesPostingSqlText("\xC5" . '1'));
+            $this->assertSame("O''Brien", salesPostingSqlText("O'Brien"));
+            $this->assertSame('', salesPostingSqlText(null));
+            $row = pg_fetch_assoc(pg_query($latin9, "SELECT '" . salesPostingSqlText("\xC5" . '1') . "' = chr(197) || '1' AS same"));
+            $this->assertSame('t', $row['same'], 'the server reads Å1');
+        } finally {
+            [$GLOBALS['connection'], $GLOBALS['db_type']] = $saved;
+            pg_close($latin9);
+        }
     }
 }

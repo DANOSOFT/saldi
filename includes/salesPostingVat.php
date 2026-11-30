@@ -31,6 +31,9 @@
 // 20261125 CL/MMR MB-80 (Codex round 7): salesPostingLoadGroups() orders the lines by bogf_konto, vat_account and id.
 // 20261130 CL/MMR MB-80 (review): salesPostingVatAllocations() splits the VAT per the VAT account bogfor_nu() posts on.
 //                 A line without one gets its revenue account's VAT account first (findAccountVat()), so a mixed-rate invoice is rounded per account.
+// 20261130 CL/MMR MB-80 (CodeRabbit): a line's VAT is on its billed part (procent), as momsupdat() and the order page compute ordrer.moms.
+//                 salesPostingLoadGroups() quotes the project code without db_escape_string()'s Windows-1252 conversion, so a LATIN9 project code matches as before.
+//                 salesPostingAllocateCents() never moves an amount across zero.
 
 require_once __DIR__ . '/std_func.php';
 
@@ -109,7 +112,7 @@ if (!function_exists('salesPostingGroupLines')) {
 	 *   bogf_konto: string,   Revenue account.
 	 *   vat_account: int,     VAT account (0 when the line has none).
 	 *   pris: float,          Net amount in the invoice currency.
-	 *   linjemoms: float,     VAT in the invoice currency, sum of the lines' VAT rounded to 3 decimals.
+	 *   linjemoms: float,     VAT in the invoice currency, sum of the lines' VAT (on the billed part) rounded to 3 decimals.
 	 *   vatLines: int,        Number of lines with VAT.
 	 * }> 1-based, like the arrays bogfor_nu() posts from.
 	 */
@@ -123,9 +126,13 @@ if (!function_exists('salesPostingGroupLines')) {
 			} else {
 				$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
 			}
-			$net = ($r['procent'] || $r['procent'] != '') ? $linjesum * $r['procent'] / 100 : $linjesum;
+			$billed = ($r['procent'] || $r['procent'] != '');
+			$net = $billed ? $linjesum * $r['procent'] / 100 : $linjesum;
 			$hasVat = ($r['momssats'] && !$r['momsfri']);
-			$vat = $hasVat ? afrund($linjesum / 100 * $r['momssats'], 3) : 0;
+			# the VAT on the billed part of the line, as momsupdat() and the order page compute ordrer.moms; a line
+			# billed at 100% keeps the full line sum, so its VAT is computed exactly as before
+			$vatBase = ($billed && $r['procent'] != 100) ? $net : $linjesum;
+			$vat = $hasVat ? afrund($vatBase / 100 * $r['momssats'], 3) : 0;
 			$key = $r['bogf_konto'] . '|' . ($r['vat_account'] * 1);
 			if (!isset($groupNo[$key])) {
 				$y = count($groups) + 1;
@@ -148,6 +155,30 @@ if (!function_exists('salesPostingGroupLines')) {
 	}
 }
 
+if (!function_exists('salesPostingSqlText')) {
+	/**
+	 * Escapes a text value for an SQL string literal like db_escape_string(), but passes its bytes on unchanged.
+	 * db_escape_string() converts a value that is not valid UTF-8 from Windows-1252, which on a LATIN9 connection
+	 * turns a project code such as 'Å1' into other bytes, so it no longer matches the stored lines.
+	 * Bound parameters are not used because db_select() takes none on live.
+	 *
+	 * @param string|null $value The text, as read from the database.
+	 * @return string The escaped text, without quotes.
+	 */
+	function salesPostingSqlText($value)
+	{
+		global $connection, $db_type;
+		$value = str_replace("\0", '', (string)$value);
+		if ($db_type == 'mysqli') {
+			return mysqli_real_escape_string($connection, $value);
+		}
+		if ($db_type == 'mysql') {
+			return mysql_real_escape_string($value);
+		}
+		return pg_escape_string($connection, $value);
+	}
+}
+
 if (!function_exists('salesPostingLoadGroups')) {
 	/**
 	 * Reads the order lines bogfor_nu() posts and groups them per phase and project.
@@ -167,7 +198,7 @@ if (!function_exists('salesPostingLoadGroups')) {
 		$result = array('groups' => array(1 => array(), 2 => array()), 'lines' => 0);
 		for ($t = 1; $t <= 2; $t++) {
 			for ($p = 1; $p <= $projectCount; $p++) {
-				$project = db_escape_string(ifset($projects, $p, ''));
+				$project = salesPostingSqlText(ifset($projects, $p, ''));
 				$qtxt = "select * from ordrelinjer where $lineCondition and coalesce(projekt,'')='$project' and ";
 				$qtxt .= ($t == 1) ? "posnr>='0' and bogf_konto > 0" : "posnr<'0'";
 				# the line id breaks ties, so the lines are summed in the same order whatever plan the database picks
@@ -188,7 +219,8 @@ if (!function_exists('salesPostingLoadGroups')) {
 if (!function_exists('salesPostingAllocateCents')) {
 	/**
 	 * Rounds amounts to whole øre while keeping their total. Leftover øre go to the largest
-	 * rounding remainder; input order breaks ties.
+	 * rounding remainder; input order breaks ties. An øre is never moved onto an amount when that would take it
+	 * across zero (a positive amount below 0.00, a negative one above it), unless no other amount can take it.
 	 *
 	 * @param array<string, float> $amounts Unrounded amounts.
 	 * @param float $target Total the rounded amounts must add up to.
@@ -208,11 +240,20 @@ if (!function_exists('salesPostingAllocateCents')) {
 			$direction = $difference > 0 ? 1 : -1;
 			$best = null;
 			$bestRemainder = null;
-			foreach ($amounts as $key => $amount) {
-				$remainder = ($amount * 100 - $cents[$key]) * $direction;
-				if ($best === null || $remainder > $bestRemainder + 0.0000001) {
-					$best = $key;
-					$bestRemainder = $remainder;
+			foreach (array(true, false) as $keepSign) {
+				foreach ($amounts as $key => $amount) {
+					$after = $cents[$key] + $direction;
+					if ($keepSign && (($amount > 0 && $after < 0) || ($amount < 0 && $after > 0))) {
+						continue;
+					}
+					$remainder = ($amount * 100 - $cents[$key]) * $direction;
+					if ($best === null || $remainder > $bestRemainder + 0.0000001) {
+						$best = $key;
+						$bestRemainder = $remainder;
+					}
+				}
+				if ($best !== null) {
+					break;
 				}
 			}
 			$cents[$best] += $direction;
