@@ -44,7 +44,7 @@ Regards:) 20260220 LOE
 // 20261130 CL/LH create_datagrid() takes 'printAll' in $grid_data, so a print view lists every row on one page.
 //                The print view ignores the saved search and renders no form, search row, sorting or pager (render_print_datagrid()).
 //                The user's saved search, page size, offset and sorting stay as they are.
-//                A print view also ignores clear_grid and menu requests and saves no search or scroll position.
+//                A print view also ignores clear_grid, menu and search requests and saves or resets no scroll position.
 ######################### >>>>>>>EndNotice<<<<<<<<<<<<##############################
 /**
  * Extracts values from a specific column in a multi-dimensional array.
@@ -397,7 +397,7 @@ function create_datagrid($id, $grid_data) {
     
     // Compare arrays - search changed if any value is different
     $search_actually_changed = false;
-    if (isset($_GET["search"][$id])) {
+    if (isset($_GET["search"][$id]) && !$printAll) { // a print view has no search, so it changes nothing (not even the scroll position)
         // Check if any search term is different from stored
         foreach ($current_search_array as $field => $value) {
             $stored_value = isset($stored_search_array[$field]) ? $stored_search_array[$field] : '';
