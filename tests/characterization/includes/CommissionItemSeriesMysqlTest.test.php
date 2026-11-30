@@ -13,6 +13,7 @@
 // 20261130 CL/MMR SD-831 Review round 10: every case also with $db_type 'mysql' (db_query.php serves it with mysqli), and a refused insert (CHECK constraint) creates nothing.
 // 20261130 CL/MMR SD-831 Review round 11: a shop code with a hyphen, above lower plain-letter rows, gets its block with both $db_type values.
 // 20261130 CL/MMR SD-831 Review round 12: a last item with a line feed after its number, and a shop code with a multibyte letter, get exactly the next block.
+// 20261130 CL/MMR SD-831 Review round 13: with the tenant's SQL write log on, the logged inserts are whole statements that make the same rows again.
 
 declare(strict_types=1);
 
@@ -264,6 +265,86 @@ final class CommissionItemSeriesMysqlTest extends TestCase
                 self::assertSame(0, $this->runOn($this->caller), $case);
             }
         }
+    }
+
+    /**
+     * Codex round 13: db_modify() logs each write's text to temp/<db>/.ht_modify.log when the tenant is logged
+     * ($db_skriv_id > 1). The two inserts must be whole statements (no placeholders) that make the same rows again.
+     */
+    public function testTheWriteLogHoldsWholeStatementsThatMakeTheSameItems(): void
+    {
+        $dir = sys_get_temp_dir() . '/saldi_sd831_mylog_' . getmypid();
+        $log = $dir . '/temp/' . $this->schema . '/.ht_modify.log';
+        $cwd = getcwd();
+        try {
+            foreach (array('mysqli', 'mysql') as $dbType) {
+                $GLOBALS['db_type'] = $dbType;
+                if (!is_dir(dirname($log))) {
+                    mkdir(dirname($log), 0770, true);
+                }
+                if (is_file($log)) {
+                    unlink($log);
+                }
+                chdir($dir);
+                $GLOBALS['db_skriv_id'] = 2;
+                $this->observer->query('DELETE FROM varer');
+                $this->observer->query("INSERT INTO varer (varenr, beholdning, beskrivelse, trademark) VALUES
+                    ('kbsil1200', 1, 'Lower series', ''), ('kbab-4999\n', 1, 'Brugt', 'Stand 9'), ('KNab-4999\n', 0, 'Ny', '')");
+                self::assertSame(10000, $this->runOn($this->caller), $dbType);
+                $GLOBALS['db_skriv_id'] = 0;
+                chdir($cwd);
+                $written = $this->itemNumbers();
+
+                $inserts = array();
+                foreach (preg_split('/;\n/', (string)file_get_contents($log)) as $chunk) {
+                    $statement = trim(preg_replace('/^--[^\n]*\n/m', '', $chunk));
+                    if (stripos($statement, 'insert into varer') === 0) {
+                        $inserts[] = $statement;
+                    }
+                }
+                self::assertCount(2, $inserts, $dbType);
+                self::assertStringContainsString(bin2hex('kbab-'), $inserts[0], $dbType);
+                self::assertStringContainsString(bin2hex('knab-'), $inserts[1], $dbType);
+                foreach ($inserts as $statement) {
+                    self::assertDoesNotMatchRegularExpression('/\$[0-9]|\?/', $statement, $dbType);
+                }
+
+                // Back to the seeds, and the logged statements alone make the same items
+                $this->observer->query("DELETE FROM varer WHERE varenr NOT IN ('kbsil1200', 'kbab-4999\n', 'KNab-4999\n')");
+                foreach ($inserts as $statement) {
+                    self::assertTrue($this->observer->query($statement), $dbType);
+                }
+                self::assertSame($written, $this->itemNumbers(), $dbType);
+            }
+        } finally {
+            $GLOBALS['db_skriv_id'] = 0;
+            chdir($cwd);
+            // db_select() and db_modify() leave their logs here; the folder is this test's own
+            if (is_dir(dirname($log))) {
+                foreach (scandir(dirname($log)) ?: array() as $file) {
+                    if (is_file(dirname($log) . '/' . $file)) {
+                        unlink(dirname($log) . '/' . $file);
+                    }
+                }
+            }
+            foreach (array(dirname($log), $dir . '/temp', $dir) as $folder) {
+                if (is_dir($folder)) {
+                    rmdir($folder);
+                }
+            }
+        }
+    }
+
+    /** @return string[] Every item number in varer, in binary order. */
+    private function itemNumbers(): array
+    {
+        $numbers = array();
+        $result = $this->observer->query('SELECT varenr FROM varer ORDER BY BINARY varenr');
+        while ($row = $result->fetch_row()) {
+            $numbers[] = $row[0];
+        }
+        self::assertCount(10003, $numbers);
+        return $numbers;
     }
 
     public function testTheTransactionStateComesFromTheServer(): void

@@ -44,6 +44,7 @@
 //                 The new item number is built in the statement from the last item's own varenr (kb/kn + its shop code + the number), so no text from the database is put into the SQL.
 // 20261130 CL/MMR SD-831 Review round 12: kb/kn + the shop code the series parser read is passed to the statement as a bound parameter, so it is exactly the parsed code.
 //                 Cutting it from varenr in SQL took a line feed after the number (which PHP's $ allows) as part of the code.
+// 20261130 CL/MMR SD-831 Review round 13: the same bytes go into the statement as a hex literal instead of a bound parameter, so the tenant's SQL write log (.ht_modify.log) has the whole statement.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -229,7 +230,7 @@ if (!function_exists('commissionItemSeriesFill')) {
 	 * @param int    $accountNo    The new customer's account number, or with $fromDebitors the highest saved one.
 	 * @param bool   $fromDebitors When $accountNo is out of reach of the series, use the highest saved debitor number
 	 *                             within reach (commissionItemSeriesDebitorTop()) instead of creating nothing.
-	 * @param string $dbType       $db_type: 'mysql'/'mysqli' use ? as the parameter placeholder, PostgreSQL $1.
+	 * @param string $dbType       $db_type: 'mysql'/'mysqli' get a MySQL hex literal, otherwise PostgreSQL's decode().
 	 * @return int Number of items created.
 	 */
 	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false, $dbType = 'postgresql') {
@@ -297,14 +298,17 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$number = "d1.d + 10 * d2.d + 100 * d3.d + 1000 * d4.d + 10000 * d5.d";
 		$numbers = "(select $number + " . ($topNo + 1) . " as nr from $digit d1, $digit d2, $digit d3, $digit d4, $digit d5 "
 			. "where $number < $count) n";
-		// kb/kn + the shop code as the parser read it, as a bound parameter: no text from the database is put into the
-		// statement, the code keeps its bytes, and no escaping helper is needed (it fails with $db_type 'mysql').
-		$mysql = ($dbType == 'mysql' || $dbType == 'mysqli');
-		$itemPrefix = $mysql ? 'cast(? as char)' : 'cast($1 as varchar)';
+		// kb/kn + the shop code exactly as the parser read it (bytes in the connection's encoding), as a hex literal: no
+		// text from the database goes into the statement as it is, no escaping helper is needed (it fails with $db_type
+		// 'mysql'), and the statement stays whole for the SQL write log (db_modify() logs the text, not parameters).
+		$hex = bin2hex($prefix . $shopCode);
+		$itemPrefix = ($dbType == 'mysql' || $dbType == 'mysqli')
+			? "cast(x'$hex' as char)"
+			: "convert_from(decode('$hex', 'hex'), pg_client_encoding())";
 		$qtxt = "insert into varer ($columnList) select concat($itemPrefix, n.nr), 0$copiedColumns "
 			. "from varer t, $numbers where t.id = '$topId'";
 		try {
-			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, array($prefix . $shopCode), true);
+			$created = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
 		} catch (mysqli_sql_exception $e) {
 			// mysqli in strict mode (the PHP 8.1+ default) throws instead of returning the error
 			error_log('SD-831 kommission item series: ' . $e->getMessage());

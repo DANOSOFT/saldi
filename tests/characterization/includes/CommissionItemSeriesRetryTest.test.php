@@ -13,6 +13,7 @@
 // 20261130 CL/MMR SD-831 Review round 7: inside a caller's open transaction nothing is created, and a second connection's run then creates each number once.
 // 20261130 CL/MMR SD-831 Review round 11: a shop code with a hyphen, above lower plain-letter rows, still gets its block; the new numbers keep kb/kn in lower case.
 // 20261130 CL/MMR SD-831 Review round 12: a last item with a line feed after its number, and a shop code with a multibyte letter, get exactly the next block.
+// 20261130 CL/MMR SD-831 Review round 13: with the tenant's SQL write log on, the logged inserts are whole statements that make the same rows again.
 
 declare(strict_types=1);
 
@@ -287,6 +288,73 @@ final class CommissionItemSeriesRetryTest extends TestCase
             self::assertSame('2', pg_fetch_assoc(pg_query_params($this->connection, 'SELECT count(*) AS n FROM varer WHERE varenr IN ($1, $2)', array($kb, $kn)))['n'], $code);
             self::assertSame(0, $this->runForDebitors(), $code);
         }
+    }
+
+    /**
+     * Codex round 13: db_modify() logs each write's text to temp/<db>/.ht_modify.log when the tenant is logged
+     * ($db_skriv_id > 1). The two inserts must be whole statements (no placeholders) that make the same rows again.
+     */
+    public function testTheWriteLogHoldsWholeStatementsThatMakeTheSameItems(): void
+    {
+        $dir = sys_get_temp_dir() . '/saldi_sd831_log_' . getmypid();
+        $log = $dir . '/temp/' . $GLOBALS['db'] . '/.ht_modify.log';
+        if (!is_dir(dirname($log))) {
+            mkdir(dirname($log), 0770, true);
+        }
+        $cwd = getcwd();
+        chdir($dir);
+        try {
+            $GLOBALS['db_skriv_id'] = 2;
+            $seeds = array('kbsil1200', "kbab-4999\n", "KNab-4999\n");
+            pg_query($this->connection, 'DELETE FROM varer');
+            pg_query_params($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris, trademark) VALUES
+                ($1, 1, 'Lower series', 0, ''), ($2, 1, 'Brugt', 0, 'Stand 9'), ($3, 0, 'Ny', 0, '')", $seeds);
+            self::assertSame(10000, $this->runForDebitors());
+            $written = $this->itemNumbers();
+
+            $inserts = array();
+            foreach (preg_split('/;\n/', (string)file_get_contents($log)) as $chunk) {
+                $statement = trim(preg_replace('/^--[^\n]*\n/m', '', $chunk));
+                if (stripos($statement, 'insert into varer') === 0) {
+                    $inserts[] = $statement;
+                }
+            }
+            self::assertCount(2, $inserts);
+            self::assertStringContainsString(bin2hex('kbab-'), $inserts[0]);
+            self::assertStringContainsString(bin2hex('knab-'), $inserts[1]);
+            foreach ($inserts as $statement) {
+                self::assertDoesNotMatchRegularExpression('/\$[0-9]|\?/', $statement);
+            }
+
+            // Back to the seeds, and the logged statements alone make the same items
+            pg_query_params($this->connection, 'DELETE FROM varer WHERE varenr NOT IN ($1, $2, $3)', $seeds);
+            foreach ($inserts as $statement) {
+                self::assertNotFalse(pg_query($this->connection, $statement));
+            }
+            self::assertSame($written, $this->itemNumbers());
+        } finally {
+            $GLOBALS['db_skriv_id'] = 0;
+            chdir($cwd);
+            // db_select() and db_modify() leave their logs here; the folder is this test's own
+            foreach (scandir(dirname($log)) ?: array() as $file) {
+                if (is_file(dirname($log) . '/' . $file)) {
+                    unlink(dirname($log) . '/' . $file);
+                }
+            }
+            foreach (array(dirname($log), $dir . '/temp', $dir) as $folder) {
+                if (is_dir($folder)) {
+                    rmdir($folder);
+                }
+            }
+        }
+    }
+
+    /** @return string[] Every item number in varer, sorted. */
+    private function itemNumbers(): array
+    {
+        $numbers = pg_fetch_all_columns(pg_query($this->connection, 'SELECT varenr FROM varer ORDER BY varenr'));
+        self::assertCount(10003, $numbers);
+        return $numbers;
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */
