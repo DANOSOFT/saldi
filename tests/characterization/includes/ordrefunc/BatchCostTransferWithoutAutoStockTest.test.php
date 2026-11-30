@@ -16,6 +16,7 @@
 // 20261118 CL/MMR SST-1008 In a page the missing purchase account ends the page; a webservice caller gets the message (Codex).
 // 20261123 CL/MMR SST-1008 A sale against a purchase reservation posts the cost lines under the sale line's project (Codex).
 // 20261123 CL/MMR SST-1008 The reservation test makes the tenant temp folder bogfor_nu() logs to; fixture return shape documented (Codex).
+// 20261130 CL/MMR SST-1008 A stopped invoice leaves the order's status, invoice number and invoice date as they were (CodeRabbit).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -190,48 +191,48 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
         $this->assertSame([$saleProject, $saleProject], array_column($rows, 'projekt'), "under the sale line's project");
     }
 
-    /** A sale of 4 of an item whose group has no purchase account, and a reader of its stock. */
+    /** A sale of 4 of an item whose group has no purchase account, and a reader of its stock and the order's invoice state. */
     private function saleWithoutPurchaseAccount(): array
     {
         $item = $this->batchItem(50.00, false);
         $this->receive($item);
         $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 4]]);
-        $stock = static fn (): array => [
+        $state = static fn (): array => [
             (float)self::one('SELECT beholdning FROM varer WHERE id = $1', [$item['id']])['beholdning'],
             (float)self::one('SELECT COALESCE(sum(beholdning), 0) AS b FROM lagerstatus WHERE vare_id = $1', [$item['id']])['b'],
             (float)self::one('SELECT COALESCE(sum(rest), 0) AS r FROM batch_kob WHERE vare_id = $1', [$item['id']])['r'],
+            self::one('SELECT status, fakturanr, fakturadate FROM ordrer WHERE id = $1', [$sale['id']]),
         ];
-        return [$item, $sale, $stock];
+        return [$item, $sale, $state];
     }
 
-    private function assertNothingPosted(array $sale, callable $stock, array $before): void
+    private function assertNothingPosted(array $sale, callable $state, array $before): void
     {
         $this->assertSame(0, (int)self::one('SELECT count(*) AS n FROM transaktioner WHERE ordre_id = $1', [$sale['id']])['n'], 'nothing is posted');
         $this->assertSame(0, (int)self::one('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1 AND posnr < 0', [$sale['id']])['n'], 'no cost lines are left');
-        $this->assertSame($before, $stock(), 'the stock is unchanged');
-        $this->assertNotSame('3', trim((string)self::one('SELECT status FROM ordrer WHERE id = $1', [$sale['id']])['status']), 'the order is not invoiced');
+        $this->assertSame($before, $state(), "the stock and the order's status, invoice number and invoice date are unchanged");
     }
 
     public function test_a_group_without_a_purchase_account_stops_the_invoice_and_changes_nothing(): void
     {
-        [$item, $sale, $stock] = $this->saleWithoutPurchaseAccount();
-        $before = $stock();
+        [$item, $sale, $state] = $this->saleWithoutPurchaseAccount();
+        $before = $state();
 
         $out = $this->runChildJson('run_order_invoice.php', ['invoice-webservice', $sale['id'], CharacterizationEnv::testDb()]);
 
         $this->assertSame("Varegruppe {$item['gruppe']} mangler kontonummer for varekøb", $out['bogfor'], 'a webservice caller gets the message back');
-        $this->assertNothingPosted($sale, $stock, $before);
+        $this->assertNothingPosted($sale, $state, $before);
     }
 
     public function test_in_a_page_the_missing_purchase_account_ends_the_page_like_a_database_error(): void
     {
-        [$item, $sale, $stock] = $this->saleWithoutPurchaseAccount();
-        $before = $stock();
+        [$item, $sale, $state] = $this->saleWithoutPurchaseAccount();
+        $before = $state();
 
         $res = self::runChild('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
 
         $this->assertStringContainsString("Varegruppe {$item['gruppe']} mangler kontonummer for varek", $res['stdout'], 'the page shows the message');
         $this->assertStringNotContainsString('"bogfor"', $res['stdout'], 'and stops: the caller never gets an answer to go on with (massefakt.php would print the order)');
-        $this->assertNothingPosted($sale, $stock, $before);
+        $this->assertNothingPosted($sale, $state, $before);
     }
 }
