@@ -212,6 +212,7 @@
 // 20261130 CL/MMR MB-178 The links that change an order by GET need write: vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost and godkendt=OK.
 //                 A link with konto_id that moves the order to another customer needs write too, also without fokus.
 //                 That check runs in online.php's permission gate (Codex round 1), so a refusal comes before any output.
+//                 The move itself only runs for a request the gate let through for write (Codex round 3).
 @session_start();
 $s_id = session_id();
 
@@ -882,7 +883,12 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 
 	if ($id) {
 		$r = db_fetch_array(db_select("select konto_id from ordrer where id='$id'", __FILE__ . " linje " . __LINE__));
-		if ($konto_id && $r['konto_id'] != $konto_id) {
+		// MB-178 Only a request the permission gate let through for write moves the order (a POST, or a GET whose
+		// $permission_level became 'write' before or inside online.php). A GET let through for read, because the order already
+		// had this customer when the gate looked, never moves it, even if the order has changed since.
+		$customerMoveAdmitted = (isset($permission_level) && $permission_level === 'write')
+			|| (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST');
+		if ($konto_id && $r['konto_id'] != $konto_id && $customerMoveAdmitted) {
 			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='$kontonr',kundeordnr='$kundeordnr',";
 			$qtxt .= "firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',bynavn='$bynavn',";
 			$qtxt .= "land='$land',kontakt='$kontakt',lev_navn='$lev_navn',lev_addr1='$lev_addr1',";

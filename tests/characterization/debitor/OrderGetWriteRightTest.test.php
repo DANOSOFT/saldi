@@ -4,6 +4,7 @@
 //                 debitor/ordre.php prints on include, so the permission block is lifted from the source and run with a test $_GET.
 //                 The customer move (konto_id without fokus) is decided by orderGetMovesCustomer() inside online.php's gate (Codex round 1).
 //                 Codex round 2: the helper must find the same order as the page, which the test checks against the page's own id lines.
+//                 Codex round 3: the move only runs when the gate let the request through for write; only the page's two expected warnings are ignored.
 
 declare(strict_types=1);
 
@@ -201,10 +202,13 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             $_GET = $get;
             $sag_id = $sagId;
             $id = null;
-            // The page's legacy lines pass $_GET['id'] by value, which warns when the key is missing. That is today's page
-            // behaviour, not part of what is compared, so only that warning is let through here.
-            set_error_handler(function (int $no, string $msg): bool {
-                return $no === E_WARNING && strpos($msg, 'Undefined array key') === 0;
+            // The page's legacy lines pass $_GET['id'] and $_GET['ordre_id'] by value to if_isset(), which warns when that key
+            // is missing. That is today's page behaviour, not part of what is compared, so exactly those two warnings from the
+            // lifted lines are let through. Any other warning still reaches PHPUnit.
+            set_error_handler(function (int $no, string $msg, string $file): bool {
+                return $no === E_WARNING
+                    && in_array($msg, array('Undefined array key "id"', 'Undefined array key "ordre_id"'), true)
+                    && strpos($file, __FILE__ . '(') === 0 && strpos($file, "eval()'d code") !== false;
             });
             try {
                 eval("namespace OrderGetWriteRightFixture;\n" . $code);
@@ -255,6 +259,36 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertFalse(self::moves(array('id' => array('7001'), 'konto_id' => '3')), 'an array id names no order');
             self::assertContains("select konto_id from ordrer where id = '7001'", Rec::$queries, 'the order id is cast to an integer');
             self::assertContains("select max(id) as id from ordrer where kundeordnr = 'KO-''77'", Rec::$queries, 'kundeordnr is escaped');
+        }
+
+        /**
+         * The customer move runs only for a request the gate admitted for write, so a GET admitted for read cannot move the
+         * order even if it changed between the gate's lookup and the move.
+         */
+        public function testTheMoveOnlyRunsForARequestAdmittedForWrite(): void
+        {
+            $src = self::source(self::ORDRE);
+            $admitted = strpos($src, '$customerMoveAdmitted = (isset($permission_level) && $permission_level === \'write\')');
+            $move = strpos($src, "if (\$konto_id && \$r['konto_id'] != \$konto_id && \$customerMoveAdmitted) {");
+            $update = strpos($src, "\$qtxt = \"update ordrer set konto_id='\$konto_id'");
+            self::assertNotFalse($admitted);
+            self::assertNotFalse($move, 'the move must depend on the admitted flag');
+            self::assertNotFalse($update);
+            self::assertLessThan($move, $admitted);
+            self::assertLessThan($update, $move);
+            $end = strpos($src, "\n", $move);
+            $code = substr($src, $admitted, $end - $admitted) . ' return true; } return false;';
+            $run = function ($permission_level, string $method, $stored, $konto_id) use ($code): bool {
+                $_SERVER['REQUEST_METHOD'] = $method;
+                $r = array('konto_id' => $stored);
+                return eval($code);
+            };
+            self::assertFalse($run(null, 'GET', '5', '3'), 'admitted for read: no move, even when the stored customer now differs');
+            self::assertFalse($run('read', 'GET', '5', '3'));
+            self::assertTrue($run('write', 'GET', '2', '3'), 'admitted for write: the move runs as before');
+            self::assertTrue($run(null, 'POST', '2', '3'), 'a POST was checked for write by the gate');
+            self::assertFalse($run('write', 'GET', '3', '3'), 'same customer: nothing to move');
+            unset($_SERVER['REQUEST_METHOD']);
         }
 
         /** The gate runs the page's check before perm_enforce_request() and before online.php prints the page head. */
