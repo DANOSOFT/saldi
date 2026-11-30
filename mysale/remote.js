@@ -4,6 +4,7 @@
 //                 A start date whose rental would end on a closed day is refused with a message (no onChange loop).
 // 20261130 CL/MMR SST-1045: send the booking's key from createBooking with the payment link, status updates and the confirmation mail.
 // 20261130 CL/MMR SST-1045 Codex round 4: stop before the payment when createBooking gave no booking or no key (e.g. 503, try again).
+// 20261130 CL/MMR SST-1045 Codex round 5: a createBooking answer that is not JSON (an error page), null or a network error goes the same way.
 const productsView = async (main, db) => {
     const products = await fetch(`api.php?getAllProducts&db=${db}`,{
         method: "GET",
@@ -337,7 +338,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                 body: JSON.stringify(data)
             }).then(response => {
                 return response.json()
-            })
+            }).then(answer => answer || {}, () => ({})) // SST-1045: a non-JSON answer, null or a network error counts as no booking
             
             const bookingId = response.id
             const loading = document.querySelector("#loading")
