@@ -38,6 +38,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261130 CL/MMR SST-913: A booking's item line keeps the booking's own discount, also none, so the account's group discount no longer makes the paid header and the line differ.
 //                 fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
+// 20261130 CL/MMR SST-913: CreateOrder() rounds the header like momsupdat(): VAT on the net to whole øre, then the net to øre.
+//                 The amount sent to Vibrant is then the invoiced amount.
 
 $header = "nix";
 $bg = "nix";
@@ -382,8 +384,11 @@ function CreateOrder($data){
             $rabatart = "";
         }
     }
-    $sum = ($product["price"] - $discountAmount);
-    $moms = ($product["price"] - $discountAmount) * $momssats / 100;
+    // The header holds what momsupdat() (includes/ordrefunc.php) posts: the net to 3 decimals, the VAT on that net rounded
+    // to whole øre, and then the net rounded to øre. vibrantPaymentLink.php charges sum + moms, so payment and invoice match.
+    $net = afrund($product["price"] - $discountAmount, 3);
+    $moms = afrund($net / 100 * $momssats, 2);
+    $sum = afrund($net, 2);
 
     $basePrice = $res["salgspris"];
     
