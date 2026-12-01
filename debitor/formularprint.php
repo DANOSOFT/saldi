@@ -36,8 +36,7 @@
 // 20260917 CL/Sawaneh JOB-124: honour the popup=1 request flag when closing after a print.
 // 20260928 CL/NTR Use ifset() instead of if_isset($_GET[...]) for lev_nr/udskriv_til/locat/formular
 //                  to stop undefined array key warnings when those params are absent.
-// 20261109 CL/SZ SST-926: with kvittering=genfakt, tell the re-invoicing receipt in the opener how many invoices were actually e-mailed,
-//                 also when an SMTP error stops the page.
+// 20261109 CL/SZ SST-926: with kvittering=genfakt, tell the re-invoicing receipt in the opener how many invoices were actually e-mailed, also when an SMTP error stops the page.
 
 
 session_start();
