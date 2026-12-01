@@ -3,6 +3,7 @@
 // 20261125 CDX/NTR Load the common grid text preparation used by the extracted row renderer.
 // 20261126 CDX/NTR Cover LATIN9 search text in the actual automatic-search script.
 // 20261126 CDX/NTR Decode both browser search fields as Windows-1252 on legacy pages while preserving database-encoded fallbacks.
+// 20261130 CL/MMR SST-1051 Post the item-number field under its rendered name (vare0) and check that an item number with an apostrophe or æøå reaches the lookup as typed.
 
 use PHPUnit\Framework\TestCase;
 
@@ -122,7 +123,7 @@ final class ProductLookupRenderingTest extends TestCase
         $varenr0_original = $varenr[0] = $beskrivelse[0] = str_replace("'", "''", $text);
         try {
             foreach ($blocks[0] as $block) {
-                $_POST = ['varenr0' => $browserText, 'beskrivelse0' => $browserText];
+                $_POST = ['vare0' => $browserText, 'beskrivelse0' => $browserText];
                 $GLOBALS['db_encode'] = 'LATIN9';
                 eval($block);
                 parse_str(parse_url($url, PHP_URL_QUERY), $_GET);
@@ -133,6 +134,68 @@ final class ProductLookupRenderingTest extends TestCase
                 $csv = "varenr;beskrivelse;kostpris;salgspris\n$text;$text;1;2\n";
                 $rows = self::externalMatches([], $_GET['fokus'], $find, $csv, 'LATIN9');
                 self::assertSame([$text], array_column($rows, 'varenr'));
+            }
+        } finally {
+            $_GET = $savedGet;
+            $_POST = $savedPost;
+            $GLOBALS['db_encode'] = $savedEncoding;
+        }
+    }
+
+    /**
+     * The item-number redirects must read the field the order form renders, so the lookup gets the typed text,
+     * not the SQL-escaped copy (ABC'1 must not arrive as ABC''1), on UTF-8 and LATIN9 installs.
+     */
+    public function testItemNumberRedirectsReadTheRenderedFieldAndKeepTheTypedText(): void
+    {
+        $order = file_get_contents(dirname(__DIR__, 3) . '/debitor/ordre.php');
+        preg_match_all('/<input [^\n]*name=\\\\"(vare\d+)\\\\"/', $order, $rendered);
+        self::assertSame(['vare0'], array_values(array_unique($rendered[1])));
+        preg_match_all('/\$find_param = [^\n]+;\n\s*\$find_encoding = [^\n]+;.*?(?=\s*header\("Location: \$url"\);)/s', $order, $blocks);
+        $blocks = array_values(array_filter($blocks[0], static fn (string $block): bool => strpos($block, 'fokus=varenr') !== false));
+        self::assertCount(2, $blocks);
+        foreach ($blocks as $block) {
+            preg_match_all('/\$_POST\[\'(\w+)\'\]/', $block, $keys);
+            self::assertSame(['vare0'], array_values(array_unique($keys[1])), $block);
+        }
+        $lookup = file_get_contents(dirname(__DIR__, 3) . '/debitor/productLookup.php');
+        $start = strpos($lookup, '$find = if_isset');
+        $decode = substr($lookup, $start, strpos($lookup, '$bordnr =', $start) - $start);
+        $decode = str_replace('__DIR__', var_export(dirname(__DIR__, 3) . '/debitor', true), $decode);
+        $savedGet = $_GET;
+        $savedPost = $_POST;
+        $savedEncoding = $GLOBALS['db_encode'] ?? null;
+        $id = 11;
+        $art = 'DO';
+        $sort = $ref = $vis_kost = $bordnr = '';
+        $afd_lager = 2;
+        $cases = [
+            ['UTF8', 'UTF-8', 'UTF-8', "ABC'1"],
+            ['UTF8', 'UTF-8', 'UTF-8', "Æble'ø-å1"],
+            ['LATIN9', 'Windows-1252', 'ISO-8859-15', "ABC'1"],
+            ['LATIN9', 'Windows-1252', 'ISO-8859-15', "Æble'ø-å1"],
+        ];
+        try {
+            foreach ($cases as [$encoding, $browserCharset, $databaseCharset, $text]) {
+                $label = "$encoding $text";
+                $browserText = mb_convert_encoding($text, $browserCharset, 'UTF-8');
+                $databaseText = mb_convert_encoding($text, $databaseCharset, 'UTF-8');
+                foreach ($blocks as $block) {
+                    // ordre.php line handling: $varenr[0] = db_escape_string(trim($_POST['vare0']))
+                    $varenr0_original = $varenr[0] = str_replace("'", "''", $databaseText);
+                    $_POST = ['vare0' => $browserText];
+                    $GLOBALS['db_encode'] = $encoding;
+                    eval($block);
+                    parse_str(parse_url($url, PHP_URL_QUERY), $_GET);
+                    self::assertSame('varenr', $_GET['fokus'], $label);
+                    self::assertSame('browser', $_GET['find_encoding'], $label);
+                    self::assertSame($browserText, $_GET['find'], $label);
+                    eval($decode);
+                    self::assertSame($databaseText, $find, $label);
+                    self::assertSame($text, self::submitGrid('varenr', $find)['search[productLookup11][varenr]'], $label);
+                    $csv = "varenr;beskrivelse;kostpris;salgspris\n$text;Item;1;2\n";
+                    self::assertSame([$text], array_column(self::externalMatches([], 'varenr', $find, $csv, $encoding), 'varenr'), $label);
+                }
             }
         } finally {
             $_GET = $savedGet;
