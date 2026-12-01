@@ -22,6 +22,7 @@
 //                  date handling had no test coverage. Same shape as poolAmountNormalizer.php.
 //                  Three extraction defects fixed at the same time - see normalizeDateFormat().
 // 20261130 CL/SS SST-948 A time after the date ("22.10.26 11:53", "kl. 11:53") is dropped before the date is read.
+// 20261201 CL/SS SST-948 review: a time written with a dot ("11.53", "kl. 11.53") is dropped too, when it follows the date's last digit.
 
 if (!function_exists('poolDateFromParts')) {
 	/**
@@ -118,8 +119,8 @@ if (!function_exists('normalizeDateFormat')) {
 		// Clean up the date string
 		$dateStr = trim($dateStr);
 		$originalDate = $dateStr;
-		// A receipt prints the time after the date ("22.10.26 11:53"); the date alone is what is read.
-		$dateStr = preg_replace('/\s+(kl\.?\s*)?\d{1,2}:\d{2}(:\d{2})?$/i', '', $dateStr);
+		// A receipt prints the time after the date ("22.10.26 11:53", "22.10.26 kl. 11.53"); the date alone is what is read.
+		$dateStr = preg_replace('/\s+(kl\.?\s*)?\d{1,2}:\d{2}(:\d{2})?$|(?<=\d)\s+(kl\.?\s*)?\d{1,2}\.\d{2}(\.\d{2})?$/i', '', $dateStr);
 
 		// Convert to lowercase for matching
 		$lowerDate = strtolower($dateStr);

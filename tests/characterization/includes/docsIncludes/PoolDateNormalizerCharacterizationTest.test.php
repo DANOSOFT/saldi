@@ -15,6 +15,7 @@
 // History:
 // 20260909 CDX/MJ SST-775: created.
 // 20261130 CL/SS SST-948: a time after the date is dropped before the date is read.
+// 20261201 CL/SS SST-948 review: and a time written with a dot.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -104,6 +105,9 @@ final class PoolDateNormalizerCharacterizationTest extends TestCase
 			'with kl.'                  => ['22.10.26 kl. 11:53', '2026-10-22'],
 			'danish month name'         => ['22. oktober 2026 11:53', '2026-10-22'],
 			'iso with seconds'          => ['2026-10-22 11:53:00', '2026-10-22'],
+			'time with a dot'           => ['22.10.26 11.53', '2026-10-22'],
+			'kl. and a dotted time'     => ['22.10.26 kl. 11.53', '2026-10-22'],
+			'danish month, dotted time' => ['22. oktober 2026 11.53', '2026-10-22'],
 		];
 	}
 
