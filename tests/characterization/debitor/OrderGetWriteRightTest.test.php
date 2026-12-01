@@ -14,6 +14,7 @@
 // 20261201 CL/MMR MB-178 Codex round 18: the move, the delivery-address update and the fill-in run through the page's calls of the named handlers.
 // 20261201 CL/MMR MB-178 Codex round 19: the page's check is run for a request online.php has dropped, and must look nothing up.
 // 20261201 CL/MMR MB-178 Codex round 20: a list value (key[]=...) read at the permission lines counts as missing, without a warning.
+// 20261201 CL/MMR MB-178 Codex round 23: every helper with a return value documents it with @return.
 
 declare(strict_types=1);
 
@@ -31,13 +32,18 @@ namespace OrderGetWriteRightFixture {
         public static array $customers = array();
     }
 
+    /** @return bool Always true, as the real db_modify() does for a statement that runs. */
     function db_modify($qtxt, $spor = '')
     {
         Rec::$writes[] = (string) $qtxt;
         return true;
     }
 
-    /** Answers the two queries orderGetMovesCustomer() makes from Rec::$orders. */
+    /**
+     * Answers the two queries orderGetMovesCustomer() makes from Rec::$orders.
+     *
+     * @return \ArrayIterator<int, array<string, mixed>> The rows the query finds in the fixture.
+     */
     function db_select($qtxt, $spor = '')
     {
         $qtxt = (string) $qtxt;
@@ -80,6 +86,7 @@ namespace OrderGetWriteRightFixture {
         return new \ArrayIterator(array());
     }
 
+    /** @return array<string, mixed>|false The next row, or false when there is none. */
     function db_fetch_array($q)
     {
         if (!$q instanceof \ArrayIterator || !$q->valid()) {
@@ -90,12 +97,17 @@ namespace OrderGetWriteRightFixture {
         return $row;
     }
 
-    /** The town for a postal code; only reached when a customer card has a postnr without a bynavn. */
+    /**
+     * The town for a postal code; only reached when a customer card has a postnr without a bynavn.
+     *
+     * @return string A made-up town name.
+     */
     function bynavn($postnr)
     {
         return 'By ' . $postnr;
     }
 
+    /** @return string The value with single quotes doubled, as for PostgreSQL. */
     function db_escape_string($value)
     {
         return str_replace("'", "''", (string) $value);
@@ -118,6 +130,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         private const ACTIONS = __DIR__ . '/../../../debitor/orderIncludes/orderCustomerActions.php';
         private const ONLINE = __DIR__ . '/../../../includes/online.php';
 
+        /** @return string The file's source text. */
         private static function source(string $file): string
         {
             $src = file_get_contents($file);
@@ -296,7 +309,10 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             }
         }
 
-        /** @param array<string, mixed> $get */
+        /**
+         * @param array<string, mixed> $get
+         * @return bool What orderGetMovesCustomer() says for this query string.
+         */
         private static function moves(array $get): bool
         {
             self::loadHelper();
@@ -308,6 +324,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
          * lookup and the ordre_id fallback) lifted from the page and run with this query string.
          *
          * @param array<string, mixed> $get
+         * @return mixed The page's raw $id after its id lines: a string or int, or null / false / an array when the link names no usable order.
          */
         private static function pageRawOrderId(array $get, $sagId)
         {
@@ -357,7 +374,10 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             "\t7002\n" => 7002, '7001.0' => 0, '-7001' => 0, '2147483648' => 0, '0x1B59' => 0, '7_001' => 0,
         );
 
-        /** @param mixed $raw */
+        /**
+         * @param mixed $raw
+         * @return int The order the move uses for that raw id, or 0 for none.
+         */
         private static function moveOrder($raw): int
         {
             if ($raw === null || $raw === false || is_array($raw)) {
@@ -410,7 +430,11 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertContains("select max(id) as id from ordrer where kundeordnr = 'KO-''77'", Rec::$queries, 'kundeordnr is escaped');
         }
 
-        /** Text in debitor/ordre.php from $from up to and including $through (searched after $from). */
+        /**
+         * Text in debitor/ordre.php from $from up to and including $through (searched after $from).
+         *
+         * @return string The source text from $from up to and including $through.
+         */
         private static function lift(string $from, string $through): string
         {
             $src = self::source(self::ORDRE);
@@ -561,7 +585,10 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertFalse(self::moves(array('id' => '+7001', 'konto_id' => '2')), "'+7001' with its own customer stays a view link");
         }
 
-        /** @param array<string, mixed> $get */
+        /**
+         * @param array<string, mixed> $get
+         * @return bool What orderGetFillsInCustomer() says for this query string.
+         */
         private static function fills(array $get): bool
         {
             self::loadHelper();

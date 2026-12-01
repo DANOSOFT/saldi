@@ -26,12 +26,13 @@
 // 20261201 CL/MMR MB-178 The three customer actions of debitor/ordre.php's customer links, moved out of the page as named handlers (Codex round 18).
 //                 They take the order id and customer id as whole numbers (orderGetPositiveInt()) and whether the request was admitted for write.
 // 20261201 CL/MMR MB-178 Codex round 19: orderSetDeliveryCustomer() documents the shape of the array it returns.
+// 20261201 CL/MMR MB-178 Codex round 23: orderCustomerSqlValue() documents its return value.
 
 /**
  * The page variables the customer move and the fill-in write onto the order. The text values among them are already
  * prepared for SQL by debitor/ordre.php when it reads the customer card, except the ones orderCustomerSqlValue() lists.
  *
- * @return array<int, string>
+ * @return array<int, string> The variable names, in the order the update statements use them.
  */
 function orderCustomerValueNames(): array
 {
@@ -48,7 +49,7 @@ function orderCustomerValueNames(): array
  * is left out and written as an empty value, as the page wrote it before.
  *
  * @param array<string, mixed> $scope The page's variables.
- * @return array<string, mixed>
+ * @return array<string, mixed> The page's customer variables that are set, by name.
  */
 function orderPickCustomerValues(array $scope): array
 {
@@ -60,7 +61,9 @@ function orderPickCustomerValues(array $scope): array
  * kundeordnr, betalingsdage, betalingsbet, mail_fakt, phone, pbs) are passed through db_escape_string() here; the others
  * were prepared when the page read them, so they are used as they are.
  *
- * @param array<string, mixed> $values
+ * @param array<string, mixed> $values orderPickCustomerValues() of the page.
+ * @param string $name The variable name, one of orderCustomerValueNames().
+ * @return string The value as text for the SQL statement (passed through db_escape_string() for the raw card values).
  */
 function orderCustomerSqlValue(array $values, string $name): string
 {
@@ -118,8 +121,15 @@ function orderMoveToCustomer(int $orderId, int $kontoId, bool $writeAdmitted, ar
  *
  * @param int $orderId The order, as orderGetPositiveInt() read it (0 = none: nothing is written).
  * @param int $kontoId The customer, as orderGetPositiveInt() read it.
- * @return array{lev_navn: string, lev_addr1: string, lev_addr2: string, lev_postnr: string, lev_bynavn: string, lev_kontakt: string, lev_land: string}|null
- *         The delivery values written, prepared for SQL as the page keeps them in its lev_ variables, or null when nothing was written.
+ * @return array{
+ *   lev_navn: string,     The customer card's firmanavn.
+ *   lev_addr1: string,    The card's addr1.
+ *   lev_addr2: string,    The card's addr2.
+ *   lev_postnr: string,   The card's postnr.
+ *   lev_bynavn: string,   The card's bynavn, or the town for its postnr when the card has none.
+ *   lev_kontakt: string,  The card's kontakt.
+ *   lev_land: string,     The card's land.
+ * }|null  The delivery values written, prepared for SQL as the page keeps them in its lev_ variables, or null when nothing was written.
  */
 function orderSetDeliveryCustomer(int $orderId, int $kontoId): ?array
 {
@@ -156,7 +166,8 @@ function orderSetDeliveryCustomer(int $orderId, int $kontoId): ?array
  * @param int $orderId The order, as orderGetPositiveInt() read it.
  * @param bool $writeAdmitted Whether the request was admitted for write.
  * @param array<string, mixed> $values orderPickCustomerValues() of the page.
- * @return bool|null Null when the order does not exist (the page then tells who has taken it over), true when filled in.
+ * @return bool|null True when the details were filled in, false when the order already has a firmanavn or the request was not
+ *                   admitted for write, null when the order does not exist (the page then tells who has taken it over).
  */
 function orderFillInCustomer(int $orderId, bool $writeAdmitted, array $values): ?bool
 {
