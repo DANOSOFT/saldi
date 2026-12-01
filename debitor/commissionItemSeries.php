@@ -27,6 +27,7 @@
 // 20261130 CL/MMR SD-831 Review (PR #1139): the card's CSRF token is required, and the roles gate checks write access to debitors where includes/permissions.php exists.
 //                 The answer is ok: false when the lock was not taken or an insert failed.
 // 20261201 CL/MMR SD-831 Review round 22: everything printed before the answer (e.g. a warning from the roles gate) is kept out of the JSON, and the session is started without @.
+//                 When the request ends before the endpoint answers (e.g. live's online.php refuses a user without debitor rights with an HTML box), the answer is still JSON.
 
 /**
  * Injected by ../includes/connect.php, included below:
@@ -38,6 +39,7 @@
  */
 
 ob_start(); // online.php, the roles gate or a warning may print; only the JSON from commissionItemSeriesAnswer() is sent
+register_shutdown_function('commissionItemSeriesAnswerOnShutdown');
 
 if (session_status() === PHP_SESSION_NONE) {
 	session_start();
@@ -63,6 +65,7 @@ include_once(__DIR__ . "/../includes/commissionItemSeries.php");
  * @return never
  */
 function commissionItemSeriesAnswer($status, $answer) {
+	$GLOBALS['commissionItemSeriesAnswered'] = true;
 	while (ob_get_level() > 0) {
 		ob_end_clean();
 	}
@@ -71,6 +74,36 @@ function commissionItemSeriesAnswer($status, $answer) {
 	http_response_code($status);
 	print json_encode($answer);
 	exit;
+}
+
+/**
+ * Shutdown: when the request ended before commissionItemSeriesAnswer() (online.php refused or ended it, or a fatal
+ * error), the answer is still JSON: 403 for a refusal, 500 after a fatal error. An answer that is already JSON (e.g.
+ * perm_refuse() for a script) is sent as it is.
+ *
+ * @return void
+ */
+function commissionItemSeriesAnswerOnShutdown() {
+	if (!empty($GLOBALS['commissionItemSeriesAnswered'])) {
+		return;
+	}
+	$parts = array();
+	while (ob_get_level() > 0) {
+		array_unshift($parts, (string)ob_get_clean());
+	}
+	$output = implode('', $parts);
+	if (is_array(json_decode(trim($output), true))) {
+		print $output;
+		return;
+	}
+	$error = error_get_last();
+	$fatal = $error && in_array($error['type'], array(E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR), true);
+	if (!headers_sent()) {
+		header('Content-Type: application/json; charset=utf-8');
+		header('Cache-Control: no-store');
+		http_response_code($fatal ? 500 : 403);
+	}
+	print json_encode(array('ok' => false, 'error' => $fatal ? 'internal' : 'refused'));
 }
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
