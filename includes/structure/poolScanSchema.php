@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/structure/poolScanSchema.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- includes/structure/poolScanSchema.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //                The default is checked on its own, so a login that stopped after adding the column is completed by the next; MySQL/MariaDB logins are serialised with GET_LOCK().
 //                The column check reads information_schema case-insensitively, since MySQL 8 answers in capitals.
 // 20261201 CDX/NTR Move this schema helper to includes/structure.
+// 20261202 CL/LH Also adds pool_files.norm_amount and manually_edited when missing (companies made by opretfunc.php or at 5.1): the folder check and the scan write both.
 
 if (!function_exists('pool_scan_schema')) {
 	/**

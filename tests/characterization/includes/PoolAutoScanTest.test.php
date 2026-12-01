@@ -15,6 +15,7 @@
 //
 // History:
 // 20261130 CL/LH Created.
+// 20261202 CL/LH A company without norm_amount and manually_edited opens and reads; the scan waits while one is missing.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
