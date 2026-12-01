@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/commissionItemSeries.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/commissionItemSeries.php --- ver 5.1.1 --- 2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -51,6 +51,7 @@
 //                 That counts as a failure, and the next card load reads the series again. The copy is its own function, commissionItemSeriesCopy().
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer (e.g. the item card) has saved in the range by the time the insert runs are skipped and left as they are, case-insensitively.
 // 20261130 CL/MMR SD-831 Review round 18: the run always uses db_modify()'s webservice mode, so a refused statement is a reported failure and never ends the caller's request (e.g. the booking signup).
+// 20261201 CL/MMR SD-831 Review round 20: commissionItemSeriesEnsureForAccounts() takes several account numbers in one run; each series uses the highest of them within its reach, the same whatever their order.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -95,6 +96,33 @@ if (!function_exists('commissionItemSeriesEnsure')) {
 	}
 }
 
+if (!function_exists('commissionItemSeriesEnsureForAccounts')) {
+	/**
+	 * commissionItemSeriesEnsure() for several account numbers in one run (e.g. the saved debitors that share an email).
+	 *
+	 * Each series is filled once, for the highest of the numbers within its reach from its last item as it is when the
+	 * run starts, so the result does not depend on the order of the numbers and one call creates at most what one
+	 * customer number can (three blocks per series).
+	 *
+	 * @param array<int|string> $accountNos Account numbers; anything that is not 1-9 digits above 0 is left out.
+	 * @return int Number of items created.
+	 */
+	function commissionItemSeriesEnsureForAccounts($accountNos) {
+		$valid = array();
+		foreach ((array)$accountNos as $accountNo) {
+			$accountNo = trim((string)$accountNo);
+			if (ctype_digit($accountNo) && strlen($accountNo) <= 9 && (int)$accountNo > 0) {
+				$valid[] = (int)$accountNo;
+			}
+		}
+		$GLOBALS['commissionItemSeriesFailed'] = false;
+		if (!$valid || !commissionItemSeriesEnabled()) {
+			return 0;
+		}
+		return commissionItemSeriesRun(max($valid), false, $valid);
+	}
+}
+
 if (!function_exists('commissionItemSeriesRun')) {
 	/**
 	 * Fill the kb and kn series under the lock.
@@ -111,7 +139,7 @@ if (!function_exists('commissionItemSeriesRun')) {
 	 * @return int Number of items created. $GLOBALS['commissionItemSeriesFailed'] is true when the lock was not taken
 	 *             within COMMISSION_ITEM_SERIES_LOCK_WAIT seconds or a statement failed.
 	 */
-	function commissionItemSeriesRun($accountNo, $fromDebitors) {
+	function commissionItemSeriesRun($accountNo, $fromDebitors, $candidates = null) {
 		// A refused statement must come back as a failure here, not end the caller's request (db_modify() without
 		// $webservice shows the error box and exits): the caller's own flags are put back afterwards
 		$previous = array(
@@ -120,7 +148,7 @@ if (!function_exists('commissionItemSeriesRun')) {
 		);
 		$GLOBALS['webservice'] = true;
 		try {
-			return commissionItemSeriesRunUnderLock((int)$accountNo, $fromDebitors);
+			return commissionItemSeriesRunUnderLock((int)$accountNo, $fromDebitors, $candidates);
 		} finally {
 			foreach ($previous as $name => $value) {
 				$GLOBALS[$name] = $value;
@@ -137,7 +165,7 @@ if (!function_exists('commissionItemSeriesRunUnderLock')) {
 	 * @param bool $fromDebitors See commissionItemSeriesRun().
 	 * @return int Number of items created.
 	 */
-	function commissionItemSeriesRunUnderLock($accountNo, $fromDebitors) {
+	function commissionItemSeriesRunUnderLock($accountNo, $fromDebitors, $candidates = null) {
 		$GLOBALS['commissionItemSeriesFailed'] = false;
 		$dbType = isset($GLOBALS['db_type']) ? (string)$GLOBALS['db_type'] : '';
 		$depth = isset($GLOBALS['db_transaktion_depth']) ? (int)$GLOBALS['db_transaktion_depth'] : 0;
@@ -151,7 +179,7 @@ if (!function_exists('commissionItemSeriesRunUnderLock')) {
 		}
 		$created = 0;
 		foreach (array('kb', 'kn') as $prefix) {
-			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors);
+			$created += commissionItemSeriesFill($prefix, (int)$accountNo, $fromDebitors, $candidates);
 			if ($GLOBALS['commissionItemSeriesFailed']) {
 				break;
 			}
@@ -262,9 +290,11 @@ if (!function_exists('commissionItemSeriesFill')) {
 	 * @param int    $accountNo    The new customer's account number, or with $fromDebitors the highest saved one.
 	 * @param bool   $fromDebitors When $accountNo is out of reach of the series, use the highest saved debitor number
 	 *                             within reach (commissionItemSeriesDebitorTop()) instead of creating nothing.
+	 * @param int[]|null $candidates Several account numbers (commissionItemSeriesEnsureForAccounts()): the highest of them
+	 *                             within reach of this series is used; $accountNo is then their highest.
 	 * @return int Number of items created.
 	 */
-	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false) {
+	function commissionItemSeriesFill($prefix, $accountNo, $fromDebitors = false, $candidates = null) {
 		if ($prefix !== 'kb' && $prefix !== 'kn') {
 			return 0;
 		}
@@ -293,6 +323,15 @@ if (!function_exists('commissionItemSeriesFill')) {
 		}
 		if (!$topId) {
 			return 0;
+		}
+		if (is_array($candidates)) {
+			// The highest of the given numbers within reach of this series' last item; 0 when none is
+			$accountNo = 0;
+			foreach ($candidates as $candidate) {
+				if (commissionItemSeriesInReach($topNo, (int)$candidate) && (int)$candidate > $accountNo) {
+					$accountNo = (int)$candidate;
+				}
+			}
 		}
 		if ($fromDebitors && !commissionItemSeriesInReach($topNo, $accountNo)) {
 			// The highest saved number is out of reach (e.g. a phone number): the highest saved customer within reach

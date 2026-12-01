@@ -31,6 +31,7 @@
 // 20261116 CL/MMR SD-831 A customer created here with the account number of the last kommission item or higher gets the next block of kommission items (includes/commissionItemSeries.php).
 // 20261130 CL/MMR SD-831 Review round 18: the kommission items are made after the Mit salg callback, so a failure there cannot stop the signup, and a signup again with the same email makes them when they are still missing.
 // 20261201 CL/MMR SD-831 Review round 19: a signup again only makes kommission items for saved debitors with that email, never from a creditor's account number.
+// 20261201 CL/MMR SD-831 Review round 20: all saved debitors with the email are taken together in one series run (commissionItemSeriesEnsureForAccounts()), so the result does not depend on their order and one signup makes at most one run.
 //
 
 
@@ -222,11 +223,13 @@ if(isset($_GET["createCust"])){
         $response = curl_exec($ch);
         curl_close($ch);
         // SD-831: makes the kommission items an earlier signup could not make, for the saved debitors with this email
-        // only (a creditor's account number never counts); nothing when the items exist
+        // (a creditor's account number never counts), all in one run: nothing when the items exist
+        $accountNos = array();
         $debitors = db_select("SELECT kontonr FROM adresser WHERE art = 'D' AND email = '" . db_escape_string($data['email']) . "'", __FILE__ . " linje " . __LINE__);
         while ($debitor = db_fetch_array($debitors)) {
-            bookingEnsureCommissionItems($debitor["kontonr"]);
+            $accountNos[] = $debitor["kontonr"];
         }
+        bookingEnsureCommissionItems($accountNos);
         echo json_encode(["id" => $id]);
         return;
     }
@@ -262,18 +265,19 @@ if(isset($_GET["createCust"])){
 }
 
 /**
- * SD-831: the next block of kommission items when this customer's account number has reached the series' last item.
- * A failure never stops the signup: it is logged, and the next debitor card load or a signup again with the same email
- * makes the items.
+ * SD-831: the next block of kommission items when one of these saved debitors' account numbers has reached the
+ * series' last item, in one run (commissionItemSeriesEnsureForAccounts()). A failure never stops the signup: it is
+ * logged, and the next debitor card load or a signup again with the same email makes the items.
  *
- * @param int|string|null $accountNo The customer's account number (adresser.kontonr).
+ * @param array<int|string|null>|int|string $accountNos The debitors' account numbers (adresser.kontonr).
  * @return void
  */
-function bookingEnsureCommissionItems($accountNo) {
+function bookingEnsureCommissionItems($accountNos) {
     include_once(__DIR__ . "/../includes/commissionItemSeries.php");
-    commissionItemSeriesEnsure((string)$accountNo);
+    $accountNos = (array)$accountNos;
+    commissionItemSeriesEnsureForAccounts($accountNos);
     if (!empty($GLOBALS['commissionItemSeriesFailed'])) {
-        error_log('SD-831 remoteBooking: kommission items for account ' . (int)$accountNo . ' not made now; a later run makes them');
+        error_log('SD-831 remoteBooking: kommission items for account(s) ' . implode(', ', array_map('intval', $accountNos)) . ' not made now; a later run makes them');
     }
 }
 

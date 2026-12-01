@@ -18,6 +18,7 @@
 // 20261130 CL/MMR SD-831 Review round 15: a last item renamed after it was read makes the copy do nothing and fail, and the next run makes the right block.
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer saves in the range after the read are skipped and kept as that writer saved them.
 // 20261130 CL/MMR SD-831 Review round 18: outside webservice mode (the booking signup) a refused write is a failure that returns; the caller's flags are put back.
+// 20261201 CL/MMR SD-831 Review round 20: several account numbers in one run give the same items whatever their order, at most one customer number's worth.
 
 declare(strict_types=1);
 
@@ -459,6 +460,32 @@ final class CommissionItemSeriesRetryTest extends TestCase
         self::assertSame(10000, $created);
         self::assertFalse($GLOBALS['webservice']);
         self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
+    }
+
+    /**
+     * Codex round 20: the booking signup passes every saved debitor with the email (here 4999, 16999 and 26999). One run
+     * uses, per series, the highest number within reach of the series as it was: 4999 -> 5000-9999, in any order.
+     */
+    public function testSeveralAccountsInOneRunGiveTheSameItemsInAnyOrder(): void
+    {
+        $results = array();
+        foreach (array(array(4999, 16999, 26999), array(26999, 16999, 4999), array('26999', '4999', '16999')) as $accountNos) {
+            pg_query($this->connection, "DELETE FROM varer WHERE varenr <> 'kbsil4998' AND varenr <> 'kbsil4999' AND varenr <> 'knsil4999'");
+            ob_start();
+            $created = commissionItemSeriesEnsureForAccounts($accountNos);
+            ob_end_clean();
+            $results[] = array($created, $this->series('kb'), $this->series('kn'));
+        }
+        $expected = array(10000, array('count' => 5000, 'max' => 9999, 'dupes' => 0), array('count' => 5000, 'max' => 9999, 'dupes' => 0));
+        self::assertSame(array($expected, $expected, $expected), $results);
+
+        // Numbers that are all out of reach (or not numbers) make nothing
+        pg_query($this->connection, "DELETE FROM varer WHERE varenr <> 'kbsil4998' AND varenr <> 'kbsil4999' AND varenr <> 'knsil4999'");
+        ob_start();
+        $created = commissionItemSeriesEnsureForAccounts(array(16999, 26999, 'abc', '', null));
+        ob_end_clean();
+        self::assertSame(0, $created);
+        self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kb'));
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */
