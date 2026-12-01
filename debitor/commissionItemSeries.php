@@ -28,6 +28,7 @@
 //                 The answer is ok: false when the lock was not taken or an insert failed.
 // 20261201 CL/MMR SD-831 Review round 22: everything printed before the answer (e.g. a warning from the roles gate) is kept out of the JSON, and the session is started without @.
 //                 When the request ends before the endpoint answers (e.g. live's online.php refuses a user without debitor rights with an HTML box), the answer is still JSON.
+//                 A refusal the roles gate has already sent (perm_refuse() empties the buffers and answers itself) is left as the only answer.
 
 /**
  * Injected by ../includes/connect.php, included below:
@@ -78,13 +79,14 @@ function commissionItemSeriesAnswer($status, $answer) {
 
 /**
  * Shutdown: when the request ended before commissionItemSeriesAnswer() (online.php refused or ended it, or a fatal
- * error), the answer is still JSON: 403 for a refusal, 500 after a fatal error. An answer that is already JSON (e.g.
- * perm_refuse() for a script) is sent as it is.
+ * error), the answer is still JSON: 403 for a refusal, 500 after a fatal error. An answer already sent (headers out,
+ * e.g. perm_refuse() for a script) is left as the only answer, and buffered JSON is sent as it is.
  *
  * @return void
  */
 function commissionItemSeriesAnswerOnShutdown() {
-	if (!empty($GLOBALS['commissionItemSeriesAnswered'])) {
+	if (!empty($GLOBALS['commissionItemSeriesAnswered']) || headers_sent()) {
+		// Answered: by the endpoint, or by someone who sent the answer straight out (perm_refuse() on master)
 		return;
 	}
 	$parts = array();
