@@ -412,7 +412,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertSame("select * from adresser where id = '3'", $q[0]);
             self::assertStringEndsWith(" where id = '7001'", $q[1]);
             self::assertStringContainsString("lev_navn='Kunde''s'", $q[1]);
-            self::assertSame(array("select * from adresser where id = '3'"), $run($lev, array('id' => '7001 or 1=1')), 'not a whole number: no update');
+            self::assertSame(array("select * from adresser where id = '3'"), $run($lev, array('id' => '7001x')), 'not a whole number: no update');
             Rec::$customers = array();
         }
 
