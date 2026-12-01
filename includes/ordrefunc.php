@@ -179,14 +179,17 @@
 // 20261118 CL/SS MB-49 bogfor_nu(): a card payment on a 0-kr sale with no card account is refused per sale, before the day-end batch adds them up.
 //                Another sale's rows in the same batch no longer hide it.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-// 20261117 CDX/NTR Filter stored order-text lookup HTML, preserving only attribute-free bold and italic formatting.
 // 20261113 CDX/NTR SD-599: Extract GLS labels into their dedicated module.
+// 20261117 CDX/NTR Filter stored order-text lookup HTML, preserving only attribute-free bold and italic formatting.
 // 20261119 CDX/NTR Merge master while preserving the SD-599 extraction and both file histories.
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
 // 20261126 CL/SZ MB-137 The offer number built from the case number (tilbudnr) is escaped too, in both functions.
+// 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
+// 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
+require_once __DIR__ . '/orderFuncIncludes/commissionSettlement.php';
 require_once __DIR__ . '/orderFuncIncludes/glsLabel.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
 
@@ -4162,7 +4165,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$x++;
 	}
 
-	$qtxt = "SELECT id, vare_id, variant_type FROM variant_varer WHERE upper(variant_stregkode) = '$varenr_up'";
+	$qtxt = "SELECT id, vare_id, variant_type, variant_salgspris FROM variant_varer WHERE upper(variant_stregkode) = '$varenr_up'";
 	if (strlen($varenr) == 12 && is_numeric($varenr)) {
 		$qtxt .= " or variant_stregkode='0$varenr'";
 	}
@@ -4171,6 +4174,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$vare_id = $r['vare_id'];
 		$variant_id = $r['id'];
 		$variant_type = $r['variant_type'];
+		$variantPrice = (float) $r['variant_salgspris'];
 		$variant_type_array = explode(chr(9), $variant_type);
 		$variant_descriptions = array();
 
@@ -4194,6 +4198,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	} else {
 		$variant_id = 0;
 		$variant_type = $variantText = NULL;
+		$variantPrice = 0.0;
 	}
 
 	$qtxt = NULL;
@@ -4253,6 +4258,12 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$m_antal = trim($m_antal);
 		if (!is_numeric($m_antal))
 			$m_antal = 0;
+		// SST-959 A variant's own price, as the quick search shows it, takes the item's place. 0 is no price:
+		// the webshop sync creates variants with variant_salgspris 0 when the shop sends none. Not on an item
+		// with a quantity discount: m_rabat() only discounts lines at the item's price, so the line would lose it.
+		if ($variant_id && $variantPrice > 0 && !$m_antal) {
+			$productPrice = $variantPrice;
+		}
 		if (!$varegruppe) {
 			return ("Varenr $varenr er ikke tilknyttet en varegruppe!");
 		}
@@ -6284,39 +6295,6 @@ if (!function_exists('registrer_betaling')) {
 									print "<tr><td align='center'>D<a href='http://$terminal_ip/pointd/point.php?url=$url&id=$ordre_id'><button style=\"width:250px;\">".findtekst(1103,$sprog_id)."</button></td></tr>";
 						*/
 			print "</tbody></table>";
-		}
-	}
-}
-if (!function_exists('settleCommision')) {
-	function settleCommision($idOrder)
-	{
-		return;
-		exit;
-		global $db;
-		$customer = array();
-		$x = 0;
-		$qtxt = "select * from ordrelinjer where ordre_id='$idOrder' and fast_db > 0 and (varenr like 'kb%' or varenr like 'kn%')";
-		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-		while ($r = db_fetch_array($q)) {
-			(is_numeric(substr($r['varenr'], 5))) ? $tmp = substr($r['varenr'], 5) : $tmp = NULL;
-			if ($tmp) {
-				if (in_array($tmp, $kundenr)) {
-					for ($k = 0; $k < count($kundenr); $k++) {
-						if ($kundenr[$k] == $tmp) {
-							$amnt = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat']);
-							$amount[$k] += $amnt;
-							$commission[$k] += $amnt - ($amnt * $r['fast_db']);
-						}
-					}
-				} else {
-					$kundenr[$x] = $tmp;
-					$amount[$x] = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
-					$commission[$x] = $amount[$x] * $r['fast_db'];
-					$x++;
-				}
-			}
-		}
-		for ($k = 0; $k < count($kundenr); $k++) {
 		}
 	}
 }
