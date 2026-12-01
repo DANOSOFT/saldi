@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/orderGetMovesCustomer.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- debitor/orderIncludes/orderGetMovesCustomer.php --- ver 5.1.1 --- 2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,32 +26,36 @@
 // 20261130 CL/MMR MB-178 Tells whether a debitor/ordre.php link with konto_id and no fokus moves an order to another customer.
 //                 The page asks online.php's permission gate for write when it does.
 //                 Codex round 2: only the order the page itself resolves (kundeordnr, else id, else ordre_id) is compared.
+// 20261201 CL/MMR MB-178 Codex round 10: request values are read with ifset(); the docblock names the page's blocks, not line numbers.
 
 /**
  * The order debitor/ordre.php works on for a GET link, resolved the way the page does it before the customer move:
- * id, else ordre_id (debitor/ordre.php:375 and :501-504); a kundeordnr replaces it with the newest order carrying that
- * number, or none (:516-520); with no order then, ordre_id is used (:568). Raw values, as the page uses them: an id that is
- * not a whole positive number names no order the page can move.
+ * id, else ordre_id (the page's first id read and its sag_id block); a kundeordnr replaces it with the newest order
+ * carrying that number, or none (the kundeordnr lookup); with no order then, ordre_id is used (the ordre_id fallback just
+ * before the customer move). Raw values, as the page uses them: an id that is not a whole positive number names no order
+ * the page can move.
  *
  * @param array<string, mixed> $get The request's query values ($_GET).
  * @return int The order id, or 0 when the link names no order the page could move.
  */
 function orderGetLinkOrderId(array $get): int
 {
-	$id = !empty($get['id']) ? $get['id'] : null;
+	// A falsey value ('', '0', 0) counts as missing, as with the page's empty() checks.
+	$id = ifset($get, 'id') ?: null;
 	if (!$id) {
-		$id = !empty($get['ordre_id']) ? $get['ordre_id'] : null;
+		$id = ifset($get, 'ordre_id') ?: null;
 	}
-	if (!empty($get['kundeordnr'])) {
-		if (!is_scalar($get['kundeordnr'])) {
+	$kundeordnr = ifset($get, 'kundeordnr');
+	if ($kundeordnr) {
+		if (!is_scalar($kundeordnr)) {
 			return 0;
 		}
-		$qtxt = "select max(id) as id from ordrer where kundeordnr = '" . db_escape_string((string) $get['kundeordnr']) . "'";
+		$qtxt = "select max(id) as id from ordrer where kundeordnr = '" . db_escape_string((string) $kundeordnr) . "'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 		$id = $r ? $r['id'] : null;
 	}
 	if (!$id) {
-		$id = !empty($get['ordre_id']) ? $get['ordre_id'] : null;
+		$id = ifset($get, 'ordre_id') ?: null;
 	}
 	return (is_scalar($id) && ctype_digit(trim((string) $id)) && (int) $id > 0) ? (int) $id : 0;
 }
@@ -69,13 +73,13 @@ function orderGetLinkOrderId(array $get): int
  */
 function orderGetMovesCustomer(array $get): bool
 {
-	$kontoId = isset($get['konto_id']) ? $get['konto_id'] : null;
+	$kontoId = ifset($get, 'konto_id');
 	// debitor/ordre.php only moves the order for a numeric, non-zero konto_id.
 	if (!is_scalar($kontoId) || !is_numeric($kontoId) || !$kontoId) {
 		return false;
 	}
 	// A text lookup link (ret_tekst with an id) shows the lookup and stops (tekstopslag() exits) before the move.
-	if (!empty($get['ret_tekst']) && !empty($get['id'])) {
+	if (ifset($get, 'ret_tekst') && ifset($get, 'id')) {
 		return false;
 	}
 	$orderId = orderGetLinkOrderId($get);
