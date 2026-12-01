@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -110,6 +110,7 @@
 //                 An item pick with an id that is not a whole number (or not a string) is refused before the contact update and the item branch.
 //                 Review (Saul): a picked supplier row with price 0 gives 0 on the line, like the supplier lookup on the other paths.
 // 20261130 CL/MMR MB-178 An item pick (vare_id) on an existing order needs write, as it adds an order line by GET.
+// 20261201 CL/MMR MB-178 Codex round 14: the permission lines read the request with ifset(); std_func.php is included before them.
 @session_start();
 $s_id=session_id();
 
@@ -138,12 +139,15 @@ function fejltekst(tekst) {
 $title="Kreditorordre";
 $css="../css/standard.css";
 $modulnr=7;
+// MB-178 std_func.php (ifset()) is loaded before the permission lines below, which read the request with it.
+include(__DIR__ . '/../includes/std_func.php');
 // A konto_id without an order id creates a purchase order from a GET link, so it needs write.
 // SST-1041 So does a vare_id without an order id: the item's supplier is looked up and the order created.
 // The order id is read as an integer, as the vare_id branch below reads it, so the check and the creation agree.
 // MB-178 An item pick on an existing order adds the item as an order line, so a vare_id needs write with or without an order id.
-$requestedOrderId = (isset($_GET['id']) && is_scalar($_GET['id'])) ? (int) $_GET['id'] : 0;
-if ((!$requestedOrderId && !empty($_GET['konto_id'])) || !empty($_GET['vare_id'])) {
+$requestedOrderId = ifset($_GET, 'id');
+$requestedOrderId = is_scalar($requestedOrderId) ? (int) $requestedOrderId : 0;
+if ((!$requestedOrderId && ifset($_GET, 'konto_id')) || ifset($_GET, 'vare_id')) {
 	$permission_level = 'write';
 }
 
@@ -154,7 +158,6 @@ $batch=array();
 $valg=NULL;
 include("../includes/connect.php");
 include("../includes/online.php");
-include("../includes/std_func.php");
 require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
 // 20260923 SZ SST-755 (CodeRabbit): one random per-render token, reused by both sidehoved()'s
 // exit link and the unload beacon further down (see refresh_lock_token() in unlockRecord.php).

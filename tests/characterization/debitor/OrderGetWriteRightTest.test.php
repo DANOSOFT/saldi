@@ -7,6 +7,8 @@
 //                 Codex round 3: the move only runs when the gate let the request through for write; only the page's two expected warnings are ignored.
 // 20261201 CL/MMR MB-178 Codex round 13: the helper is checked against a fixed table of what the move uses for each raw id (not its own
 //                 rule), and the gate's check and the page's move are run side by side for every id form: they always agree.
+// 20261201 CL/MMR MB-178 Codex round 14: the block reads both ids before its first SQL; its customer and afd lookups, the user lookup
+//                 and the lev_ branch are run with the fixture database.
 
 declare(strict_types=1);
 
@@ -20,6 +22,8 @@ namespace OrderGetWriteRightFixture {
         public static array $queries = array();
         /** @var array<int, string> Statements sent to db_modify(). */
         public static array $writes = array();
+        /** @var array<int, array<string, string>> Customer cards (adresser) by id. */
+        public static array $customers = array();
     }
 
     function db_modify($qtxt, $spor = '')
@@ -41,6 +45,9 @@ namespace OrderGetWriteRightFixture {
                 }
             }
             return new \ArrayIterator(array(array('id' => $max)));
+        }
+        if (preg_match("/^select \* from adresser where id = '(\d+)'$/", $qtxt, $m)) {
+            return new \ArrayIterator(isset(Rec::$customers[(int) $m[1]]) ? array(Rec::$customers[(int) $m[1]]) : array());
         }
         if (preg_match("/where id = '(\d+)'$/", $qtxt, $m) && isset(Rec::$orders[(int) $m[1]])) {
             return new \ArrayIterator(array(Rec::$orders[(int) $m[1]]));
@@ -295,12 +302,27 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertContains("select max(id) as id from ordrer where kundeordnr = 'KO-''77'", Rec::$queries, 'kundeordnr is escaped');
         }
 
+        /** Text in debitor/ordre.php from $from up to and including $through (searched after $from). */
+        private static function lift(string $from, string $through): string
+        {
+            $src = self::source(self::ORDRE);
+            $at = strpos($src, $from);
+            self::assertNotFalse($at, "debitor/ordre.php no longer has: $from");
+            $end = strpos($src, $through, $at);
+            self::assertNotFalse($end, "debitor/ordre.php no longer reaches: $through");
+            return substr($src, $at, $end + strlen($through) - $at);
+        }
+
+        /** The two lines at the top of the customer block that read both ids as whole numbers, before any SQL there. */
+        private const READ_IDS = "\t\$konto_id = orderGetPositiveInt(\$_GET['konto_id']);\n\t\$moveOrderId = orderGetPositiveInt(\$id);\n";
+
         /**
-         * The page's customer move, lifted from debitor/ordre.php (from orderGetPositiveInt($id) to the last felt update) and run
-         * with the fixture's database. Returns the statements it sent to db_modify().
+         * The page's customer move, lifted from debitor/ordre.php (the two id lines at the top of the block, then the move from
+         * «if ($moveOrderId)» to the last felt update) and run with the fixture's database. Returns the statements it sent to
+         * db_modify().
          *
          * @param mixed $id The page's raw $id.
-         * @param mixed $konto_id The page's raw $konto_id.
+         * @param mixed $konto_id The raw konto_id request value.
          * @param array<string, string> $values Page variables the update writes.
          * @return array<int, string>
          */
@@ -308,14 +330,13 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         {
             self::loadHelper();
             $src = self::source(self::ORDRE);
-            $load = "require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n\t\t\$moveOrderId = orderGetPositiveInt(\$id);\n";
-            $at = strpos($src, $load);
-            self::assertNotFalse($at, 'the move no longer loads the helper and reads the order id with orderGetPositiveInt()');
-            $start = $at + strpos($load, '$moveOrderId');
-            $last = "if (\$felt_5) db_modify(\"update ordrer set felt_5='\$felt_5' where id = '\$moveOrderId'\", __FILE__ . \" linje \" . __LINE__);\n\t\t}\n";
-            $end = strpos($src, $last, $start);
-            self::assertNotFalse($end, 'the move no longer ends with the felt_5 update on $moveOrderId');
-            $code = substr($src, $start, $end + strlen($last) - $start);
+            $block = strpos($src, "if (!strstr(\$fokus, 'lev_') && isset(\$_GET['konto_id']) && is_numeric(\$_GET['konto_id'])) {");
+            self::assertNotFalse($block, 'the customer block is gone');
+            $load = "\trequire_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n" . self::READ_IDS;
+            $at = strpos($src, $load, $block);
+            self::assertNotFalse($at, 'the block no longer loads the helper and reads both ids first');
+            self::assertFalse(strpos(substr($src, $block, $at - $block), 'db_select'), 'SQL runs before the ids are read');
+            $code = self::READ_IDS . self::lift("\tif (\$moveOrderId) {\n", "if (\$felt_5) db_modify(\"update ordrer set felt_5='\$felt_5' where id = '\$moveOrderId'\", __FILE__ . \" linje \" . __LINE__);\n\t\t}\n\t}\n");
             Rec::$writes = array();
             $run = function () use ($code, $id, $konto_id, $permission_level, $method, $values): void {
                 $kontonr = $kundeordnr = $firmanavn = $addr1 = $addr2 = $postnr = $bynavn = $land = $kontakt = '';
@@ -324,6 +345,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 $mail_fakt = $phone = $udskriv_til = $notes = $tidspkt = $pbs = $afd = '';
                 $felt_1 = $felt_2 = $felt_3 = $felt_4 = $felt_5 = '';
                 extract($values);
+                $_GET = array('konto_id' => $konto_id);
                 $_SERVER['REQUEST_METHOD'] = $method;
                 eval("namespace OrderGetWriteRightFixture;\n" . $code);
             };
@@ -333,6 +355,43 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 unset($_SERVER['REQUEST_METHOD']);
             }
             return Rec::$writes;
+        }
+
+        /**
+         * Codex round 14: the block's first lookups (the customer card and the order's afd) and the lev_ branch use the whole
+         * numbers, not the raw request values; the user lookup escapes brugernavn.
+         */
+        public function testTheBlockLookupsUseTheWholeNumbers(): void
+        {
+            self::loadHelper();
+            $run = function (string $code, array $vars): array {
+                Rec::$queries = Rec::$writes = array();
+                extract($vars);
+                eval("namespace OrderGetWriteRightFixture;\n" . $code);
+                return array_merge(Rec::$queries, Rec::$writes);
+            };
+            $customer = self::READ_IDS . "\t\$q = db_select(\"select * from adresser where id = '\$konto_id'\", __FILE__ . \" linje \" . __LINE__);\n";
+            self::assertStringContainsString($customer, self::source(self::ORDRE));
+            $_GET = array('konto_id' => '+3');
+            self::assertSame(array("select * from adresser where id = '3'"), $run($customer, array('id' => ' 7001')));
+            Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => '', 'afd' => '1'));
+            $afd = self::lift("\tif (!\$afd && \$moveOrderId) {", "\t}\n");
+            self::assertSame(array("select afd,ref from ordrer where id = '7001'"), $run($afd, array('afd' => 0, 'moveOrderId' => 7001)));
+            self::assertSame(array(), $run($afd, array('afd' => 0, 'moveOrderId' => 0)), 'no order: no lookup');
+            $user = self::lift("\t\$qtxt = \"select id,ansat_id from brugere where brugernavn = '\"", "\$r = db_fetch_array(db_select(\$qtxt, __FILE__ . \" linje \" . __LINE__));\n");
+            self::assertSame(array("select id,ansat_id from brugere where brugernavn = 'o''neil'"), $run($user, array('brugernavn' => "o'neil")));
+            // The lev_ branch (fokus starting with lev_): its update named the order by the raw id, unquoted.
+            $levIds = "\t\$konto_id = orderGetPositiveInt(\$_GET['konto_id']);\n\t\$levOrderId = orderGetPositiveInt(\$id);\n";
+            self::assertStringContainsString("\trequire_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n" . $levIds, self::source(self::ORDRE));
+            $lev = self::lift($levIds, "where id = '\$levOrderId'\", __FILE__ . \" linje \" . __LINE__);\n\t}\n");
+            Rec::$customers = array(3 => array('firmanavn' => "Kunde's", 'addr1' => 'Vej 1', 'addr2' => '', 'postnr' => '1000', 'bynavn' => 'By', 'kontakt' => '', 'land' => 'DK'));
+            $_GET = array('konto_id' => '3');
+            $q = $run($lev, array('id' => '+7001'));
+            self::assertSame("select * from adresser where id = '3'", $q[0]);
+            self::assertStringEndsWith(" where id = '7001'", $q[1]);
+            self::assertStringContainsString("lev_navn='Kunde''s'", $q[1]);
+            self::assertSame(array("select * from adresser where id = '3'"), $run($lev, array('id' => '7001 or 1=1')), 'not a whole number: no update');
+            Rec::$customers = array();
         }
 
         /**
@@ -396,7 +455,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             $src = self::source(self::ORDRE);
             $block = strpos($src, "\$modulnr = 5;\n");
             $include = strpos($src, "include(__DIR__ . '/../includes/std_func.php');", (int) $block);
-            $firstIfset = strpos($src, "ifset(\$_GET, 'godkendt')", (int) $block);
+            $firstIfset = strpos($src, 'ifset($_GET', (int) $block);
             $online = strpos($src, 'include("../includes/online.php");');
             self::assertNotFalse($block);
             self::assertNotFalse($include, 'std_func.php is no longer included at the top of the permission block');

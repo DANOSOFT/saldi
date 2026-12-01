@@ -217,6 +217,10 @@
 // 20261201 CL/MMR MB-178 Codex round 13: the customer move reads the order and customer id with orderGetPositiveInt(), like the gate's
 //                 check, so a full-rights link with '+7001' moves the order as before; its SQL uses those numbers and escapes the
 //                 customer card values read raw (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr.
+// 20261201 CL/MMR MB-178 Codex round 14: the block reads both ids with orderGetPositiveInt() before its first SQL (also the customer
+//                 and afd lookups), the lev_ branch does the same (its update used the raw id unquoted), brugernavn is escaped,
+//                 the debtor-card redirect prints only those numbers and an encoded fokus, and the permission lines and the
+//                 block's key reads use ifset().
 @session_start();
 $s_id = session_id();
 
@@ -251,19 +255,22 @@ include(__DIR__ . '/../includes/std_func.php');
 // MB-178 So do these links, whichever way the order is found (id, ordre_id or kundeordnr): vis_lev_addr shows or hides the
 // delivery address, an item pick (vare_id) removes the discount line, tekst_id and tekst_sag_id add a text line (with
 // slet_tekst, tekst_id deletes a standard text), updateOrderCost recalculates the cost, and godkendt=OK saves a card payment.
-$ordreGetId = !empty($_GET['id']) || !empty($_GET['ordre_id']);
+$ordreGetId = ifset($_GET, 'id') || ifset($_GET, 'ordre_id');
+$getKontoId = ifset($_GET, 'konto_id');
+$getFokus = ifset($_GET, 'fokus');
 // MB-178 konto_id with an order id and no fokus moves the order only when the customer differs (the case pages link to an
 // order with its own customer). online.php runs this check once the company database is open and before any output.
-if ($ordreGetId && !empty($_GET['konto_id']) && empty($_GET['fokus'])) {
+if ($ordreGetId && $getKontoId && !$getFokus) {
 	$permission_level_check = function () {
 		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
 		return orderGetMovesCustomer($_GET);
 	};
 }
-if ((!$ordreGetId && (!empty($_GET['konto_id']) || in_array((string) (isset($_GET['funktion']) ? $_GET['funktion'] : ''), array('opret_ordre', 'opret_ordre_kopi'), true)))
-	|| ($ordreGetId && !empty($_GET['konto_id']) && !empty($_GET['fokus']))
-	|| isset($_GET['vis_lev_addr']) || isset($_GET['vare_id']) || !empty($_GET['tekst_id']) || !empty($_GET['tekst_sag_id'])
-	|| !empty($_GET['updateOrderCost']) || ifset($_GET, 'godkendt') === 'OK') {
+// vis_lev_addr and vare_id count when they are present at all (also '0'), the others when they are not empty.
+if ((!$ordreGetId && ($getKontoId || in_array((string) ifset($_GET, 'funktion', ''), array('opret_ordre', 'opret_ordre_kopi'), true)))
+	|| ($ordreGetId && $getKontoId && $getFokus)
+	|| ifset($_GET, 'vis_lev_addr') !== null || ifset($_GET, 'vare_id') !== null || ifset($_GET, 'tekst_id') || ifset($_GET, 'tekst_sag_id')
+	|| ifset($_GET, 'updateOrderCost') || ifset($_GET, 'godkendt') === 'OK') {
 	$permission_level = 'write';
 }
 
@@ -758,7 +765,11 @@ if ($status < 3) {
 //     // exit;
 // }
 if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['konto_id'])) { # <- 2008.05.11  Bliver kaldt ved skift af kontonr for ordrern
-	$konto_id = $_GET['konto_id'];
+	// MB-178 The customer id and the order id are read as whole numbers with orderGetPositiveInt() before any SQL in this block,
+	// the same way as the permission gate's check, so the gate and the move always agree and only those numbers reach the SQL.
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	$konto_id = orderGetPositiveInt($_GET['konto_id']);
+	$moveOrderId = orderGetPositiveInt($id);
 	$q = db_select("select * from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__);
 	if ($r = db_fetch_array($q)) {
 		$kontonr = $r['kontonr'];
@@ -767,7 +778,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 		$addr2 = db_escape_string($r['addr2']);
 		$postnr = trim($r['postnr']);
 		$bynavn = trim($r['bynavn']);
-		$pbs = trim(if_isset($r['pbs']), NULL);
+		$pbs = (string) ifset($r, 'pbs', '');
 		if ($postnr && !$bynavn) $bynavn = bynavn($postnr);
 		$bynavn = db_escape_string($bynavn);
 		$postnr = db_escape_string($postnr);
@@ -818,19 +829,19 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 
 	if (!isset($afd)) $afd = 0;
 	if (!isset($ansat_navn)) $ansat_navn = NULL;
-	if (!$afd && $id) { #20150302+04
-		$r = db_fetch_array(db_select("select afd,ref from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__));
-		$afd = if_isset($r, NULL, 'afd');
+	if (!$afd && $moveOrderId) { #20150302+04
+		$r = db_fetch_array(db_select("select afd,ref from ordrer where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__));
+		$afd = ifset($r, 'afd');
 		if (!$afd) error_log("afd is not set for ordre ");
 	}
 
 	$current_user_afd = 0;
 	$current_user_navn = '';
 	$current_user_sprog = ''; // User's background setting
-	$qtxt = "select id,ansat_id from brugere where brugernavn = '$brugernavn'";
+	$qtxt = "select id,ansat_id from brugere where brugernavn = '" . db_escape_string((string) $brugernavn) . "'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	if ($r && if_isset($r, NULL, 'ansat_id')) {
-		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . $r['ansat_id'] . "'", __FILE__ . " linje " . __LINE__));
+	if ($r && ifset($r, 'ansat_id')) {
+		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . (int) $r['ansat_id'] . "'", __FILE__ . " linje " . __LINE__));
 		if ($r2) {
 			$current_user_navn = $r2['navn'];
 			$current_user_afd = $r2['afd'];
@@ -881,26 +892,24 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 	} elseif ($konto_id) {
 		$alert1 = findtekst('1822|Debitoren er ikke tilknyttet en debitorgruppe', $sprog_id); #20210806
 		print "<BODY onLoad=\"javascript:alert('$alert1')\">\n";
-		print "<meta http-equiv=\"refresh\" content=\"0;URL=debitorkort.php?id=$konto_id&returside=../debitor/ordre.php&ordre_id=$id&fokus=$fokus?id=$id\">\n";
+		// MB-178 Only the whole-number ids and an encoded fokus reach the page (an empty order id stays empty).
+		$moveOrderIdText = $moveOrderId ? (string) $moveOrderId : '';
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=debitorkort.php?id=$konto_id&returside=../debitor/ordre.php&ordre_id=$moveOrderIdText&fokus=" . urlencode((string) $fokus) . "?id=$moveOrderIdText\">\n";
 		exit;
 	}
 
-	if ($id) {
-		// MB-178 The move reads the order id and the customer id with orderGetPositiveInt(), like the permission gate's check,
-		// so both always agree on the order and on 'another customer', and only those whole numbers reach the SQL below.
-		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
-		$moveOrderId = orderGetPositiveInt($id);
-		$moveKontoId = orderGetPositiveInt($konto_id);
-		$r = $moveOrderId ? db_fetch_array(db_select("select konto_id from ordrer where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__)) : false;
+	if ($moveOrderId) {
+		// MB-178 $konto_id and $moveOrderId are the whole numbers read at the top of this block.
+		$r = db_fetch_array(db_select("select konto_id from ordrer where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__));
 		// MB-178 Only a request the permission gate let through for write moves the order (a POST, or a GET whose
 		// $permission_level became 'write' before or inside online.php). A GET let through for read, because the order already
 		// had this customer when the gate looked, never moves it, even if the order has changed since.
 		$customerMoveAdmitted = (isset($permission_level) && $permission_level === 'write')
 			|| ifset($_SERVER, 'REQUEST_METHOD') === 'POST';
-		if ($moveKontoId && $r && (int) $r['konto_id'] !== $moveKontoId && $customerMoveAdmitted) {
+		if ($konto_id && $r && (int) $r['konto_id'] !== $konto_id && $customerMoveAdmitted) {
 			// The customer card values read raw above (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr are
 			// escaped here; the other text values were escaped when read, and momssats (float) and afd (int) were cast above.
-			$qtxt = "update ordrer set konto_id='$moveKontoId',kontonr='" . db_escape_string((string) $kontonr) . "',kundeordnr='" . db_escape_string((string) $kundeordnr) . "',";
+			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='" . db_escape_string((string) $kontonr) . "',kundeordnr='" . db_escape_string((string) $kundeordnr) . "',";
 			$qtxt .= "firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',bynavn='$bynavn',";
 			$qtxt .= "land='$land',kontakt='$kontakt',lev_navn='$lev_navn',lev_addr1='$lev_addr1',";
 			$qtxt .= "lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_email='$lev_email',lev_land='$lev_land',";
@@ -918,9 +927,12 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 		}
 	}
 } elseif (strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['konto_id']) && $id) { # <- 2011.03.29
-	$konto_id = $_GET['konto_id'];
+	// MB-178 As in the block above: the ids reach the SQL only as whole numbers (the update used the raw order id unquoted).
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	$konto_id = orderGetPositiveInt($_GET['konto_id']);
+	$levOrderId = orderGetPositiveInt($id);
 	$q = db_select("select * from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__);
-	if ($r = db_fetch_array($q)) {
+	if ($levOrderId && ($r = db_fetch_array($q))) {
 		$lev_navn = db_escape_string($r['firmanavn']);
 		$lev_addr1 = db_escape_string($r['addr1']);
 		$lev_addr2 = db_escape_string($r['addr2']);
@@ -931,7 +943,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 		$lev_postnr = db_escape_string($lev_postnr);
 		$lev_kontakt = db_escape_string($r['kontakt']);
 		$lev_land = db_escape_string($r['land']);
-		db_modify("update ordrer set lev_navn='$lev_navn',lev_addr1='$lev_addr1',lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_kontakt='$lev_kontakt', lev_land='$lev_land' where id=$id", __FILE__ . " linje " . __LINE__);
+		db_modify("update ordrer set lev_navn='$lev_navn',lev_addr1='$lev_addr1',lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_kontakt='$lev_kontakt', lev_land='$lev_land' where id = '$levOrderId'", __FILE__ . " linje " . __LINE__);
 	}
 }
 if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
