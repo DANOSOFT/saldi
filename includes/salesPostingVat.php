@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/salesPostingVat.php ---ver 5.1.1 ----2026-11-30 ---
+//--- includes/salesPostingVat.php ---ver 5.1.1 ----2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,8 @@
 //                 salesPostingAllocateCents() never moves an amount across zero.
 // 20261130 CL/MMR MB-80 (Codex round 11): only a line with a non-zero billed amount counts towards the VAT rounding tolerance.
 // 20261130 CL/MMR MB-80 (Codex round 12): the VAT rate is compared as a number, so a zero rate read as '0.000' carries no VAT and does not count either.
+// 20261201 CL/MMR MB-80 (review): salesPostingAllocateCents() returns null when only a share taken across zero could absorb an øre, and the VAT is then not allocated.
+//                 salesPostingSqlText() escapes with mysqli for $db_type 'mysql' too, as db_escape_string() on master does.
 
 require_once __DIR__ . '/std_func.php';
 
@@ -175,11 +177,9 @@ if (!function_exists('salesPostingSqlText')) {
 	{
 		global $connection, $db_type;
 		$value = str_replace("\0", '', (string)$value);
-		if ($db_type == 'mysqli') {
+		if ($db_type == 'mysql' || $db_type == 'mysqli') {
+			# db_connect() opens a mysqli connection for 'mysql' too (PHP 7 removed mysql_real_escape_string())
 			return mysqli_real_escape_string($connection, $value);
-		}
-		if ($db_type == 'mysql') {
-			return mysql_real_escape_string($value);
 		}
 		return pg_escape_string($connection, $value);
 	}
@@ -226,11 +226,12 @@ if (!function_exists('salesPostingAllocateCents')) {
 	/**
 	 * Rounds amounts to whole øre while keeping their total. Leftover øre go to the largest
 	 * rounding remainder; input order breaks ties. An øre is never moved onto an amount when that would take it
-	 * across zero (a positive amount below 0.00, a negative one above it), unless no other amount can take it.
+	 * across zero (a positive amount below 0.00, a negative one above it).
 	 *
 	 * @param array<string, float> $amounts Unrounded amounts.
 	 * @param float $target Total the rounded amounts must add up to.
-	 * @return array<string, float> Rounded amounts, summing exactly to $target.
+	 * @return array<string, float>|null Rounded amounts, summing exactly to $target, or null when that is only
+	 *                                   possible by taking an amount across zero (then nothing is allocated).
 	 */
 	function salesPostingAllocateCents(array $amounts, $target)
 	{
@@ -246,21 +247,20 @@ if (!function_exists('salesPostingAllocateCents')) {
 			$direction = $difference > 0 ? 1 : -1;
 			$best = null;
 			$bestRemainder = null;
-			foreach (array(true, false) as $keepSign) {
-				foreach ($amounts as $key => $amount) {
-					$after = $cents[$key] + $direction;
-					if ($keepSign && (($amount > 0 && $after < 0) || ($amount < 0 && $after > 0))) {
-						continue;
-					}
-					$remainder = ($amount * 100 - $cents[$key]) * $direction;
-					if ($best === null || $remainder > $bestRemainder + 0.0000001) {
-						$best = $key;
-						$bestRemainder = $remainder;
-					}
+			foreach ($amounts as $key => $amount) {
+				$after = $cents[$key] + $direction;
+				if (($amount > 0 && $after < 0) || ($amount < 0 && $after > 0)) {
+					continue;
 				}
-				if ($best !== null) {
-					break;
+				$remainder = ($amount * 100 - $cents[$key]) * $direction;
+				if ($best === null || $remainder > $bestRemainder + 0.0000001) {
+					$best = $key;
+					$bestRemainder = $remainder;
 				}
+			}
+			if ($best === null) {
+				# only an amount taken across zero could absorb the øre (MB-80 review)
+				return null;
 			}
 			$cents[$best] += $direction;
 			$difference -= $direction;
@@ -287,7 +287,8 @@ if (!function_exists('salesPostingVatAllocations')) {
 	 * @param callable|null $vatAccountOf Finds the VAT account of a revenue account for a group without one, as
 	 *                                    bogfor_nu() does before it posts (findAccountVat()); null leaves it 0.
 	 * @return array<int, array<int, float>>|null Base-currency VAT per [project][group], or null when the lines' VAT
-	 *                                            is more than rounding away from the invoice VAT (then bogfor_nu()
+	 *                                            is more than rounding away from the invoice VAT, or the invoice VAT
+	 *                                            can only be split by taking a share across zero (then bogfor_nu()
 	 *                                            posts the lines' VAT as before and the control check decides).
 	 */
 	function salesPostingVatAllocations(array $groups, $invoiceVat, $currencyRate, $vatAccountOf = null)
@@ -325,17 +326,27 @@ if (!function_exists('salesPostingVatAllocations')) {
 			return null;
 		}
 		$sourceTax = salesPostingAllocateCents($taxRaw, $invoiceVat);
+		if ($sourceTax === null) {
+			return null;
+		}
 		$convertedTax = array();
 		foreach ($sourceTax as $taxKey => $amount) {
 			$convertedTax[$taxKey] = $amount * $currencyRate / 100;
 		}
 		$baseTax = salesPostingAllocateCents($convertedTax, salesPostingAmount($invoiceVat, $currencyRate));
+		if ($baseTax === null) {
+			return null;
+		}
 		foreach ($taxMembers as $taxKey => $members) {
 			$memberBase = array();
 			foreach ($members as $key => $position) {
 				$memberBase[$key] = $raw[$key] * $currencyRate / 100;
 			}
-			foreach (salesPostingAllocateCents($memberBase, $baseTax[$taxKey]) as $key => $amount) {
+			$memberTax = salesPostingAllocateCents($memberBase, $baseTax[$taxKey]);
+			if ($memberTax === null) {
+				return null;
+			}
+			foreach ($memberTax as $key => $amount) {
 				$result[$members[$key][0]][$members[$key][1]] = $amount;
 			}
 		}

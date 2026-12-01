@@ -24,6 +24,8 @@
 //                         for the order as it is now (MB-80; run it after 'invoice')
 //   direct <ordre_id>   - bogfor_nu($id,'webservice') with no caller transaction, as the REST send
 //                         method does (MB-80); $valutakurs is taken from the order
+//   pos-direct <ids>    - bogfor_nu(<ids>,'Dagsafslutning') with no caller transaction, as the day-end count
+//                         posts a POS till's sales (MB-80); <ids> is an ordre_id or a comma list
 //
 // Prints a single JSON object on the LAST line of stdout.
 //
@@ -37,12 +39,14 @@
 // 20261125 CL/MMR MB-80: 'preflight' scenario, so a test can compare the pre-flight check with the posting.
 // 20261125 CL/MMR MB-80 (Codex round 4): 'direct' scenario, bogfor_nu() without a caller transaction.
 // 20261130 CL/MMR MB-80 (CodeRabbit): 'preflight' takes a blank currency as the base currency and judges the plan it returns.
+// 20261201 CL/MMR MB-80 (Saul/CodeRabbit): 'pos-direct' scenario, a POS posting without a caller transaction.
 
 if ($argc < 4) {
-    fwrite(STDERR, "usage: php run_order_invoice.php <invoice|reinvoice|preflight|direct> <ordre_id> <tenant_db>\n");
+    fwrite(STDERR, "usage: php run_order_invoice.php <invoice|reinvoice|preflight|direct|pos-direct> <ordre_id> <tenant_db>\n");
     exit(2);
 }
 $scenario = $argv[1];
+$ordreIds = implode(',', array_map('intval', explode(',', $argv[2])));
 $ordreId = (int)$argv[2];
 $tenantDb = $argv[3];
 
@@ -67,6 +71,12 @@ if ($scenario === 'invoice') {
     $valutakurs = $r['valutakurs'];
     try {
         $out['bogfor'] = bogfor_nu($ordreId, 'webservice');
+    } catch (Throwable $error) {
+        $out['bogfor'] = get_class($error) . ': ' . $error->getMessage();
+    }
+} elseif ($scenario === 'pos-direct') {
+    try {
+        $out['bogfor'] = bogfor_nu($ordreIds, 'Dagsafslutning');
     } catch (Throwable $error) {
         $out['bogfor'] = get_class($error) . ': ' . $error->getMessage();
     }

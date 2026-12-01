@@ -12,6 +12,7 @@
 // 20261130 CL/MMR MB-80 (CodeRabbit): VAT on the billed part of a line (procent); no øre is allocated across zero.
 // 20261130 CL/MMR MB-80 (Codex round 11): lines billed at 0% or priced 0 do not widen the tolerance.
 // 20261130 CL/MMR MB-80 (Codex round 12): nor do lines with a zero VAT rate read as '0.000'.
+// 20261201 CL/MMR MB-80 (review): an allocation that could only take a share across zero is declined (null).
 
 declare(strict_types=1);
 
@@ -215,12 +216,24 @@ final class salesPostingVat extends TestCase
     {
         self::assertEqualsWithDelta(['a' => 25.00, 'b' => 0.00], salesPostingAllocateCents(['a' => 25.016, 'b' => 0.001], 25.00), 0.000001);
         self::assertEqualsWithDelta(['a' => -25.00, 'b' => 0.00], salesPostingAllocateCents(['a' => -25.016, 'b' => -0.001], -25.00), 0.000001);
-        self::assertEqualsWithDelta(['a' => 0.00, 'b' => -0.01], salesPostingAllocateCents(['a' => 0.004, 'b' => 0.003], -0.01), 0.000001, 'only when nothing else can take it, so the total holds');
+        self::assertNull(salesPostingAllocateCents(['a' => 0.004, 'b' => 0.003], -0.01), 'only a share taken across zero could take it');
 
         $lines = array_fill(0, 4, self::line(1010, 7680, 25.016));
         $lines[] = self::line(1200, 7700, 0.004);
         $allocation = salesPostingVatAllocations([1 => salesPostingGroupLines($lines)], 25.00, 745);
         self::assertEqualsWithDelta([1 => [1 => 186.25, 2 => 0.00]], $allocation, 0.000001);
+
+        // Review (CodeRabbit r4737397630): two positive VAT groups of 0.004 and 0.003 EUR over five VAT lines against
+        // an invoice VAT of -0.01 EUR. Only a share taken across zero could absorb the øre, so the VAT is not
+        // allocated and the control check decides (before, the second group got -0.07 DKK).
+        $lines = [
+            self::line(1010, 7680, 0.008), self::line(1010, 7680, 0.008),
+            self::line(1200, 7700, 0.004), self::line(1200, 7700, 0.004), self::line(1200, 7700, 0.004),
+        ];
+        $groups = salesPostingGroupLines($lines);
+        self::assertEqualsWithDelta([0.004, 0.003], array_column($groups, 'linjemoms'), 0.000001);
+        self::assertSame(5, array_sum(array_column($groups, 'vatLines')));
+        self::assertNull(salesPostingVatAllocations([1 => $groups], -0.01, 745));
     }
 
     /**

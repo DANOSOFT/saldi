@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-30 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -199,6 +199,7 @@
 // 20261130 CL/MMR MB-80 (review): forkontrolPosteringsdifference() splits a foreign-currency invoice's VAT per the VAT account bogfor_nu() posts on (findAccountVat() for a line without one).
 //                 forkontrolDifferenceAccount() requires kontotype D on the øre account only for a control difference; a ledger-only rounding posts on any existing account, as before MB-80.
 // 20261130 CL/MMR MB-80 (CodeRabbit): forkontrolVatAccounts() finds the VAT account of every VAT row before anything is written; bogfor_nu() refuses an order without one there, with the posting loop's message.
+// 20261201 CL/MMR MB-80 (review): the VAT account check before writing also covers a POS sale and a day-end batch, from a plan read for the check only.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2924,8 +2925,15 @@ function bogfor_nu($id, $kilde) {
 		}
 	}
 	# MB-80 (CodeRabbit): every VAT row's account is found before anything is written, so an order with VAT on an
-	# account without a VAT code is refused here and not after its first rows (a net-0 group now posts its VAT too)
-	if ($postingControl !== NULL && ($vatAccountError = forkontrolVatAccounts($postingControl, $id))) {
+	# account without a VAT code is refused here and not after its first rows (a net-0 group now posts its VAT too).
+	# A POS sale or day-end batch has no pre-flight plan, so the same groups are read for the check only; the POS
+	# posting loop reads them again and finds the same accounts (MB-80 review)
+	$vatAccountPlan = $postingControl;
+	if ($vatAccountPlan === NULL) {
+		$vatAccountPlan = forkontrolPosteringsdifference($id, $sum, $valutakurs, $moms);
+		$vatAccountPlan['vatAllocations'] = NULL;
+	}
+	if ($vatAccountError = forkontrolVatAccounts($vatAccountPlan, $id)) {
 		return ($vatAccountError);
 	}
 	if ($konto_id && $kontonr) {

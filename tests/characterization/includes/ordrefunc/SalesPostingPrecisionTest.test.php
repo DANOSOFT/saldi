@@ -28,6 +28,7 @@
 // 20261130 CL/MMR MB-80 (CodeRabbit): lines billed at 0% and 50%; a VAT-only group on an account without a VAT code is refused before writing; the project code keeps its LATIN9 bytes.
 // 20261130 CL/MMR MB-80 (Codex round 11): 50 lines billed at 0% do not let a real VAT difference into the allocation.
 // 20261130 CL/MMR MB-80 (Codex round 12): nor do 50 fully billed lines at VAT rate 0 (read as '0.000'); the 0.25 difference goes to the currency account.
+// 20261201 CL/MMR MB-80 (Saul/CodeRabbit): a POS sale and a day-end batch with a VAT-only group on an account without a VAT code are refused before any ledger row.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1096,5 +1097,123 @@ final class SalesPostingPrecisionTest extends TestCase
                 [self::CURRENCY_DIFF, '0.00', '1.86']
             ), $rows, "$zeroRate zero-rate lines");
         }
+    }
+
+    /**
+     * A settled POS sale paid in cash, as the till leaves it before posting, on a till set up like
+     * PosCardPostingCharacterizationTest's (cash account 58200, till 1, VAT code 1).
+     *
+     * @param array<int, array<string, mixed>> $lines
+     */
+    private function createPosSale(array $lines, float $sum, float $vat): int
+    {
+        $t = self::$tenant;
+        $year = self::$regnaar;
+        if (!CharacterizationEnv::one($t, "SELECT id FROM grupper WHERE art = 'POS' AND kodenr = '1' AND fiscal_year = $1", [$year])) {
+            if (!CharacterizationEnv::one($t, 'SELECT id FROM kontoplan WHERE kontonr = 58200 AND regnskabsaar = $1', [$year])) {
+                CharacterizationEnv::rows($t, "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, regnskabsaar, moms, saldo) VALUES (58200, 'Kasse', 'S', $1, '', 0)", [$year]);
+            }
+            CharacterizationEnv::rows(
+                $t,
+                "INSERT INTO grupper (beskrivelse, art, kodenr, fiscal_year, box1, box2, box4, box5, box6, box7, box9)
+                 VALUES ('POS', 'POS', '1', $1, '1', '58200', '1', '', '', '1', '')",
+                [$year]
+            );
+            CharacterizationEnv::rows($t, "INSERT INTO grupper (beskrivelse, art, kodenr, fiscal_year, box6, box9) VALUES ('POS', 'POS', '2', $1, '', '58200')", [$year]);
+        }
+        $order = CharacterizationEnv::one(
+            $t,
+            "INSERT INTO ordrer (art, status, ordrenr, ordredate, levdate, fakturadate, sum, moms, betalt, felt_1, felt_2, felt_3, felt_4,
+                                 felt_5, ref, tidspkt, valuta, valutakurs, momssats, konto_id, kontonr, firmanavn, betalingsbet)
+             VALUES ('PO', 3, (SELECT coalesce(max(ordrenr), 0) + 1 FROM ordrer WHERE art = 'PO'), CURRENT_DATE, CURRENT_DATE, CURRENT_DATE,
+                     $1, $2, $3, 'Kontant', $4, '', '0', '1', '', '12:00', 'DKK', 100, 25, 0, '', '', 'Kontant')
+             RETURNING id",
+            [$sum, $vat, $sum + $vat, (string)($sum + $vat)]
+        );
+        $id = (int)$order['id'];
+        $posnr = 0;
+        foreach ($lines as $line) {
+            $posnr++;
+            CharacterizationEnv::rows(
+                $t,
+                "INSERT INTO ordrelinjer (ordre_id, posnr, beskrivelse, antal, pris, rabat, rabatart, momssats, momsfri, procent, bogf_konto, vat_account, projekt, leveres, leveret)
+                 VALUES ($1, $2, 'MB-80 POS linje', $3, $4, 0, '', $5, $6, 100, $7, $8, '', $3, $3)",
+                [$id, $posnr, $line['antal'], $line['pris'], $line['momssats'], $line['momsfri'], $line['bogf_konto'], $line['vat_account']]
+            );
+        }
+        CharacterizationEnv::rows($t, "INSERT INTO pos_betalinger (ordre_id, betalingstype, amount, valuta, valutakurs) VALUES ($1, 'Kontant', $2, 'DKK', 100)", [$id, $sum + $vat]);
+        return $id;
+    }
+
+    /** @return array{out: array<string, mixed>, rows: int, openItems: int, status: array<int, string>} */
+    private function postPosDirectly(string $ids): array
+    {
+        $t = self::$tenant;
+        $before = (int)CharacterizationEnv::one($t, 'SELECT coalesce(max(id), 0) AS id FROM transaktioner')['id'];
+        $res = CharacterizationEnv::runChild(__DIR__ . '/../../support/run_order_invoice.php', ['pos-direct', $ids, CharacterizationEnv::testDb()]);
+        $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
+        $out = $lines !== [] ? json_decode(end($lines), true) : null;
+        $this->assertIsArray($out, "runner must emit JSON (stdout: {$res['stdout']} stderr: {$res['stderr']})");
+        $status = [];
+        foreach (explode(',', $ids) as $id) {
+            $status[] = (string)CharacterizationEnv::one($t, 'SELECT status FROM ordrer WHERE id = $1', [(int)$id])['status'];
+        }
+        return [
+            'out' => $out,
+            'rows' => (int)CharacterizationEnv::one($t, 'SELECT count(*) AS n FROM transaktioner WHERE id > $1', [$before])['n'],
+            'openItems' => (int)CharacterizationEnv::one($t, 'SELECT count(*) AS n FROM openpost WHERE refnr = ANY($1::int[])', ['{' . $ids . '}'])['n'],
+            'status' => $status,
+        ];
+    }
+
+    /**
+     * Saul / CodeRabbit (r4737396290): a POS sale has no pre-flight plan, so the VAT account of a VAT-only group
+     * (100 with VAT and -100 VAT-free on 1050, which has no VAT code, and no VAT account on the lines) was only looked
+     * up in the posting loop, after the till's rows were written. Posted without a caller transaction (the day-end
+     * count, a single sale and two sales together): refused before any ledger row, the sales unchanged.
+     */
+    public function test_pos_vat_only_group_on_an_account_without_a_vat_code_is_refused_before_writing(): void
+    {
+        $vatOnly = [
+            self::line(self::REVENUE_EXEMPT, 0, 25, 100),
+            self::line(self::REVENUE_EXEMPT, 0, 25, -100, 1, ['momsfri' => 'on']),
+        ];
+        $single = $this->createPosSale($vatOnly, 0, 25);
+        $result = $this->postPosDirectly((string)$single);
+        $this->assertSame(
+            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE_EXEMPT . " har ingen momskode, men ordre $single har en linje med moms",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame(0, $result['rows'], 'no ledger rows');
+        $this->assertSame(['3'], $result['status'], 'the sale is not posted');
+
+        $ordinary = $this->createPosSale([self::line(self::REVENUE, self::VAT25, 25, 100)], 100, 25);
+        $vatOnlyToo = $this->createPosSale($vatOnly, 0, 25);
+        $ids = "$ordinary,$vatOnlyToo";
+        $result = $this->postPosDirectly($ids);
+        $this->assertSame(
+            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE_EXEMPT . " har ingen momskode, men ordre $ids har en linje med moms",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame(0, $result['rows'], 'no ledger rows for the batch');
+        $this->assertSame(['3', '3'], $result['status'], 'neither sale is posted');
+    }
+
+    /** The same till posts an ordinary sale and a correctly set up VAT-only group as before (cash 125 / revenue 100 / VAT 25). */
+    public function test_pos_sale_with_vat_accounts_set_up_posts_as_before(): void
+    {
+        $id = $this->createPosSale([self::line(self::REVENUE, self::VAT25, 25, 100)], 100, 25);
+        $result = $this->postPosDirectly((string)$id);
+        $this->assertSame('OK', (string)$result['out']['bogfor']);
+        $rows = CharacterizationEnv::rows(
+            self::$tenant,
+            "SELECT kontonr, to_char(debet, 'FM999999990.00') AS debet, to_char(kredit, 'FM999999990.00') AS kredit
+             FROM transaktioner WHERE ordre_id = $1 ORDER BY id",
+            [$id]
+        );
+        $this->assertSame(
+            [['58200', '125.00', '0.00'], [self::REVENUE, '0.00', '100.00'], [(string)self::VAT25, '0.00', '25.00']],
+            array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit']], $rows)
+        );
     }
 }
