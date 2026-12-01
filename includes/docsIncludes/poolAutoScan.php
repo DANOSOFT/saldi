@@ -23,7 +23,7 @@
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261130 CL/LH New. A document that lands in the pool is read by AI scan on the server, however it arrived (mail, folder, "Flyt til pulje", the app), so Bilagsmatch has its amount and date without "Opdatér alle".
-//                A row is queued by the database itself (pool_files.scan_queued defaults to 1, includes/opdat_func/poolScanSchema.php).
+//                A row is queued by the database itself (pool_files.scan_queued defaults to 1, includes/structure/poolScanSchema.php).
 //                The reading is the one "Opdatér alle" makes: extractInvoiceData(), the snapshot, the fields an automatic save stores (normalised as poolMetadataSave() does) and the kreditor match.
 //                A document is leased while it is read (scan_lease), so two requests never read it at the same time.
 //                One that could not be read is tried again after 15 minutes and 2 hours, three tries in all (scan_attempts, scan_after).

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opdat_func/poolScanSchema.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/structure/poolScanSchema.php --- ver 5.1.1 --- 2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,7 @@
 //                Every row any writer adds from then on gets 1 from the database, so no writer has to remember to queue its document.
 //                The default is checked on its own, so a login that stopped after adding the column is completed by the next; MySQL/MariaDB logins are serialised with GET_LOCK().
 //                The column check reads information_schema case-insensitively, since MySQL 8 answers in capitals.
+// 20261201 CDX/NTR Move this schema helper to includes/structure.
 
 if (!function_exists('pool_scan_schema')) {
 	/**

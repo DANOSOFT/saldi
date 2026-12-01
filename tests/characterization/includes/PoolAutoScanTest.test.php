@@ -43,7 +43,7 @@ final class PoolAutoScanTest extends CharacterizationTestCase
             kreditor_cvr VARCHAR(20), data TEXT, comment TEXT, user_id INTEGER, user_name VARCHAR(80), created TIMESTAMP NOT NULL,
             sent TIMESTAMP NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt TIMESTAMP NULL, claim VARCHAR(32), claimed TIMESTAMP NULL, last_error TEXT)");
         // includes/betweenUpdates.php ends with pool_scan_schema() (absent before this change, which is what the RED run shows)
-        $schemaFile = dirname(__DIR__, 3) . '/includes/opdat_func/poolScanSchema.php';
+        $schemaFile = dirname(__DIR__, 3) . '/includes/structure/poolScanSchema.php';
         if (is_file($schemaFile)) {
             self::runSchemaStep($schemaFile);
         }
@@ -443,7 +443,7 @@ final class PoolAutoScanTest extends CharacterizationTestCase
     public function test_a_half_done_migration_is_completed(): void
     {
         self::rows('ALTER TABLE pool_files ALTER COLUMN scan_queued DROP DEFAULT');
-        self::runSchemaStep(dirname(__DIR__, 3) . '/includes/opdat_func/poolScanSchema.php');
+        self::runSchemaStep(dirname(__DIR__, 3) . '/includes/structure/poolScanSchema.php');
 
         self::rows("INSERT INTO pool_files (filename, file_date) VALUES ('Efter.pdf', '2026-11-30')");
         $this->assertSame('1', (string)$this->poolRow('Efter.pdf')['scan_queued']);
@@ -548,7 +548,7 @@ final class PoolAutoScanTest extends CharacterizationTestCase
 
     public function test_the_migration_reads_capital_column_names_as_mysql_8_gives_them(): void
     {
-        $altered = self::runSchemaStep(dirname(__DIR__, 3) . '/includes/opdat_func/poolScanSchema.php', true);
+        $altered = self::runSchemaStep(dirname(__DIR__, 3) . '/includes/structure/poolScanSchema.php', true);
 
         $this->assertSame([], $altered, 'the columns are there: nothing is added again on the next login');
     }

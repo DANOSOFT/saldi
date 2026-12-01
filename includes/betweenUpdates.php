@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.11.30
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.01
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,7 +36,8 @@
 // 20261110 CDX/NTR Release 5.1.1: move pending migrations into opdat_5.1.php and retain the bounded backfill continuation.
 // 20261118 CL/LH Install the tenant Enable Banking schema (includes/opdat_func/ebSchemaInstall.php) idempotently.
 // 20261118 CL/LH Delete the removed Aiia integration's OAuth Client ID and Client Secret rows from the master database's settings table (from #877).
-// 20261130 CL/LH The automatic AI scan's columns on pool_files (includes/opdat_func/poolScanSchema.php), last in the file.
+// 20261130 CL/LH The automatic AI scan's columns on pool_files (includes/structure/poolScanSchema.php), last in the file.
+// 20261201 CDX/NTR Load the pool scan schema helper from includes/structure.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -78,7 +79,7 @@ if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__, true))) {
 
 // 20261130 CL/LH A document that lands in the pool is read by AI scan on the server (includes/docsIncludes/poolAutoScan.php).
 // The columns that queue it and count its tries are added once; the documents already in the pool are not queued.
-include_once(__DIR__ . '/opdat_func/poolScanSchema.php');
+include_once(__DIR__ . '/structure/poolScanSchema.php');
 pool_scan_schema();
 
 ?>
