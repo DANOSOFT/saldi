@@ -18,8 +18,12 @@
 // 20261123 CL/MMR SST-1008 The reservation test makes the tenant temp folder bogfor_nu() logs to; fixture return shape documented (Codex).
 // 20261130 CL/MMR SST-1008 A stopped invoice leaves the order's status, invoice number and invoice date as they were (CodeRabbit).
 // 20261130 CL/MMR SST-1008 saleWithoutPurchaseAccount() documents its return shape, incl. the state reader (Codex).
+// 20261201 CL/MMR SST-1008 The written cost rows are asserted for 1250,500, 0,005, a foreign currency, zero cost and a credit note (review).
+//                 The webservice stop leaves no open transaction, and the page alert escapes «ø» for LATIN9 pages (review).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
+
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCase
 {
@@ -68,10 +72,10 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
         return $item;
     }
 
-    /** Ten received on a purchase with a batch number, as batch control asks for. */
-    private function receive(array $item): void
+    /** Ten received on a purchase at $price each with a batch number, as batch control asks for. */
+    private function receive(array $item, float $price = 50.00): void
     {
-        $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 10, 'pris' => 50.00]]);
+        $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 10, 'pris' => $price]]);
         self::rows("UPDATE ordrelinjer SET leveres = 10, batch_batch_no = 'BATCH-' || id WHERE ordre_id = $1 AND vare_id > 0", [$purchase['id']]);
         self::runChild('run_modtag_page.php', [$purchase['id'], CharacterizationEnv::sessionId()]);
     }
@@ -111,6 +115,121 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
             $projects = self::rows('SELECT DISTINCT projekt FROM transaktioner WHERE ordre_id = $1 AND kontonr::text IN ($2, $3)', [$sale['id'], $item['stock'], $item['purchase']]);
             $this->assertSame([$project], array_column($projects, 'projekt'), 'the project is stored as typed');
         }
+    }
+
+    /**
+     * The order's rows on the item group's stock and purchase accounts, by account.
+     *
+     * @return array<string, array{debet: string, kredit: string, projekt: string|null}> Keyed by account number.
+     */
+    private static function costRows(int $orderId, array $item): array
+    {
+        $rows = self::rows(
+            'SELECT kontonr::text AS konto, debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1 AND kontonr::text IN ($2, $3) ORDER BY id',
+            [$orderId, $item['stock'], $item['purchase']]
+        );
+        $byAccount = [];
+        foreach ($rows as $row) {
+            self::assertArrayNotHasKey($row['konto'], $byAccount, "one row per account on order $orderId");
+            $byAccount[$row['konto']] = $row;
+        }
+        return $byAccount;
+    }
+
+    /** Exactly one row leaving the stock account and one reaching the purchase account, both $amount kroner. */
+    private function assertCostMoved(array $rows, array $item, float $amount, string $case): void
+    {
+        $this->assertCount(2, $rows, "$case: one stock row and one purchase row");
+        $this->assertEqualsWithDelta(0.0, (float)$rows[$item['stock']]['debet'], 0.0001, "$case: nothing debited on the stock account");
+        $this->assertEqualsWithDelta($amount, (float)$rows[$item['stock']]['kredit'], 0.0001, "$case: the cost leaves the stock account");
+        $this->assertEqualsWithDelta($amount, (float)$rows[$item['purchase']]['debet'], 0.0001, "$case: and reaches the purchase account");
+        $this->assertEqualsWithDelta(0.0, (float)$rows[$item['purchase']]['kredit'], 0.0001, "$case: nothing credited on the purchase account");
+    }
+
+    /** @return array<string, array{0: float, 1: float, 2: float}> Cost per unit, quantity sold, kroner posted each way. */
+    public static function costAmounts(): array
+    {
+        return [
+            '1250,500 x 1' => [1250.5, 1.0, 1250.5],
+            '0,005 x 1, posted rounded to 0,01 on both sides' => [0.005, 1.0, 0.01],
+            '50 x 4' => [50.0, 4.0, 200.0],
+        ];
+    }
+
+    /** On the base the INSERT of the first cost line fails, so the invoice stops and none of these rows exist. */
+    #[DataProvider('costAmounts')]
+    public function test_the_cost_transfer_writes_the_amount_on_both_accounts(float $cost, float $qty, float $posted): void
+    {
+        $item = $this->batchItem($cost);
+        $this->receive($item, $cost);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => $qty]]);
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $this->assertCostMoved(self::costRows($sale['id'], $item), $item, $posted, "cost $cost x $qty");
+    }
+
+    /** A sale in a foreign currency: the revenue is converted, the cost (kroner on the item card) is not. */
+    public function test_a_foreign_currency_sale_moves_the_cost_in_kroner(): void
+    {
+        $item = $this->batchItem(50.00);
+        $this->receive($item);
+        [, , $exchangeDiff] = self::$fx->plainAccounts(3);
+        $code = self::one("SELECT COALESCE(max(kodenr::int), 9900) + 1 AS n FROM grupper WHERE art = 'VK'")['n'];
+        // XTS is the ISO 4217 code reserved for tests, so no rate of the tenant's own currencies interferes.
+        self::rows(
+            "INSERT INTO grupper (beskrivelse, art, kodenr, box1, box3, fiscal_year) VALUES ('Testvaluta', 'VK', $1, 'XTS', $2, $3)",
+            [(string)$code, (string)$exchangeDiff, self::$regnaar]
+        );
+        self::rows("INSERT INTO valuta (gruppe, valdate, kurs) VALUES ($1, '2000-01-01', 750)", [(int)$code]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 4, 'pris' => 125.00]], ['valuta' => 'XTS']);
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $revenue = self::one('SELECT COALESCE(sum(kredit), 0) AS k FROM transaktioner WHERE ordre_id = $1 AND kontonr::text NOT IN ($2, $3)', [$sale['id'], $item['stock'], $item['purchase']]);
+        $this->assertEqualsWithDelta(3750.0 + 937.5, (float)$revenue['k'], 0.0001, '500 XTS + 25 % VAT at 7,50 are posted in kroner');
+        $this->assertCostMoved(self::costRows($sale['id'], $item), $item, 200.0, 'XTS sale');
+    }
+
+    /** Zero cost writes no cost rows at all. This case also passes on the base: it never reaches the cost INSERT. */
+    public function test_a_zero_cost_writes_no_cost_rows(): void
+    {
+        $item = $this->batchItem(0.0);
+        $this->receive($item, 0.0);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 4]]);
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $this->assertSame([], self::costRows($sale['id'], $item), 'no cost rows');
+        $this->assertSame(0, (int)self::one('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1 AND posnr < 0', [$sale['id']])['n'], 'no cost lines are left');
+    }
+
+    /**
+     * A credit note on a batch item. krediter() writes the return's batch_salg row without a batch, so batch_salg()
+     * finds no cost and the credit note moves no cost back: the sale's 200 stay on the purchase account. That is the
+     * open half of SST-1008 (sale and return move the same cost per unit), which waits for SST-924's krediter() change;
+     * this case pins today's behaviour so that change shows up here. On the base the sale itself already stops.
+     */
+    public function test_a_credit_note_on_a_batch_item_moves_no_cost_back_yet(): void
+    {
+        $item = $this->batchItem(50.00);
+        $this->receive($item);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 4]]);
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+        $this->assertSame('OK', $out['bogfor'], 'the sale is booked');
+        $saleLine = self::one('SELECT id FROM ordrelinjer WHERE ordre_id = $1 AND vare_id = $2', [$sale['id'], $item['id']]);
+        $note = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => -2, 'kostpris' => 50.00]], ['art' => 'DK']);
+        self::rows('UPDATE ordrelinjer SET kred_linje_id = $1 WHERE ordre_id = $2', [$saleLine['id'], $note['id']]);
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $note['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the credit note is booked');
+        $this->assertSame('4', trim((string)self::one('SELECT status FROM ordrer WHERE id = $1', [$note['id']])['status']), 'and invoiced');
+        $this->assertSame([], self::costRows($note['id'], $item), 'the credit note writes no cost rows');
+        $this->assertCostMoved(self::costRows($sale['id'], $item), $item, 200.0, 'the sale');
     }
 
     /**
@@ -246,6 +365,8 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
         $out = $this->runChildJson('run_order_invoice.php', ['invoice-webservice', $sale['id'], CharacterizationEnv::testDb()]);
 
         $this->assertSame("Varegruppe {$item['gruppe']} mangler kontonummer for varekøb", $out['bogfor'], 'a webservice caller gets the message back');
+        $this->assertSame(0, $out['transactionDepth'], 'the runner closed its transaction scope, as remoteBooking does');
+        $this->assertTrue($out['connectionIdle'], 'and the connection has no open transaction');
         $this->assertNothingPosted($sale, $state, $before);
     }
 
@@ -256,7 +377,7 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
 
         $res = self::runChild('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
 
-        $this->assertStringContainsString("Varegruppe {$item['gruppe']} mangler kontonummer for varek", $res['stdout'], 'the page shows the message');
+        $this->assertStringContainsString("alert('Varegruppe {$item['gruppe']} mangler kontonummer for varek\\u00f8b')", $res['stdout'], 'the page shows the message; «ø» is escaped for ISO-8859-1 pages');
         $this->assertStringNotContainsString('"bogfor"', $res['stdout'], 'and stops: the caller never gets an answer to go on with (massefakt.php would print the order)');
         $this->assertNothingPosted($sale, $state, $before);
     }
