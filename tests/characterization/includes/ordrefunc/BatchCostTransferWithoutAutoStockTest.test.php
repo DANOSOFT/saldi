@@ -20,6 +20,8 @@
 // 20261130 CL/MMR SST-1008 saleWithoutPurchaseAccount() documents its return shape, incl. the state reader (Codex).
 // 20261201 CL/MMR SST-1008 The written cost rows are asserted for 1250,500, 0,005, a foreign currency, zero cost and a credit note (review).
 //                 The webservice stop leaves no open transaction, and the page alert escapes «ø» for LATIN9 pages (review).
+// 20261201 CL/MMR SST-1008 A malformed stock or purchase account stops the invoice for batch items and stock items without batches (Codex).
+//                 A stock item without batches still moves its cost; costRows() documents its integer keys and full rows.
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -120,7 +122,12 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
     /**
      * The order's rows on the item group's stock and purchase accounts, by account.
      *
-     * @return array<string, array{debet: string, kredit: string, projekt: string|null}> Keyed by account number.
+     * @return array<int, array{
+     *   konto: string,        transaktioner.kontonr as text.
+     *   debet: string,        The row's debit.
+     *   kredit: string,       The row's credit.
+     *   projekt: string|null, The row's project.
+     * }> Keyed by account number (PHP turns the numeric konto into an integer key).
      */
     private static function costRows(int $orderId, array $item): array
     {
@@ -312,14 +319,15 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
     }
 
     /**
-     * A sale of 4 of an item whose group has no purchase account, and a reader of its stock and the order's invoice state.
+     * A sale of 4 of an item whose group is then changed by $set, and a reader of its stock and the order's invoice state.
+     * $set maps a grupper column to the SQL expression it gets (fixed values from the tests, e.g. box3 => '').
      *
      * @return array{
      *   0: array{
      *     id: int,         The item (varer.id); the other keys come from Fixtures::item().
-     *     gruppe: int,     Its own item group (VG kodenr) with batch control and no purchase account (box3).
-     *     stock: string,   The group's stock account (box2).
-     *     purchase: string, The purchase account the fixture made but left out of the group.
+     *     gruppe: int,     Its own item group (VG kodenr), changed by $set after the receipt.
+     *     stock: string,   The stock account the fixture gave the group (box2 before $set).
+     *     purchase: string, The purchase account the fixture gave the group (box3 before $set).
      *   },
      *   1: array{
      *     id: int,         The sale order (ordrer.id); the other keys come from Fixtures::order().
@@ -336,10 +344,13 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
      *   },
      * }
      */
-    private function saleWithoutPurchaseAccount(): array
+    private function saleInBrokenGroup(array $set): array
     {
-        $item = $this->batchItem(50.00, false);
+        $item = $this->batchItem(50.00);
         $this->receive($item);
+        foreach ($set as $column => $expression) {
+            self::rows("UPDATE grupper SET $column = $expression WHERE art = 'VG' AND kodenr::text = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
+        }
         $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 4]]);
         $state = static fn (): array => [
             (float)self::one('SELECT beholdning FROM varer WHERE id = $1', [$item['id']])['beholdning'],
@@ -359,7 +370,7 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
 
     public function test_a_group_without_a_purchase_account_stops_the_invoice_and_changes_nothing(): void
     {
-        [$item, $sale, $state] = $this->saleWithoutPurchaseAccount();
+        [$item, $sale, $state] = $this->saleInBrokenGroup(['box3' => "''"]);
         $before = $state();
 
         $out = $this->runChildJson('run_order_invoice.php', ['invoice-webservice', $sale['id'], CharacterizationEnv::testDb()]);
@@ -372,7 +383,7 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
 
     public function test_in_a_page_the_missing_purchase_account_ends_the_page_like_a_database_error(): void
     {
-        [$item, $sale, $state] = $this->saleWithoutPurchaseAccount();
+        [$item, $sale, $state] = $this->saleInBrokenGroup(['box3' => "''"]);
         $before = $state();
 
         $res = self::runChild('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
@@ -380,5 +391,51 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
         $this->assertStringContainsString("alert('Varegruppe {$item['gruppe']} mangler kontonummer for varek\\u00f8b')", $res['stdout'], 'the page shows the message; «ø» is escaped for ISO-8859-1 pages');
         $this->assertStringNotContainsString('"bogfor"', $res['stdout'], 'and stops: the caller never gets an answer to go on with (massefakt.php would print the order)');
         $this->assertNothingPosted($sale, $state, $before);
+    }
+
+    /** @return array<string, array{0: array<string, string>, 1: string}> The group change and the end of the expected message. */
+    public static function malformedAccounts(): array
+    {
+        return [
+            'batch item, purchase account 1100.5' => [['box3' => "box3 || '.5'"], 'har et ugyldigt kontonummer for varekøb'],
+            'batch item, stock account 1050.5' => [['box2' => "box2 || '.5'"], 'har et ugyldigt kontonummer for varelager'],
+            'stock item without batch, purchase account 1100.5' => [['box9' => "''", 'box3' => "box3 || '.5'"], 'har et ugyldigt kontonummer for varekøb'],
+            'stock item without batch, stock account 1050.5' => [['box9' => "''", 'box2' => "box2 || '.5'"], 'har et ugyldigt kontonummer for varelager'],
+        ];
+    }
+
+    /**
+     * A stored account that is not a whole number stops the invoice before either cost line, like a missing one.
+     * The base also stops (PostgreSQL rejects the value); a cast would have posted the cost on the group's account without the «.5».
+     */
+    #[DataProvider('malformedAccounts')]
+    public function test_a_malformed_group_account_stops_the_invoice_and_changes_nothing(array $set, string $message): void
+    {
+        [$item, $sale, $state] = $this->saleInBrokenGroup($set);
+        $before = $state();
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice-webservice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame("Varegruppe {$item['gruppe']} $message", $out['bogfor'], 'a webservice caller gets the message back');
+        $this->assertSame(0, $out['transactionDepth'], 'the runner closed its transaction scope');
+        $this->assertTrue($out['connectionIdle'], 'and the connection has no open transaction');
+        $this->assertNothingPosted($sale, $state, $before);
+    }
+
+    /** A stock item without batches in the same year: its own two cost lines (same helper) still move 200. Passes on the base too. */
+    public function test_a_stock_item_without_batches_still_moves_the_cost(): void
+    {
+        $item = $this->batchItem(50.00);
+        self::rows("UPDATE grupper SET box9 = '' WHERE art = 'VG' AND kodenr::text = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
+        $this->receive($item);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 4]]);
+        self::rows("UPDATE ordrelinjer SET projekt = 'Lager' WHERE ordre_id = $1", [$sale['id']]);
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $rows = self::costRows($sale['id'], $item);
+        $this->assertCostMoved($rows, $item, 200.0, 'stock item without batch');
+        $this->assertSame(['Lager', 'Lager'], array_column($rows, 'projekt'), "under the sale line's project");
     }
 }
