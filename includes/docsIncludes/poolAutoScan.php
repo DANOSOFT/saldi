@@ -64,7 +64,9 @@ if (!function_exists('poolAutoScanReady')) {
 			return $ready;
 		}
 		$schema = ($db_type == 'mysql' || $db_type == 'mysqli') ? " AND table_schema = DATABASE()" : " AND table_schema = current_schema()";
-		$ready = (bool)db_fetch_array(db_select("SELECT column_name FROM information_schema.columns WHERE table_name = 'pool_files' AND column_name = 'scan_queued'$schema", __FILE__ . " linje " . __LINE__));
+		$q = db_select("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_name = 'pool_files' AND column_name IN ('scan_queued', 'norm_amount', 'manually_edited')$schema", __FILE__ . " linje " . __LINE__);
+		$r = db_fetch_array($q);
+		$ready = (int)(array_change_key_case($r ?: array(), CASE_LOWER)['n'] ?? 0) === 3;
 		return $ready;
 	}
 }

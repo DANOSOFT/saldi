@@ -966,6 +966,10 @@ function poolInfoValues(array $lines, $baseName, $fallbackTime) {
  * @return bool True when rows were added or removed, so the list should be fetched again.
  */
 function poolFolderSync($docFolder, $db) {
+	// A company whose session began before the login added the scan columns, or made by opretfunc.php or at 5.1 without
+	// norm_amount and manually_edited: the folder check's INSERT and the scan need them, so they are added here too
+	include_once(__DIR__ . '/../structure/poolScanSchema.php');
+	pool_scan_schema();
 	$before = poolFilesSignature();
 	$restoredBefore = $GLOBALS['poolArchiveRestoredOnArrival'] ?? 0;
 	// No table yet: the full sync creates it, so it runs now instead of waiting for the 10-minute window to end
