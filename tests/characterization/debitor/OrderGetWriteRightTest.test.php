@@ -92,6 +92,8 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertNotFalse($end, 'the permission block no longer ends with the write declaration');
             $block = substr($src, $at, $end + strlen($close) - $at);
             self::assertStringNotContainsString('db_', $block, 'the block runs before online.php and must not query');
+            // The page loads std_func.php (ifset()) at the top of this block; the test has already required the real file.
+            $block = str_replace("include(__DIR__ . '/../includes/std_func.php');\n", '', $block);
             $_GET = $get;
             $permission_level = null;
             $permission_level_check = null;
@@ -289,6 +291,23 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertTrue($run(null, 'POST', '2', '3'), 'a POST was checked for write by the gate');
             self::assertFalse($run('write', 'GET', '3', '3'), 'same customer: nothing to move');
             unset($_SERVER['REQUEST_METHOD']);
+        }
+
+        /** The permission lines read the request with ifset(), so the page loads std_func.php before them and before online.php. */
+        public function testStdFuncIsLoadedBeforeThePermissionLines(): void
+        {
+            $src = self::source(self::ORDRE);
+            $block = strpos($src, "\$modulnr = 5;\n");
+            $include = strpos($src, "include(__DIR__ . '/../includes/std_func.php');", (int) $block);
+            $firstIfset = strpos($src, "ifset(\$_GET, 'godkendt')", (int) $block);
+            $online = strpos($src, 'include("../includes/online.php");');
+            self::assertNotFalse($block);
+            self::assertNotFalse($include, 'std_func.php is no longer included at the top of the permission block');
+            self::assertNotFalse($firstIfset);
+            self::assertNotFalse($online);
+            self::assertLessThan($firstIfset, $include);
+            self::assertLessThan($online, $include);
+            self::assertSame(1, substr_count($src, "includes/std_func.php\")") + substr_count($src, "includes/std_func.php')"), 'std_func.php is included once');
         }
 
         /** The gate runs the page's check before perm_enforce_request() and before online.php prints the page head. */

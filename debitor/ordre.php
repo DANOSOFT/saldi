@@ -213,6 +213,7 @@
 //                 A link with konto_id that moves the order to another customer needs write too, also without fokus.
 //                 That check runs in online.php's permission gate (Codex round 1), so a refusal comes before any output.
 //                 The move itself only runs for a request the gate let through for write (Codex round 3).
+// 20261201 CL/MMR MB-178 Codex round 12: the permission lines read the request with ifset(); std_func.php is included before them.
 @session_start();
 $s_id = session_id();
 
@@ -240,6 +241,8 @@ $sletslut = $sletstart = 0;
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
 
 $modulnr = 5;
+// MB-178 std_func.php (ifset()) is loaded before the permission lines below, which read the request with it.
+include(__DIR__ . '/../includes/std_func.php');
 // GET links that change data need write: konto_id without an order id (or funktion opret_ordre / opret_ordre_kopi) creates an
 // order, and konto_id with fokus (the account lookup) moves an existing order to that customer.
 // MB-178 So do these links, whichever way the order is found (id, ordre_id or kundeordnr): vis_lev_addr shows or hides the
@@ -257,14 +260,12 @@ if ($ordreGetId && !empty($_GET['konto_id']) && empty($_GET['fokus'])) {
 if ((!$ordreGetId && (!empty($_GET['konto_id']) || in_array((string) (isset($_GET['funktion']) ? $_GET['funktion'] : ''), array('opret_ordre', 'opret_ordre_kopi'), true)))
 	|| ($ordreGetId && !empty($_GET['konto_id']) && !empty($_GET['fokus']))
 	|| isset($_GET['vis_lev_addr']) || isset($_GET['vare_id']) || !empty($_GET['tekst_id']) || !empty($_GET['tekst_sag_id'])
-	|| !empty($_GET['updateOrderCost']) || (isset($_GET['godkendt']) && $_GET['godkendt'] === 'OK')) {
+	|| !empty($_GET['updateOrderCost']) || ifset($_GET, 'godkendt') === 'OK') {
 	$permission_level = 'write';
 }
 
 $css = "../css/standard.css";
 #$css="../css/ordre.css";
-include("../includes/std_func.php");
-
 
 include("../includes/connect.php");
 include("../includes/online.php");
@@ -887,7 +888,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 		// $permission_level became 'write' before or inside online.php). A GET let through for read, because the order already
 		// had this customer when the gate looked, never moves it, even if the order has changed since.
 		$customerMoveAdmitted = (isset($permission_level) && $permission_level === 'write')
-			|| (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST');
+			|| ifset($_SERVER, 'REQUEST_METHOD') === 'POST';
 		if ($konto_id && $r['konto_id'] != $konto_id && $customerMoveAdmitted) {
 			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='$kontonr',kundeordnr='$kundeordnr',";
 			$qtxt .= "firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',bynavn='$bynavn',";
