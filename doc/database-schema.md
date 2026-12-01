@@ -113,7 +113,11 @@ db_ensure_table('loen_enheder', array(
 
 Callbacks use the active connection and run while the table is locked. Use them
 for data normalization or validation, not schema changes, connection switching or
-transaction control. PostgreSQL rolls callback writes back if the migration
+transaction control. On MySQL/MariaDB, callbacks may access only the table being
+repaired, using its original name without an alias. The helper does not lock
+other tables or aliases; queries using them fail before ALTER, and earlier
+callback writes can persist. Use an explicit migration when normalization needs
+other tables or aliases. PostgreSQL rolls callback writes back if the migration
 fails. MySQL callback writes can persist even when the later ALTER fails, because
 DDL implicitly commits; make callbacks safe to retry. The callback is not a
 per-row transformer and does not return replacement SQL.
