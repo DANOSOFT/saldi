@@ -27,8 +27,8 @@
 // 20261130 CL/MMR SD-831 Review (PR #1139): the card's CSRF token is required, and the roles gate checks write access to debitors where includes/permissions.php exists.
 //                 The answer is ok: false when the lock was not taken or an insert failed.
 // 20261201 CL/MMR SD-831 Review round 22: everything printed before the answer (e.g. a warning from the roles gate) is kept out of the JSON, and the session is started without @.
-//                 When the request ends before the endpoint answers (e.g. live's online.php refuses a user without debitor rights with an HTML box), the answer is still JSON.
-//                 A refusal the roles gate has already sent (perm_refuse() empties the buffers and answers itself) is left as the only answer.
+// 20261201 CL/MMR SD-831 Review round 22: when the request ends before the endpoint answers (e.g. live's online.php refuses a user without debitor rights with an HTML box), the answer is still JSON.
+// 20261201 CL/MMR SD-831 Review round 23: the shutdown handler leaves a refusal the roles gate has already sent (perm_refuse() empties the buffers and answers itself) as the only answer.
 
 /**
  * Injected by ../includes/connect.php, included below:
