@@ -13,6 +13,7 @@
 // 20261201 CL/MMR MB-178 Codex round 16: the check for a link that fills in an incomplete order is tested, and the page's fill-in is run beside it.
 // 20261201 CL/MMR MB-178 Codex round 18: the move, the delivery-address update and the fill-in run through the page's calls of the named handlers.
 // 20261201 CL/MMR MB-178 Codex round 19: the page's check is run for a request online.php has dropped, and must look nothing up.
+// 20261201 CL/MMR MB-178 Codex round 20: a list value (key[]=...) read at the permission lines counts as missing, without a warning.
 
 declare(strict_types=1);
 
@@ -129,7 +130,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
          * hands the gate a check, and that check.
          *
          * @param array<string, mixed> $get
-         * @return array{level: ?string, check: bool, closure: mixed}
+         * @return array{level: ?string, check: bool, closure: mixed, request: array<string, ?string>, fokus: ?string, konto: ?string}
          */
         private static function permissionBlock(array $get): array
         {
@@ -150,7 +151,8 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             $permission_level = null;
             $permission_level_check = null;
             eval("namespace OrderGetWriteRightFixture;\n" . $block);
-            return array('level' => $permission_level, 'check' => $permission_level_check instanceof \Closure, 'closure' => $permission_level_check);
+            return array('level' => $permission_level, 'check' => $permission_level_check instanceof \Closure, 'closure' => $permission_level_check,
+                'request' => $orderLinkRequest, 'fokus' => $getFokus, 'konto' => $getKontoId);
         }
 
         /**
@@ -163,6 +165,31 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         {
             $declared = self::permissionBlock($get);
             return array('level' => $declared['level'], 'check' => $declared['check']);
+        }
+
+        /**
+         * Codex round 20: the page drops list values (key[]=...) from $_GET after online.php, so the values read at the permission
+         * lines treat them as missing too, and the page's own $fokus is that same value. No "Array to string" warning follows.
+         */
+        public function testAListValueCountsAsMissing(): void
+        {
+            set_error_handler(function (int $no, string $msg): bool {
+                throw new \ErrorException($msg, 0, $no);
+            });
+            try {
+                $declared = self::permissionBlock(array('id' => '7001', 'konto_id' => '3', 'fokus' => array('lev_navn')));
+                self::assertNull($declared['fokus']);
+                self::assertTrue($declared['check'], 'id and konto_id without a usable fokus: the gate gets the check');
+                self::assertNull(self::permissionBlock(array('id' => '7001', 'konto_id' => array('3')))['konto'], 'a list konto_id: no customer action');
+                self::assertNull(self::permissionBlock(array('id' => array('7001'), 'konto_id' => '3'))['request']['id']);
+                self::assertSame(array('id' => '7001', 'ordre_id' => null, 'kundeordnr' => null, 'konto_id' => '3', 'fokus' => 'kontonr', 'ret_tekst' => null),
+                    self::permissionBlock(array('id' => '7001', 'konto_id' => '3', 'fokus' => 'kontonr'))['request']);
+            } finally {
+                restore_error_handler();
+            }
+            $src = self::source(self::ORDRE);
+            self::assertStringContainsString("\$fokus     = \$getFokus;", $src, "the page's \$fokus is the value read at the permission lines");
+            self::assertStringContainsString("if (is_array(\$value) || preg_match('/^(search|sort|offset|rowcount|menu)\\[/', \$key)) {\n\t\tunset(\$_GET[\$key]);", $src, 'the page still drops list values from $_GET');
         }
 
         /**

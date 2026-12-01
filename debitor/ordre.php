@@ -227,6 +227,7 @@
 // 20261201 CL/MMR MB-178 Codex round 18: the request values for the customer links are read once at the permission lines and handed to the gate's check.
 //                 The customer move, the delivery-address update and the fill-in are named handlers in orderIncludes/orderCustomerActions.php.
 // 20261201 CL/MMR MB-178 Codex round 19: the gate's check returns false for a request online.php has dropped, and the customer actions use the fokus read at the permission lines.
+// 20261201 CL/MMR MB-178 Codex round 20: a list value of a request key read at the permission lines counts as missing, and the page's $fokus is that same value.
 @session_start();
 $s_id = session_id();
 
@@ -261,13 +262,17 @@ include(__DIR__ . '/../includes/std_func.php');
 // MB-178 So do these links, whichever way the order is found (id, ordre_id or kundeordnr): vis_lev_addr shows or hides the
 // delivery address, an item pick (vare_id) removes the discount line, tekst_id and tekst_sag_id add a text line (with
 // slet_tekst, tekst_id deletes a standard text), updateOrderCost recalculates the cost, and godkendt=OK saves a card payment.
-// MB-178 The request values the gate's check and the customer links below use, read once here.
-$getId = ifset($_GET, 'id');
-$getOrdreId = ifset($_GET, 'ordre_id');
-$getKontoId = ifset($_GET, 'konto_id');
-$getFokus = ifset($_GET, 'fokus');
-$orderLinkRequest = array('id' => $getId, 'ordre_id' => $getOrdreId, 'kundeordnr' => ifset($_GET, 'kundeordnr'), 'konto_id' => $getKontoId,
-	'fokus' => $getFokus, 'ret_tekst' => ifset($_GET, 'ret_tekst'));
+// MB-178 The request values the gate's check and the customer links below use, read once here. A list value (key[]=...)
+// counts as missing, as the page drops every list value from $_GET further down.
+$orderLinkRequest = array();
+foreach (array('id', 'ordre_id', 'kundeordnr', 'konto_id', 'fokus', 'ret_tekst') as $requestKey) {
+	$requestValue = ifset($_GET, $requestKey);
+	$orderLinkRequest[$requestKey] = is_scalar($requestValue) ? (string) $requestValue : null;
+}
+$getId = ifset($orderLinkRequest, 'id');
+$getOrdreId = ifset($orderLinkRequest, 'ordre_id');
+$getKontoId = ifset($orderLinkRequest, 'konto_id');
+$getFokus = ifset($orderLinkRequest, 'fokus');
 $ordreGetId = $getId || $getOrdreId;
 // MB-178 konto_id with an order id and no fokus moves the order only when the customer differs (the case pages link to an
 // order with its own customer), and fills in the customer details only on an incomplete order without a firmanavn.
@@ -618,7 +623,7 @@ if ((isset($_POST['linjetekster'])) && ($id = if_isset($_POST, NULL, 'id'))) {
 #$alert = findtekst(15)
 if (!$id) $id = if_isset($_GET['ordre_id']);
 $sort = if_isset($_GET, NULL, 'sort');
-$fokus     = if_isset($_GET, NULL, 'fokus');
+$fokus     = $getFokus; // MB-178 the fokus read at the permission lines (null for a list value or a dropped request)
 $b_submit  = if_isset($_GET, NULL, 'funktion');
 $vis_kost  = if_isset($_GET, NULL, 'vis_kost');
 $formularsprog = if_isset($_POST, NULL, 'sprog'); 
