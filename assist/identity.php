@@ -26,6 +26,7 @@
 //                It is off unless ASSIST_BRIDGE_CONFIG names a private config file, and admits only the companies listed there with settings assist/enabled=on.
 //                It refuses accountant (revisor) logins, which span companies, and MySQL installs.
 // 20261201 LH Refuse a closed company (lukket='on' or a passed lukkes date) as includes/online.php does; CSP on deny pages.
+// 20261201 LH    An empty or non-digit rights string is a login with no modules and is refused, as RecordAuth.php does.
 
 declare(strict_types=1);
 
@@ -118,8 +119,15 @@ function assistBool(mixed $value): bool {
     return in_array($value, [true, 't', 'true', '1', 1], true);
 }
 
+/**
+ * Digits only, as includes/assist/RecordAuth.php requires. An empty or NULL rights string is a login with no
+ * modules (e.g. a Sager-only employee, sager/sagerIncludes/saveEmployeeLogin.php), so it gets no module.
+ */
 function assistHasModule(string $rights, int $module, bool $write = false): bool {
-    return $rights === '' || in_array($rights[$module] ?? '0', $write ? ['1'] : ['1', '2'], true);
+    if (!preg_match('/^[0-9]+$/D', $rights)) {
+        return false;
+    }
+    return in_array($rights[$module] ?? '0', $write ? ['1'] : ['1', '2'], true);
 }
 
 function assistAccountantAccess(string $rights, string $id): bool {
