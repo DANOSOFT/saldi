@@ -653,7 +653,7 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 				if ($linje=trim(fgets($fp))) {
 					if ($x == 0 && strpos($linje,"\tType\tFil\tFra konto\tKontonavn\tTil konto\tMottakernavn")) {
 						$bankName = 'Sparebanken Vest';
-					}  
+					}
 					$x++;
 					$skriv_linje=1;
 					$felt=array();
@@ -698,11 +698,11 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 							$felt[$y]=str_replace(".","-",$felt[$y]);
 						}
 						if ($feltnavn[$y]=='belob') {
-							if ($bankName == 'Sparebanken Vest' && $felt[1] == 'Betaling') $felt[$y] = '-'.$felt[$y]; 
+							if ($bankName == 'Sparebanken Vest' && $felt[1] == 'Betaling') $felt[$y] = '-'.$felt[$y];
 							$felt[$y]=str_replace(chr(194).chr(160),"",$felt[$y]); // 20220120 Weired dot?
 							$felt[$y]=str_replace(" ","",$felt[$y]);
 							if (nummertjek($felt[$y])=='US') $felt[$y]=dkdecimal($felt[$y]);
-							elseif (nummertjek($felt[$y])!='DK') $skriv_linje=0;		
+							elseif (nummertjek($felt[$y])!='DK') $skriv_linje=0;
 						}
 						if ($feltnavn[$y]=='beskrivelse') { // 20220120
 							$felt[$y]=str_replace("%c3%a6","æ",$felt[$y]);
@@ -727,7 +727,7 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 							}
 						}
 					}
-				}		
+				}
 				if ($skriv_linje==1){
 					for ($y=0; $y<=$feltantal; $y++) {
 						$bilag=(int)$bilag;
@@ -781,10 +781,10 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 							$felt_1="%".substr($beskrivelse,-10);
 							$tmp=$amount-3;
 							$qtxt= "select fakturanr,kontonr from ordrer where felt_1 LIKE '$felt_1' and sum <= '$amount' and sum >= '$tmp'";
-						} elseif (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20140708 
+						} elseif (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20140708
 							$betalings_id="%".substr($beskrivelse,12,9);
 							$qtxt="select fakturanr,kontonr,sum,moms from ordrer where betalings_id LIKE '$betalings_id' and sum = '$amount'";
-						} elseif (strlen($beskrivelse)==30 && (substr($beskrivelse,0,5)=='DKSSL' || substr($beskrivelse,0,6)=='DK3DSF') && is_numeric(substr($beskrivelse,6,4)) && is_numeric(substr($beskrivelse,11,7)) && is_numeric(substr($beskrivelse,19,11))) { # SparNord Ny 20160909 
+						} elseif (strlen($beskrivelse)==30 && (substr($beskrivelse,0,5)=='DKSSL' || substr($beskrivelse,0,6)=='DK3DSF') && is_numeric(substr($beskrivelse,6,4)) && is_numeric(substr($beskrivelse,11,7)) && is_numeric(substr($beskrivelse,19,11))) { # SparNord Ny 20160909
 							$tmp=$amount-3;
 							$betalings_id="%".substr($beskrivelse,21,11);
 							$qtxt = "select fakturanr,kontonr,sum,moms from ordrer where betalings_id LIKE '$betalings_id' ";
@@ -794,7 +794,7 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 							$betalings_id=substr($beskrivelse,12,8);
 							$qtxt = "select fakturanr,kontonr,sum,moms from ordrer where betalings_id = '$betalings_id' ";
 							$qtxt.= "and sum+moms >= '$tmp' and sum+moms <='$amount'";
-						} elseif (strlen($beskrivelse)==22 && (substr($beskrivelse,0,5)=='DKSSL' || substr($beskrivelse,0,6)=='DK3DSF') && is_numeric(substr($beskrivelse,6,4)) && is_numeric(substr($beskrivelse,11,7)) && is_numeric(substr($beskrivelse,19,11))) { # DanskeBank Ny 20161101 
+						} elseif (strlen($beskrivelse)==22 && (substr($beskrivelse,0,5)=='DKSSL' || substr($beskrivelse,0,6)=='DK3DSF') && is_numeric(substr($beskrivelse,6,4)) && is_numeric(substr($beskrivelse,11,7)) && is_numeric(substr($beskrivelse,19,11))) { # DanskeBank Ny 20161101
 							$tmp=$amount-3;
 							$ordrenr=substr($beskrivelse,-4);
 							$qtxt="select fakturanr,kontonr,sum,moms from ordrer where ordrenr = '$ordrenr' and sum >= '$tmp' and sum <='$amount' and art='DO'";
@@ -874,7 +874,7 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 							$dtype=$ktype='F';
 							$debet=0;
 							$amount=(float)$amount;
-						if (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20150904 
+						if (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20150904
 							$betalings_id="%".substr($beskrivelse,12,9);
 							$r=db_fetch_array(db_select("select fakturanr,kontonr from ordrer where betalings_id LIKE '$betalings_id' and sum = '$amount'",__FILE__ . " linje " . __LINE__));
 							$faktura=$r['fakturanr'];
@@ -893,7 +893,7 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 							if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 								$debet=$r['kontonr'];
 							}
-						} else { #20211022 | if (strpos($beskrivelse,'+')) { 
+						} else { #20211022 | if (strpos($beskrivelse,'+')) {
 							$beskrivelse=urldecode($beskrivelse);
 							if (strlen($beskrivelse) < 25) $qtxt = "select kontonr from adresser where firmanavn='$beskrivelse' ";
 							else $qtxt = "select kontonr from adresser where firmanavn like '$beskrivelse%' ";
@@ -904,7 +904,7 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 								$debet=$r['kontonr'];
 								$c++;
 							}
-							($c == 1)?$d_type='D':$debet = 0;	
+							($c == 1)?$d_type='D':$debet = 0;
 						} if ($kundenr) { #20220531
 							$d_type='D';
 							$debet=$kundenr;
