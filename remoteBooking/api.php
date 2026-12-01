@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //                 The next free number comes from bookingNextFreeKontonr(), which only reads four-digit numeric kontonr.
 // 20261116 CL/MMR SD-831 A customer created here with the account number of the last kommission item or higher gets the next block of kommission items (includes/commissionItemSeries.php).
 // 20261130 CL/MMR SD-831 Review round 18: the kommission items are made after the Mit salg callback, so a failure there cannot stop the signup, and a signup again with the same email makes them when they are still missing.
+// 20261201 CL/MMR SD-831 Review round 19: a signup again only makes kommission items for saved debitors with that email, never from a creditor's account number.
 //
 
 
@@ -201,7 +202,7 @@ if(isset($_GET["createCust"])){
     if (!is_array($data)) $data = array();
     $data["email"] = strtolower((string)ifset($data, "email", ""));
     // check if email already exists
-    $query = db_select("SELECT id, kontonr FROM adresser WHERE email = '" . db_escape_string($data['email']) . "'", __FILE__ . " linje " . __LINE__);
+    $query = db_select("SELECT id FROM adresser WHERE email = '" . db_escape_string($data['email']) . "'", __FILE__ . " linje " . __LINE__);
     if(db_num_rows($query) > 0){
         $row = db_fetch_array($query);
         $id = $row["id"];
@@ -220,8 +221,12 @@ if(isset($_GET["createCust"])){
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         $response = curl_exec($ch);
         curl_close($ch);
-        // SD-831: makes the kommission items an earlier signup could not make; nothing when they exist
-        bookingEnsureCommissionItems($row["kontonr"]);
+        // SD-831: makes the kommission items an earlier signup could not make, for the saved debitors with this email
+        // only (a creditor's account number never counts); nothing when the items exist
+        $debitors = db_select("SELECT kontonr FROM adresser WHERE art = 'D' AND email = '" . db_escape_string($data['email']) . "'", __FILE__ . " linje " . __LINE__);
+        while ($debitor = db_fetch_array($debitors)) {
+            bookingEnsureCommissionItems($debitor["kontonr"]);
+        }
         echo json_encode(["id" => $id]);
         return;
     }
