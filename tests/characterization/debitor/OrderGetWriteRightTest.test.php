@@ -15,6 +15,7 @@
 // 20261201 CL/MMR MB-178 Codex round 19: the page's check is run for a request online.php has dropped, and must look nothing up.
 // 20261201 CL/MMR MB-178 Codex round 20: a list value (key[]=...) read at the permission lines counts as missing, without a warning.
 // 20261201 CL/MMR MB-178 Codex round 23: every helper with a return value documents it with @return.
+// 20261201 CL/MMR MB-178 Codex round 24: a list value of a key that asks for write leaves the link a view link, without a warning.
 
 declare(strict_types=1);
 
@@ -195,8 +196,18 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 self::assertTrue($declared['check'], 'id and konto_id without a usable fokus: the gate gets the check');
                 self::assertNull(self::permissionBlock(array('id' => '7001', 'konto_id' => array('3')))['konto'], 'a list konto_id: no customer action');
                 self::assertNull(self::permissionBlock(array('id' => array('7001'), 'konto_id' => '3'))['request']['id']);
-                self::assertSame(array('id' => '7001', 'ordre_id' => null, 'kundeordnr' => null, 'konto_id' => '3', 'fokus' => 'kontonr', 'ret_tekst' => null),
-                    self::permissionBlock(array('id' => '7001', 'konto_id' => '3', 'fokus' => 'kontonr'))['request']);
+                self::assertSame(array('id' => '7001', 'ordre_id' => null, 'kundeordnr' => null, 'konto_id' => '3', 'fokus' => 'kontonr', 'ret_tekst' => null,
+                    'funktion' => null, 'vis_lev_addr' => null, 'vare_id' => null, 'tekst_id' => null, 'tekst_sag_id' => null, 'updateOrderCost' => null,
+                    'godkendt' => null), self::permissionBlock(array('id' => '7001', 'konto_id' => '3', 'fokus' => 'kontonr'))['request']);
+                // Codex round 24: a list value of a key that asks for write is dropped by the page too, so the link stays a view
+                // link; the same key as a single value still asks for write (vis_lev_addr and vare_id also as '0').
+                $scalar = array('vis_lev_addr' => '0', 'vare_id' => '0', 'tekst_id' => '1', 'tekst_sag_id' => '1', 'updateOrderCost' => '1', 'godkendt' => 'OK');
+                foreach ($scalar as $key => $value) {
+                    self::assertSame('write', self::declared(array('id' => '7001', $key => $value))['level'], "$key=$value asks for write");
+                    self::assertNull(self::declared(array('id' => '7001', $key => array($value)))['level'], "{$key}[] is dropped by the page: a view link");
+                }
+                self::assertSame('write', self::declared(array('funktion' => 'opret_ordre', 'sag_id' => '4'))['level']);
+                self::assertNull(self::declared(array('funktion' => array('opret_ordre'), 'sag_id' => '4'))['level'], 'funktion[] is dropped by the page');
             } finally {
                 restore_error_handler();
             }

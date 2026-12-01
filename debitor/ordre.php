@@ -228,6 +228,7 @@
 //                 The customer move, the delivery-address update and the fill-in are named handlers in orderIncludes/orderCustomerActions.php.
 // 20261201 CL/MMR MB-178 Codex round 19: the gate's check returns false for a request online.php has dropped, and the customer actions use the fokus read at the permission lines.
 // 20261201 CL/MMR MB-178 Codex round 20: a list value of a request key read at the permission lines counts as missing, and the page's $fokus is that same value.
+// 20261201 CL/MMR MB-178 Codex round 24: the same holds for the keys that ask for write (funktion, vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost, godkendt).
 @session_start();
 $s_id = session_id();
 
@@ -262,10 +263,12 @@ include(__DIR__ . '/../includes/std_func.php');
 // MB-178 So do these links, whichever way the order is found (id, ordre_id or kundeordnr): vis_lev_addr shows or hides the
 // delivery address, an item pick (vare_id) removes the discount line, tekst_id and tekst_sag_id add a text line (with
 // slet_tekst, tekst_id deletes a standard text), updateOrderCost recalculates the cost, and godkendt=OK saves a card payment.
-// MB-178 The request values the gate's check and the customer links below use, read once here. A list value (key[]=...)
-// counts as missing, as the page drops every list value from $_GET further down.
+// MB-178 The request values the permission lines, the gate's check and the customer links below use, read once here. A list
+// value (key[]=...) counts as missing, as the page drops every list value from $_GET further down and never acts on it.
 $orderLinkRequest = array();
-foreach (array('id', 'ordre_id', 'kundeordnr', 'konto_id', 'fokus', 'ret_tekst') as $requestKey) {
+$orderRequestKeys = array('id', 'ordre_id', 'kundeordnr', 'konto_id', 'fokus', 'ret_tekst', 'funktion', 'vis_lev_addr', 'vare_id', 'tekst_id',
+	'tekst_sag_id', 'updateOrderCost', 'godkendt');
+foreach ($orderRequestKeys as $requestKey) {
 	$requestValue = ifset($_GET, $requestKey);
 	$orderLinkRequest[$requestKey] = is_scalar($requestValue) ? (string) $requestValue : null;
 }
@@ -288,10 +291,11 @@ if ($ordreGetId && $getKontoId && !$getFokus) {
 	};
 }
 // vis_lev_addr and vare_id count when they are present at all (also '0'), the others when they are not empty.
-if ((!$ordreGetId && ($getKontoId || in_array((string) ifset($_GET, 'funktion', ''), array('opret_ordre', 'opret_ordre_kopi'), true)))
+if ((!$ordreGetId && ($getKontoId || in_array(ifset($orderLinkRequest, 'funktion'), array('opret_ordre', 'opret_ordre_kopi'), true)))
 	|| ($ordreGetId && $getKontoId && $getFokus)
-	|| ifset($_GET, 'vis_lev_addr') !== null || ifset($_GET, 'vare_id') !== null || ifset($_GET, 'tekst_id') || ifset($_GET, 'tekst_sag_id')
-	|| ifset($_GET, 'updateOrderCost') || ifset($_GET, 'godkendt') === 'OK') {
+	|| ifset($orderLinkRequest, 'vis_lev_addr') !== null || ifset($orderLinkRequest, 'vare_id') !== null
+	|| ifset($orderLinkRequest, 'tekst_id') || ifset($orderLinkRequest, 'tekst_sag_id')
+	|| ifset($orderLinkRequest, 'updateOrderCost') || ifset($orderLinkRequest, 'godkendt') === 'OK') {
 	$permission_level = 'write';
 }
 
