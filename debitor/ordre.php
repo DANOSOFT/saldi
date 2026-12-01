@@ -204,6 +204,7 @@
 // 20261126 CDX/NTR Pass original browser search text to item lookup without SQL escaping, with an explicit encoding marker.
 // 20261130 CL/MMR SST-1013 Credit limit: a post in a foreign currency without a positive rate (empty, 0, negative) gives the no-rate alert and adds 0.
 //                 Before, an empty or "0" rate was read as 100 and "0.00" silently added 0. Only a base-currency post defaults to 100 (CodeRabbit).
+// 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
 @session_start();
 $s_id = session_id();
 
@@ -2394,8 +2395,8 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 				}
 				if (!$exact_match_check) {
 					// Not an exact match - redirect to product lookup with the entered value as search term
-					$find_param = urlencode((string) ($_POST['varenr0'] ?? $varenr0_original));
-					$find_encoding = isset($_POST['varenr0']) ? 'browser' : 'database';
+					$find_param = urlencode((string) ($_POST['vare0'] ?? $varenr0_original));
+					$find_encoding = isset($_POST['vare0']) ? 'browser' : 'database';
 					$bordnr_param = isset($bordnr) ? "&bordnr=$bordnr" : "";
 					$url = "productLookup.php?id=$id&art=$art&sort=$sort&fokus=varenr&vis_kost=$vis_kost&ref=" . urlencode($ref) . "&find_encoding=$find_encoding&find=$find_param$bordnr_param";
 					if (isset($afd_lager)) $url .= "&lager=$afd_lager";
@@ -3190,8 +3191,8 @@ if ($swap_account || strstr($b_submit, 'Opslag') || strstr($b_submit, 'Gem') && 
 
 	if ((strstr($fokus, 'vare')) && ($art != 'DK')) {
 		// Redirect to new grid-based product lookup page
-		$find_param = urlencode((string) ($_POST['varenr0'] ?? $varenr[0] ?? ''));
-		$find_encoding = isset($_POST['varenr0']) ? 'browser' : 'database';
+		$find_param = urlencode((string) ($_POST['vare0'] ?? $varenr[0] ?? ''));
+		$find_encoding = isset($_POST['vare0']) ? 'browser' : 'database';
 		$bordnr_param = isset($bordnr) ? "&bordnr=$bordnr" : "";
 		$url = "productLookup.php?id=$id&art=$art&sort=$sort&fokus=varenr&vis_kost=$vis_kost&ref=" . urlencode($ref) . "&find_encoding=$find_encoding&find=$find_param$bordnr_param";
 		if (isset($afd_lager)) $url .= "&lager=$afd_lager";
