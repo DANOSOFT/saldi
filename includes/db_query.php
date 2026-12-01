@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-11-26--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-01--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -76,6 +76,7 @@
 // 20261118 CDX/NTR Optionally report affected write rows while preserving legacy status returns.
 // 20261118 CDX/NTR Track expression operands so LIKE function calls retain their original names.
 // 20261126 CDX/NTR Allow bound SELECT parameters on the existing read path, preserving connection-encoded bytes.
+// 20261201 CL/MMR SD-831 tbl_exists(): on PostgreSQL a missing table returns 0 without reading a field of the empty result (it printed a warning, e.g. into a JSON answer).
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -809,7 +810,7 @@ if (!function_exists('tbl_exists')) {
 		} else {
 			$qtxt="SELECT tablename FROM pg_tables where tablename='$table'";
 			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			($r['tablename'])?$tbl_exists=1:$tbl_exists=0;
+			($r && $r['tablename'])?$tbl_exists=1:$tbl_exists=0;
 		}
 		return($tbl_exists);
 	}
