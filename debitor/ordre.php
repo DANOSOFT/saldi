@@ -222,6 +222,8 @@
 //                 The user lookup escapes brugernavn, and the debtor-card redirect prints only the whole-number ids and an encoded fokus.
 //                 The permission lines and the block's key reads use ifset().
 // 20261201 CL/MMR MB-178 Codex round 15: the block reads konto_id and the order row's konto_id and ansat_id with ifset().
+// 20261201 CL/MMR MB-178 Codex round 16: a customer link that would fill in the customer details of an incomplete order needs write too (orderGetFillsInCustomer()).
+//                 The fill-in itself only runs for a request admitted for write, and its SQL uses the whole-number order id and escapes the raw customer card values.
 @session_start();
 $s_id = session_id();
 
@@ -260,11 +262,12 @@ $ordreGetId = ifset($_GET, 'id') || ifset($_GET, 'ordre_id');
 $getKontoId = ifset($_GET, 'konto_id');
 $getFokus = ifset($_GET, 'fokus');
 // MB-178 konto_id with an order id and no fokus moves the order only when the customer differs (the case pages link to an
-// order with its own customer). online.php runs this check once the company database is open and before any output.
+// order with its own customer), and fills in the customer details only on an incomplete order without a firmanavn.
+// online.php runs this check once the company database is open and before any output.
 if ($ordreGetId && $getKontoId && !$getFokus) {
 	$permission_level_check = function () {
 		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
-		return orderGetMovesCustomer($_GET);
+		return orderGetMovesCustomer($_GET) || orderGetFillsInCustomer($_GET);
 	};
 }
 // vis_lev_addr and vare_id count when they are present at all (also '0'), the others when they are not empty.
@@ -979,22 +982,31 @@ if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
 	$query = db_select("select id from ordrer where kontonr='$kontonr' and ordredate='$ordredate' order by id desc", __FILE__ . " linje " . __LINE__);
 	if ($row = db_fetch_array($query)) $id = $row['id'];
 } elseif ($status < 3 && $id && $firmanavn) {
+	// MB-178 The order id reaches the SQL only as a whole number (it was the raw id, unquoted), read as in the customer block.
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	$fillOrderId = orderGetPositiveInt($id);
+	// MB-178 Only a request the permission gate let through for write fills in the customer details (a POST, or a GET whose
+	// $permission_level became 'write', which orderGetFillsInCustomer() decides for a customer link inside online.php).
+	$customerFillAdmitted = (isset($permission_level) && $permission_level === 'write')
+		|| ifset($_SERVER, 'REQUEST_METHOD') === 'POST';
 	// The selected employee is independent of order ownership. Match on id only.
-	$query = db_select("select tidspkt,firmanavn from ordrer where id=$id", __FILE__ . " linje " . __LINE__);
+	$query = db_select("select tidspkt,firmanavn from ordrer where id = '$fillOrderId'", __FILE__ . " linje " . __LINE__);
 	if ($row = db_fetch_array($query)) {
-		if (!$row['firmanavn']) { # <- 2009.05.13 Eller overskrives v. kontaktopslag.
+		if (!ifset($row, 'firmanavn') && $customerFillAdmitted) { # <- 2009.05.13 Eller overskrives v. kontaktopslag.
 			if (!$restordre) $restordre = 0; # 20201215
-			$qtxt = "update ordrer set kontonr='$kontonr',kundeordnr='$kundeordnr',firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',";
+			// The customer card values read raw (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr are
+			// escaped here, as in the customer move; the other text values were escaped when read.
+			$qtxt = "update ordrer set kontonr='" . db_escape_string((string) $kontonr) . "',kundeordnr='" . db_escape_string((string) $kundeordnr) . "',firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',";
 			$qtxt .= "postnr='$postnr',bynavn='$bynavn',land='$land',lev_navn='$lev_navn',lev_addr1='$lev_addr1',lev_addr2='$lev_addr2',";
 			$qtxt .= "lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_kontakt='$lev_kontakt',lev_land='$lev_land',lev_email='$lev_email',vis_lev_addr='$vis_lev_addr',";
-			$qtxt .= "felt_1='$felt_1',felt_2='$felt_2',felt_3='$felt_3',felt_4='$felt_4',felt_5='$felt_5',betalingsdage='$betalingsdage',";
-			$qtxt .= "betalingsbet='$betalingsbet',cvrnr='$cvrnr',ean='$ean',momssats='$momssats',institution='$institution',email='$email',";
-			$qtxt .= "mail_fakt='$mail_fakt',phone='$phone',udskriv_til='$udskriv_til',notes='$notes',tidspkt='$tidspkt',";
-			$qtxt .= "pbs='$pbs',afd='$afd',restordre='$restordre' where id='$id'";
+			$qtxt .= "felt_1='$felt_1',felt_2='$felt_2',felt_3='$felt_3',felt_4='$felt_4',felt_5='$felt_5',betalingsdage='" . db_escape_string((string) $betalingsdage) . "',";
+			$qtxt .= "betalingsbet='" . db_escape_string((string) $betalingsbet) . "',cvrnr='$cvrnr',ean='$ean',momssats='$momssats',institution='$institution',email='$email',";
+			$qtxt .= "mail_fakt='" . db_escape_string((string) $mail_fakt) . "',phone='" . db_escape_string((string) $phone) . "',udskriv_til='$udskriv_til',notes='$notes',tidspkt='$tidspkt',";
+			$qtxt .= "pbs='" . db_escape_string((string) $pbs) . "',afd='$afd',restordre='" . (int) $restordre . "' where id = '$fillOrderId'";
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		}
 	} else {
-		$query = db_select("select hvem from ordrer where id='$id' and hvem != '' and hvem != '$brugernavn'", __FILE__ . " linje " . __LINE__);
+		$query = db_select("select hvem from ordrer where id = '$fillOrderId' and hvem != '' and hvem != '" . db_escape_string((string) $brugernavn) . "'", __FILE__ . " linje " . __LINE__);
 		$alert = findtekst('1823|Ordren er overtaget af', $sprog_id);
 		if (($row = db_fetch_array($query)) && $row['hvem']) {
 			print "<BODY onLoad=\"javascript:alert('$alert $row[hvem]')\">\n";

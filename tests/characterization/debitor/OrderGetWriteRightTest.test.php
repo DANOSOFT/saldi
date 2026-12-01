@@ -10,6 +10,7 @@
 // 20261201 CL/MMR MB-178 Codex round 14: the page's block reads both ids before its first SQL.
 //                 Its customer and afd lookups, the user lookup and the lev_ branch are run with the fixture database.
 // 20261201 CL/MMR MB-178 Codex round 15: the lifted id lines read konto_id with ifset().
+// 20261201 CL/MMR MB-178 Codex round 16: the check for a link that fills in an incomplete order is tested, and the page's fill-in is run beside it.
 
 declare(strict_types=1);
 
@@ -17,7 +18,7 @@ namespace OrderGetWriteRightFixture {
 
     final class Rec
     {
-        /** @var array<int, array{konto_id: string, kundeordnr: string}> Orders by id. */
+        /** @var array<int, array<string, string>> Orders by id (konto_id, kundeordnr, and firmanavn / status where a test needs them). */
         public static array $orders = array();
         /** @var array<int, string> */
         public static array $queries = array();
@@ -49,6 +50,26 @@ namespace OrderGetWriteRightFixture {
         }
         if (preg_match("/^select \* from adresser where id = '(\d+)'$/", $qtxt, $m)) {
             return new \ArrayIterator(isset(Rec::$customers[(int) $m[1]]) ? array(Rec::$customers[(int) $m[1]]) : array());
+        }
+        if (preg_match("/^select firmanavn from adresser where id = '(\d+)'$/", $qtxt, $m)) {
+            return new \ArrayIterator(isset(Rec::$customers[(int) $m[1]]) ? array(Rec::$customers[(int) $m[1]]) : array());
+        }
+        // orderGetFillsInCustomer(): the order with its status and whether its own customer card exists.
+        if (preg_match("/ left join adresser on adresser\.id = ordrer\.konto_id where ordrer\.id = '(\d+)'$/", $qtxt, $m)) {
+            if (!isset(Rec::$orders[(int) $m[1]])) {
+                return new \ArrayIterator(array());
+            }
+            $o = Rec::$orders[(int) $m[1]];
+            $card = isset(Rec::$customers[(int) $o['konto_id']]) ? $o['konto_id'] : null;
+            return new \ArrayIterator(array(array('firmanavn' => $o['firmanavn'] ?? '', 'status' => $o['status'] ?? '0', 'adresse_id' => $card)));
+        }
+        // The page's status lookup with the raw id, which PostgreSQL reads in decimal (an inner join with the order's customer card).
+        if (preg_match("/WHERE ordrer\.id = '([^']*)' AND adresser\.id=ordrer\.konto_id$/", $qtxt, $m)) {
+            $n = preg_match('/^\s*\+?(\d+)\s*$/', $m[1], $d) ? (int) $d[1] : 0;
+            if (!isset(Rec::$orders[$n]) || !isset(Rec::$customers[(int) Rec::$orders[$n]['konto_id']])) {
+                return new \ArrayIterator(array());
+            }
+            return new \ArrayIterator(array(array('gruppe' => '1', 'status' => Rec::$orders[$n]['status'] ?? '0', 'sprog' => 'Dansk')));
         }
         if (preg_match("/where id = '(\d+)'$/", $qtxt, $m) && isset(Rec::$orders[(int) $m[1]])) {
             return new \ArrayIterator(array(Rec::$orders[(int) $m[1]]));
@@ -448,6 +469,114 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             }
             self::assertTrue(self::moves(array('id' => '+7001', 'konto_id' => '3')), "'+7001' is order 7001: a move, so write");
             self::assertFalse(self::moves(array('id' => '+7001', 'konto_id' => '2')), "'+7001' with its own customer stays a view link");
+        }
+
+        /** @param array<string, mixed> $get */
+        private static function fills(array $get): bool
+        {
+            self::loadHelper();
+            return \OrderGetWriteRightFixture\orderGetFillsInCustomer($get);
+        }
+
+        /**
+         * Codex round 16: a customer link with the order's own customer still writes when the order is incomplete (status below
+         * 3, no firmanavn): the page copies the customer card onto it. The gate's check asks for write exactly then.
+         */
+        public function testTheCheckAsksForWriteWhenTheLinkFillsInAnIncompleteOrder(): void
+        {
+            Rec::$customers = array(2 => array('firmanavn' => 'Kunde 2'), 4 => array('firmanavn' => ''), 6 => array('firmanavn' => '0'));
+            Rec::$orders = array(
+                7001 => array('konto_id' => '2', 'kundeordnr' => '', 'firmanavn' => '', 'status' => '1'),
+                7002 => array('konto_id' => '2', 'kundeordnr' => '', 'firmanavn' => 'Kunde 2', 'status' => '1'),
+                7003 => array('konto_id' => '2', 'kundeordnr' => '', 'firmanavn' => '', 'status' => '3'),
+                7004 => array('konto_id' => '9', 'kundeordnr' => '', 'firmanavn' => '', 'status' => '3'),
+            );
+            self::assertTrue(self::fills(array('id' => '7001', 'konto_id' => '2')), 'incomplete order, own customer: the details are filled in');
+            self::assertTrue(self::fills(array('id' => '+7001', 'konto_id' => ' 2')));
+            self::assertTrue(self::fills(array('sag_id' => '4', 'konto_id' => '2', 'tjek' => '7001', 'id' => '7001', 'returside' => 'sager')), 'the case page link too');
+            self::assertFalse(self::fills(array('id' => '7002', 'konto_id' => '2')), 'the order has a firmanavn: nothing is filled in');
+            self::assertFalse(self::fills(array('id' => '7003', 'konto_id' => '2')), 'status 3 or more: nothing is filled in');
+            self::assertTrue(self::fills(array('id' => '7004', 'konto_id' => '2')), "the order's own customer card is missing: the page reads status 0");
+            self::assertFalse(self::fills(array('id' => '7001', 'konto_id' => '4')), 'the customer card has no firmanavn');
+            self::assertFalse(self::fills(array('id' => '7001', 'konto_id' => '6')), "a firmanavn '0' is empty for the page");
+            self::assertFalse(self::fills(array('id' => '7001', 'konto_id' => '5')), 'no such customer card');
+            self::assertFalse(self::fills(array('id' => '9999', 'konto_id' => '2')), 'no such order');
+            self::assertFalse(self::fills(array('id' => '7001', 'konto_id' => '2', 'ret_tekst' => '1')), 'the text lookup stops first');
+            self::assertSame(array('level' => null, 'check' => true), self::declared(array('id' => '7001', 'konto_id' => '2')), 'the page hands the gate the check');
+            self::assertStringContainsString('return orderGetMovesCustomer($_GET) || orderGetFillsInCustomer($_GET);', self::source(self::ORDRE));
+            Rec::$customers = array();
+        }
+
+        /**
+         * The page's fill-in, lifted from debitor/ordre.php together with the page's own status lookup, and run with the fixture
+         * database. Returns the statements sent to db_modify().
+         *
+         * @param mixed $id The page's raw $id.
+         * @param array<string, string> $values Page variables (firmanavn comes from the customer card in the page).
+         * @return array<int, string>
+         */
+        private static function runFill($id, ?string $permission_level, string $method, array $values): array
+        {
+            self::loadHelper();
+            $status = "\$status = null;\n" . self::lift("if (\$id && is_numeric(\$id)) {\n\t\$r = db_fetch_array(db_select(\"SELECT adresser.gruppe,ordrer.status,ordrer.sprog FROM ordrer,adresser WHERE ordrer.id = '\$id' AND adresser.id=ordrer.konto_id\"", "\t\$status = if_isset(\$r, 0, 'status');\n") . "}\n";
+            $fill = self::lift("} elseif (\$status < 3 && \$id && \$firmanavn) {\n", "where id = '\$fillOrderId'\";\n\t\t\tdb_modify(\$qtxt, __FILE__ . \" linje \" . __LINE__);\n\t\t}\n\t}");
+            self::assertStringContainsString("require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n\t\$fillOrderId = orderGetPositiveInt(\$id);", $fill);
+            $fill = str_replace("\trequire_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n", '', $fill);
+            $code = $status . 'if (false) {' . $fill . "\n}\n";
+            Rec::$writes = array();
+            $run = function () use ($code, $id, $permission_level, $method, $values): void {
+                $kontonr = $kundeordnr = $firmanavn = $addr1 = $addr2 = $postnr = $bynavn = $land = $kontakt = '';
+                $lev_navn = $lev_addr1 = $lev_addr2 = $lev_postnr = $lev_bynavn = $lev_email = $lev_land = $lev_kontakt = '';
+                $vis_lev_addr = $betalingsdage = $betalingsbet = $cvrnr = $ean = $momssats = $institution = $email = '';
+                $mail_fakt = $phone = $udskriv_til = $notes = $tidspkt = $pbs = $afd = $restordre = '';
+                $felt_1 = $felt_2 = $felt_3 = $felt_4 = $felt_5 = '';
+                extract($values);
+                $_SERVER['REQUEST_METHOD'] = $method;
+                eval("namespace OrderGetWriteRightFixture;\n" . $code);
+            };
+            try {
+                $run();
+            } finally {
+                unset($_SERVER['REQUEST_METHOD']);
+            }
+            return Rec::$writes;
+        }
+
+        /**
+         * Codex round 16: the fill-in only runs for a request admitted for write, uses the whole-number order id and escapes the
+         * raw customer card values; and the gate's check and the page's fill-in agree for every id form.
+         */
+        public function testTheFillInOnlyRunsForARequestAdmittedForWrite(): void
+        {
+            Rec::$customers = array(2 => array('firmanavn' => 'Kunde 2'));
+            Rec::$orders = array(
+                7001 => array('konto_id' => '2', 'kundeordnr' => '', 'firmanavn' => '', 'status' => '1'),
+                7002 => array('konto_id' => '2', 'kundeordnr' => '', 'firmanavn' => 'Kunde 2', 'status' => '1'),
+                7003 => array('konto_id' => '2', 'kundeordnr' => '', 'firmanavn' => '', 'status' => '3'),
+            );
+            $card = array('firmanavn' => 'Kunde 2', 'kontonr' => "K'2", 'phone' => "O'Hara", 'pbs' => "B'S", 'betalingsbet' => 'Netto', 'afd' => 0);
+            self::assertSame(array(), self::runFill('7001', null, 'GET', $card), 'admitted for read: nothing is filled in');
+            self::assertSame(array(), self::runFill('7001', 'read', 'GET', $card));
+            $w = self::runFill('7001', 'write', 'GET', $card);
+            self::assertCount(1, $w, 'admitted for write: filled in as before');
+            self::assertStringStartsWith("update ordrer set kontonr='K''2',kundeordnr='',firmanavn='Kunde 2',", $w[0]);
+            self::assertStringContainsString("phone='O''Hara'", $w[0]);
+            self::assertStringContainsString("pbs='B''S'", $w[0]);
+            self::assertStringEndsWith("where id = '7001'", $w[0]);
+            self::assertCount(1, self::runFill('+7001', 'write', 'GET', $card));
+            self::assertCount(1, self::runFill('7001', null, 'POST', $card), 'a POST was checked for write by the gate');
+            self::assertSame(array(), self::runFill('7002', 'write', 'GET', $card), 'the order has a firmanavn');
+            self::assertSame(array(), self::runFill('7003', 'write', 'GET', $card), 'status 3');
+            self::assertSame(array(), self::runFill('7001', 'write', 'GET', array('firmanavn' => '') + $card), 'no customer card name');
+            // Side by side: a full-rights GET is let through for write exactly when the check says the link writes.
+            foreach (array('7001', '+7001', ' 7001 ', '007001', '7002', '7003', '7001.0', '0x1B59', '9999') as $id) {
+                $get = array('id' => $id, 'konto_id' => '2');
+                $gate = self::moves($get) || self::fills($get);
+                $raw = self::pageRawOrderId($get, null);
+                $filled = self::runFill($raw, $gate ? 'write' : null, 'GET', $card) !== array();
+                self::assertSame($gate, $filled, (string) json_encode($get));
+            }
+            Rec::$customers = array();
         }
 
         /** The permission lines read the request with ifset(), so the page loads std_func.php before them and before online.php. */

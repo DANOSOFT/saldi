@@ -30,6 +30,7 @@
 // 20261201 CL/MMR MB-178 Codex round 13: orderGetPositiveInt() reads an order or customer id as a whole number the way PostgreSQL does (spaces, a plus sign, leading zeros).
 //                 debitor/ordre.php's customer move uses it too, so the gate and the move agree.
 // 20261201 CL/MMR MB-178 Codex round 15: the query rows are read with ifset().
+// 20261201 CL/MMR MB-178 Codex round 16: orderGetFillsInCustomer() tells whether the link would fill in the customer details of an incomplete order.
 
 /**
  * An order or customer id from a request or the database as a whole number, read the way PostgreSQL reads it for an integer
@@ -114,4 +115,39 @@ function orderGetMovesCustomer(array $get): bool
 	$r = db_fetch_array(db_select("select konto_id from ordrer where id = '$orderId'", __FILE__ . " linje " . __LINE__));
 	// The same comparison as the move in debitor/ordre.php, so both agree on «another customer».
 	return $r && (int) ifset($r, 'konto_id') !== $kontoId;
+}
+
+/**
+ * True when a GET link to debitor/ordre.php with konto_id and an order id, but no fokus, would fill in the customer details
+ * of an incomplete order: the page then copies the customer card onto the order (the update after the customer block, for
+ * an order whose stored firmanavn is empty), so the link needs write. It mirrors the page's condition: the customer card
+ * konto_id names has a firmanavn, the order the page works on has none, and the order's status as the page reads it is
+ * below 3 (the page reads ordrer.status joined with the order's own customer card, and 0 when that card is missing).
+ *
+ * Called from online.php through the page's $permission_level_check, like orderGetMovesCustomer().
+ *
+ * @param array<string, mixed> $get The request's query values ($_GET).
+ * @return bool True when opening the link would write the customer details onto the order.
+ */
+function orderGetFillsInCustomer(array $get): bool
+{
+	$kontoId = orderGetPositiveInt(ifset($get, 'konto_id'));
+	if (!$kontoId || (ifset($get, 'ret_tekst') && ifset($get, 'id'))) {
+		return false;
+	}
+	$orderId = orderGetLinkOrderId($get);
+	if (!$orderId) {
+		return false;
+	}
+	$card = db_fetch_array(db_select("select firmanavn from adresser where id = '$kontoId'", __FILE__ . " linje " . __LINE__));
+	if (!ifset($card, 'firmanavn')) {
+		return false;
+	}
+	$qtxt = "select ordrer.firmanavn, ordrer.status, adresser.id as adresse_id from ordrer left join adresser on adresser.id = ordrer.konto_id";
+	$order = db_fetch_array(db_select("$qtxt where ordrer.id = '$orderId'", __FILE__ . " linje " . __LINE__));
+	if (!$order || ifset($order, 'firmanavn')) {
+		return false;
+	}
+	$status = ifset($order, 'adresse_id') ? ifset($order, 'status') : 0;
+	return $status < 3;
 }
