@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/regnskabskort.php --- ver 5.0.0 -- 2026-10-07 --
+// --- systemdata/regnskabskort.php --- ver 5.1.1 -- 2026-11-30 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -39,6 +39,9 @@
 // 20261007 MJ SST-829 A new accounting year no longer copies the art='LG' rows.
 //                  Warehouses are not per-year data - stock is keyed on grupper.kodenr
 //                  - so each copy only added a duplicate to every warehouse list.
+// 20261130 CL/LH Live backport of master's #1033 fix (audit F4/F9): the year-1 primo transfer is built with .= (it ran the invalid SQL "kontonr=... and regnskabsaar=N", so the whole save was rolled back), with the posted values cast/escaped.
+//                A previous year deleted by deleteFiscalYear() (box10 holds a timestamp) counts as deleted, so its successor's primo is no longer reset to 0.
+//                Live only: after a deleted year the save leaves primo as it is and adds no posted transfer (master adds it): there is nothing to transfer from, and a card opened before the deletion would add a stale one.
 
 @session_start();
 $s_id=session_id();
@@ -222,16 +225,17 @@ if ($_POST) {
 			if ($preNo) {
 				$qtxt = "select box10 from grupper where art = 'RA' and kodenr = '$preNo'";
 				$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				($r['box10'] == 'on')?$preDeleted = 1:$preDeleted = 0;
+				$preDeleted = trim((string) $r['box10']) !== '' ? 1 : 0;
 			}
 			$qtxt = "update grupper set beskrivelse = '".db_escape_string($beskrivelse)."', kodenr = '$kodenr', kode = '$kode', ";
 			$qtxt.= "box1 = '$startmd', box2 = '$startaar', box3 = '$slutmd', box4 = '$slutaar', box5 = '$aaben' where id = '$id'";
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			if ($kodenr==1 || $preDeleted){
-				for ($x=1; $x<=$kontoantal; $x++) {
+				// After a deleted year there is nothing to transfer from; a transfer posted from a card opened before the deletion is stale.
+				for ($x=1; $kodenr==1 && $x<=$kontoantal; $x++) {
 					if ($saldo[$x] && $overfor_til[$x]) {
-						$qtxt = "update kontoplan set primo=primo+$saldo[$x],overfor_til=$overfor_til[$x] where ";
-						$qtxt = "kontonr='$kontonr[$x]' and regnskabsaar=$kodenr";
+						$qtxt = "update kontoplan set primo=primo+" . (float) $saldo[$x] . ",overfor_til=" . (int) $overfor_til[$x] . " where ";
+						$qtxt.= "kontonr='" . db_escape_string((string) $kontonr[$x]) . "' and regnskabsaar=" . (int) $kodenr;
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					}
 				}
