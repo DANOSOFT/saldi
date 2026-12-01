@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- assist/identity.php --- ver 5.1.1 --- 2026.11.25 ---
+// ---- assist/identity.php --- ver 5.1.1 --- 2026.12.01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,7 @@
 // 20261125 CL/LH SALDI Assist MCP sign-in bridge: the native session is the sole source of company and user.
 //                It is off unless ASSIST_BRIDGE_CONFIG names a private config file, and admits only the companies listed there with settings assist/enabled=on.
 //                It refuses accountant (revisor) logins, which span companies, and MySQL installs.
+// 20261201 LH Refuse a closed company (lukket='on' or a passed lukkes date) as includes/online.php does; CSP on deny pages.
 
 declare(strict_types=1);
 
@@ -35,6 +36,7 @@ function assistDeny(int $status, string $message): never {
     http_response_code(isset($_GET['probe']) ? 404 : $status);
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: no-store');
+    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     if ($message === 'Assist er ikke slået til for dette regnskab') {
         $message .= '. En administrator kan slå Assist til for regnskabet. Kontakt jeres administrator.';
     }
@@ -134,11 +136,26 @@ function assistCompany(PDO $master, string $db, array $config): array {
     if (!in_array($db, $config['companies'], true)) {
         assistDeny(403, 'Assist er ikke slået til for dette regnskab');
     }
-    $registry = assistOne($master, 'SELECT id::text,db,regnskab,version FROM regnskab WHERE db=?', [$db]);
+    $registry = assistOne($master, 'SELECT id::text,db,regnskab,version,lukket,lukkes::text AS lukkes FROM regnskab WHERE db=?', [$db]);
     if (!$registry) {
         assistDeny(403, 'Assist er ikke slået til for dette regnskab');
     }
+    if (assistCompanyClosed($registry)) {
+        assistDeny(403, 'Regnskabet er lukket.');
+    }
     return $registry;
+}
+
+/**
+ * Closed as includes/online.php sees it: lukket='on', or a lukkes date (not 2099-12-31) that has passed.
+ * Read only: SALDI itself sets lukket='on' at the next normal page view.
+ */
+function assistCompanyClosed(array $registry): bool {
+    if (($registry['lukket'] ?? '') === 'on') {
+        return true;
+    }
+    $lukkes = trim((string)($registry['lukkes'] ?? ''));
+    return $lukkes !== '' && $lukkes !== '2099-12-31' && strtotime($lukkes) !== false && strtotime($lukkes) <= strtotime(date('Y-m-d'));
 }
 
 /**
