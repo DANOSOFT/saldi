@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankimport.php --- ver 5.1.1 --- 2026.11.16 ---
+// --- finans/bankimport.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,6 +54,11 @@
 //                 «Vis» with a new splitter saves nothing and shows the choices saved for the new number of columns.
 //                 vis_data() splits each line with bank_import_split_line() (its own loop, moved unchanged), so the saved choices count the columns the preview shows.
 // 20261116 CL/LH Informational notice when the chosen bank posting account is also fed by the Enable Banking bank feed: shows the covered period and warns that overlapping CSV lines may duplicate feed lines.
+// 20261130 CL/LH A file with a line dated outside the active open fiscal year imports nothing, like manual entry in the journal (checkOpenFiscalYear()).
+//                flyt_data() reads the prepared file once, first checks every line's date (nothing is written yet), and only when all are inside the year writes, as before.
+//                The refusal names the lines by date, text and amount and shows the preview again.
+//                The preview marks the lines red and lists them, using that same first reading of the prepared file (flyt_data() with $scanOnly).
+//                The posting account must be digits or a shortcut; it is looked up in the active fiscal year only, and that account's number is the one imported.
 
 ini_set("auto_detect_line_endings", true);
 
@@ -70,6 +75,7 @@ include("../includes/std_func.php");
 include_once(__DIR__ . '/../includes/stdFunc/bankImportEncoding.php');
 include_once(__DIR__ . '/../includes/stdFunc/bankImportColumns.php');
 require_once __DIR__ . '/../bank_integration/includes/ebCoverage.php';
+include_once(__DIR__ . '/../includes/stdFunc/bankImportFiscalYear.php');
 
 global $menu;
 
@@ -125,10 +131,11 @@ if(($_GET)||($_POST)) {
 		print "</td></tr>";
 	}
 
+	$importKontonr = $kontonr; // the account the import writes; the form keeps what was typed
 	if (($kontonr) && (strlen($kontonr)==1)) {
 		$kontonr=strtoupper($kontonr);
 		$query = db_select("select * from kontoplan where genvej='$kontonr' and regnskabsaar='$regnaar'",__FILE__ . " linje " . __LINE__);
-		if ($row = db_fetch_array($query)) $kontonr=$row['kontonr'];
+		if ($row = db_fetch_array($query)) $kontonr=$importKontonr=$row['kontonr'];
 		else {
 			alert("Genvejen $kontonr findes ikke i kontoplanen");
 			$kontonr='';
@@ -136,10 +143,12 @@ if(($_GET)||($_POST)) {
 	}
 	elseif ($kontonr)	 {
 		$tmp=(int)$kontonr;
-		if (!$row=db_fetch_array(db_select("select id from kontoplan where kontonr=$tmp",__FILE__ . " linje " . __LINE__))) {
+		if (!ctype_digit(trim((string)$kontonr)) || !$row=db_fetch_array(db_select("select id, kontonr from kontoplan where kontonr=$tmp and regnskabsaar='" . (int)$regnaar . "'",__FILE__ . " linje " . __LINE__))) {
 			alert("Kontonummer $kontonr findes ikke i kontoplanen");
 			$show='Vis';
 			$import=NULL;
+		} else {
+			$importKontonr = (int)$row['kontonr']; // the active year's account, e.g. 1234 for 01234
 		}
 	}
 	if (basename($_FILES['uploadedfile']['name'])) {
@@ -178,7 +187,10 @@ if(($_GET)||($_POST)) {
 	}
 	elseif($import){
 		if (($kladde_id)&&($filnavn)&&($splitter)&&($kontonr))	{
-			flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd[0]);
+			$refused = flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$importKontonr,$gebyrkonto,$bilag,$currencyCode,$afd[0]);
+			if ($refused) { // nothing was written: show the preview again with the reason
+				vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd,$refused);
+			}
 		} else {
 			vis_data($kladde_id, $filnavn, $splitter, $feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd);
 		}
@@ -214,8 +226,14 @@ print "</tbody></table>";
 print "</td></tr>";
 }
 
-function vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd){
-global $baseCurrency,$bruger_id,$charset,$sprog_id;
+/**
+ * The preview.
+ *
+ * @param array<int, array{line: int, date: string, text: string, amount: string}>|null $refusedLines After a refused
+ *        «Importér»: the lines flyt_data() refused, for the message. The red rows always come from this preview's own file.
+ */
+function vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd,$refusedLines=NULL){
+global $baseCurrency,$bruger_id,$charset,$regnaar,$sprog_id;
 
 #if (!count($feltnavn)) $feltnavn=array('','','','','','','','');
 $bankName = '';
@@ -440,6 +458,10 @@ for ($y=0; $y<=$feltantal; $y++) {
 	print "</select>";
 }
 print "</form>";
+// The lines «Importér» would refuse: flyt_data() reads the prepared file written above with the columns chosen above.
+$outsideYear = (in_array('dato', $feltnavn) && in_array('belob', $feltnavn) && bank_import_fiscal_year($regnaar)['found']) ? flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,0,true) : array();
+$outsideLine = array();
+foreach ($outsideYear as $outsideRow) $outsideLine[$outsideRow['line']] = true;
 $fp=fopen($filnavn."2","r");
 if ($fp) {
 	$x=0;
@@ -523,7 +545,15 @@ if ($fp) {
 				}
 			}
 
-			if ($skriv_linje==1){
+			if (isset($outsideLine[$x])) { // a line «Importér» refuses: red, including cells the preview would grey out
+				print "<tr class='bankimport-outside-year' style='color: #c00; font-weight: bold;'><td>" . ($skriv_linje==1 ? $bilag : '-') . "</td>";
+				for ($y=0; $y<count($feltnavn); $y++) {
+					$align = (isset($feltnavn[$y]) && ($feltnavn[$y]=='belob' || $feltnavn[$y]=='saldo')) ? 'right' : ($feltnavn[$y] ? 'left' : 'center');
+					print "<td align=$align>$felt[$y]&nbsp;</td>\n";
+				}
+				print "</tr>";
+				if ($skriv_linje==1) $bilag++;
+			} elseif ($skriv_linje==1){
 				print "<tr><td>$bilag</td>";
 				for ($y=0; $y<count($feltnavn); $y++) {
 					if (isset($feltnavn[$y]) && ($feltnavn[$y]=='belob' || $feltnavn[$y]=='saldo')) {
@@ -548,6 +578,20 @@ if ($fp) {
 	}
 }
 fclose($fp);
+// After a refusal: what the import refused, and the red lines of this preview too when they are not the same
+// (the splitter, «Vend» or columns were changed without «Vis»).
+$messages = array();
+if ($refusedLines) $messages[] = array($refusedLines, true);
+if ($outsideYear && serialize($outsideYear) !== serialize($refusedLines)) { // line numbers included: equal-looking lines can differ
+	$messages[] = array($outsideYear, false);
+}
+$alertText = array();
+foreach ($messages as list($messageLines, $refused)) {
+	$outsideText = bank_import_outside_year_message($messageLines, $regnaar, $sprog_id, $refused);
+	print "<tr><td colspan=$cols class='bankimport-outside-year-list' style='color: #c00; font-weight: bold;'>" . htmlspecialchars($outsideText, ENT_QUOTES, $charset) . "</td></tr>";
+	$alertText[] = bank_import_outside_year_message($messageLines, $regnaar, $sprog_id, $refused, 10);
+}
+if ($alertText) print "<script>alert(" . jsString(array(implode("\n\n", $alertText))) . ");</script>";
 print "</tbody></table>";
 print "</td></tr>";
 db_modify("update grupper set box1='$kontonr', box2='$feltantal',box11='$gebyrkonto' where ART='KASKL' and kode='3' and kodenr='$bruger_id'",__FILE__ . " linje " . __LINE__);
@@ -560,7 +604,17 @@ for ($y=0; $y<=$feltantal; $y++) {
 }
 } # endfunc # vis_data
 
-function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd) {
+/**
+ * «Importér»: writes the prepared file's lines into the journal.
+ *
+ * It reads the file twice. The first reading only checks each line it would write against the active open fiscal year
+ * (checkOpenFiscalYear(), as manual entry); the second writes, and runs only when no line is outside the year.
+ *
+ * @param bool $scanOnly true: only the first reading (the preview uses it to mark the lines).
+ * @return array<int, array{line: int, date: string, text: string, amount: string}> The lines outside the year (nothing was
+ *         written when this is not empty); empty after a completed import.
+ */
+function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd,$scanOnly=false) {
 	global $baseCurrency,	$charset;
 
 	$afd*=1;
@@ -577,289 +631,305 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 			$x++;
 		}
 	}
-	transaktion('begin');
 	$splitter=chr(9);
-	$fp=fopen($filnavn."2","r");
-	if ($fp) {
-		$x=0;
-		while (!feof($fp)) {
-			$kortgebyr=0;
-			$skriv_linje=0;
-			if ($linje=trim(fgets($fp))) {
-				if ($x == 0 && strpos($linje,"\tType\tFil\tFra konto\tKontonavn\tTil konto\tMottakernavn")) {
-					$bankName = 'Sparebanken Vest';
-				}  
-				$x++;
-				$skriv_linje=1;
-				$felt=array();
-				$felt = explode($splitter, $linje);
-				for ($y=0; $y<=$feltantal; $y++) {
-					$felt[$y]=trim($felt[$y]);
-					if ((substr($felt[$y],0,1) == '"')&&(substr($felt[$y],-1) == '"')) $felt[$y]=substr($felt[$y],1,strlen($felt[$y])-2);
-					if ($feltnavn[$y]=='dato') { # 20140203 + 20220617
-						$felt[$y] = str_replace('-','',$felt[$y]);
-						$felt[$y] = str_replace('/','',$felt[$y]);
-						$felt[$y] = str_replace('.','',$felt[$y]);
-						$felt[$y] = trim($felt[$y],'"');
-						$felt[$y] = trim($felt[$y]);
-						if (is_numeric($felt[$y]) && strlen($felt[$y])=='8') { #20210916
-							$thisYear=date('Y');
-							if (substr($felt[$y],0,4) >= $thisYear-2 &&
-							substr($felt[$y],0,4) <= $thisYear+2 &&
-							substr($felt[$y],4,2) <= 12) {
-								$year=substr($felt[$y],0,4);
-								$month=substr($felt[$y],4,2);
-								$day=substr($felt[$y],6,2);
-							} else {
-								$day=substr($felt[$y],0,2);
-								$month=substr($felt[$y],2,2);
-								$year=substr($felt[$y],4,4);
+	$outsideYear = array();
+	$firstCurrencyCode = $currencyCode;
+	$prepared = @file_get_contents($filnavn."2"); // read once: both passes see the same lines, even if another session prepares a new file meanwhile
+	for ($pass = 1; $pass <= 2; $pass++) { // 20261130 1: check every line's date, 2: write (body not re-indented)
+		if ($pass == 2) {
+			if ($scanOnly || $outsideYear) return $outsideYear;
+			transaktion('begin');
+		}
+		$currencyCode = $firstCurrencyCode;
+		$bankName = $amount = $transdate = $beskrivelse = $recieverAccount = $kundenr = $saldo = $currency = NULL;
+		$fp = $prepared === false ? false : fopen('php://memory', 'r+');
+		if ($fp) {
+			fwrite($fp, $prepared);
+			rewind($fp);
+			$x=0;
+			while (!feof($fp)) {
+				$kortgebyr=0;
+				$skriv_linje=0;
+				if ($linje=trim(fgets($fp))) {
+					if ($x == 0 && strpos($linje,"\tType\tFil\tFra konto\tKontonavn\tTil konto\tMottakernavn")) {
+						$bankName = 'Sparebanken Vest';
+					}
+					$x++;
+					$skriv_linje=1;
+					$felt=array();
+					$felt = explode($splitter, $linje);
+					for ($y=0; $y<=$feltantal; $y++) {
+						if (!isset($felt[$y])) $felt[$y] = ''; // 20261130 a line whose last fields are empty has fewer fields (trim() above)
+						$felt[$y]=trim($felt[$y]);
+						if ((substr($felt[$y],0,1) == '"')&&(substr($felt[$y],-1) == '"')) $felt[$y]=substr($felt[$y],1,strlen($felt[$y])-2);
+						if ($feltnavn[$y]=='dato') { # 20140203 + 20220617
+							$felt[$y] = str_replace('-','',$felt[$y]);
+							$felt[$y] = str_replace('/','',$felt[$y]);
+							$felt[$y] = str_replace('.','',$felt[$y]);
+							$felt[$y] = trim($felt[$y],'"');
+							$felt[$y] = trim($felt[$y]);
+							if (is_numeric($felt[$y]) && strlen($felt[$y])=='8') { #20210916
+								$thisYear=date('Y');
+								if (substr($felt[$y],0,4) >= $thisYear-2 &&
+								substr($felt[$y],0,4) <= $thisYear+2 &&
+								substr($felt[$y],4,2) <= 12) {
+									$year=substr($felt[$y],0,4);
+									$month=substr($felt[$y],4,2);
+									$day=substr($felt[$y],6,2);
+								} else {
+									$day=substr($felt[$y],0,2);
+									$month=substr($felt[$y],2,2);
+									$year=substr($felt[$y],4,4);
+								}
+								$felt[$y] = $day ."-". $month."-". $year;
 							}
-							$felt[$y] = $day ."-". $month."-". $year;
+							$felt[$y]=str_replace("-jan-","-01-",$felt[$y]);
+							$felt[$y]=str_replace("-feb-","-02-",$felt[$y]);
+							$felt[$y]=str_replace("-mar-","-03-",$felt[$y]);
+							$felt[$y]=str_replace("-apr-","-04-",$felt[$y]);
+							$felt[$y]=str_replace("-maj-","-05-",$felt[$y]);
+							$felt[$y]=str_replace("-jun-","-06-",$felt[$y]);
+							$felt[$y]=str_replace("-jul-","-07-",$felt[$y]);
+							$felt[$y]=str_replace("-aug-","-08-",$felt[$y]);
+							$felt[$y]=str_replace("-sep-","-09-",$felt[$y]);
+							$felt[$y]=str_replace("-okt-","-10-",$felt[$y]);
+							$felt[$y]=str_replace("-nov-","-11-",$felt[$y]);
+							$felt[$y]=str_replace("-dec-","-12-",$felt[$y]);
+							$felt[$y]=str_replace(".","-",$felt[$y]);
 						}
-						$felt[$y]=str_replace("-jan-","-01-",$felt[$y]);
-						$felt[$y]=str_replace("-feb-","-02-",$felt[$y]);
-						$felt[$y]=str_replace("-mar-","-03-",$felt[$y]);
-						$felt[$y]=str_replace("-apr-","-04-",$felt[$y]);
-						$felt[$y]=str_replace("-maj-","-05-",$felt[$y]);
-						$felt[$y]=str_replace("-jun-","-06-",$felt[$y]);
-						$felt[$y]=str_replace("-jul-","-07-",$felt[$y]);
-						$felt[$y]=str_replace("-aug-","-08-",$felt[$y]);
-						$felt[$y]=str_replace("-sep-","-09-",$felt[$y]);
-						$felt[$y]=str_replace("-okt-","-10-",$felt[$y]);
-						$felt[$y]=str_replace("-nov-","-11-",$felt[$y]);
-						$felt[$y]=str_replace("-dec-","-12-",$felt[$y]);
-						$felt[$y]=str_replace(".","-",$felt[$y]);
-					}
-					if ($feltnavn[$y]=='belob') {
-						if ($bankName == 'Sparebanken Vest' && $felt[1] == 'Betaling') $felt[$y] = '-'.$felt[$y]; 
-						$felt[$y]=str_replace(chr(194).chr(160),"",$felt[$y]); // 20220120 Weired dot?
-						$felt[$y]=str_replace(" ","",$felt[$y]);
-						if (nummertjek($felt[$y])=='US') $felt[$y]=dkdecimal($felt[$y]);
-						elseif (nummertjek($felt[$y])!='DK') $skriv_linje=0;		
-					}
-					if ($feltnavn[$y]=='beskrivelse') { // 20220120
-						$felt[$y]=str_replace("%c3%a6","æ",$felt[$y]);
-						$felt[$y]=str_replace("%c3%b8","ø",$felt[$y]);
-						$felt[$y]=str_replace("%c3%a5","å",$felt[$y]);
-						$felt[$y]=str_replace("%c3%86","Æ",$felt[$y]);
-						$felt[$y]=str_replace("%c3%98","Ø",$felt[$y]);
-						$felt[$y]=str_replace("%c3%85","Å",$felt[$y]);
-						$felt[$y]=str_replace("%C3%A6","æ",$felt[$y]);
-						$felt[$y]=str_replace("%C3%B8","ø",$felt[$y]);
-						$felt[$y]=str_replace("%C3%A5","å",$felt[$y]);
-						$felt[$y]=str_replace("%C3%86","Æ",$felt[$y]);
-						$felt[$y]=str_replace("%C3%98","Ø",$felt[$y]);
-						$felt[$y]=str_replace("%C3%85","Å",$felt[$y]);
-						$felt[$y]=str_replace("+"," ",$felt[$y]);
-					}
-					if ($feltnavn[$y]=='currency') {
-						$currencyCode = 0;
-						if (!in_array($felt[$y],$valuta)) $felt[$y] = $baseCurrency;
-						for ($i=0;$i<count($valuta);$i++) {
-								if ($felt[$y] == $valuta[$i]) $currencyCode = $valutakode[$i];
+						if ($feltnavn[$y]=='belob') {
+							if ($bankName == 'Sparebanken Vest' && $felt[1] == 'Betaling') $felt[$y] = '-'.$felt[$y];
+							$felt[$y]=str_replace(chr(194).chr(160),"",$felt[$y]); // 20220120 Weired dot?
+							$felt[$y]=str_replace(" ","",$felt[$y]);
+							if (nummertjek($felt[$y])=='US') $felt[$y]=dkdecimal($felt[$y]);
+							elseif (nummertjek($felt[$y])!='DK') $skriv_linje=0;
+						}
+						if ($feltnavn[$y]=='beskrivelse') { // 20220120
+							$felt[$y]=str_replace("%c3%a6","æ",$felt[$y]);
+							$felt[$y]=str_replace("%c3%b8","ø",$felt[$y]);
+							$felt[$y]=str_replace("%c3%a5","å",$felt[$y]);
+							$felt[$y]=str_replace("%c3%86","Æ",$felt[$y]);
+							$felt[$y]=str_replace("%c3%98","Ø",$felt[$y]);
+							$felt[$y]=str_replace("%c3%85","Å",$felt[$y]);
+							$felt[$y]=str_replace("%C3%A6","æ",$felt[$y]);
+							$felt[$y]=str_replace("%C3%B8","ø",$felt[$y]);
+							$felt[$y]=str_replace("%C3%A5","å",$felt[$y]);
+							$felt[$y]=str_replace("%C3%86","Æ",$felt[$y]);
+							$felt[$y]=str_replace("%C3%98","Ø",$felt[$y]);
+							$felt[$y]=str_replace("%C3%85","Å",$felt[$y]);
+							$felt[$y]=str_replace("+"," ",$felt[$y]);
+						}
+						if ($feltnavn[$y]=='currency') {
+							$currencyCode = 0;
+							if (!in_array($felt[$y],$valuta)) $felt[$y] = $baseCurrency;
+							for ($i=0;$i<count($valuta);$i++) {
+									if ($felt[$y] == $valuta[$i]) $currencyCode = $valutakode[$i];
+							}
 						}
 					}
 				}
- 			}		
- 			if ($skriv_linje==1){
-				for ($y=0; $y<=$feltantal; $y++) {
-					$bilag=(int)$bilag;
-					if ($feltnavn[$y]=='belob')               $amount          = usdecimal($felt[$y]);
-					elseif ($feltnavn[$y]=="dato")            $transdate       = usdate($felt[$y]);
-					elseif ($feltnavn[$y]=="beskrivelse")     $beskrivelse     = db_escape_string($felt[$y]);
-					elseif ($feltnavn[$y]=="recieverAccount") $recieverAccount = db_escape_string($felt[$y]);
-					elseif ($feltnavn[$y]=="kundenr")         $kundenr         = db_escape_string($felt[$y]);
-					elseif ($feltnavn[$y]=='saldo')           $saldo           = usdecimal($felt[$y]);
-					elseif ($feltnavn[$y]=='currency')        $currency        = db_escape_string($felt[$y]);
-				}
-				$qtxt=NULL;
-				$beskrivelse = trim($beskrivelse);
-				$saldo = (float)$saldo;
-				if ($amount>0) {
-					if (strlen($beskrivelse)==22 && substr($beskrivelse,0,3)=='IK ' && is_numeric(substr($beskrivelse,3,19))) { # ?
-						$kredit=(int)substr($beskrivelse,3,13);
-						$faktura=(int)substr($beskrivelse,16,5);
-						$k_type='D';
-					} elseif (strlen($beskrivelse)==20 && substr($beskrivelse,-4)=='IK71' && is_numeric(substr($beskrivelse,0,15))) {
-						$kredit=(int)substr($beskrivelse,0,9);
-						$faktura=(int)substr($beskrivelse,9,5);
-						$k_type='D';
-						if ($kredit && $faktura) $qtxt="select * from ordrer where fakturanr = '$faktura' and kontonr = '$kredit'";
-					} elseif (strlen($beskrivelse)==20 && substr($beskrivelse,-4)=='IK71' && is_numeric(substr($beskrivelse,0,14))) { # Sparekasserne
-						$kredit=(int)substr($beskrivelse,0,8);
-						$faktura=(int)substr($beskrivelse,8,6);
-						$k_type='D';
-					} elseif (strlen($beskrivelse)==24 && substr($beskrivelse,0,4)=='IK71' && is_numeric(substr($beskrivelse,5))) { # Danske Bank 20160815
-						$kredit=(int)substr($beskrivelse,5,13);
-						$faktura=(int)substr($beskrivelse,18,5);
-						$k_type='D';
-						if ($kredit && $faktura) $qtxt="select * from ordrer where fakturanr = '$faktura' and kontonr = '$kredit'"; # 20170119
-					} elseif (strlen($beskrivelse)==32 && substr($beskrivelse,7,10)=='Indbet.ID=' && is_numeric(substr($beskrivelse,17,15))) { # Danske Bank
-						$kredit=(int)substr($beskrivelse,17,9);
-						$faktura=(int)substr($beskrivelse,26,5);
-						$k_type='D';
-					} elseif (strlen($beskrivelse)==35 && substr($beskrivelse,0,21)=='Indbetalingskort, nr.' && is_numeric(substr($beskrivelse,22,14))) { # Nordea
-						$kredit=(int)substr($beskrivelse,22,7);
-						$faktura=(int)substr($beskrivelse,29,5);
-						$k_type='D';
-					} elseif (strlen($beskrivelse)==40 && substr($beskrivelse,0,6)=='DK-IND' && is_numeric(substr($beskrivelse,22,14))) { # SparNord
-						$felt_1="%".substr($beskrivelse,-10);
-						$tmp=$amount-3;
-						$qtxt= "select fakturanr,kontonr from ordrer where felt_1 LIKE '$felt_1' and sum <= '$amount' and sum >= '$tmp'";
-					} elseif (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20140708 
-						$betalings_id="%".substr($beskrivelse,12,9);
-						$qtxt="select fakturanr,kontonr,sum,moms from ordrer where betalings_id LIKE '$betalings_id' and sum = '$amount'";
-					} elseif (strlen($beskrivelse)==30 && (substr($beskrivelse,0,5)=='DKSSL' || substr($beskrivelse,0,6)=='DK3DSF') && is_numeric(substr($beskrivelse,6,4)) && is_numeric(substr($beskrivelse,11,7)) && is_numeric(substr($beskrivelse,19,11))) { # SparNord Ny 20160909 
-						$tmp=$amount-3;
-						$betalings_id="%".substr($beskrivelse,21,11);
-						$qtxt = "select fakturanr,kontonr,sum,moms from ordrer where betalings_id LIKE '$betalings_id' ";
-						$qtxt.= "and sum+moms >= '$tmp' and sum+moms <='$amount'";
-					} elseif (substr($beskrivelse,12,3)=='ha_' && is_numeric(substr($beskrivelse,15,5))) { # BetalingsID Jyske Bank 21210328
-						$tmp=$amount-3;
-						$betalings_id=substr($beskrivelse,12,8);
-						$qtxt = "select fakturanr,kontonr,sum,moms from ordrer where betalings_id = '$betalings_id' ";
-						$qtxt.= "and sum+moms >= '$tmp' and sum+moms <='$amount'";
-					} elseif (strlen($beskrivelse)==22 && (substr($beskrivelse,0,5)=='DKSSL' || substr($beskrivelse,0,6)=='DK3DSF') && is_numeric(substr($beskrivelse,6,4)) && is_numeric(substr($beskrivelse,11,7)) && is_numeric(substr($beskrivelse,19,11))) { # DanskeBank Ny 20161101 
-						$tmp=$amount-3;
-						$ordrenr=substr($beskrivelse,-4);
-						$qtxt="select fakturanr,kontonr,sum,moms from ordrer where ordrenr = '$ordrenr' and sum >= '$tmp' and sum <='$amount' and art='DO'";
-					} elseif (substr($beskrivelse,0,6)=='DKSSL ') { #20131119
-						list($a,$b,$c)=explode(" ",$beskrivelse);
-						$ordrenr=(int)substr($c,7);
-						if ($ordrenr) $qtxt="select fakturanr,kontonr from ordrer where ordrenr = '$ordrenr' and sum = '$amount'";
+				if ($skriv_linje==1){
+					for ($y=0; $y<=$feltantal; $y++) {
+						$bilag=(int)$bilag;
+						if ($feltnavn[$y]=='belob')               $amount          = usdecimal($felt[$y]);
+						elseif ($feltnavn[$y]=="dato")            $transdate       = usdate($felt[$y]);
+						elseif ($feltnavn[$y]=="beskrivelse")     $beskrivelse     = db_escape_string($felt[$y]);
+						elseif ($feltnavn[$y]=="recieverAccount") $recieverAccount = db_escape_string($felt[$y]);
+						elseif ($feltnavn[$y]=="kundenr")         $kundenr         = db_escape_string($felt[$y]);
+						elseif ($feltnavn[$y]=='saldo')           $saldo           = usdecimal($felt[$y]);
+						elseif ($feltnavn[$y]=='currency')        $currency        = db_escape_string($felt[$y]);
 					}
-					if ($qtxt) {
-						 $qtxt.=" and (betalt = '0' or betalt = '' or betalt is NULL) order by fakturadate limit 1"; #20180314
-						if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-							$faktura=$r['fakturanr'];
-							$fakturasum=$r['sum']+$r['moms'];
-							$kortgebyr=$amount-$fakturasum;
-							$kredit=(int)$r['kontonr'];
+					if ($amount != 0 && !checkOpenFiscalYear($transdate)) {
+						$outsideYear[] = array('line' => $x, 'date' => dkdato($transdate), 'text' => bank_import_line_text($felt, $feltnavn, 'beskrivelse'), 'amount' => bank_import_line_text($felt, $feltnavn, 'belob'));
+						if ($pass == 2) { // the fiscal year was changed meanwhile: undo what this pass wrote
+							transaktion('rollback');
+							return $outsideYear;
+						}
+					}
+					if ($pass == 1) continue;
+					$qtxt=NULL;
+					$beskrivelse = trim($beskrivelse);
+					$saldo = (float)$saldo;
+					if ($amount>0) {
+						if (strlen($beskrivelse)==22 && substr($beskrivelse,0,3)=='IK ' && is_numeric(substr($beskrivelse,3,19))) { # ?
+							$kredit=(int)substr($beskrivelse,3,13);
+							$faktura=(int)substr($beskrivelse,16,5);
 							$k_type='D';
-						} else {
-							$faktura='';
-							$kortgebyr='0';
-							$fakturasum=$amount-$kortgebyr;
+						} elseif (strlen($beskrivelse)==20 && substr($beskrivelse,-4)=='IK71' && is_numeric(substr($beskrivelse,0,15))) {
+							$kredit=(int)substr($beskrivelse,0,9);
+							$faktura=(int)substr($beskrivelse,9,5);
+							$k_type='D';
+							if ($kredit && $faktura) $qtxt="select * from ordrer where fakturanr = '$faktura' and kontonr = '$kredit'";
+						} elseif (strlen($beskrivelse)==20 && substr($beskrivelse,-4)=='IK71' && is_numeric(substr($beskrivelse,0,14))) { # Sparekasserne
+							$kredit=(int)substr($beskrivelse,0,8);
+							$faktura=(int)substr($beskrivelse,8,6);
+							$k_type='D';
+						} elseif (strlen($beskrivelse)==24 && substr($beskrivelse,0,4)=='IK71' && is_numeric(substr($beskrivelse,5))) { # Danske Bank 20160815
+							$kredit=(int)substr($beskrivelse,5,13);
+							$faktura=(int)substr($beskrivelse,18,5);
+							$k_type='D';
+							if ($kredit && $faktura) $qtxt="select * from ordrer where fakturanr = '$faktura' and kontonr = '$kredit'"; # 20170119
+						} elseif (strlen($beskrivelse)==32 && substr($beskrivelse,7,10)=='Indbet.ID=' && is_numeric(substr($beskrivelse,17,15))) { # Danske Bank
+							$kredit=(int)substr($beskrivelse,17,9);
+							$faktura=(int)substr($beskrivelse,26,5);
+							$k_type='D';
+						} elseif (strlen($beskrivelse)==35 && substr($beskrivelse,0,21)=='Indbetalingskort, nr.' && is_numeric(substr($beskrivelse,22,14))) { # Nordea
+							$kredit=(int)substr($beskrivelse,22,7);
+							$faktura=(int)substr($beskrivelse,29,5);
+							$k_type='D';
+						} elseif (strlen($beskrivelse)==40 && substr($beskrivelse,0,6)=='DK-IND' && is_numeric(substr($beskrivelse,22,14))) { # SparNord
+							$felt_1="%".substr($beskrivelse,-10);
+							$tmp=$amount-3;
+							$qtxt= "select fakturanr,kontonr from ordrer where felt_1 LIKE '$felt_1' and sum <= '$amount' and sum >= '$tmp'";
+						} elseif (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20140708
+							$betalings_id="%".substr($beskrivelse,12,9);
+							$qtxt="select fakturanr,kontonr,sum,moms from ordrer where betalings_id LIKE '$betalings_id' and sum = '$amount'";
+						} elseif (strlen($beskrivelse)==30 && (substr($beskrivelse,0,5)=='DKSSL' || substr($beskrivelse,0,6)=='DK3DSF') && is_numeric(substr($beskrivelse,6,4)) && is_numeric(substr($beskrivelse,11,7)) && is_numeric(substr($beskrivelse,19,11))) { # SparNord Ny 20160909
+							$tmp=$amount-3;
+							$betalings_id="%".substr($beskrivelse,21,11);
+							$qtxt = "select fakturanr,kontonr,sum,moms from ordrer where betalings_id LIKE '$betalings_id' ";
+							$qtxt.= "and sum+moms >= '$tmp' and sum+moms <='$amount'";
+						} elseif (substr($beskrivelse,12,3)=='ha_' && is_numeric(substr($beskrivelse,15,5))) { # BetalingsID Jyske Bank 21210328
+							$tmp=$amount-3;
+							$betalings_id=substr($beskrivelse,12,8);
+							$qtxt = "select fakturanr,kontonr,sum,moms from ordrer where betalings_id = '$betalings_id' ";
+							$qtxt.= "and sum+moms >= '$tmp' and sum+moms <='$amount'";
+						} elseif (strlen($beskrivelse)==22 && (substr($beskrivelse,0,5)=='DKSSL' || substr($beskrivelse,0,6)=='DK3DSF') && is_numeric(substr($beskrivelse,6,4)) && is_numeric(substr($beskrivelse,11,7)) && is_numeric(substr($beskrivelse,19,11))) { # DanskeBank Ny 20161101
+							$tmp=$amount-3;
+							$ordrenr=substr($beskrivelse,-4);
+							$qtxt="select fakturanr,kontonr,sum,moms from ordrer where ordrenr = '$ordrenr' and sum >= '$tmp' and sum <='$amount' and art='DO'";
+						} elseif (substr($beskrivelse,0,6)=='DKSSL ') { #20131119
+							list($a,$b,$c)=explode(" ",$beskrivelse);
+							$ordrenr=(int)substr($c,7);
+							if ($ordrenr) $qtxt="select fakturanr,kontonr from ordrer where ordrenr = '$ordrenr' and sum = '$amount'";
+						}
+						if ($qtxt) {
+							$qtxt.=" and (betalt = '0' or betalt = '' or betalt is NULL) order by fakturadate limit 1"; #20180314
+							if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+								$faktura=$r['fakturanr'];
+								$fakturasum=$r['sum']+$r['moms'];
+								$kortgebyr=$amount-$fakturasum;
+								$kredit=(int)$r['kontonr'];
+								$k_type='D';
+							} else {
+								$faktura='';
+								$kortgebyr='0';
+								$fakturasum=$amount-$kortgebyr;
+								$kredit='0';
+								$k_type='';
+							}
+						} elseif ($kundenr) { #20220531
+							$k_type='D';
+							$kredit=$kundenr;
+						} elseif ($kundenr) { #20220531
+							$k_type='D';
+							$kredit=$kundenr;
+						} elseif ($recieverAccount) { #20220531
+							$qtxt = "select kontonr from adresser where bank_konto = '$recieverAccount'";
+							if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+								$k_type='D';
+								$kredit=$r['kontonr'];
+								$amount*=-1;
+							}
+						} elseif ($curency) { #20251008
+							$currencyCode = 0;
+							for ($i=0;$i<count($valuta);$i++) {
+								if ($currency == $valuta[$i]) $currencyCode = $valutakode[$i];
+							}
+						} else { #20220120 Finds debitor paid by paylist.
 							$kredit='0';
+							$faktura='';
 							$k_type='';
 						}
-					} elseif ($kundenr) { #20220531
-						$k_type='D';
-						$kredit=$kundenr;
-					} elseif ($kundenr) { #20220531
-						$k_type='D';
-						$kredit=$kundenr;
-					} elseif ($recieverAccount) { #20220531
-						$qtxt = "select kontonr from adresser where bank_konto = '$recieverAccount'";
-						if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-							$k_type='D';
-							$kredit=$r['kontonr'];
-							$amount*=-1;
+						$kortgebyr = afrund($kortgebyr,2);
+						if ($kortgebyr) {
+							$qtxt = "insert into kassekladde ";
+							$qtxt.= "(bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,faktura,amount,kladde_id,valuta,afd,saldo)";
+							$qtxt.= "  values ";
+							$qtxt.= "('$bilag','$transdate','$beskrivelse','F','$kontonr','F','0','$faktura','$amount',";
+							$qtxt.= "'$kladde_id','$currencyCode','$afd','$saldo')";
+							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+							$qtxt = "insert into kassekladde ";
+							$qtxt.= "(bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,faktura,amount,kladde_id,valuta,afd,saldo)";
+							$qtxt.= "  values ";
+							$qtxt.= "('$bilag','$transdate','$beskrivelse','F','0','$k_type','$kredit','$faktura','$fakturasum',";
+							$qtxt.= "'$kladde_id','$currencyCode','$afd','$saldo')";
+							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+							$qtxt= "insert into kassekladde ";
+							$qtxt.= "(bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,faktura,amount,kladde_id,valuta,afd,saldo)";
+							$qtxt.= "  values ";
+							$qtxt.= "('$bilag','$transdate','$beskrivelse','F','0','F','$gebyrkonto','$faktura','$kortgebyr','$kladde_id',";
+							$qtxt.= "'$currencyCode','$afd','$saldo')";
+							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+						} else {
+							$qtxt = " insert into kassekladde ";
+							$qtxt.= "(bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,faktura,amount,kladde_id,valuta,afd,saldo)";
+							$qtxt.= " values ";
+							$qtxt.= "('$bilag','$transdate','$beskrivelse','F','$kontonr','$k_type','$kredit','$faktura','$amount','$kladde_id',";
+							$qtxt.= "'$currencyCode','$afd','$saldo')";
+							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+							$bilag++; #20170630 Flyttet fra over db_mod...
 						}
-					} elseif ($curency) { #20251008
-						$currencyCode = 0;
-						for ($i=0;$i<count($valuta);$i++) {
-							if ($currency == $valuta[$i]) $currencyCode = $valutakode[$i];
+					} elseif ($amount < 0) {
+							$dtype=$ktype='F';
+							$debet=0;
+							$amount=(float)$amount;
+						if (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20150904
+							$betalings_id="%".substr($beskrivelse,12,9);
+							$r=db_fetch_array(db_select("select fakturanr,kontonr from ordrer where betalings_id LIKE '$betalings_id' and sum = '$amount'",__FILE__ . " linje " . __LINE__));
+							$faktura=$r['fakturanr'];
+							$debet=(int)$r['kontonr'];
+							$d_type='D';
+						} elseif (substr($beskrivelse,0,4)=='Afr:' && is_numeric(substr($beskrivelse,5,4))) { #20201107
+							$d_type='D';
+							$debet=substr($beskrivelse,5,4);
+						} elseif (substr($beskrivelse,0,4)=='Afr:' && substr($beskrivelse,-8,1)=='-' && substr($beskrivelse,-5,1)=='-') { #20170608
+							list($tmp,$debet,$tmp)=explode(" ",$beskrivelse);
+							$d_type='D';
+						} elseif (substr($beskrivelse,0,12)=='Girobetaling' && is_numeric(substr($beskrivelse,13,11))) { #20200820
+							$bank=substr($beskrivelse,13,11);
+							$d_type='D';
+							$qtxt="select kontonr from adresser where bank_konto = '$bank'";
+							if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+								$debet=$r['kontonr'];
+							}
+						} else { #20211022 | if (strpos($beskrivelse,'+')) {
+							$beskrivelse=urldecode($beskrivelse);
+							if (strlen($beskrivelse) < 25) $qtxt = "select kontonr from adresser where firmanavn='$beskrivelse' ";
+							else $qtxt = "select kontonr from adresser where firmanavn like '$beskrivelse%' ";
+							$qtxt.= "and art = 'D' and bank_konto != ''";
+							$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
+							$c=0;
+							while ($r=db_fetch_array($q)) {
+								$debet=$r['kontonr'];
+								$c++;
+							}
+							($c == 1)?$d_type='D':$debet = 0;
+						} if ($kundenr) { #20220531
+							$d_type='D';
+							$debet=$kundenr;
 						}
-					} else { #20220120 Finds debitor paid by paylist.
-						$kredit='0';
-						$faktura='';
-						$k_type='';
-					}
-					$kortgebyr = afrund($kortgebyr,2);
-					if ($kortgebyr) {
-						$qtxt = "insert into kassekladde ";
-						$qtxt.= "(bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,faktura,amount,kladde_id,valuta,afd,saldo)";
-						$qtxt.= "  values ";
-						$qtxt.= "('$bilag','$transdate','$beskrivelse','F','$kontonr','F','0','$faktura','$amount',";
-						$qtxt.= "'$kladde_id','$currencyCode','$afd','$saldo')";
-						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-						$qtxt = "insert into kassekladde ";
-						$qtxt.= "(bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,faktura,amount,kladde_id,valuta,afd,saldo)";
-						$qtxt.= "  values ";
-						$qtxt.= "('$bilag','$transdate','$beskrivelse','F','0','$k_type','$kredit','$faktura','$fakturasum',";
-						$qtxt.= "'$kladde_id','$currencyCode','$afd','$saldo')";
-						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-						$qtxt= "insert into kassekladde ";
-						$qtxt.= "(bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,faktura,amount,kladde_id,valuta,afd,saldo)";
-						$qtxt.= "  values ";
-						$qtxt.= "('$bilag','$transdate','$beskrivelse','F','0','F','$gebyrkonto','$faktura','$kortgebyr','$kladde_id',";
-						$qtxt.= "'$currencyCode','$afd','$saldo')";
-						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-					} else {
-						$qtxt = " insert into kassekladde ";
-						$qtxt.= "(bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,faktura,amount,kladde_id,valuta,afd,saldo)";
-						$qtxt.= " values ";
-						$qtxt.= "('$bilag','$transdate','$beskrivelse','F','$kontonr','$k_type','$kredit','$faktura','$amount','$kladde_id',";
-						$qtxt.= "'$currencyCode','$afd','$saldo')";
+						$qtxt = "insert into kassekladde (bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,amount,kladde_id,valuta,afd";
+						if ($saldo) $qtxt.=',saldo';
+						$qtxt.= " ) values ";
+						$qtxt.= "('$bilag','$transdate','$beskrivelse','$d_type','$debet','$ktype',";
+						$qtxt.= "'$kontonr','".abs($amount)."','$kladde_id','$currencyCode','$afd'";
+						if ($saldo) $qtxt.=",'$saldo'";
+						$qtxt.= ")";
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 						$bilag++; #20170630 Flyttet fra over db_mod...
 					}
-				} elseif ($amount < 0) {
-						$dtype=$ktype='F';
-						$debet=0;
-						$amount=(float)$amount;
-					if (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20150904 
-						$betalings_id="%".substr($beskrivelse,12,9);
-						$r=db_fetch_array(db_select("select fakturanr,kontonr from ordrer where betalings_id LIKE '$betalings_id' and sum = '$amount'",__FILE__ . " linje " . __LINE__));
-						$faktura=$r['fakturanr'];
-						$debet=(int)$r['kontonr'];
-						$d_type='D';
-					} elseif (substr($beskrivelse,0,4)=='Afr:' && is_numeric(substr($beskrivelse,5,4))) { #20201107
-						$d_type='D';
-						$debet=substr($beskrivelse,5,4);
-					} elseif (substr($beskrivelse,0,4)=='Afr:' && substr($beskrivelse,-8,1)=='-' && substr($beskrivelse,-5,1)=='-') { #20170608
-						list($tmp,$debet,$tmp)=explode(" ",$beskrivelse);
-						$d_type='D';
-					} elseif (substr($beskrivelse,0,12)=='Girobetaling' && is_numeric(substr($beskrivelse,13,11))) { #20200820
-						$bank=substr($beskrivelse,13,11);
-						$d_type='D';
-						$qtxt="select kontonr from adresser where bank_konto = '$bank'";
-						if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-							$debet=$r['kontonr'];
-						}
-					} else { #20211022 | if (strpos($beskrivelse,'+')) { 
-						$beskrivelse=urldecode($beskrivelse);
-#						$beskrivelse=str_replace('%C3%A6','æ',$beskrivelse);
-#						$beskrivelse=str_replace('%C3%B8','ø',$beskrivelse);
-#						$beskrivelse=str_replace('%C3%A5','å',$beskrivelse);
-#						$beskrivelse=str_replace('+',' ',$beskrivelse);
-						if (strlen($beskrivelse) < 25) $qtxt = "select kontonr from adresser where firmanavn='$beskrivelse' ";
-						else $qtxt = "select kontonr from adresser where firmanavn like '$beskrivelse%' ";
-						$qtxt.= "and art = 'D' and bank_konto != ''";
-						$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-						$c=0;
-						while ($r=db_fetch_array($q)) {
-							$debet=$r['kontonr'];
-							$c++;
-						}
-						($c == 1)?$d_type='D':$debet = 0;	
-					} if ($kundenr) { #20220531
-						$d_type='D';
-						$debet=$kundenr;
-					}
-					$qtxt = "insert into kassekladde (bilag,transdate,beskrivelse,d_type,debet,k_type,kredit,amount,kladde_id,valuta,afd";
-					if ($saldo) $qtxt.=',saldo';
-					$qtxt.= " ) values ";
-					$qtxt.= "('$bilag','$transdate','$beskrivelse','$d_type','$debet','$ktype',";
-					$qtxt.= "'$kontonr','".abs($amount)."','$kladde_id','$currencyCode','$afd'";
-					if ($saldo) $qtxt.=",'$saldo'";
-					$qtxt.= ")";
-					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-					$bilag++; #20170630 Flyttet fra over db_mod...
 				}
 			}
 		}
-	}
-#
 
-fclose($fp);
-#xit;
+	fclose($fp);
+	} # pass
 	unlink($filnavn); # sletter filen.
 	unlink($filnavn."2"); # sletter filen.
 	transaktion('commit');
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=kassekladde.php?kladde_id=$kladde_id\">";
+	return array();
 }
 function nummertjek ($nummer){
 	$nummer=(float)$nummer;

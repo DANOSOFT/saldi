@@ -18,6 +18,7 @@
 //       2 = kladde_id (kladdeliste.id, fixture created by the test)
 //       3 = session id (must match the seeded online row)
 //       4 = optional journal note (default 'chartest'; '' posts without one)
+//       5 = 'print' to write the page output to stdout before the marker (optional)
 //
 // Prints CHARTEST_PAGE_DONE on stdout if the include ran to completion.
 // (Some page branches exit() before that - the test asserts on DB state,
@@ -26,6 +27,7 @@
 // History:
 // 20260723 CL/LH SD-601: created.
 // 20261116 CL/LH Optional 4th argument for the journal note: without a note posting takes no header row lock on its own.
+// 20261130 CL/LH Optional argv 5 'print' writes the page output to stdout, so a test can read a refusal message.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_bogfor_page.php <simuler|bogfor> <kladde_id> <session_id>\n");
@@ -62,6 +64,9 @@ include 'bogfor.php';
 $pageOutput = ob_get_clean();
 if (getenv('SALDI_CHAR_DEBUG')) {
     fwrite(STDERR, $pageOutput . "\n");
+}
+if (($argv[5] ?? '') === 'print') {
+    fwrite(STDOUT, $pageOutput . "\n");
 }
 
 fwrite(STDOUT, "CHARTEST_PAGE_DONE\n");
