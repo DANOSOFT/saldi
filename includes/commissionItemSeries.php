@@ -104,7 +104,9 @@ if (!function_exists('commissionItemSeriesEnsureForAccounts')) {
 	 * run starts, so the result does not depend on the order of the numbers and one call creates at most what one
 	 * customer number can (three blocks per series).
 	 *
-	 * @param array<int|string> $accountNos Account numbers; anything that is not 1-9 digits above 0 is left out.
+	 * @param array<int|string|null>|int|string|null $accountNos Account numbers (e.g. adresser.kontonr of the saved
+	 *                           debitors with a booking email). null entries, empty values and anything that is not
+	 *                           1-9 digits above 0 are ignored; nothing valid means nothing is done.
 	 * @return int Number of items created.
 	 */
 	function commissionItemSeriesEnsureForAccounts($accountNos) {
@@ -136,6 +138,10 @@ if (!function_exists('commissionItemSeriesRun')) {
 	 * @param int  $accountNo    The customer's account number; with $fromDebitors the highest saved debitor number.
 	 * @param bool $fromDebitors True when the number is the highest saved debitor number (the card's run): a series it
 	 *                           is out of reach for uses the highest saved customer within reach instead.
+	 * @param int[]|null $candidates null for one account number ($accountNo). A list of account numbers
+	 *                           (commissionItemSeriesEnsureForAccounts(), $accountNo is then their highest): each series
+	 *                           uses, on its own, the highest of them within reach of its last item as it was when the
+	 *                           run started.
 	 * @return int Number of items created. $GLOBALS['commissionItemSeriesFailed'] is true when the lock was not taken
 	 *             within COMMISSION_ITEM_SERIES_LOCK_WAIT seconds or a statement failed.
 	 */
@@ -163,6 +169,8 @@ if (!function_exists('commissionItemSeriesRunUnderLock')) {
 	 *
 	 * @param int  $accountNo    See commissionItemSeriesRun().
 	 * @param bool $fromDebitors See commissionItemSeriesRun().
+	 * @param int[]|null $candidates See commissionItemSeriesRun(): null for one account number, or the list each series
+	 *                           picks its highest reachable account number from.
 	 * @return int Number of items created.
 	 */
 	function commissionItemSeriesRunUnderLock($accountNo, $fromDebitors, $candidates = null) {
