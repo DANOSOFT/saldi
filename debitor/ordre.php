@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -205,6 +205,8 @@
 // 20261130 CL/MMR SST-1013 Credit limit: a post in a foreign currency without a positive rate (empty, 0, negative) gives the no-rate alert and adds 0.
 //                 Before, an empty or "0" rate was read as 100 and "0.00" silently added 0. Only a base-currency post defaults to 100 (CodeRabbit).
 // 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
+// 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
+//                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
 @session_start();
 $s_id = session_id();
 
@@ -6597,6 +6599,7 @@ function ordreside($id, $regnskab)
 				$q = db_select("select * from openpost where konto_id = '" . (int)$konto_id . "' and udlignet='0'", __FILE__ . " linje " . __LINE__);
 				$tilgode = 0;
 				$noRateInvoices = array(); // invoices whose post could not be converted, shown in one alert after the loop
+				$noRateFound = false;
 				while ($r = db_fetch_array($q)) {
 					if (!$r['valuta']) $r['valuta'] = $baseCurrency;
 					if (!$r['valutakurs'] && $r['valuta'] == $baseCurrency) $r['valutakurs'] = 100; // only a base-currency post may default to 100
@@ -6613,7 +6616,7 @@ function ordreside($id, $regnskab)
 					} elseif ($valuta != $baseCurrency && $r['valuta'] == $baseCurrency) {
 						$r3 = false; // a post without a date has no rate to look up
 						if ($r['transdate']) {
-							$r3 = db_fetch_array(db_select("select kurs from grupper,valuta where grupper.art='VK' and grupper.box1='" . db_escape_string((string)$valuta) . "' and valuta.gruppe = grupper.kodenr and valuta.valdate <= '" . db_escape_string((string)$r['transdate']) . "' order by valuta.valdate desc", __FILE__ . " linje " . __LINE__));
+							$r3 = db_fetch_array(db_select("select kurs from grupper,valuta where grupper.art='VK' and grupper.box1='" . db_escape_string((string)$valuta) . "' and valuta.gruppe = " . nr_cast('grupper.kodenr') . " and valuta.valdate <= '" . db_escape_string((string)$r['transdate']) . "' order by valuta.valdate desc", __FILE__ . " linje " . __LINE__));
 						}
 						$rateKurs = ($r3 && is_numeric($r3['kurs'])) ? (float)$r3['kurs'] : 0;
 						if ($rateKurs > 0) $opp_amount = $postAmount * 100 / $rateKurs; // a rate of 0 or no rate is handled as no rate
@@ -6625,11 +6628,16 @@ function ordreside($id, $regnskab)
 							$opp_amount = ($valutakurs) ? $tmp * 100 / $valutakurs : $tmp; // and in the order's currency
 						}
 					} else $opp_amount = $postAmount;
-					if ($noRate && $valuta) $noRateInvoices[] = (string)$r['faktnr'];
+					if ($noRate && $valuta) {
+						$noRateFound = true;
+						$noRateInvoice = trim((string)$r['faktnr']); // a post without an invoice number is not named, and each invoice only once
+						if ($noRateInvoice !== '') $noRateInvoices[] = $noRateInvoice;
+					}
 					$tilgode = $tilgode + $opp_amount;
 				}
-				if ($noRateInvoices) {
-					$alertJs = jsString(array(findtekst('1850|Ingen valutakurs for faktura', $sprog_id), ' ', implode(', ', $noRateInvoices)));
+				if ($noRateFound) {
+					$noRateInvoices = array_values(array_unique($noRateInvoices));
+					$alertJs = jsString(array(findtekst('1850|Ingen valutakurs for faktura', $sprog_id), ($noRateInvoices) ? ' ' . implode(', ', $noRateInvoices) : ''));
 					print "<script>window.addEventListener('load', function () { alert($alertJs); });</script>\n";
 				}
 				if ($kreditmax < $ialt + $tilgode) {
