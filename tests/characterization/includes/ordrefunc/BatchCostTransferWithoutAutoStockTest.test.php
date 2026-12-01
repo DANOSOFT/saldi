@@ -22,7 +22,7 @@
 //                 The webservice stop leaves no open transaction, and the page alert escapes «ø» for LATIN9 pages (review).
 // 20261201 CL/MMR SST-1008 A malformed stock or purchase account stops the invoice for batch items and stock items without batches (Codex).
 //                 A stock item without batches still moves its cost; costRows() documents its integer keys and full rows.
-// 20261201 CL/MMR SST-1008 «+1100» and «00001100» still post (page and webservice); «abc» and «0.5» are invalid, not missing (Codex).
+// 20261201 CL/MMR SST-1008 «+1100» and «00000001100» still post (page and webservice); «abc» and «0.5» are invalid, not missing (Codex).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -449,8 +449,8 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
         return [
             '+1100 in a page' => ["'+' || box3", 'invoice'],
             '+1100 as a webservice' => ["'+' || box3", 'invoice-webservice'],
-            '00001100 in a page' => ["'0000' || box3", 'invoice'],
-            '00001100 as a webservice' => ["'0000' || box3", 'invoice-webservice'],
+            '00000001100 in a page' => ["'0000000' || box3", 'invoice'],
+            '00000001100 as a webservice' => ["'0000000' || box3", 'invoice-webservice'],
         ];
     }
 

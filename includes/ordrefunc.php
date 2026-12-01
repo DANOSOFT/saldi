@@ -191,7 +191,7 @@
 // 20261201 CL/MMR SST-1008 The missing-purchase-account alert writes «ø» as a JavaScript escape, so a LATIN9 (ISO-8859-1) page shows it (review).
 // 20261201 CL/MMR SST-1008 batchSalgCostAccountsError(): a malformed stock or purchase account (e.g. «1100.5») stops the invoice like a missing one (Codex).
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
-// 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00001100» like the database does, and «abc» is called invalid, not missing (Codex).
+// 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -1933,7 +1933,7 @@ function momsupdat($id)
 /**
  * An item group account number (stored as text in grupper) as the integer the cost lines are written with.
  * The whole value must be a positive whole number in the range of ordrelinjer.bogf_konto, written the ways the
- * database accepts it too («1100», «+1100», «00001100»). A cast would turn «1100.5» or «1100x» into account 1100
+ * database accepts it too («1100», «+1100», «00000001100»). A cast would turn «1100.5» or «1100x» into account 1100
  * and post the cost on an account nobody chose, where the database used to reject the value.
  *
  * @param mixed $account The stored value (VG box2 or box3).
