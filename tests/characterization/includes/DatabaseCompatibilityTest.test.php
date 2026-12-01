@@ -2,6 +2,7 @@
 // 20261124 CDX/NTR Verify shared database helpers and the relocated operator-panel structure builder.
 // 20261130 CDX/NTR Exercise schema failure rollback and lock cleanup through the production query adapter.
 // 20261130 CDX/NTR Cover callback failures and single-byte metadata through production query helpers.
+// 20261201 CDX/NTR Verify merged connection-aware conversion and the explicit metadata encoding bypass together.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -219,6 +220,11 @@ final class DatabaseCompatibilityTest extends TestCase
                 self::assertTrue(db_ensure_table('ensure_lines', array(new DB_ENSURE(DB_ENSURE::TEXT, array('description')))));
                 $this->sql('INSERT INTO ensure_lines DEFAULT VALUES');
                 self::assertSame($text, pg_fetch_assoc($this->sql('SELECT description FROM ensure_lines'))['description']);
+                $utf8Text = mb_convert_encoding($text, 'UTF-8', 'ISO-8859-15');
+                self::assertSame($text, pg_fetch_assoc($this->sql("SELECT '" . db_escape_string($utf8Text) . "' AS value"))['value']);
+                self::assertSame("\xC3\xA6", pg_fetch_assoc($this->sql('SELECT ' . db_quote_literal("\xC3\xA6") . ' AS value'))['value']);
+                pg_set_client_encoding($this->connection, 'UTF8');
+                self::assertSame($utf8Text, pg_fetch_assoc($this->sql("SELECT '" . db_escape_string($text) . "' AS value"))['value']);
             } finally {
                 $this->sql("DROP SCHEMA $schema CASCADE");
             }
@@ -233,6 +239,7 @@ final class DatabaseCompatibilityTest extends TestCase
         $this->mysql->set_charset('latin1');
         $GLOBALS['connection'] = $this->mysql;
         $GLOBALS['db_type'] = 'mysqli';
+        $GLOBALS['db_encode'] = 'LATIN9';
         $GLOBALS['db'] = $GLOBALS['sqdb'] = $this->mysqlDatabase;
         $GLOBALS['db_skriv_id'] = 1;
         $GLOBALS['brugernavn'] = $GLOBALS['s_id'] = '';
@@ -247,6 +254,12 @@ final class DatabaseCompatibilityTest extends TestCase
         $this->mysql->query('INSERT INTO ensure_lines (description) VALUES (DEFAULT)');
         self::assertSame($text, $this->mysql->query('SELECT description FROM ensure_lines')->fetch_assoc()['description']);
         self::assertSame($text, $this->mysql->query('SHOW FULL COLUMNS FROM ensure_lines')->fetch_assoc()['Comment']);
+        $utf8Text = mb_convert_encoding($text, 'UTF-8', 'ISO-8859-15');
+        self::assertSame($text, $this->mysql->query("SELECT '" . db_escape_string($utf8Text) . "' AS value")->fetch_assoc()['value']);
+        self::assertSame("\xC3\xA6", $this->mysql->query('SELECT ' . db_quote_literal("\xC3\xA6") . ' AS value')->fetch_assoc()['value']);
+        $this->mysql->set_charset('utf8mb4');
+        $GLOBALS['db_encode'] = 'UTF8';
+        self::assertSame($utf8Text, $this->mysql->query("SELECT '" . db_escape_string($text) . "' AS value")->fetch_assoc()['value']);
     }
 
     public function testInsertsAndMetadataChecksUseTheCurrentSchema(): void
