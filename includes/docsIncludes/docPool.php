@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -230,6 +230,7 @@
 //                "Opdatér alle" sends auto=1, and a document the server read meanwhile (poolAutoScan.php) counts as read instead of being read again.
 //                The fast folder check (checkIfAllPoolFilesAreInDatabase()) keeps a .info file's data as the full sync does (poolInfoValues()).
 //                A .info file is used only for the one document with its name (poolInfoBaseCount()): with X.pdf and X.xml both there, neither gets it.
+// 20261202 CL/LH poolFolderSync() runs pool_scan_schema() first: a company without pool_files.norm_amount/manually_edited (opretfunc.php, 5.1) no longer fails on the folder check's INSERT.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/poolAutoScan.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/docsIncludes/poolAutoScan.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,7 @@
 //                A reading cut short by Bilagsmatch's 20 seconds does not count as a try, and "Aflæs nu" takes the documents tried fewest times first.
 //                A reading whose amount can't be saved stores no snapshot, so the document stays unread (a document from before the update stays in "Aflæs nu").
 //                The date read is taken through poolParseDate(), the same allow-list as the folder sync and the row editor.
+// 20261202 CL/LH poolAutoScanReady() requires norm_amount and manually_edited as well as scan_queued: the scan writes both.
 
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
