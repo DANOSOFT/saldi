@@ -25,6 +25,7 @@
 // ----------------------------------------------------------------------
 // 20261201 CL/MMR MB-178 The three customer actions of debitor/ordre.php's customer links, moved out of the page as named handlers (Codex round 18).
 //                 They take the order id and customer id as whole numbers (orderGetPositiveInt()) and whether the request was admitted for write.
+// 20261201 CL/MMR MB-178 Codex round 19: orderSetDeliveryCustomer() documents the shape of the array it returns.
 
 /**
  * The page variables the customer move and the fill-in write onto the order. The text values among them are already
@@ -117,7 +118,8 @@ function orderMoveToCustomer(int $orderId, int $kontoId, bool $writeAdmitted, ar
  *
  * @param int $orderId The order, as orderGetPositiveInt() read it (0 = none: nothing is written).
  * @param int $kontoId The customer, as orderGetPositiveInt() read it.
- * @return array<string, string>|null The delivery values written, prepared for SQL as the page keeps them, or null.
+ * @return array{lev_navn: string, lev_addr1: string, lev_addr2: string, lev_postnr: string, lev_bynavn: string, lev_kontakt: string, lev_land: string}|null
+ *         The delivery values written, prepared for SQL as the page keeps them in its lev_ variables, or null when nothing was written.
  */
 function orderSetDeliveryCustomer(int $orderId, int $kontoId): ?array
 {

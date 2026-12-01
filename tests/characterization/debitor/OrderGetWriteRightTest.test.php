@@ -12,6 +12,7 @@
 // 20261201 CL/MMR MB-178 Codex round 15: the lifted id lines read konto_id with ifset().
 // 20261201 CL/MMR MB-178 Codex round 16: the check for a link that fills in an incomplete order is tested, and the page's fill-in is run beside it.
 // 20261201 CL/MMR MB-178 Codex round 18: the move, the delivery-address update and the fill-in run through the page's calls of the named handlers.
+// 20261201 CL/MMR MB-178 Codex round 19: the page's check is run for a request online.php has dropped, and must look nothing up.
 
 declare(strict_types=1);
 
@@ -124,12 +125,13 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         }
 
         /**
-         * The level the page declares for online.php's gate with this query string, and whether it hands the gate a check.
+         * The page's permission lines run with this query string: the level it declares for online.php's gate, whether it
+         * hands the gate a check, and that check.
          *
          * @param array<string, mixed> $get
-         * @return array{level: ?string, check: bool}
+         * @return array{level: ?string, check: bool, closure: mixed}
          */
-        private static function declared(array $get): array
+        private static function permissionBlock(array $get): array
         {
             $src = self::source(self::ORDRE);
             $at = strpos($src, "\$modulnr = 5;\n");
@@ -141,11 +143,58 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertStringNotContainsString('db_', $block, 'the block runs before online.php and must not query');
             // The page loads std_func.php (ifset()) at the top of this block; the test has already required the real file.
             $block = str_replace("include(__DIR__ . '/../includes/std_func.php');\n", '', $block);
+            // The check loads the helper when online.php runs it; here loadHelper() has put it in the fixture namespace.
+            $block = str_replace("\t\trequire_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n", '', $block);
+            self::loadHelper();
             $_GET = $get;
             $permission_level = null;
             $permission_level_check = null;
-            eval($block);
-            return array('level' => $permission_level, 'check' => $permission_level_check instanceof \Closure);
+            eval("namespace OrderGetWriteRightFixture;\n" . $block);
+            return array('level' => $permission_level, 'check' => $permission_level_check instanceof \Closure, 'closure' => $permission_level_check);
+        }
+
+        /**
+         * The level the page declares for online.php's gate with this query string, and whether it hands the gate a check.
+         *
+         * @param array<string, mixed> $get
+         * @return array{level: ?string, check: bool}
+         */
+        private static function declared(array $get): array
+        {
+            $declared = self::permissionBlock($get);
+            return array('level' => $declared['level'], 'check' => $declared['check']);
+        }
+
+        /**
+         * Codex round 19: online.php empties $_GET when it drops a request (another company was opened in the meantime) and
+         * runs the page's check after that. The check then looks nothing up, and the page drops the customer link values too.
+         */
+        public function testTheCheckAndTheActionsSkipARequestOnlineDropped(): void
+        {
+            Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => ''));
+            $check = self::permissionBlock(array('id' => '7001', 'konto_id' => '3'))['closure'];
+            self::assertInstanceOf(\Closure::class, $check);
+            Rec::$queries = array();
+            self::assertTrue($check(), 'the link moves the order: write');
+            self::assertNotSame(array(), Rec::$queries);
+            Rec::$queries = array();
+            $_GET = null;
+            try {
+                self::assertFalse($check(), 'a dropped request is not checked');
+            } finally {
+                $_GET = array();
+            }
+            self::assertSame(array(), Rec::$queries, 'no lookup for a dropped request');
+            $src = self::source(self::ORDRE);
+            $online = strpos($src, "include(\"../includes/online.php\");\n");
+            $drop = strpos($src, "if (!is_array(\$_GET)) {\n\t\$getKontoId = null;\n\t\$getFokus = null;\n}\n");
+            $block = strpos($src, "if (!strstr((string) \$getFokus, 'lev_') && is_numeric(\$getKontoId)) {");
+            self::assertNotFalse($online);
+            self::assertNotFalse($drop, 'the page no longer drops the customer link values after online.php');
+            self::assertNotFalse($block);
+            self::assertLessThan($drop, $online);
+            self::assertLessThan($block, $drop);
+            self::assertStringContainsString("} elseif (strstr((string) \$getFokus, 'lev_') && is_numeric(\$getKontoId) && \$id) {", $src);
         }
 
         /** @return array<string, array{0: array<string, mixed>}> */
@@ -367,7 +416,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         {
             self::loadHelper();
             $src = self::source(self::ORDRE);
-            $block = strpos($src, "if (!strstr(\$fokus, 'lev_') && is_numeric(\$getKontoId)) {");
+            $block = strpos($src, "if (!strstr((string) \$getFokus, 'lev_') && is_numeric(\$getKontoId)) {");
             self::assertNotFalse($block, 'the customer block is gone');
             $load = "\trequire_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n\trequire_once __DIR__ . '/orderIncludes/orderCustomerActions.php';\n" . self::READ_IDS;
             $at = strpos($src, $load, $block);

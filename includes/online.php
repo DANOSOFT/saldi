@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/online.php --- ver 5.1.1 --- 2026-11-30---
+// --- includes/online.php --- ver 5.1.1 --- 2026-12-01---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -90,6 +90,12 @@
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
 // 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
 // 20261130 CL/MMR MB-178 A page may set $permission_level_check (a Closure) that decides write once the company database is open and before any output.
+// 20261201 CL/MMR MB-178 Codex round 19: a provenance block names where $permission_level_check comes from.
+
+/**
+ * Set by the page that includes this file, before the include (debitor/ordre.php for its customer links); other pages leave it unset.
+ * @var Closure|null $permission_level_check
+ */
 include_once(__DIR__ . '/stdFunc/cookie.php'); // 20261009 Sawaneh saldi_setcookie() on every page, also before login
 
 #include("../includes/connect.php"); #20211001

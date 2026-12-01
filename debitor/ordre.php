@@ -226,6 +226,7 @@
 //                 The fill-in itself only runs for a request admitted for write, and its SQL uses the whole-number order id and escapes the raw customer card values.
 // 20261201 CL/MMR MB-178 Codex round 18: the request values for the customer links are read once at the permission lines and handed to the gate's check.
 //                 The customer move, the delivery-address update and the fill-in are named handlers in orderIncludes/orderCustomerActions.php.
+// 20261201 CL/MMR MB-178 Codex round 19: the gate's check returns false for a request online.php has dropped, and the customer actions use the fokus read at the permission lines.
 @session_start();
 $s_id = session_id();
 
@@ -273,6 +274,10 @@ $ordreGetId = $getId || $getOrdreId;
 // online.php runs this check once the company database is open and before any output.
 if ($ordreGetId && $getKontoId && !$getFokus) {
 	$permission_level_check = function () use ($orderLinkRequest) {
+		// online.php empties $_GET when it drops the request (another company was opened in the meantime): nothing to check then.
+		if (!is_array($_GET)) {
+			return false;
+		}
 		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
 		return orderGetMovesCustomer($orderLinkRequest) || orderGetFillsInCustomer($orderLinkRequest);
 	};
@@ -291,9 +296,10 @@ $css = "../css/standard.css";
 include("../includes/connect.php");
 include("../includes/online.php");
 // MB-178 online.php empties $_GET when it drops a request (another company was opened in the meantime); the customer link
-// value read above is dropped with it, so the customer actions below do not run either.
+// values read above are dropped with it, so the customer actions below do not run either.
 if (!is_array($_GET)) {
 	$getKontoId = null;
+	$getFokus = null;
 }
 include_once(__DIR__ . '/orderIncludes/defaultInvoiceDate.php');
 include_once(__DIR__ . '/orderIncludes/orderLineReplay.php');
@@ -783,7 +789,7 @@ if ($status < 3) {
 // MB-178 Whether the permission gate admitted this request for write (a POST, or a GET whose level became 'write' before or
 // inside online.php). The customer move and the fill-in below only write for such a request.
 $orderWriteAdmitted = (isset($permission_level) && $permission_level === 'write') || ifset($_SERVER, 'REQUEST_METHOD') === 'POST';
-if (!strstr($fokus, 'lev_') && is_numeric($getKontoId)) { # <- 2008.05.11  Bliver kaldt ved skift af kontonr for ordrern
+if (!strstr((string) $getFokus, 'lev_') && is_numeric($getKontoId)) { # <- 2008.05.11  Bliver kaldt ved skift af kontonr for ordrern
 	// MB-178 The customer id and the order id are read as whole numbers with orderGetPositiveInt() before any SQL in this block,
 	// the same way as the permission gate's check, so the gate and the move always agree and only those numbers reach the SQL.
 	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
@@ -914,13 +920,13 @@ if (!strstr($fokus, 'lev_') && is_numeric($getKontoId)) { # <- 2008.05.11  Blive
 		print "<BODY onLoad=\"javascript:alert('$alert1')\">\n";
 		// MB-178 Only the whole-number ids and an encoded fokus reach the page (an empty order id stays empty).
 		$moveOrderIdText = $moveOrderId ? (string) $moveOrderId : '';
-		print "<meta http-equiv=\"refresh\" content=\"0;URL=debitorkort.php?id=$konto_id&returside=../debitor/ordre.php&ordre_id=$moveOrderIdText&fokus=" . urlencode((string) $fokus) . "?id=$moveOrderIdText\">\n";
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=debitorkort.php?id=$konto_id&returside=../debitor/ordre.php&ordre_id=$moveOrderIdText&fokus=" . urlencode((string) $getFokus) . "?id=$moveOrderIdText\">\n";
 		exit;
 	}
 
 	// MB-178 The customer move (another customer than the order has) is the named handler orderMoveToCustomer().
 	orderMoveToCustomer($moveOrderId, $konto_id, $orderWriteAdmitted, orderPickCustomerValues(get_defined_vars()));
-} elseif (strstr($fokus, 'lev_') && is_numeric($getKontoId) && $id) { # <- 2011.03.29
+} elseif (strstr((string) $getFokus, 'lev_') && is_numeric($getKontoId) && $id) { # <- 2011.03.29
 	// MB-178 As in the block above: the ids reach the SQL only as whole numbers; the update is the named handler orderSetDeliveryCustomer().
 	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
 	require_once __DIR__ . '/orderIncludes/orderCustomerActions.php';
