@@ -27,13 +27,37 @@
 //                 The page asks online.php's permission gate for write when it does.
 //                 Codex round 2: only the order the page itself resolves (kundeordnr, else id, else ordre_id) is compared.
 // 20261201 CL/MMR MB-178 Codex round 10: request values are read with ifset(); the docblock names the page's blocks, not line numbers.
+// 20261201 CL/MMR MB-178 Codex round 13: orderGetPositiveInt() reads an order or customer id as a whole number the way PostgreSQL does
+//                 (spaces, a plus sign, leading zeros); debitor/ordre.php's customer move uses it too, so the gate and the move agree.
+
+/**
+ * An order or customer id from a request or the database as a whole number, read the way PostgreSQL reads it for an integer
+ * column in decimal: surrounding white space, an optional plus sign and leading zeros are allowed ('+7001', ' 7001', '007001'
+ * are all 7001). Anything else gives 0: an empty value, zero, a negative number, a decimal ('7001.0', an error in PostgreSQL),
+ * a value above the integer range, and the hex / underscore forms PostgreSQL 16 also reads ('0x1B59', '7_001'), which no
+ * Saldi link produces. The permission check below and the customer move in debitor/ordre.php both use this, so they always
+ * agree on the order and the customer.
+ *
+ * @param mixed $value The raw id.
+ * @return int The id, or 0 when the value is not a positive whole number.
+ */
+function orderGetPositiveInt($value): int
+{
+	if (is_int($value)) {
+		return ($value > 0 && $value <= 2147483647) ? $value : 0;
+	}
+	if (!is_string($value) || !preg_match('/^\s*\+?0*([1-9][0-9]{0,9})\s*$/', $value, $m)) {
+		return 0;
+	}
+	$number = (int) $m[1];
+	return $number <= 2147483647 ? $number : 0;
+}
 
 /**
  * The order debitor/ordre.php works on for a GET link, resolved the way the page does it before the customer move:
  * id, else ordre_id (the page's first id read and its sag_id block); a kundeordnr replaces it with the newest order
  * carrying that number, or none (the kundeordnr lookup); with no order then, ordre_id is used (the ordre_id fallback just
- * before the customer move). Raw values, as the page uses them: an id that is not a whole positive number names no order
- * the page can move.
+ * before the customer move). The page's raw value is then read with orderGetPositiveInt(), as the move does.
  *
  * @param array<string, mixed> $get The request's query values ($_GET).
  * @return int The order id, or 0 when the link names no order the page could move.
@@ -57,7 +81,7 @@ function orderGetLinkOrderId(array $get): int
 	if (!$id) {
 		$id = ifset($get, 'ordre_id') ?: null;
 	}
-	return (is_scalar($id) && ctype_digit(trim((string) $id)) && (int) $id > 0) ? (int) $id : 0;
+	return orderGetPositiveInt($id);
 }
 
 /**
@@ -73,9 +97,9 @@ function orderGetLinkOrderId(array $get): int
  */
 function orderGetMovesCustomer(array $get): bool
 {
-	$kontoId = ifset($get, 'konto_id');
-	// debitor/ordre.php only moves the order for a numeric, non-zero konto_id.
-	if (!is_scalar($kontoId) || !is_numeric($kontoId) || !$kontoId) {
+	// debitor/ordre.php only moves the order for a customer id that orderGetPositiveInt() reads as a whole number.
+	$kontoId = orderGetPositiveInt(ifset($get, 'konto_id'));
+	if (!$kontoId) {
 		return false;
 	}
 	// A text lookup link (ret_tekst with an id) shows the lookup and stops (tekstopslag() exits) before the move.
@@ -87,6 +111,6 @@ function orderGetMovesCustomer(array $get): bool
 		return false;
 	}
 	$r = db_fetch_array(db_select("select konto_id from ordrer where id = '$orderId'", __FILE__ . " linje " . __LINE__));
-	// The same loose comparison as the move in debitor/ordre.php, so both agree on «another customer».
-	return $r && $r['konto_id'] != $kontoId;
+	// The same comparison as the move in debitor/ordre.php, so both agree on «another customer».
+	return $r && (int) $r['konto_id'] !== $kontoId;
 }

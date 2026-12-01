@@ -5,6 +5,8 @@
 //                 The customer move (konto_id without fokus) is decided by orderGetMovesCustomer() inside online.php's gate (Codex round 1).
 //                 Codex round 2: the helper must find the same order as the page, which the test checks against the page's own id lines.
 //                 Codex round 3: the move only runs when the gate let the request through for write; only the page's two expected warnings are ignored.
+// 20261201 CL/MMR MB-178 Codex round 13: the helper is checked against a fixed table of what the move uses for each raw id (not its own
+//                 rule), and the gate's check and the page's move are run side by side for every id form: they always agree.
 
 declare(strict_types=1);
 
@@ -16,6 +18,14 @@ namespace OrderGetWriteRightFixture {
         public static array $orders = array();
         /** @var array<int, string> */
         public static array $queries = array();
+        /** @var array<int, string> Statements sent to db_modify(). */
+        public static array $writes = array();
+    }
+
+    function db_modify($qtxt, $spor = '')
+    {
+        Rec::$writes[] = (string) $qtxt;
+        return true;
     }
 
     /** Answers the two queries orderGetMovesCustomer() makes from Rec::$orders. */
@@ -184,7 +194,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
          *
          * @param array<string, mixed> $get
          */
-        private static function pageOrderId(array $get, $sagId): int
+        private static function pageRawOrderId(array $get, $sagId)
         {
             $src = self::source(self::ORDRE);
             $parts = array(
@@ -217,14 +227,36 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             } finally {
                 restore_error_handler();
             }
-            return (is_scalar($id) && ctype_digit(trim((string) $id)) && (int) $id > 0) ? (int) $id : 0;
+            return $id;
+        }
+
+        /**
+         * The order the customer move uses for the page's raw id, written out by hand (not with the helper's rule). The decimal
+         * forms are what PostgreSQL 16 makes of "where id = '<raw>'" for an integer column (checked with psql): spaces, a plus
+         * sign and leading zeros give the same order; a decimal, a value above the integer range and text are errors there, so
+         * no order. A negative id names no order. The hex and underscore forms PostgreSQL 16 also reads are deliberately no
+         * order: no Saldi link produces them, and the gate and the move treat them alike.
+         */
+        private const MOVE_ORDER = array(
+            '' => 0, '0' => 0, '7001' => 7001, '7002' => 7002, 'abc' => 0, '+7001' => 7001, ' 7001 ' => 7001, '007001' => 7001,
+            "\t7002\n" => 7002, '7001.0' => 0, '-7001' => 0, '2147483648' => 0, '0x1B59' => 0, '7_001' => 0,
+        );
+
+        /** @param mixed $raw */
+        private static function moveOrder($raw): int
+        {
+            if ($raw === null || $raw === false || is_array($raw)) {
+                return 0;
+            }
+            self::assertArrayHasKey((string) $raw, self::MOVE_ORDER, 'no expected order written down for ' . var_export($raw, true));
+            return self::MOVE_ORDER[(string) $raw];
         }
 
         public function testTheHelperFindsTheSameOrderAsThePage(): void
         {
             self::loadHelper();
             Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => 'KO-77'), 7002 => array('konto_id' => '5', 'kundeordnr' => ''));
-            $values = array(null, '', '0', '7001', '7002', 'abc', array('7001'));
+            $values = array(null, '', '0', '7001', '7002', 'abc', array('7001'), '+7001', ' 7001 ', '007001', "\t7002\n", '7001.0', '-7001', '2147483648', '0x1B59');
             $numbers = array(null, '', 'KO-77', 'none');
             foreach ($values as $id) {
                 foreach ($values as $ordreId) {
@@ -232,7 +264,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                         $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr), function ($v) { return $v !== null; });
                         foreach (array(null, '4') as $sagId) {
                             $label = json_encode($get) . ' sag_id ' . var_export($sagId, true);
-                            self::assertSame(self::pageOrderId($get, $sagId), \OrderGetWriteRightFixture\orderGetLinkOrderId($get), $label);
+                            self::assertSame(self::moveOrder(self::pageRawOrderId($get, $sagId)), \OrderGetWriteRightFixture\orderGetLinkOrderId($get), $label);
                         }
                     }
                 }
@@ -264,33 +296,98 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         }
 
         /**
+         * The page's customer move, lifted from debitor/ordre.php (from orderGetPositiveInt($id) to the last felt update) and run
+         * with the fixture's database. Returns the statements it sent to db_modify().
+         *
+         * @param mixed $id The page's raw $id.
+         * @param mixed $konto_id The page's raw $konto_id.
+         * @param array<string, string> $values Page variables the update writes.
+         * @return array<int, string>
+         */
+        private static function runMove($id, $konto_id, ?string $permission_level, string $method, array $values = array()): array
+        {
+            self::loadHelper();
+            $src = self::source(self::ORDRE);
+            $load = "require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n\t\t\$moveOrderId = orderGetPositiveInt(\$id);\n";
+            $at = strpos($src, $load);
+            self::assertNotFalse($at, 'the move no longer loads the helper and reads the order id with orderGetPositiveInt()');
+            $start = $at + strpos($load, '$moveOrderId');
+            $last = "if (\$felt_5) db_modify(\"update ordrer set felt_5='\$felt_5' where id = '\$moveOrderId'\", __FILE__ . \" linje \" . __LINE__);\n\t\t}\n";
+            $end = strpos($src, $last, $start);
+            self::assertNotFalse($end, 'the move no longer ends with the felt_5 update on $moveOrderId');
+            $code = substr($src, $start, $end + strlen($last) - $start);
+            Rec::$writes = array();
+            $run = function () use ($code, $id, $konto_id, $permission_level, $method, $values): void {
+                $kontonr = $kundeordnr = $firmanavn = $addr1 = $addr2 = $postnr = $bynavn = $land = $kontakt = '';
+                $lev_navn = $lev_addr1 = $lev_addr2 = $lev_postnr = $lev_bynavn = $lev_email = $lev_land = $lev_kontakt = '';
+                $vis_lev_addr = $betalingsdage = $betalingsbet = $cvrnr = $ean = $momssats = $institution = $email = '';
+                $mail_fakt = $phone = $udskriv_til = $notes = $tidspkt = $pbs = $afd = '';
+                $felt_1 = $felt_2 = $felt_3 = $felt_4 = $felt_5 = '';
+                extract($values);
+                $_SERVER['REQUEST_METHOD'] = $method;
+                eval("namespace OrderGetWriteRightFixture;\n" . $code);
+            };
+            try {
+                $run();
+            } finally {
+                unset($_SERVER['REQUEST_METHOD']);
+            }
+            return Rec::$writes;
+        }
+
+        /**
          * The customer move runs only for a request the gate admitted for write, so a GET admitted for read cannot move the
-         * order even if it changed between the gate's lookup and the move.
+         * order even if it changed between the gate's lookup and the move. Its SQL uses the whole numbers and escapes the
+         * customer card values read raw.
          */
         public function testTheMoveOnlyRunsForARequestAdmittedForWrite(): void
         {
-            $src = self::source(self::ORDRE);
-            $admitted = strpos($src, '$customerMoveAdmitted = (isset($permission_level) && $permission_level === \'write\')');
-            $move = strpos($src, "if (\$konto_id && \$r['konto_id'] != \$konto_id && \$customerMoveAdmitted) {");
-            $update = strpos($src, "\$qtxt = \"update ordrer set konto_id='\$konto_id'");
-            self::assertNotFalse($admitted);
-            self::assertNotFalse($move, 'the move must depend on the admitted flag');
-            self::assertNotFalse($update);
-            self::assertLessThan($move, $admitted);
-            self::assertLessThan($update, $move);
-            $end = strpos($src, "\n", $move);
-            $code = substr($src, $admitted, $end - $admitted) . ' return true; } return false;';
-            $run = function ($permission_level, string $method, $stored, $konto_id) use ($code): bool {
-                $_SERVER['REQUEST_METHOD'] = $method;
-                $r = array('konto_id' => $stored);
-                return eval($code);
-            };
-            self::assertFalse($run(null, 'GET', '5', '3'), 'admitted for read: no move, even when the stored customer now differs');
-            self::assertFalse($run('read', 'GET', '5', '3'));
-            self::assertTrue($run('write', 'GET', '2', '3'), 'admitted for write: the move runs as before');
-            self::assertTrue($run(null, 'POST', '2', '3'), 'a POST was checked for write by the gate');
-            self::assertFalse($run('write', 'GET', '3', '3'), 'same customer: nothing to move');
-            unset($_SERVER['REQUEST_METHOD']);
+            Rec::$orders = array(7001 => array('konto_id' => '5', 'kundeordnr' => ''));
+            self::assertSame(array(), self::runMove('7001', '3', null, 'GET'), 'admitted for read: no move, even when the stored customer now differs');
+            self::assertSame(array(), self::runMove('7001', '3', 'read', 'GET'));
+            $raw = array('kontonr' => "K'1", 'phone' => "O'Hara", 'betalingsbet' => "Net'to", 'mail_fakt' => "o'n", 'pbs' => "B'S", 'betalingsdage' => "8'");
+            $w = self::runMove('7001', '3', 'write', 'GET', $raw);
+            self::assertCount(1, $w, 'admitted for write: the move runs as before');
+            self::assertStringStartsWith("update ordrer set konto_id='3',kontonr='K''1',kundeordnr=''", $w[0]);
+            self::assertStringEndsWith("where id='7001'", $w[0]);
+            $escaped = array("phone='O''Hara'", "betalingsbet='Net''to'", "mail_fakt='o''n'", "pbs='B''S'", "betalingsdage='8'''");
+            foreach ($escaped as $part) {
+                self::assertStringContainsString($part, $w[0]);
+            }
+            self::assertCount(1, self::runMove('7001', '3', null, 'POST'), 'a POST was checked for write by the gate');
+            self::assertSame(array(), self::runMove('7001', '5', 'write', 'GET'), 'same customer: nothing to move');
+            // Codex round 13: '+7001' and ' 7001' name the same order as '7001', and the SQL gets the plain number.
+            $w = self::runMove('+7001', '+3', 'write', 'GET', array('felt_1' => 'x'));
+            self::assertCount(2, $w);
+            self::assertStringStartsWith("update ordrer set konto_id='3',", $w[0]);
+            self::assertStringEndsWith("where id='7001'", $w[0]);
+            self::assertSame("update ordrer set felt_1='x' where id = '7001'", $w[1]);
+            self::assertCount(1, self::runMove(' 7001', '3', 'write', 'GET'));
+            self::assertSame(array(), self::runMove('7001.0', '3', 'write', 'GET'), 'no order: nothing to move');
+            self::assertSame(array(), self::runMove('7001', '3.0', 'write', 'GET'), 'not a whole customer id: nothing to move');
+            self::assertSame(array(), self::runMove('9999', '3', 'write', 'GET'), 'no such order: nothing to move');
+        }
+
+        /**
+         * Codex round 13: the gate's check and the page's move must agree for every form of the ids. A full-rights GET without
+         * fokus is let through for write exactly when orderGetMovesCustomer() says the order moves, so the move must happen
+         * exactly then, and never otherwise. The page only reaches the move for an is_numeric() konto_id.
+         */
+        public function testTheGateCheckAndTheMoveAgree(): void
+        {
+            Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => 'KO-77'), 7002 => array('konto_id' => '5', 'kundeordnr' => ''));
+            $ids = array('7001', '+7001', ' 7001 ', '007001', '7002', '7001.0', '-7001', '2147483648', '0x1B59', 'abc', '9999');
+            $kontos = array('2', '3', '5', '+3', ' 3', '03', '3.0', '-3', 'abc', '0');
+            foreach ($ids as $id) {
+                foreach ($kontos as $konto) {
+                    $get = array('id' => $id, 'konto_id' => $konto);
+                    $gate = self::moves($get);
+                    $moved = is_numeric($konto) && self::runMove(self::pageRawOrderId($get, null), $konto, $gate ? 'write' : null, 'GET') !== array();
+                    self::assertSame($gate, $moved, (string) json_encode($get));
+                }
+            }
+            self::assertTrue(self::moves(array('id' => '+7001', 'konto_id' => '3')), "'+7001' is order 7001: a move, so write");
+            self::assertFalse(self::moves(array('id' => '+7001', 'konto_id' => '2')), "'+7001' with its own customer stays a view link");
         }
 
         /** The permission lines read the request with ifset(), so the page loads std_func.php before them and before online.php. */

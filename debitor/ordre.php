@@ -214,6 +214,9 @@
 //                 That check runs in online.php's permission gate (Codex round 1), so a refusal comes before any output.
 //                 The move itself only runs for a request the gate let through for write (Codex round 3).
 // 20261201 CL/MMR MB-178 Codex round 12: the permission lines read the request with ifset(); std_func.php is included before them.
+// 20261201 CL/MMR MB-178 Codex round 13: the customer move reads the order and customer id with orderGetPositiveInt(), like the gate's
+//                 check, so a full-rights link with '+7001' moves the order as before; its SQL uses those numbers and escapes the
+//                 customer card values read raw (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr.
 @session_start();
 $s_id = session_id();
 
@@ -883,28 +886,35 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 	}
 
 	if ($id) {
-		$r = db_fetch_array(db_select("select konto_id from ordrer where id='$id'", __FILE__ . " linje " . __LINE__));
+		// MB-178 The move reads the order id and the customer id with orderGetPositiveInt(), like the permission gate's check,
+		// so both always agree on the order and on 'another customer', and only those whole numbers reach the SQL below.
+		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+		$moveOrderId = orderGetPositiveInt($id);
+		$moveKontoId = orderGetPositiveInt($konto_id);
+		$r = $moveOrderId ? db_fetch_array(db_select("select konto_id from ordrer where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__)) : false;
 		// MB-178 Only a request the permission gate let through for write moves the order (a POST, or a GET whose
 		// $permission_level became 'write' before or inside online.php). A GET let through for read, because the order already
 		// had this customer when the gate looked, never moves it, even if the order has changed since.
 		$customerMoveAdmitted = (isset($permission_level) && $permission_level === 'write')
 			|| ifset($_SERVER, 'REQUEST_METHOD') === 'POST';
-		if ($konto_id && $r['konto_id'] != $konto_id && $customerMoveAdmitted) {
-			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='$kontonr',kundeordnr='$kundeordnr',";
+		if ($moveKontoId && $r && (int) $r['konto_id'] !== $moveKontoId && $customerMoveAdmitted) {
+			// The customer card values read raw above (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr are
+			// escaped here; the other text values were escaped when read, and momssats (float) and afd (int) were cast above.
+			$qtxt = "update ordrer set konto_id='$moveKontoId',kontonr='" . db_escape_string((string) $kontonr) . "',kundeordnr='" . db_escape_string((string) $kundeordnr) . "',";
 			$qtxt .= "firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',bynavn='$bynavn',";
 			$qtxt .= "land='$land',kontakt='$kontakt',lev_navn='$lev_navn',lev_addr1='$lev_addr1',";
 			$qtxt .= "lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_email='$lev_email',lev_land='$lev_land',";
-			$qtxt .= "lev_kontakt='$lev_kontakt',vis_lev_addr='$vis_lev_addr',betalingsdage='$betalingsdage',";
-			$qtxt .= "betalingsbet='$betalingsbet',cvrnr='$cvrnr',ean='$ean',momssats='$momssats',";
-			$qtxt .= "institution='$institution',email='$email',mail_fakt='$mail_fakt',phone='$phone',";
-			$qtxt .= "udskriv_til='$udskriv_til',notes='$notes',tidspkt='$tidspkt',pbs='$pbs',afd='$afd',restordre='0' ";
-			$qtxt .= "where id='$id'";
+			$qtxt .= "lev_kontakt='$lev_kontakt',vis_lev_addr='$vis_lev_addr',betalingsdage='" . db_escape_string((string) $betalingsdage) . "',";
+			$qtxt .= "betalingsbet='" . db_escape_string((string) $betalingsbet) . "',cvrnr='$cvrnr',ean='$ean',momssats='$momssats',";
+			$qtxt .= "institution='$institution',email='$email',mail_fakt='" . db_escape_string((string) $mail_fakt) . "',phone='" . db_escape_string((string) $phone) . "',";
+			$qtxt .= "udskriv_til='$udskriv_til',notes='$notes',tidspkt='$tidspkt',pbs='" . db_escape_string((string) $pbs) . "',afd='$afd',restordre='0' ";
+			$qtxt .= "where id='$moveOrderId'";
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__); #20140112
-			if ($felt_1) db_modify("update ordrer set felt_1='$felt_1' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_2) db_modify("update ordrer set felt_2='$felt_2' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_3) db_modify("update ordrer set felt_3='$felt_3' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_4) db_modify("update ordrer set felt_4='$felt_4' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_5) db_modify("update ordrer set felt_5='$felt_5' where id = '$id'", __FILE__ . " linje " . __LINE__);
+			if ($felt_1) db_modify("update ordrer set felt_1='$felt_1' where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__);
+			if ($felt_2) db_modify("update ordrer set felt_2='$felt_2' where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__);
+			if ($felt_3) db_modify("update ordrer set felt_3='$felt_3' where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__);
+			if ($felt_4) db_modify("update ordrer set felt_4='$felt_4' where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__);
+			if ($felt_5) db_modify("update ordrer set felt_5='$felt_5' where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__);
 		}
 	}
 } elseif (strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['konto_id']) && $id) { # <- 2011.03.29
