@@ -200,6 +200,7 @@
 //                 forkontrolDifferenceAccount() requires kontotype D on the øre account only for a control difference; a ledger-only rounding posts on any existing account, as before MB-80.
 // 20261130 CL/MMR MB-80 (CodeRabbit): forkontrolVatAccounts() finds the VAT account of every VAT row before anything is written; bogfor_nu() refuses an order without one there, with the posting loop's message.
 // 20261201 CL/MMR MB-80 (review): the VAT account check before writing also covers a POS sale and a day-end batch, from a plan read for the check only.
+// 20261201 CL/MMR MB-80 (Codex round 14): the check updates the plan the posting uses, and the posting loop (POS too) takes the VAT accounts it found instead of looking them up again.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2649,7 +2650,8 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 /**
  * Finds the VAT account of every VAT row bogfor_nu() will post from the pre-flight's groups, before anything is
  * written: the line's own VAT account, else its revenue account's (findAccountVat()), as the posting loop does.
- * The found account is stored in the group, so the posting uses the same one.
+ * The found account is stored in the group and in 'foundVatAccounts' (per revenue account), so the posting uses the
+ * same one and does not look it up again after its first rows.
  *
  * @param array $postingControl forkontrolPosteringsdifference()'s result, updated in place.
  * @param int|string $id The order id(s), for the message.
@@ -2657,6 +2659,7 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
  */
 function forkontrolVatAccounts(array &$postingControl, $id)
 {
+	$postingControl['foundVatAccounts'] = array();
 	foreach ($postingControl['postingLines']['groups'] as $t => $projects) {
 		foreach ($projects as $p => $groups) {
 			foreach ($groups as $y => $group) {
@@ -2667,12 +2670,16 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 				if (!(($postedVat !== null) ? $postedVat != 0 : $group['linjemoms']) || $group['vat_account']) {
 					continue;
 				}
-				include_once(__DIR__ . '/stdFunc/findAccountVat.php');
-				$vatAccount = (int)findAccountVat($group['bogf_konto']);
-				if (!$vatAccount) {
-					return "Kontroller moms & momsopsætning: kontonr $group[bogf_konto] har ingen momskode, men ordre $id har en linje med moms";
+				$account = (string)$group['bogf_konto'];
+				if (!isset($postingControl['foundVatAccounts'][$account])) {
+					include_once(__DIR__ . '/stdFunc/findAccountVat.php');
+					$vatAccount = (int)findAccountVat($account);
+					if (!$vatAccount) {
+						return "Kontroller moms & momsopsætning: kontonr $group[bogf_konto] har ingen momskode, men ordre $id har en linje med moms";
+					}
+					$postingControl['foundVatAccounts'][$account] = $vatAccount;
 				}
-				$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'] = $vatAccount;
+				$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'] = $postingControl['foundVatAccounts'][$account];
 			}
 		}
 	}
@@ -2926,14 +2933,19 @@ function bogfor_nu($id, $kilde) {
 	}
 	# MB-80 (CodeRabbit): every VAT row's account is found before anything is written, so an order with VAT on an
 	# account without a VAT code is refused here and not after its first rows (a net-0 group now posts its VAT too).
-	# A POS sale or day-end batch has no pre-flight plan, so the same groups are read for the check only; the POS
-	# posting loop reads them again and finds the same accounts (MB-80 review)
-	$vatAccountPlan = $postingControl;
-	if ($vatAccountPlan === NULL) {
+	# The plan the posting uses is checked in place (Codex round 14). A POS sale or day-end batch has no pre-flight plan,
+	# so the same groups are read for the check only; the POS posting loop reads its groups itself as before and takes
+	# the accounts found here ($foundVatAccounts), so no account is looked up after the first row (MB-80 review)
+	if ($postingControl !== NULL) {
+		$vatAccountError = forkontrolVatAccounts($postingControl, $id);
+		$foundVatAccounts = $postingControl['foundVatAccounts'];
+	} else {
 		$vatAccountPlan = forkontrolPosteringsdifference($id, $sum, $valutakurs, $moms);
 		$vatAccountPlan['vatAllocations'] = NULL;
+		$vatAccountError = forkontrolVatAccounts($vatAccountPlan, $id);
+		$foundVatAccounts = $vatAccountPlan['foundVatAccounts'];
 	}
-	if ($vatAccountError = forkontrolVatAccounts($vatAccountPlan, $id)) {
+	if ($vatAccountError) {
 		return ($vatAccountError);
 	}
 	if ($konto_id && $kontonr) {
@@ -3333,6 +3345,9 @@ function bogfor_nu($id, $kilde) {
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
 					if (($postedVat[$y] !== null) ? $postedVat[$y] != 0 : $linjemoms[$y]) {
+						if (!$vat_account[$y] && isset($foundVatAccounts[(string)$bogf_konto[$y]])) {
+							$vat_account[$y] = $foundVatAccounts[(string)$bogf_konto[$y]]; # MB-80: found before the first row
+						}
 						if (!$vat_account[$y]) {
 							include_once(__DIR__ . '/stdFunc/findAccountVat.php');
 							$vat_account[$y] = findAccountVat($bogf_konto[$y]);

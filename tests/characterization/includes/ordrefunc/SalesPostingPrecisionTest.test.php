@@ -29,6 +29,7 @@
 // 20261130 CL/MMR MB-80 (Codex round 11): 50 lines billed at 0% do not let a real VAT difference into the allocation.
 // 20261130 CL/MMR MB-80 (Codex round 12): nor do 50 fully billed lines at VAT rate 0 (read as '0.000'); the 0.25 difference goes to the currency account.
 // 20261201 CL/MMR MB-80 (Saul/CodeRabbit): a POS sale and a day-end batch with a VAT-only group on an account without a VAT code are refused before any ledger row.
+// 20261201 CL/MMR MB-80 (Codex round 14): the VAT account found before writing is the one posted, also when the setup changes at the first ledger row (direct invoice and POS).
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1204,6 +1205,77 @@ final class SalesPostingPrecisionTest extends TestCase
     {
         $id = $this->createPosSale([self::line(self::REVENUE, self::VAT25, 25, 100)], 100, 25);
         $result = $this->postPosDirectly((string)$id);
+        $this->assertSame('OK', (string)$result['out']['bogfor']);
+        $rows = CharacterizationEnv::rows(
+            self::$tenant,
+            "SELECT kontonr, to_char(debet, 'FM999999990.00') AS debet, to_char(kredit, 'FM999999990.00') AS kredit
+             FROM transaktioner WHERE ordre_id = $1 ORDER BY id",
+            [$id]
+        );
+        $this->assertSame(
+            [['58200', '125.00', '0.00'], [self::REVENUE, '0.00', '100.00'], [(string)self::VAT25, '0.00', '25.00']],
+            array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit']], $rows)
+        );
+    }
+
+    /**
+     * Runs $fn while a trigger clears the VAT code of $account at the first ledger row (BEFORE INSERT on
+     * transaktioner), so the VAT setup changes between the check before writing and the posting loop.
+     * The account's VAT code is set to $vatCode first and restored afterwards.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function withVatCodeClearedAtTheFirstRow(string $account, string $vatCode, callable $fn)
+    {
+        $t = self::$tenant;
+        $before = CharacterizationEnv::one($t, 'SELECT moms FROM kontoplan WHERE kontonr = $1 AND regnskabsaar = $2', [$account, self::$regnaar]);
+        $this->assertIsArray($before);
+        CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$vatCode, $account, self::$regnaar]);
+        pg_query($t, "CREATE OR REPLACE FUNCTION mb80_clear_vat_code() RETURNS trigger AS $$
+            BEGIN UPDATE kontoplan SET moms = '' WHERE kontonr = " . (int)$account . "; RETURN NEW; END $$ LANGUAGE plpgsql");
+        pg_query($t, 'CREATE TRIGGER mb80_clear_vat_code BEFORE INSERT ON transaktioner FOR EACH ROW EXECUTE FUNCTION mb80_clear_vat_code()');
+        try {
+            return $fn();
+        } finally {
+            pg_query($t, 'DROP TRIGGER IF EXISTS mb80_clear_vat_code ON transaktioner');
+            pg_query($t, 'DROP FUNCTION IF EXISTS mb80_clear_vat_code()');
+            CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$before['moms'], $account, self::$regnaar]);
+        }
+    }
+
+    /**
+     * Codex round 14: a line without a VAT account on 1010 (VAT code S1 -> 7680), posted directly (the REST send).
+     * The VAT code is cleared at the first ledger row; the posting uses the account found before writing (7680)
+     * and is complete. When it looked the account up again in the loop, the debtor and revenue rows and the open
+     * item were left and the posting was refused.
+     */
+    public function test_direct_posting_uses_the_vat_account_found_before_writing(): void
+    {
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, 0, 25, 100)], 100, 25);
+        CharacterizationEnv::rows(
+            self::$tenant,
+            "UPDATE ordrer SET status = 2, valutakurs = 100, fakturadate = ordredate, fakturanr = (90000 + id)::text WHERE id = $1",
+            [$id]
+        );
+        CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrelinjer SET leveret = antal, leveres = 0 WHERE ordre_id = $1', [$id]);
+        $result = $this->withVatCodeClearedAtTheFirstRow(self::REVENUE, 'S1', fn() => $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF));
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(1, $result['openItems']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '125.00', '0.00'],
+            [self::REVENUE, '0.00', '100.00'],
+            [(string)self::VAT25, '0.00', '25.00']
+        ), $result['rows']);
+    }
+
+    /** The same for a POS sale posted at the day-end count: cash 125 / revenue 100 / VAT 25 on 7680. */
+    public function test_pos_posting_uses_the_vat_account_found_before_writing(): void
+    {
+        $id = $this->createPosSale([self::line(self::REVENUE, 0, 25, 100)], 100, 25);
+        $result = $this->withVatCodeClearedAtTheFirstRow(self::REVENUE, 'S1', fn() => $this->postPosDirectly((string)$id));
         $this->assertSame('OK', (string)$result['out']['bogfor']);
         $rows = CharacterizationEnv::rows(
             self::$tenant,
