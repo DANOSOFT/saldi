@@ -84,19 +84,23 @@ final class PosDeliveryNoteNavigationTest extends CharacterizationTestCase
         return html_entity_decode($back->item(0)->getAttribute('href'), ENT_QUOTES, 'UTF-8');
     }
 
-    /** @return array<string, array{string, string, string}> */
+    /** @return array<string, array{string, string, string, bool}> */
     public static function routes(): array
     {
         return [
-            'POS sidebar' => ['S', 'PO', 'pos_ordre.php'],
-            'POS top menu' => ['T', 'PO', 'pos_ordre.php'],
-            'ordinary order sidebar' => ['S', 'DO', 'ordre.php'],
-            'ordinary order top menu' => ['T', 'DO', 'ordreliste.php'],
+            'POS sidebar' => ['S', 'PO', 'pos_ordre.php', false],
+            'POS top menu' => ['T', 'PO', 'pos_ordre.php', false],
+            'POS popup sidebar' => ['S', 'PO', 'pos_ordre.php', true],
+            'POS popup top menu' => ['T', 'PO', 'pos_ordre.php', true],
+            'POS invoice from ordinary order sidebar' => ['S', 'PO', 'ordre.php', false],
+            'POS invoice from ordinary order top menu' => ['T', 'PO', 'ordreliste.php', false],
+            'ordinary order sidebar' => ['S', 'DO', 'ordre.php', false],
+            'ordinary order top menu' => ['T', 'DO', 'ordreliste.php', false],
         ];
     }
 
     #[DataProvider('routes')]
-    public function testDeliveryNoteReturnsToItsEnvironment(string $menu, string $art, string $expectedPage): void
+    public function testPrintReturnsToItsEnvironment(string $menu, string $art, string $expectedPage, bool $popup): void
     {
         self::rows("UPDATE grupper SET box3=$1 WHERE art='USET'", [$menu]);
         $customer = self::$fx->debtor(['betalingsbet' => 'Kontant']);
@@ -104,19 +108,24 @@ final class PosDeliveryNoteNavigationTest extends CharacterizationTestCase
         $sale = self::$fx->order($customer, [['item' => $item]], ['art' => $art, 'status' => 3, 'betalingsbet' => 'Kontant']);
         self::rows("UPDATE ordrer SET fakturanr='9001',fakturadate=CURRENT_DATE,tidspkt='12:00',felt_5='1',udskriv_til='PDF' WHERE id=$1", [$sale['id']]);
         self::rows('UPDATE ordrelinjer SET leveret=antal WHERE ordre_id=$1', [$sale['id']]);
-        $query = ['id' => $sale['id'], 'valg' => 1, 'formular' => 3];
-        if ($art === 'PO') {
-            $html = $this->page('debitor/pos_ordre.php', ['id' => $sale['id'], 'kasse' => 1]);
+        $fromCheckout = $expectedPage === 'pos_ordre.php';
+        $query = ['id' => $sale['id'], 'formular' => $art === 'PO' ? 2 : 3];
+        $posContext = ['kasse' => '1'];
+        if ($popup) {
+            $posContext += ['popup' => '1', 'returside' => 'ordreliste.php?valg=solgte&side=2'];
+        }
+        if ($fromCheckout) {
+            $html = $this->page('debitor/pos_ordre.php', ['id' => $sale['id']] + $posContext);
             $links = $this->document($html)->query('//a[input[@value="Følgeseddel"]]');
             self::assertSame(1, $links->length, 'the completed sale must offer its delivery note');
             parse_str((string)parse_url($links->item(0)->getAttribute('href'), PHP_URL_QUERY), $query);
+            $selection = $this->page('debitor/udskriftsvalg.php', $query);
+            $printUrl = $this->redirect($selection);
+            parse_str((string)parse_url($printUrl, PHP_URL_QUERY), $query);
         }
-        $selection = $this->page('debitor/udskriftsvalg.php', $query);
-        $printUrl = $this->redirect($selection);
-        parse_str((string)parse_url($printUrl, PHP_URL_QUERY), $query);
         $print = $this->page('debitor/formularprint.php', $query);
         $viewerUrl = $this->redirect($print);
-        self::assertStringContainsString('includes/udskriv.php', $viewerUrl, 'Følgeseddel must open the generated document');
+        self::assertStringContainsString('includes/udskriv.php', $viewerUrl, 'printing must open the generated document');
         parse_str((string)parse_url($viewerUrl, PHP_URL_QUERY), $query);
         self::assertSame($art, $query['art'] ?? null, 'the print handoff must retain the order type');
         $target = $this->backTarget($query);
@@ -126,8 +135,11 @@ final class PosDeliveryNoteNavigationTest extends CharacterizationTestCase
         }
         parse_str((string)parse_url($target, PHP_URL_QUERY), $backQuery);
         self::assertSame($sale['id'], (int)($backQuery['id'] ?? 0), 'return to the same sale');
-        if ($art !== 'PO') {
+        if (!$fromCheckout) {
             return;
+        }
+        foreach ($posContext as $key => $value) {
+            self::assertSame($value, $backQuery[$key] ?? null, 'preserve checkout context: ' . $key);
         }
         $returned = $this->page('debitor/pos_ordre.php', $backQuery);
         self::assertSame(
@@ -137,8 +149,10 @@ final class PosDeliveryNoteNavigationTest extends CharacterizationTestCase
         );
         self::assertSame(3, (int)self::rows('SELECT status FROM ordrer WHERE id=$1', [$sale['id']])[0]['status']);
 
+        $listQuery = $query;
+        unset($listQuery['returside']);
         foreach ([['returside' => '../debitor/ordreliste.php'], ['bulk' => 1], ['locat' => 'ordreliste.php']] as $context) {
-            $target = $this->backTarget($context + $query);
+            $target = $this->backTarget($context + $listQuery);
             self::assertSame(
                 'ordreliste.php',
                 basename((string)parse_url($target, PHP_URL_PATH)),
@@ -158,7 +172,7 @@ final class PosDeliveryNoteNavigationTest extends CharacterizationTestCase
         self::assertSame(
             'pos_ordre.php',
             basename((string)parse_url($target, PHP_URL_PATH)),
-            'the database order type must also give the POS fallback'
+            'the explicit POS return must work without the art parameter'
         );
     }
 }

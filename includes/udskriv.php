@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/udskriv.php --- ver 5.1.1 --- 2026-11-27---
+// --- includes/udskriv.php --- ver 5.1.1 --- 2026-12-01---
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -62,6 +62,7 @@
 // 20261120 CDX/NTR Prepare non-A4 backgrounds as real PDFs and rebuild invalid cached copies.
 // 20261120 CDX/NTR Extract background preparation into a directly testable helper.
 // 20261127 CDX/NTR Return single POS delivery-note PDFs to the same checkout sale in both menu layouts.
+// 20261201 CDX/NTR Use the checkout's explicit return URL for delivery notes.
 
 @session_start();
 $s_id=session_id();
@@ -153,10 +154,6 @@ if ($id && !$art) {
 	$art=$r['art'];
 } 
 if (!$art) $art='DO';
-
-if ($art == 'PO' && $id && $udskriv_til == 'PDF' && !$requestedReturside && !$bulk && !$locat) {
-	$returside = '../debitor/pos_ordre.php?id=' . (int)$id;
-}
 
 if ($valg=="tilbage" && !$bgr) {
 	if ((!$id && $art!='R') || $popup ) { # 20131210
