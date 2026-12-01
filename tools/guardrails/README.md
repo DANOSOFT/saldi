@@ -56,6 +56,11 @@ between the completed header and code or function PHPDoc remains allowed.
 Run the guardrail regression tests with `node --test tools/guardrails/tests/*.test.mjs`;
 the guardrails workflow runs the same tests before checking a pull request.
 
+`migrations` uses the same PHP command as `php-syntax` to tokenize source without
+executing it. It masks complete PHP comments while retaining SQL strings, and
+attributes helper calls to their full argument span so argument-only changes are
+checked too.
+
 The `whitespace` check allows blank separator lines, including spaces or tabs used
 to indent new lines. Existing blank-line indentation may change alongside content
 edits in the same diff hunk. Hunks that only rewrite trailing whitespace on
