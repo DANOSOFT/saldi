@@ -214,13 +214,14 @@
 //                 That check runs in online.php's permission gate (Codex round 1), so a refusal comes before any output.
 //                 The move itself only runs for a request the gate let through for write (Codex round 3).
 // 20261201 CL/MMR MB-178 Codex round 12: the permission lines read the request with ifset(); std_func.php is included before them.
-// 20261201 CL/MMR MB-178 Codex round 13: the customer move reads the order and customer id with orderGetPositiveInt(), like the gate's
-//                 check, so a full-rights link with '+7001' moves the order as before; its SQL uses those numbers and escapes the
-//                 customer card values read raw (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr.
-// 20261201 CL/MMR MB-178 Codex round 14: the block reads both ids with orderGetPositiveInt() before its first SQL (also the customer
-//                 and afd lookups), the lev_ branch does the same (its update used the raw id unquoted), brugernavn is escaped,
-//                 the debtor-card redirect prints only those numbers and an encoded fokus, and the permission lines and the
-//                 block's key reads use ifset().
+// 20261201 CL/MMR MB-178 Codex round 13: the customer move reads the order and customer id with orderGetPositiveInt(), like the gate's check.
+//                 So a full-rights link with '+7001' moves the order as before.
+//                 The move's SQL uses those numbers and escapes the customer card values read raw (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr.
+// 20261201 CL/MMR MB-178 Codex round 14: the customer block reads both ids with orderGetPositiveInt() before its first SQL, also for the customer and afd lookups.
+//                 The lev_ branch does the same, as its update used the raw order id unquoted.
+//                 The user lookup escapes brugernavn, and the debtor-card redirect prints only the whole-number ids and an encoded fokus.
+//                 The permission lines and the block's key reads use ifset().
+// 20261201 CL/MMR MB-178 Codex round 15: the block reads konto_id and the order row's konto_id and ansat_id with ifset().
 @session_start();
 $s_id = session_id();
 
@@ -768,7 +769,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 	// MB-178 The customer id and the order id are read as whole numbers with orderGetPositiveInt() before any SQL in this block,
 	// the same way as the permission gate's check, so the gate and the move always agree and only those numbers reach the SQL.
 	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
-	$konto_id = orderGetPositiveInt($_GET['konto_id']);
+	$konto_id = orderGetPositiveInt(ifset($_GET, 'konto_id'));
 	$moveOrderId = orderGetPositiveInt($id);
 	$q = db_select("select * from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__);
 	if ($r = db_fetch_array($q)) {
@@ -841,7 +842,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 	$qtxt = "select id,ansat_id from brugere where brugernavn = '" . db_escape_string((string) $brugernavn) . "'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 	if ($r && ifset($r, 'ansat_id')) {
-		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . (int) $r['ansat_id'] . "'", __FILE__ . " linje " . __LINE__));
+		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . (int) ifset($r, 'ansat_id') . "'", __FILE__ . " linje " . __LINE__));
 		if ($r2) {
 			$current_user_navn = $r2['navn'];
 			$current_user_afd = $r2['afd'];
@@ -906,7 +907,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 		// had this customer when the gate looked, never moves it, even if the order has changed since.
 		$customerMoveAdmitted = (isset($permission_level) && $permission_level === 'write')
 			|| ifset($_SERVER, 'REQUEST_METHOD') === 'POST';
-		if ($konto_id && $r && (int) $r['konto_id'] !== $konto_id && $customerMoveAdmitted) {
+		if ($konto_id && $r && (int) ifset($r, 'konto_id') !== $konto_id && $customerMoveAdmitted) {
 			// The customer card values read raw above (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr are
 			// escaped here; the other text values were escaped when read, and momssats (float) and afd (int) were cast above.
 			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='" . db_escape_string((string) $kontonr) . "',kundeordnr='" . db_escape_string((string) $kundeordnr) . "',";
@@ -929,7 +930,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 } elseif (strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['konto_id']) && $id) { # <- 2011.03.29
 	// MB-178 As in the block above: the ids reach the SQL only as whole numbers (the update used the raw order id unquoted).
 	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
-	$konto_id = orderGetPositiveInt($_GET['konto_id']);
+	$konto_id = orderGetPositiveInt(ifset($_GET, 'konto_id'));
 	$levOrderId = orderGetPositiveInt($id);
 	$q = db_select("select * from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__);
 	if ($levOrderId && ($r = db_fetch_array($q))) {

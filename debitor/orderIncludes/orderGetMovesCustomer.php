@@ -27,8 +27,9 @@
 //                 The page asks online.php's permission gate for write when it does.
 //                 Codex round 2: only the order the page itself resolves (kundeordnr, else id, else ordre_id) is compared.
 // 20261201 CL/MMR MB-178 Codex round 10: request values are read with ifset(); the docblock names the page's blocks, not line numbers.
-// 20261201 CL/MMR MB-178 Codex round 13: orderGetPositiveInt() reads an order or customer id as a whole number the way PostgreSQL does
-//                 (spaces, a plus sign, leading zeros); debitor/ordre.php's customer move uses it too, so the gate and the move agree.
+// 20261201 CL/MMR MB-178 Codex round 13: orderGetPositiveInt() reads an order or customer id as a whole number the way PostgreSQL does (spaces, a plus sign, leading zeros).
+//                 debitor/ordre.php's customer move uses it too, so the gate and the move agree.
+// 20261201 CL/MMR MB-178 Codex round 15: the query rows are read with ifset().
 
 /**
  * An order or customer id from a request or the database as a whole number, read the way PostgreSQL reads it for an integer
@@ -49,7 +50,7 @@ function orderGetPositiveInt($value): int
 	if (!is_string($value) || !preg_match('/^\s*\+?0*([1-9][0-9]{0,9})\s*$/', $value, $m)) {
 		return 0;
 	}
-	$number = (int) $m[1];
+	$number = (int) ifset($m, 1, 0);
 	return $number <= 2147483647 ? $number : 0;
 }
 
@@ -76,7 +77,7 @@ function orderGetLinkOrderId(array $get): int
 		}
 		$qtxt = "select max(id) as id from ordrer where kundeordnr = '" . db_escape_string((string) $kundeordnr) . "'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		$id = $r ? $r['id'] : null;
+		$id = ifset($r, 'id');
 	}
 	if (!$id) {
 		$id = ifset($get, 'ordre_id') ?: null;
@@ -112,5 +113,5 @@ function orderGetMovesCustomer(array $get): bool
 	}
 	$r = db_fetch_array(db_select("select konto_id from ordrer where id = '$orderId'", __FILE__ . " linje " . __LINE__));
 	// The same comparison as the move in debitor/ordre.php, so both agree on «another customer».
-	return $r && (int) $r['konto_id'] !== $kontoId;
+	return $r && (int) ifset($r, 'konto_id') !== $kontoId;
 }

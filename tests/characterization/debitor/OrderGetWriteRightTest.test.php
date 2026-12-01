@@ -5,10 +5,11 @@
 //                 The customer move (konto_id without fokus) is decided by orderGetMovesCustomer() inside online.php's gate (Codex round 1).
 //                 Codex round 2: the helper must find the same order as the page, which the test checks against the page's own id lines.
 //                 Codex round 3: the move only runs when the gate let the request through for write; only the page's two expected warnings are ignored.
-// 20261201 CL/MMR MB-178 Codex round 13: the helper is checked against a fixed table of what the move uses for each raw id (not its own
-//                 rule), and the gate's check and the page's move are run side by side for every id form: they always agree.
-// 20261201 CL/MMR MB-178 Codex round 14: the block reads both ids before its first SQL; its customer and afd lookups, the user lookup
-//                 and the lev_ branch are run with the fixture database.
+// 20261201 CL/MMR MB-178 Codex round 13: the helper is checked against a fixed table of what the move uses for each raw id, not against its own rule.
+//                 The gate's check and the page's move are run side by side for every id form, and they always agree.
+// 20261201 CL/MMR MB-178 Codex round 14: the page's block reads both ids before its first SQL.
+//                 Its customer and afd lookups, the user lookup and the lev_ branch are run with the fixture database.
+// 20261201 CL/MMR MB-178 Codex round 15: the lifted id lines read konto_id with ifset().
 
 declare(strict_types=1);
 
@@ -314,7 +315,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         }
 
         /** The two lines at the top of the customer block that read both ids as whole numbers, before any SQL there. */
-        private const READ_IDS = "\t\$konto_id = orderGetPositiveInt(\$_GET['konto_id']);\n\t\$moveOrderId = orderGetPositiveInt(\$id);\n";
+        private const READ_IDS = "\t\$konto_id = orderGetPositiveInt(ifset(\$_GET, 'konto_id'));\n\t\$moveOrderId = orderGetPositiveInt(\$id);\n";
 
         /**
          * The page's customer move, lifted from debitor/ordre.php (the two id lines at the top of the block, then the move from
@@ -381,7 +382,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             $user = self::lift("\t\$qtxt = \"select id,ansat_id from brugere where brugernavn = '\"", "\$r = db_fetch_array(db_select(\$qtxt, __FILE__ . \" linje \" . __LINE__));\n");
             self::assertSame(array("select id,ansat_id from brugere where brugernavn = 'o''neil'"), $run($user, array('brugernavn' => "o'neil")));
             // The lev_ branch (fokus starting with lev_): its update named the order by the raw id, unquoted.
-            $levIds = "\t\$konto_id = orderGetPositiveInt(\$_GET['konto_id']);\n\t\$levOrderId = orderGetPositiveInt(\$id);\n";
+            $levIds = "\t\$konto_id = orderGetPositiveInt(ifset(\$_GET, 'konto_id'));\n\t\$levOrderId = orderGetPositiveInt(\$id);\n";
             self::assertStringContainsString("\trequire_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';\n" . $levIds, self::source(self::ORDRE));
             $lev = self::lift($levIds, "where id = '\$levOrderId'\", __FILE__ . \" linje \" . __LINE__);\n\t}\n");
             Rec::$customers = array(3 => array('firmanavn' => "Kunde's", 'addr1' => 'Vej 1', 'addr2' => '', 'postnr' => '1000', 'bynavn' => 'By', 'kontakt' => '', 'land' => 'DK'));
