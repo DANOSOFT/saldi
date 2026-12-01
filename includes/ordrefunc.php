@@ -191,6 +191,7 @@
 // 20261201 CL/MMR SST-1008 The missing-purchase-account alert writes «ø» as a JavaScript escape, so a LATIN9 (ISO-8859-1) page shows it (review).
 // 20261201 CL/MMR SST-1008 batchSalgCostAccountsError(): a malformed stock or purchase account (e.g. «1100.5») stops the invoice like a missing one (Codex).
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
+// 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00001100» like the database does, and «abc» is called invalid, not missing (Codex).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -1931,19 +1932,20 @@ function momsupdat($id)
 ###########################################################
 /**
  * An item group account number (stored as text in grupper) as the integer the cost lines are written with.
- * Only a whole positive number in the range of ordrelinjer.bogf_konto counts: a cast would turn «1100.5» or «1100x»
- * into account 1100 and post the cost on an account nobody chose, where the database used to reject the value.
+ * The whole value must be a positive whole number in the range of ordrelinjer.bogf_konto, written the ways the
+ * database accepts it too («1100», «+1100», «00001100»). A cast would turn «1100.5» or «1100x» into account 1100
+ * and post the cost on an account nobody chose, where the database used to reject the value.
  *
  * @param mixed $account The stored value (VG box2 or box3).
- * @return int|null The account number, or null when the value is empty, malformed, zero or out of range.
+ * @return int|null The account number, or null when the value is empty, zero, malformed or out of range.
  */
 function batchSalgAccountNumber($account)
 {
-	$account = trim((string) $account);
-	if (!preg_match('/^[0-9]{1,10}$/', $account) || (int) $account < 1 || (int) $account > 2147483647) {
+	if (!preg_match('/^\+?0*([0-9]{1,10})$/', trim((string) $account), $digits)) {
 		return null;
 	}
-	return (int) $account;
+	$number = (int) $digits[1];
+	return ($number >= 1 && $number <= 2147483647) ? $number : null;
 }
 ###########################################################
 /**
@@ -1960,7 +1962,8 @@ function batchSalgCostAccountsError($gruppe, $stockAccount, $purchaseAccount)
 	$gruppe = (int) $gruppe;
 	if (batchSalgAccountNumber($purchaseAccount) === null) {
 		// Without a purchase account only one side of the cost transfer could be posted.
-		$empty = trim((string) $purchaseAccount) === '' || (int) $purchaseAccount === 0;
+		// Missing = empty or a plain zero; anything else that is not an account number («abc», «0.5», «1100.5») is invalid.
+		$empty = (bool) preg_match('/^([+-]?0+)?$/', trim((string) $purchaseAccount));
 		return batchSalgStopInvoice($empty ? "Varegruppe $gruppe mangler kontonummer for varekøb" : "Varegruppe $gruppe har et ugyldigt kontonummer for varekøb");
 	}
 	if (batchSalgAccountNumber($stockAccount) === null) {

@@ -22,6 +22,7 @@
 //                 The webservice stop leaves no open transaction, and the page alert escapes «ø» for LATIN9 pages (review).
 // 20261201 CL/MMR SST-1008 A malformed stock or purchase account stops the invoice for batch items and stock items without batches (Codex).
 //                 A stock item without batches still moves its cost; costRows() documents its integer keys and full rows.
+// 20261201 CL/MMR SST-1008 «+1100» and «00001100» still post (page and webservice); «abc» and «0.5» are invalid, not missing (Codex).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -401,6 +402,9 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
             'batch item, stock account 1050.5' => [['box2' => "box2 || '.5'"], 'har et ugyldigt kontonummer for varelager'],
             'stock item without batch, purchase account 1100.5' => [['box9' => "''", 'box3' => "box3 || '.5'"], 'har et ugyldigt kontonummer for varekøb'],
             'stock item without batch, stock account 1050.5' => [['box9' => "''", 'box2' => "box2 || '.5'"], 'har et ugyldigt kontonummer for varelager'],
+            'batch item, purchase account abc' => [['box3' => "'abc'"], 'har et ugyldigt kontonummer for varekøb'],
+            'stock item without batch, purchase account 0.5' => [['box9' => "''", 'box3' => "'0.5'"], 'har et ugyldigt kontonummer for varekøb'],
+            'stock item without batch, purchase account 0' => [['box9' => "''", 'box3' => "'0'"], 'mangler kontonummer for varekøb'],
         ];
     }
 
@@ -437,5 +441,31 @@ final class BatchCostTransferWithoutAutoStockTest extends CharacterizationTestCa
         $rows = self::costRows($sale['id'], $item);
         $this->assertCostMoved($rows, $item, 200.0, 'stock item without batch');
         $this->assertSame(['Lager', 'Lager'], array_column($rows, 'projekt'), "under the sale line's project");
+    }
+
+    /** @return array<string, array{0: string, 1: string}> The SQL expression for box3 and the runner scenario. */
+    public static function acceptedAccountForms(): array
+    {
+        return [
+            '+1100 in a page' => ["'+' || box3", 'invoice'],
+            '+1100 as a webservice' => ["'+' || box3", 'invoice-webservice'],
+            '00001100 in a page' => ["'0000' || box3", 'invoice'],
+            '00001100 as a webservice' => ["'0000' || box3", 'invoice-webservice'],
+        ];
+    }
+
+    /** An account stored with a plus sign or leading zeros is the same account to the database, and the base posted it; so does the fix. */
+    #[DataProvider('acceptedAccountForms')]
+    public function test_a_signed_or_zero_padded_account_still_posts_on_that_account(string $box3, string $scenario): void
+    {
+        $item = $this->batchItem(50.00);
+        self::rows("UPDATE grupper SET box9 = '', box3 = $box3 WHERE art = 'VG' AND kodenr::text = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
+        $this->receive($item);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 4]]);
+
+        $out = $this->runChildJson('run_order_invoice.php', [$scenario, $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $this->assertCostMoved(self::costRows($sale['id'], $item), $item, 200.0, "box3 = $box3 ($scenario)");
     }
 }
