@@ -10,6 +10,7 @@
 // 20261119 CL/MMR SST-1041 Review (CodeRabbit): the pick sends the supplier row id (vare_lev_id), not the number.
 // 20261119 CL/MMR SST-1041 Codex review round: the write check and the vare_id branch read the order id the same way; a non-numeric id is refused.
 // 20261130 CL/MMR MB-178 An item pick on an existing order needs write as well.
+// 20261201 CL/MMR MB-178 Codex round 18: the lifted code runs with the real ifset() from includes/std_func.php instead of a stub.
 namespace CreditorOrderItemPickFixture {
 
     final class Rec
@@ -66,18 +67,15 @@ namespace CreditorOrderItemPickFixture {
         $parts = explode('|', (string)$key, 2);
         return $parts[1] ?? $parts[0];
     }
-
-    /** Same contract as includes/std_func.php ifset() for the array cases the lifted code uses. */
-    function ifset($arrayOrVar, $key = null, $default = null)
-    {
-        return is_array($arrayOrVar) && array_key_exists($key, $arrayOrVar) ? $arrayOrVar[$key] : $default;
-    }
 }
 
 namespace Saldi\Tests\CreditorOrderItemPick {
 
     use CreditorOrderItemPickFixture\Rec;
     use PHPUnit\Framework\TestCase;
+
+    // The lifted code calls the real ifset() (doc/ai/convention_ifset.md: require it, never stub it).
+    require_once __DIR__ . '/../../../includes/std_func.php';
 
     final class CreditorOrderItemPickSupplierTest extends TestCase
     {
@@ -101,7 +99,7 @@ namespace Saldi\Tests\CreditorOrderItemPick {
             $end = strpos($src, $before, $at);
             self::assertNotFalse($end, "the block no longer reaches \"$before\"");
             $block = substr($src, $at, $end - $at);
-            foreach (array('db_select', 'db_fetch_array', 'db_escape_string', 'transaktion', 'noSupplierForItemAlert', 'findtekst', 'ifset') as $fn) {
+            foreach (array('db_select', 'db_fetch_array', 'db_escape_string', 'transaktion', 'noSupplierForItemAlert', 'findtekst') as $fn) {
                 $block = preg_replace('/(?<![\w\\\\>$])(?<!function )' . $fn . '\(/', '\\' . self::FIXTURE . '\\' . $fn . '(', $block);
             }
             return $block;
