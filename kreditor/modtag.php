@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/modtag.php --- ver 5.1.1 --- 2026.11.18 ---
+// --- kreditor/modtag.php --- ver 5.1.1 --- 2026.12.02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -62,6 +62,8 @@
 //                 Where that name is missing and the online row cannot be read either, no stock log line is written and the reason is logged.
 // 20261118 CL/MMR SST-1033 A receipt of a stock item in a batch-controlled group stays on its own lot.
 //                 It no longer covers negative rest on other lots (holes, other purchase orders), which left the lot short and stopped the next delivery.
+// 20261202 CL/MMR SST-1033 (review) A hole the batch-controlled receipt no longer fills is still tied to the purchase line, without taking units.
+//                 Posting the purchase invoice then prices it and the earlier sale through it, which otherwise kept the estimated cost.
 /**
  * Injected by ../includes/online.php, included below (unescaped user name of this session; set since #1033,
  * absent on older code, where the stock log reads the name from the online row instead):
@@ -485,6 +487,25 @@ echo "$shopurl<br>";
 							db_modify("update batch_kob set kobsdate='$kobsdate',rest='$rest' where id = $r[id]",__FILE__ . " linje " . __LINE__);
 						}
 					}
+				}
+			}
+		}
+		# SST-1033: the batch-controlled receipt keeps its units, but a hole it would have filled (a sale with no
+		# lot to take from, at an estimated cost) is still tied to this purchase line. kreditor/bogfor.php then
+		# gives it, and the sale through it, the invoice price. Its rest stays negative, so no units move.
+		# The line's summed rest is what the receipt would have had left for holes, as it would without the gate.
+		elseif ($leveres[$x]>0) {
+			$qtxt="select coalesce(sum(rest),0) as rest from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and linje_id='$linje_id[$x]'";
+			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			$rest=(float)$r['rest'];
+			$qtxt="select id,rest,kobsdate from batch_kob where antal='0' and ordre_id='0' and vare_id='$vare_id[$x]' and rest<'0' and linje_id!='$linje_id[$x]'";
+			$qtxt.=" and lager = '$lager[$x]' order by id";
+			$q2=db_select($qtxt,__FILE__ . " linje " . __LINE__);
+			while ($rest>0 && ($r2=db_fetch_array($q2))) {
+				if (round($r2['rest']+$rest,3)>=0) {
+					$rest+=$r2['rest'];
+					($r2['kobsdate'])?$kobsdate=$r2['kobsdate']:$kobsdate=$levdate;
+					db_modify("update batch_kob set kobsdate='$kobsdate',ordre_id='$id',linje_id='$linje_id[$x]' where id = '$r2[id]'",__FILE__ . " linje " . __LINE__);
 				}
 			}
 		}
