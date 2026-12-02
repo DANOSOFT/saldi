@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.11.30
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.02
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -60,6 +60,7 @@
 // 20261118 CL/MMR SST-841 Codex round 22: the MySQL lock result of the rentalperiod block is read through ifset().
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261130 CL/MMR SST-841 (master merge): the rentalperiod payment-column block stays the last entry, after the SD-731 operator-panel block.
+// 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -476,7 +477,8 @@ if (isset($db) && is_string($db) && $db !== '') {
 	));
 	if ($rentalTable) {
 		$rentalWanted = array('payment_id' => 'varchar(100)', 'payment_url' => 'varchar(500)');
-		$rentalColumnsQuery = "SELECT column_name FROM information_schema.columns WHERE $rentalSchema AND table_name = 'rentalperiod'";
+		// MySQL 8.0 returns information_schema columns in upper case (COLUMN_NAME) unless they are named in the query
+		$rentalColumnsQuery = "SELECT column_name AS column_name FROM information_schema.columns WHERE $rentalSchema AND table_name = 'rentalperiod'";
 		$rentalColumns = array();
 		$q = db_select($rentalColumnsQuery, __FILE__ . " linje " . __LINE__);
 		while ($q && $r = db_fetch_array($q)) {

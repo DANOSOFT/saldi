@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,9 @@
 // 20261130 CL/MMR SST-841 Codex round 26: a failed invoice attempt that leaves its own transaction open or failed is rolled back.
 //                 The advisory unlock runs through booking_query_quiet(), so the lock is released and nothing is printed before the JSON answer.
 // 20261130 CL/MMR SST-841 Codex round 27: the transaction depth is read as a function global, not through an inline isset() lookup.
+// 20261202 CL/MMR SST-841 Review (PR #969): the transaction depth is restored after every failed invoice attempt, also when the attempt committed part of its work itself.
+// 20261202 CL/MMR SST-841 Review (PR #969): vibrant_create_payment_link() asks Vibrant for the booking's link for both booking pages and fails closed.
+//                 Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -142,6 +145,45 @@ function vibrant_payment_state($apiKey, $paymentId) {
 }
 }
 
+if (!function_exists('vibrant_create_payment_link')) {
+/**
+ * Asks Vibrant (the account's own key) for a payment link for a booking, for both booking pages' vibrantPaymentLink.php.
+ * Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts. Anything else (no answer,
+ * an error status, other JSON) gives null, so the page hands out no link it cannot bind to the booking. A failed
+ * request is logged on the server, never printed into the page's JSON answer.
+ * SALDI_VIBRANT_API_BASE may point the call at a local mock in tests; it defaults to Vibrant's production API.
+ *
+ * @param string    $apiKey  rentalpayment.apikey of the account.
+ * @param int|float $amount  The amount to pay, in øre.
+ * @return array{id: string, url: string}|null  The payment intent id and the link, or null.
+ */
+function vibrant_create_payment_link($apiKey, $amount) {
+	$base = getenv('SALDI_VIBRANT_API_BASE') ?: 'https://pos.api.vibrant.app';
+	$ch = curl_init(rtrim($base, '/') . '/pos/v1/payment_link');
+	curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+	curl_setopt($ch, CURLOPT_POST, 1);
+	curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+	curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(array("amount" => $amount)));
+	curl_setopt($ch, CURLOPT_HTTPHEADER, array('Accept: application/json', 'Apikey: ' . $apiKey, 'Content-Type: application/json'));
+	$body = curl_exec($ch);
+	$code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+	if (curl_errno($ch)) {
+		error_log("vibrant_create_payment_link: the Vibrant request failed: " . curl_error($ch));
+	}
+	curl_close($ch);
+	if (!is_string($body) || $code < 200 || $code >= 300) {
+		return null;
+	}
+	$answer = json_decode($body, true);
+	$paymentId = ifset($answer, 'paymentIntentId');
+	$url = ifset($answer, 'vibrantUrl');
+	if (!is_string($paymentId) || $paymentId === '' || !is_string($url) || $url === '') {
+		return null;
+	}
+	return array('id' => $paymentId, 'url' => $url);
+}
+}
+
 if (!function_exists('booking_payment_decision')) {
 /**
  * What updateBooking does with a booking. The stored payment and Vibrant's answer decide, never the browser alone.
@@ -207,12 +249,16 @@ function booking_invoice_once($orderId, $invoice) {
 				error_log("booking_invoice_once: invoicing order $orderId failed: " . $e->getMessage());
 				$done = false;
 			}
-			// A failed attempt can leave the transaction it opened (transaktion('begin') in fakturer_ordre()) open or
-			// failed. It is rolled back, so its partial writes are dropped and the unlock below and a later call get a
-			// usable connection. Only a transaction the attempt opened itself: the connection was idle before it.
-			if (!$done && $stateBefore !== null && $stateBefore === PGSQL_TRANSACTION_IDLE
-				&& in_array(booking_transaction_status(), array(PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR), true)) {
-				booking_query_quiet("ROLLBACK");
+			if (!$done) {
+				// A failed attempt can leave the transaction it opened (transaktion('begin') in fakturer_ordre()) open or
+				// failed. It is rolled back, so its partial writes are dropped and the unlock below and a later call get a
+				// usable connection. Only a transaction the attempt opened itself: the connection was idle before it.
+				if ($stateBefore !== null && $stateBefore === PGSQL_TRANSACTION_IDLE
+					&& in_array(booking_transaction_status(), array(PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR), true)) {
+					booking_query_quiet("ROLLBACK");
+				}
+				// The depth goes back also when an inner commit (bogfor()) left the connection idle before the attempt
+				// failed, so later work in the request (shopSyncDrainQueue()) does not think a transaction is still open.
 				$db_transaktion_depth = $depthBefore;
 			}
 		}
