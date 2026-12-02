@@ -23,6 +23,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Codex round 32: the failing statement runs through pg_send_query() instead of a suppressed pg_query().
  * 20261202 CL/MMR Codex round 33: the new invoice-fault test reads the connection once through ifset() and its callbacks use it; it checks the expected PostgreSQL error.
  * 20261202 CL/MMR Codex round 34: booking_bind_payment_link(): binding, concurrent winner, closed booking, column limits and a refused write, without output.
+ * 20261202 CL/MMR Codex round 35: the exact-limit test keeps the generated id in a variable instead of reading it back from the array.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -252,9 +253,10 @@ final class bookingPaymentDbErrors extends TestCase
 
     public function testALinkIsBoundToAnOpenBookingOnceAndAConcurrentCallGetsTheFirstBinding(): void
     {
-        $first = ['id' => str_repeat('i', 100), 'url' => 'https://pay.example/' . str_repeat('u', 480)];
+        $firstId = str_repeat('i', 100);
+        $first = ['id' => $firstId, 'url' => 'https://pay.example/' . str_repeat('u', 480)];
         $this->assertSame(['', $first], self::bind(1, $first), 'the exact column limits fit');
-        $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 1 AND payment_id = '" . $first['id'] . "' AND length(payment_url) = 500"));
+        $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 1 AND payment_id = '$firstId' AND length(payment_url) = 500"));
         $this->assertSame(['', $first], self::bind(1, ['id' => 'pi_later', 'url' => 'https://pay.example/later']), 'a later call gets the binding the booking has');
         $this->assertSame(0, self::rows("SELECT count(*) FROM rentalperiod WHERE payment_id = 'pi_later'"));
     }
