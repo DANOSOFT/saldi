@@ -218,6 +218,7 @@
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
 // 20261202 CL/SZ SD-892 orderIsWebshopOrder() moved to orderIncludes/webshopOrder.php.
 //                An HML Shopify web order (linked in shopify_order_links, no shop_id) counts as a webshop order, so opening it no longer fills its empty delivery fields with the debtor's primary delivery address.
+//                The credit note of such an order counts too (kred_ord_id), as in includes/formfunk.php.
 
 @session_start();
 $s_id = session_id();

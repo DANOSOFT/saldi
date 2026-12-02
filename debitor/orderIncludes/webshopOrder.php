@@ -25,16 +25,18 @@
 // ----------------------------------------------------------------------
 // 20261202 CL/SZ SD-892 created: orderIsWebshopOrder() moved here from debitor/ordre.php so a test can run it.
 //                An HML Shopify web order (a web row in shopify_order_links, no shop_id) counts as a webshop order, so opening it no longer fills its empty delivery fields with the debtor's primary delivery address.
+//                The credit note of such an order counts too (kred_ord_id), as in includes/formfunk.php.
 
 /**
  * Tell whether an order came from a webshop: it has a shop order id (ordrer.shop_id set and not 0),
  * or the HML Shopify intake linked it as a web order in shopify_order_links (that intake leaves shop_id empty).
+ * A credit note made from such an order counts too: Kred links it back only through kred_ord_id, as in includes/formfunk.php.
  * Orders with shop_id are created by insert_shop_order() in api/rest_api.php or through api/v2/ordrer.php.
  * A store order (direction store) is made in Saldi and does not count. shopify_order_links is checked only on
  * PostgreSQL, and only once the tenant's update has created it (includes/betweenUpdates.php, ensure_shopify_schema()).
  *
  * @param int|string|null $orderId The order id (ordrer.id).
- * @return bool True when the order has a non-zero shop_id or a web link.
+ * @return bool True when the order has a non-zero shop_id, or it or the order it credits has a web link.
  */
 function orderIsWebshopOrder($orderId) {
 	global $db_type;
@@ -49,6 +51,7 @@ function orderIsWebshopOrder($orderId) {
 	$qtxt = "select case when to_regclass('shopify_order_links') is null then 0 else 1 end as has_links";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 	if (!$r || !$r['has_links']) return false;
-	$qtxt = "select id from shopify_order_links where ordre_id = '$orderId' and direction = 'web' limit 1";
+	$qtxt = "select l.id from shopify_order_links l, ordrer o where o.id = '$orderId' and l.direction = 'web' ";
+	$qtxt .= "and (l.ordre_id = o.id or l.ordre_id = o.kred_ord_id) limit 1";
 	return (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 }

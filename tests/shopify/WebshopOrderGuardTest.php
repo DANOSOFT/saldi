@@ -4,13 +4,15 @@
 // SD-892: orderIsWebshopOrder() (debitor/orderIncludes/webshopOrder.php) decides whether the order
 // page may fill empty delivery fields with the debtor's primary delivery address (SST-1050). An HML
 // web order has no ordrer.shop_id; the Shopify intake links it in shopify_order_links (direction
-// web), so that link must count as a webshop order too. A store order the staff made in Saldi
-// (direction store) and an ordinary order still get the address. On a tenant without the Shopify
-// tables (before the update creates them) the function answers as before and does not fail. Runs the shipped function in a child
+// web), so that link must count as a webshop order too, and so must a credit note made from it
+// (kred_ord_id). A store order the staff made in Saldi (direction store) and an ordinary order
+// still get the address. On a tenant without the Shopify tables (before the update creates them)
+// the function answers as before and does not fail. Runs the shipped function in a child
 // (support/run_webshop_order.php) on fresh UUID-owned tenants. Skips without TestDatabase.
 //
 // History:
 // 20261202 CL/SZ SD-892: created.
+// 20261202 CL/SZ SD-892 review: the credit note of a Shopify web order.
 
 use PHPUnit\Framework\TestCase;
 
@@ -101,6 +103,26 @@ final class WebshopOrderGuardTest extends TestCase
         pg_close($conn);
 
         self::assertSame([true], self::answers(self::$fixture, [$web]), 'a web order linked in shopify_order_links keeps its empty delivery fields');
+    }
+
+    public function testACreditNoteOfAShopifyWebOrderIsAWebshopOrder(): void
+    {
+        $conn = TestDatabase::connect(self::$fixture->name());
+        $web = self::order($conn, null, 'shopify');
+        self::link($conn, $web, 'web');
+        $store = self::order($conn);
+        self::link($conn, $store, 'store');
+        $plain = self::order($conn);
+        $credits = [];
+        foreach ([$web, $store, $plain] as $original) {
+            $credit = self::order($conn);
+            TestDatabase::query($conn, "UPDATE ordrer SET art = 'DK', kred_ord_id = $1 WHERE id = $2", [$original, $credit]);
+            $credits[] = $credit;
+        }
+        pg_close($conn);
+
+        // Kred links the credit note back only through kred_ord_id, as includes/formfunk.php counts it
+        self::assertSame([true, false, false], self::answers(self::$fixture, $credits));
     }
 
     public function testStoreOrdersAndOrdinaryOrdersStillGetTheAddress(): void
