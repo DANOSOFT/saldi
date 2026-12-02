@@ -116,6 +116,29 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(3.0, (float)$sold[0]['antal'], 0.001, 'the next delivery gets all three units');
     }
 
+    public function test_two_partial_receipts_do_not_pool_their_lots_for_a_hole(): void
+    {
+        // The old receipt code tried each lot on its own: neither 2 fits a hole of 3, so it stayed at its estimate.
+        $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 3]]);
+        $this->deliver($sale['id'], 3);
+        $hole = self::batches($item)[0];
+
+        self::giveBatchControl($item);
+        $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 4, 'pris' => 75.00]], ['momssats' => 0]);
+        self::rows("UPDATE ordrelinjer SET batch_batch_no = 'T1033', batch_due_date = current_date + 60 WHERE id = $1", [self::lineId($purchase['id'])]);
+        $this->receive($purchase['id'], 2);
+        $this->receive($purchase['id'], 2);
+        $lots = self::rows('SELECT antal, rest FROM batch_kob WHERE linje_id = $1 AND id <> $2 ORDER BY id', [self::lineId($purchase['id']), $hole['id']]);
+        $this->assertSame([['antal' => '2.000', 'rest' => '2.000'], ['antal' => '2.000', 'rest' => '2.000']], $lots, 'two lots, each with its own units');
+        $this->postInvoice($purchase['id']);
+
+        $after = self::one('SELECT ordre_id, rest, pris FROM batch_kob WHERE id = $1', [$hole['id']]);
+        $this->assertSame(0, (int)$after['ordre_id'], 'the hole is not tied');
+        $this->assertEqualsWithDelta(-3.0, (float)$after['rest'], 0.001);
+        $this->assertEqualsWithDelta(50.0, (float)$after['pris'], 0.001, 'and keeps its estimate, as before the change');
+    }
+
     public function test_a_hole_bigger_than_the_receipt_stays_at_its_estimate(): void
     {
         $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
@@ -125,7 +148,10 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
 
         self::giveBatchControl($item);
         $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 3, 'pris' => 75.00]], ['momssats' => 0]);
+        self::rows("UPDATE ordrelinjer SET batch_batch_no = 'T1033', batch_due_date = current_date + 60 WHERE id = $1", [self::lineId($purchase['id'])]);
         $this->receive($purchase['id'], 3);
+        $lot = self::one('SELECT antal, rest FROM batch_kob WHERE linje_id = $1 AND id <> $2', [self::lineId($purchase['id']), $hole['id']]);
+        $this->assertEqualsWithDelta(3.0, (float)$lot['rest'], 0.001, 'the receipt ran and the lot keeps its units');
         $this->postInvoice($purchase['id']);
 
         $after = self::one('SELECT ordre_id, linje_id, rest, pris FROM batch_kob WHERE id = $1', [$hole['id']]);
