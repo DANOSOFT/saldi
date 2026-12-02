@@ -303,6 +303,36 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(75.0, (float)self::one('SELECT pris FROM batch_kob WHERE id = $1', [$hole['id']])['pris'], 0.001);
     }
 
+    public function test_a_sale_before_the_first_receipt_gets_a_placeholder_lot_that_the_receipt_fills(): void
+    {
+        // No row on the purchase line yet: batch_salg() inserts a placeholder (antal NULL) with the purchase line's
+        // warehouse and variant, reads it back through the same filter, and the receipt then turns it into the lot.
+        $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
+        self::giveBatchControl($item);
+        $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 3, 'pris' => 75.00]], ['momssats' => 0]);
+        $line = self::lineId($purchase['id']);
+        self::rows("UPDATE ordrelinjer SET batch_batch_no = 'T1033', batch_due_date = current_date + 60 WHERE id = $1", [$line]);
+
+        $ahead = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 1]]);
+        $aheadLine = self::lineId($ahead['id']);
+        self::rows('INSERT INTO reservation (linje_id, vare_id, batch_salg_id, antal, lager) VALUES ($1, $2, $3, 1, 1)', [$line, $item['id'], -$aheadLine]);
+        $res = self::runChild('run_order_invoice.php', ['invoice', $ahead['id'], CharacterizationEnv::testDb()]);
+        $placeholder = self::one('SELECT id, antal, pris, lager, variant_id FROM batch_kob WHERE linje_id = $1', [$line]);
+        $this->assertNotNull($placeholder, "batch_salg() wrote a placeholder on the purchase line\n" . $res['stdout']);
+        $this->assertNull($placeholder['antal']);
+        $this->assertEqualsWithDelta(75.0, (float)$placeholder['pris'], 0.001, 'at the purchase line price');
+        $this->assertSame('1', (string)$placeholder['lager']);
+        $this->assertSame('0', (string)$placeholder['variant_id'], 'the purchase line has no variant');
+        $sold = self::one('SELECT batch_kob_id FROM batch_salg WHERE linje_id = $1', [$aheadLine]);
+        $this->assertSame((int)$placeholder['id'], (int)$sold['batch_kob_id'], 'and found it again through the filter');
+
+        $this->receive($purchase['id'], 3);
+        $lot = self::one('SELECT antal, rest, batch_no FROM batch_kob WHERE id = $1', [$placeholder['id']]);
+        $this->assertEqualsWithDelta(3.0, (float)$lot['antal'], 0.001, 'the receipt turned the placeholder into the lot');
+        $this->assertEqualsWithDelta(2.0, (float)$lot['rest'], 0.001, 'less the unit sold before it arrived');
+        $this->assertSame('T1033', $lot['batch_no']);
+    }
+
     public function test_a_hole_bigger_than_the_receipt_stays_at_its_estimate(): void
     {
         $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
