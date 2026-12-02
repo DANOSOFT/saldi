@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -222,6 +222,8 @@
 // 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
 // 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
+// 20261202 CL/MMR SST-1031 The account-card phone fallback (account number as phone) takes the raw account number from the card row, so it is escaped once where phone is written (Saul).
+//                 The copy guard's comment names the writes it runs before; the GET konto_id updates above it can still run first.
 @session_start();
 $s_id = session_id();
 
@@ -996,7 +998,8 @@ if ($id && $status < 3 && isset($_GET['vare_id'])) {
 	}
 }
 # 20261118 SST-1031 a general copy of an original quote (OT) on a case, e.g. from an order form opened before
-# the button was hidden, goes to the case copy instead; checked on the stored order before anything is written
+# the button was hidden, goes to the case copy instead; checked on the stored order before the note, Gem and copy writes below
+# (20261202 SST-1031: the GET konto_id account and delivery-account updates above can still run first in a combined request)
 # Same precedence as the b_submit dispatch below: the copy button, or a posted b_submit with "Kopi" when no other named button is set.
 $copyRequested = !empty($_POST['copy']);
 if (!$copyRequested) {
@@ -1851,8 +1854,8 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			if (empty($phone)) {
 				$r_div2 = db_fetch_array(db_select("select box5 from grupper WHERE art = 'DIV' and kodenr='2'", __FILE__ . " linje " . __LINE__));
 				if ($r_div2['box5'] === "on") {
-					$phone = $kontonr;
-					db_modify("update ordrer set phone = '" . db_escape_string((string) $phone) . "' where id = '$id'", __FILE__ . " linje " . __LINE__); #20210506
+					$phone = (string) $row['kontonr']; # 20261202 SST-1031 raw like tlf above ($kontonr is already escaped); escaped once where phone is written
+					db_modify("update ordrer set phone = '" . db_escape_string($phone) . "' where id = '$id'", __FILE__ . " linje " . __LINE__); #20210506
 				}
 			}
 			$email = db_escape_string((string) $row['email']);
