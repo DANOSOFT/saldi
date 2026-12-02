@@ -225,9 +225,9 @@
 // 20261202 CL/MMR SST-1031 The account-card phone fallback (account number as phone) takes the raw account number from the card row, so it is escaped once where phone is written (Saul).
 //                 Its phone update runs only with an order id: Kopier clears the id, and the update on id = '' stopped the copy (Codex).
 //                 The copy/credit insert takes the account number as text from the card, escaped once; * 1 dropped leading zeros and cut 41'287 to 41 (Codex).
-//                 The DFM consignment's phone fallback in ordreside() escapes the raw account number in its update; 41'287 broke the query (CodeRabbit).
+//                 The DFM consignment's phone fallback in ordreside() copies the order's kontonr to phone in the database; the raw 41'287 broke the query (CodeRabbit).
 //                 An account number longer than 15 characters is not used as DFM phone: the alert asks for a phone and no consignment starts (Codex).
-//                 The 15 are counted as characters (æ is one), in the database's encoding (Codex).
+//                 The 15 are counted as characters by the database (char_length), so æ is one character on UTF8 and LATIN9 (Codex).
 //                 The copy guard's comment names the writes it runs before; the GET konto_id updates above it can still run first.
 @session_start();
 $s_id = session_id();
@@ -3644,9 +3644,12 @@ function ordreside($id, $regnskab)
 		// Fedex label setup
 		# 20261202 SST-1031 without a phone the consignment uses the account number as phone; one longer than a phone
 		# number (15, as on the order form) is not sent or stored: the order phone field would reject it after fedex_label was set
-		$dfmFallback = (string) $kontonr; # characters, not bytes: UTF-8 on a UTF8 database, one byte per character on LATIN9
-		$dfmFallbackLength = mb_check_encoding($dfmFallback, 'UTF-8') ? mb_strlen($dfmFallback, 'UTF-8') : strlen($dfmFallback);
-		$dfmPhoneTooLong = isset($_REQUEST['dfm_go']) && empty($phone) && $dfmFallbackLength > 15;
+		# The database counts the characters of this order's kontonr in its own encoding (UTF8 or LATIN9), not PHP's bytes.
+		$dfmPhoneTooLong = false;
+		if (isset($_REQUEST['dfm_go']) && empty($phone) && (int) $id > 0) {
+			$r = db_fetch_array(db_select("select char_length(kontonr) as tegn from ordrer where id = '" . (int) $id . "'", __FILE__ . " linje " . __LINE__));
+			$dfmPhoneTooLong = ((int) ifset($r, 'tegn', 0) > 15);
+		}
 		if ($dfmPhoneTooLong) {
 			alert(findtekst('1825|telefonummer må maks være på 15 cifre', $sprog_id));
 		}
@@ -3784,7 +3787,7 @@ function ordreside($id, $regnskab)
 			}
 			if (empty($phone)) { #20210506
 				$phone = $kontonr;
-				db_modify("update ordrer set phone = '" . db_escape_string((string) $kontonr) . "' where id = '" . (int) $id . "'", __FILE__ . " linje " . __LINE__); # 20261202 SST-1031 kontonr is raw here (CodeRabbit)
+				db_modify("update ordrer set phone = kontonr where id = '" . (int) $id . "'", __FILE__ . " linje " . __LINE__); # 20261202 SST-1031 $kontonr is this order's kontonr: copied in the database, exact in any encoding and with an apostrophe (CodeRabbit)
 			}
 			
 			// DEBUG: Log DFM credentials being used for this consignment

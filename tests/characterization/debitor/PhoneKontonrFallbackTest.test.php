@@ -9,10 +9,11 @@
 // page and run with stubbed database functions.
 // The copy/credit insert reads the account number from the card again; it must stay text (0041287, 41'287) so it
 // matches the phone above and the card, not a number (* 1 gave 41287 and 41).
-// The DFM consignment in ordreside() has its own fallback: there the account number comes raw from the order row,
-// so its update must escape it (41'287 broke the query), while the phone sent to DFM stays as typed. An account
-// number longer than a phone number (15, the order form's limit) is not used at all: the order phone field would
-// reject it after fedex_label was set, so the page alerts and starts no consignment.
+// The DFM consignment in ordreside() has its own fallback: there $kontonr is the order's own kontonr, so the update
+// copies it in the database (phone = kontonr; the raw 41'287 broke the query), and the phone sent to DFM stays as
+// typed. An account number longer than a phone number (15, the order form's limit) is not used at all: the order
+// phone field would reject it after fedex_label was set, so the page alerts and starts no consignment. The database
+// counts the characters (char_length), so æ is one character on UTF8 and LATIN9; the stub returns that count.
 //
 // History:
 // 20261202 CL/MMR SST-1031 Created (review: phone = kontonr fallback escaped twice).
@@ -21,6 +22,7 @@
 // 20261202 CL/MMR SST-1031 The DFM phone fallback escapes the account number in its update (CodeRabbit).
 // 20261202 CL/MMR SST-1031 An account number over 15 characters stops the DFM consignment with an alert (Codex round 16).
 // 20261202 CL/MMR SST-1031 The 15 are characters, also with æ in UTF-8 or LATIN9; the test runs the block's own condition (Codex round 17).
+// 20261202 CL/MMR SST-1031 The database counts and copies the order's kontonr; the DFM cases follow (Codex round 18).
 
 declare(strict_types=1);
 
@@ -34,6 +36,7 @@ function db_select(string $sql, string $location): array
 {
 	$GLOBALS['phoneFallbackSelects'][] = $sql;
 	if (strpos($sql, 'select kontonr from adresser') === 0) return $GLOBALS['phoneFallbackCard'];
+	if (strpos($sql, 'select char_length(kontonr) as tegn from ordrer') === 0) return array('tegn' => $GLOBALS['phoneFallbackChars']);
 	return array('box5' => $GLOBALS['phoneFallbackBox5']);
 }
 
@@ -144,13 +147,13 @@ final class PhoneKontonrFallbackTest extends TestCase
 	public static function dfmAccountNumbers(): array
 	{
 		return [
-			'apostrophe' => ["41'287", "update ordrer set phone = '41''287' where id = '42'"],
-			'leading zeros' => ['0041287', "update ordrer set phone = '0041287' where id = '42'"],
+			'apostrophe' => ["41'287", "update ordrer set phone = kontonr where id = '42'"],
+			'leading zeros' => ['0041287', "update ordrer set phone = kontonr where id = '42'"],
 		];
 	}
 
 	#[DataProvider('dfmAccountNumbers')]
-	public function testTheDfmPhoneFallbackEscapesTheAccountNumber(string $kontonr, string $write): void
+	public function testTheDfmPhoneFallbackCopiesTheAccountNumberInTheDatabase(string $kontonr, string $write): void
 	{
 		$GLOBALS['phoneFallbackWrites'] = array();
 		$phone = '';
@@ -167,30 +170,29 @@ final class PhoneKontonrFallbackTest extends TestCase
 		self::assertSame($kontonr, $phone, 'the phone sent to DFM stays as typed');
 	}
 
-	/** @return array<string, array{string, string, bool}> order phone, account number, consignment starts */
+	/** @return array<string, array{string, int, bool, bool}> order phone, characters in kontonr (char_length), consignment starts, count asked */
 	public static function dfmLengths(): array
 	{
 		return [
-			'15 characters fit' => ['', str_repeat('7', 15), true],
-			'16 characters are too long' => ['', str_repeat('7', 16), false],
-			'50 characters are too long' => ['', str_repeat('7', 50), false],
-			'51 characters are too long' => ['', str_repeat('7', 51), false],
-			'an order phone is used, whatever the account number' => ['26 35', str_repeat('7', 51), true],
-			'15 characters with æ, UTF-8' => ['', str_repeat('7', 14) . "\u{E6}", true],
-			'16 characters with æ, UTF-8' => ['', str_repeat('7', 15) . "\u{E6}", false],
-			'15 characters with æ, LATIN9' => ['', str_repeat('7', 14) . "\xE6", true],
-			'16 characters with æ, LATIN9' => ['', str_repeat('7', 15) . "\xE6", false],
+			'15 characters fit' => ['', 15, true, true],
+			'16 characters are too long' => ['', 16, false, true],
+			'50 characters are too long' => ['', 50, false, true],
+			'51 characters are too long' => ['', 51, false, true],
+			'an order phone is used, whatever the account number' => ['26 35', 51, true, false],
 		];
 	}
 
 	#[DataProvider('dfmLengths')]
-	public function testAnAccountNumberLongerThanAPhoneStopsTheDfmConsignment(string $phone, string $kontonr, bool $starts): void
+	public function testAnAccountNumberLongerThanAPhoneStopsTheDfmConsignment(string $phone, int $chars, bool $starts, bool $counted): void
 	{
 		$GLOBALS['phoneFallbackAlerts'] = array();
+		$GLOBALS['phoneFallbackSelects'] = array();
+		$GLOBALS['phoneFallbackChars'] = $chars;
 		$_REQUEST['dfm_go'] = 'DFM';
 		$sprog_id = 1;
+		$id = 42;
 		$src = (string) file_get_contents(self::ORDRE);
-		$start = strpos($src, '$dfmFallback = (string) $kontonr;');
+		$start = strpos($src, '$dfmPhoneTooLong = false;');
 		self::assertNotFalse($start, 'DFM phone length check not found in debitor/ordre.php');
 		$condition = "if (isset(\$_REQUEST['dfm_go']) && !\$dfmPhoneTooLong) {";
 		$end = strpos($src, $condition, $start);
@@ -202,6 +204,7 @@ final class PhoneKontonrFallbackTest extends TestCase
 		unset($_REQUEST['dfm_go']);
 
 		self::assertSame(!$starts, $dfmPhoneTooLong);
+		self::assertSame($counted ? array("select char_length(kontonr) as tegn from ordrer where id = '42'") : array(), $GLOBALS['phoneFallbackSelects']);
 		self::assertSame($starts, $blockRuns, $starts ? 'the consignment block runs' : 'no flag, no phone update, no carrier call');
 		self::assertSame($starts ? array() : array('telefonummer må maks være på 15 cifre'), $GLOBALS['phoneFallbackAlerts']);
 	}
