@@ -235,6 +235,7 @@
 //                 A fakturanr. "0" is saved and shown. A document archived since it was listed is not read (activeOnly=1).
 //                 "Opdatér alle" reads a document it left to the reading of new arrivals when that reading could not save it.
 // 20261202 CL/MMR SST-930 (review) poolFolderSyncInsert() runs the MySQL insert through db_select() too, so a failed insert returns null there and does not end the request.
+//                 The mysqli_sql_exception that PHP 8.1+ throws for a failed statement is caught there and returned as the same failure.
 //                 poolBackgroundRefresh is set only while a background list fetch runs, not while new arrivals are read.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
@@ -969,6 +970,8 @@ function poolFolderSync($docFolder, $db) {
  * On both drivers the statement goes through db_select(). It reports a failure (error log, mail, error box) and goes on,
  * where db_modify() stops the request, so a failure is returned for the caller to stop on, and the arrivals noted before it
  * are still answered. The statement and a failure are written to the modify log here, as db_modify() writes them.
+ * Since PHP 8.1 mysqli throws mysqli_sql_exception on a failed statement (its default report mode); that is caught here and
+ * returned as the same failure, with the error written to the PHP error log, so only this insert is affected.
  *
  * @param string $qtxt The INSERT, ending in its ON CONFLICT / ON DUPLICATE KEY clause.
  * @return bool|null True when this statement inserted the row, false for the conflict no-op, null when the statement failed.
@@ -978,7 +981,14 @@ function poolFolderSyncInsert($qtxt) {
 	$mysql = ($db_type == 'mysql' || $db_type == 'mysqli');
 	$spor = __FILE__ . " line " . __LINE__;
 	// MySQL: mysqli_query() gives true for an INSERT, false for a failure; nothing runs a query before the affected rows are read below
-	$result = db_select($mysql ? $qtxt : "$qtxt RETURNING filename", $spor);
+	$exceptionText = null;
+	try {
+		$result = db_select($mysql ? $qtxt : "$qtxt RETURNING filename", $spor);
+	} catch (\mysqli_sql_exception $e) {
+		$result = false;
+		$exceptionText = $e->getMessage();
+		error_log("poolFolderSyncInsert failed ($db): " . $exceptionText . " | " . $qtxt);
+	}
 	$tenant = trim((string)$db);
 	$log = get_relative() . "temp/$tenant/.ht_modify.log";
 	if ($db_skriv_id > 1 && $tenant != $sqdb) {
@@ -991,7 +1001,7 @@ function poolFolderSyncInsert($qtxt) {
 		$link = db_query_connection(false);
 		db_log_append($log, [
 			"-- " . $brugernavn . " " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
-			"-- Fejl!! " . $qtxt . " | " . ($mysql ? mysqli_error($link) : pg_last_error($link)) . ";\n",
+			"-- Fejl!! " . $qtxt . " | " . ($exceptionText ?? ($mysql ? mysqli_error($link) : pg_last_error($link))) . ";\n",
 		]);
 		return null;
 	}
