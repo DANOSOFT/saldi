@@ -46,6 +46,8 @@
 // 20261202 CL/MMR SST-841 Review (PR #969): the transaction depth is restored after every failed invoice attempt, also when the attempt committed part of its work itself.
 // 20261202 CL/MMR SST-841 Review (PR #969): vibrant_create_payment_link() asks Vibrant for the booking's link for both booking pages and fails closed.
 //                 Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts.
+// 20261202 CL/MMR SST-841 Codex round 34: a payment intent id over 100 or a link over 500 bytes (the rentalperiod columns) gives no link.
+//                 booking_bind_payment_link() binds the link through booking_query_quiet(), so a failed write answers "No payment link" in JSON.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -180,7 +182,44 @@ function vibrant_create_payment_link($apiKey, $amount) {
 	if (!is_string($paymentId) || $paymentId === '' || !is_string($url) || $url === '') {
 		return null;
 	}
+	// rentalperiod.payment_id is varchar(100) and payment_url varchar(500) (betweenUpdates.php, opretfunc.php): a value
+	// that does not fit cannot be bound, so it gives no link (never cut short). Bytes, so it always fits.
+	if (strlen($paymentId) > 100 || strlen($url) > 500) {
+		error_log("vibrant_create_payment_link: the answer does not fit the booking (payment intent id " . strlen($paymentId) . ", link " . strlen($url) . " bytes)");
+		return null;
+	}
 	return array('id' => $paymentId, 'url' => $url);
+}
+}
+
+if (!function_exists('booking_bind_payment_link')) {
+/**
+ * Binds a payment link from vibrant_create_payment_link() to a booking that is still open (expiry_time set) and has no
+ * payment yet, and returns the binding the booking has afterwards: this one, or the one a concurrent call bound first.
+ * Both statements run through booking_query_quiet() (PostgreSQL, like the rest of the booking payment), so a failure is
+ * logged and the page still answers JSON.
+ *
+ * @param int                            $bookingId  rentalperiod.id.
+ * @param array{id: string, url: string} $link       The payment intent id and link Vibrant made.
+ * @return array{id: string, url: string}|string  The binding the booking has, "closed" when the booking was cancelled
+ *                                                or closed meanwhile, or "failed" when the binding could not be written or read.
+ */
+function booking_bind_payment_link($bookingId, $link) {
+	$bookingId = (int)$bookingId;
+	$qtxt = "UPDATE rentalperiod SET payment_id = '" . db_escape_string((string)ifset($link, 'id', '')) . "', payment_url = '" . db_escape_string((string)ifset($link, 'url', '')) . "'";
+	$qtxt.= " WHERE id = $bookingId AND expiry_time IS NOT NULL AND (payment_id IS NULL OR payment_id = '')";
+	if (!booking_query_quiet($qtxt)) {
+		return 'failed';
+	}
+	$q = booking_query_quiet("SELECT payment_id, payment_url, expiry_time FROM rentalperiod WHERE id = $bookingId");
+	if (!$q) {
+		return 'failed';
+	}
+	$bound = db_fetch_array($q);
+	if (!$bound || !ifset($bound, 'expiry_time') || (string)ifset($bound, 'payment_id', '') === '') {
+		return 'closed';
+	}
+	return array('id' => (string)ifset($bound, 'payment_id'), 'url' => (string)ifset($bound, 'payment_url'));
 }
 }
 

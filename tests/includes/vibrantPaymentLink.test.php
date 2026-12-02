@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Created (SST-841, review on PR #969).
  * 20261202 CL/MMR Codex round 31: keyed reads in the mock and the test go through ifset() (real std_func.php).
  * 20261202 CL/MMR Codex round 32: no @ suppression; the mock's readiness is checked with curl and a failed start fails with its output.
+ * 20261202 CL/MMR Codex round 34: the column limits: a 100-byte id and a 500-byte link are bound, one byte more gives no link.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -52,6 +53,11 @@ $answers = [
     'not-json' => [200, '<html>maintenance</html>'],
     'server-error' => [500, '{"paymentIntentId":"pi_500","vibrantUrl":"https://pay.example/pi_500"}'],
     'unauthorized' => [401, '{"paymentIntentId":"pi_401","vibrantUrl":"https://pay.example/pi_401"}'],
+    // rentalperiod.payment_id is varchar(100), payment_url varchar(500)
+    'id-100' => [200, json_encode(['paymentIntentId' => str_repeat('i', 100), 'vibrantUrl' => 'https://pay.example/ok'])],
+    'id-101' => [200, json_encode(['paymentIntentId' => str_repeat('i', 101), 'vibrantUrl' => 'https://pay.example/ok'])],
+    'url-500' => [200, json_encode(['paymentIntentId' => 'pi_url', 'vibrantUrl' => 'https://pay.example/' . str_repeat('u', 480)])],
+    'url-501' => [200, json_encode(['paymentIntentId' => 'pi_url', 'vibrantUrl' => 'https://pay.example/' . str_repeat('u', 481)])],
 ];
 [$code, $body] = ifset($answers, $key, [404, '{}']);
 http_response_code($code);
@@ -141,6 +147,8 @@ PHP);
             'HTTP 500 with a link in the body' => ['server-error'],
             'HTTP 401 with a link in the body' => ['unauthorized'],
             'unknown key (404)' => ['unknown'],
+            'payment intent id of 101 bytes' => ['id-101'],
+            'link of 501 bytes' => ['url-501'],
         ];
     }
 
@@ -160,6 +168,19 @@ PHP);
         $this->assertSame('', $out, 'nothing printed in front of the JSON answer');
         $this->assertNull($link, 'no link the booking cannot be bound to');
         $this->assertCount(1, $this->requests(), 'one request to the mock');
+    }
+
+    public function testAnIdAndALinkThatJustFitTheBookingColumnsAreBound(): void
+    {
+        $this->assertSame(['id' => str_repeat('i', 100), 'url' => 'https://pay.example/ok'], vibrant_create_payment_link('id-100', 100));
+        $link = vibrant_create_payment_link('url-500', 100);
+        $this->assertSame(500, strlen((string)ifset($link, 'url', '')), 'a 500-byte link is kept whole');
+    }
+
+    public function testAnAnswerThatDoesNotFitIsLogged(): void
+    {
+        $this->assertNull(vibrant_create_payment_link('id-101', 100));
+        $this->assertStringContainsString('payment intent id 101, link 22 bytes', (string)file_get_contents($this->dir . '/php.log'));
     }
 
     public function testNoAnswerAtAllGivesNoLinkAndIsLoggedNotPrinted(): void

@@ -11,6 +11,7 @@
 // 20261202 CL/MMR SST-841 Review (PR #969): no link without a binding: when Vibrant gives no payment intent id and link, the answer is "No payment link".
 //                 The request is vibrant_create_payment_link() (includes/vibrantPayment.php), which logs a failed request instead of printing it.
 //                 The binding and the stored booking row are read through ifset() (Codex round 31).
+// 20261202 CL/MMR SST-841 Codex round 34: the binding is booking_bind_payment_link(); a binding that cannot be written answers "No payment link".
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -58,17 +59,17 @@ if (!$link) {
     echo json_encode(["error" => "No payment link", "id" => ifset($customerData, "id")]);
     exit;
 }
-$paymentIntentId = ifset($link, "id");
-$betalingsLink = ifset($link, "url");
-$qtxt = "UPDATE rentalperiod SET payment_id = '" . db_escape_string($paymentIntentId) . "', payment_url = '" . db_escape_string($betalingsLink) . "'";
-$qtxt.= " WHERE id = $bookingId AND expiry_time IS NOT NULL AND (payment_id IS NULL OR payment_id = '')";
-db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-$bound = db_fetch_array(db_select("SELECT payment_id, payment_url, expiry_time FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
-if (!$bound || !ifset($bound, "expiry_time") || (string)ifset($bound, "payment_id", '') === '') {
+$bound = booking_bind_payment_link($bookingId, $link);
+if ($bound === 'closed') {
     // the booking was cancelled or closed while the link was made: hand out no payable link
     echo json_encode(["error" => "Booking is no longer open", "id" => ifset($customerData, "id")]);
     exit;
 }
+if (!is_array($bound)) {
+    // the binding could not be written (logged on the server): no link that is not bound to the booking
+    echo json_encode(["error" => "No payment link", "id" => ifset($customerData, "id")]);
+    exit;
+}
 // Hand out the binding the booking actually has: ours, or a concurrent call's that was bound first, never a link
 // the server will not check
-echo json_encode(["url" => ifset($bound, "payment_url"), "id" => ifset($bound, "payment_id")]);
+echo json_encode(["url" => ifset($bound, "url"), "id" => ifset($bound, "id")]);

@@ -22,6 +22,7 @@ use PHPUnit\Framework\TestCase;
  * 20261130 CL/MMR Codex round 27: the depth assertion reads the global through ifset() (the real std_func.php is loaded).
  * 20261202 CL/MMR Codex round 32: the failing statement runs through pg_send_query() instead of a suppressed pg_query().
  * 20261202 CL/MMR Codex round 33: the new invoice-fault test reads the connection once through ifset() and its callbacks use it; it checks the expected PostgreSQL error.
+ * 20261202 CL/MMR Codex round 34: booking_bind_payment_link(): binding, concurrent winner, closed booking, column limits and a refused write, without output.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -235,5 +236,53 @@ final class bookingPaymentDbErrors extends TestCase
         $this->assertSame(['', ['status' => 'approved'], [8]], [$out, $answer, $invoiced], 'the retry invoices once');
         [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], $invoice);
         $this->assertSame(['', ['status' => 'approved'], [8]], [$out, $answer, $invoiced], 'a repeated call does not invoice again');
+    }
+
+    /** @return array{0: string, 1: mixed} the output and the result of booking_bind_payment_link() */
+    private static function bind(int $bookingId, array $link): array
+    {
+        ob_start();
+        try {
+            $result = booking_bind_payment_link($bookingId, $link);
+        } finally {
+            $out = (string)ob_get_clean();
+        }
+        return [$out, $result];
+    }
+
+    public function testALinkIsBoundToAnOpenBookingOnceAndAConcurrentCallGetsTheFirstBinding(): void
+    {
+        $first = ['id' => str_repeat('i', 100), 'url' => 'https://pay.example/' . str_repeat('u', 480)];
+        $this->assertSame(['', $first], self::bind(1, $first), 'the exact column limits fit');
+        $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 1 AND payment_id = '" . $first['id'] . "' AND length(payment_url) = 500"));
+        $this->assertSame(['', $first], self::bind(1, ['id' => 'pi_later', 'url' => 'https://pay.example/later']), 'a later call gets the binding the booking has');
+        $this->assertSame(0, self::rows("SELECT count(*) FROM rentalperiod WHERE payment_id = 'pi_later'"));
+    }
+
+    public function testAClosedBookingGetsNoBinding(): void
+    {
+        // booking 3 is approved (expiry_time NULL)
+        $this->assertSame(['', 'closed'], self::bind(3, ['id' => 'pi_new', 'url' => 'https://pay.example/new']));
+        $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 3 AND payment_id = 'pi_3'"), 'the existing payment is kept');
+        $this->assertSame(['', 'closed'], self::bind(99, ['id' => 'pi_new', 'url' => 'https://pay.example/new']), 'a deleted booking');
+    }
+
+    public function testABindingThatCannotBeWrittenFailsWithoutOutput(): void
+    {
+        $main = ifset($GLOBALS, 'connection');
+        for ($i = 1; $i <= 2; $i++) {
+            // one byte over the column limits: PostgreSQL refuses it, nothing is cut short
+            $this->assertSame(['', 'failed'], self::bind(1, ['id' => str_repeat('i', 101), 'url' => 'https://pay.example/ok']), "too long id (attempt $i)");
+            $this->assertSame(['', 'failed'], self::bind(1, ['id' => 'pi_ok', 'url' => 'https://pay.example/' . str_repeat('u', 481)]), "too long link (attempt $i)");
+        }
+        pg_query($main, "CREATE FUNCTION refuse_binding() RETURNS trigger AS \$\$ BEGIN RAISE EXCEPTION 'booking % may not be bound', OLD.id; END \$\$ LANGUAGE plpgsql");
+        pg_query($main, "CREATE TRIGGER refuse_binding BEFORE UPDATE ON rentalperiod FOR EACH ROW WHEN (OLD.id = 2) EXECUTE FUNCTION refuse_binding()");
+        for ($i = 1; $i <= 2; $i++) {
+            $this->assertSame(['', 'failed'], self::bind(2, ['id' => 'pi_ok', 'url' => 'https://pay.example/ok']), "refused write (attempt $i)");
+        }
+        $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main));
+        $this->assertSame(2, self::rows("SELECT count(*) FROM rentalperiod WHERE id IN (1, 2) AND payment_id = '' AND payment_url IS NULL"), 'nothing was bound');
+        $log = (string)file_get_contents($this->work . '/php.log');
+        $this->assertStringContainsString('booking 2 may not be bound', $log, 'the failure is logged on the server');
     }
 }
