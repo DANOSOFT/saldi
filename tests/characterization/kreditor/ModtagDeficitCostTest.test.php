@@ -256,6 +256,53 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
         $this->assertSame(['3.000'], array_column(array_slice($r['lots'], -1), 'rest'), 'the new lot keeps its 3');
     }
 
+    public function test_a_sale_made_before_the_next_receipt_never_takes_the_tied_hole_as_its_lot(): void
+    {
+        // A hole of 2 is tied to the purchase line by the first receipt of 3. The lot is then sold out, and a sale of 1
+        // is reserved against the purchase line (as the batch window does when the goods are on order), delivered and
+        // invoiced before the next receipt. batch_salg() must find a real lot or a placeholder on the line, not the hole,
+        // because the next receipt writes its quantity into that row through the reservation.
+        $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
+        $first = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 2]]);
+        $this->deliver($first['id'], 2);
+        $hole = self::batches($item)[0];
+
+        self::giveBatchControl($item);
+        $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 5, 'pris' => 75.00]], ['momssats' => 0]);
+        $line = self::lineId($purchase['id']);
+        self::rows("UPDATE ordrelinjer SET batch_batch_no = 'T1033', batch_due_date = current_date + 60 WHERE id = $1", [$line]);
+        $this->receive($purchase['id'], 3);
+        $lot = self::one('SELECT id FROM batch_kob WHERE linje_id = $1 AND antal <> 0', [$line]);
+        $this->assertSame($line, (int)self::one('SELECT linje_id FROM batch_kob WHERE id = $1', [$hole['id']])['linje_id'], 'the hole is tied');
+
+        $soldOut = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 3]]);
+        $this->deliver($soldOut['id'], 3);
+        $this->assertEqualsWithDelta(0.0, (float)self::one('SELECT rest FROM batch_kob WHERE id = $1', [$lot['id']])['rest'], 0.001, 'lot sold out');
+
+        $ahead = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 1]]);
+        $aheadLine = self::lineId($ahead['id']);
+        self::rows('INSERT INTO reservation (linje_id, vare_id, batch_salg_id, antal, lager) VALUES ($1, $2, $3, 1, 1)', [$line, $item['id'], -$aheadLine]);
+        // The lookup has no order by and goes through the vare_id index, whose entries follow the rows' place on disk.
+        // Moving the lot row (two updates of an indexed column) puts it after the hole, so the lookup meets the hole
+        // first, as it can on a live database.
+        self::rows('UPDATE batch_kob SET vare_id = -vare_id WHERE id = $1', [$lot['id']]);
+        self::rows('UPDATE batch_kob SET vare_id = -vare_id WHERE id = $1', [$lot['id']]);
+        self::runChild('run_order_invoice.php', ['invoice', $ahead['id'], CharacterizationEnv::testDb()]);
+        $aheadRow = self::one('SELECT batch_kob_id FROM batch_salg WHERE linje_id = $1', [$aheadLine]);
+        $this->assertNotNull($aheadRow, 'the sale made before the goods arrived was delivered');
+        $this->assertNotSame((int)$hole['id'], (int)$aheadRow['batch_kob_id'], 'its lot is not the tied hole');
+
+        $this->receive($purchase['id'], 2);
+        $after = self::one('SELECT ordre_id, linje_id, antal, rest FROM batch_kob WHERE id = $1', [$hole['id']]);
+        $this->assertSame($line, (int)$after['linje_id']);
+        $this->assertEqualsWithDelta(0.0, (float)$after['antal'], 0.001, 'the next receipt did not write into the hole');
+        $this->assertEqualsWithDelta(-2.0, (float)$after['rest'], 0.001);
+        $holeSale = self::one('SELECT batch_kob_id FROM batch_salg WHERE linje_id = $1', [self::lineId($first['id'])]);
+        $this->assertSame((int)$hole['id'], (int)$holeSale['batch_kob_id'], 'the first sale still points to the hole');
+        $this->postInvoice($purchase['id']);
+        $this->assertEqualsWithDelta(75.0, (float)self::one('SELECT pris FROM batch_kob WHERE id = $1', [$hole['id']])['pris'], 0.001);
+    }
+
     public function test_a_hole_bigger_than_the_receipt_stays_at_its_estimate(): void
     {
         $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
