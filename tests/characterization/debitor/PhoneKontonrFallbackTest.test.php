@@ -20,6 +20,7 @@
 // 20261202 CL/MMR SST-1031 The copy insert keeps the account number as text (Codex round 14).
 // 20261202 CL/MMR SST-1031 The DFM phone fallback escapes the account number in its update (CodeRabbit).
 // 20261202 CL/MMR SST-1031 An account number over 15 characters stops the DFM consignment with an alert (Codex round 16).
+// 20261202 CL/MMR SST-1031 The 15 are characters, also with æ in UTF-8 or LATIN9; the test runs the block's own condition (Codex round 17).
 
 declare(strict_types=1);
 
@@ -175,6 +176,10 @@ final class PhoneKontonrFallbackTest extends TestCase
 			'50 characters are too long' => ['', str_repeat('7', 50), false],
 			'51 characters are too long' => ['', str_repeat('7', 51), false],
 			'an order phone is used, whatever the account number' => ['26 35', str_repeat('7', 51), true],
+			'15 characters with æ, UTF-8' => ['', str_repeat('7', 14) . "\u{E6}", true],
+			'16 characters with æ, UTF-8' => ['', str_repeat('7', 15) . "\u{E6}", false],
+			'15 characters with æ, LATIN9' => ['', str_repeat('7', 14) . "\xE6", true],
+			'16 characters with æ, LATIN9' => ['', str_repeat('7', 15) . "\xE6", false],
 		];
 	}
 
@@ -185,15 +190,19 @@ final class PhoneKontonrFallbackTest extends TestCase
 		$_REQUEST['dfm_go'] = 'DFM';
 		$sprog_id = 1;
 		$src = (string) file_get_contents(self::ORDRE);
-		$start = strpos($src, '$dfmPhoneTooLong = ');
+		$start = strpos($src, '$dfmFallback = (string) $kontonr;');
 		self::assertNotFalse($start, 'DFM phone length check not found in debitor/ordre.php');
-		$end = strpos($src, "if (isset(\$_REQUEST['dfm_go']) && !\$dfmPhoneTooLong) {", $start);
+		$condition = "if (isset(\$_REQUEST['dfm_go']) && !\$dfmPhoneTooLong) {";
+		$end = strpos($src, $condition, $start);
 		self::assertNotFalse($end, 'DFM block condition not found after the length check');
+		$blockRuns = false;
 
-		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
+		# the check and the block's own condition from the page; the block body (flag, phone, carrier call) is replaced by a marker
+		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start + strlen($condition)) . ' $blockRuns = true; }');
 		unset($_REQUEST['dfm_go']);
 
 		self::assertSame(!$starts, $dfmPhoneTooLong);
+		self::assertSame($starts, $blockRuns, $starts ? 'the consignment block runs' : 'no flag, no phone update, no carrier call');
 		self::assertSame($starts ? array() : array('telefonummer må maks være på 15 cifre'), $GLOBALS['phoneFallbackAlerts']);
 	}
 
