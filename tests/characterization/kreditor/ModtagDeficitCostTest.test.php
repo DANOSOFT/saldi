@@ -3,7 +3,8 @@
 //
 // SST-1033 (review): a sale from negative stock writes a hole (batch_kob antal 0, ordre_id 0, negative rest) at an
 // estimated cost. When the item's group later gets batch control, a receipt keeps its units on its own lot, and
-// the hole must still get the purchase invoice's price, because cost reports read it through batch_salg.
+// the holes that fit in what it received must still get the purchase invoice's price, because cost reports read
+// it through batch_salg. Only the receipt's own lot is offered, oldest hole first, each must fit whole.
 // Runs the real pages: delivery (levering), kreditor/modtag.php and kreditor/bogfor.php.
 //
 // Requires the PostgreSQL test stack - skips cleanly otherwise.
@@ -139,7 +140,7 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(50.0, (float)$after['pris'], 0.001, 'and keeps its estimate, as before the change');
     }
 
-    public function test_an_earlier_lot_that_later_fits_the_hole_still_prices_it(): void
+    public function test_an_earlier_lot_is_not_offered_the_hole_again(): void
     {
         $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
         $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 3]]);
@@ -154,15 +155,15 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
         $first = self::one('SELECT id, rest FROM batch_kob WHERE linje_id = $1 AND id <> $2', [$line, $hole['id']]);
         $this->assertEqualsWithDelta(2.0, (float)$first['rest'], 0.001);
         $this->assertSame(0, (int)self::one('SELECT ordre_id FROM batch_kob WHERE id = $1', [$hole['id']])['ordre_id'], '2 does not fit 3');
-        // The first lot gets a unit back, as a credit note on a sale from it would do; it now fits the hole of 3.
+        // The first lot now has 3 (for example after a credit note); it is not offered again at the next receipt.
         self::rows('UPDATE batch_kob SET rest = 3 WHERE id = $1', [$first['id']]);
         $this->receive($purchase['id'], 2);
         $this->postInvoice($purchase['id']);
 
-        $after = self::one('SELECT ordre_id, linje_id, rest, pris FROM batch_kob WHERE id = $1', [$hole['id']]);
-        $this->assertSame($line, (int)$after['linje_id'], 'the earlier lot ties the hole, as the old receipt code did');
-        $this->assertEqualsWithDelta(-3.0, (float)$after['rest'], 0.001, 'without taking units');
-        $this->assertEqualsWithDelta(75.0, (float)$after['pris'], 0.001, 'so the invoice prices it');
+        $after = self::one('SELECT ordre_id, rest, pris FROM batch_kob WHERE id = $1', [$hole['id']]);
+        $this->assertSame(0, (int)$after['ordre_id'], 'the second receipt\'s 2 does not fit 3, and the first lot is not offered again');
+        $this->assertEqualsWithDelta(-3.0, (float)$after['rest'], 0.001);
+        $this->assertEqualsWithDelta(50.0, (float)$after['pris'], 0.001, 'so the sale keeps its estimate after the invoice');
         $lots = self::rows('SELECT rest FROM batch_kob WHERE linje_id = $1 AND id <> $2 ORDER BY id', [$line, $hole['id']]);
         $this->assertSame(['3.000', '2.000'], array_column($lots, 'rest'), 'both lots keep their units');
     }
@@ -247,11 +248,10 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(0.0, (float)$r['hole']['rest'], 0.001);
     }
 
-    public function test_with_batch_control_an_exhausted_first_lot_takes_step_a_and_the_next_lot_ties_the_hole(): void
+    public function test_with_batch_control_nothing_is_tied_while_another_line_of_the_order_has_negative_rest(): void
     {
         $r = $this->exhaustedFirstLotWithStepA(true);
-        $this->assertSame($r['line'], (int)$r['hole']['linje_id'], 'the hole is tied to line A, as the old branch would fill it');
-        $this->assertEqualsWithDelta(0.0, (float)$r['hole']['antal'], 0.001, 'without taking units');
+        $this->assertSame(0, (int)$r['hole']['ordre_id'], 'line B has negative rest, so the receipt ties nothing');
         $this->assertEqualsWithDelta(-3.0, (float)$r['hole']['rest'], 0.001);
         $this->assertSame(['3.000'], array_column(array_slice($r['lots'], -1), 'rest'), 'the new lot keeps its 3');
     }

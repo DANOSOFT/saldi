@@ -4,9 +4,10 @@
 // A receipt of a batch-controlled item (group box8 and box9 on) is its own lot, so it must not cover negative rest on older lots.
 // MEDshop received 5 x 966040 and 1 went to a 2021 return lot, after which an order of 4 could not be delivered.
 // Items without batch control keep covering negative rest as before (cost price of earlier sales).
-// 20261202 CL/MMR SST-1033 (review) A hole the batch-controlled receipt would have filled is tied to the purchase line.
+// 20261202 CL/MMR SST-1033 (review) A batch-controlled receipt ties the deficit rows that fit in what it received to the purchase line.
 //
-// It keeps its negative rest and the new lot keeps all its units; the link lets the purchase invoice price the earlier sale.
+// The rule: only the lot written by this receipt is offered, oldest hole first, each must fit whole, nothing while another line of the
+// order has negative rest. A tied hole keeps its negative rest and the new lot keeps all its units; the link lets the invoice price it.
 namespace ModtagLotRestFixture {
 
     final class Db
@@ -80,7 +81,7 @@ namespace {
          * received line: 5 units of item 2294 on purchase order 10, line 100, own lot 500.
          *
          * @param array<string, array<int, array<string, mixed>>> $rows
-         * @param array<int, int> $lotsBefore lots the line had before this receipt (500 is always this receipt's own lot)
+         * @param array<int, int> $lotsBefore lots the line had before this receipt (400; 500 is this receipt's own lot)
          * @return array<int, string> the db_modify() calls
          */
         private function receive(bool $lotOwnReceipt, array $rows, array $lotsBefore = array(400)): array
@@ -143,19 +144,17 @@ namespace {
         }
 
         /**
-         * The rows a batch-controlled receipt reads: holes already tied to line 100, negative rest on other lines of
-         * order 10, the lots on line 100 in id order, and the holes in id order.
+         * The rows a batch-controlled receipt reads: negative rest on other lines of order 10, the lots on line 100 in
+         * id order, and the holes in id order.
          *
-         * @param array<int, array{id: int, rest: float|string}> $lots 500 is this receipt's lot, others are from earlier receipts
-         * @param array<int, array{id: int, rest: int, kobsdate: string|null}> $holes
-         * @param float $tied sum of the rest of holes already tied to the line (0 or negative)
+         * @param array<int, array{id: int, rest: float|string}> $lots 500 is this receipt's lot, 400 is from an earlier receipt
+         * @param array<int, array{id: int, rest: int|string, kobsdate: string|null}> $holes
          * @param array<int, array{id: int}> $sameOrderNegative rows with negative rest on other lines of order 10
          * @return array<string, array<int, array<string, mixed>>> rows per query fragment
          */
-        private static function batchRows(array $lots, array $holes, float $tied = 0, array $sameOrderNegative = array()): array
+        private static function batchRows(array $lots, array $holes, array $sameOrderNegative = array()): array
         {
             return array(
-                "linje_id='100' and antal='0' and rest<'0'" => array(array('rest' => $tied)),
                 "ordre_id='10' and vare_id='2294' and rest<'0' and antal!='0' and linje_id!='100'" => $sameOrderNegative,
                 "linje_id='100' and antal!='0' order by id" => $lots,
                 "antal='0' and ordre_id='0' and vare_id='2294' and rest<'0'" => $holes,
@@ -196,7 +195,7 @@ namespace {
             self::assertSame(array(self::tie(167696, '2026-10-01')), $writes);
         }
 
-        public function testOnlyHolesTheLotCouldHaveFilledAreTied(): void
+        public function testOldestHolesThatFitWholeAreTied(): void
         {
             // Lot rest 5: -7 does not fit, -3 does (2 left), -4 does not, -2 does (0 left), -1 is not read.
             $writes = $this->receive(true, self::batchRows(self::lot(5), array(
@@ -209,17 +208,16 @@ namespace {
             self::assertSame(array(self::tie(2), self::tie(4)), $writes);
         }
 
-        public function testAHoleThatExactlyFitsTheLotIsTied(): void
+        public function testAHoleThatExactlyFitsIsTied(): void
         {
             $writes = $this->receive(true, self::batchRows(self::lot(3), array(
-                array('id' => 700, 'rest' => -3, 'kobsdate' => null),
+                array('id' => 700, 'rest' => '-3.000', 'kobsdate' => null),
             )));
             self::assertSame(array(self::tie(700)), $writes);
         }
 
-        public function testTwoPartialLotsAreNotPooled(): void
+        public function testTwoPartialReceiptsAreNotPooled(): void
         {
-            // The old code tried each lot on its own: neither 2 fits -3.
             $writes = $this->receive(true, self::batchRows(
                 array(array('id' => 400, 'rest' => 2), array('id' => 500, 'rest' => 2)),
                 array(array('id' => 700, 'rest' => -3, 'kobsdate' => null))
@@ -227,61 +225,45 @@ namespace {
             self::assertSame(array(), $writes);
         }
 
-        public function testAnEarlierLotThatNowFitsTheHoleTiesIt(): void
+        public function testALotFromAnEarlierReceiptIsNotOfferedAgain(): void
         {
-            // An earlier lot back at rest 3 (for example after a credit note) fits -3; the old code tied it from there.
+            // Lot 400 has 3 now, whatever happened to it since its own receipt; only this receipt's 2 is offered.
             $writes = $this->receive(true, self::batchRows(
                 array(array('id' => 400, 'rest' => 3), array('id' => 500, 'rest' => 2)),
                 array(array('id' => 700, 'rest' => -3, 'kobsdate' => null), array('id' => 701, 'rest' => -2, 'kobsdate' => null))
             ));
-            self::assertSame(array(self::tie(700), self::tie(701)), $writes,
-                'the earlier lot ties -3 from its own 3, and the receipt\'s lot ties -2 from its own 2');
+            self::assertSame(array(self::tie(701)), $writes);
+            self::assertSame(array(), $this->receive(true, self::batchRows(
+                array(array('id' => 400, 'rest' => 3), array('id' => 500, 'rest' => 2)),
+                array(array('id' => 700, 'rest' => -3, 'kobsdate' => null))
+            )), 'a hole of 3 does not fit this receipt\'s 2');
         }
 
-        public function testHolesTiedAtAnEarlierReceiptCountAgainstTheLotsFromThen(): void
+        public function testHolesTiedAtAnEarlierReceiptDoNotReduceThisReceiptsLot(): void
         {
-            // Lot 400 from an earlier receipt has 3, and 2 were tied to the line then: 1 is left, so -2 does not fit and -1 does.
-            $writes = $this->receive(true, self::batchRows(array(array('id' => 400, 'rest' => 3)), array(
-                array('id' => 7, 'rest' => -2, 'kobsdate' => null),
-                array('id' => 8, 'rest' => -1, 'kobsdate' => null),
-            ), -2));
-            self::assertSame(array(self::tie(8)), $writes);
-        }
-
-        public function testALotFromThisReceiptIsNotChargedForEarlierTies(): void
-        {
-            // Lot 400 accounted for the hole of 2 tied at the first receipt; this receipt's lot 500 has its full 3 for -3.
             $writes = $this->receive(true, self::batchRows(
                 array(array('id' => 400, 'rest' => 2), array('id' => 500, 'rest' => 3)),
-                array(array('id' => 9, 'rest' => -3, 'kobsdate' => null)),
-                -2
+                array(array('id' => 9, 'rest' => -3, 'kobsdate' => null))
             ));
             self::assertSame(array(self::tie(9)), $writes);
         }
 
-        public function testAnExhaustedFirstLotStillTakesStepA(): void
+        public function testALotTheLineHadBeforeThisReceiptIsNotOffered(): void
         {
-            // From the database the old branch read rest '0.000', which PHP takes as true: the exhausted first lot ran
-            // step a and absorbed the other line's negative rest, and the next lot filled the hole.
-            $writes = $this->receive(true, self::batchRows(
-                array(array('id' => 400, 'rest' => '0.000'), array('id' => 500, 'rest' => '3.000')),
-                array(array('id' => 700, 'rest' => '-3.000', 'kobsdate' => null)),
-                0,
-                array(array('id' => 601))
-            ));
-            self::assertSame(array(self::tie(700)), $writes);
-            self::assertTrue((bool)'0.000', 'a numeric rest of zero arrives as a true string');
+            // reservation() updated a lot that was already there (antal not 0 before): it is not this receipt's lot.
+            $writes = $this->receive(true, self::batchRows(array(array('id' => 400, 'rest' => 5)), array(
+                array('id' => 700, 'rest' => -2, 'kobsdate' => null),
+            )));
+            self::assertSame(array(), $writes);
         }
 
-        public function testNegativeRestOnAnotherLineOfTheOrderUsesUpTheFirstLot(): void
+        public function testNothingIsTiedWhileAnotherLineOfTheOrderHasNegativeRest(): void
         {
-            $holes = array(array('id' => 700, 'rest' => -3, 'kobsdate' => null));
+            $holes = array(array('id' => 700, 'rest' => '-3.000', 'kobsdate' => null));
             $other = array(array('id' => 601));
-            self::assertSame(array(), $this->receive(true, self::batchRows(self::lot(3), $holes, 0, $other)),
-                'one lot: the old step a used it up, so no hole was filled');
-            self::assertSame(array(self::tie(700)), $this->receive(true, self::batchRows(
-                array(array('id' => 400, 'rest' => 3), array('id' => 500, 'rest' => 3)), $holes, 0, $other)),
-                'two lots: the first one is used up by step a, the second still fills the hole, as in the old code');
+            self::assertSame(array(), $this->receive(true, self::batchRows(self::lot(3), $holes, $other)));
+            self::assertSame(array(), $this->receive(true, self::batchRows(
+                array(array('id' => 400, 'rest' => '0.000'), array('id' => 500, 'rest' => '3.000')), $holes, $other)));
         }
 
         public function testNothingIsTiedWhenTheLotHasNothingLeft(): void
