@@ -10,13 +10,16 @@
 // The copy/credit insert reads the account number from the card again; it must stay text (0041287, 41'287) so it
 // matches the phone above and the card, not a number (* 1 gave 41287 and 41).
 // The DFM consignment in ordreside() has its own fallback: there the account number comes raw from the order row,
-// so its update must escape it (41'287 broke the query), while the phone sent to DFM stays as typed.
+// so its update must escape it (41'287 broke the query), while the phone sent to DFM stays as typed. An account
+// number longer than a phone number (15, the order form's limit) is not used at all: the order phone field would
+// reject it after fedex_label was set, so the page alerts and starts no consignment.
 //
 // History:
 // 20261202 CL/MMR SST-1031 Created (review: phone = kontonr fallback escaped twice).
 // 20261202 CL/MMR SST-1031 A copy (Kopier clears the order id) gets the phone but no UPDATE on an empty id (Codex round 13).
 // 20261202 CL/MMR SST-1031 The copy insert keeps the account number as text (Codex round 14).
 // 20261202 CL/MMR SST-1031 The DFM phone fallback escapes the account number in its update (CodeRabbit).
+// 20261202 CL/MMR SST-1031 An account number over 15 characters stops the DFM consignment with an alert (Codex round 16).
 
 declare(strict_types=1);
 
@@ -37,6 +40,18 @@ function db_select(string $sql, string $location): array
 function ifset($array, $key = null, $default = null)
 {
 	return isset($array[$key]) ? $array[$key] : $default;
+}
+
+/** Stub: records the alert text. */
+function alert(string $msg): void
+{
+	$GLOBALS['phoneFallbackAlerts'][] = $msg;
+}
+
+/** Stub: the Danish fallback text of a "<id>|<text>" key. */
+function findtekst(string $key, $sprog_id): string
+{
+	return (string) substr($key, (int) strpos($key, '|') + 1);
 }
 
 /** Stub: the copy block asks for the next order number right after the account number. */
@@ -149,6 +164,37 @@ final class PhoneKontonrFallbackTest extends TestCase
 
 		self::assertSame(array($write), $GLOBALS['phoneFallbackWrites']);
 		self::assertSame($kontonr, $phone, 'the phone sent to DFM stays as typed');
+	}
+
+	/** @return array<string, array{string, string, bool}> order phone, account number, consignment starts */
+	public static function dfmLengths(): array
+	{
+		return [
+			'15 characters fit' => ['', str_repeat('7', 15), true],
+			'16 characters are too long' => ['', str_repeat('7', 16), false],
+			'50 characters are too long' => ['', str_repeat('7', 50), false],
+			'51 characters are too long' => ['', str_repeat('7', 51), false],
+			'an order phone is used, whatever the account number' => ['26 35', str_repeat('7', 51), true],
+		];
+	}
+
+	#[DataProvider('dfmLengths')]
+	public function testAnAccountNumberLongerThanAPhoneStopsTheDfmConsignment(string $phone, string $kontonr, bool $starts): void
+	{
+		$GLOBALS['phoneFallbackAlerts'] = array();
+		$_REQUEST['dfm_go'] = 'DFM';
+		$sprog_id = 1;
+		$src = (string) file_get_contents(self::ORDRE);
+		$start = strpos($src, '$dfmPhoneTooLong = ');
+		self::assertNotFalse($start, 'DFM phone length check not found in debitor/ordre.php');
+		$end = strpos($src, "if (isset(\$_REQUEST['dfm_go']) && !\$dfmPhoneTooLong) {", $start);
+		self::assertNotFalse($end, 'DFM block condition not found after the length check');
+
+		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
+		unset($_REQUEST['dfm_go']);
+
+		self::assertSame(!$starts, $dfmPhoneTooLong);
+		self::assertSame($starts ? array() : array('telefonummer må maks være på 15 cifre'), $GLOBALS['phoneFallbackAlerts']);
 	}
 
 	/** The account-card phone lines of debitor/ordre.php, from the tlf fallback to the email line. */

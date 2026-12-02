@@ -226,6 +226,7 @@
 //                 Its phone update runs only with an order id: Kopier clears the id, and the update on id = '' stopped the copy (Codex).
 //                 The copy/credit insert takes the account number as text from the card, escaped once; * 1 dropped leading zeros and cut 41'287 to 41 (Codex).
 //                 The DFM consignment's phone fallback in ordreside() escapes the raw account number in its update; 41'287 broke the query (CodeRabbit).
+//                 An account number longer than 15 characters is not used as DFM phone: the alert asks for a phone and no consignment starts (Codex).
 //                 The copy guard's comment names the writes it runs before; the GET konto_id updates above it can still run first.
 @session_start();
 $s_id = session_id();
@@ -3640,7 +3641,13 @@ function ordreside($id, $regnskab)
 			gls_label($gls_user, $gls_pass, $gls_id, $gls_ctId, $ordrenr, $kundeordnr, $firmanavn, $addr1, $postnr, $bynavn, $land, $email, $lev_navn, $lev_addr1, $lev_postnr, $lev_bynavn, $lev_land, $kontakt, $tGrossWeight);
 		}
 		// Fedex label setup
-		if (isset($_REQUEST['dfm_go'])) {
+		# 20261202 SST-1031 without a phone the consignment uses the account number as phone; one longer than a phone
+		# number (15, as on the order form) is not sent or stored: the order phone field would reject it after fedex_label was set
+		$dfmPhoneTooLong = isset($_REQUEST['dfm_go']) && empty($phone) && strlen((string) $kontonr) > 15;
+		if ($dfmPhoneTooLong) {
+			alert(findtekst('1825|telefonummer må maks være på 15 cifre', $sprog_id));
+		}
+		if (isset($_REQUEST['dfm_go']) && !$dfmPhoneTooLong) {
 			db_modify("update ordrer set fedex_label = true where id = '$id'", __FILE__ . " linje " . __LINE__);
 			$tGrossWeight = 1;
 			
