@@ -19,8 +19,9 @@ use PHPUnit\Framework\TestCase;
  * 20261118 CL/MMR Codex round 22: loads the real std_func.php, as update_booking_payment() now uses ifset().
  * 20261130 CL/MMR Codex round 26: an invoice attempt that throws with its own transaction open or failed is rolled back,
  *                 the lock is free for another session, nothing is printed and the retry invoices once.
- * 20261202 CL/MMR Codex round 32: the failing statement runs through pg_send_query() instead of a suppressed pg_query().
  * 20261130 CL/MMR Codex round 27: the depth assertion reads the global through ifset() (the real std_func.php is loaded).
+ * 20261202 CL/MMR Codex round 32: the failing statement runs through pg_send_query() instead of a suppressed pg_query().
+ * 20261202 CL/MMR Codex round 33: the new invoice-fault test reads the connection once through ifset() and its callbacks use it; it checks the expected PostgreSQL error.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -195,20 +196,24 @@ final class bookingPaymentDbErrors extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('abandonedTransactions')]
     public function testAnInvoiceThatThrowsInsideItsOwnTransactionIsRolledBackAndCanBeRetried(string $how): void
     {
-        $main = $GLOBALS['connection'];
+        $main = ifset($GLOBALS, 'connection');
         for ($i = 1; $i <= 2; $i++) {
-            [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], static function (int $orderId) use ($how) {
+            $faults = [];
+            [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], static function (int $orderId) use ($how, $main, &$faults) {
                 // as fakturer_ordre(): opens a transaction, writes, then fails before its commit
                 transaktion('begin');
-                pg_query($GLOBALS['connection'], "UPDATE ordrer SET fakturanr = 'partial' WHERE id = $orderId");
+                pg_query($main, "UPDATE ordrer SET fakturanr = 'partial' WHERE id = $orderId");
                 if ($how === 'failed') {
                     // a failing statement without a PHP warning: the transaction is now aborted
-                    pg_send_query($GLOBALS['connection'], 'SELECT no_such_column FROM ordrer');
-                    while (pg_get_result($GLOBALS['connection']) !== false) {
+                    pg_send_query($main, 'SELECT no_such_column FROM ordrer');
+                    while (($result = pg_get_result($main)) !== false) {
+                        $faults[] = pg_result_error_field($result, PGSQL_DIAG_SQLSTATE);
                     }
+                    $faults[] = pg_transaction_status($main) === PGSQL_TRANSACTION_INERROR ? 'aborted' : 'not aborted';
                 }
                 throw new RuntimeException('invoice step failed');
             });
+            $this->assertSame($how === 'failed' ? ['42703', 'aborted'] : [], $faults, 'the fault happened as intended (undefined column, transaction aborted)');
             $this->assertSame('', $out, "nothing in front of the JSON answer (attempt $i)");
             $this->assertSame(['status' => 'invoice_failed'], $answer);
             $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), 'the attempt\'s transaction is rolled back');
@@ -221,9 +226,9 @@ final class bookingPaymentDbErrors extends TestCase
         $this->assertStringContainsString('invoicing order 8 failed: invoice step failed', (string)file_get_contents($this->work . '/php.log'));
 
         $invoiced = [];
-        $invoice = static function (int $orderId) use (&$invoiced) {
+        $invoice = static function (int $orderId) use (&$invoiced, $main) {
             $invoiced[] = $orderId;
-            pg_query($GLOBALS['connection'], "UPDATE ordrer SET fakturanr = '1001' WHERE id = $orderId");
+            pg_query($main, "UPDATE ordrer SET fakturanr = '1001' WHERE id = $orderId");
             return $orderId;
         };
         [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], $invoice);
