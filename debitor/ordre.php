@@ -225,7 +225,8 @@
 // 20261202 CL/MMR SST-1031 The account-card phone fallback (account number as phone) takes the raw account number from the card row, so it is escaped once where phone is written (Saul).
 //                 Its phone update runs only with an order id: Kopier clears the id, and the update on id = '' stopped the copy (Codex).
 //                 The copy/credit insert takes the account number as text from the card, escaped once; * 1 dropped leading zeros and cut 41'287 to 41 (Codex).
-//                 The DFM consignment's phone fallback in ordreside() escapes the raw account number in its update; 41'287 broke the query (CodeRabbit).
+//                 The DFM consignment's phone fallback in ordreside() binds the raw account number in its update; 41'287 broke the query (CodeRabbit).
+//                 Bound, not escaped, so a LATIN9 value is stored byte for byte, the same as the phone sent to DFM (Codex).
 //                 The copy guard's comment names the writes it runs before; the GET konto_id updates above it can still run first.
 @session_start();
 $s_id = session_id();
@@ -3774,7 +3775,11 @@ function ordreside($id, $regnskab)
 			}
 			if (empty($phone)) { #20210506
 				$phone = $kontonr;
-				db_modify("update ordrer set phone = '" . db_escape_string((string) $kontonr) . "' where id = '" . (int) $id . "'", __FILE__ . " linje " . __LINE__); # 20261202 SST-1031 kontonr is raw here (CodeRabbit)
+				# 20261202 SST-1031 kontonr is raw here (CodeRabbit): bound, not escaped, so it is stored byte for byte as it was read
+				# (an apostrophe, LATIN9 bytes) and stays the same as the phone sent to DFM; placeholders as standardOrderText.php
+				global $db_type;
+				$phoneSql = ($db_type == 'mysql' || $db_type == 'mysqli') ? 'update ordrer set phone = ? where id = ?' : 'update ordrer set phone = $1 where id = $2';
+				db_modify($phoneSql, __FILE__ . " linje " . __LINE__, false, array((string) $kontonr, (int) $id));
 			}
 			
 			// DEBUG: Log DFM credentials being used for this consignment

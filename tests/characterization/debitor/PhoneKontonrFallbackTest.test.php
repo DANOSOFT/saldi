@@ -10,13 +10,15 @@
 // The copy/credit insert reads the account number from the card again; it must stay text (0041287, 41'287) so it
 // matches the phone above and the card, not a number (* 1 gave 41287 and 41).
 // The DFM consignment in ordreside() has its own fallback: there the account number comes raw from the order row,
-// so its update must escape it (41'287 broke the query), while the phone sent to DFM stays as typed.
+// so its update binds it (41'287 broke the query); bound, not escaped, so the stored phone is the same bytes as the
+// phone sent to DFM, also on LATIN9.
 //
 // History:
 // 20261202 CL/MMR SST-1031 Created (review: phone = kontonr fallback escaped twice).
 // 20261202 CL/MMR SST-1031 A copy (Kopier clears the order id) gets the phone but no UPDATE on an empty id (Codex round 13).
 // 20261202 CL/MMR SST-1031 The copy insert keeps the account number as text (Codex round 14).
 // 20261202 CL/MMR SST-1031 The DFM phone fallback escapes the account number in its update (CodeRabbit).
+// 20261202 CL/MMR SST-1031 The DFM update binds the account number instead (Codex round 20); PostgreSQL and MySQL placeholders.
 
 declare(strict_types=1);
 
@@ -51,10 +53,10 @@ function db_fetch_array(array $row): array
 	return $row;
 }
 
-/** Stub: records the write instead of running it. */
-function db_modify(string $sql, string $location): void
+/** Stub: records the write instead of running it; bound parameters are recorded after the statement. */
+function db_modify(string $sql, string $location, bool $global = false, ?array $params = null): void
 {
-	$GLOBALS['phoneFallbackWrites'][] = $sql;
+	$GLOBALS['phoneFallbackWrites'][] = $params === null ? $sql : array($sql, $params);
 }
 
 /** Stub: SQL-escapes an apostrophe like pg_escape_string() does. */
@@ -124,19 +126,22 @@ final class PhoneKontonrFallbackTest extends TestCase
 		self::assertSame($forInsert, $kontonr);
 	}
 
-	/** @return array<string, array{string, string}> account number on the order, update the DFM fallback writes */
+	/** @return array<string, array{string, string, string}> account number on the order, db_type, statement the DFM fallback writes */
 	public static function dfmAccountNumbers(): array
 	{
 		return [
-			'apostrophe' => ["41'287", "update ordrer set phone = '41''287' where id = '42'"],
-			'leading zeros' => ['0041287', "update ordrer set phone = '0041287' where id = '42'"],
+			'apostrophe, PostgreSQL' => ["41'287", 'postgresql', 'update ordrer set phone = $1 where id = $2'],
+			'leading zeros, PostgreSQL' => ['0041287', 'postgresql', 'update ordrer set phone = $1 where id = $2'],
+			'LATIN9 bytes that look like UTF-8, PostgreSQL' => ["7777777777777\xC2\xA9", 'postgresql', 'update ordrer set phone = $1 where id = $2'],
+			'apostrophe, MySQL' => ["41'287", 'mysqli', 'update ordrer set phone = ? where id = ?'],
 		];
 	}
 
 	#[DataProvider('dfmAccountNumbers')]
-	public function testTheDfmPhoneFallbackEscapesTheAccountNumber(string $kontonr, string $write): void
+	public function testTheDfmPhoneFallbackBindsTheAccountNumber(string $kontonr, string $dbType, string $statement): void
 	{
 		$GLOBALS['phoneFallbackWrites'] = array();
+		$GLOBALS['db_type'] = $dbType;
 		$phone = '';
 		$id = 42;
 		$src = (string) file_get_contents(self::ORDRE);
@@ -147,7 +152,10 @@ final class PhoneKontonrFallbackTest extends TestCase
 
 		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
 
-		self::assertSame(array($write), $GLOBALS['phoneFallbackWrites']);
+		unset($GLOBALS['db_type']);
+
+		# the value is bound byte for byte, not escaped or converted, and is the same as the phone sent to DFM
+		self::assertSame(array(array($statement, array($kontonr, 42))), $GLOBALS['phoneFallbackWrites']);
 		self::assertSame($kontonr, $phone, 'the phone sent to DFM stays as typed');
 	}
 
