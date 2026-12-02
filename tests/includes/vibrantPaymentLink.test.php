@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  *
  * History:
  * 20261202 CL/MMR Created (SST-841, review on PR #969).
+ * 20261202 CL/MMR Codex round 31: keyed reads in the mock and the test go through ifset() (real std_func.php).
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -30,10 +31,10 @@ final class vibrantPaymentLink extends TestCase
         $this->dir = sys_get_temp_dir() . '/vibrant-link-mock-' . bin2hex(random_bytes(6));
         mkdir($this->dir);
         // The answer is chosen by the API key; every request is logged so the test can check what was asked.
-        file_put_contents($this->dir . '/router.php', <<<'PHP'
-<?php
-$key = $_SERVER['HTTP_APIKEY'] ?? '';
-file_put_contents(__DIR__ . '/requests.log', json_encode([$_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI'], $key, file_get_contents('php://input')]) . "\n", FILE_APPEND);
+        $stdFunc = var_export(realpath(__DIR__ . '/../../includes/std_func.php'), true);
+        file_put_contents($this->dir . '/router.php', "<?php\nrequire_once $stdFunc;\n" . <<<'PHP'
+$key = (string)ifset($_SERVER, 'HTTP_APIKEY', '');
+file_put_contents(__DIR__ . '/requests.log', json_encode([ifset($_SERVER, 'REQUEST_METHOD'), ifset($_SERVER, 'REQUEST_URI'), $key, file_get_contents('php://input')]) . "\n", FILE_APPEND);
 $answers = [
     'ok' => [200, '{"paymentIntentId":"pi_ok","vibrantUrl":"https://pay.example/pi_ok"}'],
     'numeric-id' => [200, '{"paymentIntentId":12345,"vibrantUrl":"https://pay.example/intent-12345"}'],
@@ -46,7 +47,7 @@ $answers = [
     'server-error' => [500, '{"paymentIntentId":"pi_500","vibrantUrl":"https://pay.example/pi_500"}'],
     'unauthorized' => [401, '{"paymentIntentId":"pi_401","vibrantUrl":"https://pay.example/pi_401"}'],
 ];
-[$code, $body] = $answers[$key] ?? [404, '{}'];
+[$code, $body] = ifset($answers, $key, [404, '{}']);
 http_response_code($code);
 header('Content-Type: application/json');
 echo $body;
@@ -83,11 +84,17 @@ PHP);
         }
     }
 
+    /** @return list<array{0: string, 1: string, 2: string, 3: string}> one entry per request the mock got: method, path, API key, body */
+    private function requestLog(): array
+    {
+        $lines = @file($this->dir . '/requests.log', FILE_IGNORE_NEW_LINES) ?: [];
+        return array_map(static fn ($l) => json_decode($l, true), $lines);
+    }
+
     /** @return list<array{string, string, string}> one line per request the mock got: method, path, API key */
     private function requests(): array
     {
-        $lines = @file($this->dir . '/requests.log', FILE_IGNORE_NEW_LINES) ?: [];
-        return array_map(static fn ($l) => array_slice(json_decode($l, true), 0, 3), $lines);
+        return array_map(static fn ($r) => array_slice($r, 0, 3), $this->requestLog());
     }
 
     public function testAnAnswerWithAPaymentIntentIdAndALinkGivesTheBinding(): void
@@ -97,7 +104,7 @@ PHP);
         $this->assertSame('', ob_get_clean(), 'nothing printed');
         $this->assertSame(['id' => 'pi_ok', 'url' => 'https://pay.example/pi_ok'], $link);
         $this->assertSame([['POST', '/pos/v1/payment_link', 'ok']], $this->requests());
-        $body = json_decode(json_decode((string)file($this->dir . '/requests.log')[0], true)[3], true);
+        $body = json_decode((string)ifset($this->requestLog(), [0, 3], ''), true);
         $this->assertEquals(['amount' => 12500], $body, 'the amount is sent');
     }
 

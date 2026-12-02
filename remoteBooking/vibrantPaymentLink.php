@@ -10,6 +10,7 @@
 // 20261118 CL/MMR SST-841 Codex round 22: the not-ready and no-longer-open answers read the booking id through ifset(); std_func.php is loaded for it.
 // 20261202 CL/MMR SST-841 Review (PR #969): no link without a binding: when Vibrant gives no payment intent id and link, the answer is "No payment link".
 //                 The request is vibrant_create_payment_link() (includes/vibrantPayment.php), which logs a failed request instead of printing it.
+//                 The binding and the stored booking row are read through ifset() (Codex round 31).
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -57,17 +58,17 @@ if (!$link) {
     echo json_encode(["error" => "No payment link", "id" => ifset($customerData, "id")]);
     exit;
 }
-$paymentIntentId = $link["id"];
-$betalingsLink = $link["url"];
+$paymentIntentId = ifset($link, "id");
+$betalingsLink = ifset($link, "url");
 $qtxt = "UPDATE rentalperiod SET payment_id = '" . db_escape_string($paymentIntentId) . "', payment_url = '" . db_escape_string($betalingsLink) . "'";
 $qtxt.= " WHERE id = $bookingId AND expiry_time IS NOT NULL AND (payment_id IS NULL OR payment_id = '')";
 db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 $bound = db_fetch_array(db_select("SELECT payment_id, payment_url, expiry_time FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
-if (!$bound || !$bound["expiry_time"] || (string)$bound["payment_id"] === '') {
+if (!$bound || !ifset($bound, "expiry_time") || (string)ifset($bound, "payment_id", '') === '') {
     // the booking was cancelled or closed while the link was made: hand out no payable link
     echo json_encode(["error" => "Booking is no longer open", "id" => ifset($customerData, "id")]);
     exit;
 }
 // Hand out the binding the booking actually has: ours, or a concurrent call's that was bound first, never a link
 // the server will not check
-echo json_encode(["url" => $bound["payment_url"], "id" => $bound["payment_id"]]);
+echo json_encode(["url" => ifset($bound, "payment_url"), "id" => ifset($bound, "payment_id")]);
