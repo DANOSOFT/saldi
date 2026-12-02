@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -234,6 +234,8 @@
 //                 A row another writer added first no longer ends the request, and a failed insert leaves the folder unseen.
 //                 A fakturanr. "0" is saved and shown. A document archived since it was listed is not read (activeOnly=1).
 //                 "Opdatér alle" reads a document it left to the reading of new arrivals when that reading could not save it.
+// 20261202 CL/MMR SST-930 (review) poolFolderSyncInsert() runs the MySQL insert through db_select() too, so a failed insert returns null there and does not end the request.
+//                 poolBackgroundRefresh is set only while a background list fetch runs, not while new arrivals are read.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -961,24 +963,22 @@ function poolFolderSync($docFolder, $db) {
 }
 
 /**
- * Runs the full sync's INSERT into pool_files and tells whether this statement added the row (SST-930).
+ * Runs the sync's INSERT into pool_files and tells whether this statement added the row (SST-930).
  * Its conflict clause makes it a no-op when another writer gave the file its row first, and only the statement's own
  * result tells the two apart: RETURNING on PostgreSQL, the affected rows on MySQL (0 for ON DUPLICATE KEY UPDATE id = id).
- * On PostgreSQL the statement goes through db_select() to get its RETURNING row. db_select() reports a failure (error log,
- * mail, error box) and goes on, where db_modify() stops the request, so a failure is returned for the caller to stop on.
- * The statement and a failure are written to the modify log here, as db_modify() writes them.
+ * On both drivers the statement goes through db_select(). It reports a failure (error log, mail, error box) and goes on,
+ * where db_modify() stops the request, so a failure is returned for the caller to stop on, and the arrivals noted before it
+ * are still answered. The statement and a failure are written to the modify log here, as db_modify() writes them.
  *
  * @param string $qtxt The INSERT, ending in its ON CONFLICT / ON DUPLICATE KEY clause.
  * @return bool|null True when this statement inserted the row, false for the conflict no-op, null when the statement failed.
  */
 function poolFolderSyncInsert($qtxt) {
 	global $brugernavn, $db, $db_skriv_id, $db_type, $sqdb;
-	if ($db_type == 'mysql' || $db_type == 'mysqli') {
-		db_modify($qtxt, __FILE__ . " line " . __LINE__);
-		return mysqli_affected_rows(db_query_connection(false)) === 1;
-	}
+	$mysql = ($db_type == 'mysql' || $db_type == 'mysqli');
 	$spor = __FILE__ . " line " . __LINE__;
-	$result = db_select("$qtxt RETURNING filename", $spor);
+	// MySQL: mysqli_query() gives true for an INSERT, false for a failure; nothing runs a query before the affected rows are read below
+	$result = db_select($mysql ? $qtxt : "$qtxt RETURNING filename", $spor);
 	$tenant = trim((string)$db);
 	$log = get_relative() . "temp/$tenant/.ht_modify.log";
 	if ($db_skriv_id > 1 && $tenant != $sqdb) {
@@ -988,11 +988,15 @@ function poolFolderSyncInsert($qtxt) {
 		]);
 	}
 	if ($result === false) {
+		$link = db_query_connection(false);
 		db_log_append($log, [
 			"-- " . $brugernavn . " " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
-			"-- Fejl!! " . $qtxt . " | " . pg_last_error(db_query_connection(false)) . ";\n",
+			"-- Fejl!! " . $qtxt . " | " . ($mysql ? mysqli_error($link) : pg_last_error($link)) . ";\n",
 		]);
 		return null;
+	}
+	if ($mysql) {
+		return mysqli_affected_rows(db_query_connection(false)) === 1;
 	}
 	return (bool)db_fetch_array($result);
 }
@@ -5295,9 +5299,18 @@ window.saveRowData = function(input) {
     }).then(async function (result) {
         if (!result || !result.changed) return;
         // A row being edited would lose its fields in the re-render: renderCurrentView() holds the drawing back until the edit is closed,
-        // also when the edit is opened while the refreshed list is still being fetched
-        poolBackgroundRefresh = true;
-        await fetchFiles();
+        // also when the edit is opened while the refreshed list is still being fetched.
+        // SST-930 (review): the flag is set only while one of these background fetches runs, not while the new arrivals are read,
+        // so a list fetch the user starts during the reading shows its errors and is drawn at once, as before.
+        const backgroundFetch = async function () {
+            poolBackgroundRefresh = true;
+            try {
+                return await fetchFiles();
+            } finally {
+                poolBackgroundRefresh = false;
+            }
+        };
+        await backgroundFetch();
         // SST-930: a document the folder sync gave a row came by mail, not through the upload here, so nothing read it yet.
         // With "AI scan" on it is read now, once, as an upload is; the list is fetched again to show what was read.
         const added = Array.isArray(result.added) ? result.added : [];
@@ -5322,7 +5335,7 @@ window.saveRowData = function(input) {
                 btn.style.opacity = '1';
             }
         }
-        if (counts.successful > 0) return fetchFiles();
+        if (counts.successful > 0) return backgroundFetch();
     }).catch(function () { /* the next page load checks the folder again */ }).then(function () {
         poolBackgroundRefresh = false;
         if (window.poolArrivalRead === folderCheck) window.poolArrivalRead = null;
