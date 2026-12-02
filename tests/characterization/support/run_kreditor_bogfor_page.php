@@ -12,6 +12,7 @@
 //       2 = session id (must match the seeded online row)
 //
 // Prints CHARTEST_PAGE_DONE on stdout; the test asserts on database state.
+// Error reporting is inherited, and PHP warnings and notices go to stderr, apart from the page output and the marker.
 //
 // History:
 // 20261202 CL/MMR SST-1033 Created.
@@ -23,7 +24,7 @@ if ($argc < 3) {
 $ordreId = (int)$argv[1];
 $sessionId = $argv[2];
 
-error_reporting(E_ERROR | E_PARSE);
+ini_set('display_errors', 'stderr');
 
 $_SERVER['REQUEST_URI'] = '/saldi/kreditor/bogfor.php';
 $_SERVER['PHP_SELF'] = '/saldi/kreditor/bogfor.php';

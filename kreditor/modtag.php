@@ -282,7 +282,7 @@ if ($fejl==0) {
 					else {
 						# SST-1033: the line's lots before this receipt; only a lot written now is offered the deficit rows below.
 						$lotsBefore[$x]=array();
-						$qLot=db_select("select id from batch_kob where linje_id='$linje_id[$x]' and antal!='0'",__FILE__ . " linje " . __LINE__);
+						$qLot=db_select("select id from batch_kob where linje_id='".(int)$linje_id[$x]."' and antal!='0'",__FILE__ . " linje " . __LINE__);
 						while ($rLot=db_fetch_array($qLot)) $lotsBefore[$x][]=(int)$rLot['id'];
 						reservation($linje_id[$x],$leveres[$x],$vare_id[$x],$serienr[$x],$lager[$x]);
 					}
@@ -504,9 +504,12 @@ echo "$shopurl<br>";
 		# hole first in the same warehouse, a hole must fit whole in what is left of it, and nothing is tied
 		# while another line of the order has negative rest. Lots from earlier receipts are not offered again.
 		elseif ($leveres[$x]>0) {
-			$qtxt="select id from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and rest<'0' and antal!='0' and linje_id!='$linje_id[$x]'";
+			$lineId=(int)$linje_id[$x];
+			$itemId=(int)$vare_id[$x];
+			$stockId=(int)$lager[$x];
+			$qtxt="select id from batch_kob where ordre_id='$id' and vare_id='$itemId' and rest<'0' and antal!='0' and linje_id!='$lineId'";
 			if (!db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-				$qtxt="select id,rest from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and linje_id='$linje_id[$x]' and antal!='0' order by id";
+				$qtxt="select id,rest from batch_kob where ordre_id='$id' and vare_id='$itemId' and linje_id='$lineId' and antal!='0' order by id";
 				$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 				while ($r=db_fetch_array($q)) {
 					if (in_array((int)$r['id'],$lotsBefore[$x] ?? array(),true)) {
@@ -516,14 +519,15 @@ echo "$shopurl<br>";
 					if ($rest<=0) {
 						continue;
 					}
-					$qtxt="select id,rest,kobsdate from batch_kob where antal='0' and ordre_id='0' and vare_id='$vare_id[$x]' and rest<'0' and linje_id!='$linje_id[$x]'";
-					$qtxt.=" and lager = '$lager[$x]' order by id";
+					$qtxt="select id,rest,kobsdate from batch_kob where antal='0' and ordre_id='0' and vare_id='$itemId' and rest<'0' and linje_id!='$lineId'";
+					$qtxt.=" and lager = '$stockId' order by id";
 					$q2=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 					while ($rest>0 && ($r2=db_fetch_array($q2))) {
 						if (round($r2['rest']+$rest,3)>=0) {
 							$rest+=$r2['rest'];
-							($r2['kobsdate'])?$kobsdate=$r2['kobsdate']:$kobsdate=$levdate;
-							db_modify("update batch_kob set kobsdate='$kobsdate',ordre_id='$id',linje_id='$linje_id[$x]' where id = '$r2[id]'",__FILE__ . " linje " . __LINE__);
+							$kobsdate=db_escape_string($r2['kobsdate'] ? $r2['kobsdate'] : $levdate);
+							$holeId=(int)$r2['id'];
+							db_modify("update batch_kob set kobsdate='$kobsdate',ordre_id='$id',linje_id='$lineId' where id = '$holeId'",__FILE__ . " linje " . __LINE__);
 						}
 					}
 				}

@@ -58,6 +58,12 @@ namespace ModtagLotRestFixture {
         return true;
     }
 
+    /** Same escaping as includes/db_query.php for PostgreSQL: doubles a quote. */
+    function db_escape_string($s)
+    {
+        return str_replace("'", "''", (string)$s);
+    }
+
 }
 
 namespace {
@@ -272,6 +278,14 @@ namespace {
                 array('id' => 7, 'rest' => -1, 'kobsdate' => null),
             )));
             self::assertSame(array(), $writes);
+        }
+
+        public function testTheTieCastsTheHoleIdAndEscapesItsDate(): void
+        {
+            $writes = $this->receive(true, self::batchRows(self::lot(5), array(
+                array('id' => '167696', 'rest' => '-2.000', 'kobsdate' => "2026-10-01'"),
+            )));
+            self::assertSame(array("update batch_kob set kobsdate='2026-10-01''',ordre_id='10',linje_id='100' where id = '167696'"), $writes);
         }
 
         public function testTheHoleLookupStaysInTheReceivingWarehouseInIdOrder(): void
