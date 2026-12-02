@@ -224,6 +224,7 @@
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
 // 20261202 CL/MMR SST-1031 The account-card phone fallback (account number as phone) takes the raw account number from the card row, so it is escaped once where phone is written (Saul).
 //                 Its phone update runs only with an order id: Kopier clears the id, and the update on id = '' stopped the copy (Codex).
+//                 The copy/credit insert takes the account number as text from the card, escaped once; * 1 dropped leading zeros and cut 41'287 to 41 (Codex).
 //                 The copy guard's comment names the writes it runs before; the GET konto_id updates above it can still run first.
 @session_start();
 $s_id = session_id();
@@ -2716,7 +2717,7 @@ if ((strstr($b_submit, 'Kopi')) || (strstr($b_submit, 'Kred'))) {
 	if ((!$id) && ($konto_id)) {
 		$qtxt = "select kontonr from adresser where id='$konto_id'"; #20160217
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		$kontonr = $r['kontonr'] * 1;
+		$kontonr = db_escape_string((string) ifset($r, 'kontonr', '')); # 20261202 SST-1031 text as on the card (* 1 turned 0041287 into 41287 and 41'287 into 41); escaped once for the insert and the lookup below
 
 		$ordrenr = get_next_order_number('DO');
 

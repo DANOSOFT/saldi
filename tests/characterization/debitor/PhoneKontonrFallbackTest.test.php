@@ -7,10 +7,13 @@
 // where it is written. The fallback must therefore take the raw account number from the card row, so an account
 // number with an apostrophe is stored as typed (12'34), not escaped twice (12''34). The block is lifted from the
 // page and run with stubbed database functions.
+// The copy/credit insert reads the account number from the card again; it must stay text (0041287, 41'287) so it
+// matches the phone above and the card, not a number (* 1 gave 41287 and 41).
 //
 // History:
 // 20261202 CL/MMR SST-1031 Created (review: phone = kontonr fallback escaped twice).
 // 20261202 CL/MMR SST-1031 A copy (Kopier clears the order id) gets the phone but no UPDATE on an empty id (Codex round 13).
+// 20261202 CL/MMR SST-1031 The copy insert keeps the account number as text (Codex round 14).
 
 declare(strict_types=1);
 
@@ -19,11 +22,24 @@ namespace Saldi\Tests\PhoneKontonrFallback;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/** Stub: returns the DIV 2 row with the box5 value the test sets. */
+/** Stub: returns the card row the test sets, or the DIV 2 row with the box5 value the test sets. */
 function db_select(string $sql, string $location): array
 {
 	$GLOBALS['phoneFallbackSelects'][] = $sql;
+	if (strpos($sql, 'select kontonr from adresser') === 0) return $GLOBALS['phoneFallbackCard'];
 	return array('box5' => $GLOBALS['phoneFallbackBox5']);
+}
+
+/** Stub: the key lookup of includes/std_func.php's ifset() for an array. */
+function ifset($array, $key = null, $default = null)
+{
+	return isset($array[$key]) ? $array[$key] : $default;
+}
+
+/** Stub: the copy block asks for the next order number right after the account number. */
+function get_next_order_number(string $art): int
+{
+	return 1001;
 }
 
 /** Stub: the "result" is the row itself. */
@@ -76,6 +92,33 @@ final class PhoneKontonrFallbackTest extends TestCase
 		self::assertSame($write === '' ? array() : array($write), $GLOBALS['phoneFallbackWrites']);
 		# the order inserts and the Gem update write phone through db_escape_string() once
 		self::assertSame(str_replace("'", "''", $phoneAfter), db_escape_string((string) $phone));
+	}
+
+	/** @return array<string, array{string, string}> account number on the card, value for the insert (escaped once) */
+	public static function accountNumbers(): array
+	{
+		return [
+			'leading zeros' => ['0041287', '0041287'],
+			'apostrophe' => ["41'287", "41''287"],
+			'plain number' => ['41287750', '41287750'],
+		];
+	}
+
+	#[DataProvider('accountNumbers')]
+	public function testTheCopyInsertKeepsTheAccountNumberAsText(string $card, string $forInsert): void
+	{
+		$GLOBALS['phoneFallbackSelects'] = array();
+		$GLOBALS['phoneFallbackCard'] = array('kontonr' => $card);
+		$konto_id = 925;
+		$src = (string) file_get_contents(self::ORDRE);
+		$start = strpos($src, "\$qtxt = \"select kontonr from adresser where id='\$konto_id'\";");
+		self::assertNotFalse($start, 'account number lookup of the copy insert not found in debitor/ordre.php');
+		$end = strpos($src, "\$ordrenr = get_next_order_number('DO');", $start);
+		self::assertNotFalse($end, 'end of the account number lookup not found');
+
+		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
+
+		self::assertSame($forInsert, $kontonr);
 	}
 
 	/** The account-card phone lines of debitor/ordre.php, from the tlf fallback to the email line. */
