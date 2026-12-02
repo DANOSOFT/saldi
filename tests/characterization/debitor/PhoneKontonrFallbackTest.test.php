@@ -10,6 +10,7 @@
 //
 // History:
 // 20261202 CL/MMR SST-1031 Created (review: phone = kontonr fallback escaped twice).
+// 20261202 CL/MMR SST-1031 A copy (Kopier clears the order id) gets the phone but no UPDATE on an empty id (Codex round 13).
 
 declare(strict_types=1);
 
@@ -47,18 +48,19 @@ final class PhoneKontonrFallbackTest extends TestCase
 {
 	private const ORDRE = __DIR__ . '/../../../debitor/ordre.php';
 
-	/** @return array<string, array{string, string, string, string}> card tlf, box5, phone after the block, phone written by the fallback ('' = none) */
+	/** @return array<string, array{string, string, string, string, string}> card tlf, box5, order id, phone after the block, phone written by the fallback ('' = none) */
 	public static function cards(): array
 	{
 		return [
-			'no phone, account number as phone on' => ['', 'on', "12'34", "update ordrer set phone = '12''34' where id = '42'"],
-			'no phone, account number as phone off' => ['', '', '', ''],
-			'card phone is kept as it is' => ["26'35", 'on', "26'35", ''],
+			'no phone, account number as phone on' => ['', 'on', '42', "12'34", "update ordrer set phone = '12''34' where id = '42'"],
+			'no phone, account number as phone off' => ['', '', '42', '', ''],
+			'card phone is kept as it is' => ["26'35", 'on', '42', "26'35", ''],
+			'copy (Kopier cleared the id): phone set, no update' => ['', 'on', '', "12'34", ''],
 		];
 	}
 
 	#[DataProvider('cards')]
-	public function testThePhoneFallbackIsEscapedOnce(string $tlf, string $box5, string $phoneAfter, string $write): void
+	public function testThePhoneFallbackIsEscapedOnce(string $tlf, string $box5, string $orderId, string $phoneAfter, string $write): void
 	{
 		$GLOBALS['phoneFallbackSelects'] = array();
 		$GLOBALS['phoneFallbackWrites'] = array();
@@ -66,7 +68,7 @@ final class PhoneKontonrFallbackTest extends TestCase
 		$row = array('tlf' => $tlf, 'kontonr' => "12'34");
 		$kontonr = db_escape_string("12'34"); # escaped where the form value is read, as on the page
 		$phone = '';
-		$id = '42';
+		$id = $orderId;
 
 		eval('namespace ' . __NAMESPACE__ . '; ' . self::block());
 

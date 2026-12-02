@@ -223,6 +223,7 @@
 // 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
 // 20261202 CL/MMR SST-1031 The account-card phone fallback (account number as phone) takes the raw account number from the card row, so it is escaped once where phone is written (Saul).
+//                 Its phone update runs only with an order id: Kopier clears the id, and the update on id = '' stopped the copy (Codex).
 //                 The copy guard's comment names the writes it runs before; the GET konto_id updates above it can still run first.
 @session_start();
 $s_id = session_id();
@@ -1855,7 +1856,9 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 				$r_div2 = db_fetch_array(db_select("select box5 from grupper WHERE art = 'DIV' and kodenr='2'", __FILE__ . " linje " . __LINE__));
 				if ($r_div2['box5'] === "on") {
 					$phone = (string) $row['kontonr']; # 20261202 SST-1031 raw like tlf above ($kontonr is already escaped); escaped once where phone is written
-					db_modify("update ordrer set phone = '" . db_escape_string($phone) . "' where id = '$id'", __FILE__ . " linje " . __LINE__); #20210506
+					if ((int) $id > 0) { # 20261202 SST-1031 a copy has no order id yet (Kopier clears it); its insert below stores the phone
+						db_modify("update ordrer set phone = '" . db_escape_string($phone) . "' where id = '" . (int) $id . "'", __FILE__ . " linje " . __LINE__); #20210506
+					}
 				}
 			}
 			$email = db_escape_string((string) $row['email']);
