@@ -2114,7 +2114,8 @@ function batch_salg($id)
 		if ($box9 == 'on') { # box 9 betyder at der anvendes batch styring
 			if ($antal[$x] > 0) {
 				if (!$batch_kob_id[$x]) { # saa er varen ikke paa lager, dvs at indkobsordren skal findes i tabellen reservation
-					$query = db_select("select linje_id, lager from reservation where batch_salg_id = '$batch_id[$x]'", __FILE__ . " linje " . __LINE__);
+					$saleBatchId = (int)$batch_id[$x];
+					$query = db_select("select linje_id, lager from reservation where batch_salg_id = '$saleBatchId'", __FILE__ . " linje " . __LINE__);
 					$row = db_fetch_array($query);
 					$res_antal = $res_antal + $row['antal'];
 					$res_linje_id = $row['linje_id'];
@@ -2122,17 +2123,19 @@ function batch_salg($id)
 					$resLineId = (int)$res_linje_id;
 					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat, projekt, variant_id from ordrelinjer where id = '$resLineId'", __FILE__ . " linje " . __LINE__));
 					$kob_ordre_id = $r1['ordre_id'];
+					$purchaseId = (int)$kob_ordre_id;
 					$projekt = $r1['projekt'];
-					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$kob_ordre_id'", __FILE__ . " linje " . __LINE__));
+					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$purchaseId'", __FILE__ . " linje " . __LINE__));
 					$kostpris = ($r1['pris'] - ($r1['pris'] * $r1['rabat'] / 100)) * $r2['valutakurs'] / 100;
-					if ($valutakurs && $valutakurs != 100)
+					if ($valutakurs && $valutakurs != 100) {
 						$kostpris *= 100 / $valutakurs;
-					db_modify("update ordrelinjer set kostpris = '$kostpris' where id='$ordre_linje_id'", __FILE__ . " linje " . __LINE__);
+					}
+					$kostpris = (float)$kostpris;
+					db_modify("update ordrelinjer set kostpris = '$kostpris' where id='" . (int)$ordre_linje_id . "'", __FILE__ . " linje " . __LINE__);
 					# Hvis levering er sket i flere omgange vil der vaere flere batch_salg linjer paa samme kobs linje, derfor nedenstaende.
 					// 20261202 CL/MMR SST-1033 Not a deficit row tied to the purchase line for its price (antal 0, see kreditor/modtag.php):
 					//             it is no lot, and the next receipt would overwrite it through the reservation.
 					$resItemId = (int)$vare_id[$x];
-					$purchaseId = (int)$kob_ordre_id;
 					$resStockId = (int)$lager;
 					// The placeholder belongs to the purchase line, so it takes that line's variant ($variant_id is not set in
 					// this function, and '' failed on the integer column).
@@ -2140,12 +2143,12 @@ function batch_salg($id)
 					if ($row = db_fetch_array(db_select("select id from batch_kob where linje_id='$resLineId' and vare_id='$resItemId' and ordre_id='$purchaseId' and (antal is null or antal != 0)", __FILE__ . " linje " . __LINE__))) {
 						$batch_kob_id[$x] = $row['id'];
 					} else {
-						db_modify("insert into batch_kob (linje_id, vare_id, ordre_id, pris, lager,variant_id) values ('$resLineId','$resItemId','$purchaseId','" . (float)$kostpris . "','$resStockId','$resVariantId')", __FILE__ . " linje " . __LINE__); #Antal indsaettes ikke - dette styres i "reservation"
+						db_modify("insert into batch_kob (linje_id, vare_id, ordre_id, pris, lager,variant_id) values ('$resLineId','$resItemId','$purchaseId','$kostpris','$resStockId','$resVariantId')", __FILE__ . " linje " . __LINE__); #Antal indsaettes ikke - dette styres i "reservation"
 						$row = db_fetch_array(db_select("select id from batch_kob where linje_id='$resLineId' and vare_id='$resItemId' and ordre_id='$purchaseId' and (antal is null or antal != 0)", __FILE__ . " linje " . __LINE__));
 						$batch_kob_id[$x] = $row['id'];
 					}
 					db_modify("update reservation set batch_kob_id='" . (int)$batch_kob_id[$x] . "' where linje_id = '$resLineId'", __FILE__ . " linje " . __LINE__);
-					db_modify("update batch_salg set batch_kob_id='" . (int)$batch_kob_id[$x] . "' where id='" . (int)$batch_id[$x] . "'", __FILE__ . " linje " . __LINE__);
+					db_modify("update batch_salg set batch_kob_id='" . (int)$batch_kob_id[$x] . "' where id='$saleBatchId'", __FILE__ . " linje " . __LINE__);
 				}
 				# Nedenstående er muligvis overflødig - skal testes.
 				# 20120730 Remmet folgende 3 linjer da de giver forkert lagertræk v. salg før køb.
