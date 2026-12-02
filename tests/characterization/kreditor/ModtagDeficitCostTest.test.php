@@ -167,6 +167,95 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
         $this->assertSame(['3.000', '2.000'], array_column($lots, 'rest'), 'both lots keep their units');
     }
 
+    public function test_a_second_receipt_prices_another_hole_with_its_own_lot(): void
+    {
+        // Holes of 2 and 3. The first receipt of 2 ties the hole of 2; the second receipt of 3 must still tie the 3.
+        $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
+        $first = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 2]]);
+        $this->deliver($first['id'], 2);
+        $second = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 3]]);
+        $this->deliver($second['id'], 3);
+        [$hole2, $hole3] = self::batches($item);
+        $this->assertEqualsWithDelta(-2.0, (float)$hole2['rest'], 0.001);
+        $this->assertEqualsWithDelta(-3.0, (float)$hole3['rest'], 0.001);
+
+        self::giveBatchControl($item);
+        $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 5, 'pris' => 75.00]], ['momssats' => 0]);
+        $line = self::lineId($purchase['id']);
+        self::rows("UPDATE ordrelinjer SET batch_batch_no = 'T1033', batch_due_date = current_date + 60 WHERE id = $1", [$line]);
+        $this->receive($purchase['id'], 2);
+        $this->assertSame($line, (int)self::one('SELECT linje_id FROM batch_kob WHERE id = $1', [$hole2['id']])['linje_id'], 'the first lot ties the hole of 2');
+        $this->assertSame(0, (int)self::one('SELECT ordre_id FROM batch_kob WHERE id = $1', [$hole3['id']])['ordre_id'], 'but not the hole of 3');
+        $this->receive($purchase['id'], 3);
+        $this->postInvoice($purchase['id']);
+
+        foreach ([$hole2, $hole3] as $hole) {
+            $after = self::one('SELECT linje_id, rest, pris FROM batch_kob WHERE id = $1', [$hole['id']]);
+            $this->assertSame($line, (int)$after['linje_id']);
+            $this->assertEqualsWithDelta((float)$hole['rest'], (float)$after['rest'], 0.001, 'no units moved');
+            $this->assertEqualsWithDelta(75.0, (float)$after['pris'], 0.001, 'priced by the invoice');
+        }
+        $lots = self::rows('SELECT rest FROM batch_kob WHERE linje_id = $1 AND antal <> 0 ORDER BY id', [$line]);
+        $this->assertSame(['2.000', '3.000'], array_column($lots, 'rest'), 'both lots keep their units');
+    }
+
+    /**
+     * Sells 3 from zero stock (a hole of -3), then on a purchase order with lines A and B receives 2 on A, empties that
+     * lot, gives line B a negative rest (as a delivery made before its goods arrive leaves it) and receives 3 more on A.
+     *
+     * @return array{hole: array<string,string>, line: int, lots: list<array<string,string>>}
+     */
+    private function exhaustedFirstLotWithStepA(bool $batch): array
+    {
+        $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 3]]);
+        $this->deliver($sale['id'], 3);
+        $hole = self::batches($item)[0];
+        if ($batch) {
+            self::giveBatchControl($item);
+        }
+        $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [
+            ['item' => $item, 'antal' => 5, 'pris' => 75.00],
+            ['item' => $item, 'antal' => 1, 'pris' => 75.00],
+        ], ['momssats' => 0]);
+        [$lineA, $lineB] = array_map('intval', array_column(self::rows('SELECT id FROM ordrelinjer WHERE ordre_id = $1 ORDER BY posnr', [$purchase['id']]), 'id'));
+        self::rows("UPDATE ordrelinjer SET batch_batch_no = 'T1033', batch_due_date = current_date + 60 WHERE ordre_id = $1", [$purchase['id']]);
+        $receiveA = function (float $qty) use ($purchase, $lineA): void {
+            self::rows('UPDATE ordrelinjer SET leveres = CASE WHEN id = $1 THEN $2::numeric ELSE 0 END WHERE ordre_id = $3', [$lineA, $qty, $purchase['id']]);
+            self::runChild('run_modtag_page.php', [$purchase['id'], CharacterizationEnv::sessionId()]);
+        };
+        $receiveA(2);
+        $this->assertSame(0, (int)self::one('SELECT ordre_id FROM batch_kob WHERE id = $1', [$hole['id']])['ordre_id'], '2 does not fit 3');
+        self::rows('UPDATE batch_kob SET rest = 0 WHERE linje_id = $1', [$lineA]);
+        self::rows("INSERT INTO batch_kob (vare_id, linje_id, ordre_id, kobsdate, antal, rest, lager) VALUES ($1, $2, $3, current_date, 1, -1, 1)",
+            [$item['id'], $lineB, $purchase['id']]);
+        $receiveA(3);
+        return [
+            'hole' => self::one('SELECT ordre_id, linje_id, antal, rest FROM batch_kob WHERE id = $1', [$hole['id']]),
+            'line' => $lineA,
+            'lots' => self::rows('SELECT antal, rest FROM batch_kob WHERE linje_id = $1 AND id <> $2 ORDER BY id', [$lineA, $hole['id']]),
+        ];
+    }
+
+    public function test_without_batch_control_an_exhausted_first_lot_takes_step_a_and_the_next_lot_fills_the_hole(): void
+    {
+        // The old receipt branch, unchanged for items without batch control: it reads rest '0.000' for the empty lot,
+        // which PHP takes as true, so that lot runs step a and the new lot then fills the hole.
+        $r = $this->exhaustedFirstLotWithStepA(false);
+        $this->assertSame($r['line'], (int)$r['hole']['linje_id'], 'the hole is filled from line A');
+        $this->assertEqualsWithDelta(3.0, (float)$r['hole']['antal'], 0.001);
+        $this->assertEqualsWithDelta(0.0, (float)$r['hole']['rest'], 0.001);
+    }
+
+    public function test_with_batch_control_an_exhausted_first_lot_takes_step_a_and_the_next_lot_ties_the_hole(): void
+    {
+        $r = $this->exhaustedFirstLotWithStepA(true);
+        $this->assertSame($r['line'], (int)$r['hole']['linje_id'], 'the hole is tied to line A, as the old branch would fill it');
+        $this->assertEqualsWithDelta(0.0, (float)$r['hole']['antal'], 0.001, 'without taking units');
+        $this->assertEqualsWithDelta(-3.0, (float)$r['hole']['rest'], 0.001);
+        $this->assertSame(['3.000'], array_column(array_slice($r['lots'], -1), 'rest'), 'the new lot keeps its 3');
+    }
+
     public function test_a_hole_bigger_than_the_receipt_stays_at_its_estimate(): void
     {
         $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);

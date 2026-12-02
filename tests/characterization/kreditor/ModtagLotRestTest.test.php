@@ -80,9 +80,10 @@ namespace {
          * received line: 5 units of item 2294 on purchase order 10, line 100, own lot 500.
          *
          * @param array<string, array<int, array<string, mixed>>> $rows
+         * @param array<int, int> $lotsBefore lots the line had before this receipt (500 is always this receipt's own lot)
          * @return array<int, string> the db_modify() calls
          */
-        private function receive(bool $lotOwnReceipt, array $rows): array
+        private function receive(bool $lotOwnReceipt, array $rows, array $lotsBefore = array(400)): array
         {
             $src = self::source();
             $from = strpos($src, "\tfor (\$x=1; \$x<=\$linjeantal; \$x++) {\n\t\tif (\$leveres[\$x]<0) { #returnering af vare");
@@ -102,6 +103,7 @@ namespace {
             $linje_id = array(1 => 100);
             $lager = array(1 => 1);
             $lotOwnReceipt = array(1 => $lotOwnReceipt);
+            $lotsBefore = array(1 => $lotsBefore);
             eval('namespace ModtagLotRestFixture; ' . $block);
             return \ModtagLotRestFixture\Db::$writes;
         }
@@ -144,7 +146,7 @@ namespace {
          * The rows a batch-controlled receipt reads: holes already tied to line 100, negative rest on other lines of
          * order 10, the lots on line 100 in id order, and the holes in id order.
          *
-         * @param array<int, array{id: int, rest: float}> $lots
+         * @param array<int, array{id: int, rest: float|string}> $lots 500 is this receipt's lot, others are from earlier receipts
          * @param array<int, array{id: int, rest: int, kobsdate: string|null}> $holes
          * @param float $tied sum of the rest of holes already tied to the line (0 or negative)
          * @param array<int, array{id: int}> $sameOrderNegative rows with negative rest on other lines of order 10
@@ -236,14 +238,39 @@ namespace {
                 'the earlier lot ties -3 from its own 3, and the receipt\'s lot ties -2 from its own 2');
         }
 
-        public function testHolesAlreadyTiedToTheLineCountAgainstEveryLot(): void
+        public function testHolesTiedAtAnEarlierReceiptCountAgainstTheLotsFromThen(): void
         {
-            // 3 on the lot, 2 tied to the line at an earlier receipt: 1 is left, so -2 does not fit and -1 does.
-            $writes = $this->receive(true, self::batchRows(self::lot(3), array(
+            // Lot 400 from an earlier receipt has 3, and 2 were tied to the line then: 1 is left, so -2 does not fit and -1 does.
+            $writes = $this->receive(true, self::batchRows(array(array('id' => 400, 'rest' => 3)), array(
                 array('id' => 7, 'rest' => -2, 'kobsdate' => null),
                 array('id' => 8, 'rest' => -1, 'kobsdate' => null),
             ), -2));
             self::assertSame(array(self::tie(8)), $writes);
+        }
+
+        public function testALotFromThisReceiptIsNotChargedForEarlierTies(): void
+        {
+            // Lot 400 accounted for the hole of 2 tied at the first receipt; this receipt's lot 500 has its full 3 for -3.
+            $writes = $this->receive(true, self::batchRows(
+                array(array('id' => 400, 'rest' => 2), array('id' => 500, 'rest' => 3)),
+                array(array('id' => 9, 'rest' => -3, 'kobsdate' => null)),
+                -2
+            ));
+            self::assertSame(array(self::tie(9)), $writes);
+        }
+
+        public function testAnExhaustedFirstLotStillTakesStepA(): void
+        {
+            // From the database the old branch read rest '0.000', which PHP takes as true: the exhausted first lot ran
+            // step a and absorbed the other line's negative rest, and the next lot filled the hole.
+            $writes = $this->receive(true, self::batchRows(
+                array(array('id' => 400, 'rest' => '0.000'), array('id' => 500, 'rest' => '3.000')),
+                array(array('id' => 700, 'rest' => '-3.000', 'kobsdate' => null)),
+                0,
+                array(array('id' => 601))
+            ));
+            self::assertSame(array(self::tie(700)), $writes);
+            self::assertTrue((bool)'0.000', 'a numeric rest of zero arrives as a true string');
         }
 
         public function testNegativeRestOnAnotherLineOfTheOrderUsesUpTheFirstLot(): void

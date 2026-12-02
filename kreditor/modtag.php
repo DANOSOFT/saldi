@@ -217,6 +217,7 @@ if ($fejl==0) {
 		}
 	}
 	$lotOwnReceipt = array();
+	$lotsBefore = array();
 	# SST-876: collected per item and reported after the commit - a shop that refuses the
 	# update must not undo a receipt that is otherwise correct.
 	for ($x=1; $x<=$linjeantal; $x++) {
@@ -278,7 +279,13 @@ if ($fejl==0) {
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);	
 				if ($box9=='on') {
 					if ($leveres[$x]<0) returnering($id,$linje_id[$x],$leveres[$x],$vare_id[$x], $variant_id[$x],$pris[$x],$serienr[$x],$lager[$x],$kred_linje_id[$x],$levdate);#Varereturnering
-					else 	reservation($linje_id[$x],$leveres[$x],$vare_id[$x],$serienr[$x],$lager[$x]);
+					else {
+						# SST-1033: the line's lots before this receipt; a lot written now cannot have given units to a hole tied earlier.
+						$lotsBefore[$x]=array();
+						$qLot=db_select("select id from batch_kob where linje_id='$linje_id[$x]' and antal!='0'",__FILE__ . " linje " . __LINE__);
+						while ($rLot=db_fetch_array($qLot)) $lotsBefore[$x][]=(int)$rLot['id'];
+						reservation($linje_id[$x],$leveres[$x],$vare_id[$x],$serienr[$x],$lager[$x]);
+					}
 				} else {
 					$qtxt = "update ordrelinjer set bogf_konto='$box3' where id='$linje_id[$x]'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -495,9 +502,10 @@ echo "$shopurl<br>";
 		# gives it, and the sale through it, the invoice price. Its rest stays negative, so no units move.
 		# As in the old branch above, each lot on the line is offered the holes on its own, in id order, and a
 		# hole must fit whole in what is left of that lot. The old branch took the units of holes tied at an
-		# earlier receipt from the line's lots; a tied hole does not say from which, so each lot counts them all
-		# (this never ties more than the old branch). When another line of the order has negative rest, the old
-		# step a used up the first lot, so that lot ties nothing.
+		# earlier receipt from the lots the line had then; a tied hole does not say from which, so each of those
+		# lots counts them all (this never ties more than the old branch), and a lot written by this receipt
+		# counts none. When another line of the order has negative rest, the old step a used up the first lot
+		# (also one with rest 0: its rest arrives as the string '0.000', which is true), so that lot ties nothing.
 		elseif ($leveres[$x]>0) {
 			$qtxt="select coalesce(sum(rest),0) as rest from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and linje_id='$linje_id[$x]' and antal='0' and rest<'0'";
 			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
@@ -511,7 +519,10 @@ echo "$shopurl<br>";
 					$stepA=false;
 					continue;
 				}
-				$rest=(float)$r['rest']-$tied;
+				$rest=(float)$r['rest'];
+				if (in_array((int)$r['id'],$lotsBefore[$x] ?? array(),true)) {
+					$rest-=$tied;
+				}
 				if ($rest<=0) {
 					continue;
 				}
