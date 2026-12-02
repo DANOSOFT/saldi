@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.0 --- 2026-10-30 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -223,6 +223,21 @@
 //                It saved only the first row and left the unsaved split rows out without a word. "Gem og næste" is unchanged.
 // 20261029 CL/LH "Opdatér alle" scans only the documents not read yet (poolListData() unscanned=1), not the whole pool again.
 // 20261030 CDX/NTR Stop bulk extraction when the unscanned list cannot be loaded, so captured documents are never retried from cached rows.
+// 20261118 CL/MMR SST-930 A bilag sent to the pool by mail is now read by AI scan when the pool is opened, as an upload is.
+//                 Before, it stayed unread until the user clicked "Opdatér alle" or the scan icon.
+//                 The folder sync lists the documents it gave a row (poolFolderSyncAdded()), and the page reads those once, only with "AI scan" on.
+//                 "Opdatér alle" and the new reading share poolReadDocuments().
+//                 Only a row the sync's own insert added (poolFolderSyncInsert()) and that is still unread is listed.
+//                 A reading that finds only a fakturanr. is now saved too.
+//                 "Opdatér alle" and the reading of new arrivals skip a document the other is reading or has read, so it is read once.
+// 20261130 CL/LH The folder sync keeps what a .info file says about a document, its date too.
+//                The files were deleted before the insert read them, and the file's mtime overwrote the date as well.
+//                The amount, norm_amount and file_date of the sync's insert and of the row editor's save come from poolRowAmountDate().
+//                The row editor's save without a rename stored the amount but not norm_amount, so Bilagsmatch could not match the corrected amount.
+//                The page tells poolFolderSync.php when it reads its new arrivals itself (arrivalRead=1); the server reads every other document that is due (poolAutoScan.php).
+//                "Opdatér alle" and the reading of new arrivals send auto=1, and a document the server read meanwhile counts as read instead of being read again.
+//                The fast folder check (checkIfAllPoolFilesAreInDatabase()) keeps a .info file's data as the full sync does (poolInfoValues()).
+//                A .info file is used only for the one document with its name (poolInfoBaseCount()): with X.pdf and X.xml both there, neither gets it.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -540,11 +555,14 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 		return;
 	}
 	// Always clean up .info files if directory exists (do this before any early returns)
+	// What one says is kept for the document's row below: the date it gives is the document's date, not the file's (Rotary)
+	$infoLines = array();
 	if (is_dir($puljePath)) {
 		$infoFiles = glob("$puljePath/*.info");
 		if ($infoFiles) {
 			foreach ($infoFiles as $infoFile) {
 				if (is_file($infoFile)) {
+					$infoLines[pathinfo($infoFile, PATHINFO_FILENAME)] = file($infoFile, FILE_IGNORE_NEW_LINES) ?: array();
 					unlink($infoFile);
 					docPoolLog("syncPuljeFilesToDatabase: Deleted info file: $infoFile");
 				}
@@ -725,33 +743,21 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 				}
 			}
 			
-			// Check for .info file for additional data
-			$infoFile      = "$puljePath/$baseName.info";
-			$subject       = $baseName;
-			$account       = '';
-			$amount        = '';
-			$invoiceNumber = '';
-			$description   = '';
-			
-			if (file_exists($infoFile)) {
-				$lines   = file($infoFile, FILE_IGNORE_NEW_LINES);
-				$subject = (isset($lines[0]) && trim($lines[0]) !== '') ? trim($lines[0]) : $baseName;
-				$account = isset($lines[1]) ? trim($lines[1]) : '';
-				$amount  = isset($lines[2]) ? trim($lines[2]) : '';
-				if (isset($lines[3]) && trim($lines[3]) !== '') {
-					$fileDate = trim($lines[3]);
-				}
-				$invoiceNumber = isset($lines[4]) ? trim($lines[4]) : '';
-				$description   = isset($lines[5]) ? trim($lines[5]) : '';
-			}
-			// get date from file
-			$fileDate = date("Y-m-d H:i:s", filemtime("$puljePath/$file"));
+			// The .info file's data, read before the cleanup above deleted it; its date normalised, the file's own date only when it gives none.
+			// Only for the one document with its name: with X.pdf and X.xml both there, it can't tell which of them it describes.
+			$syncInfo      = (isset($infoLines[$baseName]) && poolInfoBaseCount($pdfFiles, $baseName) === 1) ? $infoLines[$baseName] : array();
+			$syncValues    = poolInfoValues($syncInfo, $baseName, filemtime($fullPath));
+			$subject       = $syncValues['subject'];
+			$account       = $syncValues['account'];
+			$amount        = $syncValues['amount'];
+			$invoiceNumber = $syncValues['invoice_number'];
+			$description   = $syncValues['description'];
+			$fileDate      = $syncValues['file_date'];
 
 			// Insert into database. 
 			// ON CONFLICT is PostgreSQL-only syntax; 
 			// MySQL's basically equivalent no-op-on-duplicate-key is DUPLICATE KEY UPDATE id = id.
-			$syncNormAmount = normalizePoolAmount($amount);
-			$syncNormAmountSql = ($syncNormAmount === null) ? 'NULL' : db_escape_string((string) $syncNormAmount);
+			$syncNormAmountSql = $syncValues['norm_amount_sql'];
 			$insertVerb =  'INSERT';
 			$onConflictClause = ($db_type == 'mysql' || $db_type == 'mysqli') 
 					? ' ON DUPLICATE KEY UPDATE id = id' 
@@ -768,7 +774,14 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 				'" . db_escape_string($invoiceNumber) . "',
 				'" . db_escape_string($description) . "'" . $syncContentHashSql . "
 			)$onConflictClause";
-			db_modify($qtxt, __FILE__ . " line " . __LINE__);
+			// SST-930: only a row this insert added is a new arrival; the conflict clause makes it a no-op when another writer was first
+			$inserted = poolFolderSyncInsert($qtxt);
+			if ($inserted === null) {
+				// The folder is not stored as seen, so the next load reads it again and retries this file; the rows added before it stay listed
+				docPoolLog("syncPuljeFilesToDatabase: inserting the row for $file failed, the folder is read again on the next load");
+				return;
+			}
+			if ($inserted) poolFolderSyncNoteAdded($file);
 		}
 	}
 	// Rows an upload's extraction created have no content hash; a batch of them gets it here (MB-42, SD-727)
@@ -883,8 +896,6 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		if (isset($dbFiles[$file])) {
 			continue;
 		}
-		// get date from file
-		$fileDate = date("Y-m-d H:i:s", filemtime("$puljePath/$file"));
 		// Same content check as syncPuljeFilesToDatabase(): a second copy of a bilag already in the
 		// pool is dropped rather than inserted (MB-42).
 		$contentHash = poolContentHashColumnExists() ? poolContentHashForFile("$puljePath/$file") : '';
@@ -904,8 +915,15 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		}
 		$contentHashColumn = ($contentHash) ? ', content_sha256' : '';
 		$contentHashSql = ($contentHash) ? ", '" . db_escape_string($contentHash) . "'" : '';
-		$query = "INSERT INTO pool_files (filename, file_date" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '" . db_escape_string($fileDate) . "'" . $contentHashSql . ")";
-		db_modify($query, __FILE__ . " line " . __LINE__);
+		// A .info file beside it gives its data, as in the full sync; the full sync deletes the file later
+		// (only for the one document with its name, as there)
+		$infoPath = "$puljePath/" . pathinfo($file, PATHINFO_FILENAME) . ".info";
+		$infoOwn = is_file($infoPath) && poolInfoBaseCount($files, pathinfo($file, PATHINFO_FILENAME)) === 1;
+		$info = poolInfoValues($infoOwn ? (file($infoPath, FILE_IGNORE_NEW_LINES) ?: array()) : array(), pathinfo($file, PATHINFO_FILENAME), filemtime("$puljePath/$file"));
+		$query = "INSERT INTO pool_files (filename, subject, account, amount, norm_amount, file_date, invoice_number, description" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '"
+			. db_escape_string($info['subject']) . "', '" . db_escape_string($info['account']) . "', '" . db_escape_string($info['amount']) . "', " . $info['norm_amount_sql'] . ", '"
+			. db_escape_string($info['file_date']) . "', '" . db_escape_string($info['invoice_number']) . "', '" . db_escape_string($info['description']) . "'" . $contentHashSql . ")";
+		if (substr((string)db_modify($query, __FILE__ . " line " . __LINE__), 0, 1) === '0') poolFolderSyncNoteAdded($file);
 	}
 	// Only now is the folder as seen: every file listed has its row
 	poolFolderChanged($puljePath, true, $observedMtime, $scanStart);
@@ -922,12 +940,134 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 function poolFolderSync($docFolder, $db) {
 	$before = poolFilesSignature();
 	$restoredBefore = $GLOBALS['poolArchiveRestoredOnArrival'] ?? 0;
+	$GLOBALS['poolFolderSyncAdded'] = array();
 	// No table yet: the full sync creates it, so it runs now instead of waiting for the 10-minute window to end
 	if ($before === '') update_settings_value("skip_sync", "docs", 0, "Skip pool sync after initial run");
 	checkIfAllPoolFilesAreInDatabase();
 	syncPuljeFilesToDatabase($docFolder, $db);
+	// SST-930: with no table before, every document in the folder got its row now; they are the pool's old documents, not new arrivals to read
+	if ($before === '') $GLOBALS['poolFolderSyncAdded'] = array();
 	// SD-727: a document restored because it arrived again changes neither the row count nor the highest id
 	return poolFilesSignature() !== $before || ($GLOBALS['poolArchiveRestoredOnArrival'] ?? 0) !== $restoredBefore;
+}
+
+/**
+ * How many of the folder's documents have this name without their extension. A .info file (X.info) belongs to a document
+ * only when that is one: with X.pdf and X.xml both there it is not known which of them it describes, and neither gets it.
+ *
+ * @param string[] $files    The documents in the pool folder.
+ * @param string   $baseName The name without extension.
+ * @return int
+ */
+function poolInfoBaseCount(array $files, $baseName) {
+	$count = 0;
+	foreach ($files as $file) {
+		if (pathinfo((string)$file, PATHINFO_FILENAME) === (string)$baseName) {
+			$count++;
+		}
+	}
+	return $count;
+}
+
+/**
+ * A pool document's row values from the lines of its .info file (subject, account, amount, date, fakturanr., description),
+ * with norm_amount and a normalised date from poolRowAmountDate(). Without a .info file: the file's name and its time.
+ *
+ * @param string[] $lines        The .info file's lines, or none.
+ * @param string   $baseName     The document's name without extension.
+ * @param int      $fallbackTime The file's mtime, for a missing date.
+ * @return array{subject: string, account: string, amount: string, norm_amount_sql: string, file_date: string, invoice_number: string, description: string}
+ */
+function poolInfoValues(array $lines, $baseName, $fallbackTime) {
+	$line = function ($i) use ($lines) {
+		return isset($lines[$i]) ? trim((string)$lines[$i]) : '';
+	};
+	$values = poolRowAmountDate($line(2), $line(3), $fallbackTime);
+	return array(
+		'subject' => $line(0) !== '' ? $line(0) : (string)$baseName,
+		'account' => $line(1),
+		'amount' => $values['amount'],
+		'norm_amount_sql' => $values['norm_amount_sql'],
+		'file_date' => $values['file_date'],
+		'invoice_number' => $line(4),
+		'description' => $line(5),
+	);
+}
+
+/**
+ * Runs the full sync's INSERT into pool_files and tells whether this statement added the row (SST-930).
+ * Its conflict clause makes it a no-op when another writer gave the file its row first, and only the statement's own
+ * result tells the two apart: RETURNING on PostgreSQL, the affected rows on MySQL (0 for ON DUPLICATE KEY UPDATE id = id).
+ * On PostgreSQL the statement goes through db_select() to get its RETURNING row. db_select() reports a failure (error log,
+ * mail, error box) and goes on, where db_modify() stops the request, so a failure is returned for the caller to stop on.
+ * The statement and a failure are written to the modify log here, as db_modify() writes them.
+ *
+ * @param string $qtxt The INSERT, ending in its ON CONFLICT / ON DUPLICATE KEY clause.
+ * @return bool|null True when this statement inserted the row, false for the conflict no-op, null when the statement failed.
+ */
+function poolFolderSyncInsert($qtxt) {
+	global $brugernavn, $db, $db_skriv_id, $db_type, $sqdb;
+	if ($db_type == 'mysql' || $db_type == 'mysqli') {
+		db_modify($qtxt, __FILE__ . " line " . __LINE__);
+		return mysqli_affected_rows(db_query_connection(false)) === 1;
+	}
+	$spor = __FILE__ . " line " . __LINE__;
+	$result = db_select("$qtxt RETURNING filename", $spor);
+	$tenant = trim((string)$db);
+	$log = get_relative() . "temp/$tenant/.ht_modify.log";
+	if ($db_skriv_id > 1 && $tenant != $sqdb) {
+		db_log_append($log, [
+			"-- " . $brugernavn . " " . date("Y-m-d H:i:s") . ": " . $spor . ": " . $db_skriv_id . "\n",
+			$qtxt . ";\n",
+		]);
+	}
+	if ($result === false) {
+		db_log_append($log, [
+			"-- " . $brugernavn . " " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
+			"-- Fejl!! " . $qtxt . " | " . pg_last_error(db_query_connection(false)) . ";\n",
+		]);
+		return null;
+	}
+	return (bool)db_fetch_array($result);
+}
+
+/**
+ * Notes a document the folder sync gave a row (SST-930). Such a document came into the folder another way than
+ * the pool page's upload, which makes its own row: by mail, as a rule.
+ *
+ * @param string $filename The document's file name in the pool folder.
+ * @return void
+ */
+function poolFolderSyncNoteAdded($filename) {
+	$GLOBALS['poolFolderSyncAdded'][(string)$filename] = true;
+}
+
+/**
+ * The documents the last poolFolderSync() gave a row (SST-930), for the page to read with AI scan.
+ * Only those still unread, as "Opdatér alle" counts them (poolListData()): no snapshot, no amount, not corrected by hand.
+ * A name that is not valid UTF-8 is left out: it can't be sent in the JSON answer, and the document stays for "Opdatér alle".
+ *
+ * @return string[] File names in the pool folder.
+ */
+function poolFolderSyncAdded() {
+	$names = array_values(array_filter(array_map('strval', array_keys($GLOBALS['poolFolderSyncAdded'] ?? array())), function ($name) {
+		return preg_match('//u', $name) === 1;
+	}));
+	if (!$names) {
+		return array();
+	}
+	$inClause = implode(',', array_map(function ($name) { return "'" . db_escape_string($name) . "'"; }, $names));
+	$captureSelect = poolCaptureReady() ? ", captured" : "";
+	$unread = array();
+	$result = db_select("SELECT filename, amount, manually_edited$captureSelect FROM pool_files WHERE filename IN ($inClause)", __FILE__ . " line " . __LINE__);
+	while ($row = db_fetch_array($result)) {
+		if (empty($row['captured']) && trim((string)$row['amount']) === '' && !poolMetadataIsManual($row)) {
+			$unread[$row['filename']] = true;
+		}
+	}
+	return array_values(array_filter($names, function ($name) use ($unread) {
+		return isset($unread[$name]);
+	}));
 }
 
 /**
@@ -1772,8 +1912,9 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			$qtxt = "UPDATE pool_files SET updated = CURRENT_TIMESTAMP, manually_edited = true";
 			if ($newSubject) $qtxt .= ", subject = '" . db_escape_string($newSubject) . "'";
 			if ($newAccount) $qtxt .= ", account = '" . db_escape_string($newAccount) . "'";
-			if ($newAmount) $qtxt .= ", amount = '" . db_escape_string($newAmount) . "'";
-			if ($newDate) $qtxt .= ", file_date = '" . db_escape_string($newDate) . "'";
+			$editValues = poolRowAmountDate($newAmount, $newDate);
+			if ($newAmount) $qtxt .= ", amount = '" . db_escape_string($editValues['amount']) . "', norm_amount = " . $editValues['norm_amount_sql'];
+			if ($newDate) $qtxt .= ", file_date = '" . db_escape_string($editValues['file_date']) . "'";
 			if ($newInvoiceNumber) $qtxt .= ", invoice_number = '" . db_escape_string($newInvoiceNumber) . "'";
 			if ($newInvoiceDescription) $qtxt .= ", description = '" . db_escape_string($newInvoiceDescription) . "'";
 
@@ -1786,12 +1927,14 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			$baseName = pathinfo($poolFile, PATHINFO_FILENAME);
 			$subject = $newSubject ?: $baseName;
 
-			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, file_date, invoice_number, description, manually_edited) VALUES (
+			$insertValues = poolRowAmountDate($newAmount, $newDate);
+			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, norm_amount, file_date, invoice_number, description, manually_edited) VALUES (
 				'" . db_escape_string($poolFile) . "',
 				'" . db_escape_string($subject) . "',
 				'" . db_escape_string($newAccount ?: '') . "',
-				'" . db_escape_string($newAmount ?: '') . "',
-				'" . db_escape_string($newDate ?: '') . "',
+				'" . db_escape_string($insertValues['amount']) . "',
+				" . $insertValues['norm_amount_sql'] . ",
+				'" . db_escape_string($insertValues['file_date']) . "',
 				'" . db_escape_string($newInvoiceNumber ?: '') . "',
 				'" . db_escape_string($newInvoiceDescription ?: '') . "',
 				true
@@ -4732,62 +4875,42 @@ window.extractPoolFile = function(poolFile) {
 };
 
 
-// Extract invoice data from ALL pool files
-window.extractAllPoolFiles = async function() {
-	// Every document in the list, not only the loaded pages (SD-719); archived documents are not extracted (SD-717).
-	// Only the ones not read yet: no snapshot, no amount and not corrected by hand (poolListData() unscanned=1)
-	let activeDocs = [];
-	try {
-		const listResponse = await fetch('_docPoolData.php?dir={$encodedDir}&filesOnly=1&unscanned=1', { credentials: 'same-origin' });
-		if (!listResponse.ok) {
-			throw new Error();
-		}
-		const listData = await listResponse.json();
-		if (!listData || !Array.isArray(listData.files)) {
-			throw new Error();
-		}
-		activeDocs = listData.files.map(function(name) { return { filename: name }; });
-	} catch (e) {
-		alert({$poolListErrorJs});
-		return;
-	}
-	if (activeDocs.length === 0) {
-		alert('{$txt41}');
-		return;
-	}
-	
-	const btn = document.getElementById('extractAllBtn');
-	const originalContent = btn.innerHTML;
+// Spinner and "done/total" on the "Opdatér alle" button while documents are read
+window.poolReadProgressHtml = function(processed, total) {
+	return '<svg class="icon-svg icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg> <span style="font-size: 12px;">' + processed + '/' + total + '</span>';
+};
+
+// SST-930: "Opdatér alle" and the reading of new arrivals can run at the same time. A document one of them is reading, or
+// has read and saved, is skipped by the other, so it is read once. A document whose reading failed can be tried again.
+window.poolReadBusy = new Set();
+window.poolReadDone = new Set();
+
+// Reads the documents with AI scan and saves what was read, four at a time. The save is not marked as made by hand,
+// so a field the user corrected by hand is kept (SST-777). Used by "Opdatér alle" and, for documents that came by mail,
+// when the pool is opened (SST-930). onProgress(processed, total) is called first and after each document.
+// Returns how many were saved and failed, and the total: the documents it read, without those skipped as above.
+window.poolReadDocuments = async function(files, onProgress) {
+	const queue = files.filter(function(file) { return !poolReadBusy.has(file) && !poolReadDone.has(file); });
+	queue.forEach(function(file) { poolReadBusy.add(file); });
+	const total = queue.length;
 	let processed = 0;
 	let successful = 0;
 	let failed = 0;
-	const total = activeDocs.length;
-	
-	// Disable button and show progress
-	btn.disabled = true;
-	btn.style.opacity = '0.7';
-	
-	const updateProgress = () => {
-		btn.innerHTML = '<svg class="icon-svg icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg> <span style="font-size: 12px;">' + processed + '/' + total + '</span>';
-	};
-	
-	updateProgress();
 
-	
-	// Process each file sequentially
-	let queue = activeDocs.slice();
+	if (onProgress) onProgress(0, total);
 
 	const THREADS = 4;
 	const promises = Array.from({length: THREADS}, async () => { 
-		while('undefined' !== typeof (file = queue.pop())){
-			const poolFile = file.filename;
-			
+		let poolFile;
+		while ('undefined' !== typeof (poolFile = queue.pop())) {
 			try {
 				// Extract data
 				const extractFormData = new FormData();
 				extractFormData.append('action', 'extract');
 				extractFormData.append('poolFile', poolFile);
 				extractFormData.append('db', db);
+				// Only unread documents: one the server read meanwhile is answered alreadyRead and not read again (poolAutoScan.php)
+				extractFormData.append('auto', '1');
 
 				const extractResponse = await fetch('docsIncludes/extractInvoiceHandler.php', {
 					method: 'POST',
@@ -4796,12 +4919,17 @@ window.extractAllPoolFiles = async function() {
 
 				const extractResult = await extractResponse.json();
 
-				if (extractResult.success && extractResult.data) {
+				if (extractResult.success && extractResult.alreadyRead) {
+					// Read by the server meanwhile: counted as read, the list is fetched again after the batch
+					successful++;
+					poolReadDone.add(poolFile);
+				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
 					// Only save if we got some data. amount uses a null/undefined check (not
 					// truthiness) so an explicit 0 still counts as extracted data (CodeRabbit).
-					if ((extracted.amount !== null && extracted.amount !== undefined) || extracted.date || extracted.vendor) {
+					// A fakturanr. alone is data too: the reading is already stored, so "Opdatér alle" would not try it again (SST-930)
+					if ((extracted.amount !== null && extracted.amount !== undefined) || extracted.date || extracted.vendor || extracted.invoiceNumber) {
 						// Save the extracted data to the .info file
 						const saveData = new FormData();
 						saveData.append('action', 'save');
@@ -4823,6 +4951,7 @@ window.extractAllPoolFiles = async function() {
 						const saveResult = await saveResponse.json();
 						if (saveResult.success) {
 							successful++;
+							poolReadDone.add(poolFile);
 						} else {
 							failed++;
 							console.error('Failed to save data for ' + poolFile + ': ' + (saveResult.error || 'Unknown error'));
@@ -4839,33 +4968,76 @@ window.extractAllPoolFiles = async function() {
 				failed++;
 				console.error('Error processing ' + poolFile + ': ' + error.message);
 			}
+			poolReadBusy.delete(poolFile);
 			processed++;
-			updateProgress();
+			if (onProgress) onProgress(processed, total);
 		}
 	});
-	
-	await Promise.all(promises).then((messages) => {
-		// Restore button
+	await Promise.all(promises);
+	return { successful: successful, failed: failed, total: total };
+};
+
+// Extract invoice data from ALL pool files
+window.extractAllPoolFiles = async function() {
+	const btn = document.getElementById('extractAllBtn');
+	const originalContent = btn.innerHTML;
+	const restoreButton = function() {
 		btn.innerHTML = originalContent;
 		btn.disabled = false;
 		btn.style.opacity = '1';
-		
-		// Show summary
-		let message = '{$txt42}!';
-		message += '{$txt43}: ' + total + ' {$txt53}';
-		message += '{$txt44}: ' + successful;
-		if (failed > 0) {
-			message += '{$txt45}: ' + failed;
+	};
+	// Busy from the click (SST-930): the reading of new arrivals that may start while the list is fetched leaves the button alone
+	btn.disabled = true;
+	btn.style.opacity = '0.7';
+
+	// Every document in the list, not only the loaded pages (SD-719); archived documents are not extracted (SD-717).
+	// Only the ones not read yet: no snapshot, no amount and not corrected by hand (poolListData() unscanned=1)
+	let activeDocs = [];
+	try {
+		const listResponse = await fetch('_docPoolData.php?dir={$encodedDir}&filesOnly=1&unscanned=1', { credentials: 'same-origin' });
+		if (!listResponse.ok) {
+			throw new Error();
 		}
-		
-		alert(message);
-		
-		// Reload the page to show updated data
-		if (successful > 0) {
-			savePoolListView();
-			window.location.reload();
+		const listData = await listResponse.json();
+		if (!listData || !Array.isArray(listData.files)) {
+			throw new Error();
 		}
+		activeDocs = listData.files;
+	} catch (e) {
+		restoreButton();
+		alert({$poolListErrorJs});
+		return;
+	}
+
+	// A document the reading of new arrivals has read or is reading is left to it (SST-930)
+	const counts = await poolReadDocuments(activeDocs, function(processed, total) {
+		btn.innerHTML = poolReadProgressHtml(processed, total);
 	});
+	// The folder check and its reading of new arrivals are finished first, so the reload below can't cut them off
+	while (window.poolArrivalRead) {
+		await window.poolArrivalRead;
+	}
+	restoreButton();
+	if (counts.total === 0) {
+		alert('{$txt41}');
+		return;
+	}
+
+	// Show summary
+	let message = '{$txt42}!';
+	message += '{$txt43}: ' + counts.total + ' {$txt53}';
+	message += '{$txt44}: ' + counts.successful;
+	if (counts.failed > 0) {
+		message += '{$txt45}: ' + counts.failed;
+	}
+
+	alert(message);
+
+	// Reload the page to show updated data
+	if (counts.successful > 0) {
+		savePoolListView();
+		window.location.reload();
+	}
 };
 
 // Delete selected files
@@ -5133,19 +5305,49 @@ window.saveRowData = function(input) {
 
 
     // SD-718: the list is shown from pool_files at once; the folder is checked afterwards, and the list is fetched again only when that added or removed documents
-    fetchFiles().then(function () {
-        return fetch('poolFolderSync.php', { method: 'POST', credentials: 'same-origin' });
+    // SST-930: the whole check, up to the reading of new arrivals, is window.poolArrivalRead. "Opdatér alle" waits for it before it reloads
+    // the page: the folder check may already have given a mailed bilag its row, and a reload before the answer is read would leave it unread.
+    const folderCheck = fetchFiles().then(function () {
+        // arrivalRead: this page reads the new arrivals the answer lists itself, so the server leaves them to it
+        return fetch('poolFolderSync.php', { method: 'POST', credentials: 'same-origin', body: new URLSearchParams({ arrivalRead: isAutoExtractEnabled() ? '1' : '0' }) });
     }).then(function (response) {
         return response.json();
-    }).then(function (result) {
+    }).then(async function (result) {
         if (!result || !result.changed) return;
         // A row being edited would lose its fields in the re-render: renderCurrentView() holds the drawing back until the edit is closed,
         // also when the edit is opened while the refreshed list is still being fetched
         poolBackgroundRefresh = true;
-        return fetchFiles();
+        await fetchFiles();
+        // SST-930: a document the folder sync gave a row came by mail, not through the upload here, so nothing read it yet.
+        // With "AI scan" on it is read now, once, as an upload is; the list is fetched again to show what was read.
+        const added = Array.isArray(result.added) ? result.added : [];
+        const btn = document.getElementById('extractAllBtn');
+        if (!added.length || !isAutoExtractEnabled() || !btn) return;
+        // The button shows the progress unless "Opdatér alle" holds it. The reading runs either way and skips what that is reading.
+        const ownsButton = !btn.disabled;
+        const originalContent = btn.innerHTML;
+        if (ownsButton) {
+            btn.disabled = true;
+            btn.style.opacity = '0.7';
+        }
+        let counts;
+        try {
+            counts = await poolReadDocuments(added, ownsButton ? function (processed, total) {
+                btn.innerHTML = poolReadProgressHtml(processed, total);
+            } : null);
+        } finally {
+            if (ownsButton) {
+                btn.innerHTML = originalContent;
+                btn.disabled = false;
+                btn.style.opacity = '1';
+            }
+        }
+        if (counts.successful > 0) return fetchFiles();
     }).catch(function () { /* the next page load checks the folder again */ }).then(function () {
         poolBackgroundRefresh = false;
+        if (window.poolArrivalRead === folderCheck) window.poolArrivalRead = null;
     });
+    window.poolArrivalRead = folderCheck;
     window.sortFiles = sortFiles;
 
 
