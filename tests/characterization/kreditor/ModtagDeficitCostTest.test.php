@@ -139,6 +139,34 @@ final class ModtagDeficitCostTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(50.0, (float)$after['pris'], 0.001, 'and keeps its estimate, as before the change');
     }
 
+    public function test_an_earlier_lot_that_later_fits_the_hole_still_prices_it(): void
+    {
+        $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 3]]);
+        $this->deliver($sale['id'], 3);
+        $hole = self::batches($item)[0];
+
+        self::giveBatchControl($item);
+        $purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 4, 'pris' => 75.00]], ['momssats' => 0]);
+        $line = self::lineId($purchase['id']);
+        self::rows("UPDATE ordrelinjer SET batch_batch_no = 'T1033', batch_due_date = current_date + 60 WHERE id = $1", [$line]);
+        $this->receive($purchase['id'], 2);
+        $first = self::one('SELECT id, rest FROM batch_kob WHERE linje_id = $1 AND id <> $2', [$line, $hole['id']]);
+        $this->assertEqualsWithDelta(2.0, (float)$first['rest'], 0.001);
+        $this->assertSame(0, (int)self::one('SELECT ordre_id FROM batch_kob WHERE id = $1', [$hole['id']])['ordre_id'], '2 does not fit 3');
+        // The first lot gets a unit back, as a credit note on a sale from it would do; it now fits the hole of 3.
+        self::rows('UPDATE batch_kob SET rest = 3 WHERE id = $1', [$first['id']]);
+        $this->receive($purchase['id'], 2);
+        $this->postInvoice($purchase['id']);
+
+        $after = self::one('SELECT ordre_id, linje_id, rest, pris FROM batch_kob WHERE id = $1', [$hole['id']]);
+        $this->assertSame($line, (int)$after['linje_id'], 'the earlier lot ties the hole, as the old receipt code did');
+        $this->assertEqualsWithDelta(-3.0, (float)$after['rest'], 0.001, 'without taking units');
+        $this->assertEqualsWithDelta(75.0, (float)$after['pris'], 0.001, 'so the invoice prices it');
+        $lots = self::rows('SELECT rest FROM batch_kob WHERE linje_id = $1 AND id <> $2 ORDER BY id', [$line, $hole['id']]);
+        $this->assertSame(['3.000', '2.000'], array_column($lots, 'rest'), 'both lots keep their units');
+    }
+
     public function test_a_hole_bigger_than_the_receipt_stays_at_its_estimate(): void
     {
         $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);

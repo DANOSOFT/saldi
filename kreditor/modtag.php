@@ -217,7 +217,6 @@ if ($fejl==0) {
 		}
 	}
 	$lotOwnReceipt = array();
-	$receiptLot = array();
 	# SST-876: collected per item and reported after the commit - a shop that refuses the
 	# update must not undo a receipt that is otherwise correct.
 	for ($x=1; $x<=$linjeantal; $x++) {
@@ -279,7 +278,7 @@ if ($fejl==0) {
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);	
 				if ($box9=='on') {
 					if ($leveres[$x]<0) returnering($id,$linje_id[$x],$leveres[$x],$vare_id[$x], $variant_id[$x],$pris[$x],$serienr[$x],$lager[$x],$kred_linje_id[$x],$levdate);#Varereturnering
-					else 	$receiptLot[$x]=reservation($linje_id[$x],$leveres[$x],$vare_id[$x],$serienr[$x],$lager[$x]);
+					else 	reservation($linje_id[$x],$leveres[$x],$vare_id[$x],$serienr[$x],$lager[$x]);
 				} else {
 					$qtxt = "update ordrelinjer set bogf_konto='$box3' where id='$linje_id[$x]'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -494,22 +493,28 @@ echo "$shopurl<br>";
 		# SST-1033: the batch-controlled receipt keeps its units, but a hole it would have filled (a sale with no
 		# lot to take from, at an estimated cost) is still tied to this purchase line. kreditor/bogfor.php then
 		# gives it, and the sale through it, the invoice price. Its rest stays negative, so no units move.
-		# Only the holes the old receipt branch above would have filled from this receipt's lot are tied:
-		# its rest first goes to negative rest on other lines of the order (step a), and a hole must fit whole.
-		# Earlier lots on the line were offered the holes at their own receipt, and a batch-controlled sale
-		# never writes a hole (batch_salg_lev()), so there is nothing new for them now.
+		# As in the old branch above, each lot on the line is offered the holes on its own, in id order, and a
+		# hole must fit whole in what is left of that lot. The old branch took the units of holes tied at an
+		# earlier receipt from the line's lots; a tied hole does not say from which, so each lot counts them all
+		# (this never ties more than the old branch). When another line of the order has negative rest, the old
+		# step a used up the first lot, so that lot ties nothing.
 		elseif ($leveres[$x]>0) {
-			$rest=0;
-			if (!empty($receiptLot[$x])) {
-				$r=db_fetch_array(db_select("select rest from batch_kob where id='".(int)$receiptLot[$x]."'",__FILE__ . " linje " . __LINE__));
-				if ($r) $rest=(float)$r['rest'];
-			}
-			if ($rest>0) {
-				# Step a would have spent the lot's rest on these (holes already tied here have antal 0 and are not among them).
-				$qtxt="select id from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and rest<'0' and antal!='0' and linje_id!='$linje_id[$x]'";
-				if (db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) $rest=0;
-			}
-			if ($rest>0) {
+			$qtxt="select coalesce(sum(rest),0) as rest from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and linje_id='$linje_id[$x]' and antal='0' and rest<'0'";
+			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			$tied=-(float)$r['rest'];
+			$qtxt="select id from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and rest<'0' and antal!='0' and linje_id!='$linje_id[$x]'";
+			$stepA=(bool)db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			$qtxt="select id,rest from batch_kob where ordre_id='$id' and vare_id='$vare_id[$x]' and linje_id='$linje_id[$x]' and antal!='0' order by id";
+			$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
+			while ($r=db_fetch_array($q)) {
+				if ($stepA) {
+					$stepA=false;
+					continue;
+				}
+				$rest=(float)$r['rest']-$tied;
+				if ($rest<=0) {
+					continue;
+				}
 				$qtxt="select id,rest,kobsdate from batch_kob where antal='0' and ordre_id='0' and vare_id='$vare_id[$x]' and rest<'0' and linje_id!='$linje_id[$x]'";
 				$qtxt.=" and lager = '$lager[$x]' order by id";
 				$q2=db_select($qtxt,__FILE__ . " linje " . __LINE__);
@@ -539,7 +544,7 @@ echo "$shopurl<br>";
  * @param int    $vare_id   Item id
  * @param string $serienr   'on' if the item is serial-number tracked
  * @param int    $lager     Warehouse id
- * @return int batch_kob.id of the lot this receipt went to
+ * @return void
  */
 function reservation($linje_id, $leveres, $vare_id, $serienr,$lager) {
 	global $id;
@@ -590,7 +595,6 @@ function reservation($linje_id, $leveres, $vare_id, $serienr,$lager) {
 	if ($serienr) {
 		db_modify("update serienr set batch_kob_id=$batch_kob_id where kobslinje_id=$linje_id",__FILE__ . " linje " . __LINE__);
 	}
-	return (int)$batch_kob_id;
 }
 
 /**
