@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261202 CL/MMR Created (SST-841, review on PR #969).
  * 20261202 CL/MMR Codex round 31: keyed reads in the mock and the test go through ifset() (real std_func.php).
+ * 20261202 CL/MMR Codex round 32: no @ suppression; the mock's readiness is checked with curl and a failed start fails with its output.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -33,6 +34,11 @@ final class vibrantPaymentLink extends TestCase
         // The answer is chosen by the API key; every request is logged so the test can check what was asked.
         $stdFunc = var_export(realpath(__DIR__ . '/../../includes/std_func.php'), true);
         file_put_contents($this->dir . '/router.php', "<?php\nrequire_once $stdFunc;\n" . <<<'PHP'
+if (ifset($_SERVER, 'REQUEST_URI') === '/__ready') {
+    // the test's readiness probe; not a Vibrant request, so it is not logged
+    http_response_code(204);
+    return true;
+}
 $key = (string)ifset($_SERVER, 'HTTP_APIKEY', '');
 file_put_contents(__DIR__ . '/requests.log', json_encode([ifset($_SERVER, 'REQUEST_METHOD'), ifset($_SERVER, 'REQUEST_URI'), $key, file_get_contents('php://input')]) . "\n", FILE_APPEND);
 $answers = [
@@ -56,14 +62,22 @@ PHP);
         $this->port = (int)substr(strrchr(stream_socket_get_name($socket, false), ':'), 1);
         fclose($socket);
         $cmd = [PHP_BINARY, '-S', '127.0.0.1:' . $this->port, $this->dir . '/router.php'];
-        $this->server = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-        for ($i = 0; $i < 50; $i++) {
-            $probe = @fsockopen('127.0.0.1', $this->port);
-            if ($probe) {
-                fclose($probe);
-                break;
+        $output = $this->dir . '/mock.out';
+        $this->server = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']], $pipes);
+        $ready = false;
+        for ($i = 0; $i < 50 && !$ready; $i++) {
+            $probe = curl_init('http://127.0.0.1:' . $this->port . '/__ready');
+            curl_setopt($probe, CURLOPT_RETURNTRANSFER, 1);
+            curl_setopt($probe, CURLOPT_TIMEOUT_MS, 500);
+            curl_exec($probe);
+            $ready = (int)curl_getinfo($probe, CURLINFO_HTTP_CODE) === 204;
+            curl_close($probe);
+            if (!$ready) {
+                usleep(100000);
             }
-            usleep(100000);
+        }
+        if (!$ready) {
+            self::fail('the loopback Vibrant mock did not start on port ' . $this->port . ': ' . (string)file_get_contents($output));
         }
         putenv('SALDI_VIBRANT_API_BASE=http://127.0.0.1:' . $this->port);
         ini_set('error_log', $this->dir . '/php.log');
@@ -87,7 +101,12 @@ PHP);
     /** @return list<array{0: string, 1: string, 2: string, 3: string}> one entry per request the mock got: method, path, API key, body */
     private function requestLog(): array
     {
-        $lines = @file($this->dir . '/requests.log', FILE_IGNORE_NEW_LINES) ?: [];
+        $log = $this->dir . '/requests.log';
+        if (!file_exists($log)) {
+            return []; // the mock has not been asked anything
+        }
+        $lines = file($log, FILE_IGNORE_NEW_LINES);
+        self::assertIsArray($lines, 'the mock request log is readable');
         return array_map(static fn ($l) => json_decode($l, true), $lines);
     }
 

@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
  * 20261118 CL/MMR Codex round 22: loads the real std_func.php, as update_booking_payment() now uses ifset().
  * 20261130 CL/MMR Codex round 26: an invoice attempt that throws with its own transaction open or failed is rolled back,
  *                 the lock is free for another session, nothing is printed and the retry invoices once.
+ * 20261202 CL/MMR Codex round 32: the failing statement runs through pg_send_query() instead of a suppressed pg_query().
  * 20261130 CL/MMR Codex round 27: the depth assertion reads the global through ifset() (the real std_func.php is loaded).
  */
 #[RunTestsInSeparateProcesses]
@@ -201,7 +202,10 @@ final class bookingPaymentDbErrors extends TestCase
                 transaktion('begin');
                 pg_query($GLOBALS['connection'], "UPDATE ordrer SET fakturanr = 'partial' WHERE id = $orderId");
                 if ($how === 'failed') {
-                    @pg_query($GLOBALS['connection'], 'SELECT no_such_column FROM ordrer');
+                    // a failing statement without a PHP warning: the transaction is now aborted
+                    pg_send_query($GLOBALS['connection'], 'SELECT no_such_column FROM ordrer');
+                    while (pg_get_result($GLOBALS['connection']) !== false) {
+                    }
                 }
                 throw new RuntimeException('invoice step failed');
             });
