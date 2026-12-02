@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- assist/identity.php --- ver 5.1.1 --- 2026.12.01 ---
+// ---- assist/identity.php --- ver 5.1.1 --- 2026.12.02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,19 +27,36 @@
 //                It refuses accountant (revisor) logins, which span companies, and MySQL installs.
 // 20261201 LH Refuse a closed company (lukket='on' or a passed lukkes date) as includes/online.php does; CSP on deny pages.
 // 20261201 LH    An empty or non-digit rights string is a login with no modules and is refused, as RecordAuth.php does.
+// 20261202 CL/LH Sign-in and refusal pages in SALDI's look (card, the two steps as buttons, "Se adgangsanmodningen"), as on ssl12; CSP kept.
 
 declare(strict_types=1);
 
 /**
  * Stops the request with a short Danish page (or 404 for the launcher probe).
  */
-function assistDeny(int $status, string $message): never {
+function assistDeny(int $status, string $message, string $company = ''): never {
     http_response_code(isset($_GET['probe']) ? 404 : $status);
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: no-store');
     header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    $h = fn(string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+    $review = isset($_GET['task']);
+    $lines = [];
+    $actions = '';
     if ($message === 'Assist er ikke slået til for dette regnskab') {
-        $message .= '. En administrator kan slå Assist til for regnskabet. Kontakt jeres administrator.';
+        $title = $company !== '' ? 'Assist er ikke slået til for ' . $company : 'Assist er ikke slået til for regnskabet';
+        $text = 'Din AI-app har ikke fået adgang til regnskabet, og intet er ændret.';
+        $actions = '<ol class="plain"><li>Bed en af virksomhedens administratorer i SALDI om at slå Assist til for regnskabet.</li><li>Prøv derefter at forbinde din AI-app til SALDI igen.</li></ol>'
+            . '<p class="actions"><a class="btn" href="../index/index.php">Gå til SALDIs forside</a></p><p class="fine">Du kan også lukke siden.</p>';
+    } elseif ($status === 401) {
+        $title = $review ? 'Log ind i SALDI for at se forslaget' : 'Log ind i SALDI for at se anmodningen';
+        $text = $review
+            ? 'Et forslag fra din AI-app venter på dig. Intet er gemt endnu.'
+            : 'En AI-app beder om adgang til dit regnskab. Når du er logget ind, ser du appens navn, regnskabet og hvilke oplysninger appen vil have adgang til, og du vælger selv.';
+        $lines[] = $review ? '' : 'Intet deles, før du har sagt ja, og du kan altid fjerne adgangen igen.';
+    } else {
+        $title = 'Assist kan ikke åbnes';
+        $text = $message;
     }
     $next = '';
     if ($status === 401 && !isset($_GET['probe'])) {
@@ -59,11 +76,28 @@ function assistDeny(int $status, string $message): never {
                 'digest' => $_GET['digest'],
             ]);
         }
-        $again = htmlspecialchars(basename((string)($_SERVER['SCRIPT_NAME'] ?? 'oauth.php')) . $query, ENT_QUOTES, 'UTF-8');
-        $next = '<p><a href="../index/index.php" target="_blank" rel="noopener">Log ind i SALDI</a> (åbner i en ny fane).</p>'
-            . '<p>Når du er logget ind: <a href="' . $again . '">Fortsæt</a></p>';
+        $again = $h(basename((string)($_SERVER['SCRIPT_NAME'] ?? 'oauth.php')) . $query);
+        $next = '<ol class="steps">'
+            . '<li><span class="n">1</span><div><p>Klik for at logge ind. Det åbner en ny fane, og denne side forbliver åben.</p><p><a class="btn primary" href="../index/index.php" target="_blank" rel="noopener">Log ind i SALDI (åbner i ny fane)</a></p></div></li>'
+            . '<li><span class="n">2</span><div><p>Gå tilbage til denne fane, når du er logget ind.</p><p><a class="btn" href="' . $again . '">' . ($review ? 'Se forslaget' : 'Se adgangsanmodningen') . '</a></p>'
+            . '<p class="fine">Står der stadig, at du skal logge ind? Tjek, at du er logget ind i den anden fane, og klik igen.</p></div></li>'
+            . '</ol>';
     }
-    echo '<!doctype html><html lang="da"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SALDI Assist</title><style>body{font:15px system-ui,sans-serif;color:#1f2633;background:#f4f5f7;margin:2rem;max-width:42rem;line-height:1.5}a{color:#1d4ed8}</style><p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p>' . $next . '</html>';
+    echo '<!doctype html><html lang="da"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SALDI Assist</title>'
+        . '<style>body{margin:0;background:#eeeef0;color:#0b1a3a;font:16px/1.5 "Segoe UI",system-ui,-apple-system,Arial,sans-serif}'
+        . 'main{max-width:30rem;margin:12vh auto;background:#fff;border:1px solid #cdd4df;border-radius:8px;box-shadow:0 1px 2px rgba(11,26,58,.08),0 4px 12px rgba(11,26,58,.06);padding:28px 32px}'
+        . '.brand{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-size:14px;color:#3b4558}.brand b{color:#114691;letter-spacing:.04em;font-size:16px}.brand i{width:1px;height:14px;background:#cdd4df}'
+        . 'h1{font-size:22px;line-height:1.25;margin:0 0 8px}p{margin:0}.lead{color:#3b4558}.fine{font-size:14px;color:#3b4558}'
+        . '.safe{margin-top:12px;padding:8px 12px;border-left:3px solid #114691;background:#f3f6fb;color:#0b1a3a}.actions{margin:20px 0 8px}'
+        . '.mark{flex:none;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#e7edf6;color:#114691;font-size:16px;font-weight:700}h1:has(.mark){display:flex;gap:10px;align-items:flex-start}'
+        . '.steps+.fine{margin-top:18px}.plain{margin:18px 0 12px;padding-left:22px;display:grid;gap:6px}.plain li::marker{color:#114691;font-weight:600}a{color:#114691}'
+        . '.steps{list-style:none;margin:22px 0 0;padding:0;display:grid;gap:18px}.steps li{display:grid;grid-template-columns:28px 1fr;gap:12px}.steps p+p{margin-top:8px}'
+        . '.n{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#e7edf6;color:#114691;font-weight:600}'
+        . '.btn{display:block;width:100%;box-sizing:border-box;text-align:center;padding:9px 18px;border:1px solid #8a97ad;border-radius:4px;color:#0b1a3a;background:#fff;text-decoration:none;font-weight:600}'
+        . '.btn.primary{background:#114691;border-color:#114691;color:#fff}.btn:focus-visible{outline:2px solid #114691;outline-offset:2px}'
+        . '@media(max-width:520px){main{margin:0;border:0;border-radius:0;box-shadow:none;min-height:100vh;padding:20px}.btn{display:block}}</style>'
+        . '<main><p class="brand"><b>SALDI</b><i></i>Assist</p><h1>' . ($status === 401 ? '' : '<span class="mark">i</span>') . $h($title) . '</h1><p class="lead">' . $h($text) . '</p>'
+        . implode('', array_map(fn(string $l): string => '<p class="safe">' . $h($l) . '</p>', array_filter($lines))) . $next . $actions . '</main></html>';
     exit;
 }
 
