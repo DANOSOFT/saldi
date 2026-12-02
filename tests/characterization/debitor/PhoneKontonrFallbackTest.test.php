@@ -9,11 +9,14 @@
 // page and run with stubbed database functions.
 // The copy/credit insert reads the account number from the card again; it must stay text (0041287, 41'287) so it
 // matches the phone above and the card, not a number (* 1 gave 41287 and 41).
+// The DFM consignment in ordreside() has its own fallback: there the account number comes raw from the order row,
+// so its update must escape it (41'287 broke the query), while the phone sent to DFM stays as typed.
 //
 // History:
 // 20261202 CL/MMR SST-1031 Created (review: phone = kontonr fallback escaped twice).
 // 20261202 CL/MMR SST-1031 A copy (Kopier clears the order id) gets the phone but no UPDATE on an empty id (Codex round 13).
 // 20261202 CL/MMR SST-1031 The copy insert keeps the account number as text (Codex round 14).
+// 20261202 CL/MMR SST-1031 The DFM phone fallback escapes the account number in its update (CodeRabbit).
 
 declare(strict_types=1);
 
@@ -119,6 +122,33 @@ final class PhoneKontonrFallbackTest extends TestCase
 		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
 
 		self::assertSame($forInsert, $kontonr);
+	}
+
+	/** @return array<string, array{string, string}> account number on the order, update the DFM fallback writes */
+	public static function dfmAccountNumbers(): array
+	{
+		return [
+			'apostrophe' => ["41'287", "update ordrer set phone = '41''287' where id = '42'"],
+			'leading zeros' => ['0041287', "update ordrer set phone = '0041287' where id = '42'"],
+		];
+	}
+
+	#[DataProvider('dfmAccountNumbers')]
+	public function testTheDfmPhoneFallbackEscapesTheAccountNumber(string $kontonr, string $write): void
+	{
+		$GLOBALS['phoneFallbackWrites'] = array();
+		$phone = '';
+		$id = 42;
+		$src = (string) file_get_contents(self::ORDRE);
+		$start = strpos($src, "if (empty(\$phone)) { #20210506");
+		self::assertNotFalse($start, 'DFM phone fallback not found in debitor/ordre.php');
+		$end = strpos($src, '// DEBUG: Log DFM credentials', $start);
+		self::assertNotFalse($end, 'end of the DFM phone fallback not found');
+
+		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
+
+		self::assertSame(array($write), $GLOBALS['phoneFallbackWrites']);
+		self::assertSame($kontonr, $phone, 'the phone sent to DFM stays as typed');
 	}
 
 	/** The account-card phone lines of debitor/ordre.php, from the tlf fallback to the email line. */
