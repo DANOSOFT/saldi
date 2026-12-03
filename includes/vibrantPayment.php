@@ -55,6 +55,7 @@
 // 20261203 CL/MMR SST-913 Codex round 12: booking_currency_error() is that currency rule, also for the payment link: no link for an order that is no longer in DKK.
 // 20261203 CL/MMR SST-913: booking_needs_rounding_posting() and booking_rounding_account_ready() keep a link from an order that could be paid but not invoiced.
 // 20261203 CL/MMR SST-913: booking_fiscal_year(), booking_needs_rounding_posting(), booking_rounding_account_ready() and booking_invoice_matches_payment() read their rows through ifset().
+// 20261203 CL/MMR SST-913: rental_payment_ready() reads its column count through ifset().
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -111,7 +112,7 @@ function rental_payment_ready($db) {
 	$qtxt = "SELECT count(DISTINCT column_name) AS n FROM information_schema.columns WHERE table_schema = $schema";
 	$qtxt.= " AND table_name = 'rentalperiod' AND column_name IN ('payment_id', 'payment_url', 'payment_amount')";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	return $r && (int)$r['n'] === 3;
+	return (int)ifset($r, 'n', 0) === 3;
 }
 }
 

@@ -46,6 +46,7 @@
 // 20261203 CL/MMR SST-913: history for the change of 20261030: Bookings invoice again: includes/ordrefunc.php is loaded, and the local 2014 copy of opret_ordrelinje() is gone.
 // 20261203 CL/MMR SST-913 Codex round 16: CreateOrder() passes its VAT rate to opret_ordrelinje() as an argument instead of through a global $momssats.
 // 20261203 CL/MMR SST-913 Codex round 17: fakturer_ordre() reads each item line's quantity, price, discount, discount kind and VAT rate through ifset() into locals for its check and log line.
+// 20261203 CL/MMR SST-913: CreateOrder() reads the booking price for the header through ifset().
 
 $header = "nix";
 $bg = "nix";
@@ -393,7 +394,7 @@ function CreateOrder($data){
     }
     // The header holds what momsupdat() (includes/ordrefunc.php) posts: the net to 3 decimals, the VAT on that net rounded
     // to whole øre, and then the net rounded to øre. vibrantPaymentLink.php charges sum + moms, so payment and invoice match.
-    $net = afrund($product["price"] - $discountAmount, 3);
+    $net = afrund(ifset($product, "price", 0) - $discountAmount, 3);
     $moms = afrund($net / 100 * $momssats, 2);
     $sum = afrund($net, 2);
 
