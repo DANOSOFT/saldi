@@ -80,8 +80,9 @@ else
 $importer = if_isset($_GET['importer']);
 $nulstil = if_isset($_GET['nulstil']);
 $lager = if_isset($_GET['lager']);
-if (isset($_POST['lager']))
+if (isset($_POST['lager'])) {
 	$lager = $_POST['lager'];
+}
 if (!isset($lager)) {
 	$lager = 1; #20160211
 }
@@ -628,7 +629,7 @@ function vis_ej_optalt($lager)
 				$kostsum = $beholdning * $r['kostpris'];
 				$lagervalue += $kostsum;
 				($baggrund == $bgcolor) ? $baggrund = $bgcolor2 : $baggrund = $bgcolor;
-				print "<tr bgcolor=\"$baggrund\"><td title=\"Klik her for at opt&aelig;lle denne vare.\"><b><a href=\"optalling.php?varenr=$r[varenr]&dato=$dato&lager=" . (int)$lager . "\">$r[varenr]</a></b></td><td><b>$r[beskrivelse]</b></td><td align=\"right\"><b>" . dkdecimal($beholdning, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($r['kostpris'], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
+				print "<tr bgcolor=\"$baggrund\"><td title=\"Klik her for at opt&aelig;lle denne vare.\"><b><a href=\"" . htmlspecialchars('optalling.php?' . http_build_query(array('varenr' => $r['varenr'], 'dato' => $dato, 'lager' => (int)$lager)), ENT_QUOTES) . "\">$r[varenr]</a></b></td><td><b>$r[beskrivelse]</b></td><td align=\"right\"><b>" . dkdecimal($beholdning, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($r['kostpris'], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
 			}
 		}
 	} else { #20140625
