@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/api.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- debitor/api.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -82,16 +82,18 @@
 //                 A credit note's lines get their quantity negated instead of abs() on quantity and price, so its discount line is no longer credited as a charge.
 //                 In sendInvoice() "global $db;" is indented like the other statements, and the order id is cast in both queries.
 // 20261104 CL/MMR SST-746 Review (PR #998): the SST-746 history line no longer names a customer's item number.
-// 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261110 CL/MJ SST-865 getInvoicesOrder() sends the invoice when EasyUBL refuses the company update, instead of stopping with die().
 //                updateCompany() saves EasyUBL's answer to temp/<db>/Update-company-error-*.json when it answers hasEndpointPeppol false.
 // 20261111 CL/MJ SST-865 That file leaves out the contact and bank details (defaultContact, payment), as temp/ is under the web root (CodeRabbit).
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261118 CL/MMR SST-1003 The other error logs of updateCompany() and the NemHandel creation leave out the contact and bank details too.
 // 20261118 CL/MMR SST-1007 updateCompany() counts an answer that is not 2xx as a failure, so updatedCompany is not set on a 401 or 5xx.
 // 20261118 CL/MMR SST-1003 easyUblLogSafe() removes the contact and bank details at any depth and masks them in texts (Codex).
 // 20261118 CL/MMR SST-1003 easyUblLogAnswer() writes no text from EasyUBL's answer: known fields with checkable values, the rest by kind and size or counted (Codex).
-// 20261118 CL/MMR SST-1003 A code is compared with the private numbers (phone, reg. no., account) as a number, so «0042» sent is not kept as 42 (Codex).
+// 20261118 CL/MMR SST-1003 A code is compared as a number with the private values that are numbers (phone, reg. no., account, not digits in an e-mail address), so «0042» sent is not kept as 42 (Codex).
 // 20261118 CL/MMR SST-1038 The success log of the company update is written through easyUblLogAnswer() too, so no contact or bank details from EasyUBL's answer.
+// 20261203 CL/MMR SST-1003 The log masking converts a LATIN9 regnskab's texts to UTF-8 first, so they are no longer logged empty with PHP warnings (CodeRabbit, PR #1163).
+//                 The NemHandel refusal log keeps the HTTP status code, like the company update logs (CodeRabbit, PR #1163).
     @session_start();
     $s_id=session_id();
     include("../includes/connect.php");
@@ -222,7 +224,7 @@
                 // Only the contact and bank fields themselves: the blocks also hold the company name.
                 $field = is_string($key) && easyUblIsPrivateKey($key) && !in_array(strtolower($key), array('defaultcontact', 'payment', 'contact', 'contacts'), true);
                 if ($field && (is_string($item) || is_int($item) || is_float($item)) && trim((string)$item) !== '') {
-                    $values[] = trim((string)$item);
+                    $values[] = easyUblUtf8(trim((string)$item));
                 } else {
                     $walk($item);
                 }
@@ -245,6 +247,18 @@
     }
 
     /**
+     * A text as UTF-8 for the log masking: a LATIN9 regnskab's database texts arrive as ISO-8859-15 bytes, which
+     * the /u patterns in easyUblMaskValue() refuse (preg_replace() returns null). Valid UTF-8 is kept as it is.
+     *
+     * @param string $text
+     * @return string
+     */
+    function easyUblUtf8($text) {
+        $text = (string)$text;
+        return mb_check_encoding($text, 'UTF-8') ? $text : mb_convert_encoding($text, 'UTF-8', 'ISO-8859-15');
+    }
+
+    /**
      * A text or number for a log file with the contact and bank values masked: a value that is one of them
      * becomes «[removed]», and in a text each of them (3 characters or more) is masked where it stands as a
      * word of its own, as is anything that looks like an e-mail address.
@@ -257,18 +271,28 @@
         if (!is_string($value) && !is_int($value) && !is_float($value)) {
             return $value;
         }
+        if (is_string($value)) {
+            $value = easyUblUtf8($value);
+        }
+        $privateValues = array_map('easyUblUtf8', $privateValues);
         if (in_array(trim((string)$value), $privateValues, true)) {
             return '[removed]';
         }
         if (!is_string($value)) {
             return $value;
         }
+        // Should a pattern still fail (preg_replace() returns null), the text is not written at all, never unmasked.
+        $failed = '[text, ' . mb_strlen($value) . ' characters]';
         foreach ($privateValues as $private) {
             if (strlen($private) >= 3) {
                 $value = preg_replace('/(?<![\p{L}\p{N}])' . preg_quote($private, '/') . '(?![\p{L}\p{N}])/u', '[removed]', $value);
+                if ($value === null) {
+                    return $failed;
+                }
             }
         }
-        return preg_replace('/[^\s@"\'<>(),;:]+@[^\s@"\'<>(),;:]+\.[a-z]{2,}/i', '[e-mail removed]', $value);
+        $value = preg_replace('/[^\s@"\'<>(),;:]+@[^\s@"\'<>(),;:]+\.[a-z]{2,}/i', '[e-mail removed]', $value);
+        return $value === null ? $failed : $value;
     }
 
     /**
@@ -489,7 +513,9 @@
 				<?php
 				exit;
 			} elseif(isset($response["companyID"]) && $response["companyID"] === "00000000-0000-0000-0000-000000000000" || $httpCode >= 400) {
-				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", json_encode(easyUblLogAnswer($response, $privateValues), JSON_UNESCAPED_UNICODE)."\n".json_encode(easyUblLogSafe($data, $privateValues), JSON_UNESCAPED_UNICODE));
+				// The locally observed status code tells a 503 from a 400 refusal, as in updateCompany()'s logs.
+				$logged = json_encode(['response' => easyUblLogAnswer($response, $privateValues), 'status code' => $httpCode], JSON_UNESCAPED_UNICODE);
+				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", $logged."\n".json_encode(easyUblLogSafe($data, $privateValues), JSON_UNESCAPED_UNICODE));
 				?>
 				<script>
 					alert("Der opstod en fejl under oprettelsen (Nemhandel). Prøv igen senere eller kontakt support");

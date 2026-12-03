@@ -26,6 +26,8 @@ use PHPUnit\Framework\TestCase;
 // 20261118 CL/MMR SST-1003 A private number is not kept as a code in another numeric form (Codex).
 // 20261118 CL/MMR SST-1003 Digits in an e-mail address do not hide a provider code (Codex).
 // 20261118 CL/MMR SST-1038 The success log keeps id and hasEndpointPeppol, not the contact and bank details.
+// 20261203 CL/MMR SST-1003 A LATIN9 regnskab's texts are logged readable and masked without PHP warnings, and a failed pattern writes no text (CodeRabbit, PR #1163).
+//                 The NemHandel refusal log keeps the HTTP status code (CodeRabbit, PR #1163).
 final class EasyUblCompanyUpdateTest extends TestCase
 {
     private const API = __DIR__ . '/../../../debitor/api.php';
@@ -329,6 +331,19 @@ final class EasyUblCompanyUpdateTest extends TestCase
 
         self::assertCount(1, $logs);
         self::assertStringContainsString('"title":"[text, 11 characters]"', $logs[0], "EasyUBL's answer is described in the file");
+        self::assertStringContainsString('"status code":400', $logs[0], 'the locally observed HTTP status is kept');
+        $this->assertNoPrivateDetails($logs[0]);
+    }
+
+    public function testANemHandelCreationFailureKeepsTheHttpStatus(): void
+    {
+        $logs = $this->runNemHandelBranches(503, array('companyID' => '00000000-0000-0000-0000-000000000000', 'title' => 'Service Unavailable'));
+        $log = json_decode((string)strtok($logs[0], "\n"), true);
+
+        self::assertCount(1, $logs);
+        self::assertSame(503, $log['status code'], 'a 503 can be told from a 400 refusal');
+        self::assertSame('00000000-0000-0000-0000-000000000000', $log['response']['companyID']);
+        self::assertSame('[text, 19 characters]', $log['response']['title']);
         $this->assertNoPrivateDetails($logs[0]);
     }
 
@@ -516,5 +531,54 @@ final class EasyUblCompanyUpdateTest extends TestCase
         self::assertStringNotContainsString('4512345678', $log);
         self::assertStringNotContainsString('1234-0012345678', $log);
         self::assertSame(array(), glob($this->dir . '/temp/sst865/Update-company-error-*.json') ?: array());
+    }
+
+    /** What a LATIN9 regnskab sends: its database texts are ISO-8859-15 bytes (ø = \xf8), not UTF-8. */
+    private const LATIN9 = array('name' => 'Testfirma ApS', 'cvr' => 'DK12345674', 'registerAsRecipient' => true,
+        'defaultAddress' => array('cityName' => "S\xf8nderborg", 'streetName' => "Ved \xc5en"),
+        'note' => "Konto i Testbanken S\xf8nderjylland, ring +4512345678",
+        'defaultContact' => array('email' => 'bogholder@testfirma.example', 'sms' => '+4512345678'),
+        'payment' => array('bankName' => "Testbanken S\xf8nderjylland", 'bankAccount' => '1234-0012345678', 'bankRegNo' => '12'));
+
+    public function testALatin9RegnskabIsLoggedReadableAndMasked(): void
+    {
+        $notices = array();
+        set_error_handler(function (int $no, string $text) use (&$notices): bool {
+            $notices[] = $text;
+            return true;
+        });
+        try {
+            $out = $this->runUpdateBranches(401, array('title' => 'Unauthorized'), self::LATIN9);
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame(array(), $notices, 'no preg_replace() warnings or null deprecations');
+        self::assertFalse($out['result']['success']);
+        self::assertCount(1, $out['logs']);
+        $sent = json_decode((string)substr($out['logs'][0], strpos($out['logs'][0], "\n") + 1), true);
+        self::assertIsArray($sent, 'the sent data is written as JSON, not lost');
+        self::assertSame('Testfirma ApS', $sent['name'], 'texts are not logged empty');
+        self::assertSame('Sønderborg', $sent['defaultAddress']['cityName'], 'converted to UTF-8, nothing lost');
+        self::assertSame('Ved Åen', $sent['defaultAddress']['streetName']);
+        self::assertSame('Konto i [removed], ring [removed]', $sent['note'], 'the LATIN9 bank name is masked inside a text too');
+        self::assertStringNotContainsString('Testbanken', $out['logs'][0], 'no bank name, in either encoding');
+        $this->assertNoPrivateDetails($out['logs'][0]);
+    }
+
+    public function testAFailedMaskingPatternWritesNoText(): void
+    {
+        $jit = ini_get('pcre.jit');
+        $limit = ini_get('pcre.backtrack_limit');
+        ini_set('pcre.jit', '0');
+        ini_set('pcre.backtrack_limit', '1'); # preg_replace() gives up and returns null
+        try {
+            $masked = @easyUblMaskValue('Konto 1234-0012345678 hos bogholder@testfirma.example', array('1234-0012345678'));
+        } finally {
+            ini_set('pcre.jit', (string)$jit);
+            ini_set('pcre.backtrack_limit', (string)$limit);
+        }
+
+        self::assertSame('[text, 53 characters]', $masked, 'only the size, never the unmasked text or null');
     }
 }
