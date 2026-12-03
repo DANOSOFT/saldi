@@ -370,9 +370,9 @@ if ($varenr) {
 	}
 	print "<tr><td>$r[varenr]</td><td><!-- $lager --></td><td>$r[beskrivelse]<input type=\"hidden\" name=\"dato\" value=\"$dato\"></td>
 	<td align=\"left\">$tmp</td><td align=\"right\"><input style=\"width:75px;text-align:right;\" type=\"text\" name=\"optalt\">\n";
-	print "<input type=\"hidden\" name=\"varenr\" value='$r[varenr]'>\n";
-	print "<input type=\"hidden\" name=\"lager\" value='$lager'>\n";
-	print "<input type=\"hidden\" name=\"vare_id\" value='$r[id]'>\n";
+	print "<input type=\"hidden\" name=\"varenr\" value=\"" . htmlspecialchars((string)$r['varenr'], ENT_QUOTES) . "\">\n"; # 20261203 an item number may contain quotes
+	print "<input type=\"hidden\" name=\"lager\" value=\"" . (int)$lager . "\">\n";
+	print "<input type=\"hidden\" name=\"vare_id\" value=\"" . (int)$r['id'] . "\">\n";
 	print "<input type=\"hidden\" name='tidspkt' value='" . date('YmdHis') . "'>\n";
 	print "<input type=\"hidden\" name=\"beholdning\" value='$beholdning'></td></tr>\n";
 } else {
