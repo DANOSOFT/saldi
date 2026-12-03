@@ -49,6 +49,7 @@
 //                 bp_access_request_decide() runs in one transaction with the request row and the account's active links locked, so the terms checked are the terms written, and Saldi is mailed after the commit.
 //                 bp_cache_refresh() starts at a random account among those due when there are more than the budget, so unreadable accounts cannot keep the same later ones waiting.
 //                 bp_employee_remove() also takes the firm's accounts out of the employee's adgang_til list, which the opening check falls back to.
+// 20261203 CL/ASR bp_access_request_decide() also locks the account row, so decisions on one account run one at a time, and its link insert uses ON CONFLICT DO NOTHING: a link another firm creates at the same moment loses or wins on the unique indexes, and losing gives the changed-terms message (CodeRabbit's third round on #960).
 
 if (!function_exists('bp_tables_ensure')) {
 
@@ -399,6 +400,7 @@ function bp_access_request_decide($token, $accept, $by, $terms = null) {
 	$a = db_fetch_array(db_select("select a.*, p.name as pname from partner_access_requests a join partners p on p.id = a.partner_id where a.token = '".db_escape_string($token)."' and a.status = 'open' for update of a", __FILE__ . " linje " . __LINE__)); if (!$a) return $fail(bp_t('Anmodningen er ikke længere åben','The request is no longer open'));
 	if ($a['expires_at'] < date('Y-m-d')) { db_modify("update partner_access_requests set status = 'expired', decided_at = now() where id = '".(int)$a['id']."'", __FILE__ . " linje " . __LINE__); transaktion('commit'); return bp_t('Anmodningen er udløbet','The request has expired'); }
 	$rid = (int)$a['regnskab_id']; $pid = (int)$a['partner_id'];
+	db_fetch_array(db_select("select id from regnskab where id = '$rid' for update", __FILE__ . " linje " . __LINE__)); # 20261203 CL/ASR decisions on the same account wait for each other, and the terms below are read after the previous one committed
 	$lq = db_select("select id from regnskab_partners where regnskab_id = '$rid' and until is null for update", __FILE__ . " linje " . __LINE__); while (db_fetch_array($lq)); # held until the commit
 	if ($accept) { $cl = db_fetch_array(db_select("select lukket from regnskab where id = '$rid'", __FILE__ . " linje " . __LINE__)); if (!$cl || $cl['lukket'] == 'on') return $fail(bp_t('Regnskabet er lukket, så der kan ikke gives adgang til det. Afvis anmodningen, eller kontakt Saldi.','The account is closed, so access cannot be given. Reject the request, or contact Saldi.')); } # 20261203 CL/ASR (review #960)
 	if ($accept && $terms !== null && $terms !== bp_access_terms($rid, $pid)) return $fail(bp_t('Vilkårene har ændret sig, siden siden blev vist. Læs dem igen, og godkend på ny.','The terms have changed since the page was shown. Read them again and approve again.')); # 20261203 CL/ASR (review #960)
@@ -406,7 +408,9 @@ function bp_access_request_decide($token, $accept, $by, $terms = null) {
 	if ($accept && !db_fetch_array(db_select("select 1 from regnskab_partners where regnskab_id = '$rid' and partner_id = '$pid' and until is null", __FILE__ . " linje " . __LINE__))) {
 		$kind = db_fetch_array(db_select("select kind from partners where id = '$pid'", __FILE__ . " linje " . __LINE__));
 		$acc = ($kind && $kind['kind'] == 'koncern' && bp_group_takes_owner($rid, $pid)) ? 'owner' : 'full'; # a group owns the companies it takes in
-		db_modify("insert into regnskab_partners (regnskab_id, partner_id, access, created_by, note, payer) values ('$rid', '$pid', '$acc', ".((int)$a['requested_by'] ?: 'NULL').", 'godkendt af $by', 'customer')", __FILE__ . " linje " . __LINE__);
+		# 20261203 CL/ASR a link another firm creates at this moment is not locked above; the unique indexes on regnskab_partners (one active link per firm, one active owner) settle it,
+		#                  and ON CONFLICT turns the loser into the changed-terms message instead of a database error (review #960)
+		if (!db_fetch_array(db_select("insert into regnskab_partners (regnskab_id, partner_id, access, created_by, note, payer) values ('$rid', '$pid', '$acc', ".((int)$a['requested_by'] ?: 'NULL').", 'godkendt af $by', 'customer') on conflict do nothing returning id", __FILE__ . " linje " . __LINE__))) return $fail(bp_t('Vilkårene har ændret sig, siden siden blev vist. Læs dem igen, og godkend på ny.','The terms have changed since the page was shown. Read them again and approve again.'));
 		partner_log('partner.link_added', $rid, $pid, $a['pname']." ($acc) – ".bp_t('adgang godkendt af','access approved by').' '.$by);
 		if ($acc == 'owner' && !bp_other_payer($rid, $pid)) { # group rule: invoiced via the parent unless changed; 20261109 CL/ASR not while another firm pays for the account (review #960)
 			bp_set_payer($rid, $pid, 'partner', bp_t('selskabet er optaget i koncernen','the company joined the group'));
