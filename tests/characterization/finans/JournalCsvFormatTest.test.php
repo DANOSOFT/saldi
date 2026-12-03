@@ -161,6 +161,27 @@ final class JournalCsvFormatTest extends TestCase
         $this->assertLessThanOrEqual(strlen('kassekladde_5_') + 60 + strlen('.csv'), strlen($long));
     }
 
+    /**
+     * The file is built in memory from journalCsvRecord(), so no stream can take part of a record (CodeRabbit on
+     * PR #1268). The records are byte for byte what fputcsv() wrote before: ';', '"', no escape character, CRLF.
+     */
+    public function testARecordIsWhatFputcsvWrites(): void
+    {
+        $cells = array(
+            '', 'Husleje', 'med mellemrum', 'semi;kolon', 'citat"inde', "linje\nskift", "vogn\rretur", "tab\there",
+            'æøå €', "'=SUM(A1)", '-250,00', '"', ' foran', 'bagved ', '\\', 'a\\"b',
+        );
+        $out = fopen('php://memory', 'w+');
+        fputcsv($out, $cells, ';', '"', '', "\r\n");
+        rewind($out);
+        $fputcsv = stream_get_contents($out);
+        fclose($out);
+
+        $this->assertSame($fputcsv, journalCsvRecord($cells));
+        $this->assertSame("1;05-03-2026;Husleje;F;58010\r\n", journalCsvRecord(array('1', '05-03-2026', 'Husleje', 'F', '58010')));
+        $this->assertSame(array('semi;kolon', 'citat"inde', "linje\nskift"), str_getcsv(rtrim(journalCsvRecord(array('semi;kolon', 'citat"inde', "linje\nskift")), "\r\n"), ';', '"', ''));
+    }
+
     public function testTheLinesFollowTheUsersSavedSorting(): void
     {
         $this->assertSame('bilag asc, transdate asc, id asc', journalCsvOrderBy(null, null));

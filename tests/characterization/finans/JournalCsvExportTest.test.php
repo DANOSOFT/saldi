@@ -566,22 +566,6 @@ final class JournalCsvExportTest extends TestCase
         );
     }
 
-    /**
-     * A file that cannot be written whole (a full disk under a large export) is no file: journalCsvExport() answers
-     * false and the page sends no partial download.
-     */
-    public function testAFileThatCannotBeWrittenIsNoFile(): void
-    {
-        if (!in_array('journalcsvfail', stream_get_wrappers(), true)) {
-            stream_wrapper_register('journalcsvfail', JournalCsvFailingStream::class);
-        }
-        $export = self::inTenant(function () {
-            return journalCsvExport(self::$openJournal, 0, self::$regnaar, 1, 'DKK', 'UTF8', 'postgresql', 'journalcsvfail://export');
-        });
-
-        $this->assertFalse($export);
-    }
-
     public function testTheHeaderCellLinksToTheExportOfItsJournal(): void
     {
         list($cell, $unsavedJournal) = self::inTenant(function () {
@@ -600,28 +584,5 @@ final class JournalCsvExportTest extends TestCase
         $this->assertStringContainsString('fetch(link.href', $cell);
         $this->assertStringContainsString("data-failed='Filen kunne ikke hentes. Åbn kladden igen, og prøv igen.'", $cell);
         $this->assertSame('', $unsavedJournal, 'a journal that is not saved yet has nothing to export');
-    }
-}
-
-/**
- * A stream that opens but takes no bytes, like a temporary file on a full disk (testAFileThatCannotBeWrittenIsNoFile()).
- */
-final class JournalCsvFailingStream
-{
-    /** @var resource|null Set by PHP for a stream wrapper. */
-    public $context;
-
-    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
-    {
-        return true;
-    }
-
-    public function stream_write(string $data): int
-    {
-        return 0;
-    }
-
-    public function stream_close(): void
-    {
     }
 }

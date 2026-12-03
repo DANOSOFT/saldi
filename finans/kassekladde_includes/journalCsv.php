@@ -27,6 +27,7 @@
 //                 journalCsvExportCell() is the CSV link in the journal's header row.
 //                 The column names are read without writing (journalCsvText()): a download adds no texts to the regnskab.
 //                 The link fetches the file and says so when none comes, and carries the regnskab (thisDb) the page shows.
+//                 The file is built in memory record by record (journalCsvRecord()), so it is whole or not sent at all.
 
 require_once __DIR__ . '/sorting.php';
 
@@ -195,6 +196,26 @@ function journalCsvGuard($value) {
 }
 
 /**
+ * One CSV record as text, by fputcsv()'s rules with ';', '"' and no escape character: a field with a semicolon, a
+ * quote, a space, a tab or a line break is quoted and its quotes doubled; the record ends with CRLF.
+ * The file is built from these in memory, so there is no stream that could take only part of a record.
+ *
+ * @param string[] $cells UTF-8 cells.
+ * @return string The record.
+ */
+function journalCsvRecord(array $cells) {
+	$fields = array();
+	foreach ($cells as $cell) {
+		$cell = (string)$cell;
+		if (strpbrk($cell, ";\" \t\r\n") !== false) {
+			$cell = '"' . str_replace('"', '""', $cell) . '"';
+		}
+		$fields[] = $cell;
+	}
+	return implode(';', $fields) . "\r\n";
+}
+
+/**
  * One journal line as the export's cells, in the order of journalCsvHeader().
  *
  * @param array<string, mixed>  $line         A kassekladde row.
@@ -287,15 +308,13 @@ function journalCsvOrderBy($sort, $dir) {
  * @param string     $baseCurrency The currency of a line without one.
  * @param string     $dbEncode     $db_encode of the regnskab.
  * @param string     $dbType       $db_type of the installation.
- * @param string     $stream       Where the file is built (php://temp keeps a small file in memory).
  * @return array{
  *   filename: string,  Name for the download, see journalCsvFilename().
- *   content: string,   The whole file, BOM and header row first.
+ *   content: string,   The whole file, BOM and header row first, built in memory (journalCsvRecord()).
  *   lines: int,        Number of journal lines in it.
- * }|null|false Null when the journal does not exist, false when the file could not be written whole (a full disk
- *              under a large file): the page then sends no file rather than part of one.
+ * }|null Null when the journal does not exist.
  */
-function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrency, $dbEncode, $dbType, $stream = 'php://temp') {
+function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrency, $dbEncode, $dbType) {
 	$kladdeId = (int)$kladdeId;
 	$journal = $kladdeId > 0 ? db_fetch_array(db_select("select id, kladdenote from kladdeliste where id = '$kladdeId'", __FILE__ . " linje " . __LINE__)) : false;
 	if (!$journal) {
@@ -316,25 +335,13 @@ function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrenc
 		$accountVat[journalCsvAccount($r['kontonr'])] = trim((string)$r['moms']);
 	}
 
-	$out = fopen($stream, 'w+');
-	if (!$out) {
-		return false;
-	}
-	$written = fwrite($out, "\xEF\xBB\xBF") === 3;
-	$written = $written && fputcsv($out, journalCsvHeader($sprogId, $dbEncode, $dbType), ';', '"', '', "\r\n") !== false;
+	$content = "\xEF\xBB\xBF" . journalCsvRecord(journalCsvHeader($sprogId, $dbEncode, $dbType));
 	$lines = 0;
 	$q = db_select("select * from kassekladde where kladde_id = '$kladdeId' order by $orderBy", __FILE__ . " linje " . __LINE__);
-	while ($written && ($line = db_fetch_array($q))) {
-		$written = fputcsv($out, journalCsvLine($line, $currency, $accountVat, $baseCurrency, $dbEncode), ';', '"', '', "\r\n") !== false;
+	while ($line = db_fetch_array($q)) {
+		$content .= journalCsvRecord(journalCsvLine($line, $currency, $accountVat, $baseCurrency, $dbEncode));
 		$lines++;
 	}
-	if (!$written) {
-		fclose($out);
-		return false;
-	}
-	rewind($out);
-	$content = stream_get_contents($out);
-	fclose($out);
 
 	return array(
 		'filename' => journalCsvFilename($kladdeId, $journal['kladdenote'], $dbEncode),

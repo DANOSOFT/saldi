@@ -25,7 +25,7 @@
 // 20261203 CL/MMR SD-706 Created: downloads a cash journal as CSV, every saved line of an open or posted journal.
 //                 Read-only, also in includes/online.php ($skipPageInit: no user settings row, navigation entry or opening balances).
 //                 Opened from the CSV link in the journal's header row (journalCsvExportCell()).
-//                 No file for another regnskab than the link's (thisDb, 409), an unknown journal (404) or a file not written whole (500).
+//                 No file for another regnskab than the link's (thisDb, 409) or an unknown journal (404).
 
 /**
  * Injected by ../../includes/connect.php and ../../includes/online.php, included below:
@@ -67,7 +67,7 @@ if ((string)ifset($_GET, 'thisDb', '') !== (string)$db) {
 	$status = 409;
 } else {
 	$export = journalCsvExport((int)ifset($_GET, 'kladde_id', 0), $bruger_id, $regnaar, $sprog_id, $baseCurrency, $db_encode, $db_type);
-	$status = ($export === null) ? 404 : (($export === false) ? 500 : 200);
+	$status = ($export === null) ? 404 : 200;
 }
 
 while (ob_get_level() > 0) {
