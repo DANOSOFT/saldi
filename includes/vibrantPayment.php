@@ -54,6 +54,7 @@
 // 20261203 CL/MMR SST-913 Codex round 11: an order no longer in DKK (the booking's and the link's currency) is not invoiced automatically.
 // 20261203 CL/MMR SST-913 Codex round 12: booking_currency_error() is that currency rule, also for the payment link: no link for an order that is no longer in DKK.
 // 20261203 CL/MMR SST-913: booking_needs_rounding_posting() and booking_rounding_account_ready() keep a link from an order that could be paid but not invoiced.
+// 20261203 CL/MMR SST-913: booking_fiscal_year(), booking_needs_rounding_posting(), booking_rounding_account_ready() and booking_invoice_matches_payment() read their rows through ifset().
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -280,13 +281,13 @@ function booking_fiscal_year() {
 	$fiscalYear = 0;
 	$q = db_select("SELECT box1, box2, box3, box4, kodenr FROM grupper WHERE art = 'RA'", __FILE__ . " linje " . __LINE__);
 	while ($q && $r = db_fetch_array($q)) {
-		$fromMonth = (int)$r['box1'];
-		$fromYear = (int)$r['box2'];
-		$toMonth = (int)$r['box3'];
-		$toYear = (int)$r['box4'];
+		$fromMonth = (int)ifset($r, 'box1');
+		$fromYear = (int)ifset($r, 'box2');
+		$toMonth = (int)ifset($r, 'box3');
+		$toYear = (int)ifset($r, 'box4');
 		if (($year > $fromYear || ($year == $fromYear && $month >= $fromMonth))
 			&& ($year < $toYear || ($year == $toYear && $month <= $toMonth))) {
-			$fiscalYear = (int)$r['kodenr'];
+			$fiscalYear = (int)ifset($r, 'kodenr');
 		}
 	}
 	return $fiscalYear;
@@ -316,18 +317,23 @@ function booking_needs_rounding_posting($orderId) {
 	$qtxt.= " WHERE ordre_id = $orderId AND posnr >= 0 AND bogf_konto > 0 ORDER BY bogf_konto, vat_account";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($q && $r = db_fetch_array($q)) {
-		$account = (string)$r['bogf_konto'];
-		if ($r['rabatart'] == 'amount') {
-			$lineSum = $r['pris'] * $r['antal'] - ($r['rabat'] * $r['antal']);
+		$account = (string)ifset($r, 'bogf_konto');
+		$price = (float)ifset($r, 'pris', 0);
+		$quantity = (float)ifset($r, 'antal', 0);
+		$discount = (float)ifset($r, 'rabat', 0);
+		$share = ifset($r, 'procent', '');
+		$vatRate = (float)ifset($r, 'momssats', 0);
+		if (ifset($r, 'rabatart') == 'amount') {
+			$lineSum = $price * $quantity - ($discount * $quantity);
 		} else {
-			$lineSum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
+			$lineSum = $price * $quantity - ($price * $quantity * $discount / 100);
 		}
-		$lineNet = ($r['procent'] || $r['procent'] != '') ? $lineSum * $r['procent'] / 100 : $lineSum;
-		$lineVat = ($r['momssats'] && !$r['momsfri']) ? afrund($lineSum / 100 * $r['momssats'], 3) : 0;
+		$lineNet = ($share || $share != '') ? $lineSum * $share / 100 : $lineSum;
+		$lineVat = ($vatRate && !ifset($r, 'momsfri')) ? afrund($lineSum / 100 * $vatRate, 3) : 0;
 		$net[$account] = afrund(ifset($net, $account, 0) + $lineNet, 3);
 		$vat[$account] = ifset($vat, $account, 0) + $lineVat;
 	}
-	$debit = afrund((float)$header['sum'] + (float)$header['moms'], 3);
+	$debit = afrund((float)ifset($header, 'sum') + (float)ifset($header, 'moms'), 3);
 	$credit = 0;
 	$postedCredit = 0;
 	foreach ($net as $account => $amount) {
@@ -356,7 +362,7 @@ if (!function_exists('booking_rounding_account_ready')) {
  */
 function booking_rounding_account_ready($fiscalYear) {
 	$r = db_fetch_array(db_select("SELECT box2 FROM grupper WHERE art = 'OreDif'", __FILE__ . " linje " . __LINE__));
-	$account = $r ? trim((string)$r['box2']) : '';
+	$account = $r ? trim((string)ifset($r, 'box2')) : '';
 	if ($account === '' || (int)$fiscalYear <= 0) {
 		return false;
 	}
@@ -399,7 +405,7 @@ function booking_invoice_matches_payment($orderId) {
 	if ($currencyError !== '') {
 		return "Error in amount: $currencyError";
 	}
-	$invoiced = $r ? booking_payment_amount($r['sum'], $r['moms']) : 0;
+	$invoiced = $r ? booking_payment_amount(ifset($r, 'sum'), ifset($r, 'moms')) : 0;
 	if ($invoiced !== $paid) {
 		return 'Error in amount: the invoice (' . number_format($invoiced / 100, 2, '.', '') . ') is not the paid amount (' . number_format($paid / 100, 2, '.', '') . ')';
 	}
