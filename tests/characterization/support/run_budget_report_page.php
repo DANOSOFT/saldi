@@ -7,7 +7,7 @@
 // exit()), so they run here with the fabricated session TestDatabase seeded in
 // the `online` table, and with $_GET/$_POST filled the way the browser sends them.
 // Both pages write a CSV file in temp/<db>/, which this runner creates when missing.
-// The page HTML goes to stdout.
+// The page HTML goes to stdout, PHP's diagnostics to stderr.
 //
 // argv: 1 = session id (must match the seeded online row)
 //       2 = tenant database name (for temp/<db>/)
@@ -16,6 +16,7 @@
 //
 // History:
 // 20261203 CL/MMR SD-838: created.
+// 20261203 CL/MMR SD-838 Codex round 1: full error reporting to stderr instead of hiding warnings.
 
 if ($argc < 5) {
     fwrite(STDERR, "usage: php run_budget_report_page.php <session_id> <tenant_db> <budget.php|rapport.php> <request json>\n");
@@ -34,7 +35,11 @@ if (!is_array($request)) {
     exit(2);
 }
 
-error_reporting(E_ERROR | E_PARSE); // the legacy pages are warning-noisy; keep child output usable
+// Every warning, notice and deprecation is reported, but to stderr (the CLI log), not into the HTML on stdout:
+// the test reads them there and fails on any from the pages this change touches.
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
 
 $tempDir = dirname(__DIR__, 3) . '/temp/' . $tenantDb;
 if (!is_dir($tempDir)) {

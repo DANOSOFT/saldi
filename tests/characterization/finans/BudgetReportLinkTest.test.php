@@ -13,6 +13,8 @@
 //
 // History:
 // 20261203 CL/MMR SD-838: created.
+// 20261203 CL/MMR SD-838 Codex round 1: no PHP diagnostics from the touched pages.
+//                 The side-menu Budget link is one anchor, with no button inside it.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -90,6 +92,16 @@ final class BudgetReportLinkTest extends CharacterizationTestCase
             ]
         );
         $this->assertSame(0, $res['exit'], "$page failed:\n" . $res['stdout'] . $res['stderr']);
+        // The runner reports every PHP diagnostic on stderr. None may come from the three files this change touches
+        // (includes such as finansfunk.php keep their legacy deprecations).
+        $diagnostics = array_values(array_filter(
+            explode("\n", $res['stderr']),
+            static fn($line) => (bool)preg_match(
+                '#PHP [A-Za-z ]+:.* in \S*/finans/(budget\.php|rapport\.php|rapport_includes/regnskab\.php) on line \d+#',
+                $line
+            )
+        ));
+        $this->assertSame([], $diagnostics, "$page reported PHP diagnostics:\n" . implode("\n", $diagnostics));
         return $res['stdout'];
     }
 
@@ -249,10 +261,12 @@ final class BudgetReportLinkTest extends CharacterizationTestCase
 
         $this->assertSame(
             1,
-            preg_match("/<a id='report-budget-link' href='budget.php'[^>]*>(.*?)<\/a>/s", $report, $link),
+            preg_match("/<a id='report-budget-link'([^>]*)>(.*?)<\/a>/s", $report, $link),
             "the report has no Budget button:\n" . substr($report, 0, 4000)
         );
-        $this->assertSame('Budget', trim(strip_tags($link[1])), 'the button is named after the page it opens (text 1067)');
+        $this->assertStringContainsString("href='budget.php'", $link[1]);
+        $this->assertSame('Budget', trim(strip_tags($link[2])), 'the button is named after the page it opens (text 1067)');
+        $this->assertStringNotContainsString('<button', $link[2], 'one control: no button inside the link');
     }
 
     /** @return array<string, array{0: string}> */

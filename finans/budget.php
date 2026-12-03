@@ -117,7 +117,22 @@ function budgetRowAmounts($row, $maanedantal) {
  * @param int $startmaaned First month of the fiscal year, 1-12 (box1).
  * @param int $slutaar Last calendar year of the fiscal year (box4).
  * @param int $slutmaaned Last month of the fiscal year, 1-12 (box3).
- * @return array<string, string> Field name => value, in the order the form prints them.
+ * @return array{
+ *   rapportart: string,   Always 'budget' (Resultat/budget).
+ *   regnaar: string,      $regnaar.
+ *   maaned_fra: string,   '<startaar>|<startmaaned>', the first month of the fiscal year (rapport.php splits it).
+ *   dato_fra: string,     '1'.
+ *   maaned_til: string,   '<slutaar>|<slutmaaned>', the last month of the fiscal year.
+ *   dato_til: string,     '31'; the report moves it back to the month's last day.
+ *   konto_fra: string,    '', from the first account.
+ *   konto_til: string,    '', to the last one; rapport.php stops a budget report before the Sideskift account.
+ *   afd: string,          '', all departments.
+ *   ansat_fra: string,    '', all employees.
+ *   ansat_til: string,    ''.
+ *   projekt_fra: string,  '', all projects.
+ *   projekt_til: string,  ''.
+ *   submit: string,       'OK': rapport.php runs the report instead of showing its front page.
+ * } The fields in the order the form prints them.
  */
 function budgetReportFields($regnaar, $startaar, $startmaaned, $slutaar, $slutmaaned) {
 	return array(

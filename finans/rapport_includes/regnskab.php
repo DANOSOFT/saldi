@@ -320,9 +320,9 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 		print "<td width='75%' align='center' style='$topStyle'>" . findtekst('895|Finansrapport', $sprog_id) . "</td>";
 		if ($budgetLabel) {
 			$budget_icon = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="#ffffff"><path d="M560-440q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85t-85 35ZM280-320q-33 0-56.5-23.5T200-400v-320q0-33 23.5-56.5T280-800h560q33 0 56.5 23.5T920-720v320q0 33-23.5 56.5T840-320H280Zm80-80h400q0-33 23.5-56.5T840-480v-160q-33 0-56.5-23.5T760-720H360q0 33-23.5 56.5T280-640v160q33 0 56.5 23.5T360-400Zm440 240H120q-33 0-56.5-23.5T40-240v-440h80v440h680v80ZM280-400v-320 320Z"/></svg>';
-			print "<td width='5%'><a id='report-budget-link' href='budget.php' style='text-decoration: none;'>";
-			print "<button class='headerbtn' type='button' style='$buttonStyle; width: 100%; display: flex; align-items: center; gap: 5px;' onMouseOver=\"this.style.cursor = 'pointer'\">";
-			print "$budget_icon $budgetLabel</button></a></td>";
+			// One link styled as the buttons next to it, no <button> inside the <a>: one control and one focus stop.
+			print "<td width='5%'><a id='report-budget-link' class='headerbtn' href='budget.php' style='$buttonStyle; width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 5px; padding: 1px 6px; font-size: 13.33px; white-space: nowrap; text-decoration: none;'>";
+			print "$budget_icon $budgetLabel</a></td>";
 		}
 		print "<td width='5%' align='center' style='$topStyle'><a href='$csvfile' download style='color:#ffffff; text-decoration: none;'>csv</a></td>";
 		
