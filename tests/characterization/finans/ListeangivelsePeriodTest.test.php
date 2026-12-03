@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/../../../includes/std_func.php';
 
 // 20261203 CL/MMR SST-1071 Pins the period in the EU sales list (finans/listeangivelse.php).
 //
@@ -14,6 +17,7 @@ use PHPUnit\Framework\TestCase;
 //
 // History:
 // 20261203 CL/MMR SST-1071 created.
+// 20261203 CL/MMR SST-1071 Codex round 1: the period lines are lifted from the page and run for padded and unpadded months.
 
 final class ListeangivelsePeriodTest extends TestCase
 {
@@ -63,5 +67,49 @@ final class ListeangivelsePeriodTest extends TestCase
             self::assertNotFalse($init, $variable . ' is set before use');
             self::assertLessThan($loop, $init, $variable . ' is set before the debtor loop');
         }
+    }
+
+    /**
+     * The page's own period lines, from the explode of listeperiode to the short end date, run for one input.
+     *
+     * @return array{start: string, end: string, short: string}
+     */
+    private static function period(string $listeperiode): array
+    {
+        $code = self::code();
+        $from = strpos($code, 'list($liste_md, $liste_aar) = explode(".", $listeperiode);');
+        $to = strpos($code, "\n", (int)strpos($code, '$liste_slutdato_yymmdd='));
+        self::assertNotFalse($from);
+        self::assertNotFalse($to);
+        $lines = substr($code, $from, $to - $from);
+        $run = static function (string $listeperiode, string $lines): array {
+            eval($lines);
+            return ['start' => $liste_startdato, 'end' => $liste_slutdato, 'short' => $liste_slutdato_yymmdd];
+        };
+        return $run($listeperiode, $lines);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string}>
+     */
+    public static function periods(): array
+    {
+        return [
+            'padded leap February' => ['02.2028', '2028-02-01', '2028-02-29', '280229'],
+            'unpadded leap February' => ['2.2028', '2028-02-01', '2028-02-29', '280229'],
+            'February' => ['2.2026', '2026-02-01', '2026-02-28', '260228'],
+            '30-day month' => ['11.2026', '2026-11-01', '2026-11-30', '261130'],
+            'December' => ['12.2026', '2026-12-01', '2026-12-31', '261231'],
+            'month 13 rolls into January' => ['13.2026', '2027-01-01', '2027-01-31', '270131'],
+        ];
+    }
+
+    #[DataProvider('periods')]
+    public function testThePeriodIsTheChosenMonth(string $input, string $start, string $end, string $short): void
+    {
+        $period = self::period($input);
+        self::assertSame($start, $period['start'], $input);
+        self::assertSame($end, $period['end'], $input);
+        self::assertSame($short, $period['short'], $input);
     }
 }

@@ -35,6 +35,7 @@
 // 20261203 CL/MMR SST-1071 The file's customer lines (field 3) and «Periode (1)» get the month's end date.
 //                 They still used $kvartal_slutdato and $kvartal_slutdato_yymmdd from the quarterly version (20140729), so both were empty.
 //                 $linjebg and $listehtml start empty before the debtor loop.
+//                 The month is read as a number and written with two digits once, so «02.2028» no longer becomes «002».
 
 @session_start();
 $s_id=session_id();
@@ -97,12 +98,14 @@ if ($_POST){ # 20140729 Start afsnit 1
 }
 
 list($liste_md, $liste_aar) = explode(".", $listeperiode);
+$liste_md = (int)$liste_md;
+$liste_aar = (int)$liste_aar;
 
 if ( $liste_md > 12 ) {
 	$liste_md=$liste_md-12;
 	$liste_aar++;
 }
-if ( $liste_md < 10 ) $liste_md="0".$liste_md; 
+$liste_md = sprintf('%02d', $liste_md);
 $liste_startdato=$liste_aar."-".$liste_md."-01";
 $liste_slutdato=$liste_aar."-".$liste_md."-".sidste_dag_i_maaned($liste_aar, $liste_md);
 $liste_slutdato_yymmdd=substr($liste_aar,2,2).$liste_md.sidste_dag_i_maaned($liste_aar, $liste_md); # 20140729 slut afsnit 1
@@ -180,7 +183,7 @@ while ($row = db_fetch_array($query)) {
 			$datafil .= "\n".$datalinje;
 		}
 
-                if ($linjebg!=$bgcolor) {
+		if ($linjebg!=$bgcolor) {
 			$linjebg=$bgcolor; $color='#000000';
 		} else {
 			$linjebg=$bgcolor5; $color='#000000';
