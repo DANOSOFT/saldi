@@ -38,6 +38,7 @@
 //                 The month is read as a number and written with two digits once, so «02.2028» no longer becomes «002».
 //                 A period that is not month.year (one or two digits, then a four-digit year not starting with 0) shows «Ugyldig periode» before the debtor and invoice queries and before any file.
 //                 The seller's second address line is shown when addr2 is filled in; it tested an undefined $addr2, so the line never showed.
+//                 The seller's address is escaped as text (<, > and & show as characters; stored entities are kept).
 
 @session_start();
 $s_id=session_id();
@@ -71,12 +72,17 @@ if ($popup) {
 }
 
 $query=db_select("select cvrnr, firmanavn, addr1, addr2, postnr, bynavn from adresser where art = 'S'",__FILE__ . " linje " . __LINE__);
+// The seller's address is shown as text: an address may hold <, > or &. Entities already stored (e.g. &oslash;) are kept
+$adrCharset = !empty($charset) ? $charset : ((isset($db_encode) && $db_encode != "UTF8") ? "ISO-8859-1" : "UTF-8");
+$adrTekst = function ($v) use ($adrCharset) {
+	return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, $adrCharset, false);
+};
 while ($row=db_fetch_array($query)) {
 	$egetcvrnr=preg_replace('/\D/', '', $row['cvrnr']);
-	$adrhtml = $row['firmanavn']."<br />\n";
-	$adrhtml.= $row['addr1']."<br />\n";
-	if (trim((string)$row['addr2']) !== '') $adrhtml.= $row['addr2']."<br />\n";
-	$adrhtml.= $row['postnr']." ".$row['bynavn'];
+	$adrhtml = $adrTekst($row['firmanavn'])."<br />\n";
+	$adrhtml.= $adrTekst($row['addr1'])."<br />\n";
+	if (trim((string)$row['addr2']) !== '') $adrhtml.= $adrTekst($row['addr2'])."<br />\n";
+	$adrhtml.= $adrTekst($row['postnr']." ".$row['bynavn']);
 }
 
 # Kan forbedres ved at slaa op i kontoplan og se om kontiene er samlekonti og i stedet have euvarekonti[] og euydelsekonti[]

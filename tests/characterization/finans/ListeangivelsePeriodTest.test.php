@@ -23,6 +23,7 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 // 20261203 CL/MMR SST-1071 Codex round 4: a rollover past year 9999 is refused.
 // 20261203 CL/MMR SST-1071 Codex round 5: the refusal test names what it checks (before the debtor and invoice queries).
 // 20261203 CL/MMR SST-1071 SST-1070 round 3: the seller's second address line reads the selected row.
+// 20261203 CL/MMR SST-1071 Codex round 7: the seller's address lines are lifted and run; they are shown as text.
 
 final class ListeangivelsePeriodTest extends TestCase
 {
@@ -169,10 +170,49 @@ final class ListeangivelsePeriodTest extends TestCase
         self::assertLessThan($invoices, $refusal);
     }
 
-    public function testTheSellersSecondAddressLineReadsTheSelectedRow(): void
+    /**
+     * The page's own seller-address lines, run for one stored address row.
+     *
+     * @param array<string, string|null> $row
+     */
+    private static function sellerAddress(array $row): string
     {
         $code = self::code();
-        self::assertDoesNotMatchRegularExpression('/if\s*\(\s*\$addr2\s*\)/', $code, 'the undefined $addr2 is not tested');
-        self::assertStringContainsString("if (trim((string)\$row['addr2']) !== '') \$adrhtml.= \$row['addr2']", $code);
+        $from = strpos($code, '$adrCharset =');
+        $closureEnd = strpos($code, "};\n", (int)$from) + 3;
+        $bodyFrom = strpos($code, '$adrhtml = $adrTekst(');
+        $bodyTo = strpos($code, "\n", (int)strpos($code, '$adrhtml.= $adrTekst($row[\'postnr\']'));
+        self::assertNotFalse($from);
+        self::assertNotFalse($bodyFrom);
+        self::assertNotFalse($bodyTo);
+        $setup = substr($code, $from, $closureEnd - $from);
+        $body = substr($code, $bodyFrom, $bodyTo - $bodyFrom);
+        $run = static function (array $row, string $setup, string $body): string {
+            eval($setup);
+            eval($body);
+            return $adrhtml;
+        };
+        return $run($row, $setup, $body);
+    }
+
+    public function testTheSellersSecondAddressLineIsShownWhenFilledIn(): void
+    {
+        $base = ['firmanavn' => 'Demo ApS', 'addr1' => 'Vej 1', 'postnr' => '8000', 'bynavn' => 'Aarhus'];
+        self::assertSame("Demo ApS<br />\nVej 1<br />\nBygning 2<br />\n8000 Aarhus", self::sellerAddress($base + ['addr2' => 'Bygning 2']));
+        foreach (['', '   ', null] as $empty) {
+            self::assertSame("Demo ApS<br />\nVej 1<br />\n8000 Aarhus", self::sellerAddress($base + ['addr2' => $empty]), var_export($empty, true));
+        }
+    }
+
+    public function testTheSellersAddressIsShownAsText(): void
+    {
+        $html = self::sellerAddress([
+            'firmanavn' => 'A&B ApS', 'addr1' => 'Kontor &oslash;st', 'addr2' => 'Annex <b>East</b> & West',
+            'postnr' => '8000', 'bynavn' => 'Aarhus',
+        ]);
+        self::assertStringContainsString('A&amp;B ApS<br />', $html);
+        self::assertStringContainsString('Kontor &oslash;st<br />', $html, 'an entity already stored is kept');
+        self::assertStringContainsString('Annex &lt;b&gt;East&lt;/b&gt; &amp; West<br />', $html);
+        self::assertStringNotContainsString('<b>', $html);
     }
 }
