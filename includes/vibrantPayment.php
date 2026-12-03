@@ -52,6 +52,7 @@
 //                 booking_needs_rounding_posting() and booking_rounding_account_ready() keep a link from an order that could be paid but not invoiced.
 //                 The link's amount is stored with the binding (rentalperiod.payment_amount), and invoicing compares with it, not with the order header.
 //                 rental_payment_ready() also needs payment_amount. An order no longer in DKK (the booking's and the link's currency) is not invoiced automatically.
+//                 booking_currency_error() is that rule, also for the payment link: no link for an order that is no longer in DKK.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -247,6 +248,24 @@ function booking_payment_amount($sum, $moms) {
 }
 }
 
+if (!function_exists('booking_currency_error')) {
+/**
+ * The payment link charges a booking order in Danish kroner (CreateOrder() writes the order in DKK, and the amount sent
+ * to Vibrant is its sum + moms). An order whose currency has been changed is neither given a payment link nor invoiced
+ * automatically; both booking pages' vibrantPaymentLink.php and booking_invoice_matches_payment() use this one rule.
+ *
+ * @param string|null $currency  ordrer.valuta.
+ * @return string  '' when the order is in DKK (or has no currency set), otherwise why it is refused.
+ */
+function booking_currency_error($currency) {
+	$currency = strtoupper(trim((string)$currency));
+	if ($currency === '' || $currency === 'DKK') {
+		return '';
+	}
+	return "the order is in $currency, the payment in DKK";
+}
+}
+
 if (!function_exists('booking_fiscal_year')) {
 /**
  * The account's fiscal year for today (grupper art 'RA'), found the way both booking pages' api.php find $regnaar,
@@ -375,9 +394,9 @@ function booking_invoice_matches_payment($orderId) {
 		return $svar;
 	}
 	$r = db_fetch_array(db_select("SELECT sum, moms, valuta FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
-	$currency = strtoupper(trim((string)ifset($r, 'valuta', '')));
-	if ($currency !== '' && $currency !== 'DKK') {
-		return "Error in amount: the order is in $currency, the payment in DKK";
+	$currencyError = booking_currency_error(ifset($r, 'valuta', ''));
+	if ($currencyError !== '') {
+		return "Error in amount: $currencyError";
 	}
 	$invoiced = $r ? booking_payment_amount($r['sum'], $r['moms']) : 0;
 	if ($invoiced !== $paid) {

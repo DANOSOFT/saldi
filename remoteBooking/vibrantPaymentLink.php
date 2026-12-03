@@ -16,6 +16,7 @@
 // 20261203 CL/MMR SST-913: the amount is booking_payment_amount(), which invoicing compares the invoice with.
 //                 No link for an order whose invoice would post an øre difference while the account has no øre-difference account, as it could be paid but not invoiced.
 //                 The amount is stored with the binding (payment_amount), and invoicing compares the invoice with it.
+//                 No link for an order that is no longer in DKK (booking_currency_error()).
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -47,6 +48,12 @@ if ((string)$res["payment_id"] !== '' && (string)$res["payment_url"] !== '') {
 
 $query = db_select("SELECT * FROM ordrer WHERE id = '$orderId'", __FILE__ . " linje " . __LINE__);
 $res = db_fetch_array($query);
+$currencyError = booking_currency_error(ifset($res, "valuta", ""));
+if ($currencyError !== '') {
+    // the link charges Danish kroner, and an order in another currency would be paid but not invoiced
+    echo json_encode(["error" => "No payment link: $currencyError", "id" => ifset($customerData, "id")]);
+    exit;
+}
 $amount = booking_payment_amount($res["sum"], $res["moms"]);
 if (booking_needs_rounding_posting($orderId) && !booking_rounding_account_ready(booking_fiscal_year())) {
     // The paid order could not be invoiced: posting it needs the account for øre differences, so no payable link

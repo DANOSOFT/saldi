@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261203 CL/MMR Created (SST-913, Codex round 9).
  * 20261203 CL/MMR Codex round 10: the paid amount is the one stored with the payment binding; an order changed after the link is not invoiced.
- * 20261203 CL/MMR Codex round 11: an order switched from DKK to another currency is not invoiced.
+ * 20261203 CL/MMR Codex round 11: an order switched from DKK to another currency is not invoiced, and gets no payment link (booking_currency_error()).
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -202,6 +202,16 @@ final class bookingPaymentAmount extends TestCase
         ]);
         eval('function momsupdat($id) { return "OK"; }');
         $this->assertSame('OK', booking_invoice_matches_payment(7));
+    }
+
+    public function testOnlyDanishKronerCanBePaidThroughTheLink(): void
+    {
+        self::boot([]);
+        $this->assertSame('', booking_currency_error('DKK'));
+        $this->assertSame('', booking_currency_error(' dkk '));
+        $this->assertSame('', booking_currency_error(''), 'no currency is the base currency the booking was created in');
+        $this->assertSame('', booking_currency_error(null));
+        $this->assertSame('the order is in EUR, the payment in DKK', booking_currency_error('EUR'));
     }
 
     public function testAnOrderInAnotherCurrencyIsNotInvoiced(): void
