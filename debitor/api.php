@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/api.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- debitor/api.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -82,10 +82,13 @@
 //                 A credit note's lines get their quantity negated instead of abs() on quantity and price, so its discount line is no longer credited as a charge.
 //                 In sendInvoice() "global $db;" is indented like the other statements, and the order id is cast in both queries.
 // 20261104 CL/MMR SST-746 Review (PR #998): the SST-746 history line no longer names a customer's item number.
+// 20261109 CL/SZ SST-987 createCompany() registers the webhook URL with the account's webhook key (easyubl_webhook_url()), which debitor/easyUBL.php checks.
+//                The debug files for a failed or done company registration or update get the key replaced (easyubl_webhook_redact()), as temp/ is under the web root.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261110 CL/MJ SST-865 getInvoicesOrder() sends the invoice when EasyUBL refuses the company update, instead of stopping with die().
 //                updateCompany() saves EasyUBL's answer to temp/<db>/Update-company-error-*.json when it answers hasEndpointPeppol false.
 // 20261111 CL/MJ SST-865 That file leaves out the contact and bank details (defaultContact, payment), as temp/ is under the web root (CodeRabbit).
+// 20261203 CL/SZ SST-987 (master merge): SST-865's Update-company-error file for a refused update gets the key replaced too (easyubl_webhook_redact()).
     @session_start();
     $s_id=session_id();
     include("../includes/connect.php");
@@ -104,6 +107,7 @@
     include_once(__DIR__ . "/../includes/stdFunc/countryCode.php");
     include_once(__DIR__ . "/../includes/stdFunc/einvoiceCvr.php");
     include_once(__DIR__ . "/../includes/stdFunc/einvoiceLineSign.php");
+    include_once(__DIR__ . "/../includes/stdFunc/easyUblWebhookKey.php");
 
     /**
      * @param string $address The full street address to split
@@ -150,7 +154,7 @@
         $domain = "https://".$_SERVER['SERVER_NAME'];
         $path = trim($_SERVER['REQUEST_URI'], '/');
         $firstFolder = explode('/', $path)[0];
-        $webhookUrl = "$domain/$firstFolder/debitor/easyUBL.php";
+        $webhookUrl = easyubl_webhook_url($domain, $firstFolder);
         $companyAddress = splitStreetAddress($res["addr1"], $res["addr2"]);
         $data = [
             "name" => $res["firmanavn"],
@@ -241,7 +245,7 @@
             $error = ['error' => $errorNumber, 'message' => $errorMessage, 'response' => $response, 'status code' => $httpCode];
 
             // Save error response in temp folder
-            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", json_encode($error, JSON_UNESCAPED_UNICODE)."\n".json_encode($data, JSON_UNESCAPED_UNICODE));
+            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", easyubl_webhook_redact(json_encode($error, JSON_UNESCAPED_UNICODE)."\n".json_encode($data, JSON_UNESCAPED_UNICODE)));
 
             return ['success' => false, 'message' => 'Error updating company: ' . (is_string($errorMessage) ? $errorMessage : json_encode($errorMessage))];
         } else if (isset($response["hasEndpointPeppol"]) && (false === $response["hasEndpointPeppol"])) {
@@ -252,7 +256,7 @@
             // contact and bank details: temp/ is under the web root.
             $private = array_flip(['defaultContact', 'payment']);
             $logged = json_encode(['response' => is_array($response) ? array_diff_key($response, $private) : $response, 'status code' => $httpCode], JSON_UNESCAPED_UNICODE);
-            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", $logged . "\n" . json_encode(array_diff_key($data, $private), JSON_UNESCAPED_UNICODE));
+            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", easyubl_webhook_redact($logged . "\n" . json_encode(array_diff_key($data, $private), JSON_UNESCAPED_UNICODE)));
             return ['success' => false,
                 'message' => 'CVR is already registered in Semantics elsewhere, you have to cancel that first.',
                 'easyUBL_message' => 'Error updating company: ' . json_encode($errorMessage, JSON_PRETTY_PRINT),
@@ -262,7 +266,7 @@
         }
 
         // Save successful response in temp folder for debugging
-        file_put_contents("../temp/$db/Update-company-success-$timestamp.json", json_encode($response, JSON_UNESCAPED_UNICODE));
+        file_put_contents("../temp/$db/Update-company-success-$timestamp.json", easyubl_webhook_redact(json_encode($response, JSON_UNESCAPED_UNICODE)));
 
         return ['success' => true, 'companyId' => $companyId, 'response' => $response];
     }
@@ -302,7 +306,7 @@
 				$error = ['error' => $errorNumber, 'message' => $errorMessage, 'statusCode' => $httpCode];
 
 				// save response in file in temp folder
-				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", json_encode($error)."\n".json_encode($data, JSON_UNESCAPED_UNICODE));
+				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", easyubl_webhook_redact(json_encode($error)."\n".json_encode($data, JSON_UNESCAPED_UNICODE)));
 				?>
 				<script>
 					alert("Der opstod en fejl under oprettelsen (Nemhandel). Prøv igen senere eller kontakt support.");
@@ -310,7 +314,7 @@
 				<?php
 				exit;
 			} elseif(isset($response["companyID"]) && $response["companyID"] === "00000000-0000-0000-0000-000000000000" || $httpCode >= 400) {
-				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", json_encode($response)."\n".json_encode($data, JSON_UNESCAPED_UNICODE));
+				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", easyubl_webhook_redact(json_encode($response)."\n".json_encode($data, JSON_UNESCAPED_UNICODE)));
 				?>
 				<script>
 					alert("Der opstod en fejl under oprettelsen (Nemhandel). Prøv igen senere eller kontakt support");

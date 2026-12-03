@@ -18,9 +18,13 @@ use PHPUnit\Framework\TestCase;
 // History:
 // 20261110 CL/MJ SST-865 Created.
 // 20261111 CL/MJ SST-865 The refusal log leaves out the contact and bank details (CodeRabbit).
+// 20261203 CL/SZ SST-987 (master merge): the refusal log also has the webhook key replaced (easyubl_webhook_redact(), faked here).
 final class EasyUblCompanyUpdateTest extends TestCase
 {
     private const API = __DIR__ . '/../../../debitor/api.php';
+
+    /** The account's webhook key in the fake settings (SST-987); the page's log files must not contain it. */
+    private const WEBHOOK_KEY = 'k3y0123456789abcdef';
 
     private string $dir = '';
 
@@ -149,6 +153,10 @@ final class EasyUblCompanyUpdateTest extends TestCase
             '$timestamp = date("Y-m-d-H-i-s");',
             '// Save successful response in temp folder for debugging'
         );
+        if (!function_exists('easyubl_webhook_redact')) {
+            # the real one (includes/stdFunc/easyUblWebhookKey.php) reads the key from the settings table; no database here
+            eval('function easyubl_webhook_redact($text) { return str_replace(\'' . self::WEBHOOK_KEY . '\', \'REDACTED\', (string)$text); }');
+        }
         $this->dir = sys_get_temp_dir() . '/sst865_' . bin2hex(random_bytes(4));
         mkdir($this->dir . '/temp/sst865', 0777, true);
         mkdir($this->dir . '/work');
@@ -159,6 +167,7 @@ final class EasyUblCompanyUpdateTest extends TestCase
             $ch = curl_init();
             $httpCode = 200;
             $data = array('name' => 'Testfirma ApS', 'cvr' => 'DK12345674', 'registerAsRecipient' => true,
+                'webhookUrl' => 'https://example.test/sz/debitor/easyUBL.php?key=' . self::WEBHOOK_KEY,
                 'defaultContact' => array('email' => 'bogholder@testfirma.example', 'sms' => '+4512345678'),
                 'payment' => array('bankAccount' => '1234-0012345678'));
             $response = array('hasEndpointPeppol' => false, 'id' => 'c-1', 'defaultContact' => array('email' => 'bogholder@testfirma.example'));
@@ -178,5 +187,6 @@ final class EasyUblCompanyUpdateTest extends TestCase
         self::assertStringNotContainsString('bogholder@testfirma.example', $log, 'no contact e-mail: temp/ is under the web root');
         self::assertStringNotContainsString('+4512345678', $log, 'no phone number');
         self::assertStringNotContainsString('1234-0012345678', $log, 'no bank account');
+        self::assertStringNotContainsString(self::WEBHOOK_KEY, $log, 'no webhook key (SST-987)');
     }
 }
