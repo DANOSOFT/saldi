@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.0 --- 2026-10-30 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -223,11 +223,19 @@
 //                It saved only the first row and left the unsaved split rows out without a word. "Gem og næste" is unchanged.
 // 20261029 CL/LH "Opdatér alle" scans only the documents not read yet (poolListData() unscanned=1), not the whole pool again.
 // 20261030 CDX/NTR Stop bulk extraction when the unscanned list cannot be loaded, so captured documents are never retried from cached rows.
+// 20261124 CL/LH The row and card editors' save no longer refuses an edit for the stored account the user left alone (poolMetadataEditedAccount()).
+//                A refused save says why (<pool-save-problem>, poolMetadataErrorText()) instead of "Fejl ved gemning (Status: 422)".
+//                The edit button passes its values as JavaScript strings (poolOnclickArg()), and the date input escapes its value, so a " or ' in a subject or a stored date no longer breaks out.
+// 20261128 LH Escape all row and card inline onclick arguments via poolOnclickArg(), and escape the saved row's date cell.
+// 20261130 CL/LH Lena: the fakturanr. landed in Beskrivelse and the upload date in Dato.
+//                "Overfør data" and "Indsæt" now hand the line only values read on the document (poolTransferValues(), the list's transfer): Beskrivelse only from the read description, never the subject (the vendor, or the file name of an unread document), and Dato only from a document date, never the arrival time.
+//                The folder sync no longer overwrites a .info file's date with the file's mtime (poolInfoFileValues()).
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
 require_once __DIR__ . "/poolUpload.php";
 require_once __DIR__ . "/poolMetadata.php";
+require_once __DIR__ . "/poolTransfer.php";
 include_once(__DIR__ . "/docFileFunc.php");
 include_once(__DIR__ . "/poolVendorSuggestion.php");
 include_once(__DIR__ . "/../kreditorFromCvr.php");
@@ -699,7 +707,6 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 		if (!isset($existingFiles[$file])) {
 			$fullPath = "$puljePath/$file";
 			$baseName = pathinfo($file, PATHINFO_FILENAME);
-			$fileDate = date("Y-m-d H:i:s", filemtime($fullPath));
 
 			// MB-42: the same bilag lands here under several names (the mail client forwards it, the
 			// uploader sanitises the name, the endpoint adds a random suffix). A filename is therefore
@@ -725,27 +732,15 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 				}
 			}
 			
-			// Check for .info file for additional data
-			$infoFile      = "$puljePath/$baseName.info";
-			$subject       = $baseName;
-			$account       = '';
-			$amount        = '';
-			$invoiceNumber = '';
-			$description   = '';
-			
-			if (file_exists($infoFile)) {
-				$lines   = file($infoFile, FILE_IGNORE_NEW_LINES);
-				$subject = (isset($lines[0]) && trim($lines[0]) !== '') ? trim($lines[0]) : $baseName;
-				$account = isset($lines[1]) ? trim($lines[1]) : '';
-				$amount  = isset($lines[2]) ? trim($lines[2]) : '';
-				if (isset($lines[3]) && trim($lines[3]) !== '') {
-					$fileDate = trim($lines[3]);
-				}
-				$invoiceNumber = isset($lines[4]) ? trim($lines[4]) : '';
-				$description   = isset($lines[5]) ? trim($lines[5]) : '';
-			}
-			// get date from file
-			$fileDate = date("Y-m-d H:i:s", filemtime("$puljePath/$file"));
+			// A .info file next to the document gives its row the values it holds; its date is the document's date,
+			// and without one file_date is the arrival time (poolInfoFileValues(), which no longer overwrites the .info date)
+			$infoValues    = poolInfoFileValues("$puljePath/$baseName.info", $baseName, (int)filemtime($fullPath));
+			$subject       = $infoValues['subject'];
+			$account       = $infoValues['account'];
+			$amount        = $infoValues['amount'];
+			$fileDate      = $infoValues['file_date'];
+			$invoiceNumber = $infoValues['invoice_number'];
+			$description   = $infoValues['description'];
 
 			// Insert into database. 
 			// ON CONFLICT is PostgreSQL-only syntax; 
@@ -1044,12 +1039,9 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			}
 			poolMetadataSave($poolFile, $input, true, $version, (int)$regnaar);
 		} catch (RuntimeException | InvalidArgumentException $error) {
-			$status = $error->getCode() === 409 ? 409 : 422;
-			http_response_code($status);
-			$message = $status === 409
-				? findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id)
-				: findtekst('5254|Kontrollér konto, beløb og dato. Ingen ændringer er gemt.', $sprog_id);
-			print htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+			http_response_code($error->getCode() === 409 ? 409 : 422);
+			// documents.php has printed its page head by now, so the reason is marked for the editor to find
+			print '<pool-save-problem>' . jsString([poolMetadataErrorText($error, $sprog_id)]) . '</pool-save-problem>';
 		}
 		return;
 	}
@@ -1109,11 +1101,14 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			"docPool INSERT - newAmount: " . ($newAmount ?? 'NOT SET');
 		docPoolLog($postDebugMsg);
 		
-		// File data only fills fields the user left empty, and only on a new line (typed values win)
-		if (!$sourceId && $postedBlank('dato') && $newDate && strtotime($newDate) !== false && strtotime($newDate) > 0) {
-			$formattedDate = date("d-m-Y", strtotime($newDate));
+		// File data only fills fields the user left empty, and only on a new line (typed values win).
+		// Only a document date reaches Dato: an arrival time (it has a time of day, poolDocumentDate()) is never one.
+		$datoFromPool = false;
+		if (!$sourceId && $postedBlank('dato') && poolDocumentDate($newDate) !== '') {
+			$formattedDate = date("d-m-Y", strtotime(poolDocumentDate($newDate)));
 			$dato = $formattedDate;
 			$_POST['dato'] = $dato;
+			$datoFromPool = true;
 			docPoolLog("docPool INSERT - Setting date from pool file: newDate=$newDate, formatted=$formattedDate");
 		} else {
 			docPoolLog("docPool INSERT - NOT setting date. sourceId=$sourceId, newDate=$newDate, strtotime result=" . (strtotime($newDate ?? '') ?: 'false'));
@@ -1219,12 +1214,15 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 					print htmlspecialchars(findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id), ENT_QUOTES, 'UTF-8');
 					return;
 				}
-				if (!$sourceId && $postedBlank('dato') && $poolData['file_date']) {
-					// format date from Y-m-d H:i:s to d-m-Y
-					$ts = strtotime($poolData['file_date']);
-					if ($ts !== false && $ts > 0) {
-						$_POST['dato'] = date("d-m-Y", $ts);
-					}
+				// What the document may hand the line: only values read on it (poolTransferValues())
+				$poolTransfer = poolTransferValues($poolData);
+				// A tab opened before 20261130 posts the stored date as it was listed: the row decides whether it is the document's
+				if ($datoFromPool && poolDocumentDate($newDate) !== $poolTransfer['date']) {
+					unset($_POST['dato']);
+					$dato = null;
+				}
+				if (!$sourceId && $postedBlank('dato') && $poolTransfer['date'] !== '') {
+					$_POST['dato'] = date("d-m-Y", strtotime($poolTransfer['date']));
 				}
 				if (!$sourceId && $postedBlank('sum') && $poolData['amount']) {
 					$poolAmt = $poolData['amount'];
@@ -1238,11 +1236,11 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 					}
 					$_POST['sum'] = $poolAmt;
 				}
-				if (!$sourceId && $postedBlank('fakturanr') && $poolData['invoice_number']) {
-					$_POST['fakturanr'] = $poolData['invoice_number'];
+				if (!$sourceId && $postedBlank('fakturanr') && $poolTransfer['invoiceNumber'] !== '') {
+					$_POST['fakturanr'] = $poolTransfer['invoiceNumber'];
 				}
-				if (!$sourceId && $postedBlank('beskrivelse') && $poolData['description']) {
-					$_POST['beskrivelse'] = $poolData['description'];
+				if (!$sourceId && $postedBlank('beskrivelse') && $poolTransfer['description'] !== '') {
+					$_POST['beskrivelse'] = $poolTransfer['description'];
 				}
 				// Kreditor-forslag (kravspec afsnit 6): only the automatic tier - a typed Kredit wins.
 				if (!$sourceId && $postedBlank('kredit') && !empty($poolData['vendor_konto_id']) && !empty($poolData['vendor_match'])) {
@@ -1286,12 +1284,10 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 					$infoLines = file($infoFile, FILE_IGNORE_NEW_LINES);
 					// Line 0: subject, Line 1: account, Line 2: amount, Line 3: date, Line 4: invoiceNumber, Line 5: invoiceDescription
 					if ($postedBlank('dato') && isset($infoLines[3]) && !empty(trim($infoLines[3]))) {
-						$infoDate = trim($infoLines[3]);
-						// Try to parse the date
-						$timestamp = strtotime($infoDate);
-						if ($timestamp !== false && $timestamp > 0) {
-							$formattedDate = date("d-m-Y", $timestamp);
-							$_POST['dato'] = $formattedDate;
+						// Only a real day (poolDocumentDate()): strtotime() rolled 2026-02-30 into March
+						$infoDate = poolDocumentDate(normalizeDateFormat(trim($infoLines[3])));
+						if ($infoDate !== '') {
+							$_POST['dato'] = date("d-m-Y", strtotime($infoDate));
 						}
 					}
 					if ($postedBlank('sum') && isset($infoLines[2]) && !empty(trim($infoLines[2]))) {
@@ -1526,7 +1522,7 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			if (!$currentRow || $submittedVersion === null || !hash_equals(poolMetadataVersion($currentRow), $submittedVersion)) {
 				throw new RuntimeException('Document changed', 409);
 			}
-			$newAccount = poolMetadataAccount($newAccount, (int)$regnaar);
+			$newAccount = poolMetadataEditedAccount($newAccount, $currentRow['account'] ?? '', (int)$regnaar);
 			if ($newAmount !== '' && $newAmount !== null && normalizePoolAmount($newAmount) === null) {
 				throw new InvalidArgumentException('Invalid amount', 422);
 			}
@@ -1534,12 +1530,8 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 				throw new InvalidArgumentException('Invalid date', 422);
 			}
 		} catch (RuntimeException | InvalidArgumentException $error) {
-			$status = $error->getCode() === 409 ? 409 : 422;
-			http_response_code($status);
-			$message = $status === 409
-				? findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id)
-				: findtekst('5254|Kontrollér konto, beløb og dato. Ingen ændringer er gemt.', $sprog_id);
-			print htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+			http_response_code($error->getCode() === 409 ? 409 : 422);
+			print '<pool-save-problem>' . jsString([poolMetadataErrorText($error, $sprog_id)]) . '</pool-save-problem>';
 			return;
 		}
 
@@ -3508,7 +3500,8 @@ print <<<JS
 			const isAmountMatch = hasAmountToMatch && !isNaN(normalizedAmount) && Math.abs(normalizedAmount - normalizedTotal) < 0.01;
 			
 			// Check if this row's date matches the target date
-			const rowDate = normalizeDate(row.date);
+			// Only a document date matches the line's date, never the arrival time (poolTransferDate())
+			const rowDate = normalizeDate(row.transfer ? row.transfer.date : row.date);
 			const isDateMatch = hasDateToMatch && rowDate === normalizedTargetDate;
 			
 			// Check for perfect match (both amount AND date)
@@ -3575,10 +3568,10 @@ print <<<JS
 			const deleteUrl = row.href.replace(/poolFile=[^&]*/, '') + (row.href.includes('?') ? '&' : '?') + 'unlink=1&unlinkFile=' + encodeURIComponent(poolFileFromHref);
 			
 			const actionsCell = "<div style='display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap;'>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, \"" + escapeHTML(poolFileFromHref) + "\", \"" + escapeHTML(row.subject) + "\", \"" + escapeHTML(row.account) + "\", \"" + escapeHTML(row.amount) + "\", \"" + dateFormatted + "\", \"" + escapeHTML(row.invoiceNumber || '') + "\", \"" + escapeHTML(row.description || '') + "\"); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(\"" + escapeHTML(poolFileFromHref) + "\", " + JSON.stringify(row.subject) + ", \"" + deleteUrl + "\"); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, " + [poolFileFromHref, row.subject, row.account, row.amount, (row.transfer && row.transfer.date) || '', row.invoiceNumber, row.description].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(" + [poolFileFromHref, row.subject, deleteUrl].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
 				(window.poolArchive ? window.poolArchive.button(poolFileFromHref, 'row') : '') +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(\"" + escapeHTML(poolFileFromHref) + "\"); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(" + poolOnclickArg(poolFileFromHref) + "); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
 				"</div>";
 
 			// Check if this checkbox should be checked (restore from sessionStorage)
@@ -3596,7 +3589,7 @@ print <<<JS
 				(isAmountMatch && !isPerfectMatch ? "data-amount-match='true' " : "") + 
 				(isDateMatch && !isAmountMatch ? "data-date-match='true' " : "") +
 				(isCombinationMatch ? "data-combination-match='true' " : "");
-				const rowHTML = "<tr " + dataAttrs + "style='" + rowStyle + " cursor: pointer;' onclick=\"if(!event.target.closest('button') && !event.target.closest('input') && !this.hasAttribute('data-editing')) { saveCheckboxState(); savePoolListView(); openPoolFile('" + row.href + "'); }\">" +
+				const rowHTML = "<tr " + dataAttrs + "style='" + rowStyle + " cursor: pointer;' onclick=\"if(!event.target.closest('button') && !event.target.closest('input') && !this.hasAttribute('data-editing')) { saveCheckboxState(); savePoolListView(); openPoolFile(" + poolOnclickArg(row.href) + "); }\">" +
 					"<td style='padding:6px; border:1px solid #ddd; text-align:center; width: 40px;' onclick='event.stopPropagation();'><input type='checkbox' class='file-checkbox' value='" + escapeHTML(poolFileFromHref) + "'" + checkedAttr + " onchange='saveCheckboxState(); updateBulkButton();' onclick='event.stopPropagation();' style='cursor: pointer; width: 18px; height: 18px;'></td>" +
 					"<td style='padding:6px; border:1px solid #ddd; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;' title='" + escapeHTML(row.subject) + "'>" + subjectCell + "</td>" +
 					"<td style='padding:6px; border:1px solid #ddd; max-width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;' title='" + escapeHTML(formattedAmount) + "'>" + amountCell + "</td>" +
@@ -3854,6 +3847,8 @@ print <<<JS
 			const parsedAmt = parseFloat(amount);
 			const formattedAmount = (!isNaN(parsedAmt) && amount) ? parsedAmt.toLocaleString('da-DK', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : amount;
 			const dateFormatted = (row.date || '').split(' ')[0];
+			// The editor shows only a document date: an arrival time left as it is stays one (poolMetadataSave())
+			const editDate = (row.transfer && row.transfer.date) || '';
 			
 			// Apply search filter
 			if (searchFilter) {
@@ -3949,10 +3944,10 @@ print <<<JS
 			
 			// Actions
 			html += '<div class="card-actions" style="flex-shrink: 0; display: flex; gap: 4px;" onclick="event.stopPropagation();">';
-			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); enableCardEdit(\\'' + escapeHTML(filename) + '\\', \\'' + escapeHTML(subject) + '\\', \\'' + escapeHTML(account) + '\\', \\'' + escapeHTML(amount) + '\\', \\'' + escapeHTML(dateFormatted) + '\\'); return false;" style="padding: 6px 10px; background: ' + buttonColor + '; color: ' + buttonTxtColor + '; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt13}">' + svgIcons.pencil + '</button>';
-			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); deletePoolFile(\\'' + escapeHTML(filename) + '\\', ' + JSON.stringify(subject) + ', \\'' + escapeHTML(deleteUrl) + '\\'); return false;" style="padding: 6px 10px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt12}">' + svgIcons.trash + '</button>';
+			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); enableCardEdit(' + [filename, subject, account, amount, editDate].map(poolOnclickArg).join(', ') + '); return false;" style="padding: 6px 10px; background: ' + buttonColor + '; color: ' + buttonTxtColor + '; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt13}">' + svgIcons.pencil + '</button>';
+			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); deletePoolFile(' + [filename, subject, deleteUrl].map(poolOnclickArg).join(', ') + '); return false;" style="padding: 6px 10px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt12}">' + svgIcons.trash + '</button>';
 			if (window.poolArchive) html += window.poolArchive.button(filename, 'card');
-			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); extractPoolFile(\\'' + escapeHTML(filename) + '\\'); return false;" style="padding: 6px 10px; background: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt25}">' + svgIcons.scan + '</button>';
+			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); extractPoolFile(' + poolOnclickArg(filename) + '); return false;" style="padding: 6px 10px; background: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt25}">' + svgIcons.scan + '</button>';
 			html += '</div>';
 			
 			html += '</div>';
@@ -4078,7 +4073,7 @@ print <<<JS
 				// Refresh the file list
 				fetchFiles();
 			} else {
-				alert('{$txt71}');
+				response.text().then(text => alert(poolSaveProblemText(text) || '{$txt71}')).catch(() => alert('{$txt71}'));
 			}
 		})
 		.catch(error => {
@@ -4100,6 +4095,12 @@ print <<<JS
 		});
 	}
 
+
+    // A value as a JavaScript string argument inside an onclick='...' attribute: the browser decodes the HTML entities
+    // before the script runs, so a " or ' in a subject or a stored date must arrive escaped for JavaScript too.
+    function poolOnclickArg(value) {
+        return escapeHTML(JSON.stringify(value == null ? '' : String(value)));
+    }
 
     function escapeHTML(str) {
         if (typeof str !== 'string') return str;
@@ -4271,31 +4272,33 @@ print <<<JS
 			console.log('File data found:', fileData);
 			
 			if (fileData) {
+				// Only values read on the document (poolTransferValues()): no arrival time as Dato, no file name as Beskrivelse
+				const transfer = fileData.transfer || {};
 				// Transfer date if available
-				if (fileData.date && typedEmpty('dato')) {
-					formData.append('newDate', fileData.date);
-					console.log('Transferring date from pool file:', fileData.date);
+				if (transfer.date && typedEmpty('dato')) {
+					formData.append('newDate', transfer.date);
+					console.log('Transferring date from pool file:', transfer.date);
 				} else {
 					console.log('No date in fileData');
 				}
 				// Transfer amount if available
-				if (fileData.amount && typedEmpty('sum')) {
-					formData.append('newAmount', fileData.amount);
-					console.log('Transferring amount from pool file:', fileData.amount);
+				if (transfer.amount && typedEmpty('sum')) {
+					formData.append('newAmount', transfer.amount);
+					console.log('Transferring amount from pool file:', transfer.amount);
 				} else {
 					console.log('No amount in fileData');
 				}
 				// Transfer invoice number if available
-				if (fileData.invoiceNumber && typedEmpty('fakturanr')) {
-					formData.append('newInvoiceNumber', fileData.invoiceNumber);
-					console.log('Transferring invoice number from pool file:', fileData.invoiceNumber);
+				if (transfer.invoiceNumber && typedEmpty('fakturanr')) {
+					formData.append('newInvoiceNumber', transfer.invoiceNumber);
+					console.log('Transferring invoice number from pool file:', transfer.invoiceNumber);
 				} else {
 					console.log('No invoiceNumber in fileData');
 				}
 				// Transfer invoice description if available
-				if (fileData.description && typedEmpty('beskrivelse')) {
-					formData.append('newInvoiceDescription', fileData.description);
-					console.log('Transferring invoice description from pool file:', fileData.description);
+				if (transfer.description && typedEmpty('beskrivelse')) {
+					formData.append('newInvoiceDescription', transfer.description);
+					console.log('Transferring invoice description from pool file:', transfer.description);
 				} else {
 					console.log('No description in fileData');
 				}
@@ -4427,6 +4430,13 @@ print <<<JS
 	// The message insertDoc.php marks when it refuses an account (<pool-account-problem>"…"</pool-account-problem>), or ''
 	function poolAccountProblemText(text) {
 		const match = /<pool-account-problem>([\s\S]*?)<\/pool-account-problem>/.exec(text || '');
+		if (!match) return '';
+		try { return JSON.parse(match[1]); } catch (e) { return ''; }
+	}
+
+	// The reason docPool.php gives for a refused row or card save (<pool-save-problem>"…"</pool-save-problem>), or ''
+	function poolSaveProblemText(text) {
+		const match = /<pool-save-problem>([\s\S]*?)<\/pool-save-problem>/.exec(text || '');
 		if (!match) return '';
 		try { return JSON.parse(match[1]); } catch (e) { return ''; }
 	}
@@ -4568,7 +4578,7 @@ window.enableRowEdit = function(button, poolFile, subject, account, amount, date
         cells[1].innerHTML += "<label>{$txt9}<input type='text' class='edit-input' value='" + escapeHTML(description || '') + "' data-field='description' " + inputEvents + "></label>";
         cells[2].innerHTML = "<input type='text' class='edit-input' value='" + escapeHTML(displayAmount) + "' data-field='amount' onkeydown='handleEnterKey(event, this)' " + inputEvents + ">";
         cells[3].innerHTML = "<input type='text' class='edit-input' value='" + escapeHTML(invoiceNumber || '') + "' data-field='invoiceNumber' onkeydown='handleEnterKey(event, this)' " + inputEvents + ">";
-        cells[4].innerHTML = "<input type='date' class='edit-input' value='" + dateFormatted + "' data-field='date' onkeydown='handleEnterKey(event, this)' " + inputEvents + ">";
+        cells[4].innerHTML = "<input type='date' class='edit-input' value='" + escapeHTML(dateFormatted) + "' data-field='date' onkeydown='handleEnterKey(event, this)' " + inputEvents + ">";
         
         // Update actions column
         cells[5].innerHTML = "<div style='display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap;'>" +
@@ -5068,7 +5078,7 @@ window.saveRowData = function(input) {
 			row.querySelector('td:nth-child(2)').innerHTML = "<span class='cell-content'>" + escapeHTML(data.newSubject) + "</span>";
 			row.querySelector('td:nth-child(3)').innerHTML = "<span class='cell-content'>" + escapeHTML(data.newAmount) + "</span>";
 			row.querySelector('td:nth-child(4)').innerHTML = "<span class='cell-content'>" + escapeHTML(data.newInvoiceNumber || '') + "</span>";
-			row.querySelector('td:nth-child(5)').innerHTML = "<span class='cell-content'>" + dateFormatted + "</span>";
+			row.querySelector('td:nth-child(5)').innerHTML = "<span class='cell-content'>" + escapeHTML(dateFormatted) + "</span>";
 			
 			// Restore actions column with updated values
 			const poolFileFromRow = row.getAttribute('data-pool-file');
@@ -5076,10 +5086,10 @@ window.saveRowData = function(input) {
 			const deleteUrl = currentUrl.replace(/poolFile=[^&]*/, '') + (currentUrl.includes('?') ? '&' : '?') + 'unlink=1&unlinkFile=' + encodeURIComponent(poolFileFromRow);
 			
 			const actionsCell = "<div style='display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap;'>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, \"" + escapeHTML(poolFileFromRow) + "\", \"" + escapeHTML(data.newSubject) + "\", \"" + escapeHTML(data.newAccount) + "\", \"" + escapeHTML(data.newAmount) + "\", \"" + dateFormatted + "\", \"" + escapeHTML(data.newInvoiceNumber || '') + "\", \"" + escapeHTML(data.newInvoiceDescription || '') + "\"); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(\"" + escapeHTML(poolFileFromRow) + "\", " + JSON.stringify(data.newSubject) + ", \"" + deleteUrl + "\"); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, " + [poolFileFromRow, data.newSubject, data.newAccount, data.newAmount, dateFormatted, data.newInvoiceNumber, data.newInvoiceDescription].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(" + [poolFileFromRow, data.newSubject, deleteUrl].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
 				(window.poolArchive ? window.poolArchive.button(poolFileFromRow, 'row') : '') +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(\"" + escapeHTML(poolFileFromRow) + "\"); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(" + poolOnclickArg(poolFileFromRow) + "); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
 				"</div>";
 			
 			row.querySelector('td:nth-child(6)').innerHTML = actionsCell;
@@ -5112,7 +5122,7 @@ window.saveRowData = function(input) {
 			// Try to get error message from response
 			response.text().then(text => {
 				console.error('Save failed. Response:', response.status, text);
-				alert(response.status === 409 ? '{$poolStaleText}' : '{$txt31} (Status: ' + response.status + '). {$txt32}.');
+				alert(response.status === 409 ? '{$poolStaleText}' : (poolSaveProblemText(text) || '{$txt31} (Status: ' + response.status + '). {$txt32}.'));
 			}).catch(() => {
 				alert('{$txt71}');
 			});
@@ -6643,10 +6653,13 @@ HTML;
 			return;
 		}
 
+		// Only values read on the document, as poolTransferValues() gives them in the list data (transfer)
+		const transferValues = sourceData.transfer || {};
+
 		// Parse and format values from sourceData
 		let transferAmount = '';
-		if (sourceData.amount) {
-			const raw = sourceData.amount.toString().trim();
+		if (transferValues.amount) {
+			const raw = transferValues.amount.toString().trim();
 			const parsed = parseAmountToFloat(raw);
 			if (!isNaN(parsed)) {
 				// Reformat to Danish display format matching what the input field expects
@@ -6659,21 +6672,17 @@ HTML;
 			}
 		}
 
-		// Date: convert yyyy-mm-dd to dd-mm-yyyy for the Danish date input
+		// Date: only the document's own date (yyyy-mm-dd, poolTransferDate()), as dd-mm-yyyy for the Danish date input.
+		// The time the file arrived in the pool is never a document date.
 		let transferDate = '';
-		if (sourceData.date) {
-			const datePart = sourceData.date.split(' ')[0]; // strip time if present
-			const parts = datePart.split('-');
-			if (parts.length === 3 && parts[0].length === 4) {
-				transferDate = parts[2] + '-' + parts[1] + '-' + parts[0];
-			} else {
-				transferDate = datePart;
-			}
+		const documentDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(transferValues.date || '').trim());
+		if (documentDate) {
+			transferDate = documentDate[3] + '-' + documentDate[2] + '-' + documentDate[1];
 		}
 
-		const transferInvoice     = sourceData.invoiceNumber || '';
-		const transferDescription = sourceData.description || sourceData.subject || '';
-		const transferSubject     = sourceData.subject       || '';
+		// Beskrivelse only from the description read on the document: the subject is the vendor or the file name
+		const transferInvoice     = transferValues.invoiceNumber || '';
+		const transferDescription = transferValues.description || '';
 
 		// Kreditor-forslag (kravspec afsnit 6) from the vendor object on the file. Mirrors
 		// poolVendorSuggestion() in poolVendorSuggestion.php.

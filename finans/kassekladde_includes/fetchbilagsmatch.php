@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde_includes/fetchbilagsmatch.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- finans/kassekladde_includes/fetchbilagsmatch.php --- ver 5.1.1 --- 2026-11-30 ---
 // verifying fork target points to DANOSOFT/saldi
 // LICENSE
 //
@@ -58,6 +58,7 @@
 //
     // Start buffering
     // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+    // 20261130 CL/LH Only a plain document date (Y-m-d) scores on date, not an upload's arrival time (Y-m-d H:i:s).
     ob_start();
 
     @session_start();
@@ -140,7 +141,7 @@
             WHERE k.kladde_id = $kladde_id
         ), pf AS (
             SELECT *,
-                (CASE WHEN file_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN file_date::date ELSE NULL END) AS safe_file_date,
+                (CASE WHEN file_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN file_date::date ELSE NULL END) AS safe_file_date,
                 UPPER(TRIM(COALESCE(NULLIF(currency, ''), '$base_currency_escaped'))) AS currency_code
             FROM pool_files
             WHERE " . poolArchiveActiveSql() . "

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/poolListQuery.php --- ver 5.0.0 --- 2026-10-05 ---
+// --- includes/docsIncludes/poolListQuery.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 //                The match rules are the ones docPool.php's renderFiles() used in the browser, including SD-718's combination search.
 //                No database access: _docPoolData.php loads the rows and calls these.
 // 20261005 CL/SZ SD-719 Search finds an amount as the list shows it (5,03 or 1.234,56), not only as stored (5.03).
+// 20261130 CL/LH A date match needs the document's date (the row's transfer, poolTransferDate()), not the time the file arrived in the pool.
 
 if (!function_exists('poolListAmount')) {
 	/**
@@ -101,7 +102,9 @@ if (!function_exists('poolListMatches')) {
 		foreach ($rows as $row) {
 			$file = (string)$row['filename'];
 			$amount = poolListAmount($row['amount'] ?? '');
-			$isDate = $targetDate !== null && poolListDate($row['date'] ?? '') === $targetDate;
+			// Only a document date matches the line's date, never the arrival time (the row's transfer, poolTransferDate())
+			$rowDate = isset($row['transfer']['date']) ? $row['transfer']['date'] : ($row['date'] ?? '');
+			$isDate = $targetDate !== null && poolListDate($rowDate) === $targetDate;
 			$isAmount = $hasAmount && $amount !== null && abs($amount - $total) < 0.01;
 			if ($amount !== null && $amount > 0) $withAmounts[] = array('file' => $file, 'amount' => $amount);
 			if ($isAmount && $isDate) {
