@@ -163,7 +163,7 @@
 // 20261029 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
 //                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
 // 20261030 CL/MMR SST-913: opret_ordrelinje() compares the item's own sales price ($productPrice) for the fixed-margin cost, not a reused query row (undefined salgspris warning).
-//                 The surrounding block now has braces on its multi-line if/else statements (no behaviour change).
+// 20261030 CL/MMR SST-913: the surrounding block in opret_ordrelinje() has braces on its multi-line if/else statements (no behaviour change).
 // 20261101 CL/MJ SST-910 linjeopdat(): a return on an item without batch control goes back into the purchase batches.
 //                With a reference it raises rest on the batches the original line sold from.
 //                The rest of that return, and a return without a reference, gets a batch of its own at the line's cost.

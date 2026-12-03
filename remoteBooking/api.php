@@ -33,7 +33,7 @@
 // 20261111 CL/MMR SST-993 createCust no longer fails when an account number is not a number.
 //                 The next free number comes from bookingNextFreeKontonr(), which only reads four-digit numeric kontonr.
 // 20261130 CL/MMR SST-913: A booking's item line keeps the booking's own discount, also none, so the account's group discount no longer makes the paid header and the line differ.
-//                 fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
+// 20261130 CL/MMR SST-913: fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
 // 20261130 CL/MMR SST-913: CreateOrder() rounds the header like momsupdat(): VAT on the net to whole øre, then the net to øre.
 //                 The amount sent to Vibrant is then the invoiced amount.
 // 20261203 CL/MMR SST-913: fakturer_ordre() posts the invoice only when it comes to the amount paid through the payment link (booking_invoice_matches_payment()).
