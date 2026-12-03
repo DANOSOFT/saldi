@@ -20,6 +20,7 @@
 // 20261125 CL/MMR MB-86 (Codex round 3) A stored amount at the limit, left as drawn, is not range checked and is kept.
 // 20261125 CL/MMR MB-86 (Codex round 4) One rule for both signs (journalAmountToSave()), tested at +-999999999999.995 through the decision opdater() makes.
 // 20261130 CL/MMR MB-86 (CodeRabbit) A refused save draws the Beløb field again as typed (journalAmountRedrawn()); the retry of an edited legacy amount saves the edit.
+// 20261203 CL/MMR MB-86 (Codex round 7) A 0 typed over a voucher stored without a number (NULL) is a change; a voucher number compares as a number.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -375,6 +376,47 @@ final class JournalAmountTest extends TestCase
         $stored['debetvat'] = null;
         $stored['afd'] = null;
         $this->assertTrue(journalLineUnchanged($stored, self::postedLine()));
+    }
+
+    /**
+     * Codex round 7: a line stored without a voucher number (NULL) and an explicit 0 typed over it.
+     * SST-934 keeps a typed 0 as voucher 0, so the save must write it; the stored NULL is not voucher 0.
+     */
+    public function testAZeroTypedOverAVoucherWithoutANumberIsWritten(): void
+    {
+        $stored = self::storedLine();
+        $stored['bilag'] = null;
+        $posted = self::postedLine();
+        $posted['bilag'] = 0;
+        $this->assertFalse(journalLineUnchanged($stored, $posted));
+        // after the save the stored 0 is voucher 0, and the next Gem with the same 0 writes nothing
+        $stored['bilag'] = '0';
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+        $posted['bilag'] = '0';
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+        // a numbered voucher over the NULL is written as well, and NULL left without a number stays unchanged
+        $stored['bilag'] = null;
+        $posted['bilag'] = 15;
+        $this->assertFalse(journalLineUnchanged($stored, $posted));
+        $posted['bilag'] = null;
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+        $posted['bilag'] = '';
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+    }
+
+    public function testAVoucherNumberComparesAsANumber(): void
+    {
+        $stored = self::storedLine();
+        $posted = self::postedLine();
+        $posted['bilag'] = '14';
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+        $posted['bilag'] = ' 14 ';
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+        $stored['bilag'] = '0';
+        $posted['bilag'] = 0;
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+        $posted['bilag'] = 14;
+        $this->assertFalse(journalLineUnchanged($stored, $posted));
     }
 
     public function testALineThatWasNotFoundOrLacksAColumnIsWritten(): void

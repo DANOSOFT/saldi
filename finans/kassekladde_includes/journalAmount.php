@@ -28,6 +28,7 @@
 //                 A stored negative amount is still saved as its exact magnitude on swapped accounts, because bogfor.php only splits VAT on a positive amount.
 // 20261130 CL/MMR MB-86 (CodeRabbit) journalAmountRedrawn(): a refused save draws the Beløb field again with the text as typed, so 0,006 over a stored 0.005 is not lost on the retry.
 //                 A stored amount left as drawn counts in the page's totals also when it is past the column's range.
+// 20261203 CL/MMR MB-86 (Codex round 7) journalLineUnchanged() tells a line without a voucher number (NULL) from voucher 0, so a 0 typed over it is saved (SST-934).
 //
 // usdecimal() itself is not changed: it is used all over Saldi, also where three decimals are wanted
 // (quantities, prices). Only the journal's save path rounds to øre.
@@ -174,7 +175,8 @@ function journalAmountRedrawn($staged, $storedAmount = null) {
  * Each value is compared the way its column holds it: NULL counts as empty text, or as 0 in a number column,
  * numbers compare as numbers, and text and dates compare exactly. The amount compares with the stored amount as a
  * number to the column's three decimals (0.010 and 0.01 are equal, 0.005 and 0.010 are not); opdater() passes the
- * stored amount itself when journalAmountToSave() keeps it.
+ * stored amount itself when journalAmountToSave() keeps it. The voucher number compares as a number too (14 and
+ * '14' are equal), but a line without a number (NULL) is not voucher 0 (SST-934): a 0 typed over it is a change.
  *
  * @param array<string, mixed>|null $stored The kassekladde row from the database, or null when it was not found.
  * @param array<string, mixed>      $new    Column => the value opdater() would write.
@@ -182,13 +184,18 @@ function journalAmountRedrawn($staged, $storedAmount = null) {
  */
 function journalLineUnchanged($stored, array $new) {
 	if (!is_array($stored)) return false;
-	$numeric = array('bilag', 'debet', 'kredit', 'afd', 'ansat', 'valuta');
+	$numeric = array('debet', 'kredit', 'afd', 'ansat', 'valuta');
 	foreach ($new as $column => $value) {
 		if (!array_key_exists($column, $stored)) return false;
 		$was = $stored[$column] === null ? '' : (string)$stored[$column];
 		$now = $value === null ? '' : (string)$value;
 		if ($column === 'amount') {
 			if (!is_numeric(trim($was)) || !is_numeric(trim($now)) || abs((float)$was - (float)$now) >= 0.0005) return false;
+		} elseif ($column === 'bilag') {
+			$was = trim($was);
+			$now = trim($now);
+			if (($was === '') !== ($now === '')) return false;
+			if (is_numeric($was) && is_numeric($now) ? (float)$was != (float)$now : $was !== $now) return false;
 		} elseif (in_array($column, $numeric, true)) {
 			$was = trim($was) === '' ? '0' : trim($was);
 			$now = trim($now) === '' ? '0' : trim($now);
