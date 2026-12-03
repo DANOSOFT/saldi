@@ -19,6 +19,7 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 // 20261203 CL/MMR SST-1071 created.
 // 20261203 CL/MMR SST-1071 Codex round 1: the period lines are lifted from the page and run for padded and unpadded months.
 // 20261203 CL/MMR SST-1071 Codex round 2: a malformed period is refused before any query.
+// 20261203 CL/MMR SST-1071 Codex round 3: a year with a leading zero is refused.
 
 final class ListeangivelsePeriodTest extends TestCase
 {
@@ -138,6 +139,8 @@ final class ListeangivelsePeriodTest extends TestCase
             'empty' => [''],
             'dash instead of dot' => ['12-2026'],
             'trailing newline' => ["2.2028\n"],
+            'year with a leading zero' => ['2.0012'],
+            'year 0028' => ['2.0028'],
         ];
     }
 
