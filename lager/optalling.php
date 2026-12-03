@@ -82,8 +82,10 @@ $nulstil = if_isset($_GET['nulstil']);
 $lager = if_isset($_GET['lager']);
 if (isset($_POST['lager']))
 	$lager = $_POST['lager'];
-if (!isset($lager))
+if (!isset($lager)) {
 	$lager = 1; #20160211
+}
+$lager = (int)$lager; # 20261203 the warehouse number is used in SQL in the reset, list and posting below
 
 $slet = if_isset($_GET['slet']);
 $vare_id = if_isset($_GET['vare_id']);
@@ -605,10 +607,11 @@ function vis_ej_optalt($lager)
 	$gruppe = NULL;
 	$q = db_select("select kodenr from grupper where box8='on' and art='VG' order by kodenr", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		if ($gruppe)
-			$gruppe .= " or gruppe = '" . $r['kodenr'] . "'";
-		else
-			$gruppe = "gruppe = '" . $r['kodenr'] . "'";
+		if ($gruppe) {
+			$gruppe .= " or gruppe = '" . (int)$r['kodenr'] . "'";
+		} else {
+			$gruppe = "gruppe = '" . (int)$r['kodenr'] . "'";
+		}
 	}
 	if ($gruppe) { #20140625
 		print "<tr bgcolor=\"$baggrund\"><td colspan=\"7\" align=\"center\"><b><big>----- " . findtekst('2199|Ikke-optalte varer pr', $sprog_id) . " $dato -----</b></big></td><tr>\n";
@@ -617,9 +620,9 @@ function vis_ej_optalt($lager)
 		$q = db_select("select * from varer where ($gruppe) and lukket != 'on' order by varenr", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$beholdning = 0;
-			$r2 = db_fetch_array($q2 = db_select("select sum(antal) as antal from batch_salg where vare_id='$r[id]' and salgsdate <= '$date' and lager='$lager'", __FILE__ . " linje " . __LINE__));
+			$r2 = db_fetch_array($q2 = db_select("select sum(antal) as antal from batch_salg where vare_id='" . (int)$r['id'] . "' and salgsdate <= '" . db_escape_string($date) . "' and lager='" . (int)$lager . "'", __FILE__ . " linje " . __LINE__));
 			$beholdning -= $r2['antal'];
-			$r2 = db_fetch_array($q2 = db_select("select sum(antal) as antal from batch_kob where vare_id='$r[id]' and kobsdate <= '$date' and lager='$lager'", __FILE__ . " linje " . __LINE__));
+			$r2 = db_fetch_array($q2 = db_select("select sum(antal) as antal from batch_kob where vare_id='" . (int)$r['id'] . "' and kobsdate <= '" . db_escape_string($date) . "' and lager='" . (int)$lager . "'", __FILE__ . " linje " . __LINE__));
 			$beholdning += $r2['antal'];
 			if (!in_array($r['id'], $optalt)) {
 				$kostsum = $beholdning * $r['kostpris'];
@@ -639,6 +642,8 @@ function vis_ej_optalt($lager)
 function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 {
 	global $bruger_id, $db, $regnaar;
+
+	$lager = (int)$lager; # 20261203 the warehouse number is used in SQL below
 
 	$r = db_fetch_array(db_select("select * from grupper where kodenr='$regnaar' and art='RA'", __FILE__ . " linje " . __LINE__));
 	$startaar = $r['box2'] * 1;
