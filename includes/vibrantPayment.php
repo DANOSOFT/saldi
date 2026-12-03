@@ -51,7 +51,7 @@
 // 20261203 CL/MMR SST-913: booking_payment_amount() is the link's amount; booking_invoice_matches_payment() posts an invoice only for that amount.
 //                 booking_needs_rounding_posting() and booking_rounding_account_ready() keep a link from an order that could be paid but not invoiced.
 //                 The link's amount is stored with the binding (rentalperiod.payment_amount), and invoicing compares with it, not with the order header.
-//                 rental_payment_ready() also needs payment_amount.
+//                 rental_payment_ready() also needs payment_amount. An order no longer in DKK (the booking's and the link's currency) is not invoiced automatically.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -351,8 +351,9 @@ if (!function_exists('booking_invoice_matches_payment')) {
  * the bound payment link charges (rentalperiod.payment_amount, stored with the binding by booking_bind_payment_link()), so
  * the invoice may only be posted when it comes to exactly that amount. momsupdat() (includes/ordrefunc.php) sets the
  * header the invoice posts; this runs it inside fakturer_ordre()'s transaction and compares, so an order changed after the
- * link was made is caught too. A binding without a stored amount (made before the column existed) has no amount to
- * compare with and is not invoiced either. Not invoiced means: fakturer_ordre() rolls back, nothing is posted, the
+ * link was made is caught too. The amount is in Danish kroner (CreateOrder() writes the booking order in DKK), so an
+ * order whose currency was changed is not invoiced either. Nor is a binding without a stored amount (made before the
+ * column existed), as there is nothing to compare with. Not invoiced means: fakturer_ordre() rolls back, nothing is posted, the
  * booking keeps its binding and answers invoice_failed, and the order stays open in Saldi, where it can be checked
  * against the payment and invoiced by hand. A later call then finds the invoice number and answers approved, so no
  * payment or posting is made twice.
@@ -373,7 +374,11 @@ function booking_invoice_matches_payment($orderId) {
 	if ($svar != 'OK') {
 		return $svar;
 	}
-	$r = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+	$r = db_fetch_array(db_select("SELECT sum, moms, valuta FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+	$currency = strtoupper(trim((string)ifset($r, 'valuta', '')));
+	if ($currency !== '' && $currency !== 'DKK') {
+		return "Error in amount: the order is in $currency, the payment in DKK";
+	}
 	$invoiced = $r ? booking_payment_amount($r['sum'], $r['moms']) : 0;
 	if ($invoiced !== $paid) {
 		return 'Error in amount: the invoice (' . number_format($invoiced / 100, 2, '.', '') . ') is not the paid amount (' . number_format($paid / 100, 2, '.', '') . ')';

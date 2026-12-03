@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261203 CL/MMR Created (SST-913, Codex round 9).
  * 20261203 CL/MMR Codex round 10: the paid amount is the one stored with the payment binding; an order changed after the link is not invoiced.
+ * 20261203 CL/MMR Codex round 11: an order switched from DKK to another currency is not invoiced.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -198,6 +199,27 @@ final class bookingPaymentAmount extends TestCase
         self::boot([
             'FROM rentalperiod' => [['payment_amount' => '14071']],
             'FROM ordrer WHERE' => [['sum' => '112.57', 'moms' => '28.14']],
+        ]);
+        eval('function momsupdat($id) { return "OK"; }');
+        $this->assertSame('OK', booking_invoice_matches_payment(7));
+    }
+
+    public function testAnOrderInAnotherCurrencyIsNotInvoiced(): void
+    {
+        // the link charged 15625 øre in DKK; the open order was then switched to EUR with the same figures
+        self::boot([
+            'FROM rentalperiod' => [['payment_amount' => '15625']],
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25', 'valuta' => 'EUR']],
+        ]);
+        eval('function momsupdat($id) { return "OK"; }');
+        $this->assertSame('Error in amount: the order is in EUR, the payment in DKK', booking_invoice_matches_payment(7));
+    }
+
+    public function testAnOrderInDanishKronerIsInvoiced(): void
+    {
+        self::boot([
+            'FROM rentalperiod' => [['payment_amount' => '15625']],
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25', 'valuta' => 'DKK']],
         ]);
         eval('function momsupdat($id) { return "OK"; }');
         $this->assertSame('OK', booking_invoice_matches_payment(7));
