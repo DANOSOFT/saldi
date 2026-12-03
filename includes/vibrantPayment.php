@@ -56,6 +56,7 @@
 // 20261203 CL/MMR SST-913: booking_needs_rounding_posting() and booking_rounding_account_ready() keep a link from an order that could be paid but not invoiced.
 // 20261203 CL/MMR SST-913: booking_fiscal_year(), booking_needs_rounding_posting(), booking_rounding_account_ready() and booking_invoice_matches_payment() read their rows through ifset().
 // 20261203 CL/MMR SST-913: rental_payment_ready() reads its column count through ifset().
+// 20261203 CL/MMR SST-913 Codex round 18: booking_needs_rounding_posting() reads each account's VAT total through ifset().
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -341,8 +342,9 @@ function booking_needs_rounding_posting($orderId) {
 		if (!$amount) {
 			continue; // bogfor_nu() posts neither the line nor its VAT
 		}
-		$credit += afrund($amount, 3) + afrund($vat[$account], 3);
-		$postedCredit += afrund($amount, 2) + afrund($vat[$account], 2);
+		$accountVat = ifset($vat, $account, 0);
+		$credit += afrund($amount, 3) + afrund($accountVat, 3);
+		$postedCredit += afrund($amount, 2) + afrund($accountVat, 2);
 	}
 	// bogfor_nu()'s first check: the three-decimal totals rounded to øre
 	if (afrund(afrund($debit, 2) - afrund($credit, 2), 2)) {
