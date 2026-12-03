@@ -221,7 +221,8 @@ function journalCsvOrderBy($sort, $dir) {
 /**
  * Every saved line of a cash journal as CSV for a spreadsheet: semicolons, UTF-8 with BOM, dates as dd-mm-yyyy and
  * amounts with a decimal comma. Open and posted journals alike, in the order the user sorted the journal.
- * Lines typed but not saved are not in the database, so they are not in the file either.
+ * Only saved lines (kassekladde): values typed but not saved, and lines a refused save left staged in tmpkassekl,
+ * are not in the file.
  *
  * @param int        $kladdeId     The journal.
  * @param int        $brugerId     The user, whose saved sorting orders the lines.

@@ -29,7 +29,7 @@
 
 ob_start();
 
-@session_start();
+session_start();
 $s_id = session_id();
 $title = "Kassekladde";
 $modulnr = 2;
