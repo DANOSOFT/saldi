@@ -39,6 +39,16 @@
 //                 A period that is not month.year (one or two digits, then a four-digit year not starting with 0) shows «Ugyldig periode» before the debtor and invoice queries and before any file.
 //                 The seller's second address line is shown when addr2 is filled in; it tested an undefined $addr2, so the line never showed.
 //                 The seller's address is escaped as text (<, > and & show as characters; stored entities are kept).
+//                 Provenance docblocks for $charset and $db_encode, which the address escaping reads.
+
+/**
+ * Injected by ../includes/online.php, included below (set only when $header is not 'nix'):
+ * @var string $charset
+ */
+/**
+ * Injected by ../includes/connect.php, included below (written there by index/install.php):
+ * @var string $db_encode
+ */
 
 @session_start();
 $s_id=session_id();
