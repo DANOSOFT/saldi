@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-11-17 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-03 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,7 @@
 // 20261112 CL/MMR SST-1014 An item with variants is refused however it is opened (form, link, padded number or barcode) through countItemLookup() in optallingIncludes/countItem.php, because recounting it removed the other variants' lagerstatus rows.
 // 20261113 CL/MMR SST-1014 The refusal message is encoded with jsString(), so an item number with an apostrophe no longer breaks the dialog.
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
+// 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again.
 
 @session_start();
 $s_id = session_id();
@@ -676,10 +677,15 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 	$reg_diff = array();
 	$reguleres = array();
 	$reg_variant_id = array();
+	$reg_id = array();
+	$prevCountKey = NULL;
 	$qtxt = "select * from regulering where bogfort='0' and lager='$lager' order by vare_id,variant_id,id";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		if (!in_array($r['vare_id'], $reg_vare_id) || !in_array($r['variant_id'], $reg_variant_id)) {
+		// 20261203 one entry per item and variant; later counts of the same item are added to it
+		$countKey = (int)$r['vare_id'] . '.' . (int)$r['variant_id'];
+		if ($countKey !== $prevCountKey) {
+			$prevCountKey = $countKey;
 			$x++;
 			$reg_vare_id[$x] = $r['vare_id'];
 			($r['variant_id']) ? $reg_variant_id[$x] = $r['vare_id'] . "." . $r['variant_id'] : $reg_variant_id[$x] = NULL; #20180703
@@ -705,15 +711,15 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 	if ($y) {
 		print "<tr><td colspan=\"8\" align=\"center\"><b><big>Følgende varer har ændret antal under optællingen og skal optælles igen.</big></b></td></tr>";
 		print "<tr><td colspan=\"8\" align=\"center\"><hr></td></tr>";
-		for ($x = 0; $x < count($reg_vare_id); $x++) {
-			$id = $reg_vare_id[$x];
-			if ($reg_diff[$id]) {
-				if (is_integer($id)) {
-					$r = db_fetch_array(db_select("select varenr from varer where id='$id'", __FILE__ . " linje " . __LINE__));
+		for ($x = 0; $x < count($reg_id); $x++) {
+			$id = $reg_id[$x]; # 20261203 the key the counts were collected under (item id, or item id.variant id)
+			if (!empty($reg_diff[$id])) {
+				if (strpos((string)$id, '.') === false) {
+					$r = db_fetch_array(db_select("select varenr from varer where id='" . (int)$id . "'", __FILE__ . " linje " . __LINE__));
 					vis_optalling($lager, $r['varenr'], 1);
 				} else {
 					list($a, $b) = explode(".", $id);
-					$r = db_fetch_array(db_select("select variant_stregkode as stregkode from variant_varer where id='$b'", __FILE__ . " linje " . __LINE__));
+					$r = db_fetch_array(db_select("select variant_stregkode as stregkode from variant_varer where id='" . (int)$b . "'", __FILE__ . " linje " . __LINE__));
 					vis_optalling($lager, $r['stregkode'], 1);
 				}
 			}
