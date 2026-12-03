@@ -55,9 +55,10 @@
     const CONFIG = {
         minSearchLength: 0,
         // SST-814 review: a trigram index cannot match a substring of fewer than three
-        // characters and adresser is large, so below this length accountSearch.php only
-        // matches the start of a debitor/kreditor account number and name (SD-890), and the
-        // popup says so. A finance search of kontoplan is small and is not affected.
+        // characters and adresser is large. Below this length accountSearch.php matches two
+        // characters only against the start of a debitor/kreditor account number and name, and
+        // refuses one character or a term without a letter or digit (SD-890); the popup says
+        // which. A finance search of kontoplan is small and is not affected.
         minAccountSearchLength: 3,
         // SD-890 accountSearch.php refuses a one-character debitor/kreditor term and says so.
         minPrefixSearchLength: 2,
