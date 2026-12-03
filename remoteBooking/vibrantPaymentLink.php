@@ -20,6 +20,7 @@
 // 20261203 CL/MMR SST-913: the order's sum and VAT for the amount are read through ifset().
 // 20261203 CL/MMR SST-913 Codex round 21: no link for an order whose posting would stop (booking_posting_check() "unbalanced"), with or without an øre-difference account.
 // 20261203 CL/MMR SST-913 Codex round 22: no link when the invoice would come to another amount than the order's total (booking_invoice_preview(), with includes/ordrefunc.php loaded).
+// 20261203 CL/MMR SST-913 Codex round 24: the refusal also covers an order fakturer_ordre() would refuse (booking_header_matches_lines() in the preview).
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -63,8 +64,8 @@ $amount = booking_payment_amount(ifset($res, "sum", 0), ifset($res, "moms", 0));
 // What invoicing would charge (fakturer_ordre() sets the header with momsupdat() first): only that amount may be paid
 $preview = booking_invoice_preview($orderId);
 if (!$preview || ifset($preview, 'amount') !== $amount) {
-    error_log("vibrantPaymentLink: booking $bookingId (order $orderId) would be invoiced for another amount than " . number_format($amount / 100, 2, '.', '') . "; no payment link");
-    echo json_encode(["error" => "No payment link: the order would be invoiced for another amount than its total, so it could not be paid as it stands", "id" => ifset($customerData, "id")]);
+    error_log("vibrantPaymentLink: booking $bookingId (order $orderId) could not be invoiced for " . number_format($amount / 100, 2, '.', '') . "; no payment link");
+    echo json_encode(["error" => "No payment link: the order could not be invoiced for the amount it shows, so it cannot be paid as it stands", "id" => ifset($customerData, "id")]);
     exit;
 }
 $postingCheck = ifset($preview, 'posting');

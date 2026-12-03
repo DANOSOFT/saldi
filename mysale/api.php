@@ -48,6 +48,7 @@
 // 20261203 CL/MMR SST-913 Codex round 17: fakturer_ordre() reads each item line's quantity, price, discount, discount kind and VAT rate through ifset() into locals for its check and log line.
 // 20261203 CL/MMR SST-913: CreateOrder() reads the booking price for the header through ifset().
 // 20261203 CL/MMR SST-913 Codex round 19: CreateOrder()'s quantity-discount block is indented one level inside its condition (no behaviour change).
+// 20261203 CL/MMR SST-913 Codex round 24: fakturer_ordre()'s header-vs-item-lines check is booking_header_matches_lines() (includes/vibrantPayment.php), which the payment link page runs too.
 
 $header = "nix";
 $bg = "nix";
@@ -482,34 +483,12 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 #	$r=db_fetch_array(db_select("select * from ordrer where id = '$saldi_id'",__FILE__ . " linje " . __LINE__));
 #	$betalt=$r['sum']+$r['moms'];
 #	$korttype=$r['felt_1'];
-	$varesum=$varemoms=0;
-	$qtxt="select antal,pris,rabat,rabatart,momssats from ordrelinjer where ordre_id='$saldi_id' and vare_id > 0";
-	fwrite($log,__line__." $qtxt\n");
-	$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-	while($r=db_fetch_array($q)) {
-		$antal=(float)ifset($r, 'antal', 0);
-		$pris=(float)ifset($r, 'pris', 0);
-		$rabat=(float)ifset($r, 'rabat', 0);
-		$rabatart=(string)ifset($r, 'rabatart', '');
-		// An 'amount' discount is kroner per unit, as levering() and bogfor() post it; any other is a percentage.
-		if ($rabatart == 'amount') {
-			$linjepris=$antal*($pris-$rabat);
-		} else {
-			$linjepris=$antal*($pris-$pris*$rabat/100);
-		}
-		fwrite($log,__line__." Svar : $linjepris ($antal x $pris, rabat $rabat $rabatart)\n");
-		$linjemoms=$linjepris*(float)ifset($r, 'momssats', 0)/100;
-		$varesum+=afrund($linjepris,3);
-		$varemoms+=afrund($linjemoms,3);
-		fwrite($log,__line__." $varesum -> $varemoms\n");
-	}
-	fwrite($log,__line__." abs($ordresum-$varesum)>0.01 || abs($ordremoms-$varemoms)>0.01)\n");
-	if (abs($ordresum-$varesum)>0.01 || abs($ordremoms-$varemoms)>0.01) {
-		$svar='Error in amount ('.$ordresum.'+'.$ordremoms.') vs. item amount ('.$varesum.'+'.$varemoms.')';
-		fwrite($log,__line__." Svar : $svar\n");
+	// The header must match its item lines; the payment link page checks the same before a booking can be paid
+	$svar=booking_header_matches_lines($saldi_id);
+	fwrite($log,__line__." Header vs. item lines: $svar\n");
+	if ($svar!='OK') {
 		fclose($log);
 		return($svar);
-		exit;
 	}
 	transaktion('begin');
 	$qtxt="update ordrer set fakturadate=ordredate where id='$saldi_id'";

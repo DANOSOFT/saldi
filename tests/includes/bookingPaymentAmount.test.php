@@ -21,6 +21,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 21: booking_posting_check(): lines without a position are not posted; such an order is unbalanced.
  * 20261203 CL/MMR Codex round 22: booking_invoice_preview(): the amount momsupdat() gives, inside a rolled-back transaction.
  * 20261203 CL/MMR Codex round 23: the server log goes to a temp file, and a failed preview's logged momsupdat() answer is checked.
+ * 20261203 CL/MMR Codex round 24: booking_header_matches_lines() cases; an order invoicing would refuse gets no preview and momsupdat() never runs.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -175,25 +176,68 @@ final class bookingPaymentAmount extends TestCase
     {
         // Codex round 22: momsupdat() counts only posnr >= 0, so a link for the stored 156.25 would be invoiced at 78.13
         self::boot([
-            'FROM ordrer WHERE' => [['sum' => '62.5', 'moms' => '15.63']],
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
             'FROM ordrelinjer' => [self::line(125, 0.5, '', '1010'), self::line(125, 0.5, '', '1010', -2)],
         ]);
+        // momsupdat() sets the header from the posnr >= 0 half only
         eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
-              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+              function momsupdat($id) {
+                  $GLOBALS["__sql"][] = "momsupdat:" . $id;
+                  $GLOBALS["__rows"]["FROM ordrer WHERE"] = [["sum" => "62.5", "moms" => "15.63"]];
+                  return "OK";
+              }');
         $preview = booking_invoice_preview(7);
         $this->assertSame(7813, ifset($preview, 'amount'), 'the amount the invoice would come to');
-        $this->assertSame(['transaktion:begin', 'momsupdat:7'], array_slice($GLOBALS['__sql'], 0, 2));
+        $steps = array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'transaktion:') === 0 || strpos($q, 'momsupdat:') === 0));
+        $this->assertSame(['transaktion:begin', 'momsupdat:7', 'transaktion:rollback'], $steps);
         $this->assertSame('transaktion:rollback', end($GLOBALS['__sql']), 'nothing momsupdat() wrote is kept');
     }
 
     public function testAFailedMomsupdatGivesNoPreviewAndRollsBack(): void
     {
-        self::boot(['FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']]]);
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+        ]);
         eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
               function momsupdat($id) { return "Database write failed while updating moms for order $id"; }');
         $this->assertNull(booking_invoice_preview(7));
         $this->assertSame('transaktion:rollback', end($GLOBALS['__sql']));
         $this->assertStringContainsString('momsupdat() for order 7 answered: Database write failed', (string) file_get_contents(ini_get('error_log')), 'logged on the server');
+    }
+
+    public function testAnOrderInvoicingWouldRefuseGetsNoPreview(): void
+    {
+        // Codex round 24: an item line at 0 % VAT under a 125 + 31.25 header; fakturer_ordre() refuses it before momsupdat()
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 0),
+        ]);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        $this->assertNull(booking_invoice_preview(7));
+        $this->assertSame([], array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'transaktion:') === 0 || strpos($q, 'momsupdat:') === 0)), 'momsupdat() never runs');
+        $this->assertStringContainsString('order 7 would not be invoiced: Error in amount (125+31.25) vs. item amount (125+0)', (string) file_get_contents(ini_get('error_log')));
+    }
+
+    /** @return array<string, array{list<array<string, mixed>>, string, string, string}> */
+    public static function headersAndLines(): array
+    {
+        return [
+            'matching' => [self::lines(125, 0, '', 25), '125', '31.25', 'OK'],
+            'percent discount' => [self::lines(125, 10, 'percent', 25), '112.5', '28.13', 'OK'],
+            'kroner discount per unit' => [self::lines(125, 10, 'amount', 25), '115', '28.75', 'OK'],
+            'line VAT 0 under a VAT header' => [self::lines(125, 0, '', 0), '125', '31.25', 'Error in amount (125+31.25) vs. item amount (125+0)'],
+            'header net off by more than 0.01' => [self::lines(125, 0, '', 25), '125.02', '31.25', 'Error in amount (125.02+31.25) vs. item amount (125+31.25)'],
+        ];
+    }
+
+    /** @param list<array<string, mixed>> $lines */
+    #[\PHPUnit\Framework\Attributes\DataProvider('headersAndLines')]
+    public function testTheHeaderMustMatchItsItemLines(array $lines, string $sum, string $moms, string $expected): void
+    {
+        self::boot(['FROM ordrer WHERE' => [['sum' => $sum, 'moms' => $moms]], 'FROM ordrelinjer' => $lines]);
+        $this->assertSame($expected, booking_header_matches_lines(7));
     }
 
     public function testWithoutMomsupdatThereIsNoPreview(): void

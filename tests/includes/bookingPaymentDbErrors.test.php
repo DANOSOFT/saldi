@@ -26,6 +26,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Codex round 35: the exact-limit test keeps the generated id in a variable instead of reading it back from the array.
  * 20261203 CL/MMR SST-913: rentalperiod has payment_amount; the binding stores the link's amount with it, and a concurrent call keeps the first amount.
  * 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() with the real momsupdat(): the amount, the rollback, and a failed write answered without output.
+ * 20261203 CL/MMR SST-913 Codex round 24: an order with a stale item-line VAT rate gets no preview, and its lines are left as they are.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -364,5 +365,19 @@ final class bookingPaymentDbErrors extends TestCase
         $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 7 AND sum = 125 AND moms = 31.25"), 'the stored header is kept');
         $log = (string)file_get_contents($this->work . '/php.log');
         $this->assertStringContainsString('booking_invoice_preview: momsupdat() for order 7 answered: Database write failed', $log);
+    }
+
+    public function testAnOrderWithAStaleLineVatGetsNoPreview(): void
+    {
+        // Codex round 24 (SST-913): an item line at 0 % under a 125 + 31.25 header; momsupdat() would quietly set it to 25 %,
+        // but fakturer_ordre() refuses the order before momsupdat() runs, so the link must not be handed out either
+        self::previewFixture();
+        $main = ifset($GLOBALS, 'connection');
+        pg_query($main, "UPDATE ordrelinjer SET momssats = 0 WHERE ordre_id = 7");
+        [$out, $preview, $warnings] = self::preview(7);
+        $this->assertSame([null, '', []], [$preview, $out, $warnings]);
+        $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main));
+        $this->assertSame(2, self::rows("SELECT count(*) FROM ordrelinjer WHERE ordre_id = 7 AND momssats = 0"), 'the lines are left as they are');
+        $this->assertStringContainsString('order 7 would not be invoiced: Error in amount', (string)file_get_contents($this->work . '/php.log'));
     }
 }

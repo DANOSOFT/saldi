@@ -64,6 +64,7 @@
 // 20261203 CL/MMR SST-913 Codex round 22: booking_invoice_preview() runs the real momsupdat() in a rolled-back transaction, so the link is checked against the amount the invoice would come to and that header's posting.
 // 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() runs momsupdat() in webservice mode, so a failed write is answered instead of stopping the request, and the rollback always runs.
 // 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() writes whatever the preview prints (a failed statement's warning) to the server log, not into the link page's answer.
+// 20261203 CL/MMR SST-913 Codex round 24: booking_header_matches_lines() is fakturer_ordre()'s header-vs-item-lines check; booking_invoice_preview() runs it on the stored order first.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -393,18 +394,57 @@ function booking_posting_check($orderId) {
 }
 }
 
+if (!function_exists('booking_header_matches_lines')) {
+/**
+ * The check fakturer_ordre() (both booking pages' api.php) makes before invoicing: the order header's sum and VAT must match
+ * its item lines (vare_id > 0), each line at its own price, discount ('amount' is kroner per unit, any other a percentage,
+ * as levering() and bogfor() post it) and VAT rate, to within 0.01. The payment link page runs it too (through
+ * booking_invoice_preview()), on the order as stored, so an order invoicing would refuse is never paid.
+ *
+ * @param int $orderId  ordrer.id of the booking.
+ * @return string  "OK", or "Error in amount (header) vs. item amount (lines)".
+ */
+function booking_header_matches_lines($orderId) {
+	$orderId = (int)$orderId;
+	$header = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+	$orderSum = ifset($header, 'sum', 0);
+	$orderVat = ifset($header, 'moms', 0);
+	$itemSum = $itemVat = 0;
+	$q = db_select("SELECT antal, pris, rabat, rabatart, momssats FROM ordrelinjer WHERE ordre_id = $orderId AND vare_id > 0", __FILE__ . " linje " . __LINE__);
+	while ($q && $r = db_fetch_array($q)) {
+		$quantity = (float)ifset($r, 'antal', 0);
+		$price = (float)ifset($r, 'pris', 0);
+		$discount = (float)ifset($r, 'rabat', 0);
+		if ((string)ifset($r, 'rabatart', '') == 'amount') {
+			$lineSum = $quantity * ($price - $discount);
+		} else {
+			$lineSum = $quantity * ($price - $price * $discount / 100);
+		}
+		$lineVat = $lineSum * (float)ifset($r, 'momssats', 0) / 100;
+		$itemSum += afrund($lineSum, 3);
+		$itemVat += afrund($lineVat, 3);
+	}
+	if (abs($orderSum - $itemSum) > 0.01 || abs($orderVat - $itemVat) > 0.01) {
+		return 'Error in amount (' . $orderSum . '+' . $orderVat . ') vs. item amount (' . $itemSum . '+' . $itemVat . ')';
+	}
+	return 'OK';
+}
+}
+
 if (!function_exists('booking_invoice_preview')) {
 /**
  * What invoicing the booking's order would charge and how it would post, worked out before a payment link is made.
- * fakturer_ordre() sets the header with momsupdat() (includes/ordrefunc.php) before it posts, and momsupdat() only counts
- * the lines with posnr >= 0, so an order whose stored header momsupdat() would change must not get a link for the stored
- * amount. This runs the real momsupdat() inside a transaction that is always rolled back, so nothing is changed, and
- * returns the amount the invoice would come to and booking_posting_check() on that header. The caller loads
- * includes/ordrefunc.php.
+ * First fakturer_ordre()'s own check on the order as stored (booking_header_matches_lines()): an order it would refuse
+ * gets no preview. fakturer_ordre() then sets the header with momsupdat() (includes/ordrefunc.php) before it posts, and
+ * momsupdat() only counts the lines with posnr >= 0, so an order whose stored header momsupdat() would change must not get
+ * a link for the stored amount. This runs the real momsupdat() inside a transaction that is always rolled back, so
+ * nothing is changed, and returns the amount the invoice would come to and booking_posting_check() on that header. The
+ * caller loads includes/ordrefunc.php.
  *
  * @param int $orderId  ordrer.id of the booking.
  * @return array{amount: int, posting: string}|null  The invoice amount in øre and "ok", "rounding" or "unbalanced";
- *                                                   null when momsupdat() is not loaded or fails.
+ *                                                   null when fakturer_ordre() would refuse the order, or momsupdat()
+ *                                                   is not loaded or fails.
  */
 function booking_invoice_preview($orderId) {
 	global $webservice, $db_modify_fejl; // db_modify()'s mode and write-failure flag (includes/db_query.php)
@@ -415,6 +455,11 @@ function booking_invoice_preview($orderId) {
 	// As in fakturer_ordre(): in webservice mode a failed write in momsupdat() is reported back (momsupdat() then answers
 	// "Database write failed ...") instead of db_modify() printing its error page and stopping the request, so the
 	// rollback below always runs and the page can still answer JSON.
+	$check = booking_header_matches_lines($orderId);
+	if ($check != 'OK') {
+		error_log("booking_invoice_preview: order $orderId would not be invoiced: $check");
+		return null;
+	}
 	$webserviceBefore = $webservice;
 	$writeFailedBefore = $db_modify_fejl;
 	$webservice = 1;
