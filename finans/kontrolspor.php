@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----------finans/kontrolspor.php------ patch 4.0.7 --- 2023.03.04 ---
+// --- finans/kontrolspor.php --- ver 5.1.1 --- 2026-12-03 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. 
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
-// Copyright (c) 2003-2023 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20160226 PHR Diverse oprydning...
 // 20170424 PHR Medtager nu transaktioner selvom konto mangler i kontoplan.
@@ -34,6 +34,8 @@
 // 20210709 LOE - Bug fixed findtekst function wasn't working here
 // 20210721 LOE - Did translations on title tags
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
+// 20261203 CL/MMR SST-1073 udskriv() declares $db global, so the CSV export and its link use the company's own temp folder.
+//                 Without it the path was ../temp//kontrolspor.csv, one file shared by every company on the install.
 
 
 ob_start();
@@ -284,6 +286,7 @@ udskriv($idnumre,$bilagsnumre,$kladdenumre,$fakturanumre,$kontonumre,$transdatoe
 ####################################################################################
 function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre,$transdatoer,$logdatoer,$debetbelob,$kreditbelob,$logtid,$beskrivelse,$sort,$start,$skriv,$projektnumre,$kassenumre) {
 
+	global $db;
 	global $bgcolor;
 	global $bgcolor5;
 	global $linjeantal;
