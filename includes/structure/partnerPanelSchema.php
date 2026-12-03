@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opdat_func/partnerPanelSchema.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- includes/structure/partnerPanelSchema.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,6 +32,7 @@
 //                 The information_schema lookups are limited to current_schema().
 // 20261119 CL/ASR New partner_panel_supported(): the accountant panel keeps its own PostgreSQL-only gate, as the operator panel now also runs on MySQL/MariaDB (#785) and operator_panel_supported() is gone.
 //                 partner_panel_ready(), partner_panel_schema() and admin/bogholder_godkend.php ask it.
+// 20261203 CL/ASR Moved from includes/opdat_func/ to includes/structure/, next to the operator panel's schema, which master moved there (20261124 CDX/NTR).
 
 include_once(__DIR__ . '/operatorPanelSchema.php'); # operator_panel_ready()
 if (!function_exists('partner_panel_schema')) {
@@ -110,7 +111,7 @@ if (!function_exists('partner_panel_schema')) {
 			return false;
 		}
 		if ($flag) db_modify("UPDATE settings SET var_value = '".PARTNER_PANEL_SCHEMA."' WHERE var_grp = 'system' AND var_name = 'partner_panel_schema'", __FILE__ . " linje " . __LINE__, true);
-		else db_modify("INSERT INTO settings (var_name, var_grp, var_value, var_description) VALUES ('partner_panel_schema', 'system', '".PARTNER_PANEL_SCHEMA."', 'Schema version of the accountant panel tables (includes/opdat_func/partnerPanelSchema.php)')", __FILE__ . " linje " . __LINE__, true);
+		else db_modify("INSERT INTO settings (var_name, var_grp, var_value, var_description) VALUES ('partner_panel_schema', 'system', '".PARTNER_PANEL_SCHEMA."', 'Schema version of the accountant panel tables (includes/structure/partnerPanelSchema.php)')", __FILE__ . " linje " . __LINE__, true);
 		db_select("SELECT pg_advisory_unlock(".PARTNER_PANEL_SCHEMA_LOCK.")", __FILE__ . " linje " . __LINE__, true);
 		return true;
 	}

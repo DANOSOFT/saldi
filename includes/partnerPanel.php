@@ -9,7 +9,7 @@
 //                 Nothing here changes the operator panel or the customer pages; the operator's includes (entitlements, proposals, trials) are read through their own functions.
 // 20261029 CL/ASR Group mode (partners.kind = 'koncern', addendum 29/10): the group owns its companies (access 'owner'), companies are invoiced via the parent by default and may pay themselves, the group changes plans directly without a proposal, and each group employee counts as one ERP user across all companies.
 // 20261029 CL/ASR Review fixes: group and scheme prices count the whole firm, invitations and their list follow the employee's customer scope, expired invitations can be resent, no rights stays no rights, user seats are checked on creation, the payer is always mirrored to billing, an accepted upgrade moves payment once, a group taking in a company pays for it, sessions are ended only for the person concerned.
-// 20261029 CL/ASR Group mode (koncern); the tables are created by the update chain (includes/opdat_func/partnerPanelSchema.php).
+// 20261029 CL/ASR Group mode (koncern); the tables are created by the update chain (includes/structure/partnerPanelSchema.php).
 // 20261109 CL/ASR Review #960: an employee with Manage users can no longer change their own row or an owner's row, give the owner role, or give rights and customers they do not hold themselves.
 //                 The last active owner can never be demoted, deactivated or removed.
 //                 An employee invitation is checked again on acceptance against what its sender may still give, and a resend makes the resender its sender.
@@ -44,14 +44,14 @@ define('BP_PRICING_PROVISIONAL', true); # the volume tiers are placeholders unti
 
 // ---------- tables ----------
 function bp_tables_ensure() {
-	# 20261029 CL/ASR The tables come from the update chain (includes/opdat_func/partnerPanelSchema.php via betweenUpdates.php).
+	# 20261029 CL/ASR The tables come from the update chain (includes/structure/partnerPanelSchema.php via betweenUpdates.php).
 	return;
 }
 
 // ---------- small helpers (work with or without admin/vr_ui.php) ----------
 // 20261029 CL/ASR True once the update chain has created the accountant panel's tables (settings flag on the master).
 // 20261109 CL/ASR partner_panel_ready(): PostgreSQL master, operator panel ready and the flag at the current version; never true on MySQL/MariaDB (review #960).
-function bp_ready() { include_once(__DIR__.'/opdat_func/partnerPanelSchema.php'); return partner_panel_ready(); }
+function bp_ready() { include_once(__DIR__.'/structure/partnerPanelSchema.php'); return partner_panel_ready(); }
 function bp_h($s) { return function_exists('vr_h') ? vr_h($s) : htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 function bp_t($da, $en) { return function_exists('vr_t') ? vr_t($da, $en) : $da; }
 function bp_date($d) { return $d ? date('d-m-Y', strtotime(substr((string)$d, 0, 10))) : '–'; }

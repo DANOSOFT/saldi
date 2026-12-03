@@ -70,7 +70,7 @@ $tmp_db_id=if_isset($_GET,NULL,'db_id');
 $r = db_fetch_array(db_select("select rettigheder from brugere where brugernavn = '".db_escape_string($brugernavn)."'", __FILE__ . " linje " . __LINE__));
 list($admin, , , $tmp) = array_pad(explode(",", (string)($r ? $r['rettigheder'] : ''), 4), 4, '');
 include("../includes/partnerScope.php"); partner_tables_ensure(); $vr_pu = partner_current_user(); $vr_readonly = false;
-include_once(__DIR__ . "/../includes/opdat_func/partnerPanelSchema.php"); # partner_panel_ready() (20261109 CL/ASR)
+include_once(__DIR__ . "/../includes/structure/partnerPanelSchema.php"); # partner_panel_ready() (20261109 CL/ASR)
 $adgang_til = explode(",", $tmp);
 // 20261111 CL/ASR '*' in the list means every account (help text 334 in the user dialog, partner_ledgers()); such a user may
 //                  open any account by its numeric id, as before this check existed, but nothing that is not a plain id.
