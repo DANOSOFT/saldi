@@ -16,6 +16,7 @@ final class ncftpFunc extends TestCase
     private string $root = '';
     private string $work = '';
     private mixed $savedExecPath = null;
+    private string|false $savedErrorLog = false;
 
     protected function setUp(): void
     {
@@ -38,11 +39,15 @@ final class ncftpFunc extends TestCase
         chmod($this->root . '/bin/ncftp', 0755);
         $this->savedExecPath = $GLOBALS['exec_path'] ?? null;
         $GLOBALS['exec_path'] = $this->root . '/bin';
+        // A refused call writes one line to the PHP error log; keep it in the temp folder.
+        $this->savedErrorLog = ini_get('error_log');
+        ini_set('error_log', $this->root . '/php-error.log');
     }
 
     protected function tearDown(): void
     {
         $GLOBALS['exec_path'] = $this->savedExecPath;
+        ini_set('error_log', (string)$this->savedErrorLog);
         if ($this->root === '' || !is_dir($this->root)) {
             return;
         }
@@ -187,6 +192,23 @@ final class ncftpFunc extends TestCase
         $this->assertFalse(ftpCommandValueIsSafe("bilag\nx"));
         // Server, user and password are in the URL argument, not on a command line.
         $this->assertTrue(ncftpCanRun('h', 'u;x', 'p;!$`x`', array('bye')));
+    }
+
+    /**
+     * When ncftp is not started because of a refused value, the PHP error log gets one line saying so,
+     * without the server, user, password or folder.
+     */
+    public function testRefusedCallIsLoggedWithoutTheValues(): void
+    {
+        $this->assertFalse(ncftpRun('ftp.example.test', 'bruger7', 'hemmelig7', array('cd bilag;x', 'bye'), $this->work, 'ftplog'));
+        $this->assertFalse(ncftpRun('ftp.example.test', 'bruger7', "hemmelig7\n", array('cd bilag', 'bye'), $this->work, 'ftplog'));
+        $this->assertFalse($this->stubRan());
+        $log = (string)file_get_contents($this->root . '/php-error.log');
+        $this->assertSame(1, substr_count($log, 'ncftp not started: a stored FTP folder or file name contains ";"'));
+        $this->assertSame(1, substr_count($log, 'ncftp not started: a stored FTP value (server, user, password, folder or file name) contains a control character'));
+        foreach (array('ftp.example.test', 'bruger7', 'hemmelig7', 'bilag') as $value) {
+            $this->assertStringNotContainsString($value, $log);
+        }
     }
 
     public function testMissingWorkFolderRunsNothing(): void

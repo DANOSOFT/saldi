@@ -1,5 +1,5 @@
 <?php
-// --- includes/ncftpFunc.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/ncftpFunc.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,6 +20,7 @@
 // 20261130 CL/MMR SST-1052 New file. ncftpRun() runs ncftp with the stored FTP settings without a shell, and ftpValueIsSafe() refuses values that would add lines to the ncftp commands.
 //                 ncftpCanRun() lets a caller check the values before it moves local files; ftpCommandValueIsSafe() also refuses ";" in folder and file names.
 //                 ncftpPutVerified() uploads a file and checks it by downloading it again into a fresh folder.
+// 20261203 CL/MMR SST-1052 ncftpCanRun() and ncftpRun() write one line to the PHP error log when ncftp is not started (a refused value, or proc_open() not available), without the values.
 
 if (!function_exists('ftpValueIsSafe')) {
 	/**
@@ -67,11 +68,13 @@ if (!function_exists('ncftpCanRun')) {
 		}
 		foreach (array_merge(array($host, $user, $pass), $commands) as $value) {
 			if (!ftpValueIsSafe($value)) {
+				error_log('ncftp not started: a stored FTP value (server, user, password, folder or file name) contains a control character');
 				return false;
 			}
 		}
 		foreach ($commands as $command) {
 			if (!ftpCommandValueIsSafe($command)) {
+				error_log('ncftp not started: a stored FTP folder or file name contains ";"');
 				return false;
 			}
 		}
@@ -100,7 +103,11 @@ if (!function_exists('ncftpRun')) {
 		if (!ncftpCanRun($host, $user, $pass, $commands)) {
 			return false;
 		}
-		if (!function_exists('proc_open') || !is_dir($workDir)) {
+		if (!function_exists('proc_open')) {
+			error_log('ncftp not started: proc_open() is not available (check disable_functions)');
+			return false;
+		}
+		if (!is_dir($workDir)) {
 			return false;
 		}
 		if (substr($logFile, 0, 1) !== '/') {
