@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/salesPostingVat.php ---ver 5.1.1 ----2026-12-01 ---
+//--- includes/salesPostingVat.php ---ver 5.1.1 ----2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,7 @@
 // 20261130 CL/MMR MB-80 (Codex round 12): the VAT rate is compared as a number, so a zero rate read as '0.000' carries no VAT and does not count either.
 // 20261201 CL/MMR MB-80 (review): salesPostingAllocateCents() returns null when only a share taken across zero could absorb an øre, and the VAT is then not allocated.
 //                 salesPostingSqlText() escapes with mysqli for $db_type 'mysql' too, as db_escape_string() on master does.
+// 20261203 CL/MMR MB-80 (review): salesPostingAllocateCents() never moves an øre onto an amount of 0 (a VAT account whose groups net to 0).
 
 require_once __DIR__ . '/std_func.php';
 
@@ -226,12 +227,12 @@ if (!function_exists('salesPostingAllocateCents')) {
 	/**
 	 * Rounds amounts to whole øre while keeping their total. Leftover øre go to the largest
 	 * rounding remainder; input order breaks ties. An øre is never moved onto an amount when that would take it
-	 * across zero (a positive amount below 0.00, a negative one above it).
+	 * across zero (a positive amount below 0.00, a negative one above it), nor onto an amount of 0.
 	 *
 	 * @param array<string, float> $amounts Unrounded amounts.
 	 * @param float $target Total the rounded amounts must add up to.
 	 * @return array<string, float>|null Rounded amounts, summing exactly to $target, or null when that is only
-	 *                                   possible by taking an amount across zero (then nothing is allocated).
+	 *                                   possible by taking an amount across zero or off 0 (then nothing is allocated).
 	 */
 	function salesPostingAllocateCents(array $amounts, $target)
 	{
@@ -250,6 +251,10 @@ if (!function_exists('salesPostingAllocateCents')) {
 			foreach ($amounts as $key => $amount) {
 				$after = $cents[$key] + $direction;
 				if (($amount > 0 && $after < 0) || ($amount < 0 && $after > 0)) {
+					continue;
+				}
+				# an amount of 0 (a VAT account whose groups net to 0) never takes an øre (MB-80 review)
+				if (abs($amount) < 0.0000001) {
 					continue;
 				}
 				$remainder = ($amount * 100 - $cents[$key]) * $direction;

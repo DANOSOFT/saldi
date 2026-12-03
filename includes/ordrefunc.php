@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-01 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -204,6 +204,11 @@
 // 20261201 CL/MMR MB-80 (review): the VAT account check before writing also covers a POS sale and a day-end batch, from a plan read for the check only.
 // 20261201 CL/MMR MB-80 (Codex round 14): the check updates the plan the posting uses, and the posting loop (POS too) takes the VAT accounts it found instead of looking them up again.
 // 20261201 CL/MMR MB-80 Merge master, keeping SST-959's variant price in opret_ordrelinje() (#1104) and both file histories.
+// 20261203 CL/MMR MB-80 (review): a POS sale or day-end batch posts the groups checked before its first row (no second read of its lines).
+//                 Project codes are escaped in the ledger and open-item inserts.
+//                 A foreign-currency invoice gets its VAT allocated at any rate, from ordrer.moms also when the header VAT rate is 0.
+//                 Every VAT account must exist in this year's kontoplan before writing.
+//                 A ledger-only rounding goes to the øre account as before MB-80 (the currency account only when there is no usable øre account).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2474,6 +2479,8 @@ function bogfor_indbetaling($id, $webservice) {
  * @param float|string $headerTotal The orders' sum + moms in the invoice currency.
  * @param float|string $valutakurs ordrer.valutakurs (100 for the base currency).
  * @param float|string $headerVat The orders' moms in the invoice currency (used for the foreign-currency VAT allocation).
+ * @param string|null $valuta The invoice currency; null or blank is the base currency. A single invoice in another
+ *                            currency gets its VAT allocated (salesPostingVatAllocations()), whatever its rate.
  * @return array{
  *   difference: float,  Control debit minus credit in the base currency, rounded once to 2 decimals.
  *   sideDifference: float,  Control debit and credit each rounded to 2 decimals, then subtracted.
@@ -2484,10 +2491,14 @@ function bogfor_indbetaling($id, $webservice) {
  *   lines: int,         Number of order lines posted (bogfor_nu() allows 2 øre per line in a foreign currency).
  * }
  */
-function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerVat = 0)
+function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerVat = 0, $valuta = NULL)
 {
+	global $baseCurrency;
 	if (!$valutakurs) {
 		$valutakurs = 100;
+	}
+	if ($valuta === NULL || $valuta === '') {
+		$valuta = $baseCurrency;
 	}
 	if (is_numeric($id)) {
 		$tmp = "ordre_id = '" . (int)$id . "'";
@@ -2513,7 +2524,8 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 	}
 	$postingLines = salesPostingLoadGroups($tmp, $projekt, $projektantal);
 	$vatAllocations = null;
-	if (is_numeric($id) && $valutakurs != 100) {
+	# MB-80 (CodeRabbit): a foreign-currency invoice gets its VAT allocated whatever its rate, also at 100
+	if (is_numeric($id) && $valuta != $baseCurrency) {
 		$vatAllocations = salesPostingVatAllocations($postingLines['groups'][1], $headerVat, $valutakurs, function ($account) {
 			include_once(__DIR__ . '/stdFunc/findAccountVat.php');
 			return findAccountVat($account);
@@ -2566,7 +2578,7 @@ function forkontrolPosteringsbalance($id, $headerTotal, $valuta, $valutakurs, $h
 		$valutakurs = 100;
 	}
 	if ($control === NULL) {
-		$control = forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerVat);
+		$control = forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerVat, $valuta);
 	}
 	$maxdif = 2;
 	if ($valutakurs != 100) {
@@ -2600,14 +2612,15 @@ function pos_lines_amount(int $ordreId): float {
 }
 /**
  * The account bogfor_nu() books the difference between the posted rows on, found before anything is written.
- * A foreign-currency invoice uses the currency's difference account (VK box3; blank or 0 counts as missing).
- * When the rounded control sides balance, the difference is only the rounding of the ledger rows, and without a
- * currency account it goes to the øre difference account (the caller's $difkto, else OreDif), as the stored-row
- * check did before MB-80. Otherwise the currency account is required for a foreign currency, as the old currency
- * difference posting required it. Every account is checked in kontoplan before it is returned: the currency
- * account as the old currency difference posting checked it; the øre account for a control difference as the old
- * øre difference posting did (kontotype D), and for a ledger-only rounding only that it exists in the year, since
- * the old stored-row check posted it on the configured account whatever its type.
+ * When the rounded control sides balance, the difference is only the rounding of the ledger rows, and it goes to the
+ * øre difference account (the caller's $difkto, else OreDif box2), as the stored-row check did before MB-80, in any
+ * currency; a foreign-currency invoice without a usable øre account uses its currency difference account instead.
+ * When the rounded control sides differ, a foreign-currency invoice needs its currency difference account (VK box3;
+ * blank or 0 counts as missing), as the old currency difference posting did, and a base-currency invoice the øre
+ * account. Every account is checked in kontoplan before it is returned: the currency account as the old currency
+ * difference posting checked it; the øre account for a control difference as the old øre difference posting did
+ * (kontotype D), and for a ledger-only rounding only that it exists in the year, since the old stored-row check
+ * posted it on the configured account whatever its type.
  *
  * @param string $valuta The invoice currency.
  * @param float $sideDifference forkontrolPosteringsdifference()'s 'sideDifference'.
@@ -2620,15 +2633,18 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 {
 	global $baseCurrency, $difkto, $regnaar;
 
+	$currencyAccount = 0;
+	$currencyUsable = false;
 	if ($valuta != $baseCurrency) {
 		$qtxt = "select box3 from grupper where art='VK' and box1='" . db_escape_string($valuta) . "'";
-		$account = (int)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'box3', 0);
-		$qtxt = "select id from kontoplan where kontonr='$account' and regnskabsaar='" . (int)$regnaar . "'";
-		if ($account && db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-			return array('account' => (string)$account, 'error' => NULL);
-		}
+		$currencyAccount = (int)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'box3', 0);
+		$qtxt = "select id from kontoplan where kontonr='$currencyAccount' and regnskabsaar='" . (int)$regnaar . "'";
+		$currencyUsable = ($currencyAccount && db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)));
 		if ($sideDifference) {
-			return array('account' => NULL, 'error' => "Kontonr $account (kursdiff) eksisterer ikke");
+			if ($currencyUsable) {
+				return array('account' => (string)$currencyAccount, 'error' => NULL);
+			}
+			return array('account' => NULL, 'error' => "Kontonr $currencyAccount (kursdiff) eksisterer ikke");
 		}
 	}
 	$missing = 'Manglende kontonummer til &oslash;redifferencer - Se indstillinger -> diverse -> &oslash;rediff';
@@ -2648,13 +2664,18 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 	if ($account && db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		return array('account' => $account, 'error' => NULL);
 	}
+	if ($currencyUsable) {
+		# a foreign-currency ledger-only rounding without a usable øre account
+		return array('account' => (string)$currencyAccount, 'error' => NULL);
+	}
 	return array('account' => NULL, 'error' => $missing);
 }
 /**
  * Finds the VAT account of every VAT row bogfor_nu() will post from the pre-flight's groups, before anything is
  * written: the line's own VAT account, else its revenue account's (findAccountVat()), as the posting loop does.
  * The found account is stored in the group and in 'foundVatAccounts' (per revenue account), so the posting uses the
- * same one and does not look it up again after its first rows.
+ * same one and does not look it up again after its first rows. Every VAT account, stored on the line or found,
+ * must exist in kontoplan for the year being posted.
  *
  * @param array $postingControl forkontrolPosteringsdifference()'s result, updated in place.
  * @param int|string $id The order id(s), for the message.
@@ -2662,7 +2683,10 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
  */
 function forkontrolVatAccounts(array &$postingControl, $id)
 {
+	global $regnaar;
+
 	$postingControl['foundVatAccounts'] = array();
+	$checkedVatAccounts = array();
 	foreach ($postingControl['postingLines']['groups'] as $t => $projects) {
 		foreach ($projects as $p => $groups) {
 			foreach ($groups as $y => $group) {
@@ -2670,19 +2694,31 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 					continue;
 				}
 				$postedVat = ($t == 1 && $postingControl['vatAllocations'] !== null) ? $postingControl['vatAllocations'][$p][$y] : null;
-				if (!(($postedVat !== null) ? $postedVat != 0 : $group['linjemoms']) || $group['vat_account']) {
+				if (!(($postedVat !== null) ? $postedVat != 0 : $group['linjemoms'])) {
 					continue;
 				}
-				$account = (string)$group['bogf_konto'];
-				if (!isset($postingControl['foundVatAccounts'][$account])) {
-					include_once(__DIR__ . '/stdFunc/findAccountVat.php');
-					$vatAccount = (int)findAccountVat($account);
-					if (!$vatAccount) {
-						return "Kontroller moms & momsopsætning: kontonr $group[bogf_konto] har ingen momskode, men ordre $id har en linje med moms";
+				if (!$group['vat_account']) {
+					$account = (string)$group['bogf_konto'];
+					if (!isset($postingControl['foundVatAccounts'][$account])) {
+						include_once(__DIR__ . '/stdFunc/findAccountVat.php');
+						$vatAccount = (int)findAccountVat($account);
+						if (!$vatAccount) {
+							return "Kontroller moms & momsopsætning: kontonr $group[bogf_konto] har ingen momskode, men ordre $id har en linje med moms";
+						}
+						$postingControl['foundVatAccounts'][$account] = $vatAccount;
 					}
-					$postingControl['foundVatAccounts'][$account] = $vatAccount;
+					$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'] = $postingControl['foundVatAccounts'][$account];
 				}
-				$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'] = $postingControl['foundVatAccounts'][$account];
+				# MB-80 (CodeRabbit): the VAT row goes on an account of this year's kontoplan, also when the line
+				# keeps a VAT account stored earlier
+				$vatAccount = (int)$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'];
+				if (!isset($checkedVatAccounts[$vatAccount])) {
+					$qtxt = "select id from kontoplan where kontonr = '$vatAccount' and regnskabsaar = '" . (int)$regnaar . "'";
+					if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+						return "Kontroller moms & momsopsætning: momskonto $vatAccount findes ikke i kontoplanen for regnskabsaar " . (int)$regnaar . " (ordre $id)";
+					}
+					$checkedVatAccounts[$vatAccount] = true;
+				}
 			}
 		}
 	}
@@ -2790,6 +2826,7 @@ function bogfor_nu($id, $kilde) {
 	}
 	$x = 0;
 	$moms = 0;
+	$headerVat = 0; # MB-80: ordrer.moms whatever the header VAT rate, for the foreign-currency VAT allocation
 	$sum = 0;
 	$modtaget = 0;
 	$modtaget2 = 0;
@@ -2817,7 +2854,7 @@ function bogfor_nu($id, $kilde) {
 		$kred_ord_id = $r['kred_ord_id'];
 		if (!$valuta)
 			$valuta = $baseCurrency;
-		$projekt[0] = $r['projekt'];
+		$projekt[0] = salesPostingSqlText($r['projekt']); # MB-80: only used in SQL literals
 		$betalingsbet = $r['betalingsbet'];
 		$betalingsdage = (int)$r['betalingsdage'];
 		$betalt = (float)$r['betalt'];
@@ -2878,6 +2915,7 @@ function bogfor_nu($id, $kilde) {
 			$kasse = 0;
 		if ($momssats)
 			$moms += $r['moms'] * 1;
+		$headerVat += (float)$r['moms'];
 		$sum += $r['sum'] + $r['moms'];
 		$ordreantal = $x;
 		$forfaldsdate = usdate(forfaldsdag($r['fakturadate'], $betalingsbet, $betalingsdage));
@@ -2915,8 +2953,9 @@ function bogfor_nu($id, $kilde) {
 		$kontonr = NULL;
 	}
 	# 20260824 Sawaneh JOB-056 ->
-	$postingControl = ($art != 'PO') ? forkontrolPosteringsdifference($id, $sum, $valutakurs, $moms) : NULL;
-	if ($art != 'PO' && ($balancediff = forkontrolPosteringsbalance($id, $sum, $valuta, $valutakurs, $moms, $postingControl))) {
+	# MB-80 (review): the allocation gets ordrer.moms also when the header VAT rate is 0 (a free-text line with VAT)
+	$postingControl = ($art != 'PO') ? forkontrolPosteringsdifference($id, $sum, $valutakurs, $headerVat, $valuta) : NULL;
+	if ($art != 'PO' && ($balancediff = forkontrolPosteringsbalance($id, $sum, $valuta, $valutakurs, $headerVat, $postingControl))) {
 		$svar = "Bogf&oslash;ring afbrudt: ordren balancerer ikke (difference " . dkdecimal($balancediff, 2) . " $baseCurrency). ";
 		$svar .= "Ordrens moms stemmer ikke med ordrelinjernes momssatser - &aring;bn ordren, kontroller konto og momssats p&aring; linjerne og gem den igen f&oslash;r bogf&oslash;ring.";
 		$message = $db . " | Bogfoering blokeret foer postering: ordre_id=$id, diff=$balancediff | " . __FILE__ . " linje " . __LINE__ . " | " . $brugernavn . " " . date("Y-m-d H:i:s");
@@ -2934,20 +2973,16 @@ function bogfor_nu($id, $kilde) {
 			return ($differenceAccount['error']);
 		}
 	}
-	# MB-80 (CodeRabbit): every VAT row's account is found before anything is written, so an order with VAT on an
-	# account without a VAT code is refused here and not after its first rows (a net-0 group now posts its VAT too).
-	# The plan the posting uses is checked in place (Codex round 14). A POS sale or day-end batch has no pre-flight plan,
-	# so the same groups are read for the check only; the POS posting loop reads its groups itself as before and takes
-	# the accounts found here ($foundVatAccounts), so no account is looked up after the first row (MB-80 review)
-	if ($postingControl !== NULL) {
-		$vatAccountError = forkontrolVatAccounts($postingControl, $id);
-		$foundVatAccounts = $postingControl['foundVatAccounts'];
-	} else {
-		$vatAccountPlan = forkontrolPosteringsdifference($id, $sum, $valutakurs, $moms);
-		$vatAccountPlan['vatAllocations'] = NULL;
-		$vatAccountError = forkontrolVatAccounts($vatAccountPlan, $id);
-		$foundVatAccounts = $vatAccountPlan['foundVatAccounts'];
+	# MB-80 (CodeRabbit): every VAT row's account is found and checked before anything is written, so an order with VAT
+	# on an account without a VAT code, or on a VAT account missing from this year's kontoplan, is refused here and not
+	# after its first rows (a net-0 group now posts its VAT too). The checked plan is the one posted (Codex round 14).
+	# A POS sale or day-end batch has no pre-flight decision, but it gets a plan read the same way, without VAT
+	# allocation, and posts exactly the groups checked in it; its lines are not read again (MB-80 review)
+	if ($postingControl === NULL) {
+		$postingControl = forkontrolPosteringsdifference($id, $sum, $valutakurs, $headerVat, $valuta);
+		$postingControl['vatAllocations'] = NULL;
 	}
+	$vatAccountError = forkontrolVatAccounts($postingControl, $id);
 	if ($vatAccountError) {
 		return ($vatAccountError);
 	}
@@ -3262,7 +3297,7 @@ function bogfor_nu($id, $kilde) {
 	$q = db_select("select distinct(projekt) from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$p++;
-		$projekt[$p] = trim($r['projekt']);
+		$projekt[$p] = salesPostingSqlText(trim($r['projekt'])); # MB-80: only used in SQL literals
 		($projektliste) ? $projektliste .= "<br>" . $projekt[$p] : $projektliste = $projekt[$p];
 	}
 	($p) ? $projektantal = $p : $projektantal = 1;
@@ -3271,18 +3306,13 @@ function bogfor_nu($id, $kilde) {
 	}
 	# 20261125 MB-80: lines are grouped per revenue account AND VAT account (includes/salesPostingVat.php, shared with
 	# forkontrolPosteringsbalance()). Before, a line on an account already seen with another VAT account was dropped.
-	# Outside POS the groups, projects and foreign-currency VAT (rounded to øre in the invoice currency before it is
-	# converted) are exactly those the pre-flight checked; they are not read again.
-	if ($postingControl !== NULL) {
-		$postingLines = $postingControl['postingLines'];
-		$vatAllocations = $postingControl['vatAllocations'];
-		$projektantal = count($postingControl['projects']);
-		foreach ($postingControl['projects'] as $p => $project) {
-			$projekt[$p] = $project;
-		}
-	} else {
-		$postingLines = salesPostingLoadGroups($tmp, $projekt, $projektantal);
-		$vatAllocations = null;
+	# The groups, projects and foreign-currency VAT (rounded to øre in the invoice currency before it is converted)
+	# are exactly those checked before the first row, POS included; the lines are not read again.
+	$postingLines = $postingControl['postingLines'];
+	$vatAllocations = $postingControl['vatAllocations'];
+	$projektantal = count($postingControl['projects']);
+	foreach ($postingControl['projects'] as $p => $project) {
+		$projekt[$p] = salesPostingSqlText($project); # MB-80 (CodeRabbit): a project code with an apostrophe
 	}
 	if ($valutakurs && $valutakurs != 100) {
 		$maxdif = $maxdif + 2 * $postingLines['lines']; #Og yderligere 2 pr ordrelinje.
@@ -3348,9 +3378,6 @@ function bogfor_nu($id, $kilde) {
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
 					if (($postedVat[$y] !== null) ? $postedVat[$y] != 0 : $linjemoms[$y]) {
-						if (!$vat_account[$y] && isset($foundVatAccounts[(string)$bogf_konto[$y]])) {
-							$vat_account[$y] = $foundVatAccounts[(string)$bogf_konto[$y]]; # MB-80: found before the first row
-						}
 						if (!$vat_account[$y]) {
 							include_once(__DIR__ . '/stdFunc/findAccountVat.php');
 							$vat_account[$y] = findAccountVat($bogf_konto[$y]);

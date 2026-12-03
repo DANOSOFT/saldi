@@ -13,6 +13,7 @@
 // 20261130 CL/MMR MB-80 (Codex round 11): lines billed at 0% or priced 0 do not widen the tolerance.
 // 20261130 CL/MMR MB-80 (Codex round 12): nor do lines with a zero VAT rate read as '0.000'.
 // 20261201 CL/MMR MB-80 (review): an allocation that could only take a share across zero is declined (null).
+// 20261203 CL/MMR MB-80 (review): no øre is allocated to a VAT account whose groups net to 0; salesPostingSqlText() on MySQL/MariaDB.
 
 declare(strict_types=1);
 
@@ -266,6 +267,59 @@ final class salesPostingVat extends TestCase
         self::assertSame(1, $groups[1]['vatLines'], 'a zero rate read as 0.000 carries no VAT');
         self::assertEqualsWithDelta(25, $groups[1]['linjemoms'], 0.000001);
         self::assertNull(salesPostingVatAllocations([1 => $groups], 25.25, 745));
+    }
+
+    /**
+     * Review (Hugin): a VAT account whose groups net to 0 (25.00 on 1010 and -25.00 on 1200, both on 7680) takes no
+     * øre. The invoice VAT of 0.02 EUR against 0.006 on 7700 goes to 7700 only; before, the 7680 bucket (remainder 0)
+     * beat 7700 (remainder -0.4) and got a phantom 0.01.
+     */
+    public function testAnOreIsNeverAllocatedToAnAmountOfZero(): void
+    {
+        self::assertEqualsWithDelta(['a' => 0.0, 'b' => 0.02], salesPostingAllocateCents(['a' => 0.0, 'b' => 0.006], 0.02), 0.000001);
+        self::assertEqualsWithDelta(['a' => 0.0, 'b' => -0.02], salesPostingAllocateCents(['a' => 0.0, 'b' => -0.006], -0.02), 0.000001);
+        self::assertNull(salesPostingAllocateCents(['a' => 0.0], 0.01), 'only the amount of 0 could take the øre');
+
+        $groups = salesPostingGroupLines([
+            self::line(1010, 7680, 100),
+            self::line(1200, 7680, -100),
+            self::line(1100, 7700, 0.06, 10),
+        ]);
+        self::assertSame(3, array_sum(array_column($groups, 'vatLines')));
+        self::assertEqualsWithDelta([1 => [1 => 186.25, 2 => -186.25, 3 => 0.15]], salesPostingVatAllocations([1 => $groups], 0.02, 745), 0.000001);
+    }
+
+    /**
+     * Review (Hugin): salesPostingSqlText() on MySQL/MariaDB, for $db_type 'mysqli' and 'mysql' (db_connect() opens a
+     * mysqli connection for both). The server reads the text with its bytes unchanged (a latin1 'Å1' too), with quotes
+     * and backslashes escaped and a NUL dropped. Needs a MySQL/MariaDB server: CI has none, so this test is on the
+     * skip allowlist in tools/ci/check-skips.php and runs where SALDI_TEST_MYSQL_SOCKET is set.
+     */
+    public function testSqlTextOnMysqlKeepsTheBytesAndEscapesQuotes(): void
+    {
+        $socket = getenv('SALDI_TEST_MYSQL_SOCKET');
+        if (!extension_loaded('mysqli') || $socket === false || $socket === '') {
+            self::markTestSkipped('needs the mysqli extension and SALDI_TEST_MYSQL_SOCKET (a MySQL/MariaDB test server)');
+        }
+        $user = getenv('SALDI_TEST_MYSQL_USER') ?: 'root';
+        $password = getenv('SALDI_TEST_MYSQL_PASS') ?: '';
+        $db = new mysqli('localhost', $user, $password, '', 0, $socket);
+        $saved = [$GLOBALS['connection'] ?? null, $GLOBALS['db_type'] ?? null];
+        try {
+            $GLOBALS['connection'] = $db;
+            foreach (['mysqli', 'mysql'] as $type) {
+                $GLOBALS['db_type'] = $type;
+                foreach (['utf8mb4' => "O'Brien \\ \"\u{00C5}\"", 'latin1' => "\xC5" . "1 O'Brien"] as $charset => $text) {
+                    self::assertTrue($db->set_charset($charset));
+                    $result = $db->query("SELECT HEX('" . salesPostingSqlText($text . "\0") . "') AS h");
+                    self::assertNotFalse($result, "$type, $charset: " . $db->error);
+                    self::assertSame(strtoupper(bin2hex($text)), $result->fetch_assoc()['h'], "$type, $charset");
+                }
+            }
+        } finally {
+            [$GLOBALS['connection'], $GLOBALS['db_type']] = $saved;
+            $db->close();
+        }
     }
 
     public function testAllocateCentsKeepsTheTotal(): void

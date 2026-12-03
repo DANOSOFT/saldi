@@ -40,6 +40,7 @@
 // 20261125 CL/MMR MB-80 (Codex round 4): 'direct' scenario, bogfor_nu() without a caller transaction.
 // 20261130 CL/MMR MB-80 (CodeRabbit): 'preflight' takes a blank currency as the base currency and judges the plan it returns.
 // 20261201 CL/MMR MB-80 (Saul/CodeRabbit): 'pos-direct' scenario, a POS posting without a caller transaction.
+// 20261203 CL/MMR MB-80 (review): 'preflight' passes the order's currency, which now decides the VAT allocation.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_order_invoice.php <invoice|reinvoice|preflight|direct|pos-direct> <ordre_id> <tenant_db>\n");
@@ -82,9 +83,9 @@ if ($scenario === 'invoice') {
     }
 } elseif ($scenario === 'preflight') {
     $r = db_fetch_array(db_select("select sum, moms, valuta, valutakurs from ordrer where id = '$ordreId'", __FILE__ . " linje " . __LINE__));
-    $out['preflight'] = forkontrolPosteringsdifference($ordreId, $r['sum'] + $r['moms'], $r['valutakurs'], $r['moms']);
-    # bogfor_nu() posts a blank currency as the base currency; the verdict is on the plan returned above
+    # bogfor_nu() posts a blank currency as the base currency; the verdict is on the plan returned below
     $valuta = ($r['valuta'] !== null && $r['valuta'] !== '') ? $r['valuta'] : $baseCurrency;
+    $out['preflight'] = forkontrolPosteringsdifference($ordreId, $r['sum'] + $r['moms'], $r['valutakurs'], $r['moms'], $valuta);
     $out['balance'] = forkontrolPosteringsbalance($ordreId, $r['sum'] + $r['moms'], $valuta, $r['valutakurs'], $r['moms'], $out['preflight']);
 } else {
     ob_end_clean();

@@ -30,6 +30,10 @@
 // 20261130 CL/MMR MB-80 (Codex round 12): nor do 50 fully billed lines at VAT rate 0 (read as '0.000'); the 0.25 difference goes to the currency account.
 // 20261201 CL/MMR MB-80 (Saul/CodeRabbit): a POS sale and a day-end batch with a VAT-only group on an account without a VAT code are refused before any ledger row.
 // 20261201 CL/MMR MB-80 (Codex round 14): the VAT account found before writing is the one posted, also when the setup changes at the first ledger row (direct invoice and POS).
+// 20261203 CL/MMR MB-80 (review): a POS sale posts the groups checked before its first row; a project code with an apostrophe is posted.
+//                 A foreign-currency invoice at rate 100, and one with header VAT rate 0, get the invoice VAT on the VAT account.
+//                 A stored VAT account missing from this year's kontoplan is refused before writing.
+//                 A ledger-only rounding in EUR goes on the øre account as before MB-80; the trigger fixtures must be created and must have run.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -437,8 +441,12 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertPreflightMatchesPosting($id, $rows);
     }
 
-    /** The same in EUR: 745.04 per group against a debtor of 7450.37 leaves 0.03, booked once on the currency account. */
-    public function test_eur_invoice_with_ten_half_cent_revenue_groups_posts_the_rounding_on_the_currency_account(): void
+    /**
+     * The same in EUR: 745.04 per group against a debtor of 7450.37 leaves 0.03 while the control sides balance, so it
+     * is ledger rounding and is booked once on the øre account, as origin/master's stored-row check booked it
+     * (review: not on the currency account).
+     */
+    public function test_eur_invoice_with_ten_half_cent_revenue_groups_posts_the_rounding_on_the_ore_account(): void
     {
         [$id, $accounts] = $this->createTenGroupOrder('EUR', 'DO', 1);
         $rows = $this->invoiceRows($id);
@@ -446,7 +454,7 @@ final class SalesPostingPrecisionTest extends TestCase
         foreach ($accounts as $account) {
             $expected[] = [$account, '0.00', '745.04'];
         }
-        $expected[] = [self::CURRENCY_DIFF, '0.03', '0.00'];
+        $expected[] = [self::ORE_DIFF, '0.03', '0.00'];
         $this->assertSame($expected, $rows);
         $this->assertPreflightMatchesPosting($id, $rows);
     }
@@ -643,14 +651,15 @@ final class SalesPostingPrecisionTest extends TestCase
         return [
             'currency account blank: øre account, as before' => ['', self::ORE_DIFF, self::ORE_DIFF],
             'currency account 0: øre account, as before' => ['0', self::ORE_DIFF, self::ORE_DIFF],
-            'currency account configured' => [self::CURRENCY_DIFF, self::ORE_DIFF, self::CURRENCY_DIFF],
-            'currency account configured, no øre account' => [self::CURRENCY_DIFF, '', self::CURRENCY_DIFF],
+            'currency account configured: øre account, as before' => [self::CURRENCY_DIFF, self::ORE_DIFF, self::ORE_DIFF],
+            'currency account configured, no øre account: currency account' => [self::CURRENCY_DIFF, '', self::CURRENCY_DIFF],
         ];
     }
 
     /**
      * The ledger rows' rounding (745.07 + 745.07 against 1490.15) with balanced control sides: posted in full,
-     * with the 0.01 on the currency account, or on the øre account when there is no usable currency account.
+     * with the 0.01 on the øre account, as origin/master's stored-row check booked it, or on the currency account
+     * when there is no usable øre account (review).
      */
     #[DataProvider('directPostingAccounts')]
     public function test_direct_posting_books_the_rounding_on_a_usable_account(string $currencyAccount, string $oreAccount, string $expectedAccount): void
@@ -722,8 +731,11 @@ final class SalesPostingPrecisionTest extends TestCase
      * Control difference within the limits, posted rows that balance (Codex round 6): no difference row is written,
      * so no difference account is needed, whatever VK box3 says.
      *
-     * @return array<string, array{string, float, array<int, array<string, mixed>>, float, float, string, string, array<int, array{0: string, 1: string, 2: string}>}>
-     *         currency, rate, lines, header net, header VAT, VK box3, OreDif box2, expected rows
+     * The EUR invoice at rate 100 had a control difference while its VAT was not allocated at rate 100; since it is
+     * allocated (CodeRabbit), its control totals balance and its rows are the same.
+     *
+     * @return array<string, array{string, float, array<int, array<string, mixed>>, float, float, string, string, array<int, array{0: string, 1: string, 2: string}>, bool}>
+     *         currency, rate, lines, header net, header VAT, VK box3, OreDif box2, expected rows, control totals differ
      */
     public static function controlDifferenceWithoutRounding(): array
     {
@@ -735,11 +747,11 @@ final class SalesPostingPrecisionTest extends TestCase
         $dkkRows = [[self::DEBTOR, '100.00', '0.00'], [self::REVENUE, '0.00', '50.00'], [self::REVENUE_EXEMPT, '0.00', '50.00']];
         $cases = [];
         foreach (['blank' => '', '0' => '0', 'configured' => self::CURRENCY_DIFF] as $name => $box3) {
-            $cases["EUR 0.169 at 745, box3 $name"] = ['EUR', 745, $eur, 0.17, 0.04, $box3, self::ORE_DIFF, $eurRows];
-            $cases["EUR at rate 100, mixed VAT, box3 $name"] = ['EUR', 100, $rate100, 100.00, 25.00, $box3, self::ORE_DIFF, $rate100Rows];
-            $cases["DKK two groups at 50.004, box3 $name"] = ['DKK', 100, $dkk, 100.00, 0, $box3, self::ORE_DIFF, $dkkRows];
+            $cases["EUR 0.169 at 745, box3 $name"] = ['EUR', 745, $eur, 0.17, 0.04, $box3, self::ORE_DIFF, $eurRows, true];
+            $cases["EUR at rate 100, mixed VAT, box3 $name"] = ['EUR', 100, $rate100, 100.00, 25.00, $box3, self::ORE_DIFF, $rate100Rows, false];
+            $cases["DKK two groups at 50.004, box3 $name"] = ['DKK', 100, $dkk, 100.00, 0, $box3, self::ORE_DIFF, $dkkRows, true];
         }
-        $cases['DKK two groups at 50.004, no øre account'] = ['DKK', 100, $dkk, 100.00, 0, '0', '', $dkkRows];
+        $cases['DKK two groups at 50.004, no øre account'] = ['DKK', 100, $dkk, 100.00, 0, '0', '', $dkkRows, true];
         return $cases;
     }
 
@@ -748,7 +760,7 @@ final class SalesPostingPrecisionTest extends TestCase
      * @param array<int, array{0: string, 1: string, 2: string}> $expectedRows
      */
     #[DataProvider('controlDifferenceWithoutRounding')]
-    public function test_control_difference_with_balanced_rows_posts_without_a_difference_account(string $currency, float $rate, array $lines, float $net, float $vat, string $currencyAccount, string $oreAccount, array $expectedRows): void
+    public function test_control_difference_with_balanced_rows_posts_without_a_difference_account(string $currency, float $rate, array $lines, float $net, float $vat, string $currencyAccount, string $oreAccount, array $expectedRows, bool $controlDiffers): void
     {
         $id = $this->createOrder($currency, 'DO', $lines, $net, $vat);
         CharacterizationEnv::rows(
@@ -763,7 +775,12 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertSame($expectedRows, $result['rows']);
         $preflight = $this->runInvoiceChild('preflight', $id)['preflight'];
         $this->assertEqualsWithDelta(0.0, (float)$preflight['rounding'], 0.001, 'the posted rows balance by themselves');
-        $this->assertGreaterThan(0.0, abs((float)$preflight['difference']) + abs((float)$preflight['sideDifference']), 'the control totals differ');
+        $controlDifference = abs((float)$preflight['difference']) + abs((float)$preflight['sideDifference']);
+        if ($controlDiffers) {
+            $this->assertGreaterThan(0.0, $controlDifference, 'the control totals differ');
+        } else {
+            $this->assertEqualsWithDelta(0.0, $controlDifference, 0.001, 'the control totals balance');
+        }
     }
 
     /**
@@ -1219,9 +1236,33 @@ final class SalesPostingPrecisionTest extends TestCase
     }
 
     /**
-     * Runs $fn while a trigger clears the VAT code of $account at the first ledger row (BEFORE INSERT on
-     * transaktioner), so the VAT setup changes between the check before writing and the posting loop.
-     * The account's VAT code is set to $vatCode first and restored afterwards.
+     * Runs $fn while a trigger runs $statement at every ledger row (BEFORE INSERT on transaktioner), so the setup
+     * changes between the check before writing and the posting loop. The trigger must be created, and it is dropped
+     * afterwards, also when its creation fails half way (CodeRabbit).
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function withStatementAtTheFirstRow(string $statement, callable $fn)
+    {
+        $t = self::$tenant;
+        try {
+            $created = @pg_query($t, "CREATE OR REPLACE FUNCTION mb80_first_row() RETURNS trigger AS $$
+                BEGIN $statement; RETURN NEW; END $$ LANGUAGE plpgsql");
+            $this->assertNotFalse($created, 'trigger function created: ' . pg_last_error($t));
+            $created = @pg_query($t, 'CREATE TRIGGER mb80_first_row BEFORE INSERT ON transaktioner FOR EACH ROW EXECUTE FUNCTION mb80_first_row()');
+            $this->assertNotFalse($created, 'trigger created: ' . pg_last_error($t));
+            return $fn();
+        } finally {
+            pg_query($t, 'DROP TRIGGER IF EXISTS mb80_first_row ON transaktioner');
+            pg_query($t, 'DROP FUNCTION IF EXISTS mb80_first_row()');
+        }
+    }
+
+    /**
+     * Runs $fn while a trigger clears the VAT code of $account at the first ledger row. The account's VAT code is set
+     * to $vatCode first; after $fn the code must be blank (the trigger ran), and it is restored in any case.
      *
      * @template T
      * @param callable(): T $fn
@@ -1232,15 +1273,13 @@ final class SalesPostingPrecisionTest extends TestCase
         $t = self::$tenant;
         $before = CharacterizationEnv::one($t, 'SELECT moms FROM kontoplan WHERE kontonr = $1 AND regnskabsaar = $2', [$account, self::$regnaar]);
         $this->assertIsArray($before);
-        CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$vatCode, $account, self::$regnaar]);
-        pg_query($t, "CREATE OR REPLACE FUNCTION mb80_clear_vat_code() RETURNS trigger AS $$
-            BEGIN UPDATE kontoplan SET moms = '' WHERE kontonr = " . (int)$account . "; RETURN NEW; END $$ LANGUAGE plpgsql");
-        pg_query($t, 'CREATE TRIGGER mb80_clear_vat_code BEFORE INSERT ON transaktioner FOR EACH ROW EXECUTE FUNCTION mb80_clear_vat_code()');
         try {
-            return $fn();
+            CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$vatCode, $account, self::$regnaar]);
+            $result = $this->withStatementAtTheFirstRow("UPDATE kontoplan SET moms = '' WHERE kontonr = " . (int)$account, $fn);
+            $after = CharacterizationEnv::one($t, 'SELECT moms FROM kontoplan WHERE kontonr = $1 AND regnskabsaar = $2', [$account, self::$regnaar]);
+            $this->assertSame('', trim((string)$after['moms']), 'the trigger cleared the VAT code during the posting');
+            return $result;
         } finally {
-            pg_query($t, 'DROP TRIGGER IF EXISTS mb80_clear_vat_code ON transaktioner');
-            pg_query($t, 'DROP FUNCTION IF EXISTS mb80_clear_vat_code()');
             CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$before['moms'], $account, self::$regnaar]);
         }
     }
@@ -1287,5 +1326,144 @@ final class SalesPostingPrecisionTest extends TestCase
             [['58200', '125.00', '0.00'], [self::REVENUE, '0.00', '100.00'], [(string)self::VAT25, '0.00', '25.00']],
             array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit']], $rows)
         );
+    }
+
+    /**
+     * Review (CodeRabbit r4750908792, Hugin): a POS sale or day-end batch posts the groups checked before its first
+     * row; its lines are not read again. A trigger moves the sale's line (no VAT account) to 1050, which has no VAT
+     * code, at the first ledger row: the posting still books the checked 1010 / 7680. When the POS loop read the lines
+     * again, it found 1050 and refused after the till's cash row.
+     */
+    public function test_pos_posting_posts_the_groups_checked_before_its_first_row(): void
+    {
+        $id = $this->createPosSale([self::line(self::REVENUE, 0, 25, 100)], 100, 25);
+        $result = $this->withStatementAtTheFirstRow(
+            'UPDATE ordrelinjer SET bogf_konto = ' . (int)self::REVENUE_EXEMPT . " WHERE ordre_id = $id",
+            fn() => $this->postPosDirectly((string)$id)
+        );
+        $line = CharacterizationEnv::one(self::$tenant, 'SELECT bogf_konto FROM ordrelinjer WHERE ordre_id = $1', [$id]);
+        $this->assertSame(self::REVENUE_EXEMPT, (string)$line['bogf_konto'], 'the trigger moved the line during the posting');
+        $this->assertSame('OK', (string)$result['out']['bogfor']);
+        $this->assertSame(['4'], $result['status']);
+        $this->assertSame(
+            [['58200', '125.00', '0.00'], [self::REVENUE, '0.00', '100.00'], [(string)self::VAT25, '0.00', '25.00']],
+            $this->ledgerRows($id)
+        );
+    }
+
+    /** @return array<int, array{0: string, 1: string, 2: string}> The order's ledger rows [kontonr, debet, kredit] in posting order. */
+    private function ledgerRows(int $orderId): array
+    {
+        return array_map(
+            static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit']],
+            CharacterizationEnv::rows(
+                self::$tenant,
+                "SELECT kontonr, to_char(debet, 'FM999999990.00') AS debet, to_char(kredit, 'FM999999990.00') AS kredit
+                 FROM transaktioner WHERE ordre_id = $1 ORDER BY id",
+                [$orderId]
+            )
+        );
+    }
+
+    /** Makes an order ready to post directly: delivered, status 2, with an invoice number and the given rate. */
+    private function deliver(int $orderId, float $rate): void
+    {
+        CharacterizationEnv::rows(
+            self::$tenant,
+            "UPDATE ordrer SET status = 2, valutakurs = $2, fakturadate = ordredate, fakturanr = (90000 + id)::text WHERE id = $1",
+            [$orderId, $rate]
+        );
+        CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrelinjer SET leveret = antal, leveres = 0 WHERE ordre_id = $1', [$orderId]);
+    }
+
+    /**
+     * Review (CodeRabbit r4750908805): a project code with an apostrophe is posted. The line lookup already escaped it;
+     * the debtor, revenue and VAT rows and the open item now do too (before, the first insert was cut off at the
+     * apostrophe).
+     */
+    public function test_project_code_with_an_apostrophe_is_posted(): void
+    {
+        $project = "O'Brien";
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, self::VAT25, 25, 100, 1, ['projekt' => $project])], 100, 25);
+        $this->deliver($id, 100);
+        // the project list comes from item lines (vare_id > 0)
+        CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrelinjer SET vare_id = 1 WHERE ordre_id = $1', [$id]);
+        CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrer SET projekt = $2 WHERE id = $1', [$id, $project]);
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(1, $result['openItems']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '125.00', '0.00'],
+            [self::REVENUE, '0.00', '100.00'],
+            [(string)self::VAT25, '0.00', '25.00']
+        ), $result['rows']);
+        $projects = CharacterizationEnv::rows(self::$tenant, 'SELECT projekt FROM transaktioner WHERE ordre_id = $1 ORDER BY id', [$id]);
+        $this->assertSame([$project, $project, $project], array_column($projects, 'projekt'));
+        $openItem = CharacterizationEnv::one(self::$tenant, 'SELECT projekt FROM openpost WHERE refnr = $1', [$id]);
+        $this->assertSame($project, $openItem['projekt']);
+    }
+
+    /**
+     * Review (CodeRabbit r4756395220): a foreign-currency invoice stored at rate 100 gets its VAT allocated too.
+     * Two EUR lines of 0.012 at 25% on 1010 and 1200, both on 7680: 0.003 VAT each posts 0.00, the invoice VAT is
+     * 0.01. Allocated, the 0.01 goes on 7680 and the rows balance; before, it went on a difference account.
+     */
+    public function test_eur_invoice_at_rate_100_posts_the_invoice_vat_on_the_vat_account(): void
+    {
+        $id = $this->createOrder('EUR', 'DO', [
+            self::line(self::REVENUE, self::VAT25, 25, 0.012),
+            self::line(self::REVENUE_ABROAD, self::VAT25, 25, 0.012),
+        ], 0.02, 0.01);
+        $this->deliver($id, 100);
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '0.03', '0.00'],
+            [self::REVENUE, '0.00', '0.01'],
+            [(string)self::VAT25, '0.00', '0.01'],
+            [self::REVENUE_ABROAD, '0.00', '0.01']
+        ), $result['rows']);
+    }
+
+    /**
+     * Review (Hugin): the header VAT rate is 0 but a free-text line carries VAT (0.02 EUR at 25% on 1010/7680, invoice
+     * VAT 0.01, rate 745). The allocation takes ordrer.moms whatever the header rate, so the 0.07 goes on 7680; before,
+     * it was allocated against 0 and the 0.07 went on the currency difference account.
+     */
+    public function test_eur_invoice_with_header_vat_rate_0_posts_its_line_vat_on_the_vat_account(): void
+    {
+        $id = $this->createOrder('EUR', 'DO', [self::line(self::REVENUE, self::VAT25, 25, 0.02)], 0.02, 0.01);
+        $this->deliver($id, 745);
+        CharacterizationEnv::rows(self::$tenant, 'UPDATE ordrer SET momssats = 0 WHERE id = $1', [$id]);
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '0.22', '0.00'],
+            [self::REVENUE, '0.00', '0.15'],
+            [(string)self::VAT25, '0.00', '0.07']
+        ), $result['rows']);
+    }
+
+    /**
+     * Review (CodeRabbit r4756395229): a line whose stored VAT account is not in this year's kontoplan (99990) is refused
+     * before anything is written; before, the VAT row was posted on that account.
+     */
+    public function test_stored_vat_account_missing_from_this_years_kontoplan_is_refused_before_writing(): void
+    {
+        $missing = 99990;
+        $this->assertFalse(CharacterizationEnv::one(self::$tenant, 'SELECT id FROM kontoplan WHERE kontonr = $1 AND regnskabsaar = $2', [$missing, self::$regnaar]) ?: false);
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, $missing, 25, 100)], 100, 25);
+        $this->deliver($id, 100);
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame(
+            "Kontroller moms & momsopsætning: momskonto $missing findes ikke i kontoplanen for regnskabsaar " . self::$regnaar . " (ordre $id)",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
     }
 }
