@@ -18,6 +18,7 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 // History:
 // 20261203 CL/MMR SST-1071 created.
 // 20261203 CL/MMR SST-1071 Codex round 1: the period lines are lifted from the page and run for padded and unpadded months.
+// 20261203 CL/MMR SST-1071 Codex round 2: a malformed period is refused before any query.
 
 final class ListeangivelsePeriodTest extends TestCase
 {
@@ -70,23 +71,32 @@ final class ListeangivelsePeriodTest extends TestCase
     }
 
     /**
-     * The page's own period lines, from the explode of listeperiode to the short end date, run for one input.
+     * The page's own period lines, run for one input: the validity check, then (for a valid period) the lines from
+     * reading the month and year to the short end date.
      *
-     * @return array{start: string, end: string, short: string}
+     * @return array{ok: bool, start?: string, end?: string, short?: string}
      */
     private static function period(string $listeperiode): array
     {
         $code = self::code();
-        $from = strpos($code, 'list($liste_md, $liste_aar) = explode(".", $listeperiode);');
+        $checkFrom = strpos($code, '$periode_ok =');
+        $checkTo = strpos($code, "\n", (int)$checkFrom);
+        $from = strpos($code, '$liste_md = (int)$periode_del[1];');
         $to = strpos($code, "\n", (int)strpos($code, '$liste_slutdato_yymmdd='));
+        self::assertNotFalse($checkFrom);
         self::assertNotFalse($from);
         self::assertNotFalse($to);
+        $check = substr($code, $checkFrom, $checkTo - $checkFrom);
         $lines = substr($code, $from, $to - $from);
-        $run = static function (string $listeperiode, string $lines): array {
+        $run = static function (string $listeperiode, string $check, string $lines): array {
+            eval($check);
+            if (!$periode_ok) {
+                return ['ok' => false];
+            }
             eval($lines);
-            return ['start' => $liste_startdato, 'end' => $liste_slutdato, 'short' => $liste_slutdato_yymmdd];
+            return ['ok' => true, 'start' => $liste_startdato, 'end' => $liste_slutdato, 'short' => $liste_slutdato_yymmdd];
         };
-        return $run($listeperiode, $lines);
+        return $run($listeperiode, $check, $lines);
     }
 
     /**
@@ -108,8 +118,42 @@ final class ListeangivelsePeriodTest extends TestCase
     public function testThePeriodIsTheChosenMonth(string $input, string $start, string $end, string $short): void
     {
         $period = self::period($input);
+        self::assertTrue($period['ok'], $input);
         self::assertSame($start, $period['start'], $input);
         self::assertSame($end, $period['end'], $input);
         self::assertSame($short, $period['short'], $input);
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function invalidPeriods(): array
+    {
+        return [
+            'letter in the month' => ['2x.2028'],
+            'letter after the year' => ['2.2028x'],
+            'month 0' => ['0.2028'],
+            'month 25' => ['25.2028'],
+            'two-digit year' => ['2.28'],
+            'empty' => [''],
+            'dash instead of dot' => ['12-2026'],
+            'trailing newline' => ["2.2028\n"],
+        ];
+    }
+
+    #[DataProvider('invalidPeriods')]
+    public function testAMalformedPeriodIsRefused(string $input): void
+    {
+        self::assertFalse(self::period($input)['ok'], var_export($input, true));
+    }
+
+    public function testTheRefusalComesBeforeAnyQuery(): void
+    {
+        $code = self::code();
+        $refusal = strpos($code, 'Ugyldig periode');
+        $firstQuery = strpos($code, "select id, cvrnr from adresser where art = 'D'");
+        self::assertNotFalse($refusal);
+        self::assertNotFalse($firstQuery);
+        self::assertLessThan($firstQuery, $refusal);
     }
 }

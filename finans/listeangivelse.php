@@ -36,6 +36,7 @@
 //                 They still used $kvartal_slutdato and $kvartal_slutdato_yymmdd from the quarterly version (20140729), so both were empty.
 //                 $linjebg and $listehtml start empty before the debtor loop.
 //                 The month is read as a number and written with two digits once, so «02.2028» no longer becomes «002».
+//                 A period that is not month.year (one or two digits, then four) shows «Ugyldig periode» before any query or file.
 
 @session_start();
 $s_id=session_id();
@@ -97,9 +98,16 @@ if ($_POST){ # 20140729 Start afsnit 1
 	exit;
 }
 
-list($liste_md, $liste_aar) = explode(".", $listeperiode);
-$liste_md = (int)$liste_md;
-$liste_aar = (int)$liste_aar;
+// A period is month.year: one or two digits for the month (13-24 roll into the next year) and four for the year
+$periode_ok = is_string($listeperiode) && preg_match('/^(\d{1,2})\.(\d{4})\z/', $listeperiode, $periode_del) && (int)$periode_del[1] >= 1 && (int)$periode_del[1] <= 24;
+if (!$periode_ok) {
+	$bodyhtml.="\n<h1>Ugyldig periode</h1>\n<p>Perioden skal skrives som m&aring;ned.&aring;r, fx 12.2026. Klik p&aring; linket Tilbage og v&aelig;lg en periode.</p>\n\n";
+	$tophtml = listetopmenu("Listeangivelse");
+	print $tophtml.$bodyhtml.$bottomhtml;
+	exit;
+}
+$liste_md = (int)$periode_del[1];
+$liste_aar = (int)$periode_del[2];
 
 if ( $liste_md > 12 ) {
 	$liste_md=$liste_md-12;
