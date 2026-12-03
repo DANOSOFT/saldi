@@ -542,7 +542,7 @@ function vis_optalling($lager, $vnr, $gentael)
 				$opt += $optalt[$x];
 			}
 			#				$y++;
-#			}
+			#}
 			$kostsum = $kostpris[$x] * $sum;
 			$lagervalue += $kostsum;
 			if ($vare_id[$x] != $vare_id[$x + 1]) {
@@ -673,7 +673,7 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 	$tidspkt = date('YmdHis');
 
 	#xit;	
-#	$bogfor=1;
+	#$bogfor=1;
 	$x = 0;
 	$q = db_select("select * from grupper where box8='on' and art='VG' and fiscal_year = '$regnaar' order by kodenr", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
@@ -681,10 +681,10 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 		$lagertraek[$x] = $r['box2'];
 		$lagerregulering[$x] = $r['box5'];
 		#		if ($lagertraek[$x] && !$lagerregulering[$x]) {
-#			echo "konto for lagerregulering ikke sat for varegruppe $gruppe[$x]<br>";
-#			$bogfor=0;
-#			return ("konto for lagerregulering ikke sat for varegruppe $gruppe[$x]");
-#		}
+			#echo "konto for lagerregulering ikke sat for varegruppe $gruppe[$x]<br>";
+			#$bogfor=0;
+			#return ("konto for lagerregulering ikke sat for varegruppe $gruppe[$x]");
+		#}
 		$x++;
 	}
 	$y = 0;
@@ -806,11 +806,13 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 		}
 		for ($v = 0; $v < count($vare_id); $v++) {
 			$id = $vare_id[$v];
-			if ($variant_id[$v])
+			if ($variant_id[$v]) {
 				$id .= "." . $variant_id[$v];
+			}
 			$kostdiff = 0;
-			if (!isset($reg_diff[$id]))
+			if (!isset($reg_diff[$id])) {
 				$reg_diff[$id] = 0;
+			}
 			if (!$reg_diff[$id]) {
 				$qtxt = "select sum(antal) as beholdning from batch_kob where vare_id='$vare_id[$v]' and variant_id='$variant_id[$v]' and lager = '$lager' and kobsdate <= '$transdate'";
 				$r2 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
@@ -843,11 +845,11 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 				} elseif ($nulstil_ej_optalt && $gl_beholdning[$id]) {
 					$bgcolor = "#ff0000";
 					#						$qtxt="select sum(antal) as antal from batch_kob where vare_id='$id' and kobsdate > '$transdate' and lager='$lager'";
-#						$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-#						$gl_beholdning[$id]=$gl_beholdning[$id]-$r2['antal']*1;
-#						$qtxt="select sum(antal) as antal from batch_salg where vare_id='$id' and salgsdate > '$transdate' and lager='$lager'";
-#						$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-#						$gl_beholdning[$id]=$gl_beholdning[$id]+$r2['antal']*1;
+						#$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+						#$gl_beholdning[$id]=$gl_beholdning[$id]-$r2['antal']*1;
+						#$qtxt="select sum(antal) as antal from batch_salg where vare_id='$id' and salgsdate > '$transdate' and lager='$lager'";
+						#$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+						#$gl_beholdning[$id]=$gl_beholdning[$id]+$r2['antal']*1;
 					$gl_kostsum = $gl_beholdning[$id] * $kostpris[$v];
 					$ny_kostsum = 0;
 					$ny_beholdning[$id] = 0;
@@ -857,7 +859,7 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 					if ($bogfor > 1) {
 						db_modify("insert into regulering (vare_id,variant_id,optalt,beholdning,bogfort,tidspkt,lager) values ('$vare_id[$v]','$variant_id[$v]','0','$gl_beholdning[$id]','1','$tidspkt','$lager')", __FILE__ . " linje " . __LINE__);
 						#						} else {
-#							cho "<tr><td colspan=6>insert into regulering (vare_id,optalt,beholdning,bogfort,tidspkt) values ('$id','0','$gl_beholdning[$id]','1','$tidspkt')</td></tr>";
+							#cho "<tr><td colspan=6>insert into regulering (vare_id,optalt,beholdning,bogfort,tidspkt) values ('$id','0','$gl_beholdning[$id]','1','$tidspkt')</td></tr>";
 					}
 				}
 				if (isset($reguleres[$id]) && $reguleres[$id]) {
@@ -874,10 +876,11 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 						*/
 						$qtxt = "select id from lagerstatus where vare_id = '$vare_id[$v]' and variant_id = '$variant_id[$v]' and lager = '$lager'";
 						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-						if ($r['id'])
+						if ($r['id']) {
 							$qtxt = "update lagerstatus set beholdning = '$ny_beholdning[$id]' where id = '$r[id]'";
-						elseif ($ny_beholdning[$id])
+						} elseif ($ny_beholdning[$id]) {
 							$qtxt = "insert into lagerstatus (vare_id,variant_id,lager,beholdning) values ('$vare_id[$v]','$variant_id[$v]','$lager','$ny_beholdning[$id]')";
+						}
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						if ($reguleres[0] < 0) {
 							$tmp = $reguleres[0] * -1;
@@ -928,9 +931,9 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 							if ($reguleres[0]) {
 								$lager = (int)$lager;
 								#									db_modify("insert into batch_kob(vare_id,linje_id,kobsdate,fakturadate,ordre_id, antal,rest,pris,lager) 
-#										values 
-#										('$vare_id[$v]','0','$transdate','$transdate','0','0','$reguleres[0]','$kostpris','$lager[$id]')",__FILE__ . " linje " . __LINE__);
-#									$r2=db_fetch_array(db_select("select max(id) as id from batch_kob where vare_id='$id' and linje_id=0",__FILE__ . " linje " . __LINE__));
+										#values
+										#('$vare_id[$v]','0','$transdate','$transdate','0','0','$reguleres[0]','$kostpris','$lager[$id]')",__FILE__ . " linje " . __LINE__);
+									#$r2=db_fetch_array(db_select("select max(id) as id from batch_kob where vare_id='$id' and linje_id=0",__FILE__ . " linje " . __LINE__));
 								$qtxt = "insert into batch_salg(batch_kob_id, vare_id, linje_id, salgsdate,fakturadate, ordre_id, antal, pris, lev_nr,lager,variant_id)";
 								$qtxt .= "values";
 								$qtxt .= "('0', '$vare_id[$v]', '0', '$transdate', '$transdate', '0', '$reguleres[0]', '$kostpris[$v]', '1','$lager','$variant_id[$v]')";
@@ -1025,13 +1028,14 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 		}
 	}
 	#exit;	
-	if ($bogfor > 1)
+	if ($bogfor > 1) {
 		opdat_behold($reg_vare_id); # $reg_vare_id ADDED 20200629
+	}
 	transaktion('commit');
-	if ($bogfor == 1)
+	if ($bogfor == 1) {
 		print "<tr><td colspan=\"6\">Klik <a href=optalling.php?bogfor=2&nulstil_ej_optalt=$nulstil_ej_optalt&dato=$dato&lager=$lager&godkend_regdif=$godkend_regdif>her</a> for endelig lagerregulering pr. $dato</td></tr>";
-	# else print "<tr><td colspan=\"6\">Lagerregulering udført.</td></tr>";
-	else {
+	} else {
+		#else print "<tr><td colspan=\"6\">Lagerregulering udført.</td></tr>";
 		print "<BODY onLoad=\"javascript:alert('Lagerregulering udført.')\">\n";
 		print "<meta http-equiv=\"refresh\" content=\"1;URL=optalling.php?dato=$dato&lager=$lager\">";
 	}
