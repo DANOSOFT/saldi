@@ -43,6 +43,7 @@
 // 20261203 CL/MMR SST-913 Codex round 16: CreateOrder() passes its VAT rate to opret_ordrelinje() as an argument instead of through a global $momssats.
 // 20261203 CL/MMR SST-913 Codex round 17: fakturer_ordre() reads each item line's quantity, price, discount, discount kind and VAT rate through ifset() into locals for its check and log line.
 // 20261203 CL/MMR SST-913: CreateOrder() reads the booking price for the header through ifset().
+// 20261203 CL/MMR SST-913 Codex round 19: CreateOrder()'s quantity-discount block is indented one level inside its condition (no behaviour change).
 //
 
 
@@ -506,58 +507,58 @@ function CreateOrder($data){
     $discountArray = array();
         
     if($res["m_antal"] != "" && $res["m_rabat"] != "" && $res["m_antal"] != "0" && $res["m_rabat"] != "0"){
-    if(strpos($res["m_antal"], ";")){
-        $discountPeriods = explode(";", $res["m_antal"]);
-        $discountArray = explode(";", $res["m_rabat"]);
-    }else{
-        $discountPeriods[0] = $res["m_antal"];
-        $discountArray[0] = $res["m_rabat"];
-    }
-    $i = -1;
-    foreach($discountPeriods as $period){
-        if($period <= $weeks){
-            $i++;
+        if(strpos($res["m_antal"], ";")){
+            $discountPeriods = explode(";", $res["m_antal"]);
+            $discountArray = explode(";", $res["m_rabat"]);
+        }else{
+            $discountPeriods[0] = $res["m_antal"];
+            $discountArray[0] = $res["m_rabat"];
         }
-    }
-    if($i > -1){
-        if($product["disc_type"] == "percent"){
-            if(strtolower($res["enhed"]) == "dag"){
-                $discount = $discountArray[$i];
-                $product["price"] = $res["salgspris"] * $data["days"];
-                $discountAmount = ($product["price"] * $discount) / 100;
-                $rabatart = "percent";
+        $i = -1;
+        foreach($discountPeriods as $period){
+            if($period <= $weeks){
+                $i++;
+            }
+        }
+        if($i > -1){
+            if($product["disc_type"] == "percent"){
+                if(strtolower($res["enhed"]) == "dag"){
+                    $discount = $discountArray[$i];
+                    $product["price"] = $res["salgspris"] * $data["days"];
+                    $discountAmount = ($product["price"] * $discount) / 100;
+                    $rabatart = "percent";
+                }else{
+                    $discount = $discountArray[$i];
+                    $product["price"] = $res["salgspris"] * $paidWeeks;
+                    $discountAmount = ($product["price"] * $discount) / 100;
+                    $rabatart = "percent";
+                }
             }else{
-                $discount = $discountArray[$i];
-                $product["price"] = $res["salgspris"] * $paidWeeks;
-                $discountAmount = ($product["price"] * $discount) / 100;
-                $rabatart = "percent";
+                if(strtolower($res["enhed"]) == "dag"){
+                    $discount = $discountArray[$i];
+                    $product["price"] = $res["salgspris"] * $data["days"];
+                    $discountAmount = $discount * $data["days"];
+                    $rabatart = "amount";
+                }else{
+                    $discount = $discountArray[$i];
+                    $product["price"] = $res["salgspris"] * $paidWeeks;
+                    $discountAmount =  $discount * $paidWeeks;
+                    $rabatart = "amount";
+                }
             }
         }else{
             if(strtolower($res["enhed"]) == "dag"){
-                $discount = $discountArray[$i];
                 $product["price"] = $res["salgspris"] * $data["days"];
-                $discountAmount = $discount * $data["days"];
-                $rabatart = "amount";
+                $discountAmount = 0.00;
+                $discount = 0.00;
+                $rabatart = "";
             }else{
-                $discount = $discountArray[$i];
                 $product["price"] = $res["salgspris"] * $paidWeeks;
-                $discountAmount =  $discount * $paidWeeks;
-                $rabatart = "amount";
+                $discountAmount = 0.00;
+                $discount = 0.00;
+                $rabatart = "";
             }
         }
-    }else{
-        if(strtolower($res["enhed"]) == "dag"){
-            $product["price"] = $res["salgspris"] * $data["days"];
-            $discountAmount = 0.00;
-            $discount = 0.00;
-            $rabatart = "";
-        }else{
-            $product["price"] = $res["salgspris"] * $paidWeeks;
-            $discountAmount = 0.00;
-            $discount = 0.00;
-            $rabatart = "";
-        }
-    }
     }else{
         if(strtolower($res["enhed"]) == "dag"){
             $product["price"] = $res["salgspris"] * $data["days"];

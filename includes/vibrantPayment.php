@@ -57,6 +57,7 @@
 // 20261203 CL/MMR SST-913: booking_fiscal_year(), booking_needs_rounding_posting(), booking_rounding_account_ready() and booking_invoice_matches_payment() read their rows through ifset().
 // 20261203 CL/MMR SST-913: rental_payment_ready() reads its column count through ifset().
 // 20261203 CL/MMR SST-913 Codex round 18: booking_needs_rounding_posting() reads each account's VAT total through ifset().
+// 20261203 CL/MMR SST-913: booking_fiscal_year() names its two date conditions ($started, $notEnded) instead of a condition over two lines (same result).
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -287,8 +288,9 @@ function booking_fiscal_year() {
 		$fromYear = (int)ifset($r, 'box2');
 		$toMonth = (int)ifset($r, 'box3');
 		$toYear = (int)ifset($r, 'box4');
-		if (($year > $fromYear || ($year == $fromYear && $month >= $fromMonth))
-			&& ($year < $toYear || ($year == $toYear && $month <= $toMonth))) {
+		$started = $year > $fromYear || ($year == $fromYear && $month >= $fromMonth);
+		$notEnded = $year < $toYear || ($year == $toYear && $month <= $toMonth);
+		if ($started && $notEnded) {
 			$fiscalYear = (int)ifset($r, 'kodenr');
 		}
 	}
