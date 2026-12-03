@@ -41,6 +41,7 @@
 // 20261203 CL/MMR SST-913: history for the change of 20261130: fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
 // 20261203 CL/MMR SST-913: history for the change of 20261030: CreateOrder() passes its VAT rate on to opret_ordrelinje(), and the order's VAT follows that rate.
 // 20261203 CL/MMR SST-913 Codex round 16: CreateOrder() passes its VAT rate to opret_ordrelinje() as an argument instead of through a global $momssats.
+// 20261203 CL/MMR SST-913 Codex round 17: fakturer_ordre() reads each item line's quantity, price, discount, discount kind and VAT rate through ifset() into locals for its check and log line.
 //
 
 
@@ -324,14 +325,18 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 	fwrite($log,__line__." $qtxt\n");
 	$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 	while($r=db_fetch_array($q)) {
+		$antal=(float)ifset($r, 'antal', 0);
+		$pris=(float)ifset($r, 'pris', 0);
+		$rabat=(float)ifset($r, 'rabat', 0);
+		$rabatart=(string)ifset($r, 'rabatart', '');
 		// An 'amount' discount is kroner per unit, as levering() and bogfor() post it; any other is a percentage.
-		if ($r['rabatart'] == 'amount') {
-			$linjepris=$r['antal']*($r['pris']-$r['rabat']);
+		if ($rabatart == 'amount') {
+			$linjepris=$antal*($pris-$rabat);
 		} else {
-			$linjepris=$r['antal']*($r['pris']-$r['pris']*$r['rabat']/100);
+			$linjepris=$antal*($pris-$pris*$rabat/100);
 		}
-		fwrite($log,__line__." Svar : $linjepris ($r[antal] x $r[pris], rabat $r[rabat] $r[rabatart])\n");
-		$linjemoms=$linjepris*$r['momssats']/100;
+		fwrite($log,__line__." Svar : $linjepris ($antal x $pris, rabat $rabat $rabatart)\n");
+		$linjemoms=$linjepris*(float)ifset($r, 'momssats', 0)/100;
 		$varesum+=afrund($linjepris,3);
 		$varemoms+=afrund($linjemoms,3);
 		fwrite($log,__line__." $varesum -> $varemoms\n");

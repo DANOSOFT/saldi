@@ -62,6 +62,7 @@
 // 20261130 CL/MMR SST-841 (master merge): the rentalperiod payment-column block stays the last entry, after the SD-731 operator-panel block.
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261203 CL/MMR SST-913: rentalperiod.payment_amount (the amount the bound payment link charges), as the last entry.
+// 20261203 CL/MMR SST-913 Codex round 17: the payment_amount entry reads the column names through ifset().
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -523,7 +524,7 @@ if (isset($db) && is_string($db) && $db !== '') {
 	$rentalAmountColumns = array();
 	$q = db_select($rentalAmountQuery, __FILE__ . " linje " . __LINE__);
 	while ($q && $r = db_fetch_array($q)) {
-		$rentalAmountColumns[] = $r['column_name'];
+		$rentalAmountColumns[] = ifset($r, 'column_name');
 	}
 	// No columns: the account has no rentalperiod table (no rental module)
 	if ($rentalAmountColumns && !in_array('payment_amount', $rentalAmountColumns, true)) {
@@ -538,7 +539,7 @@ if (isset($db) && is_string($db) && $db !== '') {
 					$rentalAmountColumns = array();
 					$q = db_select($rentalAmountQuery, __FILE__ . " linje " . __LINE__);
 					while ($q && $r = db_fetch_array($q)) {
-						$rentalAmountColumns[] = $r['column_name'];
+						$rentalAmountColumns[] = ifset($r, 'column_name');
 					}
 					if (!in_array('payment_amount', $rentalAmountColumns, true)) {
 						db_modify("ALTER TABLE rentalperiod ADD COLUMN payment_amount integer", __FILE__ . " linje " . __LINE__);
