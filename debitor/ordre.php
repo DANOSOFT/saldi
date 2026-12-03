@@ -195,14 +195,14 @@
 //                 The rate lookup for a base-currency post gets the debug argument db_select() requires (ArgumentCountError on PHP 8).
 //                 Without a rate the alert now has its text, and the previous post's amount is no longer counted again.
 //                 The alert text and invoice number are encoded with jsString() for the onload attribute.
+// 20261117 CL/MMR SST-1018 With Brug samlet pris, Kredit gives the new credit note the credited order's payments with the opposite sign before the credit note is created.
+//                 The old sign change came after the credit note was already inserted, so a cash amount stayed positive and the card amount became the total minus it.
+//                 The sign change is credit_note_payment_amount() in orderIncludes/orderPayment.php. The payment check before Fakturér/Kreditér is unchanged.
 // 20261118 CL/MMR SST-1013 The credit-limit queries escape the order currency and the post date, and cast the account id.
 //                 A rate of 0 is handled like a missing rate, so it no longer stops the page with a division by zero.
 //                 A post without a date is handled like a missing rate too, instead of comparing with an empty date.
 //                 A post amount that is not a number (NaN) counts as 0, and a post rate that is not a number gives the no-rate alert, so the sum cannot stop the page.
 //                 All invoices without a usable rate are named in one alert after the page has loaded, instead of one onload per post where only the first was shown.
-// 20261117 CL/MMR SST-1018 With Brug samlet pris, Kredit gives the new credit note the credited order's payments with the opposite sign before the credit note is created.
-//                 The old sign change came after the credit note was already inserted, so a cash amount stayed positive and the card amount became the total minus it.
-//                 The sign change is credit_note_payment_amount() in orderIncludes/orderPayment.php. The payment check before Fakturér/Kreditér is unchanged.
 // 20261124 CL/MMR SST-1049 The delivery-address dropdown's "Choose delivery address" and "No delivery address" options are translated (texts 8530 and 8531).
 // 20261124 CL/MMR SST-1050 A webshop order (shop_id set) with no delivery address no longer gets the debtor's primary delivery address written onto it when the order is opened with the delivery address shown.
 //                 For a webshop order, empty delivery fields mean the invoice address.
