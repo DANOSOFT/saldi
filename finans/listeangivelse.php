@@ -4,7 +4,7 @@
 //                        \__ \/ _ \| |_| | | |
 //                        |___/_/ \_|___|__/|_|
 //
-// --- finans/listeangivelse.php --- lap 5.0.0 --- 2026-06-04 ---
+// --- finans/listeangivelse.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -21,7 +21,7 @@
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2010-2026 Saldi.dk ApS
+// Copyright (c) 2010-2026 Danosoft ApS
 // ----------------------------------------------------------------------------
 // 
 // 20130210 Break ændret til break 
@@ -32,6 +32,9 @@
 // 20260303 PHR - PHP8
 // 20260522 PHR - Fiscal year
 // 20260604 CL/PHR reads baseCountry from settings, passes to cvrnr_land/cvrnr_omr
+// 20261203 CL/MMR SST-1071 The file's customer lines (field 3) and «Periode (1)» get the month's end date.
+//                 They still used $kvartal_slutdato and $kvartal_slutdato_yymmdd from the quarterly version (20140729), so both were empty.
+//                 $linjebg and $listehtml start empty before the debtor loop.
 
 @session_start();
 $s_id=session_id();
@@ -115,6 +118,8 @@ $datafil = "0,".$egetcvrnr.",LISTE,,,,,,";
 $eu_debitorgrp[0] = 2;
 $totalsumdkk=0;
 $antal_poster=0;
+$linjebg='';
+$listehtml='';
 $r_bc = db_fetch_array(db_select("select var_value from settings where var_name='baseCountry' limit 1",__FILE__ . " linje " . __LINE__));
 $baseCountry = $r_bc['var_value'] ?: 'dk';
 
@@ -171,7 +176,7 @@ while ($row = db_fetch_array($query)) {
 		if ( $varesumdkk <> 0 || $ydelsessumdkk <> 0 ) {
 			$totalsumdkk+=$varesumdkk+$ydelsessumdkk;
 			$antal_poster++;
-			$datalinje="2,".$internref.",".$kvartal_slutdato.",".$egetcvrnr.",".$modtagerlandekode.",".$modtagercvrnr.",".$varesumdkk.",0,".$ydelsessumdkk;
+			$datalinje="2,".$internref.",".$liste_slutdato.",".$egetcvrnr.",".$modtagerlandekode.",".$modtagercvrnr.",".$varesumdkk.",0,".$ydelsessumdkk;
 			$datafil .= "\n".$datalinje;
 		}
 
@@ -207,7 +212,7 @@ if ( $antal_poster > 0 ) {
 	$bodyhtml.="<h2>Data til udfyldelse af papirblanket</h2>\n\n";
 	$bodyhtml.="<p>S&aelig;lgers CVR-/SE-nr.: <strong>".$egetcvrnr."</strong></p>\n";
 	$bodyhtml.="<p>S&aelig;lgers navn og adresse:<br /><strong>".$adrhtml."</strong></p>\n";
-	$bodyhtml.="<p>Periode (1): <strong>".$kvartal_slutdato_yymmdd."</strong></p>\n"; # Sidste dag i perioden i formatet YYMMDD
+	$bodyhtml.="<p>Periode (1): <strong>".$liste_slutdato_yymmdd."</strong></p>\n"; # Sidste dag i perioden i formatet YYMMDD
 	$bodyhtml.="<p>Periodens samlede varesalg, ydelsessalg og trekantshandel til EUlande<br />\nuden moms i hele danske kr. (2):<br />\n";
 	$bodyhtml.="<strong>".$totalsumdkk."</strong></p>\n";
 	$bodyhtml.="<table>\n";
