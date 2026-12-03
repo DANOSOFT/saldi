@@ -27,7 +27,7 @@
 // 20260923 CL/NTR The non-JSON fallback no longer echoes the raw error/alert text to the
 //             client (CodeRabbit); it now sends a short random ref id and logs the full
 //             reason against that same id, so the incident can still be found in the log.
-
+//
 // 20260914 CDX/LH Share atomic metadata saves and reject stale confirmations.
 // 20260930 CL/SZ SST-777 (CodeRabbit): an automatic save right after upload always 409'd
 //             because the pool_files row didn't exist yet (syncPuljeFilesToDatabase() only
@@ -42,7 +42,9 @@
 // 20261004 LOE Register automatic-save fallback rows with a stored-file hash.
 // 20261006 CL/SZ SD-717 (CodeRabbit) $brugernavn was escaped here and again by audit_log_write(), which double-escaped a name
 //             with an apostrophe (audit_log.brugernavn stored '' where the name had a single '). Kept raw; only escaped at the query below.
-
+// 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1 (the automatic readings) 'extract' does not start on an archived document and answers archived: true.
+//                 A reading already under way when the document is archived finishes as before, so the document is complete if it is restored.
+//
 // Set JSON response header FIRST
 header('Content-Type: application/json');
 
@@ -180,6 +182,8 @@ function extractInvoiceMatchVendorUnsafe(array $identity) {
 // Get action and poolFile from POST
 $action = isset($_POST['action']) ? $_POST['action'] : '';
 $poolFile = isset($_POST['poolFile']) ? $_POST['poolFile'] : '';
+// SST-930: sent by the automatic readings ("Opdatér alle", documents that came by mail), not by the row's scan icon
+$activeOnly = ($_POST['activeOnly'] ?? '') === '1';
 
 if (!is_string($poolFile) || $poolFile === '') {
 	echo json_encode(['success' => false, 'error' => 'Ingen fil angivet']);
@@ -231,6 +235,30 @@ if (!file_exists($filePath)) {
 			break;
 		}
 	}
+}
+
+/**
+ * Ends an automatic reading (activeOnly=1) of an archived document before it starts (SST-930): answers archived: true.
+ * "Opdatér alle" and the reading of documents that came by mail send activeOnly=1; the row's own scan icon does not.
+ * Only the start is guarded. A reading already under way finishes its snapshot and save: stopping one of the two would leave a
+ * document that, once restored, has a snapshot but no fields, and "Opdatér alle" skips a document with a snapshot.
+ *
+ * @param string $poolFile The document's file name in the pool folder.
+ * @return void Returns when the document may be read.
+ */
+function extractInvoiceRefuseArchived(string $poolFile) {
+	require_once __DIR__ . '/poolArchive.php';
+	$archived = db_fetch_array(db_select(
+		"SELECT id FROM pool_files WHERE filename = '" . db_escape_string($poolFile) . "' AND NOT (" . poolArchiveActiveSql() . ")",
+		__FILE__ . ' line ' . __LINE__
+	));
+	if ($archived) {
+		echo json_encode(['success' => false, 'archived' => true, 'error' => 'Arkiveret: ' . $poolFile], JSON_INVALID_UTF8_SUBSTITUTE);
+		exit;
+	}
+}
+if ($action === 'extract' && $activeOnly) {
+	extractInvoiceRefuseArchived($poolFile);
 }
 
 // Action: extract - Call the invoice extraction API
