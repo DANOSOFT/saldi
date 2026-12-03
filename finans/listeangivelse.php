@@ -36,7 +36,7 @@
 //                 They still used $kvartal_slutdato and $kvartal_slutdato_yymmdd from the quarterly version (20140729), so both were empty.
 //                 $linjebg and $listehtml start empty before the debtor loop.
 //                 The month is read as a number and written with two digits once, so «02.2028» no longer becomes «002».
-//                 A period that is not month.year (one or two digits, then a four-digit year not starting with 0) shows «Ugyldig periode» before any query or file.
+//                 A period that is not month.year (one or two digits, then a four-digit year not starting with 0) shows «Ugyldig periode» before the debtor and invoice queries and before any file.
 
 @session_start();
 $s_id=session_id();

@@ -18,9 +18,10 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 // History:
 // 20261203 CL/MMR SST-1071 created.
 // 20261203 CL/MMR SST-1071 Codex round 1: the period lines are lifted from the page and run for padded and unpadded months.
-// 20261203 CL/MMR SST-1071 Codex round 2: a malformed period is refused before any query.
+// 20261203 CL/MMR SST-1071 Codex round 2: a malformed period is refused before the debtor and invoice queries.
 // 20261203 CL/MMR SST-1071 Codex round 3: a year with a leading zero is refused.
 // 20261203 CL/MMR SST-1071 Codex round 4: a rollover past year 9999 is refused.
+// 20261203 CL/MMR SST-1071 Codex round 5: the refusal test names what it checks (before the debtor and invoice queries).
 
 final class ListeangivelsePeriodTest extends TestCase
 {
@@ -153,13 +154,17 @@ final class ListeangivelsePeriodTest extends TestCase
         self::assertFalse(self::period($input)['ok'], var_export($input, true));
     }
 
-    public function testTheRefusalComesBeforeAnyQuery(): void
+    public function testTheRefusalComesBeforeTheDebtorAndInvoiceQueries(): void
     {
         $code = self::code();
         $refusal = strpos($code, 'Ugyldig periode');
-        $firstQuery = strpos($code, "select id, cvrnr from adresser where art = 'D'");
+        // The seller and VAT-group reads come first; the refusal must come before the debtors and their invoices are read
+        $debtors = strpos($code, "select id, cvrnr from adresser where art = 'D'");
+        $invoices = strpos($code, 'from ordrer where konto_id');
         self::assertNotFalse($refusal);
-        self::assertNotFalse($firstQuery);
-        self::assertLessThan($firstQuery, $refusal);
+        self::assertNotFalse($debtors);
+        self::assertNotFalse($invoices);
+        self::assertLessThan($debtors, $refusal);
+        self::assertLessThan($invoices, $refusal);
     }
 }
