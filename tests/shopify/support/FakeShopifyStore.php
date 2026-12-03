@@ -36,6 +36,7 @@
 //                Test knobs refuseActivation(), failBulkAfter(), hideQuantity(), refuseQuantity() and limitBulkOnce().
 // 20261113 CL/SZ SD-822 Review: a failure can be a sequence of modes, one per call.
 // 20261123 CL/SZ SD-826: a bulk mutation that ends FAILED serves the lines it ran as its partialDataUrl.
+// 20261124 CL/LH SD-868: shipHeld(), the warehouse ships what holdForOrder() held (B17).
 // 20261126 CL/SZ SD-826 Review: failBulkAfter() can answer an empty partialDataUrl.
 
 require_once __DIR__ . '/FakeShopify.php';
@@ -194,6 +195,19 @@ final class FakeShopifyStore
 	public function holdForOrder(string $domain, string $item, string $location, int $qty): void
 	{
 		$this->commit($domain, $item, $location, $qty);
+	}
+
+	/** The order holdForOrder() held is shipped: on_hand and committed drop by $qty, available stays (B17). */
+	public function shipHeld(string $domain, string $item, string $location, int $qty): void
+	{
+		$this->uses('B17');
+		$level = &$this->shop($domain)['levels'][$item][$location];
+		if ($level['committed'] < $qty) {
+			throw new LogicException("FakeShopifyStore: $item has {$level['committed']} committed at $location, not $qty");
+		}
+		$level['on_hand'] -= $qty;
+		$level['committed'] -= $qty;
+		$level['updated'] = $this->clock->now;
 	}
 
 	/** A quantity changed in the shop's admin, not through Saldi: what the nightly read looks for. */
