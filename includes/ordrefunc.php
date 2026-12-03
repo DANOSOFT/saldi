@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-25 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -184,6 +184,7 @@
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
 // 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
+// 20261203 CL/MMR SST-913: the fixed-margin cost check in opret_ordrelinje() keeps comparing the item's own sales price, also when SST-959 prices the line at a variant's price.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4236,6 +4237,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$enhed = db_escape_string($r['enhed']);
 		$folgevare = (int) $r['folgevare'];
 		$productPrice = $r['salgspris'];
+		$itemPrice = $productPrice; // the item's own price; SST-959 may replace $productPrice with a variant's price below
 		$productCost = $r['kostpris'];
 		$campaignCost = $r['campaign_cost'];
 		$rabatgruppe = $r['rabatgruppe'];
@@ -4394,7 +4396,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			$kostpris = $productCost * 1;
 		}
 		#		fwrite($log,__line__." Pris $pris\n");
-		if ($pris && $productPrice == 0 && $kostpris < 1 && $kostpris > 0) {
+		if ($pris && $itemPrice == 0 && $kostpris < 1 && $kostpris > 0) {
 			$fast_db = $kostpris;
 			$kostpris = ($pris - $pris * $rabat_ny / 100) * $kostpris;
 		} else {

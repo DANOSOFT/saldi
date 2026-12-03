@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-02 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,6 +48,8 @@
 //                 Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts.
 // 20261202 CL/MMR SST-841 Codex round 34: a payment intent id over 100 or a link over 500 bytes (the rentalperiod columns) gives no link.
 //                 booking_bind_payment_link() binds the link through booking_query_quiet(), so a failed write answers "No payment link" in JSON.
+// 20261203 CL/MMR SST-913: booking_payment_amount() is the link's amount; booking_invoice_matches_payment() posts an invoice only for that amount.
+//                 booking_needs_rounding_posting() and booking_rounding_account_ready() keep a link from an order that could be paid but not invoiced.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -220,6 +222,150 @@ function booking_bind_payment_link($bookingId, $link) {
 		return 'closed';
 	}
 	return array('id' => (string)ifset($bound, 'payment_id'), 'url' => (string)ifset($bound, 'payment_url'));
+}
+}
+
+if (!function_exists('booking_payment_amount')) {
+/**
+ * The amount a booking's payment link asks Vibrant for, in øre: the order header's sum plus its VAT. Both booking
+ * pages' vibrantPaymentLink.php charge this, and invoicing compares the invoice with it (booking_invoice_matches_payment()),
+ * so the two always use the same rounding.
+ *
+ * @param float|string $sum   ordrer.sum.
+ * @param float|string $moms  ordrer.moms.
+ * @return int  The amount in øre.
+ */
+function booking_payment_amount($sum, $moms) {
+	return (int)round(((float)$sum + (float)$moms) * 100);
+}
+}
+
+if (!function_exists('booking_fiscal_year')) {
+/**
+ * The account's fiscal year for today (grupper art 'RA'), found the way both booking pages' api.php find $regnaar,
+ * for the login-free vibrantPaymentLink.php, which has no session.
+ *
+ * @return int  grupper.kodenr of the fiscal year that holds the current month, or 0 when none does.
+ */
+function booking_fiscal_year() {
+	$year = (int)date('Y');
+	$month = (int)date('m');
+	$fiscalYear = 0;
+	$q = db_select("SELECT box1, box2, box3, box4, kodenr FROM grupper WHERE art = 'RA'", __FILE__ . " linje " . __LINE__);
+	while ($q && $r = db_fetch_array($q)) {
+		$fromMonth = (int)$r['box1'];
+		$fromYear = (int)$r['box2'];
+		$toMonth = (int)$r['box3'];
+		$toYear = (int)$r['box4'];
+		if (($year > $fromYear || ($year == $fromYear && $month >= $fromMonth))
+			&& ($year < $toYear || ($year == $toYear && $month <= $toMonth))) {
+			$fiscalYear = (int)$r['kodenr'];
+		}
+	}
+	return $fiscalYear;
+}
+}
+
+if (!function_exists('booking_needs_rounding_posting')) {
+/**
+ * Whether invoicing the booking's order will post an øre difference. bogfor_nu() (includes/ordrefunc.php) posts each
+ * account's lines and their VAT with three decimals against the header's sum + moms and posts a difference left after
+ * rounding to the øre-difference account (Indstillinger -> Diverse -> Øredifferencer); without that account the
+ * invoice fails. This works the order out the same way (its two checks: the three-decimal totals, then the posted
+ * øre amounts), so a payment link is only handed out for an order that can be invoiced once it is paid.
+ *
+ * @param int $orderId  ordrer.id of the booking.
+ * @return bool  true when posting the order needs the øre-difference account.
+ */
+function booking_needs_rounding_posting($orderId) {
+	$orderId = (int)$orderId;
+	$header = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+	if (!$header) {
+		return false;
+	}
+	// The lines bogfor_nu() posts, added up per account as it does: net and VAT, each to three decimals
+	$net = $vat = array();
+	$qtxt = "SELECT antal, pris, rabat, rabatart, procent, momssats, momsfri, bogf_konto FROM ordrelinjer";
+	$qtxt.= " WHERE ordre_id = $orderId AND posnr >= 0 AND bogf_konto > 0 ORDER BY bogf_konto, vat_account";
+	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+	while ($q && $r = db_fetch_array($q)) {
+		$account = (string)$r['bogf_konto'];
+		if ($r['rabatart'] == 'amount') {
+			$lineSum = $r['pris'] * $r['antal'] - ($r['rabat'] * $r['antal']);
+		} else {
+			$lineSum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
+		}
+		$lineNet = ($r['procent'] || $r['procent'] != '') ? $lineSum * $r['procent'] / 100 : $lineSum;
+		$lineVat = ($r['momssats'] && !$r['momsfri']) ? afrund($lineSum / 100 * $r['momssats'], 3) : 0;
+		$net[$account] = afrund(ifset($net, $account, 0) + $lineNet, 3);
+		$vat[$account] = ifset($vat, $account, 0) + $lineVat;
+	}
+	$debit = afrund((float)$header['sum'] + (float)$header['moms'], 3);
+	$credit = 0;
+	$postedCredit = 0;
+	foreach ($net as $account => $amount) {
+		if (!$amount) {
+			continue; // bogfor_nu() posts neither the line nor its VAT
+		}
+		$credit += afrund($amount, 3) + afrund($vat[$account], 3);
+		$postedCredit += afrund($amount, 2) + afrund($vat[$account], 2);
+	}
+	// bogfor_nu()'s first check: the three-decimal totals rounded to øre
+	if (afrund(afrund($debit, 2) - afrund($credit, 2), 2)) {
+		return true;
+	}
+	// Its second check: the posted rows, each rounded to øre
+	return (bool)afrund(afrund($debit, 2) - $postedCredit, 2);
+}
+}
+
+if (!function_exists('booking_rounding_account_ready')) {
+/**
+ * Whether the account has the øre-difference account bogfor_nu() posts to: grupper art 'OreDif' names an account
+ * (box2) that is an operating account (kontotype 'D') in the fiscal year.
+ *
+ * @param int $fiscalYear  grupper.kodenr of the fiscal year (booking_fiscal_year()).
+ * @return bool
+ */
+function booking_rounding_account_ready($fiscalYear) {
+	$r = db_fetch_array(db_select("SELECT box2 FROM grupper WHERE art = 'OreDif'", __FILE__ . " linje " . __LINE__));
+	$account = $r ? trim((string)$r['box2']) : '';
+	if ($account === '' || (int)$fiscalYear <= 0) {
+		return false;
+	}
+	$qtxt = "SELECT id FROM kontoplan WHERE kontotype = 'D' AND kontonr = '" . db_escape_string($account) . "' AND regnskabsaar = '" . (int)$fiscalYear . "'";
+	return (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+}
+}
+
+if (!function_exists('booking_invoice_matches_payment')) {
+/**
+ * For fakturer_ordre() in both booking pages' api.php, after levering() and before bogfor(): the customer has paid the
+ * order header (sum + moms, booking_payment_amount()) through the payment link, so the invoice may only be posted when
+ * it comes to exactly that amount. momsupdat() (includes/ordrefunc.php) sets the header the invoice posts; this runs it
+ * inside fakturer_ordre()'s transaction and compares. A link made from an older header that momsupdat() rounds to
+ * another amount is not invoiced: fakturer_ordre() rolls back, the booking answers invoice_failed and the order stays
+ * open in Saldi, where it can be checked and invoiced by hand. A later call then finds the invoice number and answers
+ * approved, so no payment or posting is made twice.
+ *
+ * @param int          $orderId   ordrer.id of the booking.
+ * @param float|string $paidSum   ordrer.sum as fakturer_ordre() read it before invoicing (what the link charged).
+ * @param float|string $paidMoms  ordrer.moms as fakturer_ordre() read it before invoicing.
+ * @return string  "OK", or why the order is not invoiced.
+ */
+function booking_invoice_matches_payment($orderId, $paidSum, $paidMoms) {
+	$orderId = (int)$orderId;
+	$svar = momsupdat($orderId);
+	if ($svar != 'OK') {
+		return $svar;
+	}
+	$r = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+	$paid = booking_payment_amount($paidSum, $paidMoms);
+	$invoiced = $r ? booking_payment_amount($r['sum'], $r['moms']) : 0;
+	if ($invoiced !== $paid) {
+		return 'Error in amount: the invoice (' . number_format($invoiced / 100, 2, '.', '') . ') is not the paid amount (' . number_format($paid / 100, 2, '.', '') . ')';
+	}
+	return 'OK';
 }
 }
 

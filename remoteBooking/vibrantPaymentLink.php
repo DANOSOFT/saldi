@@ -13,6 +13,8 @@
 //                 The request is vibrant_create_payment_link() (includes/vibrantPayment.php), which logs a failed request instead of printing it.
 //                 The binding and the stored booking row are read through ifset() (Codex round 31).
 // 20261202 CL/MMR SST-841 Codex round 34: the binding is booking_bind_payment_link(); a binding that cannot be written answers "No payment link".
+// 20261203 CL/MMR SST-913: the amount is booking_payment_amount(), which invoicing compares the invoice with.
+//                 No link for an order whose invoice would post an øre difference while the account has no øre-difference account, as it could be paid but not invoiced.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -44,7 +46,13 @@ if ((string)$res["payment_id"] !== '' && (string)$res["payment_url"] !== '') {
 
 $query = db_select("SELECT * FROM ordrer WHERE id = '$orderId'", __FILE__ . " linje " . __LINE__);
 $res = db_fetch_array($query);
-$amount = (int)round(((float)$res["sum"] + (float)$res["moms"]) * 100);
+$amount = booking_payment_amount($res["sum"], $res["moms"]);
+if (booking_needs_rounding_posting($orderId) && !booking_rounding_account_ready(booking_fiscal_year())) {
+    // The paid order could not be invoiced: posting it needs the account for øre differences, so no payable link
+    error_log("vibrantPaymentLink: booking $bookingId (order $orderId) needs an øre-difference account to be invoiced; no payment link");
+    echo json_encode(["error" => "No payment link: Saldi needs an account for øre differences to invoice this booking", "id" => ifset($customerData, "id")]);
+    exit;
+}
 
 $query = db_select("SELECT apikey FROM rentalpayment WHERE id = 1", __FILE__ . " linje " . __LINE__);
 $res = db_fetch_array($query);

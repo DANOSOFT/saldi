@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,8 @@
 //                 fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
 // 20261130 CL/MMR SST-913: CreateOrder() rounds the header like momsupdat(): VAT on the net to whole øre, then the net to øre.
 //                 The amount sent to Vibrant is then the invoiced amount.
+// 20261203 CL/MMR SST-913: fakturer_ordre() posts the invoice only when it comes to the amount paid through the payment link (booking_invoice_matches_payment()).
+//                 Otherwise the order stays open in Saldi for manual invoicing, and the booking answers invoice_failed.
 //
 
 
@@ -356,6 +358,11 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 			fwrite($log,__line__." Betalingssum : $betalingsum\n");
 			$svar='Error in amount ('.$ordresum.'+'.$ordremoms.') vs. paid amount ('.$betalingsum.') : diff '.$betalingsdiff;
 		}
+	}
+	if ($svar=='OK') {
+		// The customer paid the header read above through the payment link: post the invoice only for exactly that amount
+		$svar=booking_invoice_matches_payment($saldi_id,$ordresum,$ordremoms);
+		fwrite($log,__line__." Invoice vs. paid amount: $svar\n");
 	}
 	if ($svar=='OK') {
 /*
