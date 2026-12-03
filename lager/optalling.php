@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-11-17 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-03 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,7 @@
 // 20261112 CL/MMR SST-1014 An item with variants is refused however it is opened (form, link, padded number or barcode) through countItemLookup() in optallingIncludes/countItem.php, because recounting it removed the other variants' lagerstatus rows.
 // 20261113 CL/MMR SST-1014 The refusal message is encoded with jsString(), so an item number with an apostrophe no longer breaks the dialog.
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
+// 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
 
 @session_start();
 $s_id = session_id();
@@ -1030,7 +1031,7 @@ function opdat_behold($reg_vare_id)
 	}
 	$x = 0;
 	$lager[0] = '1';
-	$qtxt = "select kodenr from grupper where art = 'LG' order by kodenr";
+	$qtxt = "select distinct kodenr from grupper where art = 'LG' order by kodenr"; # 20261203 one entry per warehouse, not per fiscal-year copy
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$lager[$x] = $r['kodenr'];
@@ -1064,13 +1065,13 @@ function opdat_behold($reg_vare_id)
 	$qtxt = "select * from lagerstatus order by vare_id,variant_id,lager,id";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		$l = 0;
+		// 20261203 key each row by its warehouse (0 and 1 both count as warehouse 1); the first row per warehouse is the one updated
+		$lk = ((int)$r['lager'] <= 1) ? 1 : (int)$r['lager'];
 		for ($x = 0; $x < count($vare_id); $x++) {
 			for ($v = 0; $v < count($variant_id[$x]); $v++) {
-				if ($r['vare_id'] == $vare_id[$x] && $r['variant_id'] == $variant_id[$x][$v]) {
-					$ls_id[$x][$v][$l] = $r['id'];
-					$ls_beholdning[$x][$v][$l] = $r['beholdning'];
-					$l++;
+				if ($r['vare_id'] == $vare_id[$x] && $r['variant_id'] == $variant_id[$x][$v] && !isset($ls_id[$x][$v][$lk])) {
+					$ls_id[$x][$v][$lk] = $r['id'];
+					$ls_beholdning[$x][$v][$lk] = $r['beholdning'];
 				}
 			}
 		}
@@ -1106,9 +1107,10 @@ function opdat_behold($reg_vare_id)
 						$ny_variant_beholdning -= $r['ny_beholdning'] * 1;
 						$ny_lager_beholdning -= $r['ny_beholdning'] * 1;
 
-						if ($ny_lager_beholdning != $ls_beholdning[$x][$v][$l]) {
-							if ($ls_id[$x][$v][$l]) {
-								$qtxt = "update lagerstatus set beholdning='$ny_lager_beholdning' where id='" . $ls_id[$x][$v][$l] . "'";
+						$lk = ((int)$lager[$l] <= 1) ? 1 : (int)$lager[$l]; # 20261203 the row for this warehouse
+						if (isset($ls_id[$x][$v][$lk]) ? $ny_lager_beholdning != $ls_beholdning[$x][$v][$lk] : $ny_lager_beholdning != 0) {
+							if (isset($ls_id[$x][$v][$lk])) {
+								$qtxt = "update lagerstatus set beholdning='$ny_lager_beholdning' where id='" . (int)$ls_id[$x][$v][$lk] . "'";
 							} else {
 								$qtxt = "insert into lagerstatus (lager,vare_id,variant_id,beholdning) values ('$lager[$l]','$vare_id[$x]','" . $variant_id[$x][$v] . "','$ny_lager_beholdning')";
 							}
