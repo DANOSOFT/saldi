@@ -52,7 +52,7 @@
 // 20261112 CL/MMR SST-1014 An item with variants is refused however it is opened (form, link, padded number or barcode) through countItemLookup() in optallingIncludes/countItem.php, because recounting it removed the other variants' lagerstatus rows.
 // 20261113 CL/MMR SST-1014 The refusal message is encoded with jsString(), so an item number with an apostrophe no longer breaks the dialog.
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
-// 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again; the check lists a changed variant under its item number.
+// 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again; the check lists a changed variant under its item number, and the «Optalt ialt» line counts each variant's stock once and shows the unit cost price.
 
 @session_start();
 $s_id = session_id();
@@ -526,10 +526,14 @@ function vis_optalling($lager, $vnr, $gentael)
 				$kpris = $kostpris[$x];
 				$behold = $beholdning[$x];
 				$opt = $optalt[$x];
+				$totalVariantSeen = array($variant_id[$x] => 1); # 20261203
 			} else {
 				print "<tr bgcolor=\"$baggrund\"><td>" . $variant_stregkode[$x] . "</td><td><br></td><td>" . $lager . "<td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x]) . "</td><tr>\n";
-				$kpris += $kostpris[$x];
-				$behold += $beholdning[$x];
+				// 20261203 the stock counts once per variant, and the cost price is the item's unit price, not a sum of rows
+				if (!isset($totalVariantSeen[$variant_id[$x]])) {
+					$totalVariantSeen[$variant_id[$x]] = 1;
+					$behold += $beholdning[$x];
+				}
 				$opt += $optalt[$x];
 			}
 			#				$y++;
@@ -639,6 +643,8 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 {
 	global $bruger_id, $db, $regnaar;
 
+	$lager = (int)$lager; # 20261203 the warehouse number is used in SQL below
+
 	$r = db_fetch_array(db_select("select * from grupper where kodenr='$regnaar' and art='RA'", __FILE__ . " linje " . __LINE__));
 	$startaar = $r['box2'] * 1;
 	($startaar >= '2015') ? $aut_lager = 'on' : $aut_lager = NULL;
@@ -690,8 +696,9 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 			$reg_vare_id[$x] = $r['vare_id'];
 			($r['variant_id']) ? $reg_variant_id[$x] = $r['vare_id'] . "." . $r['variant_id'] : $reg_variant_id[$x] = NULL; #20180703
 			$id = $reg_vare_id[$x];
-			if ($reg_variant_id[$x])
+			if ($reg_variant_id[$x]) {
 				$id = $reg_variant_id[$x];
+			}
 			$reg_id[$x] = $id;
 			$reg_diff[$id] = 0;
 			$gl_beholdning[$id] = $r['beholdning'];
@@ -719,13 +726,13 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 				if (!isset($shownVareId[$diffVareId])) {
 					$shownVareId[$diffVareId] = 1;
 					$r = db_fetch_array(db_select("select varenr from varer where id='" . $diffVareId . "'", __FILE__ . " linje " . __LINE__));
-					vis_optalling($lager, $r['varenr'], 1);
+					vis_optalling($lager, db_escape_string($r['varenr']), 1); # 20261203 vis_optalling() puts the item number in SQL
 				}
 			}
 		}
 		print "<tr><td colspan=8>Klik <a href=optalling.php?nulstil_ej_optalt=$nulstil_ej_optalt&dato=$dato&bogfor=$bogfor&lager=$lager&godkend_regdif=1>her</a> for at acceptere beholdning fra seneste optælling og regulere i forhold til dette</td></tr>";
 		print "<script language=\"javascript\">\n";
-		print "document.optalling.optalt.focus();\n";
+		print "if (document.optalling && document.optalling.optalt) document.optalling.optalt.focus();\n"; # 20261203 the field is not always on the page
 		print "</script>\n";
 		exit;
 	}
