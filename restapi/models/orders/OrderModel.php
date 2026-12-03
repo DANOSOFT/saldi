@@ -1,6 +1,7 @@
 <?php
 // 20261126 CL/ASR An order carries its next invoice date (nextfakt, set on a recurring invoicing order), and the list can be limited to recurring orders and to one customer number.
 //                 The operator panel reads the customer's plan from those orders (includes/stdFunc/billingPlan.php).
+// 20261203 CL/ASR Why the recurring filter does not look at the order's status (review #1227).
 
 class OrderModel
 {
@@ -229,6 +230,7 @@ class OrderModel
         }
         
         if (!empty($filters['recurring'])) {
+            // the status is not filtered: a recurring order is normally an invoice, since re-invoicing copies the invoice into the next one (debitor/genfakturer.php)
             $whereClause .= " AND nextfakt IS NOT NULL";
         }
         if (isset($filters['customer']) && trim((string)$filters['customer']) !== '') {

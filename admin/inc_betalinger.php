@@ -1,5 +1,5 @@
 <?php
-// --- admin/inc_betalinger.php --- ver 5.1.1 --- 2026.11.26 ---
+// --- admin/inc_betalinger.php --- ver 5.1.1 --- 2026.12.03 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261010 CL/ASR New. Area 3 "Betalinger og fakturering" on the customer card.
@@ -24,6 +24,7 @@
 //                 The nightly job runs it for every open account, and the subscription tab has a button for one account.
 //                 The orders come newest first, only running orders (billingOrderIsRunning()) get their lines fetched, and an unreadable invoice date in the payment status does not stop the plan fetch (Hugin's pre-check on #1227).
 //                 A list that reaches the API's cap of 100 orders may be cut off, so it is refused instead of read (review #1227).
+// 20261203 CL/ASR An API without recurring orders is recognised before the cap: the old endpoint ignores the filters and returns 100 orders, so the panel said "100 or more" instead of "the API must be updated" (review #1227).
 
 require_once __DIR__ . '/../includes/stdFunc/billingPlan.php';
 
@@ -156,13 +157,13 @@ if (!function_exists('bill_tables_ensure')) {
 		$token = get_saldi_api_token(); if (!$token) return array('error' => vr_t('Kunne ikke logge ind på faktureringsregnskabets API','Could not log in to the billing ledger API'));
 		$list = fetch_saldi_api('/debitor/orders/index.php', $token, array('recurring' => '1', 'customer' => $kontonr, 'limit' => 100, 'orderBy' => 'ordrenr', 'orderDirection' => 'DESC'));
 		if (!is_array($list)) return array('error' => vr_t('Kunne ikke hente genfaktureringsordrer fra faktureringsregnskabet','Could not fetch recurring orders from the billing ledger'));
+		# an API without the recurring filter ignores it and the customer, returns up to 100 of all orders and no next invoice date, so its list says nothing about the plan; checked before the cap, which such a list would always reach
+		foreach ($list as $o) if (is_array($o) && !array_key_exists('nextInvoiceDate', $o)) return array('error' => vr_t('Faktureringsregnskabets API kender ikke genfaktureringsordrer endnu. Det skal opdateres.','The billing ledger API does not know recurring orders yet. It needs to be updated.'));
 		# the endpoint has no paging and returns at most 100: a full list may be cut off, and a plan read from part of it could be wrong
 		if (count($list) >= 100) return array('error' => vr_t('Kunden har 100 eller flere genfaktureringsordrer, og API\'et kan ikke vise dem alle. Pakken er ikke hentet.','The customer has 100 or more recurring orders, and the API cannot list them all. The plan was not fetched.'));
 		$orders = array();
 		foreach ($list as $o) {
 			if (!is_array($o)) continue;
-			# an API without the recurring filter returns every order and no next invoice date, so its list says nothing about the plan
-			if (!array_key_exists('nextInvoiceDate', $o)) return array('error' => vr_t('Faktureringsregnskabets API kender ikke genfaktureringsordrer endnu. Det skal opdateres.','The billing ledger API does not know recurring orders yet. It needs to be updated.'));
 			if (trim((string)($o['accountNumber'] ?? '')) !== $kontonr || !billingOrderIsRunning($o['nextInvoiceDate'], date('Y-m-d'))) continue; # lines only for running orders
 			$lines = fetch_saldi_api('/debitor/orderlines/index.php', $token, array('order_id' => (int)$o['id']));
 			if (!is_array($lines)) return array('error' => vr_t('Kunne ikke hente linjerne på genfaktureringsordre','Could not fetch the lines of recurring order').' #'.(string)($o['orderNo'] ?? $o['id']));

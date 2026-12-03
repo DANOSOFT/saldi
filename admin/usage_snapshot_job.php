@@ -1,5 +1,5 @@
 <?php
-// --- admin/usage_snapshot_job.php --- ver 5.1.1 --- 2026.11.26 ---
+// --- admin/usage_snapshot_job.php --- ver 5.1.1 --- 2026.12.03 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261010 CL/ASR New. Nightly usage snapshot (entitlements spec §7.3 step 1 / panels spec §5.5): for every open ledger measure usage in the customer database, store usage_snapshots for today and refresh regnskab.posteret/sidst so the lists are fresh without "Genberegn posteringer".
@@ -10,6 +10,7 @@
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261126 CL/ASR Each account's plan is fetched from its recurring invoicing orders in the billing ledger with the payment status (bill_plan_refresh(), admin/inc_betalinger.php).
 //                 The job waits for the panel's schema at the current version (operator_panel_ready()), so a run between a deploy and the first login does not write to columns that are not there yet (Hugin's pre-check on #1227).
+// 20261203 CL/ASR When the schema is behind, the job runs the schema step itself (operator_panel_schema(), idempotent and locked, the step a login runs), so the night after a deploy does not wait for the first login (review #1227).
 if (php_sapi_name() !== 'cli') { http_response_code(403); exit("cli only\n"); }
 $_SERVER['REQUEST_URI'] = $_SERVER['REQUEST_URI'] ?? '/admin/usage_snapshot_job.php'; $_SERVER['REMOTE_ADDR'] = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'; # db_query.php's logging reads both, and the CLI has neither
 chdir(__DIR__);
@@ -25,7 +26,8 @@ include("inc_betalinger.php");
 include("inc_installationer.php");
 $brugernavn = 'cron'; $sprog_id = 1;
 include_once("../includes/structure/operatorPanelSchema.php");
-if (!operator_panel_ready()) exit("operator panel tables not created or not at the current version yet (next login to any account does it); nothing to do\n");
+if (!operator_panel_ready()) operator_panel_schema(); # the same step a login runs, so a deploy does not wait for the first login
+if (!operator_panel_ready()) exit("operator panel tables not created or not at the current version yet (the schema step did not finish; see the database log); nothing to do\n");
 ent_tables_ensure(); partner_tables_ensure();
 $limit = isset($argv[1]) ? (int)$argv[1] : 0;
 $due = lc_apply_due(); # lifecycle first, so the list of open ledgers below reflects today's changes

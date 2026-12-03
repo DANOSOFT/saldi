@@ -1,5 +1,5 @@
 <?php
-// --- admin/inc_abonnement.php --- ver 5.1.1 --- 2026.11.26 ---
+// --- admin/inc_abonnement.php --- ver 5.1.1 --- 2026.12.03 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261010 CL/ASR New. The subscription tab (area 1 "Pakker og abonnementer") as two functions shared by the operator's customer card (operator_panel.php) and, for now, regnskab.php.
@@ -13,6 +13,7 @@
 //                 The card shows the order, its next invoice date, when it was fetched and the order's other lines (add-ons, older products), and says what was found when no single plan was.
 //                 A plan that comes from the billing ledger is changed on the order there, so "Skift pakke" explains that instead of offering a change the next fetch would undo.
 //                 Only while the last fetch confirmed the stored plan: when the orders no longer name it (removed, or several plans), the form is back (Hugin's pre-check on #1227).
+// 20261203 CL/ASR The recurring order's number and next invoice date are shown only while the last fetch names the stored plan; with several plans the first plan order's number stood next to the "several plans" pill (review #1227).
 
 if (!function_exists('ent_tab_actions')) {
 	function ent_live_usage_quick($reg) { # users/items/postings from the customer db for the downgrade guard; ent_usage_collect() reconnects to the master itself
@@ -77,7 +78,7 @@ if (!function_exists('ent_tab_actions')) {
 				array(vr_t('Fakturering','Billing'), (($bk = function_exists('bill_get') ? (string)bill_get($rid)['billing_kontonr'] : '') !== '' ? vr_t('kundenr.','customer no.').' '.vr_h($bk).' <span class="vr-mut2">· '.vr_t('i faktureringsregnskabet','in the billing ledger').'</span>' : '<span class="vr-mut2">'.vr_t('ikke koblet – gem kundenr. under Betalinger','not linked – save the customer no. under Betalinger').'</span>').($ent['row']['subscription_status'] == 'canceled' ? ' <span class="vr-pill">'.vr_t('opsagt','cancelled').'</span>' : '')),
 				array(vr_t('Håndhævelse','Enforcement'), $ent['row']['enforcement'] == 'enforce' ? vr_t('Håndhæves','Enforced') : '<span class="vr-mut2">'.vr_t('Observerer – begrænser ikke endnu','Observe – no gating yet').'</span>'),
 			) as $row) print "<div><span>$row[0]</span><b>$row[1]</b></div>";
-			if ($fromBilling && $bp && !empty($bp['order'])) print "<div><span>".vr_t('Genfaktureringsordre','Recurring order')."</span><b>#".vr_h($bp['order']['orderNo'])." <span class=\"vr-mut2\">· ".vr_t('næste faktura','next invoice')." ".date('d-m-Y', strtotime($bp['order']['nextInvoiceDate']))."</span></b></div>";
+			if ($billingConfirms && !empty($bp['order'])) print "<div><span>".vr_t('Genfaktureringsordre','Recurring order')."</span><b>#".vr_h($bp['order']['orderNo'])." <span class=\"vr-mut2\">· ".vr_t('næste faktura','next invoice')." ".date('d-m-Y', strtotime($bp['order']['nextInvoiceDate']))."</span></b></div>";
 			if ($fromBilling && $bp && ($bpl = bill_products_label($bp)) !== '') print "<div><span>".vr_t('Faktureringsregnskabet nu','Billing ledger now')."</span><b><span class=\"vr-pill\">".vr_h($bpl)."</span></b></div>";
 			if ($bp) print "<div><span>".vr_t('Hentet','Fetched')."</span><b>".$dmyhm($bp['checked_at'])."</b></div>";
 			print "</div>";
