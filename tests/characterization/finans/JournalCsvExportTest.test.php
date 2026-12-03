@@ -242,11 +242,25 @@ final class JournalCsvExportTest extends TestCase
             $saved[$name] = $GLOBALS[$name] ?? null;
             $GLOBALS[$name] = $value;
         }
+        // db_select() reads the request's path (get_relative()) and address, which a page always has
+        $server = array('REQUEST_URI' => '/saldi/finans/kassekladde.php', 'REMOTE_ADDR' => '127.0.0.1');
+        $savedServer = array();
+        foreach ($server as $name => $value) {
+            $savedServer[$name] = $_SERVER[$name] ?? null;
+            $_SERVER[$name] = $value;
+        }
         try {
             return $run();
         } finally {
             foreach ($saved as $name => $value) {
                 $GLOBALS[$name] = $value;
+            }
+            foreach ($savedServer as $name => $value) {
+                if ($value === null) {
+                    unset($_SERVER[$name]);
+                } else {
+                    $_SERVER[$name] = $value;
+                }
             }
         }
     }
@@ -428,6 +442,35 @@ final class JournalCsvExportTest extends TestCase
         $this->assertStringNotContainsString('Linje 1', $result['stdout'], 'no journal line');
         $this->assertNull($after['user']['regnskabsaar'], 'a refused download saves no fiscal year on the user either');
         $this->assertSame($before, $after);
+    }
+
+    /**
+     * A regnskab whose version marker (grupper VE) is behind the master's registry: online.php runs the database
+     * update, whose includes ("../includes/...") follow the working directory. From finans/kassekladde_includes/ they
+     * failed and the registry update ran on the regnskab's connection, so the user got an error page instead of the
+     * file. The page now runs from finans/, like the journal.
+     */
+    public function testAVersionMarkerBehindTheRegistryIsUpdatedAndTheFileStillComes(): void
+    {
+        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+        $db = CharacterizationEnv::testDb();
+        $registry = CharacterizationEnv::one($master, 'SELECT version FROM regnskab WHERE db = $1', [$db]);
+        $marker = CharacterizationEnv::one(self::$tenant, "SELECT box1 FROM grupper WHERE art = 'VE'");
+        CharacterizationEnv::rows(self::$tenant, "UPDATE grupper SET box1 = '5.1.0' WHERE art = 'VE'");
+        try {
+            $result = self::export(self::$openJournal);
+            $markerAfter = CharacterizationEnv::one(self::$tenant, "SELECT box1 FROM grupper WHERE art = 'VE'");
+            $registryAfter = CharacterizationEnv::one($master, 'SELECT version FROM regnskab WHERE db = $1', [$db]);
+        } finally {
+            CharacterizationEnv::rows(self::$tenant, "UPDATE grupper SET box1 = $1 WHERE art = 'VE'", [$marker['box1']]);
+            CharacterizationEnv::rows($master, 'UPDATE regnskab SET version = $1 WHERE db = $2', [$registry['version'], $db]);
+            pg_close($master);
+        }
+
+        $this->assertStringNotContainsString('Failed to open stream', $result['stderr'], 'every include of the update was found');
+        $this->assertCount(self::OPEN_LINES, $this->rows($result['stdout']), 'the file still comes after the update');
+        $this->assertSame($registry['version'], $markerAfter['box1'], 'the update brought the regnskab to the current version');
+        $this->assertSame($registry['version'], $registryAfter['version'], 'and the registry, written on the master connection');
     }
 
     public function testTheHeaderCellLinksToTheExportOfItsJournal(): void

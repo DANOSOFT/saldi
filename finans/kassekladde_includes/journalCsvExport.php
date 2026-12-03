@@ -43,11 +43,15 @@ session_start();
 $s_id = session_id();
 $title = "Kassekladde";
 $modulnr = 2;
-$css = "../../css/standard.css"; // not printed ($header), but online.php reads it
+$css = "../css/standard.css"; // not printed ($header), but online.php reads it
 $bg = "nix";
 $header = "nix";
 // A file, not a page: online.php writes no user settings row, navigation entry or opening balances for it
 $skipPageInit = true;
+
+// online.php and the database update it may run (tjek4opdat.php, opdat_*.php) include "../includes/..." from the
+// working directory, so the page runs from finans/ like the cash journal itself (as openAccountCard.php does)
+chdir(dirname(__DIR__));
 
 include(__DIR__ . '/../../includes/connect.php');
 include(__DIR__ . '/../../includes/online.php');

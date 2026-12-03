@@ -30,7 +30,11 @@ $_GET['kladde_id'] = $kladdeId;
 ini_set('session.save_path', sys_get_temp_dir());
 session_id($sessionId); // the page's own session_start() picks this id up, so the online row matches
 
+// PHP's own warnings (a failed include in the bootstrap, say) go to stderr, where the test can see them; the page
+// buffers and drops its output before the file
+ini_set('display_errors', 'stderr');
+
 $pageDir = dirname(__DIR__, 4) . '/finans/kassekladde_includes';
-chdir($pageDir); // the page's directory, as under a web server, for the legacy code it runs
+chdir($pageDir); // the page's directory, as under a web server; the page itself moves to finans/ for online.php
 
 include $pageDir . '/journalCsvExport.php';
