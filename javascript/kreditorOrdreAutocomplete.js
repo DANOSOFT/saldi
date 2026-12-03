@@ -19,8 +19,9 @@
     // every keystroke - and on an empty field, which asked adresser for the first 50 of
     // every creditor on the books.
     function minLengthFor(type) {
-        // customer searches adresser, which accountSearch.php now refuses below three
-        // characters because a trigram index cannot match a shorter term.
+        // customer searches adresser. This form waits for three characters, from which a
+        // trigram index matches anywhere in the name (accountSearch.php itself matches two
+        // characters only against the start, SD-890).
         if (type === 'customer') return CONFIG.minAccountSearchLength;
         // item had its own one-character minimum before this ticket; it keeps it.
         if (type === 'item') return CONFIG.minSearchLength;
