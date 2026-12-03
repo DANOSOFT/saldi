@@ -20,6 +20,7 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 // 20261203 CL/MMR SST-1071 Codex round 1: the period lines are lifted from the page and run for padded and unpadded months.
 // 20261203 CL/MMR SST-1071 Codex round 2: a malformed period is refused before any query.
 // 20261203 CL/MMR SST-1071 Codex round 3: a year with a leading zero is refused.
+// 20261203 CL/MMR SST-1071 Codex round 4: a rollover past year 9999 is refused.
 
 final class ListeangivelsePeriodTest extends TestCase
 {
@@ -112,6 +113,7 @@ final class ListeangivelsePeriodTest extends TestCase
             '30-day month' => ['11.2026', '2026-11-01', '2026-11-30', '261130'],
             'December' => ['12.2026', '2026-12-01', '2026-12-31', '261231'],
             'month 13 rolls into January' => ['13.2026', '2027-01-01', '2027-01-31', '270131'],
+            'last month of year 9999' => ['12.9999', '9999-12-01', '9999-12-31', '991231'],
         ];
     }
 
@@ -141,6 +143,7 @@ final class ListeangivelsePeriodTest extends TestCase
             'trailing newline' => ["2.2028\n"],
             'year with a leading zero' => ['2.0012'],
             'year 0028' => ['2.0028'],
+            'rollover past year 9999' => ['13.9999'],
         ];
     }
 

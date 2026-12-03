@@ -98,8 +98,8 @@ if ($_POST){ # 20140729 Start afsnit 1
 	exit;
 }
 
-// A period is month.year: one or two digits for the month (13-24 roll into the next year) and four for the year, not starting with 0
-$periode_ok = is_string($listeperiode) && preg_match('/^(\d{1,2})\.([1-9]\d{3})\z/', $listeperiode, $periode_del) && (int)$periode_del[1] >= 1 && (int)$periode_del[1] <= 24;
+// A period is month.year: one or two digits for the month (13-24 roll into the next year) and four for the year, not starting with 0 (no rollover past 9999)
+$periode_ok = is_string($listeperiode) && preg_match('/^(\d{1,2})\.([1-9]\d{3})\z/', $listeperiode, $periode_del) && (int)$periode_del[1] >= 1 && (int)$periode_del[1] <= 24 && !((int)$periode_del[1] > 12 && (int)$periode_del[2] === 9999);
 if (!$periode_ok) {
 	$bodyhtml.="\n<h1>Ugyldig periode</h1>\n<p>Perioden skal skrives som m&aring;ned.&aring;r, fx 12.2026. Klik p&aring; linket Tilbage og v&aelig;lg en periode.</p>\n\n";
 	$tophtml = listetopmenu("Listeangivelse");
