@@ -28,8 +28,9 @@ $_SERVER['REQUEST_METHOD'] = 'GET';
 $_GET['kladde_id'] = $kladdeId;
 
 ini_set('session.save_path', sys_get_temp_dir());
-session_id($sessionId); // the page's own @session_start() picks this id up, so the online row matches
+session_id($sessionId); // the page's own session_start() picks this id up, so the online row matches
 
-chdir(dirname(__DIR__, 4) . '/finans/kassekladde_includes'); // the page's directory, as under a web server
+$pageDir = dirname(__DIR__, 4) . '/finans/kassekladde_includes';
+chdir($pageDir); // the page's directory, as under a web server, for the legacy code it runs
 
-include 'journalCsvExport.php';
+include $pageDir . '/journalCsvExport.php';

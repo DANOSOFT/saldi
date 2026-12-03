@@ -24,7 +24,16 @@
 // ----------------------------------------------------------------------
 // 20261203 CL/MMR SD-706 Created: downloads a cash journal as CSV, every saved line of an open or posted journal.
 //                 Read-only. Opened from the CSV link in the journal's header row (journalCsvExportCell()).
-//
+
+/**
+ * Injected by ../../includes/connect.php and ../../includes/online.php, included below:
+ * @var string $db_encode
+ * @var int    $bruger_id
+ * @var int    $regnaar
+ * @var int    $sprog_id
+ * @var string $baseCurrency
+ */
+
 // Request: kladde_id=<kladdeliste id>
 
 ob_start();
@@ -41,15 +50,6 @@ include(__DIR__ . '/../../includes/connect.php');
 include(__DIR__ . '/../../includes/online.php');
 include_once(__DIR__ . '/../../includes/std_func.php');
 require_once __DIR__ . '/journalCsv.php';
-
-/**
- * Injected by connect.php and online.php, included above:
- * @var string $db_encode
- * @var int    $bruger_id
- * @var int    $regnaar
- * @var int    $sprog_id
- * @var string $baseCurrency
- */
 
 $export = journalCsvExport((int)ifset($_GET, 'kladde_id', 0), $bruger_id, $regnaar, $sprog_id, $baseCurrency, $db_encode);
 
