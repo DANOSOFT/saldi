@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/rapport_includes/regnskab.php--ver 5.1.0 ----2026-11-03--------------
+// --- finans/rapport_includes/regnskab.php--ver 5.1.1 ----2026-12-03--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,7 @@
 //                 regnskab() has braces on its one-line if/else/while bodies and includes its files via __DIR__ (no behaviour change).
 // 20261103 LOE SST-936 Cast or escape the department, employee and project filters before they reach the query.
 //              The department-name lookup is cast as well.
+// 20261203 CL/MMR SD-838 Resultat/budget has a «Budget» button to the budget page (Finans → Regnskab → Budget).
 
 function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_fra, $dato_til, $konto_fra, $konto_til, $rapportart, $ansat_fra, $ansat_til, $afd, $projekt_fra, $projekt_til, $simulering, $lagerbev) {
 	print "<!--Function regnskab start-->\n";
@@ -279,6 +280,8 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 
 	// load topline settings menu
 	include(__DIR__ . '/../../includes/topline_settings.php');
+	// SD-838: Resultat/budget gets a button to the budget page, whose «Resultat/budget» button leads back here.
+	$budgetLabel = ($rapportart == 'budget') ? findtekst('1067|Budget', $sprog_id) : '';
 	if ($menu == 'T') {
 		$title = "Rapport • $rapportart";
 
@@ -288,6 +291,9 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 		$backUrl = "rapport.php?rapportart=$rapportart&regnaar=$regnaar&dato_fra=$startdato&maaned_fra=$mf&aar_fra=$aar_fra&dato_til=$slutdato&maaned_til=$mt&aar_til=$aar_til&konto_fra=$konto_fra&konto_til=$konto_til&ansat_fra=$ansat_fra&ansat_til=$ansat_til&afd=$afd&projekt_fra=$projekt_fra&projekt_til=$projekt_til&simulering=$simulering&lagerbev=$lagerbev";
 		$leftbutton = "<a title=\"" . findtekst('30|Tilbage', $sprog_id) . "\" href=\"$backUrl\" accesskey='L' style='text-decoration: none;'><i class='fa fa-close fa-lg'></i> " . findtekst('30|Tilbage', $sprog_id) . "</a>";
 		$rightbutton = "<a href='$csvfile' download title='CSV' style='color:#ffffff; text-decoration: none;'><i class='fa fa-download fa-lg'></i> CSV</a>";
+		if ($budgetLabel) {
+			$rightbutton = "<a id='report-budget-link' href='budget.php' style='color:#ffffff; text-decoration: none;'><i class='fa fa-money fa-lg'></i> $budgetLabel</a> &nbsp; $rightbutton";
+		}
 		
 		print "<div id=\"header\">";
 		print "<div class=\"headerbtnLft headLink\">$leftbutton</div>";
@@ -312,6 +318,12 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 		print "$tilbage_icon " . findtekst('30|Tilbage', $sprog_id) . "</button></a></td>";
 		
 		print "<td width='75%' align='center' style='$topStyle'>" . findtekst('895|Finansrapport', $sprog_id) . "</td>";
+		if ($budgetLabel) {
+			$budget_icon = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="#ffffff"><path d="M560-440q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85t-85 35ZM280-320q-33 0-56.5-23.5T200-400v-320q0-33 23.5-56.5T280-800h560q33 0 56.5 23.5T920-720v320q0 33-23.5 56.5T840-320H280Zm80-80h400q0-33 23.5-56.5T840-480v-160q-33 0-56.5-23.5T760-720H360q0 33-23.5 56.5T280-640v160q33 0 56.5 23.5T360-400Zm440 240H120q-33 0-56.5-23.5T40-240v-440h80v440h680v80ZM280-400v-320 320Z"/></svg>';
+			print "<td width='5%'><a id='report-budget-link' href='budget.php' style='text-decoration: none;'>";
+			print "<button class='headerbtn' type='button' style='$buttonStyle; width: 100%; display: flex; align-items: center; gap: 5px;' onMouseOver=\"this.style.cursor = 'pointer'\">";
+			print "$budget_icon $budgetLabel</button></a></td>";
+		}
 		print "<td width='5%' align='center' style='$topStyle'><a href='$csvfile' download style='color:#ffffff; text-decoration: none;'>csv</a></td>";
 		
 		print "</tbody></table>";
@@ -324,7 +336,7 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 		print "<table width=\"100%\" align=\"center\" border=\"0\" cellspacing=\"3\" cellpadding=\"0\"><tbody>"; #B
 		print "<td width=\"10%\" $top_bund>&nbsp;</td>";
 		print "<td width=\"80%\" $top_bund>" . findtekst(895, $sprog_id) . "</td>";
-		print "<td width=\"10%\" $top_bund>&nbsp;</td>";
+		print "<td width=\"10%\" $top_bund>" . ($budgetLabel ? "<a id='report-budget-link' href='budget.php'>$budgetLabel</a>" : "&nbsp;") . "</td>";
 		print "</tbody></table>"; #B slut
 		print "</td></tr>";
 	}
