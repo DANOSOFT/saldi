@@ -163,7 +163,6 @@
 // 20261029 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
 //                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
 // 20261030 CL/MMR SST-913: opret_ordrelinje() compares the item's own sales price ($productPrice) for the fixed-margin cost, not a reused query row (undefined salgspris warning).
-// 20261030 CL/MMR SST-913: the surrounding block in opret_ordrelinje() has braces on its multi-line if/else statements (no behaviour change).
 // 20261101 CL/MJ SST-910 linjeopdat(): a return on an item without batch control goes back into the purchase batches.
 //                With a reference it raises rest on the batches the original line sold from.
 //                The rest of that return, and a return without a reference, gets a batch of its own at the line's cost.
@@ -185,6 +184,7 @@
 // 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
 // 20261203 CL/MMR SST-913: the fixed-margin cost check in opret_ordrelinje() keeps comparing the item's own sales price, also when SST-959 prices the line at a variant's price.
+// 20261203 CL/MMR SST-913: history for the change of 20261030: the surrounding block in opret_ordrelinje() got braces on its multi-line if/else statements (no behaviour change).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';

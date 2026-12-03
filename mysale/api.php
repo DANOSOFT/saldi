@@ -32,18 +32,18 @@
 // 20261030 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
 //                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
 // 20261030 CL/MMR SST-913: Bookings invoice again: includes/ordrefunc.php is loaded, and the local 2014 copy of opret_ordrelinje() is gone.
-// 20261030 CL/MMR SST-913: CreateOrder() passes its VAT rate on to opret_ordrelinje(), and the order's VAT follows that rate.
 //
 // 20261016 SS Review (PR #803): a discount row from the old page (DG/VG) still applies when the pair has no matrix row (NR).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261130 CL/MMR SST-913: A booking's item line keeps the booking's own discount, also none, so the account's group discount no longer makes the paid header and the line differ.
-// 20261130 CL/MMR SST-913: fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
 // 20261130 CL/MMR SST-913: CreateOrder() rounds the header like momsupdat(): VAT on the net to whole øre, then the net to øre.
 //                 The amount sent to Vibrant is then the invoiced amount.
 // 20261203 CL/MMR SST-913: fakturer_ordre() posts the invoice only when it comes to the amount paid through the payment link (booking_invoice_matches_payment()).
 //                 Otherwise the order stays open in Saldi for manual invoicing, and the booking answers invoice_failed.
 // 20261203 CL/MMR SST-913 (Lui's pre-check on PR #971): CreateOrder() takes the VAT rate from the booked item (rentalitems.product_id), not from the request's sku.
 // 20261203 CL/MMR SST-913 Codex round 10: the paid amount is the one stored with the payment binding, so an order changed after the link was made is not invoiced automatically.
+// 20261203 CL/MMR SST-913: history for the change of 20261030: CreateOrder() passes its VAT rate on to opret_ordrelinje(), and the order's VAT follows that rate.
+// 20261203 CL/MMR SST-913: history for the change of 20261130: fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
 
 $header = "nix";
 $bg = "nix";
