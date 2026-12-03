@@ -16,6 +16,7 @@
 // 20261201 CL/MMR MB-178 Codex round 20: a list value (key[]=...) read at the permission lines counts as missing, without a warning.
 // 20261201 CL/MMR MB-178 Codex round 23: every helper with a return value documents it with @return.
 // 20261201 CL/MMR MB-178 Codex round 24: a list value of a key that asks for write leaves the link a view link, without a warning.
+// 20261203 CL/MMR MB-178 Codex round 28: the page prints nothing before online.php, so a refusal can answer 403 without output buffering.
 
 declare(strict_types=1);
 
@@ -725,6 +726,25 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertLessThan($firstIfset, $include);
             self::assertLessThan($online, $include);
             self::assertSame(1, substr_count($src, "includes/std_func.php\")") + substr_count($src, "includes/std_func.php')"), 'std_func.php is included once');
+        }
+
+        /**
+         * Codex round 28: online.php's refusal can only answer 403 while no output has been sent, also with PHP output buffering off.
+         * So the page prints nothing before it includes online.php: no inline HTML, no closing tag, no echo or print.
+         */
+        public function testThePagePrintsNothingBeforeThePermissionGate(): void
+        {
+            $src = self::source(self::ORDRE);
+            $online = strpos($src, 'include("../includes/online.php");');
+            self::assertNotFalse($online);
+            $printing = array(T_INLINE_HTML, T_CLOSE_TAG, T_ECHO, T_PRINT, T_OPEN_TAG_WITH_ECHO);
+            $found = array();
+            foreach (token_get_all(substr($src, 0, (int) $online)) as $token) {
+                if (is_array($token) && in_array($token[0], $printing, true)) {
+                    $found[] = token_name($token[0]) . ' on line ' . $token[2];
+                }
+            }
+            self::assertSame(array(), $found, 'debitor/ordre.php prints before online.php');
         }
 
         /** The gate runs the page's check before perm_enforce_request() and before online.php prints the page head. */

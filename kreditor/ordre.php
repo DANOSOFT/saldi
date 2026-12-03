@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -115,31 +115,10 @@
 //                Filling the header from the supplier card escapes cvrnr.
 // 20261130 CL/MMR MB-178 An item pick (vare_id) on an existing order needs write, as it adds an order line by GET.
 // 20261201 CL/MMR MB-178 Codex round 14: the permission lines read the request with ifset(); std_func.php is included before them.
+// 20261203 CL/MMR MB-178 Codex round 28: the serienummer()/batch() scripts and confirmclose.js are printed after online.php, so a refused item pick answers 403 also when PHP does not buffer output.
 @session_start();
 $s_id=session_id();
 
-?>
-<script type="text/javascript">
-	function serienummer(linje_id, antal) {
-		window.open("serienummer.php?linje_id=" + linje_id, "",
-			"left=10,top=10,width=400,height=400,scrollbars=yes,resizable=yes,menubar=no,location=no")
-	}
-
-	function batch(linje_id, antal) {
-		window.open("batch.php?linje_id=" + linje_id, "",
-			"left=10,top=10,width=400,height=400,scrollbars=yes,resizable=yes,menubar=no,location=no")
-	}
-</script>
-
-<!--<script type="text/javascript">
-function fejltekst(tekst) {
-	alert(tekst);
-	window.location.replace("../includes/luk.php?");
-}
-</script>-->
-<script src="../javascript/confirmclose.js"></script>
-
-<?php
 $title="Kreditorordre";
 $css="../css/standard.css";
 $modulnr=7;
@@ -166,6 +145,29 @@ require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
 // 20260923 SZ SST-755 (CodeRabbit): one random per-render token, reused by both sidehoved()'s
 // exit link and the unload beacon further down (see refresh_lock_token() in unlockRecord.php).
 $sessionLockToken = bin2hex(random_bytes(16));
+// MB-178 The page's scripts are printed after online.php, so a refusal from its permission gate can still answer 403.
+?>
+<script type="text/javascript">
+	function serienummer(linje_id, antal) {
+		window.open("serienummer.php?linje_id=" + linje_id, "",
+			"left=10,top=10,width=400,height=400,scrollbars=yes,resizable=yes,menubar=no,location=no")
+	}
+
+	function batch(linje_id, antal) {
+		window.open("batch.php?linje_id=" + linje_id, "",
+			"left=10,top=10,width=400,height=400,scrollbars=yes,resizable=yes,menubar=no,location=no")
+	}
+</script>
+
+<!--<script type="text/javascript">
+function fejltekst(tekst) {
+	alert(tekst);
+	window.location.replace("../includes/luk.php?");
+}
+</script>-->
+<script src="../javascript/confirmclose.js"></script>
+
+<?php
 
 $returside = if_isset($_GET,NULL,'returside');
 ########
