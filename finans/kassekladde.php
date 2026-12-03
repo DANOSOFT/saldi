@@ -235,7 +235,7 @@
 // 20261126 CL/SS SST-895 review: the open-voucher check also gets each line's amount in its own currency and its difference account.
 // 20261126 CL/MMR SST-1039 The help link's title and aria-label are escaped with the page charset, so a Danish help text on an ISO-8859-1 tenant no longer comes out empty (CodeRabbit on PR #1171).
 // 20261130 CL/MMR SST-1039 The text link «Genveje til Kassekladden» stays next to the «?» icon (Morten).
-// 20261203 CL/MMR SD-890 The account lookup gets the text prefixSearchHint (account.lookup.prefix_hint) for a one- or two-character debitor/kreditor search, which only matches the start of the account number and name.
+// 20261203 CL/MMR SD-890 The account lookup gets the texts for a short debitor/kreditor search: prefixSearchHint (account.lookup.prefix_hint) when two characters only matched the start of the account number and name, shortSearchHint (account.lookup.too_short) for one character, letterOrDigitHint (account.lookup.no_letter_or_digit) for a term without a letter or digit.
 //                 accountAutocomplete.js?v= and accountAutocomplete.css?v= bumped.
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -659,7 +659,9 @@ print '<script>
     autofillDiffers: ' . jsString(array(findtekst('7641|Afviger fra fakturaen', $langId))) . ',
     autofillUseInvoice: ' . jsString(array(findtekst('7642|Brug fakturaens værdier', $langId))) . ',
     autofillLine: ' . jsString(array(findtekst('7643|linjen', $langId))) . ',
-    prefixSearchHint: ' . jsString(array(findtekst('account.lookup.prefix_hint|Søger kun på begyndelsen af kontonr. og navn. Skriv mindst %s tegn for at søge i hele navnet.', $langId))) . '
+    prefixSearchHint: ' . jsString(array(findtekst('account.lookup.prefix_hint|Søger kun på begyndelsen af kontonr. og navn. Skriv mindst %s tegn for at søge i hele navnet.', $langId))) . ',
+    shortSearchHint: ' . jsString(array(findtekst('account.lookup.too_short|Skriv mindst %s tegn for at søge.', $langId))) . ',
+    letterOrDigitHint: ' . jsString(array(findtekst('account.lookup.no_letter_or_digit|Skriv et bogstav eller et tal for at søge.', $langId))) . '
 };
 </script>';
 print '<script src="../javascript/datepickerDa.js"></script>';

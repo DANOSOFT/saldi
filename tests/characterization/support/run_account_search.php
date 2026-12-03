@@ -17,10 +17,13 @@
 //   response - the endpoint's JSON answer, decoded (null when it printed something else)
 //   output   - what the endpoint printed, when it was not JSON
 //   warnings - PHP warnings/notices raised in accountSearch.php itself
-//              (the legacy includes' own noise is ignored)
+//   included - every other warning/notice on the request, as "<path>:<line>: <message>" with the
+//              path relative to the repository, so a caller can compare them with a baseline.
+//              None is dropped: stdout carries the JSON, so they are reported in it.
 //
 // History:
 // 20261203 CL/MMR SD-890 Created for AccountSearchPrefixTest.
+//                 Reports the includes' warnings too (Codex round 2).
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_account_search.php <query string> <session_id>\n");
@@ -31,12 +34,20 @@ $chartestSessionId = $argv[2];
 
 error_reporting(E_ALL);
 $chartestWarnings = [];
-set_error_handler(static function (int $errno, string $errstr, string $errfile, int $errline) use (&$chartestWarnings): bool {
+$chartestIncluded = [];
+$chartestRoot = dirname(__DIR__, 3) . '/';
+set_error_handler(static function (int $errno, string $errstr, string $errfile, int $errline) use (&$chartestWarnings, &$chartestIncluded, $chartestRoot): bool {
     // @-suppressed calls (the endpoint's @session_start()) arrive with error_reporting() masked.
-    if ((error_reporting() & $errno) && str_ends_with($errfile, '/kassekladde_includes/accountSearch.php')) {
-        $chartestWarnings[] = "line $errline: $errstr";
+    if (!(error_reporting() & $errno)) {
+        return true;
     }
-    return true; // keep the legacy includes' warnings off stdout
+    if (str_ends_with($errfile, '/kassekladde_includes/accountSearch.php')) {
+        $chartestWarnings[] = "line $errline: $errstr";
+    } else {
+        $chartestPath = str_starts_with($errfile, $chartestRoot) ? substr($errfile, strlen($chartestRoot)) : $errfile;
+        $chartestIncluded[] = "$chartestPath:$errline: $errstr";
+    }
+    return true; // off stdout, which carries the JSON; they are reported in it instead
 });
 
 $_SERVER['REQUEST_METHOD'] = 'GET';
@@ -50,7 +61,7 @@ ini_set('session.save_path', sys_get_temp_dir());
 session_id($chartestSessionId);
 
 // The endpoint prints its answer and exits, so the result is printed on shutdown.
-register_shutdown_function(static function () use (&$chartestWarnings): void {
+register_shutdown_function(static function () use (&$chartestWarnings, &$chartestIncluded): void {
     $chartestOutput = '';
     while (ob_get_level() > 0) {
         $chartestOutput = (string)ob_get_clean() . $chartestOutput;
@@ -63,6 +74,7 @@ register_shutdown_function(static function () use (&$chartestWarnings): void {
         'response' => is_array($chartestResponse) ? $chartestResponse : null,
         'output' => is_array($chartestResponse) ? '' : $chartestOutput,
         'warnings' => $chartestWarnings,
+        'included' => $chartestIncluded,
     ]) . "\n");
 });
 

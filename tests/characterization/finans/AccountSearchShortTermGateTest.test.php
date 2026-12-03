@@ -20,9 +20,9 @@ use PHPUnit\Framework\TestCase;
 // 20261014 MJ SST-814 (CodeRabbit): pins that the two trigram indexes are built CONCURRENTLY
 //                  with the invalid-index rebuild, so neither the write lock nor the
 //                  skip-an-invalid-index-forever trap can come back unnoticed.
-// 20261203 CL/MMR SD-890 A one- or two-character debitor/kreditor term is no longer refused: it is a prefix search ('ew%'), which the trigram indexes serve.
-//                 Only a term without a letter or digit is still refused, at any length.
-//                 Pins the prefix decision, the fence around the prefix page query and that accountAutocomplete.js sends short terms and shows why.
+// 20261203 CL/MMR SD-890 A two-character debitor/kreditor term is no longer refused: it is a prefix search ('ew%'), which the trigram indexes serve.
+//                 One character, and a term without a letter or digit at any length, are still refused, and the answer says why (refused).
+//                 Pins the prefix decision, the reasons, the fence around the prefix page query and that accountAutocomplete.js sends short terms and shows why.
 final class AccountSearchShortTermGateTest extends TestCase
 {
     private const ENDPOINT = __DIR__ . '/../../../finans/kassekladde_includes/accountSearch.php';
@@ -43,8 +43,9 @@ final class AccountSearchShortTermGateTest extends TestCase
      * @param string $search The search term as it arrives from the request.
      * @param string $type   finance, debitor or kreditor.
      * @param int    $exact  The exact=1 flag.
-     * @return array{refused: bool, prefix: bool} Whether the endpoint refuses the term without querying,
-     *         and whether it matches the term against the start of kontonr and firmanavn only (SD-890).
+     * @return array{refused: bool, reason: string|null, prefix: bool} Whether the endpoint refuses the term
+     *         without querying and the reason its answer gives, and whether it matches the term against the
+     *         start of kontonr and firmanavn only (SD-890).
      */
     private function gate(string $search, string $type, int $exact = 0): array
     {
@@ -54,7 +55,7 @@ final class AccountSearchShortTermGateTest extends TestCase
         // The gate is three assignments feeding one branch; lift all of them so the test
         // evaluates the real conditions rather than a restatement of them.
         $block = '';
-        foreach (array('$searchableType = ', '$searchIsPrefix = ', '$searchHasNoTrigram = ') as $name) {
+        foreach (array('$searchableType = ', '$searchLength = ', '$searchTooShort = ', '$searchIsPrefix = ', '$searchHasNoTrigram = ') as $name) {
             $at = strpos($src, $name);
             self::assertNotFalse($at, "the gate is missing $name");
             $semicolon = strpos($src, ';', $at);
@@ -63,11 +64,22 @@ final class AccountSearchShortTermGateTest extends TestCase
 ";
         }
 
+        // The reason the refusal's answer names, lifted the same way.
+        $at = strpos($src, "'refused' => ");
+        self::assertNotFalse($at, 'a refusal no longer says why');
+        $reasonExpression = substr($src, $at + 13, strpos($src, ",\n", $at) - $at - 13);
+
         $minSearchLength = $this->endpointMinimum();
+        $minPrefixLength = $this->endpointPrefixMinimum();
         eval($block);
 
-        // The endpoint refuses only a term without a letter or digit - this mirrors its own branch.
-        return array('refused' => (bool)$searchHasNoTrigram, 'prefix' => (bool)$searchIsPrefix);
+        // The endpoint refuses when either condition holds - this mirrors its own branch.
+        $refused = (bool)$searchTooShort || (bool)$searchHasNoTrigram;
+        return array(
+            'refused' => $refused,
+            'reason' => $refused ? eval("return $reasonExpression;") : null,
+            'prefix' => (bool)$searchIsPrefix,
+        );
     }
 
     /**
@@ -90,6 +102,15 @@ final class AccountSearchShortTermGateTest extends TestCase
         return (int)substr($src, $at + 19, 2);
     }
 
+    /** The shortest debitor/kreditor term the endpoint searches at all (SD-890), read from its source. */
+    private function endpointPrefixMinimum(): int
+    {
+        $src = file_get_contents(self::ENDPOINT);
+        $at = strpos($src, '$minPrefixLength = ');
+        self::assertNotFalse($at, 'the prefix minimum is gone from accountSearch.php');
+        return (int)substr($src, $at + 19, 2);
+    }
+
     /** Three characters, matching what a trigram index can serve. */
     public function testEndpointMinimumIsThree(): void
     {
@@ -97,15 +118,24 @@ final class AccountSearchShortTermGateTest extends TestCase
     }
 
     /**
-     * SD-890 A short term that searches adresser is a prefix search, not refused: 'ab%' gives the
-     * trigram keys '  a' and ' ab', so the indexes serve it where '%ab%' would be a full scan.
+     * SD-890 Two characters for a prefix search. One character ('s%') was about twice the slowest
+     * three-character search on 200,000 rows (954 ms against 500 ms for 'sen'), two ('st') 299 ms.
+     */
+    public function testEndpointPrefixMinimumIsTwo(): void
+    {
+        self::assertSame(2, $this->endpointPrefixMinimum());
+    }
+
+    /**
+     * SD-890 A two-character term that searches adresser is a prefix search, not refused: 'ab%' gives
+     * the trigram keys '  a' and ' ab', so the indexes serve it where '%ab%' would be a full scan.
      *
      * @param string $search The term.
      */
     #[DataProvider('shortAdresserTerms')]
     public function testShortAdresserTermsAreAPrefixSearch(string $search, string $type, int $exact = 0): void
     {
-        self::assertSame(array('refused' => false, 'prefix' => true), $this->gate($search, $type, $exact),
+        self::assertSame(array('refused' => false, 'reason' => null, 'prefix' => true), $this->gate($search, $type, $exact),
             "'$search' on type=$type (exact=$exact) should be a prefix search");
     }
 
@@ -113,17 +143,14 @@ final class AccountSearchShortTermGateTest extends TestCase
     public static function shortAdresserTerms(): array
     {
         return [
-            'one character, debitor'   => ['a', 'debitor'],
             'two characters, debitor'  => ['ab', 'debitor'],
-            'one digit, debitor'       => ['1', 'debitor'],
             'two digits, debitor'      => ['12', 'debitor'],
-            'one character, kreditor'  => ['a', 'kreditor'],
             'two characters, kreditor' => ['ew', 'kreditor'],
             // Two characters of Danish are two characters, not the four bytes they occupy.
             'two Danish letters'       => ['æø', 'debitor'],
             // exact=1 does not turn an adresser search into a substring search: only the finance
             // branch honours it, so a short debitor/kreditor term stays a prefix search.
-            'short but exact, debitor' => ['a', 'debitor', 1],
+            'short but exact, debitor' => ['ab', 'debitor', 1],
             'short but exact, kreditor' => ['ab', 'kreditor', 1],
             // A letter and a character that is not one: 'a-%' still gives keys ('  a', ' a ').
             'letter then punctuation'  => ['a-', 'debitor'],
@@ -131,15 +158,44 @@ final class AccountSearchShortTermGateTest extends TestCase
     }
 
     /**
-     * A term without a letter or digit must be refused before any query runs, at any length.
+     * SD-890 One character that searches adresser is refused before any query runs, and the answer
+     * says it is too short: its single trigram key ('  s') is in most rows.
+     *
+     * @param string $search The term.
+     */
+    #[DataProvider('oneCharacterAdresserTerms')]
+    public function testOneCharacterAdresserTermsAreRefusedAsTooShort(string $search, string $type, int $exact = 0): void
+    {
+        self::assertSame(array('refused' => true, 'reason' => 'too_short', 'prefix' => false), $this->gate($search, $type, $exact),
+            "'$search' on type=$type (exact=$exact) should be refused as too short");
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2?: int}> */
+    public static function oneCharacterAdresserTerms(): array
+    {
+        return [
+            'one character, debitor'   => ['a', 'debitor'],
+            'one digit, debitor'       => ['1', 'debitor'],
+            'one character, kreditor'  => ['a', 'kreditor'],
+            // One character of Danish is one character, not the two bytes it occupies.
+            'one Danish letter'        => ['æ', 'kreditor'],
+            // exact=1 does not exempt an adresser search: only the finance branch honours it.
+            'one but exact, debitor'   => ['a', 'debitor', 1],
+        ];
+    }
+
+    /**
+     * A term without a letter or digit must be refused before any query runs, at any length, and
+     * the answer says so (SD-890).
      *
      * @param string $search The term.
      */
     #[DataProvider('termsWithoutTrigram')]
     public function testTermsWithoutALetterOrDigitAreRefused(string $search, string $type): void
     {
-        self::assertTrue($this->gateRefuses($search, $type),
-            "'$search' on type=$type should be refused");
+        $gate = $this->gate($search, $type);
+        self::assertTrue($gate['refused'], "'$search' on type=$type should be refused");
+        self::assertSame('no_letter_or_digit', $gate['reason'], "'$search' on type=$type should be refused for having no letter or digit");
     }
 
     /** @return array<string, array{string, string}> */
@@ -151,10 +207,13 @@ final class AccountSearchShortTermGateTest extends TestCase
             'only punctuation'         => ['---', 'debitor'],
             'punctuation with a space' => ['- -', 'debitor'],
             'only spaces'              => ['   ', 'kreditor'],
-            // SD-890 The same holds for a prefix: '-%' and '%%' give no keys either.
-            'one dash, prefix'         => ['-', 'debitor'],
-            'two dashes, prefix'       => ['--', 'kreditor'],
-            'a percent sign, prefix'   => ['%', 'kreditor'],
+            // SD-890 The same holds at any length, and the reason wins over "too short": '-' needs a
+            // letter or a digit, not a second character.
+            'one dash'                 => ['-', 'debitor'],
+            'two dashes'               => ['--', 'kreditor'],
+            'a percent sign'           => ['%', 'kreditor'],
+            'an underscore'            => ['_', 'kreditor'],
+            'two percent signs'        => ['%%', 'debitor'],
         ];
     }
 
@@ -166,7 +225,7 @@ final class AccountSearchShortTermGateTest extends TestCase
     #[DataProvider('allowedTerms')]
     public function testAllowedSearchesReachTheQuery(string $search, string $type, int $exact): void
     {
-        self::assertSame(array('refused' => false, 'prefix' => false), $this->gate($search, $type, $exact),
+        self::assertSame(array('refused' => false, 'reason' => null, 'prefix' => false), $this->gate($search, $type, $exact),
             "'$search' on type=$type (exact=$exact) should reach the query as before, not as a prefix search");
     }
 
@@ -208,12 +267,12 @@ final class AccountSearchShortTermGateTest extends TestCase
         $src = file_get_contents(self::ENDPOINT);
         self::assertNotFalse($src, 'could not read accountSearch.php');
 
-        $condition = strpos($src, '$searchHasNoTrigram = ');
+        $condition = strpos($src, '$searchTooShort = ');
         self::assertNotFalse($condition, 'the gate condition is gone');
 
-        $branch = strpos($src, 'if ($searchHasNoTrigram) {', $condition);
+        $branch = strpos($src, 'if ($searchTooShort || $searchHasNoTrigram) {', $condition);
         self::assertNotFalse($branch,
-            'the gate condition is computed but no branch refuses the term');
+            'the gate conditions are computed but the branch does not test both of them');
 
         $exit = strpos($src, 'exit;', $branch);
         self::assertNotFalse($exit, 'the gate branch does not exit');
@@ -539,7 +598,8 @@ final class AccountSearchShortTermGateTest extends TestCase
 
     /**
      * SD-890 accountAutocomplete.js sends a one- or two-character debitor/kreditor term instead of
-     * showing nothing, and shows the hint under the header of both the results and the no-results popup.
+     * showing nothing, and shows why under the header of both the results and the no-results popup:
+     * a prefix answer, or a refusal for one character or for a term without a letter or digit.
      * The order forms keep their own three-character minimum (testOnlyTheAccountFieldGainedAMinimum).
      */
     public function testTheJournalLookupSendsShortTermsAndSaysWhy(): void
@@ -548,11 +608,14 @@ final class AccountSearchShortTermGateTest extends TestCase
         self::assertNotFalse($src, 'could not read accountAutocomplete.js');
         self::assertStringNotContainsString('searchValue.length < CONFIG.minAccountSearchLength', $src,
             'accountAutocomplete.js still keeps a short debitor/kreditor term from the server');
-        self::assertStringContainsString("if (!pagination || pagination.match !== 'prefix') return '';", $src,
-            'the hint no longer depends on the prefix answer');
-        self::assertStringContainsString("'</div>' + renderPrefixHint(pagination, trans) + noResultHtml;", $src,
-            'the no-results popup no longer shows the hint under its header');
-        self::assertStringContainsString("html += '</div>';\n        html += renderPrefixHint(pagination, trans);", $src,
+        self::assertMatchesRegularExpression('/minPrefixSearchLength:\s*' . $this->endpointPrefixMinimum() . '\b/', $src,
+            "accountAutocomplete.js does not carry the endpoint's prefix minimum");
+        foreach (["pagination.match === 'prefix'", "pagination.refused === 'too_short'", "pagination.refused === 'no_letter_or_digit'"] as $answer) {
+            self::assertStringContainsString($answer, $src, "the hint no longer explains the answer $answer");
+        }
+        self::assertStringContainsString("'</div>' + renderSearchHint(pagination, trans) + noResultHtml;", $src,
+            'the no-results popup (also the one with recent postings) no longer shows the hint under its header');
+        self::assertStringContainsString("html += '</div>';\n        html += renderSearchHint(pagination, trans);", $src,
             'the results popup no longer shows the hint under its header');
     }
 }

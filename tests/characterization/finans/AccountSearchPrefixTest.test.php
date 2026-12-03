@@ -2,14 +2,15 @@
 // tests/characterization/finans/AccountSearchPrefixTest.test.php
 //
 // The account lookup endpoint (finans/kassekladde_includes/accountSearch.php) against a real
-// tenant: a one- or two-character debitor/kreditor term matches the start of kontonr and
-// firmanavn, from three characters up the term matches anywhere in them as before, and finance
-// searches are unchanged (SD-890).
+// tenant: a two-character debitor/kreditor term matches the start of kontonr and firmanavn, one
+// character or a term without a letter or digit is refused with the reason, from three characters
+// up the term matches anywhere in them as before, and finance searches are unchanged (SD-890).
 //
 // Requires the docker-compose stack - skips cleanly otherwise.
 //
 // History:
 // 20261203 CL/MMR SD-890 Created.
+//                 One character is refused with a reason, and the includes' warnings are compared with the searches that existed before (Codex round 2).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -46,18 +47,51 @@ final class AccountSearchPrefixTest extends CharacterizationTestCase
         );
     }
 
+    /** @var list<string>|null What the includes report on the searches that existed before SD-890. */
+    private static ?array $includedBaseline = null;
+
     /**
-     * Ask the endpoint the way accountAutocomplete.js does.
+     * Ask the endpoint the way accountAutocomplete.js does, and fail on a warning from the endpoint or
+     * on one from its includes that the searches before SD-890 do not raise as well.
      *
      * @param array<string,string|int> $query
      * @return array{results: list<array<string,mixed>>, pagination: array<string,mixed>}
      */
     private function search(array $query): array
     {
+        $baseline = $this->includedBaseline();
+        $out = $this->ask($query);
+        $this->assertSame([], array_values(array_diff($out['included'], $baseline)),
+            'the includes raised warnings on this search that a three-character or finance search does not raise');
+        return $out['response'];
+    }
+
+    /**
+     * @param array<string,string|int> $query
+     * @return array{response: array{results: list<array<string,mixed>>, pagination: array<string,mixed>}, included: list<string>}
+     */
+    private function ask(array $query): array
+    {
         $out = $this->runChildJson('run_account_search.php', [http_build_query($query), CharacterizationEnv::sessionId()]);
         $this->assertSame([], $out['warnings'], 'accountSearch.php raised warnings');
         $this->assertIsArray($out['response'], "accountSearch.php did not answer with JSON:\n" . $out['output']);
-        return $out['response'];
+        return $out;
+    }
+
+    /** @return list<string> the includes' warnings on a three-character kreditor, debitor and finance search */
+    private function includedBaseline(): array
+    {
+        if (self::$includedBaseline === null) {
+            self::$includedBaseline = [];
+            foreach ([
+                ['search' => 'ewi', 'type' => 'kreditor', 'count' => 1, 'page' => 1],
+                ['search' => 'zeta', 'type' => 'debitor', 'count' => 1, 'page' => 1],
+                ['search' => '08', 'type' => 'finance', 'count' => 1, 'page' => 1],
+            ] as $query) {
+                self::$includedBaseline = array_merge(self::$includedBaseline, $this->ask($query)['included']);
+            }
+        }
+        return self::$includedBaseline;
     }
 
     /**
@@ -105,14 +139,29 @@ final class AccountSearchPrefixTest extends CharacterizationTestCase
             'only "Bredbånd Nord ApS" starts with "br"; "EWII Bredbånd A/S" only contains it');
     }
 
-    public function test_one_character_and_a_danish_letter_are_prefix_searches_too(): void
+    public function test_a_danish_letter_counts_as_one_character(): void
     {
-        $response = $this->search(['search' => 'Æ', 'type' => 'kreditor', 'page' => 1]);
+        $response = $this->search(['search' => 'Æb', 'type' => 'kreditor', 'page' => 1]);
         $this->assertSame(['69993'], self::kontonumre($response));
         $this->assertSame('prefix', $response['pagination']['match']);
 
-        $this->assertSame(['10001'], self::kontonumre($this->search(['search' => 'e', 'type' => 'debitor', 'page' => 1])),
-            'only the debitor "Ewers Auto ApS" starts with "e"');
+        $this->assertSame(['10001'], self::kontonumre($this->search(['search' => 'ew', 'type' => 'debitor', 'page' => 1])),
+            'only the debitor "Ewers Auto ApS" starts with "ew"');
+    }
+
+    /** One character is refused before any query: '  s' is in most rows (954 ms against 500 ms for 'sen' on 200,000 rows). */
+    public function test_one_character_is_refused_and_says_why(): void
+    {
+        foreach (['e', 'Æ', '6'] as $term) {
+            $response = $this->search(['search' => $term, 'type' => 'kreditor', 'count' => 1, 'page' => 1]);
+
+            $this->assertSame([], $response['results'], "'$term' searches nothing");
+            $this->assertSame('too_short', $response['pagination']['refused'], "'$term'");
+            $this->assertSame(2, $response['pagination']['minPrefixLength']);
+            $this->assertSame(3, $response['pagination']['minLength']);
+            $this->assertNull($response['pagination']['total']);
+            $this->assertArrayNotHasKey('match', $response['pagination']);
+        }
     }
 
     public function test_like_wildcards_in_a_short_term_are_matched_literally(): void
@@ -123,14 +172,17 @@ final class AccountSearchPrefixTest extends CharacterizationTestCase
             '"a_" must not match "AB Data ApS"');
     }
 
-    public function test_a_term_without_a_letter_or_digit_is_still_refused(): void
+    public function test_a_term_without_a_letter_or_digit_is_still_refused_and_says_why(): void
     {
-        $response = $this->search(['search' => '-', 'type' => 'kreditor', 'count' => 1, 'page' => 1]);
+        foreach (['-', '--', '%', '_', '%%', '---'] as $term) {
+            $response = $this->search(['search' => $term, 'type' => 'kreditor', 'count' => 1, 'page' => 1]);
 
-        $this->assertSame([], $response['results']);
-        $this->assertSame(3, $response['pagination']['minLength']);
-        $this->assertNull($response['pagination']['total']);
-        $this->assertArrayNotHasKey('match', $response['pagination'], 'a refused term is not a prefix search');
+            $this->assertSame([], $response['results'], "'$term' searches nothing");
+            $this->assertSame('no_letter_or_digit', $response['pagination']['refused'], "'$term'");
+            $this->assertSame(3, $response['pagination']['minLength']);
+            $this->assertNull($response['pagination']['total']);
+            $this->assertArrayNotHasKey('match', $response['pagination'], 'a refused term is not a prefix search');
+        }
     }
 
     public function test_a_prefix_search_pages_in_account_number_order(): void
