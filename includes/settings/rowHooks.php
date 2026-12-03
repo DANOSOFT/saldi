@@ -29,6 +29,7 @@
 //
 // 20261016 SS The discount transfer and the old-discount columns live in virtualStorage.php.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261116 CL/MMR SST-1005 «Sæt aktivt» and «Sæt alle» on a fiscal year also update the opening balances of that year and every later year, as Gem/opdatér does (as the old year list did).
 // 20261118 CL/MMR SST-1016 «Sæt aktivt for alle» no longer gives the customer sessions from Mit salg, Mine labels, labelprint and booking a fiscal year, so they still do not count as users at login.
 include_once(__DIR__ . '/virtualStorage.php');
 
@@ -748,6 +749,10 @@ function settings_rows_row_action(string $sectionId, string $tableId, array $t, 
 		SettingsService::auditRow($sectionId, $tableId . '.' . $name, $objekt, '', (string) $k, 'setting.action');
 		$out['flash'] = array('ok', sprintf(st_txt($name === 'fy_activate_all' ? 6574 : 6575), trim((string) $raw['beskrivelse'])));
 		$out['reload_shell'] = true;
+		// SST-1005: as if Gem/opdatér was pressed on this year and every later year. A transfer that cannot be made
+		// is stored and shown above the list (systemdata/settingsSection.php) until a later update gets past it.
+		include_once(__DIR__ . '/../updateFollowingOpeningBalances.php');
+		syncFollowingOpeningBalances($k - 1, $k);
 	} elseif ($name === 'fy_archive') {
 		include_once(__DIR__ . '/../../systemdata/fiscalYearInc/deleteFiscalYear.php');
 		$res = deleteFinancialYear($k);
