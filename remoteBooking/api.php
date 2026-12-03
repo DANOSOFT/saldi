@@ -38,6 +38,7 @@
 //                 The amount sent to Vibrant is then the invoiced amount.
 // 20261203 CL/MMR SST-913: fakturer_ordre() posts the invoice only when it comes to the amount paid through the payment link (booking_invoice_matches_payment()).
 //                 Otherwise the order stays open in Saldi for manual invoicing, and the booking answers invoice_failed.
+//                 CreateOrder() takes the VAT rate from the booked item (rentalitems.product_id), not from the request's sku (Lui's pre-check on PR #971).
 //
 
 
@@ -441,8 +442,9 @@ function CreateOrder($data){
     $currentMonth = date('m');
     $momssats = 0;
 
-    $query = db_select("SELECT gruppe FROM varer WHERE varenr = '" . db_escape_string((string)ifset($data, "sku", "")) . "'", __FILE__ . " linje " . __LINE__);
-    $gruppe = db_fetch_array($query)["gruppe"];
+    // The VAT rate comes from the booked item's own item group, never from the request's sku, so a caller cannot pick a VAT-free item's rate
+    $query = db_select("SELECT varer.gruppe FROM rentalitems JOIN varer ON varer.id = rentalitems.product_id WHERE rentalitems.id = " . (int)ifset($data, "item_id", 0), __FILE__ . " linje " . __LINE__);
+    $gruppe = ifset(db_fetch_array($query), "gruppe", 0);
 
     $q_vg = db_select("SELECT beskrivelse, kodenr, box4, box7 FROM grupper WHERE fiscal_year = " . (int)$regnaar . " AND art = 'VG' AND kodenr = " . (int)$gruppe, __FILE__ . " linje " . __LINE__);
     $r_vg = db_fetch_array($q_vg);
