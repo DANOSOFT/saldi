@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/api.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- debitor/api.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -85,7 +85,10 @@
 // 20261109 CL/SZ SST-987 createCompany() registers the webhook URL with the account's webhook key (easyubl_webhook_url()), which debitor/easyUBL.php checks.
 //                The debug files for a failed or done company registration or update get the key replaced (easyubl_webhook_redact()), as temp/ is under the web root.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-
+// 20261110 CL/MJ SST-865 getInvoicesOrder() sends the invoice when EasyUBL refuses the company update, instead of stopping with die().
+//                updateCompany() saves EasyUBL's answer to temp/<db>/Update-company-error-*.json when it answers hasEndpointPeppol false.
+// 20261111 CL/MJ SST-865 That file leaves out the contact and bank details (defaultContact, payment), as temp/ is under the web root (CodeRabbit).
+// 20261203 CL/SZ SST-987 (master merge): SST-865's Update-company-error file for a refused update gets the key replaced too (easyubl_webhook_redact()).
     @session_start();
     $s_id=session_id();
     include("../includes/connect.php");
@@ -248,6 +251,12 @@
         } else if (isset($response["hasEndpointPeppol"]) && (false === $response["hasEndpointPeppol"])) {
             $errorNumber = curl_errno($ch);
             $errorMessage = curl_error($ch);
+            // The update registers the company as a recipient; EasyUBL refuses that when the CVR is a
+            // Peppol endpoint elsewhere. Keep its answer, as the other error branches do, but not the
+            // contact and bank details: temp/ is under the web root.
+            $private = array_flip(['defaultContact', 'payment']);
+            $logged = json_encode(['response' => is_array($response) ? array_diff_key($response, $private) : $response, 'status code' => $httpCode], JSON_UNESCAPED_UNICODE);
+            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", easyubl_webhook_redact($logged . "\n" . json_encode(array_diff_key($data, $private), JSON_UNESCAPED_UNICODE)));
             return ['success' => false,
                 'message' => 'CVR is already registered in Semantics elsewhere, you have to cancel that first.',
                 'easyUBL_message' => 'Error updating company: ' . json_encode($errorMessage, JSON_PRETTY_PRINT),
@@ -354,12 +363,12 @@
             $query = db_select("SELECT var_value FROM settings WHERE var_name = 'companyID' AND var_grp = 'easyUBL'", __FILE__ . " linje " . __LINE__);
             if(db_num_rows($query) > 0){
                 $update_return_object = updateCompany();
+                // Sending an invoice does not need the sender registered as a recipient, so a refused
+                // update does not stop it: the answer is in temp/<db>/, and updatedCompany stays unset,
+                // so the update is tried again on the next send.
                 if($update_return_object['success']) {
-                    $companyID = $update_return_object['companyId'];
-                } else {
-                    die($update_return_object['message']);
+                    $query = db_modify("INSERT INTO settings (var_name, var_grp, var_value) VALUES ('updatedCompany', 'easyUBL', 'true')", __FILE__ . " linje " . __LINE__);
                 }
-                $query = db_modify("INSERT INTO settings (var_name, var_grp, var_value) VALUES ('updatedCompany', 'easyUBL', 'true')", __FILE__ . " linje " . __LINE__);
             }
         }
         $companyID = getCompanyID();
