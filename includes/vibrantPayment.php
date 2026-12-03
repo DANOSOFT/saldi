@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -40,6 +40,14 @@
 // 20261111 CL/MMR SST-841 Codex final re-test (PR #969): the booking DELETE also runs through booking_query_quiet(); a failure rolls back and answers pending.
 // 20261111 CL/MMR SST-841 Codex round 19 (PR #969): a list or object as id or status counts as missing, so no PHP warning breaks the JSON answer.
 // 20261118 CL/MMR SST-841 Codex round 22: update_booking_payment() reads the request id and status once through ifset() (std_func.php).
+// 20261130 CL/MMR SST-841 Codex round 26: a failed invoice attempt that leaves its own transaction open or failed is rolled back.
+//                 The advisory unlock runs through booking_query_quiet(), so the lock is released and nothing is printed before the JSON answer.
+// 20261130 CL/MMR SST-841 Codex round 27: the transaction depth is read as a function global, not through an inline isset() lookup.
+// 20261202 CL/MMR SST-841 Review (PR #969): the transaction depth is restored after every failed invoice attempt, also when the attempt committed part of its work itself.
+// 20261202 CL/MMR SST-841 Review (PR #969): vibrant_create_payment_link() asks Vibrant for the booking's link for both booking pages and fails closed.
+//                 Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts.
+// 20261202 CL/MMR SST-841 Codex round 34: a payment intent id over 100 or a link over 500 bytes (the rentalperiod columns) gives no link.
+//                 booking_bind_payment_link() binds the link through booking_query_quiet(), so a failed write answers "No payment link" in JSON.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -58,6 +66,25 @@ function booking_query_quiet($qtxt) {
 		error_log("SST-841 booking query failed: " . pg_last_error(db_query_connection(false)) . " | $qtxt");
 	}
 	return $result;
+}
+}
+
+if (!function_exists('booking_transaction_status')) {
+/**
+ * The transaction state of the request's PostgreSQL connection, so booking_invoice_once() can tell whether a failed
+ * invoice attempt left a transaction of its own behind.
+ *
+ * @return int|null  A PGSQL_TRANSACTION_* value, or null when there is no PostgreSQL connection to ask.
+ */
+function booking_transaction_status() {
+	if (!function_exists('db_query_connection') || !function_exists('pg_transaction_status')) {
+		return null;
+	}
+	$connection = db_query_connection(false);
+	if (!($connection instanceof \PgSql\Connection)) {
+		return null;
+	}
+	return pg_transaction_status($connection);
 }
 }
 
@@ -120,6 +147,82 @@ function vibrant_payment_state($apiKey, $paymentId) {
 }
 }
 
+if (!function_exists('vibrant_create_payment_link')) {
+/**
+ * Asks Vibrant (the account's own key) for a payment link for a booking, for both booking pages' vibrantPaymentLink.php.
+ * Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts. Anything else (no answer,
+ * an error status, other JSON) gives null, so the page hands out no link it cannot bind to the booking. A failed
+ * request is logged on the server, never printed into the page's JSON answer.
+ * SALDI_VIBRANT_API_BASE may point the call at a local mock in tests; it defaults to Vibrant's production API.
+ *
+ * @param string    $apiKey  rentalpayment.apikey of the account.
+ * @param int|float $amount  The amount to pay, in øre.
+ * @return array{id: string, url: string}|null  The payment intent id and the link, or null.
+ */
+function vibrant_create_payment_link($apiKey, $amount) {
+	$base = getenv('SALDI_VIBRANT_API_BASE') ?: 'https://pos.api.vibrant.app';
+	$ch = curl_init(rtrim($base, '/') . '/pos/v1/payment_link');
+	curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+	curl_setopt($ch, CURLOPT_POST, 1);
+	curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+	curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(array("amount" => $amount)));
+	curl_setopt($ch, CURLOPT_HTTPHEADER, array('Accept: application/json', 'Apikey: ' . $apiKey, 'Content-Type: application/json'));
+	$body = curl_exec($ch);
+	$code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+	if (curl_errno($ch)) {
+		error_log("vibrant_create_payment_link: the Vibrant request failed: " . curl_error($ch));
+	}
+	curl_close($ch);
+	if (!is_string($body) || $code < 200 || $code >= 300) {
+		return null;
+	}
+	$answer = json_decode($body, true);
+	$paymentId = ifset($answer, 'paymentIntentId');
+	$url = ifset($answer, 'vibrantUrl');
+	if (!is_string($paymentId) || $paymentId === '' || !is_string($url) || $url === '') {
+		return null;
+	}
+	// rentalperiod.payment_id is varchar(100) and payment_url varchar(500) (betweenUpdates.php, opretfunc.php): a value
+	// that does not fit cannot be bound, so it gives no link (never cut short). Bytes, so it always fits.
+	if (strlen($paymentId) > 100 || strlen($url) > 500) {
+		error_log("vibrant_create_payment_link: the answer does not fit the booking (payment intent id " . strlen($paymentId) . ", link " . strlen($url) . " bytes)");
+		return null;
+	}
+	return array('id' => $paymentId, 'url' => $url);
+}
+}
+
+if (!function_exists('booking_bind_payment_link')) {
+/**
+ * Binds a payment link from vibrant_create_payment_link() to a booking that is still open (expiry_time set) and has no
+ * payment yet, and returns the binding the booking has afterwards: this one, or the one a concurrent call bound first.
+ * Both statements run through booking_query_quiet() (PostgreSQL, like the rest of the booking payment), so a failure is
+ * logged and the page still answers JSON.
+ *
+ * @param int                            $bookingId  rentalperiod.id.
+ * @param array{id: string, url: string} $link       The payment intent id and link Vibrant made.
+ * @return array{id: string, url: string}|string  The binding the booking has, "closed" when the booking was cancelled
+ *                                                or closed meanwhile, or "failed" when the binding could not be written or read.
+ */
+function booking_bind_payment_link($bookingId, $link) {
+	$bookingId = (int)$bookingId;
+	$qtxt = "UPDATE rentalperiod SET payment_id = '" . db_escape_string((string)ifset($link, 'id', '')) . "', payment_url = '" . db_escape_string((string)ifset($link, 'url', '')) . "'";
+	$qtxt.= " WHERE id = $bookingId AND expiry_time IS NOT NULL AND (payment_id IS NULL OR payment_id = '')";
+	if (!booking_query_quiet($qtxt)) {
+		return 'failed';
+	}
+	$q = booking_query_quiet("SELECT payment_id, payment_url, expiry_time FROM rentalperiod WHERE id = $bookingId");
+	if (!$q) {
+		return 'failed';
+	}
+	$bound = db_fetch_array($q);
+	if (!$bound || !ifset($bound, 'expiry_time') || (string)ifset($bound, 'payment_id', '') === '') {
+		return 'closed';
+	}
+	return array('id' => (string)ifset($bound, 'payment_id'), 'url' => (string)ifset($bound, 'payment_url'));
+}
+}
+
 if (!function_exists('booking_payment_decision')) {
 /**
  * What updateBooking does with a booking. The stored payment and Vibrant's answer decide, never the browser alone.
@@ -154,12 +257,13 @@ if (!function_exists('booking_invoice_once')) {
  *
  * @param int      $orderId  ordrer.id of the booking.
  * @param callable $invoice  Invoices and mails the order; returns the order id on success (fakturer_ordre()).
- * An error thrown by $invoice (also an undefined function) counts as a failed attempt and is logged; the lock is
- * released in every case.
+ * An error thrown by $invoice (also an undefined function) counts as a failed attempt and is logged; a transaction the
+ * failed attempt left open or failed is rolled back, and the lock is released in every case.
  *
  * @return bool  true when the order is invoiced (now or before), false when invoicing failed.
  */
 function booking_invoice_once($orderId, $invoice) {
+	global $db_transaktion_depth; // transaktion()'s nesting count (includes/db_query.php)
 	$orderId = (int)$orderId;
 	if ($orderId <= 0) {
 		return false;
@@ -174,6 +278,8 @@ function booking_invoice_once($orderId, $invoice) {
 		$order = db_fetch_array(db_select("SELECT fakturanr FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
 		$done = $order && !in_array(trim((string)$order['fakturanr']), array('', '0'), true);
 		if (!$done && $order) {
+			$stateBefore = booking_transaction_status();
+			$depthBefore = (int)$db_transaktion_depth;
 			try {
 				$done = (string)call_user_func($invoice, $orderId) === (string)$orderId;
 			} catch (Throwable $e) {
@@ -182,10 +288,23 @@ function booking_invoice_once($orderId, $invoice) {
 				error_log("booking_invoice_once: invoicing order $orderId failed: " . $e->getMessage());
 				$done = false;
 			}
+			if (!$done) {
+				// A failed attempt can leave the transaction it opened (transaktion('begin') in fakturer_ordre()) open or
+				// failed. It is rolled back, so its partial writes are dropped and the unlock below and a later call get a
+				// usable connection. Only a transaction the attempt opened itself: the connection was idle before it.
+				if ($stateBefore !== null && $stateBefore === PGSQL_TRANSACTION_IDLE
+					&& in_array(booking_transaction_status(), array(PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR), true)) {
+					booking_query_quiet("ROLLBACK");
+				}
+				// The depth goes back also when an inner commit (bogfor()) left the connection idle before the attempt
+				// failed, so later work in the request (shopSyncDrainQueue()) does not think a transaction is still open.
+				$db_transaktion_depth = $depthBefore;
+			}
 		}
 	} finally {
-		// The lock is per database session, so it is released even when invoicing threw.
-		db_select("SELECT pg_advisory_unlock(841, $orderId)", __FILE__ . " linje " . __LINE__);
+		// The lock is per database session, so it is released even when invoicing threw. A failed unlock is logged
+		// (booking_query_quiet()) instead of printed into the JSON answer; the lock then ends with the connection.
+		booking_query_quiet("SELECT pg_advisory_unlock(841, $orderId)");
 	}
 	return $done;
 }

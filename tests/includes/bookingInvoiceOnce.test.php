@@ -14,6 +14,8 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261103 CL/MMR Created (SST-841, CodeRabbit on PR #969).
  * 20261104 CL/MMR CodeRabbit (PR #969): a failed lock query is a failed attempt, with no invoice and nothing to release.
+ * 20261202 CL/MMR Review (PR #969): the transaction depth goes back after a failed attempt also when the connection is idle again.
+ * 20261202 CL/MMR Codex round 31: the depth is a function-local global; a successful attempt's own depth change survives.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingInvoiceOnce extends TestCase
@@ -117,6 +119,38 @@ final class bookingInvoiceOnce extends TestCase
             return $id;
         }));
         $this->assertFalse($called);
+        $this->assertSame([1, 1], self::locks());
+    }
+
+    public function testAFailedAttemptThatCommittedItsInnerTransactionGetsItsDepthBack(): void
+    {
+        global $db_transaktion_depth;
+        // fakturer_ordre() -> bogfor(): the inner transaktion('commit') is a real COMMIT, so the connection is idle
+        // again when a later step throws, while the nesting count still says one transaction is open
+        self::boot(['fakturanr' => '']);
+        $db_transaktion_depth = 0;
+        $done = booking_invoice_once(5, static function (): int {
+            global $db_transaktion_depth;
+            $db_transaktion_depth = 1;
+            throw new RuntimeException('failed after the inner commit');
+        });
+        $this->assertFalse($done);
+        $this->assertSame(0, $db_transaktion_depth, 'the depth is restored');
+        $this->assertSame([1, 1], self::locks());
+    }
+
+    public function testASuccessfulAttemptKeepsItsOwnDepth(): void
+    {
+        global $db_transaktion_depth;
+        self::boot(['fakturanr' => '']);
+        $db_transaktion_depth = 0;
+        // a value different from the starting depth, so a reset on success would be seen
+        $this->assertTrue(booking_invoice_once(5, static function (int $id): int {
+            global $db_transaktion_depth;
+            $db_transaktion_depth = 2;
+            return $id;
+        }));
+        $this->assertSame(2, $db_transaktion_depth, 'a successful attempt is not reset');
         $this->assertSame([1, 1], self::locks());
     }
 }

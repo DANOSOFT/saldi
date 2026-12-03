@@ -17,6 +17,13 @@ use PHPUnit\Framework\TestCase;
  * 20261111 CL/MMR A failed booking DELETE answers pending without output (Codex final re-test on PR #969).
  * 20261111 CL/MMR Uses the harness' owned SQL fixture database (TestDatabase::sqlFixture()) instead of SALDI_CHAR_PG_DSN.
  * 20261118 CL/MMR Codex round 22: loads the real std_func.php, as update_booking_payment() now uses ifset().
+ * 20261130 CL/MMR Codex round 26: an invoice attempt that throws with its own transaction open or failed is rolled back,
+ *                 the lock is free for another session, nothing is printed and the retry invoices once.
+ * 20261130 CL/MMR Codex round 27: the depth assertion reads the global through ifset() (the real std_func.php is loaded).
+ * 20261202 CL/MMR Codex round 32: the failing statement runs through pg_send_query() instead of a suppressed pg_query().
+ * 20261202 CL/MMR Codex round 33: the new invoice-fault test reads the connection once through ifset() and its callbacks use it; it checks the expected PostgreSQL error.
+ * 20261202 CL/MMR Codex round 34: booking_bind_payment_link(): binding, concurrent winner, closed booking, column limits and a refused write, without output.
+ * 20261202 CL/MMR Codex round 35: the exact-limit test keeps the generated id in a variable instead of reading it back from the array.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -180,5 +187,104 @@ final class bookingPaymentDbErrors extends TestCase
             return $orderId;
         });
         $this->assertSame(['', ['status' => 'approved'], [8]], [$out, $answer, $invoiced], 'the retry invoices once');
+    }
+
+    /** @return array<string, array{string}> how the failed invoice attempt leaves its transaction */
+    public static function abandonedTransactions(): array
+    {
+        return ['left open' => ['open'], 'left failed' => ['failed']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('abandonedTransactions')]
+    public function testAnInvoiceThatThrowsInsideItsOwnTransactionIsRolledBackAndCanBeRetried(string $how): void
+    {
+        $main = ifset($GLOBALS, 'connection');
+        for ($i = 1; $i <= 2; $i++) {
+            $faults = [];
+            [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], static function (int $orderId) use ($how, $main, &$faults) {
+                // as fakturer_ordre(): opens a transaction, writes, then fails before its commit
+                transaktion('begin');
+                pg_query($main, "UPDATE ordrer SET fakturanr = 'partial' WHERE id = $orderId");
+                if ($how === 'failed') {
+                    // a failing statement without a PHP warning: the transaction is now aborted
+                    pg_send_query($main, 'SELECT no_such_column FROM ordrer');
+                    while (($result = pg_get_result($main)) !== false) {
+                        $faults[] = pg_result_error_field($result, PGSQL_DIAG_SQLSTATE);
+                    }
+                    $faults[] = pg_transaction_status($main) === PGSQL_TRANSACTION_INERROR ? 'aborted' : 'not aborted';
+                }
+                throw new RuntimeException('invoice step failed');
+            });
+            $this->assertSame($how === 'failed' ? ['42703', 'aborted'] : [], $faults, 'the fault happened as intended (undefined column, transaction aborted)');
+            $this->assertSame('', $out, "nothing in front of the JSON answer (attempt $i)");
+            $this->assertSame(['status' => 'invoice_failed'], $answer);
+            $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), 'the attempt\'s transaction is rolled back');
+            $this->assertSame(0, (int)ifset($GLOBALS, 'db_transaktion_depth', 0), 'the transaction bookkeeping is reset');
+            $this->assertSame('t', pg_fetch_result(pg_query($this->holder, 'SELECT pg_try_advisory_lock(841, 8)'), 0, 0), 'another session gets the order lock while this connection is still open');
+            pg_query($this->holder, 'SELECT pg_advisory_unlock(841, 8)');
+            $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 8 AND fakturanr = ''"), 'the partial write is dropped');
+            $this->assertSame(1, self::rows('SELECT count(*) FROM rentalperiod WHERE id = 3 AND expiry_time IS NULL'), 'the booking stays approved');
+        }
+        $this->assertStringContainsString('invoicing order 8 failed: invoice step failed', (string)file_get_contents($this->work . '/php.log'));
+
+        $invoiced = [];
+        $invoice = static function (int $orderId) use (&$invoiced, $main) {
+            $invoiced[] = $orderId;
+            pg_query($main, "UPDATE ordrer SET fakturanr = '1001' WHERE id = $orderId");
+            return $orderId;
+        };
+        [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], $invoice);
+        $this->assertSame(['', ['status' => 'approved'], [8]], [$out, $answer, $invoiced], 'the retry invoices once');
+        [$out, $answer] = self::call(['id' => 3, 'status' => 'approved'], $invoice);
+        $this->assertSame(['', ['status' => 'approved'], [8]], [$out, $answer, $invoiced], 'a repeated call does not invoice again');
+    }
+
+    /** @return array{0: string, 1: mixed} the output and the result of booking_bind_payment_link() */
+    private static function bind(int $bookingId, array $link): array
+    {
+        ob_start();
+        try {
+            $result = booking_bind_payment_link($bookingId, $link);
+        } finally {
+            $out = (string)ob_get_clean();
+        }
+        return [$out, $result];
+    }
+
+    public function testALinkIsBoundToAnOpenBookingOnceAndAConcurrentCallGetsTheFirstBinding(): void
+    {
+        $firstId = str_repeat('i', 100);
+        $first = ['id' => $firstId, 'url' => 'https://pay.example/' . str_repeat('u', 480)];
+        $this->assertSame(['', $first], self::bind(1, $first), 'the exact column limits fit');
+        $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 1 AND payment_id = '$firstId' AND length(payment_url) = 500"));
+        $this->assertSame(['', $first], self::bind(1, ['id' => 'pi_later', 'url' => 'https://pay.example/later']), 'a later call gets the binding the booking has');
+        $this->assertSame(0, self::rows("SELECT count(*) FROM rentalperiod WHERE payment_id = 'pi_later'"));
+    }
+
+    public function testAClosedBookingGetsNoBinding(): void
+    {
+        // booking 3 is approved (expiry_time NULL)
+        $this->assertSame(['', 'closed'], self::bind(3, ['id' => 'pi_new', 'url' => 'https://pay.example/new']));
+        $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 3 AND payment_id = 'pi_3'"), 'the existing payment is kept');
+        $this->assertSame(['', 'closed'], self::bind(99, ['id' => 'pi_new', 'url' => 'https://pay.example/new']), 'a deleted booking');
+    }
+
+    public function testABindingThatCannotBeWrittenFailsWithoutOutput(): void
+    {
+        $main = ifset($GLOBALS, 'connection');
+        for ($i = 1; $i <= 2; $i++) {
+            // one byte over the column limits: PostgreSQL refuses it, nothing is cut short
+            $this->assertSame(['', 'failed'], self::bind(1, ['id' => str_repeat('i', 101), 'url' => 'https://pay.example/ok']), "too long id (attempt $i)");
+            $this->assertSame(['', 'failed'], self::bind(1, ['id' => 'pi_ok', 'url' => 'https://pay.example/' . str_repeat('u', 481)]), "too long link (attempt $i)");
+        }
+        pg_query($main, "CREATE FUNCTION refuse_binding() RETURNS trigger AS \$\$ BEGIN RAISE EXCEPTION 'booking % may not be bound', OLD.id; END \$\$ LANGUAGE plpgsql");
+        pg_query($main, "CREATE TRIGGER refuse_binding BEFORE UPDATE ON rentalperiod FOR EACH ROW WHEN (OLD.id = 2) EXECUTE FUNCTION refuse_binding()");
+        for ($i = 1; $i <= 2; $i++) {
+            $this->assertSame(['', 'failed'], self::bind(2, ['id' => 'pi_ok', 'url' => 'https://pay.example/ok']), "refused write (attempt $i)");
+        }
+        $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main));
+        $this->assertSame(2, self::rows("SELECT count(*) FROM rentalperiod WHERE id IN (1, 2) AND payment_id = '' AND payment_url IS NULL"), 'nothing was bound');
+        $log = (string)file_get_contents($this->work . '/php.log');
+        $this->assertStringContainsString('booking 2 may not be bound', $log, 'the failure is logged on the server');
     }
 }
