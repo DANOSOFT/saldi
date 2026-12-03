@@ -22,6 +22,7 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 // 20261203 CL/MMR SST-1071 Codex round 3: a year with a leading zero is refused.
 // 20261203 CL/MMR SST-1071 Codex round 4: a rollover past year 9999 is refused.
 // 20261203 CL/MMR SST-1071 Codex round 5: the refusal test names what it checks (before the debtor and invoice queries).
+// 20261203 CL/MMR SST-1071 SST-1070 round 3: the seller's second address line reads the selected row.
 
 final class ListeangivelsePeriodTest extends TestCase
 {
@@ -166,5 +167,12 @@ final class ListeangivelsePeriodTest extends TestCase
         self::assertNotFalse($invoices);
         self::assertLessThan($debtors, $refusal);
         self::assertLessThan($invoices, $refusal);
+    }
+
+    public function testTheSellersSecondAddressLineReadsTheSelectedRow(): void
+    {
+        $code = self::code();
+        self::assertDoesNotMatchRegularExpression('/if\s*\(\s*\$addr2\s*\)/', $code, 'the undefined $addr2 is not tested');
+        self::assertStringContainsString("if (trim((string)\$row['addr2']) !== '') \$adrhtml.= \$row['addr2']", $code);
     }
 }
