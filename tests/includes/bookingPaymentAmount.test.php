@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 20: the rounding check groups lines per project and posnr as bogfor_nu() does.
  * 20261203 CL/MMR Codex round 21: booking_posting_check(): lines without a position are not posted; such an order is unbalanced.
  * 20261203 CL/MMR Codex round 22: booking_invoice_preview(): the amount momsupdat() gives, inside a rolled-back transaction.
+ * 20261203 CL/MMR Codex round 23: the server log goes to a temp file, and a failed preview's logged momsupdat() answer is checked.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -54,6 +55,7 @@ final class bookingPaymentAmount extends TestCase
         ');
         require_once __DIR__ . '/../../includes/std_func.php';
         require_once __DIR__ . '/../../includes/vibrantPayment.php';
+        ini_set('error_log', sys_get_temp_dir() . '/bookingPaymentAmount-' . getmypid() . '.log');
     }
 
     /** One booking item line as CreateOrder() writes it, plus the zero-price text line without an account. */
@@ -191,6 +193,7 @@ final class bookingPaymentAmount extends TestCase
               function momsupdat($id) { return "Database write failed while updating moms for order $id"; }');
         $this->assertNull(booking_invoice_preview(7));
         $this->assertSame('transaktion:rollback', end($GLOBALS['__sql']));
+        $this->assertStringContainsString('momsupdat() for order 7 answered: Database write failed', (string) file_get_contents(ini_get('error_log')), 'logged on the server');
     }
 
     public function testWithoutMomsupdatThereIsNoPreview(): void

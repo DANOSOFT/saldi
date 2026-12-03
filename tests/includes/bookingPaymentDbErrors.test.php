@@ -25,6 +25,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Codex round 34: booking_bind_payment_link(): binding, concurrent winner, closed booking, column limits and a refused write, without output.
  * 20261202 CL/MMR Codex round 35: the exact-limit test keeps the generated id in a variable instead of reading it back from the array.
  * 20261203 CL/MMR SST-913: rentalperiod has payment_amount; the binding stores the link's amount with it, and a concurrent call keeps the first amount.
+ * 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() with the real momsupdat(): the amount, the rollback, and a failed write answered without output.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -298,5 +299,70 @@ final class bookingPaymentDbErrors extends TestCase
         $this->assertSame(2, self::rows("SELECT count(*) FROM rentalperiod WHERE id IN (1, 2) AND payment_id = '' AND payment_url IS NULL"), 'nothing was bound');
         $log = (string)file_get_contents($this->work . '/php.log');
         $this->assertStringContainsString('booking 2 may not be bound', $log, 'the failure is logged on the server');
+    }
+
+    /** Gives the fixture order 7 a header and two half lines (posnr 1 and -2) for momsupdat(), and loads includes/ordrefunc.php. */
+    private static function previewFixture(): void
+    {
+        $main = ifset($GLOBALS, 'connection');
+        pg_query($main, "ALTER TABLE ordrer ADD COLUMN art varchar(2), ADD COLUMN momssats numeric(15,3), ADD COLUMN sum numeric(15,3), ADD COLUMN moms numeric(15,3)");
+        pg_query($main, "UPDATE ordrer SET art = 'DO', momssats = 25, sum = 125, moms = 31.25 WHERE id = 7");
+        pg_query($main, "CREATE TABLE ordrelinjer (id serial PRIMARY KEY, ordre_id integer, posnr integer, vare_id integer, bogf_konto integer, vat_account integer,"
+            . " antal numeric(15,3), pris numeric(15,3), rabat numeric(15,3), rabatart varchar(10), procent numeric(15,3), momssats numeric(15,3),"
+            . " momsfri varchar(2), omvbet varchar(2), samlevare varchar(2), saet integer, projekt varchar(20))");
+        pg_query($main, "INSERT INTO ordrelinjer (ordre_id, posnr, vare_id, bogf_konto, antal, pris, rabat, rabatart, procent, momssats, momsfri, omvbet, samlevare, saet, projekt)"
+            . " VALUES (7, 1, 3, 1010, 0.5, 125, 0, '', 100, 25, '', '', '', 0, ''), (7, -2, 3, 1010, 0.5, 125, 0, '', 100, 25, '', '', '', 0, '')");
+        require_once __DIR__ . '/../../includes/ordrefunc.php';
+    }
+
+    /** @return array{0: string, 1: mixed, 2: list<string>} the output, the result of booking_invoice_preview() and the PHP warnings it raised */
+    private static function preview(int $orderId): array
+    {
+        $warnings = [];
+        // A refused statement makes pg_query() in db_modify() warn; the test records it and checks it, it is expected here
+        set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+            return true;
+        }, E_WARNING);
+        ob_start();
+        try {
+            $result = booking_invoice_preview($orderId);
+        } finally {
+            $out = (string)ob_get_clean();
+            restore_error_handler();
+        }
+        return [$out, $result, $warnings];
+    }
+
+    public function testThePreviewGivesMomsupdatsAmountAndChangesNothing(): void
+    {
+        // Codex round 22 (SST-913): momsupdat() counts only posnr >= 0, so the stored 156.25 would be invoiced at 78.13
+        self::previewFixture();
+        [$out, $preview, $warnings] = self::preview(7);
+        $this->assertSame(['', []], [$out, $warnings]);
+        $this->assertSame(7813, ifset($preview, 'amount'));
+        $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status(ifset($GLOBALS, 'connection')), 'the preview transaction is closed');
+        $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 7 AND sum = 125 AND moms = 31.25"), 'the stored header is kept');
+    }
+
+    public function testAFailedWriteInThePreviewIsAnsweredAndRolledBack(): void
+    {
+        // Codex round 23 (SST-913): db_modify() stopped the request on a failed write, before the rollback and the JSON answer
+        self::previewFixture();
+        $main = ifset($GLOBALS, 'connection');
+        pg_query($main, "CREATE FUNCTION refuse_header() RETURNS trigger AS \$\$ BEGIN RAISE EXCEPTION 'order % header may not change', OLD.id; END \$\$ LANGUAGE plpgsql");
+        pg_query($main, "CREATE TRIGGER refuse_header BEFORE UPDATE ON ordrer FOR EACH ROW WHEN (OLD.id = 7) EXECUTE FUNCTION refuse_header()");
+        $webserviceBefore = ifset($GLOBALS, 'webservice');
+        for ($i = 1; $i <= 2; $i++) {
+            [$out, $preview, $warnings] = self::preview(7);
+            $this->assertNull($preview, "no preview (attempt $i)");
+            $this->assertSame('', $out, "nothing printed in front of the JSON answer (attempt $i)");
+            $this->assertStringContainsString('order 7 header may not change', implode("\n", $warnings), "the refused write (attempt $i)");
+            $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), "rolled back (attempt $i)");
+        }
+        $this->assertSame($webserviceBefore, ifset($GLOBALS, 'webservice'), 'the db_modify() mode is restored');
+        $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 7 AND sum = 125 AND moms = 31.25"), 'the stored header is kept');
+        $log = (string)file_get_contents($this->work . '/php.log');
+        $this->assertStringContainsString('booking_invoice_preview: momsupdat() for order 7 answered: Database write failed', $log);
     }
 }

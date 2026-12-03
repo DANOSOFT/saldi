@@ -62,6 +62,8 @@
 // 20261203 CL/MMR SST-913 Codex round 20: booking_needs_rounding_posting() groups the lines as bogfor_nu() posts them: posnr >= 0 with an account, then posnr < 0; per project of the item lines; per account.
 // 20261203 CL/MMR SST-913 Codex round 21: booking_posting_check() replaces booking_needs_rounding_posting(): a line without a position is posted in neither group, and an order whose posting would stop (0.05 or more) is "unbalanced".
 // 20261203 CL/MMR SST-913 Codex round 22: booking_invoice_preview() runs the real momsupdat() in a rolled-back transaction, so the link is checked against the amount the invoice would come to and that header's posting.
+// 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() runs momsupdat() in webservice mode, so a failed write is answered instead of stopping the request, and the rollback always runs.
+// 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() writes whatever the preview prints (a failed statement's warning) to the server log, not into the link page's answer.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -405,13 +407,25 @@ if (!function_exists('booking_invoice_preview')) {
  *                                                   null when momsupdat() is not loaded or fails.
  */
 function booking_invoice_preview($orderId) {
+	global $webservice, $db_modify_fejl; // db_modify()'s mode and write-failure flag (includes/db_query.php)
 	$orderId = (int)$orderId;
 	if (!function_exists('momsupdat')) {
 		return null;
 	}
+	// As in fakturer_ordre(): in webservice mode a failed write in momsupdat() is reported back (momsupdat() then answers
+	// "Database write failed ...") instead of db_modify() printing its error page and stopping the request, so the
+	// rollback below always runs and the page can still answer JSON.
+	$webserviceBefore = $webservice;
+	$writeFailedBefore = $db_modify_fejl;
+	$webservice = 1;
+	// A failed statement's PHP warning (pg_query() in db_modify()) would come before the page's JSON answer: it is caught and
+	// written to the server log instead, as booking_invoice_once() does while invoicing.
+	ob_start();
 	transaktion('begin');
 	try {
-		if (momsupdat($orderId) != 'OK') {
+		$svar = momsupdat($orderId);
+		if ($svar != 'OK') {
+			error_log("booking_invoice_preview: momsupdat() for order $orderId answered: $svar");
 			return null;
 		}
 		$r = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
@@ -420,8 +434,14 @@ function booking_invoice_preview($orderId) {
 			'posting' => booking_posting_check($orderId),
 		);
 	} finally {
-		// only a preview: the order and its lines stay as they were
+		// only a preview: the order and its lines stay as they were, and so does db_modify()'s mode
 		transaktion('rollback');
+		$webservice = $webserviceBefore;
+		$db_modify_fejl = $writeFailedBefore;
+		$printed = (string)ob_get_clean();
+		if (trim($printed) !== '') {
+			error_log("booking_invoice_preview: order $orderId printed: " . trim(strip_tags($printed)));
+		}
 	}
 }
 }
