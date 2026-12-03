@@ -156,7 +156,56 @@ final class JournalCsvExportTest extends TestCase
                 self::$tenant,
                 "SELECT var_name, var_value FROM settings WHERE var_name LIKE 'openingBalance%' ORDER BY var_name"
             ),
+            'user' => CharacterizationEnv::one(self::$tenant, "SELECT regnskabsaar, rettigheder FROM brugere WHERE brugernavn = 'chartest'"),
         );
+    }
+
+    /**
+     * The test session's own rights string (seeded by TestDatabase, every module allowed).
+     */
+    private static function sessionRights(): string
+    {
+        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+        try {
+            $row = CharacterizationEnv::one($master, 'SELECT rettigheder FROM online WHERE session_id = $1', [CharacterizationEnv::sessionId()]);
+        } finally {
+            pg_close($master);
+        }
+        return (string)$row['rettigheder'];
+    }
+
+    /**
+     * Runs $run as a new, ordinary session: not an auditor (online.revisor NULL, so online.php reads the user's own
+     * row), with no fiscal year on the session or the user, and with $rights on both. Everything is put back after.
+     *
+     * @return array{0: array<string, mixed>, 1: mixed, 2: array<string, mixed>} tenantState() before, $run's result, tenantState() after.
+     */
+    private static function asNewSession(string $rights, callable $run): array
+    {
+        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+        $sid = CharacterizationEnv::sessionId();
+        $session = CharacterizationEnv::one($master, 'SELECT revisor::text AS revisor, regnskabsaar, rettigheder FROM online WHERE session_id = $1', [$sid]);
+        $user = CharacterizationEnv::one(self::$tenant, "SELECT regnskabsaar, rettigheder FROM brugere WHERE brugernavn = 'chartest'");
+        CharacterizationEnv::rows($master, 'UPDATE online SET revisor = NULL, regnskabsaar = NULL, rettigheder = $1 WHERE session_id = $2', [$rights, $sid]);
+        CharacterizationEnv::rows(self::$tenant, "UPDATE brugere SET regnskabsaar = NULL, rettigheder = $1 WHERE brugernavn = 'chartest'", [$rights]);
+        try {
+            $before = self::tenantState();
+            $result = $run();
+            $after = self::tenantState();
+        } finally {
+            CharacterizationEnv::rows(
+                $master,
+                'UPDATE online SET revisor = $1::boolean, regnskabsaar = $2, rettigheder = $3 WHERE session_id = $4',
+                [$session['revisor'], $session['regnskabsaar'], $session['rettigheder'], $sid]
+            );
+            CharacterizationEnv::rows(
+                self::$tenant,
+                "UPDATE brugere SET regnskabsaar = $1, rettigheder = $2 WHERE brugernavn = 'chartest'",
+                [$user['regnskabsaar'], $user['rettigheder']]
+            );
+            pg_close($master);
+        }
+        return array($before, $result, $after);
     }
 
     /**
@@ -348,28 +397,36 @@ final class JournalCsvExportTest extends TestCase
         $this->assertFileDoesNotExist($nav, 'the download is not in the navigation stack');
     }
 
+    /**
+     * A session whose fiscal year is empty (SST-757: users created via Sager -> Ansatte): online.php uses the newest
+     * open year for the request. A page saves it on the user too; the download must not (it saves it on the session
+     * only, the approved session maintenance), and it still sends the file.
+     */
+    public function testASessionWithoutAFiscalYearGetsTheFileWithoutSavingAYearOnTheUser(): void
+    {
+        CharacterizationEnv::rows(self::$tenant, "DELETE FROM grupper WHERE art = 'USET'");
+        $rights = self::sessionRights();
+        list($before, $result, $after) = self::asNewSession($rights, function () {
+            return self::export(self::$openJournal);
+        });
+
+        $this->assertNull($before['user']['regnskabsaar'], 'the user has no fiscal year before the download');
+        $this->assertCount(self::OPEN_LINES, $this->rows($result['stdout']), 'the file has every saved line');
+        $this->assertSame($before, $after, 'the regnskab is unchanged, the user still without a fiscal year');
+    }
+
     public function testARefusedRequestGetsNoFileAndNoPageSetup(): void
     {
         CharacterizationEnv::rows(self::$tenant, "DELETE FROM grupper WHERE art = 'USET'");
-        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
-        $session = CharacterizationEnv::one($master, 'SELECT rettigheder FROM online WHERE session_id = $1', [CharacterizationEnv::sessionId()]);
-        $user = CharacterizationEnv::one(self::$tenant, "SELECT rettigheder FROM brugere WHERE brugernavn = 'chartest'");
-        // Position 2 of the rights string is the cash journal (modulnr 2), in the session and in the user, whichever
-        // online.php reads for this session
-        CharacterizationEnv::rows($master, "UPDATE online SET rettigheder = overlay(rettigheder placing '0' from 3 for 1) WHERE session_id = $1", [CharacterizationEnv::sessionId()]);
-        CharacterizationEnv::rows(self::$tenant, "UPDATE brugere SET rettigheder = overlay(rettigheder placing '0' from 3 for 1) WHERE brugernavn = 'chartest'");
-        try {
-            $before = self::tenantState();
-            $result = self::export(self::$openJournal);
-            $after = self::tenantState();
-        } finally {
-            CharacterizationEnv::rows($master, 'UPDATE online SET rettigheder = $1 WHERE session_id = $2', [$session['rettigheder'], CharacterizationEnv::sessionId()]);
-            CharacterizationEnv::rows(self::$tenant, "UPDATE brugere SET rettigheder = $1 WHERE brugernavn = 'chartest'", [$user['rettigheder']]);
-            pg_close($master);
-        }
+        // Position 2 of the rights string is the cash journal (modulnr 2)
+        $rights = substr_replace(self::sessionRights(), '0', 2, 1);
+        list($before, $result, $after) = self::asNewSession($rights, function () {
+            return self::export(self::$openJournal);
+        });
 
         $this->assertStringNotContainsString("\xEF\xBB\xBF", $result['stdout'], 'no CSV file');
         $this->assertStringNotContainsString('Linje 1', $result['stdout'], 'no journal line');
+        $this->assertNull($after['user']['regnskabsaar'], 'a refused download saves no fiscal year on the user either');
         $this->assertSame($before, $after);
     }
 
