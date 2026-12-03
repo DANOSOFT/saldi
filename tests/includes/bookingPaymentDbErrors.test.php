@@ -24,6 +24,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Codex round 33: the new invoice-fault test reads the connection once through ifset() and its callbacks use it; it checks the expected PostgreSQL error.
  * 20261202 CL/MMR Codex round 34: booking_bind_payment_link(): binding, concurrent winner, closed booking, column limits and a refused write, without output.
  * 20261202 CL/MMR Codex round 35: the exact-limit test keeps the generated id in a variable instead of reading it back from the array.
+ * 20261203 CL/MMR SST-913: rentalperiod has payment_amount; the binding stores the link's amount with it, and a concurrent call keeps the first amount.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -68,7 +69,7 @@ final class bookingPaymentDbErrors extends TestCase
         pg_query($main, "CREATE SCHEMA $s; SET search_path TO $s");
         pg_query($holder, "SET search_path TO $s");
         pg_query($main, "CREATE TABLE ordrer (id integer PRIMARY KEY, fakturanr text)");
-        pg_query($main, "CREATE TABLE rentalperiod (id serial PRIMARY KEY, order_id integer, expiry_time timestamp, payment_id varchar(100), payment_url varchar(500))");
+        pg_query($main, "CREATE TABLE rentalperiod (id serial PRIMARY KEY, order_id integer, expiry_time timestamp, payment_id varchar(100), payment_url varchar(500), payment_amount integer)");
         pg_query($main, "CREATE FUNCTION refuse_delete() RETURNS trigger AS \$\$ BEGIN RAISE EXCEPTION 'order % may not be deleted', OLD.id; END \$\$ LANGUAGE plpgsql");
         pg_query($main, "CREATE TRIGGER refuse_delete BEFORE DELETE ON ordrer FOR EACH ROW WHEN (OLD.id = 7) EXECUTE FUNCTION refuse_delete()");
         pg_query($main, "INSERT INTO ordrer VALUES (7, ''), (8, '')");
@@ -117,12 +118,14 @@ final class bookingPaymentDbErrors extends TestCase
         $other = $this->schema . '_other';
         pg_query($main, "CREATE SCHEMA $other");
         try {
-            pg_query($main, "CREATE TABLE $other.rentalperiod (id serial PRIMARY KEY, payment_id varchar(100), payment_url varchar(500))");
-            pg_query($main, "ALTER TABLE rentalperiod DROP COLUMN payment_id, DROP COLUMN payment_url");
+            pg_query($main, "CREATE TABLE $other.rentalperiod (id serial PRIMARY KEY, payment_id varchar(100), payment_url varchar(500), payment_amount integer)");
+            pg_query($main, "ALTER TABLE rentalperiod DROP COLUMN payment_id, DROP COLUMN payment_url, DROP COLUMN payment_amount");
             $this->assertFalse(rental_payment_ready($GLOBALS['db']), 'the other schema must not answer for the active one');
             pg_query($main, "ALTER TABLE rentalperiod ADD COLUMN payment_id varchar(100)");
-            $this->assertFalse(rental_payment_ready($GLOBALS['db']), 'one of two columns is not ready');
+            $this->assertFalse(rental_payment_ready($GLOBALS['db']), 'one of three columns is not ready');
             pg_query($main, "ALTER TABLE rentalperiod ADD COLUMN payment_url varchar(500)");
+            $this->assertFalse(rental_payment_ready($GLOBALS['db']), 'without payment_amount (SST-913) it is not ready');
+            pg_query($main, "ALTER TABLE rentalperiod ADD COLUMN payment_amount integer");
             $this->assertTrue(rental_payment_ready($GLOBALS['db']));
         } finally {
             pg_query($main, "DROP SCHEMA IF EXISTS $other CASCADE");
@@ -240,11 +243,11 @@ final class bookingPaymentDbErrors extends TestCase
     }
 
     /** @return array{0: string, 1: mixed} the output and the result of booking_bind_payment_link() */
-    private static function bind(int $bookingId, array $link): array
+    private static function bind(int $bookingId, array $link, ?int $amount = null): array
     {
         ob_start();
         try {
-            $result = booking_bind_payment_link($bookingId, $link);
+            $result = booking_bind_payment_link($bookingId, $link, $amount);
         } finally {
             $out = (string)ob_get_clean();
         }
@@ -259,6 +262,15 @@ final class bookingPaymentDbErrors extends TestCase
         $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 1 AND payment_id = '$firstId' AND length(payment_url) = 500"));
         $this->assertSame(['', $first], self::bind(1, ['id' => 'pi_later', 'url' => 'https://pay.example/later']), 'a later call gets the binding the booking has');
         $this->assertSame(0, self::rows("SELECT count(*) FROM rentalperiod WHERE payment_id = 'pi_later'"));
+    }
+
+    public function testTheLinksAmountIsStoredWithTheBindingAndAConcurrentCallKeepsTheFirst(): void
+    {
+        $first = ['id' => 'pi_first', 'url' => 'https://pay.example/first'];
+        $this->assertSame(['', $first], self::bind(1, $first, 15625));
+        $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 1 AND payment_id = 'pi_first' AND payment_amount = 15625"));
+        $this->assertSame(['', $first], self::bind(1, ['id' => 'pi_later', 'url' => 'https://pay.example/later'], 15750), 'a later call gets the first binding');
+        $this->assertSame(1, self::rows("SELECT count(*) FROM rentalperiod WHERE id = 1 AND payment_amount = 15625"), 'and its amount');
     }
 
     public function testAClosedBookingGetsNoBinding(): void

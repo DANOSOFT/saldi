@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261202 CL/MMR Created (SST-841, review on PR #969).
  * 20261202 CL/MMR Codex round 31: the doubles keep their state in a class and read keys through ifset(), no $GLOBALS lookups.
+ * 20261203 CL/MMR SST-913: the block after it adds payment_amount the same way; the logins run both blocks.
  */
 final class rentalPaymentColumnsDb
 {
@@ -103,7 +104,7 @@ final class rentalPaymentColumnsMigration extends TestCase
     #[DataProvider('databaseTypes')]
     public function testAnExistingTenantGetsTheColumnsOnceAndLaterLoginsChangeNothing(string $dbType): void
     {
-        $this->assertCount(2, self::login($dbType, []), 'the first login adds both columns');
+        $this->assertCount(3, self::login($dbType, []), 'the first login adds the three columns');
         $this->assertSame([], self::login($dbType, rentalPaymentColumnsDb::$columns), 'the second login changes nothing');
         $this->assertSame([], self::login($dbType, rentalPaymentColumnsDb::$columns), 'nor does the third');
     }
@@ -111,15 +112,25 @@ final class rentalPaymentColumnsMigration extends TestCase
     #[DataProvider('databaseTypes')]
     public function testANewTenantWithTheColumnsChangesNothingAtItsFirstLogin(string $dbType): void
     {
-        // includes/opretfunc.php creates rentalperiod with both columns
-        $this->assertSame([], self::login($dbType, ['payment_id', 'payment_url']));
+        // includes/opretfunc.php creates rentalperiod with the three columns
+        $this->assertSame([], self::login($dbType, ['payment_id', 'payment_url', 'payment_amount']));
     }
 
     #[DataProvider('databaseTypes')]
     public function testATenantWithOneColumnGetsOnlyTheOther(string $dbType): void
     {
-        $alters = self::login($dbType, ['payment_id']);
+        $alters = self::login($dbType, ['payment_id', 'payment_amount']);
         $this->assertCount(1, $alters);
         $this->assertStringContainsString('payment_url', (string)ifset($alters, 0));
+    }
+
+    #[DataProvider('databaseTypes')]
+    public function testATenantWithTheSst841ColumnsGetsOnlyThePaymentAmount(string $dbType): void
+    {
+        // an account that logged in with PR #969 (SST-841) alone
+        $alters = self::login($dbType, ['payment_id', 'payment_url']);
+        $this->assertCount(1, $alters);
+        $this->assertStringContainsString('payment_amount integer', (string)ifset($alters, 0));
+        $this->assertSame([], self::login($dbType, rentalPaymentColumnsDb::$columns), 'a later login changes nothing');
     }
 }

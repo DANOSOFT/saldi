@@ -15,6 +15,7 @@
 // 20261202 CL/MMR SST-841 Codex round 34: the binding is booking_bind_payment_link(); a binding that cannot be written answers "No payment link".
 // 20261203 CL/MMR SST-913: the amount is booking_payment_amount(), which invoicing compares the invoice with.
 //                 No link for an order whose invoice would post an øre difference while the account has no øre-difference account, as it could be paid but not invoiced.
+//                 The amount is stored with the binding (payment_amount), and invoicing compares the invoice with it.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -68,7 +69,7 @@ if (!$link) {
     echo json_encode(["error" => "No payment link", "id" => ifset($customerData, "id")]);
     exit;
 }
-$bound = booking_bind_payment_link($bookingId, $link);
+$bound = booking_bind_payment_link($bookingId, $link, $amount);
 if ($bound === 'closed') {
     // the booking was cancelled or closed while the link was made: hand out no payable link
     echo json_encode(["error" => "Booking is no longer open", "id" => ifset($customerData, "id")]);

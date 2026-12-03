@@ -39,6 +39,7 @@
 // 20261203 CL/MMR SST-913: fakturer_ordre() posts the invoice only when it comes to the amount paid through the payment link (booking_invoice_matches_payment()).
 //                 Otherwise the order stays open in Saldi for manual invoicing, and the booking answers invoice_failed.
 //                 CreateOrder() takes the VAT rate from the booked item (rentalitems.product_id), not from the request's sku (Lui's pre-check on PR #971).
+//                 The paid amount is the one stored with the payment binding, so an order changed after the link was made is not invoiced automatically.
 //
 
 
@@ -361,8 +362,8 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 		}
 	}
 	if ($svar=='OK') {
-		// The customer paid the header read above through the payment link: post the invoice only for exactly that amount
-		$svar=booking_invoice_matches_payment($saldi_id,$ordresum,$ordremoms);
+		// The customer paid the amount stored with the payment link's binding: post the invoice only for exactly that amount
+		$svar=booking_invoice_matches_payment($saldi_id);
 		fwrite($log,__line__." Invoice vs. paid amount: $svar\n");
 	}
 	if ($svar=='OK') {

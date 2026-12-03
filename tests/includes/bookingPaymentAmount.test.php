@@ -5,7 +5,7 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 
 /**
- * SST-913: a booking is invoiced for exactly the amount its payment link charged, and no payment link is handed out for
+ * SST-913: a booking is invoiced for exactly the amount its payment link charged (stored with the binding), and no payment link is handed out for
  * an order that could be paid but not invoiced.
  * Codex round 9: a link made from an older, unrounded header charged 140.72 while the invoice came to 140.71; and
  * without an øre-difference account a paid booking of 125.08 kr. less 10 % could not be invoiced.
@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  *
  * History:
  * 20261203 CL/MMR Created (SST-913, Codex round 9).
+ * 20261203 CL/MMR Codex round 10: the paid amount is the one stored with the payment binding; an order changed after the link is not invoiced.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -166,27 +167,71 @@ final class bookingPaymentAmount extends TestCase
         $this->assertSame(0, booking_fiscal_year());
     }
 
-    public function testAnInvoiceForAnotherAmountThanThePaidOneIsNotPosted(): void
+    public function testAnOrderChangedAfterTheLinkIsNotInvoiced(): void
     {
-        // momsupdat() rounds the round-8 header 112.572 + 28.143 (link 14072) to 112.57 + 28.14
-        self::boot(['FROM ordrer WHERE' => [['sum' => '112.57', 'moms' => '28.14']]]);
+        // Codex round 10: link bound for 156.25 kr., the open order then changed to 126 + 31.50
+        self::boot([
+            'FROM rentalperiod' => [['payment_amount' => '15625']],
+            'FROM ordrer WHERE' => [['sum' => '126', 'moms' => '31.5']],
+        ]);
         eval('function momsupdat($id) { $GLOBALS["__momsupdat"] = $id; return "OK"; }');
-        $svar = booking_invoice_matches_payment(7, '112.572', '28.143');
+        $svar = booking_invoice_matches_payment(7);
         $this->assertSame(7, $GLOBALS['__momsupdat'], 'the header is set as the invoice posts it');
-        $this->assertSame('Error in amount: the invoice (140.71) is not the paid amount (140.72)', $svar);
+        $this->assertSame('Error in amount: the invoice (157.50) is not the paid amount (156.25)', $svar);
+        $bound = array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'FROM rentalperiod') !== false));
+        $this->assertStringContainsString("WHERE order_id = 7 AND COALESCE(payment_id, '') != ''", $bound[0], 'the amount of the order\'s payment binding');
+    }
+
+    public function testAnUnroundedOlderHeaderIsNotInvoicedForAnotherAmount(): void
+    {
+        // Codex round 9: the link charged 14072 for 112.572 + 28.143; momsupdat() posts 112.57 + 28.14
+        self::boot([
+            'FROM rentalperiod' => [['payment_amount' => '14072']],
+            'FROM ordrer WHERE' => [['sum' => '112.57', 'moms' => '28.14']],
+        ]);
+        eval('function momsupdat($id) { return "OK"; }');
+        $this->assertSame('Error in amount: the invoice (140.71) is not the paid amount (140.72)', booking_invoice_matches_payment(7));
     }
 
     public function testAnInvoiceForThePaidAmountIsPosted(): void
     {
-        self::boot(['FROM ordrer WHERE' => [['sum' => '112.57', 'moms' => '28.14']]]);
+        self::boot([
+            'FROM rentalperiod' => [['payment_amount' => '14071']],
+            'FROM ordrer WHERE' => [['sum' => '112.57', 'moms' => '28.14']],
+        ]);
         eval('function momsupdat($id) { return "OK"; }');
-        $this->assertSame('OK', booking_invoice_matches_payment(7, '112.57', '28.14'));
+        $this->assertSame('OK', booking_invoice_matches_payment(7));
+    }
+
+    /** @return array<string, array{list<array<string, mixed>>}> */
+    public static function bindingsWithoutAnAmount(): array
+    {
+        return [
+            'bound before payment_amount existed' => [[['payment_amount' => null]]],
+            'no payment binding' => [[]],
+        ];
+    }
+
+    /** @param list<array<string, mixed>> $binding */
+    #[\PHPUnit\Framework\Attributes\DataProvider('bindingsWithoutAnAmount')]
+    public function testWithoutAStoredAmountNothingIsInvoiced(array $binding): void
+    {
+        self::boot([
+            'FROM rentalperiod' => $binding,
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+        ]);
+        eval('function momsupdat($id) { $GLOBALS["__momsupdat"] = $id; return "OK"; }');
+        $this->assertSame('Error in amount: the booking has no paid amount stored with its payment, so it is not invoiced automatically', booking_invoice_matches_payment(7));
+        $this->assertArrayNotHasKey('__momsupdat', $GLOBALS, 'nothing is changed on the order');
     }
 
     public function testAFailedMomsupdatIsAFailedInvoice(): void
     {
-        self::boot(['FROM ordrer WHERE' => [['sum' => '112.57', 'moms' => '28.14']]]);
+        self::boot([
+            'FROM rentalperiod' => [['payment_amount' => '14071']],
+            'FROM ordrer WHERE' => [['sum' => '112.57', 'moms' => '28.14']],
+        ]);
         eval('function momsupdat($id) { return "Database write failed while updating moms for order $id"; }');
-        $this->assertSame('Database write failed while updating moms for order 7', booking_invoice_matches_payment(7, '112.57', '28.14'));
+        $this->assertSame('Database write failed while updating moms for order 7', booking_invoice_matches_payment(7));
     }
 }

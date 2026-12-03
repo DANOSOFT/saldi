@@ -50,6 +50,8 @@
 //                 booking_bind_payment_link() binds the link through booking_query_quiet(), so a failed write answers "No payment link" in JSON.
 // 20261203 CL/MMR SST-913: booking_payment_amount() is the link's amount; booking_invoice_matches_payment() posts an invoice only for that amount.
 //                 booking_needs_rounding_posting() and booking_rounding_account_ready() keep a link from an order that could be paid but not invoiced.
+//                 The link's amount is stored with the binding (rentalperiod.payment_amount), and invoicing compares with it, not with the order header.
+//                 rental_payment_ready() also needs payment_amount.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -92,11 +94,11 @@ function booking_transaction_status() {
 
 if (!function_exists('rental_payment_ready')) {
 /**
- * Whether rentalperiod in the active schema already has payment_id and payment_url. Read only: the columns are added by
- * includes/betweenUpdates.php at login and by includes/opretfunc.php for new accounts, never at request time.
+ * Whether rentalperiod in the active schema already has payment_id, payment_url and payment_amount. Read only: the columns
+ * are added by includes/betweenUpdates.php at login and by includes/opretfunc.php for new accounts, never at request time.
  *
  * @param string $db  The account database, already validated by public_tenant_db().
- * @return bool  true when both columns exist.
+ * @return bool  true when all three columns exist.
  */
 function rental_payment_ready($db) {
 	global $db_type;
@@ -104,9 +106,9 @@ function rental_payment_ready($db) {
 	// On MySQL the schema is the account database itself.
 	$schema = in_array($db_type, ['mysql', 'mysqli'], true) ? "'" . db_escape_string($db) . "'" : "current_schema()";
 	$qtxt = "SELECT count(DISTINCT column_name) AS n FROM information_schema.columns WHERE table_schema = $schema";
-	$qtxt.= " AND table_name = 'rentalperiod' AND column_name IN ('payment_id', 'payment_url')";
+	$qtxt.= " AND table_name = 'rentalperiod' AND column_name IN ('payment_id', 'payment_url', 'payment_amount')";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	return $r && (int)$r['n'] === 2;
+	return $r && (int)$r['n'] === 3;
 }
 }
 
@@ -203,12 +205,17 @@ if (!function_exists('booking_bind_payment_link')) {
  *
  * @param int                            $bookingId  rentalperiod.id.
  * @param array{id: string, url: string} $link       The payment intent id and link Vibrant made.
+ * @param int|null                       $amount     The amount in øre the link charges (booking_payment_amount()), stored
+ *                                                   with the binding in the same statement, so invoicing compares with it.
  * @return array{id: string, url: string}|string  The binding the booking has, "closed" when the booking was cancelled
  *                                                or closed meanwhile, or "failed" when the binding could not be written or read.
  */
-function booking_bind_payment_link($bookingId, $link) {
+function booking_bind_payment_link($bookingId, $link, $amount = null) {
 	$bookingId = (int)$bookingId;
 	$qtxt = "UPDATE rentalperiod SET payment_id = '" . db_escape_string((string)ifset($link, 'id', '')) . "', payment_url = '" . db_escape_string((string)ifset($link, 'url', '')) . "'";
+	if ($amount !== null) {
+		$qtxt.= ", payment_amount = " . (int)$amount;
+	}
 	$qtxt.= " WHERE id = $bookingId AND expiry_time IS NOT NULL AND (payment_id IS NULL OR payment_id = '')";
 	if (!booking_query_quiet($qtxt)) {
 		return 'failed';
@@ -340,27 +347,33 @@ function booking_rounding_account_ready($fiscalYear) {
 
 if (!function_exists('booking_invoice_matches_payment')) {
 /**
- * For fakturer_ordre() in both booking pages' api.php, after levering() and before bogfor(): the customer has paid the
- * order header (sum + moms, booking_payment_amount()) through the payment link, so the invoice may only be posted when
- * it comes to exactly that amount. momsupdat() (includes/ordrefunc.php) sets the header the invoice posts; this runs it
- * inside fakturer_ordre()'s transaction and compares. A link made from an older header that momsupdat() rounds to
- * another amount is not invoiced: fakturer_ordre() rolls back, the booking answers invoice_failed and the order stays
- * open in Saldi, where it can be checked and invoiced by hand. A later call then finds the invoice number and answers
- * approved, so no payment or posting is made twice.
+ * For fakturer_ordre() in both booking pages' api.php, after levering() and before bogfor(): the customer paid the amount
+ * the bound payment link charges (rentalperiod.payment_amount, stored with the binding by booking_bind_payment_link()), so
+ * the invoice may only be posted when it comes to exactly that amount. momsupdat() (includes/ordrefunc.php) sets the
+ * header the invoice posts; this runs it inside fakturer_ordre()'s transaction and compares, so an order changed after the
+ * link was made is caught too. A binding without a stored amount (made before the column existed) has no amount to
+ * compare with and is not invoiced either. Not invoiced means: fakturer_ordre() rolls back, nothing is posted, the
+ * booking keeps its binding and answers invoice_failed, and the order stays open in Saldi, where it can be checked
+ * against the payment and invoiced by hand. A later call then finds the invoice number and answers approved, so no
+ * payment or posting is made twice.
  *
- * @param int          $orderId   ordrer.id of the booking.
- * @param float|string $paidSum   ordrer.sum as fakturer_ordre() read it before invoicing (what the link charged).
- * @param float|string $paidMoms  ordrer.moms as fakturer_ordre() read it before invoicing.
+ * @param int $orderId  ordrer.id of the booking.
  * @return string  "OK", or why the order is not invoiced.
  */
-function booking_invoice_matches_payment($orderId, $paidSum, $paidMoms) {
+function booking_invoice_matches_payment($orderId) {
 	$orderId = (int)$orderId;
+	$qtxt = "SELECT payment_amount FROM rentalperiod WHERE order_id = $orderId AND COALESCE(payment_id, '') != '' ORDER BY id";
+	$bound = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	$paidAmount = ifset($bound, 'payment_amount');
+	if ($paidAmount === null || $paidAmount === '') {
+		return 'Error in amount: the booking has no paid amount stored with its payment, so it is not invoiced automatically';
+	}
+	$paid = (int)$paidAmount;
 	$svar = momsupdat($orderId);
 	if ($svar != 'OK') {
 		return $svar;
 	}
 	$r = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
-	$paid = booking_payment_amount($paidSum, $paidMoms);
 	$invoiced = $r ? booking_payment_amount($r['sum'], $r['moms']) : 0;
 	if ($invoiced !== $paid) {
 		return 'Error in amount: the invoice (' . number_format($invoiced / 100, 2, '.', '') . ') is not the paid amount (' . number_format($paid / 100, 2, '.', '') . ')';
