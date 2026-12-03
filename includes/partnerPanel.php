@@ -51,6 +51,7 @@
 //                 bp_employee_remove() also takes the firm's accounts out of the employee's adgang_til list, which the opening check falls back to.
 // 20261203 CL/ASR bp_access_request_decide() also locks the account row, so decisions on one account run one at a time, and its link insert uses ON CONFLICT DO NOTHING: a link another firm creates at the same moment loses or wins on the unique indexes, and losing gives the changed-terms message (CodeRabbit's third round on #960).
 // 20261203 CL/ASR New bp_payer_locked(): the panel's payer changes take the same account lock and check for another paying firm under it (CodeRabbit's fourth round on #960).
+// 20261203 CL/ASR Every payer change from the panel now runs under the account lock: a firm stepping back to 'customer' (an accepted proposal, a rejected or withdrawn takeover request, an accepted upgrade) is checked again under the lock, and bp_set_payer() never clears or overrides the billing mirror of another firm that pays (CodeRabbit's fifth round on #960).
 
 if (!function_exists('bp_tables_ensure')) {
 
@@ -459,7 +460,7 @@ function bp_request_cancel($id, $rid) { # 20261109 CL/ASR only a request on the 
 }
 // 20261109 CL/ASR Saldi's side of the requests (review #960): the customer card in the operator panel lists the open requests to Saldi and closes them as handled or rejected, with an optional note to the firm.
 //                 The firm registers itself as payer when it asks to take over payment, so a payer request that is rejected (or withdrawn by the firm) gives the payment back to the customer.
-function bp_request_payer_back($r, $by) { if ($r['kind'] == 'payer_to_partner' && ($l = partner_link((int)$r['regnskab_id'], (int)$r['partner_id'])) && $l['payer'] == 'partner') { bp_set_payer((int)$r['regnskab_id'], (int)$r['partner_id'], 'customer', $by); return true; } return false; }
+function bp_request_payer_back($r, $by) { if ($r['kind'] != 'payer_to_partner') return false; $rid = (int)$r['regnskab_id']; $pid = (int)$r['partner_id']; return bp_payer_locked($rid, $pid, 'customer', $by, fn() => bp_firm_pays($rid, $pid) ? '' : 'not paying', false) === ''; } # 20261203 CL/ASR under the account lock, checked again there (CodeRabbit's fifth round on #960)
 // 20261109 CL/ASR A request lives only while its firm still has the link it was made under (review #960).
 //                 When Saldi unlinks or moves the account, or closes the firm, the firm's open requests on it are closed as cancelled, so Saldi is not asked to act on them and the customer cannot accept them.
 //                 Only when the firm ended that link itself (its note carries bp_self_end_mark()) does a cancellation or archiving it asked for stay open for Saldi, as the panel told the firm; a payer request always ends with the link.
@@ -487,7 +488,7 @@ function bp_request_decide($token, $accept, $by) {
 	$rid = (int)$r['regnskab_id']; $pid = (int)$r['partner_id'];
 	$l = partner_link($rid, $pid); # 20261109 CL/ASR only while the firm still has its link and still pays; otherwise the proposal is closed and nothing changes (review #960)
 	if (!$l || $l['payer'] != 'partner') { db_modify("update partner_requests set status = 'cancelled', decided_at = now(), decided_by = '".db_escape_string($by)."' where id = '".(int)$r['id']."' and status = 'open'", __FILE__ . " linje " . __LINE__); partner_log('partner.request_cancelled', $rid, $pid, bp_request_label($r['kind']).' – '.bp_t('firmaet betaler ikke længere for regnskabet','the firm no longer pays for the account')); return bp_t('Forslaget gælder ikke længere, fordi','The proposal no longer applies, because').' '.$r['pname'].' '.bp_t('ikke længere betaler for regnskabet. Intet er ændret.','no longer pays for the account. Nothing was changed.'); }
-	if ($accept) { bp_set_payer($rid, $pid, 'customer', $by); }
+	if ($accept && bp_payer_locked($rid, $pid, 'customer', $by, fn() => bp_firm_pays($rid, $pid) ? '' : 'not paying', false) !== '') { db_modify("update partner_requests set status = 'cancelled', decided_at = now(), decided_by = '".db_escape_string($by)."' where id = '".(int)$r['id']."' and status = 'open'", __FILE__ . " linje " . __LINE__); return bp_t('Forslaget gælder ikke længere, fordi','The proposal no longer applies, because').' '.$r['pname'].' '.bp_t('ikke længere betaler for regnskabet. Intet er ændret.','no longer pays for the account. Nothing was changed.'); } # 20261203 CL/ASR under the account lock, with the firm's payment checked again there (CodeRabbit's fifth round on #960)
 	db_modify("update partner_requests set status = '".($accept ? 'approved' : 'rejected')."', decided_at = now(), decided_by = '".db_escape_string($by)."' where id = '".(int)$r['id']."'", __FILE__ . " linje " . __LINE__);
 	partner_log($accept ? 'partner.request_approved' : 'partner.request_rejected', $rid, $pid, bp_request_label($r['kind']).' – '.$by);
 	if ($accept) bp_mail(bp_saldi_mail(), '[Bogholderpanel] Betaler skiftet til kunden: regnskab '.$rid, bp_mail_wrap('Kunden overtager betalingen', array('Regnskab id '.$rid.' – kunden har accepteret at overtage betalingen fra '.bp_h($r['pname']).'. Opdatér faktureringen i faktureringsregnskabet.')));
@@ -499,6 +500,7 @@ function bp_set_payer($rid, $pid, $payer, $by) {
 	$p = db_fetch_array(db_select("select * from partners where id = '".(int)$pid."'", __FILE__ . " linje " . __LINE__));
 	if (!function_exists('ent_actor')) include_once(__DIR__.'/entitlements.php');
 	if (!function_exists('bill_set_payer')) include_once(__DIR__.'/../admin/inc_betalinger.php');
+	if ($payer == 'partner' || !bp_other_payer($rid, $pid)) # 20261203 CL/ASR a firm stepping back never clears or overrides the billing mirror of another firm that pays (CodeRabbit's fifth round on #960)
 	{ bill_set_payer((int)$rid, ($payer == 'partner' && $p && $p['home_regnskab_id']) ? (int)$p['home_regnskab_id'] : 0);
 		if ($payer != 'partner' && $p && ($p['billing_mode'] ?? '') == 'consolidated') db_modify("update regnskab_billing set payer_regnskab_id = '".(int)$rid."' where regnskab_id = '".(int)$rid."'", __FILE__ . " linje " . __LINE__); } # the company itself, overriding the partner's consolidated model
 	$isK = ($p && $p['kind'] == 'koncern');
@@ -507,16 +509,21 @@ function bp_set_payer($rid, $pid, $payer, $by) {
 // 20261203 CL/ASR A payer change from the panel runs under the account lock that bp_access_request_decide() also takes, and checks for another paying firm only once the lock is held,
 //                  so a takeover and a group's approval at the same moment can never leave two firms paying (CodeRabbit's fourth round on #960).
 //                  $before runs inside the lock before the change (e.g. the request record) and returns '' or the reason to stop. Returns '' or the reason.
-function bp_payer_locked($rid, $pid, $to, $by, $before = null) {
-	$rid = (int)$rid; $pid = (int)$pid;
-	transaktion('begin');
+//                  $refuse = false lets a firm step back to 'customer' while another firm pays (bp_set_payer() then leaves that firm's billing mirror alone).
+//                  Inside a transaction a caller already holds, it takes the lock in that transaction and leaves begin and commit to the caller.
+function bp_payer_locked($rid, $pid, $to, $by, $before = null, $refuse = true) {
+	$rid = (int)$rid; $pid = (int)$pid; $own = empty($GLOBALS['db_transaktion_depth']);
+	if ($own) transaktion('begin');
+	$stop = function ($m) use ($own) { if ($own) transaktion('rollback'); return $m; };
 	db_fetch_array(db_select("select id from regnskab where id = '$rid' for update", __FILE__ . " linje " . __LINE__));
-	if (bp_other_payer($rid, $pid)) { transaktion('rollback'); return bp_t('Et andet firma betaler i dag for regnskabet, så betalingen kan ikke ændres herfra. Kontakt Saldi.','Another firm pays for the account today, so payment cannot be changed from here. Contact Saldi.'); }
-	if ($before && ($e = $before())) { transaktion('rollback'); return $e; }
+	if ($refuse && bp_other_payer($rid, $pid)) return $stop(bp_t('Et andet firma betaler i dag for regnskabet, så betalingen kan ikke ændres herfra. Kontakt Saldi.','Another firm pays for the account today, so payment cannot be changed from here. Contact Saldi.'));
+	if ($before && ($e = $before())) return $stop($e);
 	bp_set_payer($rid, $pid, $to, $by);
-	transaktion('commit');
+	if ($own) transaktion('commit');
 	return '';
 }
+// The firm still pays on its active link (read again under the lock).
+function bp_firm_pays($rid, $pid) { $l = partner_link((int)$rid, (int)$pid); return $l && $l['payer'] == 'partner'; }
 // An accepted upgrade proposed by the partner moves future payment to the customer (requirement: upgrade from Finans).
 // 20261203 CL/ASR Only while the firm has paid since the acceptance: a payer change after the proposal was decided settles who pays, so an old proposal never moves payment back.
 //                  The link, the billing mirror and the completion record are written in one transaction, and Saldi is mailed only after the commit (review #960).
@@ -525,7 +532,7 @@ function bp_sync_proposals() {
 	if (!db_fetch_array(db_select("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'partner_proposals'", __FILE__ . " linje " . __LINE__))) return;
 	$pid = bp_pid(); $q = db_select("select pp.id, pp.regnskab_id, pp.key from partner_proposals pp join regnskab_partners rp on rp.regnskab_id = pp.regnskab_id and rp.partner_id = pp.partner_id and rp.until is null where pp.partner_id = '$pid' and pp.kind = 'plan' and pp.status = 'accepted' and rp.payer = 'partner' and pp.decided_at >= rp.since and not exists (select 1 from partner_log l where l.action = 'partner.proposal_payer_applied' and l.details = 'proposal ' || pp.id) and not exists (select 1 from partner_log l2 where l2.action = 'partner.payer_changed' and l2.regnskab_id = pp.regnskab_id and l2.partner_id = pp.partner_id and l2.ts > pp.decided_at)", __FILE__ . " linje " . __LINE__);
 	$rows = array(); while ($r = db_fetch_array($q)) $rows[] = $r;
-	foreach ($rows as $r) { transaktion('begin'); bp_set_payer((int)$r['regnskab_id'], $pid, 'customer', 'godkendt opgradering til '.$r['key']); partner_log('partner.proposal_payer_applied', (int)$r['regnskab_id'], $pid, 'proposal '.(int)$r['id']); transaktion('commit'); bp_mail(bp_saldi_mail(), '[Bogholderpanel] Opgradering godkendt – kunden betaler selv: regnskab '.(int)$r['regnskab_id'], bp_mail_wrap('Opgradering godkendt', array('Regnskab id '.(int)$r['regnskab_id'].' er opgraderet til '.bp_h($r['key']).' efter forslag fra bogholderen. Fremtidig betaling flyttes til kunden – opdatér faktureringen.'))); }
+	foreach ($rows as $r) { $rr = (int)$r['regnskab_id']; if (bp_payer_locked($rr, $pid, 'customer', 'godkendt opgradering til '.$r['key'], function () use ($rr, $pid, $r) { if (!bp_firm_pays($rr, $pid)) return 'not paying'; partner_log('partner.proposal_payer_applied', $rr, $pid, 'proposal '.(int)$r['id']); return ''; }, false) !== '') continue; bp_mail(bp_saldi_mail(), '[Bogholderpanel] Opgradering godkendt – kunden betaler selv: regnskab '.(int)$r['regnskab_id'], bp_mail_wrap('Opgradering godkendt', array('Regnskab id '.(int)$r['regnskab_id'].' er opgraderet til '.bp_h($r['key']).' efter forslag fra bogholderen. Fremtidig betaling flyttes til kunden – opdatér faktureringen.'))); }
 }
 
 // ---------- the customer's users (in the customer database) ----------
