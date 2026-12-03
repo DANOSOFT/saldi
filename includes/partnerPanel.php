@@ -50,6 +50,7 @@
 //                 bp_cache_refresh() starts at a random account among those due when there are more than the budget, so unreadable accounts cannot keep the same later ones waiting.
 //                 bp_employee_remove() also takes the firm's accounts out of the employee's adgang_til list, which the opening check falls back to.
 // 20261203 CL/ASR bp_access_request_decide() also locks the account row, so decisions on one account run one at a time, and its link insert uses ON CONFLICT DO NOTHING: a link another firm creates at the same moment loses or wins on the unique indexes, and losing gives the changed-terms message (CodeRabbit's third round on #960).
+// 20261203 CL/ASR New bp_payer_locked(): the panel's payer changes take the same account lock and check for another paying firm under it (CodeRabbit's fourth round on #960).
 
 if (!function_exists('bp_tables_ensure')) {
 
@@ -502,6 +503,19 @@ function bp_set_payer($rid, $pid, $payer, $by) {
 		if ($payer != 'partner' && $p && ($p['billing_mode'] ?? '') == 'consolidated') db_modify("update regnskab_billing set payer_regnskab_id = '".(int)$rid."' where regnskab_id = '".(int)$rid."'", __FILE__ . " linje " . __LINE__); } # the company itself, overriding the partner's consolidated model
 	$isK = ($p && $p['kind'] == 'koncern');
 	partner_log('partner.payer_changed', (int)$rid, (int)$pid, ($payer == 'partner' ? ($isK ? 'faktureres via hovedselskabet' : 'bogholderfirmaet betaler') : ($isK ? 'selskabet betaler selv' : 'kunden betaler selv')).' – '.$by);
+}
+// 20261203 CL/ASR A payer change from the panel runs under the account lock that bp_access_request_decide() also takes, and checks for another paying firm only once the lock is held,
+//                  so a takeover and a group's approval at the same moment can never leave two firms paying (CodeRabbit's fourth round on #960).
+//                  $before runs inside the lock before the change (e.g. the request record) and returns '' or the reason to stop. Returns '' or the reason.
+function bp_payer_locked($rid, $pid, $to, $by, $before = null) {
+	$rid = (int)$rid; $pid = (int)$pid;
+	transaktion('begin');
+	db_fetch_array(db_select("select id from regnskab where id = '$rid' for update", __FILE__ . " linje " . __LINE__));
+	if (bp_other_payer($rid, $pid)) { transaktion('rollback'); return bp_t('Et andet firma betaler i dag for regnskabet, så betalingen kan ikke ændres herfra. Kontakt Saldi.','Another firm pays for the account today, so payment cannot be changed from here. Contact Saldi.'); }
+	if ($before && ($e = $before())) { transaktion('rollback'); return $e; }
+	bp_set_payer($rid, $pid, $to, $by);
+	transaktion('commit');
+	return '';
 }
 // An accepted upgrade proposed by the partner moves future payment to the customer (requirement: upgrade from Finans).
 // 20261203 CL/ASR Only while the firm has paid since the acceptance: a payer change after the proposal was decided settles who pays, so an old proposal never moves payment back.
