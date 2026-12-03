@@ -31,7 +31,6 @@
 // 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
 // 20261030 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
 //                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
-// 20261030 CL/MMR SST-913: Bookings invoice again: includes/ordrefunc.php is loaded, and the local 2014 copy of opret_ordrelinje() is gone.
 //
 // 20261016 SS Review (PR #803): a discount row from the old page (DG/VG) still applies when the pair has no matrix row (NR).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
@@ -44,6 +43,7 @@
 // 20261203 CL/MMR SST-913 Codex round 10: the paid amount is the one stored with the payment binding, so an order changed after the link was made is not invoiced automatically.
 // 20261203 CL/MMR SST-913: history for the change of 20261030: CreateOrder() passes its VAT rate on to opret_ordrelinje(), and the order's VAT follows that rate.
 // 20261203 CL/MMR SST-913: history for the change of 20261130: fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
+// 20261203 CL/MMR SST-913: history for the change of 20261030: Bookings invoice again: includes/ordrefunc.php is loaded, and the local 2014 copy of opret_ordrelinje() is gone.
 
 $header = "nix";
 $bg = "nix";

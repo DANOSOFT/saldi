@@ -29,7 +29,6 @@
 //                 It deletes only a pending booking whose payment never started, failed or was cancelled.
 //                 The action is the named handler update_booking_payment() in includes/vibrantPayment.php.
 // 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
-// 20261030 CL/MMR SST-913: CreateOrder() passes its VAT rate on to opret_ordrelinje(), and the order's VAT follows that rate.
 // 20261111 CL/MMR SST-993 createCust no longer fails when an account number is not a number.
 //                 The next free number comes from bookingNextFreeKontonr(), which only reads four-digit numeric kontonr.
 // 20261130 CL/MMR SST-913: A booking's item line keeps the booking's own discount, also none, so the account's group discount no longer makes the paid header and the line differ.
@@ -40,6 +39,7 @@
 // 20261203 CL/MMR SST-913 (Lui's pre-check on PR #971): CreateOrder() takes the VAT rate from the booked item (rentalitems.product_id), not from the request's sku.
 // 20261203 CL/MMR SST-913 Codex round 10: the paid amount is the one stored with the payment binding, so an order changed after the link was made is not invoiced automatically.
 // 20261203 CL/MMR SST-913: history for the change of 20261130: fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
+// 20261203 CL/MMR SST-913: history for the change of 20261030: CreateOrder() passes its VAT rate on to opret_ordrelinje(), and the order's VAT follows that rate.
 //
 
 

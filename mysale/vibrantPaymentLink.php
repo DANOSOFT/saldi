@@ -6,7 +6,6 @@
 //                 A retry gets the link already bound to the booking.
 //                 No link is handed out for a booking cancelled meanwhile.
 //                 SALDI_VIBRANT_API_BASE may point the call at a local mock in tests.
-// 20261030 CL/MMR SST-913: The amount is the order's sum plus its VAT (not sum x 1.25), so VAT-free bookings are not overcharged.
 // 20261103 CL/MMR SST-841 Review (PR #969): the always-true check before handing out the stored binding is gone.
 // 20261118 CL/MMR SST-841 Codex round 22: the not-ready and no-longer-open answers read the booking id through ifset(); std_func.php is loaded for it.
 // 20261202 CL/MMR SST-841 Review (PR #969): no link without a binding: when Vibrant gives no payment intent id and link, the answer is "No payment link".
@@ -17,6 +16,7 @@
 // 20261203 CL/MMR SST-913 Codex round 10: the amount is stored with the binding (payment_amount), and invoicing compares the invoice with it.
 // 20261203 CL/MMR SST-913 Codex round 12: no link for an order that is no longer in DKK (booking_currency_error()).
 // 20261203 CL/MMR SST-913: no link for an order whose invoice would post an øre difference while the account has no øre-difference account, as it could be paid but not invoiced.
+// 20261203 CL/MMR SST-913: history for the change of 20261030: The amount is the order's sum plus its VAT (not sum x 1.25), so VAT-free bookings are not overcharged.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
