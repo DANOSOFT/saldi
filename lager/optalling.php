@@ -1124,16 +1124,16 @@ function opdat_behold($reg_vare_id)
 						$qtxt = "update variant_varer set variant_beholdning='" . (float)$ny_variant_beholdning . "' where id='" . (int)$variant_id[$x][$v] . "'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						/*
-												if ($api_fil) {
-													$qtxt="select shop_variant from shop_varer where saldi_id='$vare_id[$x]' and saldi_variant='".$variant_id[$x][$v]."'";
-													if ($r=db_fetch_array($q=db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-														$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
-														$txt = "/usr/bin/curl ";
-						#								$txt = "/usr/bin/wget --spider --no-check-certificate --header='$header' ";
-														$txt.= "'$api_fil?update_stock=$r[shop_variant]&stock=".$ny_variant_beholdning ."'";
-														exec ("$txt > /dev/null 2>&1 &\n");
-													}
-												}
+						if ($api_fil) {
+							$qtxt="select shop_variant from shop_varer where saldi_id='$vare_id[$x]' and saldi_variant='".$variant_id[$x][$v]."'";
+							if ($r=db_fetch_array($q=db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+								$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
+								$txt = "/usr/bin/curl ";
+								#$txt = "/usr/bin/wget --spider --no-check-certificate --header='$header' ";
+								$txt.= "'$api_fil?update_stock=$r[shop_variant]&stock=".$ny_variant_beholdning ."'";
+								exec ("$txt > /dev/null 2>&1 &\n");
+							}
+						}
 						*/
 					}
 				}
@@ -1151,19 +1151,19 @@ function opdat_behold($reg_vare_id)
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		}
 		/*
-				if ($api_fil) {
-					$qtxt="select shop_id from shop_varer where saldi_id='$vare_id[$x]'";
-					if ($r=db_fetch_array($q=db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-						$apilog=fopen("../temp/$db/rest_aip_log","a");
-						fwrite ($apilog, __file__." ".__line__." opdaterer vare_id:$vare_id[$x] ship_id:$r[shop_id] til $ny_beholdning stk\n")	;
-						fclose ($apilog);
-						$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
-						$txt = "/usr/bin/curl ";
-		#				$txt = "/usr/bin/wget --spider --no-check-certificate --header='$header' ";
-						$txt.= "'$api_fil?update_stock=$r[shop_id]&stock=".$ny_beholdning ."'";
-						exec ("$txt > /dev/null 2>&1\n");
-					}
-				}
+		if ($api_fil) {
+			$qtxt="select shop_id from shop_varer where saldi_id='$vare_id[$x]'";
+			if ($r=db_fetch_array($q=db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+				$apilog=fopen("../temp/$db/rest_aip_log","a");
+				fwrite ($apilog, __file__." ".__line__." opdaterer vare_id:$vare_id[$x] ship_id:$r[shop_id] til $ny_beholdning stk\n");
+				fclose ($apilog);
+				$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
+				$txt = "/usr/bin/curl ";
+				#$txt = "/usr/bin/wget --spider --no-check-certificate --header='$header' ";
+				$txt.= "'$api_fil?update_stock=$r[shop_id]&stock=".$ny_beholdning ."'";
+				exec ("$txt > /dev/null 2>&1\n");
+			}
+		}
 		*/
 	}
 }
