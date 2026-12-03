@@ -25,33 +25,79 @@
 // 20261203 CL/MMR SD-706 Created: a cash journal as a CSV file, every saved line of an open or posted journal.
 //                 The file is built here (columns, number and date format, name) and downloaded through journalCsvExport.php.
 //                 journalCsvExportCell() is the CSV link in the journal's header row.
+//                 The column names are read without writing (journalCsvText()): a download adds no texts to the regnskab.
 
 require_once __DIR__ . '/sorting.php';
 
 /**
- * The export's header row, in the order of journalCsvLine().
+ * The export's header row, in the order of journalCsvLine(). The names are read with journalCsvText(), which never
+ * writes, so a download does not add texts to the regnskab as a page's findtekst() would.
  *
- * @param int|string $sprogId Language of the column names.
- * @return string[] Column names in the database encoding, as findtekst() returns them.
+ * @param int|string $sprogId  Language of the column names.
+ * @param string     $dbEncode $db_encode of the regnskab.
+ * @param string     $dbType   $db_type of the installation.
+ * @return string[] Column names as UTF-8.
  */
-function journalCsvHeader($sprogId) {
-	return array(
-		findtekst('5053|Bilag', $sprogId),
-		findtekst('635|Dato', $sprogId),
-		findtekst('914|Beskrivelse', $sprogId),
-		findtekst('journal.export.column.debit_type|Debet-type', $sprogId),
-		findtekst('1000|Debet', $sprogId),
-		findtekst('journal.export.column.credit_type|Kredit-type', $sprogId),
-		findtekst('1001|Kredit', $sprogId),
-		findtekst('828|Fakturanr.', $sprogId),
-		findtekst('934|Beløb', $sprogId),
-		findtekst('1069|Valuta', $sprogId),
-		findtekst('journal.export.column.debit_vat|Momskode debet', $sprogId),
-		findtekst('journal.export.column.credit_vat|Momskode kredit', $sprogId),
-		findtekst('658|Afdeling', $sprogId),
-		findtekst('553|Projekt', $sprogId),
-		findtekst('1164|Forfaldsdato', $sprogId),
+function journalCsvHeader($sprogId, $dbEncode, $dbType) {
+	$columns = array(
+		'voucher' => 'Bilag',
+		'date' => 'Dato',
+		'description' => 'Beskrivelse',
+		'debit_type' => 'Debet-type',
+		'debit' => 'Debet',
+		'credit_type' => 'Kredit-type',
+		'credit' => 'Kredit',
+		'invoice' => 'Fakturanr.',
+		'amount' => 'Beløb',
+		'currency' => 'Valuta',
+		'debit_vat' => 'Momskode debet',
+		'credit_vat' => 'Momskode kredit',
+		'department' => 'Afdeling',
+		'project' => 'Projekt',
+		'due_date' => 'Forfaldsdato',
 	);
+	$header = array();
+	foreach ($columns as $key => $danish) {
+		$header[] = journalCsvText("journal.export.column.$key", $danish, $sprogId, $dbEncode, $dbType);
+	}
+	return $header;
+}
+
+/**
+ * A text read without writing: the regnskab's own translation of the key (tekster.tekst_key), else the
+ * installation's or the standard keyed seed (importfiler/egne_tekster_keyed.tsv, tekster_keyed.tsv), else $fallback.
+ * findtekst() resolves the same way but adds a missing key to tekster, or fills a placeholder row, which a download
+ * must not do.
+ *
+ * @param string     $key      tekst_key in importfiler/tekster_keyed.tsv.
+ * @param string     $fallback The Danish text, used when neither the regnskab nor the seed has one.
+ * @param int|string $sprogId  1 Danish, 2 English, 3 Norwegian; anything else counts as Danish, as in findtekst().
+ * @param string     $dbEncode $db_encode of the regnskab.
+ * @param string     $dbType   $db_type of the installation, for the column check.
+ * @return string The text as UTF-8.
+ */
+function journalCsvText($key, $fallback, $sprogId, $dbEncode, $dbType) {
+	static $hasKeyColumn = null;
+	$lang = ((int)$sprogId >= 1 && (int)$sprogId <= 3) ? (int)$sprogId : 1;
+	if ($hasKeyColumn === null) {
+		$qtxt = "select column_name from information_schema.columns where table_name = 'tekster' and column_name = 'tekst_key'";
+		$qtxt .= in_array($dbType, array('mysql', 'mysqli'), true) ? " and table_schema = database()" : " and table_schema = current_schema()";
+		$hasKeyColumn = (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	}
+	if ($hasKeyColumn) {
+		$qtxt = "select tekst from tekster where tekst_key = '" . db_escape_string($key) . "' and sprog_id = '$lang' order by id limit 1";
+		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+		$text = $r ? (string)$r['tekst'] : '';
+		// A row whose text is its key, or '-', is a placeholder waiting for a translation (as in findtekst())
+		if ($text !== '' && $text !== $key && $text !== '-') {
+			return ($dbEncode != 'UTF8') ? mb_convert_encoding($text, 'UTF-8', 'ISO-8859-15') : $text;
+		}
+	}
+	if (!function_exists('findtekst_keyed_seed')) {
+		include_once(__DIR__ . '/../../includes/stdFunc/findTxt.php');
+	}
+	$seed = findtekst_keyed_seed($key, $lang);
+	return ($seed !== null && $seed !== '' && $seed !== '-') ? $seed : $fallback;
 }
 
 /**
@@ -230,13 +276,14 @@ function journalCsvOrderBy($sort, $dir) {
  * @param int|string $sprogId      Language of the header row.
  * @param string     $baseCurrency The currency of a line without one.
  * @param string     $dbEncode     $db_encode of the regnskab.
+ * @param string     $dbType       $db_type of the installation.
  * @return array{
  *   filename: string,  Name for the download, see journalCsvFilename().
  *   content: string,   The whole file, BOM and header row first.
  *   lines: int,        Number of journal lines in it.
  * }|null Null when the journal does not exist.
  */
-function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrency, $dbEncode) {
+function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrency, $dbEncode, $dbType) {
 	$kladdeId = (int)$kladdeId;
 	$journal = $kladdeId > 0 ? db_fetch_array(db_select("select id, kladdenote from kladdeliste where id = '$kladdeId'", __FILE__ . " linje " . __LINE__)) : false;
 	if (!$journal) {
@@ -259,11 +306,7 @@ function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrenc
 
 	$out = fopen('php://temp', 'w+');
 	fwrite($out, "\xEF\xBB\xBF");
-	$header = array();
-	foreach (journalCsvHeader($sprogId) as $name) {
-		$header[] = journalCsvCell($name, $dbEncode, false);
-	}
-	fputcsv($out, $header, ';', '"', '', "\r\n");
+	fputcsv($out, journalCsvHeader($sprogId, $dbEncode, $dbType), ';', '"', '', "\r\n");
 	$lines = 0;
 	$q = db_select("select * from kassekladde where kladde_id = '$kladdeId' order by $orderBy", __FILE__ . " linje " . __LINE__);
 	while ($line = db_fetch_array($q)) {

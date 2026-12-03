@@ -366,7 +366,7 @@ final class JournalCsvExportTest extends TestCase
         );
         try {
             $export = self::inTenant(function () use ($userId) {
-                return journalCsvExport(self::$openJournal, $userId, self::$regnaar, 1, 'DKK', 'UTF8');
+                return journalCsvExport(self::$openJournal, $userId, self::$regnaar, 1, 'DKK', 'UTF8', 'postgresql');
             });
         } finally {
             CharacterizationEnv::rows(self::$tenant, "DELETE FROM grupper WHERE art = 'KASKL' AND kode = '1' AND kodenr = $1", [$userId]);
@@ -471,6 +471,44 @@ final class JournalCsvExportTest extends TestCase
         $this->assertCount(self::OPEN_LINES, $this->rows($result['stdout']), 'the file still comes after the update');
         $this->assertSame($registry['version'], $markerAfter['box1'], 'the update brought the regnskab to the current version');
         $this->assertSame($registry['version'], $registryAfter['version'], 'and the registry, written on the master connection');
+    }
+
+    /**
+     * The column names come from the regnskab's own translation, else the keyed seed, and the download writes no
+     * texts: findtekst() would add a missing key to tekster or fill a placeholder row (journalCsvText()).
+     */
+    public function testTheColumnNamesAreReadWithoutWritingTexts(): void
+    {
+        $keys = "tekst_key LIKE 'journal.export.column.%'";
+        CharacterizationEnv::rows(self::$tenant, "DELETE FROM tekster WHERE $keys");
+        // A placeholder (its text is its key) and the regnskab's own wording for another column
+        CharacterizationEnv::rows(
+            self::$tenant,
+            "INSERT INTO tekster (sprog_id, tekst_key, tekst) VALUES ('1', 'journal.export.column.debit_type', 'journal.export.column.debit_type'),
+                                                                      ('1', 'journal.export.column.voucher', 'Bilagsnr.')"
+        );
+        $texts = "SELECT id, sprog_id, tekst_key, tekst FROM tekster WHERE $keys ORDER BY id";
+        $before = CharacterizationEnv::rows(self::$tenant, $texts);
+        try {
+            $result = self::export(self::$openJournal);
+            $after = CharacterizationEnv::rows(self::$tenant, $texts);
+            $english = self::inTenant(function () {
+                return journalCsvText('journal.export.column.voucher', 'Bilag', 2, 'UTF8', 'postgresql');
+            });
+        } finally {
+            CharacterizationEnv::rows(self::$tenant, "DELETE FROM tekster WHERE $keys");
+        }
+
+        $lines = explode("\r\n", substr($result['stdout'], 3));
+        $this->assertSame(
+            array('Bilagsnr.', 'Dato', 'Beskrivelse', 'Debet-type', 'Debet', 'Kredit-type', 'Kredit', 'Fakturanr.', 'Beløb', 'Valuta',
+                'Momskode debet', 'Momskode kredit', 'Afdeling', 'Projekt', 'Forfaldsdato'),
+            str_getcsv($lines[0], ';', '"', ''),
+            'the regnskab\'s own wording wins, a placeholder falls back to the seed, the other columns come from the seed'
+        );
+        $this->assertCount(self::OPEN_LINES + 2, $lines, 'header, every line and the final line break');
+        $this->assertSame($before, $after, 'no text added or filled in');
+        $this->assertSame('Voucher', $english, 'English from the seed, since the regnskab has only a Danish row');
     }
 
     public function testTheHeaderCellLinksToTheExportOfItsJournal(): void

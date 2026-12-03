@@ -29,6 +29,7 @@
 /**
  * Injected by ../../includes/connect.php and ../../includes/online.php, included below:
  * @var string $db_encode
+ * @var string $db_type
  * @var int    $bruger_id
  * @var int    $regnaar
  * @var int    $sprog_id
@@ -58,7 +59,7 @@ include(__DIR__ . '/../../includes/online.php');
 include_once(__DIR__ . '/../../includes/std_func.php');
 require_once __DIR__ . '/journalCsv.php';
 
-$export = journalCsvExport((int)ifset($_GET, 'kladde_id', 0), $bruger_id, $regnaar, $sprog_id, $baseCurrency, $db_encode);
+$export = journalCsvExport((int)ifset($_GET, 'kladde_id', 0), $bruger_id, $regnaar, $sprog_id, $baseCurrency, $db_encode, $db_type);
 
 while (ob_get_level() > 0) {
 	ob_end_clean();
