@@ -45,6 +45,10 @@
 //                 An invitation or access request whose mail could not be sent is saved and says so, pointing to Resend.
 //                 An access request is not approved for a closed account, or when what approval gives has changed since the page was shown (bp_access_terms()).
 //                 A manager reactivates an employee only when the employee's rights and customers are within the manager's own.
+// 20261203 CL/ASR CodeRabbit's second round on #960.
+//                 bp_access_request_decide() runs in one transaction with the request row and the account's active links locked, so the terms checked are the terms written, and Saldi is mailed after the commit.
+//                 bp_cache_refresh() starts at a random account among those due when there are more than the budget, so unreadable accounts cannot keep the same later ones waiting.
+//                 bp_employee_remove() also takes the firm's accounts out of the employee's adgang_til list, which the opening check falls back to.
 
 if (!function_exists('bp_tables_ensure')) {
 
@@ -205,10 +209,11 @@ function bp_attention($r) {
 function bp_cache_refresh(&$rows, $force = false, $max = 80, &$failed = null) {
 	global $sqhost, $squser, $sqpass; bp_tables_ensure();
 	$n = 0; $failed = 0; $cut = time() - BP_CACHE_SECONDS;
-	foreach ($rows as $id => &$r) {
+	$due = array(); foreach ($rows as $id => $r) { $c = $r['cache']; if (!$force && $c && $c['checked_at'] && strtotime($c['checked_at']) > $cut) continue; if ($r['closed'] && $c) continue; $due[] = $id; }
+	if (count($due) > $max) { $o = random_int(0, count($due) - 1); $due = array_merge(array_slice($due, $o), array_slice($due, 0, $o)); } # 20261203 CL/ASR a random starting point, so accounts that cannot be read cannot keep the same later ones waiting every time (review #960)
+	foreach ($due as $id) {
 		if ($n >= $max || $failed >= $max) break;
-		$c = $r['cache']; if (!$force && $c && $c['checked_at'] && strtotime($c['checked_at']) > $cut) continue;
-		if ($r['closed'] && $c) continue;
+		unset($r); $r = &$rows[$id];
 		$live = bp_ledger_live($r);
 		if (!$live['ok']) { $failed++; continue; }
 		$n++;
@@ -389,11 +394,15 @@ function bp_access_terms($rid, $pid) {
 }
 // Customer (or Saldi) decides via the token page. $by = text for the log. $terms = the terms the page showed (bp_access_terms()), null when not known.
 function bp_access_request_decide($token, $accept, $by, $terms = null) {
-	$a = db_fetch_array(db_select("select a.*, p.name as pname from partner_access_requests a join partners p on p.id = a.partner_id where a.token = '".db_escape_string($token)."' and a.status = 'open'", __FILE__ . " linje " . __LINE__)); if (!$a) return bp_t('Anmodningen er ikke længere åben','The request is no longer open');
-	if ($a['expires_at'] < date('Y-m-d')) { db_modify("update partner_access_requests set status = 'expired', decided_at = now() where id = '".(int)$a['id']."'", __FILE__ . " linje " . __LINE__); return bp_t('Anmodningen er udløbet','The request has expired'); }
+	# 20261203 CL/ASR one transaction: the request row and the account's active links are locked first, so the terms checked are the terms written, a link ending or a payer change on the account waits for the decision, and a second click waits and then finds the request decided (review #960)
+	transaktion('begin'); $fail = function ($m) { transaktion('rollback'); return $m; };
+	$a = db_fetch_array(db_select("select a.*, p.name as pname from partner_access_requests a join partners p on p.id = a.partner_id where a.token = '".db_escape_string($token)."' and a.status = 'open' for update of a", __FILE__ . " linje " . __LINE__)); if (!$a) return $fail(bp_t('Anmodningen er ikke længere åben','The request is no longer open'));
+	if ($a['expires_at'] < date('Y-m-d')) { db_modify("update partner_access_requests set status = 'expired', decided_at = now() where id = '".(int)$a['id']."'", __FILE__ . " linje " . __LINE__); transaktion('commit'); return bp_t('Anmodningen er udløbet','The request has expired'); }
 	$rid = (int)$a['regnskab_id']; $pid = (int)$a['partner_id'];
-	if ($accept) { $cl = db_fetch_array(db_select("select lukket from regnskab where id = '$rid'", __FILE__ . " linje " . __LINE__)); if (!$cl || $cl['lukket'] == 'on') return bp_t('Regnskabet er lukket, så der kan ikke gives adgang til det. Afvis anmodningen, eller kontakt Saldi.','The account is closed, so access cannot be given. Reject the request, or contact Saldi.'); } # 20261203 CL/ASR (review #960)
-	if ($accept && $terms !== null && $terms !== bp_access_terms($rid, $pid)) return bp_t('Vilkårene har ændret sig, siden siden blev vist. Læs dem igen, og godkend på ny.','The terms have changed since the page was shown. Read them again and approve again.'); # 20261203 CL/ASR (review #960)
+	$lq = db_select("select id from regnskab_partners where regnskab_id = '$rid' and until is null for update", __FILE__ . " linje " . __LINE__); while (db_fetch_array($lq)); # held until the commit
+	if ($accept) { $cl = db_fetch_array(db_select("select lukket from regnskab where id = '$rid'", __FILE__ . " linje " . __LINE__)); if (!$cl || $cl['lukket'] == 'on') return $fail(bp_t('Regnskabet er lukket, så der kan ikke gives adgang til det. Afvis anmodningen, eller kontakt Saldi.','The account is closed, so access cannot be given. Reject the request, or contact Saldi.')); } # 20261203 CL/ASR (review #960)
+	if ($accept && $terms !== null && $terms !== bp_access_terms($rid, $pid)) return $fail(bp_t('Vilkårene har ændret sig, siden siden blev vist. Læs dem igen, og godkend på ny.','The terms have changed since the page was shown. Read them again and approve again.')); # 20261203 CL/ASR (review #960)
+	$saldiMail = null;
 	if ($accept && !db_fetch_array(db_select("select 1 from regnskab_partners where regnskab_id = '$rid' and partner_id = '$pid' and until is null", __FILE__ . " linje " . __LINE__))) {
 		$kind = db_fetch_array(db_select("select kind from partners where id = '$pid'", __FILE__ . " linje " . __LINE__));
 		$acc = ($kind && $kind['kind'] == 'koncern' && bp_group_takes_owner($rid, $pid)) ? 'owner' : 'full'; # a group owns the companies it takes in
@@ -402,11 +411,13 @@ function bp_access_request_decide($token, $accept, $by, $terms = null) {
 		if ($acc == 'owner' && !bp_other_payer($rid, $pid)) { # group rule: invoiced via the parent unless changed; 20261109 CL/ASR not while another firm pays for the account (review #960)
 			bp_set_payer($rid, $pid, 'partner', bp_t('selskabet er optaget i koncernen','the company joined the group'));
 			$rn = db_fetch_array(db_select("select regnskab from regnskab where id = '$rid'", __FILE__ . " linje " . __LINE__)); $rn = $rn ? $rn['regnskab'] : "id $rid"; # 20261109 CL/ASR Saldi moves the invoicing by hand, as after a payer change in the group panel (review #960)
-			bp_mail(bp_saldi_mail(), '[Koncernpanel] Betaler ændret: '.$rn, bp_mail_wrap('Betaler ændret i koncern', array(bp_h($a['pname']).': '.bp_h($rn).' (id '.$rid.') er optaget i koncernen og ejes nu af koncernen (godkendt af '.bp_h($by).'). Selskabet faktureres nu via hovedselskabet. Opdatér faktureringen.')));
+			$saldiMail = array('[Koncernpanel] Betaler ændret: '.$rn, bp_mail_wrap('Betaler ændret i koncern', array(bp_h($a['pname']).': '.bp_h($rn).' (id '.$rid.') er optaget i koncernen og ejes nu af koncernen (godkendt af '.bp_h($by).'). Selskabet faktureres nu via hovedselskabet. Opdatér faktureringen.'))); # mailed after the commit
 		}
 	}
 	db_modify("update partner_access_requests set status = '".($accept ? 'approved' : 'rejected')."', decided_at = now(), decided_by = '".db_escape_string($by)."' where id = '".(int)$a['id']."'", __FILE__ . " linje " . __LINE__);
 	partner_log($accept ? 'partner.access_approved' : 'partner.access_rejected', $rid, $pid, $by);
+	transaktion('commit');
+	if ($saldiMail) bp_mail(bp_saldi_mail(), $saldiMail[0], $saldiMail[1]);
 	return '';
 }
 
@@ -630,6 +641,12 @@ function bp_employee_remove($bid) {
 	if ($bid == (int)bp_me()['id']) return bp_t('Du kan ikke fjerne dig selv','You cannot remove yourself');
 	if (!bp_is_owner()) return bp_t('Kun firmaets ejer kan fjerne medarbejdere','Only the firm\'s owner can remove employees');
 	if ($e['partner_role'] == 'owner' && $e['active'] && !bp_owners_left($bid)) return bp_last_owner_msg();
+	# 20261203 CL/ASR the employee also leaves the classic adgang_til list for the firm's accounts, which aaben_regnskab.php falls back to for a user who is no longer a partner user (review #960)
+	$frids = array(); $q = db_select("select regnskab_id from regnskab_partners where partner_id = '".bp_pid()."'", __FILE__ . " linje " . __LINE__); while ($r = db_fetch_array($q)) $frids[] = (int)$r['regnskab_id'];
+	$u = db_fetch_array(db_select("select rettigheder from brugere where id = '$bid'", __FILE__ . " linje " . __LINE__));
+	list($ua, $uo, $us, $ut) = array_pad(explode(",", (string)($u ? $u['rettigheder'] : ''), 4), 4, '');
+	$ul = array_values(array_filter(array_map('trim', explode(",", $ut)), 'strlen')); $uleft = array_values(array_filter($ul, fn($x) => !(ctype_digit($x) && in_array((int)$x, $frids, true))));
+	if ($u && count($uleft) != count($ul)) { db_modify("update brugere set rettigheder = '".db_escape_string("$ua,$uo,$us,".implode(",", $uleft))."' where id = '$bid'", __FILE__ . " linje " . __LINE__); partner_log('partner.legacy_access_removed', null, bp_pid(), $e['brugernavn'].': '.implode(',', array_diff($ul, $uleft)).' (adgang_til før: '.$ut.')'); }
 	db_modify("delete from partner_users where bruger_id = '$bid' and partner_id = '".bp_pid()."'", __FILE__ . " linje " . __LINE__);
 	db_modify("delete from partner_user_access where bruger_id = '$bid'", __FILE__ . " linje " . __LINE__);
 	db_modify("update regnskab_partners set responsible_bruger_id = NULL where responsible_bruger_id = '$bid' and partner_id = '".bp_pid()."'", __FILE__ . " linje " . __LINE__);

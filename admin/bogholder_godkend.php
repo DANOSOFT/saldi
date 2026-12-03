@@ -21,6 +21,7 @@
 //                 A login that replaces a customer user does not keep the former user's second factor or phone number.
 //                 The expiry write changes only an invitation or request that is still open and past its date, and seats are counted without auditor rows.
 //                 The access approval form carries the terms it showed, and an approval is refused when they have changed.
+// 20261203 CL/ASR The access decision's result is handled again: a comment had ended the line before it (CodeRabbit's second round on #960).
 include("../includes/connect.php");
 if (!function_exists('db_select')) include("../includes/db_query.php");
 include("../includes/std_func.php");
@@ -105,7 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $row) {
 		if ($msg && $claimed) db_modify("update partner_invites set status = 'sent' where id = '".(int)$row['id']."' and status = 'accepting'", __FILE__ . " linje " . __LINE__); # give the invitation back after an error, only when this request claimed it (20261203 CL/ASR, review #960)
 	} elseif ($kind == 'access' && $row['status'] == 'open' && isset($_POST['decision'])) {
 		$by = ($row['sent_to'] == bp_saldi_mail()) ? 'Saldi (link)' : 'kunde (link)';
-		$err = bp_access_request_decide($t, $_POST['decision'] == 'accept', $by, (string)if_isset($_POST, '', 'terms')); # 20261203 CL/ASR with the terms the page showed (review #960) if ($err) $msg = $err; else $row['status'] = $_POST['decision'] == 'accept' ? 'approved' : 'rejected';
+		$err = bp_access_request_decide($t, $_POST['decision'] == 'accept', $by, (string)if_isset($_POST, '', 'terms')); if ($err) $msg = $err; else $row['status'] = $_POST['decision'] == 'accept' ? 'approved' : 'rejected'; # 20261203 CL/ASR with the terms the page showed (review #960)
 	} elseif ($kind == 'request' && $row['status'] == 'open' && isset($_POST['decision'])) {
 		$err = bp_request_decide($t, $_POST['decision'] == 'accept', 'kunde (link)'); if ($err) { $msg = $err; $st = db_fetch_array(db_select("select status from partner_requests where id = '".(int)$row['id']."'", __FILE__ . " linje " . __LINE__)); if ($st) $row['status'] = $st['status']; } else $row['status'] = $_POST['decision'] == 'accept' ? 'approved' : 'rejected'; # 20261109 CL/ASR a proposal the firm can no longer stand behind is closed (review #960)
 	}
