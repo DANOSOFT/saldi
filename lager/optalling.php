@@ -52,7 +52,7 @@
 // 20261112 CL/MMR SST-1014 An item with variants is refused however it is opened (form, link, padded number or barcode) through countItemLookup() in optallingIncludes/countItem.php, because recounting it removed the other variants' lagerstatus rows.
 // 20261113 CL/MMR SST-1014 The refusal message is encoded with jsString(), so an item number with an apostrophe no longer breaks the dialog.
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
-// 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again.
+// 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again; the check lists a changed variant under its item number.
 
 @session_start();
 $s_id = session_id();
@@ -711,16 +711,15 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 	if ($y) {
 		print "<tr><td colspan=\"8\" align=\"center\"><b><big>Følgende varer har ændret antal under optællingen og skal optælles igen.</big></b></td></tr>";
 		print "<tr><td colspan=\"8\" align=\"center\"><hr></td></tr>";
+		$shownVareId = array();
 		for ($x = 0; $x < count($reg_id); $x++) {
 			$id = $reg_id[$x]; # 20261203 the key the counts were collected under (item id, or item id.variant id)
 			if (!empty($reg_diff[$id])) {
-				if (strpos((string)$id, '.') === false) {
-					$r = db_fetch_array(db_select("select varenr from varer where id='" . (int)$id . "'", __FILE__ . " linje " . __LINE__));
+				$diffVareId = (int)strtok((string)$id, '.'); # 20261203 a variant's counts are listed under the item's own number
+				if (!isset($shownVareId[$diffVareId])) {
+					$shownVareId[$diffVareId] = 1;
+					$r = db_fetch_array(db_select("select varenr from varer where id='" . $diffVareId . "'", __FILE__ . " linje " . __LINE__));
 					vis_optalling($lager, $r['varenr'], 1);
-				} else {
-					list($a, $b) = explode(".", $id);
-					$r = db_fetch_array(db_select("select variant_stregkode as stregkode from variant_varer where id='" . (int)$b . "'", __FILE__ . " linje " . __LINE__));
-					vis_optalling($lager, $r['stregkode'], 1);
 				}
 			}
 		}
