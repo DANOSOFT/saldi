@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/online.php --- ver 5.1.1 --- 2026-11-16---
+// --- includes/online.php --- ver 5.1.1 --- 2026-12-03---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -89,6 +89,8 @@
 // 20261113 CDX/NTR Merge translated session messages with role enforcement and error reporting.
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
 // 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
+// 20261203 CL/MMR SD-706 $skipPageInit (set by a page that answers with a file, such as the cash journal's CSV download) skips the page setup: no user settings row (USET), no navigation entry and no opening-balance check.
+//                 The session, its logtime and both permission gates run as before.
 include_once(__DIR__ . '/stdFunc/cookie.php'); // 20261009 Sawaneh saldi_setcookie() on every page, also before login
 
 #include("../includes/connect.php"); #20211001
@@ -343,7 +345,8 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 	}
 	if (!$sprog_id)
 		$sprog_id = 1;
-	if (!strpos($css, 'mysale') && $bruger_id) {
+	// SD-706: a file download ($skipPageInit) is no page: no USET row, colours or navigation entry
+	if (!strpos($css, 'mysale') && $bruger_id && empty($skipPageInit)) {
 		$jsvars = "statusbar=0,menubar=0,titlebar=0,toolbar=0,scrollbars=1,resizable=1,dependent=1";
 		$qtxt = "select box1,box2,box3,box4,box5 from grupper where art = 'USET' and kodenr = '$bruger_id'";
 		if (!$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
@@ -424,7 +427,7 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 	}
 	// SST-1005: postings that reached an earlier fiscal year are carried into the later years' opening balances
 	// once a session in a later year opens a page that both permission gates above allow. Normally one indexed query; see includes/updateFollowingOpeningBalances.php.
-	if ($db_ver > '3.7.4' && $regnaar && !$webservice && !$nextver && !(isset($css) && strpos($css, 'mysale') !== false)) {
+	if ($db_ver > '3.7.4' && $regnaar && !$webservice && !$nextver && !(isset($css) && strpos($css, 'mysale') !== false) && empty($skipPageInit)) {
 		include_once(__DIR__ . '/updateFollowingOpeningBalances.php');
 		refreshFollowingOpeningBalances($regnaar);
 	}

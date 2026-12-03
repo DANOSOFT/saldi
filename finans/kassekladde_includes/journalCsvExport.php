@@ -23,7 +23,8 @@
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261203 CL/MMR SD-706 Created: downloads a cash journal as CSV, every saved line of an open or posted journal.
-//                 Read-only. Opened from the CSV link in the journal's header row (journalCsvExportCell()).
+//                 Read-only, also in includes/online.php ($skipPageInit: no user settings row, navigation entry or opening balances).
+//                 Opened from the CSV link in the journal's header row (journalCsvExportCell()).
 
 /**
  * Injected by ../../includes/connect.php and ../../includes/online.php, included below:
@@ -45,6 +46,8 @@ $modulnr = 2;
 $css = "../../css/standard.css"; // not printed ($header), but online.php reads it
 $bg = "nix";
 $header = "nix";
+// A file, not a page: online.php writes no user settings row, navigation entry or opening balances for it
+$skipPageInit = true;
 
 include(__DIR__ . '/../../includes/connect.php');
 include(__DIR__ . '/../../includes/online.php');

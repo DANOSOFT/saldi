@@ -141,6 +141,38 @@ final class JournalCsvExportTest extends TestCase
     }
 
     /**
+     * What a download must not change: the journal's lines and status, the users' USET rows and the
+     * opening-balance check's settings.
+     *
+     * @return array<string, mixed>
+     */
+    private static function tenantState(): array
+    {
+        return array(
+            'lines' => CharacterizationEnv::one(self::$tenant, 'SELECT count(*) AS n, sum(amount) AS s FROM kassekladde'),
+            'journals' => CharacterizationEnv::rows(self::$tenant, 'SELECT id, bogfort, kladdenote, hvem, tidspkt FROM kladdeliste ORDER BY id'),
+            'uset' => CharacterizationEnv::rows(self::$tenant, "SELECT kodenr, box1, box3 FROM grupper WHERE art = 'USET' ORDER BY kodenr"),
+            'opening' => CharacterizationEnv::rows(
+                self::$tenant,
+                "SELECT var_name, var_value FROM settings WHERE var_name LIKE 'openingBalance%' ORDER BY var_name"
+            ),
+        );
+    }
+
+    /**
+     * The test session's navigation stack (includes/stdFunc/navStack.php, _nav_file()).
+     */
+    private static function navFile(): string
+    {
+        $dir = dirname(__DIR__, 3) . '/temp';
+        // The app's runtime folder: without it no stack could be written, and the check below would prove nothing
+        if (!is_dir($dir)) {
+            mkdir($dir, 0777, true);
+        }
+        return $dir . '/nav_' . preg_replace('/[^a-zA-Z0-9]/', '', CharacterizationEnv::sessionId()) . '.json';
+    }
+
+    /**
      * Runs journalCsv.php's functions in this process against the tenant, with the connection globals connect.php
      * sets on a page (db_select() and findtekst() read them), and puts the globals back afterwards.
      *
@@ -292,16 +324,53 @@ final class JournalCsvExportTest extends TestCase
         $this->assertSame('', $result['stdout']);
     }
 
+    /**
+     * The page is a file, not a page ($skipPageInit in includes/online.php): it writes nothing in the regnskab, not even
+     * what online.php sets up for a page - a user without a USET row gets none, the opening-balance check does not
+     * start, and the download is no entry in the user's navigation stack (a later «Tilbage» would fetch the file again).
+     */
     public function testTheExportWritesNothing(): void
     {
-        $before = CharacterizationEnv::one(self::$tenant, "SELECT count(*) AS n, sum(amount) AS s FROM kassekladde");
-        $journals = CharacterizationEnv::rows(self::$tenant, "SELECT id, bogfort, kladdenote, hvem, tidspkt FROM kladdeliste ORDER BY id");
+        CharacterizationEnv::rows(self::$tenant, "DELETE FROM grupper WHERE art = 'USET'");
+        CharacterizationEnv::rows(self::$tenant, "DELETE FROM settings WHERE var_name IN ('openingBalanceSync', 'openingBalancePending', 'openingBalanceStop')");
+        $nav = self::navFile();
+        if (is_file($nav)) {
+            unlink($nav);
+        }
+        $before = self::tenantState();
 
-        self::export(self::$openJournal);
-        self::export(self::$postedJournal);
+        $open = self::export(self::$openJournal);
+        $posted = self::export(self::$postedJournal);
 
-        $this->assertSame($before, CharacterizationEnv::one(self::$tenant, "SELECT count(*) AS n, sum(amount) AS s FROM kassekladde"));
-        $this->assertSame($journals, CharacterizationEnv::rows(self::$tenant, "SELECT id, bogfort, kladdenote, hvem, tidspkt FROM kladdeliste ORDER BY id"));
+        $this->assertCount(self::OPEN_LINES, $this->rows($open['stdout']), 'the download still works for a user without a USET row');
+        $this->assertCount(3, $this->rows($posted['stdout']));
+        $this->assertSame($before, self::tenantState());
+        $this->assertFileDoesNotExist($nav, 'the download is not in the navigation stack');
+    }
+
+    public function testARefusedRequestGetsNoFileAndNoPageSetup(): void
+    {
+        CharacterizationEnv::rows(self::$tenant, "DELETE FROM grupper WHERE art = 'USET'");
+        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+        $session = CharacterizationEnv::one($master, 'SELECT rettigheder FROM online WHERE session_id = $1', [CharacterizationEnv::sessionId()]);
+        $user = CharacterizationEnv::one(self::$tenant, "SELECT rettigheder FROM brugere WHERE brugernavn = 'chartest'");
+        // Position 2 of the rights string is the cash journal (modulnr 2), in the session and in the user, whichever
+        // online.php reads for this session
+        CharacterizationEnv::rows($master, "UPDATE online SET rettigheder = overlay(rettigheder placing '0' from 3 for 1) WHERE session_id = $1", [CharacterizationEnv::sessionId()]);
+        CharacterizationEnv::rows(self::$tenant, "UPDATE brugere SET rettigheder = overlay(rettigheder placing '0' from 3 for 1) WHERE brugernavn = 'chartest'");
+        try {
+            $before = self::tenantState();
+            $result = self::export(self::$openJournal);
+            $after = self::tenantState();
+        } finally {
+            CharacterizationEnv::rows($master, 'UPDATE online SET rettigheder = $1 WHERE session_id = $2', [$session['rettigheder'], CharacterizationEnv::sessionId()]);
+            CharacterizationEnv::rows(self::$tenant, "UPDATE brugere SET rettigheder = $1 WHERE brugernavn = 'chartest'", [$user['rettigheder']]);
+            pg_close($master);
+        }
+
+        $this->assertStringNotContainsString("\xEF\xBB\xBF", $result['stdout'], 'no CSV file');
+        $this->assertStringNotContainsString('Linje 1', $result['stdout'], 'no journal line');
+        $this->assertSame($before, $after);
     }
 
     public function testTheHeaderCellLinksToTheExportOfItsJournal(): void
