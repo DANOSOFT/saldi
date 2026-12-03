@@ -1,5 +1,5 @@
 <?php
-// --- admin/bogholder_ui.php --- ver 5.1.1 --- 2026.11.09 ---
+// --- admin/bogholder_ui.php --- ver 5.1.1 --- 2026.12.03 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -9,6 +9,7 @@
 //                 Staff go to the operator panel only when it is ready, otherwise to the classic menu.
 //                 While the panel is being prepared, a partner user gets a link to the classic account list, which then shows instead of redirecting back here.
 //                 The payer shows another firm that pays for the account through its own link, by name for a group that owns the company and otherwise as another firm, never as the company or the customer itself.
+// 20261203 CL/ASR Review #960 (CodeRabbit): new bp_can_open(); work counts are plain text where the account cannot be opened.
 
 if (!function_exists('bp_require_partner')) {
 
@@ -73,11 +74,15 @@ function bp_plan_html($r) { return $r['plan_name'] ? bp_h($r['plan_name']) : "<s
 // Work to do in the ledger, with deep links that open the ledger at that function.
 function bp_work_html($r, $compact = false) {
 	$id = (int)$r['id']; $o = array();
-	if ($r['open_journals'] > 0) $o[] = "<a class=\"bp-count\" href=\"".bp_open_href($id, 'kassekladde')."\" target=\"_blank\" rel=\"noopener\" onclick=\"event.stopPropagation()\"><b>".$r['open_journals']."</b> ".($r['open_journals'] == 1 ? bp_t('kladde','journal') : bp_t('kladder','journals')).($compact ? '' : " <span class=\"vr-mut2\">· ".vr_num($r['journal_lines'])." ".bp_t('linjer','lines')."</span>")."</a>";
-	if ($r['pool_docs'] > 0) $o[] = "<a class=\"bp-count\" href=\"".bp_open_href($id, 'pulje')."\" target=\"_blank\" rel=\"noopener\" onclick=\"event.stopPropagation()\"><b>".$r['pool_docs']."</b> ".($r['pool_docs'] == 1 ? bp_t('bilag i puljen','document in the pool') : bp_t('bilag i puljen','documents in the pool'))."</a>";
+	$canOpen = bp_can_open($r); # 20261203 CL/ASR counts without a link where the account cannot be opened (review #960)
+	$a = fn($goto) => $canOpen ? "<a class=\"bp-count\" href=\"".bp_open_href($id, $goto)."\" target=\"_blank\" rel=\"noopener\" onclick=\"event.stopPropagation()\">" : "<span class=\"bp-count\">"; $z = $canOpen ? "</a>" : "</span>";
+	if ($r['open_journals'] > 0) $o[] = $a('kassekladde')."<b>".$r['open_journals']."</b> ".($r['open_journals'] == 1 ? bp_t('kladde','journal') : bp_t('kladder','journals')).($compact ? '' : " <span class=\"vr-mut2\">· ".vr_num($r['journal_lines'])." ".bp_t('linjer','lines')."</span>").$z;
+	if ($r['pool_docs'] > 0) $o[] = $a('pulje')."<b>".$r['pool_docs']."</b> ".($r['pool_docs'] == 1 ? bp_t('bilag i puljen','document in the pool') : bp_t('bilag i puljen','documents in the pool')).$z;
 	if (!$o) return $r['cache'] ? "<span class=\"vr-mut2\">".bp_t('intet åbent','nothing open')."</span>" : "<span class=\"vr-mut2\">–</span>";
 	return implode(" <span class=\"vr-mut2\">·</span> ", $o);
 }
+// 20261203 CL/ASR Whether the user can open the account from the panel: the right Work in accounts, an open account and a link that is not read-only, as the opening handler checks (review #960).
+function bp_can_open($r) { return bp_can('work') && empty($r['closed']) && (empty($r['link']) || ($r['link']['access'] ?? '') != 'readonly'); }
 function bp_open_href($rid, $goto = '') { return "bogholder_panel.php?open=".(int)$rid.($goto ? "&goto=$goto" : ""); }
 function bp_star_html($r) { return "<form method=\"post\" class=\"bp-starform\" onclick=\"event.stopPropagation()\"><input type=\"hidden\" name=\"bp_action\" value=\"fav\"><input type=\"hidden\" name=\"regnskab_id\" value=\"".(int)$r['id']."\"><button type=\"submit\" class=\"bp-star\" aria-pressed=\"".($r['fav'] ? 'true' : 'false')."\" title=\"".($r['fav'] ? bp_t('Fjern fra favoritter','Remove from favourites') : bp_t('Tilføj til favoritter','Add to favourites'))."\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"".($r['fav'] ? 'currentColor' : 'none')."\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z\"/></svg></button></form>"; }
 function bp_attention_html($r) { if (!$r['attention']) return ''; $o = array(); foreach ($r['attention'] as $a) $o[] = "<a class=\"vr-st\" href=\"".bp_h($a[2])."\" onclick=\"event.stopPropagation()\"><span class=\"vr-dot ".(in_array($a[0], array('trial_over','canceled','proposal_failed')) ? 'vr-bad' : 'vr-warn')."\"></span>".bp_h($a[1])."</a>"; return implode('<br>', $o); }

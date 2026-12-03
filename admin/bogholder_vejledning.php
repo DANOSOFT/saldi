@@ -1,7 +1,7 @@
 <?php
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_vejledning.php --- ver 5.1.1 --- 2026.11.09 ---
+// --- admin/bogholder_vejledning.php --- ver 5.1.1 --- 2026.12.03 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261013 CL/ASR New.
@@ -13,6 +13,7 @@ $s_id=session_id();
 //                 The section on the customer's features names the right Change subscriptions, which switching a feature now needs.
 //                 The section on the customer's users says that inviting, creating, replacing and reopening users also need the right Work in accounts.
 //                 The group's link section says that another firm that pays for the company keeps paying.
+// 20261203 CL/ASR Review #960 (CodeRabbit): the missing-right notice names the right in the user's language.
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
@@ -135,7 +136,7 @@ foreach ($G as $g) {
 	print "<section class=\"vr-sect bp-gs\" id=\"$key\"><h2>".bp_h($title)."</h2><div class=\"vr-card\"><p>".bp_h($intro)."</p><ol>";
 	foreach ($steps as $st) print "<li>".bp_h($st)."</li>";
 	print "</ol>";
-	if ($link || !$can) print "<div class=\"bp-g-foot\">".($link && $can ? "<a class=\"vr-btn\" href=\"".bp_h($link[1])."\">".bp_h($link[0])." &rsaquo;</a>" : "").(!$can ? "<span class=\"bp-g-lock\">".bp_t('Kræver rettigheden','Requires the right')." ".bp_h($rights[$right][0] ?? $right).". ".bp_t('Spørg firmaets ejer.','Ask the firm\'s owner.')."</span>" : "")."</div>";
+	if ($link || !$can) print "<div class=\"bp-g-foot\">".($link && $can ? "<a class=\"vr-btn\" href=\"".bp_h($link[1])."\">".bp_h($link[0])." &rsaquo;</a>" : "").(!$can ? "<span class=\"bp-g-lock\">".bp_t('Kræver rettigheden','Requires the right')." ".bp_h(isset($rights[$right]) ? bp_t($rights[$right][0], $rights[$right][1]) : $right).". ".bp_t('Spørg firmaets ejer.','Ask the firm\'s owner.')."</span>" : "")."</div>";
 	print "</div></section>";
 }
 print "<section class=\"vr-sect bp-gs\" id=\"faq\"><h2>".bp_t('Ofte stillede spørgsmål','Frequently asked questions')."</h2><div class=\"vr-card bp-faq\">";

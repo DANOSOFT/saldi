@@ -33,6 +33,7 @@
 // 20261119 CL/ASR New partner_panel_supported(): the accountant panel keeps its own PostgreSQL-only gate, as the operator panel now also runs on MySQL/MariaDB (#785) and operator_panel_supported() is gone.
 //                 partner_panel_ready(), partner_panel_schema() and admin/bogholder_godkend.php ask it.
 // 20261203 CL/ASR Moved from includes/opdat_func/ to includes/structure/, next to the operator panel's schema, which master moved there (20261124 CDX/NTR).
+// 20261203 CL/ASR Review #960 (CodeRabbit): the default volume tiers go in with one statement, and the schema flag waits for them.
 
 include_once(__DIR__ . '/operatorPanelSchema.php'); # operator_panel_ready()
 if (!function_exists('partner_panel_schema')) {
@@ -95,17 +96,20 @@ if (!function_exists('partner_panel_schema')) {
 		"CREATE TABLE IF NOT EXISTS partner_pricing_tiers (id SERIAL PRIMARY KEY, min_count int NOT NULL, max_count int, discount_pct numeric(5,2) NOT NULL DEFAULT 0, note text)",
 		);
 		foreach ($tables as $qtxt) db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
-		if (!db_fetch_array(db_select("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'partners' AND column_name = 'contact_name'", __FILE__ . " linje " . __LINE__, true)))
+		if (!db_fetch_array(db_select("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'partners' AND column_name = 'contact_name'", __FILE__ . " linje " . __LINE__, true))) {
 			db_modify("ALTER TABLE partners ADD COLUMN contact_name varchar(120), ADD COLUMN contact_email varchar(120), ADD COLUMN contact_phone varchar(40), ADD COLUMN address varchar(120), ADD COLUMN zip varchar(10), ADD COLUMN city varchar(60), ADD COLUMN billing_email varchar(120), ADD COLUMN billing_ref varchar(60)", __FILE__ . " linje " . __LINE__, true);
-		// provisional volume tiers for the bookkeeper scheme (data, only into an empty table)
-		if (!db_fetch_array(db_select("SELECT 1 FROM partner_pricing_tiers LIMIT 1", __FILE__ . " linje " . __LINE__, true)))
-			foreach (array(array(1, 4, 0), array(5, 9, 10), array(10, 24, 15), array(25, 49, 20), array(50, null, 25)) as $t) db_modify("INSERT INTO partner_pricing_tiers (min_count, max_count, discount_pct, note) VALUES ('$t[0]', ".($t[1] === null ? 'NULL' : "'$t[1]'").", '$t[2]', 'foreløbig sats')", __FILE__ . " linje " . __LINE__, true);
+		}
+		// provisional volume tiers for the bookkeeper scheme (data, only into an empty table); 20261203 CL/ASR one statement, so a failure leaves no partial set (review #960)
+		if (!db_fetch_array(db_select("SELECT 1 FROM partner_pricing_tiers LIMIT 1", __FILE__ . " linje " . __LINE__, true))) {
+			db_modify("INSERT INTO partner_pricing_tiers (min_count, max_count, discount_pct, note) VALUES (1, 4, 0, 'foreløbig sats'), (5, 9, 10, 'foreløbig sats'), (10, 24, 15, 'foreløbig sats'), (25, 49, 20, 'foreløbig sats'), (50, NULL, 25, 'foreløbig sats')", __FILE__ . " linje " . __LINE__, true);
+		}
 		// db_modify() only logs a failed statement here (includes/opdat), so the flag waits until everything is there
 		$missing = 0;
 		foreach ($tables as $qtxt) {
 			if (preg_match('/^CREATE TABLE IF NOT EXISTS (\w+)/', $qtxt, $m) && !db_fetch_array(db_select("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '$m[1]'", __FILE__ . " linje " . __LINE__, true))) $missing++;
 		}
 		if (!db_fetch_array(db_select("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'partners' AND column_name = 'contact_name'", __FILE__ . " linje " . __LINE__, true))) $missing++;
+		if (!db_fetch_array(db_select("SELECT 1 FROM partner_pricing_tiers LIMIT 1", __FILE__ . " linje " . __LINE__, true))) $missing++; # 20261203 CL/ASR the flag waits for the tiers too (review #960)
 		if ($missing) {
 			db_select("SELECT pg_advisory_unlock(".PARTNER_PANEL_SCHEMA_LOCK.")", __FILE__ . " linje " . __LINE__, true);
 			return false;

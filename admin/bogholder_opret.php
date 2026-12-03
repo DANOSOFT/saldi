@@ -2,7 +2,7 @@
 ob_start(); # for the redirect after an action (vr_prg)
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_opret.php --- ver 5.1.1 --- 2026.11.09 ---
+// --- admin/bogholder_opret.php --- ver 5.1.1 --- 2026.12.03 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -19,6 +19,7 @@ $s_id=session_id();
 //                 The found account shows a group the same conditional text for every account, so the group no longer learns before approval whether another firm owns or pays for it.
 //                 Creating or inviting the customer's first user needs Manage users and Work in accounts; without them only Not yet is offered and accepted.
 //                 When Saldi has not let the firm manage the customer's users, the texts say so and point to Saldi instead of to a colleague.
+// 20261203 CL/ASR Review #960 (CodeRabbit): passwords are used as typed and never kept in the session, the chart-of-accounts choice survives a validation error, and a note about an access request replaces the confirmation.
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
@@ -53,11 +54,11 @@ if (isset($_POST['bp_action'])) {
 	$a = $_POST['bp_action'];
 	if ($a == 'request') {
 		$rid = (int)if_isset($_POST, 0, 'regnskab_id'); list($id, $note) = bp_access_request_create($rid, trim((string)if_isset($_POST, '', 'message')));
-		if (!$id) $notes[] = $note; else { $reg = db_fetch_array(db_select("select regnskab from regnskab where id = '$rid'", __FILE__ . " linje " . __LINE__)); $notes[] = bp_t('Anmodningen om adgang til','The access request for').' '.$reg['regnskab'].' '.bp_t('er sendt','was sent'); if ($note) $notes[] = $note; }
+		if (!$id || $note) $notes[] = $note; else { $reg = db_fetch_array(db_select("select regnskab from regnskab where id = '$rid'", __FILE__ . " linje " . __LINE__)); $notes[] = bp_t('Anmodningen om adgang til','The access request for').' '.$reg['regnskab'].' '.bp_t('er sendt','was sent'); } # 20261203 CL/ASR a note (sent to Saldi, or saved but not sent) replaces the confirmation (review #960)
 		vr_prg($notes, 'bogholder_opret.php?tab=tilknyt');
 	}
 	if ($a == 'create') {
-		$f = array(); foreach (array('regnskab','firmanavn','cvrnr','addr1','postnr','bynavn','kontakt','tlf','email','model','plan','userMode','brugernavn','kode','kode2','uname','uemail','umessage') as $k) $f[$k] = trim((string)if_isset($_POST, '', $k));
+		$f = array(); foreach (array('regnskab','firmanavn','cvrnr','addr1','postnr','bynavn','kontakt','tlf','email','model','plan','userMode','brugernavn','kode','kode2','uname','uemail','umessage') as $k) $f[$k] = in_array($k, array('kode', 'kode2'), true) ? (string)if_isset($_POST, '', $k) : trim((string)if_isset($_POST, '', $k)); # 20261203 CL/ASR the password exactly as typed (review #960)
 		$resp = (int)if_isset($_POST, 0, 'responsible'); $std = isset($_POST['std_kto_plan']);
 		$err = array();
 		if ($f['regnskab'] === '') $err[] = bp_t('Regnskabets navn mangler','The account name is missing'); elseif (is_input_too_long($f['regnskab'], 60)) $err[] = findtekst('5150|Regnskabsnavnet må højst være 60 tegn', $sprog_id);
@@ -73,7 +74,7 @@ if (isset($_POST['bp_action'])) {
 		elseif ($f['userMode'] == 'invite') { if (!filter_var($f['uemail'], FILTER_VALIDATE_EMAIL)) $err[] = bp_t('Skriv en gyldig e-mail til kundens bruger','Enter a valid e-mail for the customer user'); }
 		elseif ($f['userMode'] != 'none') $err[] = bp_t('Vælg, hvordan kundens bruger oprettes','Choose how the customer user is created');
 		if ($resp && !bp_employee($resp)) $resp = 0;
-		if ($err) { $_SESSION['bp_opret_form'] = $f + array('responsible' => $resp); vr_prg($err, 'bogholder_opret.php', 'warn'); }
+		if ($err) { $_SESSION['bp_opret_form'] = array_diff_key($f, array('kode' => 1, 'kode2' => 1)) + array('responsible' => $resp, 'std_kto_plan' => $std ? 1 : 0); vr_prg($err, 'bogholder_opret.php', 'warn'); } # 20261203 CL/ASR no passwords in the session; the chart choice is kept (review #960)
 		// ---- create the account with create_regnskab() (includes/opretfunc.php), as admin/opret.php and operator_opret.php do
 		@set_time_limit(600);
 		$cvrClean = preg_replace('/\D/', '', $f['cvrnr']);
@@ -101,7 +102,7 @@ if (isset($_POST['bp_action'])) {
 		if ($f['userMode'] == 'invite') {
 			$uid = 0; if (@db_connect($sqhost, $squser, $sqpass, $newdb, __FILE__ . " linje " . __LINE__)) { $u = db_fetch_array(db_select("select id from brugere where brugernavn = 'kunde'", __FILE__ . " linje " . __LINE__)); $uid = $u ? (int)$u['id'] : 0; include("../includes/connect.php"); $db = $sqdb; }
 			list($iid, $e) = bp_invite_create('customer_user', $db_id, $f['uname'], $f['uemail'], array('role' => 'all', 'message' => $f['umessage'], 'replaces' => $uid));
-			$done[] = $e ? bp_t('Invitationen kunne ikke sendes','The invitation could not be sent').': '.$e : bp_t('Invitation sendt til','Invitation sent to').' '.$f['uemail'];
+			$done[] = $e ? ($iid ? $e : bp_t('Invitationen kunne ikke sendes','The invitation could not be sent').': '.$e) : bp_t('Invitation sendt til','Invitation sent to').' '.$f['uemail'];
 		} elseif ($f['userMode'] == 'none') $done[] = $cu ? bp_t('Ingen kundebruger endnu – invitér fra kortets fane Brugere (Udskift ved brugeren "kunde").','No customer user yet – invite from the card\'s Users tab (Replace on the user "kunde").') : ($cuFirm ? bp_t('Ingen kundebruger endnu – en kollega med rettighederne Administrere brugere og Arbejde i regnskaber kan invitere brugeren fra kortets fane Brugere.','No customer user yet – a colleague with the rights Manage users and Work in accounts can invite the user from the card\'s Users tab.') : bp_t('Ingen kundebruger endnu – Saldi har ikke givet firmaet lov til at styre kundens brugere. Kontakt Saldi for at få oprettet den første bruger i regnskabet.','No customer user yet – Saldi has not allowed the firm to manage the customer\'s users. Contact Saldi to have the first user in the account created.'));
 		unset($_SESSION['bp_opret_form']);
 		vr_prg($done, "bogholder_panel.php?regnskab_id=$db_id");
@@ -136,7 +137,7 @@ if ($tab == 'ny') {
 	else print "<label><input type=\"radio\" name=\"userMode\" value=\"invite\"".($um == 'invite' ? " checked" : "")." onchange=\"userChange()\"><b>".bp_t('Invitér pr. e-mail','Invite by e-mail')."</b>".bp_t('Kunden vælger selv brugernavn og adgangskode via et link.','The customer chooses username and password through a link.')."</label><label><input type=\"radio\" name=\"userMode\" value=\"now\"".($um == 'now' ? " checked" : "")." onchange=\"userChange()\"><b>".bp_t('Opret nu','Create now')."</b>".bp_t('I vælger brugernavn og adgangskode og giver dem til kunden.','You choose username and password and hand them to the customer.')."</label><label><input type=\"radio\" name=\"userMode\" value=\"none\"".($um == 'none' ? " checked" : "")." onchange=\"userChange()\"><b>".bp_t('Ikke endnu','Not yet')."</b>".bp_t('Kun firmaet arbejder i regnskabet indtil videre.','Only the firm works in the account for now.')."</label></div>";
 	if ($cu) print "<div id=\"uInvite\" class=\"bp-cols\"><label>".bp_t('Navn','Name')."<input class=\"vr-inp\" name=\"uname\" value=\"".$v('uname')."\"></label><label>E-mail<input class=\"vr-inp\" type=\"email\" name=\"uemail\" value=\"".$v('uemail')."\"></label><label style=\"grid-column:1/-1\">".bp_t('Besked (valgfri)','Message (optional)')."<input class=\"vr-inp\" name=\"umessage\" value=\"".$v('umessage')."\"></label></div>";
 	print ($cu ? "<div id=\"uNow\" class=\"bp-cols\"><label>".bp_t('Brugernavn','Username')."<input class=\"vr-inp\" name=\"brugernavn\" value=\"".$v('brugernavn')."\" maxlength=\"80\"></label><span></span><label>".bp_t('Adgangskode (mindst 6 tegn)','Password (min. 6)')."<input class=\"vr-inp\" type=\"password\" name=\"kode\"></label><label>".bp_t('Gentag adgangskode','Repeat password')."<input class=\"vr-inp\" type=\"password\" name=\"kode2\"></label></div>" : "")."</div></div></section>";
-	print "<section class=\"vr-sect\" style=\"margin-top:22px\"><h2>".bp_t('Internt','Internal')."</h2><div class=\"vr-card\"><div class=\"vr-form bp-wide\"><div class=\"bp-cols\"><label>".bp_t('Ansvarlig medarbejder','Responsible employee')."<select name=\"responsible\" class=\"vr-sel\"><option value=\"0\">".bp_t('– ingen –','– none –')."</option>"; foreach (bp_employees() as $e) if ($e['active']) print "<option value=\"".(int)$e['bruger_id']."\"".((int)($f['responsible'] ?? $me['id']) == (int)$e['bruger_id'] ? " selected" : "").">".bp_h($e['name'] ?: $e['brugernavn'])."</option>"; print "</select></label><label class=\"vr-chk\" style=\"align-self:end\"><input type=\"checkbox\" name=\"std_kto_plan\"".(!isset($f['regnskab']) || isset($_POST['std_kto_plan']) ? " checked" : "")."> ".findtekst('2689|Opret standardkontoplan', $sprog_id)."</label></div>";
+	print "<section class=\"vr-sect\" style=\"margin-top:22px\"><h2>".bp_t('Internt','Internal')."</h2><div class=\"vr-card\"><div class=\"vr-form bp-wide\"><div class=\"bp-cols\"><label>".bp_t('Ansvarlig medarbejder','Responsible employee')."<select name=\"responsible\" class=\"vr-sel\"><option value=\"0\">".bp_t('– ingen –','– none –')."</option>"; foreach (bp_employees() as $e) if ($e['active']) print "<option value=\"".(int)$e['bruger_id']."\"".((int)($f['responsible'] ?? $me['id']) == (int)$e['bruger_id'] ? " selected" : "").">".bp_h($e['name'] ?: $e['brugernavn'])."</option>"; print "</select></label><label class=\"vr-chk\" style=\"align-self:end\"><input type=\"checkbox\" name=\"std_kto_plan\"".(!isset($f['regnskab']) || !empty($f['std_kto_plan']) ? " checked" : "")."> ".findtekst('2689|Opret standardkontoplan', $sprog_id)."</label></div>";
 	print "<div><button type=\"submit\" class=\"vr-btn vr-primary\" onclick=\"this.disabled=true;this.textContent='".bp_t('Opretter…','Creating…')."';this.form.submit()\">".bp_t('Opret kunderegnskab','Create customer account')."</button> <span class=\"bp-note-inline\">".bp_t('Alt logges i firmaets historik.','Everything is logged in the firm\'s history.')."</span></div></div></div></section></form>";
 	print "<script>function modelChange(){if(".(bp_is_group() ? 'true' : 'false').")return;var c=document.querySelector('input[name=model][value=customer]').checked;document.getElementById('planBox').style.opacity=c?1:.45;document.querySelector('select[name=plan]').disabled=!c;}function userChange(){var c=document.querySelector('input[name=userMode]:checked'),m=c?c.value:'none',a=document.getElementById('uInvite'),b=document.getElementById('uNow');if(a)a.hidden=m!=='invite';if(b)b.hidden=m!=='now';}modelChange();userChange();</script>";
 } else {

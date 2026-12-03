@@ -2,13 +2,14 @@
 ob_start(); # for the redirect after an action (vr_prg)
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_overblik.php --- ver 5.1.1 --- 2026.10.12 ---
+// --- admin/bogholder_overblik.php --- ver 5.1.1 --- 2026.12.03 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
 //                 Landing page of the accountant panel (bogholderpanelet): which customers need attention and the quickest way on.
 //                 Counts (active, in trial, needing a decision), customers with work waiting (open journals, documents in the pool – read from the customer databases through the work cache), pending actions (invitations, access requests, trials ending, upgrades awaiting the customer, requests to Saldi), recently opened and favourites, shortcuts by right, and a small price overview for employees who may see prices.
 //                 Scoped to the employee's customers; the owner can narrow to one responsible employee.
+// 20261203 CL/ASR Review #960 (CodeRabbit): Refresh now reports the customers that could not be read, Se alle links to each queue the pending count covers, and Open shows only where the account can be opened.
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
@@ -28,7 +29,7 @@ $notes = vr_flash();
 
 if (isset($_POST['bp_action'])) {
 	if ($_POST['bp_action'] == 'fav') { $on = bp_fav_toggle((int)if_isset($_POST, 0, 'regnskab_id')); $notes[] = $on ? bp_t('Tilføjet til favoritter','Added to favourites') : bp_t('Fjernet fra favoritter','Removed from favourites'); }
-	elseif ($_POST['bp_action'] == 'refresh') { @set_time_limit(300); $all = bp_customers(false); $n = bp_cache_refresh($all, true, 500); $notes[] = bp_t('Kladder og bilag er læst igen for','Journals and documents re-read for').' '.$n.' '.bp_cust_word(); }
+	elseif ($_POST['bp_action'] == 'refresh') { @set_time_limit(300); $all = bp_customers(false); $n = bp_cache_refresh($all, true, 500, $nf); $notes[] = bp_t('Kladder og bilag er læst igen for','Journals and documents re-read for').' '.$n.' '.bp_cust_word(); if ($nf) $notes[] = $nf.' '.bp_cust_word().' '.bp_t('kunne ikke læses, så de viser de tidligere tal.','could not be read, so they show the earlier figures.'); } # 20261203 CL/ASR (review #960)
 	vr_prg($notes);
 }
 
@@ -70,14 +71,19 @@ print "</div></div></section>";
 print "<div class=\"bp-grid\">";
 print "<section class=\"vr-sect\"><h2>".bp_t('Regnskaber der kræver arbejde','Accounts with work waiting')." <small>".count($work)."</small></h2><div class=\"vr-card\">";
 foreach (array_slice($work, 0, 8) as $r) { $id = (int)$r['id'];
-	print "<div class=\"bp-row\"><div><b><a href=\"bogholder_panel.php?regnskab_id=$id\">".bp_h($r['regnskab'])."</a></b><small>".bp_work_html($r).($r['responsible'] ? " <span class=\"vr-mut2\">· ".bp_h($r['responsible'])."</span>" : "")."</small></div><div class=\"bp-acts\"><a href=\"".bp_open_href($id, $r['open_journals'] ? 'kassekladde' : 'pulje')."\" target=\"_blank\" rel=\"noopener\">".bp_t('Åbn','Open')." &rsaquo;</a></div></div>";
+	print "<div class=\"bp-row\"><div><b><a href=\"bogholder_panel.php?regnskab_id=$id\">".bp_h($r['regnskab'])."</a></b><small>".bp_work_html($r).($r['responsible'] ? " <span class=\"vr-mut2\">· ".bp_h($r['responsible'])."</span>" : "")."</small></div><div class=\"bp-acts\">".(bp_can_open($r) ? "<a href=\"".bp_open_href($id, $r['open_journals'] ? 'kassekladde' : 'pulje')."\" target=\"_blank\" rel=\"noopener\">".bp_t('Åbn','Open')." &rsaquo;</a>" : "")."</div></div>";
 }
 if (!$work) print "<div class=\"vr-empty\"><b>".bp_t('Alt er bogført','Everything is posted')."</b><span>".bp_t('Ingen af dine kunder har åbne kassekladder eller bilag i puljen lige nu.','None of your customers have open journals or documents in the pool right now.')."</span></div>";
 print "<div class=\"vr-foot\">".bp_updated_html($rows)."<span class=\"vr-grow\"></span>".(count($work) > 8 ? "<a class=\"vr-link\" href=\"bogholder_panel.php?f=work$lq\">".bp_t('Se alle','See all')." (".count($work).")</a> · " : "")."<form method=\"post\" style=\"display:inline\"><input type=\"hidden\" name=\"bp_action\" value=\"refresh\"><button type=\"submit\" class=\"vr-link\">".bp_t('Opdatér nu','Refresh now')."</button></form></div></div></section>";
 print "<section class=\"vr-sect\"><h2>".bp_t('Afventende handlinger','Pending actions')." <small>".count($pending)."</small></h2><div class=\"vr-card\">";
 foreach (array_slice($pending, 0, 10) as $x) print "<div class=\"bp-row\"><div><b>".bp_h($x['t'])."</b><small>".$x['s']."</small></div><div class=\"bp-acts\"><a href=\"".bp_h($x['h'])."\">".bp_h($x['a'])." &rsaquo;</a></div></div>";
 if (!$pending) print "<div class=\"vr-empty\"><b>".bp_t('Intet afventer','Nothing pending')."</b><span>".bp_t('Invitationer, adgangsanmodninger, prøveperioder tæt på udløb og opgraderinger vises her, når de kræver et næste skridt.','Invitations, access requests, trials near their end and upgrades appear here when they need a next step.')."</span></div>";
-if (count($pending) > 10) print "<div class=\"vr-foot\"><span class=\"vr-grow\"></span><a class=\"vr-link\" href=\"bogholder_panel.php?f=attention$lq\">".bp_t('Se alle','See all')." (".count($pending).")</a></div>";
+if (count($pending) > 10) { # 20261203 CL/ASR one link per queue the count covers: invitations, access requests and customers (review #960)
+	$qs = array(); foreach ($pending as $x) { $k = strpos((string)$x['h'], 'bogholder_panel.php') === 0 ? "bogholder_panel.php?f=attention$lq" : (string)$x['h']; $qs[$k] = ($qs[$k] ?? 0) + 1; }
+	$ql = array('bogholder_firma.php?tab=invitationer' => bp_t('Invitationer','Invitations'), 'bogholder_opret.php?tab=tilknyt' => bp_t('Adgangsanmodninger','Access requests'));
+	$links = array(); foreach ($qs as $k => $cnt) $links[] = "<a class=\"vr-link\" href=\"".bp_h($k)."\">".($ql[$k] ?? ucfirst(bp_cust_word()))." ($cnt)</a>";
+	print "<div class=\"vr-foot\"><span class=\"vr-grow\"></span>".bp_t('Se alle','See all').": ".implode(' · ', $links)."</div>";
+}
 print "</div></section></div>";
 
 // ---------- recent + favourites | shortcuts + prices ----------
@@ -85,12 +91,12 @@ print "<div class=\"bp-grid bp-even\"><div class=\"bp-stack\">";
 $recent = bp_recent(6); $all = bp_customers(true);
 print "<section class=\"vr-sect\"><h2>".bp_t('Senest åbnede','Recently opened')."</h2><div class=\"vr-card\">";
 $n = 0; foreach ($recent as $rid => $when) { if (!isset($all[$rid])) continue; $r = $all[$rid]; $n++;
-	print "<div class=\"bp-row\"><div><b><a href=\"bogholder_panel.php?regnskab_id=$rid\">".bp_h($r['regnskab'])."</a></b><small>".bp_t('åbnet','opened')." ".vr_rel($when)." · ".bp_status_html($r)."</small></div><div class=\"bp-acts\">".bp_star_html($r)."<a href=\"".bp_open_href($rid)."\" target=\"_blank\" rel=\"noopener\">".bp_t('Åbn','Open')." &rsaquo;</a></div></div>"; }
+	print "<div class=\"bp-row\"><div><b><a href=\"bogholder_panel.php?regnskab_id=$rid\">".bp_h($r['regnskab'])."</a></b><small>".bp_t('åbnet','opened')." ".vr_rel($when)." · ".bp_status_html($r)."</small></div><div class=\"bp-acts\">".bp_star_html($r)."".(bp_can_open($r) ? "<a href=\"".bp_open_href($rid)."\" target=\"_blank\" rel=\"noopener\">".bp_t('Åbn','Open')." &rsaquo;</a>" : "")."</div></div>"; }
 if (!$n) print "<div class=\"vr-empty\"><span>".bp_t('De regnskaber, du åbner fra panelet, vises her.','Accounts you open from the panel appear here.')."</span></div>";
 print "</div></section>";
 $favs = array_filter($all, fn($r) => $r['fav']);
 print "<section class=\"vr-sect\"><h2>".bp_t('Favoritter','Favourites')." <small>".count($favs)."</small></h2><div class=\"vr-card\">";
-foreach ($favs as $r) { $rid = (int)$r['id']; print "<div class=\"bp-row\"><div><b><a href=\"bogholder_panel.php?regnskab_id=$rid\">".bp_h($r['regnskab'])."</a></b><small>".bp_work_html($r, true)."</small></div><div class=\"bp-acts\">".bp_star_html($r)."<a href=\"".bp_open_href($rid)."\" target=\"_blank\" rel=\"noopener\">".bp_t('Åbn','Open')." &rsaquo;</a></div></div>"; }
+foreach ($favs as $r) { $rid = (int)$r['id']; print "<div class=\"bp-row\"><div><b><a href=\"bogholder_panel.php?regnskab_id=$rid\">".bp_h($r['regnskab'])."</a></b><small>".bp_work_html($r, true)."</small></div><div class=\"bp-acts\">".bp_star_html($r)."".(bp_can_open($r) ? "<a href=\"".bp_open_href($rid)."\" target=\"_blank\" rel=\"noopener\">".bp_t('Åbn','Open')." &rsaquo;</a>" : "")."</div></div>"; }
 if (!$favs) print "<div class=\"vr-empty\"><span>".bp_t('Markér en kunde med stjernen i kundelisten for at få den herop.','Star a customer in the list to keep it here.')."</span></div>";
 print "</div></section></div><div class=\"bp-stack\">";
 // shortcuts by right
