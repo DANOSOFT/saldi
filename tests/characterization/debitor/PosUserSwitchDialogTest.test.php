@@ -2,6 +2,8 @@
 // 20261130 CL/MMR MB-162 The POS user-switch dialog preselects exactly the user the Ekspedient button asked for.
 //                 The real skift_bruger() runs in a child process (support/run_pos_user_switch_dialog.php) with the database stood in for.
 //                 It needs no database, so it also runs in CI.
+// 20261203 CL/MMR MB-162 The Ekspedient URL skift_bruger=2 runs the page's real GET block and writes nothing (no update of online).
+//                 It only opens the dialog with that user preselected; skift_bruger=1 and a malformed brugernavn behave the same.
 
 declare(strict_types=1);
 
@@ -17,7 +19,18 @@ final class PosUserSwitchDialogTest extends TestCase
      */
     private static function dialog(array $users, string $active, string $preselect): array
     {
-        $case = json_encode(['users' => $users, 'active' => $active, 'preselect' => $preselect]);
+        return self::runCase(['users' => $users, 'active' => $active, 'preselect' => $preselect])['options'];
+    }
+
+    /**
+     * Runs the runner for one case.
+     *
+     * @param array<string, mixed> $case
+     * @return array{options: list<array{name: string, selected: bool}>, writes: list<string>}
+     */
+    private static function runCase(array $case): array
+    {
+        $case = json_encode($case);
         $process = proc_open([PHP_BINARY, __DIR__ . '/support/run_pos_user_switch_dialog.php', $case],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         $output = (string)stream_get_contents($pipes[1]);
@@ -29,7 +42,7 @@ final class PosUserSwitchDialogTest extends TestCase
         $result = $lines ? json_decode((string)end($lines), true) : null;
         self::assertIsArray($result, "runner output: $output $errors");
         self::assertSame('', $errors, 'PHP warnings: ' . $errors);
-        return $result['options'];
+        return $result;
     }
 
     /**
@@ -77,5 +90,24 @@ final class PosUserSwitchDialogTest extends TestCase
         $options = self::dialog($users, 'bo', '');
         self::assertSame([], self::selected($options));
         self::assertSame('bo', $options[0]['name']);
+    }
+
+    /**
+     * The Ekspedient URL used to switch the session's user without a password. Now it writes nothing and only opens
+     * the dialog with that user preselected; the user changes only after the password is posted.
+     */
+    public function testTheEkspedientUrlWritesNothingAndOnlyOpensTheDialog(): void
+    {
+        $users = ['boss', 'kasse'];
+        foreach (['2', '1'] as $mode) {
+            $result = self::runCase(['users' => $users, 'active' => 'kasse', 'get' => ['skift_bruger' => $mode, 'brugernavn' => 'boss']]);
+            self::assertSame([], $result['writes'], "skift_bruger=$mode");
+            self::assertSame(['kasse', 'boss'], array_map(fn($o) => $o['name'], $result['options']), "skift_bruger=$mode");
+            self::assertSame(['boss'], self::selected($result['options']), "skift_bruger=$mode");
+        }
+
+        $result = self::runCase(['users' => $users, 'active' => 'kasse', 'get' => ['skift_bruger' => '2', 'brugernavn' => ['boss']]]);
+        self::assertSame([], $result['writes']);
+        self::assertSame([], self::selected($result['options']));
     }
 }
