@@ -60,6 +60,7 @@
 // 20261203 CL/MMR SST-913: booking_fiscal_year() names its two date conditions ($started, $notEnded) instead of a condition over two lines (same result).
 // 20261203 CL/MMR SST-913 Codex round 20: booking_invoice_once() writes whatever invoicing prints to the server log, so the booking pages' JSON answer stays valid.
 // 20261203 CL/MMR SST-913 Codex round 20: booking_needs_rounding_posting() groups the lines as bogfor_nu() posts them: posnr >= 0 with an account, then posnr < 0; per project of the item lines; per account.
+// 20261203 CL/MMR SST-913 Codex round 21: booking_posting_check() replaces booking_needs_rounding_posting(): a line without a position is posted in neither group, and an order whose posting would stop (0.05 or more) is "unbalanced".
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -300,24 +301,25 @@ function booking_fiscal_year() {
 }
 }
 
-if (!function_exists('booking_needs_rounding_posting')) {
+if (!function_exists('booking_posting_check')) {
 /**
- * Whether invoicing the booking's order will post an øre difference. bogfor_nu() (includes/ordrefunc.php) posts the
- * lines in groups (first the lines with posnr >= 0 and an account, then those with posnr < 0; within each, per project
- * of the order's item lines, then per account), each group's net and VAT with three decimals, against the header's
- * sum + moms, and posts a difference left after rounding to the øre-difference account (Indstillinger -> Diverse ->
- * Øredifferencer); without that account the invoice fails. This works the order out with the same groups and rounding
- * (its two checks: the three-decimal totals, then the posted øre amounts), so a payment link is only handed out for an
- * order that can be invoiced once it is paid.
+ * How invoicing the booking's order will post. bogfor_nu() (includes/ordrefunc.php) posts the lines in groups (first
+ * the lines with posnr >= 0 and an account, then those with posnr < 0; a line without a position is in neither; within
+ * each, per project of the order's item lines, then per account), each group's net and VAT with three decimals, against
+ * the header's sum + moms. A difference under 0.05 left after rounding goes to the øre-difference account (Indstillinger
+ * -> Diverse -> Øredifferencer), and the invoice fails without that account; a larger difference stops the posting. This
+ * works the order out with the same groups and rounding (its two checks: the three-decimal totals, then the posted øre
+ * amounts), so a payment link is only handed out for an order that can be invoiced once it is paid.
  *
  * @param int $orderId  ordrer.id of the booking.
- * @return bool  true when posting the order needs the øre-difference account.
+ * @return string  "ok" when it posts without a difference, "rounding" when it needs the øre-difference account,
+ *                 "unbalanced" when the posting would stop (a difference of 0.05 or more).
  */
-function booking_needs_rounding_posting($orderId) {
+function booking_posting_check($orderId) {
 	$orderId = (int)$orderId;
 	$header = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
 	if (!$header) {
-		return false;
+		return 'ok';
 	}
 	// The order's lines, and its projects as bogfor_nu() finds them: those of the item lines, or '' when they have none
 	$lines = array();
@@ -338,10 +340,15 @@ function booking_needs_rounding_posting($orderId) {
 	$net = $vat = array();
 	foreach ($lines as $r) {
 		$project = (string)ifset($r, 'projekt', '');
-		$posnr = (int)ifset($r, 'posnr', 0);
+		$position = ifset($r, 'posnr');
 		$account = (string)ifset($r, 'bogf_konto', '');
-		if (!isset($projects[$project]) || ($posnr >= 0 && (int)$account <= 0)) {
-			continue; // bogfor_nu() does not post it
+		// bogfor_nu() selects posnr >= 0 (with an account above 0) and posnr < 0: SQL leaves a line without a position out of both
+		if ($position === null || $position === '' || !isset($projects[$project])) {
+			continue;
+		}
+		$posnr = (int)$position;
+		if ($posnr >= 0 && (int)$account <= 0) {
+			continue;
 		}
 		$group = ($posnr >= 0 ? '1' : '2') . '|' . $project . '|' . $account;
 		$price = (float)ifset($r, 'pris', 0);
@@ -370,12 +377,16 @@ function booking_needs_rounding_posting($orderId) {
 		$credit += afrund($amount, 3) + afrund($groupVat, 3);
 		$postedCredit += afrund($amount, 2) + afrund($groupVat, 2);
 	}
-	// bogfor_nu()'s first check: the three-decimal totals rounded to øre
-	if (afrund(afrund($debit, 2) - afrund($credit, 2), 2)) {
-		return true;
+	// bogfor_nu()'s first check: the three-decimal totals rounded to øre; 0.05 or more stops the posting
+	$difference = afrund(afrund($debit, 2) - afrund($credit, 2), 2);
+	if (abs($difference) >= 0.05) {
+		return 'unbalanced';
+	}
+	if ($difference) {
+		return 'rounding';
 	}
 	// Its second check: the posted rows, each rounded to øre
-	return (bool)afrund(afrund($debit, 2) - $postedCredit, 2);
+	return afrund(afrund($debit, 2) - $postedCredit, 2) ? 'rounding' : 'ok';
 }
 }
 

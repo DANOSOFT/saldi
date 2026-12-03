@@ -18,6 +18,7 @@
 // 20261203 CL/MMR SST-913: no link for an order whose invoice would post an øre difference while the account has no øre-difference account, as it could be paid but not invoiced.
 // 20261203 CL/MMR SST-913: history for the change of 20261030: The amount is the order's sum plus its VAT (not sum x 1.25), so VAT-free bookings are not overcharged.
 // 20261203 CL/MMR SST-913: the order's sum and VAT for the amount are read through ifset().
+// 20261203 CL/MMR SST-913 Codex round 21: no link for an order whose posting would stop (booking_posting_check() "unbalanced"), with or without an øre-difference account.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -56,7 +57,14 @@ if ($currencyError !== '') {
     exit;
 }
 $amount = booking_payment_amount(ifset($res, "sum", 0), ifset($res, "moms", 0));
-if (booking_needs_rounding_posting($orderId) && !booking_rounding_account_ready(booking_fiscal_year())) {
+$postingCheck = booking_posting_check($orderId);
+if ($postingCheck === 'unbalanced') {
+    // the order's lines do not add up to its header, so the paid order could not be posted
+    error_log("vibrantPaymentLink: booking $bookingId (order $orderId) cannot be posted as it stands; no payment link");
+    echo json_encode(["error" => "No payment link: the order's lines do not add up to its total, so it could not be invoiced", "id" => ifset($customerData, "id")]);
+    exit;
+}
+if ($postingCheck === 'rounding' && !booking_rounding_account_ready(booking_fiscal_year())) {
     // The paid order could not be invoiced: posting it needs the account for øre differences, so no payable link
     error_log("vibrantPaymentLink: booking $bookingId (order $orderId) needs an øre-difference account to be invoiced; no payment link");
     echo json_encode(["error" => "No payment link: Saldi needs an account for øre differences to invoice this booking", "id" => ifset($customerData, "id")]);

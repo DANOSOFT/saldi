@@ -188,6 +188,7 @@
 // 20261203 CL/MMR SST-913 Codex round 16: opret_ordrelinje() takes an optional last argument $vatRate, the order's VAT rate; without it the global $momssats is used as before.
 // 20261203 CL/MMR SST-913 Codex round 20: bogfor_nu() reads the user for its error mails as the global $brugernavn (the bare statement left it undefined), and its never-reached 'saldi' debug line is gone.
 // 20261203 CL/MMR SST-913 Codex round 20: batch_salg() and bogfor_nu() read an optional settings, employee or POS row through ifset(), so an account without it posts without a PHP warning.
+// 20261203 CL/MMR SST-913 Codex round 21: bogfor_nu() reads the POS row's card types and card accounts once each through ifset().
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2896,11 +2897,13 @@ function bogfor_nu($id, $kilde) {
 		$qtxt = "select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
 		fwrite($log, __LINE__ . " $qtxt\n");
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if (ifset($r, 'box5')) {
-			$korttyper = explode(chr(9), $r['box5']);
+		$posCardTypes = ifset($r, 'box5');
+		if ($posCardTypes) {
+			$korttyper = explode(chr(9), $posCardTypes);
 		}
-		if (ifset($r, 'box6')) {
-			$kortkonti = explode(chr(9), $r['box6']);
+		$posCardAccounts = ifset($r, 'box6');
+		if ($posCardAccounts) {
+			$kortkonti = explode(chr(9), $posCardAccounts);
 		}
 		$txt = "if (";
 		$txt .= count($korttyper);

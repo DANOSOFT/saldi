@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 11: an order switched from DKK to another currency is not invoiced.
  * 20261203 CL/MMR Codex round 12: booking_currency_error(): an order not in DKK gets no payment link either.
  * 20261203 CL/MMR Codex round 20: the rounding check groups lines per project and posnr as bogfor_nu() does.
+ * 20261203 CL/MMR Codex round 21: booking_posting_check(): lines without a position are not posted; such an order is unbalanced.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -59,7 +60,7 @@ final class bookingPaymentAmount extends TestCase
     {
         return [
             ['antal' => '1', 'pris' => (string) $price, 'rabat' => (string) $discount, 'rabatart' => $discountType, 'procent' => '100',
-                'momssats' => (string) $vatRate, 'momsfri' => $vatRate ? '' : 'on', 'bogf_konto' => '1010'],
+                'momssats' => (string) $vatRate, 'momsfri' => $vatRate ? '' : 'on', 'bogf_konto' => '1010', 'posnr' => '1', 'vare_id' => '3', 'projekt' => ''],
         ];
     }
 
@@ -78,7 +79,7 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrer WHERE' => [['sum' => '112.57', 'moms' => '28.14']],
             'FROM ordrelinjer' => self::lines(125.08, 10, 'percent', 25),
         ]);
-        $this->assertTrue(booking_needs_rounding_posting(7));
+        $this->assertSame('rounding', booking_posting_check(7));
     }
 
     /** @return array<string, array{float, float, string, float, string, string}> */
@@ -99,14 +100,14 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrer WHERE' => [['sum' => $sum, 'moms' => $moms]],
             'FROM ordrelinjer' => self::lines($price, $discount, $type, $vat),
         ]);
-        $this->assertFalse(booking_needs_rounding_posting(7));
+        $this->assertSame('ok', booking_posting_check(7));
     }
 
     /** One order line with its own quantity, project, account and position (posnr). */
-    private static function line(float $price, float $quantity, string $project, string $account, int $posnr = 1): array
+    private static function line(float $price, float $quantity, string $project, string $account, ?int $posnr = 1): array
     {
         return ['antal' => (string) $quantity, 'pris' => (string) $price, 'rabat' => '0', 'rabatart' => '', 'procent' => '100',
-            'momssats' => '25', 'momsfri' => '', 'bogf_konto' => $account, 'posnr' => (string) $posnr, 'vare_id' => '3', 'projekt' => $project];
+            'momssats' => '25', 'momsfri' => '', 'bogf_konto' => $account, 'posnr' => $posnr === null ? null : (string) $posnr, 'vare_id' => '3', 'projekt' => $project];
     }
 
     public function testALineWithoutAnAccountIsNotPosted(): void
@@ -116,7 +117,7 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
             'FROM ordrelinjer' => [self::line(125, 1, '', '1010'), self::line(0.013, 1, '', '0')],
         ]);
-        $this->assertFalse(booking_needs_rounding_posting(7));
+        $this->assertSame('ok', booking_posting_check(7));
     }
 
     public function testAnOrderSplitOverTwoProjectsIsPostedPerProject(): void
@@ -126,7 +127,7 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
             'FROM ordrelinjer' => [self::line(125, 0.5, 'A', '1010'), self::line(125, 0.5, 'B', '1010')],
         ]);
-        $this->assertTrue(booking_needs_rounding_posting(7));
+        $this->assertSame('rounding', booking_posting_check(7));
     }
 
     public function testTheSameSplitInOneProjectIsPostedTogether(): void
@@ -135,7 +136,7 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
             'FROM ordrelinjer' => [self::line(125, 0.5, 'A', '1010'), self::line(125, 0.5, 'A', '1010')],
         ]);
-        $this->assertFalse(booking_needs_rounding_posting(7));
+        $this->assertSame('ok', booking_posting_check(7));
     }
 
     public function testLinesWithANegativePositionArePostedInTheirOwnGroup(): void
@@ -145,13 +146,32 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
             'FROM ordrelinjer' => [self::line(125, 0.5, '', '1010'), self::line(125, 0.5, '', '1010', -1)],
         ]);
-        $this->assertTrue(booking_needs_rounding_posting(7));
+        $this->assertSame('rounding', booking_posting_check(7));
+    }
+
+    public function testLinesWithoutAPositionAreNotPostedSoTheOrderIsUnbalanced(): void
+    {
+        // Codex round 21: bogfor_nu() selects posnr >= 0 and posnr < 0, so SQL leaves NULL positions out of both groups
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(125, 0.5, '', '1010', null), self::line(125, 0.5, '', '1010', null)],
+        ]);
+        $this->assertSame('unbalanced', booking_posting_check(7));
+    }
+
+    public function testAMixOfPositionedAndUnpositionedLinesIsUnbalanced(): void
+    {
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(125, 0.5, '', '1010'), self::line(125, 0.5, '', '1010', null)],
+        ]);
+        $this->assertSame('unbalanced', booking_posting_check(7));
     }
 
     public function testAMissingOrderNeedsNoOreDifference(): void
     {
         self::boot([]);
-        $this->assertFalse(booking_needs_rounding_posting(7));
+        $this->assertSame('ok', booking_posting_check(7));
     }
 
     public function testTheOreDifferenceAccountMustExistInTheFiscalYear(): void
