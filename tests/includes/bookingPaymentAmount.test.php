@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 12: booking_currency_error(): an order not in DKK gets no payment link either.
  * 20261203 CL/MMR Codex round 20: the rounding check groups lines per project and posnr as bogfor_nu() does.
  * 20261203 CL/MMR Codex round 21: booking_posting_check(): lines without a position are not posted; such an order is unbalanced.
+ * 20261203 CL/MMR Codex round 22: booking_invoice_preview(): the amount momsupdat() gives, inside a rolled-back transaction.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -166,6 +167,36 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrelinjer' => [self::line(125, 0.5, '', '1010'), self::line(125, 0.5, '', '1010', null)],
         ]);
         $this->assertSame('unbalanced', booking_posting_check(7));
+    }
+
+    public function testThePreviewUsesMomsupdatsHeaderAndRollsBack(): void
+    {
+        // Codex round 22: momsupdat() counts only posnr >= 0, so a link for the stored 156.25 would be invoiced at 78.13
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '62.5', 'moms' => '15.63']],
+            'FROM ordrelinjer' => [self::line(125, 0.5, '', '1010'), self::line(125, 0.5, '', '1010', -2)],
+        ]);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        $preview = booking_invoice_preview(7);
+        $this->assertSame(7813, ifset($preview, 'amount'), 'the amount the invoice would come to');
+        $this->assertSame(['transaktion:begin', 'momsupdat:7'], array_slice($GLOBALS['__sql'], 0, 2));
+        $this->assertSame('transaktion:rollback', end($GLOBALS['__sql']), 'nothing momsupdat() wrote is kept');
+    }
+
+    public function testAFailedMomsupdatGivesNoPreviewAndRollsBack(): void
+    {
+        self::boot(['FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']]]);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { return "Database write failed while updating moms for order $id"; }');
+        $this->assertNull(booking_invoice_preview(7));
+        $this->assertSame('transaktion:rollback', end($GLOBALS['__sql']));
+    }
+
+    public function testWithoutMomsupdatThereIsNoPreview(): void
+    {
+        self::boot([]);
+        $this->assertNull(booking_invoice_preview(7), 'includes/ordrefunc.php is not loaded');
     }
 
     public function testAMissingOrderNeedsNoOreDifference(): void

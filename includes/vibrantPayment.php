@@ -61,6 +61,7 @@
 // 20261203 CL/MMR SST-913 Codex round 20: booking_invoice_once() writes whatever invoicing prints to the server log, so the booking pages' JSON answer stays valid.
 // 20261203 CL/MMR SST-913 Codex round 20: booking_needs_rounding_posting() groups the lines as bogfor_nu() posts them: posnr >= 0 with an account, then posnr < 0; per project of the item lines; per account.
 // 20261203 CL/MMR SST-913 Codex round 21: booking_posting_check() replaces booking_needs_rounding_posting(): a line without a position is posted in neither group, and an order whose posting would stop (0.05 or more) is "unbalanced".
+// 20261203 CL/MMR SST-913 Codex round 22: booking_invoice_preview() runs the real momsupdat() in a rolled-back transaction, so the link is checked against the amount the invoice would come to and that header's posting.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -387,6 +388,41 @@ function booking_posting_check($orderId) {
 	}
 	// Its second check: the posted rows, each rounded to øre
 	return afrund(afrund($debit, 2) - $postedCredit, 2) ? 'rounding' : 'ok';
+}
+}
+
+if (!function_exists('booking_invoice_preview')) {
+/**
+ * What invoicing the booking's order would charge and how it would post, worked out before a payment link is made.
+ * fakturer_ordre() sets the header with momsupdat() (includes/ordrefunc.php) before it posts, and momsupdat() only counts
+ * the lines with posnr >= 0, so an order whose stored header momsupdat() would change must not get a link for the stored
+ * amount. This runs the real momsupdat() inside a transaction that is always rolled back, so nothing is changed, and
+ * returns the amount the invoice would come to and booking_posting_check() on that header. The caller loads
+ * includes/ordrefunc.php.
+ *
+ * @param int $orderId  ordrer.id of the booking.
+ * @return array{amount: int, posting: string}|null  The invoice amount in øre and "ok", "rounding" or "unbalanced";
+ *                                                   null when momsupdat() is not loaded or fails.
+ */
+function booking_invoice_preview($orderId) {
+	$orderId = (int)$orderId;
+	if (!function_exists('momsupdat')) {
+		return null;
+	}
+	transaktion('begin');
+	try {
+		if (momsupdat($orderId) != 'OK') {
+			return null;
+		}
+		$r = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+		return array(
+			'amount' => $r ? booking_payment_amount(ifset($r, 'sum'), ifset($r, 'moms')) : 0,
+			'posting' => booking_posting_check($orderId),
+		);
+	} finally {
+		// only a preview: the order and its lines stay as they were
+		transaktion('rollback');
+	}
 }
 }
 
