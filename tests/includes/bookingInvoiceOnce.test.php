@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
  * 20261104 CL/MMR CodeRabbit (PR #969): a failed lock query is a failed attempt, with no invoice and nothing to release.
  * 20261202 CL/MMR Review (PR #969): the transaction depth goes back after a failed attempt also when the connection is idle again.
  * 20261202 CL/MMR Codex round 31: the depth is a function-local global; a successful attempt's own depth change survives.
+ * 20261203 CL/MMR SST-913 Codex round 20: what invoicing prints goes to the server log, not in front of the JSON answer.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingInvoiceOnce extends TestCase
@@ -86,6 +87,21 @@ final class bookingInvoiceOnce extends TestCase
         self::boot(['fakturanr' => '']);
         $this->assertTrue(booking_invoice_once(5, static fn (int $id): int => $id));
         $this->assertSame([1, 1], self::locks());
+    }
+
+    public function testWhatInvoicingPrintsGoesToTheServerLogNotTheAnswer(): void
+    {
+        // Codex round 20 (SST-913): a PHP warning from the shared posting code came before the booking page's JSON answer
+        self::boot(['fakturanr' => '']);
+        ob_start();
+        $done = booking_invoice_once(5, static function (int $id): int {
+            echo "<br />\n<b>Warning</b>:  Undefined variable \$brugernavn in ordrefunc.php<br />\n";
+            return $id;
+        });
+        $this->assertSame('', ob_get_clean(), 'nothing printed in front of the JSON answer');
+        $this->assertTrue($done, 'the invoice still counts');
+        $this->assertSame([1, 1], self::locks());
+        $this->assertStringContainsString('invoicing order 5 printed: Warning:  Undefined variable $brugernavn', (string) file_get_contents(ini_get('error_log')));
     }
 
     public function testAnAlreadyInvoicedOrderIsNotInvoicedAgain(): void

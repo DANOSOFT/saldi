@@ -58,6 +58,8 @@
 // 20261203 CL/MMR SST-913: rental_payment_ready() reads its column count through ifset().
 // 20261203 CL/MMR SST-913 Codex round 18: booking_needs_rounding_posting() reads each account's VAT total through ifset().
 // 20261203 CL/MMR SST-913: booking_fiscal_year() names its two date conditions ($started, $notEnded) instead of a condition over two lines (same result).
+// 20261203 CL/MMR SST-913 Codex round 20: booking_invoice_once() writes whatever invoicing prints to the server log, so the booking pages' JSON answer stays valid.
+// 20261203 CL/MMR SST-913 Codex round 20: booking_needs_rounding_posting() groups the lines as bogfor_nu() posts them: posnr >= 0 with an account, then posnr < 0; per project of the item lines; per account.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -300,11 +302,13 @@ function booking_fiscal_year() {
 
 if (!function_exists('booking_needs_rounding_posting')) {
 /**
- * Whether invoicing the booking's order will post an øre difference. bogfor_nu() (includes/ordrefunc.php) posts each
- * account's lines and their VAT with three decimals against the header's sum + moms and posts a difference left after
- * rounding to the øre-difference account (Indstillinger -> Diverse -> Øredifferencer); without that account the
- * invoice fails. This works the order out the same way (its two checks: the three-decimal totals, then the posted
- * øre amounts), so a payment link is only handed out for an order that can be invoiced once it is paid.
+ * Whether invoicing the booking's order will post an øre difference. bogfor_nu() (includes/ordrefunc.php) posts the
+ * lines in groups (first the lines with posnr >= 0 and an account, then those with posnr < 0; within each, per project
+ * of the order's item lines, then per account), each group's net and VAT with three decimals, against the header's
+ * sum + moms, and posts a difference left after rounding to the øre-difference account (Indstillinger -> Diverse ->
+ * Øredifferencer); without that account the invoice fails. This works the order out with the same groups and rounding
+ * (its two checks: the three-decimal totals, then the posted øre amounts), so a payment link is only handed out for an
+ * order that can be invoiced once it is paid.
  *
  * @param int $orderId  ordrer.id of the booking.
  * @return bool  true when posting the order needs the øre-difference account.
@@ -315,13 +319,31 @@ function booking_needs_rounding_posting($orderId) {
 	if (!$header) {
 		return false;
 	}
-	// The lines bogfor_nu() posts, added up per account as it does: net and VAT, each to three decimals
-	$net = $vat = array();
-	$qtxt = "SELECT antal, pris, rabat, rabatart, procent, momssats, momsfri, bogf_konto FROM ordrelinjer";
-	$qtxt.= " WHERE ordre_id = $orderId AND posnr >= 0 AND bogf_konto > 0 ORDER BY bogf_konto, vat_account";
+	// The order's lines, and its projects as bogfor_nu() finds them: those of the item lines, or '' when they have none
+	$lines = array();
+	$projects = array();
+	$qtxt = "SELECT antal, pris, rabat, rabatart, procent, momssats, momsfri, bogf_konto, posnr, vare_id, COALESCE(projekt, '') AS projekt";
+	$qtxt.= " FROM ordrelinjer WHERE ordre_id = $orderId ORDER BY bogf_konto, vat_account";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($q && $r = db_fetch_array($q)) {
-		$account = (string)ifset($r, 'bogf_konto');
+		$lines[] = $r;
+		if ((int)ifset($r, 'vare_id', 0) > 0) {
+			$projects[trim((string)ifset($r, 'projekt', ''))] = true;
+		}
+	}
+	if (!$projects) {
+		$projects[''] = true;
+	}
+	// The groups bogfor_nu() posts, added up as it does: net and VAT, each to three decimals
+	$net = $vat = array();
+	foreach ($lines as $r) {
+		$project = (string)ifset($r, 'projekt', '');
+		$posnr = (int)ifset($r, 'posnr', 0);
+		$account = (string)ifset($r, 'bogf_konto', '');
+		if (!isset($projects[$project]) || ($posnr >= 0 && (int)$account <= 0)) {
+			continue; // bogfor_nu() does not post it
+		}
+		$group = ($posnr >= 0 ? '1' : '2') . '|' . $project . '|' . $account;
 		$price = (float)ifset($r, 'pris', 0);
 		$quantity = (float)ifset($r, 'antal', 0);
 		$discount = (float)ifset($r, 'rabat', 0);
@@ -334,19 +356,19 @@ function booking_needs_rounding_posting($orderId) {
 		}
 		$lineNet = ($share || $share != '') ? $lineSum * $share / 100 : $lineSum;
 		$lineVat = ($vatRate && !ifset($r, 'momsfri')) ? afrund($lineSum / 100 * $vatRate, 3) : 0;
-		$net[$account] = afrund(ifset($net, $account, 0) + $lineNet, 3);
-		$vat[$account] = ifset($vat, $account, 0) + $lineVat;
+		$net[$group] = afrund(ifset($net, $group, 0) + $lineNet, 3);
+		$vat[$group] = ifset($vat, $group, 0) + $lineVat;
 	}
 	$debit = afrund((float)ifset($header, 'sum') + (float)ifset($header, 'moms'), 3);
 	$credit = 0;
 	$postedCredit = 0;
-	foreach ($net as $account => $amount) {
+	foreach ($net as $group => $amount) {
 		if (!$amount) {
-			continue; // bogfor_nu() posts neither the line nor its VAT
+			continue; // bogfor_nu() posts neither the group nor its VAT
 		}
-		$accountVat = ifset($vat, $account, 0);
-		$credit += afrund($amount, 3) + afrund($accountVat, 3);
-		$postedCredit += afrund($amount, 2) + afrund($accountVat, 2);
+		$groupVat = ifset($vat, $group, 0);
+		$credit += afrund($amount, 3) + afrund($groupVat, 3);
+		$postedCredit += afrund($amount, 2) + afrund($groupVat, 2);
 	}
 	// bogfor_nu()'s first check: the three-decimal totals rounded to øre
 	if (afrund(afrund($debit, 2) - afrund($credit, 2), 2)) {
@@ -452,6 +474,7 @@ if (!function_exists('booking_invoice_once')) {
  *
  * @param int      $orderId  ordrer.id of the booking.
  * @param callable $invoice  Invoices and mails the order; returns the order id on success (fakturer_ordre()).
+ * Whatever $invoice prints is written to the server log, not into the page's JSON answer.
  * An error thrown by $invoice (also an undefined function) counts as a failed attempt and is logged; a transaction the
  * failed attempt left open or failed is rolled back, and the lock is released in every case.
  *
@@ -475,6 +498,9 @@ function booking_invoice_once($orderId, $invoice) {
 		if (!$done && $order) {
 			$stateBefore = booking_transaction_status();
 			$depthBefore = (int)$db_transaktion_depth;
+			// Anything invoicing prints (a PHP warning or notice from the shared posting code) would come before the page's
+			// JSON answer and break it, so it is caught here and written to the server log instead.
+			ob_start();
 			try {
 				$done = (string)call_user_func($invoice, $orderId) === (string)$orderId;
 			} catch (Throwable $e) {
@@ -482,6 +508,11 @@ function booking_invoice_once($orderId, $invoice) {
 				// invoice_failed and a later call retries it.
 				error_log("booking_invoice_once: invoicing order $orderId failed: " . $e->getMessage());
 				$done = false;
+			} finally {
+				$printed = (string)ob_get_clean();
+				if (trim($printed) !== '') {
+					error_log("booking_invoice_once: invoicing order $orderId printed: " . trim(strip_tags($printed)));
+				}
 			}
 			if (!$done) {
 				// A failed attempt can leave the transaction it opened (transaktion('begin') in fakturer_ordre()) open or

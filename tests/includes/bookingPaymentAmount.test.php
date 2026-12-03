@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 10: the paid amount is the one stored with the payment binding; an order changed after the link is not invoiced.
  * 20261203 CL/MMR Codex round 11: an order switched from DKK to another currency is not invoiced.
  * 20261203 CL/MMR Codex round 12: booking_currency_error(): an order not in DKK gets no payment link either.
+ * 20261203 CL/MMR Codex round 20: the rounding check groups lines per project and posnr as bogfor_nu() does.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -101,15 +102,50 @@ final class bookingPaymentAmount extends TestCase
         $this->assertFalse(booking_needs_rounding_posting(7));
     }
 
-    public function testOnlyLinesWithAnAccountArePosted(): void
+    /** One order line with its own quantity, project, account and position (posnr). */
+    private static function line(float $price, float $quantity, string $project, string $account, int $posnr = 1): array
+    {
+        return ['antal' => (string) $quantity, 'pris' => (string) $price, 'rabat' => '0', 'rabatart' => '', 'procent' => '100',
+            'momssats' => '25', 'momsfri' => '', 'bogf_konto' => $account, 'posnr' => (string) $posnr, 'vare_id' => '3', 'projekt' => $project];
+    }
+
+    public function testALineWithoutAnAccountIsNotPosted(): void
+    {
+        // bogfor_nu() skips a line with posnr >= 0 and no account; 0.01 on it would otherwise unbalance the totals
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(125, 1, '', '1010'), self::line(0.013, 1, '', '0')],
+        ]);
+        $this->assertFalse(booking_needs_rounding_posting(7));
+    }
+
+    public function testAnOrderSplitOverTwoProjectsIsPostedPerProject(): void
+    {
+        // Codex round 20: 125 kr. split into two half lines with their own projects posts 62.50 + 15.63 twice = 156.26
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(125, 0.5, 'A', '1010'), self::line(125, 0.5, 'B', '1010')],
+        ]);
+        $this->assertTrue(booking_needs_rounding_posting(7));
+    }
+
+    public function testTheSameSplitInOneProjectIsPostedTogether(): void
     {
         self::boot([
             'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
-            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+            'FROM ordrelinjer' => [self::line(125, 0.5, 'A', '1010'), self::line(125, 0.5, 'A', '1010')],
         ]);
-        booking_needs_rounding_posting(7);
-        $lineQuery = array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'FROM ordrelinjer') !== false));
-        $this->assertStringContainsString('posnr >= 0 AND bogf_konto > 0', $lineQuery[0], 'as bogfor_nu() selects the lines it posts');
+        $this->assertFalse(booking_needs_rounding_posting(7));
+    }
+
+    public function testLinesWithANegativePositionArePostedInTheirOwnGroup(): void
+    {
+        // bogfor_nu() posts the posnr < 0 lines after the others, as a group of their own
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(125, 0.5, '', '1010'), self::line(125, 0.5, '', '1010', -1)],
+        ]);
+        $this->assertTrue(booking_needs_rounding_posting(7));
     }
 
     public function testAMissingOrderNeedsNoOreDifference(): void

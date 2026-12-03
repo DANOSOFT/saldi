@@ -186,6 +186,8 @@
 // 20261203 CL/MMR SST-913: history for the change of 20261030: the surrounding block in opret_ordrelinje() got braces on its multi-line if/else statements (no behaviour change).
 // 20261203 CL/MMR SST-913: history for the change of 20261030: opret_ordrelinje() compares the item's own sales price for the fixed-margin cost, not a reused query row (undefined salgspris warning).
 // 20261203 CL/MMR SST-913 Codex round 16: opret_ordrelinje() takes an optional last argument $vatRate, the order's VAT rate; without it the global $momssats is used as before.
+// 20261203 CL/MMR SST-913 Codex round 20: bogfor_nu() reads the user for its error mails as the global $brugernavn (the bare statement left it undefined), and its never-reached 'saldi' debug line is gone.
+// 20261203 CL/MMR SST-913 Codex round 20: batch_salg() and bogfor_nu() read an optional settings, employee or POS row through ifset(), so an account without it posts without a PHP warning.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -1931,7 +1933,7 @@ function batch_salg($id)
 	$cvrnr = $r['cvrnr'];
 	$art = $r['art'];
 	$r_bc = db_fetch_array(db_select("select var_value from settings where var_name='baseCountry' limit 1", __FILE__ . " linje " . __LINE__));
-	$baseCountry = $r_bc['var_value'] ?: 'dk';
+	$baseCountry = ifset($r_bc, 'var_value', '') ?: 'dk';
 
 	$r = db_fetch_array(db_select("select box6 from grupper where art = 'DIV' and kodenr = '3'", __FILE__ . " linje " . __LINE__));
 	$fifo = $r['box6'];
@@ -2557,7 +2559,7 @@ function bogfor_nu($id, $kilde) {
 	include("../includes/genberegn.php");
 	include("../includes/forfaldsdag.php");
 	global $baseCurrency;
-	$brugernavn;
+	global $brugernavn; // the logged-in user for the error mails; not set on the login-free booking pages
 	global $db, $db_skriv_id;
 	global $regnaar, $reportNumber;
 	global $valuta;
@@ -2740,7 +2742,7 @@ function bogfor_nu($id, $kilde) {
 		else
 			$r2 = db_fetch_array(db_select("select id, afd from ansatte where navn = '$r[ref]'", __FILE__ . " linje " . __LINE__));
 		#		$afd=$r2['afd']*1;#sikkerhed for at 'afd' har en vaerdi # udkommenteret 20181128
-		$ansat = $r2['id'] * 1;
+		$ansat = ifset($r2, 'id', 0) * 1;
 		if ($no_faktbill == 1)
 			$bilag = '0';
 		else
@@ -2894,10 +2896,12 @@ function bogfor_nu($id, $kilde) {
 		$qtxt = "select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
 		fwrite($log, __LINE__ . " $qtxt\n");
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r['box5'])
+		if (ifset($r, 'box5')) {
 			$korttyper = explode(chr(9), $r['box5']);
-		if ($r['box6'])
+		}
+		if (ifset($r, 'box6')) {
 			$kortkonti = explode(chr(9), $r['box6']);
+		}
 		$txt = "if (";
 		$txt .= count($korttyper);
 		$txt .= " && ";
@@ -3435,8 +3439,6 @@ function bogfor_nu($id, $kilde) {
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	$d_kontrol = afrund($d_kontrol, 2);
 	$k_kontrol = afrund($k_kontrol, 2);
-	if ($brugernavn == 'saldi')
-		echo __LINE__ . " $d_kontrol != $k_kontrol<br>";
 
 	if ($diff = afrund($d_kontrol - $k_kontrol, 2)) {
 		$debet = 0;
