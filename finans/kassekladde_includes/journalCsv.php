@@ -26,6 +26,7 @@
 //                 The file is built here (columns, number and date format, name) and downloaded through journalCsvExport.php.
 //                 journalCsvExportCell() is the CSV link in the journal's header row.
 //                 The column names are read without writing (journalCsvText()): a download adds no texts to the regnskab.
+//                 The link fetches the file and says so when none comes, and carries the regnskab (thisDb) the page shows.
 
 require_once __DIR__ . '/sorting.php';
 
@@ -58,7 +59,8 @@ function journalCsvHeader($sprogId, $dbEncode, $dbType) {
 	);
 	$header = array();
 	foreach ($columns as $key => $danish) {
-		$header[] = journalCsvText("journal.export.column.$key", $danish, $sprogId, $dbEncode, $dbType);
+		// A regnskab may word a column itself, so its name is guarded like any typed text
+		$header[] = journalCsvGuard(journalCsvText("journal.export.column.$key", $danish, $sprogId, $dbEncode, $dbType));
 	}
 	return $header;
 }
@@ -177,11 +179,19 @@ function journalCsvCell($value, $dbEncode, $isText = true) {
 	if ($dbEncode != 'UTF8') {
 		$value = mb_convert_encoding($value, 'UTF-8', 'ISO-8859-15');
 	}
-	// A cell starting with = + - @ or a control character is a formula to Excel; the apostrophe keeps it text
-	if ($isText && $value !== '' && strpbrk($value[0], "=+-@\t\r") !== false) {
-		$value = "'" . $value;
-	}
-	return $value;
+	return $isText ? journalCsvGuard($value) : $value;
+}
+
+/**
+ * Text a spreadsheet must not run as a formula: a cell starting with = + - @, a tab or a carriage return is a
+ * formula to Excel, and a leading apostrophe keeps it text.
+ *
+ * @param string $value UTF-8 text.
+ * @return string The text, with the apostrophe when it starts like a formula.
+ */
+function journalCsvGuard($value) {
+	$value = (string)$value;
+	return ($value !== '' && strpbrk($value[0], "=+-@\t\r") !== false) ? "'" . $value : $value;
 }
 
 /**
@@ -277,13 +287,15 @@ function journalCsvOrderBy($sort, $dir) {
  * @param string     $baseCurrency The currency of a line without one.
  * @param string     $dbEncode     $db_encode of the regnskab.
  * @param string     $dbType       $db_type of the installation.
+ * @param string     $stream       Where the file is built (php://temp keeps a small file in memory).
  * @return array{
  *   filename: string,  Name for the download, see journalCsvFilename().
  *   content: string,   The whole file, BOM and header row first.
  *   lines: int,        Number of journal lines in it.
- * }|null Null when the journal does not exist.
+ * }|null|false Null when the journal does not exist, false when the file could not be written whole (a full disk
+ *              under a large file): the page then sends no file rather than part of one.
  */
-function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrency, $dbEncode, $dbType) {
+function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrency, $dbEncode, $dbType, $stream = 'php://temp') {
 	$kladdeId = (int)$kladdeId;
 	$journal = $kladdeId > 0 ? db_fetch_array(db_select("select id, kladdenote from kladdeliste where id = '$kladdeId'", __FILE__ . " linje " . __LINE__)) : false;
 	if (!$journal) {
@@ -304,14 +316,21 @@ function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrenc
 		$accountVat[journalCsvAccount($r['kontonr'])] = trim((string)$r['moms']);
 	}
 
-	$out = fopen('php://temp', 'w+');
-	fwrite($out, "\xEF\xBB\xBF");
-	fputcsv($out, journalCsvHeader($sprogId, $dbEncode, $dbType), ';', '"', '', "\r\n");
+	$out = fopen($stream, 'w+');
+	if (!$out) {
+		return false;
+	}
+	$written = fwrite($out, "\xEF\xBB\xBF") === 3;
+	$written = $written && fputcsv($out, journalCsvHeader($sprogId, $dbEncode, $dbType), ';', '"', '', "\r\n") !== false;
 	$lines = 0;
 	$q = db_select("select * from kassekladde where kladde_id = '$kladdeId' order by $orderBy", __FILE__ . " linje " . __LINE__);
-	while ($line = db_fetch_array($q)) {
-		fputcsv($out, journalCsvLine($line, $currency, $accountVat, $baseCurrency, $dbEncode), ';', '"', '', "\r\n");
+	while ($written && ($line = db_fetch_array($q))) {
+		$written = fputcsv($out, journalCsvLine($line, $currency, $accountVat, $baseCurrency, $dbEncode), ';', '"', '', "\r\n") !== false;
 		$lines++;
+	}
+	if (!$written) {
+		fclose($out);
+		return false;
 	}
 	rewind($out);
 	$content = stream_get_contents($out);
@@ -325,38 +344,47 @@ function journalCsvExport($kladdeId, $brugerId, $regnaar, $sprogId, $baseCurrenc
 }
 
 /**
- * The CSV link in the journal's header row, next to the printer. It downloads every saved line through
- * journalCsvExport.php in a hidden frame, so the journal page stays open and keeps its lock (a plain link would
- * fire beforeunload, whose beacon releases the lock). With unsaved changes the user is asked first, since the
- * file only has the saved lines.
+ * The CSV link in the journal's header row, next to the printer. A click fetches every saved line through
+ * journalCsvExport.php and saves the answer as a file, so the journal page stays open and keeps its lock (navigating
+ * to the file would fire beforeunload, whose beacon releases the lock). With unsaved changes the user is asked first,
+ * since the file only has the saved lines. When no file comes (the session ran out, the regnskab was switched in
+ * another tab, no access) the user is told, instead of nothing happening.
  *
  * @param int        $kladdeId The journal; 0 while it has not been saved yet.
  * @param int|string $sprogId  Language of the texts.
  * @param string     $charset  The page's charset, for escaping the texts.
+ * @param string     $db       The regnskab the page shows; the export refuses a request made for another one.
  * @return string The <td>, or '' for a journal that is not saved yet.
  */
-function journalCsvExportCell($kladdeId, $sprogId, $charset) {
+function journalCsvExportCell($kladdeId, $sprogId, $charset, $db) {
 	$kladdeId = (int)$kladdeId;
 	if ($kladdeId <= 0) {
 		return '';
 	}
 	$title = htmlspecialchars(findtekst('journal.export.title|Eksportér alle kladdens gemte linjer til en CSV-fil (regneark)', $sprogId), ENT_QUOTES, $charset);
 	$unsaved = htmlspecialchars(findtekst('journal.export.unsaved|Kladden har ændringer, som ikke er gemt. Filen får kun de gemte linjer med. Vil du eksportere alligevel?', $sprogId), ENT_QUOTES, $charset);
+	$failed = htmlspecialchars(findtekst('journal.export.failed|Filen kunne ikke hentes. Åbn kladden igen, og prøv igen.', $sprogId), ENT_QUOTES, $charset);
+	$href = "kassekladde_includes/journalCsvExport.php?kladde_id=$kladdeId&amp;thisDb=" . rawurlencode((string)$db);
 	$icon = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" style="vertical-align: middle;" aria-hidden="true"><path d="M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z"/></svg>';
 	return "<td class='kk-csv-export' align='center' style='padding-left: 20px; vertical-align: middle; white-space: nowrap;'>"
-		. "<a href='kassekladde_includes/journalCsvExport.php?kladde_id=$kladdeId' title='$title' aria-label='$title' data-unsaved='$unsaved'"
+		. "<a href='$href' title='$title' aria-label='$title' data-unsaved='$unsaved' data-failed='$failed'"
 		. " onclick='return kkCsvExport(this);' style='text-decoration: none; color: inherit;'>$icon CSV</a>"
 		. "<script>
 		function kkCsvExport(link) {
 			if (typeof docChange !== 'undefined' && docChange && !window.confirm(link.getAttribute('data-unsaved'))) return false;
-			var frame = document.getElementById('kkCsvExportFrame');
-			if (!frame) {
-				frame = document.createElement('iframe');
-				frame.id = 'kkCsvExportFrame';
-				frame.style.display = 'none';
-				document.body.appendChild(frame);
-			}
-			frame.src = link.href + '&t=' + new Date().getTime();
+			fetch(link.href, {credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}}).then(function (response) {
+				// Anything but the file (the login after an expired session, a refusal, another regnskab) is no download
+				if (!response.ok || (response.headers.get('Content-Type') || '').indexOf('text/csv') !== 0) throw new Error(response.status);
+				var name = /filename=\"([^\"]+)\"/.exec(response.headers.get('Content-Disposition') || '');
+				return response.blob().then(function (blob) {
+					var save = document.createElement('a');
+					save.href = URL.createObjectURL(blob);
+					save.download = name ? name[1] : 'kassekladde.csv';
+					document.body.appendChild(save);
+					save.click();
+					setTimeout(function () { URL.revokeObjectURL(save.href); save.remove(); }, 1000);
+				});
+			}).catch(function () { window.alert(link.getAttribute('data-failed')); });
 			return false;
 		}
 		</script>"

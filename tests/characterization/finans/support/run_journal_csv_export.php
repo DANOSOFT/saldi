@@ -6,26 +6,30 @@
 //
 // argv: 1 = session id (must match the seeded online row)
 //       2 = kladde_id
+//       3 = thisDb, the regnskab the link was made for (the journal page puts its own in the link)
 //
 // Prints what the page sends: the CSV file, or nothing for a journal that does not exist.
 //
 // History:
 // 20261203 CL/MMR SD-706 Created.
+// 20261203 CL/MMR SD-706 The link's regnskab (thisDb) as the third argument (CodeRabbit on PR #1268).
 
-if ($argc < 3) {
-	fwrite(STDERR, "usage: php run_journal_csv_export.php <session_id> <kladde_id>\n");
+if ($argc < 4) {
+	fwrite(STDERR, "usage: php run_journal_csv_export.php <session_id> <kladde_id> <thisDb>\n");
 	exit(2);
 }
 $sessionId = $argv[1];
 $kladdeId = $argv[2];
+$thisDb = $argv[3];
 
-$_SERVER['REQUEST_URI'] = '/saldi/finans/kassekladde_includes/journalCsvExport.php?kladde_id=' . rawurlencode($kladdeId);
+$_SERVER['REQUEST_URI'] = '/saldi/finans/kassekladde_includes/journalCsvExport.php?kladde_id=' . rawurlencode($kladdeId) . '&thisDb=' . rawurlencode($thisDb);
 $_SERVER['SCRIPT_NAME'] = '/saldi/finans/kassekladde_includes/journalCsvExport.php';
 $_SERVER['PHP_SELF'] = $_SERVER['SCRIPT_NAME'];
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 $_SERVER['HTTP_USER_AGENT'] = 'sd706test';
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_GET['kladde_id'] = $kladdeId;
+$_GET['thisDb'] = $thisDb;
 
 ini_set('session.save_path', sys_get_temp_dir());
 session_id($sessionId); // the page's own session_start() picks this id up, so the online row matches

@@ -25,9 +25,11 @@
 // 20261203 CL/MMR SD-706 Created: downloads a cash journal as CSV, every saved line of an open or posted journal.
 //                 Read-only, also in includes/online.php ($skipPageInit: no user settings row, navigation entry or opening balances).
 //                 Opened from the CSV link in the journal's header row (journalCsvExportCell()).
+//                 No file for another regnskab than the link's (thisDb, 409), an unknown journal (404) or a file not written whole (500).
 
 /**
  * Injected by ../../includes/connect.php and ../../includes/online.php, included below:
+ * @var string $db
  * @var string $db_encode
  * @var string $db_type
  * @var int    $bruger_id
@@ -36,7 +38,7 @@
  * @var string $baseCurrency
  */
 
-// Request: kladde_id=<kladdeliste id>
+// Request: kladde_id=<kladdeliste id>  thisDb=<the regnskab the journal page showed>
 
 ob_start();
 
@@ -59,13 +61,20 @@ include(__DIR__ . '/../../includes/online.php');
 include_once(__DIR__ . '/../../includes/std_func.php');
 require_once __DIR__ . '/journalCsv.php';
 
-$export = journalCsvExport((int)ifset($_GET, 'kladde_id', 0), $bruger_id, $regnaar, $sprog_id, $baseCurrency, $db_encode, $db_type);
+if ((string)ifset($_GET, 'thisDb', '') !== (string)$db) {
+	// A tab opened before the user switched to another regnskab must not get that regnskab's journal with the same
+	// number (online.php refuses a form's thisDb the same way)
+	$status = 409;
+} else {
+	$export = journalCsvExport((int)ifset($_GET, 'kladde_id', 0), $bruger_id, $regnaar, $sprog_id, $baseCurrency, $db_encode, $db_type);
+	$status = ($export === null) ? 404 : (($export === false) ? 500 : 200);
+}
 
 while (ob_get_level() > 0) {
 	ob_end_clean();
 }
-if ($export === null) {
-	http_response_code(404);
+if ($status != 200) {
+	http_response_code($status);
 	exit;
 }
 header('Content-Type: text/csv; charset=UTF-8');

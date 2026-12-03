@@ -90,7 +90,7 @@
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
 // 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
 // 20261203 CL/MMR SD-706 $skipPageInit (set by a page that answers with a file, such as the cash journal's CSV download) skips the page setup: no user settings row (USET), no navigation entry and no opening-balance check.
-//                 An empty fiscal year is used for the request without being saved on the user (brugere); the session row still gets it.
+//                 An empty fiscal year is used for the request only, saved neither on the session nor on the user, so the next page saves both.
 //                 The session, its logtime and both permission gates run as before.
 include_once(__DIR__ . '/stdFunc/cookie.php'); // 20261009 Sawaneh saldi_setcookie() on every page, also before login
 
@@ -290,14 +290,17 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 		$fallbackYear = newest_active_fiscal_year();
 		if ($fallbackYear) {
 			$regnaar = (string) $fallbackYear;
-			$qtxt = "update online set regnskabsaar = '$fallbackYear' where session_id = '" . db_escape_string($s_id) . "'";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
-			// A file download ($skipPageInit) uses the year for this request only and leaves the user's row alone
-			if (!$revisor && empty($skipPageInit)) {
-				$qtxt = "update brugere set regnskabsaar = '$fallbackYear' where brugernavn = '$brugernavn' and regnskabsaar is null";
-				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			// A file download ($skipPageInit) uses the year for this request only: the next page saves it on the
+			// session and the user, as it would have without the download
+			if (empty($skipPageInit)) {
+				$qtxt = "update online set regnskabsaar = '$fallbackYear' where session_id = '" . db_escape_string($s_id) . "'";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
+				if (!$revisor) {
+					$qtxt = "update brugere set regnskabsaar = '$fallbackYear' where brugernavn = '$brugernavn' and regnskabsaar is null";
+					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+				}
+				error_log("online.php: empty regnskabsaar for user '$brugernavn' in $db, set to newest open fiscal year $fallbackYear");
 			}
-			error_log("online.php: empty regnskabsaar for user '$brugernavn' in $db, set to newest open fiscal year $fallbackYear");
 		}
 	}
 	if ($db_ver > '3.7.4') {

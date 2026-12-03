@@ -135,9 +135,12 @@ final class JournalCsvExportTest extends TestCase
      *
      * @return array{exit: int, stdout: string, stderr: string}
      */
-    private static function export($kladdeId): array
+    private static function export($kladdeId, ?string $thisDb = null): array
     {
-        return CharacterizationEnv::runChild(__DIR__ . '/support/run_journal_csv_export.php', [CharacterizationEnv::sessionId(), $kladdeId]);
+        return CharacterizationEnv::runChild(
+            __DIR__ . '/support/run_journal_csv_export.php',
+            [CharacterizationEnv::sessionId(), $kladdeId, $thisDb ?? CharacterizationEnv::testDb()]
+        );
     }
 
     /**
@@ -438,6 +441,7 @@ final class JournalCsvExportTest extends TestCase
             return self::export(self::$openJournal);
         });
 
+        $this->assertSame(0, $result['exit'], 'the refusal ends the request, it does not crash: ' . $result['stderr']);
         $this->assertStringNotContainsString("\xEF\xBB\xBF", $result['stdout'], 'no CSV file');
         $this->assertStringNotContainsString('Linje 1', $result['stdout'], 'no journal line');
         $this->assertNull($after['user']['regnskabsaar'], 'a refused download saves no fiscal year on the user either');
@@ -485,7 +489,8 @@ final class JournalCsvExportTest extends TestCase
         CharacterizationEnv::rows(
             self::$tenant,
             "INSERT INTO tekster (sprog_id, tekst_key, tekst) VALUES ('1', 'journal.export.column.debit_type', 'journal.export.column.debit_type'),
-                                                                      ('1', 'journal.export.column.voucher', 'Bilagsnr.')"
+                                                                      ('1', 'journal.export.column.voucher', 'Bilagsnr.'),
+                                                                      ('1', 'journal.export.column.date', '=Dato')"
         );
         $texts = "SELECT id, sprog_id, tekst_key, tekst FROM tekster WHERE $keys ORDER BY id";
         $before = CharacterizationEnv::rows(self::$tenant, $texts);
@@ -501,28 +506,122 @@ final class JournalCsvExportTest extends TestCase
 
         $lines = explode("\r\n", substr($result['stdout'], 3));
         $this->assertSame(
-            array('Bilagsnr.', 'Dato', 'Beskrivelse', 'Debet-type', 'Debet', 'Kredit-type', 'Kredit', 'Fakturanr.', 'Beløb', 'Valuta',
+            array('Bilagsnr.', "'=Dato", 'Beskrivelse', 'Debet-type', 'Debet', 'Kredit-type', 'Kredit', 'Fakturanr.', 'Beløb', 'Valuta',
                 'Momskode debet', 'Momskode kredit', 'Afdeling', 'Projekt', 'Forfaldsdato'),
             str_getcsv($lines[0], ';', '"', ''),
-            'the regnskab\'s own wording wins, a placeholder falls back to the seed, the other columns come from the seed'
+            'the regnskab\'s own wording wins (guarded like typed text), a placeholder falls back to the seed, the rest come from the seed'
         );
         $this->assertCount(self::OPEN_LINES + 2, $lines, 'header, every line and the final line break');
         $this->assertSame($before, $after, 'no text added or filled in');
         $this->assertSame('Voucher', $english, 'English from the seed, since the regnskab has only a Danish row');
     }
 
+    /**
+     * A journal tab opened before the user switched to another regnskab in the same session asks for the old
+     * regnskab (thisDb); it must get no file, not the new regnskab's journal with the same number.
+     */
+    public function testATabFromBeforeASwitchOfRegnskabGetsNoFile(): void
+    {
+        $result = self::export(self::$openJournal, 'another_regnskab_1');
+
+        $this->assertSame(0, $result['exit'], $result['stderr']);
+        $this->assertSame('', $result['stdout'], 'no file for a link made in another regnskab');
+    }
+
+    /**
+     * The download only uses an empty fiscal year for itself; the next ordinary page in the same session must still
+     * save it on the session and on the user, as it would have without the download.
+     */
+    public function testAfterADownloadTheNextPageStillSavesTheFiscalYear(): void
+    {
+        $sid = CharacterizationEnv::sessionId();
+        $readYears = function () use ($sid): array {
+            $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+            try {
+                $session = CharacterizationEnv::one($master, 'SELECT regnskabsaar FROM online WHERE session_id = $1', [$sid]);
+            } finally {
+                pg_close($master);
+            }
+            $user = CharacterizationEnv::one(self::$tenant, "SELECT regnskabsaar FROM brugere WHERE brugernavn = 'chartest'");
+            return array('session' => $session['regnskabsaar'], 'user' => $user['regnskabsaar']);
+        };
+        list(, $years) = self::asNewSession(self::sessionRights(), function () use ($readYears): array {
+            $download = self::export(self::$openJournal);
+            $afterDownload = $readYears();
+            $page = CharacterizationEnv::runChild(__DIR__ . '/support/run_finans_page_bootstrap.php', [CharacterizationEnv::sessionId()]);
+            return array('download' => $download, 'afterDownload' => $afterDownload, 'page' => $page, 'afterPage' => $readYears());
+        });
+        // The ordinary page put itself on the session's navigation stack; that file is not the test's to keep
+        if (is_file(self::navFile())) {
+            unlink(self::navFile());
+        }
+
+        $this->assertCount(self::OPEN_LINES, $this->rows($years['download']['stdout']), 'the download sends the whole file');
+        $this->assertSame(array('session' => null, 'user' => null), $years['afterDownload'], 'the download saves the year nowhere');
+        $this->assertStringContainsString('REGNAAR=' . self::$regnaar, $years['page']['stdout'], 'the page uses the newest open year');
+        $this->assertSame(
+            array('session' => (string)self::$regnaar, 'user' => (string)self::$regnaar),
+            $years['afterPage'],
+            'and saves it on the session and the user, as without the download'
+        );
+    }
+
+    /**
+     * A file that cannot be written whole (a full disk under a large export) is no file: journalCsvExport() answers
+     * false and the page sends no partial download.
+     */
+    public function testAFileThatCannotBeWrittenIsNoFile(): void
+    {
+        if (!in_array('journalcsvfail', stream_get_wrappers(), true)) {
+            stream_wrapper_register('journalcsvfail', JournalCsvFailingStream::class);
+        }
+        $export = self::inTenant(function () {
+            return journalCsvExport(self::$openJournal, 0, self::$regnaar, 1, 'DKK', 'UTF8', 'postgresql', 'journalcsvfail://export');
+        });
+
+        $this->assertFalse($export);
+    }
+
     public function testTheHeaderCellLinksToTheExportOfItsJournal(): void
     {
         list($cell, $unsavedJournal) = self::inTenant(function () {
-            return array(journalCsvExportCell(self::$openJournal, 1, 'UTF-8'), journalCsvExportCell(0, 1, 'UTF-8'));
+            return array(journalCsvExportCell(self::$openJournal, 1, 'UTF-8', CharacterizationEnv::testDb()), journalCsvExportCell(0, 1, 'UTF-8', CharacterizationEnv::testDb()));
         });
 
-        $this->assertStringContainsString("href='kassekladde_includes/journalCsvExport.php?kladde_id=" . self::$openJournal . "'", $cell);
+        $this->assertStringContainsString(
+            "href='kassekladde_includes/journalCsvExport.php?kladde_id=" . self::$openJournal . "&amp;thisDb=" . rawurlencode(CharacterizationEnv::testDb()) . "'",
+            $cell
+        );
         $this->assertStringContainsString("title='Eksportér alle kladdens gemte linjer til en CSV-fil (regneark)'", $cell);
         $this->assertStringContainsString("data-unsaved='Kladden har ændringer, som ikke er gemt. Filen får kun de gemte linjer med. Vil du eksportere alligevel?'", $cell);
-        // The download runs in a hidden frame: a plain link would fire beforeunload, whose beacon releases the journal lock
+        // The file is fetched and saved from the page: navigating to it would fire beforeunload, whose beacon releases
+        // the journal lock, and a failed fetch says so instead of nothing happening
         $this->assertStringContainsString("onclick='return kkCsvExport(this);'", $cell);
-        $this->assertStringContainsString("frame.style.display = 'none'", $cell);
+        $this->assertStringContainsString('fetch(link.href', $cell);
+        $this->assertStringContainsString("data-failed='Filen kunne ikke hentes. Åbn kladden igen, og prøv igen.'", $cell);
         $this->assertSame('', $unsavedJournal, 'a journal that is not saved yet has nothing to export');
+    }
+}
+
+/**
+ * A stream that opens but takes no bytes, like a temporary file on a full disk (testAFileThatCannotBeWrittenIsNoFile()).
+ */
+final class JournalCsvFailingStream
+{
+    /** @var resource|null Set by PHP for a stream wrapper. */
+    public $context;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        return 0;
+    }
+
+    public function stream_close(): void
+    {
     }
 }
