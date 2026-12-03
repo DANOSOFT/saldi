@@ -185,6 +185,7 @@
 // 20261203 CL/MMR SST-913: the fixed-margin cost check in opret_ordrelinje() keeps comparing the item's own sales price, also when SST-959 prices the line at a variant's price.
 // 20261203 CL/MMR SST-913: history for the change of 20261030: the surrounding block in opret_ordrelinje() got braces on its multi-line if/else statements (no behaviour change).
 // 20261203 CL/MMR SST-913: history for the change of 20261030: opret_ordrelinje() compares the item's own sales price ($productPrice) for the fixed-margin cost, not a reused query row (undefined salgspris warning).
+// 20261203 CL/MMR SST-913 Codex round 16: opret_ordrelinje() takes an optional last argument $vatRate, the order's VAT rate; without it the global $momssats is used as before.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4031,7 +4032,7 @@ function ansatopslag($sort, $fokus, $id)
 	exit;
 }
 ######################################################################################################################################
-function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $rabat_ny, $procent, $art, $momsfri, $posnr, $linje_id, $incl_moms, $kdo, $rabatart, $kopi, $saet, $fast_db, $lev_varenr, $lager, $linje)
+function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $rabat_ny, $procent, $art, $momsfri, $posnr, $linje_id, $incl_moms, $kdo, $rabatart, $kopi, $saet, $fast_db, $lev_varenr, $lager, $linje, $vatRate = null)
 { #20140426
 
 	if (!$id)
@@ -4048,6 +4049,8 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	global $vis_saet;
 	global $webservice;
 	global $voucherNumber;
+	// The order's VAT rate: a caller can pass it (the booking pages' CreateOrder()); otherwise the global $momssats, as before
+	$orderVatRate = ($vatRate !== null) ? (float)$vatRate : $momssats;
 
 	if (file_exists("../temp/$db/pos$id.txt"))
 		unlink("../temp/$db/pos$id.txt");
@@ -4338,7 +4341,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 						$varemomssats = (float) $r['box2'];
 					}
 				} else {
-					$varemomssats = $momssats;
+					$varemomssats = $orderVatRate;
 					$vatAccount = 0;
 				}
 			}
@@ -4385,8 +4388,8 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			$kostpris = $productCost * 1;
 		} else {
 			$ms = $varemomssats;
-			if ($momssats < $varemomssats) {
-				$varemomssats = $momssats;
+			if ($orderVatRate < $varemomssats) {
+				$varemomssats = $orderVatRate;
 			}
 			if ($incl_moms && $varemomssats) {
 				$pris = $pris - ($pris * $varemomssats / (100 + $varemomssats)); # 20190111 fjernet: $art=='PO' &&
@@ -4494,7 +4497,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		}
 		($linje_id && $art == 'DK') ? $kred_linje_id = $linje_id : $kred_linje_id = '0';
 		if (!$varemomssats && $varemomssats != '0') {
-			($momsfri) ? $varemomssats = '0' : $varemomssats = $momssats;
+			($momsfri) ? $varemomssats = '0' : $varemomssats = $orderVatRate;
 		}
 		$varemomssats *= 1;
 		#		fwrite($log,__line__." Varemomssats $varemomssats\n");
