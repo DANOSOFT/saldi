@@ -47,15 +47,17 @@
 //                  invoice's Beløb and Valuta again, without "Brug fakturaens værdier"; "Fortryd" puts the line's own back.
 //                  In the line's currency a filled Beløb is still kept and offered. An empty Valuta counts as window.saldiBaseCurrency.
 // 20261110 CDX/NTR Document VAT lookup inputs, resolved values and stale-request handling.
+// 20261203 CL/MMR SD-890 A debitor/kreditor term of one or two characters is sent to accountSearch.php, which matches it against the start of the account number and name.
+//                 The popup then says under its header that only the start is searched and that three characters search the whole name (window.saldiTranslations.prefixSearchHint).
 (function () {
     'use strict'; 
 
     const CONFIG = {
         minSearchLength: 0,
-        // SST-814 review: accountSearch.php refuses a one- or two-character
-        // debitor/kreditor search, because a trigram index cannot match below three
-        // characters and adresser is large. Only those two types are gated - a finance
-        // search of kontoplan is small and its account numbers are legitimately short.
+        // SST-814 review: a trigram index cannot match a substring of fewer than three
+        // characters and adresser is large, so below this length accountSearch.php only
+        // matches the start of a debitor/kreditor account number and name (SD-890), and the
+        // popup says so. A finance search of kontoplan is small and is not affected.
         minAccountSearchLength: 3,
         debounceDelay: 200,
         maxResults: 50
@@ -697,14 +699,6 @@
             return;
         }
 
-        // Matches the endpoint's own minimum, so no request is sent that it would refuse.
-        if ((searchType === 'debitor' || searchType === 'kreditor')
-                && searchValue.length > 0
-                && searchValue.length < CONFIG.minAccountSearchLength) {
-            renderDropdown(input, [], searchType, searchValue, null);
-            return;
-        }
-
         let basePath = '';
         if (window.location.pathname.includes('/finans/')) {
             basePath = 'kassekladde_includes/accountSearch.php';
@@ -1237,12 +1231,29 @@
 
 
     /**
+     * The line under the popup header after a short debitor/kreditor search (SD-890): accountSearch.php
+     * matched the term against the start of the account number and name only (pagination.match 'prefix'),
+     * so the line says why a name that merely contains the term is missing.
+     * @param {{match: (string|undefined), minLength: (number|undefined)}} pagination  Paging state from accountSearch.php.
+     * @param {Object} trans  The page's texts (window.saldiTranslations).
+     * @returns {string} The line's HTML, or '' for any other search.
+     */
+    function renderPrefixHint(pagination, trans) {
+        if (!pagination || pagination.match !== 'prefix') return '';
+        const text = trans.prefixSearchHint || 'Søger kun på begyndelsen af kontonr. og navn. Skriv mindst %s tegn for at søge i hele navnet.';
+        const minLength = pagination.minLength || CONFIG.minAccountSearchLength;
+        return '<div class="account-autocomplete-hint">' + escapeHtml(text.replace('%s', String(minLength))) + '</div>';
+    }
+
+
+    /**
      * Fill and show the account popup (Vælg Konto / Debitor / Kreditor) for a field.
      * @param {HTMLInputElement} input                    The journal field the popup belongs to.
      * @param {Array<Object>}    results                  Accounts from accountSearch.php.
      * @param {string}           searchType               'finance', 'debitor' or 'kreditor'.
      * @param {string}           currentSearchValueParam  The search text the results are for.
-     * @param {{page: number, total: number, hasMore: boolean, limit: number}} pagination  Paging state.
+     * @param {{page: number, total: number, hasMore: boolean, limit: number, match: (string|undefined), minLength: (number|undefined)}} pagination
+     *        Paging state; match 'prefix' and minLength when a short term only matched the start of account number and name (SD-890).
      */
     function renderDropdown(input, results, searchType, currentSearchValueParam, pagination) {
         const dropdown = input.autocompleteDropdown;
@@ -1269,7 +1280,7 @@
                 dropdown.innerHTML = '<div class="account-autocomplete-header">' +
                     '<span class="account-autocomplete-header-title">' + getAccountDropdownTitle(searchType, trans) + '</span>' +
                     '<button type="button" class="account-autocomplete-close-btn" data-action="close">' + trans.close + ' ✕</button>' +
-                    '</div>' + noResultHtml;
+                    '</div>' + renderPrefixHint(pagination, trans) + noResultHtml;
                 positionDropdown(input, dropdown);
                 showDropdown(input, dropdown);
                 // Keep focus on the original input field
@@ -1288,6 +1299,7 @@
         html += '<span class="account-autocomplete-header-title">' + getAccountDropdownTitle(searchType, trans) + '</span>';
         html += '<button type="button" class="account-autocomplete-close-btn" data-action="close">' + trans.close + ' ✕</button>';
         html += '</div>';
+        html += renderPrefixHint(pagination, trans);
 
         html += '<div class="account-autocomplete-results">';
         html += '<table class="account-autocomplete-table">';

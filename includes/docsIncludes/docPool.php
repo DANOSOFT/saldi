@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -226,6 +226,7 @@
 // 20261110 CL/SZ SST-949 A row or card edit refused by the save shows the server's reason (<pool-save-problem>) instead of only "Status: 422".
 //                A refused account says which account (pool.account_not_usable); an unchanged stored one no longer refuses the save (poolMetadataSave()).
 // 20261113 CL/LH SST-949 The refused save's message is read with findtekst_utf8(), so æøå survive json_encode() on a LATIN9 regnskab.
+// 20261203 CL/MMR SD-890 The account lookup gets the text prefixSearchHint (account.lookup.prefix_hint) for a one- or two-character debitor/kreditor search, which only matches the start of the account number and name.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -6321,7 +6322,8 @@ HTML;
 		previous: "' . findtekst('2598|Forrige', $langId) . '",
 		next: "' . findtekst('1200|Næste', $langId) . '",
 		today: "' . findtekst('2773|I dag', $langId) . '",
-		week: "' . findtekst('2669|Uge', $langId) . '"
+		week: "' . findtekst('2669|Uge', $langId) . '",
+		prefixSearchHint: ' . jsString(array(findtekst('account.lookup.prefix_hint|Søger kun på begyndelsen af kontonr. og navn. Skriv mindst %s tegn for at søge i hele navnet.', $langId))) . '
 	};
 	
 	document.addEventListener("DOMContentLoaded", function() {

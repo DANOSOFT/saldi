@@ -198,6 +198,16 @@
     font-style: italic;
 }
 
+/* SD-890 Under the header after a one- or two-character debitor/kreditor search: only the start was searched */
+.account-autocomplete-hint {
+    padding: 6px 12px;
+    background-color: #f0f4f8;
+    border-bottom: 1px solid #ddd;
+    color: #444;
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
 /* Pagination footer */
 .account-autocomplete-footer {
     display: flex;
