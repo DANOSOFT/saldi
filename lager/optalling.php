@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-11-17 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-03 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,7 @@
 // 20261112 CL/MMR SST-1014 An item with variants is refused however it is opened (form, link, padded number or barcode) through countItemLookup() in optallingIncludes/countItem.php, because recounting it removed the other variants' lagerstatus rows.
 // 20261113 CL/MMR SST-1014 The refusal message is encoded with jsString(), so an item number with an apostrophe no longer breaks the dialog.
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
+// 20261203 CL/MMR SST-1068 The red X, the list of uncounted items (and its item link) and the final posting now only touch the selected warehouse, so counts on other warehouses are no longer deleted, hidden or marked as posted.
 
 @session_start();
 $s_id = session_id();
@@ -113,7 +114,8 @@ $vis_ej_optalt = if_isset($_GET['vis_ej_optalt']);
 $vis_ej_exist = if_isset($_GET['vis_ej_exist']);
 
 if ($slet && $vare_id && $varenr) {
-	db_modify("delete from regulering where vare_id='$vare_id' and bogfort='0'", __FILE__ . " linje " . __LINE__);
+	$qtxt = "delete from regulering where vare_id='" . (int)$vare_id . "' and bogfort='0' and lager='" . (int)$lager . "'"; # 20261203
+	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	#	print "<BODY onLoad=\"javascript:alert('Varenr: $varenr er slettet fra optællingslisten')\">\n";
 	$vare_id = 0;
 } elseif ($nulstil) { #20130109
@@ -595,7 +597,7 @@ function vis_ej_optalt($lager)
 
 	$optalt = array();
 	$x = 0;
-	$q = db_select("select vare_id from regulering where bogfort='0'", __FILE__ . " linje " . __LINE__);
+	$q = db_select("select vare_id from regulering where bogfort='0' and lager='" . (int)$lager . "'", __FILE__ . " linje " . __LINE__); # 20261203
 	while ($r = db_fetch_array($q)) {
 		$x++;
 		$optalt[$x] = $r['vare_id'];
@@ -623,7 +625,7 @@ function vis_ej_optalt($lager)
 				$kostsum = $beholdning * $r['kostpris'];
 				$lagervalue += $kostsum;
 				($baggrund == $bgcolor) ? $baggrund = $bgcolor2 : $baggrund = $bgcolor;
-				print "<tr bgcolor=\"$baggrund\"><td title=\"Klik her for at opt&aelig;lle denne vare.\"><b><a href=\"optalling.php?varenr=$r[varenr]&dato=$dato\">$r[varenr]</a></b></td><td><b>$r[beskrivelse]</b></td><td align=\"right\"><b>" . dkdecimal($beholdning, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($r['kostpris'], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
+				print "<tr bgcolor=\"$baggrund\"><td title=\"Klik her for at opt&aelig;lle denne vare.\"><b><a href=\"optalling.php?varenr=$r[varenr]&dato=$dato&lager=" . (int)$lager . "\">$r[varenr]</a></b></td><td><b>$r[beskrivelse]</b></td><td align=\"right\"><b>" . dkdecimal($beholdning, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($r['kostpris'], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
 			}
 		}
 	} else { #20140625
@@ -814,7 +816,7 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 													 $b=0;
 													}else list($a,$b)=explode(".",$id);
 						*/
-						$qtxt = "update regulering set bogfort = '1' where bogfort = '0' and vare_id = '$vare_id[$v]' and variant_id='$variant_id[$v]'";
+						$qtxt = "update regulering set bogfort = '1' where bogfort = '0' and vare_id = '$vare_id[$v]' and variant_id='$variant_id[$v]' and lager='" . (int)$lager . "'"; # 20261203
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						#							} else {
 					}
