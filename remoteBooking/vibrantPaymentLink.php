@@ -15,8 +15,8 @@
 // 20261202 CL/MMR SST-841 Codex round 34: the binding is booking_bind_payment_link(); a binding that cannot be written answers "No payment link".
 // 20261203 CL/MMR SST-913: the amount is booking_payment_amount(), which invoicing compares the invoice with.
 //                 No link for an order whose invoice would post an øre difference while the account has no øre-difference account, as it could be paid but not invoiced.
-//                 The amount is stored with the binding (payment_amount), and invoicing compares the invoice with it.
-//                 No link for an order that is no longer in DKK (booking_currency_error()).
+// 20261203 CL/MMR SST-913 Codex round 10: the amount is stored with the binding (payment_amount), and invoicing compares the invoice with it.
+// 20261203 CL/MMR SST-913 Codex round 12: no link for an order that is no longer in DKK (booking_currency_error()).
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");

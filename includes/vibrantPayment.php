@@ -50,9 +50,10 @@
 //                 booking_bind_payment_link() binds the link through booking_query_quiet(), so a failed write answers "No payment link" in JSON.
 // 20261203 CL/MMR SST-913: booking_payment_amount() is the link's amount; booking_invoice_matches_payment() posts an invoice only for that amount.
 //                 booking_needs_rounding_posting() and booking_rounding_account_ready() keep a link from an order that could be paid but not invoiced.
-//                 The link's amount is stored with the binding (rentalperiod.payment_amount), and invoicing compares with it, not with the order header.
-//                 rental_payment_ready() also needs payment_amount. An order no longer in DKK (the booking's and the link's currency) is not invoiced automatically.
-//                 booking_currency_error() is that rule, also for the payment link: no link for an order that is no longer in DKK.
+// 20261203 CL/MMR SST-913 Codex round 10: the link's amount is stored with the binding (rentalperiod.payment_amount), and invoicing compares with it, not with the order header.
+//                 rental_payment_ready() also needs payment_amount.
+// 20261203 CL/MMR SST-913 Codex round 11: an order no longer in DKK (the booking's and the link's currency) is not invoiced automatically.
+// 20261203 CL/MMR SST-913 Codex round 12: booking_currency_error() is that currency rule, also for the payment link: no link for an order that is no longer in DKK.
 //
 
 if (!function_exists('booking_query_quiet')) {

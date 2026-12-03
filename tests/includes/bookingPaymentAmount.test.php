@@ -15,7 +15,8 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261203 CL/MMR Created (SST-913, Codex round 9).
  * 20261203 CL/MMR Codex round 10: the paid amount is the one stored with the payment binding; an order changed after the link is not invoiced.
- * 20261203 CL/MMR Codex round 11: an order switched from DKK to another currency is not invoiced, and gets no payment link (booking_currency_error()).
+ * 20261203 CL/MMR Codex round 11: an order switched from DKK to another currency is not invoiced.
+ * 20261203 CL/MMR Codex round 12: booking_currency_error(): an order not in DKK gets no payment link either.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase

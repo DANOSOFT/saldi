@@ -42,8 +42,8 @@
 //                 The amount sent to Vibrant is then the invoiced amount.
 // 20261203 CL/MMR SST-913: fakturer_ordre() posts the invoice only when it comes to the amount paid through the payment link (booking_invoice_matches_payment()).
 //                 Otherwise the order stays open in Saldi for manual invoicing, and the booking answers invoice_failed.
-//                 CreateOrder() takes the VAT rate from the booked item (rentalitems.product_id), not from the request's sku (Lui's pre-check on PR #971).
-//                 The paid amount is the one stored with the payment binding, so an order changed after the link was made is not invoiced automatically.
+// 20261203 CL/MMR SST-913 (Lui's pre-check on PR #971): CreateOrder() takes the VAT rate from the booked item (rentalitems.product_id), not from the request's sku.
+// 20261203 CL/MMR SST-913 Codex round 10: the paid amount is the one stored with the payment binding, so an order changed after the link was made is not invoiced automatically.
 
 $header = "nix";
 $bg = "nix";
