@@ -4,6 +4,7 @@
 //                 It needs no database, so it also runs in CI.
 // 20261203 CL/MMR MB-162 The Ekspedient URL skift_bruger=2 runs the page's real GET block and writes nothing (no update of online).
 //                 It only opens the dialog with that user preselected; skift_bruger=1 and a malformed brugernavn behave the same.
+// 20261203 CL/MMR MB-162 runCase() fails the test when the runner exits with a nonzero code, also when it printed valid JSON.
 
 declare(strict_types=1);
 
@@ -37,7 +38,9 @@ final class PosUserSwitchDialogTest extends TestCase
         $errors = (string)stream_get_contents($pipes[2]);
         fclose($pipes[1]);
         fclose($pipes[2]);
-        proc_close($process);
+        $exit = proc_close($process);
+        // the runner prints its JSON from a shutdown callback, so a failing child can still print valid output
+        self::assertSame(0, $exit, "runner exit code $exit; output: $output $errors");
         $lines = array_values(array_filter(explode("\n", trim($output))));
         $result = $lines ? json_decode((string)end($lines), true) : null;
         self::assertIsArray($result, "runner output: $output $errors");
