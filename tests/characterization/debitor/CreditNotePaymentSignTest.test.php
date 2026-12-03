@@ -12,6 +12,8 @@
 // 20261117 CL/MMR SST-1018 Created.
 // 20261130 CL/MMR SST-1018 The sum check runs the real afrund() from includes/std_func.php in its own process, with the 0,00495 boundary.
 //                 The Kred check needs both fields turned, and the account-card fallback is checked to turn its copied fields too (CodeRabbit).
+// 20261203 CL/MMR SST-1018 The account-card fallback is checked to leave a credit note's turned payments alone (Saul).
+//                 Its copy of Ekstrafelt 2 and 4 is lifted from debitor/ordre.php and run for a credit note and another order, with equal and different labels.
 
 declare(strict_types=1);
 
@@ -24,6 +26,7 @@ final class CreditNotePaymentSignTest extends TestCase
     private const HELPER = __DIR__ . '/../../../debitor/orderIncludes/orderPayment.php';
     private const ORDRE = __DIR__ . '/../../../debitor/ordre.php';
     private const STD_FUNC = __DIR__ . '/../../../includes/std_func.php';
+    private const FALLBACK_GUARD = "if (!(\$creditNotePaymentsTurned ?? false)) {";
 
     public static function setUpBeforeClass(): void
     {
@@ -103,19 +106,59 @@ final class CreditNotePaymentSignTest extends TestCase
         self::assertStringNotContainsString('$felt_4 *= -1;', $src);
     }
 
-    public function testTheAccountCardFallbackTurnsThePaymentFieldsItCopies(): void
+    public function testTheAccountCardFallbackLeavesTheCreditNotesPaymentsAlone(): void
     {
         $src = (string)file_get_contents(self::ORDRE);
         $fallback = self::pos($src, 'if ($kontonr && !$firmanavn) {');
-        $copied = self::pos($src, "? \$felt_4 = db_escape_string(\$row['felt_4']) : \$felt_4 = '';");
-        $turn = self::pos($src, "if (\$creditNotePaymentsTurned ?? false) {");
-        $both = self::pos($src, "\$felt_2 = credit_note_payment_amount(\$felt_2);\n\t\t\t\t\$felt_4 = credit_note_payment_amount(\$felt_4);\n\t\t\t}");
+        $guard = self::pos($src, self::FALLBACK_GUARD);
         $insert = self::pos($src, '# Opretter ny ordre fra konto id');
 
-        self::assertLessThan($copied, $fallback, 'the card copies felt_4 in the fallback');
-        self::assertLessThan($turn, $copied, 'the copied payment fields are turned after they are copied');
-        self::assertLessThan($both, $turn, 'both copied payment fields are turned');
-        self::assertLessThan($insert, $both, 'the copied payment fields are turned before the credit note is inserted');
+        self::assertLessThan($guard, $fallback, 'the guard is in the account-card fallback');
+        self::assertLessThan($insert, $guard, 'the guard is before the credit note is inserted');
+        self::assertSame(2, substr_count($src, '$felt_2 = credit_note_payment_amount($felt_2);'), 'turned in the Kred setup and the late Kopi/Kred block only');
+        self::assertSame(2, substr_count($src, '$felt_4 = credit_note_payment_amount($felt_4);'), 'turned in the Kred setup and the late Kopi/Kred block only');
+    }
+
+    /**
+     * The account-card fallback's copy of Ekstrafelt 2 and 4, lifted from debitor/ordre.php and run with the card's
+     * values: a credit note keeps its turned payments, any other order gets the card's fields as before.
+     *
+     * @return array<string, array{bool, bool, mixed, mixed}> credit note, labels equal, expected felt_2, expected felt_4
+     */
+    public static function accountCardFallbacks(): array
+    {
+        return [
+            'credit note, labels equal'       => [true, true, -699.0, -1000.0],
+            'credit note, labels differ'      => [true, false, -699.0, -1000.0],
+            'not a credit note, labels equal'  => [false, true, '250', 'Kontant'],
+            'not a credit note, labels differ' => [false, false, '', ''],
+        ];
+    }
+
+    #[DataProvider('accountCardFallbacks')]
+    #[RunInSeparateProcess]
+    public function testTheAccountCardFallbackKeepsTheCreditNotesTurnedPayments(bool $creditNote, bool $labelsEqual, mixed $felt2, mixed $felt4): void
+    {
+        $src = (string)file_get_contents(self::ORDRE);
+        $start = self::pos($src, self::FALLBACK_GUARD);
+        $block = substr($src, $start, (int)strpos($src, "\n\t\t\t}\n", $start) + 5 - $start);
+        self::assertStringContainsString("\$felt_2 = db_escape_string(\$row['felt_2'])", $block);
+        self::assertStringContainsString("\$felt_4 = db_escape_string(\$row['felt_4'])", $block);
+
+        $GLOBALS['sst1018LabelsEqual'] = $labelsEqual;
+        eval('function findtekst($tekst, $sprog) { return $GLOBALS["sst1018LabelsEqual"] ? "Betaling" : (string)$tekst; }');
+        eval('function db_escape_string($text) { return $text; }');
+        $sprog_id = 1;
+        $row = ['felt_2' => '250', 'felt_4' => 'Kontant'];
+        $felt_2 = -699.0;
+        $felt_4 = -1000.0;
+        if ($creditNote) {
+            $creditNotePaymentsTurned = true;
+        }
+        eval($block);
+
+        self::assertSame($felt2, $felt_2);
+        self::assertSame($felt4, $felt_4);
     }
 
     /** Position of the one occurrence of $needle in debitor/ordre.php. */
