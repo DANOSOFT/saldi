@@ -184,7 +184,7 @@
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
 // 20261203 CL/MMR SST-913: the fixed-margin cost check in opret_ordrelinje() keeps comparing the item's own sales price, also when SST-959 prices the line at a variant's price.
 // 20261203 CL/MMR SST-913: history for the change of 20261030: the surrounding block in opret_ordrelinje() got braces on its multi-line if/else statements (no behaviour change).
-// 20261203 CL/MMR SST-913: history for the change of 20261030: opret_ordrelinje() compares the item's own sales price ($productPrice) for the fixed-margin cost, not a reused query row (undefined salgspris warning).
+// 20261203 CL/MMR SST-913: history for the change of 20261030: opret_ordrelinje() compares the item's own sales price for the fixed-margin cost, not a reused query row (undefined salgspris warning).
 // 20261203 CL/MMR SST-913 Codex round 16: opret_ordrelinje() takes an optional last argument $vatRate, the order's VAT rate; without it the global $momssats is used as before.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
