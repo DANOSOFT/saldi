@@ -29,6 +29,7 @@
 //
 // 20261026 Sawaneh SD-737: created (WP02-2).
 // 20261112 CL/SS SD-804: store.recover hourly for each shop with store orders.
+// 20261113 CL/MJ SD-760: barrier.sweep every 5 minutes for a shop with orders or stock publishing on.
 // 20261125 CL/SS SD-834: credit.scan every five minutes for each shop with orders (K48: the credit note shows within five minutes).
 
 require_once __DIR__ . '/queue.php';
@@ -41,6 +42,7 @@ const SHOPIFY_SCHEDULE_ZONE = 'Europe/Copenhagen';
  */
 const SHOPIFY_SCHEDULE_SLOTS = array(
 	'price.window' => array('every' => 15, 'flows' => array('prices')),
+	'barrier.sweep' => array('every' => 5, 'flows' => array('orders', 'stock_publish')),
 	'monitor.counterpart' => array('every' => 15, 'flows' => array('orders')),
 	'credit.scan' => array('every' => 5, 'flows' => array('orders')),
 	'webhook.health' => array('every' => 60, 'flows' => array('orders', 'customers')),
