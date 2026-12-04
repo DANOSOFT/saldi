@@ -1,0 +1,469 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BilagFileHandlingFixture {
+
+	/** Thrown where the page ends the request (exit), so the test can go on. */
+	final class Finished extends \RuntimeException {}
+
+	/** What the page functions did that the test checks afterwards. */
+	final class State
+	{
+		/** @var string[] Every command line the page handed to system()/exec()/shell_exec()/passthru(). */
+		public static array $shell = array();
+		/** @var array<int, string[]> Every argument vector handed to bilagRunProgram(). */
+		public static array $programs = array();
+		/** @var string[] Every write query. */
+		public static array $writes = array();
+		/** grupper.box6 for art='bilag': 'on' = vouchers kept by Saldi, '' = the customer's own FTP. */
+		public static string $box6 = 'on';
+	}
+
+	// Shell calls are recorded, never run.
+	function system($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return ''; }
+	function exec($command, &$output = null, &$code = null) { State::$shell[] = (string) $command; $output = array(); $code = 0; return ''; }
+	function shell_exec($command) { State::$shell[] = (string) $command; return ''; }
+	function passthru($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return null; }
+	// Image tools are recorded, never run.
+	function bilagRunProgram(array $argv) { State::$programs[] = $argv; return 0; }
+
+	function db_select($sql, $where) { return (string) $sql; }
+	function db_fetch_array($sql)
+	{
+		if (strpos((string) $sql, "from grupper where art='bilag'") !== false) {
+			return array('box1' => 'ftp.example.invalid', 'box2' => 'ftpuser', 'box3' => 'ftpsecret', 'box4' => 'kassebilag', 'box5' => 'dokumenter', 'box6' => State::$box6, 'box7' => '');
+		}
+		if (strpos((string) $sql, 'max(bilag)') !== false) return array('bilag' => 0);
+		if (strpos((string) $sql, 'select bogfort') !== false) return array('bogfort' => '-');
+		if (strpos((string) $sql, 'select dokument') !== false) return array('dokument' => '');
+		if (strpos((string) $sql, 'select id from kassekladde') !== false) return array('id' => 3);
+		return array('bilag' => 0, 'transdate' => '2026-12-04', 'beskrivelse' => '', 'd_type' => 'F', 'debet' => 0, 'k_type' => 'F', 'kredit' => 0, 'faktura' => '', 'amount' => 0, 'kladde_id' => 9);
+	}
+	function db_modify($sql, $where) { State::$writes[] = (string) $sql; return true; }
+	function db_escape_string($value) { return str_replace("'", "''", (string) $value); }
+	function findtekst($key, $language) { return 'tekst ' . $key; }
+	function dkdato($date) { return (string) $date; }
+	function usdate($date) { return (string) $date; }
+	function dkdecimal($value) { return (string) $value; }
+	function usdecimal($value) { return (string) $value; }
+	function alert($text) {}
+	function tekstboks($text) { return ''; }
+
+	/**
+	 * Loads the named functions of includes/bilag.php into this namespace, with exit turned into Finished.
+	 *
+	 * @param string $file The page file.
+	 * @param string[] $names The functions to load.
+	 * @return void
+	 */
+	function load(string $file, array $names): void
+	{
+		$tokens = token_get_all((string) file_get_contents($file));
+		$count = count($tokens);
+		for ($i = 0; $i < $count; $i++) {
+			if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_FUNCTION) continue;
+			$j = $i + 1;
+			while ($j < $count && is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE) $j++;
+			if (!is_array($tokens[$j]) || $tokens[$j][0] !== T_STRING || !in_array($tokens[$j][1], $names, true)) continue;
+			$source = '';
+			$depth = 0;
+			$opened = false;
+			for ($k = $i; $k < $count; $k++) {
+				$text = is_array($tokens[$k]) ? $tokens[$k][1] : $tokens[$k];
+				if (is_array($tokens[$k]) && $tokens[$k][0] === T_EXIT) $text = 'throw new Finished()';
+				$source .= $text;
+				if ($text === '{' || (is_array($tokens[$k]) && in_array($tokens[$k][0], array(T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES), true))) {
+					$depth++;
+					$opened = true;
+				} elseif ($text === '}') {
+					$depth--;
+					if ($opened && $depth === 0) break;
+				}
+			}
+			eval('namespace ' . __NAMESPACE__ . '; ' . $source);
+			$i = $k;
+		}
+	}
+}
+
+namespace {
+
+	use BilagFileHandlingFixture\Finished;
+	use BilagFileHandlingFixture\State;
+	use PHPUnit\Framework\Attributes\DataProvider;
+	use PHPUnit\Framework\TestCase;
+
+	require_once __DIR__ . '/../../includes/std_func.php';
+	if (is_file(__DIR__ . '/../../includes/bilagFileFunc.php')) {
+		require_once __DIR__ . '/../../includes/bilagFileFunc.php';
+	}
+
+	/**
+	 * SST-1080: the old voucher pool page (includes/bilag.php, «Kassebilag») handles the pool folder with PHP
+	 * file functions only. Its functions run here against a synthetic folder tree in a temp folder, with every
+	 * shell call recorded instead of run: a file name from the request never reaches a command line, «Slet»
+	 * only removes a file of this regnskab's pool (and its .desc), and the other pool actions work as before.
+	 *
+	 * History:
+	 * 20261204 CL/MMR Created (SST-1080).
+	 */
+	final class bilagFileHandling extends TestCase
+	{
+		private const DB = 'bilagtest';
+
+		private static bool $loaded = false;
+		private string $root = '';
+		private string $cwd = '';
+		/** @var array<string, mixed> */
+		private array $savedGlobals = array();
+
+		public static function setUpBeforeClass(): void
+		{
+			if (!self::$loaded) {
+				\BilagFileHandlingFixture\load(__DIR__ . '/../../includes/bilag.php', array('upload', 'upload_bilag', 'vis_bilag', 'gennemse'));
+				self::$loaded = true;
+			}
+		}
+
+		protected function setUp(): void
+		{
+			State::$shell = State::$programs = State::$writes = array();
+			State::$box6 = 'on';
+			$this->root = sys_get_temp_dir() . '/bilagFileHandling_' . bin2hex(random_bytes(4));
+			foreach (array('includes', 'documents/' . self::DB . '/pulje', 'documents/naboregnskab/pulje', 'temp/' . self::DB, 'outside') as $dir) {
+				mkdir($this->root . '/' . $dir, 0777, true);
+			}
+			file_put_contents($this->root . '/outside/keep.txt', 'not part of any pool');
+			file_put_contents($this->root . '/documents/naboregnskab/pulje/nabo.pdf', '%PDF-1.4 other regnskab');
+			$this->cwd = (string) getcwd();
+			chdir($this->root . '/includes');
+			foreach (array('db', 'exec_path', 'bruger_id', 'sprog_id', 'charset') as $name) {
+				$this->savedGlobals[$name] = $GLOBALS[$name] ?? null;
+			}
+			$GLOBALS['db'] = self::DB;
+			$GLOBALS['exec_path'] = '/usr/bin';
+			$GLOBALS['bruger_id'] = 1;
+			$GLOBALS['sprog_id'] = 1;
+			$GLOBALS['charset'] = 'UTF-8';
+			$_GET = $_POST = $_SESSION = array();
+			$_SESSION['csrf_token'] = 'synthetic-token';
+			$_SERVER['SERVER_NAME'] = 'localhost';
+			$_SERVER['PHP_SELF'] = '/saldi/includes/bilag.php';
+			$_SERVER['HTTPS'] = '';
+		}
+
+		protected function tearDown(): void
+		{
+			chdir($this->cwd);
+			foreach ($this->savedGlobals as $name => $value) {
+				$GLOBALS[$name] = $value;
+			}
+			$_GET = $_POST = $_SESSION = array();
+			if ($this->root === '' || !is_dir($this->root)) return;
+			$items = new RecursiveIteratorIterator(
+				new RecursiveDirectoryIterator($this->root, FilesystemIterator::SKIP_DOTS),
+				RecursiveIteratorIterator::CHILD_FIRST
+			);
+			foreach ($items as $item) {
+				($item->isDir() && !$item->isLink()) ? rmdir($item->getPathname()) : unlink($item->getPathname());
+			}
+			rmdir($this->root);
+		}
+
+		private function pool(string $name = ''): string
+		{
+			return $this->root . '/documents/' . self::DB . '/pulje' . ($name !== '' ? '/' . $name : '');
+		}
+
+		/** Runs a page function until it ends the request, and returns what it printed. */
+		private function runPage(callable $call): string
+		{
+			ob_start();
+			try {
+				$call();
+			} catch (Finished $e) {
+			} finally {
+				$output = (string) ob_get_clean();
+			}
+			return $output;
+		}
+
+		private function browse(string $puljefil = ''): string
+		{
+			return $this->runPage(function () use ($puljefil) {
+				\BilagFileHandlingFixture\gennemse(9, 'kassekladde', 0, '', '', '', $puljefil, 'documents');
+			});
+		}
+
+		private function assertNoShell(): void
+		{
+			$this->assertSame(array(), State::$shell, 'no command line is built: ' . implode(' | ', State::$shell));
+		}
+
+		private function assertOutsideUntouched(): void
+		{
+			$this->assertFileExists($this->root . '/outside/keep.txt');
+			$this->assertFileExists($this->root . '/documents/naboregnskab/pulje/nabo.pdf');
+		}
+
+		public function testSletRemovesThePoolFileAndItsDesc(): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('faktura_1.desc'), "bilag: 4\n");
+			file_put_contents($this->pool('faktura_2.pdf'), '%PDF-1.4');
+			$_POST = array('unlink' => 'Slet', 'puljefil' => 'faktura_1.pdf', 'unlinkFile' => '../documents/' . self::DB . '/pulje/faktura_1.pdf', 'descfil' => '../documents/' . self::DB . '/pulje/faktura_1..desc', 'csrf_token' => 'synthetic-token');
+			$this->browse('faktura_1.pdf');
+			$this->assertNoShell();
+			$this->assertFileDoesNotExist($this->pool('faktura_1.pdf'));
+			$this->assertFileDoesNotExist($this->pool('faktura_1.desc'));
+			$this->assertFileExists($this->pool('faktura_2.pdf'));
+		}
+
+		/** @return array<string, array{array<string, string>}> */
+		public static function sletOutsideThePool(): array
+		{
+			return array(
+				'relative path in every field' => array(array('puljefil' => '../outside/keep.txt', 'unlinkFile' => '../outside/keep.txt', 'descfil' => '../../outside/keep.txt')),
+				'other regnskab' => array(array('puljefil' => '../naboregnskab/pulje/nabo.pdf', 'unlinkFile' => '../documents/naboregnskab/pulje/nabo.pdf', 'descfil' => '../../naboregnskab/pulje/nabo.pdf')),
+				'absolute path, no puljefil' => array(array('unlinkFile' => '{root}/outside/keep.txt')),
+			);
+		}
+
+		/**
+		 * @param array<string, string> $fields
+		 */
+		#[DataProvider('sletOutsideThePool')]
+		public function testSletOnlyReachesThisRegnskabsPool(array $fields): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4');
+			foreach ($fields as $key => $value) {
+				$fields[$key] = str_replace('{root}', $this->root, $value);
+			}
+			$_POST = array('unlink' => 'Slet', 'csrf_token' => 'synthetic-token') + $fields;
+			$this->browse();
+			$this->assertNoShell();
+			$this->assertOutsideUntouched();
+			$this->assertFileExists($this->pool('faktura_1.pdf'));
+		}
+
+		public function testGennemseCopiesTheChosenFileWithoutAShell(): void
+		{
+			file_put_contents($this->pool("kunde's_faktura;2.pdf"), '%PDF-1.4');
+			$output = $this->browse("kunde's_faktura;2.pdf");
+			$this->assertNoShell();
+			$this->assertFileExists($this->root . '/temp/' . self::DB . "/pulje/kunde's_faktura;2.pdf");
+			$this->assertStringContainsString('name="csrf_token" value="synthetic-token"', $output);
+		}
+
+		public function testGennemseRefusesAPuljefilOutsideThePool(): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4');
+			$this->browse('../../../outside/keep.txt');
+			$this->assertNoShell();
+			$this->assertOutsideUntouched();
+			$this->assertFileDoesNotExist($this->root . '/temp/' . self::DB . '/pulje/keep.txt');
+		}
+
+		public function testGennemseRenamesFileNamesWithoutAShell(): void
+		{
+			file_put_contents($this->pool('kvittering æ (1).pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('scan'), '%PDF-1.4');
+			$this->browse('scan');
+			$this->assertNoShell();
+			$this->assertFileExists($this->pool('scan.pdf'));
+			$this->assertFileExists($this->pool('kvittering_æ_(1).pdf'));
+			$this->browse('kvittering_æ_(1).pdf');
+			$this->assertNoShell();
+			$this->assertFileExists($this->pool('kvittering_ae__1_.pdf'));
+		}
+
+		public function testGennemseConvertsImagesWithArgumentsNotACommandLine(): void
+		{
+			file_put_contents($this->pool("foto 'a'.jpg"), 'jpeg bytes');
+			$this->browse("foto_'a'.jpg");
+			$this->assertNoShell();
+			$this->assertSame(array(array('/usr/bin/convert', '../documents/' . self::DB . "/pulje/foto_'a'.jpg", '../documents/' . self::DB . "/pulje/foto_'a'.pdf")), State::$programs);
+		}
+
+		public function testRetFilnavnRenamesInsideThePool(): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4');
+			$_POST = array('rename' => 'Ret filnavn', 'newFileName' => 'Leverandør faktura', 'puljefil' => 'faktura_1.pdf', 'csrf_token' => 'synthetic-token');
+			$this->browse('faktura_1.pdf');
+			$this->assertNoShell();
+			$this->assertFileExists($this->pool('Leverandoer_faktura.pdf'));
+		}
+
+		public function testVisBilagCopiesTheVoucherWithoutAShell(): void
+		{
+			mkdir($this->root . '/documents/' . self::DB . '/dokumenter/debitor_5', 0777, true);
+			file_put_contents($this->root . '/documents/' . self::DB . '/dokumenter/debitor_5/doc_7', '%PDF-1.4');
+			$this->runPage(function () {
+				\BilagFileHandlingFixture\vis_bilag(5, 'historik', 7, '', "kunde's faktura.pdf", 'documents');
+			});
+			$this->assertNoShell();
+			$this->assertFileExists($this->root . '/temp/' . self::DB . "/kunde's faktura.pdf");
+		}
+
+		/** @return array<string, array{string, string}> */
+		public static function visBilagNames(): array
+		{
+			return array(
+				'quote, own storage' => array('on', 'faktura"2.pdf'),
+				'dollar, own storage' => array('on', 'faktura$2.pdf'),
+				'backtick, own storage' => array('on', 'faktura`2.pdf'),
+				'quote, external FTP' => array('', 'faktura"2.pdf'),
+				'dollar, external FTP' => array('', 'faktura$2.pdf'),
+				'backtick, external FTP' => array('', 'faktura`2.pdf'),
+			);
+		}
+
+		#[DataProvider('visBilagNames')]
+		public function testVisBilagKeepsSpecialNamesOffACommandLine(string $box6, string $filnavn): void
+		{
+			State::$box6 = $box6;
+			mkdir($this->root . '/documents/' . self::DB . '/dokumenter/debitor_5', 0777, true);
+			file_put_contents($this->root . '/documents/' . self::DB . '/dokumenter/debitor_5/doc_7', '%PDF-1.4');
+			$this->runPage(function () use ($filnavn) {
+				\BilagFileHandlingFixture\vis_bilag(5, 'historik', 7, '', $filnavn, 'documents');
+			});
+			foreach (State::$shell as $command) {
+				$this->assertStringNotContainsString($filnavn, $command);
+			}
+			$this->assertFileDoesNotExist($this->root . '/temp/' . self::DB . '/' . $filnavn);
+			if ($box6 === 'on') {
+				$this->assertNoShell();
+				$this->assertFileExists($this->root . '/temp/' . self::DB . '/faktura_2.pdf');
+			}
+		}
+
+		public function testIndsaetFromThePoolCopiesTheFileAndRemovesItsDesc(): void
+		{
+			file_put_contents($this->pool('faktura_2.pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('faktura_2.desc'), "bilag: 4\n");
+			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'faktura_2.pdf', 'bilag' => '4', 'dato' => '04-12-2026', 'debet' => '1000', 'kredit' => '2000', 'csrf_token' => 'synthetic-token');
+			$this->runPage(function () {
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents');
+			});
+			$this->assertNoShell();
+			$copies = glob($this->root . '/documents/' . self::DB . '/bilag/kladde_9/bilag_3_*') ?: array();
+			$this->assertCount(1, $copies);
+			$this->assertSame('%PDF-1.4', file_get_contents($copies[0]));
+			$this->assertFileDoesNotExist($this->pool('faktura_2.desc'));
+		}
+
+		public function testIndsaetRefusesAPuljefilOutsideThePool(): void
+		{
+			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => '../../outside/keep.txt', 'csrf_token' => 'synthetic-token');
+			$this->runPage(function () {
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents');
+			});
+			$this->assertNoShell();
+			$this->assertOutsideUntouched();
+			$this->assertSame(array(), glob($this->root . '/documents/' . self::DB . '/bilag/kladde_9/*') ?: array());
+			$this->assertSame(array(), State::$writes);
+		}
+
+		public function testUploadFormsCarryTheCsrfToken(): void
+		{
+			$output = $this->runPage(function () {
+				\BilagFileHandlingFixture\upload(9, 'kassekladde', 3, '4', '', 'documents');
+			});
+			$this->assertSame(2, substr_count($output, 'name="csrf_token" value="synthetic-token"'));
+		}
+
+		public function testPageChecksTheCsrfTokenBeforeAnyAction(): void
+		{
+			$source = (string) file_get_contents(__DIR__ . '/../../includes/bilag.php');
+			$check = strpos($source, 'perm_require_post_csrf(false)');
+			$this->assertNotFalse($check, 'the page checks the token of every POST');
+			foreach (array("isset(\$_POST['indsaet_bilag'])", "\$funktion=='gennemse'", 'move_uploaded_file(') as $action) {
+				$at = strpos($source, $action);
+				$this->assertNotFalse($at, $action);
+				$this->assertLessThan($at, $check, $action . ' comes after the check');
+			}
+		}
+
+		/** @return array<string, array{array<string, string>, array<string, string>, string}> */
+		public static function permissionRequests(): array
+		{
+			return array(
+				'Historik: view a voucher' => array(array('kilde' => 'historik', 'kilde_id' => '5', 'filnavn' => 'a.pdf'), array(), 'debitor.konti|kreditor.konti'),
+				'Historik: attach a file' => array(array(), array('kilde' => 'historik', 'kilde_id' => '5'), 'debitor.konti|kreditor.konti'),
+				'kassekladde' => array(array('kilde' => 'kassekladde', 'kilde_id' => '9'), array(), 'finans.kassekladde'),
+				'ordrer' => array(array('kilde' => 'ordrer', 'kilde_id' => '9'), array(), 'debitor.ordre|kreditor.ordre'),
+				'pool via GET, other kilde' => array(array('funktion' => 'gennemse', 'kilde' => 'historik', 'kilde_id' => '5'), array(), 'finans.kassekladde'),
+				'pool button' => array(array('kilde' => 'historik'), array('pulje' => 'Gennemse', 'kilde' => 'historik', 'kilde_id' => '5'), 'finans.kassekladde'),
+				'insert from the pool' => array(array(), array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'a.pdf', 'kilde' => 'historik', 'kilde_id' => '5'), 'finans.kassekladde'),
+				'Slet in the pool' => array(array(), array('unlink' => 'Slet', 'kilde' => 'historik', 'kilde_id' => '5'), 'finans.kassekladde'),
+			);
+		}
+
+		/**
+		 * @param array<string, string> $get
+		 * @param array<string, string> $post
+		 */
+		#[DataProvider('permissionRequests')]
+		public function testPoolActionsNeedTheCashJournalRight(array $get, array $post, string $key): void
+		{
+			$this->assertTrue(function_exists('bilagPermissionKey'), 'includes/bilagFileFunc.php defines bilagPermissionKey()');
+			$this->assertSame($key, bilagPermissionKey($get, $post));
+		}
+
+		/** @return array<string, array{mixed, string}> */
+		public static function fileNames(): array
+		{
+			return array(
+				'plain' => array('faktura_1.pdf', 'faktura_1.pdf'),
+				'spaces and quote' => array(" kunde's bilag.pdf ", "kunde's bilag.pdf"),
+				'empty' => array('', ''),
+				'dot' => array('.', ''),
+				'dot dot' => array('..', ''),
+				'relative path' => array('../a.pdf', ''),
+				'absolute path' => array('/etc/hosts', ''),
+				'backslash' => array('a\\b.pdf', ''),
+				'newline' => array("a\nb.pdf", ''),
+				'nul' => array("a\0b.pdf", ''),
+				'array' => array(array('a.pdf'), ''),
+				'null' => array(null, ''),
+			);
+		}
+
+		#[DataProvider('fileNames')]
+		public function testBilagFileNameAcceptsOnlyABareName(mixed $name, string $expected): void
+		{
+			$this->assertTrue(function_exists('bilagFileName'), 'includes/bilagFileFunc.php defines bilagFileName()');
+			$this->assertSame($expected, bilagFileName($name));
+		}
+
+		public function testBilagFileInFolderResolvesOnlyFilesInThatFolder(): void
+		{
+			$this->assertTrue(function_exists('bilagFileInFolder'), 'includes/bilagFileFunc.php defines bilagFileInFolder()');
+			file_put_contents($this->pool('a.pdf'), '%PDF-1.4');
+			mkdir($this->pool('mappe'));
+			symlink($this->root . '/outside/keep.txt', $this->pool('link.pdf'));
+			$this->assertSame(realpath($this->pool('a.pdf')), bilagFileInFolder('../documents/' . self::DB . '/pulje', 'a.pdf'));
+			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', 'mangler.pdf'));
+			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', 'mappe'));
+			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', 'link.pdf'));
+			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', '../../../outside/keep.txt'));
+			$this->assertSame('', bilagFileInFolder('../documents/mangler/pulje', 'a.pdf'));
+		}
+
+		public function testBilagRunProgramPassesArgumentsUnchanged(): void
+		{
+			$this->assertTrue(function_exists('bilagRunProgram'), 'includes/bilagFileFunc.php defines bilagRunProgram()');
+			if (!function_exists('proc_open')) {
+				$this->markTestSkipped('proc_open is not available');
+			}
+			$recorder = $this->root . '/recorder';
+			file_put_contents($recorder, "#!/bin/sh\nfor a in \"\$@\"; do printf '%s\\n' \"\$a\"; done > \"\$(dirname \"\$0\")/args\"\nexit 3\n");
+			chmod($recorder, 0755);
+			$args = array('a b.jpg', "kunde's;bilag.pdf", '$HOME', '50%');
+			$this->assertSame(3, bilagRunProgram(array_merge(array($recorder), $args)));
+			$this->assertSame(implode("\n", $args) . "\n", file_get_contents($this->root . '/args'));
+			$this->assertSame(-1, bilagRunProgram(array()));
+		}
+	}
+}
