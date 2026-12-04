@@ -49,6 +49,7 @@
 // 20261204 CL/MMR SST-913 Codex round 36: the quantity-discount block SST-913 re-indented reads the item row, the request and the discount steps through ifset().
 // 20261204 CL/MMR SST-913 Codex round 37: CreateOrder() reads the item's quantity-discount steps and discounts once through ifset() for the guard and the block.
 // 20261204 CL/MMR SST-913 Codex round 42: fakturer_ordre() opens rest_api.log in the installation's temp/<db> (sharedFileOpen(), memory when it cannot be opened).
+// 20261204 CL/MMR SST-913: CreateOrder() writes whatever the shared opret_ordrelinje() prints to the server log, so createBooking answers JSON only.
 //
 
 
@@ -604,7 +605,14 @@ function CreateOrder($data){
     $order_id = db_fetch_array($query)["id"];
     // The customer pays the order header (sum + moms) through Vibrant, so the item line must carry the booking's own discount.
     // $kopi = '1' makes opret_ordrelinje() keep $discount/$rabatart as given, also 0, instead of the account's group discount (rabat table).
+    // opret_ordrelinje() is the shared order-line code and can print PHP warnings; createBooking answers JSON, so whatever
+    // it prints goes to the server log instead of the answer
+    ob_start();
     opret_ordrelinje($order_id, ifset($product, "product_id"), ifset($product, "product_number"), $paidWeeks, ifset($product, "description"), $basePrice, $discount, '100', 'D', '', '1', '', '', '', $rabatart, '1', '', '', '', '', __LINE__, $momssats); // the order's VAT rate, passed explicitly
+    $printed = trim((string)ob_get_clean());
+    if ($printed !== '') {
+        error_log("CreateOrder: opret_ordrelinje() for order $order_id printed: " . strip_tags($printed));
+    }
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 2, 0, 0, 0, $order_id, '" . db_escape_string("Stand: " . $product["name"]) . "')", __FILE__ . " linje " . __LINE__);
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 3, 0, 0, 0, $order_id, 'Udlejning: Fra $data[fromDate] til $data[toDate]')", __FILE__ . " linje " . __LINE__);
     if($discountAmount > 0){

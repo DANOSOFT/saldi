@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.04 ---
+// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.11.25 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -134,9 +134,6 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261124 CL/MJ MB-188: A payment on account, or an amount ending in k, without a customer opens the customer lookup (kontoopslag()) instead of stopping on the undefined pos_kontoopslag().
 // 20261125 CL/SS MB-49: The terminal and day-end refusal alerts go through jsString(), so a LATIN9 text with æøå is not blank.
-// 20261204 CL/MMR SST-913: the scanned barcode is passed to opret_ordrelinje() unescaped; it escapes it once where it builds its SQL.
-// 20261204 CL/MMR SST-913 Codex round 39: the posted barcode is read through ifset() (empty when the field is missing).
-// 20261204 CL/MMR SST-913 Codex round 40: a posted barcode that is not a single value (barcodeNew[]) counts as none.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -1099,9 +1096,7 @@ if ($vare_id) {
 	}
 	$beskrivelse_ny = db_escape_string(trim(if_isset($_POST['beskrivelse_ny'])));
 	$beskrivelse_old = db_escape_string(trim(if_isset($_POST['beskrivelse_old']))); #20210812
-	// only a single value counts (a list posted as barcodeNew[] is no barcode); escaped where opret_ordrelinje() puts it into SQL
-	$barcodePosted = ifset($_POST, 'barcodeNew', '');
-	$barcodeNew = is_scalar($barcodePosted) ? trim((string)$barcodePosted) : '';
+	$barcodeNew = db_escape_string(trim(if_isset($_POST['barcodeNew'])));
 	$momssats = (if_isset($_POST['momssats']));
 	$rabat_ny = if_isset($_POST['rabat_ny']);
 	if (!$rabat_ny && $rabat_ny != '0' && if_isset($_POST['rabat_old']))

@@ -182,20 +182,7 @@
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
 // 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
-// 20261203 CL/MMR SST-913: the fixed-margin cost check in opret_ordrelinje() keeps comparing the item's own sales price, also when SST-959 prices the line at a variant's price.
-// 20261203 CL/MMR SST-913: history for the change of 20261030: the surrounding block in opret_ordrelinje() got braces on its multi-line if/else statements (no behaviour change).
-// 20261203 CL/MMR SST-913: history for the change of 20261030: opret_ordrelinje() compares the item's own sales price for the fixed-margin cost, not a reused query row (undefined salgspris warning).
-// 20261203 CL/MMR SST-913 Codex round 16: opret_ordrelinje() takes an optional last argument $vatRate, the order's VAT rate; without it the global $momssats is used as before.
-// 20261203 CL/MMR SST-913 Codex round 20: bogfor_nu() reads the user for its error mails as the global $brugernavn (the bare statement left it undefined), and its never-reached 'saldi' debug line is gone.
-// 20261203 CL/MMR SST-913 Codex round 20: batch_salg() and bogfor_nu() read an optional settings, employee or POS row through ifset(), so an account without it posts without a PHP warning.
-// 20261203 CL/MMR SST-913 Codex round 21: bogfor_nu() reads the POS row's card types and card accounts once each through ifset().
-// 20261204 CL/MMR SST-913 Codex round 36: the conditions SST-913 gave braces in opret_ordrelinje() read the text and VAT group boxes through ifset().
-// 20261204 CL/MMR SST-913 Codex round 37: the five branches SST-913 braced reuse the value they test (ifset()); the existing-line lookup in opret_ordrelinje() has its own variable, so a line that takes neither branch (a VAT-free booking) no longer reads an undefined $tmp.
-// 20261204 CL/MMR SST-913 Codex round 38: the existing-line lookup casts its numbers and escapes the add-on list and the barcode once; the new line's insert escapes them the same way.
-// 20261204 CL/MMR SST-913 Codex round 41: bogfor_nu() includes genberegn.php, forfaldsdag.php and stdFunc/findAccountVat.php through __DIR__.
-// 20261204 CL/MMR SST-913 Codex round 42: bogfor_nu() opens hmlog.log and bfweb.log in the installation's temp/<db> (sharedFileOpen(), memory when it cannot be opened); batch_salg() includes version.php through __DIR__.
-// 20261204 CL/MMR SST-913 Codex round 42: opret_ordrelinje() uses the installation's temp/<db> for pos<id>.txt, the timestamp file and momslog.log, whatever the caller's working directory.
-// 20261204 CL/MMR SST-913 Codex round 43: opret_ordrelinje()'s repeat-scan check uses the logged-in operator's own stamp file (global $bruger_id), only a single posted stamp, and treats a missing file as no earlier scan.
+// 20261204 CL/MMR SST-913: opret_ordrelinje() takes an optional last argument $vatRate, the order's VAT rate (the booking pages' CreateOrder() passes it); without it the global $momssats is used as before.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -1941,7 +1928,7 @@ function batch_salg($id)
 	$cvrnr = $r['cvrnr'];
 	$art = $r['art'];
 	$r_bc = db_fetch_array(db_select("select var_value from settings where var_name='baseCountry' limit 1", __FILE__ . " linje " . __LINE__));
-	$baseCountry = ifset($r_bc, 'var_value', '') ?: 'dk';
+	$baseCountry = $r_bc['var_value'] ?: 'dk';
 
 	$r = db_fetch_array(db_select("select box6 from grupper where art = 'DIV' and kodenr = '3'", __FILE__ . " linje " . __LINE__));
 	$fifo = $r['box6'];
@@ -2082,9 +2069,8 @@ function batch_salg($id)
 		($r['box2'] >= '2015') ? $aut_lager = 'on' : $aut_lager = NULL;
 
 		#		if ($bogf_konto) $box4=$bogf_konto;
-		if (!$version) {
-			include(__DIR__ . "/version.php");
-		}
+		if (!$version)
+			include("../includes/version.php");
 		$qtxt = "update ordrelinjer set bogf_konto='$bf_kto',momssats='$varemomssats',vat_account='$vatAccount',projekt='$projekt' where id='$ordre_linje_id'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		if ($fifo && !$box9) {
@@ -2565,10 +2551,10 @@ function pos_lines_amount(int $ordreId): float {
  */
 function bogfor_nu($id, $kilde) {
 
-	include(__DIR__ . "/genberegn.php");
-	include(__DIR__ . "/forfaldsdag.php");
+	include("../includes/genberegn.php");
+	include("../includes/forfaldsdag.php");
 	global $baseCurrency;
-	global $brugernavn; // the logged-in user for the error mails; not set on the login-free booking pages
+	$brugernavn;
 	global $db, $db_skriv_id;
 	global $regnaar, $reportNumber;
 	global $valuta;
@@ -2751,7 +2737,7 @@ function bogfor_nu($id, $kilde) {
 		else
 			$r2 = db_fetch_array(db_select("select id, afd from ansatte where navn = '$r[ref]'", __FILE__ . " linje " . __LINE__));
 		#		$afd=$r2['afd']*1;#sikkerhed for at 'afd' har en vaerdi # udkommenteret 20181128
-		$ansat = ifset($r2, 'id', 0) * 1;
+		$ansat = $r2['id'] * 1;
 		if ($no_faktbill == 1)
 			$bilag = '0';
 		else
@@ -2859,9 +2845,7 @@ function bogfor_nu($id, $kilde) {
 		return ($tekst);
 	}
 	$postedRows = 0;
-	// the installation's temp/<db>, whatever the caller's working directory; a log that cannot be opened is written to
-	// memory instead, so the posting goes on without writing to a failed stream
-	$hmlog = sharedFileOpen(__DIR__ . "/../temp/$db/hmlog.log", "a") ?: fopen('php://memory', 'a');
+	$hmlog = fopen("../temp/$db/hmlog.log", "a");
 	if (is_numeric($id))
 		$id *= 1;
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
@@ -2902,19 +2886,15 @@ function bogfor_nu($id, $kilde) {
 	}
 	#	fwrite($log, __line__." if ($webservice)\n");
 	if ($webservice) { # 20181128
-		$log = sharedFileOpen(__DIR__ . "/../temp/$db/bfweb.log", "a") ?: fopen('php://memory', 'a');
+		$log = fopen("../temp/$db/bfweb.log", "a");
 		fwrite($log, "\n" . date("H:s:i") . "\n");
 		$qtxt = "select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
 		fwrite($log, __LINE__ . " $qtxt\n");
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		$posCardTypes = ifset($r, 'box5');
-		if ($posCardTypes) {
-			$korttyper = explode(chr(9), $posCardTypes);
-		}
-		$posCardAccounts = ifset($r, 'box6');
-		if ($posCardAccounts) {
-			$kortkonti = explode(chr(9), $posCardAccounts);
-		}
+		if ($r['box5'])
+			$korttyper = explode(chr(9), $r['box5']);
+		if ($r['box6'])
+			$kortkonti = explode(chr(9), $r['box6']);
 		$txt = "if (";
 		$txt .= count($korttyper);
 		$txt .= " && ";
@@ -3229,7 +3209,7 @@ function bogfor_nu($id, $kilde) {
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					if ($linjemoms[$y]) {
 						if (!$vat_account[$y]) {
-							include_once(__DIR__ . '/stdFunc/findAccountVat.php');
+							include_once('../includes/stdFunc/findAccountVat.php');
 							$vat_account[$y] = findAccountVat($bogf_konto[$y]);
 						}
 						if (!$vat_account[$y]) {
@@ -3452,6 +3432,8 @@ function bogfor_nu($id, $kilde) {
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	$d_kontrol = afrund($d_kontrol, 2);
 	$k_kontrol = afrund($k_kontrol, 2);
+	if ($brugernavn == 'saldi')
+		echo __LINE__ . " $d_kontrol != $k_kontrol<br>";
 
 	if ($diff = afrund($d_kontrol - $k_kontrol, 2)) {
 		$debet = 0;
@@ -4053,7 +4035,6 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	if (!$id)
 		return ("missing ordre ID");
 	global $afd, $barcodeNew;
-	global $bruger_id; // the logged-in operator (includes/online.php), for the till's repeat-scan stamp
 	global $db, $db_skriv_id;
 	global $folger, $formularsprog; #20200109
 	global $kundedisplay;
@@ -4068,22 +4049,19 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	// The order's VAT rate: a caller can pass it (the booking pages' CreateOrder()); otherwise the global $momssats, as before
 	$orderVatRate = ($vatRate !== null) ? (float)$vatRate : $momssats;
 
-	if (file_exists(__DIR__ . "/../temp/$db/pos$id.txt")) {
-		unlink(__DIR__ . "/../temp/$db/pos$id.txt");
-	}
+	if (file_exists("../temp/$db/pos$id.txt"))
+		unlink("../temp/$db/pos$id.txt");
 
-	// The till's repeat-scan check: the same stamp and item twice in a row from one operator adds nothing. Only a single
-	// posted value counts, only for a logged-in operator (each has a file of their own), and no file means no earlier scan.
-	$scanStamp = ifset($_POST, 'timestamp', '');
-	$operatorId = (int)$bruger_id;
-	if ($scanStamp && is_scalar($scanStamp) && $operatorId > 0) { #20240924
-		$timestamp = $scanStamp . "|" . $varenr;
-		$fn = __DIR__ . "/../temp/$db/timestamp" . $operatorId . ".txt";
-		$preTimestamp = is_file($fn) ? (string)file_get_contents($fn) : '';
+	if (isset($_POST['timestamp']) && $_POST['timestamp']) { #20240924
+		$timestamp = $_POST['timestamp'] . "|" . $varenr;
+		$fn = "../temp/$db/timestamp" . $bruger_id . ".txt";
+		$preTimestamp = file_get_contents($fn);
 		if ($timestamp == $preTimestamp) {
 			return;
+			exit;
+		} else {
+			file_put_contents($fn, $timestamp);
 		}
-		file_put_contents($fn, $timestamp);
 	}
 
 	if (isset($_SESSION['varenr_ny']) && $_SESSION['varenr_ny']) {
@@ -4259,16 +4237,14 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$enhed = db_escape_string($r['enhed']);
 		$folgevare = (int) $r['folgevare'];
 		$productPrice = $r['salgspris'];
-		$itemPrice = $productPrice; // the item's own price; SST-959 may replace $productPrice with a variant's price below
 		$productCost = $r['kostpris'];
 		$campaignCost = $r['campaign_cost'];
 		$rabatgruppe = $r['rabatgruppe'];
 		$varegruppe = (int) $r['gruppe'];
 		$samlevare = $r['samlevare'];
 		$varerabatgruppe = $r['dvrg'] * 1;
-		if (!$pris && $b2b) {
+		if (!$pris && $b2b)
 			$pris = $r['tier_price'] * 1;
-		}
 		$specialType = $r['specialtype'];
 		$special_price = $r['special_price'] * 1;
 		$special_from_date = $r['special_from_date'];
@@ -4279,9 +4255,8 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$beholdning = ($r['beholdning']) * 1;
 		(strpos($r['m_antal'], ';')) ? list($m_antal, $temp) = explode(";", $r['m_antal'], 2) : $m_antal = $r['m_antal'];
 		$m_antal = trim($m_antal);
-		if (!is_numeric($m_antal)) {
+		if (!is_numeric($m_antal))
 			$m_antal = 0;
-		}
 		// SST-959 A variant's own price, as the quick search shows it, takes the item's place. 0 is no price:
 		// the webshop sync creates variants with variant_salgspris 0 when the shop sends none. Not on an item
 		// with a quantity discount: m_rabat() only discounts lines at the item's price, so the line would lose it.
@@ -4297,9 +4272,8 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		}
 		if ($folgevare) {
 			$qtxt = "select varenr from varer where id='$folgevare'";
-			if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+			if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)))
 				$folgevare = 0;
-			}
 		}
 		if (!$beskrivelse) {
 			$beskrivelse = db_escape_string(trim($r['beskrivelse']));
@@ -4307,18 +4281,15 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 				$r2 = db_fetch_array(db_select("select kodenr from grupper where art='VSPR' and box1 = '$formularsprog'", __FILE__ . " linje " . __LINE__));
 				$kodenr = $r2['kodenr'] * 1;
 				$r2 = db_fetch_array(db_select("select tekst from varetekster where sprog_id='$kodenr' and vare_id='$vare_id'", __FILE__ . " linje " . __LINE__));
-				$itemText = ifset($r2, 'tekst');
-				if ($itemText) {
-					$beskrivelse = db_escape_string($itemText);
-				}
+				if ($r2['tekst'])
+					$beskrivelse = db_escape_string($r2['tekst']);
 			}
 		}
 		#		if (!$posnr && $art!='PO' && $r2=db_fetch_array(db_select("select max(posnr) as posnr from ordrelinjer where ordre_id = '$id'",__FILE__ . " linje " . __LINE__))) {
 		if (!$posnr && $r2 = db_fetch_array(db_select("select max(posnr) as posnr from ordrelinjer where ordre_id = '$id'", __FILE__ . " linje " . __LINE__))) {
 			$posnr = $r2['posnr'] + 1;
-		} elseif (!$posnr) {
+		} elseif (!$posnr)
 			$posnr = 1;
-		}
 		$qtxt = "select box4,box6,box7,box8 from grupper ";
 		$qtxt .= "where art = 'VG' and kodenr = '$varegruppe' and fiscal_year = '$regnaar'";
 		if (!$r2 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
@@ -4327,9 +4298,8 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		}
 		$bogfkto = $r2['box4'];
 		$omvare = $r2['box6'];
-		if (!$momsfri) {
+		if (!$momsfri)
 			$momsfri = $r2['box7']; #20170207
-		}
 		$lagerfort = $r2['box8'];
 		if (!$bogfkto) {
 			$alerttekst = findtekst(319, $sprog_id) . " " . $varegruppe . "!";
@@ -4341,14 +4311,10 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 				$qtxt = "select box1,box2 from grupper where fiscal_year = '$regnaar' and kodenr = '$afd' and art = 'SM'";
 				if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-					$vatGroupAccount = ifset($r, 'box1');
-					if ($vatGroupAccount) {
-						$vatAccount = (int) $vatGroupAccount;
-					}
-					$vatGroupRate = ifset($r, 'box2');
-					if ($vatGroupRate) {
-						$varemomssats = (float) $vatGroupRate;
-					}
+					if ($r['box1'])
+						$vatAccount = (int) $r['box1'];
+					if ($r['box2'])
+						$varemomssats = (float) $r['box2'];
 				}
 			} else {
 				$qtxt = "select moms from kontoplan where kontonr = '$bogfkto' and regnskabsaar = '$regnaar'";
@@ -4356,14 +4322,10 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 				if ($tmp = (int) substr($r['moms'], 1)) {
 					$qtxt = "select box1,box2 from grupper where art = 'SM' and kodenr = '$tmp' and fiscal_year = '$regnaar'";
 					$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-					$vatGroupAccount = ifset($r, 'box1');
-					if ($vatGroupAccount) {
-						$vatAccount = (int) $vatGroupAccount;
-					}
-					$vatGroupRate = ifset($r, 'box2');
-					if ($vatGroupRate) {
-						$varemomssats = (float) $vatGroupRate;
-					}
+					if ($r['box1'])
+						$vatAccount = (int) $r['box1'];
+					if ($r['box2'])
+						$varemomssats = (float) $r['box2'];
 				} else {
 					$varemomssats = $orderVatRate;
 					$vatAccount = 0;
@@ -4378,13 +4340,11 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		if (
 			($special_from_date < $dd || ($special_from_date == $dd && $special_from_time <= $tt)) &&
 			($special_to_date > $dd || ($special_to_date == $dd && $special_to_time >= $tt))
-		) {
+		)
 			$SpecialPeriod = 1;
-		}
 		if ($SpecialPeriod && $special_price && $specialType == 'percent') {
-			if ($rabat_ny == 0) {
+			if ($rabat_ny == 0)
 				$rabat_ny = $special_price;
-			}
 			$special_price = 0;
 		}
 		if (!$pris) {
@@ -4400,13 +4360,11 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 				$pris = $special_price;
 				$kostpris = $campaignCost * 1;
 			} else {
-				if ($pris != '0') {
+				if ($pris != '0')
 					$pris = $productPrice; #20140124
-				}
 				$kostpris = $productCost * 1;
-				if ($pris == 0 && $kostpris < 1) {
+				if ($pris == 0 && $kostpris < 1)
 					$fast_db = $kostpris;
-				}
 			}
 		} elseif ($momsfri) {
 			$kostpris = $productCost * 1;
@@ -4415,20 +4373,18 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			if ($orderVatRate < $varemomssats) {
 				$varemomssats = $orderVatRate;
 			}
-			if ($incl_moms && $varemomssats) {
+			if ($incl_moms && $varemomssats)
 				$pris = $pris - ($pris * $varemomssats / (100 + $varemomssats)); # 20190111 fjernet: $art=='PO' &&
-			} else {
+			else
 				$pris *= 1; #20140124
-			}
 			$kostpris = $productCost * 1;
 		}
 		#		fwrite($log,__line__." Pris $pris\n");
-		if ($pris && $itemPrice == 0 && $kostpris < 1 && $kostpris > 0) {
+		if ($pris && $r['salgspris'] == 0 && $kostpris < 1 && $kostpris > 0) {
 			$fast_db = $kostpris;
 			$kostpris = ($pris - $pris * $rabat_ny / 100) * $kostpris;
-		} else {
+		} else
 			$fast_db = 0;
-		}
 	} elseif (!$kopi) {
 		if ($webservice) { #20150218
 			if ($varenr) {
@@ -4468,17 +4424,14 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			alert($alerttxt);
 		}
 	}
-	// The existing line to add to: only for a DO line with an id, or a POS sale (the lookup below runs only then). Numbers
-	// are cast; the add-on list and the barcode are escaped here, once (debitor/pos_ordre.php passes the barcode unescaped).
-	$existingLine = '';
-	if ($linje_id && $art == 'DO') {
-		$existingLine = "id='" . (int)$linje_id . "'";
-	} elseif ($art == 'PO') {
-		$existingLine = "vare_id = '" . (int)$vare_id . "' and ordre_id='" . (int)$id . "' and pris='" . (float)$pris . "' and rabat='" . (float)$rabat_ny . "' and variant_id='" . (int)$variant_id . "' ";
-		$existingLine .= "and beskrivelse = '" . db_escape_string($beskrivelse) . "' and tilfravalg='" . db_escape_string((string)$tilfravalgNy) . "' and barcode = '" . db_escape_string((string)$barcodeNew) . "'";
+	if ($linje_id && $art == 'DO')
+		$tmp = "id='$linje_id'";
+	elseif ($art == 'PO') {
+		$tmp = "vare_id = '$vare_id' and ordre_id='$id' and pris='$pris' and rabat='$rabat_ny' and variant_id='$variant_id' ";
+		$tmp .= "and beskrivelse = '" . db_escape_string($beskrivelse) . "' and tilfravalg='$tilfravalgNy' and barcode = '$barcodeNew'";
 	}
-	#	fwrite ($log,__line__." $existingLine\n");
-	$qtxt = "select rabat,posnr,id,antal from ordrelinjer where $existingLine";
+	#	fwrite ($log,__line__." $tmp\n");
+	$qtxt = "select rabat,posnr,id,antal from ordrelinjer where $tmp";
 	#	fwrite($log,__line__." $qtxt\n");
 	if (!$folger && !$saet && ((!$kopi && $linje_id && $art == 'DO') || $art == 'PO') && $r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) { #20200109
 		$antaldiff = $antal;
@@ -4548,7 +4501,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		# exit;
 		($webservice) ? $leveres = $antal : $leveres = 0;
 		if ($id && is_numeric($posnr)) {
-			sharedFilePutContents(__DIR__ . "/../temp/$db/momslog.log", "varenr $varenr - Varemoms $varemomssats Momskto $vatAccount\n", true);
+			sharedFilePutContents("../temp/$db/momslog.log", "varenr $varenr - Varemoms $varemomssats Momskto $vatAccount\n", true);
 			if ($varemomssats && !$vatAccount) {
 				$alerttxt = __LINE__ . " Manglende konto for salgsmoms (Varenr: $varenr indsat uden moms)";
 				alert($alerttxt);
@@ -4592,7 +4545,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			$qtxt .= "('$id','$vare_id','$varenr','$enhed','$beskrivelse','$antal','$rabat','$rabatart','$procent','$m_rabat',";
 			$qtxt .= "'$pris','$VatPrice','$kostpris','$momsfri','$varemomssats','$posnr','','$folgevare','$rabatgruppe',";
 			$qtxt .= "'$bogfkto','$vatAccount','$kred_linje_id','$kdo','$serienr','$variant_id','$leveres','0','$samlevare',"; # 20261019 CL/LH MB-73 nothing is delivered yet
-			$qtxt .= "'$omvbet','$saet','$fast_db','$lev_varenr','" . db_escape_string((string)$tilfravalgNy) . "','$lager','" . db_escape_string((string)$barcodeNew) . "')";
+			$qtxt .= "'$omvbet','$saet','$fast_db','$lev_varenr','$tilfravalgNy','$lager','$barcodeNew')";
 			#			fwrite($log, __line__." $qtxt\n");
 			if (abs($antal) < 100000000000) {
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
