@@ -75,13 +75,19 @@ if (!function_exists('lockSetsAbove')) {
 	 * Lock every set above the given items (all levels) in one statement, in id order.
 	 * Two saves that touch the same sets then always take the locks in the same order and wait instead of deadlocking.
 	 * Callers that update sets for several items (purchase invoice, item import) call it once with all items first.
+	 * With $includeItems the items themselves are locked in the same ordered statement; the item card and the purchase
+	 * invoice do that before they write the items, so every lock of a save is taken in one id order.
 	 *
-	 * @param array $itemIds items whose sets will be updated
+	 * @param array $itemIds      items whose sets will be updated
+	 * @param bool  $includeItems also lock the items themselves
 	 */
-	function lockSetsAbove($itemIds)
+	function lockSetsAbove($itemIds, $includeItems = false)
 	{
 		$todo = array_map('intval', (array) $itemIds);
 		$seen = $sets = array();
+		if ($includeItems) {
+			foreach ($todo as $itemId) if ($itemId) $sets[$itemId] = $itemId;
+		}
 		while ($todo) {
 			$itemId = array_pop($todo);
 			if (!$itemId || isset($seen[$itemId])) continue;

@@ -177,6 +177,9 @@ if (!$row['levdate']){
 		}
 		$linjeantal=$x;
 		$setsUpdated = array();
+		// Lock the items on the invoice and every set above them in one id order before anything is written
+		include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+		if ($linjeantal) lockSetsAbove($vare_id, true);
 		for ($x=1; $x<=$linjeantal; $x++) {
 			$totQtyPos[$x]=0;
 			$totPricePos[$x]=0;

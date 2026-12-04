@@ -595,6 +595,10 @@ if ($saveItem || $submit = trim($submit)) {
         $api_fil = trim($r['box4']);
     transaktion('begin');
     $begin = 1;
+    if ($id > 0) { // lock the item and every set above it in one id order before anything is written (SST-1087)
+        include_once(__DIR__ . '/productCardIncludes/updateParentPrice.php');
+        lockSetsAbove(array($id), true);
+    }
     if ($ny_kategori && $ny_kategori != $tmp) {
         $x = 0;
         $qtxt = "select id,box2 from grupper where art='V_CAT' and box1='" . db_escape_string($ny_kategori) . "' and box2='$master'";
