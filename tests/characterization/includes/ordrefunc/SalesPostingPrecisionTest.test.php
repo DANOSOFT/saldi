@@ -38,6 +38,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 21): the open item's project list keeps its old form (database order, old joining) on a hashed and a sorted plan.
 // 20261204 CL/MMR MB-80 (Codex round 22): an EUR invoice's VAT øre goes to the same VAT account on a hashed and a sorted project read.
 // 20261204 CL/MMR MB-80 (Codex round 23): the same with mixed-case project codes in a Danish ICU collation.
+// 20261204 CL/MMR MB-80 (Codex round 24): a refused ordinary order with till fields leaves no payment row; the corrected retry's payment and ledger agree.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1669,5 +1670,52 @@ final class SalesPostingPrecisionTest extends TestCase
         ], array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit'], (string)$r['projekt']], $rows));
         $this->assertEqualsWithDelta(0.0, (float)$rows[0]['moms'], 0.001, 'no VAT on the 1010 row');
         $this->assertEqualsWithDelta(-0.07, (float)$rows[1]['moms'], 0.001, 'the VAT is on the 1200 row');
+    }
+
+    /**
+     * Codex round 24: an ordinary order with till fields (felt_1 Kontant, felt_2 amount, till 1) and no payment row gets
+     * its payment row inserted by bogfor_nu() before the checks. When the stored VAT account check (review point 5)
+     * refuses it, that row is removed again: no payment, ledger row or open item, status unchanged. After correcting the
+     * VAT account and raising the sale to 250, the retry posts cash 250 and stores one payment of 250 (before, the
+     * refused attempt left a payment of 125 next to the 250 posted).
+     */
+    public function test_refused_till_order_leaves_no_payment_and_the_retry_agrees(): void
+    {
+        $t = self::$tenant;
+        $this->createPosSale([self::line(self::REVENUE, self::VAT25, 25, 1)], 1, 0.25); // sets up till 1
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, 99990, 25, 100)], 100, 25);
+        $this->deliver($id, 100);
+        CharacterizationEnv::rows($t, "UPDATE ordrer SET felt_1 = 'Kontant', felt_2 = '125', felt_3 = '', felt_4 = '0', felt_5 = '1' WHERE id = $1", [$id]);
+        $tenders = fn(): array => array_map(
+            static fn(array $r): array => [$r['betalingstype'], number_format((float)$r['amount'], 2, '.', '')],
+            CharacterizationEnv::rows($t, 'SELECT betalingstype, amount FROM pos_betalinger WHERE ordre_id = $1 ORDER BY id', [$id])
+        );
+        $ledger = fn(): array => array_map(
+            static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit']],
+            CharacterizationEnv::rows(
+                $t,
+                "SELECT kontonr, to_char(debet, 'FM999999990.00') AS debet, to_char(kredit, 'FM999999990.00') AS kredit
+                 FROM transaktioner WHERE ordre_id = $1 ORDER BY kontonr",
+                [$id]
+            )
+        );
+
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame(
+            'Kontroller moms & momsopsætning: momskonto 99990 findes ikke i kontoplanen for regnskabsaar ' . self::$regnaar . " (ordre $id)",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $ledger());
+        $this->assertSame([], $tenders(), 'the refused posting leaves no payment');
+
+        CharacterizationEnv::rows($t, 'UPDATE ordrelinjer SET vat_account = $2, pris = 200 WHERE ordre_id = $1', [$id, self::VAT25]);
+        CharacterizationEnv::rows($t, "UPDATE ordrer SET sum = 200, moms = 50, felt_2 = '250' WHERE id = $1", [$id]);
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame([['Kontant', '250.00']], $tenders());
+        $this->assertSame([[self::REVENUE, '0.00', '200.00'], [(string)self::VAT25, '0.00', '50.00'], ['58200', '250.00', '0.00']], $ledger());
     }
 }
