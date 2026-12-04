@@ -65,6 +65,8 @@
 // 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() runs momsupdat() in webservice mode, so a failed write is answered instead of stopping the request, and the rollback always runs.
 // 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() writes whatever the preview prints (a failed statement's warning) to the server log, not into the link page's answer.
 // 20261203 CL/MMR SST-913 Codex round 24: booking_header_matches_lines() is fakturer_ordre()'s header-vs-item-lines check; booking_invoice_preview() runs it on the stored order first.
+// 20261203 CL/MMR SST-913 Codex round 25: the SST-913 helpers read through booking_query_quiet() (logged, never printed); a failed read refuses ("failed", an error text, no account, no preview).
+// 20261203 CL/MMR SST-913 Codex round 25: booking_invoice_preview() catches output from the header-vs-lines check too, and rolls back only a transaction it opened.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -289,7 +291,8 @@ function booking_fiscal_year() {
 	$year = (int)date('Y');
 	$month = (int)date('m');
 	$fiscalYear = 0;
-	$q = db_select("SELECT box1, box2, box3, box4, kodenr FROM grupper WHERE art = 'RA'", __FILE__ . " linje " . __LINE__);
+	// Quiet (logged, not printed): a failed read gives 0, and no link is handed out that needs the fiscal year
+	$q = booking_query_quiet("SELECT box1, box2, box3, box4, kodenr FROM grupper WHERE art = 'RA'");
 	while ($q && $r = db_fetch_array($q)) {
 		$fromMonth = (int)ifset($r, 'box1');
 		$fromYear = (int)ifset($r, 'box2');
@@ -317,21 +320,29 @@ if (!function_exists('booking_posting_check')) {
  *
  * @param int $orderId  ordrer.id of the booking.
  * @return string  "ok" when it posts without a difference, "rounding" when it needs the øre-difference account,
- *                 "unbalanced" when the posting would stop (a difference of 0.05 or more).
+ *                 "unbalanced" when the posting would stop (a difference of 0.05 or more), "failed" when the order could
+ *                 not be read (logged by booking_query_quiet(), nothing printed).
  */
 function booking_posting_check($orderId) {
 	$orderId = (int)$orderId;
-	$header = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+	$q = booking_query_quiet("SELECT sum, moms FROM ordrer WHERE id = $orderId");
+	if (!$q) {
+		return 'failed';
+	}
+	$header = db_fetch_array($q);
 	if (!$header) {
-		return 'ok';
+		return 'failed';
 	}
 	// The order's lines, and its projects as bogfor_nu() finds them: those of the item lines, or '' when they have none
 	$lines = array();
 	$projects = array();
 	$qtxt = "SELECT antal, pris, rabat, rabatart, procent, momssats, momsfri, bogf_konto, posnr, vare_id, COALESCE(projekt, '') AS projekt";
 	$qtxt.= " FROM ordrelinjer WHERE ordre_id = $orderId ORDER BY bogf_konto, vat_account";
-	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-	while ($q && $r = db_fetch_array($q)) {
+	$q = booking_query_quiet($qtxt);
+	if (!$q) {
+		return 'failed';
+	}
+	while ($r = db_fetch_array($q)) {
 		$lines[] = $r;
 		if ((int)ifset($r, 'vare_id', 0) > 0) {
 			$projects[trim((string)ifset($r, 'projekt', ''))] = true;
@@ -402,16 +413,26 @@ if (!function_exists('booking_header_matches_lines')) {
  * booking_invoice_preview()), on the order as stored, so an order invoicing would refuse is never paid.
  *
  * @param int $orderId  ordrer.id of the booking.
- * @return string  "OK", or "Error in amount (header) vs. item amount (lines)".
+ * Both reads run through booking_query_quiet(), so a failed read is logged and answered, never printed into a JSON page.
+ *
+ * @return string  "OK", "Error in amount (header) vs. item amount (lines)", or "Error reading order N ..." when the order
+ *                 or its lines could not be read.
  */
 function booking_header_matches_lines($orderId) {
 	$orderId = (int)$orderId;
-	$header = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+	$q = booking_query_quiet("SELECT sum, moms FROM ordrer WHERE id = $orderId");
+	$header = $q ? db_fetch_array($q) : false;
+	if (!$header) {
+		return "Error reading order $orderId: its header could not be read";
+	}
 	$orderSum = ifset($header, 'sum', 0);
 	$orderVat = ifset($header, 'moms', 0);
 	$itemSum = $itemVat = 0;
-	$q = db_select("SELECT antal, pris, rabat, rabatart, momssats FROM ordrelinjer WHERE ordre_id = $orderId AND vare_id > 0", __FILE__ . " linje " . __LINE__);
-	while ($q && $r = db_fetch_array($q)) {
+	$q = booking_query_quiet("SELECT antal, pris, rabat, rabatart, momssats FROM ordrelinjer WHERE ordre_id = $orderId AND vare_id > 0");
+	if (!$q) {
+		return "Error reading order $orderId: its lines could not be read";
+	}
+	while ($r = db_fetch_array($q)) {
 		$quantity = (float)ifset($r, 'antal', 0);
 		$price = (float)ifset($r, 'pris', 0);
 		$discount = (float)ifset($r, 'rabat', 0);
@@ -452,35 +473,44 @@ function booking_invoice_preview($orderId) {
 	if (!function_exists('momsupdat')) {
 		return null;
 	}
-	// As in fakturer_ordre(): in webservice mode a failed write in momsupdat() is reported back (momsupdat() then answers
-	// "Database write failed ...") instead of db_modify() printing its error page and stopping the request, so the
-	// rollback below always runs and the page can still answer JSON.
-	$check = booking_header_matches_lines($orderId);
-	if ($check != 'OK') {
-		error_log("booking_invoice_preview: order $orderId would not be invoiced: $check");
-		return null;
-	}
 	$webserviceBefore = $webservice;
 	$writeFailedBefore = $db_modify_fejl;
-	$webservice = 1;
-	// A failed statement's PHP warning (pg_query() in db_modify()) would come before the page's JSON answer: it is caught and
-	// written to the server log instead, as booking_invoice_once() does while invoicing.
+	$inTransaction = false;
+	// Whatever the preview prints (a failed statement's PHP warning, from pg_query() in db_modify() or from db_select())
+	// would come before the page's JSON answer: it is caught and written to the server log instead, as
+	// booking_invoice_once() does while invoicing.
 	ob_start();
-	transaktion('begin');
 	try {
+		$check = booking_header_matches_lines($orderId);
+		if ($check != 'OK') {
+			error_log("booking_invoice_preview: order $orderId would not be invoiced: $check");
+			return null;
+		}
+		// As in fakturer_ordre(): in webservice mode a failed write in momsupdat() is reported back (momsupdat() then
+		// answers "Database write failed ...") instead of db_modify() printing its error page and stopping the request, so
+		// the rollback below always runs and the page can still answer JSON.
+		$webservice = 1;
+		transaktion('begin');
+		$inTransaction = true;
 		$svar = momsupdat($orderId);
 		if ($svar != 'OK') {
 			error_log("booking_invoice_preview: momsupdat() for order $orderId answered: $svar");
 			return null;
 		}
-		$r = db_fetch_array(db_select("SELECT sum, moms FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+		$q = booking_query_quiet("SELECT sum, moms FROM ordrer WHERE id = $orderId");
+		$r = $q ? db_fetch_array($q) : false;
+		if (!$r) {
+			return null;
+		}
 		return array(
-			'amount' => $r ? booking_payment_amount(ifset($r, 'sum'), ifset($r, 'moms')) : 0,
+			'amount' => booking_payment_amount(ifset($r, 'sum'), ifset($r, 'moms')),
 			'posting' => booking_posting_check($orderId),
 		);
 	} finally {
 		// only a preview: the order and its lines stay as they were, and so does db_modify()'s mode
-		transaktion('rollback');
+		if ($inTransaction) {
+			transaktion('rollback');
+		}
 		$webservice = $webserviceBefore;
 		$db_modify_fejl = $writeFailedBefore;
 		$printed = (string)ob_get_clean();
@@ -500,13 +530,16 @@ if (!function_exists('booking_rounding_account_ready')) {
  * @return bool
  */
 function booking_rounding_account_ready($fiscalYear) {
-	$r = db_fetch_array(db_select("SELECT box2 FROM grupper WHERE art = 'OreDif'", __FILE__ . " linje " . __LINE__));
+	// Quiet reads: a failed read counts as no account, so no link is handed out that would need one
+	$q = booking_query_quiet("SELECT box2 FROM grupper WHERE art = 'OreDif'");
+	$r = $q ? db_fetch_array($q) : false;
 	$account = $r ? trim((string)ifset($r, 'box2')) : '';
 	if ($account === '' || (int)$fiscalYear <= 0) {
 		return false;
 	}
 	$qtxt = "SELECT id FROM kontoplan WHERE kontotype = 'D' AND kontonr = '" . db_escape_string($account) . "' AND regnskabsaar = '" . (int)$fiscalYear . "'";
-	return (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	$q = booking_query_quiet($qtxt);
+	return $q && db_fetch_array($q);
 }
 }
 
@@ -529,7 +562,11 @@ if (!function_exists('booking_invoice_matches_payment')) {
 function booking_invoice_matches_payment($orderId) {
 	$orderId = (int)$orderId;
 	$qtxt = "SELECT payment_amount FROM rentalperiod WHERE order_id = $orderId AND COALESCE(payment_id, '') != '' ORDER BY id";
-	$bound = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	$q = booking_query_quiet($qtxt);
+	if (!$q) {
+		return "Error reading order $orderId: its payment binding could not be read";
+	}
+	$bound = db_fetch_array($q);
 	$paidAmount = ifset($bound, 'payment_amount');
 	if ($paidAmount === null || $paidAmount === '') {
 		return 'Error in amount: the booking has no paid amount stored with its payment, so it is not invoiced automatically';
@@ -539,7 +576,11 @@ function booking_invoice_matches_payment($orderId) {
 	if ($svar != 'OK') {
 		return $svar;
 	}
-	$r = db_fetch_array(db_select("SELECT sum, moms, valuta FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+	$q = booking_query_quiet("SELECT sum, moms, valuta FROM ordrer WHERE id = $orderId");
+	$r = $q ? db_fetch_array($q) : false;
+	if (!$r) {
+		return "Error reading order $orderId: its header could not be read";
+	}
 	$currencyError = booking_currency_error(ifset($r, 'valuta', ''));
 	if ($currencyError !== '') {
 		return "Error in amount: $currencyError";

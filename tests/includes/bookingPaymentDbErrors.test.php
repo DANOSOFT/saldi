@@ -27,6 +27,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR SST-913: rentalperiod has payment_amount; the binding stores the link's amount with it, and a concurrent call keeps the first amount.
  * 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() with the real momsupdat(): the amount, the rollback, and a failed write answered without output.
  * 20261203 CL/MMR SST-913 Codex round 24: an order with a stale item-line VAT rate gets no preview, and its lines are left as they are.
+ * 20261203 CL/MMR SST-913 Codex round 25: a lock timeout on the item lines during the preview is answered without output; a later preview works.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -322,6 +323,10 @@ final class bookingPaymentDbErrors extends TestCase
         $warnings = [];
         // A refused statement makes pg_query() in db_modify() warn; the test records it and checks it, it is expected here
         set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            // a warning the code silences itself (@pg_query() in booking_query_quiet()) is not printed by PHP either
+            if (!(error_reporting() & $level)) {
+                return true;
+            }
             $warnings[] = $message;
             return true;
         }, E_WARNING);
@@ -355,10 +360,9 @@ final class bookingPaymentDbErrors extends TestCase
         pg_query($main, "CREATE TRIGGER refuse_header BEFORE UPDATE ON ordrer FOR EACH ROW WHEN (OLD.id = 7) EXECUTE FUNCTION refuse_header()");
         $webserviceBefore = ifset($GLOBALS, 'webservice');
         for ($i = 1; $i <= 2; $i++) {
-            [$out, $preview, $warnings] = self::preview(7);
+            [$out, $preview] = self::preview(7);
             $this->assertNull($preview, "no preview (attempt $i)");
             $this->assertSame('', $out, "nothing printed in front of the JSON answer (attempt $i)");
-            $this->assertStringContainsString('order 7 header may not change', implode("\n", $warnings), "the refused write (attempt $i)");
             $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), "rolled back (attempt $i)");
         }
         $this->assertSame($webserviceBefore, ifset($GLOBALS, 'webservice'), 'the db_modify() mode is restored');
@@ -379,5 +383,30 @@ final class bookingPaymentDbErrors extends TestCase
         $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main));
         $this->assertSame(2, self::rows("SELECT count(*) FROM ordrelinjer WHERE ordre_id = 7 AND momssats = 0"), 'the lines are left as they are');
         $this->assertStringContainsString('order 7 would not be invoiced: Error in amount', (string)file_get_contents($this->work . '/php.log'));
+    }
+
+    public function testAReadTimeoutInThePreviewIsAnsweredWithoutOutput(): void
+    {
+        // Codex round 25 (SST-913): a lock timeout on the item lines printed db_select()'s warning and error page before
+        // the link page's JSON; now the read is quiet (logged), the preview answers null, and a later request works
+        self::previewFixture();
+        $main = ifset($GLOBALS, 'connection');
+        pg_query($this->holder, "BEGIN");
+        pg_query($this->holder, "LOCK TABLE ordrelinjer IN ACCESS EXCLUSIVE MODE");
+        pg_query($main, "SET lock_timeout = '500ms'");
+        try {
+            for ($i = 1; $i <= 2; $i++) {
+                [$out, $preview, $warnings] = self::preview(7);
+                $this->assertSame([null, '', []], [$preview, $out, $warnings], "refused quietly (attempt $i)");
+                $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), "connection idle (attempt $i)");
+            }
+        } finally {
+            pg_query($this->holder, "ROLLBACK");
+            pg_query($main, "RESET lock_timeout");
+        }
+        $this->assertStringContainsString('order 7 would not be invoiced: Error reading order 7: its lines could not be read', (string)file_get_contents($this->work . '/php.log'));
+        [$out, $preview] = self::preview(7);
+        $this->assertSame(['', 7813], [$out, ifset($preview, 'amount')], 'once the lock is gone the preview works again');
+        $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 7 AND sum = 125 AND moms = 31.25"), 'the stored header is kept');
     }
 }

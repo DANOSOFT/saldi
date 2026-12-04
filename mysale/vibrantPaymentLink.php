@@ -21,6 +21,7 @@
 // 20261203 CL/MMR SST-913 Codex round 21: no link for an order whose posting would stop (booking_posting_check() "unbalanced"), with or without an øre-difference account.
 // 20261203 CL/MMR SST-913 Codex round 22: no link when the invoice would come to another amount than the order's total (booking_invoice_preview(), with includes/ordrefunc.php loaded).
 // 20261203 CL/MMR SST-913 Codex round 24: the refusal also covers an order fakturer_ordre() would refuse (booking_header_matches_lines() in the preview).
+// 20261203 CL/MMR SST-913 Codex round 25: no link either when the posting check could not read the order (booking_posting_check() "failed").
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -69,10 +70,12 @@ if (!$preview || ifset($preview, 'amount') !== $amount) {
     exit;
 }
 $postingCheck = ifset($preview, 'posting');
-if ($postingCheck === 'unbalanced') {
-    // the order's lines do not add up to its header, so the paid order could not be posted
+if ($postingCheck !== 'ok' && $postingCheck !== 'rounding') {
+    // "unbalanced": the order's lines do not add up to its header, so the paid order could not be posted;
+    // "failed": the order could not be read for the check (logged)
     error_log("vibrantPaymentLink: booking $bookingId (order $orderId) cannot be posted as it stands; no payment link");
-    echo json_encode(["error" => "No payment link: the order's lines do not add up to its total, so it could not be invoiced", "id" => ifset($customerData, "id")]);
+    $reason = $postingCheck === 'unbalanced' ? "the order's lines do not add up to its total, so it could not be invoiced" : "the order could not be checked for invoicing";
+    echo json_encode(["error" => "No payment link: $reason", "id" => ifset($customerData, "id")]);
     exit;
 }
 if ($postingCheck === 'rounding' && !booking_rounding_account_ready(booking_fiscal_year())) {

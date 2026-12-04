@@ -22,18 +22,30 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 22: booking_invoice_preview(): the amount momsupdat() gives, inside a rolled-back transaction.
  * 20261203 CL/MMR Codex round 23: the server log goes to a temp file, and a failed preview's logged momsupdat() answer is checked.
  * 20261203 CL/MMR Codex round 24: booking_header_matches_lines() cases; an order invoicing would refuse gets no preview and momsupdat() never runs.
+ * 20261203 CL/MMR Codex round 25: the helpers read through booking_query_quiet() (a double here); a failed read is answered, not printed.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
 {
     /**
      * @param array<string, list<array<string, mixed>>> $rows  Rows per query fragment; the first fragment found in a query answers it.
+     * @param list<string> $failing  Query fragments whose booking_query_quiet() read fails (logged, false), as on a lock timeout.
      */
-    private static function boot(array $rows): void
+    private static function boot(array $rows, array $failing = []): void
     {
         $GLOBALS['__sql'] = [];
         $GLOBALS['__rows'] = $rows;
+        $GLOBALS['__failing'] = $failing;
         eval('
+            function booking_query_quiet($q) {
+                foreach ($GLOBALS["__failing"] as $fragment) {
+                    if (strpos($q, $fragment) !== false) {
+                        $GLOBALS["__sql"][] = "failed:" . $q;
+                        return false;
+                    }
+                }
+                return db_select($q);
+            }
             function db_escape_string($s) { return addslashes((string) $s); }
             function db_select($q, $where = "") {
                 $GLOBALS["__sql"][] = $q;
@@ -246,10 +258,49 @@ final class bookingPaymentAmount extends TestCase
         $this->assertNull(booking_invoice_preview(7), 'includes/ordrefunc.php is not loaded');
     }
 
-    public function testAMissingOrderNeedsNoOreDifference(): void
+    public function testAMissingOrderCannotBeChecked(): void
     {
         self::boot([]);
-        $this->assertSame('ok', booking_posting_check(7));
+        $this->assertSame('failed', booking_posting_check(7));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function failingReads(): array
+    {
+        return ['the header' => ['FROM ordrer WHERE'], 'the lines' => ['FROM ordrelinjer']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('failingReads')]
+    public function testAFailedReadIsAnsweredNotPrinted(string $fragment): void
+    {
+        // Codex round 25: a lock timeout on a read printed db_select()'s warning and error page into the link page's JSON
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+        ], [$fragment]);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        ob_start();
+        $check = booking_header_matches_lines(7);
+        $posting = booking_posting_check(7);
+        $preview = booking_invoice_preview(7);
+        $this->assertSame('', ob_get_clean(), 'nothing printed');
+        $this->assertStringStartsWith('Error reading order 7:', $check);
+        $this->assertSame('failed', $posting);
+        $this->assertNull($preview);
+        $this->assertSame([], array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'transaktion:') === 0 || strpos($q, 'momsupdat:') === 0)), 'no transaction or momsupdat() after a failed read');
+    }
+
+    public function testAFailedReadMeansNoRoundingAccount(): void
+    {
+        self::boot(["art = 'OreDif'" => [['box2' => '2030']], 'FROM kontoplan' => [['id' => '55']]], ["art = 'OreDif'"]);
+        $this->assertFalse(booking_rounding_account_ready(3));
+    }
+
+    public function testAFailedReadMeansNoFiscalYear(): void
+    {
+        self::boot(["art = 'RA'" => [['box1' => '1', 'box2' => date('Y'), 'box3' => '12', 'box4' => date('Y'), 'kodenr' => '7']]], ["art = 'RA'"]);
+        $this->assertSame(0, booking_fiscal_year());
     }
 
     public function testTheOreDifferenceAccountMustExistInTheFiscalYear(): void
