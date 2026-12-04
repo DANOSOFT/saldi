@@ -46,6 +46,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 30): a stored negative VAT account in the chart is posted; VAT account 1 is refused before writing.
 // 20261204 CL/MMR MB-80 (Codex round 33): an invoice number with an apostrophe is posted.
 // 20261204 CL/MMR MB-80 (Codex round 35): the final ledger recheck ignores rows of another posting with the same description, date, minute and till.
+// 20261204 CL/MMR MB-80 (Codex round 36): a negative currency account in the chart is used.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1898,13 +1899,14 @@ final class SalesPostingPrecisionTest extends TestCase
     {
         return [
             'eleven-digit currency account not in kontoplan' => ['99999999999', self::ORE_DIFF, 'Kontonr 99999999999 (kursdiff) eksisterer ikke'],
-            'currency account with a sign' => ['-3610', self::ORE_DIFF, 'Kontonr -3610 (kursdiff) eksisterer ikke'],
+            'negative currency account not in kontoplan' => ['-3610', self::ORE_DIFF, 'Kontonr -3610 (kursdiff) eksisterer ikke'],
+            'currency account with a plus sign' => ['+3610', self::ORE_DIFF, 'Kontonr +3610 (kursdiff) eksisterer ikke'],
             'currency account with a space inside' => ['36 10', self::ORE_DIFF, 'Kontonr 36 10 (kursdiff) eksisterer ikke'],
         ];
     }
 
     /**
-     * Codex round 28, the whole class: a configured account that is not a plain account number (signed, with a space)
+     * Codex round 28, the whole class: a configured account that is not a plain account number (a plus sign, a space)
      * counts as missing, and a long one is looked up as it is written (no integer cast). A control difference that needs
      * the currency account is refused before anything is written: no ledger row, open item or balance change, status
      * unchanged, and no database error.
@@ -2135,5 +2137,27 @@ final class SalesPostingPrecisionTest extends TestCase
         ), $result['rows']);
         $output = $this->lastChild['stdout'] . $this->lastChild['stderr'];
         $this->assertStringNotContainsString('invalid input', $output, 'no database error');
+    }
+
+    /**
+     * Codex round 36: a negative account number that is in this year's kontoplan is a usable account, as on master.
+     * VK box3 -3611 (a status account in the chart) takes the control difference of the EUR order at its limit:
+     * 6190 D 745.07 / 1010 C 741.08 / -3611 C 3.99, status 4.
+     */
+    public function test_negative_currency_account_in_the_chart_is_used(): void
+    {
+        $t = self::$tenant;
+        if (!CharacterizationEnv::one($t, 'SELECT id FROM kontoplan WHERE kontonr = -3611 AND regnskabsaar = $1', [self::$regnaar])) {
+            CharacterizationEnv::rows($t, "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, regnskabsaar, moms, saldo) VALUES (-3611, 'MB-80 kursdiff (negativ)', 'S', $1, '', 0)", [self::$regnaar]);
+        }
+        $id = $this->createDeliveredEurOrder(99.474, null, 100.01);
+        $result = $this->postDirectly($id, '-3611', self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '745.07', '0.00'],
+            [self::REVENUE, '0.00', '741.08'],
+            ['-3611', '0.00', '3.99']
+        ), $result['rows']);
     }
 }

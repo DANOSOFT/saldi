@@ -222,6 +222,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 31): bogfor_nu()'s single-statement if/else/for bodies on their own line get braces (whitespace and braces only; the compiled code is unchanged).
 // 20261204 CL/MMR MB-80 (Codex round 33): every text value bogfor_nu() puts into a quoted SQL value (description, invoice number, account numbers, dates, currency, payment types, employee, debtor group) goes through salesPostingSqlText().
 // 20261204 CL/MMR MB-80 (Codex round 35): the final ledger recheck (201701004) checks only the order's own rows outside POS and takes the øre account as a plain account number.
+// 20261204 CL/MMR MB-80 (Codex round 36): forkontrolPlainAccount() accepts a negative account number, as kontoplan does.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2632,19 +2633,26 @@ function pos_lines_amount(int $ordreId): float {
 }
 /**
  * An account number read from the settings (VK box3, OreDif box2, the caller's $difkto, a VAT group's account), as
- * the posting writes it: whole digits, at most 15 (kontonr is numeric(15,0)). Anything else is no account, so the posting
+ * the posting writes it: whole digits, possibly negative, at most 15 (kontonr is numeric(15,0)). Anything else is no account, so the posting
  * treats it as missing and refuses before anything is written, instead of casting '3610x' to 3610 (Codex rounds 27-28).
  * The digits are returned as text, so a long account number is not changed by an integer cast.
  *
  * @param mixed $value The configured value.
- * @return string The account number without leading zeroes, or '' (also for 0).
+ * @return string The account number without leading zeroes (with its minus sign), or '' (also for 0).
  */
 function forkontrolPlainAccount($value)
 {
 	$value = trim((string)$value);
-	$digits = ctype_digit($value) ? ltrim($value, '0') : '';
+	# an account number is whole digits, possibly negative, as kontoplan allows (Codex round 36)
+	if (!preg_match('/^(-?)([0-9]+)$/', $value, $m)) {
+		return '';
+	}
+	$digits = ltrim($m[2], '0');
 	# kontoplan.kontonr and transaktioner.kontonr are numeric(15,0): a longer number cannot be posted (Codex round 29)
-	return (strlen($digits) <= 15) ? $digits : '';
+	if ($digits === '' || strlen($digits) > 15) {
+		return '';
+	}
+	return $m[1] . $digits;
 }
 /**
  * The account bogfor_nu() books the difference between the posted rows on, found before anything is written.
