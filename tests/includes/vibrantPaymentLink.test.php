@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Codex round 31: keyed reads in the mock and the test go through ifset() (real std_func.php).
  * 20261202 CL/MMR Codex round 32: no @ suppression; the mock's readiness is checked with curl and a failed start fails with its output.
  * 20261202 CL/MMR Codex round 34: the column limits: a 100-byte id and a 500-byte link are bound, one byte more gives no link.
+ * 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() answers the status string, or null for anything else, without output.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -58,6 +59,9 @@ $answers = [
     'id-101' => [200, json_encode(['paymentIntentId' => str_repeat('i', 101), 'vibrantUrl' => 'https://pay.example/ok'])],
     'url-500' => [200, json_encode(['paymentIntentId' => 'pi_url', 'vibrantUrl' => 'https://pay.example/' . str_repeat('u', 480)])],
     'url-501' => [200, json_encode(['paymentIntentId' => 'pi_url', 'vibrantUrl' => 'https://pay.example/' . str_repeat('u', 481)])],
+    // payment intent states for vibrant_payment_state()
+    'state-succeeded' => [200, '{"id":"pi_1","status":"succeeded"}'],
+    'state-number' => [200, '{"id":"pi_1","status":42}'],
 ];
 [$code, $body] = ifset($answers, $key, [404, '{}']);
 http_response_code($code);
@@ -193,5 +197,29 @@ PHP);
         $this->assertSame('', ob_get_clean());
         $this->assertNull($link);
         $this->assertStringContainsString('vibrant_create_payment_link: the Vibrant request failed', (string)file_get_contents($this->dir . '/php.log'));
+    }
+
+    /** @return array<string, array{string, string|null}> */
+    public static function paymentStates(): array
+    {
+        return [
+            'a status' => ['state-succeeded', 'succeeded'],
+            'a status that is not a string' => ['state-number', null],
+            'no status (an unknown payment)' => ['no-id', null],
+            'a list' => ['list', null],
+            'not JSON' => ['not-json', null],
+            'a 4xx answer' => ['unauthorized', null],
+        ];
+    }
+
+    #[DataProvider('paymentStates')]
+    public function testThePaymentStateIsVibrantsStatusStringOrNull(string $key, ?string $expected): void
+    {
+        // SST-913 Codex round 35: the answer is decoded as an array and its status read through ifset()
+        ob_start();
+        $state = vibrant_payment_state($key, 'pi_1');
+        $this->assertSame('', ob_get_clean(), 'nothing printed');
+        $this->assertSame($expected, $state);
+        $this->assertSame([['GET', '/pos/v1/payment_intents/pi_1', $key]], $this->requests(), 'one request, no retry');
     }
 }

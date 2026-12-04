@@ -75,6 +75,7 @@
 // 20261204 CL/MMR SST-913 Codex round 31: an order with a quote in a project is "failed" (posting builds SQL with it); the base currency is read quietly.
 // 20261204 CL/MMR SST-913 Codex round 33: booking_posting_check() reads a group's VAT account through ifset().
 // 20261204 CL/MMR SST-913 Codex round 34: booking_payment_decision(), booking_invoice_once() and update_booking_payment() read their rows through ifset(); the project map is read through ifset().
+// 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() decodes Vibrant's answer as an array and reads its status through ifset().
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -160,8 +161,9 @@ function vibrant_payment_state($apiKey, $paymentId) {
 		$code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
 		curl_close($ch);
 		if ($body !== false && $code >= 200 && $code < 300) {
-			$result = json_decode($body);
-			return (is_object($result) && isset($result->status) && is_string($result->status)) ? $result->status : null;
+			$answer = json_decode($body, true);
+			$status = ifset($answer, 'status');
+			return is_string($status) ? $status : null;
 		}
 		if ($body !== false && $code >= 400 && $code < 500) {
 			return null;
