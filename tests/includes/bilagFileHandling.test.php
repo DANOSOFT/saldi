@@ -131,12 +131,19 @@ namespace {
 				mkdir($this->root . '/' . $dir, 0777, true);
 			}
 			file_put_contents($this->root . '/outside/keep.txt', 'not part of any pool');
-			// Fake mogrify/convert: write their arguments (one per line) next to themselves; convert writes a pdf
-			// only when the file "convert-works" is there.
+			// Fake mogrify/convert: write their arguments (one per line) next to themselves. convert writes a pdf and
+			// ends with 0 when the file "convert-works" is there, writes part of a pdf and ends with 1 when
+			// "convert-partial" is there, and otherwise writes nothing and ends with 1. mogrify ends with 1 when
+			// "mogrify-fails" is there.
 			mkdir($this->root . '/bin');
 			foreach (array('mogrify', 'convert') as $tool) {
 				$script = "#!/bin/sh\ndir=\$(dirname \"\$0\")\nfor a in \"\$@\"; do printf '%s\\n' \"\$a\"; done >> \"\$dir/$tool.args\"\n";
-				if ($tool === 'convert') $script .= "[ -f \"\$dir/convert-works\" ] && printf '%%PDF-1.4 converted image\\n' > \"\$2\"\nexit 0\n";
+				if ($tool === 'convert') {
+					$script .= "if [ -f \"\$dir/convert-works\" ]; then printf '%%PDF-1.4 converted image\\n' > \"\$2\"; exit 0; fi\n";
+					$script .= "if [ -f \"\$dir/convert-partial\" ]; then printf '%%PDF-1.4 partial output' > \"\$2\"; fi\nexit 1\n";
+				} else {
+					$script .= "[ -f \"\$dir/mogrify-fails\" ] && exit 1\nexit 0\n";
+				}
 				file_put_contents($this->root . '/bin/' . $tool, $script);
 				chmod($this->root . '/bin/' . $tool, 0755);
 			}
@@ -211,6 +218,14 @@ namespace {
 			$field = preg_match('/name="puljefil" value="([^"]*)"/', $output, $m) ? html_entity_decode($m[1], ENT_QUOTES) : '(none)';
 			$action = preg_match('/action="bilag\.php\?funktion=gennemse&puljefil=([^"]*)"/', $output, $m) ? rawurldecode($m[1]) : '(none)';
 			return array('field' => $field, 'action' => $action);
+		}
+
+		/** @return string[] The pool's entries, dot files included, in name order. */
+		private function poolFiles(): array
+		{
+			$files = array_values(array_diff(scandir($this->pool()), array('.', '..')));
+			sort($files);
+			return $files;
 		}
 
 		private function assertNoShell(): void
@@ -302,8 +317,9 @@ namespace {
 			file_put_contents($this->pool("foto 'a'.desc"), "bilag: 5\n");
 			$output = $this->browse("foto 'a'.jpg");
 			$this->assertNoShell();
-			$pool = '../documents/' . self::DB . '/pulje';
-			$this->assertSame("$pool/foto_'a'.jpg\n$pool/foto_'a'.pdf\n", file_get_contents($this->root . '/bin/convert.args'));
+			$pool = preg_quote('../documents/' . self::DB . '/pulje', '#');
+			$this->assertMatchesRegularExpression("#^$pool/\\.bilagconvert_[0-9a-f]{12}\\.jpg\n$pool/\\.bilagconvert_[0-9a-f]{12}\\.pdf\n\$#", (string) file_get_contents($this->root . '/bin/convert.args'));
+			$this->assertSame(array("foto_'a'.desc", "foto_'a'.pdf"), $this->poolFiles());
 			$this->assertFileExists($this->pool("foto_'a'.pdf"));
 			$this->assertFileDoesNotExist($this->pool("foto_'a'.jpg"));
 			$this->assertFileExists($this->pool("foto_'a'.desc"));
@@ -319,6 +335,67 @@ namespace {
 			$this->assertFileDoesNotExist($this->pool('foto.pdf'));
 			$this->assertSame(array('field' => 'foto.jpg', 'action' => 'foto.jpg'), $this->formSelection($output));
 			$this->assertFileExists($this->root . '/temp/' . self::DB . '/pulje/foto.jpg');
+		}
+
+		/** @return array<string, array{string, int}> */
+		public static function failedConversions(): array
+		{
+			return array(
+				'convert writes part of a pdf and ends with 1' => array('convert-partial', 1000),
+				'convert writes nothing' => array('', 1000),
+				'mogrify ends with 1 on a large image' => array('mogrify-fails', 600000),
+			);
+		}
+
+		#[DataProvider('failedConversions')]
+		public function testAFailedConversionLeavesTheImageAsItWas(string $flag, int $size): void
+		{
+			if ($flag !== '') touch($this->root . '/bin/' . $flag);
+			if ($flag === 'mogrify-fails') touch($this->root . '/bin/convert-works');
+			$bytes = str_repeat('jpeg bytes ', intdiv($size, 11) + 1);
+			file_put_contents($this->pool('scan.jpg'), $bytes);
+			$output = $this->browse('scan.jpg');
+			$this->assertSame($bytes, file_get_contents($this->pool('scan.jpg')));
+			$this->assertSame(array('scan.jpg'), $this->poolFiles(), 'no pdf and no temporary file is left');
+			$this->assertSame(array('field' => 'scan.jpg', 'action' => 'scan.jpg'), $this->formSelection($output));
+		}
+
+		public function testALargeImageIsShrunkAsACopy(): void
+		{
+			touch($this->root . '/bin/convert-works');
+			$bytes = str_repeat('jpeg bytes ', 60000);
+			file_put_contents($this->pool('stor.jpg'), $bytes);
+			$this->browse('stor.jpg');
+			$args = file($this->root . '/bin/mogrify.args', FILE_IGNORE_NEW_LINES);
+			$this->assertSame(array('-resize', '76%'), array_slice($args, 0, 2));
+			$this->assertMatchesRegularExpression('#/\.bilagconvert_[0-9a-f]{12}\.jpg$#', $args[2]);
+			$this->assertSame(array('stor.pdf'), $this->poolFiles());
+		}
+
+		public function testAVoucherAndItsDescMoveAsAPair(): void
+		{
+			file_put_contents($this->pool('invoice scan.pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('invoice scan.desc'), "bilag: 4\n");
+			file_put_contents($this->pool('invoice_scan.desc'), "bilag: unrelated\n");
+			$output = $this->browse('invoice scan.pdf');
+			$this->assertSame(array('invoice scan.desc', 'invoice scan.pdf', 'invoice_scan.desc'), $this->poolFiles());
+			$selection = $this->formSelection($output);
+			$this->assertSame(array('field' => 'invoice scan.pdf', 'action' => 'invoice scan.pdf'), $selection);
+			$_POST = array('unlink' => 'Slet', 'puljefil' => $selection['field'], 'csrf_token' => 'synthetic-token');
+			$this->browse($selection['action']);
+			$this->assertSame(array('invoice_scan.desc'), $this->poolFiles());
+			$this->assertSame("bilag: unrelated\n", file_get_contents($this->pool('invoice_scan.desc')));
+		}
+
+		public function testRetFilnavnLeavesThePairWhenTheNewDescNameIsTaken(): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('faktura_1.desc'), "bilag: 4\n");
+			file_put_contents($this->pool('andet.desc'), "bilag: unrelated\n");
+			$_POST = array('rename' => 'Ret filnavn', 'newFileName' => 'andet', 'puljefil' => 'faktura_1.pdf', 'csrf_token' => 'synthetic-token');
+			$this->browse('faktura_1.pdf');
+			$this->assertSame(array('andet.desc', 'faktura_1.desc', 'faktura_1.pdf'), $this->poolFiles());
+			$this->assertSame("bilag: unrelated\n", file_get_contents($this->pool('andet.desc')));
 		}
 
 		public function testANameThatIsTakenIsNotOverwritten(): void
