@@ -30,7 +30,7 @@ if (!function_exists('updateProductPrice')) {
 		$productId = (int) $productId;
 		$newCost = (float) $newCost;
 		if (!$deliveryDate) $deliveryDate = date("Y-m-d");
-		$deliveryDate = db_escape_string($deliveryDate);
+		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $deliveryDate)) $deliveryDate = date("Y-m-d"); // only a plain date goes into the SQL
 		// The lock, the history and the item's prices must be written in one transaction. The callers normally run inside one,
 		// but the variant stock save on the item card commits it early, so open our own when the connection is outside one (PostgreSQL, MariaDB).
 		global $db_type, $connection;
@@ -48,7 +48,7 @@ if (!function_exists('updateProductPrice')) {
 		// Lock the item row first, so two saves of the same item wait for each other.
 		db_select("select id from varer where id='$productId' for update",__FILE__ . " linje " . __LINE__);
 		// One history row per item and date: update the newest one, or insert one when there is none.
-		$qtxt = "select id,kostpris from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' order by id desc limit 1";
+		$qtxt = "select id,kostpris from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' order by id desc limit 1 for update"; // locking read: the newest committed row, also on MariaDB
 		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 		if (!$r) {
 			$qtxt = "insert into kostpriser (vare_id,kostpris,transdate) values ('$productId','$newCost','$deliveryDate')";
