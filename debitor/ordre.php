@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -216,6 +216,9 @@
 // 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
 // 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
+// 20261202 CL/SZ SD-892 orderIsWebshopOrder() moved to orderIncludes/webshopOrder.php.
+//                An HML Shopify web order (linked in shopify_order_links, no shop_id) counts as a webshop order, so opening it no longer fills its empty delivery fields with the debtor's primary delivery address.
+//                The credit note of such an order counts too (kred_ord_id), as in includes/formfunk.php.
 
 @session_start();
 $s_id = session_id();
@@ -264,6 +267,7 @@ include_once(__DIR__ . '/orderIncludes/orderLineReplay.php');
 include_once(__DIR__ . '/orderIncludes/einvoiceCvr.php');
 include_once(__DIR__ . '/orderIncludes/shopifyPanel.php');
 include_once(__DIR__ . '/orderIncludes/creditControls.php');
+include_once(__DIR__ . '/orderIncludes/webshopOrder.php');
 
 // AJAX endpoint: clear persisted delivery address fields for an order (ntr variant)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['clear_delivery']) && isset($_POST['id']) && is_numeric($_POST['id'])) {
@@ -6907,21 +6911,6 @@ function ordreside($id, $regnskab)
 	if (($gls_user) || (($dfm_user) && ($status >= 3))) print "</tr></td>\n";
 
 	print "<!--Function ordreside slut-->";
-}
-
-/**
- * Tell whether an order came from a webshop, i.e. it has a shop order id (ordrer.shop_id set and not 0).
- * Such orders are created by insert_shop_order() in api/rest_api.php or through api/v2/ordrer.php.
- *
- * @param int|string|null $orderId The order id (ordrer.id).
- * @return bool True when the order has a non-zero shop_id.
- */
-function orderIsWebshopOrder($orderId) {
-	$orderId = (int)$orderId;
-	if (!$orderId) return false;
-	$qtxt = "select shop_id from ordrer where id = '$orderId'";
-	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	return $r && (int)$r['shop_id'] !== 0;
 }
 
 /**
