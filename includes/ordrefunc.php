@@ -223,6 +223,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 33): every text value bogfor_nu() puts into a quoted SQL value (description, invoice number, account numbers, dates, currency, payment types, employee, debtor group) goes through salesPostingSqlText().
 // 20261204 CL/MMR MB-80 (Codex round 35): the final ledger recheck (201701004) checks only the order's own rows outside POS and takes the øre account as a plain account number.
 // 20261204 CL/MMR MB-80 (Codex round 36): forkontrolPlainAccount() accepts a negative account number, as kontoplan does.
+// 20261204 CL/MMR MB-80 (decision after round 36): the final ledger recheck's correction (øre account, row, balance) is master's again; MB-80 keeps only the quoted lookup and the own-rows scope for a single invoice (POS: SST-1090).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -3918,10 +3919,11 @@ function bogfor_nu($id, $kilde) {
 		}
 	}
 	# 201701004 ->
-	# MB-80 (Codex round 35): outside POS the posting has already booked its own residual, so for a single order only
-	# its own rows are checked here (rows of another posting with the same description, date, minute and till are not
-	# corrected), and the øre account is used only as a plain account number. POS and day-end batches as before (SST-1090).
-	$qtxt = "select debet,kredit from transaktioner where beskrivelse='" . salesPostingSqlText($beskrivelse) . "' and logdate='" . salesPostingSqlText($logdate) . "' and logtime='" . salesPostingSqlText($logtime) . "' and kasse_nr='" . (int)$kasse . "'";
+	# MB-80 (Codex rounds 33-35): the description, date and time are quoted (an invoice number with an apostrophe), and
+	# outside POS a single order checks only its own rows, which the posting has already balanced, so another
+	# posting's rows with the same description, date, minute and till are not corrected. The rest, and POS and
+	# day-end batches, as before MB-80 (the øre account used here for POS: SST-1090).
+	$qtxt = "select debet,kredit from transaktioner where beskrivelse='" . salesPostingSqlText($beskrivelse) . "' and logdate='" . salesPostingSqlText($logdate) . "' and logtime='" . salesPostingSqlText($logtime) . "' and kasse_nr='$kasse'";
 	if ($art != 'PO' && is_numeric($id)) {
 		$qtxt .= " and ordre_id='" . (int)$id . "'";
 	}
@@ -3938,23 +3940,22 @@ function bogfor_nu($id, $kilde) {
 			$debet = $diff * -1;
 			$kredit = 0;
 		}
-		$recheckAccount = forkontrolPlainAccount($difkto);
-		if ($recheckAccount === '') {
+		if (!$difkto) {
 			$r = db_fetch_array(db_select("select * from grupper where art = 'OreDif'", __FILE__ . " linje " . __LINE__));
-			$recheckAccount = forkontrolPlainAccount(ifset($r, 'box2', ''));
-			if ($recheckAccount === '') {
+			$difkto = $r['box2'];
+			if (!$difkto) {
 				return ('Manglende kontonummer til &oslash;redifferencer - Se indstillinger -> diverse -> &oslash;rediff');
 			}
 		}
 		$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
 		$qtxt .= "kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr,report_number) values ";
-		$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','$recheckAccount','" . salesPostingSqlText($fakturanr) . "','" . (float)$debet . "','" . (float)$kredit . "'";
-		$qtxt .= ",'0','" . (int)$afd . "','" . salesPostingSqlText($logdate) . "','" . salesPostingSqlText($logtime) . "','$projekt[0]','" . (int)$ansat . "',";
-		$qtxt .= is_numeric($id) ? "'" . (int)$id . "'," : "'0',";
-		$qtxt .= "'" . (int)$kasse . "','" . (int)$reportNumber . "')";
+		$qtxt .= "('0','$transdate','$beskrivelse','$difkto','$fakturanr','$debet','$kredit'";
+		$qtxt .= ",'0','$afd','$logdate','$logtime','$projekt[0]','$ansat',";
+		(is_numeric($id)) ? $qtxt .= "'$id'," : $qtxt .= "'0',";
+		$qtxt .= "'$kasse','$reportNumber')";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		$tmp = (float)$debet - (float)$kredit;
-		db_modify("update kontoplan set saldo=saldo+'$tmp' where kontonr='$recheckAccount' and regnskabsaar='" . (int)$regnaar . "'", __FILE__ . " linje " . __LINE__);
+		$tmp = $debet - $kredit;
+		db_modify("update kontoplan set saldo=saldo+'$tmp' where kontonr='$difkto' and regnskabsaar='$regnaar'", __FILE__ . " linje " . __LINE__);
 	}
 	# <- 201701004
 	if ($konto_id) {
