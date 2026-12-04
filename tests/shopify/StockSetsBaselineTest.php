@@ -2,7 +2,7 @@
 // tests/shopify/StockSetsBaselineTest.php
 //
 // SD-757 (WP06-3, K09, K12, K13, K19, K55): sets and display lagre in the push, the saldi.udstillet
-// metafield, the nightly reconcile, the baseline and the remap, on a cloned tenant against the shared
+// metafield, the reconcile (the stock check), the baseline and the remap, on a cloned tenant against the shared
 // fake store, in child processes as the worker runs them.
 //
 // History:
@@ -700,7 +700,7 @@ final class StockSetsBaselineTest extends TestCase
         $this->assertCount(1, self::calls($push, 'stockSet')[0]['variables']['input']['quantities'], 'only the pair that drifted');
 
         $this->reconcile();
-        $this->assertEmpty(array_filter($this->errors(), fn(string $e): bool => str_starts_with($e, 'reconcile:')), 'a clean night resolves the report');
+        $this->assertEmpty(array_filter($this->errors(), fn(string $e): bool => str_starts_with($e, 'reconcile:')), 'a clean check resolves the report');
     }
 
     public function test_the_reconcile_resumes_from_the_byte_offset_after_a_yield(): void
@@ -852,6 +852,7 @@ final class StockSetsBaselineTest extends TestCase
         $this->sql("UPDATE shopify_jobs SET state = 'done' WHERE type = 'stock.reconcile'");
         $this->assertSame([1, 0], $this->steps(['schedule', '2026-12-04T10:45:00Z'], ['schedule', '2026-12-04T10:50:00Z'])['results']);
         $this->assertSame(['hml:2026-12-04T10:00Z done', 'hml:2026-12-04T10:45Z queued'], $this->checks());
+        $this->sql("UPDATE shopify_jobs SET state = 'done' WHERE type = 'stock.reconcile'");
         $this->sql("UPDATE shopify_shops SET stock_publish_enabled = false WHERE shop_key = 'hml'");
         $this->assertSame([0], $this->steps(['schedule', '2026-12-04T11:00:00Z'])['results'], 'only for a shop that publishes stock');
     }

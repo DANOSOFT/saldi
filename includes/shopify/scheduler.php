@@ -131,7 +131,7 @@ function shopify_schedule_insert(DateTimeImmutable $now, array $shops, array $ty
 			continue;
 		}
 		if (!empty(SHOPIFY_SCHEDULE_SLOTS[$slot['type']]['single']) && shopify_db_rows(
-			"SELECT 1 FROM shopify_jobs WHERE type = $1 AND shop_id = $2 AND state IN ('queued', 'running') LIMIT 1",
+			"SELECT 1 FROM shopify_jobs WHERE type = $1 AND shop_id IS NOT DISTINCT FROM $2 AND state IN ('queued', 'running') LIMIT 1",
 			array($slot['type'], $slot['shop_id'])
 		) !== array()) {
 			continue;

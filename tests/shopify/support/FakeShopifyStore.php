@@ -211,7 +211,7 @@ final class FakeShopifyStore
 		$level['updated'] = $this->clock->now;
 	}
 
-	/** A quantity changed in the shop's admin, not through Saldi: what the nightly read looks for. */
+	/** A quantity changed in the shop's admin, not through Saldi: what the stock check looks for. */
 	public function setAvailable(string $domain, string $item, string $location, int $quantity): void
 	{
 		$this->setQuantity($domain, $item, $location, 'available', $quantity);
