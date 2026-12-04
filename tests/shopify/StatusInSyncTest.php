@@ -19,6 +19,7 @@
 // 20261104 CL/SS SD-744: the EasyRoutes delivery date follows the newest ORDERS_UPDATED; the order screen's panel shows the order's Shopify side.
 // 20261105 CL/SS SD-744 review: a tie keeps the date, also from a status stored before the date was read; a cancelled shipment is not shown as sent; statuses in the user's language.
 // 20261118 CL/SS SD-804: the EasyRoutes date is read from the Delivery Date note attribute.
+// 20261204 CL/LH SD-866: the panel shows a web order's payment method, transaction id and customer note (K21).
 
 use PHPUnit\Framework\TestCase;
 
@@ -817,6 +818,26 @@ final class StatusInSyncTest extends TestCase
         } finally {
             $this->sql("UPDATE settings SET var_value = $1 WHERE var_grp = 'shopify' AND var_name = 'schema_version'", [$version]);
         }
+    }
+
+    public function testThePanelShowsTheWebOrdersPaymentMethodTransactionIdAndCustomerNote(): void
+    {
+        $ordreId = $this->importOrder();
+        $this->sql("UPDATE ordrer SET betalingsbet = 'Kreditkort', felt_1 = 'Dankort', felt_2 = '999.20', felt_3 = 'MobilePay', felt_4 = '250.00',
+            betalings_id = '7012345678', notes = $1 WHERE id = $2", ["<i>Ring</i> & stil\nved døren", $ordreId]);
+        $panel = $this->steps(['panel', $ordreId])[0];
+        $this->assertStringContainsString('Betalingsmetode</b></td><td>Dankort 999,20<br>MobilePay 250,00</td>', $panel, 'each payment type with its amount');
+        $this->assertStringContainsString('Transaktions-id</b></td><td>7012345678</td>', $panel);
+        $this->assertStringContainsString('Kundenote</b></td><td>&lt;i&gt;Ring&lt;/i&gt; &amp; stil<br />' . "\n" . 'ved døren</td>', $panel, 'escaped, its lines kept');
+
+        $this->sql("UPDATE ordrer SET felt_1 = '', felt_2 = '', felt_3 = '', felt_4 = '', betalings_id = '', notes = '' WHERE id = $1", [$ordreId]);
+        $panel = $this->steps(['panel', $ordreId])[0];
+        $this->assertStringContainsString('Betalingsmetode</b></td><td>Kreditkort</td>', $panel, 'an order posted without its types shows the payment terms it was posted on');
+        $this->assertStringNotContainsString('Transaktions-id', $panel, 'nothing stored, no row');
+        $this->assertStringNotContainsString('Kundenote', $panel);
+
+        $this->sql("UPDATE shopify_order_links SET direction = 'store' WHERE ordre_id = $1", [$ordreId]);
+        $this->assertStringNotContainsString('Betalingsmetode', $this->steps(['panel', $ordreId])[0], 'a store order shows the till sale as Saldi has it');
     }
 
     public function testTheReadModelsReturnWhatWasProjected(): void

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/shopifyPanel.php --- ver 5.1.0 --- 2026-11-05 ---
+// --- debitor/orderIncludes/shopifyPanel.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,13 +25,16 @@
 // ----------------------------------------------------------------------
 // 20261104 CL/SS SD-744: created. The read-only Shopify panel of an order: status, cancellation, shipping, refunds and the EasyRoutes date.
 // 20261105 CL/SS SD-744 review: only a successful shipment shows as sent, and Shopify's statuses show in the user's language.
+// 20261204 CL/LH SD-866: a web order also shows its payment method, transaction id and customer note as the import stored them (K21).
 
 /**
  * The Shopify side of a Saldi order as a read-only table row for the order header (three columns
  * wide), from shopify_order_read_model(): the Shopify order and shop, its payment and fulfilment
  * status, a cancellation, the delivery date EasyRoutes assigned, each shipment with its date and
  * tracking (as sent only when it succeeded; a cancelled or failed one with its own status), and the
- * refunds. Shopify's status values show in the user's language, an unknown one as Shopify sends it. Empty for an order without a Shopify link and on a tenant without
+ * refunds. A web order also shows what the import stored for K21: the payment method (each payment
+ * type with its amount, else the payment terms it was posted on), the transaction id and the
+ * customer's note. Shopify's status values show in the user's language, an unknown one as Shopify sends it. Empty for an order without a Shopify link and on a tenant without
  * the Shopify schema, so other orders and installs show nothing new. Reads only; no Shopify call.
  *
  * @param int|string $sprogId the page's language, for findtekst()
@@ -74,6 +77,20 @@ function shopify_order_panel(int $ordreId, $sprogId): string {
 	}
 	if ($model['easyroutes_levdato'] !== null) {
 		$rows .= $row(findtekst('8047|Leveringsdato (EasyRoutes)', $sprogId), $day($model['easyroutes_levdato']));
+	}
+	if ($model['direction'] === 'web') {
+		$money = static fn(string $amount): string => is_numeric($amount) ? number_format((float)$amount, 2, ',', '.') : $h($amount);
+		$paid = array_map(static fn(array $p): string => $h($p['type']) . ' ' . $money($p['amount']), $model['payments']);
+		$paid = $paid !== array() ? implode('<br>', $paid) : $h($model['payment_terms']);
+		if ($paid !== '') {
+			$rows .= $row(findtekst('8048|Betalingsmetode', $sprogId), $paid);
+		}
+		if (trim($model['payment_id']) !== '') {
+			$rows .= $row(findtekst('8049|Transaktions-id', $sprogId), $h($model['payment_id']));
+		}
+		if (trim($model['note']) !== '') {
+			$rows .= $row(findtekst('8069|Kundenote', $sprogId), nl2br($h($model['note'])));
+		}
 	}
 	foreach ($model['fulfillments'] as $f) {
 		$tracking = trim($h($f['tracking_company']) . ' ' . $h($f['tracking_number']));
