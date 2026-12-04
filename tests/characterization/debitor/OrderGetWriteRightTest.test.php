@@ -22,6 +22,7 @@
 // 20261204 CL/MMR MB-178 PR review: the move and fill-in matrices compare the check and the write-admitted action with outcomes written down apart from the check.
 //                 A text lookup with tekst_id stays read, and a kundeordnr that matches no order asks for write.
 //                 The user lookup and the lock check get the escaped and the raw user name as online.php sets them, and the card's pbs is trimmed.
+// 20261204 CL/MMR MB-178 Codex round 35: the move matrix's description sits above its test again and describes the expected outcomes.
 
 declare(strict_types=1);
 
@@ -599,16 +600,17 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertSame(array(), self::runMove('9999', '3', 'write', 'GET'), 'no such order: nothing to move');
         }
 
-        /**
-         * Codex round 13: the gate's check and the page's move must agree for every form of the ids. A full-rights GET without
-         * fokus is let through for write exactly when orderGetMovesCustomer() says the order moves, so the move must happen
-         * exactly then, and never otherwise. The page only reaches the move for an is_numeric() konto_id.
-         */
         /** The order each id form names in the matrices below, written down apart from orderGetPositiveInt(). */
         private const ORDER_OF = array('7001' => 7001, '+7001' => 7001, ' 7001 ' => 7001, '007001' => 7001, '7002' => 7002);
         /** The customer each konto_id form names. */
         private const KONTO_OF = array('2' => 2, '3' => 3, '5' => 5, '+3' => 3, ' 3' => 3, '03' => 3);
 
+        /**
+         * Codex round 13, PR review: the gate's check and the page's move are each compared with an outcome written down apart
+         * from the check (ORDER_OF, KONTO_OF and the stored customer), for every form of the ids. The move always gets write
+         * admission here, so a check that wrongly says «no move» fails instead of hiding behind a read-admitted move. The page
+         * only reaches the move for an is_numeric() konto_id. The read-admission checks are in testTheMoveOnlyRunsForARequestAdmittedForWrite().
+         */
         public function testTheGateCheckAndTheMoveAgree(): void
         {
             Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => 'KO-77'), 7002 => array('konto_id' => '5', 'kundeordnr' => ''));

@@ -240,6 +240,12 @@
 // 20261204 CL/MMR MB-178 PR review: a text lookup link (ret_tekst with an id) stays a view link with tekst_id or tekst_sag_id, as tekstopslag() exits first.
 //                 A customer link whose kundeordnr matches no order needs write, as the page then creates an order. The card's pbs is trimmed again.
 //                 The user lookup and the order lock check escape the user name once ($brugernavn_raw), as online.php has escaped $brugernavn.
+// 20261204 CL/MMR MB-178 Codex round 35: a provenance block names where $brugernavn_raw comes from.
+
+/**
+ * Injected by ../includes/online.php, included below (the user name as stored, not escaped):
+ * @var string $brugernavn_raw
+ */
 @session_start();
 $s_id = session_id();
 
