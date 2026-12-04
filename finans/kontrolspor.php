@@ -41,6 +41,7 @@
 //                 The Projekt column on screen shows the posting's project, and its edit link carries the posting's id.
 //                 Every CSV field is written by $csvField, which doubles a double quote inside the value, so a quote no longer breaks the line.
 //                 The search cookie stores and restores $projektnumre (it said $projeknumre), so a Projekt search also limits the CSV export.
+//                 A Projekt value of 0 (the old empty placeholder) is shown as an empty search field.
 
 
 ob_start();
@@ -126,6 +127,8 @@ if ($submit=$_POST['submit']){
 	list ($idnumre, $kontonumre, $fakturanumre, $bilagsnumre, $debetbelob, $kreditbelob, $transdatoer, $logdatoer, $logtid, $kladdenumre, $projektnumre, $beskrivelse, $linjeantal) = array_pad(explode(";", $_COOKIE['saldi_kontrolspor']), 13, null);
 	$beskrivelse=str_replace("semikolon",";",$beskrivelse);
 }
+// 0 was the empty Projekt placeholder in older cookies and when the form has no Projekt field: show it as empty
+if ((string)$projektnumre === '0') $projektnumre = '';
 ob_end_flush();  //Sender det "bufferede" output afsted... 
 
 if (!$idnumre&&!$kontonumre&&!$fakturanumre&&!$bilagsnumre&&!$debetbelob&&!$kreditbelob&&!$transdatoer&&!$logdatoer&&!$logtid&&!$kladdenumre&&!$projektnumre&&!$beskrivelse) {

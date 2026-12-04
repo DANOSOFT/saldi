@@ -22,6 +22,8 @@
 // ----------------------------------------------------------------------
 // 20261204 CL/MMR SST-1073 Saving a new project passes db_modify() its required caller argument and escapes the value with db_escape_string().
 //                 The call had only one argument, so every save stopped with a fatal error and the posting kept its project.
+//                 The PRJ lookups compare grupper.kodenr only with a project number, so an empty or text value no longer gives a query error.
+//                 The current value and the options are HTML escaped.
 
 ob_start();
 @session_start();
@@ -61,17 +63,28 @@ if ($id && $ny_feltvaerdi && $ny_feltvaerdi!=$feltvaerdi) {
 	db_modify("update transaktioner set $felt = '".db_escape_string($ny_feltvaerdi)."' where id = '$id'",__FILE__ . " linje " . __LINE__);
 	$feltvaerdi=$ny_feltvaerdi;
 }
-$r=db_fetch_array(db_select("select beskrivelse from grupper where art = 'PRJ' and kodenr = '".addslashes($feltvaerdi)."'",__FILE__ . " linje " . __LINE__));
-$beskrivelse=$r['beskrivelse'];
+// grupper.kodenr is an integer column: compare only a value that is a project number, so an empty or text value
+// (a posting without a project, or one no PRJ group matches) opens the editor without a query error
+$feltvaerdi = (string)$feltvaerdi;
+$projektnr = (ctype_digit(trim($feltvaerdi)) && strlen(trim($feltvaerdi)) <= 9) ? (int)trim($feltvaerdi) : null;
+$beskrivelse = '';
+if ($projektnr !== null) {
+	$r=db_fetch_array(db_select("select beskrivelse from grupper where art = 'PRJ' and kodenr = '$projektnr'",__FILE__ . " linje " . __LINE__));
+	if ($r) $beskrivelse = $r['beskrivelse'];
+}
 
 
 print "<form name=\"ret_transaktion\" action=\"ret_transaktion.php?id=$id&felt=$felt&returside=$returside\" method=\"post\">";
  print "<td align=\"center\"><table border=\"0\" cellspacing=\"2\" cellpadding=\"0\"><tbody>"; # Tabel 1.2 ->
 print "<tr><td align=\"center\" colspan=\"2\"><b>Vælg nyt projektnr og tryk OK</br><hr></br></b></td></tr>";
 print "<tr><td><select name=ny_feltvaerdi>";
-print "<option value=\"$feltvaerdi\">$feltvaerdi - $beskrivelse</option>";
-$q=db_select("select * from grupper where art = 'PRJ' and kodenr != '0' and kodenr != '".addslashes($feltvaerdi)."' order by kodenr",__FILE__ . " linje " . __LINE__);
-while ($r=db_fetch_array($q)) print "<option value=\"$r[kodenr]\">$r[kodenr] - $r[beskrivelse]</option>";
+print "<option value=\"".htmlspecialchars($feltvaerdi, ENT_QUOTES)."\">".htmlspecialchars($feltvaerdi, ENT_QUOTES)." - ".htmlspecialchars((string)$beskrivelse, ENT_QUOTES)."</option>";
+$qtxt = "select * from grupper where art = 'PRJ' and kodenr != '0'";
+if ($projektnr !== null) $qtxt.= " and kodenr != '$projektnr'";
+$q=db_select("$qtxt order by kodenr",__FILE__ . " linje " . __LINE__);
+while ($r=db_fetch_array($q)) {
+	print "<option value=\"".htmlspecialchars((string)$r['kodenr'], ENT_QUOTES)."\">".htmlspecialchars((string)$r['kodenr'], ENT_QUOTES)." - ".htmlspecialchars((string)$r['beskrivelse'], ENT_QUOTES)."</option>";
+}
 #print "<tr><td><input type=\"text\" name=ny_feltvaerdi value=\"$feltvaerdi\">";
 print "<td><input type=submit value=\"OK\" name=\"submit\"></td></tr>";
 print "</tbody></table></td>"; # <- Tabel 1.2

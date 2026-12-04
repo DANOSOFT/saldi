@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
 // 20261204 CL/MMR SST-1073 Bilag, Faktura and Projekt in the CSV line and the Projekt column on screen.
 //                  A double quote or semicolon in a CSV field round-trips through $csvField.
 //                  The Projekt search survives into the CSV request, and ret_transaktion.php saves a project.
+//                  ret_transaktion.php compares grupper.kodenr only with a project number; an old 0 shows as an empty search.
 
 final class KontrolsporCsvPathTest extends TestCase
 {
@@ -153,5 +154,25 @@ final class KontrolsporCsvPathTest extends TestCase
             'db_modify("update transaktioner set $felt = \'".db_escape_string($ny_feltvaerdi)."\' where id = \'$id\'",__FILE__ . " linje " . __LINE__);',
             $code
         );
+    }
+
+    public function testRetTransaktionComparesKodenrOnlyWithAProjectNumber(): void
+    {
+        // grupper.kodenr is an integer column: an empty or text project in kodenr = '...' is a PostgreSQL error
+        $code = self::codeOf('includes/ret_transaktion.php');
+        self::assertStringNotContainsString("kodenr = '\".addslashes(\$feltvaerdi)", $code);
+        self::assertStringNotContainsString("kodenr != '\".addslashes(\$feltvaerdi)", $code);
+        self::assertStringContainsString("\$projektnr = (ctype_digit(trim(\$feltvaerdi)) && strlen(trim(\$feltvaerdi)) <= 9) ? (int)trim(\$feltvaerdi) : null;", $code);
+        self::assertStringContainsString("kodenr = '\$projektnr'", $code);
+        self::assertStringContainsString("if (\$projektnr !== null) \$qtxt.= \" and kodenr != '\$projektnr'\";", $code);
+    }
+
+    public function testAnOldZeroProjektPlaceholderShowsAsAnEmptySearch(): void
+    {
+        $code = self::codeOf('finans/kontrolspor.php');
+        self::assertStringContainsString("if ((string)\$projektnumre === '0') \$projektnumre = '';", $code);
+        // after the cookie is read, before the search is used
+        self::assertGreaterThan(strpos($code, 'array_pad(explode(";", $_COOKIE[\'saldi_kontrolspor\'])'), strpos($code, "if ((string)\$projektnumre === '0')"));
+        self::assertLessThan(strpos($code, '$next=udskriv('), strpos($code, "if ((string)\$projektnumre === '0')"));
     }
 }
