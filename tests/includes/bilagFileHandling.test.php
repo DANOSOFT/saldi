@@ -12,8 +12,6 @@ namespace BilagFileHandlingFixture {
 	{
 		/** @var string[] Every command line the page handed to system()/exec()/shell_exec()/passthru(). */
 		public static array $shell = array();
-		/** @var array<int, string[]> Every argument vector handed to bilagRunProgram(). */
-		public static array $programs = array();
 		/** @var string[] Every write query. */
 		public static array $writes = array();
 		/** grupper.box6 for art='bilag': 'on' = vouchers kept by Saldi, '' = the customer's own FTP. */
@@ -25,8 +23,6 @@ namespace BilagFileHandlingFixture {
 	function exec($command, &$output = null, &$code = null) { State::$shell[] = (string) $command; $output = array(); $code = 0; return ''; }
 	function shell_exec($command) { State::$shell[] = (string) $command; return ''; }
 	function passthru($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return null; }
-	// Image tools are recorded, never run.
-	function bilagRunProgram(array $argv) { State::$programs[] = $argv; return 0; }
 
 	function db_select($sql, $where) { return (string) $sql; }
 	function db_fetch_array($sql)
@@ -128,13 +124,22 @@ namespace {
 
 		protected function setUp(): void
 		{
-			State::$shell = State::$programs = State::$writes = array();
+			State::$shell = State::$writes = array();
 			State::$box6 = 'on';
 			$this->root = sys_get_temp_dir() . '/bilagFileHandling_' . bin2hex(random_bytes(4));
 			foreach (array('includes', 'documents/' . self::DB . '/pulje', 'documents/naboregnskab/pulje', 'temp/' . self::DB, 'outside') as $dir) {
 				mkdir($this->root . '/' . $dir, 0777, true);
 			}
 			file_put_contents($this->root . '/outside/keep.txt', 'not part of any pool');
+			// Fake mogrify/convert: write their arguments (one per line) next to themselves; convert writes a pdf
+			// only when the file "convert-works" is there.
+			mkdir($this->root . '/bin');
+			foreach (array('mogrify', 'convert') as $tool) {
+				$script = "#!/bin/sh\ndir=\$(dirname \"\$0\")\nfor a in \"\$@\"; do printf '%s\\n' \"\$a\"; done >> \"\$dir/$tool.args\"\n";
+				if ($tool === 'convert') $script .= "[ -f \"\$dir/convert-works\" ] && printf '%%PDF-1.4 converted image\\n' > \"\$2\"\nexit 0\n";
+				file_put_contents($this->root . '/bin/' . $tool, $script);
+				chmod($this->root . '/bin/' . $tool, 0755);
+			}
 			file_put_contents($this->root . '/documents/naboregnskab/pulje/nabo.pdf', '%PDF-1.4 other regnskab');
 			$this->cwd = (string) getcwd();
 			chdir($this->root . '/includes');
@@ -142,7 +147,7 @@ namespace {
 				$this->savedGlobals[$name] = $GLOBALS[$name] ?? null;
 			}
 			$GLOBALS['db'] = self::DB;
-			$GLOBALS['exec_path'] = '/usr/bin';
+			$GLOBALS['exec_path'] = $this->root . '/bin';
 			$GLOBALS['bruger_id'] = 1;
 			$GLOBALS['sprog_id'] = 1;
 			$GLOBALS['charset'] = 'UTF-8';
@@ -194,6 +199,18 @@ namespace {
 			return $this->runPage(function () use ($puljefil) {
 				\BilagFileHandlingFixture\gennemse(9, 'kassekladde', 0, '', '', '', $puljefil, 'documents');
 			});
+		}
+
+		/**
+		 * The gennemse form's hidden puljefil and the puljefil in its action, as the browser sends them back.
+		 *
+		 * @return array{field: string, action: string}
+		 */
+		private function formSelection(string $output): array
+		{
+			$field = preg_match('/name="puljefil" value="([^"]*)"/', $output, $m) ? html_entity_decode($m[1], ENT_QUOTES) : '(none)';
+			$action = preg_match('/action="bilag\.php\?funktion=gennemse&puljefil=([^"]*)"/', $output, $m) ? rawurldecode($m[1]) : '(none)';
+			return array('field' => $field, 'action' => $action);
 		}
 
 		private function assertNoShell(): void
@@ -280,10 +297,92 @@ namespace {
 
 		public function testGennemseConvertsImagesWithArgumentsNotACommandLine(): void
 		{
+			touch($this->root . '/bin/convert-works');
 			file_put_contents($this->pool("foto 'a'.jpg"), 'jpeg bytes');
-			$this->browse("foto_'a'.jpg");
+			file_put_contents($this->pool("foto 'a'.desc"), "bilag: 5\n");
+			$output = $this->browse("foto 'a'.jpg");
 			$this->assertNoShell();
-			$this->assertSame(array(array('/usr/bin/convert', '../documents/' . self::DB . "/pulje/foto_'a'.jpg", '../documents/' . self::DB . "/pulje/foto_'a'.pdf")), State::$programs);
+			$pool = '../documents/' . self::DB . '/pulje';
+			$this->assertSame("$pool/foto_'a'.jpg\n$pool/foto_'a'.pdf\n", file_get_contents($this->root . '/bin/convert.args'));
+			$this->assertFileExists($this->pool("foto_'a'.pdf"));
+			$this->assertFileDoesNotExist($this->pool("foto_'a'.jpg"));
+			$this->assertFileExists($this->pool("foto_'a'.desc"));
+			$this->assertSame(array('field' => "foto_'a'.pdf", 'action' => "foto_'a'.pdf"), $this->formSelection($output));
+		}
+
+		public function testAFailedConversionKeepsTheImageSelected(): void
+		{
+			file_put_contents($this->pool('foto.jpg'), 'jpeg bytes');
+			$output = $this->browse('foto.jpg');
+			$this->assertFileExists($this->root . '/bin/convert.args');
+			$this->assertFileExists($this->pool('foto.jpg'));
+			$this->assertFileDoesNotExist($this->pool('foto.pdf'));
+			$this->assertSame(array('field' => 'foto.jpg', 'action' => 'foto.jpg'), $this->formSelection($output));
+			$this->assertFileExists($this->root . '/temp/' . self::DB . '/pulje/foto.jpg');
+		}
+
+		public function testANameThatIsTakenIsNotOverwritten(): void
+		{
+			file_put_contents($this->pool('a b.pdf'), '%PDF-1.4 first');
+			file_put_contents($this->pool('a_b.pdf'), '%PDF-1.4 second');
+			file_put_contents($this->pool('kvittering_æ.pdf'), '%PDF-1.4 third');
+			file_put_contents($this->pool('kvittering_ae.pdf'), '%PDF-1.4 fourth');
+			$output = $this->browse('a b.pdf');
+			$this->assertSame('%PDF-1.4 first', file_get_contents($this->pool('a b.pdf')));
+			$this->assertSame('%PDF-1.4 second', file_get_contents($this->pool('a_b.pdf')));
+			$this->assertSame(array('field' => 'a b.pdf', 'action' => 'a b.pdf'), $this->formSelection($output));
+			$output = $this->browse('kvittering_æ.pdf');
+			$this->assertSame('%PDF-1.4 third', file_get_contents($this->pool('kvittering_æ.pdf')));
+			$this->assertSame('%PDF-1.4 fourth', file_get_contents($this->pool('kvittering_ae.pdf')));
+			$this->assertSame(array('field' => 'kvittering_æ.pdf', 'action' => 'kvittering_æ.pdf'), $this->formSelection($output));
+		}
+
+		/** @return array<string, array{string}> */
+		public static function actionsAfterARename(): array
+		{
+			return array('Slet' => array('unlink'), 'Ret filnavn' => array('rename'), 'Indsæt' => array('indsaet_bilag'));
+		}
+
+		/**
+		 * A name the page settles while drawing (here a space) is the name its form sends back, so each action
+		 * works on the next request without reloading the page first.
+		 */
+		#[DataProvider('actionsAfterARename')]
+		public function testTheFormNamesTheFileAsItIsOnDisk(string $action): void
+		{
+			file_put_contents($this->pool('invoice scan.pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('invoice scan.desc'), "bilag: 4\n");
+			$output = $this->browse('invoice scan.pdf');
+			$selection = $this->formSelection($output);
+			$this->assertSame(array('field' => 'invoice_scan.pdf', 'action' => 'invoice_scan.pdf'), $selection);
+			$this->assertFileExists($this->pool('invoice_scan.desc'));
+			$this->assertFileExists($this->root . '/temp/' . self::DB . '/pulje/invoice_scan.pdf');
+			$this->assertStringContainsString('<a href=../includes/bilag.php?funktion=gennemse&kilde_id=9&kilde=kassekladde&bilag=&bilag_id=0&dato=', $output);
+			$_POST = array($action => 'x', 'puljefil' => $selection['field'], 'newFileName' => 'renamed', 'csrf_token' => 'synthetic-token');
+			if ($action === 'indsaet_bilag') {
+				$this->runPage(function () {
+					\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents');
+				});
+				$this->assertCount(1, glob($this->root . '/documents/' . self::DB . '/bilag/kladde_9/bilag_3_*') ?: array());
+				$this->assertFileDoesNotExist($this->pool('invoice_scan.desc'));
+			} else {
+				$this->browse($selection['action']);
+				if ($action === 'unlink') {
+					$this->assertSame(array(), array_values(array_diff(scandir($this->pool()), array('.', '..'))));
+				} else {
+					$this->assertFileExists($this->pool('renamed.pdf'));
+					$this->assertFileExists($this->pool('renamed.desc'));
+				}
+			}
+			$this->assertNoShell();
+		}
+
+		public function testTheHelpersRunNoShell(): void
+		{
+			$source = (string) file_get_contents(__DIR__ . '/../../includes/bilagFileFunc.php');
+			foreach (array('system(', 'exec(', 'shell_exec(', 'passthru(', 'popen(', '`') as $call) {
+				$this->assertStringNotContainsString($call, preg_replace('/^\s*(\/\/|\*|\/\*).*$/m', '', $source), $call);
+			}
 		}
 
 		public function testRetFilnavnRenamesInsideThePool(): void

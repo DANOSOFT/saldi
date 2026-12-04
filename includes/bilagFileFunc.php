@@ -24,6 +24,7 @@
 // ----------------------------------------------------------------------
 // 20261204 CL/MMR SST-1080 Created: file names, folders and image tools for the voucher page includes/bilag.php, handled with PHP file functions and argument lists instead of command lines.
 //                 Ret filnavn and Slet for the voucher pool as named handlers.
+//                 Pool names (spaces, æøå, extension, image to pdf) are settled by named handlers before the page is drawn, the .desc follows a renamed file, and a taken name is never overwritten.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -115,6 +116,29 @@ function bilagPermissionKey(array $get, array $post) {
 }
 
 /**
+ * Renames a pool file and lets its .desc (same name, extension .desc) follow.
+ *
+ * A new name that is not a bare name, or that another file already has, is refused: nothing is overwritten.
+ *
+ * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
+ * @param string $name The file's present name.
+ * @param string $newName The name it should get.
+ * @return string The file's name afterwards: the new name, or the old one when it was not renamed.
+ */
+function bilagPoolMove($poolDir, $name, $newName) {
+	$name = bilagFileName($name);
+	$newName = bilagFileName($newName);
+	if ($name === '' || $newName === '' || bilagFileInFolder($poolDir, $name) === '' || file_exists("$poolDir/$newName")) return $name;
+	if (!rename("$poolDir/$name", "$poolDir/$newName")) return $name;
+	$desc = pathinfo($name, PATHINFO_FILENAME) . '.desc';
+	$newDesc = pathinfo($newName, PATHINFO_FILENAME) . '.desc';
+	if ($desc !== $newDesc && $desc !== $name && bilagFileInFolder($poolDir, $desc) !== '' && !file_exists("$poolDir/$newDesc")) {
+		rename("$poolDir/$desc", "$poolDir/$newDesc");
+	}
+	return $newName;
+}
+
+/**
  * Ret filnavn: renames a pool file to the typed name. The new name keeps a-z, 0-9, _, - and . (æ/ø/å are spelled
  * ae/oe/aa, anything else becomes _) and the file's own extension.
  *
@@ -143,8 +167,8 @@ function bilagPoolRename($poolDir, $name, $newFileName) {
 	$newExt = (count($tmpA) > 1) ? end($tmpA) : '';
 	if (strtolower($ext) != strtolower($newExt)) $newName .= ".$ext";
 	$newName = trim($newName, ' ._');
-	if (bilagFileName($newName) === '' || $newName === $name) return $name;
-	return rename("$poolDir/$name", "$poolDir/$newName") ? $newName : $name;
+	if ($newName === $name) return $name;
+	return bilagPoolMove($poolDir, $name, $newName);
 }
 
 /**
@@ -163,4 +187,97 @@ function bilagPoolDelete($poolDir, $name) {
 		if ($path !== '' && unlink($path)) $removed[] = $file;
 	}
 	return $removed;
+}
+
+/**
+ * Pool file names without spaces: every file in the pool folder whose name has a space gets _ instead, .desc files
+ * too, so a voucher and its .desc keep the same name. A name whose new form another file already has is left as it is.
+ *
+ * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
+ * @return array<string, string> Old name => new name, for the files that were renamed.
+ */
+function bilagPoolNormalizeSpaces($poolDir) {
+	$renamed = array();
+	if (!is_dir($poolDir)) return $renamed;
+	foreach (scandir($poolDir) ?: array() as $file) {
+		if (strpos($file, ' ') === false || bilagFileInFolder($poolDir, $file) === '') continue;
+		$newFile = str_replace(' ', '_', $file);
+		if (file_exists("$poolDir/$newFile")) continue;
+		if (rename("$poolDir/$file", "$poolDir/$newFile")) $renamed[$file] = $newFile;
+	}
+	return $renamed;
+}
+
+/**
+ * The pool file the page shows: the requested name when it is a file in the pool, otherwise the first file in name
+ * order. Names starting with a dot and .desc files are never shown.
+ *
+ * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
+ * @param mixed $requested The name the request asked for, or ''.
+ * @return string The name, or '' when the pool has no file to show.
+ */
+function bilagPoolSelect($poolDir, $requested) {
+	$shown = function ($name) use ($poolDir) {
+		return $name !== '' && substr($name, 0, 1) !== '.' && substr($name, -5) !== '.desc' && bilagFileInFolder($poolDir, $name) !== '';
+	};
+	$name = bilagFileName($requested);
+	if ($shown($name)) return $name;
+	if (!is_dir($poolDir)) return '';
+	$files = scandir($poolDir) ?: array();
+	sort($files);
+	foreach ($files as $file) {
+		if ($shown($file)) return $file;
+	}
+	return '';
+}
+
+/**
+ * Makes the shown pool file viewable before the page is drawn: æ ø å Æ Ø Å are spelled ae oe aa AE OE AA and ( ) ?
+ * become _, a name without an extension gets .pdf, and an image (bmp, jpg, jpeg, png, tif, tiff) is converted to pdf,
+ * shrunk first when it is over 500 kB. The .desc follows a renamed file. A step whose new name another file already
+ * has, or that fails, leaves the file as it is.
+ *
+ * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
+ * @param string $name The shown file's name.
+ * @param string $execPath The folder that holds mogrify and convert.
+ * @return string The file's name afterwards.
+ */
+function bilagPoolPrepare($poolDir, $name, $execPath) {
+	$name = bilagFileName($name);
+	if ($name === '' || bilagFileInFolder($poolDir, $name) === '') return $name;
+	$newName = strtr($name, array('æ' => 'ae', 'ø' => 'oe', 'å' => 'aa', 'Æ' => 'AE', 'Ø' => 'OE', 'Å' => 'AA', '(' => '_', ')' => '_', '?' => '_'));
+	if (pathinfo($newName, PATHINFO_EXTENSION) === '') $newName .= '.pdf';
+	if ($newName !== $name) $name = bilagPoolMove($poolDir, $name, $newName);
+	$ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+	if (!in_array($ext, array('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff'), true)) return $name;
+	$pdfName = pathinfo($name, PATHINFO_FILENAME) . '.pdf';
+	if (file_exists("$poolDir/$pdfName")) return $name;
+	$size = filesize("$poolDir/$name");
+	if ($size > 500000) bilagRunProgram(array("$execPath/mogrify", '-resize', round(50000000 / $size) . '%', "$poolDir/$name"));
+	bilagRunProgram(array("$execPath/convert", "$poolDir/$name", "$poolDir/$pdfName"));
+	clearstatcache();
+	if (is_file("$poolDir/$pdfName") && filesize("$poolDir/$pdfName") > 10) {
+		unlink("$poolDir/$name");
+		return $pdfName;
+	}
+	if (file_exists("$poolDir/$pdfName")) unlink("$poolDir/$pdfName");
+	return $name;
+}
+
+/**
+ * The copy of the shown pool file in temp/<db>/pulje, which holds that one file only.
+ *
+ * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
+ * @param string $tempDir The temp folder, e.g. "../temp/<db>/pulje".
+ * @param string $name The shown file's name.
+ * @return bool True when the copy is there.
+ */
+function bilagPoolTempCopy($poolDir, $tempDir, $name) {
+	$source = bilagFileInFolder($poolDir, $name);
+	if ($source === '') return false;
+	if (!is_dir($tempDir) && !mkdir($tempDir)) return false;
+	foreach (glob("$tempDir/*") ?: array() as $old) {
+		if (is_file($old)) unlink($old);
+	}
+	return copy($source, "$tempDir/" . basename($source));
 }
