@@ -219,6 +219,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 28): every account number the posting reads from the settings (VK box3, OreDif box2, $difkto, a VAT group's account) goes through forkontrolPlainAccount(): whole digits, else missing.
 // 20261204 CL/MMR MB-80 (Codex round 29): at most 15 digits (kontonr numeric(15,0)); MB-80's checks run before the report_number column check; the VAT row's values are cast or escaped.
 // 20261204 CL/MMR MB-80 (Codex round 30): the VAT row posts the account checked before writing (a stored negative account too); VAT account 1 is refused before writing.
+// 20261204 CL/MMR MB-80 (Codex round 31): bogfor_nu()'s single-statement if/else/for bodies on their own line get braces (whitespace and braces only; the compiled code is unchanged).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2884,10 +2885,11 @@ function bogfor_nu($id, $kilde) {
 
 	#20130820 -->
 	$x = 0;
-	if ($webservice)
+	if ($webservice) {
 		$qtxt = "select distinct(kontonr) as kontonr from kontoplan where (kontotype='D' or kontotype='S')";
-	else
+	} else {
 		$qtxt = "select kontonr,moms from kontoplan where regnskabsaar='$regnaar' and (kontotype='D' or kontotype='S')";
+	}
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$kontoplan[$x] = $r['kontonr'];
@@ -2902,20 +2904,22 @@ function bogfor_nu($id, $kilde) {
 	$uxtid = date("U");
 	$q = db_select("select box1, box2, box3, box4, box5 from grupper where art='RB'", __FILE__ . " linje " . __LINE__);
 	if ($r = db_fetch_array($q)) {
-		if (trim($r['box3']) == "on")
+		if (trim($r['box3']) == "on") {
 			$faktbill = 1;
-		else {
+		} else {
 			$faktbill = 0;
 		}
-		if (trim($r['box4']) == "on")
+		if (trim($r['box4']) == "on") {
 			$modtbill = 1;
-		else
+		} else {
 			$modtbill = 0;
+		}
 		if (trim($r['box5']) == "on") {
 			$no_faktbill = 1;
 			$faktbill = 0;
-		} else
+		} else {
 			$no_faktbill = 0;
+		}
 	}
 	$x = 0;
 	$qtxt = "select distinct(box1) from grupper where art = 'SM' and box2 != '0.00' and fiscal_year = '$regnaar' order by box1"; #20190428
@@ -2929,14 +2933,15 @@ function bogfor_nu($id, $kilde) {
 
 	$projekt = array();
 	$idliste = array();
-	if (is_numeric($id))
+	if (is_numeric($id)) {
 		$tmp = "id = '" . $id . "'";
-	else {
+	} else {
 		$idliste = explode(",", $id);
 		$antal = count($idliste);
 		$tmp = "(id = '" . $idliste[0] . "'";
-		for ($x = 1; $x < $antal; $x++)
+		for ($x = 1; $x < $antal; $x++) {
 			$tmp .= " or id = '" . $idliste[$x] . "'";
+		}
 		$tmp .= ")";
 	}
 	$x = 0;
@@ -2953,8 +2958,9 @@ function bogfor_nu($id, $kilde) {
 	while ($r = db_fetch_array($q)) {
 		$art = $r['art'];
 		$afd = $r['afd'] * 1; # 21081206
-		if ($kilde == 'Dagsafslutning')
+		if ($kilde == 'Dagsafslutning') {
 			$art = 'PO';
+		}
 		$ordre_id = $r['id']; #20120905
 		$konto_id = $r['konto_id'];
 		$kontonr = str_replace(" ", "", $r['kontonr']);
@@ -2967,8 +2973,9 @@ function bogfor_nu($id, $kilde) {
 		$momssats = $r['momssats'] * 1;
 		$valuta = $r['valuta'];
 		$kred_ord_id = $r['kred_ord_id'];
-		if (!$valuta)
+		if (!$valuta) {
 			$valuta = $baseCurrency;
+		}
 		$projekt[0] = salesPostingSqlText($r['projekt']); # MB-80: only used in SQL literals
 		$betalingsbet = $r['betalingsbet'];
 		$betalingsdage = (int)$r['betalingsdage'];
@@ -3026,31 +3033,36 @@ function bogfor_nu($id, $kilde) {
 				$konto_id = 0;
 				$kontonr = NULL;
 			}
-		} else
+		} else {
 			$kasse = 0;
-		if ($momssats)
+		}
+		if ($momssats) {
 			$moms += $r['moms'] * 1;
+		}
 		$headerVat += (float)$r['moms'];
 		$sum += $r['sum'] + $r['moms'];
 		$ordreantal = $x;
 		$forfaldsdate = usdate(forfaldsdag($r['fakturadate'], $betalingsbet, $betalingsdage));
-		if ($art == 'PO')
+		if ($art == 'PO') {
 			$r2 = db_fetch_array(db_select("select id, afd from ansatte where initialer = '$r[ref]'", __FILE__ . " linje " . __LINE__));
-		else
+		} else {
 			$r2 = db_fetch_array(db_select("select id, afd from ansatte where navn = '$r[ref]'", __FILE__ . " linje " . __LINE__));
+		}
 		#		$afd=$r2['afd']*1;#sikkerhed for at 'afd' har en vaerdi # udkommenteret 20181128
 		$ansat = $r2['id'] * 1;
-		if ($no_faktbill == 1)
+		if ($no_faktbill == 1) {
 			$bilag = '0';
-		else
+		} else {
 			$bilag = trim($fakturanr);
+		}
 		$udlign = 0;
 		$qtxt = "select pris,vat_price,antal,rabat,momssats,momsfri,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
 		$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r2 = db_fetch_array($q2)) {
 			if ($r2['momssats'] && !$r2['momsfri']) {
-				if (!$r2['vat_account'])
+				if (!$r2['vat_account']) {
 					$r2['vat_account'] = $vatAccount[0]; # kan fjernes fra ver 3.7.6 
+				}
 				$lineTotal = afrund($r2['pris'] * $r2['antal'] - $r2['pris'] * $r2['antal'] * $r2['rabat'] / 100, 2);
 				$lineVat = afrund($lineTotal * $r2['momssats'] / 100, 2);
 				for ($v = 0; $v < count($vatAccount); $v++) {
@@ -3083,24 +3095,27 @@ function bogfor_nu($id, $kilde) {
 		$debitorgruppe = $r['gruppe'];
 		$r = db_fetch_array(db_select("select box1 from grupper where art='DG' and kodenr='$debitorgruppe' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__));
 		$momskode = substr(trim($r['box1']), 1, 1);
-		if ($moms && !$momskode)
+		if ($moms && !$momskode) {
 			return ("Debitorgruppe $debitorgruppe ikke tilnkyttet en momsgruppe");
+		}
 	} else { #saa er det en kontantordre
 		$tmparray = array();
 		$r = db_fetch_array(db_select("select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__));
 		$tmparray = explode(chr(9), $r['box7']);
 		$momskode = $tmparray[$kasse - 1];
-		if ($moms && !$momskode)
+		if ($moms && !$momskode) {
 			return ("Fejl i momskode for kasse $kasse!");
+		}
 	}
 	if (!is_numeric($id) || $betalingsbet == 'Kontant' || $betalingsbet == 'Kreditkort' || ($betalingsbet == 'Forud' && $art == 'PO' && $felt_1 != 'konto')) { #20130820+20150306
 		$tmp = NULL;
 		$openpost = NULL;
 		$r = db_fetch_array(db_select("select * from grupper where art = 'DIV' and kodenr = '3'", __FILE__ . " linje " . __LINE__));
-		if ($betalingsbet == "Kontant")
+		if ($betalingsbet == "Kontant") {
 			$tmp = $r['box7'];
-		elseif ($betalingsbet == "Kreditkort")
+		} elseif ($betalingsbet == "Kreditkort") {
 			$tmp = $r['box10'];
+		}
 		if ($tmp) {
 			if (in_array($tmp, $kontoplan)) {
 				$openpost = NULL;
@@ -3108,14 +3123,17 @@ function bogfor_nu($id, $kilde) {
 			} elseif ($art != 'PO') {	#20170802
 				$tekst = "Kontonummer for $betalingsbet er ikke gyldigt\\nTjek Indstillinger > Diverse >Ordrerelaterede valg";
 				return ($tekst);
-			} else
+			} else {
 				$openpost = NULL;
-		} else
+			}
+		} else {
 			$openpost = 1;
-	} elseif ($art == 'PO' && !$kontonr)
+		}
+	} elseif ($art == 'PO' && !$kontonr) {
 		$openpost = NULL; #20130917 + #20140115 
-	else
+	} else {
 		$openpost = 1;
+	}
 	if (substr($art, 1, 1) == 'K' && $openpost && $kred_ord_id) {
 		$beskrivelse = "Kreditnota - " . $fakturanr;
 		$r = db_fetch_array(db_select("select fakturanr,fakturadate from ordrer where id='$kred_ord_id'", __FILE__ . " linje " . __LINE__));
@@ -3129,18 +3147,20 @@ function bogfor_nu($id, $kilde) {
 		}
 	} elseif ($art == 'PO') {
 		(is_numeric($id)) ? $beskrivelse = "Bon - " . $fakturanr : $beskrivelse = "Kontantsalg kasse - " . $kasse;
-		if ($kilde == 'Dagsafslutning')
+		if ($kilde == 'Dagsafslutning') {
 			$beskrivelse = $kilde . " - kassenr: " . $kasse;
-		elseif ($webservice && $betalings_id)
+		} elseif ($webservice && $betalings_id) {
 			$beskrivelse = "Web: " . $kundeordnr . ", Bet.ID: " . $betalings_id; #20181009
-	} elseif ($openpost)
+		}
+	} elseif ($openpost) {
 		$beskrivelse = "Faktura - " . $fakturanr;
-	elseif ($webservice)
+	} elseif ($webservice) {
 		$beskrivelse = "Web: " . $kundeordnr . ", Fakt: " . $fakturanr; #20180914
-	elseif ($betalingsbet == "Kontant")
+	} elseif ($betalingsbet == "Kontant") {
 		$beskrivelse = "Kontantsalg: Faktura - " . $fakturanr;
-	else
+	} else {
 		$beskrivelse = "Kreditkort salg: Faktura - " . $fakturanr;
+	}
 	$qtxt = "select id,ordre_id from transaktioner where ordre_id='$ordre_id'";
 	if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		$tekst = "Bogf&oslash;ring afbrudt - tjek kontrolspor id $r[id] oid $r[ordre_id]";
@@ -3149,8 +3169,9 @@ function bogfor_nu($id, $kilde) {
 	}
 	$postedRows = 0;
 	$hmlog = fopen("../temp/$db/hmlog.log", "a");
-	if (is_numeric($id))
+	if (is_numeric($id)) {
 		$id *= 1;
+	}
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
 	if ($kontonr && $konto_id && $openpost && is_integer($id)) { #20161211
 		$tmp = $sum;
@@ -3182,10 +3203,11 @@ function bogfor_nu($id, $kilde) {
 		$kontonr = $r['box2']; # Kontonr aendres fra at vaere leverandoerkontonr til finanskontonr
 
 		$tekst = "Kontonummer for Debitorgruppe `$r[beskrivelse]` er ikke gyldigt";
-		if (!$kontonr && $webservice)
+		if (!$kontonr && $webservice) {
 			return ($tekst);
-		elseif (!$kontonr)
+		} elseif (!$kontonr) {
 			print "<BODY onLoad=\"javascript:alert('$tekst')\">";
+		}
 	}
 	#	fwrite($log, __line__." if ($webservice)\n");
 	if ($webservice) { # 20181128
@@ -3194,10 +3216,12 @@ function bogfor_nu($id, $kilde) {
 		$qtxt = "select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
 		fwrite($log, __LINE__ . " $qtxt\n");
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r['box5'])
+		if ($r['box5']) {
 			$korttyper = explode(chr(9), $r['box5']);
-		if ($r['box6'])
+		}
+		if ($r['box6']) {
 			$kortkonti = explode(chr(9), $r['box6']);
+		}
 		$txt = "if (";
 		$txt .= count($korttyper);
 		$txt .= " && ";
@@ -3281,8 +3305,9 @@ function bogfor_nu($id, $kilde) {
 				}
 			}
 			for ($b = 0; $b < count($betaling); $b++) { #20150505
-				if (strpos($betaling[$b], "|"))
+				if (strpos($betaling[$b], "|")) {
 					list($betaling[$b], $kortnavn) = explode("|", $betaling[$b]);
+				}
 			}
 			$i = count($korttyper);
 			$korttyper[$i] = 'UnknownCard';
@@ -3371,18 +3396,20 @@ function bogfor_nu($id, $kilde) {
 		$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$kontonr' and regnskabsaar='$regnaar'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	}
-	if ($valutakurs)
+	if ($valutakurs) {
 		$maxdif = 2; #Der tillades 2 oeres afrundingsdiff
+	}
 	$p = 0;
 	$projektliste = '';
-	if (is_numeric($id))
+	if (is_numeric($id)) {
 		$tmp = "ordre_id = '" . $id . "'";
-	else {
+	} else {
 		$idliste = explode(",", $id);
 		$antal = count($idliste);
 		$tmp = "(ordre_id = '" . $idliste[0] . "'";
-		for ($x = 1; $x < $antal; $x++)
+		for ($x = 1; $x < $antal; $x++) {
 			$tmp .= " or ordre_id = '" . $idliste[$x] . "'";
+		}
 		$tmp .= ")";
 	}
 	db_modify("update ordrelinjer set projekt='' where projekt is NULL and $tmp", __FILE__ . " linje " . __LINE__);
@@ -3520,10 +3547,11 @@ function bogfor_nu($id, $kilde) {
 					}
 				} elseif ($pris[$y]) {
 					$svar = "Fejl i kontoopsætning";
-					if (!$webservice)
+					if (!$webservice) {
 						print "<BODY onLoad=\"javascript:alert('$svar')\">";
-					else
+					} else {
 						return ("$svar");
+					}
 					exit;
 				}
 			}
@@ -3668,21 +3696,23 @@ function bogfor_nu($id, $kilde) {
 		$idliste = explode(",", $id);
 		$antal = count($idliste);
 		$tmp = "(id = '" . $idliste[0] . "'";
-		for ($x = 1; $x < $antal; $x++)
+		for ($x = 1; $x < $antal; $x++) {
 			$tmp .= " or id = '" . $idliste[$x] . "'";
+		}
 		$tmp .= ")";
 	}
 	$tidspkt = date("H:i");
 	$qtxt = "update ordrer set status='4',report_number='$reportNumber',valutakurs='$valutakurs' where $tmp";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	if (is_numeric($id))
+	if (is_numeric($id)) {
 		$tmp = "ordre_id = '" . $id . "'";
-	else {
+	} else {
 		$idliste = explode(",", $id);
 		$antal = count($idliste);
 		$tmp = "(ordre_id = '" . $idliste[0] . "'";
-		for ($x = 1; $x < $antal; $x++)
+		for ($x = 1; $x < $antal; $x++) {
 			$tmp .= " or ordre_id = '" . $idliste[$x] . "'";
+		}
 		$tmp .= ")";
 	}
 	$qtxt = "delete from ordrelinjer where $tmp and posnr < 0 "; #20260630
@@ -3690,8 +3720,9 @@ function bogfor_nu($id, $kilde) {
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	$d_kontrol = afrund($d_kontrol, 2);
 	$k_kontrol = afrund($k_kontrol, 2);
-	if ($brugernavn == 'saldi')
+	if ($brugernavn == 'saldi') {
 		echo __LINE__ . " $d_kontrol != $k_kontrol<br>";
+	}
 
 	# MB-80: the difference of the rounded control sides decides, as before (forkontrolPosteringsbalance() has
 	# already refused an invoice it would refuse). Outside POS the amount booked is what is left between the posted rows.
@@ -3823,10 +3854,11 @@ function bogfor_nu($id, $kilde) {
 				$diff += $d - $k;
 			}
 			if ($diff) {
-				if ($diff < 0)
+				if ($diff < 0) {
 					$debet = $diff * -1;
-				else
+				} else {
 					$kredit = $diff;
+				}
 				$debet = afrund($debet, 2);
 				$kredit = afrund($kredit, 2);
 				$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
@@ -3893,8 +3925,9 @@ function bogfor_nu($id, $kilde) {
 		if (!$difkto) {
 			$r = db_fetch_array(db_select("select * from grupper where art = 'OreDif'", __FILE__ . " linje " . __LINE__));
 			$difkto = $r['box2'];
-			if (!$difkto)
+			if (!$difkto) {
 				return ('Manglende kontonummer til &oslash;redifferencer - Se indstillinger -> diverse -> &oslash;rediff');
+			}
 		}
 		$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
 		$qtxt .= "kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr,report_number) values ";
@@ -3912,8 +3945,9 @@ function bogfor_nu($id, $kilde) {
 		$saldo = $r['amount'] * 1;
 		db_modify("update adresser set saldo='$saldo' where id='$konto_id'", __FILE__ . " linje " . __LINE__);
 	}
-	if ($title != "Massefakturering" && !$webservice && $art != 'PO')
+	if ($title != "Massefakturering" && !$webservice && $art != 'PO') {
 		genberegn($regnaar);
+	}
 	#xit;
 	return ($svar);
 } # endfunc bogfor_nu
