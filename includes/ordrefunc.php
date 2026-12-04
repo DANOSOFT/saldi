@@ -191,6 +191,7 @@
 // 20261203 CL/MMR SST-913 Codex round 21: bogfor_nu() reads the POS row's card types and card accounts once each through ifset().
 // 20261204 CL/MMR SST-913 Codex round 36: the conditions SST-913 gave braces in opret_ordrelinje() read the text and VAT group boxes through ifset().
 // 20261204 CL/MMR SST-913 Codex round 37: the five branches SST-913 braced reuse the value they test (ifset()); the existing-line lookup in opret_ordrelinje() has its own variable, so a line that takes neither branch (a VAT-free booking) no longer reads an undefined $tmp.
+// 20261204 CL/MMR SST-913 Codex round 38: the existing-line lookup casts its numbers and escapes the add-on list and the barcode once; the new line's insert escapes them the same way.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4456,13 +4457,14 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			alert($alerttxt);
 		}
 	}
-	// The existing line to add to: only for a DO line with an id, or a POS sale (the lookup below runs only then)
+	// The existing line to add to: only for a DO line with an id, or a POS sale (the lookup below runs only then). Numbers
+	// are cast; the add-on list and the barcode are escaped here, once (debitor/pos_ordre.php passes the barcode unescaped).
 	$existingLine = '';
 	if ($linje_id && $art == 'DO') {
-		$existingLine = "id='$linje_id'";
+		$existingLine = "id='" . (int)$linje_id . "'";
 	} elseif ($art == 'PO') {
-		$existingLine = "vare_id = '$vare_id' and ordre_id='$id' and pris='$pris' and rabat='$rabat_ny' and variant_id='$variant_id' ";
-		$existingLine .= "and beskrivelse = '" . db_escape_string($beskrivelse) . "' and tilfravalg='$tilfravalgNy' and barcode = '$barcodeNew'";
+		$existingLine = "vare_id = '" . (int)$vare_id . "' and ordre_id='" . (int)$id . "' and pris='" . (float)$pris . "' and rabat='" . (float)$rabat_ny . "' and variant_id='" . (int)$variant_id . "' ";
+		$existingLine .= "and beskrivelse = '" . db_escape_string($beskrivelse) . "' and tilfravalg='" . db_escape_string((string)$tilfravalgNy) . "' and barcode = '" . db_escape_string((string)$barcodeNew) . "'";
 	}
 	#	fwrite ($log,__line__." $existingLine\n");
 	$qtxt = "select rabat,posnr,id,antal from ordrelinjer where $existingLine";
@@ -4579,7 +4581,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			$qtxt .= "('$id','$vare_id','$varenr','$enhed','$beskrivelse','$antal','$rabat','$rabatart','$procent','$m_rabat',";
 			$qtxt .= "'$pris','$VatPrice','$kostpris','$momsfri','$varemomssats','$posnr','','$folgevare','$rabatgruppe',";
 			$qtxt .= "'$bogfkto','$vatAccount','$kred_linje_id','$kdo','$serienr','$variant_id','$leveres','0','$samlevare',"; # 20261019 CL/LH MB-73 nothing is delivered yet
-			$qtxt .= "'$omvbet','$saet','$fast_db','$lev_varenr','$tilfravalgNy','$lager','$barcodeNew')";
+			$qtxt .= "'$omvbet','$saet','$fast_db','$lev_varenr','" . db_escape_string((string)$tilfravalgNy) . "','$lager','" . db_escape_string((string)$barcodeNew) . "')";
 			#			fwrite($log, __line__." $qtxt\n");
 			if (abs($antal) < 100000000000) {
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
