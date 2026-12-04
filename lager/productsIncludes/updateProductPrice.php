@@ -31,23 +31,23 @@ if (!function_exists('updateProductPrice')) {
 		$newCost = (float) $newCost;
 		if (!$deliveryDate) $deliveryDate = date("Y-m-d");
 		$deliveryDate = db_escape_string($deliveryDate);
-		// Lock the item row first, so two saves of the same item wait for each other instead of both inserting a history row.
-		// The callers (varekort.php, kreditor/bogfor.php) run inside a transaction; varekort.php has already updated this row.
+		// Lock the item row first, so two saves of the same item inside transactions wait for each other.
+		// The callers (varekort.php, kreditor/bogfor.php) normally run inside a transaction; varekort.php has already updated this row.
 		db_select("select id from varer where id='$productId' for update",__FILE__ . " linje " . __LINE__);
-		// One history row per item and date: update it when the price changes, remove any extra rows for that date.
+		// One history row per item and date: update the newest one, or insert one when there is none.
 		$qtxt = "select id,kostpris from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' order by id desc limit 1";
 		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 		if (!$r) {
 			$qtxt = "insert into kostpriser (vare_id,kostpris,transdate) values ('$productId','$newCost','$deliveryDate')";
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-		} else {
-			$historyId = (int) $r['id'];
-			if ((float) $r['kostpris'] != $newCost) {
-				db_modify("update kostpriser set kostpris='$newCost' where id = '$historyId'",__FILE__ . " linje " . __LINE__);
-			}
-			$qtxt = "delete from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' and id != '$historyId'";
-			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+		} elseif ((float) $r['kostpris'] != $newCost) {
+			db_modify("update kostpriser set kostpris='$newCost' where id = '" . (int) $r['id'] . "'",__FILE__ . " linje " . __LINE__);
 		}
+		// Keep only the newest row for the item and date. This also cleans up when a save outside a transaction
+		// ran at the same time: whichever save runs this last sees both rows and leaves one.
+		$qtxt = "delete from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' and id < ";
+		$qtxt .= "(select maxid from (select max(id) as maxid from kostpriser where vare_id='$productId' and transdate = '$deliveryDate') as newest)";
+		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		db_modify("update varer set kostpris='$newCost' where id='$productId'",__FILE__ . " linje " . __LINE__);
 		$qtxt="select * from varer where id='$productId'";
 		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
