@@ -35,11 +35,18 @@ if (!function_exists('updateProductPrice')) {
 		// but the variant stock save on the item card commits it early, so open our own when PostgreSQL is idle.
 		global $db_type, $connection;
 		$ownTransaction = false;
-		if ($db_type != 'mysql' && $db_type != 'mysqli' && function_exists('pg_transaction_status')
-			&& pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE) {
-			transaktion('begin');
+		if ($db_type == 'mysql' || $db_type == 'mysqli') {
+			// MariaDB reports @@in_transaction; MySQL has no such variable, the query fails and nothing changes there.
+			try {
+				$res = @mysqli_query($connection, "select @@in_transaction as in_trx");
+				if ($res && ($row = mysqli_fetch_assoc($res)) && (string) $row['in_trx'] === '0') $ownTransaction = true;
+			} catch (Throwable $e) {
+				// PHP 8.1+ throws on a failed mysqli query (MySQL without @@in_transaction): keep the caller's state
+			}
+		} elseif (function_exists('pg_transaction_status') && pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE) {
 			$ownTransaction = true;
 		}
+		if ($ownTransaction) transaktion('begin');
 		// Lock the item row first, so two saves of the same item wait for each other.
 		db_select("select id from varer where id='$productId' for update",__FILE__ . " linje " . __LINE__);
 		// One history row per item and date: update the newest one, or insert one when there is none.
