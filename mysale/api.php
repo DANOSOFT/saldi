@@ -52,6 +52,7 @@
 // 20261204 CL/MMR SST-913 Codex round 36: CreateOrder()'s opret_ordrelinje() call reads the item id, number and description through ifset().
 // 20261204 CL/MMR SST-913 Codex round 36: the quantity-discount block SST-913 re-indented reads the item row, the request and the discount steps through ifset().
 // 20261204 CL/MMR SST-913 Codex round 37: CreateOrder() reads the item's quantity-discount steps and discounts once through ifset() for the guard and the block.
+// 20261204 CL/MMR SST-913 Codex round 42: fakturer_ordre() opens rest_api.log in the installation's temp/<db> (sharedFileOpen(), memory when it cannot be opened).
 
 $header = "nix";
 $bg = "nix";
@@ -466,7 +467,8 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 	$webservice = 1;
 	
 	
-	$log=fopen("../temp/$db/rest_api.log","a");
+	// the installation's temp/<db>, whatever the caller's working directory; memory when the log cannot be opened
+	$log=sharedFileOpen(__DIR__ . "/../temp/$db/rest_api.log","a") ?: fopen('php://memory','a');
 	fwrite($log,__line__." ".date("Y-m-d H:i:s")."\n");
 
 	$qtxt="select * from ordrelinjer where ordre_id='$saldi_id'";

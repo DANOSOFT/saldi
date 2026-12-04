@@ -193,6 +193,8 @@
 // 20261204 CL/MMR SST-913 Codex round 37: the five branches SST-913 braced reuse the value they test (ifset()); the existing-line lookup in opret_ordrelinje() has its own variable, so a line that takes neither branch (a VAT-free booking) no longer reads an undefined $tmp.
 // 20261204 CL/MMR SST-913 Codex round 38: the existing-line lookup casts its numbers and escapes the add-on list and the barcode once; the new line's insert escapes them the same way.
 // 20261204 CL/MMR SST-913 Codex round 41: bogfor_nu() includes genberegn.php, forfaldsdag.php and stdFunc/findAccountVat.php through __DIR__.
+// 20261204 CL/MMR SST-913 Codex round 42: bogfor_nu() opens hmlog.log and bfweb.log in the installation's temp/<db> (sharedFileOpen(), memory when it cannot be opened); batch_salg() includes version.php through __DIR__.
+// 20261204 CL/MMR SST-913 Codex round 42: opret_ordrelinje() uses the installation's temp/<db> for pos<id>.txt, the timestamp file and momslog.log, whatever the caller's working directory.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2079,8 +2081,9 @@ function batch_salg($id)
 		($r['box2'] >= '2015') ? $aut_lager = 'on' : $aut_lager = NULL;
 
 		#		if ($bogf_konto) $box4=$bogf_konto;
-		if (!$version)
-			include("../includes/version.php");
+		if (!$version) {
+			include(__DIR__ . "/version.php");
+		}
 		$qtxt = "update ordrelinjer set bogf_konto='$bf_kto',momssats='$varemomssats',vat_account='$vatAccount',projekt='$projekt' where id='$ordre_linje_id'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		if ($fifo && !$box9) {
@@ -2855,7 +2858,9 @@ function bogfor_nu($id, $kilde) {
 		return ($tekst);
 	}
 	$postedRows = 0;
-	$hmlog = fopen("../temp/$db/hmlog.log", "a");
+	// the installation's temp/<db>, whatever the caller's working directory; a log that cannot be opened is written to
+	// memory instead, so the posting goes on without writing to a failed stream
+	$hmlog = sharedFileOpen(__DIR__ . "/../temp/$db/hmlog.log", "a") ?: fopen('php://memory', 'a');
 	if (is_numeric($id))
 		$id *= 1;
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
@@ -2896,7 +2901,7 @@ function bogfor_nu($id, $kilde) {
 	}
 	#	fwrite($log, __line__." if ($webservice)\n");
 	if ($webservice) { # 20181128
-		$log = fopen("../temp/$db/bfweb.log", "a");
+		$log = sharedFileOpen(__DIR__ . "/../temp/$db/bfweb.log", "a") ?: fopen('php://memory', 'a');
 		fwrite($log, "\n" . date("H:s:i") . "\n");
 		$qtxt = "select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
 		fwrite($log, __LINE__ . " $qtxt\n");
@@ -4061,12 +4066,13 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	// The order's VAT rate: a caller can pass it (the booking pages' CreateOrder()); otherwise the global $momssats, as before
 	$orderVatRate = ($vatRate !== null) ? (float)$vatRate : $momssats;
 
-	if (file_exists("../temp/$db/pos$id.txt"))
-		unlink("../temp/$db/pos$id.txt");
+	if (file_exists(__DIR__ . "/../temp/$db/pos$id.txt")) {
+		unlink(__DIR__ . "/../temp/$db/pos$id.txt");
+	}
 
 	if (isset($_POST['timestamp']) && $_POST['timestamp']) { #20240924
 		$timestamp = $_POST['timestamp'] . "|" . $varenr;
-		$fn = "../temp/$db/timestamp" . $bruger_id . ".txt";
+		$fn = __DIR__ . "/../temp/$db/timestamp" . $bruger_id . ".txt";
 		$preTimestamp = file_get_contents($fn);
 		if ($timestamp == $preTimestamp) {
 			return;
@@ -4538,7 +4544,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		# exit;
 		($webservice) ? $leveres = $antal : $leveres = 0;
 		if ($id && is_numeric($posnr)) {
-			sharedFilePutContents("../temp/$db/momslog.log", "varenr $varenr - Varemoms $varemomssats Momskto $vatAccount\n", true);
+			sharedFilePutContents(__DIR__ . "/../temp/$db/momslog.log", "varenr $varenr - Varemoms $varemomssats Momskto $vatAccount\n", true);
 			if ($varemomssats && !$vatAccount) {
 				$alerttxt = __LINE__ . " Manglende konto for salgsmoms (Varenr: $varenr indsat uden moms)";
 				alert($alerttxt);
