@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-11 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,28 @@
 // 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
 // 20261111 CL/MMR SST-993 createCust no longer fails when an account number is not a number.
 //                 The next free number comes from bookingNextFreeKontonr(), which only reads four-digit numeric kontonr.
+// 20261029 CL/MMR SST-841: updateBooking approves and invoices only a payment the server confirms with Vibrant.
+//                 It deletes only a pending booking whose payment never started, failed or was cancelled.
+//                 The action is the named handler update_booking_payment() in includes/vibrantPayment.php.
+// 20261130 CL/MMR SST-913: A booking's item line keeps the booking's own discount, also none, so the account's group discount no longer makes the paid header and the line differ.
+// 20261130 CL/MMR SST-913: CreateOrder() rounds the header like momsupdat(): VAT on the net to whole øre, then the net to øre.
+//                 The amount sent to Vibrant is then the invoiced amount.
+// 20261203 CL/MMR SST-913: fakturer_ordre() posts the invoice only when it comes to the amount paid through the payment link (booking_invoice_matches_payment()).
+//                 Otherwise the order stays open in Saldi for manual invoicing, and the booking answers invoice_failed.
+// 20261203 CL/MMR SST-913 (Lui's pre-check on PR #971): CreateOrder() takes the VAT rate from the booked item (rentalitems.product_id), not from the request's sku.
+// 20261203 CL/MMR SST-913 Codex round 10: the paid amount is the one stored with the payment binding, so an order changed after the link was made is not invoiced automatically.
+// 20261203 CL/MMR SST-913: history for the change of 20261130: fakturer_ordre() counts an 'amount' discount as kroner per unit, as posting does.
+// 20261203 CL/MMR SST-913: history for the change of 20261030: CreateOrder() passes its VAT rate on to opret_ordrelinje(), and the order's VAT follows that rate.
+// 20261203 CL/MMR SST-913 Codex round 16: CreateOrder() passes its VAT rate to opret_ordrelinje() as an argument instead of through a global $momssats.
+// 20261203 CL/MMR SST-913 Codex round 17: fakturer_ordre() reads each item line's quantity, price, discount, discount kind and VAT rate through ifset() into locals for its check and log line.
+// 20261203 CL/MMR SST-913: CreateOrder() reads the booking price for the header through ifset().
+// 20261203 CL/MMR SST-913 Codex round 19: CreateOrder()'s quantity-discount block is indented one level inside its condition (no behaviour change).
+// 20261203 CL/MMR SST-913 Codex round 24: fakturer_ordre()'s header-vs-item-lines check is booking_header_matches_lines() (includes/vibrantPayment.php), which the payment link page runs too.
+// 20261204 CL/MMR SST-913 Codex round 36: CreateOrder()'s opret_ordrelinje() call reads the item id, number and description through ifset().
+// 20261204 CL/MMR SST-913 Codex round 36: the quantity-discount block SST-913 re-indented reads the item row, the request and the discount steps through ifset().
+// 20261204 CL/MMR SST-913 Codex round 37: CreateOrder() reads the item's quantity-discount steps and discounts once through ifset() for the guard and the block.
+// 20261204 CL/MMR SST-913 Codex round 42: fakturer_ordre() opens rest_api.log in the installation's temp/<db> (sharedFileOpen(), memory when it cannot be opened).
+// 20261204 CL/MMR SST-913: CreateOrder() writes whatever the shared opret_ordrelinje() prints to the server log, so createBooking answers JSON only.
 //
 
 
@@ -36,6 +58,7 @@ $bg = "nix";
 include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
+include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $db = public_tenant_db(ifset($_GET, "id", ""));
 include(__DIR__ . "/../includes/ordrefunc.php");
 
@@ -282,7 +305,8 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 	$webservice = 1;
 	
 	
-	$log=fopen("../temp/$db/rest_api.log","a");
+	// the installation's temp/<db>, whatever the caller's working directory; memory when the log cannot be opened
+	$log=sharedFileOpen(__DIR__ . "/../temp/$db/rest_api.log","a") ?: fopen('php://memory','a');
 	fwrite($log,__line__." ".date("Y-m-d H:i:s")."\n");
 
 	$qtxt="select * from ordrelinjer where ordre_id='$saldi_id'";
@@ -305,25 +329,12 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 #	$r=db_fetch_array(db_select("select * from ordrer where id = '$saldi_id'",__FILE__ . " linje " . __LINE__));
 #	$betalt=$r['sum']+$r['moms'];
 #	$korttype=$r['felt_1'];
-	$varesum=$varemoms=0;
-	$qtxt="select antal,pris,rabat,momssats from ordrelinjer where ordre_id='$saldi_id' and vare_id > 0";
-	fwrite($log,__line__." $qtxt\n");
-	$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-	while($r=db_fetch_array($q)) {
-		$linjepris=$r['antal']*($r['pris']-$r['pris']*$r['rabat']/100);
-		fwrite($log,__line__." Svar : $linjepris=$r[antal]*($r[pris]-$r[pris]*$r[rabat]/100)\n");
-		$linjemoms=$linjepris*$r['momssats']/100;
-		$varesum+=afrund($linjepris,3);
-		$varemoms+=afrund($linjemoms,3);
-		fwrite($log,__line__." $varesum -> $varemoms\n");
-	}
-	fwrite($log,__line__." abs($ordresum-$varesum)>0.01 || abs($ordremoms-$varemoms)>0.01)\n");
-	if (abs($ordresum-$varesum)>0.01 || abs($ordremoms-$varemoms)>0.01) {
-		$svar='Error in amount ('.$ordresum.'+'.$ordremoms.') vs. item amount ('.$varesum.'+'.$varemoms.')';
-		fwrite($log,__line__." Svar : $svar\n");
+	// The header must match its item lines; the payment link page checks the same before a booking can be paid
+	$svar=booking_header_matches_lines($saldi_id);
+	fwrite($log,__line__." Header vs. item lines: $svar\n");
+	if ($svar!='OK') {
 		fclose($log);
 		return($svar);
-		exit;
 	}
 	transaktion('begin');
 	$qtxt="update ordrer set fakturadate=ordredate where id='$saldi_id'";
@@ -342,6 +353,11 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 			fwrite($log,__line__." Betalingssum : $betalingsum\n");
 			$svar='Error in amount ('.$ordresum.'+'.$ordremoms.') vs. paid amount ('.$betalingsum.') : diff '.$betalingsdiff;
 		}
+	}
+	if ($svar=='OK') {
+		// The customer paid the amount stored with the payment link's binding: post the invoice only for exactly that amount
+		$svar=booking_invoice_matches_payment($saldi_id);
+		fwrite($log,__line__." Invoice vs. paid amount: $svar\n");
 	}
 	if ($svar=='OK') {
 /*
@@ -376,25 +392,10 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 
 if(isset($_GET["updateBooking"])){
     $data = json_decode(file_get_contents("php://input"), true);
-    if (!is_array($data)) $data = array();
-    $status = ifset($data, "status", "");
-    $bookingId = (int)ifset($data, "id", 0);
-    if($status != "approved"){
-        $query = db_select("SELECT * FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
-        $res = db_fetch_array($query);
-        $orderId = $res ? (int)$res["order_id"] : 0;
-        db_modify("DELETE FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__);
-        db_modify("DELETE FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
-        echo json_encode(["status" => "deleted"]);
-        exit;
-    }else{
-        $query = db_select("SELECT * FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
-        $res = db_fetch_array($query);
-        $orderId = $res ? (int)$res["order_id"] : 0;
-        db_modify("UPDATE rentalperiod SET expiry_time = NULL WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
-        fakturer_ordre($orderId, "email", 0);
-        echo json_encode(["status" => "approved"]);
-    }
+    echo json_encode(update_booking_payment($db, is_array($data) ? $data : array(), function ($orderId) {
+        return fakturer_ordre($orderId, "email", 0);
+    }));
+    exit;
 }
 
 if(isset($_GET["getOrder"])){
@@ -435,8 +436,9 @@ function CreateOrder($data){
     $currentMonth = date('m');
     $momssats = 0;
 
-    $query = db_select("SELECT gruppe FROM varer WHERE varenr = '" . db_escape_string((string)ifset($data, "sku", "")) . "'", __FILE__ . " linje " . __LINE__);
-    $gruppe = db_fetch_array($query)["gruppe"];
+    // The VAT rate comes from the booked item's own item group, never from the request's sku, so a caller cannot pick a VAT-free item's rate
+    $query = db_select("SELECT varer.gruppe FROM rentalitems JOIN varer ON varer.id = rentalitems.product_id WHERE rentalitems.id = " . (int)ifset($data, "item_id", 0), __FILE__ . " linje " . __LINE__);
+    $gruppe = ifset(db_fetch_array($query), "gruppe", 0);
 
     $q_vg = db_select("SELECT beskrivelse, kodenr, box4, box7 FROM grupper WHERE fiscal_year = " . (int)$regnaar . " AND art = 'VG' AND kodenr = " . (int)$gruppe, __FILE__ . " linje " . __LINE__);
     $r_vg = db_fetch_array($q_vg);
@@ -489,44 +491,60 @@ function CreateOrder($data){
     $discountPeriods = array();
     $discountArray = array();
         
-    if($res["m_antal"] != "" && $res["m_rabat"] != "" && $res["m_antal"] != "0" && $res["m_rabat"] != "0"){
-    if(strpos($res["m_antal"], ";")){
-        $discountPeriods = explode(";", $res["m_antal"]);
-        $discountArray = explode(";", $res["m_rabat"]);
-    }else{
-        $discountPeriods[0] = $res["m_antal"];
-        $discountArray[0] = $res["m_rabat"];
-    }
-    $i = -1;
-    foreach($discountPeriods as $period){
-        if($period <= $weeks){
-            $i++;
+    // the item's quantity-discount steps (varer.m_antal) and discounts (varer.m_rabat), read once
+    $quantitySteps = (string)ifset($res, "m_antal", "");
+    $quantityDiscounts = (string)ifset($res, "m_rabat", "");
+    if($quantitySteps != "" && $quantityDiscounts != "" && $quantitySteps != "0" && $quantityDiscounts != "0"){
+        if(strpos($quantitySteps, ";")){
+            $discountPeriods = explode(";", $quantitySteps);
+            $discountArray = explode(";", $quantityDiscounts);
+        }else{
+            $discountPeriods[0] = $quantitySteps;
+            $discountArray[0] = $quantityDiscounts;
         }
-    }
-    if($i > -1){
-        if($product["disc_type"] == "percent"){
-            if(strtolower($res["enhed"]) == "dag"){
-                $discount = $discountArray[$i];
-                $product["price"] = $res["salgspris"] * $data["days"];
-                $discountAmount = ($product["price"] * $discount) / 100;
-                $rabatart = "percent";
+        $i = -1;
+        foreach($discountPeriods as $period){
+            if($period <= $weeks){
+                $i++;
+            }
+        }
+        if($i > -1){
+            if(ifset($product, "disc_type") == "percent"){
+                if(strtolower(ifset($res, "enhed")) == "dag"){
+                    $discount = ifset($discountArray, $i);
+                    $product["price"] = ifset($res, "salgspris") * ifset($data, "days");
+                    $discountAmount = (ifset($product, "price") * $discount) / 100;
+                    $rabatart = "percent";
+                }else{
+                    $discount = ifset($discountArray, $i);
+                    $product["price"] = ifset($res, "salgspris") * $paidWeeks;
+                    $discountAmount = (ifset($product, "price") * $discount) / 100;
+                    $rabatart = "percent";
+                }
             }else{
-                $discount = $discountArray[$i];
-                $product["price"] = $res["salgspris"] * $paidWeeks;
-                $discountAmount = ($product["price"] * $discount) / 100;
-                $rabatart = "percent";
+                if(strtolower(ifset($res, "enhed")) == "dag"){
+                    $discount = ifset($discountArray, $i);
+                    $product["price"] = ifset($res, "salgspris") * ifset($data, "days");
+                    $discountAmount = $discount * ifset($data, "days");
+                    $rabatart = "amount";
+                }else{
+                    $discount = ifset($discountArray, $i);
+                    $product["price"] = ifset($res, "salgspris") * $paidWeeks;
+                    $discountAmount =  $discount * $paidWeeks;
+                    $rabatart = "amount";
+                }
             }
         }else{
-            if(strtolower($res["enhed"]) == "dag"){
-                $discount = $discountArray[$i];
-                $product["price"] = $res["salgspris"] * $data["days"];
-                $discountAmount = $discount * $data["days"];
-                $rabatart = "amount";
+            if(strtolower(ifset($res, "enhed")) == "dag"){
+                $product["price"] = ifset($res, "salgspris") * ifset($data, "days");
+                $discountAmount = 0.00;
+                $discount = 0.00;
+                $rabatart = "";
             }else{
-                $discount = $discountArray[$i];
-                $product["price"] = $res["salgspris"] * $paidWeeks;
-                $discountAmount =  $discount * $paidWeeks;
-                $rabatart = "amount";
+                $product["price"] = ifset($res, "salgspris") * $paidWeeks;
+                $discountAmount = 0.00;
+                $discount = 0.00;
+                $rabatart = "";
             }
         }
     }else{
@@ -542,21 +560,11 @@ function CreateOrder($data){
             $rabatart = "";
         }
     }
-    }else{
-        if(strtolower($res["enhed"]) == "dag"){
-            $product["price"] = $res["salgspris"] * $data["days"];
-            $discountAmount = 0.00;
-            $discount = 0.00;
-            $rabatart = "";
-        }else{
-            $product["price"] = $res["salgspris"] * $paidWeeks;
-            $discountAmount = 0.00;
-            $discount = 0.00;
-            $rabatart = "";
-        }
-    }
-    $sum = ($product["price"] - $discountAmount);
-    $moms = ($product["price"] - $discountAmount) * 0.25;
+    // The header holds what momsupdat() (includes/ordrefunc.php) posts: the net to 3 decimals, the VAT on that net rounded
+    // to whole øre, and then the net rounded to øre. vibrantPaymentLink.php charges sum + moms, so payment and invoice match.
+    $net = afrund(ifset($product, "price", 0) - $discountAmount, 3);
+    $moms = afrund($net / 100 * $momssats, 2);
+    $sum = afrund($net, 2);
     $incMoms = $sum + $moms;
     $basePrice = $res["salgspris"];
     
@@ -595,7 +603,16 @@ function CreateOrder($data){
     }
     $query = db_select("SELECT id FROM ordrer WHERE ordrenr = $ordrenr AND art LIKE 'D%'", __FILE__ . " linje " . __LINE__);
     $order_id = db_fetch_array($query)["id"];
-    opret_ordrelinje($order_id, $product["product_id"], $product["product_number"], $paidWeeks, $product["description"], $basePrice, $discount, '100', 'D', '', '1', '', '', '', $rabatart, '0', '', '', '', '', __LINE__, 25);
+    // The customer pays the order header (sum + moms) through Vibrant, so the item line must carry the booking's own discount.
+    // $kopi = '1' makes opret_ordrelinje() keep $discount/$rabatart as given, also 0, instead of the account's group discount (rabat table).
+    // opret_ordrelinje() is the shared order-line code and can print PHP warnings; createBooking answers JSON, so whatever
+    // it prints goes to the server log instead of the answer
+    ob_start();
+    opret_ordrelinje($order_id, ifset($product, "product_id"), ifset($product, "product_number"), $paidWeeks, ifset($product, "description"), $basePrice, $discount, '100', 'D', '', '1', '', '', '', $rabatart, '1', '', '', '', '', __LINE__, $momssats); // the order's VAT rate, passed explicitly
+    $printed = trim((string)ob_get_clean());
+    if ($printed !== '') {
+        error_log("CreateOrder: opret_ordrelinje() for order $order_id printed: " . strip_tags($printed));
+    }
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 2, 0, 0, 0, $order_id, '" . db_escape_string("Stand: " . $product["name"]) . "')", __FILE__ . " linje " . __LINE__);
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 3, 0, 0, 0, $order_id, 'Udlejning: Fra $data[fromDate] til $data[toDate]')", __FILE__ . " linje " . __LINE__);
     if($discountAmount > 0){

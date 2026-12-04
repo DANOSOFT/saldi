@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.11.24
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -53,6 +53,17 @@
 // 20261113 CDX/NTR Use shared update dialect helpers for schema filters, column definitions, index lookups and integer conversions.
 // 20261113 CDX/NTR Name the built-in role flag is_built_in and rename existing system columns before role seeding.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url (the Vibrant payment the server created for a booking).
+// 20261104 CL/MMR SST-841 CodeRabbit (PR #969): the rentalperiod table and column lookups only look at the active schema (current_schema() / DATABASE()).
+// 20261110 CL/MMR SST-841 CodeRabbit (PR #969): PostgreSQL adds the rentalperiod columns with IF NOT EXISTS, so two first logins at once cannot fail.
+//                 MySQL adds them under a per-database GET_LOCK and reads the columns again while holding it.
+// 20261118 CL/MMR SST-841 (master merge): the rentalperiod payment-column block is the last entry again, after the roles/settings migrations master's 5.1.1 work placed after the backfill continuation.
+// 20261118 CL/MMR SST-841 Codex round 22: the MySQL lock result of the rentalperiod block is read through ifset().
+// 20261130 CL/MMR SST-841 (master merge): the rentalperiod payment-column block stays the last entry, after the SD-731 operator-panel block.
+// 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
+// 20261203 CL/MMR SST-913: rentalperiod.payment_amount (the amount the bound payment link charges), as the last entry.
+// 20261203 CL/MMR SST-913 Codex round 17: the payment_amount entry reads the column names through ifset().
+// 20261204 CL/MMR SST-913 Codex round 34: the rentalperiod payment-column entry reads column names and types through ifset().
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -451,6 +462,97 @@ if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	// guardrails-allow migrations until 2026-12-31 by NTR: relocate the existing schema include without changing migration order
 	include_once(__DIR__ . '/structure/operatorPanelSchema.php');
 	operator_panel_schema();
+}
+
+// 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url hold the Vibrant payment the server created for
+// a booking, so only that payment can approve it. Only accounts that use the rental module (the table exists) get
+// the columns; the login-free booking pages only check for them (includes/vibrantPayment.php).
+// Both lookups are limited to the active schema, as a rentalperiod table in another schema must not decide it.
+// Two first logins at the same moment can both find them missing: PostgreSQL adds them with IF NOT EXISTS, MySQL
+// (no IF NOT EXISTS) takes a per-database lock and reads the columns again while holding it. A MySQL login that does
+// not get the lock in time leaves the columns to the next login.
+if (isset($db) && is_string($db) && $db !== '') {
+	$rentalMysql = in_array($db_type, ['mysql', 'mysqli'], true);
+	$rentalSchema = $rentalMysql ? "table_schema = DATABASE()" : "table_schema = current_schema()";
+	$rentalTable = db_fetch_array(db_select(
+		"SELECT table_name FROM information_schema.tables WHERE $rentalSchema AND table_name = 'rentalperiod'",
+		__FILE__ . " linje " . __LINE__
+	));
+	if ($rentalTable) {
+		$rentalWanted = array('payment_id' => 'varchar(100)', 'payment_url' => 'varchar(500)');
+		// MySQL 8.0 returns information_schema columns in upper case (COLUMN_NAME) unless they are named in the query
+		$rentalColumnsQuery = "SELECT column_name AS column_name FROM information_schema.columns WHERE $rentalSchema AND table_name = 'rentalperiod'";
+		$rentalColumns = array();
+		$q = db_select($rentalColumnsQuery, __FILE__ . " linje " . __LINE__);
+		while ($q && $r = db_fetch_array($q)) {
+			$rentalColumns[] = ifset($r, 'column_name');
+		}
+		$rentalMissing = array_diff(array_keys($rentalWanted), $rentalColumns);
+		if ($rentalMissing && !$rentalMysql) {
+			foreach ($rentalMissing as $column) {
+				$columnType = ifset($rentalWanted, $column);
+				db_modify("ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS $column $columnType", __FILE__ . " linje " . __LINE__);
+			}
+		} elseif ($rentalMissing) {
+			$rentalLock = "CONCAT('saldi:rental_payment:', MD5(DATABASE()))";
+			$rentalLocked = db_fetch_array(db_select("SELECT GET_LOCK($rentalLock, 30) AS acquired", __FILE__ . " linje " . __LINE__));
+			if ((int)ifset($rentalLocked, 'acquired', 0) === 1) {
+				try {
+					// Another login may have added them while this one waited for the lock.
+					$rentalColumns = array();
+					$q = db_select($rentalColumnsQuery, __FILE__ . " linje " . __LINE__);
+					while ($q && $r = db_fetch_array($q)) {
+						$rentalColumns[] = ifset($r, 'column_name');
+					}
+					foreach (array_diff(array_keys($rentalWanted), $rentalColumns) as $column) {
+						$columnType = ifset($rentalWanted, $column);
+						db_modify("ALTER TABLE rentalperiod ADD COLUMN $column $columnType", __FILE__ . " linje " . __LINE__);
+					}
+				} finally {
+					db_select("SELECT RELEASE_LOCK($rentalLock)", __FILE__ . " linje " . __LINE__);
+				}
+			}
+		}
+	}
+}
+
+// 20261203 CL/MMR SST-913: rentalperiod.payment_amount is the amount in øre the bound payment link charges, written with the
+// binding (booking_bind_payment_link()), so a booking is only invoiced for exactly that amount, also when the order is changed
+// after the link was made. Only accounts with the rental module get it; added the same way as payment_id/payment_url above:
+// PostgreSQL with IF NOT EXISTS, MySQL under a per-database lock that reads the columns again while holding it.
+if (isset($db) && is_string($db) && $db !== '') {
+	$rentalAmountMysql = in_array($db_type, ['mysql', 'mysqli'], true);
+	$rentalAmountSchema = $rentalAmountMysql ? "table_schema = DATABASE()" : "table_schema = current_schema()";
+	$rentalAmountQuery = "SELECT column_name AS column_name FROM information_schema.columns WHERE $rentalAmountSchema AND table_name = 'rentalperiod'";
+	$rentalAmountColumns = array();
+	$q = db_select($rentalAmountQuery, __FILE__ . " linje " . __LINE__);
+	while ($q && $r = db_fetch_array($q)) {
+		$rentalAmountColumns[] = ifset($r, 'column_name');
+	}
+	// No columns: the account has no rentalperiod table (no rental module)
+	if ($rentalAmountColumns && !in_array('payment_amount', $rentalAmountColumns, true)) {
+		if (!$rentalAmountMysql) {
+			db_modify("ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS payment_amount integer", __FILE__ . " linje " . __LINE__);
+		} else {
+			$rentalAmountLock = "CONCAT('saldi:rental_payment:', MD5(DATABASE()))";
+			$rentalAmountLocked = db_fetch_array(db_select("SELECT GET_LOCK($rentalAmountLock, 30) AS acquired", __FILE__ . " linje " . __LINE__));
+			if ((int)ifset($rentalAmountLocked, 'acquired', 0) === 1) {
+				try {
+					// Another login may have added it while this one waited for the lock.
+					$rentalAmountColumns = array();
+					$q = db_select($rentalAmountQuery, __FILE__ . " linje " . __LINE__);
+					while ($q && $r = db_fetch_array($q)) {
+						$rentalAmountColumns[] = ifset($r, 'column_name');
+					}
+					if (!in_array('payment_amount', $rentalAmountColumns, true)) {
+						db_modify("ALTER TABLE rentalperiod ADD COLUMN payment_amount integer", __FILE__ . " linje " . __LINE__);
+					}
+				} finally {
+					db_select("SELECT RELEASE_LOCK($rentalAmountLock)", __FILE__ . " linje " . __LINE__);
+				}
+			}
+		}
+	}
 }
 
 ?>
