@@ -26,6 +26,7 @@
 // 20261204 CL/MMR SST-913 Codex round 27: the currency and the amount charged come from booking_invoice_preview()'s locked order, not from an earlier read.
 // 20261204 CL/MMR SST-913 Codex round 28: the refusal log names the charge and the invoice amount only when there is a preview, never a made-up 0.00.
 // 20261204 CL/MMR SST-913 Codex round 33: the request's db and id and the stored API key are read through ifset().
+// 20261204 CL/MMR SST-913 Codex round 34: the stored binding of a retry is read through ifset().
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -57,9 +58,9 @@ if($orderId == null || $orderId == 0) {
     echo json_encode(["error" => "No order id found", "id" => $customerData["id"]]);
     exit;
 }
-if ((string)$res["payment_id"] !== '' && (string)$res["payment_url"] !== '') {
+if ((string)ifset($res, "payment_id", '') !== '' && (string)ifset($res, "payment_url", '') !== '') {
     // one payment per booking: a retry or reload gets the link the server already bound to it
-    echo json_encode(["url" => $res["payment_url"], "id" => $res["payment_id"]]);
+    echo json_encode(["url" => ifset($res, "payment_url"), "id" => ifset($res, "payment_id")]);
     exit;
 }
 

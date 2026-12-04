@@ -74,6 +74,7 @@
 // 20261204 CL/MMR SST-913 Codex round 30: booking_invoice_preview() also runs forkontrolPosteringsbalance() on the momsupdat() header; a difference it reports makes the order unbalanced.
 // 20261204 CL/MMR SST-913 Codex round 31: an order with a quote in a project is "failed" (posting builds SQL with it); the base currency is read quietly.
 // 20261204 CL/MMR SST-913 Codex round 33: booking_posting_check() reads a group's VAT account through ifset().
+// 20261204 CL/MMR SST-913 Codex round 34: booking_payment_decision(), booking_invoice_once() and update_booking_payment() read their rows through ifset(); the project map is read through ifset().
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -375,7 +376,7 @@ function booking_posting_check($orderId) {
 		$position = ifset($r, 'posnr');
 		$account = (string)ifset($r, 'bogf_konto', '');
 		// bogfor_nu() selects posnr >= 0 (with an account above 0) and posnr < 0: SQL leaves a line without a position out of both
-		if ($position === null || $position === '' || !isset($projects[$project])) {
+		if ($position === null || $position === '' || !ifset($projects, $project, false)) {
 			continue;
 		}
 		$posnr = (int)$position;
@@ -678,13 +679,13 @@ function booking_payment_decision($booking, $status, $paymentState) {
 	if (!$booking) {
 		return 'not_found';
 	}
-	if (!$booking['expiry_time']) {
+	if (!ifset($booking, 'expiry_time')) {
 		return 'already_approved';
 	}
 	if ($paymentState === 'succeeded') {
 		return 'approve';
 	}
-	$noPayment = (string)$booking['payment_id'] === '';
+	$noPayment = (string)ifset($booking, 'payment_id') === '';
 	if ($status !== 'approved' && ($noPayment || in_array($paymentState, array('failed', 'canceled', 'cancelled'), true))) {
 		return 'delete';
 	}
@@ -719,7 +720,7 @@ function booking_invoice_once($orderId, $invoice) {
 	$done = false;
 	try {
 		$order = db_fetch_array(db_select("SELECT fakturanr FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
-		$done = $order && !in_array(trim((string)$order['fakturanr']), array('', '0'), true);
+		$done = $order && !in_array(trim((string)ifset($order, 'fakturanr')), array('', '0'), true);
 		if (!$done && $order) {
 			$stateBefore = booking_transaction_status();
 			$depthBefore = (int)$db_transaktion_depth;
@@ -789,25 +790,25 @@ function update_booking_payment($db, $data, $invoice) {
 		return array('status' => 'not_ready');
 	}
 	$booking = db_fetch_array(db_select("SELECT order_id, expiry_time, payment_id FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
-	$bound = $booking && (string)$booking['payment_id'] !== '';
+	$bound = $booking && (string)ifset($booking, 'payment_id') !== '';
 	$paymentState = null;
 	// Vibrant is asked only while the booking is pending. An approved booking was approved on a payment the server
 	// confirmed, so its answer cannot change the outcome, and a public request should not wait on Vibrant for it.
-	if ($bound && $booking['expiry_time']) {
+	if ($bound && ifset($booking, 'expiry_time')) {
 		$r = db_fetch_array(db_select("SELECT apikey FROM rentalpayment WHERE id = 1", __FILE__ . " linje " . __LINE__));
-		$paymentState = vibrant_payment_state($r ? (string)$r['apikey'] : '', (string)$booking['payment_id']);
+		$paymentState = vibrant_payment_state($r ? (string)ifset($r, 'apikey') : '', (string)ifset($booking, 'payment_id'));
 	}
 	$decision = booking_payment_decision($booking, $status, $paymentState);
-	$orderId = $booking ? (int)$booking['order_id'] : 0;
+	$orderId = $booking ? (int)ifset($booking, 'order_id') : 0;
 	if ($decision === 'approve') {
 		// Claim the row: the expiry cleanup (rental/rental.php cleanUpExpiredBookings()) may have deleted the booking
 		// while Vibrant was asked. Then nothing is approved or invoiced.
 		$claimed = db_fetch_array(db_select("UPDATE rentalperiod SET expiry_time = NULL WHERE id = $bookingId RETURNING order_id", __FILE__ . " linje " . __LINE__));
 		if (!$claimed) {
-			error_log("update_booking_payment: booking $bookingId was removed while its payment " . $booking['payment_id'] . " succeeded; not invoiced");
+			error_log("update_booking_payment: booking $bookingId was removed while its payment " . ifset($booking, 'payment_id') . " succeeded; not invoiced");
 			return array('status' => 'not_found');
 		}
-		$orderId = (int)$claimed['order_id'];
+		$orderId = (int)ifset($claimed, 'order_id');
 		$decision = 'already_approved';
 	}
 	if ($decision === 'already_approved') {
@@ -821,7 +822,7 @@ function update_booking_payment($db, $data, $invoice) {
 	if ($decision === 'delete') {
 		// Only the binding the decision was made on: a payment bound meanwhile keeps the booking. The booking and its
 		// order go in one transaction, so a failed order delete keeps the booking and leaves no order without a booking.
-		$checked = db_escape_string((string)$booking['payment_id']);
+		$checked = db_escape_string((string)ifset($booking, 'payment_id'));
 		transaktion('begin');
 		$qtxt = "DELETE FROM rentalperiod WHERE id = $bookingId AND expiry_time IS NOT NULL AND COALESCE(payment_id, '') = '$checked' RETURNING order_id";
 		// Quiet as well: a failed booking DELETE must answer pending, not put db_select()'s alert in front of the JSON.
@@ -831,14 +832,14 @@ function update_booking_payment($db, $data, $invoice) {
 			return array('status' => 'pending');
 		}
 		$deleted = db_fetch_array($result);
-		if ($deleted && !booking_query_quiet("DELETE FROM ordrer WHERE id = " . (int)$deleted['order_id'])) {
+		if ($deleted && !booking_query_quiet("DELETE FROM ordrer WHERE id = " . (int)ifset($deleted, 'order_id'))) {
 			transaktion('rollback');
 			return array('status' => 'pending');
 		}
 		transaktion($deleted ? 'commit' : 'rollback');
 		if (!$deleted) {
 			$still = db_fetch_array(db_select("SELECT expiry_time FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
-			return array('status' => !$still ? 'deleted' : ($still['expiry_time'] ? 'pending' : 'approved'));
+			return array('status' => !$still ? 'deleted' : (ifset($still, 'expiry_time') ? 'pending' : 'approved'));
 		}
 		return array('status' => 'deleted');
 	}

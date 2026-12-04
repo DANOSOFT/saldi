@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Review (PR #969): the transaction depth goes back after a failed attempt also when the connection is idle again.
  * 20261202 CL/MMR Codex round 31: the depth is a function-local global; a successful attempt's own depth change survives.
  * 20261203 CL/MMR SST-913 Codex round 20: what invoicing prints goes to the server log, not in front of the JSON answer.
+ * 20261204 CL/MMR SST-913 Codex round 34: loads the real std_func.php, as booking_invoice_once() now reads its rows through ifset().
  */
 #[RunTestsInSeparateProcesses]
 final class bookingInvoiceOnce extends TestCase
@@ -34,6 +35,8 @@ final class bookingInvoiceOnce extends TestCase
             }
             function db_fetch_array($q) { return strpos($q, "SELECT fakturanr") === 0 ? $GLOBALS["__order"] : false; }
         ');
+        // booking_invoice_once() reads its rows through ifset(); the real helper, not a stub
+        require_once __DIR__ . '/../../includes/std_func.php';
         require_once __DIR__ . '/../../includes/vibrantPayment.php';
         ini_set('error_log', sys_get_temp_dir() . '/bookingInvoiceOnce-' . getmypid() . '.log');
     }
