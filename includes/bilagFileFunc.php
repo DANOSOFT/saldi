@@ -26,6 +26,7 @@
 //                 Ret filnavn and Slet for the voucher pool as named handlers; Slet leaves a .desc that another file with the same base name shares.
 //                 Gennemse's pick, space rename, æøå/extension/image steps and temp copy as named handlers that keep the earlier behaviour.
 //                 A rename that would land on another file's .desc is left out (bilagPoolDescTaken()), so Slet never takes that .desc along.
+//                 The same check guards the conversion's new name, and the page reloads only when the shown file's name has changed.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -241,31 +242,30 @@ function bilagPoolSelect($poolDir, $requested) {
  * spelled ae oe aa AE OE AA and ( ) ? become _ (rename, which like mv replaces a file with that name), a name without an
  * extension gets .pdf, and an image (bmp, jpg, jpeg, png, tif, tiff) is shrunk with mogrify when over 500 kB and
  * converted with convert; the pdf replaces the image when it exists and is over 10 bytes, otherwise it is removed.
- * The tools get an argument list (bilagRunProgram()), never a command line.
+ * The tools get an argument list (bilagRunProgram()), never a command line. A step that would give the file the base
+ * name of a .desc already there is left out (bilagPoolDescTaken()). The page reloads only when the name has changed.
  *
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
  * @param string $name The shown file's name.
  * @param string $execPath The folder that holds mogrify and convert.
- * @return array{0: string, 1: int} The file's name afterwards, and 1 when a step ran (the page then reloads), else 0.
+ * @return array{0: string, 1: int} The file's name afterwards, and 1 when it changed (the page then reloads), else 0.
  */
 function bilagPoolPrepare($poolDir, $name, $execPath) {
-	$corrected = 0;
-	if (bilagFileInFolder($poolDir, $name) === '') return array($name, $corrected);
+	if (bilagFileInFolder($poolDir, $name) === '') return array($name, 0);
+	$shown = $name;
 	$ext = pathinfo($name, PATHINFO_EXTENSION);
 	foreach (array('æ' => 'ae', 'ø' => 'oe', 'å' => 'aa', 'Æ' => 'AE', 'Ø' => 'OE', 'Å' => 'AA', '(' => '_', ')' => '_', '?' => '_') as $from => $to) {
 		if (strpos($name, $from) === false) continue;
 		$newName = str_replace($from, $to, $name);
 		if (!bilagPoolDescTaken($poolDir, $name, $newName) && rename("$poolDir/$name", "$poolDir/$newName")) $name = $newName;
-		$corrected = 1;
 	}
 	if (!$ext) {
 		if (rename("$poolDir/$name", "$poolDir/$name.pdf")) $name .= '.pdf';
-		$corrected = 1;
 	}
-	if (strtolower($ext) != 'pdf' && in_array(strtolower($ext), array('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff'))) {
+	$newName = str_replace($ext, 'pdf', $name);
+	if (strtolower($ext) != 'pdf' && in_array(strtolower($ext), array('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff')) && !bilagPoolDescTaken($poolDir, $name, $newName)) {
 		$size = filesize("$poolDir/$name");
 		if ($size > 500000) bilagRunProgram(array("$execPath/mogrify", '-resize', round(50000000 / $size, 0) . '%', "$poolDir/$name"));
-		$newName = str_replace($ext, 'pdf', $name);
 		bilagRunProgram(array("$execPath/convert", "$poolDir/$name", "$poolDir/$newName"));
 		clearstatcache();
 		if (file_exists("$poolDir/$newName")) {
@@ -274,9 +274,8 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 				$name = $newName;
 			} else unlink("$poolDir/$newName");
 		}
-		$corrected = 1;
 	}
-	return array($name, $corrected);
+	return array($name, ($name !== $shown) ? 1 : 0);
 }
 
 /**

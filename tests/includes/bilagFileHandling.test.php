@@ -388,6 +388,40 @@ namespace {
 			$this->assertNoShell();
 		}
 
+		/**
+		 * A step that is left out (its new base name has a .desc already) changes nothing, so the page does not reload;
+		 * a step that renames the file still reloads, as before.
+		 */
+		public function testOnlyARealRenameReloadsThePage(): void
+		{
+			$refresh = 'http-equiv="refresh"';
+			file_put_contents($this->pool('ærinde.pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('aerinde.desc'), "bilag: unrelated\n");
+			$output = $this->browse('ærinde.pdf');
+			$this->assertFileExists($this->pool('ærinde.pdf'));
+			$this->assertStringNotContainsString($refresh, $output);
+			unlink($this->pool('aerinde.desc'));
+			$output = $this->browse('ærinde.pdf');
+			$this->assertFileExists($this->pool('aerinde.pdf'));
+			$this->assertStringContainsString($refresh, $output);
+		}
+
+		/** The conversion's new name (extension text replaced anywhere in the name) gets the same .desc check. */
+		public function testAConversionNeverLandsOnAnotherFilesDesc(): void
+		{
+			touch($this->root . '/bin/convert-works');
+			file_put_contents($this->pool('jpgscan.jpg'), 'jpeg bytes');
+			file_put_contents($this->pool('pdfscan.desc'), "bilag: unrelated\n");
+			$output = $this->browse('jpgscan.jpg');
+			$this->assertFileDoesNotExist($this->root . '/bin/convert.args');
+			$this->assertFileExists($this->pool('jpgscan.jpg'));
+			$this->assertStringNotContainsString('http-equiv="refresh"', $output);
+			$_POST = array('unlink' => 'Slet', 'puljefil' => 'jpgscan.jpg', 'csrf_token' => 'synthetic-token');
+			$this->browse('jpgscan.jpg');
+			$this->assertSame(array('pdfscan.desc'), array_values(array_diff(scandir($this->pool()), array('.', '..'))));
+			$this->assertSame("bilag: unrelated\n", file_get_contents($this->pool('pdfscan.desc')));
+		}
+
 		/** The form is drawn after the space rename, so it names the file as it is on disk. */
 		public function testTheFormNamesTheFileAfterTheSpaceRename(): void
 		{
