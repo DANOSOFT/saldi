@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/orderWriteback.php --- ver 5.1.1 --- 2026.11.20
+// --- includes/shopify/services/orderWriteback.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,11 +54,13 @@
 // 20261113 CL/MJ SD-760: order.tags enqueues order.move too and records it pending, so saldi-behandlet waits for the move.
 //                The order.move stage runs shopify_move_job() (orderMove.php).
 // 20261120 CL/SS SD-832: an explicit 'redact' => null stays null, so the invoice link adds no redactor of its own.
+// 20261204 CL/LH SD-732: the metafield names and the processed tag are in partners.php.
 
 require_once __DIR__ . '/../noteAppend.php';
 require_once __DIR__ . '/orderMove.php';
 require_once __DIR__ . '/../links.php';
 require_once __DIR__ . '/../queue.php';
+require_once __DIR__ . '/../partners.php';
 require_once __DIR__ . '/../../documents/dokumentLinks.php';
 
 /** shopify_order_links.flags namespace holding the stage checkpoints. */
@@ -66,14 +68,6 @@ const SHOPIFY_WRITEBACK_NAMESPACE = 'writeback_v1';
 
 /** shopify_order_links.flags namespace holding one entry per completed note op_key. */
 const SHOPIFY_NOTE_OPS_NAMESPACE = 'note_ops';
-
-/**
- * Metafield namespace. The saldi.* definitions are DTAILS' to create; until they exist the
- * values are written but have no display on the Shopify side.
- */
-const SHOPIFY_METAFIELD_NAMESPACE = 'saldi';
-
-const SHOPIFY_TAG_PROCESSED = 'saldi-behandlet';
 
 /** The stages order.tags enqueues once it is done. */
 const SHOPIFY_WRITEBACK_FOLLOWERS = array('order.move', 'order.references', 'order.note', 'order.processed');
@@ -143,9 +137,9 @@ function shopify_writeback_blocked_by(array $checkpoints, string $stage): ?strin
 function shopify_build_order_metafields(array $ctx, ?string $url): array {
 	$owner = shopify_gid((string)($ctx['order_gid'] ?? ''), 'Order');
 	$fields = array(
-		array('key' => 'ordre_nr', 'type' => 'single_line_text_field', 'value' => $ctx['ordre_nr'] ?? null),
-		array('key' => 'faktura_nr', 'type' => 'single_line_text_field', 'value' => $ctx['faktura_nr'] ?? null),
-		array('key' => 'faktura_link', 'type' => 'url', 'value' => $url),
+		array('key' => SHOPIFY_METAFIELD_ORDRE_NR, 'type' => 'single_line_text_field', 'value' => $ctx['ordre_nr'] ?? null),
+		array('key' => SHOPIFY_METAFIELD_FAKTURA_NR, 'type' => 'single_line_text_field', 'value' => $ctx['faktura_nr'] ?? null),
+		array('key' => SHOPIFY_METAFIELD_FAKTURA_LINK, 'type' => 'url', 'value' => $url),
 	);
 	$metafields = array();
 	foreach ($fields as $field) {
@@ -198,7 +192,7 @@ function shopify_build_split_set_metafield(string $orderGid, array $distribution
 	return array(
 		'ownerId' => shopify_gid($orderGid, 'Order'),
 		'namespace' => SHOPIFY_METAFIELD_NAMESPACE,
-		'key' => 'saet_fordeling',
+		'key' => SHOPIFY_METAFIELD_SET_DISTRIBUTION,
 		'type' => 'json',
 		'value' => json_encode(array_values($distribution), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
 	);

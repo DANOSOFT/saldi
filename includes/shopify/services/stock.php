@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/stock.php --- ver 5.1.1 --- 2026.11.26
+// --- includes/shopify/services/stock.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -85,6 +85,7 @@
 //                The nightly read compares on the same basis, so committed stock is no longer deferred.
 //                After 3 stale answers in a row the next call goes without the check, so a busy pair can't hold back the others.
 // 20261126 CL/SZ SD-826 Review: an empty partialDataUrl is read as no partial result, like a missing one.
+// 20261204 CL/LH SD-732: the udstillet metafield's name is in partners.php.
 
 require_once __DIR__ . '/allocation.php';
 require_once __DIR__ . '/availability.php';
@@ -93,6 +94,7 @@ require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../errors.php';
 require_once __DIR__ . '/../queue.php';
+require_once __DIR__ . '/../partners.php';
 
 const SHOPIFY_BARRIER_MINUTES = 30;
 /** WP10 calls shopify_barrier_expire() with the order id when a move has failed this many times. */
@@ -266,7 +268,7 @@ const SHOPIFY_STOCK_ACTIVATE = 'mutation stockActivate($item: ID!, $location: ID
 /** Items per metafieldsSet call; Shopify takes at most 25 metafields. */
 const SHOPIFY_STOCK_DISPLAY_BATCH = 25;
 const SHOPIFY_STOCK_DISPLAY_READ = 'query stockDisplayRead($ids: [ID!]!) {
-	nodes(ids: $ids) { ... on ProductVariant { id metafield(namespace: "saldi", key: "udstillet") { value } } ... on Location { id name } }
+	nodes(ids: $ids) { ... on ProductVariant { id metafield(namespace: "' . SHOPIFY_METAFIELD_NAMESPACE . '", key: "' . SHOPIFY_METAFIELD_DISPLAY . '") { value } } ... on Location { id name } }
 }';
 const SHOPIFY_STOCK_DISPLAY_SET = 'mutation stockDisplaySet($metafields: [MetafieldsSetInput!]!) {
 	metafieldsSet(metafields: $metafields) { metafields { id } userErrors { field message code } }
@@ -1104,7 +1106,7 @@ function shopify_stock_display_changes(array $rt, array $shop, array $items, flo
 		sort($names);
 		$current = $nodes[$item['variant_gid']]['metafield']['value'] ?? null;
 		if ($current === null ? $names !== array() : json_decode((string)$current, true) !== $names) {
-			$metafields[] = array('vare_id' => $vareId, 'ownerId' => $item['variant_gid'], 'namespace' => 'saldi', 'key' => 'udstillet', 'type' => 'json',
+			$metafields[] = array('vare_id' => $vareId, 'ownerId' => $item['variant_gid'], 'namespace' => SHOPIFY_METAFIELD_NAMESPACE, 'key' => SHOPIFY_METAFIELD_DISPLAY, 'type' => 'json',
 				'value' => json_encode($names, JSON_UNESCAPED_UNICODE));
 		}
 	}
