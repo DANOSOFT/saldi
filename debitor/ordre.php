@@ -187,6 +187,11 @@
 // 20261111 CL/MJ SST-1002 With Brug samlet pris, a line of a set item that is not a set (saet 0, e.g. a variant) gets a position number.
 //                Without one, the next Gem posted an empty position and stopped with a TypeError.
 // 20261111 CL/LH Approving a quote on a case order no longer stops: its "Kopi af original Tilbud" insert named lev_email and lev_land twice.
+// 20261112 CL/MMR SST-1013 Credit limit: an open post in a third currency is converted with its own rate and the order's rate.
+//                 It multiplied by the currency code, which stopped the page with a TypeError on PHP 8.
+//                 The rate lookup for a base-currency post gets the debug argument db_select() requires (ArgumentCountError on PHP 8).
+//                 Without a rate the alert now has its text, and the previous post's amount is no longer counted again.
+//                 The alert text and invoice number are encoded with jsString() for the onload attribute.
 // 20261112 LOE SST-967 An offer or order for a case runs on the craft right, and the page binds the order, the line ids, the credit reference, the copy and the handlers that are not case work to what the gate proved.
 // 20261112 LOE SST-967 The order this page creates is the id the insert returned, not a lookup a concurrent request can win.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
@@ -196,11 +201,6 @@
 // 20261117 LOE SST-967 The order's number and mail address come from the case card on every request the exception admits; notes are read by konto_id; the page refuses through perm_refuse().
 // 20261117 CL/MMR SST-1026 An apostrophe in Bemærkning til ordre no longer stops Kredit and Kopier with Uforudset hændelse.
 //                 $notes is escaped when it is read from the form, like the other order fields, and the update no longer escapes it a second time.
-// 20261112 CL/MMR SST-1013 Credit limit: an open post in a third currency is converted with its own rate and the order's rate.
-//                 It multiplied by the currency code, which stopped the page with a TypeError on PHP 8.
-//                 The rate lookup for a base-currency post gets the debug argument db_select() requires (ArgumentCountError on PHP 8).
-//                 Without a rate the alert now has its text, and the previous post's amount is no longer counted again.
-//                 The alert text and invoice number are encoded with jsString() for the onload attribute.
 // 20261117 CL/MMR SST-1018 With Brug samlet pris, Kredit gives the new credit note the credited order's payments with the opposite sign before the credit note is created.
 //                 The old sign change came after the credit note was already inserted, so a cash amount stayed positive and the card amount became the total minus it.
 //                 The sign change is credit_note_payment_amount() in orderIncludes/orderPayment.php. The payment check before Fakturér/Kreditér is unchanged.
