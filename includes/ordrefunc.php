@@ -184,6 +184,7 @@
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
 // 20261204 CL/MMR SST-1093 opret_ordrelinje(): a pure text line (no item id, no item number) is written again.
 //                 A leftover debug line (fwrite() to an undefined $log with the undefined constant __linr__) stopped it before the INSERT.
+//                 Braces on the item-id branch of the same if/elseif chain.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4200,9 +4201,9 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	}
 
 	$qtxt = NULL;
-	if (isset($vare_id) && $vare_id)
+	if (isset($vare_id) && $vare_id) {
 		$qtxt = "select * from varer where id='$vare_id'";
-	elseif ($varenr) {
+	} elseif ($varenr) {
 		$qtxt = "select * from varer where varenr = '$varenr' ";
 		$qtxt.= "or varenr_alias = '$varenr'";
 		if (!db_fetch_array(db_select("$qtxt", __FILE__ . " linje " . __LINE__))) {
