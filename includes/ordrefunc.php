@@ -2737,18 +2737,21 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 	return NULL;
 }
 /**
- * The id of the till payment row bogfor_nu() has just inserted for an ordinary order with till fields: the newest row of
- * that order with that payment type and amount.
+ * The id of the till payment row this connection has just inserted (bogfor_nu(), an ordinary order with till fields):
+ * the pos_betalinger id sequence's value in this session (PostgreSQL) or last_insert_id() (MySQL/MariaDB). Rows other
+ * connections insert meanwhile, even with the same type and amount, do not change it.
  *
- * @param int|string $orderId The order.
- * @param string $paymentType The payment type inserted (felt_1 or felt_3).
- * @param int|float|string $amount The amount inserted (felt_2 or felt_4).
- * @return int The row id, 0 if none is found.
+ * @return int The row id, 0 if it cannot be read.
  */
-function forkontrolInsertedTenderId($orderId, $paymentType, $amount)
+function forkontrolInsertedTenderId()
 {
-	$qtxt = "select max(id) as id from pos_betalinger where ordre_id = '" . (int)$orderId . "' ";
-	$qtxt .= "and betalingstype = '" . salesPostingSqlText($paymentType) . "' and amount = '" . (float)$amount . "'";
+	global $db_type;
+
+	if ($db_type == 'mysql' || $db_type == 'mysqli') {
+		$qtxt = "select last_insert_id() as id";
+	} else {
+		$qtxt = "select currval(pg_get_serial_sequence('pos_betalinger', 'id')) as id";
+	}
 	return (int)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'id', 0);
 }
 /**
@@ -2916,11 +2919,11 @@ function bogfor_nu($id, $kilde) {
 			} else {
 				$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','$felt_1','$felt_2','$baseCurrency','100')";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-				$insertedTenders[] = forkontrolInsertedTenderId($ordre_id, $felt_1, $felt_2);
+				$insertedTenders[] = forkontrolInsertedTenderId();
 				if ($felt_3 && $felt_4 > 0) {
 					$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','$felt_3','$felt_4','$baseCurrency','100')";
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-					$insertedTenders[] = forkontrolInsertedTenderId($ordre_id, $felt_3, $felt_4);
+					$insertedTenders[] = forkontrolInsertedTenderId();
 				}
 				$art = 'PO';
 			}

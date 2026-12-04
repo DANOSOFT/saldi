@@ -39,7 +39,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 22): an EUR invoice's VAT øre goes to the same VAT account on a hashed and a sorted project read.
 // 20261204 CL/MMR MB-80 (Codex round 23): the same with mixed-case project codes in a Danish ICU collation.
 // 20261204 CL/MMR MB-80 (Codex round 24): a refused ordinary order with till fields leaves no payment row; the corrected retry's payment and ledger agree.
-// 20261204 CL/MMR MB-80 (Codex round 25): the refusal keeps a payment row it did not insert.
+// 20261204 CL/MMR MB-80 (Codex round 25): the refusal keeps a payment another connection stored meanwhile, also with the same type and amount.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1721,38 +1721,81 @@ final class SalesPostingPrecisionTest extends TestCase
     }
 
     /**
-     * Codex round 25: the refusal only removes the payment row the posting inserted itself. A trigger stores another
-     * payment for the same order (Dankort 20, as another connection could) right after the posting inserts its cash row;
-     * after the refusal the Dankort row is still there and the cash row is gone. Removing by order took both.
+     * Codex round 25: the refusal only removes the payment row the posting inserted itself, also when another connection
+     * stores a payment of the same type and amount (Kontant 125) for the same order meanwhile. The posting is held right
+     * after its own insert (a trigger waits on an advisory lock the test holds), the test inserts the other payment on
+     * its own connection and lets the posting go on. After the refusal only the other payment is left. Picking the
+     * newest row with that type and amount removed the other connection's row instead.
      */
-    public function test_refused_till_order_keeps_a_payment_it_did_not_insert(): void
+    public function test_refused_till_order_keeps_a_payment_another_connection_stored(): void
     {
         $t = self::$tenant;
+        $lock = 80080;
         $this->createPosSale([self::line(self::REVENUE, self::VAT25, 25, 1)], 1, 0.25); // sets up till 1
         $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, 99990, 25, 100)], 100, 25);
         $this->deliver($id, 100);
         CharacterizationEnv::rows($t, "UPDATE ordrer SET felt_1 = 'Kontant', felt_2 = '125', felt_3 = '', felt_4 = '0', felt_5 = '1' WHERE id = $1", [$id]);
+        $proc = null;
+        $pipes = [];
+        $errFile = tmpfile();
+        $otherId = 0;
+        $locked = false;
         try {
-            $this->assertNotFalse(@pg_query($t, "CREATE OR REPLACE FUNCTION mb80_other_tender() RETURNS trigger AS $$
+            $this->assertNotFalse(@pg_query($t, "CREATE OR REPLACE FUNCTION mb80_hold_tender() RETURNS trigger AS $$
                 BEGIN
                     IF NEW.betalingstype = 'Kontant' THEN
-                        INSERT INTO pos_betalinger (ordre_id, betalingstype, amount, valuta, valutakurs) VALUES (NEW.ordre_id, 'Dankort', 20, 'DKK', 100);
+                        PERFORM pg_advisory_lock($lock);
+                        PERFORM pg_advisory_unlock($lock);
                     END IF;
                     RETURN NEW;
                 END $$ LANGUAGE plpgsql"), pg_last_error($t));
-            $this->assertNotFalse(@pg_query($t, 'CREATE TRIGGER mb80_other_tender AFTER INSERT ON pos_betalinger FOR EACH ROW EXECUTE FUNCTION mb80_other_tender()'), pg_last_error($t));
-            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+            $this->assertNotFalse(@pg_query($t, 'CREATE TRIGGER mb80_hold_tender AFTER INSERT ON pos_betalinger FOR EACH ROW EXECUTE FUNCTION mb80_hold_tender()'), pg_last_error($t));
+            $this->assertNotFalse(pg_query($t, "SELECT pg_advisory_lock($lock)"));
+            $locked = true;
+            $proc = proc_open(
+                [PHP_BINARY, __DIR__ . '/../../support/run_order_invoice.php', 'direct', (string)$id, CharacterizationEnv::testDb()],
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $errFile],
+                $pipes
+            );
+            $this->assertIsResource($proc);
+            fclose($pipes[0]);
+            $waiting = false;
+            for ($i = 0; $i < 300 && !$waiting; $i++) {
+                usleep(100000);
+                $row = CharacterizationEnv::one($t, "SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = $1 AND NOT granted", [$lock]);
+                $waiting = ((int)$row['n'] > 0);
+            }
+            $this->assertTrue($waiting, 'the posting is held after its own payment insert');
+            $other = CharacterizationEnv::one($t, "INSERT INTO pos_betalinger (ordre_id, betalingstype, amount, valuta, valutakurs) VALUES ($1, 'Kontant', 125, 'DKK', 100) RETURNING id", [$id]);
+            $otherId = (int)$other['id'];
+            pg_query($t, "SELECT pg_advisory_unlock($lock)");
+            $locked = false;
+            $stdout = stream_get_contents($pipes[1]);
+            fclose($pipes[1]);
+            proc_close($proc);
+            $proc = null;
         } finally {
-            pg_query($t, 'DROP TRIGGER IF EXISTS mb80_other_tender ON pos_betalinger');
-            pg_query($t, 'DROP FUNCTION IF EXISTS mb80_other_tender()');
+            if ($locked) {
+                pg_query($t, "SELECT pg_advisory_unlock($lock)");
+            }
+            if (is_resource($proc)) {
+                proc_close($proc);
+            }
+            pg_query($t, 'DROP TRIGGER IF EXISTS mb80_hold_tender ON pos_betalinger');
+            pg_query($t, 'DROP FUNCTION IF EXISTS mb80_hold_tender()');
         }
-        $this->assertStringContainsString('momskonto 99990 findes ikke', (string)$result['out']['bogfor']);
-        $this->assertSame('2', $result['status']);
-        $this->assertSame([], $result['rows']);
-        $tenders = CharacterizationEnv::rows($t, 'SELECT betalingstype, amount FROM pos_betalinger WHERE ordre_id = $1 ORDER BY id', [$id]);
-        $this->assertSame([['Dankort', '20.00']], array_map(
-            static fn(array $r): array => [$r['betalingstype'], number_format((float)$r['amount'], 2, '.', '')],
-            $tenders
-        ));
+        rewind($errFile);
+        $stderr = (string)stream_get_contents($errFile);
+        fclose($errFile);
+        $lines = array_values(array_filter(explode("\n", trim((string)$stdout))));
+        $out = $lines !== [] ? json_decode(end($lines), true) : null;
+        $this->assertIsArray($out, "runner must emit JSON (stdout: $stdout stderr: $stderr)");
+        $this->assertStringContainsString('momskonto 99990 findes ikke', (string)$out['bogfor']);
+        $this->assertSame('2', (string)$out['status']);
+        $rows = CharacterizationEnv::rows($t, 'SELECT id, betalingstype, amount FROM pos_betalinger WHERE ordre_id = $1 ORDER BY id', [$id]);
+        $this->assertSame([[$otherId, 'Kontant', '125.00']], array_map(
+            static fn(array $r): array => [(int)$r['id'], $r['betalingstype'], number_format((float)$r['amount'], 2, '.', '')],
+            $rows
+        ), 'only the other connection\'s payment is left');
     }
 }
