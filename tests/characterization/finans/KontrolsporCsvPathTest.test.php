@@ -24,6 +24,7 @@ use PHPUnit\Framework\TestCase;
 //                  The project number guard covers the whole signed integer range.
 //                  A Projekt search alone keeps the fiscal year as the default period.
 //                  The export makes a missing company temp folder, and reports instead of failing when it cannot write.
+//                  It uses the shared runtime-file helpers, writes in full, and refuses a link in the file's place.
 
 final class KontrolsporCsvPathTest extends TestCase
 {
@@ -56,7 +57,7 @@ final class KontrolsporCsvPathTest extends TestCase
         self::assertStringContainsString('if ($csv && $db) {', $body);
         self::assertStringContainsString('$csvDir = "../temp/$db";', $body);
         self::assertStringContainsString('$csvFile = "$csvDir/kontrolspor.csv";', $body);
-        self::assertStringContainsString('$fp = fopen($csvFile, "w");', $body);
+        self::assertStringContainsString("\$fp = sharedFileOpen(\$csvFile, 'w');", $body);
         self::assertStringContainsString('<a href=\"../temp/$db/kontrolspor.csv\">', $body);
         // With $db set, as the global gives it, the path is the company's own folder
         $db = 'regnskab_42';
@@ -71,7 +72,7 @@ final class KontrolsporCsvPathTest extends TestCase
         $end = strpos($body, ');', $start);
         self::assertNotFalse($end, 'the CSV posting line ends');
         self::assertStringContainsString(
-            "if (fwrite(\$fp, implode(';', array_map(\$csvField, \$csvLine)) . \"\\n\") === false) \$csvOk = false;",
+            "if (!\$csvWrite(\$fp, implode(';', array_map(\$csvField, \$csvLine)) . \"\\n\")) \$csvOk = false;",
             substr($body, $end, 200)
         );
         return (string)preg_replace('/\s+/', ' ', substr($body, $start, $end - $start + 2));
@@ -239,7 +240,8 @@ final class KontrolsporCsvPathTest extends TestCase
     private static function prepareCsv(string $root, string $db): array
     {
         $body = self::udskrivBody();
-        $start = strpos($body, '$fp = false;');
+        require_once __DIR__ . '/../../../includes/sharedFile.php';
+        $start = strpos($body, '$csvWrite = function');
         self::assertNotFalse($start, 'the CSV preparation exists');
         $end = strpos($body, '$csvField = function', $start);
         self::assertNotFalse($end, 'the CSV preparation ends before $csvField');
@@ -249,6 +251,7 @@ final class KontrolsporCsvPathTest extends TestCase
             return true;
         });
         $cwd = getcwd();
+        $mask = umask(0002);
         chdir($root . '/finans');
         try {
             $csv = '1';
@@ -259,6 +262,7 @@ final class KontrolsporCsvPathTest extends TestCase
             }
         } finally {
             chdir($cwd);
+            umask($mask);
             restore_error_handler();
         }
         return ['fp' => $opened, 'ok' => $csvOk, 'warnings' => $warnings];
@@ -290,6 +294,23 @@ final class KontrolsporCsvPathTest extends TestCase
             $result = self::prepareCsv($root, 'regnskab_42');
             self::assertSame(['fp' => true, 'ok' => true, 'warnings' => []], $result);
             self::assertStringStartsWith('"Id";"Dato";', (string)file_get_contents($root . '/temp/regnskab_42/kontrolspor.csv'));
+            // shared runtime-file helpers: no access for other users, even under umask 0002
+            clearstatcache();
+            self::assertSame(0, fileperms($root . '/temp/regnskab_42/kontrolspor.csv') & 0007);
+            self::assertSame(0, fileperms($root . '/temp/regnskab_42') & 0007);
+
+            // A dangling link in the file's place: refused, its target is not created, no warning
+            unlink($root . '/temp/regnskab_42/kontrolspor.csv');
+            symlink($root . '/temp/regnskab_42/elsewhere.csv', $root . '/temp/regnskab_42/kontrolspor.csv');
+            self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
+            self::assertFileDoesNotExist($root . '/temp/regnskab_42/elsewhere.csv');
+            // A link to a real file: also refused, the file is not touched
+            file_put_contents($root . '/temp/regnskab_42/elsewhere.csv', 'keep');
+            self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
+            self::assertSame('keep', file_get_contents($root . '/temp/regnskab_42/elsewhere.csv'));
+            unlink($root . '/temp/regnskab_42/kontrolspor.csv');
+            unlink($root . '/temp/regnskab_42/elsewhere.csv');
+            self::assertSame(['fp' => true, 'ok' => true, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
 
             // No company name: nothing is written, least of all temp/kontrolspor.csv
             self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, ''));
@@ -336,6 +357,7 @@ final class KontrolsporCsvPathTest extends TestCase
     {
         $body = self::udskrivBody();
         self::assertStringContainsString('if ($fp && !fclose($fp)) $csvOk = false;', $body);
+        self::assertStringContainsString('if (!$csvWrite($fp, implode(\';\', array_map($csvField, $csvLine)) . "\\n")) $csvOk = false;', $body);
         self::assertStringContainsString("findtekst('audit_trail.export.failed|CSV-filen kunne ikke gemmes.", $body);
         $link = strpos($body, '<a href=\\"../temp/$db/kontrolspor.csv\\">');
         self::assertNotFalse($link);

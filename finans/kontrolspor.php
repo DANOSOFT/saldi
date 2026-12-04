@@ -45,6 +45,8 @@
 //                 A Projekt search alone still shows the fiscal year by default, as before.
 //                 The CSV export makes the company's temp folder again if it is missing and checks the file can be written.
 //                 If not, it shows a message instead of the link and never writes to the shared temp folder.
+//                 The folder and file use the shared runtime-file helpers (sharedDirectory, sharedFileOpen), and every write is checked in full.
+//                 A link or anything but a plain file in the file's place is refused.
 
 
 ob_start();
@@ -60,6 +62,7 @@ include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/udvaelg.php");
+require_once __DIR__ . '/../includes/sharedFile.php';
 include("../includes/topline_settings.php");
 include("../includes/row-hover-style.js.php");
 
@@ -322,20 +325,34 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 	if ($sort=='id') $sort='transaktioner.id';
 	$ret_projekt=substr($rettigheder,1,1);
 
+	// Write all of $text: fwrite() may write only part of it
+	$csvWrite = function ($fp, $text) {
+		$written = 0;
+		while ($written < strlen($text)) {
+			$count = fwrite($fp, substr($text, $written));
+			if ($count === false || $count === 0) return false;
+			$written += $count;
+		}
+		return true;
+	};
 	$fp = false;
 	$csvOk = false;
 	if ($csv && $db) {
-		// The company's temp folder is made at login; make it again if it has gone since (e.g. a cleanup during the session)
+		// The file goes in the company's temp folder, with the shared runtime-file helpers (doc/runtime-permissions.md).
+		// The folder is made at login; make it again if it has gone, but only when nothing else has its name.
 		$csvDir = "../temp/$db";
-		// only when nothing has the folder's name (a file or a link there is left alone, and the export fails cleanly)
-		if (!file_exists($csvDir) && !is_link($csvDir) && is_dir('../temp') && is_writable('../temp')) mkdir($csvDir, 0775);
 		$csvFile = "$csvDir/kontrolspor.csv";
-		// open only a writable folder and a file that is missing or a writable plain file (not a folder or the like)
-		if (is_dir($csvDir) && is_writable($csvDir) && (!file_exists($csvFile) || (is_file($csvFile) && is_writable($csvFile)))) {
-			$fp = fopen($csvFile, "w");
+		$dirOk = false;
+		// sharedDirectory() is false when it cannot set the shared group (an install not yet migrated); the folder is still usable
+		if (is_dir($csvDir) || (!file_exists($csvDir) && !is_link($csvDir) && is_dir('../temp') && is_writable('../temp'))) {
+			$dirOk = sharedDirectory($csvDir) || is_dir($csvDir);
+		}
+		// Only a missing name or a plain file is written; a link (dangling or not), a folder or the like is refused
+		if ($dirOk && is_writable($csvDir) && !is_link($csvFile) && (!file_exists($csvFile) || is_file($csvFile))) {
+			$fp = sharedFileOpen($csvFile, 'w');
 		}
 		if ($fp) {
-			$csvOk = fwrite($fp,"\"Id\";\"Dato\";\"Logdato\";\"Logtid\";\"Kladde id\";\"Bilag\";\"Kontonr\";\"Kontonavn\";\"Faktura\";\"Debet\";\"Kredit\";\"Projekt\";\"Beskrivelse\"\n") !== false;
+			$csvOk = $csvWrite($fp, "\"Id\";\"Dato\";\"Logdato\";\"Logtid\";\"Kladde id\";\"Bilag\";\"Kontonr\";\"Kontonavn\";\"Faktura\";\"Debet\";\"Kredit\";\"Projekt\";\"Beskrivelse\"\n");
 		}
 	}
 	// One CSV field: ISO-8859-1 in double quotes, a double quote inside the value doubled
@@ -517,7 +534,7 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 							stripslashes($kontonavn[$z]), $faktura[$z], dkdecimal($debet[$z],2), dkdecimal($kredit[$z],2), $projekt[$z],
 							stripslashes($transtxt[$z])
 						);
-						if (fwrite($fp, implode(';', array_map($csvField, $csvLine)) . "\n") === false) $csvOk = false;
+						if (!$csvWrite($fp, implode(';', array_map($csvField, $csvLine)) . "\n")) $csvOk = false;
 					}
 				}
 			}
