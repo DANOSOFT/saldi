@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/catalogue.php --- ver 5.1.0 --- 2026.11.05
+// --- includes/shopify/services/catalogue.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,10 +33,12 @@
 // 20261105 CL/SS SD-809: sets are webshop items too, whatever their own group, so they get a product and a price.
 // 20261105 CL/SS SD-809 review: only a set intake sells as one (samlevare on, one BOM level), not any item with a bill of materials.
 // 20261105 CL/SS SD-809 review: an item card save also checks the sets the item is a component of.
+// 20261204 CL/LH SD-732: the VAT rate metafield's name is in partners.php.
 
 require_once __DIR__ . '/../client.php';
 require_once __DIR__ . '/../errors.php';
 require_once __DIR__ . '/../links.php';
+require_once __DIR__ . '/../partners.php';
 
 /**
  * Which items are webshop items: open items in a stock item group, and open sets, whatever their own group, as the legacy
@@ -576,7 +578,7 @@ function shopify_catalogue_store_link(int $shopId, int $vareId, array $variant):
 /** The VAT rate on the variant as the metafield saldi.vat_rate (metafieldsSet adds, it never removes others). */
 function shopify_catalogue_set_vat(array $rt, array $shop, string $variantGid, array $vat, string $corr): void {
 	shopify_catalogue_call($rt, $shop, 'metafieldsSet', SHOPIFY_CATALOGUE_METAFIELDS, array('metafields' => array(array(
-		'ownerId' => $variantGid, 'namespace' => 'saldi', 'key' => 'vat_rate', 'type' => 'number_decimal', 'value' => sprintf('%.2f', $vat['rate']),
+		'ownerId' => $variantGid, 'namespace' => SHOPIFY_METAFIELD_NAMESPACE, 'key' => SHOPIFY_METAFIELD_VAT_RATE, 'type' => 'number_decimal', 'value' => sprintf('%.2f', $vat['rate']),
 	))), $corr, 'idempotent');
 }
 

@@ -49,23 +49,18 @@
 // 20261118 CL/SS SD-804: the delivery date's note attribute is Delivery Date, as DTAILS confirmed.
 // 20261123 CL/LH SD-804 follow-up: a pickup store order's Delivery Date is the cashier's wish and is not stored as the EasyRoutes date.
 // 20261204 CL/LH SD-744: the EasyRoutes date is the route's date in Tildelt dato (DTAILS 25/11); Delivery Date stays the wished date.
+// 20261204 CL/LH SD-732: the EasyRoutes and DTAILS attribute names and values are in partners.php.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
 require_once __DIR__ . '/../errors.php';
 require_once __DIR__ . '/../events.php';
 require_once __DIR__ . '/../coexistence.php';
+require_once __DIR__ . '/../partners.php';
 
 /** How long an event waits for its Saldi order, from when it was received, and how often it looks. */
 const SHOPIFY_STATUS_DEFER_HOURS = 48;
 const SHOPIFY_STATUS_DEFER_SECONDS = 300;
-/**
- * The order's note attribute DTAILS writes the route's date in (YYYY-MM-DD), confirmed by DTAILS 2026-11-25 (SD-744).
- * Delivery Date is the wished date (storeOrders.php, SHOPIFY_STORE_ORDER_ATTR_DATE) and never the route's.
- */
-const SHOPIFY_EASYROUTES_DATE_ATTRIBUTE = 'Tildelt dato';
-/** The note attribute a Saldi store order carries its delivery type in (storeOrders.php, SHOPIFY_STORE_ORDER_ATTR_TYPE). */
-const SHOPIFY_STATUS_DELIVERY_TYPE_ATTRIBUTE = 'Leveringstype';
 
 /** The event's order has no Saldi order yet: the job yields and tries again (not a failed attempt). */
 final class ShopifyOrderLinkPending extends RuntimeException
@@ -431,7 +426,7 @@ function shopify_handle_order_updated(array $event): void {
 function shopify_status_easyroutes_date(array $body): ?string {
 	foreach ((array)($body['note_attributes'] ?? array()) as $attribute) {
 		if (is_array($attribute) && strcasecmp(trim((string)($attribute['name'] ?? '')), SHOPIFY_STATUS_DELIVERY_TYPE_ATTRIBUTE) === 0
-			&& strcasecmp(trim((string)($attribute['value'] ?? '')), 'afhentning') === 0) {
+			&& strcasecmp(trim((string)($attribute['value'] ?? '')), SHOPIFY_STORE_ORDER_TYPE_VALUES['afhentning']) === 0) {
 			return null;
 		}
 	}

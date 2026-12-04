@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/prices.php --- ver 5.1.0 --- 2026.11.04
+// --- includes/shopify/services/prices.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,8 +32,10 @@
 // 20261103 CL/SS SD-802: created (WP05-2).
 // 20261104 CL/SS SD-802 review: a percent offer rounds as the POS total does; the VAT is find_pris()'s.
 //                The state is dated when its rows were read.
+// 20261204 CL/LH SD-732: the retail price metafield's name is in partners.php.
 
 require_once __DIR__ . '/catalogue.php';
+require_once __DIR__ . '/../partners.php';
 if (!function_exists('afrund')) {
 	require_once __DIR__ . '/../../std_func.php';
 }
@@ -103,7 +105,7 @@ function shopify_prices_variant_input(string $variantGid, array $want): array {
 
 /** saldi.retail_price as metafieldsSet takes it: Vejl.pris as stored on the item card, no VAT added or removed. */
 function shopify_prices_retail_metafield(string $variantGid, array $want): array {
-	return array('ownerId' => $variantGid, 'namespace' => 'saldi', 'key' => 'retail_price', 'type' => 'number_decimal', 'value' => $want['retail_price']);
+	return array('ownerId' => $variantGid, 'namespace' => SHOPIFY_METAFIELD_NAMESPACE, 'key' => SHOPIFY_METAFIELD_RETAIL_PRICE, 'type' => 'number_decimal', 'value' => $want['retail_price']);
 }
 
 /**
