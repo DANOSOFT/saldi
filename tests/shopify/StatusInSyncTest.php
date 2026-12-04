@@ -830,14 +830,30 @@ final class StatusInSyncTest extends TestCase
         $this->assertStringContainsString('Transaktions-id</b></td><td>7012345678</td>', $panel);
         $this->assertStringContainsString('Kundenote</b></td><td>&lt;i&gt;Ring&lt;/i&gt; &amp; stil<br />' . "\n" . 'ved døren</td>', $panel, 'escaped, its lines kept');
 
-        $this->sql("UPDATE ordrer SET felt_1 = '', felt_2 = '', felt_3 = '', felt_4 = '', betalings_id = '', notes = '' WHERE id = $1", [$ordreId]);
+        $latin9 = base64_decode($this->steps(['panel_latin9', $ordreId])[0]);
+        $this->assertStringContainsString("ved d\xF8ren</td>", $latin9, 'a LATIN9 tenant sees its note, escaped in its own charset');
+
+        $this->sql("UPDATE shopify_order_links SET direction = 'store' WHERE ordre_id = $1", [$ordreId]);
+        $panel = $this->steps(['panel', $ordreId])[0];
+        foreach (['Betalingsmetode', 'Transaktions-id', 'Kundenote'] as $label) {
+            $this->assertStringNotContainsString($label, $panel, 'a store order shows the till sale as Saldi has it');
+        }
+        $this->sql("UPDATE shopify_order_links SET direction = 'web' WHERE ordre_id = $1", [$ordreId]);
+
+        // the import's single payment type (orderIntake.php): felt_3 empty, felt_4 0.00
+        $this->sql("UPDATE ordrer SET felt_3 = '', felt_4 = '0.00' WHERE id = $1", [$ordreId]);
+        $this->assertStringContainsString('Betalingsmetode</b></td><td>Dankort 999,20</td>', $this->steps(['panel', $ordreId])[0], 'one type, no empty second one');
+
+        $this->sql("UPDATE ordrer SET felt_1 = '', felt_2 = '', felt_4 = '', betalings_id = '', notes = '' WHERE id = $1", [$ordreId]);
         $panel = $this->steps(['panel', $ordreId])[0];
         $this->assertStringContainsString('Betalingsmetode</b></td><td>Kreditkort</td>', $panel, 'an order posted without its types shows the payment terms it was posted on');
         $this->assertStringNotContainsString('Transaktions-id', $panel, 'nothing stored, no row');
         $this->assertStringNotContainsString('Kundenote', $panel);
 
-        $this->sql("UPDATE shopify_order_links SET direction = 'store' WHERE ordre_id = $1", [$ordreId]);
-        $this->assertStringNotContainsString('Betalingsmetode', $this->steps(['panel', $ordreId])[0], 'a store order shows the till sale as Saldi has it');
+        $this->sql("DELETE FROM ordrer WHERE id = $1", [$ordreId]);
+        $panel = $this->steps(['panel', $ordreId])[0];
+        $this->assertStringContainsString('Shopify-ordre</b></td><td>#1042 (hml)', $panel, 'a link whose order is gone still shows its Shopify side');
+        $this->assertStringNotContainsString('Betalingsmetode', $panel);
     }
 
     public function testTheReadModelsReturnWhatWasProjected(): void

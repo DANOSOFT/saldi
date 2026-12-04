@@ -26,6 +26,7 @@
 // 20261104 CL/SS SD-744: created. The read-only Shopify panel of an order: status, cancellation, shipping, refunds and the EasyRoutes date.
 // 20261105 CL/SS SD-744 review: only a successful shipment shows as sent, and Shopify's statuses show in the user's language.
 // 20261204 CL/LH SD-866: a web order also shows its payment method, transaction id and customer note as the import stored them (K21).
+// 20261204 CL/LH SD-866: values are escaped in the page charset, so a LATIN9 tenant's æøå no longer blanks a row.
 
 /**
  * The Shopify side of a Saldi order as a read-only table row for the order header (three columns
@@ -52,7 +53,9 @@ function shopify_order_panel(int $ordreId, $sprogId): string {
 	if ($model === null) {
 		return '';
 	}
-	$h = static fn($value): string => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+	// in the page charset (includes/online.php), as the rest of the order screen escapes: a LATIN9 value read as UTF-8 escapes to nothing
+	$charset = $GLOBALS['charset'] ?? 'UTF-8';
+	$h = static fn($value): string => htmlspecialchars((string)$value, ENT_QUOTES, $charset);
 	$day = static fn(?string $value): string => $value ? date('d-m-Y', strtotime($value)) : '';
 	$row = static fn(string $label, string $html): string => "<tr><td style='width:200px;vertical-align:top'><b>$label</b></td><td>$html</td></tr>\n";
 	$value = static function (?string $status) use ($h, $sprogId): string {
