@@ -217,6 +217,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 26): bogfor_nu() casts the order id (or each id of a list) to an integer before building its queries.
 // 20261204 CL/MMR MB-80 (Codex round 27): the difference account must be whole digits; the difference row's and the revenue row's values are cast or escaped.
 // 20261204 CL/MMR MB-80 (Codex round 28): every account number the posting reads from the settings (VK box3, OreDif box2, $difkto, a VAT group's account) goes through forkontrolPlainAccount(): whole digits, else missing.
+// 20261204 CL/MMR MB-80 (Codex round 29): at most 15 digits (kontonr numeric(15,0)); MB-80's checks run before the report_number column check; the VAT row's values are cast or escaped.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2627,7 +2628,7 @@ function pos_lines_amount(int $ordreId): float {
 }
 /**
  * An account number read from the settings (VK box3, OreDif box2, the caller's $difkto, a VAT group's account), as
- * the posting writes it: whole digits (kontoplan.kontonr is numeric). Anything else is no account, so the posting
+ * the posting writes it: whole digits, at most 15 (kontonr is numeric(15,0)). Anything else is no account, so the posting
  * treats it as missing and refuses before anything is written, instead of casting '3610x' to 3610 (Codex rounds 27-28).
  * The digits are returned as text, so a long account number is not changed by an integer cast.
  *
@@ -2637,7 +2638,9 @@ function pos_lines_amount(int $ordreId): float {
 function forkontrolPlainAccount($value)
 {
 	$value = trim((string)$value);
-	return ctype_digit($value) ? ltrim($value, '0') : '';
+	$digits = ctype_digit($value) ? ltrim($value, '0') : '';
+	# kontoplan.kontonr and transaktioner.kontonr are numeric(15,0): a longer number cannot be posted (Codex round 29)
+	return (strlen($digits) <= 15) ? $digits : '';
 }
 /**
  * The account bogfor_nu() books the difference between the posted rows on, found before anything is written.
@@ -2829,6 +2832,35 @@ function bogfor_nu($id, $kilde) {
 	if (!$valuta)    $valuta      = $baseCurrency;
 	if (!$valutakurs) $valutakurs = 100;
 
+	# MB-80: the posting plan and MB-80's own checks run before anything is written: before the report_number column
+	# check below (Codex round 29) and before the order loop inserts the till payment of an ordinary order with till
+	# fields (Codex rounds 24-25), so a refusal leaves nothing behind. An order the balance pre-flight (JOB-056, after
+	# the order loop) refuses is left to that refusal, as before MB-80.
+	$ordersHeader = forkontrolOrdersHeader($id, $kilde);
+	# MB-80 (review): the allocation gets ordrer.moms also when the header VAT rate is 0 (a free-text line with VAT)
+	$postingControl = forkontrolPosteringsdifference($id, $ordersHeader['sum'], $valutakurs, $ordersHeader['headerVat'], $ordersHeader['valuta']);
+	if ($ordersHeader['art'] == 'PO') {
+		# a POS sale or day-end batch is posted from the same plan, without VAT allocation or difference account check
+		$postingControl['vatAllocations'] = NULL;
+	}
+	$differenceAccount = NULL;
+	if ($ordersHeader['art'] == 'PO' || !forkontrolPosteringsbalance($id, $ordersHeader['sum'], $ordersHeader['valuta'], $valutakurs, $ordersHeader['headerVat'], $postingControl)) {
+		# the currency or øre difference account is found and checked when a difference row will be written
+		if ($ordersHeader['art'] != 'PO' && $postingControl['rounding']) {
+			$differenceAccount = forkontrolDifferenceAccount($ordersHeader['valuta'], $postingControl['sideDifference']);
+			if ($differenceAccount['error']) {
+				return ($differenceAccount['error']);
+			}
+		}
+		# MB-80 (CodeRabbit): every VAT row's account is found and checked, so an order with VAT on an account without
+		# a VAT code, or on a stored VAT account missing from this year's kontoplan, is refused here (a net-0 group now
+		# posts its VAT too). The checked plan is the one posted (Codex round 14); POS lines are not read again.
+		$vatAccountError = forkontrolVatAccounts($postingControl, $id);
+		if ($vatAccountError) {
+			return ($vatAccountError);
+		}
+	}
+
 	$qtxt = "SELECT column_name FROM information_schema.columns WHERE table_name='transaktioner' and column_name='report_number'";
 	if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		$qtxt = "ALTER TABLE transaktioner ADD COLUMN report_number int default 0";
@@ -2910,33 +2942,6 @@ function bogfor_nu($id, $kilde) {
 	$betaling = array(); #20150518 (Denne og de to næste er flyttet fra "over select * from pos_betalinger")
 	$modtaget = array(); #20150518
 	$bnr = -1; #20150518
-	# MB-80: the posting plan and MB-80's own checks run before anything is written, before the loop below inserts the
-	# till payment of an ordinary order with till fields too, so a refusal leaves nothing behind (Codex rounds 24-25).
-	# An order the balance pre-flight (JOB-056, below) refuses is left to that refusal, as before MB-80.
-	$ordersHeader = forkontrolOrdersHeader($id, $kilde);
-	# MB-80 (review): the allocation gets ordrer.moms also when the header VAT rate is 0 (a free-text line with VAT)
-	$postingControl = forkontrolPosteringsdifference($id, $ordersHeader['sum'], $valutakurs, $ordersHeader['headerVat'], $ordersHeader['valuta']);
-	if ($ordersHeader['art'] == 'PO') {
-		# a POS sale or day-end batch is posted from the same plan, without VAT allocation or difference account check
-		$postingControl['vatAllocations'] = NULL;
-	}
-	$differenceAccount = NULL;
-	if ($ordersHeader['art'] == 'PO' || !forkontrolPosteringsbalance($id, $ordersHeader['sum'], $ordersHeader['valuta'], $valutakurs, $ordersHeader['headerVat'], $postingControl)) {
-		# the currency or øre difference account is found and checked when a difference row will be written
-		if ($ordersHeader['art'] != 'PO' && $postingControl['rounding']) {
-			$differenceAccount = forkontrolDifferenceAccount($ordersHeader['valuta'], $postingControl['sideDifference']);
-			if ($differenceAccount['error']) {
-				return ($differenceAccount['error']);
-			}
-		}
-		# MB-80 (CodeRabbit): every VAT row's account is found and checked, so an order with VAT on an account without
-		# a VAT code, or on a stored VAT account missing from this year's kontoplan, is refused here (a net-0 group now
-		# posts its VAT too). The checked plan is the one posted (Codex round 14); POS lines are not read again.
-		$vatAccountError = forkontrolVatAccounts($postingControl, $id);
-		if ($vatAccountError) {
-			return ($vatAccountError);
-		}
-	}
 	$qtxt = "select * from ordrer where $tmp";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
@@ -3484,29 +3489,24 @@ function bogfor_nu($id, $kilde) {
 						}
 						$d_posted += $debet;
 						$k_posted += $kredit;
-						if (is_numeric($id)) {
-							$qtxt = "insert into transaktioner ";
-							$qtxt .= "(bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,";
-							$qtxt .= "projekt,ansat,ordre_id,kasse_nr,moms)";
-							$qtxt .= " values ";
-							$qtxt .= "('0','$transdate','$beskrivelse','$vat_account[$y]','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime',";
-							$qtxt .= "'$projekt[$p]','$ansat','$id','$kasse',0)";
-							// echo __line__." $qtxt<br>";						
-						} else {
-							$qtxt = "insert into transaktioner ";
-							$qtxt .= "(bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,";
-							$qtxt .= "projekt,ansat,ordre_id,kasse_nr,moms)";
-							$qtxt .= " values ";
-							$qtxt .= "('0','$transdate','$beskrivelse','$vat_account[$y]','0','$debet','$kredit','0','$afd','$logdate',";
-							$qtxt .= "'$logtime','$projekt[$p]','$ansat','0','$kasse',0)";
-							// echo __line__." $qtxt<br>";						
-						}
+						# MB-80 (Codex round 29): the VAT row of the MB-80 block passes every value as a number or quoted text,
+						# as the revenue row (projekt is escaped where it is set)
+						$rowAccount = forkontrolPlainAccount($vat_account[$y]);
+						$rowFaktura = is_numeric($id) ? salesPostingSqlText($fakturanr) : '0';
+						$rowOrder = is_numeric($id) ? (int)$id : 0;
+						$qtxt = "insert into transaktioner ";
+						$qtxt .= "(bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,";
+						$qtxt .= "projekt,ansat,ordre_id,kasse_nr,moms)";
+						$qtxt .= " values ";
+						$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','$rowAccount',";
+						$qtxt .= "'$rowFaktura','" . (float)$debet . "','" . (float)$kredit . "','0','" . (int)$afd . "','" . salesPostingSqlText($logdate) . "',";
+						$qtxt .= "'" . salesPostingSqlText($logtime) . "','$projekt[$p]','" . (int)$ansat . "','$rowOrder','" . (int)$kasse . "',0)";
 						if ($vat_account[$y] == '1')
 							exit;
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						$postedRows++;
-						$tmp = $debet - $kredit;
-						$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$vat_account[$y]' and regnskabsaar='$regnaar'";
+						$tmp = (float)$debet - (float)$kredit;
+						$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$rowAccount' and regnskabsaar='" . (int)$regnaar . "'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
 				} elseif ($pris[$y]) {

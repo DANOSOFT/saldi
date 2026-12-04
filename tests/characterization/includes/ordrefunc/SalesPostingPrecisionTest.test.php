@@ -42,6 +42,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 25): the refusal keeps a payment another connection stored meanwhile, also with the same type and amount.
 // 20261204 CL/MMR MB-80 (Codex round 27): an øre account that is not whole digits counts as missing.
 // 20261204 CL/MMR MB-80 (Codex round 28): so do a currency difference account and a VAT group account that are not whole digits; refusals leave the account balances unchanged.
+// 20261204 CL/MMR MB-80 (Codex round 29): a VAT group account longer than 15 digits is refused before writing; a refusal comes before the report_number column is added.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1918,5 +1919,68 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertSame($balances, $this->accountBalances(), 'no account balance changed');
         $output = $this->lastChild['stdout'] . $this->lastChild['stderr'];
         $this->assertStringNotContainsString('out of range', $output, 'no database error');
+    }
+
+    /**
+     * Codex round 29: a VAT group account longer than 15 digits cannot be posted (kontonr is numeric(15,0)), so it is
+     * no account: the EUR acceptance invoice with its line on 1010 without a VAT account of its own (S1's group set
+     * to 1000000000000000) is refused before anything is written, posted directly without a caller transaction:
+     * status unchanged, no ledger row, open item or balance change, no database error. Before, the debtor and
+     * revenue rows were written and the VAT row failed.
+     */
+    public function test_vat_group_account_longer_than_fifteen_digits_is_refused_before_writing(): void
+    {
+        $t = self::$tenant;
+        $group = CharacterizationEnv::one($t, "SELECT id, box1 FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1 ORDER BY id LIMIT 1", [self::$regnaar]);
+        $this->assertIsArray($group);
+        $id = $this->createOrder('EUR', 'DO', [self::line(self::REVENUE, 0, 25, 333.33, 3)], 999.99, 250.00);
+        $this->deliver($id, 745);
+        CharacterizationEnv::rows($t, 'UPDATE grupper SET box1 = $2 WHERE id = $1', [$group['id'], '1000000000000000']);
+        $balances = $this->accountBalances();
+        try {
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+            $this->assertSame($balances, $this->accountBalances(), 'no account balance changed');
+        } finally {
+            CharacterizationEnv::rows($t, 'UPDATE grupper SET box1 = $2 WHERE id = $1', [$group['id'], $group['box1']]);
+        }
+        $this->assertSame(
+            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE . " har ingen momskode, men ordre $id har en linje med moms",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
+        $output = $this->lastChild['stdout'] . $this->lastChild['stderr'];
+        $this->assertStringNotContainsString('overflow', $output, 'no database error');
+    }
+
+    /**
+     * Codex round 29: MB-80's refusals come before bogfor_nu()'s own schema step (it adds transaktioner.report_number
+     * when the column is missing). With the column missing and VK box3 '3610x', the refused posting leaves the table
+     * as it was; a valid posting then adds the column and posts as before.
+     */
+    public function test_refusal_comes_before_the_report_number_column_is_added(): void
+    {
+        $t = self::$tenant;
+        $hasColumn = fn(): bool => (bool)CharacterizationEnv::one($t, "SELECT 1 AS x FROM information_schema.columns WHERE table_name = 'transaktioner' AND column_name = 'report_number' AND table_schema = current_schema()");
+        $this->assertTrue($hasColumn());
+        $this->assertNotFalse(@pg_query($t, 'ALTER TABLE transaktioner DROP COLUMN report_number'), pg_last_error($t));
+        try {
+            $refused = $this->createDeliveredEurOrder(99.474, null, 100.01);
+            $result = $this->postDirectly($refused, '3610x', self::ORE_DIFF);
+            $this->assertSame('Kontonr 3610x (kursdiff) eksisterer ikke', (string)$result['out']['bogfor']);
+            $this->assertSame([], $result['rows']);
+            $this->assertFalse($hasColumn(), 'the refused posting did not change the table');
+
+            $valid = $this->createDeliveredEurOrder();
+            $result = $this->postDirectly($valid, self::CURRENCY_DIFF, self::ORE_DIFF);
+            $this->assertSame('OK', $result['out']['bogfor']);
+            $this->assertSame('4', $result['status']);
+            $this->assertTrue($hasColumn(), 'a valid posting adds the column as before');
+        } finally {
+            if (!$hasColumn()) {
+                pg_query($t, 'ALTER TABLE transaktioner ADD COLUMN report_number int default 0');
+            }
+        }
     }
 }
