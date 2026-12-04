@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
 // 20261203 CL/MMR SST-1073 created.
 // 20261204 CL/MMR SST-1073 Bilag, Faktura and Projekt in the CSV line and the Projekt column on screen.
 //                  A double quote or semicolon in a CSV field round-trips through $csvField.
+//                  The Projekt search survives into the CSV request, and ret_transaktion.php saves a project.
 
 final class KontrolsporCsvPathTest extends TestCase
 {
@@ -117,5 +118,40 @@ final class KontrolsporCsvPathTest extends TestCase
         self::assertStringNotContainsString('$row', $cell);
         self::assertStringContainsString('ret_transaktion.php?id=$id[$z]&felt=projekt', $cell);
         self::assertStringContainsString('htmlspecialchars((string)$projekt[$z], ENT_QUOTES)', $cell);
+    }
+
+    /** PHP source of a file with comments left out. */
+    private static function codeOf(string $file): string
+    {
+        $source = file_get_contents(__DIR__ . '/../../../' . $file);
+        self::assertIsString($source);
+        $code = '';
+        foreach (token_get_all($source) as $token) {
+            if (is_array($token) && in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+                continue;
+            }
+            $code .= is_array($token) ? $token[1] : $token;
+        }
+        return $code;
+    }
+
+    public function testTheProjektSearchIsKeptInTheCookieTheCsvRequestReads(): void
+    {
+        // The CSV button is a GET that restores the search from the saldi_kontrolspor cookie. The cookie wrote and read
+        // $projeknumre (missing t), so a Projekt search was lost and the CSV held every posting.
+        $code = self::codeOf('finans/kontrolspor.php');
+        self::assertStringNotContainsString('$projeknumre', $code);
+        self::assertStringContainsString('$kladdenumre;$projektnumre;$beskrivelse;$linjeantal";', $code);
+        self::assertStringContainsString('$kladdenumre, $projektnumre, $beskrivelse, $linjeantal) = array_pad(', $code);
+    }
+
+    public function testRetTransaktionSavesWithTheCallerArgumentAndEscaping(): void
+    {
+        // db_modify() requires a second argument; with one, every project save stopped with an ArgumentCountError
+        $code = self::codeOf('includes/ret_transaktion.php');
+        self::assertStringContainsString(
+            'db_modify("update transaktioner set $felt = \'".db_escape_string($ny_feltvaerdi)."\' where id = \'$id\'",__FILE__ . " linje " . __LINE__);',
+            $code
+        );
     }
 }

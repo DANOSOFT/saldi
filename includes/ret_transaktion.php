@@ -1,5 +1,5 @@
 <?php
-// ----------includes/ret_transaktion.php-------------lap 3.2.5-----2011-11-17-----
+// ----------includes/ret_transaktion.php-------------ver 5.1.1-----2026-12-04-----
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -18,8 +18,10 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.fundanemt.com/gpl_da.html
 //
-// Copyright (c) 2004-2011 DANOSOFT ApS
+// Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
+// 20261204 CL/MMR SST-1073 Saving a new project passes db_modify() its required caller argument and escapes the value with db_escape_string().
+//                 The call had only one argument, so every save stopped with a fatal error and the posting kept its project.
 
 ob_start();
 @session_start();
@@ -56,7 +58,7 @@ $r=db_fetch_array(db_select("select $felt from transaktioner where id = '$id'",_
 $feltvaerdi=$r[$felt];
 
 if ($id && $ny_feltvaerdi && $ny_feltvaerdi!=$feltvaerdi) {
-	db_modify("update transaktioner set $felt = '".addslashes($ny_feltvaerdi)."' where id = '$id'");
+	db_modify("update transaktioner set $felt = '".db_escape_string($ny_feltvaerdi)."' where id = '$id'",__FILE__ . " linje " . __LINE__);
 	$feltvaerdi=$ny_feltvaerdi;
 }
 $r=db_fetch_array(db_select("select beskrivelse from grupper where art = 'PRJ' and kodenr = '".addslashes($feltvaerdi)."'",__FILE__ . " linje " . __LINE__));

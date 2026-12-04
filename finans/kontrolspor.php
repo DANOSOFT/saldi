@@ -40,6 +40,7 @@
 //                 Bilag was the next posting's ($x), and Faktura and Projekt read $row, the last chart of accounts row, so they were empty.
 //                 The Projekt column on screen shows the posting's project, and its edit link carries the posting's id.
 //                 Every CSV field is written by $csvField, which doubles a double quote inside the value, so a quote no longer breaks the line.
+//                 The search cookie stores and restores $projektnumre (it said $projeknumre), so a Projekt search also limits the CSV export.
 
 
 ob_start();
@@ -99,7 +100,6 @@ if (!isset ($kontoid)) $kontoid = 0;
 if (!isset ($_POST['projektnumre'])) $_POST['projektnumre'] = 0;
 if (!isset ($_POST['beskrivelse'])) $_POST['beskrivelse'] = 0;
 if (!isset ($_POST['nysort'])) $_POST['nysort'] = NULL;
-if (!isset ($projeknumre)) $projeknumre = 0;
 if (!isset ($_COOKIE['saldi_kontrolspor'])) $_COOKIE['saldi_kontrolspor'] = NULL;
 
 if ($submit=$_POST['submit']){
@@ -120,15 +120,15 @@ if ($submit=$_POST['submit']){
 	$sort = $_POST['sort'];
 	$nysort = $_POST['nysort'];
 
-	$cookievalue="$idnumre;$kontonumre;$fakturanumre;$bilagsnumre;$debetbelob;$kreditbelob;$transdatoer;$logdatoer;$logtid;$kladdenumre;$projeknumre;$beskrivelse;$linjeantal";
+	$cookievalue="$idnumre;$kontonumre;$fakturanumre;$bilagsnumre;$debetbelob;$kreditbelob;$transdatoer;$logdatoer;$logtid;$kladdenumre;$projektnumre;$beskrivelse;$linjeantal";
 	setcookie("saldi_kontrolspor", $cookievalue);
 } else {
-	list ($idnumre, $kontonumre, $fakturanumre, $bilagsnumre, $debetbelob, $kreditbelob, $transdatoer, $logdatoer, $logtid, $kladdenumre, $projeknumre, $beskrivelse, $linjeantal) = array_pad(explode(";", $_COOKIE['saldi_kontrolspor']), 13, null);
+	list ($idnumre, $kontonumre, $fakturanumre, $bilagsnumre, $debetbelob, $kreditbelob, $transdatoer, $logdatoer, $logtid, $kladdenumre, $projektnumre, $beskrivelse, $linjeantal) = array_pad(explode(";", $_COOKIE['saldi_kontrolspor']), 13, null);
 	$beskrivelse=str_replace("semikolon",";",$beskrivelse);
 }
 ob_end_flush();  //Sender det "bufferede" output afsted... 
 
-if (!$idnumre&&!$kontonumre&&!$fakturanumre&&!$bilagsnumre&&!$debetbelob&&!$kreditbelob&&!$transdatoer&&!$logdatoer&&!$logtid&&!$kladdenumre&&!$projeknumre&&!$beskrivelse) {
+if (!$idnumre&&!$kontonumre&&!$fakturanumre&&!$bilagsnumre&&!$debetbelob&&!$kreditbelob&&!$transdatoer&&!$logdatoer&&!$logtid&&!$kladdenumre&&!$projektnumre&&!$beskrivelse) {
 	$r=db_fetch_array(db_select("select * from grupper where art = 'RA' and kodenr='$regnaar'",__FILE__ . " linje " . __LINE__));
 	$transdatoer="01".$r['box1'].substr($r['box2'],-2).":31".$r['box3'].substr($r['box4'],-2);
 }
@@ -407,101 +407,101 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 	$x=0;
 	if(isset($id)){
 		for ($z=0;$z<count($id);$z++) {
-		/*
-				if ($beskrivelse && in_array($kontonr[$z],$kpnr)) {
-					for ($i=0;$i<count($kpnr);$i++){
-						if ($kpnr[$i]==$kontonr[$z]) {
-							$kontonavn[$z]=$kpnavn[$i];
-							$i=count($kpnr);
-						}
-					}
-				}
-		*/		
-				if ($beskrivelse && $kontonavn[$z]){
-					$udskriv=0;
-					if ($startstjerne){
-						if ($slutstjerne) {
-							if (strpos(strtolower($kontonavn[$z]), $beskrivelse)) $udskriv=1;
-						} elseif (substr(strtolower($kontonavn[$z]),-$b_strlen,$b_strlen)==$beskrivelse) $udskriv=1;
-					} elseif ($slutstjerne) {
-						if (substr(strtolower($kontonavn[$z]),0,$b_strlen)==$beskrivelse) $udskriv=1;
-					} elseif (strtolower($kontonavn[$z]) == $beskrivelse) $udskriv=1;
-				} else $udskriv=1;
-				if ($udskriv) $x++;
-				if (!isset ($y)) $y = 0;
-				if (!isset ($debetsum)) $debetsum = 0;
-				if (!isset ($kontonavn[$z])) $kontonavn[$z] = 0;
-				if (!isset ($kontonavn)) $kontonavn = 0;
-				if (!isset ($linjebg)) $linjebg = 0;
-				if (!isset ($kreditsum)) $kreditsum = 0;
-				if ((($x>=$start)&&($x<$start+$linjeantal) && ($udskriv)) || $csv){
-					$y++;
-					if ($csv || $skriv) {
-						$transdato=dkdato($transdate[$z]);
-						$logdato=dkdato($logdate[$z]);
-						$debetsum=afrund($debetsum+$debet[$z],2);
-						$kreditsum=afrund($kreditsum+$kredit[$z],2);
-						if ($skriv) {
-							if (!$kontonavn[$z] && in_array($kontonr[$z],$kpnr)) {
-								for ($i=0;$i<count($kpnr);$i++){
-									if ($kpnr[$i]==$kontonr[$z]) {
-										$kontonavn[$z]=$kpnavn[$i];
-										#echo "$kontonavn[$z]<br>";
-										$i=count($kpnr);
-									}
-								}
-							} elseif ($kontonr[$z] && !in_array($kontonr[$z],$kpnr)) {
-								$alert= findtekst(1622, $sprog_id);
-								#print "<BODY onLoad=\"javascript:alert('Kontroller konto $kontonr[$z]!')\">";
-								print "<BODY onLoad=\"javascript:alert('$alert $kontonr[$z]!')\">"; #20210721
-							}
-							if (!$csv) {
-								if ($linjebg!=$bgcolor) {$linjebg=$bgcolor; $color='#000000';}
-								else {$linjebg=$bgcolor5; $color='#000000';}
-								#if ($z>1 && $id[$z]+1 != $id[$z-1]) {
-								#	$tmp=$id[$z]+1;
-								#	$qtxt="select * from transaktioner where id='$tmp'";
-								#	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-								#	print "<tr><td>$r[id]</td><td>$r[transdate]</td><td>$r[logdate]</td><td>$r[logtime]</td><td>$r[kladde_id]</td>";
-								#	print "<td>$r[bilag]</td><td>$r[kontonr]</td><td>$r[faktura]</td><td>$r[debet]</td><td>$r[kredit]</td></tr>";
-								#}
-								print "<tr bgcolor=\"$linjebg\">";
-								print "<td align=\"right\"> $id[$z]</span><br></td>";
-								print "<td align=\"right\">". dkdato($transdate[$z]) ."</td>";
-								print "<td align=\"right\">". dkdato($logdate[$z]) ."</td>";
-								print "<td align=\"right\">". substr($logtime[$z],0,5)."<br></td>";
-								print "<td align=\"right\"> $kladde_id[$z]<br></td>";
-								print "<td align=\"right\"> $bilag[$z]<br></td>";
-								print "<td align=\"right\"><span title='$kontonavn[$z]'>$kontonr[$z]<br></span></td>";
-								print "<td align=\"right\">$faktura[$z]<br></td>";
-								if ($debet[$z]) print "<td align=\"right\"> ".dkdecimal($debet[$z],2)."<br></td>";
-								else print "<td>&nbsp;</td>";
-								if ($kredit[$z]) print "<td align=\"right\"> ".dkdecimal($kredit[$z],2)."<br></td>";
-								else print "<td>&nbsp;</td>";
-								if ($vis_projekt) {
-									$projektTxt = htmlspecialchars((string)$projekt[$z], ENT_QUOTES);
-									($projekt[$z] && $ret_projekt)?$title="".findtekst(1621, $sprog_id)."":$title=NULL;
-									($ret_projekt)?$tmp="<a href=\"../includes/ret_transaktion.php?id=$id[$z]&felt=projekt\">$projektTxt</a>":$tmp=$projektTxt;
-									print "<td align=\"right\" title=\"$title\">$tmp<br></td>";
-								}
-								print "<td align=\"right\">$valuta[$z]<br></td>";
-								print "<td align=\"right\">$kurs[$z]<br></td>";
-								print "<td align=\"right\">$kasse[$z]<br></td>";
-								print "<td colspan='2'> &nbsp; $transtxt[$z]<br></td>";
-								print "</tr>\n";
-							}
-						}
-						if ($csv) {
-							$csvLine = array(
-								$id[$z], $transdato, $logdato, substr($logtime[$z],0,5), $kladde_id[$z], $bilag[$z], $kontonr[$z],
-								stripslashes($kontonavn[$z]), $faktura[$z], dkdecimal($debet[$z],2), dkdecimal($kredit[$z],2), $projekt[$z],
-								stripslashes($transtxt[$z])
-							);
-							fwrite($fp, implode(';', array_map($csvField, $csvLine)) . "\n");
-						}
+			/*
+			if ($beskrivelse && in_array($kontonr[$z],$kpnr)) {
+				for ($i=0;$i<count($kpnr);$i++){
+					if ($kpnr[$i]==$kontonr[$z]) {
+						$kontonavn[$z]=$kpnavn[$i];
+						$i=count($kpnr);
 					}
 				}
 			}
+			*/
+			if ($beskrivelse && $kontonavn[$z]){
+				$udskriv=0;
+				if ($startstjerne){
+					if ($slutstjerne) {
+						if (strpos(strtolower($kontonavn[$z]), $beskrivelse)) $udskriv=1;
+					} elseif (substr(strtolower($kontonavn[$z]),-$b_strlen,$b_strlen)==$beskrivelse) $udskriv=1;
+				} elseif ($slutstjerne) {
+					if (substr(strtolower($kontonavn[$z]),0,$b_strlen)==$beskrivelse) $udskriv=1;
+				} elseif (strtolower($kontonavn[$z]) == $beskrivelse) $udskriv=1;
+			} else $udskriv=1;
+			if ($udskriv) $x++;
+			if (!isset ($y)) $y = 0;
+			if (!isset ($debetsum)) $debetsum = 0;
+			if (!isset ($kontonavn[$z])) $kontonavn[$z] = 0;
+			if (!isset ($kontonavn)) $kontonavn = 0;
+			if (!isset ($linjebg)) $linjebg = 0;
+			if (!isset ($kreditsum)) $kreditsum = 0;
+			if ((($x>=$start)&&($x<$start+$linjeantal) && ($udskriv)) || $csv){
+				$y++;
+				if ($csv || $skriv) {
+					$transdato=dkdato($transdate[$z]);
+					$logdato=dkdato($logdate[$z]);
+					$debetsum=afrund($debetsum+$debet[$z],2);
+					$kreditsum=afrund($kreditsum+$kredit[$z],2);
+					if ($skriv) {
+						if (!$kontonavn[$z] && in_array($kontonr[$z],$kpnr)) {
+							for ($i=0;$i<count($kpnr);$i++){
+								if ($kpnr[$i]==$kontonr[$z]) {
+									$kontonavn[$z]=$kpnavn[$i];
+									#echo "$kontonavn[$z]<br>";
+									$i=count($kpnr);
+								}
+							}
+						} elseif ($kontonr[$z] && !in_array($kontonr[$z],$kpnr)) {
+							$alert= findtekst(1622, $sprog_id);
+							#print "<BODY onLoad=\"javascript:alert('Kontroller konto $kontonr[$z]!')\">";
+							print "<BODY onLoad=\"javascript:alert('$alert $kontonr[$z]!')\">"; #20210721
+						}
+						if (!$csv) {
+							if ($linjebg!=$bgcolor) {$linjebg=$bgcolor; $color='#000000';}
+							else {$linjebg=$bgcolor5; $color='#000000';}
+							#if ($z>1 && $id[$z]+1 != $id[$z-1]) {
+							#	$tmp=$id[$z]+1;
+							#	$qtxt="select * from transaktioner where id='$tmp'";
+							#	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+							#	print "<tr><td>$r[id]</td><td>$r[transdate]</td><td>$r[logdate]</td><td>$r[logtime]</td><td>$r[kladde_id]</td>";
+							#	print "<td>$r[bilag]</td><td>$r[kontonr]</td><td>$r[faktura]</td><td>$r[debet]</td><td>$r[kredit]</td></tr>";
+							#}
+							print "<tr bgcolor=\"$linjebg\">";
+							print "<td align=\"right\"> $id[$z]</span><br></td>";
+							print "<td align=\"right\">". dkdato($transdate[$z]) ."</td>";
+							print "<td align=\"right\">". dkdato($logdate[$z]) ."</td>";
+							print "<td align=\"right\">". substr($logtime[$z],0,5)."<br></td>";
+							print "<td align=\"right\"> $kladde_id[$z]<br></td>";
+							print "<td align=\"right\"> $bilag[$z]<br></td>";
+							print "<td align=\"right\"><span title='$kontonavn[$z]'>$kontonr[$z]<br></span></td>";
+							print "<td align=\"right\">$faktura[$z]<br></td>";
+							if ($debet[$z]) print "<td align=\"right\"> ".dkdecimal($debet[$z],2)."<br></td>";
+							else print "<td>&nbsp;</td>";
+							if ($kredit[$z]) print "<td align=\"right\"> ".dkdecimal($kredit[$z],2)."<br></td>";
+							else print "<td>&nbsp;</td>";
+							if ($vis_projekt) {
+								$projektTxt = htmlspecialchars((string)$projekt[$z], ENT_QUOTES);
+								($projekt[$z] && $ret_projekt)?$title="".findtekst(1621, $sprog_id)."":$title=NULL;
+								($ret_projekt)?$tmp="<a href=\"../includes/ret_transaktion.php?id=$id[$z]&felt=projekt\">$projektTxt</a>":$tmp=$projektTxt;
+								print "<td align=\"right\" title=\"$title\">$tmp<br></td>";
+							}
+							print "<td align=\"right\">$valuta[$z]<br></td>";
+							print "<td align=\"right\">$kurs[$z]<br></td>";
+							print "<td align=\"right\">$kasse[$z]<br></td>";
+							print "<td colspan='2'> &nbsp; $transtxt[$z]<br></td>";
+							print "</tr>\n";
+						}
+					}
+					if ($csv) {
+						$csvLine = array(
+							$id[$z], $transdato, $logdato, substr($logtime[$z],0,5), $kladde_id[$z], $bilag[$z], $kontonr[$z],
+							stripslashes($kontonavn[$z]), $faktura[$z], dkdecimal($debet[$z],2), dkdecimal($kredit[$z],2), $projekt[$z],
+							stripslashes($transtxt[$z])
+						);
+						fwrite($fp, implode(';', array_map($csvField, $csvLine)) . "\n");
+					}
+				}
+			}
+		}
 	}
 	if ($csv && $skriv){ fclose($fp);
 		print "<tr></tr><td></td><tr><td colspan='12' align='center'><a href=\"../temp/$db/kontrolspor.csv\">".findtekst(1204,$sprog_id)."</a></td></tr>";
