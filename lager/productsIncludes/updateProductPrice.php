@@ -29,21 +29,27 @@ if (!function_exists('updateProductPrice')) {
 	function updateProductPrice($productId, $newCost, $deliveryDate) {
 		$productId = (int) $productId;
 		$newCost = (float) $newCost;
-		if (!$deliveryDate) $deliveryDate = date("Y-m-d");
-		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $deliveryDate)) $deliveryDate = date("Y-m-d"); // only a plain date goes into the SQL
+		// The date is rebuilt from whole numbers, so only a valid YYYY-MM-DD reaches the SQL; otherwise today
+		if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', (string) $deliveryDate, $d) && checkdate((int) $d[2], (int) $d[3], (int) $d[1])) {
+			$deliveryDate = sprintf('%04d-%02d-%02d', (int) $d[1], (int) $d[2], (int) $d[3]);
+		} else {
+			$deliveryDate = date("Y-m-d");
+		}
 		global $db_type, $connection;
 		$ownTransaction = false;
 		if ($db_type == 'mysql' || $db_type == 'mysqli') {
-			// MySQL/MariaDB: the 20260304 way, without locks (locking reads there take gap locks and can make two saves fail).
+			// MySQL/MariaDB: like the 20260304 fix, without locks (locking reads there take gap locks and can make two saves fail).
 			// Known limit (Morten 2026-12-04): two saves of the same item at the same moment can still leave an extra row.
 			$qtxt = "select id,kostpris from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' order by id desc limit 1";
 			$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 			if (!$r) {
 				$qtxt = "insert into kostpriser (vare_id,kostpris,transdate) values ('$productId','$newCost','$deliveryDate')";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			} elseif ((float) $r['kostpris'] != $newCost) {
+			} else {
 				$historyId = (int) $r['id'];
-				db_modify("update kostpriser set kostpris='$newCost' where id = '$historyId'",__FILE__ . " linje " . __LINE__);
+				if ((float) $r['kostpris'] != $newCost) {
+					db_modify("update kostpriser set kostpris='$newCost' where id = '$historyId'",__FILE__ . " linje " . __LINE__);
+				}
 				$qtxt = "delete from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' and id != '$historyId'";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			}
