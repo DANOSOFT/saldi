@@ -25,6 +25,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 25: the helpers read through booking_query_quiet() (a double here); a failed read is answered, not printed.
  * 20261204 CL/MMR Codex round 27: the preview locks the order before its checks, and takes charge and currency from the locked header.
  * 20261204 CL/MMR Codex round 30: a later line on the same account with another VAT account is not posted; the posting engine's dry run decides.
+ * 20261204 CL/MMR Codex round 31: a project with a quote cannot be posted; an unreadable base currency makes the posting check fail.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -147,6 +148,32 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrelinjer' => [self::line(100, 1, '', '1010', 1, '2020'), self::line(25, 1, '', '1010', 1, '2020')],
         ]);
         $this->assertSame('ok', booking_posting_check(7));
+    }
+
+    public function testAProjectWithAQuoteCannotBePosted(): void
+    {
+        // Codex round 31: bogfor_nu() puts the project into its SQL unescaped, so such an order cannot be posted
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(125, 1, "Hal 'B'", '1010')],
+        ]);
+        $this->assertSame('failed', booking_posting_check(7));
+        $this->assertStringContainsString('order 7 has a project with a quote or backslash', (string) file_get_contents(ini_get('error_log')));
+    }
+
+    public function testABaseCurrencyThatCannotBeReadMakesThePostingCheckFail(): void
+    {
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+        ], ['FROM settings']);
+        $GLOBALS['baseCurrency'] = null;
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { return "OK"; }
+              function forkontrolPosteringsbalance($id, $headerTotal, $valuta, $valutakurs) { $GLOBALS["__forkontrol"] = true; return null; }');
+        $this->assertSame('failed', ifset(booking_invoice_preview(7), 'posting'));
+        $this->assertArrayNotHasKey('__forkontrol', $GLOBALS, 'the dry run is not asked without the base currency');
+        $this->assertNull($GLOBALS['baseCurrency']);
     }
 
     /** @return array<string, array{float|null, string}> */

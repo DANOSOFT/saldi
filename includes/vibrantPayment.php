@@ -72,6 +72,7 @@
 // 20261204 CL/MMR SST-913 Codex round 28: booking_invoice_preview()'s @return is a multiline array shape with each field's description.
 // 20261204 CL/MMR SST-913 Codex round 30: booking_posting_check() leaves out a line on an account whose group has another VAT account, as bogfor_nu() does.
 // 20261204 CL/MMR SST-913 Codex round 30: booking_invoice_preview() also runs forkontrolPosteringsbalance() on the momsupdat() header; a difference it reports makes the order unbalanced.
+// 20261204 CL/MMR SST-913 Codex round 31: an order with a quote or backslash in a project is "failed" (posting builds SQL with it); the base currency is read quietly.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -350,7 +351,14 @@ function booking_posting_check($orderId) {
 	while ($r = db_fetch_array($q)) {
 		$lines[] = $r;
 		if ((int)ifset($r, 'vare_id', 0) > 0) {
-			$projects[trim((string)ifset($r, 'projekt', ''))] = true;
+			$project = trim((string)ifset($r, 'projekt', ''));
+			if (strpbrk($project, "'\\") !== false) {
+				// bogfor_nu() and forkontrolPosteringsbalance() put the project into their SQL unescaped, so such an order
+				// cannot be posted (and their db_select() would print its error page)
+				error_log("booking_posting_check: order $orderId has a project with a quote or backslash, which posting cannot handle");
+				return 'failed';
+			}
+			$projects[$project] = true;
 		}
 	}
 	if (!$projects) {
@@ -542,16 +550,25 @@ function booking_invoice_preview($orderId) {
 		// difference it reports stops the posting, so such an order is unbalanced whatever the check above found
 		if (function_exists('forkontrolPosteringsbalance') && $posting !== 'failed') {
 			$baseCurrencyBefore = $baseCurrency;
+			$currencyRead = true;
 			if (!$baseCurrency) {
-				// as api.php sets it for invoicing
-				$baseCurrency = function_exists('get_settings_value') ? (get_settings_value('baseCurrency', 'globals', '') ?: 'DKK') : 'DKK';
+				// as api.php sets it for invoicing (get_settings_value('baseCurrency', 'globals'), else DKK), read quietly
+				$q = booking_query_quiet("SELECT var_value FROM settings WHERE var_name = 'baseCurrency' AND var_grp = 'globals'");
+				$currencyRead = (bool)$q;
+				$setting = $q ? db_fetch_array($q) : false;
+				$baseCurrency = (string)ifset($setting, 'var_value', '') ?: 'DKK';
 			}
-			$balance = forkontrolPosteringsbalance($orderId, (float)ifset($r, 'sum', 0) + (float)ifset($r, 'moms', 0), 'DKK', 100);
+			if (!$currencyRead) {
+				error_log("booking_invoice_preview: order $orderId: the base currency could not be read");
+				$posting = 'failed';
+			} else {
+				$balance = forkontrolPosteringsbalance($orderId, (float)ifset($r, 'sum', 0) + (float)ifset($r, 'moms', 0), 'DKK', 100);
+				if ($balance !== null) {
+					error_log("booking_invoice_preview: order $orderId would not post: difference $balance");
+					$posting = 'unbalanced';
+				}
+			}
 			$baseCurrency = $baseCurrencyBefore;
-			if ($balance !== null) {
-				error_log("booking_invoice_preview: order $orderId would not post: difference $balance");
-				$posting = 'unbalanced';
-			}
 		}
 		return array(
 			'charge' => $charge,
