@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-25 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -182,6 +182,8 @@
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
 // 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
+// 20261204 CL/MMR SST-1093 opret_ordrelinje(): a pure text line (no item id, no item number) is written again.
+//                 A leftover debug line (fwrite() to an undefined $log with the undefined constant __linr__) stopped it before the INSERT.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4219,7 +4221,6 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$qtxt.= "saet,fast_db,tilfravalg,lager) values ";
 		$qtxt.= "('$id','0','','','$beskrivelse','0','0','','100','0','0','0','','0','$posnr','0','0','0','0','0','','','0','0',";
 		$qtxt.= "'','$omvbet','$saet','$fast_db','',$lager)";
-		fwrite($log, __linr__ . " $qtxt\n");
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		$qtxt = NULL;
 	} else {
