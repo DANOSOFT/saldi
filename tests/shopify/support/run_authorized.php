@@ -15,12 +15,14 @@
 //
 // History:
 // 20261124 CL/LH HML: created.
+// 20261204 CL/LH HML: legacy notices go to stderr, as in the other runners, so they can't break the JSON on stdout.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_authorized.php <test_db> <sku> <lager>\n");
     exit(2);
 }
 [, $testDb, $sku, $lager] = $argv;
+ini_set('display_errors', 'stderr'); // legacy code warns; stdout is the JSON
 
 require_once __DIR__ . '/ShopifyEnv.php';
 require_once __DIR__ . '/FakeShopifyStore.php';
