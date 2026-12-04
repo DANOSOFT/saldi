@@ -635,7 +635,7 @@ namespace {
 		{
 			return array(
 				'plain' => array('faktura_1.pdf', 'faktura_1.pdf'),
-				'spaces and quote' => array(" kunde's bilag.pdf ", "kunde's bilag.pdf"),
+				'spaces and quote kept exactly' => array(" kunde's bilag.pdf ", " kunde's bilag.pdf "),
 				'empty' => array('', ''),
 				'dot' => array('.', ''),
 				'dot dot' => array('..', ''),
@@ -668,6 +668,23 @@ namespace {
 			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', 'link.pdf'));
 			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', '../../../outside/keep.txt'));
 			$this->assertSame('', bilagFileInFolder('../documents/mangler/pulje', 'a.pdf'));
+		}
+
+		/** « invoice.pdf» and «invoice.pdf» are two files: choosing the first never reaches the second or its .desc. */
+		public function testANameWithALeadingSpaceIsItsOwnFile(): void
+		{
+			file_put_contents($this->pool(' invoice.pdf'), '%PDF-1.4 first');
+			file_put_contents($this->pool('invoice.pdf'), '%PDF-1.4 second');
+			file_put_contents($this->pool('invoice.desc'), "bilag: 4\n");
+			$output = $this->browse(' invoice.pdf');
+			$this->assertStringContainsString('name="puljefil" value=" invoice.pdf"', $output);
+			$this->assertStringContainsString('action="bilag.php?funktion=gennemse&puljefil=%20invoice.pdf"', $output);
+			$this->assertSame('%PDF-1.4 first', file_get_contents($this->root . '/temp/' . self::DB . '/pulje/ invoice.pdf'));
+			$_POST = array('unlink' => 'Slet', 'puljefil' => ' invoice.pdf', 'csrf_token' => 'synthetic-token');
+			$this->browse(' invoice.pdf');
+			$this->assertFileDoesNotExist($this->pool(' invoice.pdf'));
+			$this->assertSame('%PDF-1.4 second', file_get_contents($this->pool('invoice.pdf')));
+			$this->assertFileExists($this->pool('invoice.desc'));
 		}
 
 		/** Two pool names for one file (a link to another voucher in the pool): Slet of the link removes nothing. */

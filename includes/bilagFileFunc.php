@@ -29,21 +29,23 @@
 //                 The same check guards the conversion's new name, and the page reloads only when the shown file's name has changed.
 //                 bilagPostedFields() reads the page's posted pool and voucher fields in one place.
 //                 bilagFileInFolder() never takes a link, so Slet and the other steps act on the named entry only.
+//                 bilagFileName() keeps the name byte for byte (no trim), so a name with a leading or trailing space never reaches another file.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
  *
  * A name with a directory part is refused rather than trimmed, so a request cannot point a copy, rename or
  * delete at a file outside the folder it names. Control characters (a newline ends a command line) and values
- * that are not a scalar (name[]=... arrives as an array) are refused as well. Same rule as poolFileName() in
- * includes/docsIncludes/docPool.php.
+ * that are not a scalar (name[]=... arrives as an array) are refused as well. Unlike poolFileName() in
+ * includes/docsIncludes/docPool.php the name is not trimmed: it is kept byte for byte, so « a.pdf» and «a.pdf» stay two
+ * different files.
  *
  * @param mixed $name The name to check.
  * @return string The bare name, or '' when it is empty, a dot name, not a scalar, or carries a path or control character.
  */
 function bilagFileName($name) {
 	if (!is_scalar($name)) return '';
-	$name = trim((string) $name);
+	$name = (string) $name;
 	if ($name === '' || $name === '.' || $name === '..') return '';
 	if (strpos($name, '/') !== false || strpos($name, '\\') !== false) return '';
 	if (preg_match('/[\x00-\x1f\x7f]/', $name)) return '';
