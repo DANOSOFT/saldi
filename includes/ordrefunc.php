@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-03 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -209,6 +209,7 @@
 //                 A foreign-currency invoice gets its VAT allocated at any rate, from ordrer.moms also when the header VAT rate is 0.
 //                 Every VAT account must exist in this year's kontoplan before writing.
 //                 A ledger-only rounding goes to the øre account as before MB-80 (the currency account only when there is no usable øre account).
+// 20261204 CL/MMR MB-80 (Codex round 20): the open item's project list comes from the projects posted on the revenue and VAT rows, not from a second read of the lines.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -3294,25 +3295,20 @@ function bogfor_nu($id, $kilde) {
 		$tmp .= ")";
 	}
 	db_modify("update ordrelinjer set projekt='' where projekt is NULL and $tmp", __FILE__ . " linje " . __LINE__);
-	$q = db_select("select distinct(projekt) from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) {
-		$p++;
-		$projekt[$p] = salesPostingSqlText(trim($r['projekt'])); # MB-80: only used in SQL literals
-		($projektliste) ? $projektliste .= "<br>" . $projekt[$p] : $projektliste = $projekt[$p];
-	}
-	($p) ? $projektantal = $p : $projektantal = 1;
-	if ($projektliste && $openpost) {
-		db_modify("update openpost set projekt='$projektliste' where id='$openpost_id'", __FILE__ . " linje " . __LINE__);
-	}
 	# 20261125 MB-80: lines are grouped per revenue account AND VAT account (includes/salesPostingVat.php, shared with
 	# forkontrolPosteringsbalance()). Before, a line on an account already seen with another VAT account was dropped.
 	# The groups, projects and foreign-currency VAT (rounded to øre in the invoice currency before it is converted)
-	# are exactly those checked before the first row, POS included; the lines are not read again.
+	# are exactly those checked before the first row, POS included; the lines are not read again. The open item's
+	# project list comes from the same projects as the revenue and VAT rows (Codex round 20), escaped once.
 	$postingLines = $postingControl['postingLines'];
 	$vatAllocations = $postingControl['vatAllocations'];
 	$projektantal = count($postingControl['projects']);
 	foreach ($postingControl['projects'] as $p => $project) {
 		$projekt[$p] = salesPostingSqlText($project); # MB-80 (CodeRabbit): a project code with an apostrophe
+		($projektliste) ? $projektliste .= "<br>" . $projekt[$p] : $projektliste = $projekt[$p];
+	}
+	if ($projektliste && $openpost) {
+		db_modify("update openpost set projekt='$projektliste' where id='$openpost_id'", __FILE__ . " linje " . __LINE__);
 	}
 	if ($valutakurs && $valutakurs != 100) {
 		$maxdif = $maxdif + 2 * $postingLines['lines']; #Og yderligere 2 pr ordrelinje.

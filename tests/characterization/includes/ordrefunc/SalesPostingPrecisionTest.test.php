@@ -37,6 +37,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 17): a VAT code with another account in another fiscal year posts on the posting year's account (DKK and EUR); a group without a year is the fallback.
 // 20261204 CL/MMR MB-80 (Codex round 18): a malformed VAT code on the revenue account is refused before writing.
 // 20261204 CL/MMR MB-80 (Codex round 19): a VAT group number outside the integer range is refused without a query error.
+// 20261204 CL/MMR MB-80 (Codex round 20): the open item keeps the revenue and VAT rows' project when a line's project changes during the posting.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1661,5 +1662,44 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertSame('2', $result['status']);
         $this->assertSame(0, $result['openItems']);
         $this->assertSame([], $result['rows']);
+    }
+
+    /**
+     * Codex round 20: the open item gets the same line projects as the revenue and VAT rows. A trigger moves the item
+     * line from PROJ-A to PROJ-B at the first ledger row (a concurrent edit after the plan was read); the posting
+     * keeps PROJ-A on the revenue and VAT rows and on the open item. Before, the open item took PROJ-B from a second
+     * read of the lines. Without the edit both have PROJ-A.
+     *
+     * @return array<string, array{bool}> whether the project changes during the posting
+     */
+    public static function projectEditDuringPosting(): array
+    {
+        return ['project edited at the first row' => [true], 'project unchanged' => [false]];
+    }
+
+    #[DataProvider('projectEditDuringPosting')]
+    public function test_open_item_and_ledger_rows_keep_the_same_project(bool $edit): void
+    {
+        $t = self::$tenant;
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, self::VAT25, 25, 100, 1, ['projekt' => 'PROJ-A'])], 100, 25);
+        $this->deliver($id, 100);
+        CharacterizationEnv::rows($t, 'UPDATE ordrelinjer SET vare_id = 1 WHERE ordre_id = $1', [$id]);
+        CharacterizationEnv::rows($t, "UPDATE ordrer SET projekt = 'PROJ-A' WHERE id = $1", [$id]);
+        $post = fn() => $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $result = $edit
+            ? $this->withStatementAtTheFirstRow("UPDATE ordrelinjer SET projekt = 'PROJ-B' WHERE ordre_id = $id", $post)
+            : $post();
+        $line = CharacterizationEnv::one($t, 'SELECT projekt FROM ordrelinjer WHERE ordre_id = $1', [$id]);
+        $this->assertSame($edit ? 'PROJ-B' : 'PROJ-A', $line['projekt'], 'the trigger ran only when asked');
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(1, $result['openItems']);
+        $rows = CharacterizationEnv::rows($t, 'SELECT kontonr, projekt FROM transaktioner WHERE ordre_id = $1 ORDER BY id', [$id]);
+        $this->assertSame(
+            [[self::DEBTOR, 'PROJ-A'], [self::REVENUE, 'PROJ-A'], [(string)self::VAT25, 'PROJ-A']],
+            array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['projekt']], $rows)
+        );
+        $openItem = CharacterizationEnv::one($t, 'SELECT projekt FROM openpost WHERE refnr = $1', [$id]);
+        $this->assertSame('PROJ-A', $openItem['projekt']);
     }
 }
