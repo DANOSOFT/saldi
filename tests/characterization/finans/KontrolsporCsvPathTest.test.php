@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 //                  A double quote or semicolon in a CSV field round-trips through $csvField.
 //                  The Projekt search survives into the CSV request, and ret_transaktion.php saves a project.
 //                  ret_transaktion.php compares grupper.kodenr only with a project number; an old 0 shows as an empty search.
-//                  The project number guard covers the whole integer range (up to 2147483647).
+//                  The project number guard covers the whole signed integer range.
 
 final class KontrolsporCsvPathTest extends TestCase
 {
@@ -163,7 +163,7 @@ final class KontrolsporCsvPathTest extends TestCase
         $code = self::codeOf('includes/ret_transaktion.php');
         self::assertStringNotContainsString("kodenr = '\".addslashes(\$feltvaerdi)", $code);
         self::assertStringNotContainsString("kodenr != '\".addslashes(\$feltvaerdi)", $code);
-        self::assertStringContainsString("if (strlen(\$cifre) <= 10 && (int)\$cifre <= 2147483647) \$projektnr = (int)\$cifre;", $code);
+        self::assertStringContainsString("if (\$heltal >= -2147483648 && \$heltal <= 2147483647) \$projektnr = \$heltal;", $code);
         self::assertStringContainsString("kodenr = '\$projektnr'", $code);
         self::assertStringContainsString("if (\$projektnr !== null) \$qtxt.= \" and kodenr != '\$projektnr'\";", $code);
     }
@@ -190,7 +190,7 @@ final class KontrolsporCsvPathTest extends TestCase
         return $projektnr;
     }
 
-    public function testEveryProjectNumberInTheIntegerRangeIsAProjectNumber(): void
+    public function testEveryWholeNumberInTheIntegerRangeIsAProjectNumber(): void
     {
         self::assertSame(100, self::projektnrOf('100'));
         self::assertSame(2147483647, self::projektnrOf('2147483647'));
@@ -201,7 +201,14 @@ final class KontrolsporCsvPathTest extends TestCase
         self::assertNull(self::projektnrOf('99999999999999999999'));
         self::assertNull(self::projektnrOf(''));
         self::assertNull(self::projektnrOf('Bygø<b>"x'));
-        self::assertNull(self::projektnrOf('-5'));
+        self::assertSame(-5, self::projektnrOf('-5'));
+        self::assertSame(5, self::projektnrOf('+5'));
+        self::assertSame(0, self::projektnrOf('-0'));
+        self::assertSame(-2147483648, self::projektnrOf('-2147483648'));
+        self::assertNull(self::projektnrOf('-2147483649'));
+        self::assertNull(self::projektnrOf('-'));
+        self::assertNull(self::projektnrOf('5-'));
         self::assertNull(self::projektnrOf('1.5'));
+        self::assertNull(self::projektnrOf("1 2"));
     }
 }

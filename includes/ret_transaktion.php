@@ -22,7 +22,7 @@
 // ----------------------------------------------------------------------
 // 20261204 CL/MMR SST-1073 Saving a new project passes db_modify() its required caller argument and escapes the value with db_escape_string().
 //                 The call had only one argument, so every save stopped with a fatal error and the posting kept its project.
-//                 The PRJ lookups compare grupper.kodenr only with a project number, so an empty or text value no longer gives a query error.
+//                 The PRJ lookups compare grupper.kodenr only with a whole number in its range, so an empty or text value no longer gives a query error.
 //                 The current value and the options are HTML escaped.
 
 ob_start();
@@ -67,10 +67,10 @@ if ($id && $ny_feltvaerdi && $ny_feltvaerdi!=$feltvaerdi) {
 // (a posting without a project, or one no PRJ group matches) opens the editor without a query error
 $feltvaerdi = (string)$feltvaerdi;
 $projektnr = null;
-if (ctype_digit(trim($feltvaerdi))) {
-	$cifre = ltrim(trim($feltvaerdi), '0');
-	// within the integer column's range (up to 2147483647); leading zeros do not count
-	if (strlen($cifre) <= 10 && (int)$cifre <= 2147483647) $projektnr = (int)$cifre;
+// a whole number with an optional sign, within the integer column's range; leading zeros do not count
+if (preg_match('/^([+-]?)0*(\d{1,10})$/', trim($feltvaerdi), $tal)) {
+	$heltal = (int)($tal[1] . $tal[2]);
+	if ($heltal >= -2147483648 && $heltal <= 2147483647) $projektnr = $heltal;
 }
 $beskrivelse = '';
 if ($projektnr !== null) {
