@@ -41,7 +41,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 24): a refused ordinary order with till fields leaves no payment row; the corrected retry's payment and ledger agree.
 // 20261204 CL/MMR MB-80 (Codex round 25): the refusal keeps a payment another connection stored meanwhile, also with the same type and amount.
 // 20261204 CL/MMR MB-80 (Codex round 27): an øre account that is not whole digits counts as missing.
-// 20261204 CL/MMR MB-80 (Codex round 28): so do a currency difference account and a VAT group account that are not whole digits.
+// 20261204 CL/MMR MB-80 (Codex round 28): so do a currency difference account and a VAT group account that are not whole digits; refusals leave the account balances unchanged.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -66,6 +66,8 @@ final class SalesPostingPrecisionTest extends TestCase
     private static int $regnaar;
     private static int $debtorId;
     private static string $tempDir = '';
+    /** @var array{exit: int, stdout: string, stderr: string}|null The last child runner's raw output. */
+    private ?array $lastChild = null;
 
     public static function setUpBeforeClass(): void
     {
@@ -179,6 +181,7 @@ final class SalesPostingPrecisionTest extends TestCase
             __DIR__ . '/../../support/run_order_invoice.php',
             [$scenario, $orderId, CharacterizationEnv::testDb()]
         );
+        $this->lastChild = $res;
         $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
         $json = $lines !== [] ? json_decode(end($lines), true) : null;
         $this->assertIsArray($json, "runner must emit JSON (stdout: {$res['stdout']} stderr: {$res['stderr']})");
@@ -1812,7 +1815,9 @@ final class SalesPostingPrecisionTest extends TestCase
     public function test_ore_account_that_is_not_digits_counts_as_missing(): void
     {
         $id = $this->createDeliveredEurOrder();
+        $balances = $this->accountBalances();
         $result = $this->postDirectly($id, '0', '2720x');
+        $this->assertSame($balances, $this->accountBalances(), 'no account balance changed');
         $this->assertStringContainsString('Manglende kontonummer til &oslash;redifferencer', (string)$result['out']['bogfor']);
         $this->assertSame('2', $result['status']);
         $this->assertSame(0, $result['openItems']);
@@ -1830,7 +1835,9 @@ final class SalesPostingPrecisionTest extends TestCase
     public function test_currency_account_that_is_not_digits_counts_as_missing(): void
     {
         $id = $this->createDeliveredEurOrder(99.474, null, 100.01);
+        $balances = $this->accountBalances();
         $result = $this->postDirectly($id, '3610x', self::ORE_DIFF);
+        $this->assertSame($balances, $this->accountBalances(), 'no account balance changed');
         $this->assertSame('Kontonr 3610x (kursdiff) eksisterer ikke', (string)$result['out']['bogfor']);
         $this->assertSame('2', $result['status']);
         $this->assertSame(0, $result['openItems']);
@@ -1854,8 +1861,10 @@ final class SalesPostingPrecisionTest extends TestCase
         $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, 0, 25, 100)], 100, 25);
         $this->deliver($id, 100);
         CharacterizationEnv::rows($t, 'UPDATE grupper SET box1 = $2 WHERE id = $1', [$group['id'], '7680x']);
+        $balances = $this->accountBalances();
         try {
             $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+            $this->assertSame($balances, $this->accountBalances(), 'no account balance changed');
         } finally {
             CharacterizationEnv::rows($t, 'UPDATE grupper SET box1 = $2 WHERE id = $1', [$group['id'], $group['box1']]);
         }
@@ -1866,5 +1875,48 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertSame('2', $result['status']);
         $this->assertSame(0, $result['openItems']);
         $this->assertSame([], $result['rows']);
+    }
+
+    /** @return array<string, string> kontoplan.saldo per account in the posting year. */
+    private function accountBalances(): array
+    {
+        $balances = [];
+        foreach (CharacterizationEnv::rows(self::$tenant, 'SELECT kontonr, saldo FROM kontoplan WHERE regnskabsaar = $1 ORDER BY kontonr', [self::$regnaar]) as $row) {
+            $balances[(string)$row['kontonr']] = (string)$row['saldo'];
+        }
+        return $balances;
+    }
+
+    /**
+     * @return array<string, array{string, string, string}> VK box3, OreDif box2, refusal message
+     */
+    public static function accountSettingsThatAreNoAccount(): array
+    {
+        return [
+            'eleven-digit currency account not in kontoplan' => ['99999999999', self::ORE_DIFF, 'Kontonr 99999999999 (kursdiff) eksisterer ikke'],
+            'currency account with a sign' => ['-3610', self::ORE_DIFF, 'Kontonr -3610 (kursdiff) eksisterer ikke'],
+            'currency account with a space inside' => ['36 10', self::ORE_DIFF, 'Kontonr 36 10 (kursdiff) eksisterer ikke'],
+        ];
+    }
+
+    /**
+     * Codex round 28, the whole class: a configured account that is not a plain account number (signed, with a space)
+     * counts as missing, and a long one is looked up as it is written (no integer cast). A control difference that needs
+     * the currency account is refused before anything is written: no ledger row, open item or balance change, status
+     * unchanged, and no database error.
+     */
+    #[DataProvider('accountSettingsThatAreNoAccount')]
+    public function test_configured_account_that_is_no_account_is_refused_before_writing(string $currencyAccount, string $oreAccount, string $message): void
+    {
+        $id = $this->createDeliveredEurOrder(99.474, null, 100.01);
+        $balances = $this->accountBalances();
+        $result = $this->postDirectly($id, $currencyAccount, $oreAccount);
+        $this->assertSame($message, (string)$result['out']['bogfor']);
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
+        $this->assertSame($balances, $this->accountBalances(), 'no account balance changed');
+        $output = $this->lastChild['stdout'] . $this->lastChild['stderr'];
+        $this->assertStringNotContainsString('out of range', $output, 'no database error');
     }
 }

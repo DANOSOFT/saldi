@@ -216,7 +216,7 @@
 // 20261204 CL/MMR MB-80 (Codex rounds 24-25): the plan and MB-80's checks run before the order loop, which inserts the till payment of an ordinary order with till fields, so a refusal writes nothing.
 // 20261204 CL/MMR MB-80 (Codex round 26): bogfor_nu() casts the order id (or each id of a list) to an integer before building its queries.
 // 20261204 CL/MMR MB-80 (Codex round 27): the difference account must be whole digits; the difference row's and the revenue row's values are cast or escaped.
-// 20261204 CL/MMR MB-80 (Codex round 28): the currency difference account (VK box3) and a VAT account found from a VAT code must be whole digits too, else they count as missing.
+// 20261204 CL/MMR MB-80 (Codex round 28): every account number the posting reads from the settings (VK box3, OreDif box2, $difkto, a VAT group's account) goes through forkontrolPlainAccount(): whole digits, else missing.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2542,7 +2542,7 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 	if (is_numeric($id) && $valuta != $baseCurrency) {
 		$vatAllocations = salesPostingVatAllocations($postingLines['groups'][1], $headerVat, $valutakurs, function ($account) {
 			include_once(__DIR__ . '/stdFunc/findAccountVat.php');
-			return findAccountVat($account);
+			return forkontrolPlainAccount(findAccountVat($account));
 		}, $projekt);
 	}
 	# Debit and credit control totals as bogfor_nu() keeps them
@@ -2626,6 +2626,20 @@ function pos_lines_amount(int $ordreId): float {
 	return (float)($r['lines'] ?? 0);
 }
 /**
+ * An account number read from the settings (VK box3, OreDif box2, the caller's $difkto, a VAT group's account), as
+ * the posting writes it: whole digits (kontoplan.kontonr is numeric). Anything else is no account, so the posting
+ * treats it as missing and refuses before anything is written, instead of casting '3610x' to 3610 (Codex rounds 27-28).
+ * The digits are returned as text, so a long account number is not changed by an integer cast.
+ *
+ * @param mixed $value The configured value.
+ * @return string The account number without leading zeroes, or '' (also for 0).
+ */
+function forkontrolPlainAccount($value)
+{
+	$value = trim((string)$value);
+	return ctype_digit($value) ? ltrim($value, '0') : '';
+}
+/**
  * The account bogfor_nu() books the difference between the posted rows on, found before anything is written.
  * When the rounded control sides balance, the difference is only the rounding of the ledger rows, and it goes to the
  * øre difference account (the caller's $difkto, else OreDif box2), as the stored-row check did before MB-80, in any
@@ -2648,18 +2662,18 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 {
 	global $baseCurrency, $difkto, $regnaar;
 
-	$currencyAccount = 0;
+	$currencyAccount = '';
 	$currencyUsable = false;
 	if ($valuta != $baseCurrency) {
 		$qtxt = "select box3 from grupper where art='VK' and box1='" . db_escape_string($valuta) . "'";
 		# a plain account number only (Codex round 28): '3610x' is no account, as the old kursdiff posting refused it
 		$box3 = trim((string)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'box3', ''));
-		$currencyAccount = ctype_digit($box3) ? (int)$box3 : 0;
+		$currencyAccount = forkontrolPlainAccount($box3);
 		$qtxt = "select id from kontoplan where kontonr='$currencyAccount' and regnskabsaar='" . (int)$regnaar . "'";
-		$currencyUsable = ($currencyAccount && db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)));
+		$currencyUsable = ($currencyAccount !== '' && db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)));
 		if ($sideDifference) {
 			if ($currencyUsable) {
-				return array('account' => (string)$currencyAccount, 'error' => NULL);
+				return array('account' => $currencyAccount, 'error' => NULL);
 			}
 			$shown = ($box3 === '') ? '0' : htmlspecialchars($box3, ENT_QUOTES);
 			return array('account' => NULL, 'error' => "Kontonr $shown (kursdiff) eksisterer ikke");
@@ -2672,8 +2686,8 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 		# the old stored-row check took the øre account set by the caller first
 		$account = trim((string)$difkto);
 	}
-	# an account number is whole digits (Codex round 27: it goes into the posting's SQL as such); anything else is no account
-	$account = ctype_digit($account) ? (string)(int)$account : '';
+	# a plain account number only (Codex rounds 27-28: it goes into the posting's SQL as such); anything else is no account
+	$account = forkontrolPlainAccount($account);
 	# a control difference is checked as the old øre difference posting checked it (an existing kontotype D account
 	# in this year); a ledger-only rounding only needs the account to exist, as the old stored-row check posted it
 	# on any type (MB-80 review)
@@ -2686,7 +2700,7 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 	}
 	if ($currencyUsable) {
 		# a foreign-currency ledger-only rounding without a usable øre account
-		return array('account' => (string)$currencyAccount, 'error' => NULL);
+		return array('account' => $currencyAccount, 'error' => NULL);
 	}
 	return array('account' => NULL, 'error' => $missing);
 }
@@ -2723,8 +2737,7 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 					if (!isset($postingControl['foundVatAccounts'][$account])) {
 						include_once(__DIR__ . '/stdFunc/findAccountVat.php');
 						# a plain account number only (Codex round 28); anything else is no VAT account
-						$found = trim((string)findAccountVat($account));
-						$vatAccount = ctype_digit($found) ? (int)$found : 0;
+						$vatAccount = forkontrolPlainAccount(findAccountVat($account));
 						if (!$vatAccount) {
 							return "Kontroller moms & momsopsætning: kontonr $group[bogf_konto] har ingen momskode, men ordre $id har en linje med moms";
 						}
@@ -3443,7 +3456,7 @@ function bogfor_nu($id, $kilde) {
 					if (($postedVat[$y] !== null) ? $postedVat[$y] != 0 : $linjemoms[$y]) {
 						if (!$vat_account[$y]) {
 							include_once(__DIR__ . '/stdFunc/findAccountVat.php');
-							$vat_account[$y] = findAccountVat($bogf_konto[$y]);
+							$vat_account[$y] = forkontrolPlainAccount(findAccountVat($bogf_konto[$y])); # MB-80: a plain account number only
 						}
 						if (!$vat_account[$y]) {
 							# 20260914 CL/SZ SST-744: bail out before $d_kontrol/$k_kontrol are touched for this
@@ -3831,7 +3844,7 @@ function bogfor_nu($id, $kilde) {
 					return ($differenceAccount['error']);
 				}
 				# Codex round 27: every value is cast or escaped here (projekt[0] is escaped where it is read)
-				$account = (int)$differenceAccount['account'];
+				$account = forkontrolPlainAccount($differenceAccount['account']);
 				$rowFaktura = is_numeric($id) ? salesPostingSqlText($fakturanr) : '0';
 				$rowOrder = is_numeric($id) ? (int)$id : 0;
 				$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";

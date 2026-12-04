@@ -40,6 +40,7 @@
 //                 salesPostingSqlText() escapes with mysqli for $db_type 'mysql' too, as db_escape_string() on master does.
 // 20261203 CL/MMR MB-80 (review): salesPostingAllocateCents() never moves an øre onto an amount of 0 (a VAT account whose groups net to 0).
 // 20261204 CL/MMR MB-80 (Codex round 22): salesPostingVatAllocations() breaks øre ties by revenue account, VAT account and project code, so the order the groups come in does not matter.
+// 20261204 CL/MMR MB-80 (Codex round 28): a looked-up VAT account is kept as text (the plain account number bogfor_nu() checks), not cast to an integer.
 
 require_once __DIR__ . '/std_func.php';
 
@@ -316,7 +317,7 @@ if (!function_exists('salesPostingVatAllocations')) {
 					# the account bogfor_nu() will post this group's VAT on
 					$account = (string)$group['bogf_konto'];
 					if (!array_key_exists($account, $foundVatAccount)) {
-						$foundVatAccount[$account] = (int)call_user_func($vatAccountOf, $account);
+						$foundVatAccount[$account] = (string)call_user_func($vatAccountOf, $account);
 					}
 					$vatAccount = $foundVatAccount[$account];
 				}
