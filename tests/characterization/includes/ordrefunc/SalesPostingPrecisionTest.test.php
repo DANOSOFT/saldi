@@ -45,6 +45,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 29): a VAT group account longer than 15 digits is refused before writing; a refusal comes before the report_number column is added.
 // 20261204 CL/MMR MB-80 (Codex round 30): a stored negative VAT account in the chart is posted; VAT account 1 is refused before writing.
 // 20261204 CL/MMR MB-80 (Codex round 33): an invoice number with an apostrophe is posted.
+// 20261204 CL/MMR MB-80 (Codex round 35): the final ledger recheck ignores rows of another posting with the same description, date, minute and till.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -2076,5 +2077,63 @@ final class SalesPostingPrecisionTest extends TestCase
         $openItem = CharacterizationEnv::one($t, 'SELECT faktnr, beskrivelse FROM openpost WHERE refnr = $1', [$id]);
         $this->assertSame("INV'33", $openItem['faktnr']);
         $this->assertSame("Faktura - INV'33", $openItem['beskrivelse']);
+    }
+
+    /**
+     * @return array<string, array{string}> OreDif box2 during the posting
+     */
+    public static function oreAccountsForTheRecheck(): array
+    {
+        return ['øre account 2720' => [self::ORE_DIFF], 'øre account not a plain number' => ['2720x']];
+    }
+
+    /**
+     * Codex round 35: the final ledger recheck matched rows by description, date, minute and till, so a 0.01 row of
+     * another posting with the same values made it book a correction for this invoice (on the configured øre account,
+     * or a database error after the invoice was posted when that account was not a plain number). Outside POS the
+     * posting books its own residual, so the recheck now looks at the order's own rows only: the EUR acceptance invoice
+     * posts its three rows, no correction, whatever the øre account says.
+     */
+    #[DataProvider('oreAccountsForTheRecheck')]
+    public function test_final_recheck_ignores_rows_of_another_posting(string $oreAccount): void
+    {
+        $t = self::$tenant;
+        $id = $this->createOrder('EUR', 'DO', [self::line(self::REVENUE, self::VAT25, 25, 333.33, 3)], 999.99, 250.00);
+        $this->deliver($id, 745);
+        $invoice = CharacterizationEnv::one($t, 'SELECT fakturanr FROM ordrer WHERE id = $1', [$id]);
+        // a row of another posting with this invoice's description, date and minute (this minute and the next, in UTC
+        // and in Danish time, whichever the posting uses), till 0
+        $other = [];
+        $stamps = [];
+        foreach (['UTC', 'Europe/Copenhagen'] as $zone) {
+            foreach ([0, 60] as $offset) {
+                $when = (new DateTimeImmutable('@' . (time() + $offset)))->setTimezone(new DateTimeZone($zone));
+                $stamps[$when->format('Y-m-d H:i')] = [$when->format('Y-m-d'), $when->format('H:i')];
+            }
+        }
+        foreach ($stamps as [$date, $minute]) {
+            $row = CharacterizationEnv::one(
+                $t,
+                "INSERT INTO transaktioner (bilag, transdate, beskrivelse, kontonr, faktura, debet, kredit, kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id, kasse_nr)
+                 VALUES (0, $2, $1, 1050, '', 0.01, 0, 0, 0, $2, $3, '', 0, 0, 0) RETURNING id",
+                ['Faktura - ' . $invoice['fakturanr'], $date, $minute]
+            );
+            $other[] = (int)$row['id'];
+        }
+        try {
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, $oreAccount);
+        } finally {
+            CharacterizationEnv::rows($t, 'DELETE FROM transaktioner WHERE id = ANY($1::int[])', ['{' . implode(',', $other) . '}']);
+        }
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(1, $result['openItems']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '9312.43', '0.00'],
+            [self::REVENUE, '0.00', '7449.93'],
+            [(string)self::VAT25, '0.00', '1862.50']
+        ), $result['rows']);
+        $output = $this->lastChild['stdout'] . $this->lastChild['stderr'];
+        $this->assertStringNotContainsString('invalid input', $output, 'no database error');
     }
 }
