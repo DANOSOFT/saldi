@@ -12,11 +12,16 @@
 //
 // Prints one JSON line on stdout:
 //   html     - the rendered page
-//   warnings - PHP warnings/notices raised in the changed code (systemdata/sys_div_func.php,
-//              includes/settings/integrations.php); the legacy includes' own noise is ignored
+//   warnings - PHP warnings/notices raised in the code this check depends on (systemdata/sys_div_func.php,
+//              includes/settings/integrations.php, systemdata/settingsRegistry.php and
+//              includes/settings/SettingsService.php for the hosted check)
+//
+// Every other unsuppressed diagnostic (the legacy includes' known noise) is written to stderr, so it stays
+// visible without failing the test and without breaking the JSON line on stdout.
 //
 // History:
 // 20261204 CL/MMR SST-1075 Created for KontoindstillingerPostingsCountTest.
+//                 Codex round 1: the hosted check's files are asserted too, other diagnostics go to stderr.
 
 if ($argc < 2) {
     fwrite(STDERR, "usage: php run_kontoindstillinger_page.php <session_id>\n");
@@ -26,12 +31,25 @@ $chartestSessionId = $argv[1];
 
 error_reporting(E_ALL);
 $chartestWarnings = [];
-set_error_handler(static function (int $errno, string $errstr, string $errfile, int $errline) use (&$chartestWarnings): bool {
+$chartestWatched = [
+    '/systemdata/sys_div_func.php',
+    '/includes/settings/integrations.php',
+    '/systemdata/settingsRegistry.php',
+    '/includes/settings/SettingsService.php',
+];
+set_error_handler(static function (int $errno, string $errstr, string $errfile, int $errline) use (&$chartestWarnings, $chartestWatched): bool {
     // @-suppressed calls (the page's @session_start()) arrive with error_reporting() masked.
-    if ((error_reporting() & $errno) && (str_ends_with($errfile, '/systemdata/sys_div_func.php') || str_ends_with($errfile, '/includes/settings/integrations.php'))) {
-        $chartestWarnings[] = basename($errfile) . " line $errline: $errstr";
+    if (!(error_reporting() & $errno)) {
+        return true;
     }
-    return true; // keep the legacy includes' warnings off stdout
+    foreach ($chartestWatched as $chartestFile) {
+        if (str_ends_with($errfile, $chartestFile)) {
+            $chartestWarnings[] = basename($errfile) . " line $errline: $errstr";
+            return true;
+        }
+    }
+    fwrite(STDERR, "PHP diagnostic (not asserted) $errfile:$errline: $errstr\n");
+    return true; // keep stdout for the JSON line
 });
 
 $_SERVER['REQUEST_METHOD'] = 'GET';
