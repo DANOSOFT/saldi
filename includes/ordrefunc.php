@@ -220,6 +220,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 29): at most 15 digits (kontonr numeric(15,0)); MB-80's checks run before the report_number column check; the VAT row's values are cast or escaped.
 // 20261204 CL/MMR MB-80 (Codex round 30): the VAT row posts the account checked before writing (a stored negative account too); VAT account 1 is refused before writing.
 // 20261204 CL/MMR MB-80 (Codex round 31): bogfor_nu()'s single-statement if/else/for bodies on their own line get braces (whitespace and braces only; the compiled code is unchanged).
+// 20261204 CL/MMR MB-80 (Codex round 33): every text value bogfor_nu() puts into a quoted SQL value (description, invoice number, account numbers, dates, currency, payment types, employee, debtor group) goes through salesPostingSqlText().
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2991,10 +2992,10 @@ function bogfor_nu($id, $kilde) {
 			if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 				$art = 'PO';
 			} else {
-				$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','$felt_1','$felt_2','$baseCurrency','100')";
+				$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','" . salesPostingSqlText($felt_1) . "','$felt_2','" . salesPostingSqlText($baseCurrency) . "','100')";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 				if ($felt_3 && $felt_4 > 0) {
-					$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','$felt_3','$felt_4','$baseCurrency','100')";
+					$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','" . salesPostingSqlText($felt_3) . "','$felt_4','" . salesPostingSqlText($baseCurrency) . "','100')";
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 				}
 				$art = 'PO';
@@ -3044,9 +3045,9 @@ function bogfor_nu($id, $kilde) {
 		$ordreantal = $x;
 		$forfaldsdate = usdate(forfaldsdag($r['fakturadate'], $betalingsbet, $betalingsdage));
 		if ($art == 'PO') {
-			$r2 = db_fetch_array(db_select("select id, afd from ansatte where initialer = '$r[ref]'", __FILE__ . " linje " . __LINE__));
+			$r2 = db_fetch_array(db_select("select id, afd from ansatte where initialer = '" . salesPostingSqlText($r['ref']) . "'", __FILE__ . " linje " . __LINE__));
 		} else {
-			$r2 = db_fetch_array(db_select("select id, afd from ansatte where navn = '$r[ref]'", __FILE__ . " linje " . __LINE__));
+			$r2 = db_fetch_array(db_select("select id, afd from ansatte where navn = '" . salesPostingSqlText($r['ref']) . "'", __FILE__ . " linje " . __LINE__));
 		}
 		#		$afd=$r2['afd']*1;#sikkerhed for at 'afd' har en vaerdi # udkommenteret 20181128
 		$ansat = $r2['id'] * 1;
@@ -3093,7 +3094,7 @@ function bogfor_nu($id, $kilde) {
 	if ($konto_id && $kontonr) {
 		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'", __FILE__ . " linje " . __LINE__));
 		$debitorgruppe = $r['gruppe'];
-		$r = db_fetch_array(db_select("select box1 from grupper where art='DG' and kodenr='$debitorgruppe' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__));
+		$r = db_fetch_array(db_select("select box1 from grupper where art='DG' and kodenr='" . salesPostingSqlText($debitorgruppe) . "' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__));
 		$momskode = substr(trim($r['box1']), 1, 1);
 		if ($moms && !$momskode) {
 			return ("Debitorgruppe $debitorgruppe ikke tilnkyttet en momsgruppe");
@@ -3138,11 +3139,11 @@ function bogfor_nu($id, $kilde) {
 		$beskrivelse = "Kreditnota - " . $fakturanr;
 		$r = db_fetch_array(db_select("select fakturanr,fakturadate from ordrer where id='$kred_ord_id'", __FILE__ . " linje " . __LINE__));
 		$tmp = $sum * -1;
-		if ($r2 = db_fetch_array(db_select("select * from openpost where konto_id='$konto_id' and amount='$tmp' and faktnr='$r[fakturanr]' and transdate='$r[fakturadate]' and udlignet != '1'", __FILE__ . " linje " . __LINE__))) {
+		if ($r2 = db_fetch_array(db_select("select * from openpost where konto_id='$konto_id' and amount='$tmp' and faktnr='" . salesPostingSqlText($r['fakturanr']) . "' and transdate='" . salesPostingSqlText($r['fakturadate']) . "' and udlignet != '1'", __FILE__ . " linje " . __LINE__))) {
 			($transdate > $r2['transdate']) ? $udlign_date = $transdate : $udlign_date = $r2['transdate'];
 			$r2 = db_fetch_array(db_select("select max(udlign_id) as udlign_id from openpost", __FILE__ . " linje " . __LINE__));
 			$udlign_id = $r2['udlign_id'] + 1;
-			db_modify("update openpost set udlignet='1',udlign_date='$udlign_date',udlign_id='$udlign_id' where konto_id='$konto_id' and amount='$tmp' and faktnr='$r[fakturanr]' and transdate='$r[fakturadate]'", __FILE__ . " linje " . __LINE__);
+			db_modify("update openpost set udlignet='1',udlign_date='" . salesPostingSqlText($udlign_date) . "',udlign_id='$udlign_id' where konto_id='$konto_id' and amount='$tmp' and faktnr='" . salesPostingSqlText($r['fakturanr']) . "' and transdate='" . salesPostingSqlText($r['fakturadate']) . "'", __FILE__ . " linje " . __LINE__);
 			$udlign = 1;
 		}
 	} elseif ($art == 'PO') {
@@ -3175,9 +3176,9 @@ function bogfor_nu($id, $kilde) {
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
 	if ($kontonr && $konto_id && $openpost && is_integer($id)) { #20161211
 		$tmp = $sum;
-		$qtxt = "select id from openpost where konto_id='$konto_id' and konto_nr='$kontonr' and faktnr='$fakturanr' and amount='$tmp' ";
-		$qtxt .= "and beskrivelse='$beskrivelse' and udlignet='$udlign' and transdate='$transdate' and kladde_id='$udlign' and refnr='$id' ";
-		$qtxt .= "and valuta='$valuta' and valutakurs='$valutakurs' and forfaldsdate='$forfaldsdate'";
+		$qtxt = "select id from openpost where konto_id='$konto_id' and konto_nr='" . salesPostingSqlText($kontonr) . "' and faktnr='" . salesPostingSqlText($fakturanr) . "' and amount='$tmp' ";
+		$qtxt .= "and beskrivelse='" . salesPostingSqlText($beskrivelse) . "' and udlignet='$udlign' and transdate='" . salesPostingSqlText($transdate) . "' and kladde_id='$udlign' and refnr='$id' ";
+		$qtxt .= "and valuta='" . salesPostingSqlText($valuta) . "' and valutakurs='$valutakurs' and forfaldsdate='" . salesPostingSqlText($forfaldsdate) . "'";
 		fwrite($hmlog, __LINE__ . "  $qtxt\n");
 		if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 			echo "$qtxt<br>";
@@ -3187,19 +3188,19 @@ function bogfor_nu($id, $kilde) {
 		}
 		if ($udlign && $udlign_id && $udlign_date) {
 			$qtxt = "insert into openpost (konto_id,konto_nr,faktnr,amount,beskrivelse,udlignet,udlign_id,udlign_date,transdate,uxtid,kladde_id,refnr,";
-			$qtxt .= "valuta,valutakurs,forfaldsdate,projekt) values ('$konto_id','$kontonr','$fakturanr','$tmp','$beskrivelse','$udlign','$udlign_id',";
-			$qtxt .= "'$udlign_date','$transdate','$uxtid','$udlign','$id','$valuta','$valutakurs','$forfaldsdate','$projekt[0]')";
+			$qtxt .= "valuta,valutakurs,forfaldsdate,projekt) values ('$konto_id','" . salesPostingSqlText($kontonr) . "','" . salesPostingSqlText($fakturanr) . "','$tmp','" . salesPostingSqlText($beskrivelse) . "','$udlign','$udlign_id',";
+			$qtxt .= "'" . salesPostingSqlText($udlign_date) . "','" . salesPostingSqlText($transdate) . "','$uxtid','$udlign','$id','" . salesPostingSqlText($valuta) . "','$valutakurs','" . salesPostingSqlText($forfaldsdate) . "','$projekt[0]')";
 		} else {
 			$qtxt = "insert into openpost (konto_id,konto_nr,faktnr,amount,beskrivelse,udlignet,transdate,uxtid,kladde_id,refnr,valuta,valutakurs,";
-			$qtxt .= "forfaldsdate,projekt) values ('$konto_id','$kontonr','$fakturanr','$tmp','$beskrivelse','$udlign','$transdate','$uxtid','$udlign',";
-			$qtxt .= "'$id','$valuta','$valutakurs','$forfaldsdate','$projekt[0]')";
+			$qtxt .= "forfaldsdate,projekt) values ('$konto_id','" . salesPostingSqlText($kontonr) . "','" . salesPostingSqlText($fakturanr) . "','$tmp','" . salesPostingSqlText($beskrivelse) . "','$udlign','" . salesPostingSqlText($transdate) . "','$uxtid','$udlign',";
+			$qtxt .= "'$id','" . salesPostingSqlText($valuta) . "','$valutakurs','" . salesPostingSqlText($forfaldsdate) . "','$projekt[0]')";
 		}
 		fwrite($hmlog, __LINE__ . "  $qtxt\n");
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		$r = db_fetch_array(db_select("select max(id) as id from openpost where konto_id = '$konto_id' and faktnr = '$fakturanr' and refnr='$id'", __FILE__ . " linje " . __LINE__));
+		$r = db_fetch_array(db_select("select max(id) as id from openpost where konto_id = '$konto_id' and faktnr = '" . salesPostingSqlText($fakturanr) . "' and refnr='$id'", __FILE__ . " linje " . __LINE__));
 		$openpost_id = $r['id'];
 		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'", __FILE__ . " linje " . __LINE__));
-		$r = db_fetch_array(db_select("select beskrivelse, box2 from grupper where art = 'DG' and kodenr='$r[gruppe]' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__));
+		$r = db_fetch_array(db_select("select beskrivelse, box2 from grupper where art = 'DG' and kodenr='" . salesPostingSqlText($r['gruppe']) . "' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__));
 		$kontonr = $r['box2']; # Kontonr aendres fra at vaere leverandoerkontonr til finanskontonr
 
 		$tekst = "Kontonummer for Debitorgruppe `$r[beskrivelse]` er ikke gyldigt";
@@ -3319,7 +3320,7 @@ function bogfor_nu($id, $kilde) {
 				if (strtolower($betaling[$b]) == strtolower($korttyper[$x])) { #20170816
 					$cardPosted[$b] = true;
 					$kontonr = $kortkonti[$x]; #20150507
-					$qtxt = "select moms from kontoplan where kontonr='$kontonr' and regnskabsaar = '$regnaar'";
+					$qtxt = "select moms from kontoplan where kontonr='" . salesPostingSqlText($kontonr) . "' and regnskabsaar = '$regnaar'";
 					if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 						$kodenr = (int) substr($r['moms'], 1);
 						$qtxt = "select box1,box2 from grupper where art = 'SM' ";
@@ -3342,23 +3343,23 @@ function bogfor_nu($id, $kilde) {
 					if ($debet) {
 						$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,debet,kredit,kladde_id,afd,logdate,logtime,";
 						$qtxt .= "projekt,ansat,report_number,kasse_nr,moms,faktura,ordre_id) values ";
-						$qtxt .= "('0','$transdate','$beskrivelse','$kontonr','$debet','$kredit','0','$afd','$logdate','$logtime',";
+						$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','" . salesPostingSqlText($kontonr) . "','$debet','$kredit','0','$afd','" . salesPostingSqlText($logdate) . "','" . salesPostingSqlText($logtime) . "',";
 						$qtxt .= "'$projekt[0]','$ansat','$reportNumber','$kasse','$cardVat',";
-						(is_numeric($id)) ? $qtxt .= "'$fakturanr','$id')" : $qtxt .= "'0','0')";
+						(is_numeric($id)) ? $qtxt .= "'" . salesPostingSqlText($fakturanr) . "','$id')" : $qtxt .= "'0','0')";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						$postedRows++;
-						$qtxt = "update kontoplan set saldo=saldo+'$debet' where kontonr='$kontonr' and regnskabsaar='$regnaar'";
+						$qtxt = "update kontoplan set saldo=saldo+'$debet' where kontonr='" . salesPostingSqlText($kontonr) . "' and regnskabsaar='$regnaar'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
 					if ($cardVat) {
 						$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,debet,kredit,kladde_id,afd,logdate,logtime,";
 						$qtxt .= "projekt,ansat,report_number,kasse_nr,moms,faktura,ordre_id) values ";
-						$qtxt .= "('0','$transdate','$beskrivelse','$cardVatAccount','$cardVat','$kredit','0','$afd','$logdate','$logtime',";
+						$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','" . salesPostingSqlText($cardVatAccount) . "','$cardVat','$kredit','0','$afd','" . salesPostingSqlText($logdate) . "','" . salesPostingSqlText($logtime) . "',";
 						$qtxt .= "'$projekt[0]','$ansat','$reportNumber','$kasse','0',";
-						(is_numeric($id)) ? $qtxt .= "'$fakturanr','$id')" : $qtxt .= "'0','0')";
+						(is_numeric($id)) ? $qtxt .= "'" . salesPostingSqlText($fakturanr) . "','$id')" : $qtxt .= "'0','0')";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						$postedRows++;
-						$qtxt = "update kontoplan set saldo=saldo+'$cardVat' where kontonr='$cardVatAccount' and regnskabsaar='$regnaar'";
+						$qtxt = "update kontoplan set saldo=saldo+'$cardVat' where kontonr='" . salesPostingSqlText($cardVatAccount) . "' and regnskabsaar='$regnaar'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
 				}
@@ -3384,16 +3385,16 @@ function bogfor_nu($id, $kilde) {
 		$d_posted += $debet;
 		$k_posted += $kredit;
 		if (is_numeric($id)) {
-			$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr) values ('0','$transdate','$beskrivelse','$kontonr','$fakturanr','$debet','$kredit','0',$afd,'$logdate','$logtime','$projekt[0]','$ansat','$id','$kasse')";
+			$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr) values ('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','" . salesPostingSqlText($kontonr) . "','" . salesPostingSqlText($fakturanr) . "','$debet','$kredit','0',$afd,'" . salesPostingSqlText($logdate) . "','" . salesPostingSqlText($logtime) . "','$projekt[0]','$ansat','$id','$kasse')";
 		} else {
-			$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr) values ('0','$transdate','$beskrivelse','$kontonr','0','$debet','$kredit','0',$afd,'$logdate','$logtime','$projekt[0]','$ansat','0','$kasse')";
+			$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr) values ('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','" . salesPostingSqlText($kontonr) . "','0','$debet','$kredit','0',$afd,'" . salesPostingSqlText($logdate) . "','" . salesPostingSqlText($logtime) . "','$projekt[0]','$ansat','0','$kasse')";
 		}
 		fwrite($hmlog, __LINE__ . "  $qtxt\n");
 		fclose($hmlog);
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		$postedRows++;
 		$tmp = $debet - $kredit;
-		$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$kontonr' and regnskabsaar='$regnaar'";
+		$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='" . salesPostingSqlText($kontonr) . "' and regnskabsaar='$regnaar'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	}
 	if ($valutakurs) {
@@ -3847,7 +3848,7 @@ function bogfor_nu($id, $kilde) {
 			}
 			$diff = 0;
 
-			$q = db_select("select debet,kredit from transaktioner where beskrivelse='$beskrivelse' and logdate='$logdate' and logtime='$logtime' and kasse_nr='$kasse'", __FILE__ . " linje " . __LINE__);
+			$q = db_select("select debet,kredit from transaktioner where beskrivelse='" . salesPostingSqlText($beskrivelse) . "' and logdate='" . salesPostingSqlText($logdate) . "' and logtime='" . salesPostingSqlText($logtime) . "' and kasse_nr='$kasse'", __FILE__ . " linje " . __LINE__);
 			while ($r = db_fetch_array($q)) {
 				$d = afrund($r['debet'], 2);
 				$k = afrund($r['kredit'], 2);
@@ -3864,11 +3865,11 @@ function bogfor_nu($id, $kilde) {
 				$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
 				$qtxt .= "kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr,report_number) values ";
 				if (is_numeric($id)) {
-					$qtxt .= "('0','$transdate','$beskrivelse','$difkto','$fakturanr','$debet','$kredit',";
-					$qtxt .= "'0','$afd','$logdate','$logtime','$projekt[0]','$ansat','$id','$kasse','$reportNumber')";
+					$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','$difkto','" . salesPostingSqlText($fakturanr) . "','$debet','$kredit',";
+					$qtxt .= "'0','$afd','" . salesPostingSqlText($logdate) . "','" . salesPostingSqlText($logtime) . "','$projekt[0]','$ansat','$id','$kasse','$reportNumber')";
 				} else {
-					$qtxt .= "('0','$transdate','$beskrivelse','$difkto','0','$debet','$kredit',";
-					$qtxt .= "'0','$afd','$logdate','$logtime','$projekt[0]','$ansat','0','$kasse','$reportNumber')";
+					$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','$difkto','0','$debet','$kredit',";
+					$qtxt .= "'0','$afd','" . salesPostingSqlText($logdate) . "','" . salesPostingSqlText($logtime) . "','$projekt[0]','$ansat','0','$kasse','$reportNumber')";
 				}
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 				$tmp = $debet - $kredit;
@@ -3908,7 +3909,7 @@ function bogfor_nu($id, $kilde) {
 		}
 	}
 	# 201701004 ->
-	$qtxt = "select debet,kredit from transaktioner where beskrivelse='$beskrivelse' and logdate='$logdate' and logtime='$logtime' and kasse_nr='$kasse'";
+	$qtxt = "select debet,kredit from transaktioner where beskrivelse='" . salesPostingSqlText($beskrivelse) . "' and logdate='" . salesPostingSqlText($logdate) . "' and logtime='" . salesPostingSqlText($logtime) . "' and kasse_nr='$kasse'";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	$diff = 0;
 	while ($r = db_fetch_array($q)) {
@@ -3931,8 +3932,8 @@ function bogfor_nu($id, $kilde) {
 		}
 		$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
 		$qtxt .= "kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr,report_number) values ";
-		$qtxt .= "('0','$transdate','$beskrivelse','$difkto','$fakturanr','$debet','$kredit'";
-		$qtxt .= ",'0','$afd','$logdate','$logtime','$projekt[0]','$ansat',";
+		$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','$difkto','" . salesPostingSqlText($fakturanr) . "','$debet','$kredit'";
+		$qtxt .= ",'0','$afd','" . salesPostingSqlText($logdate) . "','" . salesPostingSqlText($logtime) . "','$projekt[0]','$ansat',";
 		(is_numeric($id)) ? $qtxt .= "'$id'," : $qtxt .= "'0',";
 		$qtxt .= "'$kasse','$reportNumber')";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);

@@ -44,6 +44,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 28): so do a currency difference account and a VAT group account that are not whole digits; refusals leave the account balances unchanged.
 // 20261204 CL/MMR MB-80 (Codex round 29): a VAT group account longer than 15 digits is refused before writing; a refusal comes before the report_number column is added.
 // 20261204 CL/MMR MB-80 (Codex round 30): a stored negative VAT account in the chart is posted; VAT account 1 is refused before writing.
+// 20261204 CL/MMR MB-80 (Codex round 33): an invoice number with an apostrophe is posted.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -2047,5 +2048,33 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertSame('2', $result['status']);
         $this->assertSame(0, $result['openItems']);
         $this->assertSame([], $result['rows']);
+    }
+
+    /**
+     * Codex round 33: an invoice number with an apostrophe (INV'33) is posted. Every text value bogfor_nu() puts into
+     * SQL (description, invoice number, account numbers, dates, currency, payment types) is escaped. The EUR
+     * acceptance invoice posted directly: status 4, one open item with the invoice number as written, the three rows
+     * with it as faktura, balanced, no difference rows. Before, the open item lookup failed at the apostrophe.
+     */
+    public function test_invoice_number_with_an_apostrophe_is_posted(): void
+    {
+        $t = self::$tenant;
+        $id = $this->createOrder('EUR', 'DO', [self::line(self::REVENUE, self::VAT25, 25, 333.33, 3)], 999.99, 250.00);
+        $this->deliver($id, 745);
+        CharacterizationEnv::rows($t, "UPDATE ordrer SET fakturanr = $2 WHERE id = $1", [$id, "INV'33"]);
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(1, $result['openItems']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '9312.43', '0.00'],
+            [self::REVENUE, '0.00', '7449.93'],
+            [(string)self::VAT25, '0.00', '1862.50']
+        ), $result['rows']);
+        $faktura = CharacterizationEnv::rows($t, 'SELECT DISTINCT faktura FROM transaktioner WHERE ordre_id = $1', [$id]);
+        $this->assertSame(["INV'33"], array_column($faktura, 'faktura'));
+        $openItem = CharacterizationEnv::one($t, 'SELECT faktnr, beskrivelse FROM openpost WHERE refnr = $1', [$id]);
+        $this->assertSame("INV'33", $openItem['faktnr']);
+        $this->assertSame("Faktura - INV'33", $openItem['beskrivelse']);
     }
 }
