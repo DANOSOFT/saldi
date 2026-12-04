@@ -190,6 +190,7 @@
 // 20261203 CL/MMR SST-913 Codex round 20: batch_salg() and bogfor_nu() read an optional settings, employee or POS row through ifset(), so an account without it posts without a PHP warning.
 // 20261203 CL/MMR SST-913 Codex round 21: bogfor_nu() reads the POS row's card types and card accounts once each through ifset().
 // 20261204 CL/MMR SST-913 Codex round 36: the conditions SST-913 gave braces in opret_ordrelinje() read the text and VAT group boxes through ifset().
+// 20261204 CL/MMR SST-913 Codex round 37: the five branches SST-913 braced reuse the value they test (ifset()); the existing-line lookup in opret_ordrelinje() has its own variable, so a line that takes neither branch (a VAT-free booking) no longer reads an undefined $tmp.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4294,8 +4295,9 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 				$r2 = db_fetch_array(db_select("select kodenr from grupper where art='VSPR' and box1 = '$formularsprog'", __FILE__ . " linje " . __LINE__));
 				$kodenr = $r2['kodenr'] * 1;
 				$r2 = db_fetch_array(db_select("select tekst from varetekster where sprog_id='$kodenr' and vare_id='$vare_id'", __FILE__ . " linje " . __LINE__));
-				if (ifset($r2, 'tekst')) {
-					$beskrivelse = db_escape_string($r2['tekst']);
+				$itemText = ifset($r2, 'tekst');
+				if ($itemText) {
+					$beskrivelse = db_escape_string($itemText);
 				}
 			}
 		}
@@ -4327,11 +4329,13 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 				$qtxt = "select box1,box2 from grupper where fiscal_year = '$regnaar' and kodenr = '$afd' and art = 'SM'";
 				if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-					if (ifset($r, 'box1')) {
-						$vatAccount = (int) $r['box1'];
+					$vatGroupAccount = ifset($r, 'box1');
+					if ($vatGroupAccount) {
+						$vatAccount = (int) $vatGroupAccount;
 					}
-					if (ifset($r, 'box2')) {
-						$varemomssats = (float) $r['box2'];
+					$vatGroupRate = ifset($r, 'box2');
+					if ($vatGroupRate) {
+						$varemomssats = (float) $vatGroupRate;
 					}
 				}
 			} else {
@@ -4340,11 +4344,13 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 				if ($tmp = (int) substr($r['moms'], 1)) {
 					$qtxt = "select box1,box2 from grupper where art = 'SM' and kodenr = '$tmp' and fiscal_year = '$regnaar'";
 					$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-					if (ifset($r, 'box1')) {
-						$vatAccount = (int) $r['box1'];
+					$vatGroupAccount = ifset($r, 'box1');
+					if ($vatGroupAccount) {
+						$vatAccount = (int) $vatGroupAccount;
 					}
-					if (ifset($r, 'box2')) {
-						$varemomssats = (float) $r['box2'];
+					$vatGroupRate = ifset($r, 'box2');
+					if ($vatGroupRate) {
+						$varemomssats = (float) $vatGroupRate;
 					}
 				} else {
 					$varemomssats = $orderVatRate;
@@ -4450,14 +4456,16 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			alert($alerttxt);
 		}
 	}
-	if ($linje_id && $art == 'DO')
-		$tmp = "id='$linje_id'";
-	elseif ($art == 'PO') {
-		$tmp = "vare_id = '$vare_id' and ordre_id='$id' and pris='$pris' and rabat='$rabat_ny' and variant_id='$variant_id' ";
-		$tmp .= "and beskrivelse = '" . db_escape_string($beskrivelse) . "' and tilfravalg='$tilfravalgNy' and barcode = '$barcodeNew'";
+	// The existing line to add to: only for a DO line with an id, or a POS sale (the lookup below runs only then)
+	$existingLine = '';
+	if ($linje_id && $art == 'DO') {
+		$existingLine = "id='$linje_id'";
+	} elseif ($art == 'PO') {
+		$existingLine = "vare_id = '$vare_id' and ordre_id='$id' and pris='$pris' and rabat='$rabat_ny' and variant_id='$variant_id' ";
+		$existingLine .= "and beskrivelse = '" . db_escape_string($beskrivelse) . "' and tilfravalg='$tilfravalgNy' and barcode = '$barcodeNew'";
 	}
-	#	fwrite ($log,__line__." $tmp\n");
-	$qtxt = "select rabat,posnr,id,antal from ordrelinjer where $tmp";
+	#	fwrite ($log,__line__." $existingLine\n");
+	$qtxt = "select rabat,posnr,id,antal from ordrelinjer where $existingLine";
 	#	fwrite($log,__line__." $qtxt\n");
 	if (!$folger && !$saet && ((!$kopi && $linje_id && $art == 'DO') || $art == 'PO') && $r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) { #20200109
 		$antaldiff = $antal;

@@ -51,6 +51,7 @@
 // 20261203 CL/MMR SST-913 Codex round 24: fakturer_ordre()'s header-vs-item-lines check is booking_header_matches_lines() (includes/vibrantPayment.php), which the payment link page runs too.
 // 20261204 CL/MMR SST-913 Codex round 36: CreateOrder()'s opret_ordrelinje() call reads the item id, number and description through ifset().
 // 20261204 CL/MMR SST-913 Codex round 36: the quantity-discount block SST-913 re-indented reads the item row, the request and the discount steps through ifset().
+// 20261204 CL/MMR SST-913 Codex round 37: CreateOrder() reads the item's quantity-discount steps and discounts once through ifset() for the guard and the block.
 
 $header = "nix";
 $bg = "nix";
@@ -330,13 +331,16 @@ function CreateOrder($data){
     $discountPeriods = array();
     $discountArray = array();
         
-    if($res["m_antal"] != "" && $res["m_rabat"] != "" && $res["m_antal"] != "0" && $res["m_rabat"] != "0"){
-        if(strpos(ifset($res, "m_antal"), ";")){
-            $discountPeriods = explode(";", ifset($res, "m_antal"));
-            $discountArray = explode(";", ifset($res, "m_rabat"));
+    // the item's quantity-discount steps (varer.m_antal) and discounts (varer.m_rabat), read once
+    $quantitySteps = (string)ifset($res, "m_antal", "");
+    $quantityDiscounts = (string)ifset($res, "m_rabat", "");
+    if($quantitySteps != "" && $quantityDiscounts != "" && $quantitySteps != "0" && $quantityDiscounts != "0"){
+        if(strpos($quantitySteps, ";")){
+            $discountPeriods = explode(";", $quantitySteps);
+            $discountArray = explode(";", $quantityDiscounts);
         }else{
-            $discountPeriods[0] = ifset($res, "m_antal");
-            $discountArray[0] = ifset($res, "m_rabat");
+            $discountPeriods[0] = $quantitySteps;
+            $discountArray[0] = $quantityDiscounts;
         }
         $i = -1;
         foreach($discountPeriods as $period){
