@@ -14,6 +14,7 @@
 // 20261130 CL/MMR MB-80 (Codex round 12): nor do lines with a zero VAT rate read as '0.000'.
 // 20261201 CL/MMR MB-80 (review): an allocation that could only take a share across zero is declined (null).
 // 20261203 CL/MMR MB-80 (review): no øre is allocated to a VAT account whose groups net to 0; salesPostingSqlText() on MySQL/MariaDB.
+// 20261204 CL/MMR MB-80 (Codex round 23): salesPostingProjectOrderSql() on MySQL/MariaDB (PostgreSQL: SalesPostingPrecisionTest).
 
 declare(strict_types=1);
 
@@ -316,6 +317,37 @@ final class salesPostingVat extends TestCase
                     self::assertSame(strtoupper(bin2hex($text)), $result->fetch_assoc()['h'], "$type, $charset");
                 }
             }
+        } finally {
+            [$GLOBALS['connection'], $GLOBALS['db_type']] = $saved;
+            $db->close();
+        }
+    }
+
+    /**
+     * Codex round 23: on MySQL/MariaDB the project codes are sorted by the connection's collation, then by bytes, then
+     * by position. Runs where SALDI_TEST_MYSQL_SOCKET is set (on the CI skip allowlist, like the test above).
+     */
+    public function testProjectOrderSqlOnMysql(): void
+    {
+        $socket = getenv('SALDI_TEST_MYSQL_SOCKET');
+        if (!extension_loaded('mysqli') || $socket === false || $socket === '') {
+            self::markTestSkipped('needs the mysqli extension and SALDI_TEST_MYSQL_SOCKET (a MySQL/MariaDB test server)');
+        }
+        $db = new mysqli('localhost', getenv('SALDI_TEST_MYSQL_USER') ?: 'root', getenv('SALDI_TEST_MYSQL_PASS') ?: '', '', 0, $socket);
+        $saved = [$GLOBALS['connection'] ?? null, $GLOBALS['db_type'] ?? null];
+        try {
+            $GLOBALS['connection'] = $db;
+            $GLOBALS['db_type'] = 'mysqli';
+            self::assertTrue($db->set_charset('utf8mb4'));
+            $projects = ['b', "O'B", 'B', '', 'a', 'A'];
+            $result = $db->query(salesPostingProjectOrderSql($projects, 'mysqli'));
+            self::assertNotFalse($result, $db->error);
+            $sorted = [];
+            while ($row = $result->fetch_assoc()) {
+                $sorted[] = $projects[(int)$row['pos']];
+            }
+            // the connection's case-insensitive collation puts a/A before b/B; bytes break the ties (A before a)
+            self::assertSame(['', 'A', 'a', 'B', 'b', "O'B"], $sorted);
         } finally {
             [$GLOBALS['connection'], $GLOBALS['db_type']] = $saved;
             $db->close();

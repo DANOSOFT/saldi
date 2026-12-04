@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/salesPostingVat.php ---ver 5.1.1 ----2026-12-03 ---
+//--- includes/salesPostingVat.php ---ver 5.1.1 ----2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -39,6 +39,7 @@
 // 20261201 CL/MMR MB-80 (review): salesPostingAllocateCents() returns null when only a share taken across zero could absorb an øre, and the VAT is then not allocated.
 //                 salesPostingSqlText() escapes with mysqli for $db_type 'mysql' too, as db_escape_string() on master does.
 // 20261203 CL/MMR MB-80 (review): salesPostingAllocateCents() never moves an øre onto an amount of 0 (a VAT account whose groups net to 0).
+// 20261204 CL/MMR MB-80 (Codex round 23): salesPostingProjectOrderSql() sorts project codes as the database sorts the project column.
 
 require_once __DIR__ . '/std_func.php';
 
@@ -183,6 +184,34 @@ if (!function_exists('salesPostingSqlText')) {
 			return mysqli_real_escape_string($connection, $value);
 		}
 		return pg_escape_string($connection, $value);
+	}
+}
+
+if (!function_exists('salesPostingProjectOrderSql')) {
+	/**
+	 * The query that sorts project codes as the database sorts ordrelinjer.projekt, on literals only (no table read).
+	 * It returns one row per code with its position in $projects (column pos), sorted by the collation, then by bytes,
+	 * then by position.
+	 *
+	 * @param array<int, string> $projects Project codes, 0-based.
+	 * @param string $dbType $db_type ('postgres', 'mysql' or 'mysqli').
+	 * @param string $collation PostgreSQL: the column's collation (information_schema), '' for the database default.
+	 *                          Ignored on MySQL/MariaDB, where a literal has the connection's collation.
+	 * @return string The SQL.
+	 */
+	function salesPostingProjectOrderSql(array $projects, $dbType, $collation = '')
+	{
+		$parts = array();
+		foreach (array_values($projects) as $i => $project) {
+			$parts[] = "select '" . salesPostingSqlText($project) . "' as projekt, " . (int)$i . " as pos";
+		}
+		if ($dbType == 'mysql' || $dbType == 'mysqli') {
+			$order = "projekt, cast(projekt as binary), pos";
+		} else {
+			$collate = preg_match('/^[A-Za-z0-9_.@-]+$/', (string)$collation) ? ' collate "' . $collation . '"' : '';
+			$order = "projekt$collate, projekt collate \"C\", pos";
+		}
+		return "select pos from (" . implode(" union all ", $parts) . ") p order by $order";
 	}
 }
 

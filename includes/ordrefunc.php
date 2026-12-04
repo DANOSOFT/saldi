@@ -212,6 +212,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 20): the open item's project list comes from the projects posted on the revenue and VAT rows, not from a second read of the lines.
 // 20261204 CL/MMR MB-80 (Codex round 21): the projects are read in the database's order again (no order by), so the open item's project list keeps its old form.
 // 20261204 CL/MMR MB-80 (Codex round 22): that order is only used for the open item's list; the posting and the VAT allocation use the same projects sorted, independent of the query plan.
+// 20261204 CL/MMR MB-80 (Codex round 23): forkontrolSortProjects() sorts them as the database sorts the project column (its collation), not by bytes.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2468,6 +2469,41 @@ function bogfor_indbetaling($id, $webservice) {
 	transaktion("commit");
 	return ('OK');
 }
+/**
+ * Sorts project codes as the database sorts ordrelinjer.projekt (its collation; byte order breaks ties between codes
+ * the collation finds equal), so the posting order does not depend on the query plan. Only the given codes are sorted
+ * (a query on literals, no table read), so they stay the ones read before writing.
+ *
+ * @param array<int, string> $projects Project codes, as read.
+ * @return array<int, string> The same codes sorted, 0-based.
+ */
+function forkontrolSortProjects(array $projects)
+{
+	global $db_type;
+
+	$projects = array_values($projects);
+	if (count($projects) < 2) {
+		return $projects;
+	}
+	$collation = '';
+	if ($db_type != 'mysql' && $db_type != 'mysqli') {
+		# PostgreSQL: the column's own collation when it has one (else the database default, as the literal has)
+		$qtxt = "select collation_name from information_schema.columns where table_schema = current_schema() ";
+		$qtxt .= "and table_name = 'ordrelinjer' and column_name = 'projekt'";
+		$collation = trim((string)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'collation_name', ''));
+	}
+	$sorted = array();
+	$q = db_select(salesPostingProjectOrderSql($projects, $db_type, $collation), __FILE__ . " linje " . __LINE__);
+	while ($r = db_fetch_array($q)) {
+		$sorted[] = $projects[(int)$r['pos']];
+	}
+	if (count($sorted) != count($projects)) {
+		# the query failed: keep a fixed order rather than the database's listing order
+		$sorted = $projects;
+		sort($sorted, SORT_STRING);
+	}
+	return $sorted;
+}
 ######################################################################################################################################
 /**
  * Pre-flight for bogfor_nu(): predicts the difference between the debtor posting and the revenue and VAT
@@ -2488,7 +2524,7 @@ function bogfor_indbetaling($id, $webservice) {
  *   difference: float,  Control debit minus credit in the base currency, rounded once to 2 decimals.
  *   sideDifference: float,  Control debit and credit each rounded to 2 decimals, then subtracted.
  *   rounding: float,    Posted debit minus credit in the base currency, 2 decimals.
- *   projects: array<int, string>,  The projects posted, 1-based, sorted (byte order), so the posting does not depend on the query plan.
+ *   projects: array<int, string>,  The projects posted, 1-based, sorted as the database sorts ordrelinjer.projekt (forkontrolSortProjects()).
  *   projectList: array<int, string>,  The same item-line projects in the order the database listed them, for the open item's list.
  *   postingLines: array,  salesPostingLoadGroups() for those projects; bogfor_nu() posts exactly these groups.
  *   vatAllocations: array<int, array<int, float>>|null,  salesPostingVatAllocations() for them, or null.
@@ -2517,15 +2553,14 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 	}
 	# One read of the item lines' projects. In the order the database lists them (no order by), as bogfor_nu() read
 	# them before MB-80, they give the open item's project list, which keeps its old form because payments are matched
-	# against it (Codex round 21). The posting itself (groups, VAT allocation and its øre tie-breaks) uses them sorted,
-	# so it does not depend on the query plan (Codex round 22).
+	# against it (Codex round 21). The posting itself (groups, VAT allocation and its øre tie-breaks) uses them sorted
+	# as the database sorts the project column, so it does not depend on the query plan (Codex rounds 22 and 23).
 	$projectList = array();
 	$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$projectList[] = trim($r['projekt']);
 	}
-	$sortedProjects = $projectList;
-	sort($sortedProjects, SORT_STRING);
+	$sortedProjects = forkontrolSortProjects($projectList);
 	$projekt = array();
 	foreach ($sortedProjects as $i => $project) {
 		$projekt[$i + 1] = $project;

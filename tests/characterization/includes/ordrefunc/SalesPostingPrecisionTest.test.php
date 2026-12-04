@@ -40,6 +40,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 20): the open item keeps the revenue and VAT rows' project when a line's project changes during the posting.
 // 20261204 CL/MMR MB-80 (Codex round 21): the open item's project list keeps its old form (database order, old joining) on a hashed and a sorted plan.
 // 20261204 CL/MMR MB-80 (Codex round 22): an EUR invoice's VAT øre goes to the same VAT account on a hashed and a sorted project read.
+// 20261204 CL/MMR MB-80 (Codex round 23): the projects are posted in the project column's collation order (Danish ICU, mixed case).
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1809,5 +1810,58 @@ final class SalesPostingPrecisionTest extends TestCase
             [self::REVENUE_ABROAD, '0.00', '0.42', 'PROJ-A'],
             [(string)self::VAT10, '0.00', '0.07', 'PROJ-A'],
         ], array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit'], (string)$r['projekt']], $rows));
+    }
+
+    /**
+     * Codex round 23: the projects are posted in the order the database sorts the project column, also when its
+     * collation differs from byte order. With ordrelinjer.projekt in Danish ICU collation ('a' before 'B'; bytes put
+     * 'B' first) the EUR fixture of round 22 with projects 'a' (1010/7680) and 'B' (1200/7700) gives the VAT øre to
+     * 7700 on 'B' on a hashed and a sorted plan, as SQL ordering did in round 21. A byte sort gave it to 7680.
+     */
+    #[DataProvider('projectListPlans')]
+    public function test_projects_are_posted_in_the_database_collation_order(string $planOptions, string $sessionSetting): void
+    {
+        $t = self::$tenant;
+        $collation = CharacterizationEnv::one($t, "SELECT collname FROM pg_collation WHERE collname = 'da-DK-x-icu'");
+        if (!$collation) {
+            self::markTestSkipped('needs the da-DK-x-icu collation (PostgreSQL with ICU)');
+        }
+        $lines = [
+            self::line(self::REVENUE, self::VAT25, 25, 0.024, 1, ['projekt' => 'a']),
+            self::line(self::REVENUE_ABROAD, self::VAT10, 10, 0.056, 1, ['projekt' => 'B']),
+        ];
+        $projects = ['', 'a', 'B'];
+        for ($n = 0; $n < 88; $n++) {
+            $lines[] = self::line(self::REVENUE_EXEMPT, 0, 0, 0, 1, ['momsfri' => 'on', 'projekt' => $projects[$n % 3]]);
+        }
+        $id = $this->createOrder('EUR', 'DO', $lines, 0.08, 0.01);
+        $this->deliver($id, 745);
+        CharacterizationEnv::rows($t, 'UPDATE ordrelinjer SET vare_id = 1 WHERE ordre_id = $1', [$id]);
+        $this->assertNotFalse(@pg_query($t, 'ALTER TABLE ordrelinjer ALTER COLUMN projekt TYPE text COLLATE "da-DK-x-icu"'), pg_last_error($t));
+        $saved = getenv('PGOPTIONS');
+        try {
+            pg_query($t, 'ANALYZE ordrelinjer');
+            putenv('PGOPTIONS=' . trim((string)$saved . ' ' . $planOptions));
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        } finally {
+            putenv($saved === false ? 'PGOPTIONS' : 'PGOPTIONS=' . $saved);
+            $this->assertNotFalse(@pg_query($t, 'ALTER TABLE ordrelinjer ALTER COLUMN projekt TYPE text COLLATE "default"'), pg_last_error($t));
+        }
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $rows = CharacterizationEnv::rows(
+            $t,
+            "SELECT kontonr, to_char(debet, 'FM999999990.00') AS debet, to_char(kredit, 'FM999999990.00') AS kredit, projekt, moms
+             FROM transaktioner WHERE ordre_id = $1 ORDER BY id",
+            [$id]
+        );
+        $this->assertSame([
+            [self::DEBTOR, '0.67', '0.00', ''],
+            [self::REVENUE, '0.00', '0.18', 'a'],
+            [self::REVENUE_ABROAD, '0.00', '0.42', 'B'],
+            [(string)self::VAT10, '0.00', '0.07', 'B'],
+        ], array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit'], (string)$r['projekt']], $rows));
+        $this->assertEqualsWithDelta(0.0, (float)$rows[1]['moms'], 0.001, 'no VAT on the 1010 row');
+        $this->assertEqualsWithDelta(-0.07, (float)$rows[2]['moms'], 0.001, 'the VAT is on the 1200 row');
     }
 }
