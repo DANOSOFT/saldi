@@ -26,6 +26,7 @@
 //                 Ret filnavn and Slet for the voucher pool as named handlers.
 //                 Pool names (spaces, æøå, extension, image to pdf) are settled by named handlers before the page is drawn, the .desc follows a renamed file, and a taken name is never overwritten.
 //                 A voucher and its .desc are renamed as a pair or not at all, and an image is only replaced by a finished, valid pdf.
+//                 A file never takes a name whose .desc another file has, and a converted pdf must be complete (bilagPdfIsComplete()).
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -121,6 +122,7 @@ function bilagPermissionKey(array $get, array $post) {
  *
  * Both new names are checked before anything moves: a new name that is not a bare name, or that another file already
  * has (the file's or its .desc's), leaves both as they are, so nothing is overwritten and the pair is never split.
+ * The new .desc name is checked even when the file has no .desc, so a file never takes over another file's .desc.
  * If the .desc cannot be moved after the file was, the file is moved back.
  *
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
@@ -135,7 +137,7 @@ function bilagPoolMove($poolDir, $name, $newName) {
 	$desc = pathinfo($name, PATHINFO_FILENAME) . '.desc';
 	$newDesc = pathinfo($newName, PATHINFO_FILENAME) . '.desc';
 	$moveDesc = ($desc !== $newDesc && $desc !== $name && bilagFileInFolder($poolDir, $desc) !== '');
-	if ($moveDesc && (bilagFileName($newDesc) === '' || file_exists("$poolDir/$newDesc"))) return $name;
+	if ($desc !== $newDesc && (bilagFileName($newDesc) === '' || file_exists("$poolDir/$newDesc"))) return $name;
 	if (!rename("$poolDir/$name", "$poolDir/$newName")) return $name;
 	if ($moveDesc && !rename("$poolDir/$desc", "$poolDir/$newDesc")) {
 		rename("$poolDir/$newName", "$poolDir/$name");
@@ -259,7 +261,7 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 	$pdfName = pathinfo($name, PATHINFO_FILENAME) . '.pdf';
 	if (file_exists("$poolDir/$pdfName")) return $name;
 	// The tools work on temporary files (names starting with a dot are never shown). The image stays untouched until a
-	// finished pdf is in place: both tools must end with status 0 and the result must start like a pdf.
+	// finished pdf is in place: both tools must end with status 0 and the result must be a complete pdf.
 	$work = "$poolDir/.bilagconvert_" . bin2hex(random_bytes(6));
 	$source = "$work.$ext";
 	$target = "$work.pdf";
@@ -269,8 +271,7 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 		$resized = ($size <= 500000) || bilagRunProgram(array("$execPath/mogrify", '-resize', round(50000000 / $size) . '%', $source)) === 0;
 		if ($resized && bilagRunProgram(array("$execPath/convert", $source, $target)) === 0) {
 			clearstatcache();
-			$head = is_file($target) ? (string) file_get_contents($target, false, null, 0, 5) : '';
-			$converted = ($head === '%PDF-' && filesize($target) > 10 && !file_exists("$poolDir/$pdfName") && rename($target, "$poolDir/$pdfName"));
+			$converted = (bilagPdfIsComplete($target) && !file_exists("$poolDir/$pdfName") && rename($target, "$poolDir/$pdfName"));
 		}
 	}
 	foreach (array($source, $target) as $tmp) {
@@ -279,6 +280,29 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 	if (!$converted) return $name;
 	unlink("$poolDir/$name");
 	return $pdfName;
+}
+
+/**
+ * Whether a file is a complete pdf with at least one page: it starts with %PDF-, ends with startxref <offset> %%EOF,
+ * the offset points inside the file at a cross-reference table or stream, and a page object is there.
+ *
+ * A converter that stops half way leaves a file that fails at least the trailer test, so it is never taken for the
+ * finished document.
+ *
+ * @param string $path The file.
+ * @return bool True when all of the above hold.
+ */
+function bilagPdfIsComplete($path) {
+	if (!is_file($path)) return false;
+	$size = filesize($path);
+	if ($size < 64) return false;
+	$data = (string) file_get_contents($path);
+	if (strncmp($data, '%PDF-', 5) !== 0) return false;
+	if (!preg_match('/startxref\s+(\d+)\s+%%EOF\s*$/', substr($data, -1024), $m)) return false;
+	$offset = (int) $m[1];
+	if ($offset <= 0 || $offset >= $size) return false;
+	if (!preg_match('/^\s*(xref\b|\d+\s+\d+\s+obj\b)/', substr($data, $offset, 64))) return false;
+	return preg_match('#/Type\s*/Page(?![A-Za-z])#', $data) === 1;
 }
 
 /**

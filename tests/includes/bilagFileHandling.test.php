@@ -131,15 +131,18 @@ namespace {
 				mkdir($this->root . '/' . $dir, 0777, true);
 			}
 			file_put_contents($this->root . '/outside/keep.txt', 'not part of any pool');
-			// Fake mogrify/convert: write their arguments (one per line) next to themselves. convert writes a pdf and
-			// ends with 0 when the file "convert-works" is there, writes part of a pdf and ends with 1 when
+			// Fake mogrify/convert: write their arguments (one per line) next to themselves. convert copies a complete
+			// one-page pdf (bin/valid.pdf) and ends with 0 when the file "convert-works" is there, writes the first half
+			// of it and ends with 0 when "convert-truncated" is there, writes part of a pdf and ends with 1 when
 			// "convert-partial" is there, and otherwise writes nothing and ends with 1. mogrify ends with 1 when
 			// "mogrify-fails" is there.
 			mkdir($this->root . '/bin');
+			file_put_contents($this->root . '/bin/valid.pdf', self::onePagePdf());
 			foreach (array('mogrify', 'convert') as $tool) {
 				$script = "#!/bin/sh\ndir=\$(dirname \"\$0\")\nfor a in \"\$@\"; do printf '%s\\n' \"\$a\"; done >> \"\$dir/$tool.args\"\n";
 				if ($tool === 'convert') {
-					$script .= "if [ -f \"\$dir/convert-works\" ]; then printf '%%PDF-1.4 converted image\\n' > \"\$2\"; exit 0; fi\n";
+					$script .= "if [ -f \"\$dir/convert-works\" ]; then cat \"\$dir/valid.pdf\" > \"\$2\"; exit 0; fi\n";
+					$script .= "if [ -f \"\$dir/convert-truncated\" ]; then head -c 200 \"\$dir/valid.pdf\" > \"\$2\"; exit 0; fi\n";
 					$script .= "if [ -f \"\$dir/convert-partial\" ]; then printf '%%PDF-1.4 partial output' > \"\$2\"; fi\nexit 1\n";
 				} else {
 					$script .= "[ -f \"\$dir/mogrify-fails\" ] && exit 1\nexit 0\n";
@@ -218,6 +221,28 @@ namespace {
 			$field = preg_match('/name="puljefil" value="([^"]*)"/', $output, $m) ? html_entity_decode($m[1], ENT_QUOTES) : '(none)';
 			$action = preg_match('/action="bilag\.php\?funktion=gennemse&puljefil=([^"]*)"/', $output, $m) ? rawurldecode($m[1]) : '(none)';
 			return array('field' => $field, 'action' => $action);
+		}
+
+		/** A small complete pdf with one page, with a correct cross-reference table. */
+		private static function onePagePdf(): string
+		{
+			$objects = array(
+				'<< /Type /Catalog /Pages 2 0 R >>',
+				'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+				'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>',
+			);
+			$pdf = "%PDF-1.4\n";
+			$offsets = array();
+			foreach ($objects as $i => $object) {
+				$offsets[] = strlen($pdf);
+				$pdf .= ($i + 1) . " 0 obj\n$object\nendobj\n";
+			}
+			$xref = strlen($pdf);
+			$pdf .= "xref\n0 " . (count($objects) + 1) . "\n0000000000 65535 f \n";
+			foreach ($offsets as $offset) {
+				$pdf .= sprintf("%010d 00000 n \n", $offset);
+			}
+			return $pdf . "trailer\n<< /Size " . (count($objects) + 1) . " /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n";
 		}
 
 		/** @return string[] The pool's entries, dot files included, in name order. */
@@ -342,6 +367,7 @@ namespace {
 		{
 			return array(
 				'convert writes part of a pdf and ends with 1' => array('convert-partial', 1000),
+				'convert ends with 0 but the pdf is cut off' => array('convert-truncated', 1000),
 				'convert writes nothing' => array('', 1000),
 				'mogrify ends with 1 on a large image' => array('mogrify-fails', 600000),
 			);
@@ -385,6 +411,52 @@ namespace {
 			$this->browse($selection['action']);
 			$this->assertSame(array('invoice_scan.desc'), $this->poolFiles());
 			$this->assertSame("bilag: unrelated\n", file_get_contents($this->pool('invoice_scan.desc')));
+		}
+
+		public function testAFileWithoutDescNeverTakesAnotherFilesDesc(): void
+		{
+			file_put_contents($this->pool('invoice scan.pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('invoice_scan.desc'), "bilag: unrelated\n");
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4');
+			file_put_contents($this->pool('andet.desc'), "bilag: unrelated too\n");
+			$output = $this->browse('invoice scan.pdf');
+			$this->assertSame(array('andet.desc', 'faktura_1.pdf', 'invoice scan.pdf', 'invoice_scan.desc'), $this->poolFiles());
+			$selection = $this->formSelection($output);
+			$this->assertSame(array('field' => 'invoice scan.pdf', 'action' => 'invoice scan.pdf'), $selection);
+			$_POST = array('rename' => 'Ret filnavn', 'newFileName' => 'andet', 'puljefil' => 'faktura_1.pdf', 'csrf_token' => 'synthetic-token');
+			$this->browse('faktura_1.pdf');
+			$this->assertSame(array('andet.desc', 'faktura_1.pdf', 'invoice scan.pdf', 'invoice_scan.desc'), $this->poolFiles());
+			$_POST = array('unlink' => 'Slet', 'puljefil' => $selection['field'], 'csrf_token' => 'synthetic-token');
+			$this->browse($selection['action']);
+			$this->assertSame(array('andet.desc', 'faktura_1.pdf', 'invoice_scan.desc'), $this->poolFiles());
+			$this->assertSame("bilag: unrelated\n", file_get_contents($this->pool('invoice_scan.desc')));
+			$this->assertSame("bilag: unrelated too\n", file_get_contents($this->pool('andet.desc')));
+		}
+
+		public function testBilagPdfIsCompleteAcceptsOnlyAWholePdfWithAPage(): void
+		{
+			$this->assertTrue(function_exists('bilagPdfIsComplete'), 'includes/bilagFileFunc.php defines bilagPdfIsComplete()');
+			$pdf = self::onePagePdf();
+			$cases = array(
+				'complete' => array($pdf, true),
+				'cut off' => array(substr($pdf, 0, 200), false),
+				'header only' => array("%PDF-1.4\n" . str_repeat('x', 100), false),
+				'trailer points outside' => array(preg_replace('/startxref\n\d+/', "startxref\n999999", $pdf), false),
+				'no page' => array(str_replace('/Type /Page ', '/Type /Pagex ', $pdf), false),
+				'not a pdf' => array(str_replace('%PDF-', '%XYZ-', $pdf), false),
+			);
+			foreach ($cases as $label => $case) {
+				file_put_contents($this->root . '/check.pdf', $case[0]);
+				$this->assertSame($case[1], bilagPdfIsComplete($this->root . '/check.pdf'), $label);
+			}
+			$this->assertFalse(bilagPdfIsComplete($this->root . '/missing.pdf'));
+			// Cross-check with poppler's pdfinfo where it is installed: it reads the complete one and refuses the cut one.
+			if (is_executable('/usr/bin/pdfinfo')) {
+				file_put_contents($this->root . '/check.pdf', $pdf);
+				$this->assertSame(0, bilagRunProgram(array('/usr/bin/pdfinfo', $this->root . '/check.pdf')));
+				file_put_contents($this->root . '/check.pdf', substr($pdf, 0, 200));
+				$this->assertNotSame(0, bilagRunProgram(array('/usr/bin/pdfinfo', $this->root . '/check.pdf')));
+			}
 		}
 
 		public function testRetFilnavnLeavesThePairWhenTheNewDescNameIsTaken(): void
