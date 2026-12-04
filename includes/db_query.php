@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-11-30--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-04--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -93,6 +93,8 @@
 // 20261130 CDX/NTR Use MySQLi for database creation and existence checks with the legacy mysql driver setting.
 // 20261130 CDX/NTR Route the remaining legacy mysql helpers through MySQLi and preserve scalar field metadata.
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
+// 20261204 CL/MMR SST-996 db_modify(): a failed write on $db_type 'mysql' reads its error with mysqli_error(), as 'mysqli' does.
+//                 It called pg_last_error() on the mysqli connection, which threw a TypeError instead of logging the failure.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -460,7 +462,7 @@ if (!function_exists('db_modify')) {
 		}
 		if (!$db_query) { #20190704
 			#if ($db_type=="mysql")       $errtxt = mysql_error($connection);
-			if ($db_type=="mysqli") $errtxt = mysqli_error($use_connection); #20190704
+			if ($db_type=="mysql" || $db_type=="mysqli") $errtxt = mysqli_error($use_connection); #20261204 SST-996 'mysql' is a mysqli connection too; pg_last_error() threw a TypeError here
 			else $errtxt=pg_last_error($use_connection);
 			db_log_append("$temp/.ht_modify.log", [
 				"-- ".$brugernavn." ".date("Y-m-d H:i:s").": ".$spor."\n",

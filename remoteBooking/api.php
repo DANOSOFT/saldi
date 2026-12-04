@@ -39,6 +39,8 @@
 //                 PHP warnings from a failed DELETE or COMMIT no longer come in front of updateBooking's JSON answer.
 // 20261204 CL/MMR SST-996 (review): rejectBooking() stops at the first failed DELETE.
 //                 A failed delete is reported once, not again for each later delete in the aborted transaction.
+// 20261204 CL/MMR SST-996 (review): rejectBooking() switches off mysqli's strict error reporting while it runs.
+//                 On MySQL/MariaDB a failed query is then logged, mailed and rolled back as on PostgreSQL, instead of throwing.
 //
 
 
@@ -305,7 +307,21 @@ function rejectBooking($bookingId) {
     ob_start(function () {
         return json_encode(["status" => "error", "message" => "The booking could not be deleted"]);
     });
-    $deleted = rejectBookingTransaction($bookingId);
+    // mysqli's strict reporting (the PHP 8.1+ default) makes a failed query throw instead of returning false. Then
+    // db_modify() could not log, mail or flag the failure, and the rollback below it would not run. It is switched off
+    // for the rejection only and restored afterwards, so a MySQL/MariaDB failure takes the same path as on PostgreSQL.
+    $mysqliDriver = class_exists('mysqli_driver') ? new mysqli_driver() : null;
+    $previousReportMode = $mysqliDriver ? $mysqliDriver->report_mode : null;
+    if ($mysqliDriver) {
+        mysqli_report(MYSQLI_REPORT_OFF);
+    }
+    try {
+        $deleted = rejectBookingTransaction($bookingId);
+    } finally {
+        if ($mysqliDriver) {
+            mysqli_report($previousReportMode);
+        }
+    }
     ob_end_clean();
     http_response_code($previousCode ?: 200);
     return $deleted;
