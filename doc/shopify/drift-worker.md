@@ -8,8 +8,9 @@ minute per tenant claims and runs them (`tools/shopify_worker.php`, WP02, SD-737
 1. Returns jobs whose lease expired (a crashed pass) to the queue.
 2. Inserts the due scheduled slots: price window, counterpart scan and the stock check every 15
    minutes, webhook health hourly, overview at 07:00 and purge at 07:15 Copenhagen time. Only for
-   shops whose flow is enabled, and only for job types that have a handler. A stock check still
-   queued or running when its next slot comes gets no second one beside it; that slot is skipped.
+   shops whose flow is enabled, and only for job types that have a handler. While a stock check is
+   still queued or running, no second one is added beside it; the next pass inside the current
+   15-minute slot adds it once the first has ended.
 3. Runs the producers: webhook event promotion (ORDERS_PAID first), then the stock-dirty drain.
 4. Claims jobs by priority (lower first) until 50 seconds are spent.
 
@@ -57,8 +58,9 @@ those. The rows to look at:
 Shopify's levels, compares them with what the push would send, and on a difference forgets the
 pair's acknowledgement and marks the item, so the normal push corrects it. It never writes to
 Shopify itself and never changes Saldi. Its report is one row, `kind` `stock`, `ref` `reconcile`:
-the pairs it found differing, or that its read ended without a file, resolved by the next clean
-check. If Shopify refuses to start the bulk read because the app's other bulk reads fill its
+the pairs it found differing, or that its read ended without a file. A clean check resolves it
+once the last finding is more than an hour old, so a drift that keeps coming back stays one row
+and alarms at most hourly. If Shopify refuses to start the bulk read because the app's other bulk reads fill its
 limit, the check is skipped until the next slot. Any other refusal, such as an app without bulk
 operations access, is that same row (its occurrences count up, the alarm at most hourly), and the
 job ends done instead of being retried.

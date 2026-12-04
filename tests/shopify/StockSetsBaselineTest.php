@@ -13,6 +13,7 @@
 // 20261124 CL/LH SD-868: the nightly read compares what the push would show, so committed stock needs no deferral. A set drawn for an unshipped order is held once.
 // 20261204 CL/LH SD-732: the stock check every 15 minutes gets no second job beside a queued or running one.
 //                A busy bulk limit skips quietly, a shop without bulk access is one warning row and a done job.
+//                A drift that comes back within the hour stays on its row, with one alarm.
 
 declare(strict_types=1);
 
@@ -699,8 +700,9 @@ final class StockSetsBaselineTest extends TestCase
         $this->assertSame(5, $push['levels']['hml']['SD757-A']['Ballerup']);
         $this->assertCount(1, self::calls($push, 'stockSet')[0]['variables']['input']['quantities'], 'only the pair that drifted');
 
+        $this->sql("UPDATE shopify_errors SET last_at = now() - interval '61 minutes' WHERE ref = 'reconcile'");
         $this->reconcile();
-        $this->assertEmpty(array_filter($this->errors(), fn(string $e): bool => str_starts_with($e, 'reconcile:')), 'a clean check resolves the report');
+        $this->assertEmpty(array_filter($this->errors(), fn(string $e): bool => str_starts_with($e, 'reconcile:')), 'a clean check an hour on resolves the report');
     }
 
     public function test_the_reconcile_resumes_from_the_byte_offset_after_a_yield(): void
@@ -879,8 +881,24 @@ final class StockSetsBaselineTest extends TestCase
         $this->assertSame(['reconcile', 'warning', '2'], [$rows[0]['ref'], $rows[0]['severity'], $rows[0]['occurrences']]);
         $this->assertStringContainsString('could not start its bulk read: graphql_errors Access denied for bulkOperationRunQuery field.', $rows[0]['message']);
 
+        $this->sql("UPDATE shopify_errors SET last_at = now() - interval '61 minutes' WHERE ref = 'reconcile'");
         $this->reconcile();
-        $this->assertSame([], $this->sql("SELECT 1 FROM shopify_errors WHERE resolved_at IS NULL AND ref = 'reconcile'"), 'a clean check resolves it');
+        $this->assertSame([], $this->sql("SELECT 1 FROM shopify_errors WHERE resolved_at IS NULL AND ref = 'reconcile'"), 'a clean check an hour on resolves it');
+    }
+
+    public function test_a_drift_that_comes_back_within_the_hour_stays_one_row_with_one_alarm(): void
+    {
+        $id = $this->inStep('A', [1 => 5]);
+        foreach ([9, 8] as $overwrite) {
+            // another system overwrites the level, the check finds it, the push corrects it, and the next check is clean
+            $this->assertNoException($this->steps(['level', 'hml', $id, 1, $overwrite]));
+            $this->assertSame(1, $this->reconcile()['drifted']);
+            $this->assertNoException($this->steps(['push', 'hml']));
+            $this->assertSame(0, $this->reconcile()['drifted']);
+        }
+        $rows = $this->sql("SELECT occurrences, resolved_at IS NULL AS open FROM shopify_errors WHERE ref = 'reconcile'");
+        $this->assertSame([['occurrences' => '2', 'open' => 't']], $rows, 'the clean check in between keeps the row open');
+        $this->assertCount(1, $this->sql("SELECT 1 FROM shopify_jobs WHERE type = 'mail.alert' AND payload->>'subject' LIKE '%: stock reconcile'"), 'one alarm, not one per drift');
     }
 
     // ---- remap ---------------------------------------------------------------------------------
