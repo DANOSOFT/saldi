@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,8 @@
 // 20261120 CL/MMR SST-996 (review): the booking is read with FOR UPDATE inside the transaction, so an order attached at the same moment is not left behind.
 // 20261120 CL/MMR SST-996 (review): the whole rejection (BEGIN to COMMIT) runs inside the output buffer.
 //                 PHP warnings from a failed DELETE or COMMIT no longer come in front of updateBooking's JSON answer.
+// 20261204 CL/MMR SST-996 (review): rejectBooking() stops at the first failed DELETE.
+//                 A failed delete is reported once, not again for each later delete in the aborted transaction.
 //
 
 
@@ -333,11 +335,17 @@ function rejectBookingTransaction($bookingId) {
     $orderId = $res ? (int)$res["order_id"] : 0;
     $prevWebservice = $webservice;
     $webservice = 1; // a failed db_modify() sets $db_modify_fejl and returns, instead of exiting, so it can be rolled back (SD-595)
+    // Each DELETE runs only while the earlier ones succeeded: after a failed one the transaction is aborted anyway, and
+    // running the rest would only log and mail the same failure again ("current transaction is aborted").
     if ($orderId > 0) { // a booking without an order never touches order id 0 or lines with ordre_id 0
         db_modify("DELETE FROM ordrelinjer WHERE ordre_id = $orderId", __FILE__ . " linje " . __LINE__);
-        db_modify("DELETE FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__);
+        if (!$db_modify_fejl) {
+            db_modify("DELETE FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__);
+        }
     }
-    db_modify("DELETE FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
+    if (!$db_modify_fejl) {
+        db_modify("DELETE FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
+    }
     $webservice = $prevWebservice;
     if ($db_modify_fejl) {
         transaktion('rollback');
