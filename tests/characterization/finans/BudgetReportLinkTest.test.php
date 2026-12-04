@@ -15,6 +15,8 @@
 // 20261203 CL/MMR SD-838: created.
 // 20261203 CL/MMR SD-838 Codex round 1: no PHP diagnostics from the touched pages.
 //                 The side-menu Budget link is one anchor, with no button inside it.
+// 20261204 CL/MMR SD-838 Review on PR #1266: the full-year budget sum for calendar, July-June, April-March and February-January fiscal years.
+//                 Periods inside a fiscal year across two calendar years sum their own fiscal months.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -152,7 +154,7 @@ final class BudgetReportLinkTest extends CharacterizationTestCase
     }
 
     /**
-     * A result account and the budget for two months of the fiscal year.
+     * A result account and its budget for the given months of the fiscal year.
      *
      * @param array<int, int> $amounts month number in the fiscal year (1 = its first month) => amount
      * @return int the account
@@ -212,33 +214,117 @@ final class BudgetReportLinkTest extends CharacterizationTestCase
         ], $button['fields']);
     }
 
-    public function test_the_button_opens_resultat_budget_with_the_whole_years_budget(): void
+    /**
+     * Twelve months of budget on one result account. Fiscal month N holds N × 100 kr., so a sum shows exactly
+     * which months the report counted (all twelve give 7.800,00).
+     *
+     * @return int the account
+     */
+    private function budgetEveryMonth(): int
     {
-        $this->setFiscalYear(1, 2026, 12, 2026);
-        $kontonr = $this->budget([1 => 1000, 6 => 200, 12 => 500]);
+        $amounts = [];
+        for ($md = 1; $md <= 12; $md++) {
+            $amounts[$md] = 100 * $md;
+        }
+        return $this->budget($amounts);
+    }
+
+    /**
+     * The Budget column, as the report prints it, for fiscal months $mds when month N holds N × 100 kr.
+     *
+     * @param list<int> $mds
+     */
+    private static function budgetSum(array $mds): string
+    {
+        return number_format(100 * array_sum($mds), 2, ',', '.');
+    }
+
+    /**
+     * Fiscal years the button must report in full: start month, start year, end month, end year, the period the
+     * button posts (maaned_fra, maaned_til) and the period the report heading shows.
+     *
+     * @return array<string, array{0: int, 1: int, 2: int, 3: int, 4: string, 5: string, 6: string}>
+     */
+    public static function fiscalYears(): array
+    {
+        return [
+            // Right on master too: regression cover.
+            'calendar year' => [1, 2026, 12, 2026, '2026|1', '2026|12', '01/1 2026 - 31/12 2026'],
+            'July-June' => [7, 2025, 6, 2026, '2025|7', '2026|6', '01/7 2025 - 30/6 2026'],
+            // Master counted fiscal months 1-6 and 1-2 here (Loe4g's review on PR #1266).
+            'April-March' => [4, 2025, 3, 2026, '2025|4', '2026|3', '01/4 2025 - 31/3 2026'],
+            'February-January' => [2, 2025, 1, 2026, '2025|2', '2026|1', '01/2 2025 - 31/1 2026'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('fiscalYears')]
+    public function test_the_button_opens_resultat_budget_with_the_whole_years_budget(
+        int $startMonth,
+        int $startYear,
+        int $endMonth,
+        int $endYear,
+        string $fra,
+        string $til,
+        string $period
+    ): void {
+        $this->setFiscalYear($startMonth, $startYear, $endMonth, $endYear);
+        $kontonr = $this->budgetEveryMonth();
 
         $button = $this->reportButton($this->page('budget.php'));
+        $this->assertSame($fra, $button['fields']['maaned_fra']);
+        $this->assertSame($til, $button['fields']['maaned_til']);
         $report = $this->page('rapport.php', $button['fields']);
 
         $this->assertStringNotContainsString('<select name=rapportart>', $report, 'the report front page came up instead of the report');
         $this->assertStringContainsString('<big><big>Resultat/budget</big></big>', $report);
-        $this->assertStringContainsString('Regnskabs&aring;r: ' . self::SESSION_YEAR . '. : 01/1 2026 - 31/12 2026', $report);
-        $this->assertSame('1.700,00', $this->reportRow($report, $kontonr)[3], 'the Budget column holds the budget of all twelve months');
+        $this->assertStringContainsString('Regnskabs&aring;r: ' . self::SESSION_YEAR . '. : ' . $period, $report);
+        $this->assertSame(self::budgetSum(range(1, 12)), $this->reportRow($report, $kontonr)[3], 'the Budget column holds all twelve fiscal months');
     }
 
-    public function test_a_staggered_fiscal_year_opens_from_its_first_to_its_last_month(): void
+    /**
+     * Periods chosen on the report front page inside a fiscal year across two calendar years: the fiscal year, the
+     * period (maaned_fra, maaned_til) and the fiscal months whose budget it covers.
+     *
+     * @return array<string, array{0: int, 1: int, 2: int, 3: int, 4: string, 5: string, 6: list<int>}>
+     */
+    public static function periodsInsideTheYear(): array
     {
-        $this->setFiscalYear(7, 2025, 6, 2026);
-        $kontonr = $this->budget([1 => 1000, 12 => 500]); // July 2025 and June 2026
+        return [
+            // Right on master too: regression cover.
+            'July-June, January-March of the second year' => [7, 2025, 6, 2026, '2026|1', '2026|3', [7, 8, 9]],
+            // Master counted fiscal months 4-6 here, and none for October-March.
+            'April-March, January-March of the second year' => [4, 2025, 3, 2026, '2026|1', '2026|3', [10, 11, 12]],
+            'April-March, October-March' => [4, 2025, 3, 2026, '2025|10', '2026|3', [7, 8, 9, 10, 11, 12]],
+        ];
+    }
 
-        $button = $this->reportButton($this->page('budget.php'));
-        $this->assertSame('2025|7', $button['fields']['maaned_fra']);
-        $this->assertSame('2026|6', $button['fields']['maaned_til']);
+    /**
+     * @param list<int> $mds
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('periodsInsideTheYear')]
+    public function test_a_period_inside_the_fiscal_year_sums_its_own_fiscal_months(
+        int $startMonth,
+        int $startYear,
+        int $endMonth,
+        int $endYear,
+        string $fra,
+        string $til,
+        array $mds
+    ): void {
+        $this->setFiscalYear($startMonth, $startYear, $endMonth, $endYear);
+        $kontonr = $this->budgetEveryMonth();
+        // The Rapporter front page posts the same fields as the button, with the period the user picked.
+        $fields = $this->reportButton($this->page('budget.php'))['fields'];
+        $fields['maaned_fra'] = $fra;
+        $fields['maaned_til'] = $til;
 
-        $report = $this->page('rapport.php', $button['fields']);
+        $report = $this->page('rapport.php', $fields);
 
-        $this->assertStringContainsString('Regnskabs&aring;r: ' . self::SESSION_YEAR . '. : 01/7 2025 - 30/6 2026', $report);
-        $this->assertSame('1.500,00', $this->reportRow($report, $kontonr)[3], 'the Budget column holds the first and the last month');
+        $this->assertSame(
+            self::budgetSum($mds),
+            $this->reportRow($report, $kontonr)[3],
+            'the Budget column holds fiscal months ' . implode(', ', $mds)
+        );
     }
 
     /** @return array<string, array{0: string}> */

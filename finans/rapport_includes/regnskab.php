@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/rapport_includes/regnskab.php--ver 5.1.1 ----2026-12-03--------------
+// --- finans/rapport_includes/regnskab.php--ver 5.1.1 ----2026-12-04--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,8 @@
 // 20261103 LOE SST-936 Cast or escape the department, employee and project filters before they reach the query.
 //              The department-name lookup is cast as well.
 // 20261203 CL/MMR SD-838 Resultat/budget has a «Budget» button to the budget page (Finans → Regnskab → Budget).
+// 20261204 CL/MMR SD-838 The Budget column of Resultat/budget sums the right fiscal months for every fiscal year.
+//                 Before, months were left out unless the fiscal year lay within one calendar year or ran July-June (April-March counted six).
 
 function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_fra, $dato_til, $konto_fra, $konto_til, $rapportart, $ansat_fra, $ansat_til, $afd, $projekt_fra, $projekt_til, $simulering, $lagerbev) {
 	print "<!--Function regnskab start-->\n";
@@ -162,22 +164,11 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 	$regnaarstart = $startaar . "-" . $startmaaned . "-" . '01';
 
 	if ($rapportart == 'budget') {
-		if ($startaar == $slutaar) {
-			$startmd = $maaned_fra - $startmaaned + 1;
-			$slutmd = $maaned_til - $startmaaned + 1;
-		} elseif ($aar_fra == $aar_til && $aar_til == $startaar) {
-			$startmd  = $maaned_fra - $startmaaned + 1;
-			$slutmd = $maaned_til - $startmaaned +1;
-		}	elseif ($aar_fra == $aar_til && $aar_til == $slutaar) {
-			$startmd  = $startmaaned + $maaned_fra -1;
-			$slutmd = $slutmaaned + $maaned_til;
-		} elseif ($aar_fra != $aar_til && $aar_fra == $startaar) {
-			$startmd  = $maaned_fra - $startmaaned + 1;
-			$slutmd = $slutmaaned + $maaned_til;
-		} elseif ($aar_fra != $aar_til && $aar_fra == $slutaar) {
-			$startmd  = $startmaaned + $maaned_fra -1;
-			$slutmd = $maaned_til - $startmaaned +1;
-		}
+		// budget.md numbers the months of the fiscal year 1..N from its first month (finans/budget.php), so a month's
+		// number is its distance in months from the start of the fiscal year, plus one. This replaces a chain of five
+		// cases that was only right for fiscal years within one calendar year and for July-June (SD-838, found by Loe4g).
+		$startmd = ((int)$aar_fra - $startaar) * 12 + (int)$maaned_fra - $startmaaned + 1;
+		$slutmd = ((int)$aar_til - $startaar) * 12 + (int)$maaned_til - $startmaaned + 1;
 	}
 
 	if (strlen($startmaaned) == 1) {
