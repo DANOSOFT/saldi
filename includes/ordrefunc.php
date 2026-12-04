@@ -218,6 +218,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 27): the difference account must be whole digits; the difference row's and the revenue row's values are cast or escaped.
 // 20261204 CL/MMR MB-80 (Codex round 28): every account number the posting reads from the settings (VK box3, OreDif box2, $difkto, a VAT group's account) goes through forkontrolPlainAccount(): whole digits, else missing.
 // 20261204 CL/MMR MB-80 (Codex round 29): at most 15 digits (kontonr numeric(15,0)); MB-80's checks run before the report_number column check; the VAT row's values are cast or escaped.
+// 20261204 CL/MMR MB-80 (Codex round 30): the VAT row posts the account checked before writing (a stored negative account too); VAT account 1 is refused before writing.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2748,6 +2749,11 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 					}
 					$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'] = $postingControl['foundVatAccounts'][$account];
 				}
+				# the posting stops at VAT account 1 (master's guard, after its first rows); refused here, before writing
+				# (Codex round 30)
+				if ((int)$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'] == 1) {
+					return "Kontroller moms & momsopsætning: momskonto 1 kan ikke bruges (ordre $id)";
+				}
 				# MB-80 (CodeRabbit): a VAT account stored on the line (possibly in an earlier year) must be in this year's
 				# kontoplan; an account found from the revenue account's VAT code is used as before (findAccountVat())
 				if ($storedVatAccount && !isset($checkedVatAccounts[$storedVatAccount])) {
@@ -3491,7 +3497,9 @@ function bogfor_nu($id, $kilde) {
 						$k_posted += $kredit;
 						# MB-80 (Codex round 29): the VAT row of the MB-80 block passes every value as a number or quoted text,
 						# as the revenue row (projekt is escaped where it is set)
-						$rowAccount = forkontrolPlainAccount($vat_account[$y]);
+						# the account forkontrolVatAccounts() checked before writing: a stored line account (an integer, possibly
+						# negative, in this year's kontoplan) or a plain account number found from the VAT code (Codex round 30)
+						$rowAccount = (int)$vat_account[$y];
 						$rowFaktura = is_numeric($id) ? salesPostingSqlText($fakturanr) : '0';
 						$rowOrder = is_numeric($id) ? (int)$id : 0;
 						$qtxt = "insert into transaktioner ";
@@ -3501,8 +3509,9 @@ function bogfor_nu($id, $kilde) {
 						$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','$rowAccount',";
 						$qtxt .= "'$rowFaktura','" . (float)$debet . "','" . (float)$kredit . "','0','" . (int)$afd . "','" . salesPostingSqlText($logdate) . "',";
 						$qtxt .= "'" . salesPostingSqlText($logtime) . "','$projekt[$p]','" . (int)$ansat . "','$rowOrder','" . (int)$kasse . "',0)";
-						if ($vat_account[$y] == '1')
-							exit;
+						if ($rowAccount == 1) {
+							exit; # refused before writing by forkontrolVatAccounts() (MB-80); kept as master's last guard
+						}
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						$postedRows++;
 						$tmp = (float)$debet - (float)$kredit;

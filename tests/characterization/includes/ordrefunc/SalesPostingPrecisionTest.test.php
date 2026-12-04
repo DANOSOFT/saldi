@@ -43,6 +43,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 27): an øre account that is not whole digits counts as missing.
 // 20261204 CL/MMR MB-80 (Codex round 28): so do a currency difference account and a VAT group account that are not whole digits; refusals leave the account balances unchanged.
 // 20261204 CL/MMR MB-80 (Codex round 29): a VAT group account longer than 15 digits is refused before writing; a refusal comes before the report_number column is added.
+// 20261204 CL/MMR MB-80 (Codex round 30): a stored negative VAT account in the chart is posted; VAT account 1 is refused before writing.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1982,5 +1983,69 @@ final class SalesPostingPrecisionTest extends TestCase
                 pg_query($t, 'ALTER TABLE transaktioner ADD COLUMN report_number int default 0');
             }
         }
+    }
+
+    /**
+     * Codex round 30: a VAT account stored on the line that is in this year's kontoplan is posted as it is, a negative
+     * account number too. The EUR acceptance invoice with its line's VAT account -7681 (a status account in the chart)
+     * posts directly, without a caller transaction: OK, status 4, 6190 D 9312.43 / 1010 C 7449.93 / -7681 C 1862.50,
+     * balanced, and the account's balance moves by -1862.50. Before, the VAT row failed after the first rows.
+     */
+    public function test_stored_negative_vat_account_in_the_chart_is_posted(): void
+    {
+        $t = self::$tenant;
+        if (!CharacterizationEnv::one($t, 'SELECT id FROM kontoplan WHERE kontonr = -7681 AND regnskabsaar = $1', [self::$regnaar])) {
+            CharacterizationEnv::rows($t, "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, regnskabsaar, moms, saldo) VALUES (-7681, 'MB-80 moms (negativ)', 'S', $1, '', 0)", [self::$regnaar]);
+        }
+        $id = $this->createOrder('EUR', 'DO', [self::line(self::REVENUE, -7681, 25, 333.33, 3)], 999.99, 250.00);
+        $this->deliver($id, 745);
+        $before = $this->accountBalances();
+        $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame('4', $result['status']);
+        $this->assertSame(1, $result['openItems']);
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '9312.43', '0.00'],
+            [self::REVENUE, '0.00', '7449.93'],
+            ['-7681', '0.00', '1862.50']
+        ), $result['rows']);
+        $after = $this->accountBalances();
+        $this->assertEqualsWithDelta(-1862.50, (float)$after['-7681'] - (float)$before['-7681'], 0.001);
+    }
+
+    /**
+     * Codex round 30: VAT account 1 stopped the posting after its first rows (master's guard). It is refused before
+     * anything is written, as a VAT account stored on the line and as one found from the VAT code (S1's group on 1):
+     * status unchanged, no ledger row, open item or balance change.
+     *
+     * @return array<string, array{bool}> whether the line stores the account itself
+     */
+    public static function vatAccountOne(): array
+    {
+        return ['stored on the line' => [true], 'found from the VAT code' => [false]];
+    }
+
+    #[DataProvider('vatAccountOne')]
+    public function test_vat_account_one_is_refused_before_writing(bool $stored): void
+    {
+        $t = self::$tenant;
+        $group = CharacterizationEnv::one($t, "SELECT id, box1 FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1 ORDER BY id LIMIT 1", [self::$regnaar]);
+        $this->assertIsArray($group);
+        $id = $this->createOrder('EUR', 'DO', [self::line(self::REVENUE, $stored ? 1 : 0, 25, 333.33, 3)], 999.99, 250.00);
+        $this->deliver($id, 745);
+        if (!$stored) {
+            CharacterizationEnv::rows($t, "UPDATE grupper SET box1 = '1' WHERE id = $1", [$group['id']]);
+        }
+        $balances = $this->accountBalances();
+        try {
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+            $this->assertSame($balances, $this->accountBalances(), 'no account balance changed');
+        } finally {
+            CharacterizationEnv::rows($t, 'UPDATE grupper SET box1 = $2 WHERE id = $1', [$group['id'], $group['box1']]);
+        }
+        $this->assertSame("Kontroller moms & momsopsætning: momskonto 1 kan ikke bruges (ordre $id)", (string)$result['out']['bogfor']);
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
     }
 }
