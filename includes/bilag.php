@@ -44,6 +44,7 @@
 //                 Includes in the page head use __DIR__, and the if_isset() key lookups in the edited blocks use ifset().
 //                 Gennemse picks, renames, converts and copies the pool file as before, but in named handlers before the page is drawn (bilagPoolRenameSpaces(), bilagPoolSelect(), bilagPoolPrepare(), bilagPoolTempCopy()).
 //                 The posted pool and voucher fields are read once at the top ($posted) and passed to upload_bilag() and gennemse(); upload_bilag()'s journal update casts or escapes every value.
+//                 A new journal line from the pool gets intval() of the voucher number, so an empty or missing one is 0 as before.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -265,9 +266,9 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 				$tidspkt=date("U");
 				if ($kilde=="kassekladde") {
 					if (!$bilag_id) {
-						$bilag*=1;
-						db_modify("insert into kassekladde (bilag,beskrivelse,kladde_id) values ('$bilag','$tidspkt','$kilde_id')",__FILE__ . " linje " . __LINE__);
-						$r=db_fetch_array(db_select("select id from kassekladde where bilag='$bilag' and beskrivelse='$tidspkt' and kladde_id='$kilde_id'",__FILE__ . " linje " . __LINE__));
+						$bilag = intval($bilag); // an empty or missing voucher number is 0, as before
+						db_modify("insert into kassekladde (bilag,beskrivelse,kladde_id) values ('$bilag','$tidspkt','" . intval($kilde_id) . "')",__FILE__ . " linje " . __LINE__);
+						$r=db_fetch_array(db_select("select id from kassekladde where bilag='$bilag' and beskrivelse='$tidspkt' and kladde_id='" . intval($kilde_id) . "'",__FILE__ . " linje " . __LINE__));
 						$bilag_id=$r['id'];
 					}
 					$undermappe="kladde_$kilde_id";

@@ -545,6 +545,33 @@ namespace {
 			$this->assertStringContainsString("dokument='faktura_2.pdf' where id = '3'", $update);
 		}
 
+		/** @return array<string, array{array<string, string>}> */
+		public static function newLineVoucherNumbers(): array
+		{
+			return array('no voucher number field' => array(array()), 'empty voucher number' => array(array('bilag' => '')));
+		}
+
+		/**
+		 * Indsæt on a new journal line (bilag_id 0) without a voucher number inserts one line with voucher 0, as before.
+		 *
+		 * @param array<string, string> $field
+		 */
+		#[DataProvider('newLineVoucherNumbers')]
+		public function testIndsaetOnANewLineWithoutVoucherNumber(array $field): void
+		{
+			file_put_contents($this->pool('faktura_2.pdf'), '%PDF-1.4');
+			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'faktura_2.pdf', 'dato' => '04-12-2026', 'csrf_token' => 'synthetic-token') + $field;
+			$this->runPage(function () {
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 0, '', '', '', 'gennemse', 'documents', bilagPostedFields($_POST));
+			});
+			$inserts = array_values(preg_grep('/^insert into kassekladde/', State::$writes));
+			$this->assertCount(1, $inserts);
+			$this->assertStringContainsString("values ('0','", $inserts[0]);
+			$this->assertStringContainsString("','9')", $inserts[0]);
+			$this->assertStringContainsString("dokument='faktura_2.pdf' where id = '3'", (string) end(State::$writes));
+			$this->assertCount(1, glob($this->root . '/documents/' . self::DB . '/bilag/kladde_9/bilag_3_*') ?: array());
+		}
+
 		public function testIndsaetRefusesAPuljefilOutsideThePool(): void
 		{
 			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => '../../outside/keep.txt', 'csrf_token' => 'synthetic-token');
