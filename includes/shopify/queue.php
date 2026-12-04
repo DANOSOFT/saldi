@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/queue.php --- ver 5.1.1 --- 2026.11.23
+// --- includes/shopify/queue.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,7 @@
 // 20261112 CL/SS SD-804: store.recover, the hourly scan for posted sales that were never sent.
 // 20261113 CL/MJ SD-760: barrier.sweep, next to order.move.
 // 20261123 CL/MJ SD-865: locations.fetch, the shop's locations for the lager mapping.
+// 20261204 CL/LH SD-732: stock.reconcile (every 15 minutes now) after stock.activate and stock.baseline, so it never holds up go-live.
 
 require_once __DIR__ . '/db.php';
 
@@ -59,7 +60,7 @@ const SHOPIFY_QUEUE_PRIORITY = array(
 	'monitor.counterpart' => 40, 'webhook.health' => 40, 'locations.fetch' => 40,
 	'price.window' => 50,
 	'catalogue.upsert' => 60, 'catalogue.link' => 60, 'catalogue.seed' => 60,
-	'stock.reconcile' => 70, 'stock.baseline' => 70, 'store.recover' => 70, 'stock.activate' => 70,
+	'stock.baseline' => 70, 'store.recover' => 70, 'stock.activate' => 70, 'stock.reconcile' => 75,
 	'monitor.overview' => 80,
 	'runtime.purge' => 90,
 );
