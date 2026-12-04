@@ -1188,7 +1188,8 @@ function shopify_stock_reconcile(array $rt, array $job, float $deadline): array 
 		$startedAt = shopify_db_rows('SELECT now()::timestamp AS at')[0]['at'];
 		$res = shopify_bulk_start($shop, SHOPIFY_STOCK_BULK_LEVELS, $graphql);
 		if (!$res['ok'] && empty($res['retryable'])) {
-			if (array_intersect(array_column($res['user_errors'], 'code'), array('OPERATION_IN_PROGRESS', 'LIMIT_REACHED')) !== array()) {
+			$codes = array_column($res['user_errors'], 'code');
+			if ($codes !== array() && array_diff($codes, array('OPERATION_IN_PROGRESS', 'LIMIT_REACHED')) === array()) {
 				return array('outcome' => 'done', 'gate' => 'busy');
 			}
 			$why = trim((string)$res['error'] . ' ' . (string)($res['errors'][0]['message'] ?? $res['user_errors'][0]['message'] ?? ''));

@@ -59,7 +59,7 @@
 // 20261112 CL/SS SD-804: the store.export and store.recover handlers (a posted POS sale becomes a Shopify order).
 // 20261113 CL/MJ SD-760: the order.move and barrier.sweep handlers.
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
-// 20261204 CL/LH SD-732: comments say the stock check runs every 15 minutes, not nightly.
+// 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -450,7 +450,7 @@ function shopify_worker_cmd_set_app(array $opts): int {
 }
 
 /**
- * Queues a stock reconcile of --shop now, besides the 15-minute slot. The shop must publish stock. Prints the job.
+ * Queues a stock reconcile of --shop now, besides the 15-minute slot, unless one is already queued or running. The shop must publish stock. Prints the job.
  *
  * @param array<string, string> $opts
  */
@@ -463,7 +463,9 @@ function shopify_worker_cmd_reconcile(array $opts): int {
 		fwrite(STDERR, "reconcile: shop {$shop['shop_key']} doesn't publish stock yet\n");
 		return 2;
 	}
-	$job = shopify_queue_enqueue('stock.reconcile', (int)$shop['id'], "{$shop['shop_key']}:manual", array(), SHOPIFY_QUEUE_PRIORITY['stock.reconcile']);
+	$active = shopify_db_rows("SELECT id, state FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.reconcile' AND state IN ('queued', 'running') ORDER BY id LIMIT 1", array((int)$shop['id']));
+	$job = isset($active[0]) ? array('id' => (int)$active[0]['id'], 'created' => false, 'state' => (string)$active[0]['state'])
+		: shopify_queue_enqueue('stock.reconcile', (int)$shop['id'], "{$shop['shop_key']}:manual", array(), SHOPIFY_QUEUE_PRIORITY['stock.reconcile']);
 	echo json_encode(array('shop' => $shop['shop_key']) + $job) . "\n";
 	return 0;
 }
