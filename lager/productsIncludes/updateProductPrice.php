@@ -31,36 +31,43 @@ if (!function_exists('updateProductPrice')) {
 		$newCost = (float) $newCost;
 		if (!$deliveryDate) $deliveryDate = date("Y-m-d");
 		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $deliveryDate)) $deliveryDate = date("Y-m-d"); // only a plain date goes into the SQL
-		// The lock, the history and the item's prices must be written in one transaction. The callers normally run inside one,
-		// but the variant stock save on the item card commits it early, so open our own when the connection is outside one (PostgreSQL, MariaDB).
 		global $db_type, $connection;
 		$ownTransaction = false;
 		if ($db_type == 'mysql' || $db_type == 'mysqli') {
-			// Only MariaDB reports @@in_transaction; on MySQL the probe is not sent and nothing changes.
-			if (stripos((string) mysqli_get_server_info($connection), 'mariadb') !== false) {
-				$row = db_fetch_array(db_select("select @@in_transaction as in_trx",__FILE__ . " linje " . __LINE__));
-				if ($row && (string) $row['in_trx'] === '0') $ownTransaction = true;
+			// MySQL/MariaDB: the 20260304 way, without locks (locking reads there take gap locks and can make two saves fail).
+			// Known limit (Morten 2026-12-04): two saves of the same item at the same moment can still leave an extra row.
+			$qtxt = "select id,kostpris from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' order by id desc limit 1";
+			$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			if (!$r) {
+				$qtxt = "insert into kostpriser (vare_id,kostpris,transdate) values ('$productId','$newCost','$deliveryDate')";
+				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+			} elseif ((float) $r['kostpris'] != $newCost) {
+				$historyId = (int) $r['id'];
+				db_modify("update kostpriser set kostpris='$newCost' where id = '$historyId'",__FILE__ . " linje " . __LINE__);
+				$qtxt = "delete from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' and id != '$historyId'";
+				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			}
-		} elseif (function_exists('pg_transaction_status') && pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE) {
-			$ownTransaction = true;
-		}
-		if ($ownTransaction) transaktion('begin');
-		// Lock the item row first, so two saves of the same item wait for each other.
-		db_select("select id from varer where id='$productId' for update",__FILE__ . " linje " . __LINE__);
-		// One history row per item and date: update the newest one, or insert one when there is none.
-		$qtxt = "select id,kostpris from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' order by id desc limit 1 for update"; // locking read: the newest committed row, also on MariaDB
-		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		if (!$r) {
-			$qtxt = "insert into kostpriser (vare_id,kostpris,transdate) values ('$productId','$newCost','$deliveryDate')";
+		} else {
+			// PostgreSQL: lock, history and the item's prices in one transaction. The callers normally run inside one, but the
+			// variant stock save on the item card commits it early, so open our own when the connection is outside one.
+			$ownTransaction = function_exists('pg_transaction_status') && pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE;
+			if ($ownTransaction) transaktion('begin');
+			// Lock the item row first, so two saves of the same item wait for each other.
+			db_select("select id from varer where id='$productId' for update",__FILE__ . " linje " . __LINE__);
+			// One history row per item and date: update the newest one, or insert one when there is none.
+			$qtxt = "select id,kostpris from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' order by id desc limit 1 for update";
+			$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			if (!$r) {
+				$qtxt = "insert into kostpriser (vare_id,kostpris,transdate) values ('$productId','$newCost','$deliveryDate')";
+				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+			} elseif ((float) $r['kostpris'] != $newCost) {
+				db_modify("update kostpriser set kostpris='$newCost' where id = '" . (int) $r['id'] . "'",__FILE__ . " linje " . __LINE__);
+			}
+			// Keep only the newest row for the item and date.
+			$qtxt = "delete from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' and id < ";
+			$qtxt .= "(select max(id) from kostpriser where vare_id='$productId' and transdate = '$deliveryDate')";
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-		} elseif ((float) $r['kostpris'] != $newCost) {
-			db_modify("update kostpriser set kostpris='$newCost' where id = '" . (int) $r['id'] . "'",__FILE__ . " linje " . __LINE__);
 		}
-		// Keep only the newest row for the item and date. This also cleans up when a save outside a transaction
-		// ran at the same time: whichever save runs this last sees both rows and leaves one.
-		$qtxt = "delete from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' and id < ";
-		$qtxt .= "(select maxid from (select max(id) as maxid from kostpriser where vare_id='$productId' and transdate = '$deliveryDate') as newest)";
-		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		db_modify("update varer set kostpris='$newCost' where id='$productId'",__FILE__ . " linje " . __LINE__);
 		$qtxt="select * from varer where id='$productId'";
 		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
