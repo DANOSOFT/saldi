@@ -25,6 +25,7 @@
 // 20261204 CL/MMR SST-1080 Created: file names, folders and image tools for the voucher page includes/bilag.php, handled with PHP file functions and argument lists instead of command lines.
 //                 Ret filnavn and Slet for the voucher pool as named handlers; Slet leaves a .desc that another file with the same base name shares.
 //                 Gennemse's pick, space rename, æøå/extension/image steps and temp copy as named handlers that keep the earlier behaviour.
+//                 A rename that would land on another file's .desc is left out (bilagPoolDescTaken()), so Slet never takes that .desc along.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -145,7 +146,25 @@ function bilagPoolRename($poolDir, $name, $newFileName) {
 	if (strtolower($ext) != strtolower($newExt)) $newName .= ".$ext";
 	$newName = trim($newName, ' ._');
 	if (bilagFileName($newName) === '' || $newName === $name) return $name;
+	if (bilagPoolDescTaken($poolDir, $name, $newName)) return $name;
 	return rename("$poolDir/$name", "$poolDir/$newName") ? $newName : $name;
+}
+
+/**
+ * Whether renaming a pool file would give it a name whose .desc (same base name, extension .desc) already exists.
+ *
+ * Slet removes a file's .desc by its base name, so a rename that changes the base name must not land on another
+ * file's .desc; such a rename is left out and the file keeps its name.
+ *
+ * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
+ * @param string $name The file's present name.
+ * @param string $newName The name it would get.
+ * @return bool True when the base name changes and the new base name's .desc is there.
+ */
+function bilagPoolDescTaken($poolDir, $name, $newName) {
+	$base = pathinfo($name, PATHINFO_FILENAME);
+	$newBase = pathinfo($newName, PATHINFO_FILENAME);
+	return $base !== $newBase && file_exists("$poolDir/$newBase.desc");
 }
 
 /**
@@ -189,7 +208,7 @@ function bilagPoolRenameSpaces($poolDir) {
 	foreach ($files as $file) {
 		if (substr($file, -5) === '.desc' || !strpos($file, ' ') || bilagFileInFolder($poolDir, $file) === '') continue;
 		$newFile = str_replace(' ', '_', $file);
-		if (rename("$poolDir/$file", "$poolDir/$newFile")) $renamed[$file] = $newFile;
+		if (!bilagPoolDescTaken($poolDir, $file, $newFile) && rename("$poolDir/$file", "$poolDir/$newFile")) $renamed[$file] = $newFile;
 	}
 	return $renamed;
 }
@@ -236,7 +255,7 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 	foreach (array('æ' => 'ae', 'ø' => 'oe', 'å' => 'aa', 'Æ' => 'AE', 'Ø' => 'OE', 'Å' => 'AA', '(' => '_', ')' => '_', '?' => '_') as $from => $to) {
 		if (strpos($name, $from) === false) continue;
 		$newName = str_replace($from, $to, $name);
-		if (rename("$poolDir/$name", "$poolDir/$newName")) $name = $newName;
+		if (!bilagPoolDescTaken($poolDir, $name, $newName) && rename("$poolDir/$name", "$poolDir/$newName")) $name = $newName;
 		$corrected = 1;
 	}
 	if (!$ext) {

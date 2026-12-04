@@ -354,6 +354,40 @@ namespace {
 			$this->assertOutsideUntouched();
 		}
 
+		/** @return array<string, array{string, string, array<string, string>}> */
+		public static function renamesOntoAnotherDesc(): array
+		{
+			return array(
+				'space rename' => array('invoice scan.pdf', 'invoice_scan.desc', array()),
+				'æ spelled out' => array('kvittering_æ.pdf', 'kvittering_ae.desc', array()),
+				'Ret filnavn' => array('faktura_1.pdf', 'andet.desc', array('rename' => 'Ret filnavn', 'newFileName' => 'andet')),
+			);
+		}
+
+		/**
+		 * A file without a .desc of its own is never renamed onto another file's .desc, so Slet from the page's form
+		 * removes the file and leaves that .desc as it was.
+		 *
+		 * @param array<string, string> $action
+		 */
+		#[DataProvider('renamesOntoAnotherDesc')]
+		public function testARenameNeverLandsOnAnotherFilesDesc(string $file, string $otherDesc, array $action): void
+		{
+			file_put_contents($this->pool($file), '%PDF-1.4');
+			file_put_contents($this->pool($otherDesc), "bilag: unrelated\n");
+			if ($action) {
+				$_POST = $action + array('puljefil' => $file, 'csrf_token' => 'synthetic-token');
+			}
+			$output = $this->browse($file);
+			$this->assertFileExists($this->pool($file));
+			$this->assertStringContainsString('name="puljefil" value="' . $file . '"', $output);
+			$_POST = array('unlink' => 'Slet', 'puljefil' => $file, 'csrf_token' => 'synthetic-token');
+			$this->browse($file);
+			$this->assertSame(array($otherDesc), array_values(array_diff(scandir($this->pool()), array('.', '..'))));
+			$this->assertSame("bilag: unrelated\n", file_get_contents($this->pool($otherDesc)));
+			$this->assertNoShell();
+		}
+
 		/** The form is drawn after the space rename, so it names the file as it is on disk. */
 		public function testTheFormNamesTheFileAfterTheSpaceRename(): void
 		{
