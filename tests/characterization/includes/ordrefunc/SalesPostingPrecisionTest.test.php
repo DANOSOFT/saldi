@@ -35,6 +35,7 @@
 //                 A stored VAT account missing from this year's kontoplan is refused before writing.
 //                 A ledger-only rounding in EUR goes on the øre account as before MB-80; the trigger fixtures must be created and must have run.
 // 20261204 CL/MMR MB-80 (Codex round 17): a VAT code with another account in another fiscal year posts on the posting year's account (DKK and EUR); a group without a year is the fallback.
+// 20261204 CL/MMR MB-80 (Codex round 18): a malformed VAT code on the revenue account is refused before writing.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1582,5 +1583,33 @@ final class SalesPostingPrecisionTest extends TestCase
         } finally {
             CharacterizationEnv::rows($t, "DELETE FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1", [self::$regnaar + 1]);
         }
+    }
+
+    /**
+     * Codex round 18: findAccountVat() only takes a VAT code of a letter and a group number into SQL. A malformed code
+     * on the revenue account (S9' or '1'='1, where no group 9 exists) gives no VAT account, so a line with VAT on it is
+     * refused before anything is written with the posting's own message. Before, the code's text became part of the
+     * VAT group query, which then matched another group (7680) and posted on it.
+     */
+    public function test_malformed_vat_code_on_the_revenue_account_is_refused_before_writing(): void
+    {
+        $t = self::$tenant;
+        $before = CharacterizationEnv::one($t, 'SELECT moms FROM kontoplan WHERE kontonr = $1 AND regnskabsaar = $2', [self::REVENUE_EXEMPT, self::$regnaar]);
+        $this->assertIsArray($before);
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE_EXEMPT, 0, 25, 100)], 100, 25);
+        $this->deliver($id, 100);
+        CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', ["S9' or '1'='1", self::REVENUE_EXEMPT, self::$regnaar]);
+        try {
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        } finally {
+            CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$before['moms'], self::REVENUE_EXEMPT, self::$regnaar]);
+        }
+        $this->assertSame(
+            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE_EXEMPT . " har ingen momskode, men ordre $id har en linje med moms",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
     }
 }
