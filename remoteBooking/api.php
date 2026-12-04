@@ -25,12 +25,12 @@
 // ----------------------------------------------------------------------
 // 20261029 CL/MMR SST-840: The account name from the request is validated, and every request value is cast or escaped before it reaches SQL.
 //                 The includes in the entry block now use __DIR__.
-// 20261029 CL/MMR SST-841: updateBooking approves and invoices only a payment the server confirms with Vibrant.
-//                 It deletes only a pending booking whose payment never started, failed or was cancelled.
-//                 The action is the named handler update_booking_payment() in includes/vibrantPayment.php.
 // 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
 // 20261111 CL/MMR SST-993 createCust no longer fails when an account number is not a number.
 //                 The next free number comes from bookingNextFreeKontonr(), which only reads four-digit numeric kontonr.
+// 20261029 CL/MMR SST-841: updateBooking approves and invoices only a payment the server confirms with Vibrant.
+//                 It deletes only a pending booking whose payment never started, failed or was cancelled.
+//                 The action is the named handler update_booking_payment() in includes/vibrantPayment.php.
 // 20261130 CL/MMR SST-913: A booking's item line keeps the booking's own discount, also none, so the account's group discount no longer makes the paid header and the line differ.
 // 20261130 CL/MMR SST-913: CreateOrder() rounds the header like momsupdat(): VAT on the net to whole øre, then the net to øre.
 //                 The amount sent to Vibrant is then the invoiced amount.

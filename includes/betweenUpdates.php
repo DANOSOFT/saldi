@@ -32,7 +32,6 @@
 // 20261027 NTR New Release - Moved everything into opdat_5.0.php
 // 20261028 CL/LH MB-72: One-time backfill of openpost.udlign_date for settled groups that have none.
 // 20261028 CDX/NTR Apply the tekst_key schema migration to both tenant and master databases.
-// 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url (the Vibrant payment the server created for a booking).
 // 20261031 CL/ASR The redesign's migrations for the settings system, users and roles, the audit log and the notification center are appended after master's blocks; they were never in opdat_5.0.php. audit_log is created here too, with opdat_5.0.php's schema, before they add columns to it: a company created at 5.1.0 never runs opdat_5.0.php.
 //                 A sentinel comment marks the end of the tekst_key migration, where TekstKeyMigrationTest stops reading.
 // 20261031 CL/ASR Texts 7031 (personal text size) and 7021 (checklists lead) reworded; the cached old wording is removed.
@@ -46,19 +45,20 @@
 //                 Text 7815 (the restore's warning about a backup of another ledger) is reworded; the cached old wording is removed.
 // 20261104 CL/ASR QA round 3: the till account per currency is copied once from the tab list in grupper VK box4 to the settings rows VK/till_account_<currency> per till (includes/opdat_func/migrateTillAccounts.php), so switching the currency on in the till no longer loses it.
 //                 box4 is left as it is, and a till that already has a row for the currency keeps it.
-// 20261104 CL/MMR SST-841 CodeRabbit (PR #969): the rentalperiod table and column lookups only look at the active schema (current_schema() / DATABASE()).
 // 20261105 CL/ASR The one-time role changes and the till account copy are moved up before master's MB-73 block, so MB-73 and the signup block stay at the end.
 //                 OrderLineDeliveredBackfillTest runs the file from MB-73 to the end with stubbed database functions.
-// 20261110 CL/MMR SST-841 CodeRabbit (PR #969): PostgreSQL adds the rentalperiod columns with IF NOT EXISTS, so two first logins at once cannot fail.
-//                 MySQL adds them under a per-database GET_LOCK and reads the columns again while holding it.
 // 20261110 CDX/NTR Release 5.1.1: move pending migrations into opdat_5.1.php and retain the bounded backfill continuation.
 // 20261111 CL/ASR SD-731: the operator panel's master-database tables (includes/structure/operatorPanelSchema.php), last in the file.
 // 20261113 CDX/NTR Keep pending roles and settings migrations after the released 5.1.1 backfill continuation.
 // 20261113 CDX/NTR Use shared update dialect helpers for schema filters, column definitions, index lookups and integer conversions.
 // 20261113 CDX/NTR Name the built-in role flag is_built_in and rename existing system columns before role seeding.
+// 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url (the Vibrant payment the server created for a booking).
+// 20261104 CL/MMR SST-841 CodeRabbit (PR #969): the rentalperiod table and column lookups only look at the active schema (current_schema() / DATABASE()).
+// 20261110 CL/MMR SST-841 CodeRabbit (PR #969): PostgreSQL adds the rentalperiod columns with IF NOT EXISTS, so two first logins at once cannot fail.
+//                 MySQL adds them under a per-database GET_LOCK and reads the columns again while holding it.
 // 20261118 CL/MMR SST-841 (master merge): the rentalperiod payment-column block is the last entry again, after the roles/settings migrations master's 5.1.1 work placed after the backfill continuation.
 // 20261118 CL/MMR SST-841 Codex round 22: the MySQL lock result of the rentalperiod block is read through ifset().
-// 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261130 CL/MMR SST-841 (master merge): the rentalperiod payment-column block stays the last entry, after the SD-731 operator-panel block.
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261203 CL/MMR SST-913: rentalperiod.payment_amount (the amount the bound payment link charges), as the last entry.

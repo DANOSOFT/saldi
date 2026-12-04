@@ -38,8 +38,8 @@
 //                lookup precedence and '*' check, and skip that grant on the sign-up API.
 // 20261028 CL/LH MB-73: ordrelinjer.leveret defaults to 0, as includes/betweenUpdates.php sets it on
 //                existing accounts (moved here from admin/opret.php with opret_build_tenant()).
-// 20261029 CL/MMR SST-841: rentalperiod gets payment_id and payment_url for the server-side Vibrant payment check.
 // 20261110 CDX/NTR Release 5.1.1: create tekst_key and its lookup index for new tenants.
+// 20261029 CL/MMR SST-841: rentalperiod gets payment_id and payment_url for the server-side Vibrant payment check.
 // 20261203 CL/MMR SST-913: rentalperiod gets payment_amount, the amount the bound payment link charges.
 
 /**
