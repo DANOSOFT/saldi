@@ -43,11 +43,12 @@
 //                 The search cookie stores and restores $projektnumre (it said $projeknumre), so a Projekt search also limits the CSV export.
 //                 A Projekt value of 0 (the old empty placeholder) is shown as an empty search field.
 //                 A Projekt search alone still shows the fiscal year by default, as before.
-//                 A projektnumre value in the address still wins over the saved search, and the CSV button carries it along.
+//                 A projektnumre value in the address still wins over the saved search.
 //                 The CSV export makes the company's temp folder again if it is missing and checks the file can be written.
 //                 If not, it shows a message instead of the link and never writes to the shared temp folder.
 //                 The folder and file use the shared runtime-file helpers (sharedDirectory, sharedFileOpen), and every write is checked in full.
 //                 A link or anything but a plain file in the file's place is refused.
+// 20261204 CL/MMR SST-1073 The CSV button carries a projektnumre value from the address, so the file matches the list on screen.
 
 
 ob_start();
