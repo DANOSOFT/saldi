@@ -19,6 +19,7 @@
 // 20261104 CL/SS SD-744: the EasyRoutes delivery date follows the newest ORDERS_UPDATED; the order screen's panel shows the order's Shopify side.
 // 20261105 CL/SS SD-744 review: a tie keeps the date, also from a status stored before the date was read; a cancelled shipment is not shown as sent; statuses in the user's language.
 // 20261118 CL/SS SD-804: the EasyRoutes date is read from the Delivery Date note attribute.
+// 20261204 CL/LH SD-744: the EasyRoutes date is read from Tildelt dato; Delivery Date is the wished date and is not stored as it.
 
 use PHPUnit\Framework\TestCase;
 
@@ -658,7 +659,7 @@ final class StatusInSyncTest extends TestCase
 
     private static function dated(string $date, string $updatedAt = '2026-11-02T14:05:12+01:00'): array
     {
-        return self::body('orders_updated.json', ['updated_at' => $updatedAt, 'note_attributes' => [['name' => 'Gavebesked', 'value' => 'Tillykke'], ['name' => 'delivery date', 'value' => $date]]]);
+        return self::body('orders_updated.json', ['updated_at' => $updatedAt, 'note_attributes' => [['name' => 'Gavebesked', 'value' => 'Tillykke'], ['name' => 'Delivery Date', 'value' => '2026-12-20'], ['name' => 'tildelt dato', 'value' => $date]]]);
     }
 
     private function easyroutes(): ?string
@@ -693,6 +694,19 @@ final class StatusInSyncTest extends TestCase
         $this->deliver('ORDERS_UPDATED', self::dated('2026-11-12', '2026-11-03T09:30:00+01:00'));
         $this->pass();
         $this->assertNull($this->easyroutes(), 'the newest body no longer carries it, whichever came last');
+    }
+
+    public function testTheRouteDateIsStoredFromTildeltDatoAndAWishedDateAloneStoresNone(): void
+    {
+        $this->importOrder();
+        $wished = ['name' => 'Delivery Date', 'value' => '2026-12-20'];
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['updated_at' => '2026-11-02T14:05:12+01:00', 'note_attributes' => [$wished]]));
+        $this->pass();
+        $this->assertNull($this->easyroutes(), 'only the wished date: no route date');
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['updated_at' => '2026-11-02T15:00:00+01:00',
+            'note_attributes' => [$wished, ['name' => 'Tildelt dato', 'value' => '2026-12-18']]]));
+        $this->pass();
+        $this->assertSame('2026-12-18', $this->easyroutes(), 'the route date, not the wished one');
     }
 
     public function testTwoUpdatesOfTheSameTimeWithOtherDatesEndTheSameInEitherOrder(): void

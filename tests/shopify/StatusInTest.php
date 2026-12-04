@@ -10,6 +10,7 @@
 // 20261103 CL/SS SD-801: created.
 // 20261104 CL/SS SD-801 review 3: the worker registers the four status handlers.
 // 20261123 CL/LH SD-804 follow-up: a pickup store order's Delivery Date is the cashier's wish, not an EasyRoutes date.
+// 20261204 CL/LH SD-744: the route date is Tildelt dato; Delivery Date stays the customer's wished date (DTAILS 25/11).
 
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -22,17 +23,27 @@ final class StatusInTest extends TestCase
 		require_once __DIR__ . '/../../includes/shopify/services/statusIn.php';
 	}
 
-	public function testAPickupsDeliveryDateIsNotAnEasyRoutesDate(): void
+	public function testTheRouteDateIsTildeltDatoNotTheWishedDeliveryDate(): void
 	{
-		// Saldi sends Delivery Date on pickup store orders too (K36 (2)). EasyRoutes never routes a pickup, so the date
-		// coming back on ORDERS_UPDATED is the cashier's own wish and must not be stored as the EasyRoutes date.
+		// DTAILS 25/11: their integration writes the route's date as the note attribute Tildelt dato (YYYY-MM-DD).
+		// Delivery Date stays the date the customer wished, on web orders and on Saldi's store orders alike.
 		$attr = fn(string $name, string $value): array => compact('name', 'value');
-		$pickup = ['note_attributes' => [$attr('Leveringsmaade', 'Afhentning i butik'), $attr('Leveringstype', 'afhentning'), $attr('Delivery Date', '2026-12-02')]];
-		$delivery = ['note_attributes' => [$attr('Leveringsmaade', 'EasyRoutes'), $attr('Leveringstype', 'levering'), $attr('Delivery Date', '2026-12-02')]];
-		$web = ['note_attributes' => [$attr('Delivery Date', '2026-12-03')]];
+		$routed = ['note_attributes' => [$attr('Delivery Date', '2026-12-20'), $attr('Tildelt dato', '2026-12-18')]];
+		$wishedOnly = ['note_attributes' => [$attr('Delivery Date', '2026-12-20')]];
+		$this->assertSame('2026-12-18', shopify_status_easyroutes_date($routed));
+		$this->assertNull(shopify_status_easyroutes_date($wishedOnly), 'a wished date is not a route date');
+		$this->assertSame('2026-12-18', shopify_status_easyroutes_date(['note_attributes' => [$attr('tildelt dato', '2026-12-18')]]), 'the name in any case');
+		$this->assertSame('2026-12-18', shopify_status_of($routed + ['updated_at' => '2026-12-04T10:00:00Z'])['easyroutes_levdato']);
+	}
+
+	public function testAPickupHasNoRouteDate(): void
+	{
+		// EasyRoutes never routes a pickup (Leveringstype afhentning), so it has no route date whatever it carries.
+		$attr = fn(string $name, string $value): array => compact('name', 'value');
+		$pickup = ['note_attributes' => [$attr('Leveringsmaade', 'Afhentning i butik'), $attr('Leveringstype', 'afhentning'), $attr('Delivery Date', '2026-12-02'), $attr('Tildelt dato', '2026-12-03')]];
+		$delivery = ['note_attributes' => [$attr('Leveringsmaade', 'EasyRoutes'), $attr('Leveringstype', 'levering'), $attr('Delivery Date', '2026-12-02'), $attr('Tildelt dato', '2026-12-03')]];
 		$this->assertNull(shopify_status_easyroutes_date($pickup));
-		$this->assertSame('2026-12-02', shopify_status_easyroutes_date($delivery));
-		$this->assertSame('2026-12-03', shopify_status_easyroutes_date($web), 'a web order has no Leveringstype');
+		$this->assertSame('2026-12-03', shopify_status_easyroutes_date($delivery));
 		$this->assertNull(shopify_status_of($pickup + ['updated_at' => '2026-11-23T10:00:00Z'])['easyroutes_levdato']);
 	}
 
