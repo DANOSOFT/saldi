@@ -944,6 +944,7 @@ if (!empty($setPriceOld)) {
 		$retailDiff = (float)$r0['retail_price'] - $old[1];
 		if ((float)$r0['kostpris'] != $old[0] || $retailDiff != 0) $changed[$itemId] = $retailDiff;
 	}
+	if ($changed) lockSetsAbove(array_keys($changed)); # all sets of all items, in one fixed order
 	foreach ($changed as $itemId => $retailDiff) updateParentPrice($itemId, 0, $retailDiff, array(), $skipRetail);
 }
 transaktion('commit');

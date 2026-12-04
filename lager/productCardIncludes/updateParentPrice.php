@@ -45,6 +45,7 @@ if (!function_exists('updateParentPrice')) {
 		// The first call opens a transaction when the caller has none, so the set locks below last until the sets are written
 		$ownTransaction = !$path && setPriceNeedsTransaction();
 		if ($ownTransaction) transaktion('begin');
+		if (!$path) lockSetsAbove(array($id));
 		$path[] = $id;
 		$parents = array();
 		$q = db_select("select indgaar_i, antal from styklister where vare_id = '$id'", __FILE__ . " linje " . __LINE__);
@@ -66,6 +67,37 @@ if (!function_exists('updateParentPrice')) {
 			updateParentPrice($parentId, 0, $retailAmount, $path, $skipRetail);
 		}
 		if ($ownTransaction) transaktion('commit');
+	}
+}
+
+if (!function_exists('lockSetsAbove')) {
+	/**
+	 * Lock every set above the given items (all levels) in one statement, in id order.
+	 * Two saves that touch the same sets then always take the locks in the same order and wait instead of deadlocking.
+	 * Callers that update sets for several items (purchase invoice, item import) call it once with all items first.
+	 *
+	 * @param array $itemIds items whose sets will be updated
+	 */
+	function lockSetsAbove($itemIds)
+	{
+		$todo = array_map('intval', (array) $itemIds);
+		$seen = $sets = array();
+		while ($todo) {
+			$itemId = array_pop($todo);
+			if (!$itemId || isset($seen[$itemId])) continue;
+			$seen[$itemId] = true;
+			$q = db_select("select indgaar_i from styklister where vare_id = '$itemId'", __FILE__ . " linje " . __LINE__);
+			while ($r = db_fetch_array($q)) {
+				$parentId = (int) $r['indgaar_i'];
+				if (!$parentId) continue;
+				$sets[$parentId] = $parentId;
+				$todo[] = $parentId;
+			}
+		}
+		if (!$sets) return;
+		sort($sets);
+		$qtxt = "select id from varer where id in (" . implode(',', $sets) . ") order by id for update";
+		db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	}
 }
 

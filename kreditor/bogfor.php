@@ -293,6 +293,7 @@ if (!$row['levdate']){
 		if ($setsUpdated) {
 			include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
 			// Read every item's own retail change first, so a set on the invoice does not pass on a change it inherited from a part
+			lockSetsAbove(array_keys($setsUpdated)); // all sets of all items, in one fixed order
 			$retailDiffs = array();
 			foreach ($setsUpdated as $itemId => $oldRetail) {
 				$row = db_fetch_array(db_select("select retail_price from varer where id='" . (int) $itemId . "'", __FILE__ . " linje " . __LINE__));

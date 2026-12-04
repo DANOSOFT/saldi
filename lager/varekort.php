@@ -980,7 +980,8 @@ if ($saveItem || $submit = trim($submit)) {
                 print "<BODY onLoad=\"javascript:alert('Skriv et varenummer i feltet og pr&oslash;v igen!')\">";
         } elseif ($id > 0) {
             // The saved vejl. pris before this save (locked), so the sets get the real change once, also when an old form is saved again
-            $r = db_fetch_array(db_select("select retail_price from varer where id = '$id' for update", __FILE__ . " linje " . __LINE__));
+            $r = db_fetch_array(db_select("select kostpris, retail_price from varer where id = '$id' for update", __FILE__ . " linje " . __LINE__));
+            $costBeforeSave = (float) $r['kostpris'];
             $retailBeforeSave = (float) $r['retail_price'];
             if (!$leverandor)
                 $leverandor = '0';
@@ -1246,10 +1247,12 @@ if ($saveItem || $submit = trim($submit)) {
             // Sets this item is part of follow its new prices: cost is recalculated from the parts,
             // vejl. pris gets the change. Runs after the item's own prices are saved.
             if ($id) {
-                $r = db_fetch_array(db_select("select retail_price from varer where id = '$id'", __FILE__ . " linje " . __LINE__));
+                $r = db_fetch_array(db_select("select kostpris, retail_price from varer where id = '$id'", __FILE__ . " linje " . __LINE__));
                 $retailDiff = (float) $r['retail_price'] - $retailBeforeSave;
-                include_once(__DIR__ . '/productCardIncludes/updateParentPrice.php');
-                updateParentPrice($id, 0, $retailDiff);
+                if ((float) $r['kostpris'] != $costBeforeSave || $retailDiff != 0) { // a save without a price change leaves the sets alone
+                    include_once(__DIR__ . '/productCardIncludes/updateParentPrice.php');
+                    updateParentPrice($id, 0, $retailDiff);
+                }
             }
             /*
                         if ($delvare=='on') {
