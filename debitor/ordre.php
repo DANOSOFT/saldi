@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-03 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -235,6 +235,7 @@
 // 20261201 CL/MMR MB-178 Codex round 24: the same holds for the keys that ask for write (funktion, vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost, godkendt).
 // 20261203 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the credit note keeps the credited order's payments, turned in the Kred branch.
 //                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
+// 20261204 CL/MMR MB-178 Codex round 31: connect.php and online.php are included with __DIR__ in the edited block before the page output.
 @session_start();
 $s_id = session_id();
 
@@ -308,8 +309,8 @@ if ((!$ordreGetId && ($getKontoId || in_array(ifset($orderLinkRequest, 'funktion
 $css = "../css/standard.css";
 #$css="../css/ordre.css";
 
-include("../includes/connect.php");
-include("../includes/online.php");
+include(__DIR__ . '/../includes/connect.php');
+include(__DIR__ . '/../includes/online.php');
 // MB-178 online.php empties $_GET when it drops a request (another company was opened in the meantime); the customer link
 // values read above are dropped with it, so the customer actions below do not run either.
 if (!is_array($_GET)) {

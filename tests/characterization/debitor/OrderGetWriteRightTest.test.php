@@ -17,6 +17,7 @@
 // 20261201 CL/MMR MB-178 Codex round 23: every helper with a return value documents it with @return.
 // 20261201 CL/MMR MB-178 Codex round 24: a list value of a key that asks for write leaves the link a view link, without a warning.
 // 20261203 CL/MMR MB-178 Codex round 28: the page prints nothing before online.php, so a refusal can answer 403 without output buffering.
+// 20261204 CL/MMR MB-178 Codex round 31: the page includes online.php with __DIR__, and the checks look for that include.
 
 declare(strict_types=1);
 
@@ -238,7 +239,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             }
             self::assertSame(array(), Rec::$queries, 'no lookup for a dropped request');
             $src = self::source(self::ORDRE);
-            $online = strpos($src, "include(\"../includes/online.php\");\n");
+            $online = strpos($src, "include(__DIR__ . '/../includes/online.php');\n");
             $drop = strpos($src, "if (!is_array(\$_GET)) {\n\t\$getKontoId = null;\n\t\$getFokus = null;\n}\n");
             $block = strpos($src, "if (!strstr((string) \$getFokus, 'lev_') && is_numeric(\$getKontoId)) {");
             self::assertNotFalse($online);
@@ -718,7 +719,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             $block = strpos($src, "\$modulnr = 5;\n");
             $include = strpos($src, "include(__DIR__ . '/../includes/std_func.php');", (int) $block);
             $firstIfset = strpos($src, 'ifset($_GET', (int) $block);
-            $online = strpos($src, 'include("../includes/online.php");');
+            $online = strpos($src, "include(__DIR__ . '/../includes/online.php');");
             self::assertNotFalse($block);
             self::assertNotFalse($include, 'std_func.php is no longer included at the top of the permission block');
             self::assertNotFalse($firstIfset);
@@ -735,8 +736,8 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         public function testThePagePrintsNothingBeforeThePermissionGate(): void
         {
             $src = self::source(self::ORDRE);
-            $online = strpos($src, 'include("../includes/online.php");');
-            self::assertNotFalse($online);
+            $online = strpos($src, "include(__DIR__ . '/../includes/online.php');");
+            self::assertNotFalse($online, 'online.php is no longer included with __DIR__');
             $printing = array(T_INLINE_HTML, T_CLOSE_TAG, T_ECHO, T_PRINT, T_OPEN_TAG_WITH_ECHO);
             $found = array();
             foreach (token_get_all(substr($src, 0, (int) $online)) as $token) {
