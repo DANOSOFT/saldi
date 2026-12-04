@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.11.23
+// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,7 @@
 // 20261112 CL/SS SD-804: the store.export and store.recover handlers (a posted POS sale becomes a Shopify order).
 // 20261113 CL/MJ SD-760: the order.move and barrier.sweep handlers.
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
+// 20261204 CL/LH SD-732: comments say the stock check runs every 15 minutes, not nightly.
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -142,7 +143,7 @@ function shopify_worker_wiring(): array {
 	// SD-756: absolute stock per location to each shop.
 	shopify_worker_register($registry, 'stock.push', fn(array $job, float $deadline, callable $heartbeat): array
 		=> shopify_stock_push(array('heartbeat' => $heartbeat), $job, $deadline));
-	// SD-757: the saldi.udstillet metafield, the nightly drift read and the go-live baseline.
+	// SD-757: the saldi.udstillet metafield, the stock check (drift read every 15 minutes) and the go-live baseline.
 	shopify_worker_register($registry, 'stock.display', fn(array $job, float $deadline, callable $heartbeat): array
 		=> shopify_stock_display(array('heartbeat' => $heartbeat), $job, $deadline));
 	shopify_worker_register($registry, 'stock.reconcile', fn(array $job, float $deadline, callable $heartbeat): array
@@ -449,7 +450,7 @@ function shopify_worker_cmd_set_app(array $opts): int {
 }
 
 /**
- * Queues a stock reconcile of --shop now, besides the nightly slot. The shop must publish stock. Prints the job.
+ * Queues a stock reconcile of --shop now, besides the 15-minute slot. The shop must publish stock. Prints the job.
  *
  * @param array<string, string> $opts
  */
