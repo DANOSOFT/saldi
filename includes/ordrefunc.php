@@ -215,6 +215,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 17): a VAT account found from the revenue account's VAT code is used as before (findAccountVat() unchanged), not checked in kontoplan.
 // 20261204 CL/MMR MB-80 (Codex rounds 24-25): the plan and MB-80's checks run before the order loop, which inserts the till payment of an ordinary order with till fields, so a refusal writes nothing.
 // 20261204 CL/MMR MB-80 (Codex round 26): bogfor_nu() casts the order id (or each id of a list) to an integer before building its queries.
+// 20261204 CL/MMR MB-80 (Codex round 27): the difference account must be whole digits; the difference row's and the revenue row's values are cast or escaped.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2667,10 +2668,12 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 		# the old stored-row check took the øre account set by the caller first
 		$account = trim((string)$difkto);
 	}
+	# an account number is whole digits (Codex round 27: it goes into the posting's SQL as such); anything else is no account
+	$account = ctype_digit($account) ? (string)(int)$account : '';
 	# a control difference is checked as the old øre difference posting checked it (an existing kontotype D account
 	# in this year); a ledger-only rounding only needs the account to exist, as the old stored-row check posted it
 	# on any type (MB-80 review)
-	$qtxt = "select id from kontoplan where kontonr = '" . db_escape_string($account) . "' and regnskabsaar='" . (int)$regnaar . "'";
+	$qtxt = "select id from kontoplan where kontonr = '$account' and regnskabsaar='" . (int)$regnaar . "'";
 	if ($sideDifference) {
 		$qtxt .= " and kontotype = 'D'";
 	}
@@ -3414,25 +3417,21 @@ function bogfor_nu($id, $kilde) {
 					}
 					$vat = ($postedVat[$y] !== null) ? $postedVat[$y] * -1 : afrund($vat, 2);
 					if ($pris[$y]) {
-						if (is_numeric($id)) {
-							$qtxt = "insert into transaktioner ";
-							$qtxt .= "(bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,";
-							$qtxt .= "projekt,ansat,ordre_id,kasse_nr,moms)";
-							$qtxt .= " values ";
-							$qtxt .= "('0','$transdate','$beskrivelse','$bogf_konto[$y]','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime',";
-							$qtxt .= "'$projekt[$p]','$ansat','$id','$kasse',$vat)";
-						} else {
-							$qtxt = "insert into transaktioner ";
-							$qtxt .= "(bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,";
-							$qtxt .= "projekt,ansat,ordre_id,kasse_nr,moms)";
-							$qtxt .= " values ";
-							$qtxt .= "('0','$transdate','$beskrivelse','$bogf_konto[$y]','0','$debet','$kredit','0','$afd','$logdate',";
-							$qtxt .= "'$logtime','$projekt[$p]','$ansat','0','$kasse',$vat)";
-						}
+						# MB-80 (Codex round 27): this insert moved into the MB-80 block, so every value is cast or escaped
+						# (projekt is escaped where it is set)
+						$rowFaktura = is_numeric($id) ? salesPostingSqlText($fakturanr) : '0';
+						$rowOrder = is_numeric($id) ? (int)$id : 0;
+						$qtxt = "insert into transaktioner ";
+						$qtxt .= "(bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,";
+						$qtxt .= "projekt,ansat,ordre_id,kasse_nr,moms)";
+						$qtxt .= " values ";
+						$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','" . (int)$bogf_konto[$y] . "',";
+						$qtxt .= "'$rowFaktura','" . (float)$debet . "','" . (float)$kredit . "','0','" . (int)$afd . "','" . salesPostingSqlText($logdate) . "',";
+						$qtxt .= "'" . salesPostingSqlText($logtime) . "','$projekt[$p]','" . (int)$ansat . "','$rowOrder','" . (int)$kasse . "'," . (float)$vat . ")";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						$postedRows++;
-						$tmp = $debet - $kredit;
-						$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$bogf_konto[$y]' and regnskabsaar='$regnaar'";
+						$tmp = (float)$debet - (float)$kredit;
+						$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='" . (int)$bogf_konto[$y] . "' and regnskabsaar='" . (int)$regnaar . "'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
 					if (($postedVat[$y] !== null) ? $postedVat[$y] != 0 : $linjemoms[$y]) {
@@ -3825,19 +3824,18 @@ function bogfor_nu($id, $kilde) {
 				if ($differenceAccount['error']) {
 					return ($differenceAccount['error']);
 				}
-				$account = $differenceAccount['account'];
+				# Codex round 27: every value is cast or escaped here (projekt[0] is escaped where it is read)
+				$account = (int)$differenceAccount['account'];
+				$rowFaktura = is_numeric($id) ? salesPostingSqlText($fakturanr) : '0';
+				$rowOrder = is_numeric($id) ? (int)$id : 0;
 				$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
 				$qtxt .= "kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr,report_number) values ";
-				if (is_numeric($id)) {
-					$qtxt .= "('0','$transdate','$beskrivelse','$account','$fakturanr','$debet','$kredit',";
-					$qtxt .= "'0','$afd','$logdate','$logtime','$projekt[0]','$ansat','$id','$kasse','$reportNumber')";
-				} else {
-					$qtxt .= "('0','$transdate','$beskrivelse','$account','0','$debet','$kredit',";
-					$qtxt .= "'0','$afd','$logdate','$logtime','$projekt[0]','$ansat','0','$kasse','$reportNumber')";
-				}
+				$qtxt .= "('0','" . salesPostingSqlText($transdate) . "','" . salesPostingSqlText($beskrivelse) . "','$account','$rowFaktura',";
+				$qtxt .= "'" . (float)$debet . "','" . (float)$kredit . "','0','" . (int)$afd . "','" . salesPostingSqlText($logdate) . "',";
+				$qtxt .= "'" . salesPostingSqlText($logtime) . "','$projekt[0]','" . (int)$ansat . "','$rowOrder','" . (int)$kasse . "','" . (int)$reportNumber . "')";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-				$tmp = $debet - $kredit;
-				db_modify("update kontoplan set saldo=saldo+'$tmp' where kontonr='$account' and regnskabsaar='$regnaar'", __FILE__ . " linje " . __LINE__);
+				$tmp = (float)$debet - (float)$kredit;
+				db_modify("update kontoplan set saldo=saldo+'$tmp' where kontonr='$account' and regnskabsaar='" . (int)$regnaar . "'", __FILE__ . " linje " . __LINE__);
 			}
 		} else {
 			$svar = "Der er konstateret en uoverensstemmelse i posteringssummen, ID $ordre_id ordre $ordrenr, d=$d_kontrol, k=$k_kontrol kontakt Saldi p&aring; telefon 4690 2208";

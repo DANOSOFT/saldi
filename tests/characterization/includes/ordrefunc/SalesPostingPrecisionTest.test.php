@@ -40,6 +40,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 23): the same with mixed-case project codes in a Danish ICU collation.
 // 20261204 CL/MMR MB-80 (Codex round 24): a refused ordinary order with till fields leaves no payment row; the corrected retry's payment and ledger agree.
 // 20261204 CL/MMR MB-80 (Codex round 25): the refusal keeps a payment another connection stored meanwhile, also with the same type and amount.
+// 20261204 CL/MMR MB-80 (Codex round 27): an øre account that is not whole digits counts as missing.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1800,5 +1801,23 @@ final class SalesPostingPrecisionTest extends TestCase
             static fn(array $r): array => [(int)$r['id'], $r['betalingstype'], number_format((float)$r['amount'], 2, '.', '')],
             $rows
         ), 'only the other connection\'s payment is left');
+    }
+
+    /**
+     * Codex round 27: the øre account goes into the posting's SQL only as whole digits. An OreDif account that is not
+     * (2720x) counts as missing: with no usable currency account the posting is refused before anything is written.
+     * The same order with 2720 posts the 0.01 there.
+     */
+    public function test_ore_account_that_is_not_digits_counts_as_missing(): void
+    {
+        $id = $this->createDeliveredEurOrder();
+        $result = $this->postDirectly($id, '0', '2720x');
+        $this->assertStringContainsString('Manglende kontonummer til &oslash;redifferencer', (string)$result['out']['bogfor']);
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
+        $result = $this->postDirectly($id, '0', self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame([self::ORE_DIFF, '0.00', '0.01'], end($result['rows']));
     }
 }
