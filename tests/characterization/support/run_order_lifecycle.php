@@ -18,6 +18,10 @@
 //                                 does when a line is typed in; varenr, when
 //                                 given, is what was typed (e.g. a variant's
 //                                 barcode) instead of the item's own number
+//   addtext  <ordre_id> <beskrivelse> <posnr>
+//                               - opret_ordrelinje() for a pure text line (no
+//                                 item id, no item number) the way
+//                                 soapserver/addorderline.php calls it ($webservice set)
 // A return is a `deliver` with a negative quantity - that is how the order
 // page books goods back in on a DO order (ordrefunc.php:340), and it keeps
 // this runner to the two entry points a human actually reaches.
@@ -28,6 +32,7 @@
 // History:
 // 20260725 CL/LH Created for the end-to-end coverage push.
 // 20261110 CL/MJ SST-959 addline takes what was typed as an optional last scenario argument, and an empty price as ''.
+// 20261204 CL/MMR SST-1093 addtext scenario: a pure text line through opret_ordrelinje().
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_order_lifecycle.php <scenario> <args...> <tenant_db>\n");
@@ -92,6 +97,18 @@ if ($scenario === 'deliver') {
     $out['opret_ordrelinje'] = opret_ordrelinje(
         $ordreId, $vareId, $typed ?? $r['varenr'], $antal, $r['beskrivelse'], $pris, $rabat,
         100, 'DO', '', $posnr, 0, '', '', '', '', 0, 0, '', 0, 0
+    );
+    transaktion('commit');
+    $out += $snapshot($ordreId);
+} elseif ($scenario === 'addtext') {
+    $ordreId = (int)$args[0];
+    $beskrivelse = db_escape_string((string)$args[1]);
+    $posnr = (int)$args[2];
+    $webservice = '1'; # as soapserver/addorderline.php sets it; without it the function opens the product lookup
+    transaktion('begin');
+    $out['opret_ordrelinje'] = opret_ordrelinje(
+        $ordreId, '', '', 0, $beskrivelse, '', 0,
+        100, 'DO', '', $posnr, 0, '', '', '', '', 0, 0, '', 0, __LINE__
     );
     transaktion('commit');
     $out += $snapshot($ordreId);
