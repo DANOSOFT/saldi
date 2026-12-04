@@ -620,9 +620,20 @@ foreach ($feltnavn as $y => $fn) {
 		break;
 	}
 }
-if ($varenrCol >= 0 && ($fpLock = fopen("$filnavn", "r"))) {
+# The import reads a private copy of the upload, opened once and read twice through the same handle (rewound below), so the
+# rows that are locked are the rows that are written, even if a new upload replaces the shared file while the lock waits.
+$fp = false;
+$snapshot = tempnam(sys_get_temp_dir(), 'saldi_import_');
+if ($snapshot && copy($filnavn, $snapshot)) {
+	$fp = fopen($snapshot, "r");
+	unlink($snapshot); // the open handle keeps the contents
+} else {
+	if ($snapshot) unlink($snapshot);
+	$fp = fopen("$filnavn", "r");
+}
+if ($varenrCol >= 0 && $fp) {
 	$lockIds = array();
-	while (($lockLine = fgets($fpLock)) !== false) {
+	while (($lockLine = fgets($fp)) !== false) {
 		if (!itemImportIsRow($lockLine)) continue;
 		$cells = opdel($splitter, itemImportLine($lockLine, $tegnset, $charset));
 		$cell = isset($cells[$varenrCol]) ? trim($cells[$varenrCol]) : '';
@@ -631,12 +642,11 @@ if ($varenrCol >= 0 && ($fpLock = fopen("$filnavn", "r"))) {
 		$lockMatch = itemImportResolve($itemIndex, $cell, $enc);
 		if (!empty($lockMatch['id'])) $lockIds[(int) $lockMatch['id']] = (int) $lockMatch['id'];
 	}
-	fclose($fpLock);
+	rewind($fp);
 	if ($lockIds) lockSetsAbove(array_values($lockIds), true);
 }
 
 
-$fp=fopen("$filnavn","r");
 if ($fp) {
 	$kontonumre=array();
 	$x=0;
