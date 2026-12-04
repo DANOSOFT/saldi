@@ -41,6 +41,8 @@
 //                 A failed delete is reported once, not again for each later delete in the aborted transaction.
 // 20261204 CL/MMR SST-996 (review): rejectBooking() switches off mysqli's strict error reporting while it runs.
 //                 On MySQL/MariaDB a failed query is then logged, mailed and rolled back as on PostgreSQL, instead of throwing.
+// 20261204 CL/MMR SST-996 (review): the booking lookup returns on a repeated failure too, instead of db_select() exiting.
+//                 So the rollback and the restore of mysqli's reporting always run.
 //
 
 
@@ -294,8 +296,9 @@ function bookingNextFreeKontonr() {
  *
  * Everything the database layer prints while this runs (db_select()'s alert script or error box, PHP warnings from a
  * failed query when display_errors is on) is dropped, so updateBooking's answer is always one JSON document that
- * index.js can parse. Logging and the fejl@ mail are unchanged. If db_select() exits (its repeated-failure branch),
- * PHP flushes the buffer through the handler, which turns it into the same JSON error under HTTP 500; the open
+ * index.js can parse. Logging and the fejl@ mail are unchanged. The booking lookup asks db_select() to return false on a
+ * repeated failure too (instead of exiting), so the rollback and the restore below always run. Should anything else
+ * exit, PHP flushes the buffer through the handler, which turns it into the same JSON error under HTTP 500; the open
  * transaction then ends with the connection, so nothing is deleted.
  *
  * @param int $bookingId rentalperiod.id of the booking.
@@ -342,7 +345,7 @@ function rejectBookingTransaction($bookingId) {
     }
     // FOR UPDATE: an order attached to the booking at the same moment (CreateOrder, rental.php) waits until this
     // rejection is done, so the order id read here is the one deleted below.
-    $query = db_select("SELECT order_id FROM rentalperiod WHERE id = $bookingId FOR UPDATE", __FILE__ . " linje " . __LINE__);
+    $query = db_select("SELECT order_id FROM rentalperiod WHERE id = $bookingId FOR UPDATE", __FILE__ . " linje " . __LINE__, returnOnError: true);
     if ($query === false) {
         transaktion('rollback');
         return false; // the lookup failed: delete nothing, or the order and its lines would lose their booking

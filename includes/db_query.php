@@ -95,6 +95,8 @@
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
 // 20261204 CL/MMR SST-996 db_modify(): a failed write on $db_type 'mysql' reads its error with mysqli_error(), as 'mysqli' does.
 //                 It called pg_last_error() on the mysqli connection, which threw a TypeError instead of logging the failure.
+// 20261204 CL/MMR SST-996 db_select(): optional $returnOnError returns false on a repeated failure instead of exiting.
+//                 The repeated-failure branch no longer echoes the never-set $fejltxt, which only logged an undefined-variable warning.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -535,9 +537,11 @@ if (!function_exists('db_select')) {
 	 * @param string $spor Caller context recorded in error logs.
 	 * @param bool $global Whether to use the master connection.
 	 * @param array|null $params Optional driver-bound parameters, in the connection's encoding.
+	 * @param bool $returnOnError When true, a repeated failure is returned as false instead of showing the error box and
+	 *                            exiting, so a caller holding a transaction can roll it back and answer itself.
 	 * @return mysqli_result|\PgSql\Result|bool Database result or failure.
 	 */
-	function db_select($qtext, $spor, $global = false, ?array $params = null) {
+	function db_select($qtext, $spor, $global = false, ?array $params = null, bool $returnOnError = false) {
 		global $brugernavn;
 		global $connection,$customAlertText;
 		global $db,$db_type;
@@ -621,9 +625,9 @@ if (!function_exists('db_select')) {
 				if (strpos($spor,'sqlquery_io')) echo "$errtxt<br>";
 				if (saldi_error_box($spor, (string) $errtxt, $qtext, false) === 'nosession') alert("$alerttekst"); #20261104 the error box; the page goes on as before
 			} else {
+				if ($returnOnError) return $query; #20261204 SST-996 the caller rolls back and answers; the first occurrence was logged and mailed above
 				#	$customAlertText saettes i connect.php;
 				(isset($customAlertText))?$alerttekst=$customAlertText:$alerttekst="Uforudset hændelse, kontakt salditeamet på telefon 4690 2208";
-				echo $fejltxt; 
 				if (!function_exists('saldi_error_box')) include_once(__DIR__ . '/errorReport.php');
 				$shown = saldi_error_box($spor, (string) $errtxt, $qtext, true); #20261104 the error box instead of the plain alert
 				if ($shown === 'nested') return $query;
