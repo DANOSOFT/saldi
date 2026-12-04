@@ -7,6 +7,7 @@
 //
 // History:
 // 20261125 CL/SS SD-834: created.
+// 20261204 CL/SS SD-834 review: a scan leaves a failing credit.publish in its backoff.
 
 use PHPUnit\Framework\TestCase;
 
@@ -258,5 +259,20 @@ final class CreditsSyncTest extends TestCase
         $this->assertSame([['gid://shopify/Refund/4', $second], ['gid://shopify/Refund/5', $first]],
             array_map(fn(array $m): array => [$m['refund_gid'], $m['credit_ordre_id']], $run['results'][0]['matched']));
         $this->assertSame(['gid://shopify/Refund/6'], $run['results'][0]['unmatched'], 'one credit note is one refund: a third refund of the same amount is not covered');
+    }
+
+    public function testAScanLeavesAFailingPublishJobInItsBackoff(): void
+    {
+        $gid = $this->steps(['order'])['results'][0];
+        $this->credit($this->webOrder($gid), '1043', '-100.00', '-25.00');
+        $this->steps(['scan']);
+        // A failed attempt: the job waits 15 minutes before its next run (shifted from its own stored value, so the time zone of next_run_at does not matter)
+        $backoff = $this->sql("UPDATE shopify_jobs SET attempts = 2, next_run_at = next_run_at + interval '15 minutes' WHERE type = 'credit.publish' RETURNING id, next_run_at");
+        $this->assertCount(1, $backoff);
+
+        $run = $this->steps(['scan']);
+        $this->assertSame(0, $run['results'][0]['queued']);
+        $this->assertSame($backoff, $this->sql("SELECT id, next_run_at FROM shopify_jobs WHERE type = 'credit.publish'"),
+            'finding the same credit note again is not a change, so the job keeps its backoff');
     }
 }

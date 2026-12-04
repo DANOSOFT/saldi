@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/credits.php --- ver 5.1.1 --- 2026.11.25
+// --- includes/shopify/services/credits.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,7 @@
 // orders) finds the credit notes to publish and runs the matching, so posting needs no hook.
 //
 // 20261125 CL/SS SD-834: created (WP14-2).
+// 20261204 CL/SS SD-834 review: the scan queues credit.publish without bringing a waiting job forward, so a failing credit note keeps its retry backoff.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
@@ -93,7 +94,7 @@ function shopify_credit_posted(array $ids): int {
 		if (shopify_credit_published($c)) {
 			continue;
 		}
-		$job = shopify_queue_enqueue_coalesced('credit.publish', (int)$c['shop_id'], "{$c['shop_key']}:credit:{$c['id']}", array('ordre_id' => (int)$c['id']),
+		$job = shopify_queue_enqueue('credit.publish', (int)$c['shop_id'], "{$c['shop_key']}:credit:{$c['id']}", array('ordre_id' => (int)$c['id']),
 			SHOPIFY_QUEUE_PRIORITY['credit.publish'], null, array('ordre_id' => (int)$c['id'], 'order_gid' => $c['order_gid']));
 		$queued += $job['created'] ? 1 : 0;
 	}
