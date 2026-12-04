@@ -23,6 +23,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 23: the server log goes to a temp file, and a failed preview's logged momsupdat() answer is checked.
  * 20261203 CL/MMR Codex round 24: booking_header_matches_lines() cases; an order invoicing would refuse gets no preview and momsupdat() never runs.
  * 20261203 CL/MMR Codex round 25: the helpers read through booking_query_quiet() (a double here); a failed read is answered, not printed.
+ * 20261204 CL/MMR Codex round 27: the preview locks the order before its checks, and takes charge and currency from the locked header.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -200,6 +201,7 @@ final class bookingPaymentAmount extends TestCase
               }');
         $preview = booking_invoice_preview(7);
         $this->assertSame(7813, ifset($preview, 'amount'), 'the amount the invoice would come to');
+        $this->assertSame(15625, ifset($preview, 'charge'), 'the locked header, what the link would charge');
         $steps = array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'transaktion:') === 0 || strpos($q, 'momsupdat:') === 0));
         $this->assertSame(['transaktion:begin', 'momsupdat:7', 'transaktion:rollback'], $steps);
         $this->assertSame('transaktion:rollback', end($GLOBALS['__sql']), 'nothing momsupdat() wrote is kept');
@@ -228,7 +230,7 @@ final class bookingPaymentAmount extends TestCase
         eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
               function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
         $this->assertNull(booking_invoice_preview(7));
-        $this->assertSame([], array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'transaktion:') === 0 || strpos($q, 'momsupdat:') === 0)), 'momsupdat() never runs');
+        $this->assertSame(['transaktion:begin', 'transaktion:rollback'], array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'transaktion:') === 0 || strpos($q, 'momsupdat:') === 0)), 'momsupdat() never runs');
         $this->assertStringContainsString('order 7 would not be invoiced: Error in amount (125+31.25) vs. item amount (125+0)', (string) file_get_contents(ini_get('error_log')));
     }
 
@@ -250,6 +252,37 @@ final class bookingPaymentAmount extends TestCase
     {
         self::boot(['FROM ordrer WHERE' => [['sum' => $sum, 'moms' => $moms]], 'FROM ordrelinjer' => $lines]);
         $this->assertSame($expected, booking_header_matches_lines(7));
+    }
+
+    public function testThePreviewLocksTheOrderBeforeItChecksIt(): void
+    {
+        // Codex round 27: a change committed while the preview waits for its lock must be seen by the check
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+        ]);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        booking_invoice_preview(7);
+        $sql = $GLOBALS['__sql'];
+        $firstLock = array_search('SELECT id FROM ordrer WHERE id = 7 FOR UPDATE', $sql, true);
+        $linesLock = array_search('SELECT id FROM ordrelinjer WHERE ordre_id = 7 FOR UPDATE', $sql, true);
+        $check = array_search('SELECT antal, pris, rabat, rabatart, momssats FROM ordrelinjer WHERE ordre_id = 7 AND vare_id > 0', $sql, true);
+        $this->assertSame([1, 2], [$firstLock, $linesLock], 'the locks come right after begin');
+        $this->assertGreaterThan($linesLock, $check, 'the header-vs-lines check reads the locked order');
+    }
+
+    public function testAnOrderInAnotherCurrencyGetsItsCurrencyErrorFromTheLockedHeader(): void
+    {
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25', 'valuta' => 'EUR']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+        ]);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        $preview = booking_invoice_preview(7);
+        $this->assertSame(['charge' => 15625, 'currency_error' => 'the order is in EUR, the payment in DKK', 'amount' => null, 'posting' => null], $preview);
+        $this->assertNotContains('momsupdat:7', $GLOBALS['__sql'], 'momsupdat() is not run for it');
     }
 
     public function testWithoutMomsupdatThereIsNoPreview(): void
@@ -288,7 +321,8 @@ final class bookingPaymentAmount extends TestCase
         $this->assertStringStartsWith('Error reading order 7:', $check);
         $this->assertSame('failed', $posting);
         $this->assertNull($preview);
-        $this->assertSame([], array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'transaktion:') === 0 || strpos($q, 'momsupdat:') === 0)), 'no transaction or momsupdat() after a failed read');
+        $this->assertSame([], array_values(array_filter($GLOBALS['__sql'], static fn ($q) => strpos($q, 'momsupdat:') === 0)), 'no momsupdat() after a failed read');
+        $this->assertSame('transaktion:rollback', end($GLOBALS['__sql']), 'the preview transaction is rolled back');
     }
 
     public function testAFailedReadMeansNoRoundingAccount(): void

@@ -68,6 +68,7 @@
 // 20261203 CL/MMR SST-913 Codex round 25: the SST-913 helpers read through booking_query_quiet() (logged, never printed); a failed read refuses ("failed", an error text, no account, no preview).
 // 20261203 CL/MMR SST-913 Codex round 25: booking_invoice_preview() catches output from the header-vs-lines check too, and rolls back only a transaction it opened.
 // 20261204 CL/MMR SST-913 Codex round 26: booking_invoice_preview() locks the order's row and lines quietly (FOR UPDATE) before momsupdat(), so momsupdat()'s reads cannot be blocked meanwhile.
+// 20261204 CL/MMR SST-913 Codex round 27: booking_invoice_preview() locks the order first, then runs the header-vs-lines check and reads the charge and currency on that locked order.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -455,18 +456,21 @@ function booking_header_matches_lines($orderId) {
 
 if (!function_exists('booking_invoice_preview')) {
 /**
- * What invoicing the booking's order would charge and how it would post, worked out before a payment link is made.
- * First fakturer_ordre()'s own check on the order as stored (booking_header_matches_lines()): an order it would refuse
- * gets no preview. fakturer_ordre() then sets the header with momsupdat() (includes/ordrefunc.php) before it posts, and
- * momsupdat() only counts the lines with posnr >= 0, so an order whose stored header momsupdat() would change must not get
- * a link for the stored amount. This runs the real momsupdat() inside a transaction that is always rolled back, so
- * nothing is changed, and returns the amount the invoice would come to and booking_posting_check() on that header. The
- * caller loads includes/ordrefunc.php.
+ * What invoicing the booking's order would charge and how it would post, worked out before a payment link is made, on the
+ * order as stored and locked. Inside a transaction that is always rolled back (nothing is changed): first the order's row
+ * and lines are locked (FOR UPDATE), so a change another session commits meanwhile is either seen here or waits until
+ * after the preview; then fakturer_ordre()'s own check (booking_header_matches_lines()) on that locked order, so an order
+ * it would refuse gets no preview; then the locked header's currency and amount, which is what the link charges; then
+ * momsupdat() (includes/ordrefunc.php), which fakturer_ordre() runs before it posts and which only counts the lines with
+ * posnr >= 0, and the amount the invoice would come to with booking_posting_check() on that header. The caller loads
+ * includes/ordrefunc.php.
  *
  * @param int $orderId  ordrer.id of the booking.
- * @return array{amount: int, posting: string}|null  The invoice amount in øre and "ok", "rounding" or "unbalanced";
- *                                                   null when fakturer_ordre() would refuse the order, or momsupdat()
- *                                                   is not loaded or fails.
+ * @return array{charge: int, currency_error: string, amount: int|null, posting: string|null}|null
+ *         charge: the locked header's sum + moms in øre (what the link asks for); currency_error: booking_currency_error()
+ *         of the locked header ('' for DKK; when set, amount and posting are null and momsupdat() is not run); amount: the
+ *         invoice amount in øre after momsupdat(); posting: "ok", "rounding", "unbalanced" or "failed". null when the order
+ *         cannot be locked or read, fakturer_ordre() would refuse it, or momsupdat() is not loaded or fails.
  */
 function booking_invoice_preview($orderId) {
 	global $webservice, $db_modify_fejl; // db_modify()'s mode and write-failure flag (includes/db_query.php)
@@ -482,24 +486,34 @@ function booking_invoice_preview($orderId) {
 	// booking_invoice_once() does while invoicing.
 	ob_start();
 	try {
-		$check = booking_header_matches_lines($orderId);
-		if ($check != 'OK') {
-			error_log("booking_invoice_preview: order $orderId would not be invoiced: $check");
-			return null;
-		}
 		// As in fakturer_ordre(): in webservice mode a failed write in momsupdat() is reported back (momsupdat() then
 		// answers "Database write failed ...") instead of db_modify() printing its error page and stopping the request, so
 		// the rollback below always runs and the page can still answer JSON.
 		$webservice = 1;
 		transaktion('begin');
 		$inTransaction = true;
-		// Lock the order's row and lines first, quietly: a lock that cannot be had (another session holds the table) is
-		// answered here, and once held no other session can take a table lock that would make momsupdat()'s own
-		// db_select() reads fail and print, or stop the request. momsupdat() locks the same rows when it writes them.
+		// Lock the order's row and lines first, quietly: a lock that cannot be had is answered here; once held, a change
+		// another session commits meanwhile is seen by the checks below, and no other session can take a table lock that
+		// would make momsupdat()'s own db_select() reads fail and print. momsupdat() locks the same rows when it writes them.
 		if (!booking_query_quiet("SELECT id FROM ordrer WHERE id = $orderId FOR UPDATE")
 			|| !booking_query_quiet("SELECT id FROM ordrelinjer WHERE ordre_id = $orderId FOR UPDATE")) {
 			error_log("booking_invoice_preview: order $orderId could not be locked for the preview");
 			return null;
+		}
+		$check = booking_header_matches_lines($orderId);
+		if ($check != 'OK') {
+			error_log("booking_invoice_preview: order $orderId would not be invoiced: $check");
+			return null;
+		}
+		$q = booking_query_quiet("SELECT sum, moms, valuta FROM ordrer WHERE id = $orderId");
+		$stored = $q ? db_fetch_array($q) : false;
+		if (!$stored) {
+			return null;
+		}
+		$charge = booking_payment_amount(ifset($stored, 'sum'), ifset($stored, 'moms'));
+		$currencyError = booking_currency_error(ifset($stored, 'valuta', ''));
+		if ($currencyError !== '') {
+			return array('charge' => $charge, 'currency_error' => $currencyError, 'amount' => null, 'posting' => null);
 		}
 		$svar = momsupdat($orderId);
 		if ($svar != 'OK') {
@@ -512,6 +526,8 @@ function booking_invoice_preview($orderId) {
 			return null;
 		}
 		return array(
+			'charge' => $charge,
+			'currency_error' => '',
 			'amount' => booking_payment_amount(ifset($r, 'sum'), ifset($r, 'moms')),
 			'posting' => booking_posting_check($orderId),
 		);

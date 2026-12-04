@@ -29,6 +29,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR SST-913 Codex round 24: an order with a stale item-line VAT rate gets no preview, and its lines are left as they are.
  * 20261203 CL/MMR SST-913 Codex round 25: a lock timeout on the item lines during the preview is answered without output; a later preview works.
  * 20261204 CL/MMR SST-913 Codex round 26: another session's row lock on the order stops the preview quietly before momsupdat().
+ * 20261204 CL/MMR SST-913 Codex round 27: a VAT change another session commits while the preview waits for its lock is seen by the check.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -308,8 +309,8 @@ final class bookingPaymentDbErrors extends TestCase
     private static function previewFixture(): void
     {
         $main = ifset($GLOBALS, 'connection');
-        pg_query($main, "ALTER TABLE ordrer ADD COLUMN art varchar(2), ADD COLUMN momssats numeric(15,3), ADD COLUMN sum numeric(15,3), ADD COLUMN moms numeric(15,3)");
-        pg_query($main, "UPDATE ordrer SET art = 'DO', momssats = 25, sum = 125, moms = 31.25 WHERE id = 7");
+        pg_query($main, "ALTER TABLE ordrer ADD COLUMN art varchar(2), ADD COLUMN momssats numeric(15,3), ADD COLUMN sum numeric(15,3), ADD COLUMN moms numeric(15,3), ADD COLUMN valuta varchar(3)");
+        pg_query($main, "UPDATE ordrer SET art = 'DO', momssats = 25, sum = 125, moms = 31.25, valuta = 'DKK' WHERE id = 7");
         pg_query($main, "CREATE TABLE ordrelinjer (id serial PRIMARY KEY, ordre_id integer, posnr integer, vare_id integer, bogf_konto integer, vat_account integer,"
             . " antal numeric(15,3), pris numeric(15,3), rabat numeric(15,3), rabatart varchar(10), procent numeric(15,3), momssats numeric(15,3),"
             . " momsfri varchar(2), omvbet varchar(2), samlevare varchar(2), saet integer, projekt varchar(20))");
@@ -405,7 +406,7 @@ final class bookingPaymentDbErrors extends TestCase
             pg_query($this->holder, "ROLLBACK");
             pg_query($main, "RESET lock_timeout");
         }
-        $this->assertStringContainsString('order 7 would not be invoiced: Error reading order 7: its lines could not be read', (string)file_get_contents($this->work . '/php.log'));
+        $this->assertStringContainsString('booking_invoice_preview: order 7 could not be locked for the preview', (string)file_get_contents($this->work . '/php.log'));
         [$out, $preview] = self::preview(7);
         $this->assertSame(['', 7813], [$out, ifset($preview, 'amount')], 'once the lock is gone the preview works again');
         $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 7 AND sum = 125 AND moms = 31.25"), 'the stored header is kept');
@@ -433,5 +434,30 @@ final class bookingPaymentDbErrors extends TestCase
         $this->assertStringContainsString('booking_invoice_preview: order 7 could not be locked for the preview', (string)file_get_contents($this->work . '/php.log'));
         [$out, $preview] = self::preview(7);
         $this->assertSame(['', 7813], [$out, ifset($preview, 'amount')], 'without the other lock the preview works');
+    }
+
+    public function testAVatChangeCommittedWhileThePreviewWaitsIsSeen(): void
+    {
+        // Codex round 27 (SST-913): another session sets the item lines to 0 % VAT and commits while the preview waits for
+        // its lock; the preview locks first and checks after, so it sees the committed 0 % and refuses
+        self::previewFixture();
+        $main = ifset($GLOBALS, 'connection');
+        pg_query($this->holder, "BEGIN");
+        pg_query($this->holder, "UPDATE ordrelinjer SET momssats = 0 WHERE ordre_id = 7");
+        // the other session commits one second from now, while this one waits for the lines
+        pg_send_query($this->holder, "SELECT pg_sleep(1); COMMIT");
+        pg_query($main, "SET lock_timeout = '20s'");
+        try {
+            [$out, $preview, $warnings] = self::preview(7);
+        } finally {
+            while (pg_get_result($this->holder)) {
+                // drain the other session's answers
+            }
+            pg_query($main, "RESET lock_timeout");
+        }
+        $this->assertSame([null, '', []], [$preview, $out, $warnings]);
+        $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main));
+        $this->assertSame(2, self::rows("SELECT count(*) FROM ordrelinjer WHERE ordre_id = 7 AND momssats = 0"), 'the committed change is kept');
+        $this->assertStringContainsString('order 7 would not be invoiced: Error in amount', (string)file_get_contents($this->work . '/php.log'));
     }
 }

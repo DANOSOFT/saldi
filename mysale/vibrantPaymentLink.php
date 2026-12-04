@@ -23,6 +23,7 @@
 // 20261203 CL/MMR SST-913 Codex round 24: the refusal also covers an order fakturer_ordre() would refuse (booking_header_matches_lines() in the preview).
 // 20261203 CL/MMR SST-913 Codex round 25: no link either when the posting check could not read the order (booking_posting_check() "failed").
 // 20261204 CL/MMR SST-913 Codex round 26: the booking, order and API key are read through booking_query_quiet(); a failed read or a missing order is answered in JSON, never with db_select()'s error page.
+// 20261204 CL/MMR SST-913 Codex round 27: the currency and the amount charged come from booking_invoice_preview()'s locked order, not from an earlier read.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -60,21 +61,17 @@ if ((string)$res["payment_id"] !== '' && (string)$res["payment_url"] !== '') {
     exit;
 }
 
-$query = booking_query_quiet("SELECT * FROM ordrer WHERE id = $orderId");
-$res = $query ? db_fetch_array($query) : false;
-if (!$res) {
-    echo json_encode(["error" => "No payment link: the order could not be read", "id" => ifset($customerData, "id")]);
-    exit;
-}
-$currencyError = booking_currency_error(ifset($res, "valuta", ""));
+// The order as stored, locked and checked as invoicing checks it (booking_invoice_preview()): its charge and currency come
+// from that locked header, and what invoicing would charge (fakturer_ordre() sets the header with momsupdat() first) must
+// be the same amount
+$preview = booking_invoice_preview($orderId);
+$currencyError = (string)ifset($preview, 'currency_error', '');
 if ($currencyError !== '') {
     // the link charges Danish kroner, and an order in another currency would be paid but not invoiced
     echo json_encode(["error" => "No payment link: $currencyError", "id" => ifset($customerData, "id")]);
     exit;
 }
-$amount = booking_payment_amount(ifset($res, "sum", 0), ifset($res, "moms", 0));
-// What invoicing would charge (fakturer_ordre() sets the header with momsupdat() first): only that amount may be paid
-$preview = booking_invoice_preview($orderId);
+$amount = (int)ifset($preview, 'charge', 0);
 if (!$preview || ifset($preview, 'amount') !== $amount) {
     error_log("vibrantPaymentLink: booking $bookingId (order $orderId) could not be invoiced for " . number_format($amount / 100, 2, '.', '') . "; no payment link");
     echo json_encode(["error" => "No payment link: the order could not be invoiced for the amount it shows, so it cannot be paid as it stands", "id" => ifset($customerData, "id")]);
