@@ -198,7 +198,7 @@ namespace {
 		private function browse(string $puljefil = ''): string
 		{
 			return $this->runPage(function () use ($puljefil) {
-				\BilagFileHandlingFixture\gennemse(9, 'kassekladde', 0, '', '', '', $puljefil, 'documents');
+				\BilagFileHandlingFixture\gennemse(9, 'kassekladde', 0, '', '', '', $puljefil, 'documents', bilagPostedFields($_POST));
 			});
 		}
 
@@ -519,7 +519,7 @@ namespace {
 			file_put_contents($this->pool('faktura_2.desc'), "bilag: 4\n");
 			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'faktura_2.pdf', 'bilag' => '4', 'dato' => '04-12-2026', 'debet' => '1000', 'kredit' => '2000', 'csrf_token' => 'synthetic-token');
 			$this->runPage(function () {
-				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents');
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents', bilagPostedFields($_POST));
 			});
 			$this->assertNoShell();
 			$copies = glob($this->root . '/documents/' . self::DB . '/bilag/kladde_9/bilag_3_*') ?: array();
@@ -528,11 +528,28 @@ namespace {
 			$this->assertFileDoesNotExist($this->pool('faktura_2.desc'));
 		}
 
+		public function testIndsaetCastsAndEscapesTheJournalFields(): void
+		{
+			file_put_contents($this->pool('faktura_2.pdf'), '%PDF-1.4');
+			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'faktura_2.pdf', 'bilag' => '4x', 'dato' => '04-12-2026', 'beskrivelse' => "Kunde's køb", 'debet' => '1000', 'kredit' => '2000', 'fakturanr' => "O'Brien 12", 'sum' => '125,50', 'afd' => '2x', 'projekt' => "P'1", 'csrf_token' => 'synthetic-token');
+			$this->runPage(function () {
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents', bilagPostedFields($_POST));
+			});
+			$update = (string) end(State::$writes);
+			$this->assertStringContainsString("bilag='4' ", $update);
+			$this->assertStringContainsString("beskrivelse='Kunde''s køb'", $update);
+			$this->assertStringContainsString("faktura='O''Brien 12'", $update);
+			$this->assertStringContainsString("afd='2'", $update);
+			$this->assertStringContainsString("projekt='P''1'", $update);
+			$this->assertStringContainsString("d_type='',debet='1000',k_type='',kredit='2000'", $update);
+			$this->assertStringContainsString("dokument='faktura_2.pdf' where id = '3'", $update);
+		}
+
 		public function testIndsaetRefusesAPuljefilOutsideThePool(): void
 		{
 			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => '../../outside/keep.txt', 'csrf_token' => 'synthetic-token');
 			$this->runPage(function () {
-				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents');
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents', bilagPostedFields($_POST));
 			});
 			$this->assertNoShell();
 			$this->assertOutsideUntouched();

@@ -27,6 +27,7 @@
 //                 Gennemse's pick, space rename, æøå/extension/image steps and temp copy as named handlers that keep the earlier behaviour.
 //                 A rename that would land on another file's .desc is left out (bilagPoolDescTaken()), so Slet never takes that .desc along.
 //                 The same check guards the conversion's new name, and the page reloads only when the shown file's name has changed.
+//                 bilagPostedFields() reads the page's posted pool and voucher fields in one place.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -92,6 +93,29 @@ function bilagRunProgram(array $argv) {
 function bilagCsrfToken() {
 	if (empty($_SESSION['csrf_token'])) $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 	return (string) $_SESSION['csrf_token'];
+}
+
+/**
+ * The posted pool and voucher fields of a request to includes/bilag.php, read in one place for the page's actions.
+ *
+ * puljefil is kept as posted (an array stays an array), so an absent name ('') and a refused one can be told apart;
+ * the text fields are strings ('' when absent or not a scalar); unlink, rename and indsaet are flags.
+ * Needs includes/std_func.php (ifset()).
+ *
+ * @param array<string, mixed> $post The posted values.
+ * @return array<string, mixed> puljefil, newFileName, bilag, dato, beskrivelse, debet, kredit, fakturanr, sum, sag, afd,
+ *                              projekt, unlink, rename, indsaet.
+ */
+function bilagPostedFields(array $post) {
+	$posted = array('puljefil' => ifset($post, 'puljefil', ''));
+	foreach (array('newFileName', 'bilag', 'dato', 'beskrivelse', 'debet', 'kredit', 'fakturanr', 'sum', 'sag', 'afd', 'projekt') as $field) {
+		$value = ifset($post, $field, '');
+		$posted[$field] = is_scalar($value) ? (string) $value : '';
+	}
+	$posted['unlink'] = !empty($post['unlink']);
+	$posted['rename'] = !empty($post['rename']);
+	$posted['indsaet'] = (ifset($post, 'upload_bilag') === 'inds&aelig;t');
+	return $posted;
 }
 
 /**
