@@ -32,16 +32,14 @@ if (!function_exists('updateProductPrice')) {
 		if (!$deliveryDate) $deliveryDate = date("Y-m-d");
 		$deliveryDate = db_escape_string($deliveryDate);
 		// The lock, the history and the item's prices must be written in one transaction. The callers normally run inside one,
-		// but the variant stock save on the item card commits it early, so open our own when PostgreSQL is idle.
+		// but the variant stock save on the item card commits it early, so open our own when the connection is outside one (PostgreSQL, MariaDB).
 		global $db_type, $connection;
 		$ownTransaction = false;
 		if ($db_type == 'mysql' || $db_type == 'mysqli') {
-			// MariaDB reports @@in_transaction; MySQL has no such variable, the query fails and nothing changes there.
-			try {
-				$res = @mysqli_query($connection, "select @@in_transaction as in_trx");
-				if ($res && ($row = mysqli_fetch_assoc($res)) && (string) $row['in_trx'] === '0') $ownTransaction = true;
-			} catch (Throwable $e) {
-				// PHP 8.1+ throws on a failed mysqli query (MySQL without @@in_transaction): keep the caller's state
+			// Only MariaDB reports @@in_transaction; on MySQL the probe is not sent and nothing changes.
+			if (stripos((string) mysqli_get_server_info($connection), 'mariadb') !== false) {
+				$row = db_fetch_array(db_select("select @@in_transaction as in_trx",__FILE__ . " linje " . __LINE__));
+				if ($row && (string) $row['in_trx'] === '0') $ownTransaction = true;
 			}
 		} elseif (function_exists('pg_transaction_status') && pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE) {
 			$ownTransaction = true;
