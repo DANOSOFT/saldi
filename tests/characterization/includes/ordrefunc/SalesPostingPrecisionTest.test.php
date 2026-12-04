@@ -39,6 +39,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 22): an EUR invoice's VAT øre goes to the same VAT account on a hashed and a sorted project read.
 // 20261204 CL/MMR MB-80 (Codex round 23): the same with mixed-case project codes in a Danish ICU collation.
 // 20261204 CL/MMR MB-80 (Codex round 24): a refused ordinary order with till fields leaves no payment row; the corrected retry's payment and ledger agree.
+// 20261204 CL/MMR MB-80 (Codex round 25): the refusal keeps a payment row it did not insert.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1717,5 +1718,41 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertSame('4', $result['status']);
         $this->assertSame([['Kontant', '250.00']], $tenders());
         $this->assertSame([[self::REVENUE, '0.00', '200.00'], [(string)self::VAT25, '0.00', '50.00'], ['58200', '250.00', '0.00']], $ledger());
+    }
+
+    /**
+     * Codex round 25: the refusal only removes the payment row the posting inserted itself. A trigger stores another
+     * payment for the same order (Dankort 20, as another connection could) right after the posting inserts its cash row;
+     * after the refusal the Dankort row is still there and the cash row is gone. Removing by order took both.
+     */
+    public function test_refused_till_order_keeps_a_payment_it_did_not_insert(): void
+    {
+        $t = self::$tenant;
+        $this->createPosSale([self::line(self::REVENUE, self::VAT25, 25, 1)], 1, 0.25); // sets up till 1
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, 99990, 25, 100)], 100, 25);
+        $this->deliver($id, 100);
+        CharacterizationEnv::rows($t, "UPDATE ordrer SET felt_1 = 'Kontant', felt_2 = '125', felt_3 = '', felt_4 = '0', felt_5 = '1' WHERE id = $1", [$id]);
+        try {
+            $this->assertNotFalse(@pg_query($t, "CREATE OR REPLACE FUNCTION mb80_other_tender() RETURNS trigger AS $$
+                BEGIN
+                    IF NEW.betalingstype = 'Kontant' THEN
+                        INSERT INTO pos_betalinger (ordre_id, betalingstype, amount, valuta, valutakurs) VALUES (NEW.ordre_id, 'Dankort', 20, 'DKK', 100);
+                    END IF;
+                    RETURN NEW;
+                END $$ LANGUAGE plpgsql"), pg_last_error($t));
+            $this->assertNotFalse(@pg_query($t, 'CREATE TRIGGER mb80_other_tender AFTER INSERT ON pos_betalinger FOR EACH ROW EXECUTE FUNCTION mb80_other_tender()'), pg_last_error($t));
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        } finally {
+            pg_query($t, 'DROP TRIGGER IF EXISTS mb80_other_tender ON pos_betalinger');
+            pg_query($t, 'DROP FUNCTION IF EXISTS mb80_other_tender()');
+        }
+        $this->assertStringContainsString('momskonto 99990 findes ikke', (string)$result['out']['bogfor']);
+        $this->assertSame('2', $result['status']);
+        $this->assertSame([], $result['rows']);
+        $tenders = CharacterizationEnv::rows($t, 'SELECT betalingstype, amount FROM pos_betalinger WHERE ordre_id = $1 ORDER BY id', [$id]);
+        $this->assertSame([['Dankort', '20.00']], array_map(
+            static fn(array $r): array => [$r['betalingstype'], number_format((float)$r['amount'], 2, '.', '')],
+            $tenders
+        ));
     }
 }

@@ -213,7 +213,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 21): the projects are read with the query and order used before MB-80 (no order by), so the open item's project list keeps its old form.
 // 20261204 CL/MMR MB-80 (Codex round 22): the VAT allocation breaks øre ties by revenue account, VAT account and project code, not by the order the projects were read.
 // 20261204 CL/MMR MB-80 (Codex round 17): a VAT account found from the revenue account's VAT code is used as before (findAccountVat() unchanged), not checked in kontoplan.
-// 20261204 CL/MMR MB-80 (Codex round 24): when MB-80's checks refuse an ordinary order with till fields, the payment rows this posting inserted for it are removed again.
+// 20261204 CL/MMR MB-80 (Codex round 24): when MB-80's checks refuse an ordinary order with till fields, the payment rows this posting inserted for it are removed again (by id).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2737,17 +2737,35 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 	return NULL;
 }
 /**
+ * The id of the till payment row bogfor_nu() has just inserted for an ordinary order with till fields: the newest row of
+ * that order with that payment type and amount.
+ *
+ * @param int|string $orderId The order.
+ * @param string $paymentType The payment type inserted (felt_1 or felt_3).
+ * @param int|float|string $amount The amount inserted (felt_2 or felt_4).
+ * @return int The row id, 0 if none is found.
+ */
+function forkontrolInsertedTenderId($orderId, $paymentType, $amount)
+{
+	$qtxt = "select max(id) as id from pos_betalinger where ordre_id = '" . (int)$orderId . "' ";
+	$qtxt .= "and betalingstype = '" . salesPostingSqlText($paymentType) . "' and amount = '" . (float)$amount . "'";
+	return (int)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'id', 0);
+}
+/**
  * Removes the till payment rows bogfor_nu() inserted for an ordinary order with till fields (felt_1 … felt_5) when
  * one of MB-80's checks then refuses the posting before anything is written, so a refused posting leaves no payment
- * behind and a corrected retry inserts the payment it posts. Only orders that had no payment row before are given.
+ * behind and a corrected retry inserts the payment it posts. Only the rows this call inserted are removed (by id), never
+ * a payment row stored before or by someone else.
  *
- * @param array<int, int> $orderIds The orders whose payment rows this posting inserted.
+ * @param array<int, int> $tenderIds The ids of the payment rows this posting inserted.
  * @return void
  */
-function forkontrolUndoInsertedTenders(array $orderIds)
+function forkontrolUndoInsertedTenders(array $tenderIds)
 {
-	foreach ($orderIds as $orderId) {
-		db_modify("delete from pos_betalinger where ordre_id = '" . (int)$orderId . "'", __FILE__ . " linje " . __LINE__);
+	foreach ($tenderIds as $tenderId) {
+		if ((int)$tenderId > 0) {
+			db_modify("delete from pos_betalinger where id = '" . (int)$tenderId . "'", __FILE__ . " linje " . __LINE__);
+		}
 	}
 }
 ######################################################################################################################################
@@ -2774,7 +2792,7 @@ function bogfor_nu($id, $kilde) {
 	global $sprog_id;
 
 	$korttyper = $kortkonti = $vatAccount = $cardPosted = $zeroTotalPayments = array();
-	$insertedTenderOrders = array(); # MB-80: orders whose till payment rows this call inserted
+	$insertedTenders = array(); # MB-80: ids of the till payment rows this call inserted
 	// 20260312 next 2 lines
 	if (!$valuta)    $valuta      = $baseCurrency;
 	if (!$valutakurs) $valutakurs = 100;
@@ -2898,10 +2916,11 @@ function bogfor_nu($id, $kilde) {
 			} else {
 				$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','$felt_1','$felt_2','$baseCurrency','100')";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-				$insertedTenderOrders[] = (int)$ordre_id;
+				$insertedTenders[] = forkontrolInsertedTenderId($ordre_id, $felt_1, $felt_2);
 				if ($felt_3 && $felt_4 > 0) {
 					$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','$felt_3','$felt_4','$baseCurrency','100')";
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+					$insertedTenders[] = forkontrolInsertedTenderId($ordre_id, $felt_3, $felt_4);
 				}
 				$art = 'PO';
 			}
@@ -2998,7 +3017,7 @@ function bogfor_nu($id, $kilde) {
 	if ($postingControl !== NULL && $postingControl['rounding']) {
 		$differenceAccount = forkontrolDifferenceAccount($valuta, $postingControl['sideDifference']);
 		if ($differenceAccount['error']) {
-			forkontrolUndoInsertedTenders($insertedTenderOrders);
+			forkontrolUndoInsertedTenders($insertedTenders);
 			return ($differenceAccount['error']);
 		}
 	}
@@ -3013,7 +3032,7 @@ function bogfor_nu($id, $kilde) {
 	}
 	$vatAccountError = forkontrolVatAccounts($postingControl, $id);
 	if ($vatAccountError) {
-		forkontrolUndoInsertedTenders($insertedTenderOrders);
+		forkontrolUndoInsertedTenders($insertedTenders);
 		return ($vatAccountError);
 	}
 	if ($konto_id && $kontonr) {
