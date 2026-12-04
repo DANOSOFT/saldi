@@ -216,6 +216,7 @@
 // 20261204 CL/MMR MB-80 (Codex rounds 24-25): the plan and MB-80's checks run before the order loop, which inserts the till payment of an ordinary order with till fields, so a refusal writes nothing.
 // 20261204 CL/MMR MB-80 (Codex round 26): bogfor_nu() casts the order id (or each id of a list) to an integer before building its queries.
 // 20261204 CL/MMR MB-80 (Codex round 27): the difference account must be whole digits; the difference row's and the revenue row's values are cast or escaped.
+// 20261204 CL/MMR MB-80 (Codex round 28): the currency difference account (VK box3) and a VAT account found from a VAT code must be whole digits too, else they count as missing.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2651,14 +2652,17 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
 	$currencyUsable = false;
 	if ($valuta != $baseCurrency) {
 		$qtxt = "select box3 from grupper where art='VK' and box1='" . db_escape_string($valuta) . "'";
-		$currencyAccount = (int)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'box3', 0);
+		# a plain account number only (Codex round 28): '3610x' is no account, as the old kursdiff posting refused it
+		$box3 = trim((string)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'box3', ''));
+		$currencyAccount = ctype_digit($box3) ? (int)$box3 : 0;
 		$qtxt = "select id from kontoplan where kontonr='$currencyAccount' and regnskabsaar='" . (int)$regnaar . "'";
 		$currencyUsable = ($currencyAccount && db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)));
 		if ($sideDifference) {
 			if ($currencyUsable) {
 				return array('account' => (string)$currencyAccount, 'error' => NULL);
 			}
-			return array('account' => NULL, 'error' => "Kontonr $currencyAccount (kursdiff) eksisterer ikke");
+			$shown = ($box3 === '') ? '0' : htmlspecialchars($box3, ENT_QUOTES);
+			return array('account' => NULL, 'error' => "Kontonr $shown (kursdiff) eksisterer ikke");
 		}
 	}
 	$missing = 'Manglende kontonummer til &oslash;redifferencer - Se indstillinger -> diverse -> &oslash;rediff';
@@ -2718,7 +2722,9 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 					$account = (string)$group['bogf_konto'];
 					if (!isset($postingControl['foundVatAccounts'][$account])) {
 						include_once(__DIR__ . '/stdFunc/findAccountVat.php');
-						$vatAccount = (int)findAccountVat($account);
+						# a plain account number only (Codex round 28); anything else is no VAT account
+						$found = trim((string)findAccountVat($account));
+						$vatAccount = ctype_digit($found) ? (int)$found : 0;
 						if (!$vatAccount) {
 							return "Kontroller moms & momsopsætning: kontonr $group[bogf_konto] har ingen momskode, men ordre $id har en linje med moms";
 						}

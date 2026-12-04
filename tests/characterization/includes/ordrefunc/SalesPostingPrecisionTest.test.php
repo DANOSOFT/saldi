@@ -41,6 +41,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 24): a refused ordinary order with till fields leaves no payment row; the corrected retry's payment and ledger agree.
 // 20261204 CL/MMR MB-80 (Codex round 25): the refusal keeps a payment another connection stored meanwhile, also with the same type and amount.
 // 20261204 CL/MMR MB-80 (Codex round 27): an øre account that is not whole digits counts as missing.
+// 20261204 CL/MMR MB-80 (Codex round 28): so do a currency difference account and a VAT group account that are not whole digits.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1819,5 +1820,51 @@ final class SalesPostingPrecisionTest extends TestCase
         $result = $this->postDirectly($id, '0', self::ORE_DIFF);
         $this->assertSame('OK', $result['out']['bogfor']);
         $this->assertSame([self::ORE_DIFF, '0.00', '0.01'], end($result['rows']));
+    }
+
+    /**
+     * Codex round 28: a currency difference account that is not a plain account number (VK box3 '3610x') counts as
+     * missing, as the old currency difference posting refused it. A control difference needs it: refused before
+     * anything is written, naming the configured value. A ledger-only rounding goes to the øre account.
+     */
+    public function test_currency_account_that_is_not_digits_counts_as_missing(): void
+    {
+        $id = $this->createDeliveredEurOrder(99.474, null, 100.01);
+        $result = $this->postDirectly($id, '3610x', self::ORE_DIFF);
+        $this->assertSame('Kontonr 3610x (kursdiff) eksisterer ikke', (string)$result['out']['bogfor']);
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
+
+        $id = $this->createDeliveredEurOrder();
+        $result = $this->postDirectly($id, '3610x', self::ORE_DIFF);
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame([self::ORE_DIFF, '0.00', '0.01'], end($result['rows']));
+    }
+
+    /**
+     * Codex round 28: a VAT group whose account is not a plain account number (S1 → '7680x') gives no VAT account, so a
+     * line on 1010 without a VAT account of its own is refused before anything is written with the posting's message.
+     */
+    public function test_vat_group_account_that_is_not_digits_counts_as_missing(): void
+    {
+        $t = self::$tenant;
+        $group = CharacterizationEnv::one($t, "SELECT id, box1 FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1 ORDER BY id LIMIT 1", [self::$regnaar]);
+        $this->assertIsArray($group);
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, 0, 25, 100)], 100, 25);
+        $this->deliver($id, 100);
+        CharacterizationEnv::rows($t, 'UPDATE grupper SET box1 = $2 WHERE id = $1', [$group['id'], '7680x']);
+        try {
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        } finally {
+            CharacterizationEnv::rows($t, 'UPDATE grupper SET box1 = $2 WHERE id = $1', [$group['id'], $group['box1']]);
+        }
+        $this->assertSame(
+            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE . " har ingen momskode, men ordre $id har en linje med moms",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
     }
 }
