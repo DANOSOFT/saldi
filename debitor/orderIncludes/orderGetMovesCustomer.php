@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/orderGetMovesCustomer.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- debitor/orderIncludes/orderGetMovesCustomer.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,8 @@
 //                 debitor/ordre.php's customer move uses it too, so the gate and the move agree.
 // 20261201 CL/MMR MB-178 Codex round 15: the query rows are read with ifset().
 // 20261201 CL/MMR MB-178 Codex round 16: orderGetFillsInCustomer() tells whether the link would fill in the customer details of an incomplete order.
+// 20261204 CL/MMR MB-178 PR review: orderGetCreatesOrder() tells whether the link leaves the page without an order, so the page creates one for konto_id.
+//                 orderGetLinkRawOrderId() gives the page's id before it is read as a whole number.
 
 /**
  * An order or customer id from a request or the database as a whole number, read the way PostgreSQL reads it for an integer
@@ -66,6 +68,17 @@ function orderGetPositiveInt($value): int
  */
 function orderGetLinkOrderId(array $get): int
 {
+	return orderGetPositiveInt(orderGetLinkRawOrderId($get));
+}
+
+/**
+ * The page's own $id for a GET link after its id lines (see orderGetLinkOrderId()), before it is read as a whole number.
+ *
+ * @param array<string, mixed> $get The request's query values ($_GET).
+ * @return mixed The raw id: a string, a list value as the request has it, or null / 0 when the link leaves the page without an order.
+ */
+function orderGetLinkRawOrderId(array $get)
+{
 	// A falsey value ('', '0', 0) counts as missing, as with the page's empty() checks.
 	$id = ifset($get, 'id') ?: null;
 	if (!$id) {
@@ -74,7 +87,7 @@ function orderGetLinkOrderId(array $get): int
 	$kundeordnr = ifset($get, 'kundeordnr');
 	if ($kundeordnr) {
 		if (!is_scalar($kundeordnr)) {
-			return 0;
+			return null;
 		}
 		$qtxt = "select max(id) as id from ordrer where kundeordnr = '" . db_escape_string((string) $kundeordnr) . "'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
@@ -83,7 +96,7 @@ function orderGetLinkOrderId(array $get): int
 	if (!$id) {
 		$id = ifset($get, 'ordre_id') ?: null;
 	}
-	return orderGetPositiveInt($id);
+	return $id;
 }
 
 /**
@@ -150,4 +163,23 @@ function orderGetFillsInCustomer(array $get): bool
 	}
 	$status = ifset($order, 'adresse_id') ? ifset($order, 'status') : 0;
 	return $status < 3;
+}
+
+/**
+ * True when a GET link to debitor/ordre.php with konto_id and an order id, but no fokus, leaves the page without an order:
+ * a kundeordnr that matches no order replaces the id with none, and with no ordre_id to fall back on the page then creates
+ * a new order for konto_id (the insert after the customer block). That needs write, as a link without an order id does.
+ * The text lookup (ret_tekst with an id) stops before that.
+ *
+ * Called from online.php through the page's $permission_level_check, like orderGetMovesCustomer().
+ *
+ * @param array<string, mixed> $get The request's query values ($_GET).
+ * @return bool True when opening the link would create an order.
+ */
+function orderGetCreatesOrder(array $get): bool
+{
+	if (!orderGetPositiveInt(ifset($get, 'konto_id')) || (ifset($get, 'ret_tekst') && ifset($get, 'id'))) {
+		return false;
+	}
+	return !orderGetLinkRawOrderId($get);
 }

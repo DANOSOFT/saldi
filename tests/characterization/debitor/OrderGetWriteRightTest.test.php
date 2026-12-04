@@ -19,6 +19,9 @@
 // 20261203 CL/MMR MB-178 Codex round 28: the page prints nothing before online.php, so a refusal can answer 403 without output buffering.
 // 20261204 CL/MMR MB-178 Codex round 31: the page includes online.php with __DIR__, and the checks look for that include.
 //                 The lifted ordre_id fallback reads with ifset(), as the page now does.
+// 20261204 CL/MMR MB-178 PR review: the move and fill-in matrices compare the check and the write-admitted action with outcomes written down apart from the check.
+//                 A text lookup with tekst_id stays read, and a kundeordnr that matches no order asks for write.
+//                 The user lookup and the lock check get the escaped and the raw user name as online.php sets them, and the card's pbs is trimmed.
 
 declare(strict_types=1);
 
@@ -262,6 +265,8 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 'item pick, ordre_id'           => array(array('ordre_id' => '7001', 'vare_id' => '9002')),
                 'standard text line'            => array(array('id' => '7001', 'tekst_id' => '1')),
                 'standard text deleted'         => array(array('id' => '7001', 'tekst_id' => '1', 'slet_tekst' => '1')),
+                'text line, empty ret_tekst'    => array(array('id' => '7001', 'ret_tekst' => '', 'tekst_id' => '1')),
+                'text line, ordre_id lookup'    => array(array('ordre_id' => '7001', 'ret_tekst' => '7001', 'tekst_id' => '1')),
                 'case scope text line'          => array(array('id' => '7001', 'tekst_sag_id' => '3')),
                 'cost recalculated'             => array(array('id' => '7001', 'updateOrderCost' => '1')),
                 'card payment approved'         => array(array('id' => '7001', 'godkendt' => 'OK', 'modtaget' => '125')),
@@ -287,6 +292,8 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 'open from the order list' => array(array('id' => '7001', 'returside' => 'ordreliste.php', 'tjek' => '7001')),
                 'open by kundeordnr'       => array(array('kundeordnr' => 'KO-77')),
                 'text lookup'              => array(array('id' => '7001', 'ret_tekst' => '7001')),
+                'text lookup, tekst_id'    => array(array('id' => '7001', 'ret_tekst' => '7001', 'tekst_id' => '1')),
+                'text lookup, case text'   => array(array('id' => '7001', 'ret_tekst' => '7001', 'tekst_sag_id' => '3')),
                 'item lookup sort'         => array(array('id' => '7001', 'sort' => 'varenr', 'fokus' => 'vare0', 'funktion' => 'vareOpslag')),
                 'card payment declined'    => array(array('id' => '7001', 'godkendt' => 'afvist')),
                 'blank new order'          => array(array()),
@@ -532,7 +539,21 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertSame(array("select afd,ref from ordrer where id = '7001'"), $run($afd, array('afd' => 0, 'moveOrderId' => 7001)));
             self::assertSame(array(), $run($afd, array('afd' => 0, 'moveOrderId' => 0)), 'no order: no lookup');
             $user = self::lift("\t\$qtxt = \"select id,ansat_id from brugere where brugernavn = '\"", "\$r = db_fetch_array(db_select(\$qtxt, __FILE__ . \" linje \" . __LINE__));\n");
-            self::assertSame(array("select id,ansat_id from brugere where brugernavn = 'o''neil'"), $run($user, array('brugernavn' => "o'neil")));
+            // online.php sets $brugernavn escaped and $brugernavn_raw as stored; the lookup escapes the stored name once.
+            $names = array('brugernavn' => "o''neil", 'brugernavn_raw' => "o'neil");
+            self::assertSame(array("select id,ansat_id from brugere where brugernavn = 'o''neil'"), $run($user, $names));
+            $lock = self::lift("\t\t\$query = db_select(\"select hvem from ordrer where id = '\$fillOrderId'", "__FILE__ . \" linje \" . __LINE__);\n");
+            self::assertSame(array("select hvem from ordrer where id = '7001' and hvem != '' and hvem != 'o''neil'"), $run($lock, $names + array('fillOrderId' => 7001)));
+            // The card's pbs is trimmed as before MB-178: a padded 'FI ' reaches the order as 'FI'; a missing value stays empty.
+            $pbsLine = self::lift("\t\t\$pbs = trim((string) ifset(\$r, 'pbs', ''));", "\n");
+            foreach (array('FI ' => 'FI', ' 01 ' => '01', '' => '') as $stored => $want) {
+                $r = array('pbs' => $stored);
+                eval($pbsLine);
+                self::assertSame($want, $pbs, var_export($stored, true));
+            }
+            $r = array();
+            eval($pbsLine);
+            self::assertSame('', $pbs, 'no pbs on the card');
             // The lev_ branch (fokus starting with lev_): its update named the order by the raw id, unquoted.
             self::assertStringContainsString("\trequire_once __DIR__ . '/orderIncludes/orderCustomerActions.php';\n" . self::LEV_CALL, self::source(self::ORDRE));
             $lev = self::LEV_CALL;
@@ -583,6 +604,11 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
          * fokus is let through for write exactly when orderGetMovesCustomer() says the order moves, so the move must happen
          * exactly then, and never otherwise. The page only reaches the move for an is_numeric() konto_id.
          */
+        /** The order each id form names in the matrices below, written down apart from orderGetPositiveInt(). */
+        private const ORDER_OF = array('7001' => 7001, '+7001' => 7001, ' 7001 ' => 7001, '007001' => 7001, '7002' => 7002);
+        /** The customer each konto_id form names. */
+        private const KONTO_OF = array('2' => 2, '3' => 3, '5' => 5, '+3' => 3, ' 3' => 3, '03' => 3);
+
         public function testTheGateCheckAndTheMoveAgree(): void
         {
             Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => 'KO-77'), 7002 => array('konto_id' => '5', 'kundeordnr' => ''));
@@ -591,9 +617,12 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             foreach ($ids as $id) {
                 foreach ($kontos as $konto) {
                     $get = array('id' => $id, 'konto_id' => $konto);
-                    $gate = self::moves($get);
-                    $moved = is_numeric($konto) && self::runMove(self::pageRawOrderId($get, null), $konto, $gate ? 'write' : null, 'GET') !== array();
-                    self::assertSame($gate, $moved, (string) json_encode($get));
+                    $expected = isset(self::ORDER_OF[$id], self::KONTO_OF[$konto])
+                        && (int) Rec::$orders[self::ORDER_OF[$id]]['konto_id'] !== self::KONTO_OF[$konto];
+                    self::assertSame($expected, self::moves($get), 'check: ' . json_encode($get));
+                    // The move admitted for write, whatever the check says: it moves exactly the expected links.
+                    $moved = is_numeric($konto) && self::runMove(self::pageRawOrderId($get, null), $konto, 'write', 'GET') !== array();
+                    self::assertSame($expected, $moved, 'move: ' . json_encode($get));
                 }
             }
             self::assertTrue(self::moves(array('id' => '+7001', 'konto_id' => '3')), "'+7001' is order 7001: a move, so write");
@@ -635,8 +664,42 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertFalse(self::fills(array('id' => '9999', 'konto_id' => '2')), 'no such order');
             self::assertFalse(self::fills(array('id' => '7001', 'konto_id' => '2', 'ret_tekst' => '1')), 'the text lookup stops first');
             self::assertSame(array('level' => null, 'check' => true), self::declared(array('id' => '7001', 'konto_id' => '2')), 'the page hands the gate the check');
-            self::assertStringContainsString('return orderGetMovesCustomer($orderLinkRequest) || orderGetFillsInCustomer($orderLinkRequest);', self::source(self::ORDRE));
+            self::assertStringContainsString('return orderGetMovesCustomer($orderLinkRequest) || orderGetFillsInCustomer($orderLinkRequest) || orderGetCreatesOrder($orderLinkRequest);', self::source(self::ORDRE));
             Rec::$customers = array();
+        }
+
+        /**
+         * PR review: a customer link with an order id whose kundeordnr matches no order (and no ordre_id to fall back on) leaves
+         * the page without an order, and the page then creates one for konto_id. The check asks for write exactly then.
+         */
+        public function testTheCheckAsksForWriteWhenTheLinkCreatesAnOrder(): void
+        {
+            self::loadHelper();
+            Rec::$orders = array(7001 => array('konto_id' => '2', 'kundeordnr' => 'KO-77'), 7002 => array('konto_id' => '5', 'kundeordnr' => ''));
+            $creates = function (array $get): bool {
+                return \OrderGetWriteRightFixture\orderGetCreatesOrder($get);
+            };
+            self::assertTrue($creates(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => '3')), 'no kundeordnr match: a new order');
+            self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'ordre_id' => '7002', 'konto_id' => '3')), 'ordre_id is the order then');
+            self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'KO-77', 'konto_id' => '3')), 'the kundeordnr order is the order');
+            self::assertFalse($creates(array('id' => '7001', 'konto_id' => '3')));
+            self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => 'abc')), 'the page only creates for a whole-number konto_id');
+            self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => '0')));
+            self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'ret_tekst' => '7001', 'konto_id' => '3')), 'the text lookup stops first');
+            // The page agrees: its own id lines leave it without an order exactly when the check says so.
+            foreach (array('7001', 'abc', '9999') as $id) {
+                foreach (array(null, '7002') as $ordreId) {
+                    foreach (array(null, 'KO-77', 'none') as $kundeordnr) {
+                        $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr, 'konto_id' => '3'), function ($v) { return $v !== null; });
+                        self::assertSame(!self::pageRawOrderId($get, null), $creates($get), (string) json_encode($get));
+                    }
+                }
+            }
+            // The page hands the gate the check, and the check asks for write.
+            $declared = self::permissionBlock(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => '3'));
+            self::assertNull($declared['level']);
+            self::assertTrue(($declared['closure'])());
+            self::assertFalse((self::permissionBlock(array('id' => '7001', 'kundeordnr' => 'KO-77', 'konto_id' => '2'))['closure'])(), 'own customer, order found: view');
         }
 
         /**
@@ -703,13 +766,14 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertSame(array(), self::runFill('7002', 'write', 'GET', $card), 'the order has a firmanavn');
             self::assertSame(array(), self::runFill('7003', 'write', 'GET', $card), 'status 3');
             self::assertSame(array(), self::runFill('7001', 'write', 'GET', array('firmanavn' => '') + $card), 'no customer card name');
-            // Side by side: a full-rights GET is let through for write exactly when the check says the link writes.
+            // Side by side, against outcomes written down apart from the check: only the incomplete order 7001 is filled in, in
+            // every id form; the check asks for write exactly then, and the fill-in admitted for write fills in exactly then.
             foreach (array('7001', '+7001', ' 7001 ', '007001', '7002', '7003', '7001.0', '0x1B59', '9999') as $id) {
                 $get = array('id' => $id, 'konto_id' => '2');
-                $gate = self::moves($get) || self::fills($get);
-                $raw = self::pageRawOrderId($get, null);
-                $filled = self::runFill($raw, $gate ? 'write' : null, 'GET', $card) !== array();
-                self::assertSame($gate, $filled, (string) json_encode($get));
+                $expected = (self::ORDER_OF[$id] ?? 0) === 7001;
+                self::assertSame($expected, self::moves($get) || self::fills($get), 'check: ' . json_encode($get));
+                $filled = self::runFill(self::pageRawOrderId($get, null), 'write', 'GET', $card) !== array();
+                self::assertSame($expected, $filled, 'fill-in: ' . json_encode($get));
             }
             Rec::$customers = array();
         }

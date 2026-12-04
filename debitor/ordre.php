@@ -237,6 +237,9 @@
 //                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
 // 20261204 CL/MMR MB-178 Codex round 31: connect.php and online.php are included with __DIR__ in the edited block before the page output.
 //                 The request reads next to the page's $fokus line (ordre_id, sort, funktion, vis_kost, sprog) use ifset() instead of if_isset(), same values.
+// 20261204 CL/MMR MB-178 PR review: a text lookup link (ret_tekst with an id) stays a view link with tekst_id or tekst_sag_id, as tekstopslag() exits first.
+//                 A customer link whose kundeordnr matches no order needs write, as the page then creates an order. The card's pbs is trimmed again.
+//                 The user lookup and the order lock check escape the user name once ($brugernavn_raw), as online.php has escaped $brugernavn.
 @session_start();
 $s_id = session_id();
 
@@ -286,7 +289,8 @@ $getKontoId = ifset($orderLinkRequest, 'konto_id');
 $getFokus = ifset($orderLinkRequest, 'fokus');
 $ordreGetId = $getId || $getOrdreId;
 // MB-178 konto_id with an order id and no fokus moves the order only when the customer differs (the case pages link to an
-// order with its own customer), and fills in the customer details only on an incomplete order without a firmanavn.
+// order with its own customer), and fills in the customer details only on an incomplete order without a firmanavn. A kundeordnr
+// that matches no order (and no ordre_id to fall back on) leaves the page without an order, and it then creates one for konto_id.
 // online.php runs this check once the company database is open and before any output.
 if ($ordreGetId && $getKontoId && !$getFokus) {
 	$permission_level_check = function () use ($orderLinkRequest) {
@@ -295,14 +299,17 @@ if ($ordreGetId && $getKontoId && !$getFokus) {
 			return false;
 		}
 		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
-		return orderGetMovesCustomer($orderLinkRequest) || orderGetFillsInCustomer($orderLinkRequest);
+		return orderGetMovesCustomer($orderLinkRequest) || orderGetFillsInCustomer($orderLinkRequest) || orderGetCreatesOrder($orderLinkRequest);
 	};
 }
+// MB-178 A text lookup link (ret_tekst with an id) shows the lookup and stops (tekstopslag() exits) before the text lines are
+// added, so tekst_id and tekst_sag_id ask for write only without it, as orderGetMovesCustomer() does for konto_id.
+$orderTextLookup = ifset($orderLinkRequest, 'ret_tekst') && ifset($orderLinkRequest, 'id');
 // vis_lev_addr and vare_id count when they are present at all (also '0'), the others when they are not empty.
 if ((!$ordreGetId && ($getKontoId || in_array(ifset($orderLinkRequest, 'funktion'), array('opret_ordre', 'opret_ordre_kopi'), true)))
 	|| ($ordreGetId && $getKontoId && $getFokus)
 	|| ifset($orderLinkRequest, 'vis_lev_addr') !== null || ifset($orderLinkRequest, 'vare_id') !== null
-	|| ifset($orderLinkRequest, 'tekst_id') || ifset($orderLinkRequest, 'tekst_sag_id')
+	|| (!$orderTextLookup && (ifset($orderLinkRequest, 'tekst_id') || ifset($orderLinkRequest, 'tekst_sag_id')))
 	|| ifset($orderLinkRequest, 'updateOrderCost') || ifset($orderLinkRequest, 'godkendt') === 'OK') {
 	$permission_level = 'write';
 }
@@ -822,7 +829,7 @@ if (!strstr((string) $getFokus, 'lev_') && is_numeric($getKontoId)) { # <- 2008.
 		$addr2 = db_escape_string($r['addr2']);
 		$postnr = trim($r['postnr']);
 		$bynavn = trim($r['bynavn']);
-		$pbs = (string) ifset($r, 'pbs', '');
+		$pbs = trim((string) ifset($r, 'pbs', ''));
 		if ($postnr && !$bynavn) $bynavn = bynavn($postnr);
 		$bynavn = db_escape_string($bynavn);
 		$postnr = db_escape_string($postnr);
@@ -882,7 +889,7 @@ if (!strstr((string) $getFokus, 'lev_') && is_numeric($getKontoId)) { # <- 2008.
 	$current_user_afd = 0;
 	$current_user_navn = '';
 	$current_user_sprog = ''; // User's background setting
-	$qtxt = "select id,ansat_id from brugere where brugernavn = '" . db_escape_string((string) $brugernavn) . "'";
+	$qtxt = "select id,ansat_id from brugere where brugernavn = '" . db_escape_string((string) $brugernavn_raw) . "'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 	if ($r && ifset($r, 'ansat_id')) {
 		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . (int) ifset($r, 'ansat_id') . "'", __FILE__ . " linje " . __LINE__));
@@ -1002,7 +1009,7 @@ if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
 		$restordre = 0; # 20201215
 	}
 	if ($filled === null) {
-		$query = db_select("select hvem from ordrer where id = '$fillOrderId' and hvem != '' and hvem != '" . db_escape_string((string) $brugernavn) . "'", __FILE__ . " linje " . __LINE__);
+		$query = db_select("select hvem from ordrer where id = '$fillOrderId' and hvem != '' and hvem != '" . db_escape_string((string) $brugernavn_raw) . "'", __FILE__ . " linje " . __LINE__);
 		$alert = findtekst('1823|Ordren er overtaget af', $sprog_id);
 		if (($row = db_fetch_array($query)) && ifset($row, 'hvem')) {
 			print "<BODY onLoad=\"javascript:alert('$alert " . ifset($row, 'hvem') . "')\">\n";
