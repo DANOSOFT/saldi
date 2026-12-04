@@ -246,6 +246,7 @@
 //                 It downloads every saved line of the journal (kassekladde_includes/journalCsv.php).
 // 20261204 LOE SST-906 (review) A "<bilag>+N" row the save skips leaves its lines in the series of the year the row is dated in instead of the year the page proposed for it.
 // 20261204 LOE SST-906 (review) The number those lines take is reserved for the rest of the save, so a line without a number cannot be given it too.
+// 20261204 LOE SST-906 (review) A skipped row whose companion lines were removed for an exhausted year tells the operator the same way (7636), instead of deleting them without a word.
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -4936,8 +4937,11 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			# SST-906 (review) the year this line is dated in has no number left to give: refuse it here, the same
-			# way an exhausted series is refused below, instead of storing the number offered for another year
-			if (isset($kk_aar_erstat[(int)$r['lobenr']]) && (int)$kk_aar_erstat[(int)$r['lobenr']]['to'] <= 0) {
+			# way an exhausted series is refused below, instead of storing the number offered for another year.
+			# A row the save skips has no line to refuse, but its "<bilag>+N" lines were removed above for the same
+			# reason, so the operator is told the same way instead of losing them without a word
+			$kk_aar_svar = $kk_aar_erstat[(int)$r['lobenr']] ?? $kk_aar_comp[(int)$r['lobenr']] ?? null;
+			if ($kk_aar_svar && (int)$kk_aar_svar['to'] <= 0) {
 				$fejl = 1;
 				$GLOBALS['kk_refused_lobenr'][] = (int)$r['lobenr'];
 				alert(addslashes(findtekst("7636|Bilagsnummeret kan ikke gemmes: bilagsserien for regnskabsåret er brugt op (maks 2147483647). Sænk det højeste nummer, og gem igen.", $sprog_id)));
