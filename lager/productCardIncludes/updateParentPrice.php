@@ -71,20 +71,17 @@ if (!function_exists('updateParentPrice')) {
 
 if (!function_exists('setPriceNeedsTransaction')) {
 	/**
-	 * True when the database connection is outside a transaction (PostgreSQL, MariaDB).
+	 * True when a PostgreSQL connection is outside a transaction.
 	 * The item card's variant stock save commits early, so a caller can be outside one.
-	 * MySQL cannot tell; there the caller's state is kept.
+	 * MySQL/MariaDB keep the caller's state (known limit, Morten 2026-12-04: two people saving different parts of
+	 * the same set at the same moment can leave the set's cost short until the next change or Gem on the set).
 	 *
 	 * @return bool
 	 */
 	function setPriceNeedsTransaction()
 	{
 		global $db_type, $connection;
-		if ($db_type == 'mysql' || $db_type == 'mysqli') {
-			if (stripos((string) mysqli_get_server_info($connection), 'mariadb') === false) return false;
-			$row = db_fetch_array(db_select("select @@in_transaction as in_trx", __FILE__ . " linje " . __LINE__));
-			return $row && (string) $row['in_trx'] === '0';
-		}
+		if ($db_type == 'mysql' || $db_type == 'mysqli') return false;
 		return function_exists('pg_transaction_status') && pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE;
 	}
 }
