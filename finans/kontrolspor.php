@@ -42,6 +42,7 @@
 //                 Every CSV field is written by $csvField, which doubles a double quote inside the value, so a quote no longer breaks the line.
 //                 The search cookie stores and restores $projektnumre (it said $projeknumre), so a Projekt search also limits the CSV export.
 //                 A Projekt value of 0 (the old empty placeholder) is shown as an empty search field.
+//                 A Projekt search alone still shows the fiscal year by default, as before.
 
 
 ob_start();
@@ -131,7 +132,9 @@ if ($submit=$_POST['submit']){
 if ((string)$projektnumre === '0') $projektnumre = '';
 ob_end_flush();  //Sender det "bufferede" output afsted... 
 
-if (!$idnumre&&!$kontonumre&&!$fakturanumre&&!$bilagsnumre&&!$debetbelob&&!$kreditbelob&&!$transdatoer&&!$logdatoer&&!$logtid&&!$kladdenumre&&!$projektnumre&&!$beskrivelse) {
+// Without other search fields the report shows the fiscal year. A Projekt search alone keeps that period, as it always has
+// (the check read the misspelled $projeknumre, which was never set from the search)
+if (!$idnumre&&!$kontonumre&&!$fakturanumre&&!$bilagsnumre&&!$debetbelob&&!$kreditbelob&&!$transdatoer&&!$logdatoer&&!$logtid&&!$kladdenumre&&!$beskrivelse) {
 	$r=db_fetch_array(db_select("select * from grupper where art = 'RA' and kodenr='$regnaar'",__FILE__ . " linje " . __LINE__));
 	$transdatoer="01".$r['box1'].substr($r['box2'],-2).":31".$r['box3'].substr($r['box4'],-2);
 }

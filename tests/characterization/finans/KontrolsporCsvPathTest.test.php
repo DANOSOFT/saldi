@@ -22,6 +22,7 @@ use PHPUnit\Framework\TestCase;
 //                  The Projekt search survives into the CSV request, and ret_transaktion.php saves a project.
 //                  ret_transaktion.php compares grupper.kodenr only with a project number; an old 0 shows as an empty search.
 //                  The project number guard covers the whole signed integer range.
+//                  A Projekt search alone keeps the fiscal year as the default period.
 
 final class KontrolsporCsvPathTest extends TestCase
 {
@@ -210,5 +211,15 @@ final class KontrolsporCsvPathTest extends TestCase
         self::assertNull(self::projektnrOf('5-'));
         self::assertNull(self::projektnrOf('1.5'));
         self::assertNull(self::projektnrOf("1 2"));
+    }
+
+    public function testAProjektSearchAloneKeepsTheFiscalYearPeriod(): void
+    {
+        // The default-period check never saw the Projekt search (it read the misspelled $projeknumre); keep it that way
+        $code = self::codeOf('finans/kontrolspor.php');
+        self::assertStringContainsString(
+            'if (!$idnumre&&!$kontonumre&&!$fakturanumre&&!$bilagsnumre&&!$debetbelob&&!$kreditbelob&&!$transdatoer&&!$logdatoer&&!$logtid&&!$kladdenumre&&!$beskrivelse) {',
+            $code
+        );
     }
 }
