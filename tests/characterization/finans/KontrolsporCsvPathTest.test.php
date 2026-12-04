@@ -150,7 +150,9 @@ final class KontrolsporCsvPathTest extends TestCase
         $code = self::codeOf('finans/kontrolspor.php');
         self::assertStringNotContainsString('$projeknumre', $code);
         self::assertStringContainsString('$kladdenumre;$projektnumre;$beskrivelse;$linjeantal";', $code);
-        self::assertStringContainsString('$kladdenumre, $projektnumre, $beskrivelse, $linjeantal) = array_pad(', $code);
+        self::assertStringContainsString('$kladdenumre, $cookieProjektnumre, $beskrivelse, $linjeantal) = array_pad(', $code);
+        // a projektnumre in the address still wins over the saved search
+        self::assertStringContainsString("if (!isset(\$_GET['projektnumre'])) \$projektnumre = \$cookieProjektnumre;", $code);
     }
 
     public function testRetTransaktionSavesWithTheCallerArgumentAndEscaping(): void

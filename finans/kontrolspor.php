@@ -43,6 +43,7 @@
 //                 The search cookie stores and restores $projektnumre (it said $projeknumre), so a Projekt search also limits the CSV export.
 //                 A Projekt value of 0 (the old empty placeholder) is shown as an empty search field.
 //                 A Projekt search alone still shows the fiscal year by default, as before.
+//                 A projektnumre value in the address still wins over the saved search.
 //                 The CSV export makes the company's temp folder again if it is missing and checks the file can be written.
 //                 If not, it shows a message instead of the link and never writes to the shared temp folder.
 //                 The folder and file use the shared runtime-file helpers (sharedDirectory, sharedFileOpen), and every write is checked in full.
@@ -130,7 +131,9 @@ if ($submit=$_POST['submit']){
 	$cookievalue="$idnumre;$kontonumre;$fakturanumre;$bilagsnumre;$debetbelob;$kreditbelob;$transdatoer;$logdatoer;$logtid;$kladdenumre;$projektnumre;$beskrivelse;$linjeantal";
 	setcookie("saldi_kontrolspor", $cookievalue);
 } else {
-	list ($idnumre, $kontonumre, $fakturanumre, $bilagsnumre, $debetbelob, $kreditbelob, $transdatoer, $logdatoer, $logtid, $kladdenumre, $projektnumre, $beskrivelse, $linjeantal) = array_pad(explode(";", $_COOKIE['saldi_kontrolspor']), 13, null);
+	list ($idnumre, $kontonumre, $fakturanumre, $bilagsnumre, $debetbelob, $kreditbelob, $transdatoer, $logdatoer, $logtid, $kladdenumre, $cookieProjektnumre, $beskrivelse, $linjeantal) = array_pad(explode(";", $_COOKIE['saldi_kontrolspor']), 13, null);
+	// A Projekt value in the address wins, as it always has; otherwise the saved search (e.g. the CSV button) supplies it
+	if (!isset($_GET['projektnumre'])) $projektnumre = $cookieProjektnumre;
 	$beskrivelse=str_replace("semikolon",";",$beskrivelse);
 }
 // 0 was the empty Projekt placeholder in older cookies and when the form has no Projekt field: show it as empty
