@@ -55,7 +55,8 @@ final class KontrolsporCsvPathTest extends TestCase
         $body = self::udskrivBody();
         self::assertStringContainsString('if ($csv && $db) {', $body);
         self::assertStringContainsString('$csvDir = "../temp/$db";', $body);
-        self::assertStringContainsString('$fp = fopen("$csvDir/kontrolspor.csv", "w");', $body);
+        self::assertStringContainsString('$csvFile = "$csvDir/kontrolspor.csv";', $body);
+        self::assertStringContainsString('$fp = fopen($csvFile, "w");', $body);
         self::assertStringContainsString('<a href=\"../temp/$db/kontrolspor.csv\">', $body);
         // With $db set, as the global gives it, the path is the company's own folder
         $db = 'regnskab_42';
@@ -293,6 +294,13 @@ final class KontrolsporCsvPathTest extends TestCase
             // No company name: nothing is written, least of all temp/kontrolspor.csv
             self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, ''));
             self::assertFileDoesNotExist($root . '/temp/kontrolspor.csv');
+
+            // Something that is not a file has the file's name: no handle, no warning; once it is gone the export works again
+            unlink($root . '/temp/regnskab_42/kontrolspor.csv');
+            mkdir($root . '/temp/regnskab_42/kontrolspor.csv');
+            self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
+            rmdir($root . '/temp/regnskab_42/kontrolspor.csv');
+            self::assertSame(['fp' => true, 'ok' => true, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
 
             if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
                 return; // root may write anywhere; the read-only cases below need an ordinary user

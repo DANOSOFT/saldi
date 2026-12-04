@@ -328,8 +328,10 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 		// The company's temp folder is made at login; make it again if it has gone since (e.g. a cleanup during the session)
 		$csvDir = "../temp/$db";
 		if (!is_dir($csvDir) && is_dir('../temp') && is_writable('../temp')) mkdir($csvDir, 0775);
-		if (is_dir($csvDir) && is_writable($csvDir) && (!file_exists("$csvDir/kontrolspor.csv") || is_writable("$csvDir/kontrolspor.csv"))) {
-			$fp = fopen("$csvDir/kontrolspor.csv", "w");
+		$csvFile = "$csvDir/kontrolspor.csv";
+		// open only a writable folder and a file that is missing or a writable plain file (not a folder or the like)
+		if (is_dir($csvDir) && is_writable($csvDir) && (!file_exists($csvFile) || (is_file($csvFile) && is_writable($csvFile)))) {
+			$fp = fopen($csvFile, "w");
 		}
 		if ($fp) {
 			$csvOk = fwrite($fp,"\"Id\";\"Dato\";\"Logdato\";\"Logtid\";\"Kladde id\";\"Bilag\";\"Kontonr\";\"Kontonavn\";\"Faktura\";\"Debet\";\"Kredit\";\"Projekt\";\"Beskrivelse\"\n") !== false;
