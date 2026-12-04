@@ -245,6 +245,7 @@
 // 20261203 CL/MMR SD-706 The header row has a CSV link next to the printer, on open and posted journals alike.
 //                 It downloads every saved line of the journal (kassekladde_includes/journalCsv.php).
 // 20261204 LOE SST-906 (review) A "<bilag>+N" row the save skips leaves its lines in the series of the year the row is dated in instead of the year the page proposed for it.
+// 20261204 LOE SST-906 (review) The number those lines take is reserved for the rest of the save, so a line without a number cannot be given it too.
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -4919,6 +4920,13 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		foreach ($kk_aar_erstat as $kk_aar_lobenr => $kk_aar_svar) {
 			if ((int)$kk_aar_svar['to'] > 0) {
 				$kk_erstat_brugt["aar$kk_aar_lobenr"] = (int)$kk_aar_svar['to'];
+			}
+		}
+		# SST-906 (review) the number a skipped row's "<bilag>+N" lines take is this save's too, or a line
+		# without a number saved later in the same save would be given the same one
+		foreach ($kk_aar_comp as $kk_aar_comp_lobenr => $kk_aar_comp_svar) {
+			if ((int)$kk_aar_comp_svar['to'] > 0) {
+				$kk_erstat_brugt["comp$kk_aar_comp_lobenr"] = (int)$kk_aar_comp_svar['to'];
 			}
 		}
 

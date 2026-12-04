@@ -17,6 +17,7 @@
 //              The lines the save has already inserted are pinned as no part of the series, and so is the number their "<bilag>+N" lines take with the row they belong to.
 // 20261204 LOE SST-906 (review) The staged rows are read in lobenr order, and a "<bilag>+N" row the save skips hands its companion lines the series of the year the row is dated in.
 //              A number the operator typed keeps its lines.
+// 20261204 LOE SST-906 (review) The number the companion lines take is reserved for the rest of the save, so a line without a number cannot be given it too.
 
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -248,6 +249,9 @@ final class BilagForeignYearReplaceTest extends TestCase
         self::assertNotSame(0, count(array_filter($GLOBALS['__queries'], function ($q) {
             return strpos($q, 'FROM tmpkassekl') !== false && strpos($q, 'ORDER BY lobenr') !== false;
         })), 'the staged rows are read in lobenr order, like the save reads them');
+        $ordne = (string)file_get_contents(__DIR__ . '/../../../finans/kassekladde.php');
+        self::assertStringContainsString('$kk_erstat_brugt["comp$kk_aar_comp_lobenr"]', $ordne,
+            'the companion number is reserved for the rest of the save, so a line without a number cannot take it');
     }
 
     /** A number the operator typed is not a proposal: the companion lines of a skipped row keep it. */
