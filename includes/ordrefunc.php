@@ -210,6 +210,7 @@
 //                 Every VAT account must exist in this year's kontoplan before writing.
 //                 A ledger-only rounding goes to the øre account as before MB-80 (the currency account only when there is no usable øre account).
 // 20261204 CL/MMR MB-80 (Codex round 20): the open item's project list comes from the projects posted on the revenue and VAT rows, not from a second read of the lines.
+// 20261204 CL/MMR MB-80 (Codex round 21): the projects are read in the database's order again (no order by), so the open item's project list keeps its old form.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2514,7 +2515,9 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 	}
 	$p = 0;
 	$projekt = array();
-	$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where $tmp and vare_id >'0' order by projekt", __FILE__ . " linje " . __LINE__);
+	# the projects in the order the database lists them, as bogfor_nu() read them before MB-80: the open item's project
+	# list is built from this order and must keep its old form, which payments are matched against (Codex round 21)
+	$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$p++;
 		$projekt[$p] = trim($r['projekt']);
@@ -3299,7 +3302,8 @@ function bogfor_nu($id, $kilde) {
 	# forkontrolPosteringsbalance()). Before, a line on an account already seen with another VAT account was dropped.
 	# The groups, projects and foreign-currency VAT (rounded to øre in the invoice currency before it is converted)
 	# are exactly those checked before the first row, POS included; the lines are not read again. The open item's
-	# project list comes from the same projects as the revenue and VAT rows (Codex round 20), escaped once.
+	# project list comes from the same projects as the revenue and VAT rows (Codex round 20), escaped once, in the
+	# order and with the joining it had before MB-80 (Codex round 21).
 	$postingLines = $postingControl['postingLines'];
 	$vatAllocations = $postingControl['vatAllocations'];
 	$projektantal = count($postingControl['projects']);

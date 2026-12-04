@@ -38,6 +38,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 18): a malformed VAT code on the revenue account is refused before writing.
 // 20261204 CL/MMR MB-80 (Codex round 19): a VAT group number outside the integer range is refused without a query error.
 // 20261204 CL/MMR MB-80 (Codex round 20): the open item keeps the revenue and VAT rows' project when a line's project changes during the posting.
+// 20261204 CL/MMR MB-80 (Codex round 21): the open item's project list keeps its old form (database order, old joining) on a hashed and a sorted plan.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1701,5 +1702,64 @@ final class SalesPostingPrecisionTest extends TestCase
         );
         $openItem = CharacterizationEnv::one($t, 'SELECT projekt FROM openpost WHERE refnr = $1', [$id]);
         $this->assertSame('PROJ-A', $openItem['projekt']);
+    }
+
+    /**
+     * @return array<string, array{string, string}> PGOPTIONS for the posting, the same setting for the expected list
+     */
+    public static function projectListPlans(): array
+    {
+        return [
+            'hashed distinct' => ['-c enable_sort=off', 'SET enable_sort = off'],
+            'sorted distinct' => ['-c enable_hashagg=off', 'SET enable_hashagg = off'],
+        ];
+    }
+
+    /**
+     * Codex round 21: the open item's project list keeps the form it had before MB-80, which payments are matched
+     * against as a whole string (finans/bogfor.php). An invoice with 90 item lines on PROJ-A, PROJ-B and no project
+     * gets the list the old code built: the projects in the order the database lists them (distinct, no order by),
+     * joined with <br> by the same rule, so a blank project inside the list leaves an empty entry. Round 21's list
+     * was sorted, which put the blank first and dropped it (PROJ-A<br>PROJ-B for PROJ-A<br><br>PROJ-B).
+     */
+    #[DataProvider('projectListPlans')]
+    public function test_open_item_project_list_keeps_its_old_form(string $planOptions, string $sessionSetting): void
+    {
+        $t = self::$tenant;
+        $lines = [];
+        foreach (['PROJ-A', 'PROJ-B', ''] as $project) {
+            for ($n = 0; $n < 30; $n++) {
+                $lines[] = self::line(self::REVENUE, self::VAT25, 25, 10, 1, ['projekt' => $project]);
+            }
+        }
+        $id = $this->createOrder('DKK', 'DO', $lines, 900, 225);
+        $this->deliver($id, 100);
+        CharacterizationEnv::rows($t, 'UPDATE ordrelinjer SET vare_id = 1 WHERE ordre_id = $1', [$id]);
+        pg_query($t, 'ANALYZE ordrelinjer');
+        $saved = getenv('PGOPTIONS');
+        putenv('PGOPTIONS=' . trim((string)$saved . ' ' . $planOptions));
+        try {
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        } finally {
+            putenv($saved === false ? 'PGOPTIONS' : 'PGOPTIONS=' . $saved);
+        }
+        $this->assertSame('OK', $result['out']['bogfor']);
+        $this->assertSame(1, $result['openItems']);
+
+        // the list the old code built after posting: distinct line projects as listed, joined by its rule
+        $this->assertNotFalse(pg_query($t, $sessionSetting));
+        try {
+            $expected = '';
+            foreach (CharacterizationEnv::rows($t, "SELECT distinct(projekt) AS projekt FROM ordrelinjer WHERE ordre_id = $1 AND vare_id > '0'", [$id]) as $row) {
+                $project = trim((string)$row['projekt']);
+                $expected = ($expected) ? $expected . '<br>' . $project : $project;
+            }
+        } finally {
+            pg_query($t, 'RESET ALL');
+        }
+        $openItem = CharacterizationEnv::one($t, 'SELECT projekt FROM openpost WHERE refnr = $1', [$id]);
+        $this->assertSame($expected, $openItem['projekt']);
+        $this->assertStringContainsString('PROJ-A', $openItem['projekt']);
+        $this->assertStringContainsString('PROJ-B', $openItem['projekt']);
     }
 }
