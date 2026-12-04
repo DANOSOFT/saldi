@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -------------finans/budget.php ----------- ver 5.1.1 --- 2026.11.30 ---
+// -------------finans/budget.php ----------- ver 5.1.1 --- 2026.12.03 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,8 @@
 //                 The arrow keys move the cursor in a field instead of the guide.
 //                 A refused fill keeps the typed month figures and shows its message in the page.
 //                 Gem and that page read the amounts with the same function, budgetRowAmounts().
+// 20261203 CL/MMR SD-838 A «Resultat/budget» button next to Budget opens that report for the budget's fiscal year.
+//                 It posts the report form the way Finans → Rapporter fills it in, built by budgetReportFields().
 
 if (!isset($_POST['udfyld']) && isset($_POST['gem']) && !isset($_POST['kontoantal'], $_POST['maanedantal'])) {
 	http_response_code(400);
@@ -103,6 +105,54 @@ function budgetRowAmounts($row, $maanedantal) {
 	return $amounts;
 }
 
+/**
+ * The fields the «Resultat/budget» button posts to rapport.php (SD-838).
+ * They open that report for the budget's fiscal year, from its first to its last month and over all accounts:
+ * the values Finans → Rapporter fills in by default. The filters the report form can show (department, employee,
+ * project) are sent empty, which means all of them, as on that form.
+ * rapport.php only runs a report from a POST with submit, so the button cannot be a plain link.
+ *
+ * @param int $regnaar The fiscal year the budget page shows (grupper art 'RA' kodenr).
+ * @param int $startaar First calendar year of the fiscal year (box2).
+ * @param int $startmaaned First month of the fiscal year, 1-12 (box1).
+ * @param int $slutaar Last calendar year of the fiscal year (box4).
+ * @param int $slutmaaned Last month of the fiscal year, 1-12 (box3).
+ * @return array{
+ *   rapportart: string,   Always 'budget' (Resultat/budget).
+ *   regnaar: string,      $regnaar.
+ *   maaned_fra: string,   '<startaar>|<startmaaned>', the first month of the fiscal year (rapport.php splits it).
+ *   dato_fra: string,     '1'.
+ *   maaned_til: string,   '<slutaar>|<slutmaaned>', the last month of the fiscal year.
+ *   dato_til: string,     '31'; the report moves it back to the month's last day.
+ *   konto_fra: string,    '', from the first account.
+ *   konto_til: string,    '', to the last one; rapport.php stops a budget report before the Sideskift account.
+ *   afd: string,          '', all departments.
+ *   ansat_fra: string,    '', all employees.
+ *   ansat_til: string,    ''.
+ *   projekt_fra: string,  '', all projects.
+ *   projekt_til: string,  ''.
+ *   submit: string,       'OK': rapport.php runs the report instead of showing its front page.
+ * } The fields in the order the form prints them.
+ */
+function budgetReportFields($regnaar, $startaar, $startmaaned, $slutaar, $slutmaaned) {
+	return array(
+		'rapportart'  => 'budget',
+		'regnaar'     => (string) (int) $regnaar,
+		'maaned_fra'  => (int) $startaar . '|' . (int) $startmaaned,
+		'dato_fra'    => '1',
+		'maaned_til'  => (int) $slutaar . '|' . (int) $slutmaaned,
+		'dato_til'    => '31',
+		'konto_fra'   => '',
+		'konto_til'   => '',
+		'afd'         => '',
+		'ansat_fra'   => '',
+		'ansat_til'   => '',
+		'projekt_fra' => '',
+		'projekt_til' => '',
+		'submit'      => 'OK',
+	);
+}
+
 if (!isset($_POST['udfyld']) && isset($_POST['gem'])) {
 	$kontoantal=$_POST['kontoantal'];
 	$maanedantal=$_POST['maanedantal'];
@@ -126,6 +176,7 @@ if (!isset($_POST['udfyld']) && isset($_POST['gem'])) {
 $icon_regnskab = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="#ffffff"><path d="M319-250h322v-60H319v60Zm0-170h322v-60H319v60ZM220-80q-24 0-42-18t-18-42v-680q0-24 18-42t42-18h361l219 219v521q0 24-18 42t-42 18H220Zm331-554v-186H220v680h520v-494H551ZM220-820v186-186 680-680Z"/></svg>';
 $help_icon = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="#FFFFFF"><path d="M478-240q21 0 35.5-14.5T528-290q0-21-14.5-35.5T478-340q-21 0-35.5 14.5T428-290q0 21 14.5 35.5T478-240Zm-36-154h74q0-33 7.5-52t42.5-52q26-26 41-49.5t15-56.5q0-56-41-86t-97-30q-57 0-92.5 30T342-618l66 26q5-18 22.5-39t53.5-21q32 0 48 17.5t16 38.5q0 20-12 37.5T506-526q-44 39-54 59t-10 73Zm38 314q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z"/></svg>';
 $icon_budget = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="#ffffff"><path d="M560-440q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85t-85 35ZM280-320q-33 0-56.5-23.5T200-400v-320q0-33 23.5-56.5T280-800h560q33 0 56.5 23.5T920-720v320q0 33-23.5 56.5T840-320H280Zm80-80h400q0-33 23.5-56.5T840-480v-160q-33 0-56.5-23.5T760-720H360q0 33-23.5 56.5T280-640v160q33 0 56.5 23.5T360-400Zm440 240H120q-33 0-56.5-23.5T40-240v-440h80v440h680v80ZM280-400v-320 320Z"/></svg>';
+$icon_report = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="#ffffff"><path d="M640-160v-280h160v280H640Zm-240 0v-640h160v640H400Zm-240 0v-440h160v440H160Z"/></svg>';
 
 $udfyld=ifset($_POST, ['udfyld'], '');
 $procentInput=trim((string) ifset($_POST, ['procent'], ''));
@@ -188,6 +239,20 @@ print "<td width='200px' align='center'>
     <button class='headerbtn' style='$butDownStyle; width:100%'>
     $icon_budget Budget
     </button></td>";
+
+print "<td>&nbsp;</td>";
+
+// SD-838: the report Resultat/budget for this budget, see budgetReportFields(). A form of its own, outside the budget form.
+// The button has no type attribute, like the Regnskab tab: it still submits its form, and online.php's
+// button[type="submit"] rule would otherwise paint it in the bar's colour instead of the tab colour.
+print "<td id='budget-report-link' width='200px' align='center'>";
+print "<form name='budgetreport' action='rapport.php' method='post' style='margin:0'>";
+foreach (budgetReportFields($regnaar, $startaar, $startmaaned, $slutaar, $slutmaaned) as $fieldName => $fieldValue) {
+	print "<input type='hidden' name='$fieldName' value='" . htmlspecialchars($fieldValue, ENT_QUOTES) . "'>";
+}
+print "<button class='headerbtn' style='$butUpStyle; width:100%' onMouseOver=\"this.style.cursor='pointer'\">
+    $icon_report ".findtekst('519|Resultat/budget', $sprog_id)."
+    </button></form></td>";
 
 print "</tbody></table></td>";
 
