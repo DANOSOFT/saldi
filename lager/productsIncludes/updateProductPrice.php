@@ -31,8 +31,16 @@ if (!function_exists('updateProductPrice')) {
 		$newCost = (float) $newCost;
 		if (!$deliveryDate) $deliveryDate = date("Y-m-d");
 		$deliveryDate = db_escape_string($deliveryDate);
-		// Lock the item row first, so two saves of the same item inside transactions wait for each other.
-		// The callers (varekort.php, kreditor/bogfor.php) normally run inside a transaction; varekort.php has already updated this row.
+		// The lock, the history and the item's prices must be written in one transaction. The callers normally run inside one,
+		// but the variant stock save on the item card commits it early, so open our own when PostgreSQL is idle.
+		global $db_type, $connection;
+		$ownTransaction = false;
+		if ($db_type != 'mysql' && $db_type != 'mysqli' && function_exists('pg_transaction_status')
+			&& pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE) {
+			transaktion('begin');
+			$ownTransaction = true;
+		}
+		// Lock the item row first, so two saves of the same item wait for each other.
 		db_select("select id from varer where id='$productId' for update",__FILE__ . " linje " . __LINE__);
 		// One history row per item and date: update the newest one, or insert one when there is none.
 		$qtxt = "select id,kostpris from kostpriser where vare_id='$productId' and transdate = '$deliveryDate' order by id desc limit 1";
@@ -88,6 +96,7 @@ if (!function_exists('updateProductPrice')) {
 				}
 			}
 		}
+		if ($ownTransaction) transaktion('commit');
 	}
 }
 
