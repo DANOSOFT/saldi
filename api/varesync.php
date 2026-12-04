@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/varesync.php --- ver 5.1.0 --- 2026.12.04 ---
+// --- api/varesync.php --- ver 5.1.1 --- 2026.12.04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,12 +35,12 @@
 // 2024-03-27 PHR Some improvemnets
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
 // 20261105 CL/SZ MB-119 $svSaldiId starts as an empty array, so 'Opdater fra shop' no longer dies in in_array() when shop_varer is empty.
-// 20261204 MMR Sets the item is part of are recalculated when the sync changes its cost price.
 // 20261105 CL/SZ MB-121 $variantVareId starts as an empty array, so a shop with no variant rows no longer dies in in_array() at the end of the run.
 // 20261105 CL/SZ MB-125 The $sProduct... arrays start empty, so 'Hent nye varer' and 'Opdater fra shop' no longer die in in_array() when varer is empty.
 // 20261105 CL/SZ MB-133 Initialize $stockVariant and $vt_id so a new variant no longer hits a fatal count() on null when the file has no qty column or variant_typer is empty.
 // 20261105 CL/SZ MB-134 Product qty column is cast to float, so a qty file no longer dies on its header line under PHP 8.
 // 20261105 CL/SZ MB-119 'Opdater fra shop' only adds a shop_varer link when the row has a shop id, so a row without one no longer blocks the real link on a later sync.
+// 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
 
 
 function varesync($valg) {

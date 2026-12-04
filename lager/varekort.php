@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- lager/varekort.php --- ver 5.1.0 --- 2026-12-04 ---
+// --- lager/varekort.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -140,7 +140,7 @@
 //
 // 20261027 CDX/MJ SST-876 Retain master read-only protections while merging SST-876 stock-sync warnings.
 // 20261029 CDX/MJ SST-876 Align the header version with this branch's behavior changes.
-// 20261204 MMR Sets follow their parts after the part's new prices are saved (also parts not marked delvare); a set with an empty vejl. pris gets the sum of its parts' vejl. pris.
+// 20261204 CL/MMR SST-1087 Sets follow their parts after the part's new prices are saved (also parts not marked delvare); a set with an empty vejl. pris gets the sum of its parts' vejl. pris.
 ob_start(); //Starts output buffering
 
 @session_start();
@@ -1227,7 +1227,7 @@ if ($saveItem || $submit = trim($submit)) {
                     }
                 }
                 $kostpris[0] = (float) stykliste($id, 0, '');
-              db_modify("update varer set kostpris = '$kostpris[0]' where id = '$id'", __FILE__ . " linje " . __LINE__);
+                db_modify("update varer set kostpris = '$kostpris[0]' where id = '$id'", __FILE__ . " linje " . __LINE__);
                 // A set without a vejl. pris gets the sum of its parts' vejl. pris. A price typed by the user is kept.
                 if ((float) $retail_price == 0) {
                     $qtxt = "select coalesce(sum(v.retail_price * s.antal), 0) as retail from styklister s ";
@@ -1245,7 +1245,7 @@ if ($saveItem || $submit = trim($submit)) {
             if ($id) {
                 $r = db_fetch_array(db_select("select retail_price from varer where id = '$id'", __FILE__ . " linje " . __LINE__));
                 $retailDiff = (float) $r['retail_price'] - (float) $oldRetailPrice;
-                include_once('productCardIncludes/updateParentPrice.php');
+                include_once(__DIR__ . '/productCardIncludes/updateParentPrice.php');
                 updateParentPrice($id, 0, $retailDiff);
             }
             /*
