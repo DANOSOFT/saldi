@@ -28,6 +28,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR SST-913 Codex round 23: booking_invoice_preview() with the real momsupdat(): the amount, the rollback, and a failed write answered without output.
  * 20261203 CL/MMR SST-913 Codex round 24: an order with a stale item-line VAT rate gets no preview, and its lines are left as they are.
  * 20261203 CL/MMR SST-913 Codex round 25: a lock timeout on the item lines during the preview is answered without output; a later preview works.
+ * 20261204 CL/MMR SST-913 Codex round 26: another session's row lock on the order stops the preview quietly before momsupdat().
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -408,5 +409,29 @@ final class bookingPaymentDbErrors extends TestCase
         [$out, $preview] = self::preview(7);
         $this->assertSame(['', 7813], [$out, ifset($preview, 'amount')], 'once the lock is gone the preview works again');
         $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 7 AND sum = 125 AND moms = 31.25"), 'the stored header is kept');
+    }
+
+    public function testARowLockHeldElsewhereStopsThePreviewBeforeMomsupdat(): void
+    {
+        // Codex round 26 (SST-913): momsupdat()'s own reads go through db_select(), which prints (and on a repeat stops the
+        // request); the preview first locks the order quietly, so another session's lock is answered before momsupdat() runs
+        self::previewFixture();
+        $main = ifset($GLOBALS, 'connection');
+        pg_query($this->holder, "BEGIN");
+        pg_query($this->holder, "SELECT id FROM ordrer WHERE id = 7 FOR UPDATE");
+        pg_query($main, "SET lock_timeout = '500ms'");
+        try {
+            for ($i = 1; $i <= 2; $i++) {
+                [$out, $preview, $warnings] = self::preview(7);
+                $this->assertSame([null, '', []], [$preview, $out, $warnings], "refused quietly (attempt $i)");
+                $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), "rolled back (attempt $i)");
+            }
+        } finally {
+            pg_query($this->holder, "ROLLBACK");
+            pg_query($main, "RESET lock_timeout");
+        }
+        $this->assertStringContainsString('booking_invoice_preview: order 7 could not be locked for the preview', (string)file_get_contents($this->work . '/php.log'));
+        [$out, $preview] = self::preview(7);
+        $this->assertSame(['', 7813], [$out, ifset($preview, 'amount')], 'without the other lock the preview works');
     }
 }

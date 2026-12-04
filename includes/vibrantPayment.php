@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-03 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -67,6 +67,7 @@
 // 20261203 CL/MMR SST-913 Codex round 24: booking_header_matches_lines() is fakturer_ordre()'s header-vs-item-lines check; booking_invoice_preview() runs it on the stored order first.
 // 20261203 CL/MMR SST-913 Codex round 25: the SST-913 helpers read through booking_query_quiet() (logged, never printed); a failed read refuses ("failed", an error text, no account, no preview).
 // 20261203 CL/MMR SST-913 Codex round 25: booking_invoice_preview() catches output from the header-vs-lines check too, and rolls back only a transaction it opened.
+// 20261204 CL/MMR SST-913 Codex round 26: booking_invoice_preview() locks the order's row and lines quietly (FOR UPDATE) before momsupdat(), so momsupdat()'s reads cannot be blocked meanwhile.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -492,6 +493,14 @@ function booking_invoice_preview($orderId) {
 		$webservice = 1;
 		transaktion('begin');
 		$inTransaction = true;
+		// Lock the order's row and lines first, quietly: a lock that cannot be had (another session holds the table) is
+		// answered here, and once held no other session can take a table lock that would make momsupdat()'s own
+		// db_select() reads fail and print, or stop the request. momsupdat() locks the same rows when it writes them.
+		if (!booking_query_quiet("SELECT id FROM ordrer WHERE id = $orderId FOR UPDATE")
+			|| !booking_query_quiet("SELECT id FROM ordrelinjer WHERE ordre_id = $orderId FOR UPDATE")) {
+			error_log("booking_invoice_preview: order $orderId could not be locked for the preview");
+			return null;
+		}
 		$svar = momsupdat($orderId);
 		if ($svar != 'OK') {
 			error_log("booking_invoice_preview: momsupdat() for order $orderId answered: $svar");

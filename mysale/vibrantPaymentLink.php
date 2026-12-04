@@ -22,6 +22,7 @@
 // 20261203 CL/MMR SST-913 Codex round 22: no link when the invoice would come to another amount than the order's total (booking_invoice_preview(), with includes/ordrefunc.php loaded).
 // 20261203 CL/MMR SST-913 Codex round 24: the refusal also covers an order fakturer_ordre() would refuse (booking_header_matches_lines() in the preview).
 // 20261203 CL/MMR SST-913 Codex round 25: no link either when the posting check could not read the order (booking_posting_check() "failed").
+// 20261204 CL/MMR SST-913 Codex round 26: the booking, order and API key are read through booking_query_quiet(); a failed read or a missing order is answered in JSON, never with db_select()'s error page.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -39,7 +40,13 @@ if (!rental_payment_ready($db)) {
 }
 
 $bookingId = (int)($customerData["id"] ?? 0);
-$query = db_select("SELECT * FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
+// The reads on this page are quiet (booking_query_quiet(): logged, false on failure), so a failed read is answered in
+// JSON instead of db_select() printing its error page into the answer
+$query = booking_query_quiet("SELECT * FROM rentalperiod WHERE id = $bookingId");
+if (!$query) {
+    echo json_encode(["error" => "No payment link: the booking could not be read", "id" => ifset($customerData, "id")]);
+    exit;
+}
 $res = db_fetch_array($query);
 $orderId = $res ? (int)$res["order_id"] : 0;
 
@@ -53,8 +60,12 @@ if ((string)$res["payment_id"] !== '' && (string)$res["payment_url"] !== '') {
     exit;
 }
 
-$query = db_select("SELECT * FROM ordrer WHERE id = '$orderId'", __FILE__ . " linje " . __LINE__);
-$res = db_fetch_array($query);
+$query = booking_query_quiet("SELECT * FROM ordrer WHERE id = $orderId");
+$res = $query ? db_fetch_array($query) : false;
+if (!$res) {
+    echo json_encode(["error" => "No payment link: the order could not be read", "id" => ifset($customerData, "id")]);
+    exit;
+}
 $currencyError = booking_currency_error(ifset($res, "valuta", ""));
 if ($currencyError !== '') {
     // the link charges Danish kroner, and an order in another currency would be paid but not invoiced
@@ -85,7 +96,11 @@ if ($postingCheck === 'rounding' && !booking_rounding_account_ready(booking_fisc
     exit;
 }
 
-$query = db_select("SELECT apikey FROM rentalpayment WHERE id = 1", __FILE__ . " linje " . __LINE__);
+$query = booking_query_quiet("SELECT apikey FROM rentalpayment WHERE id = 1");
+if (!$query) {
+    echo json_encode(["error" => "No payment link: the payment settings could not be read", "id" => ifset($customerData, "id")]);
+    exit;
+}
 $res = db_fetch_array($query);
 $apiKey = (string)($res["apikey"] ?? '');
 if ($apiKey === '') {
