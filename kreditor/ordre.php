@@ -117,6 +117,7 @@
 // 20261201 CL/MMR MB-178 Codex round 14: the permission lines read the request with ifset(); std_func.php is included before them.
 // 20261203 CL/MMR MB-178 Codex round 28: the serienummer()/batch() scripts and confirmclose.js are printed after online.php, so a refused item pick answers 403 also when PHP does not buffer output.
 // 20261204 CL/MMR MB-178 Codex round 30: connect.php and online.php are included with __DIR__ in the edited block before the page output.
+//                 The returside read right after the moved script block uses ifset() instead of if_isset(), same value.
 @session_start();
 $s_id=session_id();
 
@@ -170,7 +171,7 @@ function fejltekst(tekst) {
 
 <?php
 
-$returside = if_isset($_GET,NULL,'returside');
+$returside = ifset($_GET, 'returside');
 ########
 if (isset($_COOKIE['valg'])) {
 	$valg = $_COOKIE['valg']; // coming from ordreliste

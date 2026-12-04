@@ -236,6 +236,7 @@
 // 20261203 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the credit note keeps the credited order's payments, turned in the Kred branch.
 //                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
 // 20261204 CL/MMR MB-178 Codex round 31: connect.php and online.php are included with __DIR__ in the edited block before the page output.
+//                 The request reads next to the page's $fokus line (ordre_id, sort, funktion, vis_kost, sprog) use ifset() instead of if_isset(), same values.
 @session_start();
 $s_id = session_id();
 
@@ -633,12 +634,12 @@ if ((isset($_POST['linjetekster'])) && ($id = if_isset($_POST, NULL, 'id'))) {
 	}
 }
 #$alert = findtekst(15)
-if (!$id) $id = if_isset($_GET['ordre_id']);
-$sort = if_isset($_GET, NULL, 'sort');
+if (!$id) $id = ifset($_GET, 'ordre_id');
+$sort = ifset($_GET, 'sort');
 $fokus     = $getFokus; // MB-178 the fokus read at the permission lines (null for a list value or a dropped request)
-$b_submit  = if_isset($_GET, NULL, 'funktion');
-$vis_kost  = if_isset($_GET, NULL, 'vis_kost');
-$formularsprog = if_isset($_POST, NULL, 'sprog'); 
+$b_submit  = ifset($_GET, 'funktion');
+$vis_kost  = ifset($_GET, 'vis_kost');
+$formularsprog = ifset($_POST, 'sprog');
 if ($sort && $fokus && $b_submit == 'vareOpslag') {
 	$qtxt = "update settings set var_value='$sort' where var_name='vareOpslag' and var_grp='deb_ordre' and user_id='$bruger_id'";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);

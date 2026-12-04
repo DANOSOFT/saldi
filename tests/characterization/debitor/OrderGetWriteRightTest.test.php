@@ -18,6 +18,7 @@
 // 20261201 CL/MMR MB-178 Codex round 24: a list value of a key that asks for write leaves the link a view link, without a warning.
 // 20261203 CL/MMR MB-178 Codex round 28: the page prints nothing before online.php, so a refusal can answer 403 without output buffering.
 // 20261204 CL/MMR MB-178 Codex round 31: the page includes online.php with __DIR__, and the checks look for that include.
+//                 The lifted ordre_id fallback reads with ifset(), as the page now does.
 
 declare(strict_types=1);
 
@@ -346,7 +347,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 "\$id        = if_isset(\$_GET, NULL, 'id');\n",
                 "if (empty(\$sag_id)) { #20210715\n\t\$id = if_isset(\$_GET['id']);\n\tif (!\$id) \$id = if_isset(\$_GET['ordre_id']);\n}\n",
                 "if (isset(\$_GET['kundeordnr']) && \$_GET['kundeordnr']) { #20200407\n\t\$qtxt = \"select max(id) as id from ordrer where kundeordnr ='\" . db_escape_string(\$_GET['kundeordnr']) . \"'\";\n\t\$r = db_fetch_array(db_select(\$qtxt, __FILE__ . \" linje \" . __LINE__));\n\t\$id = \$r['id'];\n}\n",
-                "\nif (!\$id) \$id = if_isset(\$_GET['ordre_id']);\n",
+                "\nif (!\$id) \$id = ifset(\$_GET, 'ordre_id');\n",
             );
             $at = 0;
             foreach ($parts as $part) {
@@ -359,9 +360,10 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             $_GET = $get;
             $sag_id = $sagId;
             $id = null;
-            // The page's legacy lines pass $_GET['id'] and $_GET['ordre_id'] by value to if_isset(), which warns when that key
-            // is missing. That is today's page behaviour, not part of what is compared, so exactly those two warnings from the
-            // lifted lines are let through. Any other warning still reaches PHPUnit.
+            // The sag_id block's legacy lines pass $_GET['id'] and $_GET['ordre_id'] by value to if_isset(), which warns when that
+            // key is missing. That is today's page behaviour, not part of what is compared, so exactly those two warnings from the
+            // lifted lines are let through. The last ordre_id fallback reads with ifset() and does not warn. Any other warning still
+            // reaches PHPUnit.
             set_error_handler(function (int $no, string $msg, string $file): bool {
                 return $no === E_WARNING
                     && in_array($msg, array('Undefined array key "id"', 'Undefined array key "ordre_id"'), true)
