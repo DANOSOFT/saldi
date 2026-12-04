@@ -28,6 +28,7 @@
 //                 A VAT code used in several fiscal years can point at another account in each; the first row of any year was taken before.
 //                 A group without a year (fiscal_year 0 or NULL, from before VAT groups had one) is used only when the year has none.
 //                 The account number and the VAT code's group number must be whole digits and the VAT type is escaped (SQL convention); otherwise no VAT account.
+//                 The group number must also fit grupper.kodenr (32-bit integer), so an out-of-range code gives no VAT account instead of a query error.
 //
 /**
  * Finds the VAT account of a ledger account in the posting year: its VAT code (kontoplan.moms, e.g. 'S1') in that
@@ -56,7 +57,16 @@ function findAccountVat($accountNo) {
 		if (!ctype_alpha(substr($vatCode,0,1)) || !ctype_digit($vatNo)) {
 			return NULL;
 		}
-		$qtxt = "select box1,box2 from grupper where art = '" . db_escape_string($vatType) . "' and kodenr = '$vatNo' ";
+		# the group number must fit grupper.kodenr (a 32-bit integer); leading zeroes are ignored, as the column does
+		$groupNo = ltrim($vatNo, '0');
+		if ($groupNo === '') {
+			$groupNo = '0';
+		}
+		if (strlen($groupNo) > 10 || (strlen($groupNo) == 10 && strcmp($groupNo, '2147483647') > 0)) {
+			return NULL;
+		}
+		$groupNo = (int)$groupNo;
+		$qtxt = "select box1,box2 from grupper where art = '" . db_escape_string($vatType) . "' and kodenr = '$groupNo' ";
 		$qtxt .= "and (fiscal_year = '$year' or coalesce(fiscal_year, 0) = 0) ";
 		$qtxt .= "order by case when fiscal_year = '$year' then 0 else 1 end, id limit 1";
 		if($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) $vatAccount=$r['box1'];

@@ -36,6 +36,7 @@
 //                 A ledger-only rounding in EUR goes on the øre account as before MB-80; the trigger fixtures must be created and must have run.
 // 20261204 CL/MMR MB-80 (Codex round 17): a VAT code with another account in another fiscal year posts on the posting year's account (DKK and EUR); a group without a year is the fallback.
 // 20261204 CL/MMR MB-80 (Codex round 18): a malformed VAT code on the revenue account is refused before writing.
+// 20261204 CL/MMR MB-80 (Codex round 19): a VAT group number outside the integer range is refused without a query error.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -60,6 +61,8 @@ final class SalesPostingPrecisionTest extends TestCase
     private static int $regnaar;
     private static int $debtorId;
     private static string $tempDir = '';
+    /** @var array{exit: int, stdout: string, stderr: string}|null The last child runner's raw output. */
+    private ?array $lastChild = null;
 
     public static function setUpBeforeClass(): void
     {
@@ -173,6 +176,7 @@ final class SalesPostingPrecisionTest extends TestCase
             __DIR__ . '/../../support/run_order_invoice.php',
             [$scenario, $orderId, CharacterizationEnv::testDb()]
         );
+        $this->lastChild = $res;
         $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
         $json = $lines !== [] ? json_decode(end($lines), true) : null;
         $this->assertIsArray($json, "runner must emit JSON (stdout: {$res['stdout']} stderr: {$res['stderr']})");
@@ -1604,6 +1608,52 @@ final class SalesPostingPrecisionTest extends TestCase
         } finally {
             CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$before['moms'], self::REVENUE_EXEMPT, self::$regnaar]);
         }
+        $this->assertSame(
+            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE_EXEMPT . " har ingen momskode, men ordre $id har en linje med moms",
+            (string)$result['out']['bogfor']
+        );
+        $this->assertSame('2', $result['status']);
+        $this->assertSame(0, $result['openItems']);
+        $this->assertSame([], $result['rows']);
+    }
+
+    /**
+     * @return array<string, array{string}> VAT code on the revenue account
+     */
+    public static function vatCodesWithoutAGroup(): array
+    {
+        return [
+            'group number just past the integer range' => ['S2147483648'],
+            'group number far past the integer range' => ['S99999999999999999999'],
+            'largest integer, no such group' => ['S2147483647'],
+            'leading zeroes past the integer range' => ['S0002147483648'],
+            'no group number' => ['Sabc'],
+        ];
+    }
+
+    /**
+     * Codex round 19: a VAT code whose group number does not fit grupper.kodenr (a 32-bit integer) gives no VAT
+     * account without a query error: the posting is refused before anything is written with the posting's own
+     * message, and the runner reports no database error. Before, PostgreSQL refused the VAT group query
+     * («value "2147483648" is out of range for type integer»).
+     */
+    #[DataProvider('vatCodesWithoutAGroup')]
+    public function test_vat_code_without_a_usable_group_number_is_refused_without_a_query_error(string $vatCode): void
+    {
+        $t = self::$tenant;
+        $before = CharacterizationEnv::one($t, 'SELECT moms FROM kontoplan WHERE kontonr = $1 AND regnskabsaar = $2', [self::REVENUE_EXEMPT, self::$regnaar]);
+        $this->assertIsArray($before);
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE_EXEMPT, 0, 25, 100)], 100, 25);
+        $this->deliver($id, 100);
+        CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$vatCode, self::REVENUE_EXEMPT, self::$regnaar]);
+        try {
+            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
+        } finally {
+            CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$before['moms'], self::REVENUE_EXEMPT, self::$regnaar]);
+        }
+        $output = $this->lastChild['stdout'] . $this->lastChild['stderr'];
+        $this->assertStringNotContainsString('out of range', $output, 'no database error');
+        $this->assertStringNotContainsStringIgnoringCase('invalid', $output, 'no invalid query result');
         $this->assertSame(
             'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE_EXEMPT . " har ingen momskode, men ordre $id har en linje med moms",
             (string)$result['out']['bogfor']
