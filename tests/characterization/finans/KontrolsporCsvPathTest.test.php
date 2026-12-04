@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
 // History:
 // 20261203 CL/MMR SST-1073 created.
 // 20261204 CL/MMR SST-1073 Bilag, Faktura and Projekt in the CSV line and the Projekt column on screen.
+//                  A double quote or semicolon in a CSV field round-trips through $csvField.
 
 final class KontrolsporCsvPathTest extends TestCase
 {
@@ -54,32 +55,57 @@ final class KontrolsporCsvPathTest extends TestCase
         self::assertSame('../temp/regnskab_42/kontrolspor.csv', "../temp/$db/kontrolspor.csv");
     }
 
-    /** The fwrite() call that writes one posting to the CSV file. */
-    private static function csvLine(string $body): string
+    /** The array of fields written as one CSV line for posting $z, whitespace collapsed. */
+    private static function csvFields(string $body): string
     {
-        $start = strpos($body, 'fwrite($fp,"\\"".$id[$z]');
+        $start = strpos($body, '$csvLine = array(');
         self::assertNotFalse($start, 'the CSV posting line exists');
-        $end = strpos($body, '\n");', $start);
+        $end = strpos($body, ');', $start);
         self::assertNotFalse($end, 'the CSV posting line ends');
-        return substr($body, $start, $end - $start);
+        self::assertStringContainsString(
+            "fwrite(\$fp, implode(';', array_map(\$csvField, \$csvLine)) . \"\\n\");",
+            substr($body, $end, 200)
+        );
+        return (string)preg_replace('/\s+/', ' ', substr($body, $start, $end - $start + 2));
+    }
+
+    /** The $csvField closure from udskriv(), built from its own source. */
+    private static function csvField(string $body): Closure
+    {
+        $start = strpos($body, '$csvField = function');
+        self::assertNotFalse($start, '$csvField exists');
+        $end = strpos($body, '};', $start);
+        self::assertNotFalse($end, '$csvField ends');
+        $csvField = null;
+        eval(substr($body, $start, $end - $start + 2));
+        self::assertInstanceOf(Closure::class, $csvField);
+        return $csvField;
     }
 
     public function testTheCsvLineTakesBilagFakturaAndProjektFromItsOwnPosting(): void
     {
         $body = self::udskrivBody();
         self::assertStringContainsString("\$projekt[\$z]=\$r['projekt'];", $body);
-        $line = self::csvLine($body);
-        self::assertStringContainsString('$bilag[$z]', $line);
-        self::assertStringNotContainsString('$bilag[$x]', $line);
-        self::assertStringContainsString('(string)$faktura[$z]', $line);
-        self::assertStringContainsString('(string)$projekt[$z]', $line);
-        self::assertStringNotContainsString('$row', $line);
-        // Bilag, Faktura and Projekt stay in their header positions (6, 9 and 12)
-        $fields = explode('."\";\"".', $line);
-        self::assertCount(13, $fields);
-        self::assertStringContainsString('$bilag[$z]', $fields[5]);
-        self::assertStringContainsString('$faktura[$z]', $fields[8]);
-        self::assertStringContainsString('$projekt[$z]', $fields[11]);
+        // 13 fields in the header's order: Bilag, Faktura and Projekt (6, 9 and 12) from posting $z, no $row
+        self::assertSame(
+            '$csvLine = array( $id[$z], $transdato, $logdato, substr($logtime[$z],0,5), $kladde_id[$z], $bilag[$z], $kontonr[$z], '
+            . 'stripslashes($kontonavn[$z]), $faktura[$z], dkdecimal($debet[$z],2), dkdecimal($kredit[$z],2), $projekt[$z], '
+            . 'stripslashes($transtxt[$z]) );',
+            self::csvFields($body)
+        );
+    }
+
+    public function testAQuoteOrSemicolonInAFieldRoundTrips(): void
+    {
+        if (!function_exists('mb_convert_encoding')) {
+            self::markTestSkipped('mbstring is not loaded');
+        }
+        $csvField = self::csvField(self::udskrivBody());
+        $values = ['12', '03-11-2026', 'F-"1043"', 'Bygø<b>"x', 'Husleje; november', ''];
+        $line = implode(';', array_map($csvField, $values));
+        self::assertSame('"F-""1043"""', $csvField('F-"1043"'));
+        $parsed = str_getcsv(mb_convert_encoding($line, 'UTF-8', 'ISO-8859-1'), ';', '"', '');
+        self::assertSame($values, $parsed);
     }
 
     public function testTheProjektColumnOnScreenUsesThePosting(): void

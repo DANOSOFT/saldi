@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kontrolspor.php --- ver 5.1.1 --- 2026-12-04 ---
+// ----------finans/kontrolspor.php------ ver 5.1.1 --- 2026.12.04 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -39,6 +39,7 @@
 // 20261204 CL/MMR SST-1073 The CSV line takes Bilag, Faktura and Projekt from its own posting ($z).
 //                 Bilag was the next posting's ($x), and Faktura and Projekt read $row, the last chart of accounts row, so they were empty.
 //                 The Projekt column on screen shows the posting's project, and its edit link carries the posting's id.
+//                 Every CSV field is written by $csvField, which doubles a double quote inside the value, so a quote no longer breaks the line.
 
 
 ob_start();
@@ -317,6 +318,10 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 		$fp=fopen("../temp/$db/kontrolspor.csv","w");
 		fwrite($fp,"\"Id\";\"Dato\";\"Logdato\";\"Logtid\";\"Kladde id\";\"Bilag\";\"Kontonr\";\"Kontonavn\";\"Faktura\";\"Debet\";\"Kredit\";\"Projekt\";\"Beskrivelse\"\n");
 	}
+	// One CSV field: ISO-8859-1 in double quotes, a double quote inside the value doubled
+	$csvField = function ($value) {
+		return '"' . str_replace('"', '""', mb_convert_encoding((string)$value, 'ISO-8859-1', 'UTF-8')) . '"';
+	};
 	$udvaelg='';
 	if ($idnumre)			$udvaelg.=udvaelg($idnumre, 'transaktioner.id', 'NR');
 	if ($bilagsnumre)	$udvaelg.=udvaelg($bilagsnumre, 'transaktioner.bilag', 'NR');
@@ -437,57 +442,62 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 						$debetsum=afrund($debetsum+$debet[$z],2);
 						$kreditsum=afrund($kreditsum+$kredit[$z],2);
 						if ($skriv) {
-						if (!$kontonavn[$z] && in_array($kontonr[$z],$kpnr)) {
-							for ($i=0;$i<count($kpnr);$i++){
-								if ($kpnr[$i]==$kontonr[$z]) {
-									$kontonavn[$z]=$kpnavn[$i];
-		#							echo "$kontonavn[$z]<br>";
-									$i=count($kpnr);
+							if (!$kontonavn[$z] && in_array($kontonr[$z],$kpnr)) {
+								for ($i=0;$i<count($kpnr);$i++){
+									if ($kpnr[$i]==$kontonr[$z]) {
+										$kontonavn[$z]=$kpnavn[$i];
+										#echo "$kontonavn[$z]<br>";
+										$i=count($kpnr);
+									}
 								}
+							} elseif ($kontonr[$z] && !in_array($kontonr[$z],$kpnr)) {
+								$alert= findtekst(1622, $sprog_id);
+								#print "<BODY onLoad=\"javascript:alert('Kontroller konto $kontonr[$z]!')\">";
+								print "<BODY onLoad=\"javascript:alert('$alert $kontonr[$z]!')\">"; #20210721
 							}
-						} elseif ($kontonr[$z] && !in_array($kontonr[$z],$kpnr)) {
-							$alert= findtekst(1622, $sprog_id);
-							#print "<BODY onLoad=\"javascript:alert('Kontroller konto $kontonr[$z]!')\">";
-							print "<BODY onLoad=\"javascript:alert('$alert $kontonr[$z]!')\">"; #20210721
-						}
-					if (!$csv)	{
-							if ($linjebg!=$bgcolor) {$linjebg=$bgcolor; $color='#000000';}
-							else {$linjebg=$bgcolor5; $color='#000000';}
-		#					if ($z>1 && $id[$z]+1 != $id[$z-1]) {
-		#						$tmp=$id[$z]+1;
-		#						$qtxt="select * from transaktioner where id='$tmp'";
-		#						$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		#						print "<tr><td>$r[id]</td><td>$r[transdate]</td><td>$r[logdate]</td><td>$r[logtime]</td><td>$r[kladde_id]</td>";
-		#						print "<td>$r[bilag]</td><td>$r[kontonr]</td><td>$r[faktura]</td><td>$r[debet]</td><td>$r[kredit]</td></tr>";
-		#					}
-							print "<tr bgcolor=\"$linjebg\">";
-							print "<td align=\"right\"> $id[$z]</span><br></td>";
-							print "<td align=\"right\">". dkdato($transdate[$z]) ."</td>";
-							print "<td align=\"right\">". dkdato($logdate[$z]) ."</td>";
-							print "<td align=\"right\">". substr($logtime[$z],0,5)."<br></td>";
-							print "<td align=\"right\"> $kladde_id[$z]<br></td>";
-							print "<td align=\"right\"> $bilag[$z]<br></td>";
-							print "<td align=\"right\"><span title='$kontonavn[$z]'>$kontonr[$z]<br></span></td>";
-							print "<td align=\"right\">$faktura[$z]<br></td>";
-							if ($debet[$z]) print "<td align=\"right\"> ".dkdecimal($debet[$z],2)."<br></td>";
-							else print "<td>&nbsp;</td>";
-							if ($kredit[$z]) print "<td align=\"right\"> ".dkdecimal($kredit[$z],2)."<br></td>";
-							else print "<td>&nbsp;</td>";
-							if ($vis_projekt) {
-								$projektTxt = htmlspecialchars((string)$projekt[$z], ENT_QUOTES);
-								($projekt[$z] && $ret_projekt)?$title="".findtekst(1621, $sprog_id)."":$title=NULL;
-								($ret_projekt)?$tmp="<a href=\"../includes/ret_transaktion.php?id=$id[$z]&felt=projekt\">$projektTxt</a>":$tmp=$projektTxt;
-								print "<td align=\"right\" title=\"$title\">$tmp<br></td>";
-							}
-							print "<td align=\"right\">$valuta[$z]<br></td>";
-							print "<td align=\"right\">$kurs[$z]<br></td>";
-							print "<td align=\"right\">$kasse[$z]<br></td>";
-							print "<td colspan='2'> &nbsp; $transtxt[$z]<br></td>";
-							print "</tr>\n";
+							if (!$csv) {
+								if ($linjebg!=$bgcolor) {$linjebg=$bgcolor; $color='#000000';}
+								else {$linjebg=$bgcolor5; $color='#000000';}
+								#if ($z>1 && $id[$z]+1 != $id[$z-1]) {
+								#	$tmp=$id[$z]+1;
+								#	$qtxt="select * from transaktioner where id='$tmp'";
+								#	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+								#	print "<tr><td>$r[id]</td><td>$r[transdate]</td><td>$r[logdate]</td><td>$r[logtime]</td><td>$r[kladde_id]</td>";
+								#	print "<td>$r[bilag]</td><td>$r[kontonr]</td><td>$r[faktura]</td><td>$r[debet]</td><td>$r[kredit]</td></tr>";
+								#}
+								print "<tr bgcolor=\"$linjebg\">";
+								print "<td align=\"right\"> $id[$z]</span><br></td>";
+								print "<td align=\"right\">". dkdato($transdate[$z]) ."</td>";
+								print "<td align=\"right\">". dkdato($logdate[$z]) ."</td>";
+								print "<td align=\"right\">". substr($logtime[$z],0,5)."<br></td>";
+								print "<td align=\"right\"> $kladde_id[$z]<br></td>";
+								print "<td align=\"right\"> $bilag[$z]<br></td>";
+								print "<td align=\"right\"><span title='$kontonavn[$z]'>$kontonr[$z]<br></span></td>";
+								print "<td align=\"right\">$faktura[$z]<br></td>";
+								if ($debet[$z]) print "<td align=\"right\"> ".dkdecimal($debet[$z],2)."<br></td>";
+								else print "<td>&nbsp;</td>";
+								if ($kredit[$z]) print "<td align=\"right\"> ".dkdecimal($kredit[$z],2)."<br></td>";
+								else print "<td>&nbsp;</td>";
+								if ($vis_projekt) {
+									$projektTxt = htmlspecialchars((string)$projekt[$z], ENT_QUOTES);
+									($projekt[$z] && $ret_projekt)?$title="".findtekst(1621, $sprog_id)."":$title=NULL;
+									($ret_projekt)?$tmp="<a href=\"../includes/ret_transaktion.php?id=$id[$z]&felt=projekt\">$projektTxt</a>":$tmp=$projektTxt;
+									print "<td align=\"right\" title=\"$title\">$tmp<br></td>";
+								}
+								print "<td align=\"right\">$valuta[$z]<br></td>";
+								print "<td align=\"right\">$kurs[$z]<br></td>";
+								print "<td align=\"right\">$kasse[$z]<br></td>";
+								print "<td colspan='2'> &nbsp; $transtxt[$z]<br></td>";
+								print "</tr>\n";
 							}
 						}
 						if ($csv) {
-							fwrite($fp,"\"".$id[$z]."\";\"".$transdato."\";\"".$logdato."\";\"".substr($logtime[$z],0,5)."\";\"".$kladde_id[$z]."\";\"".$bilag[$z]."\";\"".$kontonr[$z]."\";\"".mb_convert_encoding(stripslashes($kontonavn[$z]), 'ISO-8859-1', 'UTF-8')."\";\"".mb_convert_encoding((string)$faktura[$z], 'ISO-8859-1', 'UTF-8')."\";\"".dkdecimal($debet[$z],2)."\";\"".dkdecimal($kredit[$z],2)."\";\"".mb_convert_encoding((string)$projekt[$z], 'ISO-8859-1', 'UTF-8')."\";\"".mb_convert_encoding(stripslashes($transtxt[$z]), 'ISO-8859-1', 'UTF-8')."\"\n");
+							$csvLine = array(
+								$id[$z], $transdato, $logdato, substr($logtime[$z],0,5), $kladde_id[$z], $bilag[$z], $kontonr[$z],
+								stripslashes($kontonavn[$z]), $faktura[$z], dkdecimal($debet[$z],2), dkdecimal($kredit[$z],2), $projekt[$z],
+								stripslashes($transtxt[$z])
+							);
+							fwrite($fp, implode(';', array_map($csvField, $csvLine)) . "\n");
 						}
 					}
 				}
