@@ -77,6 +77,7 @@
 // 20261204 CL/MMR SST-913 Codex round 34: booking_payment_decision(), booking_invoice_once() and update_booking_payment() read their rows through ifset(); the project map is read through ifset().
 // 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() decodes Vibrant's answer as an array and reads its status through ifset().
 // 20261204 CL/MMR SST-913 Codex round 46: booking_closed_period_error(); booking_invoice_preview() answers period_error when the order date is in a closed VAT period, so no link is made for an order bogfor() would refuse.
+// 20261204 CL/MMR SST-913 Codex round 47: the period query escapes the date with db_escape_string(); the preview's documentation names the period check.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -506,8 +507,9 @@ function booking_closed_period_error($invoiceDate) {
 	if (!in_array(ifset($table, 'present'), array(true, 't', 1, '1'), true)) {
 		return '';
 	}
-	$q = booking_query_quiet("SELECT kalender_aar, kalender_maaned FROM moms_periode_luk WHERE kalender_aar = EXTRACT(YEAR FROM CAST('$invoiceDate' AS DATE))"
-		. " AND kalender_maaned = EXTRACT(MONTH FROM CAST('$invoiceDate' AS DATE)) AND status = 'closed'");
+	$date = db_escape_string($invoiceDate);
+	$q = booking_query_quiet("SELECT kalender_aar, kalender_maaned FROM moms_periode_luk WHERE kalender_aar = EXTRACT(YEAR FROM CAST('$date' AS DATE))"
+		. " AND kalender_maaned = EXTRACT(MONTH FROM CAST('$date' AS DATE)) AND status = 'closed'");
 	if (!$q) {
 		return null;
 	}
@@ -526,6 +528,7 @@ if (!function_exists('booking_invoice_preview')) {
  * and lines are locked (FOR UPDATE), so a change another session commits meanwhile is either seen here or waits until
  * after the preview; then fakturer_ordre()'s own check (booking_header_matches_lines()) on that locked order, so an order
  * it would refuse gets no preview; then the locked header's currency and amount, which is what the link charges; then
+ * whether its order date (the invoice date) is in a closed VAT period (booking_closed_period_error()); then
  * momsupdat() (includes/ordrefunc.php), which fakturer_ordre() runs before it posts and which only counts the lines with
  * posnr >= 0, and the amount the invoice would come to with booking_posting_check() on that header, confirmed by the posting
  * engine's own dry run, forkontrolPosteringsbalance(). The caller loads includes/ordrefunc.php.
@@ -535,8 +538,9 @@ if (!function_exists('booking_invoice_preview')) {
  *   charge: int,             The locked header's sum + moms in øre, what the link asks for.
  *   currency_error: string,  booking_currency_error() of the locked header: '' for DKK; when set, momsupdat() is not run.
  *   period_error: string,    booking_closed_period_error() of the locked order date: '' when open; when set, momsupdat() is not run.
- *   amount: int|null,        The invoice amount in øre after momsupdat(), or null when currency_error is set.
- *   posting: string|null,    booking_posting_check(): "ok", "rounding", "unbalanced" or "failed"; null when currency_error is set.
+ *   amount: int|null,        The invoice amount in øre after momsupdat(), or null when currency_error or period_error is set.
+ *   posting: string|null,    booking_posting_check(): "ok", "rounding", "unbalanced" or "failed"; null when currency_error or
+ *                            period_error is set.
  * }|null  null when the order cannot be locked or read (also its VAT period), fakturer_ordre() would refuse it, or momsupdat()
  *          is not loaded or fails.
  */
