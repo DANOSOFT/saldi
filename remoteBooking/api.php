@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-03 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,8 @@
 // 20261203 CL/MMR SST-913: CreateOrder() reads the booking price for the header through ifset().
 // 20261203 CL/MMR SST-913 Codex round 19: CreateOrder()'s quantity-discount block is indented one level inside its condition (no behaviour change).
 // 20261203 CL/MMR SST-913 Codex round 24: fakturer_ordre()'s header-vs-item-lines check is booking_header_matches_lines() (includes/vibrantPayment.php), which the payment link page runs too.
+// 20261204 CL/MMR SST-913 Codex round 36: CreateOrder()'s opret_ordrelinje() call reads the item id, number and description through ifset().
+// 20261204 CL/MMR SST-913 Codex round 36: the quantity-discount block SST-913 re-indented reads the item row, the request and the discount steps through ifset().
 //
 
 
@@ -486,12 +488,12 @@ function CreateOrder($data){
     $discountArray = array();
         
     if($res["m_antal"] != "" && $res["m_rabat"] != "" && $res["m_antal"] != "0" && $res["m_rabat"] != "0"){
-        if(strpos($res["m_antal"], ";")){
-            $discountPeriods = explode(";", $res["m_antal"]);
-            $discountArray = explode(";", $res["m_rabat"]);
+        if(strpos(ifset($res, "m_antal"), ";")){
+            $discountPeriods = explode(";", ifset($res, "m_antal"));
+            $discountArray = explode(";", ifset($res, "m_rabat"));
         }else{
-            $discountPeriods[0] = $res["m_antal"];
-            $discountArray[0] = $res["m_rabat"];
+            $discountPeriods[0] = ifset($res, "m_antal");
+            $discountArray[0] = ifset($res, "m_rabat");
         }
         $i = -1;
         foreach($discountPeriods as $period){
@@ -500,39 +502,39 @@ function CreateOrder($data){
             }
         }
         if($i > -1){
-            if($product["disc_type"] == "percent"){
-                if(strtolower($res["enhed"]) == "dag"){
-                    $discount = $discountArray[$i];
-                    $product["price"] = $res["salgspris"] * $data["days"];
-                    $discountAmount = ($product["price"] * $discount) / 100;
+            if(ifset($product, "disc_type") == "percent"){
+                if(strtolower(ifset($res, "enhed")) == "dag"){
+                    $discount = ifset($discountArray, $i);
+                    $product["price"] = ifset($res, "salgspris") * ifset($data, "days");
+                    $discountAmount = (ifset($product, "price") * $discount) / 100;
                     $rabatart = "percent";
                 }else{
-                    $discount = $discountArray[$i];
-                    $product["price"] = $res["salgspris"] * $paidWeeks;
-                    $discountAmount = ($product["price"] * $discount) / 100;
+                    $discount = ifset($discountArray, $i);
+                    $product["price"] = ifset($res, "salgspris") * $paidWeeks;
+                    $discountAmount = (ifset($product, "price") * $discount) / 100;
                     $rabatart = "percent";
                 }
             }else{
-                if(strtolower($res["enhed"]) == "dag"){
-                    $discount = $discountArray[$i];
-                    $product["price"] = $res["salgspris"] * $data["days"];
-                    $discountAmount = $discount * $data["days"];
+                if(strtolower(ifset($res, "enhed")) == "dag"){
+                    $discount = ifset($discountArray, $i);
+                    $product["price"] = ifset($res, "salgspris") * ifset($data, "days");
+                    $discountAmount = $discount * ifset($data, "days");
                     $rabatart = "amount";
                 }else{
-                    $discount = $discountArray[$i];
-                    $product["price"] = $res["salgspris"] * $paidWeeks;
+                    $discount = ifset($discountArray, $i);
+                    $product["price"] = ifset($res, "salgspris") * $paidWeeks;
                     $discountAmount =  $discount * $paidWeeks;
                     $rabatart = "amount";
                 }
             }
         }else{
-            if(strtolower($res["enhed"]) == "dag"){
-                $product["price"] = $res["salgspris"] * $data["days"];
+            if(strtolower(ifset($res, "enhed")) == "dag"){
+                $product["price"] = ifset($res, "salgspris") * ifset($data, "days");
                 $discountAmount = 0.00;
                 $discount = 0.00;
                 $rabatart = "";
             }else{
-                $product["price"] = $res["salgspris"] * $paidWeeks;
+                $product["price"] = ifset($res, "salgspris") * $paidWeeks;
                 $discountAmount = 0.00;
                 $discount = 0.00;
                 $rabatart = "";
@@ -596,7 +598,7 @@ function CreateOrder($data){
     $order_id = db_fetch_array($query)["id"];
     // The customer pays the order header (sum + moms) through Vibrant, so the item line must carry the booking's own discount.
     // $kopi = '1' makes opret_ordrelinje() keep $discount/$rabatart as given, also 0, instead of the account's group discount (rabat table).
-    opret_ordrelinje($order_id, $product["product_id"], $product["product_number"], $paidWeeks, $product["description"], $basePrice, $discount, '100', 'D', '', '1', '', '', '', $rabatart, '1', '', '', '', '', __LINE__, $momssats); // the order's VAT rate, passed explicitly
+    opret_ordrelinje($order_id, ifset($product, "product_id"), ifset($product, "product_number"), $paidWeeks, ifset($product, "description"), $basePrice, $discount, '100', 'D', '', '1', '', '', '', $rabatart, '1', '', '', '', '', __LINE__, $momssats); // the order's VAT rate, passed explicitly
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 2, 0, 0, 0, $order_id, '" . db_escape_string("Stand: " . $product["name"]) . "')", __FILE__ . " linje " . __LINE__);
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 3, 0, 0, 0, $order_id, 'Udlejning: Fra $data[fromDate] til $data[toDate]')", __FILE__ . " linje " . __LINE__);
     if($discountAmount > 0){

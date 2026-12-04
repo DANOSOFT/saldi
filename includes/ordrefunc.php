@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-03 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -189,6 +189,7 @@
 // 20261203 CL/MMR SST-913 Codex round 20: bogfor_nu() reads the user for its error mails as the global $brugernavn (the bare statement left it undefined), and its never-reached 'saldi' debug line is gone.
 // 20261203 CL/MMR SST-913 Codex round 20: batch_salg() and bogfor_nu() read an optional settings, employee or POS row through ifset(), so an account without it posts without a PHP warning.
 // 20261203 CL/MMR SST-913 Codex round 21: bogfor_nu() reads the POS row's card types and card accounts once each through ifset().
+// 20261204 CL/MMR SST-913 Codex round 36: the conditions SST-913 gave braces in opret_ordrelinje() read the text and VAT group boxes through ifset().
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4293,7 +4294,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 				$r2 = db_fetch_array(db_select("select kodenr from grupper where art='VSPR' and box1 = '$formularsprog'", __FILE__ . " linje " . __LINE__));
 				$kodenr = $r2['kodenr'] * 1;
 				$r2 = db_fetch_array(db_select("select tekst from varetekster where sprog_id='$kodenr' and vare_id='$vare_id'", __FILE__ . " linje " . __LINE__));
-				if ($r2['tekst']) {
+				if (ifset($r2, 'tekst')) {
 					$beskrivelse = db_escape_string($r2['tekst']);
 				}
 			}
@@ -4326,10 +4327,10 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 				$qtxt = "select box1,box2 from grupper where fiscal_year = '$regnaar' and kodenr = '$afd' and art = 'SM'";
 				if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-					if ($r['box1']) {
+					if (ifset($r, 'box1')) {
 						$vatAccount = (int) $r['box1'];
 					}
-					if ($r['box2']) {
+					if (ifset($r, 'box2')) {
 						$varemomssats = (float) $r['box2'];
 					}
 				}
@@ -4339,10 +4340,10 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 				if ($tmp = (int) substr($r['moms'], 1)) {
 					$qtxt = "select box1,box2 from grupper where art = 'SM' and kodenr = '$tmp' and fiscal_year = '$regnaar'";
 					$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-					if ($r['box1']) {
+					if (ifset($r, 'box1')) {
 						$vatAccount = (int) $r['box1'];
 					}
-					if ($r['box2']) {
+					if (ifset($r, 'box2')) {
 						$varemomssats = (float) $r['box2'];
 					}
 				} else {
