@@ -4,7 +4,7 @@
 //                        \__ \/ _ \| |_| | | |
 //                        |___/_/ \_|___|__/|_|
 //
-// --- finans/listeangivelse.php --- lap 5.0.0 --- 2026-06-04 ---
+// --- finans/listeangivelse.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -21,7 +21,7 @@
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2010-2026 Saldi.dk ApS
+// Copyright (c) 2010-2026 Danosoft ApS
 // ----------------------------------------------------------------------------
 // 
 // 20130210 Break ændret til break 
@@ -32,6 +32,23 @@
 // 20260303 PHR - PHP8
 // 20260522 PHR - Fiscal year
 // 20260604 CL/PHR reads baseCountry from settings, passes to cvrnr_land/cvrnr_omr
+// 20261203 CL/MMR SST-1071 The file's customer lines (field 3) and «Periode (1)» get the month's end date.
+//                 They still used $kvartal_slutdato and $kvartal_slutdato_yymmdd from the quarterly version (20140729), so both were empty.
+//                 $linjebg and $listehtml start empty before the debtor loop.
+//                 The month is read as a number and written with two digits once, so «02.2028» no longer becomes «002».
+//                 A period that is not month.year (one or two digits, then a four-digit year not starting with 0) shows «Ugyldig periode» before the debtor and invoice queries and before any file.
+//                 The seller's second address line is shown when addr2 is filled in; it tested an undefined $addr2, so the line never showed.
+//                 The seller's address is escaped as text (<, > and & show as characters; stored entities are kept).
+//                 Provenance docblocks for $charset and $db_encode, which the address escaping reads.
+
+/**
+ * Injected by ../includes/online.php, included below (set only when $header is not 'nix'):
+ * @var string $charset
+ */
+/**
+ * Injected by ../includes/connect.php, included below (written there by index/install.php):
+ * @var string $db_encode
+ */
 
 @session_start();
 $s_id=session_id();
@@ -65,12 +82,17 @@ if ($popup) {
 }
 
 $query=db_select("select cvrnr, firmanavn, addr1, addr2, postnr, bynavn from adresser where art = 'S'",__FILE__ . " linje " . __LINE__);
+// The seller's address is shown as text: an address may hold <, > or &. Entities already stored (e.g. &oslash;) are kept
+$adrCharset = !empty($charset) ? $charset : ((isset($db_encode) && $db_encode != "UTF8") ? "ISO-8859-1" : "UTF-8");
+$adrTekst = function ($v) use ($adrCharset) {
+	return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, $adrCharset, false);
+};
 while ($row=db_fetch_array($query)) {
-        $egetcvrnr=preg_replace('/\D/', '', $row['cvrnr']);
-	$adrhtml = $row['firmanavn']."<br />\n";
-	$adrhtml.= $row['addr1']."<br />\n";
-	if ( $addr2 ) $adrhtml.= $row['addr2']."<br />\n";
-	$adrhtml.= $row['postnr']." ".$row['bynavn'];
+	$egetcvrnr=preg_replace('/\D/', '', $row['cvrnr']);
+	$adrhtml = $adrTekst($row['firmanavn'])."<br />\n";
+	$adrhtml.= $adrTekst($row['addr1'])."<br />\n";
+	if (trim((string)$row['addr2']) !== '') $adrhtml.= $adrTekst($row['addr2'])."<br />\n";
+	$adrhtml.= $adrTekst($row['postnr']." ".$row['bynavn']);
 }
 
 # Kan forbedres ved at slaa op i kontoplan og se om kontiene er samlekonti og i stedet have euvarekonti[] og euydelsekonti[]
@@ -93,13 +115,22 @@ if ($_POST){ # 20140729 Start afsnit 1
 	exit;
 }
 
-list($liste_md, $liste_aar) = explode(".", $listeperiode);
+// A period is month.year: one or two digits for the month (13-24 roll into the next year) and four for the year, not starting with 0 (no rollover past 9999)
+$periode_ok = is_string($listeperiode) && preg_match('/^(\d{1,2})\.([1-9]\d{3})\z/', $listeperiode, $periode_del) && (int)$periode_del[1] >= 1 && (int)$periode_del[1] <= 24 && !((int)$periode_del[1] > 12 && (int)$periode_del[2] === 9999);
+if (!$periode_ok) {
+	$bodyhtml.="\n<h1>Ugyldig periode</h1>\n<p>Perioden skal skrives som m&aring;ned.&aring;r, fx 12.2026. Klik p&aring; linket Tilbage og v&aelig;lg en periode.</p>\n\n";
+	$tophtml = listetopmenu("Listeangivelse");
+	print $tophtml.$bodyhtml.$bottomhtml;
+	exit;
+}
+$liste_md = (int)$periode_del[1];
+$liste_aar = (int)$periode_del[2];
 
 if ( $liste_md > 12 ) {
 	$liste_md=$liste_md-12;
 	$liste_aar++;
 }
-if ( $liste_md < 10 ) $liste_md="0".$liste_md; 
+$liste_md = sprintf('%02d', $liste_md);
 $liste_startdato=$liste_aar."-".$liste_md."-01";
 $liste_slutdato=$liste_aar."-".$liste_md."-".sidste_dag_i_maaned($liste_aar, $liste_md);
 $liste_slutdato_yymmdd=substr($liste_aar,2,2).$liste_md.sidste_dag_i_maaned($liste_aar, $liste_md); # 20140729 slut afsnit 1
@@ -115,6 +146,8 @@ $datafil = "0,".$egetcvrnr.",LISTE,,,,,,";
 $eu_debitorgrp[0] = 2;
 $totalsumdkk=0;
 $antal_poster=0;
+$linjebg='';
+$listehtml='';
 $r_bc = db_fetch_array(db_select("select var_value from settings where var_name='baseCountry' limit 1",__FILE__ . " linje " . __LINE__));
 $baseCountry = $r_bc['var_value'] ?: 'dk';
 
@@ -171,11 +204,11 @@ while ($row = db_fetch_array($query)) {
 		if ( $varesumdkk <> 0 || $ydelsessumdkk <> 0 ) {
 			$totalsumdkk+=$varesumdkk+$ydelsessumdkk;
 			$antal_poster++;
-			$datalinje="2,".$internref.",".$kvartal_slutdato.",".$egetcvrnr.",".$modtagerlandekode.",".$modtagercvrnr.",".$varesumdkk.",0,".$ydelsessumdkk;
+			$datalinje="2,".$internref.",".$liste_slutdato.",".$egetcvrnr.",".$modtagerlandekode.",".$modtagercvrnr.",".$varesumdkk.",0,".$ydelsessumdkk;
 			$datafil .= "\n".$datalinje;
 		}
 
-                if ($linjebg!=$bgcolor) {
+		if ($linjebg!=$bgcolor) {
 			$linjebg=$bgcolor; $color='#000000';
 		} else {
 			$linjebg=$bgcolor5; $color='#000000';
@@ -207,7 +240,7 @@ if ( $antal_poster > 0 ) {
 	$bodyhtml.="<h2>Data til udfyldelse af papirblanket</h2>\n\n";
 	$bodyhtml.="<p>S&aelig;lgers CVR-/SE-nr.: <strong>".$egetcvrnr."</strong></p>\n";
 	$bodyhtml.="<p>S&aelig;lgers navn og adresse:<br /><strong>".$adrhtml."</strong></p>\n";
-	$bodyhtml.="<p>Periode (1): <strong>".$kvartal_slutdato_yymmdd."</strong></p>\n"; # Sidste dag i perioden i formatet YYMMDD
+	$bodyhtml.="<p>Periode (1): <strong>".$liste_slutdato_yymmdd."</strong></p>\n"; # Sidste dag i perioden i formatet YYMMDD
 	$bodyhtml.="<p>Periodens samlede varesalg, ydelsessalg og trekantshandel til EUlande<br />\nuden moms i hele danske kr. (2):<br />\n";
 	$bodyhtml.="<strong>".$totalsumdkk."</strong></p>\n";
 	$bodyhtml.="<table>\n";
