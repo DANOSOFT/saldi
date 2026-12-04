@@ -73,6 +73,7 @@
 // 20261204 CL/MMR SST-913 Codex round 30: booking_posting_check() leaves out a line on an account whose group has another VAT account, as bogfor_nu() does.
 // 20261204 CL/MMR SST-913 Codex round 30: booking_invoice_preview() also runs forkontrolPosteringsbalance() on the momsupdat() header; a difference it reports makes the order unbalanced.
 // 20261204 CL/MMR SST-913 Codex round 31: an order with a quote in a project is "failed" (posting builds SQL with it); the base currency is read quietly.
+// 20261204 CL/MMR SST-913 Codex round 33: booking_posting_check() reads a group's VAT account through ifset().
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -384,7 +385,7 @@ function booking_posting_check($orderId) {
 		$group = ($posnr >= 0 ? '1' : '2') . '|' . $project . '|' . $account;
 		if (!array_key_exists($group, $groupVatAccount)) {
 			$groupVatAccount[$group] = ifset($r, 'vat_account', 0) * 1;
-		} elseif (!($groupVatAccount[$group] == ifset($r, 'vat_account'))) {
+		} elseif (!(ifset($groupVatAccount, $group) == ifset($r, 'vat_account'))) {
 			continue; // bogfor_nu() finds no group with this account and VAT account, so the line is not posted
 		}
 		$price = (float)ifset($r, 'pris', 0);

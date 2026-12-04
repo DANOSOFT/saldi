@@ -25,13 +25,14 @@
 // 20261204 CL/MMR SST-913 Codex round 26: the booking, order and API key are read through booking_query_quiet(); a failed read or a missing order is answered in JSON, never with db_select()'s error page.
 // 20261204 CL/MMR SST-913 Codex round 27: the currency and the amount charged come from booking_invoice_preview()'s locked order, not from an earlier read.
 // 20261204 CL/MMR SST-913 Codex round 28: the refusal log names the charge and the invoice amount only when there is a preview, never a made-up 0.00.
+// 20261204 CL/MMR SST-913 Codex round 33: the request's db and id and the stored API key are read through ifset().
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $customerData = json_decode(file_get_contents("php://input"), true);
 
-$db = public_tenant_db($customerData["db"] ?? '');
+$db = public_tenant_db(ifset($customerData, "db", ''));
 // momsupdat() for booking_invoice_preview(), loaded as api.php loads it, after $db is set
 include_once(__DIR__ . "/../includes/ordrefunc.php");
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
@@ -41,7 +42,7 @@ if (!rental_payment_ready($db)) {
     exit;
 }
 
-$bookingId = (int)($customerData["id"] ?? 0);
+$bookingId = (int)ifset($customerData, "id", 0);
 // The reads on this page are quiet (booking_query_quiet(): logged, false on failure), so a failed read is answered in
 // JSON instead of db_select() printing its error page into the answer
 $query = booking_query_quiet("SELECT * FROM rentalperiod WHERE id = $bookingId");
@@ -105,7 +106,7 @@ if (!$query) {
     exit;
 }
 $res = db_fetch_array($query);
-$apiKey = (string)($res["apikey"] ?? '');
+$apiKey = (string)ifset($res, "apikey", '');
 if ($apiKey === '') {
     echo json_encode(["error" => "No Vibrant API key configured", "id" => $customerData["id"]]);
     exit;
