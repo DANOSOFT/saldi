@@ -195,6 +195,7 @@
 // 20261204 CL/MMR SST-913 Codex round 41: bogfor_nu() includes genberegn.php, forfaldsdag.php and stdFunc/findAccountVat.php through __DIR__.
 // 20261204 CL/MMR SST-913 Codex round 42: bogfor_nu() opens hmlog.log and bfweb.log in the installation's temp/<db> (sharedFileOpen(), memory when it cannot be opened); batch_salg() includes version.php through __DIR__.
 // 20261204 CL/MMR SST-913 Codex round 42: opret_ordrelinje() uses the installation's temp/<db> for pos<id>.txt, the timestamp file and momslog.log, whatever the caller's working directory.
+// 20261204 CL/MMR SST-913 Codex round 43: opret_ordrelinje()'s repeat-scan check uses the logged-in operator's own stamp file (global $bruger_id), only a single posted stamp, and treats a missing file as no earlier scan.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4052,6 +4053,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	if (!$id)
 		return ("missing ordre ID");
 	global $afd, $barcodeNew;
+	global $bruger_id; // the logged-in operator (includes/online.php), for the till's repeat-scan stamp
 	global $db, $db_skriv_id;
 	global $folger, $formularsprog; #20200109
 	global $kundedisplay;
@@ -4070,16 +4072,18 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		unlink(__DIR__ . "/../temp/$db/pos$id.txt");
 	}
 
-	if (isset($_POST['timestamp']) && $_POST['timestamp']) { #20240924
-		$timestamp = $_POST['timestamp'] . "|" . $varenr;
-		$fn = __DIR__ . "/../temp/$db/timestamp" . $bruger_id . ".txt";
-		$preTimestamp = file_get_contents($fn);
+	// The till's repeat-scan check: the same stamp and item twice in a row from one operator adds nothing. Only a single
+	// posted value counts, only for a logged-in operator (each has a file of their own), and no file means no earlier scan.
+	$scanStamp = ifset($_POST, 'timestamp', '');
+	$operatorId = (int)$bruger_id;
+	if ($scanStamp && is_scalar($scanStamp) && $operatorId > 0) { #20240924
+		$timestamp = $scanStamp . "|" . $varenr;
+		$fn = __DIR__ . "/../temp/$db/timestamp" . $operatorId . ".txt";
+		$preTimestamp = is_file($fn) ? (string)file_get_contents($fn) : '';
 		if ($timestamp == $preTimestamp) {
 			return;
-			exit;
-		} else {
-			file_put_contents($fn, $timestamp);
 		}
+		file_put_contents($fn, $timestamp);
 	}
 
 	if (isset($_SESSION['varenr_ny']) && $_SESSION['varenr_ny']) {
