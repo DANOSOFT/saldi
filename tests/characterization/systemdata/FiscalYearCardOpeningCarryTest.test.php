@@ -43,6 +43,9 @@ use PHPUnit\Framework\TestCase;
  * 20261119 CL/ASR A result closed by D 6935 / K 6940 within 2026, wholly or in part, is not reported as left out, at a 'status' stop or a 'result' stop (review round 6).
  * 20261120 CL/ASR Gem holds the carry's lock while the card recalculates the year, and lets go of it before the card is drawn (p1-pos-close-N1).
  * 20261124 CL/ASR The tests get their database from TestDatabase (sqlFixture), so CI runs them without SALDI_CHAR_DSN.
+ * 20261204 CL/LH Merge of master into #1199: the fixture has a settings table for the carry-forward of SST-1005 and a
+ *                recalculateLedgerYear() that does nothing, and the Gem block runs from the opening read before the save to
+ *                the merged place carry.
  */
 final class FiscalYearCardOpeningCarryTest extends TestCase
 {
@@ -89,6 +92,8 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
                     function db_fetch_array($r) { return pg_fetch_assoc($r); }
                     function transaktion($t) { db_select($t); }
                     function findtekst($textId, $languageID) { return substr((string) $textId, strpos((string) $textId, "|") + 1); }
+                    // The carry-forward recalculates a year with recalculateLedgerYear(); like genberegn() here, it does nothing.
+                    function recalculateLedgerYear($year, $updateUsage = true) {}
                     foreach (explode(";\n", (string) file_get_contents(__DIR__ . "/../fixture.sql")) as $sql) {
                         if (trim($sql) !== "") {
                             db_select($sql);
@@ -155,6 +160,8 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
             "CREATE TEMP TABLE transaktioner (id serial, kontonr numeric(15,0), bilag numeric(15,0), transdate date, debet numeric(15,3), kredit numeric(15,3),
                 PRIMARY KEY (id))",
             "CREATE TEMP TABLE online (session_id text, regnskabsaar integer)",
+            // The settings rows of the carry-forward (SST-1005, followingOpeningBalancePrepareRows()).
+            "CREATE TEMP TABLE settings (id SERIAL, var_name TEXT, var_grp TEXT, var_value TEXT, var_description TEXT, user_id INTEGER)",
             "CREATE TEMP TABLE brugere (id integer, regnskabsaar integer)",
             "INSERT INTO brugere (id, regnskabsaar) VALUES (1, 17)",
             "INSERT INTO grupper (id, beskrivelse, kode, kodenr, art, box1, box2, box3, box4, box5, box9, box10, fiscal_year) VALUES
@@ -223,6 +230,11 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
         $placed = ['5570' => '30000', '5580' => '1907.87', '6190' => '12500', '6480' => '14092.13', '6910' => '-10000', '6940' => '-46000', '6960' => '0', '7680' => '-2500'];
         // The rows write, as before: each 2026 closing onto its Overfør til, 5580's 1.907,87 onto 5570, 6940 its own -40.000.
         $rowsWrite = ['5570' => '31907.87', '5580' => '0.00', '6190' => '12500.00', '6480' => '14092.13', '6910' => '-10000.00', '6940' => '-40000.00', '6960' => '0.00', '7680' => '-2500.00'];
+        // Merge of master into #1199 (SST-1005): where the transfer into 2027 is blocked, the card keeps 2027's opening as it
+        // was before the save ($placed) and says why, instead of the rows' opening with the warning of 20261119.
+        $kept = ['5570' => '30000.00', '5580' => '1907.87', '6190' => '12500.00', '6480' => '14092.13', '6910' => '-10000.00', '6940' => '-46000.00', '6960' => '0.00', '7680' => '-2500.00'];
+        $noResult = 'Primo i regnskabsåret 2027 er ikke opdateret automatisk. Årets resultat i 2026 kan ikke overføres, fordi kontoplanen ikke har en konto af typen Sideskift. Opret en Sideskift-konto i 2026. Ret det på regnskabsåret 2027 under Indstillinger → Regnskabsår, og tryk Gem/opdatér.';
+        $no5990 = 'Primo i regnskabsåret 2027 er ikke opdateret automatisk. Saldoen på konto 5990 i 2026 har ingen konto at blive overført til i 2027. Vælg en konto i «Overfør til», eller opret kontoen i 2027. Ret det på regnskabsåret 2027 under Indstillinger → Regnskabsår, og tryk Gem/opdatér.';
         return [
             // The bookkeeper chooses 5570 for 5580 on the card. The carry moves 1.907,87 from 5580 to 5570, a change of 0, so
             // 6940 keeps -46.000 with the result. The rows alone (before) wrote 6940's own -40.000 and dropped the result.
@@ -250,12 +262,9 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
             // before, it saved without a word. It names the result left out (the drift accounts 1010 -10.000 and 1610
             // 4.000) and the opening's sum.
             'no Resultat account in 2027: the rows write as before, with a warning' => [
-                $placed, '5580', '', '', self::rows2027('5570'), $rowsWrite,
-                '<td align=right>6.000,00</td><td></td><td align=right>6.000,00</td>', false,
-                'Åbningsbalancen for regnskabsår 2027 er gemt fra saldiene på kortet uden resultatet for regnskabsår 2026 (-6.000,00). '
-                . 'Primo i alt er 6.000,00 og ikke 0,00. '
-                . 'Kontoplanen for 2027 har ingen konto af typen Resultat med en statuskonto efter sig (som 6935 Årets resultat og 6940 '
-                . 'Overført resultat i standardkontoplanen), som resultatet kan føres til.',
+                $placed, '5580', '', '', self::rows2027('5570'), $kept,
+                '<td align=right>6.000,00</td><td></td><td align=right>0,00</td>', false,
+                $noResult,
             ],
             // The same chart, but the bookkeeper closed the drift accounts into 6940 within 2026 (1010 debit 10.000, 1610
             // credit 4.000, 6940 credit 6.000 on 31-12-2026). The rows carry 6940's -46.000 with the result in it, and the
@@ -267,10 +276,7 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
                     [6940, '-46000', 6940], [6960, '0', 6960], [7680, '-2500', 7680]],
                 array_replace($rowsWrite, ['6940' => '-46000.00']), // 31.907,87 + 12.500 + 14.092,13 - 10.000 - 46.000 - 2.500 = 0
                 '<td align=right>0,00</td><td></td><td align=right>0,00</td>', false,
-                'Åbningsbalancen for regnskabsår 2027 er gemt fra saldiene på kortet. '
-                . 'Driftskontiene for regnskabsår 2026 står i 0,00, så der mangler intet resultat. Primo i alt er 0,00. '
-                . 'Kontoplanen for 2027 har ingen konto af typen Resultat med en statuskonto efter sig (som 6935 Årets resultat og 6940 '
-                . 'Overført resultat i standardkontoplanen), som resultatet kan føres til.',
+                null,
             ],
             // A 'status' boundary: 2027 was placed (6940 -46.000) before 5990 Deposita was added to 2026's chart only, and
             // 300 was paid from the bank onto it in 2026. On the card 5990 has no Overfør til (it is not in 2027's chart),
@@ -280,12 +286,9 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
                 $placed, '5580', self::RESULTAT, "(5990, 7, '2026-08-01', 300, 0), (6480, 7, '2026-08-01', 0, 300)",
                 [[5570, '30000', 5570], [5580, '1907.87', 5570], [5990, '300', 0], [6190, '12500', 6190], [6480, '13792.13', 6480],
                     [6910, '-10000', 6910], [6940, '-40000', 6940], [6960, '0', 6960], [7680, '-2500', 7680]],
-                array_replace($rowsWrite, ['6480' => '13792.13']), // 31.907,87 + 12.500 + 13.792,13 - 10.000 - 40.000 - 2.500 = 5.700
-                '<td align=right>6.000,00</td><td></td><td align=right>5.700,00</td>', false,
-                'Åbningsbalancen for regnskabsår 2027 er gemt fra saldiene på kortet uden resultatet for regnskabsår 2026 (-6.000,00) '
-                . 'og saldoen på konto 5990 (300,00). Primo i alt er 5.700,00 og ikke 0,00. '
-                . 'Primo føres kun med resultatet, når hver statuskonto i regnskabsår 2026 har en konto at blive ført til i 2027, og konto '
-                . '5990 har ingen: dens Overfør til er tom eller findes ikke i kontoplanen for 2027, og det gør kontoen selv heller ikke.',
+                $kept,
+                '<td align=right>6.000,00</td><td></td><td align=right>0,00</td>', false,
+                $no5990,
                 "(5990, 'Deposita', 'S', 0, 0)",
             ],
             // The same 'status' boundary, but the bookkeeper closed the 2026 result by hand on 31-12-2026 the usual way,
@@ -298,13 +301,9 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
                 "(5990, 7, '2026-08-01', 300, 0), (6480, 7, '2026-08-01', 0, 300), (6935, 8, '2026-12-31', 6000, 0), (6940, 8, '2026-12-31', 0, 6000)",
                 [[5570, '30000', 5570], [5580, '1907.87', 5570], [5990, '300', 0], [6190, '12500', 6190], [6480, '13792.13', 6480],
                     [6910, '-10000', 6910], [6940, '-46000', 6940], [6960, '0', 6960], [7680, '-2500', 7680]],
-                array_replace($rowsWrite, ['6480' => '13792.13', '6940' => '-46000.00']), // 31.907,87 + 12.500 + 13.792,13 - 10.000 - 46.000 - 2.500 = -300
-                '<td align=right>0,00</td><td></td><td align=right>-300,00</td>', false,
-                'Åbningsbalancen for regnskabsår 2027 er gemt fra saldiene på kortet uden saldoen på konto 5990 (300,00). '
-                . 'Resultatet for regnskabsår 2026 (-6.000,00) er allerede ført til statuskontiene med posteringer på konto 6935, så der mangler intet resultat. '
-                . 'Primo i alt er -300,00 og ikke 0,00. '
-                . 'Primo føres kun med resultatet, når hver statuskonto i regnskabsår 2026 har en konto at blive ført til i 2027, og konto '
-                . '5990 har ingen: dens Overfør til er tom eller findes ikke i kontoplanen for 2027, og det gør kontoen selv heller ikke.',
+                $kept,
+                '<td align=right>0,00</td><td></td><td align=right>0,00</td>', false,
+                $no5990,
                 "(5990, 'Deposita', 'S', 0, 0)",
             ],
             // A 'result' boundary: 2026's chart has 6935 Årets resultat, 2027's has no Resultat account. The bookkeeper
@@ -314,13 +313,9 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
                 $placed, '5580', '', "(6935, 8, '2026-12-31', 6000, 0), (6940, 8, '2026-12-31', 0, 6000)",
                 [[5570, '30000', 5570], [5580, '1907.87', 5570], [6190, '12500', 6190], [6480, '14092.13', 6480], [6910, '-10000', 6910],
                     [6940, '-46000', 6940], [6960, '0', 6960], [7680, '-2500', 7680]],
-                array_replace($rowsWrite, ['6940' => '-46000.00']), // 31.907,87 + 12.500 + 14.092,13 - 10.000 - 46.000 - 2.500 = 0
+                $kept,
                 '<td align=right>0,00</td><td></td><td align=right>0,00</td>', false,
-                'Åbningsbalancen for regnskabsår 2027 er gemt fra saldiene på kortet. '
-                . 'Resultatet for regnskabsår 2026 (-6.000,00) er allerede ført til statuskontiene med posteringer på konto 6935, så der mangler intet resultat. '
-                . 'Primo i alt er 0,00. '
-                . 'Kontoplanen for 2027 har ingen konto af typen Resultat med en statuskonto efter sig (som 6935 Årets resultat og 6940 '
-                . 'Overført resultat i standardkontoplanen), som resultatet kan føres til.',
+                $noResult,
                 self::RESULTAT,
             ],
             // The same, but only 4.000 of the result -6.000 was moved (D 6935 / K 6940 4.000): the rows write 6940 -44.000
@@ -329,13 +324,9 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
                 $placed, '5580', '', "(6935, 8, '2026-12-31', 4000, 0), (6940, 8, '2026-12-31', 0, 4000)",
                 [[5570, '30000', 5570], [5580, '1907.87', 5570], [6190, '12500', 6190], [6480, '14092.13', 6480], [6910, '-10000', 6910],
                     [6940, '-44000', 6940], [6960, '0', 6960], [7680, '-2500', 7680]],
-                array_replace($rowsWrite, ['6940' => '-44000.00']), // 31.907,87 + 12.500 + 14.092,13 - 10.000 - 44.000 - 2.500 = 2.000
-                '<td align=right>2.000,00</td><td></td><td align=right>2.000,00</td>', false,
-                'Åbningsbalancen for regnskabsår 2027 er gemt fra saldiene på kortet uden den del af resultatet for regnskabsår 2026, '
-                . 'der ikke allerede er ført til statuskontiene med posteringer på konto 6935 (-2.000,00). '
-                . 'Primo i alt er 2.000,00 og ikke 0,00. '
-                . 'Kontoplanen for 2027 har ingen konto af typen Resultat med en statuskonto efter sig (som 6935 Årets resultat og 6940 '
-                . 'Overført resultat i standardkontoplanen), som resultatet kan føres til.',
+                $kept,
+                '<td align=right>2.000,00</td><td></td><td align=right>0,00</td>', false,
+                $noResult,
                 self::RESULTAT,
             ],
         ];
@@ -380,10 +371,10 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
         $lines = file(dirname(__DIR__, 3) . '/systemdata/regnskabskort.php');
         $from = $to = 0;
         foreach ($lines as $i => $line) {
-            if (!$from && str_contains($line, '$chartCopied = false;')) {
+            if (!$from && str_contains($line, '$primoBeforeSave = followingOpeningBalancePrimo(')) {
                 $from = $i + 1;
             }
-            if (str_contains($line, 'updateFollowingOpeningBalances($kodenr - 1, OPENING_CARRY_PLACE);')) {
+            if (str_contains($line, 'updateFollowingOpeningBalances($kodenr - 1, $placeStop, $placeDeferred, OPENING_CARRY_PLACE);')) {
                 $to = $i + 1;
             }
         }
@@ -487,7 +478,7 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
      */
     private static function alerts(string $stdout): array
     {
-        preg_match_all('/<script>alert\((".*?")\);<\/script>/', $stdout, $m);
+        preg_match_all('/<script[^>]*>alert\((".*?")\);<\/script>/', $stdout, $m);
         return array_map(static fn(string $json): string => (string) json_decode($json), $m[1]);
     }
 

@@ -69,6 +69,7 @@
 // 20261113 CL/ASR css/saldi-kit.css ?v=20261113 (side margin 16 px, the same as the top).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR The action ledger_reset is gone from the list of actions that write their own audit entry: the reset moved to the admin panel.
+// 20261116 CL/MMR SST-1005 Regnskabsår shows, above the list, why a later year's opening balances could not be updated automatically, until a later update gets past it.
 // 20261119 CL/ASR A save reads composite settings (two settings in one stored value, such as Omgående bogføring of sales and purchase orders in DIV/3 box5) again under a row lock inside its transaction and applies the lock rules to what is stored then, so a save of the other setting at the same time can no longer switch one that stays on off again (p1-settings-posting-F1). A refused Gendan shows its own message, also when it is a text key, and no longer says Gendannet. Under the row lock it also asks st_hent_first_error() again, so the last Omgående bogføring setting is not switched on when the other was switched on in between and invoices of its kind wait; then nothing is written and the field shows the message.
 // 20261120 CL/ASR A stored value without a row is created under a named lock that is taken before the save's transaction and held until it has committed (SettingsService::lockCreationBeforeSave(), lockForSave(), releaseLocks()), so two first saves at the same time keep both parts, also under repeatable read, and a save whose locked read or named lock failed rolls back, writes nothing and says to try again (settings.save.lock_failed) (p1-settings-posting-F1r3). The same lock covers a setting of its own in a grupper row the page found missing, such as Hurtigfakturering (DIV/3 box4) saved at the same moment as Omgående bogføring, so the two saves end in one DIV/3 row (fix round 7, review round 1).
 /**
@@ -628,6 +629,14 @@ function settings_section_view(string $sectionId, array $section, array $defs, a
 	if (!empty($_SESSION['settings_error'])) {
 		$flash[] = array('err', (string) $_SESSION['settings_error']);
 		unset($_SESSION['settings_error']);
+	}
+	if ($sectionId === 'company.fiscal_years') {
+		// SST-1005: a transfer into a later year's opening balances that could not be made (the old year list's red line).
+		include_once(__DIR__ . '/../includes/updateFollowingOpeningBalances.php');
+		$openingStop = followingOpeningBalanceStop();
+		if ($openingStop) {
+			$flash[] = array('err', html_entity_decode(followingOpeningBalanceStopText($openingStop, $sprogId), ENT_QUOTES | ENT_HTML5, $charset));
+		}
 	}
 	if (!$canWrite) {
 		$flash[] = array('info', st_txt(5755));

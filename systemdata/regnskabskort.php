@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/regnskabskort.php --- ver 5.1.1 -- 2026-11-20 --
+// --- systemdata/regnskabskort.php --- ver 5.1.1 -- 2026-12-04 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,7 +43,15 @@
 //             Audit fixes: F4 (primo transfer query built with = instead of .=), F5 (the previous year was tested as the year itself), F7 (dead lock-stock redirect), F8 (aaben unchecked), F9 (posted values cast/escaped).
 // 20261008 SS Settings 4e: the old top-menu ($menu=='T') branches removed; the else legs stay (spec §7.6 R3).
 // 20261105 CL/LH A save POST (no ?id) no longer warns Undefined array key "id": the redirect guard and $id read the id with ifset($_GET, 'id').
+// 20261112 CL/MMR SST-1005 Gem/opdatér also updates the opening balances of the later years, and says so when a balance cannot be transferred.
+//                 The year before is carried forward again, so a fixed «Overfør til» clears the message; a blocked transfer leaves the later years alone.
+//                 A blocked transfer into the saved year keeps that year's opening balances as they were; the alert text is JSON-encoded.
+// 20261113 CL/MMR SST-1005 The «Overfør til» choices that change on the year before are written before this year is locked, and unchanged ones are not written there at all (Codex round 9).
+//                 A deleted year before this one is recognised by the timestamp deleteFiscalYear.php writes too, the card shows the year before's marker, not its own, and the Debet/Kredit opening balances of the first year after a deleted year are saved (Codex round 17).
+//                 The posted year number is cast to an integer, and the «Overfør til» loop only reads saldo when the form posted it (Codex round 18).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261116 CL/MMR SST-1005 Merged with the settings redesign: the «Overfør til» loop of year 1 and a year after a deleted year keeps the F4 fix (.=, cast values) and only runs when the form posted saldo.
+//                 A year after a deleted year shows its opening balance read-only again (fiscalYearInc/yearX1.php), so its Debet/Kredit save is gone; the later years are still carried from it.
 // 20261119 CL/ASR When last year's chart has no Sideskift (X) account, Gem saves the Overfør til and writes the opening with updateFollowingOpeningBalances() (owner's decision 19 Nov 2026).
 //                 It uses place mode for a year whose chart it copies and delta mode otherwise, so it no longer drops last year's result.
 // 20261119 CL/ASR Gem takes the opening-balance carry's lock before its transaction (p1-pos-close-R1).
@@ -52,6 +60,13 @@
 //                 It says what the rows wrote: what was left out with its amount, or that no result is missing when last year's result was already moved onto a status account, and the opening's sum.
 //                 The result it calls left out counts the postings on 6935 Årets resultat and other accounts that are neither S nor D, as the carry's place rule does, so a result closed by D 6935 / K 6940 within last year is no longer reported as missing (review round 6).
 // 20261120 CL/ASR Gem keeps the opening-balance carry's lock until the card has recalculated the saved year (genberegn()), so a POS day close waiting for the lock no longer starts in between and fails on a row the recalculation rewrites (p1-pos-close-N1).
+// 20261120 CL/MMR SST-1005 A failed statement during the save, also in the card's own primo reset, leaves the message that asks for Gem/opdatér again (Codex round 22).
+// 20261120 CL/MMR SST-1005 A COMMIT the database refuses also leaves that message, and the card commits through followingOpeningBalanceCommit() (Codex round 23).
+// 20261125 CL/MMR SST-1005 The settings rows the carry-forward writes are created before the card's transaction begins, so MySQL never waits for their creation lock inside it (Codex round 31).
+// 20261126 CL/MMR SST-1005 The failure guard is armed before those rows are prepared, and a missing year before this one is a boundary like a deleted one: the card shows and keeps this year's own opening balances (CodeRabbit on PR #1109).
+// 20261204 CL/LH Merge of master into #1199: Gem keeps master's carry-forward (SST-1005), which puts back the year's opening and alerts when the transfer into it is blocked.
+//                Without a Sideskift account last year, Gem saves the Overfør til and skips the rows (20261119), and that carry-forward writes the opening, by the change only.
+//                The warning of 20261119 about an opening written from the rows is gone, since that opening is now put back.
 @session_start();
 $s_id=session_id();
 
@@ -161,11 +176,18 @@ if ($_POST) {
 		// committed, and no other carry writes over this save's opening before it has committed.
 		include_once(__DIR__ . '/../includes/updateFollowingOpeningBalances.php');
 		openingCarryLockBeforeTransaction();
+		// SST-1005: a failed statement anywhere in this save ends the request (db_modify() exits) and rolls all of it back;
+		// the guard then stores the message that tells the user to press Gem/opdatér again (Codex round 22). It is armed
+		// before the settings rows are prepared, which can fail too (CodeRabbit on PR #1109).
+		$openingGuard = followingOpeningBalanceFailureGuard($kodenr - 1, $kodenr - 1);
+		// The settings rows the carry-forward writes exist before the transaction begins (Codex round 31).
+		followingOpeningBalancePrepareRows();
 		transaktion ("begin");
-		$carryStop = null; // Why the carry stopped at this year ('result' or 'status'), so the rows wrote the opening: a warning after the commit.
-		$carryDropped = array(); // The balances the rows left out for want of an Overfør til, by account number.
-		$carryWarning = '';
-		$chartCopied = false; // Set when this save copies the year's chart of accounts from last year (a new year).
+		// SST-1005: the «Overfør til» choices that change on the year before are written first, so this card never
+		// holds its own year while it waits for a journal posting in the year before. Then this year's opening
+		// balances before the save, kept if the transfer into the year cannot be made.
+		followingOpeningBalanceSaveLastYearChoices($kodenr, $kontonr, $overfor_til, $kontoantal);
+		$primoBeforeSave = followingOpeningBalancePrimo($kodenr, true);
 		($id == 0)?$nn=2:$nn=1;
 		for($n=0;$n<$nn;$n++) { // 1. time it must be rerun to catch and update last year's result.
 		if ($id == 0){
@@ -230,14 +252,17 @@ if ($_POST) {
 			if ($preNo) {
 				$qtxt = "select box10 from grupper where art = 'RA' and kodenr = '$preNo'";
 				$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				$preDeleted = trim((string) $r['box10']) !== '' ? 1 : 0;
+				// SST-1005: deleteFiscalYear.php marks a deleted year with a timestamp, older deletions with 'on'. A missing
+				// year before this one has no accounts to carry either, so this year keeps its own opening balances.
+				$preDeleted = (!$r || followingOpeningBalanceYearDeleted($r['box10'])) ? 1 : 0;
 			}
 			$qtxt = "update grupper set beskrivelse = '".db_escape_string($beskrivelse)."', kodenr = '$kodenr', kode = '$kode', ";
 			$qtxt.= "box1 = '$startmd', box2 = '$startaar', box3 = '$slutmd', box4 = '$slutaar', box5 = '$aaben' where id = '$id'";
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			if ($kodenr==1 || $preDeleted){
-				for ($x=1; $x<=$kontoantal; $x++) {
-					if ($saldo[$x] && $overfor_til[$x]) {
+				// SST-1005: only a form with «Overfør til» posts saldo; fiscalYearInc/yearX1.php posts none.
+				for ($x=1; is_array($saldo) && is_array($overfor_til) && $x<=$kontoantal; $x++) {
+					if (!empty($saldo[$x]) && !empty($overfor_til[$x])) {
 						$qtxt = "update kontoplan set primo=primo+" . (float) $saldo[$x] . ",overfor_til=" . (int) $overfor_til[$x] . " where ";
 						$qtxt.= "kontonr='" . db_escape_string((string) $kontonr[$x]) . "' and regnskabsaar=$kodenr";
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -248,34 +273,25 @@ if ($_POST) {
 				$query = db_select($qtxt,__FILE__ . " linje " . __LINE__);
 				if($row = db_fetch_array($query)) {
 					// Without a Sideskift (X) account last year the card has no Resultat row, so the rows below would take the
-					// result off this year. Save the Overfør til first, as the rows do, and write the opening with the carry:
-					// the balance accounts by that Overfør til, and the result account after the Resultat account (6940) moved
-					// by the change only, or placed so the year balances when this save copied its chart. Only where the carry
-					// stops before this year (a boundary) do the rows below write the opening, as before.
-					$carried = array();
+					// result off this year. Only the Overfør til is saved, as the rows do, and the rows are skipped: the opening
+					// is written by updateOpeningBalancesAfterYearSave() below, which carries the balance accounts by that
+					// Overfør til and moves the result account after the Resultat account (6940) by the change only, from the
+					// opening the year has now. Where that carry is blocked, the year keeps this opening and the card says why.
+					$skipRows = false;
 					$qtxt = "select id from kontoplan where kontotype = 'X' and regnskabsaar = '" . ($kodenr - 1) . "'";
 					if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 						for ($x=1; $x<=$kontoantal; $x++) {
 							$transferTo = (int) ifset($overfor_til, $x, 0);
 							if ($transferTo) {
-								$qtxt = "update kontoplan set overfor_til='$transferTo' ";
-								$qtxt.= "where kontonr='" . ((int) ifset($kontonr, $x, 0)) . "' and (regnskabsaar=$kodenr-1 or regnskabsaar='$kodenr')";
+								// SST-1005: on the year before only when it changes; followingOpeningBalanceSaveLastYearChoices() did that above.
+								$qtxt = "update kontoplan set overfor_til='$transferTo' where kontonr='" . ((int) ifset($kontonr, $x, 0)) . "' and ";
+								$qtxt.= "(regnskabsaar='$kodenr' or (regnskabsaar=$kodenr-1 and coalesce(overfor_til,0)<>'$transferTo'))";
 								db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 							}
 						}
-						include_once(__DIR__ . '/../includes/updateFollowingOpeningBalances.php');
-						$stop = null;
-						$carried = updateFollowingOpeningBalances($kodenr - 1, $chartCopied ? OPENING_CARRY_PLACE : OPENING_CARRY_DELTA, $stop);
-						$carryStop = null;
-						if (!in_array($kodenr, $carried) && $stop && in_array($stop['reason'], array('result', 'status'), true) && (int) $stop['targetYear'] === (int) $kodenr) {
-							// The rows below write the opening without last year's result, as before (owner's decision 19 Nov 2026),
-							// also where a status account has no account in this year ('status', which drops a result already
-							// placed in the opening): tell the bookkeeper after the commit what was left out, and why.
-							$carryStop = $stop;
-						}
+						$skipRows = true;
 					}
-					if (!in_array($kodenr, $carried)) {
-						$carryDropped = array();
+					if (!$skipRows) {
 						$qtxt = "update kontoplan set primo='0' where  regnskabsaar = '$kodenr'";
 						db_modify ($qtxt,__FILE__ . " linje " . __LINE__);
 						for ($x=0; $x<=$kontoantal; $x++) {
@@ -283,13 +299,12 @@ if ($_POST) {
 							$kontonr[$x]=$kontonr[$x]*1;
 							if ($overfor_til[$x]) {
 								$saldo[$x]=(float)$saldo[$x]; #phr 20110605
-								$qtxt = "update kontoplan set overfor_til='$overfor_til[$x]' ";
-								$qtxt.= "where kontonr='$kontonr[$x]' and (regnskabsaar=$kodenr-1 or regnskabsaar='$kodenr')";
+								// SST-1005: on the year before only when it changes; an existing year already did that above.
+								$qtxt = "update kontoplan set overfor_til='$overfor_til[$x]' where kontonr='$kontonr[$x]' and ";
+								$qtxt.= "(regnskabsaar='$kodenr' or (regnskabsaar=$kodenr-1 and coalesce(overfor_til,0)<>'$overfor_til[$x]'))";
 								db_modify ($qtxt,__FILE__ . " linje " . __LINE__);
 								$qtxt = "update kontoplan set primo=primo+'$saldo[$x]' where kontonr='$overfor_til[$x]' and regnskabsaar=$kodenr";
 								db_modify ($qtxt,__FILE__ . " linje " . __LINE__);
-							} elseif ($x > 0 && abs((float) ifset($saldo, $x, 0)) >= 0.005) {
-								$carryDropped[(int) $kontonr[$x]] = (float) $saldo[$x]; // no Overfør til: the rows leave this balance out
 							}
 						}
 					}
@@ -314,99 +329,23 @@ if ($_POST) {
 						$qtxt.= "'$row[genvej]','". (int)$row['valuta'] ."')";
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					}
-					$chartCopied = true;
 					// The copy opens each balance account with its own saldo, the result on no account. Without a Sideskift
 					// (X) account last year, place it as Indstillinger » Regnskabsår » Opret does (settings_fiscal_year_create()).
 					$qtxt = "select id from kontoplan where kontotype = 'X' and regnskabsaar = '" . ($kodenr - 1) . "'";
 					if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-						include_once(__DIR__ . '/../includes/updateFollowingOpeningBalances.php');
-						updateFollowingOpeningBalances($kodenr - 1, OPENING_CARRY_PLACE);
+						$placeStop = $placeDeferred = null;
+						updateFollowingOpeningBalances($kodenr - 1, $placeStop, $placeDeferred, OPENING_CARRY_PLACE);
 					}
 				}
 			}
 		}
 		}
-		if ($carryStop) {
-			// What the rows wrote, read before the commit: the years' names, the opening's sum, and the part of last year's
-			// result that is not on its status accounts, which the rows of a chart without a Sideskift account do not carry.
-			// That part is counted as the carry's place rule counts it: the drift (D) accounts' primo and postings, plus the
-			// postings on accounts that are neither S nor D (6935 Årets resultat and the like). A result the bookkeeper
-			// already moved onto a status account (6940) within last year, by D 6935 / K 6940 or by closing the drift
-			// accounts, is in the rows: the warning then says nothing is missing (p1-yearend-F1, review rounds 2 and 6).
-			$yearName = function ($year) {
-				$r = db_fetch_array(db_select("select beskrivelse from grupper where art = 'RA' and kodenr = '" . (int) $year . "'", __FILE__ . " linje " . __LINE__));
-				return ($r && trim((string) $r['beskrivelse']) !== '') ? trim((string) $r['beskrivelse']) : (string) (int) $year;
-			};
-			$carryJoin = function (array $items) { // "a", "a og b", "a, b og c"
-				$last = array_pop($items);
-				return ($items ? implode(', ', $items) . " og " : '') . $last;
-			};
-			$carryPrev = (int) $kodenr - 1;
-			$r = db_fetch_array(db_select("select sum(primo) as primo from kontoplan where regnskabsaar = '$kodenr' and kontotype = 'S'", __FILE__ . " linje " . __LINE__));
-			$openingSum = afrund(($r ? (float) $r['primo'] : 0), 2);
-			$r = db_fetch_array(db_select("select sum(primo) as primo from kontoplan where regnskabsaar = '$carryPrev' and kontotype = 'D'", __FILE__ . " linje " . __LINE__));
-			$carryProfit = $r ? (float) $r['primo'] : 0; // last year's result: its drift accounts
-			$carryMoved = 0; // the postings on last year's accounts that are neither S nor D, which moved the result onto a status account
-			$carryMovedOn = array(); // those accounts, by number
-			$r = db_fetch_array(db_select("select box1, box2, box3, box4 from grupper where art = 'RA' and kodenr = '$carryPrev'", __FILE__ . " linje " . __LINE__));
-			if ($r && checkdate((int) $r['box1'], 1, (int) $r['box2']) && checkdate((int) $r['box3'], 1, (int) $r['box4'])) {
-				$carryStart = sprintf('%04d-%02d-01', (int) $r['box2'], (int) $r['box1']);
-				$carryEnd = date('Y-m-t', strtotime(sprintf('%04d-%02d-01', (int) $r['box4'], (int) $r['box3'])));
-				$qtxt = "select sum(debet) as debet, sum(kredit) as kredit from transaktioner where transdate >= '$carryStart' and transdate <= '$carryEnd' ";
-				$qtxt.= "and kontonr in (select kontonr from kontoplan where regnskabsaar = '$carryPrev' and kontotype = 'D')";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				$carryProfit += $r ? (float) $r['debet'] - (float) $r['kredit'] : 0;
-				$qtxt = "select kontonr, sum(debet) as debet, sum(kredit) as kredit from transaktioner where transdate >= '$carryStart' and transdate <= '$carryEnd' ";
-				$qtxt.= "and kontonr in (select kontonr from kontoplan where regnskabsaar = '$carryPrev' and coalesce(kontotype, '') not in ('S', 'D')) ";
-				$qtxt.= "group by kontonr order by kontonr";
-				$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-				while ($r = db_fetch_array($q)) {
-					$carryAmount = afrund((float) $r['debet'] - (float) $r['kredit'], 2);
-					if (abs($carryAmount) >= 0.005) {
-						$carryMoved += $carryAmount;
-						$carryMovedOn[] = (int) $r['kontonr'];
-					}
-				}
-			}
-			$carryProfit = afrund($carryProfit, 2);
-			if (abs($carryProfit) < 0.005) $carryProfit = 0;
-			$carryResult = afrund($carryProfit + $carryMoved, 2); // the result the rows leave out
-			if (abs($carryResult) < 0.005) $carryResult = 0;
-			if (abs($openingSum) < 0.005) $openingSum = 0;
-			$thisYear = $yearName($kodenr);
-			$lastYear = $yearName($carryPrev);
-			$carryMovedText = $carryMovedOn ? "statuskontiene med posteringer på konto " . $carryJoin($carryMovedOn) : '';
-			$carryLeftOut = array();
-			if ($carryResult && $carryMovedText) {
-				$carryLeftOut[] = "den del af resultatet for regnskabsår $lastYear, der ikke allerede er ført til $carryMovedText (" . dkdecimal($carryResult, 2) . ")";
-			} elseif ($carryResult) {
-				$carryLeftOut[] = "resultatet for regnskabsår $lastYear (" . dkdecimal($carryResult, 2) . ")";
-			}
-			foreach ($carryDropped as $carryAccount => $carryAmount) {
-				$carryLeftOut[] = "saldoen på konto $carryAccount (" . dkdecimal($carryAmount, 2) . ")";
-			}
-			$carryWarning = "Åbningsbalancen for regnskabsår $thisYear er gemt fra saldiene på kortet" . ($carryLeftOut ? " uden " . $carryJoin($carryLeftOut) : '') . ".";
-			if (!$carryResult && $carryProfit) {
-				$carryWarning.= " Resultatet for regnskabsår $lastYear (" . dkdecimal($carryProfit, 2) . ") er allerede ført til $carryMovedText, så der mangler intet resultat.";
-			} elseif (!$carryResult) {
-				$carryWarning.= " Driftskontiene for regnskabsår $lastYear står i 0,00, så der mangler intet resultat.";
-			}
-			$carryWarning.= " Primo i alt er " . dkdecimal($openingSum, 2) . ($openingSum ? " og ikke 0,00." : ".");
-			if ($carryStop['reason'] === 'status') {
-				$carryAccount = (int) $carryStop['account'];
-				$carryWarning.= " Primo føres kun med resultatet, når hver statuskonto i regnskabsår $lastYear har en konto at blive ført til i $thisYear, ";
-				$carryWarning.= "og konto $carryAccount har ingen: dens Overfør til er tom eller findes ikke i kontoplanen for $thisYear, og det gør kontoen selv heller ikke.";
-			} else {
-				$carryWarning.= " Kontoplanen for $thisYear har ingen konto af typen Resultat med en statuskonto efter sig ";
-				$carryWarning.= "(som 6935 Årets resultat og 6940 Overført resultat i standardkontoplanen), som resultatet kan føres til.";
-			}
-		}
-		transaktion("commit");
-		// The carry's lock is released after the card has recalculated the year below (genberegn()), or at the end of the
-		// request: a POS day close waiting for it would otherwise take its snapshot in between and fail on a row the
-		// recalculation rewrites (p1-pos-close-N1).
-		if ($carryWarning) {
-			print "<script>alert(" . json_encode($carryWarning, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ");</script>\n";
+		// SST-1005: as if Gem/opdatér was pressed on this year and every later year.
+		$openingStop = updateOpeningBalancesAfterYearSave($kodenr, $primoBeforeSave);
+		// A refused COMMIT ends the request like a failed statement; the guard is only disarmed once it is committed.
+		if (followingOpeningBalanceCommit() && $openingGuard) followingOpeningBalanceFailureGuard(null);
+		if ($openingStop) {
+			print followingOpeningBalanceAlertScript($openingStop, $sprog_id);
 		}
 	}
 }
@@ -424,12 +363,15 @@ if ($setFiscialYear) {
 if ($id > 0) {
 	$qtxt = "select kodenr from grupper where id = '$id' and art = 'RA'";
 	$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+	// SST-1005: the year before this one (it read this year's own marker), deleted with a timestamp or 'on'.
 	$preNo = (int)$r['kodenr'] - 1;
 	$preDeleted = 0;
-	if ($preNo) {
+	if ($preNo > 0) {
 		$qtxt = "select box10 from grupper where art = 'RA' and kodenr = '$preNo'";
 		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		$preDeleted = trim((string) $r['box10']) !== '' ? 1 : 0;
+		include_once(__DIR__ . '/../includes/updateFollowingOpeningBalances.php');
+		// A missing year before this one is shown like a deleted one: this year's own opening balances, read-only.
+		$preDeleted = (!$r || followingOpeningBalanceYearDeleted($r['box10'])) ? 1 : 0;
 	}
 
 	$query = db_select("select * from grupper where id = '$id' and art = 'RA'",__FILE__ . " linje " . __LINE__);

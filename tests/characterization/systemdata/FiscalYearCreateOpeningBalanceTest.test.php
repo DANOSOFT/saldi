@@ -43,6 +43,9 @@ use PHPUnit\Framework\TestCase;
  * 20261119 CL/ASR A new year does not copy last year's warehouse rows (p1-yearend-F2).
  *                 The stubs share their connection as $connection, on which the carry's lock runs.
  * 20261124 CL/ASR The tests get their database from TestDatabase (sqlFixture), so CI runs them without SALDI_CHAR_DSN.
+ * 20261204 CL/LH Merge of master into #1199: carry() calls the merged updateFollowingOpeningBalances() and reads its stop
+ *                through openingCarryStopReason(); recalculateLedgerYear(), which the carry now calls, is recorded as genberegn() was.
+ *                A deleted or missing year is a boundary without a stop, and 5990 has a balance, as master's engine has it (SST-1005).
  */
 #[RunTestsInSeparateProcesses]
 final class FiscalYearCreateOpeningBalanceTest extends TestCase
@@ -86,6 +89,7 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
             function saldi_schema_filter() { return " and table_schema = (select nspname from pg_namespace where oid = pg_my_temp_schema())"; }
             function afrund($v, $d) { return round((float) $v, (int) $d); }
             function genberegn($year, $updateUsage = true) { $GLOBALS["__fy_genberegn"][] = (int) $year; }
+            function recalculateLedgerYear($year, $updateUsage = true) { $GLOBALS["__fy_genberegn"][] = (int) $year; }
             final class SettingsService {
                 public static function auditRow(string $section, string $key, string $objektId, string $old, string $new, string $handling): void
                 {
@@ -129,6 +133,20 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
             (1310, 2, '2026-05-01', 4000, 0), (58200, 2, '2026-05-01', 0, 4000),
             (50910, 3, '2026-06-30', 1907.87, 0), (58200, 3, '2026-06-30', 0, 1907.87),
             (58200, 4, '2025-12-31', 999, 0), (1000, 4, '2025-12-31', 0, 999)");
+    }
+
+    /**
+     * updateFollowingOpeningBalances() in delta mode, with why it stopped in the form the POS day close and the year card
+     * read it (openingCarryStopReason()).
+     *
+     * @return int[] The years written.
+     */
+    private static function carry(int $year, mixed &$stop): array
+    {
+        $raw = $deferred = null;
+        $updated = updateFollowingOpeningBalances($year, $raw, $deferred);
+        $stop = openingCarryStopReason($raw);
+        return $updated;
     }
 
     private static function exec(string $sql): void
@@ -185,7 +203,7 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
         self::assertSame([18], updateFollowingOpeningBalances(17));
         self::assertSame($before, self::primo(18));
         $stop = 'not set';
-        self::assertSame([18], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
+        self::assertSame([18], self::carry(17, $stop));
         self::assertNull($stop, 'the walk reached the newest year');
         self::assertSame($before, self::primo(18), 'a Sideskift chart is carried the same way in either mode');
         self::assertSame([['company.fiscal_years.years#18', 'setting.row_created']], $GLOBALS['__fy_audit']);
@@ -235,7 +253,7 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
         ], self::primo(18));
         // The caller can tell why: the Sideskift account's result has no account in 2027.
         $stop = 'not set';
-        self::assertSame([], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
+        self::assertSame([], self::carry(17, $stop));
         self::assertSame(['reason' => 'result', 'sourceYear' => 17, 'targetYear' => 18, 'account' => 0], $stop);
     }
 
@@ -357,7 +375,7 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
         self::assertSame([18], updateFollowingOpeningBalances(17));
         self::assertSame(self::OPENING_2027, self::statusPrimo(18));
         $stop = 'not set';
-        self::assertSame([18], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
+        self::assertSame([18], self::carry(17, $stop));
         self::assertNull($stop);
         self::assertSame(6940, resultDestinationWithoutSideskift(18), 'the first status account after 6935, not 6910 before it or 6960 after it');
     }
@@ -398,7 +416,7 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
         self::assertSame('0.00', self::statusPrimoSum(18), 'the sum is unchanged');
         self::assertSame('0.00', self::primo(17)['6190'], 'the posted year itself is untouched');
         $stop = 'not set';
-        self::assertSame([18], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop), 'once more: no change');
+        self::assertSame([18], self::carry(17, $stop), 'once more: no change');
         self::assertNull($stop);
         self::assertSame($expected, self::statusPrimo(18));
     }
@@ -522,7 +540,7 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
             self::assertSame('6000.00', self::statusPrimoSum(18));
         }
         $stop = 'not set';
-        self::assertSame($destination ? [18] : [], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
+        self::assertSame($destination ? [18] : [], self::carry(17, $stop));
         self::assertSame($destination ? null : ['reason' => 'result', 'sourceYear' => 17, 'targetYear' => 18, 'account' => 0], $stop);
         self::assertSame($destination, resultDestinationWithoutSideskift(18));
     }
@@ -538,7 +556,7 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
         self::postALateSaleInto2026();
 
         $stop = 'not set';
-        self::assertSame([], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
+        self::assertSame([], self::carry(17, $stop));
 
         self::assertSame(self::OPENING_2027, self::statusPrimo(18), 'nothing is written: 6190 stays 12.500 without the late 125');
         self::assertSame(['reason' => 'result', 'sourceYear' => 17, 'targetYear' => 18, 'account' => 0], $stop);
@@ -574,11 +592,13 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
         if ($box10 === 'on') {
             self::assertSame(self::OPENING_2027, self::statusPrimo(18), '2027 is untouched');
         }
+        // A deleted year is a boundary without a stop, as in master's engine (SST-1005): nothing is written either way.
         $stop = 'not set';
-        updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop);
-        self::assertSame(['reason' => 'year', 'sourceYear' => 17, 'targetYear' => 18, 'account' => 0], $stop);
-        updateFollowingOpeningBalances(18, OPENING_CARRY_DELTA, $stop);
-        self::assertSame(['reason' => 'year', 'sourceYear' => 18, 'targetYear' => 19, 'account' => 0], $stop);
+        self::assertSame([], self::carry(17, $stop));
+        self::assertNull($stop);
+        self::assertSame([], self::carry(18, $stop));
+        self::assertNull($stop);
+        self::assertSame($opening2028, self::statusPrimo(19), '2028 is still untouched');
     }
 
     public function test_a_closed_year_a_balance_without_an_account_and_a_missing_year_work_as_before(): void
@@ -593,26 +613,26 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
         self::assertSame('', db_fetch_array(db_select("select box5 from grupper where art = 'RA' and kodenr = 18"))['box5'], '2027 stays closed');
         self::assertSame(['-46100.00', '-46100.00'], [self::statusPrimo(18)['6940'], self::statusPrimo(19)['6940']], '6940 -46.000 - 100 in both');
         $stop = 'not set';
-        self::assertSame([18, 19], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
+        self::assertSame([18, 19], self::carry(17, $stop));
         self::assertNull($stop);
         // The newest year has nothing after it.
-        self::assertSame([], updateFollowingOpeningBalances(19, OPENING_CARRY_DELTA, $stop));
+        self::assertSame([], self::carry(19, $stop));
         self::assertNull($stop);
 
-        // A 2026 status account without postings that 2027's chart lacks, with no Overfør til: its balance has no account.
-        // A customer's payment of 300 into 2026 (6480 / 6190) is then carried nowhere.
+        // A 2026 status account with a balance that 2027's chart lacks, with no Overfør til: its balance has no account (a zero
+        // balance needs none since SST-1005). A customer's payment of 300 into 2026 (6480 / 6190) is then carried nowhere.
         self::exec("INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, primo, saldo, regnskabsaar, overfor_til, fra_kto, lukket) VALUES
-            (5990, 'Deposita', 'S', 0, 0, 17, 0, 0, '')");
+            (5990, 'Deposita', 'S', 50, 50, 17, 0, 0, '')");
         self::exec("INSERT INTO transaktioner (kontonr, bilag, transdate, debet, kredit) VALUES (6480, 10, '2026-12-31', 300, 0), (6190, 10, '2026-12-31', 0, 300)");
-        self::assertSame([], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
+        self::assertSame([], self::carry(17, $stop));
         self::assertSame(['reason' => 'status', 'sourceYear' => 17, 'targetYear' => 18, 'account' => 5990], $stop);
         self::assertSame('12625.00', self::statusPrimo(18)['6190'], 'nothing written: 12.500 + 125, without the payment\'s -300');
         self::exec("DELETE FROM kontoplan WHERE kontonr = 5990");
 
         // 2027 missing between 2026 and 2028: neither 2027 nor 2028 is written.
         self::exec("DELETE FROM grupper WHERE art = 'RA' AND kodenr = 18");
-        self::assertSame([], updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
-        self::assertSame(['reason' => 'year', 'sourceYear' => 17, 'targetYear' => 18, 'account' => 0], $stop);
+        self::assertSame([], self::carry(17, $stop));
+        self::assertNull($stop, 'a missing year is a boundary without a stop (SST-1005)');
         // Both stay 12.500 + 125 from the late sale (2027 has no postings here): the payment's -300 reaches neither.
         self::assertSame(['12625.00', '12625.00'], [self::statusPrimo(18)['6190'], self::statusPrimo(19)['6190']], 'the payment of 300 is carried nowhere');
     }
@@ -651,7 +671,7 @@ final class FiscalYearCreateOpeningBalanceTest extends TestCase
         $primo = self::primo(18);
         self::assertSame($expected, ['50905' => $primo['50905'], '50910' => $primo['50910'], '60900' => $primo['60900']]);
         $stop = 'not set';
-        self::assertSame($updated, updateFollowingOpeningBalances(17, OPENING_CARRY_DELTA, $stop));
+        self::assertSame($updated, self::carry(17, $stop));
         self::assertSame($reason, $stop === null ? null : $stop['reason']);
     }
 }

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/online.php --- ver 5.1.1 --- 2026-11-14---
+// --- includes/online.php --- ver 5.1.1 --- 2026-12-03---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -93,10 +93,15 @@
 //                 Their blocks include std_func.php through __DIR__.
 // 20261109 ASR The CRM (debitor/crm.php) is a UI chrome page too: it is built from css/saldi-kit.css, so it gets css/saldi-fonts.css (Inter, Saldi Grotesk), data-theme and data-size like the dashboard and the settings pages.
 // 20261109 NTR - Moved the cookie include below the comment header.
+// 20261112 CL/MMR SST-1005 Call refreshFollowingOpeningBalances(), so postings in an earlier fiscal year reach the later years' opening balances.
 // 20261113 CDX/NTR Merge translated session messages with role enforcement and error reporting.
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
 // 20261114 CL/ASR Saldi's own message box (javascript/saldi-dialog.js via includes/dialogHead.php) in place of the browser's alert() and confirm() on every page with this head, except the POS pages.
 // 20261114 CL/ASR A session that still owes its two-factor code ($_SESSION['twofactor_pending'], set by index/login.php) is not logged in on any page but the login itself.
+// 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
+// 20261203 CL/MMR SD-706 $skipPageInit (set by a page that answers with a file, such as the cash journal's CSV download) skips the page setup: no user settings row (USET), no navigation entry and no opening-balance check.
+//                 An empty fiscal year is used for the request only, saved neither on the session nor on the user, so the next page saves both.
+//                 The session, its logtime and both permission gates run as before.
 include_once(__DIR__ . '/stdFunc/cookie.php'); // 20261009 Sawaneh saldi_setcookie() on every page, also before login
 
 #include("../includes/connect.php"); #20211001
@@ -309,13 +314,17 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 		$fallbackYear = newest_active_fiscal_year();
 		if ($fallbackYear) {
 			$regnaar = (string) $fallbackYear;
-			$qtxt = "update online set regnskabsaar = '$fallbackYear' where session_id = '" . db_escape_string($s_id) . "'";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
-			if (!$revisor) {
-				$qtxt = "update brugere set regnskabsaar = '$fallbackYear' where brugernavn = '$brugernavn' and regnskabsaar is null";
-				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			// A file download ($skipPageInit) uses the year for this request only: the next page saves it on the
+			// session and the user, as it would have without the download
+			if (empty($skipPageInit)) {
+				$qtxt = "update online set regnskabsaar = '$fallbackYear' where session_id = '" . db_escape_string($s_id) . "'";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
+				if (!$revisor) {
+					$qtxt = "update brugere set regnskabsaar = '$fallbackYear' where brugernavn = '$brugernavn' and regnskabsaar is null";
+					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+				}
+				error_log("online.php: empty regnskabsaar for user '$brugernavn' in $db, set to newest open fiscal year $fallbackYear");
 			}
-			error_log("online.php: empty regnskabsaar for user '$brugernavn' in $db, set to newest open fiscal year $fallbackYear");
 		}
 	}
 	if ($db_ver > '3.7.4') {
@@ -365,7 +374,8 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 	}
 	if (!$sprog_id)
 		$sprog_id = 1;
-	if (!strpos($css, 'mysale') && $bruger_id) {
+	// SD-706: a file download ($skipPageInit) is no page: no USET row, colours or navigation entry
+	if (!strpos($css, 'mysale') && $bruger_id && empty($skipPageInit)) {
 		$jsvars = "statusbar=0,menubar=0,titlebar=0,toolbar=0,scrollbars=1,resizable=1,dependent=1";
 		$qtxt = "select box1,box2,box3,box4,box5 from grupper where art = 'USET' and kodenr = '$bruger_id'";
 		if (!$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
@@ -449,6 +459,12 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 			!empty($permission_post_read),
 			($modulnr !== NULL && $modulnr !== '') ? (int) $modulnr : null
 		);
+	}
+	// SST-1005: postings that reached an earlier fiscal year are carried into the later years' opening balances
+	// once a session in a later year opens a page that both permission gates above allow. Normally one indexed query; see includes/updateFollowingOpeningBalances.php.
+	if ($db_ver > '3.7.4' && $regnaar && !$webservice && !$nextver && !(isset($css) && strpos($css, 'mysale') !== false) && empty($skipPageInit)) {
+		include_once(__DIR__ . '/updateFollowingOpeningBalances.php');
+		refreshFollowingOpeningBalances($regnaar);
 	}
 }
 

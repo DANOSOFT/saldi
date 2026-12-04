@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/twoFactor.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- includes/twoFactor.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,7 @@
 // ----------------------------------------------------------------------
 // 20261114 CL/ASR Created. One place for the two-factor rules that index/login.php, personal settings and Brugere & roller share: which ways a code can reach a user, which one is used, and the code sent last.
 // 20261125 CL/ASR twofactor_send() reads its texts with findtekst_utf8(): on a LATIN9 ledger findtekst()'s text made send_sms()'s JSON fail and the e-mail arrive without the code.
+// 20261204 CL/LH twofactor_user(): a user row that cannot be read counts as two-factor, so the login is refused instead of let in without a code (as index/login.php decided before the merge of master, #1236).
 //
 // A user with two-factor login (brugere.twofactor) gets a code by text message or by e-mail. Which of the two is the
 // user's own choice, kept in the ledger's settings table (var_grp '2fa', var_name 'method', user_id). Without a
@@ -188,8 +189,8 @@ if (!function_exists('twofactor_is_on')) {
 	function twofactor_user(int $userId): array
 	{
 		// select * : company databases that predate the email/tlf/twofactor columns still answer.
-		$u = db_fetch_array(db_select("select * from brugere where id = $userId", __FILE__ . " linje " . __LINE__));
-		$u = ($u ?: array()) + array('brugernavn' => '', 'email' => '', 'tlf' => '', 'twofactor' => 'f', 'ansat_id' => 0);
+		$row = db_fetch_array(db_select("select * from brugere where id = $userId", __FILE__ . " linje " . __LINE__));
+		$u = ($row ?: array()) + array('brugernavn' => '', 'email' => '', 'tlf' => '', 'twofactor' => 'f', 'ansat_id' => 0);
 		$email = trim((string) $u['email']);
 		if ($email === '' && (int) $u['ansat_id'] > 0) {
 			$a = db_fetch_array(db_select("select email from ansatte where id = " . (int) $u['ansat_id'], __FILE__ . " linje " . __LINE__));
@@ -200,7 +201,8 @@ if (!function_exists('twofactor_is_on')) {
 		if ($email === '' && twofactor_email_ok($u['brugernavn'])) {
 			$email = trim((string) $u['brugernavn']);
 		}
-		$on = twofactor_is_on($u['twofactor']);
+		// A user row that cannot be read counts as two-factor (#1236): with no way to send a code, the login is refused.
+		$on = !$row || twofactor_is_on($u['twofactor']);
 		return array(
 			'on'        => $on,
 			'tlf'       => trim((string) $u['tlf']),

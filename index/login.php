@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- index/login.php --- ver 5.1.1 --- 2026-11-24 ---
+// --- index/login.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -88,6 +88,12 @@
 // 20261124 CL/ASR The includes of includes/loginThrottle.php and includes/twoFactor.php are resolved from this file's folder (__DIR__), not the caller's working directory.
 //                 The history lines of 20261114 are reworded; no code change.
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261127 CL/LH A user with two-factor login has no session until the code is verified: the online row is written under a key no browser can send and gets the session id only after the code.
+//                Two-factor login also holds where the database returns 1 (MySQL/MariaDB), and a user without phone number and e-mail is refused.
+//                login.success is written after the code, not after the password.
+// 20261204 CL/LH Merge of master into #1199: the two-factor step of 20261114 stays, and runs before the session's row in online is written.
+//                The row a text message needs while it is sent is written under the key no browser can send of 20261127.
+//                A user row that cannot be read counts as two-factor (includes/twoFactor.php), as in 20261127.
 
 if (isset($_GET['invite'])) {
 	$inviteToken = preg_match('/^\d{1,9}-[a-f0-9]{48}$/', (string) $_GET['invite']) ? (string) $_GET['invite'] : '';
@@ -672,17 +678,18 @@ if ($userId && $db != $sqdb && (int) $db_id !== 1) {
 				$tfaMethod = twofactor_pick($tfaMethods, $tfaUser['preferred'], $tfaState['method']);
 			} elseif (!$tfaLive || $tfaWantsNew) {
 				$tfaNew = twofactor_new_code();
+				$tfaBrowserSessionId = $s_id;
 				if ($tfaMethod === 'sms') {
-					// send_sms() reads the ledger from the session's row in online (through includes/online.php), so
-					// the row is there while the message is sent and is removed again below. Should the request die
-					// while sending, the row is removed as the request ends.
+					// send_sms() reads the ledger from the session's row in online (through includes/online.php, by the
+					// global $s_id), so the row is there while the message is sent and is removed again below. It is
+					// written under a key no browser can send (session ids have no ':', #1236), so no page accepts it,
+					// even should the request die before the row is removed as the request ends.
+					$s_id = '2fa:' . bin2hex(random_bytes(14));
 					register_shutdown_function(function () use ($s_id) {
-						if (!empty($_SESSION['twofactor_pending'])) {
-							try {
-								db_modify("delete from online where session_id = '$s_id'", __FILE__ . " linje " . __LINE__, true);
-							} catch (Throwable $error) {
-								// Nothing more to do here: includes/online.php refuses the session as long as the code is owed.
-							}
+						try {
+							db_modify("delete from online where session_id = '$s_id'", __FILE__ . " linje " . __LINE__, true);
+						} catch (Throwable $error) {
+							// Nothing more to do here: no browser can send the key, and old rows are cleaned up at login.
 						}
 					});
 					$qtxt = "insert into online (session_id, brugernavn, db, dbuser, rettigheder, logtime, language_id) values ";
@@ -694,6 +701,7 @@ if ($userId && $db != $sqdb && (int) $db_id !== 1) {
 				}
 				$tfaSent = twofactor_send($tfaMethod, $tfaMethods[$tfaMethod], $tfaNew, $tfaLang, $tfaSendOutput);
 				db_modify("delete from online where session_id = '$s_id'", __FILE__ . " linje " . __LINE__, true);
+				$s_id = $tfaBrowserSessionId;
 				if ($tfaSent) {
 					$tfaState = array('expire' => $tfaNow + TWOFACTOR_TTL, 'code' => $tfaNew, 'method' => $tfaMethod, 'sent' => $tfaState['sent']);
 					$tfaState['sent'][$tfaMethod] = $tfaNow;
@@ -708,7 +716,7 @@ if ($userId && $db != $sqdb && (int) $db_id !== 1) {
 			while (ob_get_level()) {
 				ob_end_clean();
 			}
-			include("tofaktor.php");
+			include(__DIR__ . "/tofaktor.php");
 			exit;
 		}
 	}

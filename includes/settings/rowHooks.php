@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/rowHooks.php --- ver 5.1.1 --- 2026.11.19 ---
+// ---- includes/settings/rowHooks.php --- ver 5.1.1 --- 2026.12.04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,9 +32,11 @@
 // 20261105 CL/LH A rate change is checked against settings_currency_rate_postings() (rows.php), the postings a rate's delete is now refused for too.
 //                Those are on the currency's accounts of every fiscal year, not only of the open one.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261116 CL/MMR SST-1005 «Sæt aktivt» and «Sæt alle» on a fiscal year also update the opening balances of that year and every later year, as Gem/opdatér does (as the old year list did).
 // 20261119 CL/ASR A new fiscal year carries the opening in place mode, so on a chart without a Sideskift (X) account it opens balanced with last year's result on 6940 (owner's decision 19 Nov 2026).
 // 20261119 CL/ASR A new fiscal year no longer copies last year's warehouse rows (grupper art 'LG'), as the year card has not since SST-829, so a warehouse no longer gets a second row per year (p1-yearend-F2).
 //                 Its carry runs under the opening-balance carry's lock, taken before the transaction, so a carry in another session is waited for (p1-pos-close-R1).
+// 20261204 CL/LH Merge of master into #1199: Opret places the new year's opening with the signature of the merged includes/updateFollowingOpeningBalances.php.
 include_once(__DIR__ . '/virtualStorage.php');
 
 // ---------------------------------------------------------------- fiscal years (grupper art RA)
@@ -308,7 +310,8 @@ function settings_fiscal_year_create(int $startMonth, int $startYear, int $endMo
 		// loaded genberegn() (settings_rows_create_submit() does).
 		if (function_exists('genberegn')) {
 			include_once(__DIR__ . '/../updateFollowingOpeningBalances.php');
-			updateFollowingOpeningBalances($prev, OPENING_CARRY_PLACE);
+			$placeStop = $placeDeferred = null;
+			updateFollowingOpeningBalances($prev, $placeStop, $placeDeferred, OPENING_CARRY_PLACE);
 		}
 	} elseif (!settings_fy_count("select count(*) as n from grupper where art = 'RB'")) {
 		db_modify("insert into grupper (beskrivelse, kodenr, kode, art, box1, box2, box3, box4, box5) values ('Regnskabsbilag', '1', '1', 'RB', '1', '1', '', 'on', 'on')", __FILE__ . " linje " . __LINE__);
@@ -778,6 +781,10 @@ function settings_rows_row_action(string $sectionId, string $tableId, array $t, 
 		SettingsService::auditRow($sectionId, $tableId . '.' . $name, $objekt, '', (string) $k, 'setting.action');
 		$out['flash'] = array('ok', sprintf(st_txt($name === 'fy_activate_all' ? 6574 : 6575), trim((string) $raw['beskrivelse'])));
 		$out['reload_shell'] = true;
+		// SST-1005: as if Gem/opdatér was pressed on this year and every later year. A transfer that cannot be made
+		// is stored and shown above the list (systemdata/settingsSection.php) until a later update gets past it.
+		include_once(__DIR__ . '/../updateFollowingOpeningBalances.php');
+		syncFollowingOpeningBalances($k - 1, $k);
 	} elseif ($name === 'fy_archive') {
 		include_once(__DIR__ . '/../../systemdata/fiscalYearInc/deleteFiscalYear.php');
 		$res = deleteFinancialYear($k);

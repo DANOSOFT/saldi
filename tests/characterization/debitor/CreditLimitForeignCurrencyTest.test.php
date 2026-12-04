@@ -17,6 +17,7 @@
 //
 // History:
 // 20261119 CL/ASR Created.
+// 20261204 CL/LH Merge of master into #1199: the alerts include the JSON-encoded no-rate alert that SST-1013 writes.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -71,8 +72,11 @@ final class CreditLimitForeignCurrencyTest extends CharacterizationTestCase
         $html = html_entity_decode($res['html'], ENT_QUOTES, 'UTF-8');
         $this->assertTrue(str_contains($html, 'saldi-einvoice-cvr-data'), 'the page is drawn past the credit-limit check');
         preg_match_all("~alert\\('([^']*)'\\)~", $html, $alerts);
+        // The no-rate alert is written as a JSON string since SST-1013 (debitor/ordre.php, jsString()).
+        preg_match_all('~alert\\(("(?:[^"\\\\]|\\\\.)*")\\)~', $html, $jsonAlerts);
+        $alerts = array_merge($alerts[1], array_map(static fn ($json) => (string) json_decode($json), $jsonAlerts[1]));
         $warning = preg_match('~Kreditloft overskrides med[^<]*~', $html, $m) ? preg_replace('~\\s+~', ' ', trim($m[0])) : null;
-        return ['alerts' => $alerts[1], 'warning' => $warning];
+        return ['alerts' => $alerts, 'warning' => $warning];
     }
 
     /**

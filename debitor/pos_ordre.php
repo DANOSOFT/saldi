@@ -153,6 +153,7 @@
 //                 Such a sale that came after that check, or a lock the database refuses, rolls the close back and asks the clerk to approve the count again.
 //                 A till account of an earlier year that the carry does not take onto the till's account in the active year is listed for the bookkeeper after the close (p1-pos-close-F4).
 //                 A row of the active year that the carry writes and another session changed after the close's snapshot also rolls the close back and asks the clerk to approve again, instead of the database error box and its mail.
+// 20261124 CL/MJ MB-188: A payment on account, or an amount ending in k, without a customer opens the customer lookup (kontoopslag()) instead of stopping on the undefined pos_kontoopslag().
 // 20261125 CL/SS MB-49: The terminal and day-end refusal alerts go through jsString(), so a LATIN9 text with æøå is not blank.
 // 20261125 CL/ASR function posbogfor: the close's own refusals and warnings (fiscal years, carry, till accounts) go through posTextUtf8() and posTextHtml(), so on a LATIN9 ledger a fiscal year name with æøå no longer blanks the alert.
 @session_start();
@@ -1348,7 +1349,7 @@ if ($vare_id) {
 		elseif (!is_numeric(substr($modtaget, -1)))
 			$modtaget = substr($modtaget, 0, strlen($modtaget) - 1);
 		if (!$modtaget || !$kontonr)
-			pos_kontoopslag('PO', "", $fokus, $id, "", "", "");
+			kontoopslag('PO', "", "kontonr", $id, "", "", "", "", "", "", "", "", "", "", "", "", "");
 	} elseif (isset($_POST['debitoropslag']) || isset($_POST['kreditoropslag'])) {
 		(isset($_POST['debitoropslag']) && $db != 'test_31') ? $tmp = 'PO' : $tmp = 'KO';
 		kontoopslag($tmp, "", "kontonr", $id, "", "", "", "", "", "", "", "", "", "", "", "", "");
