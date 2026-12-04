@@ -12,8 +12,6 @@ namespace BilagFileHandlingFixture {
 	{
 		/** @var string[] Every command line the page handed to system()/exec()/shell_exec()/passthru(). */
 		public static array $shell = array();
-		/** @var array<int, string[]> Every argument vector handed to bilagRunProgram(). */
-		public static array $programs = array();
 		/** @var string[] Every write query. */
 		public static array $writes = array();
 		/** grupper.box6 for art='bilag': 'on' = vouchers kept by Saldi, '' = the customer's own FTP. */
@@ -26,7 +24,6 @@ namespace BilagFileHandlingFixture {
 	function shell_exec($command) { State::$shell[] = (string) $command; return ''; }
 	function passthru($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return null; }
 	// Image tools are recorded, never run.
-	function bilagRunProgram(array $argv) { State::$programs[] = $argv; return 0; }
 
 	function db_select($sql, $where) { return (string) $sql; }
 	function db_fetch_array($sql)
@@ -128,7 +125,7 @@ namespace {
 
 		protected function setUp(): void
 		{
-			State::$shell = State::$programs = State::$writes = array();
+			State::$shell = State::$writes = array();
 			State::$box6 = 'on';
 			$this->root = sys_get_temp_dir() . '/bilagFileHandling_' . bin2hex(random_bytes(4));
 			foreach (array('includes', 'documents/' . self::DB . '/pulje', 'documents/naboregnskab/pulje', 'temp/' . self::DB, 'outside') as $dir) {
@@ -142,7 +139,16 @@ namespace {
 				$this->savedGlobals[$name] = $GLOBALS[$name] ?? null;
 			}
 			$GLOBALS['db'] = self::DB;
-			$GLOBALS['exec_path'] = '/usr/bin';
+			// Fake mogrify/convert: write their arguments (one per line) next to themselves; convert writes a small
+			// pdf when the file "convert-works" is there.
+			mkdir($this->root . '/bin');
+			foreach (array('mogrify', 'convert') as $tool) {
+				$script = "#!/bin/sh\ndir=\$(dirname \"\$0\")\nfor a in \"\$@\"; do printf '%s\\n' \"\$a\"; done >> \"\$dir/$tool.args\"\n";
+				if ($tool === 'convert') $script .= "[ -f \"\$dir/convert-works\" ] && printf '%%PDF-1.4 converted image\\n' > \"\$2\"\nexit 0\n";
+				file_put_contents($this->root . '/bin/' . $tool, $script);
+				chmod($this->root . '/bin/' . $tool, 0755);
+			}
+			$GLOBALS['exec_path'] = $this->root . '/bin';
 			$GLOBALS['bruger_id'] = 1;
 			$GLOBALS['sprog_id'] = 1;
 			$GLOBALS['charset'] = 'UTF-8';
@@ -280,10 +286,85 @@ namespace {
 
 		public function testGennemseConvertsImagesWithArgumentsNotACommandLine(): void
 		{
+			touch($this->root . '/bin/convert-works');
 			file_put_contents($this->pool("foto 'a'.jpg"), 'jpeg bytes');
-			$this->browse("foto_'a'.jpg");
+			$output = $this->browse("foto_'a'.jpg");
 			$this->assertNoShell();
-			$this->assertSame(array(array('/usr/bin/convert', '../documents/' . self::DB . "/pulje/foto_'a'.jpg", '../documents/' . self::DB . "/pulje/foto_'a'.pdf")), State::$programs);
+			$pool = '../documents/' . self::DB . '/pulje';
+			$this->assertSame("$pool/foto_'a'.jpg\n$pool/foto_'a'.pdf\n", file_get_contents($this->root . '/bin/convert.args'));
+			$this->assertFileExists($this->pool("foto_'a'.pdf"));
+			$this->assertFileDoesNotExist($this->pool("foto_'a'.jpg"));
+			$this->assertStringContainsString('name="puljefil" value="foto_&#039;a&#039;.pdf"', $output);
+		}
+
+		public function testAConversionWithoutOutputKeepsTheImage(): void
+		{
+			file_put_contents($this->pool('scan.jpg'), 'jpeg bytes');
+			$output = $this->browse('scan.jpg');
+			$this->assertFileExists($this->root . '/bin/convert.args');
+			$this->assertFileExists($this->pool('scan.jpg'));
+			$this->assertFileDoesNotExist($this->pool('scan.pdf'));
+			$this->assertStringContainsString('name="puljefil" value="scan.jpg"', $output);
+		}
+
+		public function testALargeImageIsShrunkWithArguments(): void
+		{
+			touch($this->root . '/bin/convert-works');
+			file_put_contents($this->pool('stor.jpg'), str_repeat('jpeg bytes ', 60000));
+			$this->browse('stor.jpg');
+			$pool = '../documents/' . self::DB . '/pulje';
+			$this->assertSame("-resize\n76%\n$pool/stor.jpg\n", file_get_contents($this->root . '/bin/mogrify.args'));
+			$this->assertFileExists($this->pool('stor.pdf'));
+		}
+
+		/** @return array<string, array{string[], string}> */
+		public static function defaultChoices(): array
+		{
+			return array(
+				'empty pool' => array(array(), ''),
+				'only a folder' => array(array('mappe/'), ''),
+				'folder, dot file and .desc beside a voucher' => array(array('mappe/', '.skjult.pdf', 'faktura_1.desc', 'faktura_1.pdf'), 'faktura_1.pdf'),
+				'link to a file outside the pool beside a voucher' => array(array('@link.pdf', 'faktura_1.pdf'), 'faktura_1.pdf'),
+			);
+		}
+
+		/**
+		 * Without a valid choice the page shows a regular file of the pool, or none.
+		 *
+		 * @param string[] $entries Names to create: "x/" a folder, "@x" a link to outside/keep.txt, else a file.
+		 */
+		#[DataProvider('defaultChoices')]
+		public function testTheDefaultChoiceIsARegularFileInThePool(array $entries, string $expected): void
+		{
+			foreach ($entries as $entry) {
+				if (substr($entry, -1) === '/') mkdir($this->pool(rtrim($entry, '/')));
+				elseif ($entry[0] === '@') symlink($this->root . '/outside/keep.txt', $this->pool(substr($entry, 1)));
+				else file_put_contents($this->pool($entry), '%PDF-1.4');
+			}
+			$this->assertTrue(function_exists('bilagPoolSelect'), 'includes/bilagFileFunc.php defines bilagPoolSelect()');
+			$this->assertSame($expected, bilagPoolSelect('../documents/' . self::DB . '/pulje', ''));
+			$this->assertSame($expected, bilagPoolSelect('../documents/' . self::DB . '/pulje', '../../../outside/keep.txt'));
+			$output = $this->browse('../../../outside/keep.txt');
+			if ($expected === '') {
+				$this->assertStringNotContainsString('name="gennemse"', $output);
+			} else {
+				$this->assertStringContainsString('name="puljefil" value="' . $expected . '"', $output);
+				$this->assertSame(array($expected), array_values(array_diff(scandir($this->root . '/temp/' . self::DB . '/pulje'), array('.', '..'))));
+			}
+			$this->assertOutsideUntouched();
+		}
+
+		/** The form is drawn after the space rename, so it names the file as it is on disk. */
+		public function testTheFormNamesTheFileAfterTheSpaceRename(): void
+		{
+			file_put_contents($this->pool('invoice scan.pdf'), '%PDF-1.4');
+			$output = $this->browse('invoice scan.pdf');
+			$this->assertStringContainsString('action="bilag.php?funktion=gennemse&puljefil=invoice_scan.pdf"', $output);
+			$this->assertStringContainsString('name="puljefil" value="invoice_scan.pdf"', $output);
+			$_POST = array('unlink' => 'Slet', 'puljefil' => 'invoice_scan.pdf', 'csrf_token' => 'synthetic-token');
+			$this->browse('invoice_scan.pdf');
+			$this->assertFileDoesNotExist($this->pool('invoice_scan.pdf'));
+			$this->assertNoShell();
 		}
 
 		public function testSletKeepsADescAnotherFileShares(): void
