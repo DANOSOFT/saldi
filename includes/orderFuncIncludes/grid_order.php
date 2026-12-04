@@ -18,6 +18,10 @@
 // 20261006 CL/NTR Made the grid action-menu and its Redigér submenu triggers native type="button" buttons that
 //                 open on focus as well as hover (same change as includes/grid.php).
 // 20261112 CL/MMR SD-815 create_datagrid() calls an optional rowsLoaded callback with the fetched rows before rendering, so a page can read data for all visible rows in one query.
+// 20261125 CDX/NTR Escape text and dropdown cells with the same helper as the general and supplier-order grids.
+// 20261126 CDX/NTR Preserve LATIN9 display text and search terms through shared text preparation.
+
+include_once(__DIR__ . '/../grid/text.php');
 
 /** 
  * Extracts values from a specific column in a multi-dimensional array.
@@ -1848,8 +1852,10 @@ function render_table_row($columns, $row, $searchTerms) {
             ? $column['valueGetter']($rawValue, $row, $column)
             : $rawValue;
 
-        // Highlight search terms in all column types (not just text)
-        if ($term !== '' && is_string($value) && $value !== '' && mb_stripos($value, $term, 0, 'UTF-8') !== false) {
+        $textColumn = in_array($column['type'] ?? 'text', array('text', 'dropdown'), true);
+        if ($textColumn) {
+            $value = is_string($value) ? grid_text_html($value, $term, $GLOBALS['db_encode'] ?? 'UTF8') : $value;
+        } elseif ($term !== '' && is_string($value) && $value !== '' && mb_stripos($value, $term, 0, 'UTF-8') !== false) {
             $value = preg_replace_callback(
                 '/' . preg_quote($term, '/') . '/iu',
                 function ($match) {
@@ -1864,7 +1870,7 @@ function render_table_row($columns, $row, $searchTerms) {
         $align = isset($column['align']) ? $column['align'] : 'left';
         $data = isset($column['render']) && is_callable($column['render'])
             ? $column['render']($value, $row, $column)
-            : "<td align='" . htmlspecialchars($align) . "'>" . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . "</td>";
+            : "<td align='" . htmlspecialchars($align) . "'>" . ($textColumn ? $value : htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8')) . "</td>";
 
         echo $data;
     }

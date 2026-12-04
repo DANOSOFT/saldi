@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -227,6 +227,16 @@
 //                 "0+2" keeps voucher 0 for the line and the two new lines, and the rest of the lookup return block uses ifset() too.
 // 20261110 CDX/NTR Document how the gear-box save encodes opt-in and opt-out preferences.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261119 CL/SS SST-895 While the highest voucher does not balance, the blank line continues it with the same number and date.
+//                It posts no proposal, so the save keeps that number instead of treating it as taken.
+// 20261120 CL/MMR SST-1039 The header row with Bemærkning had the clip, Regnskabsår, kontrolkonto, print and help squeezed together on the right.
+//                 They now stand 20px apart, kontrolkonto has the label «Kontrolkonto:» (journal.control_account) instead of a fixed placeholder, and the «?» help icon also has its name as aria-label.
+// 20261125 CDX/NTR Display the grid's prepared account text and use raw row values for escaped SQL and card links.
+// 20261126 CL/SS SST-895 review: the open-voucher check also gets each line's amount in its own currency and its difference account.
+// 20261126 CL/MMR SST-1039 The help link's title and aria-label are escaped with the page charset, so a Danish help text on an ISO-8859-1 tenant no longer comes out empty (CodeRabbit on PR #1171).
+// 20261130 CL/MMR SST-1039 The text link «Genveje til Kassekladden» stays next to the «?» icon (Morten).
+// 20261203 CL/MMR SD-706 The header row has a CSV link next to the printer, on open and posted journals alike.
+//                 It downloads every saved line of the journal (kassekladde_includes/journalCsv.php).
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
 require_once __DIR__ . '/kassekladde_includes/invoiceReuse.php';
@@ -347,6 +357,7 @@ include("../includes/std_func.php");
 // SD-730: ?aktiver_regnaar=<year> from the header's Regnskabsår select switches the year and comes back here
 require_once __DIR__ . '/kassekladde_includes/fiscalYearSwitch.php';
 require_once __DIR__ . '/kassekladde_includes/journalDocumentsFunc.php';
+require_once __DIR__ . '/kassekladde_includes/journalCsv.php';
 if (!$_POST) fiscalYearSwitchHandle($_GET, $regnaar, $brugernavn, $bruger_id, $revisor, $db_id, session_id());
 include("../includes/forfaldsdag.php");
 include("../includes/topline_settings.php");
@@ -2316,26 +2327,32 @@ $columns = array(
 		// Add custom render function to include title
 		'render' => function($value, $row, $column) use ($regnaar, $kladde_id) {
 			global $regnaar;
-			$value = strip_tags($value);
+			$account = (string) $row['debet'];
+			$accountSql = db_escape_string($account);
+			$accountTypeSql = db_escape_string((string) $row['d_type']);
+			$year = (int) $regnaar;
 			$debettext = '';
-			if ($row['d_type'] == 'F' && $value) {
-				$query2 = db_select("select beskrivelse from kontoplan where kontonr='$value' and regnskabsaar='$regnaar'", __FILE__ . " linje " . __LINE__);
+			if ($row['d_type'] == 'F' && $account) {
+				$query2 = db_select("select beskrivelse from kontoplan where kontonr='$accountSql' and regnskabsaar='$year'", __FILE__ . " linje " . __LINE__);
 				if ($row2 = db_fetch_array($query2)) {
 					$debettext = $row2['beskrivelse'];
 					$saved_vat = get_saved_vat_code($row, 'debetvat');
-					if ($saved_vat !== null && $saved_vat !== '')
+					if ($saved_vat !== null && $saved_vat !== '') {
 						$debettext = $debettext . " - " . $saved_vat;
+					}
 				}
-			} elseif (($row['d_type'] == 'D' || $row['d_type'] == 'K') && $value) {
-				$query2 = db_select("select firmanavn from adresser where kontonr='$value' and art = '{$row['d_type']}'", __FILE__ . " linje " . __LINE__);
+			} elseif (($row['d_type'] == 'D' || $row['d_type'] == 'K') && $account) {
+				$query2 = db_select("select firmanavn from adresser where kontonr='$accountSql' and art = '$accountTypeSql'", __FILE__ . " linje " . __LINE__);
 				if ($row2 = db_fetch_array($query2)) {
 					$debettext = trim($row2['firmanavn']);
 				}
 			}
 
-			$cardUrl = kk_account_card_link($row['d_type'], $value, $kladde_id);
-			$shown = htmlspecialchars($value);
-			if ($cardUrl) $shown = "<a class='kk-card-link' href='" . htmlspecialchars($cardUrl) . "'>$shown</a>";
+			$cardUrl = kk_account_card_link($row['d_type'], $account, $kladde_id);
+			$shown = $value;
+			if ($cardUrl) {
+				$shown = "<a class='kk-card-link' href='" . htmlspecialchars($cardUrl) . "'>$shown</a>";
+			}
 			return "<td align='right' title='" . htmlspecialchars($debettext) . "'>$shown</td>";
 		},
 		"generateSearch" => function ($column, $term) {
@@ -2407,26 +2424,32 @@ $columns = array(
 		// Add custom render function to include title
 		'render' => function($value, $row, $column) use ($regnaar, $kladde_id) {
 			global $regnaar;
-			$value =strip_tags($value);
+			$account = (string) $row['kredit'];
+			$accountSql = db_escape_string($account);
+			$accountTypeSql = db_escape_string((string) $row['k_type']);
+			$year = (int) $regnaar;
 			$kredittext = '';
-			if ($row['k_type'] == 'F' && $value) {
-				$query2 = db_select("select beskrivelse from kontoplan where kontonr='$value' and regnskabsaar='$regnaar'", __FILE__ . " linje " . __LINE__);
+			if ($row['k_type'] == 'F' && $account) {
+				$query2 = db_select("select beskrivelse from kontoplan where kontonr='$accountSql' and regnskabsaar='$year'", __FILE__ . " linje " . __LINE__);
 				if ($row2 = db_fetch_array($query2)) {
 					$kredittext = trim($row2['beskrivelse']);
 					$saved_vat = get_saved_vat_code($row, 'kreditvat');
-					if ($saved_vat !== null && $saved_vat !== '')
+					if ($saved_vat !== null && $saved_vat !== '') {
 						$kredittext = $kredittext . " - " . $saved_vat;
+					}
 				}
-			} elseif (($row['k_type'] == 'D' || $row['k_type'] == 'K') && $value) {
-				$query2 = db_select("select firmanavn from adresser where kontonr='$value' and art = '{$row['k_type']}'", __FILE__ . " linje " . __LINE__);
+			} elseif (($row['k_type'] == 'D' || $row['k_type'] == 'K') && $account) {
+				$query2 = db_select("select firmanavn from adresser where kontonr='$accountSql' and art = '$accountTypeSql'", __FILE__ . " linje " . __LINE__);
 				if ($row2 = db_fetch_array($query2)) {
 					$kredittext = trim($row2['firmanavn']);
 				}
 			}
 
-			$cardUrl = kk_account_card_link($row['k_type'], $value, $kladde_id);
-			$shown = htmlspecialchars($value);
-			if ($cardUrl) $shown = "<a class='kk-card-link' href='" . htmlspecialchars($cardUrl) . "'>$shown</a>";
+			$cardUrl = kk_account_card_link($row['k_type'], $account, $kladde_id);
+			$shown = $value;
+			if ($cardUrl) {
+				$shown = "<a class='kk-card-link' href='" . htmlspecialchars($cardUrl) . "'>$shown</a>";
+			}
 			return "<td align='right' title='" . htmlspecialchars($kredittext) . "'>$shown</td>";
 		},
 		"generateSearch" => function ($column, $term) {
@@ -3032,20 +3055,25 @@ if ($bogfort == "-") {
 	$page_display = false;
     if (!isset($kontrolkonto) && isset($_COOKIE['saldi_ktrkto'])) $kontrolkonto = $_COOKIE['saldi_ktrkto'];
     if ($kontrolkonto == "-") $kontrolkonto = "";
-    print "<td style='padding-left: 10px;'></td><td style='vertical-align: middle;'><span title='" . findtekst('1560|Angiv kontonummer til kontrol af kontobevægelser', $sprog_id) . "'><input class='inputbox' type='text' style='text-align:right;width:80px; vertical-align: middle;' name='kontrolkonto' value='$kontrolkonto' placeholder='kontrolkonto' onchange='javascript:docChange = true;'></span></td>";
+    // SST-1039: a visible label like Regnskabsår, 20px from the cell before it
+    print "<td style='padding-left: 20px; white-space: nowrap; vertical-align: middle;'><span title='" . findtekst('1560|Angiv kontonummer til kontrol af kontobevægelser', $sprog_id) . "'><b><label for='kkKontrolkonto'>" . findtekst('journal.control_account|Kontrolkonto', $sprog_id) . ":</label></b> <input id='kkKontrolkonto' class='inputbox' type='text' style='text-align:right;width:80px; vertical-align: middle;' name='kontrolkonto' value='$kontrolkonto' onchange='javascript:docChange = true;'></span></td>";
 } else {
-    print "<td style='padding-left: 10px;'></td><td width='120px' align='left' style='vertical-align: middle;'><span title='" . findtekst('1561|Klik her for at opdatere', $sprog_id) . "'><input type='submit' class='button gray small' style='width:120px; vertical-align: middle;' accesskey='o' value='" . findtekst('898|Opdatér', $sprog_id) . "' name='updateNote' onclick='javascript:docChange = false;'></span></td>";
+    print "<td width='120px' align='left' style='padding-left: 20px; vertical-align: middle;'><span title='" . findtekst('1561|Klik her for at opdatere', $sprog_id) . "'><input type='submit' class='button gray small' style='width:120px; vertical-align: middle;' accesskey='o' value='" . findtekst('898|Opdatér', $sprog_id) . "' name='updateNote' onclick='javascript:docChange = false;'></span></td>";
 }
+// SD-706: every saved line of the journal as a CSV file, next to the printer
+print journalCsvExportCell($kladde_id, $sprog_id, $charset, $db);
 
 $help_icon  = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" style="vertical-align: middle;"><path d="M478-240q21 0 35.5-14.5T528-290q0-21-14.5-35.5T478-340q-21 0-35.5 14.5T428-290q0 21 14.5 35.5T478-240Zm-36-154h74q0-33 7.5-52t42.5-52q26-26 41-49.5t15-56.5q0-56-41-86t-97-30q-57 0-92.5 30T342-618l66 26q5-18 22.5-39t53.5-21q32 0 48 17.5t16 38.5q0 20-12 37.5T506-526q-44 39-54 59t-10 73Zm38 314q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z"/></svg>';
 $help_txt   = findtekst('3354|Genveje til Kassekladden', $sprog_id);
 $help_title = findtekst('3355|Hjælp til Kassekladden',   $sprog_id);
-$help_link  = "'https://saldi.dk/dok/ledgerGuide.pdf' target='_blank' title='$help_title'";
+// SST-1039: the text link stays; the «?» icon also carries the name as aria-label for screen readers
+$help_link  = "'https://saldi.dk/dok/ledgerGuide.pdf' target='_blank' title='" . htmlspecialchars($help_title, ENT_QUOTES, $charset) . "'";
+$help_icon_link = $help_link . " aria-label='" . htmlspecialchars($help_txt, ENT_QUOTES, $charset) . "'";
 
-print "<td width='2%' align='center' style='vertical-align: middle;'>
+print "<td align='center' style='padding-left: 20px; vertical-align: middle;'>
     <a href='javascript:void(0)' onclick='window.print(); return false;'>
     <img src='../ikoner/print.png' style='border: 0px solid; vertical-align: middle;' title='Print'></a></td>
-    <td width='12%' align='center' style='vertical-align: middle; white-space: nowrap;'><a href=$help_link>$help_txt</a> <a href=$help_link>$help_icon</a></td></tr>\n";
+    <td align='center' style='padding-left: 20px; padding-right: 10px; vertical-align: middle; white-space: nowrap;'><a href=$help_link>$help_txt</a> <a href=$help_icon_link>$help_icon</a></td></tr>\n";
 print "</tbody></table>"; # Tabel 1.2 <- bemærkningstekst
 	#}
 
@@ -3626,6 +3654,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 
 	$kontrolmoms = $kontrolsaldo = 0;
 	$kladde_debetsum = $kladde_kreditsum = 0; # samlet debet/kredit (basisvaluta) til balance-status
+	$kk_lines = array(); # SST-895 the lines as shown, for bilagOpenVoucher()
 	include_once("../includes/stdFunc/fiscalYear.php");
 	list($regnstart, $regnslut) = explode(":", fiscalYear($regnaar));
 
@@ -3934,6 +3963,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			$kladde_debetsum += isset($dkkamount[$y]) ? (float)$dkkamount[$y] : 0;
 		if ($kredit[$y])
 			$kladde_kreditsum += isset($dkkamount[$y]) ? (float)$dkkamount[$y] : 0;
+		$kk_lines[] = array('bilag' => $bilag[$y], 'dato' => $dato[$y], 'debet' => $debet[$y], 'kredit' => $kredit[$y], 'belob' => $dkkamount[$y] ?? 0, 'amount' => $amount[$y] ?? ($dkkamount[$y] ?? 0), 'diffkonto' => $diffkonto[$y] ?? '');
 	}
 	# Auto-balance forududfyldning af naeste linje fjernet 20260903 - balance-status oeverst erstatter den
 	$amount[$x + 1] = 0;
@@ -4021,6 +4051,17 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		# SST-934 a 0 typed on this line is kept too
 		$kk_nul_tastet = isset($bilag[$x]) && !bilagIsUnnumbered($bilag[$x]) && (int)$bilag[$x] === 0;
 		if ($kk_nul_tastet) $next = 0;
+		# SST-895 while the highest voucher does not balance, the blank line continues it: same number and date.
+		# It posts no proposal (bilf 0), so the save keeps the number as typed instead of moving it as taken (MB-81).
+		# The text is not copied: a number with a text is a line the save stores, so an untouched blank line would be saved.
+		$kk_proposal = $kk_next_bilag;
+		$kk_typed = isset($bilag[$x]) && ((int)$bilag[$x] > 0 || $kk_nul_tastet);
+		$kk_open_voucher = $kk_typed ? null : bilagOpenVoucher($kk_lines);
+		if ($kk_open_voucher) {
+			$next = $kk_open_voucher['bilag'];
+			$kk_proposal = 0;
+			if ($dato[$x] == '') $dato[$x] = $kk_open_voucher['dato'];
+		}
 		if($dato[$x] == ''){
 			$dato[$x] = (isset($dato[$x - 1]) && $dato[$x - 1] != '') ? $dato[$x - 1] : dkdato(date("Y-m-d"));
 		}
@@ -4070,7 +4111,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		$kk_next_vaerdi = ((int)$next > 0) ? (int)$next : ($kk_nul_tastet ? '0' : '');
 		print "<td><input class='inputbox' type='text' style='text-align:right;width:80px;'
 		name='bila$x' $de_fok value =\"$kk_next_vaerdi\" onchange='javascript:docChange = true;'>";
-		print "<input type='hidden' name='bilf$x' value='" . (int)$kk_next_bilag . "'></td>\n";
+		print "<input type='hidden' name='bilf$x' value='" . (int)$kk_proposal . "'></td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:85px;'
 		name='dato$x' $de_fok value =\"$dato[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:300px;'

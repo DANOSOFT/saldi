@@ -9,6 +9,9 @@
 //
 // Usage: php tools/ci/check-skips.php <phpunit --log-junit file>
 //
+// 20261118 CL/MMR SD-815 Allow the Peppol BIS validator tests and the pool_files MySQL/MariaDB tests to skip in CI, which has neither a validator nor a MySQL server.
+// 20261119 CL/MMR SST-1017 Allow the Kassespor MySQL/MariaDB test to skip in CI, which has no MySQL server.
+//
 // Entries are Class::method for one test, or Class for a class skipped as a whole.
 $allowed = [
 	// The container runs as root, and root ignores directory permissions.
@@ -76,6 +79,8 @@ $allowed = [
 	'EnsurePoolFilesSchemaMysqlTest::testASettingsViewWithShowViewTakesTheFlagReportingOff',
 	'EnsurePoolFilesSchemaMysqlTest::testATemporarySettingsOverAViewStopsARestrictedAccountStrict',
 	'EnsurePoolFilesSchemaMysqlTest::testATemporarySettingsOverAViewStopsARestrictedAccountReportingOff',
+	// CI has no MySQL/MariaDB server; the test runs where SALDI_TEST_MYSQL_SOCKET points at one (SST-1017).
+	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
 ];
 
 $file = $argv[1] ?? '';
