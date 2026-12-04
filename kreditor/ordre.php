@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-03 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -116,6 +116,7 @@
 // 20261130 CL/MMR MB-178 An item pick (vare_id) on an existing order needs write, as it adds an order line by GET.
 // 20261201 CL/MMR MB-178 Codex round 14: the permission lines read the request with ifset(); std_func.php is included before them.
 // 20261203 CL/MMR MB-178 Codex round 28: the serienummer()/batch() scripts and confirmclose.js are printed after online.php, so a refused item pick answers 403 also when PHP does not buffer output.
+// 20261204 CL/MMR MB-178 Codex round 30: connect.php and online.php are included with __DIR__ in the edited block before the page output.
 @session_start();
 $s_id=session_id();
 
@@ -139,8 +140,8 @@ $hurtigfakt=$krediteret=$labelprint=$lev_adr=$momssum=$negativt_lager=$sort=$sub
 $antal[0]=$beskrivelse[0]=$enhed[0]=$lev_varenr[0]=$pris[0]=$rabat[0]=NULL;
 $batch=array();
 $valg=NULL;
-include("../includes/connect.php");
-include("../includes/online.php");
+include(__DIR__ . '/../includes/connect.php');
+include(__DIR__ . '/../includes/online.php');
 require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
 // 20260923 SZ SST-755 (CodeRabbit): one random per-render token, reused by both sidehoved()'s
 // exit link and the unload beacon further down (see refresh_lock_token() in unlockRecord.php).

@@ -12,6 +12,7 @@
 // 20261130 CL/MMR MB-178 An item pick on an existing order needs write as well.
 // 20261201 CL/MMR MB-178 Codex round 18: the lifted code runs with the real ifset() from includes/std_func.php instead of a stub.
 // 20261203 CL/MMR MB-178 Codex round 28: kreditor/ordre.php prints nothing before online.php, so a refused item pick can answer 403.
+// 20261204 CL/MMR MB-178 Codex round 30: the page includes online.php with __DIR__, and the check looks for that include.
 namespace CreditorOrderItemPickFixture {
 
     final class Rec
@@ -296,12 +297,13 @@ namespace Saldi\Tests\CreditorOrderItemPick {
          * MB-178 Codex round 28: a refusal from online.php's permission gate can only answer 403 while no output has been sent.
          * With PHP output buffering off, anything the page prints before it includes online.php leaves a refused item pick at 200.
          * So the source before that include holds no inline HTML, no closing tag and no echo or print.
+         * Codex round 30: the include is anchored with __DIR__, as the block before the page output was edited.
          */
         public function testNothingIsPrintedBeforeThePermissionGate(): void
         {
             $src = (string) file_get_contents(__DIR__ . '/../../../kreditor/ordre.php');
-            $gate = strpos($src, 'include("../includes/online.php");');
-            self::assertNotFalse($gate);
+            $gate = strpos($src, "include(__DIR__ . '/../includes/online.php');");
+            self::assertNotFalse($gate, 'online.php is no longer included with __DIR__');
             $printing = array(T_INLINE_HTML, T_CLOSE_TAG, T_ECHO, T_PRINT, T_OPEN_TAG_WITH_ECHO);
             $found = array();
             foreach (token_get_all(substr($src, 0, (int) $gate)) as $token) {
