@@ -830,8 +830,9 @@ final class StatusInSyncTest extends TestCase
         $this->assertStringContainsString('Transaktions-id</b></td><td>7012345678</td>', $panel);
         $this->assertStringContainsString('Kundenote</b></td><td>&lt;i&gt;Ring&lt;/i&gt; &amp; stil<br />' . "\n" . 'ved døren</td>', $panel, 'escaped, its lines kept');
 
-        $latin9 = base64_decode($this->steps(['panel_latin9', $ordreId])[0]);
-        $this->assertStringContainsString("ved d\xF8ren</td>", $latin9, 'a LATIN9 tenant sees its note, escaped in its own charset');
+        [$latin9, $after] = $this->steps(['panel_latin9', $ordreId], ['panel', $ordreId]);
+        $this->assertStringContainsString("ved d\xF8ren</td>", base64_decode($latin9), 'a LATIN9 tenant sees its note, escaped in its own charset');
+        $this->assertSame($panel, $after, 'the LATIN9 step leaves the connection and charset as they were');
 
         $this->sql("UPDATE shopify_order_links SET direction = 'store' WHERE ordre_id = $1", [$ordreId]);
         $panel = $this->steps(['panel', $ordreId])[0];
