@@ -213,7 +213,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 21): the projects are read with the query and order used before MB-80 (no order by), so the open item's project list keeps its old form.
 // 20261204 CL/MMR MB-80 (Codex round 22): the VAT allocation breaks øre ties by revenue account, VAT account and project code, not by the order the projects were read.
 // 20261204 CL/MMR MB-80 (Codex round 17): a VAT account found from the revenue account's VAT code is used as before (findAccountVat() unchanged), not checked in kontoplan.
-// 20261204 CL/MMR MB-80 (Codex round 24): when MB-80's checks refuse an ordinary order with till fields, the payment rows this posting inserted for it are removed again (by id).
+// 20261204 CL/MMR MB-80 (Codex rounds 24-25): the plan and MB-80's checks run before the order loop, which inserts the till payment of an ordinary order with till fields, so a refusal writes nothing.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2737,39 +2737,39 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 	return NULL;
 }
 /**
- * The id of the till payment row this connection has just inserted (bogfor_nu(), an ordinary order with till fields):
- * the pos_betalinger id sequence's value in this session (PostgreSQL) or last_insert_id() (MySQL/MariaDB). Rows other
- * connections insert meanwhile, even with the same type and amount, do not change it.
+ * The orders' totals as bogfor_nu()'s order loop adds them up, read before anything is written, so MB-80's checks can
+ * run before that loop inserts the till payment of an ordinary order with till fields (Codex rounds 24-25).
+ * An order posts as POS when its art is PO, at the day-end count, or when it has till fields (felt_1 … felt_5), as the
+ * loop decides it; the loop then reads or inserts its payment rows.
  *
- * @return int The row id, 0 if it cannot be read.
+ * @param string $orderCondition The loop's condition on ordrer.id, built from integer ids.
+ * @param string $kilde bogfor_nu()'s $kilde.
+ * @return array{
+ *   art: string,       The art the loop ends with (the last order's), 'PO' for a till posting.
+ *   sum: float,        Sum of sum + moms.
+ *   headerVat: float,  Sum of moms, whatever the header VAT rate.
+ *   valuta: string,    The last order's currency, the base currency when blank.
+ * }
  */
-function forkontrolInsertedTenderId()
+function forkontrolOrdersHeader($orderCondition, $kilde)
 {
-	global $db_type;
+	global $baseCurrency;
 
-	if ($db_type == 'mysql' || $db_type == 'mysqli') {
-		$qtxt = "select last_insert_id() as id";
-	} else {
-		$qtxt = "select currval(pg_get_serial_sequence('pos_betalinger', 'id')) as id";
-	}
-	return (int)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'id', 0);
-}
-/**
- * Removes the till payment rows bogfor_nu() inserted for an ordinary order with till fields (felt_1 … felt_5) when
- * one of MB-80's checks then refuses the posting before anything is written, so a refused posting leaves no payment
- * behind and a corrected retry inserts the payment it posts. Only the rows this call inserted are removed (by id), never
- * a payment row stored before or by someone else.
- *
- * @param array<int, int> $tenderIds The ids of the payment rows this posting inserted.
- * @return void
- */
-function forkontrolUndoInsertedTenders(array $tenderIds)
-{
-	foreach ($tenderIds as $tenderId) {
-		if ((int)$tenderId > 0) {
-			db_modify("delete from pos_betalinger where id = '" . (int)$tenderId . "'", __FILE__ . " linje " . __LINE__);
+	$header = array('art' => '', 'sum' => 0, 'headerVat' => 0, 'valuta' => $baseCurrency);
+	$q = db_select("select art, sum, moms, valuta, felt_1, felt_2, felt_4, felt_5 from ordrer where $orderCondition", __FILE__ . " linje " . __LINE__);
+	while ($r = db_fetch_array($q)) {
+		$header['art'] = $r['art'];
+		if ($kilde == 'Dagsafslutning') {
+			$header['art'] = 'PO';
 		}
+		if ($r['felt_1'] && is_numeric($r['felt_2']) && is_numeric($r['felt_4']) && is_numeric($r['felt_5']) && (int)$r['felt_5'] > 0) {
+			$header['art'] = 'PO';
+		}
+		$header['valuta'] = ($r['valuta']) ? $r['valuta'] : $baseCurrency;
+		$header['sum'] += $r['sum'] + $r['moms'];
+		$header['headerVat'] += (float)$r['moms'];
 	}
+	return $header;
 }
 ######################################################################################################################################
 /**
@@ -2795,7 +2795,6 @@ function bogfor_nu($id, $kilde) {
 	global $sprog_id;
 
 	$korttyper = $kortkonti = $vatAccount = $cardPosted = $zeroTotalPayments = array();
-	$insertedTenders = array(); # MB-80: ids of the till payment rows this call inserted
 	// 20260312 next 2 lines
 	if (!$valuta)    $valuta      = $baseCurrency;
 	if (!$valutakurs) $valutakurs = 100;
@@ -2881,6 +2880,33 @@ function bogfor_nu($id, $kilde) {
 	$betaling = array(); #20150518 (Denne og de to næste er flyttet fra "over select * from pos_betalinger")
 	$modtaget = array(); #20150518
 	$bnr = -1; #20150518
+	# MB-80: the posting plan and MB-80's own checks run before anything is written, before the loop below inserts the
+	# till payment of an ordinary order with till fields too, so a refusal leaves nothing behind (Codex rounds 24-25).
+	# An order the balance pre-flight (JOB-056, below) refuses is left to that refusal, as before MB-80.
+	$ordersHeader = forkontrolOrdersHeader($tmp, $kilde);
+	# MB-80 (review): the allocation gets ordrer.moms also when the header VAT rate is 0 (a free-text line with VAT)
+	$postingControl = forkontrolPosteringsdifference($id, $ordersHeader['sum'], $valutakurs, $ordersHeader['headerVat'], $ordersHeader['valuta']);
+	if ($ordersHeader['art'] == 'PO') {
+		# a POS sale or day-end batch is posted from the same plan, without VAT allocation or difference account check
+		$postingControl['vatAllocations'] = NULL;
+	}
+	$differenceAccount = NULL;
+	if ($ordersHeader['art'] == 'PO' || !forkontrolPosteringsbalance($id, $ordersHeader['sum'], $ordersHeader['valuta'], $valutakurs, $ordersHeader['headerVat'], $postingControl)) {
+		# the currency or øre difference account is found and checked when a difference row will be written
+		if ($ordersHeader['art'] != 'PO' && $postingControl['rounding']) {
+			$differenceAccount = forkontrolDifferenceAccount($ordersHeader['valuta'], $postingControl['sideDifference']);
+			if ($differenceAccount['error']) {
+				return ($differenceAccount['error']);
+			}
+		}
+		# MB-80 (CodeRabbit): every VAT row's account is found and checked, so an order with VAT on an account without
+		# a VAT code, or on a stored VAT account missing from this year's kontoplan, is refused here (a net-0 group now
+		# posts its VAT too). The checked plan is the one posted (Codex round 14); POS lines are not read again.
+		$vatAccountError = forkontrolVatAccounts($postingControl, $id);
+		if ($vatAccountError) {
+			return ($vatAccountError);
+		}
+	}
 	$qtxt = "select * from ordrer where $tmp";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
@@ -2919,11 +2945,9 @@ function bogfor_nu($id, $kilde) {
 			} else {
 				$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','$felt_1','$felt_2','$baseCurrency','100')";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-				$insertedTenders[] = forkontrolInsertedTenderId();
 				if ($felt_3 && $felt_4 > 0) {
 					$qtxt = "insert into pos_betalinger(ordre_id,betalingstype,amount,valuta,valutakurs)values('$ordre_id','$felt_3','$felt_4','$baseCurrency','100')";
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-					$insertedTenders[] = forkontrolInsertedTenderId();
 				}
 				$art = 'PO';
 			}
@@ -3003,8 +3027,7 @@ function bogfor_nu($id, $kilde) {
 		$kontonr = NULL;
 	}
 	# 20260824 Sawaneh JOB-056 ->
-	# MB-80 (review): the allocation gets ordrer.moms also when the header VAT rate is 0 (a free-text line with VAT)
-	$postingControl = ($art != 'PO') ? forkontrolPosteringsdifference($id, $sum, $valutakurs, $headerVat, $valuta) : NULL;
+	# MB-80: on the plan read before the order loop (above), which the posting uses
 	if ($art != 'PO' && ($balancediff = forkontrolPosteringsbalance($id, $sum, $valuta, $valutakurs, $headerVat, $postingControl))) {
 		$svar = "Bogf&oslash;ring afbrudt: ordren balancerer ikke (difference " . dkdecimal($balancediff, 2) . " $baseCurrency). ";
 		$svar .= "Ordrens moms stemmer ikke med ordrelinjernes momssatser - &aring;bn ordren, kontroller konto og momssats p&aring; linjerne og gem den igen f&oslash;r bogf&oslash;ring.";
@@ -3014,30 +3037,6 @@ function bogfor_nu($id, $kilde) {
 		return ($svar);
 	}
 	# <- 20260824 Sawaneh JOB-056
-	# MB-80: the currency or øre difference account is found and checked before anything is written, when a
-	# difference row will be written (the posted rows do not balance by themselves)
-	$differenceAccount = NULL;
-	if ($postingControl !== NULL && $postingControl['rounding']) {
-		$differenceAccount = forkontrolDifferenceAccount($valuta, $postingControl['sideDifference']);
-		if ($differenceAccount['error']) {
-			forkontrolUndoInsertedTenders($insertedTenders);
-			return ($differenceAccount['error']);
-		}
-	}
-	# MB-80 (CodeRabbit): every VAT row's account is found and checked before anything is written, so an order with VAT
-	# on an account without a VAT code, or on a VAT account missing from this year's kontoplan, is refused here and not
-	# after its first rows (a net-0 group now posts its VAT too). The checked plan is the one posted (Codex round 14).
-	# A POS sale or day-end batch has no pre-flight decision, but it gets a plan read the same way, without VAT
-	# allocation, and posts exactly the groups checked in it; its lines are not read again (MB-80 review)
-	if ($postingControl === NULL) {
-		$postingControl = forkontrolPosteringsdifference($id, $sum, $valutakurs, $headerVat, $valuta);
-		$postingControl['vatAllocations'] = NULL;
-	}
-	$vatAccountError = forkontrolVatAccounts($postingControl, $id);
-	if ($vatAccountError) {
-		forkontrolUndoInsertedTenders($insertedTenders);
-		return ($vatAccountError);
-	}
 	if ($konto_id && $kontonr) {
 		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'", __FILE__ . " linje " . __LINE__));
 		$debitorgruppe = $r['gruppe'];

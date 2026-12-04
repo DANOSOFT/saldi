@@ -1675,9 +1675,9 @@ final class SalesPostingPrecisionTest extends TestCase
 
     /**
      * Codex round 24: an ordinary order with till fields (felt_1 Kontant, felt_2 amount, till 1) and no payment row gets
-     * its payment row inserted by bogfor_nu() before the checks. When the stored VAT account check (review point 5)
-     * refuses it, that row is removed again: no payment, ledger row or open item, status unchanged. After correcting the
-     * VAT account and raising the sale to 250, the retry posts cash 250 and stores one payment of 250 (before, the
+     * its payment row inserted by bogfor_nu()'s order loop. The stored VAT account check (review point 5) runs before
+     * that loop, so its refusal writes nothing: no payment, ledger row or open item, status unchanged. After correcting
+     * the VAT account and raising the sale to 250, the retry posts cash 250 and stores one payment of 250 (before, the
      * refused attempt left a payment of 125 next to the 250 posted).
      */
     public function test_refused_till_order_leaves_no_payment_and_the_retry_agrees(): void
@@ -1721,11 +1721,11 @@ final class SalesPostingPrecisionTest extends TestCase
     }
 
     /**
-     * Codex round 25: the refusal only removes the payment row the posting inserted itself, also when another connection
-     * stores a payment of the same type and amount (Kontant 125) for the same order meanwhile. The posting is held right
-     * after its own insert (a trigger waits on an advisory lock the test holds), the test inserts the other payment on
-     * its own connection and lets the posting go on. After the refusal only the other payment is left. Picking the
-     * newest row with that type and amount removed the other connection's row instead.
+     * Codex round 25: another connection stores a payment of the same type and amount (Kontant 125) for the same order
+     * while the posting runs. The refused posting writes no payment of its own (MB-80's checks run before the order
+     * loop), so afterwards exactly the other connection's row is left. A posting that does insert its payment is held
+     * right after that insert (a trigger waits on an advisory lock the test holds) while the other row is stored;
+     * deleting the refused posting's row afterwards by type and amount removed the other connection's row instead.
      */
     public function test_refused_till_order_keeps_a_payment_another_connection_stored(): void
     {
@@ -1759,13 +1759,16 @@ final class SalesPostingPrecisionTest extends TestCase
             );
             $this->assertIsResource($proc);
             fclose($pipes[0]);
+            // a posting that inserts its payment waits here; one that refuses before writing finishes
             $waiting = false;
-            for ($i = 0; $i < 300 && !$waiting; $i++) {
+            $running = true;
+            for ($i = 0; $i < 300 && !$waiting && $running; $i++) {
                 usleep(100000);
                 $row = CharacterizationEnv::one($t, "SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = $1 AND NOT granted", [$lock]);
                 $waiting = ((int)$row['n'] > 0);
+                $running = proc_get_status($proc)['running'];
             }
-            $this->assertTrue($waiting, 'the posting is held after its own payment insert');
+            $this->assertTrue($waiting || !$running, 'the posting either waits after its own payment insert or has finished');
             $other = CharacterizationEnv::one($t, "INSERT INTO pos_betalinger (ordre_id, betalingstype, amount, valuta, valutakurs) VALUES ($1, 'Kontant', 125, 'DKK', 100) RETURNING id", [$id]);
             $otherId = (int)$other['id'];
             pg_query($t, "SELECT pg_advisory_unlock($lock)");
