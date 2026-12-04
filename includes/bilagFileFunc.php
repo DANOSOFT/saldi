@@ -27,6 +27,7 @@
 //                 Pool names (spaces, æøå, extension, image to pdf) are settled by named handlers before the page is drawn, the .desc follows a renamed file, and a taken name is never overwritten.
 //                 A voucher and its .desc are renamed as a pair or not at all, and an image is only replaced by a finished, valid pdf.
 //                 A file never takes a name whose .desc another file has, and a converted pdf must be complete (bilagPdfIsComplete()).
+//                 bilagPdfIsComplete() reads the cross-reference table and follows /Root, /Pages and /Kids to the first page.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -283,11 +284,13 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 }
 
 /**
- * Whether a file is a complete pdf with at least one page: it starts with %PDF-, ends with startxref <offset> %%EOF,
- * the offset points inside the file at a cross-reference table or stream, and a page object is there.
+ * Whether a file is a complete pdf whose first page can be reached: it starts with %PDF-, ends with
+ * startxref <offset> %%EOF, the offset points at a cross-reference table, the trailer's /Root points at a catalog,
+ * the catalog's /Pages at a page tree with /Count 1 or more, and following the first /Kids entry (at most ten levels)
+ * reaches a /Type /Page object. Every object is looked up through the cross-reference table.
  *
- * A converter that stops half way leaves a file that fails at least the trailer test, so it is never taken for the
- * finished document.
+ * Only a single classic cross-reference table is read (what the image converter writes). A file that needs more
+ * (a cross-reference stream, an earlier section through /Prev) counts as not complete, so the image is kept.
  *
  * @param string $path The file.
  * @return bool True when all of the above hold.
@@ -301,8 +304,40 @@ function bilagPdfIsComplete($path) {
 	if (!preg_match('/startxref\s+(\d+)\s+%%EOF\s*$/', substr($data, -1024), $m)) return false;
 	$offset = (int) $m[1];
 	if ($offset <= 0 || $offset >= $size) return false;
-	if (!preg_match('/^\s*(xref\b|\d+\s+\d+\s+obj\b)/', substr($data, $offset, 64))) return false;
-	return preg_match('#/Type\s*/Page(?![A-Za-z])#', $data) === 1;
+	if (!preg_match('/\G\s*xref\s*/', $data, $m, 0, $offset)) return false;
+	$pos = $offset + strlen($m[0]);
+	$table = array();
+	while (preg_match('/\G(\d+)\s+(\d+)\s*[\r\n]+/', $data, $m, 0, $pos)) {
+		$pos += strlen($m[0]);
+		$first = (int) $m[1];
+		$count = (int) $m[2];
+		if ($count > 100000) return false;
+		for ($n = 0; $n < $count; $n++) {
+			if (!preg_match('/\G(\d{10}) (\d{5}) ([nf])\s*/', $data, $e, 0, $pos)) return false;
+			$pos += strlen($e[0]);
+			if ($e[3] === 'n') $table[$first + $n] = (int) $e[1];
+		}
+	}
+	if (!preg_match('/\G\s*trailer\s*(<<.*?>>)\s*startxref/s', $data, $m, 0, $pos)) return false;
+	$trailer = $m[1];
+	if (preg_match('#/Prev\b#', $trailer) || !preg_match('#/Root\s+(\d+)\s+\d+\s+R#', $trailer, $m)) return false;
+	$object = function ($num) use ($data, $table, $size) {
+		if (!isset($table[$num]) || $table[$num] <= 0 || $table[$num] >= $size) return null;
+		if (!preg_match('/\G\s*' . $num . '\s+\d+\s+obj\b(.*?)\bendobj\b/s', $data, $o, 0, $table[$num])) return null;
+		return $o[1];
+	};
+	$catalog = $object((int) $m[1]);
+	if ($catalog === null || !preg_match('#/Type\s*/Catalog\b#', $catalog) || !preg_match('#/Pages\s+(\d+)\s+\d+\s+R#', $catalog, $m)) return false;
+	$node = $object((int) $m[1]);
+	if ($node === null || !preg_match('#/Type\s*/Pages\b#', $node) || !preg_match('#/Count\s+([1-9]\d*)#', $node)) return false;
+	for ($depth = 0; $depth < 10; $depth++) {
+		if (!preg_match('#/Kids\s*\[\s*(\d+)\s+\d+\s+R#', $node, $m)) return false;
+		$node = $object((int) $m[1]);
+		if ($node === null) return false;
+		if (preg_match('#/Type\s*/Page(?![A-Za-z])#', $node)) return true;
+		if (!preg_match('#/Type\s*/Pages\b#', $node)) return false;
+	}
+	return false;
 }
 
 /**

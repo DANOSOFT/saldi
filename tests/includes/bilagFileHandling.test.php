@@ -134,15 +134,18 @@ namespace {
 			// Fake mogrify/convert: write their arguments (one per line) next to themselves. convert copies a complete
 			// one-page pdf (bin/valid.pdf) and ends with 0 when the file "convert-works" is there, writes the first half
 			// of it and ends with 0 when "convert-truncated" is there, writes part of a pdf and ends with 1 when
-			// "convert-partial" is there, and otherwise writes nothing and ends with 1. mogrify ends with 1 when
+			// "convert-partial" is there, copies a pdf whose page tree points at a missing object (bin/badtree.pdf) and
+			// ends with 0 when "convert-badtree" is there, and otherwise writes nothing and ends with 1. mogrify ends with 1 when
 			// "mogrify-fails" is there.
 			mkdir($this->root . '/bin');
 			file_put_contents($this->root . '/bin/valid.pdf', self::onePagePdf());
+			file_put_contents($this->root . '/bin/badtree.pdf', self::onePagePdf('<< /Type /Catalog /Pages 9 0 R >>'));
 			foreach (array('mogrify', 'convert') as $tool) {
 				$script = "#!/bin/sh\ndir=\$(dirname \"\$0\")\nfor a in \"\$@\"; do printf '%s\\n' \"\$a\"; done >> \"\$dir/$tool.args\"\n";
 				if ($tool === 'convert') {
 					$script .= "if [ -f \"\$dir/convert-works\" ]; then cat \"\$dir/valid.pdf\" > \"\$2\"; exit 0; fi\n";
 					$script .= "if [ -f \"\$dir/convert-truncated\" ]; then head -c 200 \"\$dir/valid.pdf\" > \"\$2\"; exit 0; fi\n";
+					$script .= "if [ -f \"\$dir/convert-badtree\" ]; then cat \"\$dir/badtree.pdf\" > \"\$2\"; exit 0; fi\n";
 					$script .= "if [ -f \"\$dir/convert-partial\" ]; then printf '%%PDF-1.4 partial output' > \"\$2\"; fi\nexit 1\n";
 				} else {
 					$script .= "[ -f \"\$dir/mogrify-fails\" ] && exit 1\nexit 0\n";
@@ -223,14 +226,13 @@ namespace {
 			return array('field' => $field, 'action' => $action);
 		}
 
-		/** A small complete pdf with one page, with a correct cross-reference table. */
-		private static function onePagePdf(): string
+		/**
+		 * A small pdf with one page and a correct cross-reference table; the three objects can be replaced to build
+		 * a damaged one whose table is still correct.
+		 */
+		private static function onePagePdf(string $catalog = '<< /Type /Catalog /Pages 2 0 R >>', string $pages = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', string $page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'): string
 		{
-			$objects = array(
-				'<< /Type /Catalog /Pages 2 0 R >>',
-				'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-				'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>',
-			);
+			$objects = array($catalog, $pages, $page);
 			$pdf = "%PDF-1.4\n";
 			$offsets = array();
 			foreach ($objects as $i => $object) {
@@ -368,6 +370,7 @@ namespace {
 			return array(
 				'convert writes part of a pdf and ends with 1' => array('convert-partial', 1000),
 				'convert ends with 0 but the pdf is cut off' => array('convert-truncated', 1000),
+				'convert ends with 0 but the page tree is broken' => array('convert-badtree', 1000),
 				'convert writes nothing' => array('', 1000),
 				'mogrify ends with 1 on a large image' => array('mogrify-fails', 600000),
 			);
@@ -443,6 +446,11 @@ namespace {
 				'header only' => array("%PDF-1.4\n" . str_repeat('x', 100), false),
 				'trailer points outside' => array(preg_replace('/startxref\n\d+/', "startxref\n999999", $pdf), false),
 				'no page' => array(str_replace('/Type /Page ', '/Type /Pagex ', $pdf), false),
+				'catalog points at a missing page tree' => array(self::onePagePdf('<< /Type /Catalog /Pages 9 0 R >>'), false),
+				'page tree with no pages' => array(self::onePagePdf('<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [] /Count 0 >>'), false),
+				'kids point at a missing page' => array(self::onePagePdf('<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [7 0 R] /Count 1 >>'), false),
+				'kid is not a page' => array(self::onePagePdf('<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Font >>'), false),
+				'table offset is wrong' => array(preg_replace('/0000000009 00000 n/', '0000000010 00000 n', $pdf), false),
 				'not a pdf' => array(str_replace('%PDF-', '%XYZ-', $pdf), false),
 			);
 			foreach ($cases as $label => $case) {
@@ -450,12 +458,13 @@ namespace {
 				$this->assertSame($case[1], bilagPdfIsComplete($this->root . '/check.pdf'), $label);
 			}
 			$this->assertFalse(bilagPdfIsComplete($this->root . '/missing.pdf'));
-			// Cross-check with poppler's pdfinfo where it is installed: it reads the complete one and refuses the cut one.
+			// Cross-check with poppler's pdfinfo where it is installed: it reads the complete one and refuses the cut one
+			// and the broken page tree. (pdfinfo repairs some other damage, which this check refuses all the same.)
 			if (is_executable('/usr/bin/pdfinfo')) {
-				file_put_contents($this->root . '/check.pdf', $pdf);
-				$this->assertSame(0, bilagRunProgram(array('/usr/bin/pdfinfo', $this->root . '/check.pdf')));
-				file_put_contents($this->root . '/check.pdf', substr($pdf, 0, 200));
-				$this->assertNotSame(0, bilagRunProgram(array('/usr/bin/pdfinfo', $this->root . '/check.pdf')));
+				foreach (array_intersect_key($cases, array_flip(array('complete', 'cut off', 'catalog points at a missing page tree'))) as $label => $case) {
+					file_put_contents($this->root . '/check.pdf', $case[0]);
+					$this->assertSame($case[1], bilagRunProgram(array('/usr/bin/pdfinfo', $this->root . '/check.pdf')) === 0, "pdfinfo: $label");
+				}
 			}
 		}
 
