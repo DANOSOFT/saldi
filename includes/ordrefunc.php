@@ -186,6 +186,7 @@
 //                 A leftover debug line (fwrite() to an undefined $log with the undefined constant __linr__) stopped it before the INSERT.
 //                 Braces on the item-id branch of the same if/elseif chain.
 //                 The text line casts the order id and position to integers, and a failed INSERT answers with the error text instead of '0' (with $webservice set).
+//                 The branch is chosen on the cast values, so a position that is 0 as a number (such as '0.0') gets the missing-input answer and no row.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4216,7 +4217,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		if (strlen($varenr) == 12 && is_numeric($varenr)) {
 			$qtxt .= " or stregkode='0$varenr'";
 		}
-	} elseif ($id && $beskrivelse && $posnr) {
+	} elseif ((int)$id && $beskrivelse && (int)$posnr) {
 		$id = (int)$id;
 		$posnr = (int)$posnr;
 		$qtxt = "insert into ordrelinjer ";
