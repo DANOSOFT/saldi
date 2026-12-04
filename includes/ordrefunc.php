@@ -214,6 +214,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 22): the VAT allocation breaks øre ties by revenue account, VAT account and project code, not by the order the projects were read.
 // 20261204 CL/MMR MB-80 (Codex round 17): a VAT account found from the revenue account's VAT code is used as before (findAccountVat() unchanged), not checked in kontoplan.
 // 20261204 CL/MMR MB-80 (Codex rounds 24-25): the plan and MB-80's checks run before the order loop, which inserts the till payment of an ordinary order with till fields, so a refusal writes nothing.
+// 20261204 CL/MMR MB-80 (Codex round 26): bogfor_nu() casts the order id (or each id of a list) to an integer before building its queries.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2742,7 +2743,7 @@ function forkontrolVatAccounts(array &$postingControl, $id)
  * An order posts as POS when its art is PO, at the day-end count, or when it has till fields (felt_1 … felt_5), as the
  * loop decides it; the loop then reads or inserts its payment rows.
  *
- * @param string $orderCondition The loop's condition on ordrer.id, built from integer ids.
+ * @param int|string $id A single ordrer.id, or a comma-separated list of ids (each cast to an integer here).
  * @param string $kilde bogfor_nu()'s $kilde.
  * @return array{
  *   art: string,       The art the loop ends with (the last order's), 'PO' for a till posting.
@@ -2751,10 +2752,15 @@ function forkontrolVatAccounts(array &$postingControl, $id)
  *   valuta: string,    The last order's currency, the base currency when blank.
  * }
  */
-function forkontrolOrdersHeader($orderCondition, $kilde)
+function forkontrolOrdersHeader($id, $kilde)
 {
 	global $baseCurrency;
 
+	$ids = array();
+	foreach (explode(',', (string)$id) as $orderId) {
+		$ids[] = "'" . (int)$orderId . "'";
+	}
+	$orderCondition = "id in (" . implode(',', $ids) . ")";
 	$header = array('art' => '', 'sum' => 0, 'headerVat' => 0, 'valuta' => $baseCurrency);
 	$q = db_select("select art, sum, moms, valuta, felt_1, felt_2, felt_4, felt_5 from ordrer where $orderCondition", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
@@ -2795,6 +2801,8 @@ function bogfor_nu($id, $kilde) {
 	global $sprog_id;
 
 	$korttyper = $kortkonti = $vatAccount = $cardPosted = $zeroTotalPayments = array();
+	# MB-80 (Codex round 26): the order id, or each id of a list, is an integer before any query is built from it
+	$id = is_numeric($id) ? (int)$id : implode(',', array_map('intval', explode(',', (string)$id)));
 	// 20260312 next 2 lines
 	if (!$valuta)    $valuta      = $baseCurrency;
 	if (!$valutakurs) $valutakurs = 100;
@@ -2883,7 +2891,7 @@ function bogfor_nu($id, $kilde) {
 	# MB-80: the posting plan and MB-80's own checks run before anything is written, before the loop below inserts the
 	# till payment of an ordinary order with till fields too, so a refusal leaves nothing behind (Codex rounds 24-25).
 	# An order the balance pre-flight (JOB-056, below) refuses is left to that refusal, as before MB-80.
-	$ordersHeader = forkontrolOrdersHeader($tmp, $kilde);
+	$ordersHeader = forkontrolOrdersHeader($id, $kilde);
 	# MB-80 (review): the allocation gets ordrer.moms also when the header VAT rate is 0 (a free-text line with VAT)
 	$postingControl = forkontrolPosteringsdifference($id, $ordersHeader['sum'], $valutakurs, $ordersHeader['headerVat'], $ordersHeader['valuta']);
 	if ($ordersHeader['art'] == 'PO') {
