@@ -327,7 +327,8 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 	if ($csv && $db) {
 		// The company's temp folder is made at login; make it again if it has gone since (e.g. a cleanup during the session)
 		$csvDir = "../temp/$db";
-		if (!is_dir($csvDir) && is_dir('../temp') && is_writable('../temp')) mkdir($csvDir, 0775);
+		// only when nothing has the folder's name (a file or a link there is left alone, and the export fails cleanly)
+		if (!file_exists($csvDir) && !is_link($csvDir) && is_dir('../temp') && is_writable('../temp')) mkdir($csvDir, 0775);
 		$csvFile = "$csvDir/kontrolspor.csv";
 		// open only a writable folder and a file that is missing or a writable plain file (not a folder or the like)
 		if (is_dir($csvDir) && is_writable($csvDir) && (!file_exists($csvFile) || (is_file($csvFile) && is_writable($csvFile)))) {

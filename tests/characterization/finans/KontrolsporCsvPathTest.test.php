@@ -302,6 +302,20 @@ final class KontrolsporCsvPathTest extends TestCase
             rmdir($root . '/temp/regnskab_42/kontrolspor.csv');
             self::assertSame(['fp' => true, 'ok' => true, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
 
+            // A plain file has the company folder's name: left as it is, no handle, no warning; works again once it is a folder
+            file_put_contents($root . '/temp/regnskab_44', 'not a folder');
+            self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_44'));
+            self::assertSame('not a folder', file_get_contents($root . '/temp/regnskab_44'));
+            unlink($root . '/temp/regnskab_44');
+            mkdir($root . '/temp/regnskab_44');
+            self::assertSame(['fp' => true, 'ok' => true, 'warnings' => []], self::prepareCsv($root, 'regnskab_44'));
+
+            // A dangling link has the company folder's name: left alone, no warning
+            symlink($root . '/nowhere', $root . '/temp/regnskab_45');
+            self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_45'));
+            self::assertTrue(is_link($root . '/temp/regnskab_45'));
+            unlink($root . '/temp/regnskab_45');
+
             if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
                 return; // root may write anywhere; the read-only cases below need an ordinary user
             }
