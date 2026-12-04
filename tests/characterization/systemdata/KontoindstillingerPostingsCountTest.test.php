@@ -46,10 +46,18 @@ final class KontoindstillingerPostingsCountTest extends CharacterizationTestCase
         }
     }
 
-    /** @return array{html:string, warnings:list<string>} */
+    /**
+     * The page, with no warnings from the code it depends on. The legacy includes' other diagnostics are
+     * printed, not asserted, so they stay visible in a passing run.
+     *
+     * @return array{html:string, warnings:list<string>, diagnostics:list<string>}
+     */
     private function page(): array
     {
         $out = $this->runChildJson('run_kontoindstillinger_page.php', [CharacterizationEnv::sessionId()]);
+        foreach ($out['diagnostics'] as $diagnostic) {
+            fwrite(STDERR, $this->name() . ": PHP diagnostic (not asserted) $diagnostic\n");
+        }
         $this->assertSame([], $out['warnings']);
         $this->assertStringContainsString('Kontoindstillinger', $out['html'], 'the section was rendered');
         return $out;
