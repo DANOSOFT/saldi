@@ -70,6 +70,8 @@
 // 20261204 CL/MMR SST-913 Codex round 26: booking_invoice_preview() locks the order's row and lines quietly (FOR UPDATE) before momsupdat(), so momsupdat()'s reads cannot be blocked meanwhile.
 // 20261204 CL/MMR SST-913 Codex round 27: booking_invoice_preview() locks the order first, then runs the header-vs-lines check and reads the charge and currency on that locked order.
 // 20261204 CL/MMR SST-913 Codex round 28: booking_invoice_preview()'s @return is a multiline array shape with each field's description.
+// 20261204 CL/MMR SST-913 Codex round 30: booking_posting_check() leaves out a line on an account whose group has another VAT account, as bogfor_nu() does.
+// 20261204 CL/MMR SST-913 Codex round 30: booking_invoice_preview() also runs forkontrolPosteringsbalance() on the momsupdat() header; a difference it reports makes the order unbalanced.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -339,7 +341,7 @@ function booking_posting_check($orderId) {
 	// The order's lines, and its projects as bogfor_nu() finds them: those of the item lines, or '' when they have none
 	$lines = array();
 	$projects = array();
-	$qtxt = "SELECT antal, pris, rabat, rabatart, procent, momssats, momsfri, bogf_konto, posnr, vare_id, COALESCE(projekt, '') AS projekt";
+	$qtxt = "SELECT antal, pris, rabat, rabatart, procent, momssats, momsfri, bogf_konto, vat_account, posnr, vare_id, COALESCE(projekt, '') AS projekt";
 	$qtxt.= " FROM ordrelinjer WHERE ordre_id = $orderId ORDER BY bogf_konto, vat_account";
 	$q = booking_query_quiet($qtxt);
 	if (!$q) {
@@ -354,8 +356,10 @@ function booking_posting_check($orderId) {
 	if (!$projects) {
 		$projects[''] = true;
 	}
-	// The groups bogfor_nu() posts, added up as it does: net and VAT, each to three decimals
-	$net = $vat = array();
+	// The groups bogfor_nu() posts, added up as it does: net and VAT, each to three decimals. Like bogfor_nu() (and
+	// forkontrolPosteringsbalance()), an account's group takes the VAT account of its first line, and a later line on the
+	// same account with another VAT account is left out of the posting.
+	$net = $vat = $groupVatAccount = array();
 	foreach ($lines as $r) {
 		$project = (string)ifset($r, 'projekt', '');
 		$position = ifset($r, 'posnr');
@@ -369,6 +373,11 @@ function booking_posting_check($orderId) {
 			continue;
 		}
 		$group = ($posnr >= 0 ? '1' : '2') . '|' . $project . '|' . $account;
+		if (!array_key_exists($group, $groupVatAccount)) {
+			$groupVatAccount[$group] = ifset($r, 'vat_account', 0) * 1;
+		} elseif (!($groupVatAccount[$group] == ifset($r, 'vat_account'))) {
+			continue; // bogfor_nu() finds no group with this account and VAT account, so the line is not posted
+		}
 		$price = (float)ifset($r, 'pris', 0);
 		$quantity = (float)ifset($r, 'antal', 0);
 		$discount = (float)ifset($r, 'rabat', 0);
@@ -463,8 +472,8 @@ if (!function_exists('booking_invoice_preview')) {
  * after the preview; then fakturer_ordre()'s own check (booking_header_matches_lines()) on that locked order, so an order
  * it would refuse gets no preview; then the locked header's currency and amount, which is what the link charges; then
  * momsupdat() (includes/ordrefunc.php), which fakturer_ordre() runs before it posts and which only counts the lines with
- * posnr >= 0, and the amount the invoice would come to with booking_posting_check() on that header. The caller loads
- * includes/ordrefunc.php.
+ * posnr >= 0, and the amount the invoice would come to with booking_posting_check() on that header, confirmed by the posting
+ * engine's own dry run, forkontrolPosteringsbalance(). The caller loads includes/ordrefunc.php.
  *
  * @param int $orderId  ordrer.id of the booking.
  * @return array{
@@ -476,6 +485,7 @@ if (!function_exists('booking_invoice_preview')) {
  */
 function booking_invoice_preview($orderId) {
 	global $webservice, $db_modify_fejl; // db_modify()'s mode and write-failure flag (includes/db_query.php)
+	global $baseCurrency; // the account's base currency, which forkontrolPosteringsbalance() reads (api.php sets it)
 	$orderId = (int)$orderId;
 	if (!function_exists('momsupdat')) {
 		return null;
@@ -527,11 +537,27 @@ function booking_invoice_preview($orderId) {
 		if (!$r) {
 			return null;
 		}
+		$posting = booking_posting_check($orderId);
+		// The posting engine's own dry run (includes/ordrefunc.php, the check bogfor_nu() makes before it writes): a
+		// difference it reports stops the posting, so such an order is unbalanced whatever the check above found
+		if (function_exists('forkontrolPosteringsbalance') && $posting !== 'failed') {
+			$baseCurrencyBefore = $baseCurrency;
+			if (!$baseCurrency) {
+				// as api.php sets it for invoicing
+				$baseCurrency = function_exists('get_settings_value') ? (get_settings_value('baseCurrency', 'globals', '') ?: 'DKK') : 'DKK';
+			}
+			$balance = forkontrolPosteringsbalance($orderId, (float)ifset($r, 'sum', 0) + (float)ifset($r, 'moms', 0), 'DKK', 100);
+			$baseCurrency = $baseCurrencyBefore;
+			if ($balance !== null) {
+				error_log("booking_invoice_preview: order $orderId would not post: difference $balance");
+				$posting = 'unbalanced';
+			}
+		}
 		return array(
 			'charge' => $charge,
 			'currency_error' => '',
 			'amount' => booking_payment_amount(ifset($r, 'sum'), ifset($r, 'moms')),
-			'posting' => booking_posting_check($orderId),
+			'posting' => $posting,
 		);
 	} finally {
 		// only a preview: the order and its lines stay as they were, and so does db_modify()'s mode

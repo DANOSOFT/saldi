@@ -31,6 +31,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR SST-913 Codex round 26: another session's row lock on the order stops the preview quietly before momsupdat().
  * 20261204 CL/MMR SST-913 Codex round 27: a VAT change another session commits while the preview waits for its lock is seen by the check.
  * 20261204 CL/MMR SST-913 Codex round 28: tbl_exists() for an existing and a missing table, without warnings.
+ * 20261204 CL/MMR SST-913 Codex round 30: two VAT accounts on one sales account: the real posting dry run makes the preview unbalanced.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -318,6 +319,8 @@ final class bookingPaymentDbErrors extends TestCase
         pg_query($main, "INSERT INTO ordrelinjer (ordre_id, posnr, vare_id, bogf_konto, antal, pris, rabat, rabatart, procent, momssats, momsfri, omvbet, samlevare, saet, projekt)"
             . " VALUES (7, 1, 3, 1010, 0.5, 125, 0, '', 100, 25, '', '', '', 0, ''), (7, -2, 3, 1010, 0.5, 125, 0, '', 100, 25, '', '', '', 0, '')");
         require_once __DIR__ . '/../../includes/ordrefunc.php';
+        // the account's base currency, as api.php sets it from settings before invoicing (this schema has no settings table)
+        $GLOBALS['baseCurrency'] = 'DKK';
     }
 
     /** @return array{0: string, 1: mixed, 2: list<string>} the output, the result of booking_invoice_preview() and the PHP warnings it raised */
@@ -479,5 +482,22 @@ final class bookingPaymentDbErrors extends TestCase
             restore_error_handler();
         }
         $this->assertSame([1, 0, '', []], [$existing, $missing, $out, $warnings]);
+    }
+
+    public function testLinesOnOneAccountWithTwoVatAccountsAreUnbalanced(): void
+    {
+        // Codex round 30 (SST-913): both halves on sales account 1010, the second with VAT account 2020; bogfor_nu() leaves
+        // the second out, so its own dry run (forkontrolPosteringsbalance()) reports a difference and no link may be made
+        self::previewFixture();
+        $main = ifset($GLOBALS, 'connection');
+        pg_query($main, "UPDATE ordrelinjer SET posnr = 1, vat_account = CASE WHEN id = (SELECT max(id) FROM ordrelinjer WHERE ordre_id = 7) THEN 2020 ELSE NULL END WHERE ordre_id = 7");
+        [$out, $preview, $warnings] = self::preview(7);
+        $this->assertSame(['', []], [$out, $warnings]);
+        $this->assertSame([15625, 15625, 'unbalanced'], [ifset($preview, 'charge'), ifset($preview, 'amount'), ifset($preview, 'posting')]);
+        $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main));
+        $this->assertStringContainsString('booking_invoice_preview: order 7 would not post: difference', (string)file_get_contents($this->work . '/php.log'));
+        pg_query($main, "UPDATE ordrelinjer SET vat_account = NULL WHERE ordre_id = 7");
+        [, $preview] = self::preview(7);
+        $this->assertSame('ok', ifset($preview, 'posting'), 'one VAT account: posted together');
     }
 }

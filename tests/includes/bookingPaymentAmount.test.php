@@ -24,6 +24,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR Codex round 24: booking_header_matches_lines() cases; an order invoicing would refuse gets no preview and momsupdat() never runs.
  * 20261203 CL/MMR Codex round 25: the helpers read through booking_query_quiet() (a double here); a failed read is answered, not printed.
  * 20261204 CL/MMR Codex round 27: the preview locks the order before its checks, and takes charge and currency from the locked header.
+ * 20261204 CL/MMR Codex round 30: a later line on the same account with another VAT account is not posted; the posting engine's dry run decides.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -121,10 +122,58 @@ final class bookingPaymentAmount extends TestCase
     }
 
     /** One order line with its own quantity, project, account and position (posnr). */
-    private static function line(float $price, float $quantity, string $project, string $account, ?int $posnr = 1): array
+    private static function line(float $price, float $quantity, string $project, string $account, ?int $posnr = 1, ?string $vatAccount = null): array
     {
         return ['antal' => (string) $quantity, 'pris' => (string) $price, 'rabat' => '0', 'rabatart' => '', 'procent' => '100',
-            'momssats' => '25', 'momsfri' => '', 'bogf_konto' => $account, 'posnr' => $posnr === null ? null : (string) $posnr, 'vare_id' => '3', 'projekt' => $project];
+            'momssats' => '25', 'momsfri' => '', 'bogf_konto' => $account, 'vat_account' => $vatAccount,
+            'posnr' => $posnr === null ? null : (string) $posnr, 'vare_id' => '3', 'projekt' => $project];
+    }
+
+    public function testALaterLineOnTheSameAccountWithAnotherVatAccountIsNotPosted(): void
+    {
+        // Codex round 30: bogfor_nu() gives an account's group the VAT account of its first line and leaves out a later
+        // line on that account with another VAT account, so 100 + 25 on account 1010 with VAT accounts 0 and 2020 posts 100
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(100, 1, '', '1010', 1, '0'), self::line(25, 1, '', '1010', 1, '2020')],
+        ]);
+        $this->assertSame('unbalanced', booking_posting_check(7));
+    }
+
+    public function testLinesOnTheSameAccountAndVatAccountArePostedTogether(): void
+    {
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(100, 1, '', '1010', 1, '2020'), self::line(25, 1, '', '1010', 1, '2020')],
+        ]);
+        $this->assertSame('ok', booking_posting_check(7));
+    }
+
+    /** @return array<string, array{float|null, string}> */
+    public static function postingEngineAnswers(): array
+    {
+        return ['the engine reports a difference' => [31.25, 'unbalanced'], 'the engine finds it balanced' => [null, 'ok']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('postingEngineAnswers')]
+    public function testThePostingEnginesOwnDryRunDecides(?float $difference, string $expected): void
+    {
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+        ]);
+        $GLOBALS['__difference'] = $difference;
+        $GLOBALS['baseCurrency'] = null;
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { return "OK"; }
+              function forkontrolPosteringsbalance($id, $headerTotal, $valuta, $valutakurs) {
+                  $GLOBALS["__forkontrol"] = [$id, $headerTotal, $valuta, $valutakurs, $GLOBALS["baseCurrency"]];
+                  return $GLOBALS["__difference"];
+              }');
+        $preview = booking_invoice_preview(7);
+        $this->assertSame($expected, ifset($preview, 'posting'));
+        $this->assertSame([7, 156.25, 'DKK', 100, 'DKK'], $GLOBALS['__forkontrol'], 'the momsupdat() header total, in DKK');
+        $this->assertNull($GLOBALS['baseCurrency'], 'the base currency is put back');
     }
 
     public function testALineWithoutAnAccountIsNotPosted(): void
