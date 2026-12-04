@@ -34,6 +34,7 @@
 //                 A foreign-currency invoice at rate 100, and one with header VAT rate 0, get the invoice VAT on the VAT account.
 //                 A stored VAT account missing from this year's kontoplan is refused before writing.
 //                 A ledger-only rounding in EUR goes on the øre account as before MB-80; the trigger fixtures must be created and must have run.
+// 20261204 CL/MMR MB-80 (Codex round 17): a VAT code with another account in another fiscal year posts on the posting year's account (DKK and EUR); a group without a year is the fallback.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -1465,5 +1466,121 @@ final class SalesPostingPrecisionTest extends TestCase
         $this->assertSame('2', $result['status']);
         $this->assertSame(0, $result['openItems']);
         $this->assertSame([], $result['rows']);
+    }
+
+    /**
+     * Runs $fn while VAT code S1 has a group in another fiscal year (the year after, pointing at $otherAccount) stored
+     * before the posting year's own group (7680), as in a company whose VAT setup changed between years. The posting
+     * year's S1 group is put back as it was afterwards.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function withVatCodeS1InAnotherYear(string $otherAccount, callable $fn)
+    {
+        $t = self::$tenant;
+        $original = CharacterizationEnv::one($t, "SELECT * FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1 ORDER BY id LIMIT 1", [self::$regnaar]);
+        $this->assertIsArray($original, 'the posting year has a VAT group S1');
+        $this->assertSame((string)self::VAT25, (string)$original['box1']);
+        $row = $original;
+        unset($row['id']);
+        $insert = static function (array $values) use ($t): void {
+            $columns = array_keys($values);
+            $placeholders = array_map(static fn(int $n): string => '$' . $n, range(1, count($columns)));
+            CharacterizationEnv::rows($t, 'INSERT INTO grupper (' . implode(',', $columns) . ') VALUES (' . implode(',', $placeholders) . ')', array_values($values));
+        };
+        CharacterizationEnv::rows($t, 'DELETE FROM grupper WHERE id = $1', [$original['id']]);
+        try {
+            // the other year's group first, so a lookup without the year finds it first
+            $insert(array_merge($row, ['box1' => $otherAccount, 'fiscal_year' => self::$regnaar + 1]));
+            $insert($row);
+            return $fn();
+        } finally {
+            CharacterizationEnv::rows($t, "DELETE FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year IN ($1, $2)", [self::$regnaar, self::$regnaar + 1]);
+            $insert($row);
+        }
+    }
+
+    /**
+     * @return array<string, array{string, string, array<int, array{0: string, 1: string, 2: string}>}>
+     *         currency, the other year's account for S1, expected rows
+     */
+    public static function vatCodeInTwoYears(): array
+    {
+        $dkk = [[self::DEBTOR, '125.00', '0.00'], [self::REVENUE, '0.00', '100.00'], [(string)self::VAT25, '0.00', '25.00']];
+        $eur = [[self::DEBTOR, '9312.43', '0.00'], [self::REVENUE, '0.00', '7449.93'], [(string)self::VAT25, '0.00', '1862.50']];
+        return [
+            'DKK, other year on an account missing from this year' => ['DKK', '99990', $dkk],
+            'DKK, other year on 7700, which this year has too' => ['DKK', (string)self::VAT10, $dkk],
+            'EUR (allocated), other year on an account missing from this year' => ['EUR', '99990', $eur],
+            'EUR (allocated), other year on 7700' => ['EUR', (string)self::VAT10, $eur],
+        ];
+    }
+
+    /**
+     * Codex round 17: a line without a VAT account on 1010 (VAT code S1) posts its VAT on the account S1 has in the
+     * posting year (7680), also when S1 points at another account in another fiscal year. findAccountVat() read the
+     * VAT group without the year and took whichever row came first: the other year's account was posted (master), or
+     * refused when it is not in this year's chart (round 17 candidate).
+     *
+     * @param array<int, array{0: string, 1: string, 2: string}> $expectedRows
+     */
+    #[DataProvider('vatCodeInTwoYears')]
+    public function test_vat_account_is_found_for_the_posting_year_when_another_year_uses_the_same_vat_code(string $currency, string $otherAccount, array $expectedRows): void
+    {
+        $line = ($currency === 'EUR') ? self::line(self::REVENUE, 0, 25, 333.33, 3) : self::line(self::REVENUE, 0, 25, 100);
+        $id = ($currency === 'EUR')
+            ? $this->createOrder('EUR', 'DO', [$line], 999.99, 250.00)
+            : $this->createOrder('DKK', 'DO', [$line], 100, 25);
+        $rows = $this->withVatCodeS1InAnotherYear($otherAccount, fn() => $this->invoiceRows($id));
+        $this->assertSame($expectedRows, $rows);
+        $openItems = CharacterizationEnv::one(self::$tenant, 'SELECT count(*) AS n FROM openpost WHERE refnr = $1', [$id]);
+        $this->assertSame(1, (int)$openItems['n']);
+    }
+
+    /**
+     * Codex round 17, compatibility: a company whose S1 group has no year (fiscal_year 0, from before VAT groups had
+     * one) and none for the posting year still posts its VAT on that group's account; another year's group is not used.
+     */
+    public function test_vat_group_without_a_year_is_used_when_the_posting_year_has_none(): void
+    {
+        $t = self::$tenant;
+        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, 0, 25, 100)], 100, 25);
+        $original = CharacterizationEnv::one($t, "SELECT id FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1 ORDER BY id LIMIT 1", [self::$regnaar]);
+        $this->assertIsArray($original);
+        CharacterizationEnv::rows($t, 'UPDATE grupper SET fiscal_year = 0 WHERE id = $1', [$original['id']]);
+        try {
+            $rows = $this->withVatCodeS1InAnotherYearOnly('99990', fn() => $this->invoiceRows($id));
+        } finally {
+            CharacterizationEnv::rows($t, 'UPDATE grupper SET fiscal_year = $2 WHERE id = $1', [$original['id'], self::$regnaar]);
+        }
+        $this->assertSame(self::rows(
+            [self::DEBTOR, '125.00', '0.00'],
+            [self::REVENUE, '0.00', '100.00'],
+            [(string)self::VAT25, '0.00', '25.00']
+        ), $rows);
+    }
+
+    /**
+     * Runs $fn with an extra S1 group on $otherAccount for the year after the posting year; it is removed afterwards.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function withVatCodeS1InAnotherYearOnly(string $otherAccount, callable $fn)
+    {
+        $t = self::$tenant;
+        CharacterizationEnv::rows(
+            $t,
+            "INSERT INTO grupper (beskrivelse, kode, kodenr, art, box1, box2, fiscal_year) VALUES ('MB-80 S1 next year', 'S', 1, 'SM', $1, '25', $2)",
+            [$otherAccount, self::$regnaar + 1]
+        );
+        try {
+            return $fn();
+        } finally {
+            CharacterizationEnv::rows($t, "DELETE FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1", [self::$regnaar + 1]);
+        }
     }
 }
