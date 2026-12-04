@@ -72,7 +72,7 @@
 // 20261204 CL/MMR SST-913 Codex round 28: booking_invoice_preview()'s @return is a multiline array shape with each field's description.
 // 20261204 CL/MMR SST-913 Codex round 30: booking_posting_check() leaves out a line on an account whose group has another VAT account, as bogfor_nu() does.
 // 20261204 CL/MMR SST-913 Codex round 30: booking_invoice_preview() also runs forkontrolPosteringsbalance() on the momsupdat() header; a difference it reports makes the order unbalanced.
-// 20261204 CL/MMR SST-913 Codex round 31: an order with a quote or backslash in a project is "failed" (posting builds SQL with it); the base currency is read quietly.
+// 20261204 CL/MMR SST-913 Codex round 31: an order with a quote in a project is "failed" (posting builds SQL with it); the base currency is read quietly.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -352,10 +352,11 @@ function booking_posting_check($orderId) {
 		$lines[] = $r;
 		if ((int)ifset($r, 'vare_id', 0) > 0) {
 			$project = trim((string)ifset($r, 'projekt', ''));
-			if (strpbrk($project, "'\\") !== false) {
-				// bogfor_nu() and forkontrolPosteringsbalance() put the project into their SQL unescaped, so such an order
-				// cannot be posted (and their db_select() would print its error page)
-				error_log("booking_posting_check: order $orderId has a project with a quote or backslash, which posting cannot handle");
+			if (strpos($project, "'") !== false) {
+				// bogfor_nu() and forkontrolPosteringsbalance() put the project into their SQL unescaped, so a quote ends the
+				// string: such an order cannot be posted (and their db_select() would print its error page). A backslash is
+				// plain text in PostgreSQL's standard strings and posts as it is.
+				error_log("booking_posting_check: order $orderId has a project with a quote, which posting cannot handle");
 				return 'failed';
 			}
 			$projects[$project] = true;

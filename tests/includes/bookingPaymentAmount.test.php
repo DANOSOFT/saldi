@@ -26,6 +26,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR Codex round 27: the preview locks the order before its checks, and takes charge and currency from the locked header.
  * 20261204 CL/MMR Codex round 30: a later line on the same account with another VAT account is not posted; the posting engine's dry run decides.
  * 20261204 CL/MMR Codex round 31: a project with a quote cannot be posted; an unreadable base currency makes the posting check fail.
+ * 20261204 CL/MMR Codex round 32: a project with a backslash is posted as it is.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -158,7 +159,17 @@ final class bookingPaymentAmount extends TestCase
             'FROM ordrelinjer' => [self::line(125, 1, "Hal 'B'", '1010')],
         ]);
         $this->assertSame('failed', booking_posting_check(7));
-        $this->assertStringContainsString('order 7 has a project with a quote or backslash', (string) file_get_contents(ini_get('error_log')));
+        $this->assertStringContainsString('order 7 has a project with a quote', (string) file_get_contents(ini_get('error_log')));
+    }
+
+    public function testAProjectWithABackslashIsPostedAsItIs(): void
+    {
+        // Codex round 32: a backslash is plain text in PostgreSQL's standard strings, so posting handles it
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => [self::line(125, 1, 'Hal\\B', '1010')],
+        ]);
+        $this->assertSame('ok', booking_posting_check(7));
     }
 
     public function testABaseCurrencyThatCannotBeReadMakesThePostingCheckFail(): void
