@@ -32,7 +32,7 @@ $s_id=session_id();
 #$testdok="Tester"; # Skal slettes naar test er faerdig
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); one alert per outcome.
-// 20261203 CL/MMR SST-1052 A send that could not be checked by downloading it again says so and asks the user to check with ebConnect before sending again, instead of "fejlet".
+// 20261203 CL/MMR SST-1052 A send that could not be confirmed (not sent, or not checked by downloading it again) says so and asks the user to check with ebConnect before sending again, instead of "fejlet".
 $css="../css/standard.css";
 
 #$form=array();
@@ -113,7 +113,7 @@ if ($r['box8']) {
 			$printfilnavn=db_escape_string($printfilnavn);
 			print "<BODY onLoad=\"javascript:alert('$printfilnavn er afsendt')\">";
 		} else {
-			print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn kunne ikke bekr&aelig;ftes: filen kunne ikke hentes tilbage fra ebConnect. Tjek hos ebConnect, om filen er modtaget, f&oslash;r du sender igen, og tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
+			print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn kunne ikke bekr&aelig;ftes. Tjek hos ebConnect, om filen er modtaget, f&oslash;r du sender igen, og tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
 		}
 	} else {
 		print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
