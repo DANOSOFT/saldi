@@ -938,11 +938,13 @@ fclose($fp);
 if (!empty($setPriceOld)) {
 	include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
 	$skipRetail = $retail_price_isset ? $setPriceOld : array();
+	$changed = array(); # read every item's own change first, so a set in the file does not pass on a change it inherited from a part
 	foreach ($setPriceOld as $itemId => $old) {
 		$r0 = db_fetch_array(db_select("select kostpris, retail_price from varer where id='$itemId'",__FILE__ . " linje " . __LINE__));
 		$retailDiff = (float)$r0['retail_price'] - $old[1];
-		if ((float)$r0['kostpris'] != $old[0] || $retailDiff != 0) updateParentPrice($itemId, 0, $retailDiff, array(), $skipRetail);
+		if ((float)$r0['kostpris'] != $old[0] || $retailDiff != 0) $changed[$itemId] = $retailDiff;
 	}
+	foreach ($changed as $itemId => $retailDiff) updateParentPrice($itemId, 0, $retailDiff, array(), $skipRetail);
 }
 transaktion('commit');
 print "</tbody></table>";

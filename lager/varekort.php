@@ -979,6 +979,9 @@ if ($saveItem || $submit = trim($submit)) {
             } else
                 print "<BODY onLoad=\"javascript:alert('Skriv et varenummer i feltet og pr&oslash;v igen!')\">";
         } elseif ($id > 0) {
+            // The saved vejl. pris before this save (locked), so the sets get the real change once, also when an old form is saved again
+            $r = db_fetch_array(db_select("select retail_price from varer where id = '$id' for update", __FILE__ . " linje " . __LINE__));
+            $retailBeforeSave = (float) $r['retail_price'];
             if (!$leverandor)
                 $leverandor = '0';
             if ($stregkode) {
@@ -1244,7 +1247,7 @@ if ($saveItem || $submit = trim($submit)) {
             // vejl. pris gets the change. Runs after the item's own prices are saved.
             if ($id) {
                 $r = db_fetch_array(db_select("select retail_price from varer where id = '$id'", __FILE__ . " linje " . __LINE__));
-                $retailDiff = (float) $r['retail_price'] - (float) $oldRetailPrice;
+                $retailDiff = (float) $r['retail_price'] - $retailBeforeSave;
                 include_once(__DIR__ . '/productCardIncludes/updateParentPrice.php');
                 updateParentPrice($id, 0, $retailDiff);
             }

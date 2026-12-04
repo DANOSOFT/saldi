@@ -292,10 +292,13 @@ if (!$row['levdate']){
 		// Sets follow the parts' final cost price, once per item, also when the item is on several lines
 		if ($setsUpdated) {
 			include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+			// Read every item's own retail change first, so a set on the invoice does not pass on a change it inherited from a part
+			$retailDiffs = array();
 			foreach ($setsUpdated as $itemId => $oldRetail) {
 				$row = db_fetch_array(db_select("select retail_price from varer where id='" . (int) $itemId . "'", __FILE__ . " linje " . __LINE__));
-				updateParentPrice($itemId, 0, (float) $row['retail_price'] - $oldRetail);
+				$retailDiffs[$itemId] = (float) $row['retail_price'] - $oldRetail;
 			}
+			foreach ($retailDiffs as $itemId => $retailDiff) updateParentPrice($itemId, 0, $retailDiff);
 		}
 		$modtagelse=1;
 		$query = db_select("select modtagelse from ordrer order by modtagelse",__FILE__ . " linje " . __LINE__);
