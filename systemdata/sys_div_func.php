@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/sys_div_func.php --- ver 5.1.1 -- 2026.11.13 ---
+// --- systemdata/sys_div_func.php --- ver 5.1.1 -- 2026.12.04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -159,6 +159,8 @@
 // 20261010 SS G5.8: the label template functions moved unchanged to includes/labelTemplates.php (shared with systemdata/labels.php); labels() stays only for the old page, which now redirects.
 // 20261011 SS The include of sys_div_func_includes/chooseProvision.php removed: the file left with 4a on 2 October (provision lives in Organisation » Provision) and the include has warned on every load since.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261204 CL/MMR SST-1075 Kontoindstillinger shows the postings of the last 12 months again when the hosted module is off.
+//                 The link to Abonnement & konto is only shown when that section can be opened.
 include_once("../includes/connect.php"); 
 include_once(__DIR__ . "/../includes/labelTemplates.php");
 
@@ -214,8 +216,22 @@ function kontoindstillinger($regnskab, $skiftnavn)
 
 	// 20261005 Sawaneh G1.3/G1.4: name, reset and delete moved to Indstillinger » Virksomhed » Abonnement & konto, the
 	// time zone to Lokalisering; only the user count stays here until the billing spec replaces it.
+	// SST-1075: Abonnement & konto needs the hosted module (systemdata/settingsSection.php), so without it the
+	// postings count stays here and the link to that section is left out.
+	include_once(__DIR__ . '/settingsRegistry.php');
+	$hosted = settings_has_module('hosted');
 	print "<tr><td colspan='6'><hr></td></tr>\n";
-	print "<tr><td colspan='6'>" . findtekst('6645|Flyttet til', $sprog_id) . " <a href='settingsSection.php?s=company.account'>" . findtekst('6630|Abonnement & konto', $sprog_id) . "</a> · <a href='settingsSection.php?s=company.localisation'>" . findtekst('6524|Lokalisering', $sprog_id) . "</a></td></tr>\n";
+	if (!$hosted) {
+		include_once(__DIR__ . '/../includes/settings/integrations.php');
+		$transantal = settings_ledger_activity_count();
+		print "<tr><td colspan='6'>" . findtekst('1233|Der er foretaget', $sprog_id) . " $transantal " . findtekst('1234|posteringer de sidste 12 mdr.', $sprog_id) . "</td></tr>\n";
+		print "<tr><td colspan='6'><hr></td></tr>\n";
+	}
+	print "<tr><td colspan='6'>" . findtekst('6645|Flyttet til', $sprog_id) . " ";
+	if ($hosted) {
+		print "<a href='settingsSection.php?s=company.account'>" . findtekst('6630|Abonnement & konto', $sprog_id) . "</a> · ";
+	}
+	print "<a href='settingsSection.php?s=company.localisation'>" . findtekst('6524|Lokalisering', $sprog_id) . "</a></td></tr>\n";
 	print "<tr><td colspan='6'><br></td></tr>\n";
 } # endfunc kontoindstillinger
 
