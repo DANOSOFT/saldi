@@ -43,6 +43,8 @@
 //                 The search cookie stores and restores $projektnumre (it said $projeknumre), so a Projekt search also limits the CSV export.
 //                 A Projekt value of 0 (the old empty placeholder) is shown as an empty search field.
 //                 A Projekt search alone still shows the fiscal year by default, as before.
+//                 The CSV export makes the company's temp folder again if it is missing and checks the file can be written.
+//                 If not, it shows a message instead of the link and never writes to the shared temp folder.
 
 
 ob_start();
@@ -320,9 +322,18 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 	if ($sort=='id') $sort='transaktioner.id';
 	$ret_projekt=substr($rettigheder,1,1);
 
-	if ($csv) {
-		$fp=fopen("../temp/$db/kontrolspor.csv","w");
-		fwrite($fp,"\"Id\";\"Dato\";\"Logdato\";\"Logtid\";\"Kladde id\";\"Bilag\";\"Kontonr\";\"Kontonavn\";\"Faktura\";\"Debet\";\"Kredit\";\"Projekt\";\"Beskrivelse\"\n");
+	$fp = false;
+	$csvOk = false;
+	if ($csv && $db) {
+		// The company's temp folder is made at login; make it again if it has gone since (e.g. a cleanup during the session)
+		$csvDir = "../temp/$db";
+		if (!is_dir($csvDir) && is_dir('../temp') && is_writable('../temp')) mkdir($csvDir, 0775);
+		if (is_dir($csvDir) && is_writable($csvDir) && (!file_exists("$csvDir/kontrolspor.csv") || is_writable("$csvDir/kontrolspor.csv"))) {
+			$fp = fopen("$csvDir/kontrolspor.csv", "w");
+		}
+		if ($fp) {
+			$csvOk = fwrite($fp,"\"Id\";\"Dato\";\"Logdato\";\"Logtid\";\"Kladde id\";\"Bilag\";\"Kontonr\";\"Kontonavn\";\"Faktura\";\"Debet\";\"Kredit\";\"Projekt\";\"Beskrivelse\"\n") !== false;
+		}
 	}
 	// One CSV field: ISO-8859-1 in double quotes, a double quote inside the value doubled
 	$csvField = function ($value) {
@@ -497,20 +508,26 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 							print "</tr>\n";
 						}
 					}
-					if ($csv) {
+					if ($csv && $fp) {
 						$csvLine = array(
 							$id[$z], $transdato, $logdato, substr($logtime[$z],0,5), $kladde_id[$z], $bilag[$z], $kontonr[$z],
 							stripslashes($kontonavn[$z]), $faktura[$z], dkdecimal($debet[$z],2), dkdecimal($kredit[$z],2), $projekt[$z],
 							stripslashes($transtxt[$z])
 						);
-						fwrite($fp, implode(';', array_map($csvField, $csvLine)) . "\n");
+						if (fwrite($fp, implode(';', array_map($csvField, $csvLine)) . "\n") === false) $csvOk = false;
 					}
 				}
 			}
 		}
 	}
-	if ($csv && $skriv){ fclose($fp);
-		print "<tr></tr><td></td><tr><td colspan='12' align='center'><a href=\"../temp/$db/kontrolspor.csv\">".findtekst(1204,$sprog_id)."</a></td></tr>";
+	if ($csv && $skriv) {
+		if ($fp && !fclose($fp)) $csvOk = false;
+		if ($csvOk) {
+			print "<tr></tr><td></td><tr><td colspan='12' align='center'><a href=\"../temp/$db/kontrolspor.csv\">".findtekst(1204,$sprog_id)."</a></td></tr>";
+		} else {
+			$csvFailed = findtekst('audit_trail.export.failed|CSV-filen kunne ikke gemmes. Prøv igen, og kontakt Saldi, hvis det sker igen.', $sprog_id);
+			print "<tr></tr><td></td><tr><td colspan='12' align='center'><b>".htmlspecialchars($csvFailed, ENT_QUOTES)."</b></td></tr>";
+		}
 	}
 	
 	if (!isset ($debetsum)) $debetsum = 0;
