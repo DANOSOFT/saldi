@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -190,8 +190,31 @@
 // 20261111 CL/LH Approving a quote on a case order no longer stops: its "Kopi af original Tilbud" insert named lev_email and lev_land twice.
 // 20261117 CL/MMR SST-1026 An apostrophe in Bemærkning til ordre no longer stops Kredit and Kopier with Uforudset hændelse.
 //                 $notes is escaped when it is read from the form, like the other order fields, and the update no longer escapes it a second time.
+// 20261112 CL/MMR SST-1013 Credit limit: an open post in a third currency is converted with its own rate and the order's rate.
+//                 It multiplied by the currency code, which stopped the page with a TypeError on PHP 8.
+//                 The rate lookup for a base-currency post gets the debug argument db_select() requires (ArgumentCountError on PHP 8).
+//                 Without a rate the alert now has its text, and the previous post's amount is no longer counted again.
+//                 The alert text and invoice number are encoded with jsString() for the onload attribute.
+// 20261117 CL/MMR SST-1018 With Brug samlet pris, Kredit gives the new credit note the credited order's payments with the opposite sign before the credit note is created.
+//                 The old sign change came after the credit note was already inserted, so a cash amount stayed positive and the card amount became the total minus it.
+//                 The sign change is credit_note_payment_amount() in orderIncludes/orderPayment.php. The payment check before Fakturér/Kreditér is unchanged.
+// 20261118 CL/MMR SST-1013 The credit-limit queries escape the order currency and the post date, and cast the account id.
+//                 A rate of 0 is handled like a missing rate, so it no longer stops the page with a division by zero.
+//                 A post without a date is handled like a missing rate too, instead of comparing with an empty date.
+//                 A post amount that is not a number (NaN) counts as 0, and a post rate that is not a number gives the no-rate alert, so the sum cannot stop the page.
+//                 All invoices without a usable rate are named in one alert after the page has loaded, instead of one onload per post where only the first was shown.
 // 20261124 CL/MMR SST-1049 The delivery-address dropdown's "Choose delivery address" and "No delivery address" options are translated (texts 8530 and 8531).
+// 20261124 CL/MMR SST-1050 A webshop order (shop_id set) with no delivery address no longer gets the debtor's primary delivery address written onto it when the order is opened with the delivery address shown.
+//                 For a webshop order, empty delivery fields mean the invoice address.
 // 20261126 CDX/NTR Pass original browser search text to item lookup without SQL escaping, with an explicit encoding marker.
+// 20261130 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the payment fields it copies change sign too (CodeRabbit).
+// 20261130 CL/MMR SST-1013 Credit limit: a post in a foreign currency without a positive rate (empty, 0, negative) gives the no-rate alert and adds 0.
+//                 Before, an empty or "0" rate was read as 100 and "0.00" silently added 0. Only a base-currency post defaults to 100 (CodeRabbit).
+// 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
+// 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
+//                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
+// 20261203 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the credit note keeps the credited order's payments, turned in the Kred branch.
+//                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
 @session_start();
 $s_id = session_id();
 
@@ -325,6 +348,7 @@ function bg_display_name($sprog_value) {
 include(__DIR__ . "/../includes/gs1_parser.php");  # Absolute import
 include("../includes/tid2decimal.php");
 include("../includes/stdFunc/getKontaktEmail.php");
+include_once(__DIR__ . '/orderIncludes/orderPayment.php');
 
 
 $title = findtekst('1092|Kundeordre', $sprog_id);
@@ -1766,6 +1790,12 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			$id = '';
 			$status = 0;
 		}
+		# SST-1018 the credit note is inserted further down in this block, so its payments change sign here.
+		if ($vis_saet) {
+			$felt_2 = credit_note_payment_amount($felt_2);
+			$felt_4 = credit_note_payment_amount($felt_4);
+			$creditNotePaymentsTurned = true;
+		}
 	} elseif (strstr($b_submit, "Kopi")) {
 		$gl_id = $id;
 		$id = '';
@@ -1825,10 +1855,12 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			$vis_lev_addr = NULL; # <- 20190618
 
 			(findtekst('244|Ordrefelt 1', $sprog_id) == findtekst('255|Ekstrafelt 1', $sprog_id)) ? $felt_1 = db_escape_string($row['felt_1']) : $felt_1 = '';
-			(findtekst('245|Ordrefelt 2', $sprog_id) == findtekst('256|Ekstrafelt 2', $sprog_id)) ? $felt_2 = db_escape_string($row['felt_2']) : $felt_2 = '';
 			(findtekst('246|Ordrefelt 3', $sprog_id) == findtekst('257|Ekstrafelt 3', $sprog_id)) ? $felt_3 = db_escape_string($row['felt_3']) : $felt_3 = '';
-			(findtekst('247|Ordrefelt 4', $sprog_id) == findtekst('258|Ekstrafelt 4', $sprog_id)) ? $felt_4 = db_escape_string($row['felt_4']) : $felt_4 = '';
 			(findtekst('248|Ordrefelt 5', $sprog_id) == findtekst('259|Ekstrafelt 5', $sprog_id)) ? $felt_5 = db_escape_string($row['felt_5']) : $felt_5 = '';
+			if (!($creditNotePaymentsTurned ?? false)) { # SST-1018 a credit note keeps the credited order's payments, turned in the Kred branch above
+				(findtekst('245|Ordrefelt 2', $sprog_id) == findtekst('256|Ekstrafelt 2', $sprog_id)) ? $felt_2 = db_escape_string($row['felt_2']) : $felt_2 = '';
+				(findtekst('247|Ordrefelt 4', $sprog_id) == findtekst('258|Ekstrafelt 4', $sprog_id)) ? $felt_4 = db_escape_string($row['felt_4']) : $felt_4 = '';
+			}
 
 			if ($gruppe) {
 				$qtxt = "select box1,box3,box4,box6 from grupper ";
@@ -2382,8 +2414,8 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 				}
 				if (!$exact_match_check) {
 					// Not an exact match - redirect to product lookup with the entered value as search term
-					$find_param = urlencode((string) ($_POST['varenr0'] ?? $varenr0_original));
-					$find_encoding = isset($_POST['varenr0']) ? 'browser' : 'database';
+					$find_param = urlencode((string) ($_POST['vare0'] ?? $varenr0_original));
+					$find_encoding = isset($_POST['vare0']) ? 'browser' : 'database';
 					$bordnr_param = isset($bordnr) ? "&bordnr=$bordnr" : "";
 					$url = "productLookup.php?id=$id&art=$art&sort=$sort&fokus=varenr&vis_kost=$vis_kost&ref=" . urlencode($ref) . "&find_encoding=$find_encoding&find=$find_param$bordnr_param";
 					if (isset($afd_lager)) $url .= "&lager=$afd_lager";
@@ -2650,9 +2682,9 @@ if ((strstr($b_submit, 'Kopi')) || (strstr($b_submit, 'Kred'))) {
 				$status = 0;
 			}
 		}
-		if ($vis_saet) {
-			$felt_2 *= -1;
-			$felt_4 *= -1;
+		if ($vis_saet && !($creditNotePaymentsTurned ?? false)) { # SST-1018 not twice
+			$felt_2 = credit_note_payment_amount($felt_2);
+			$felt_4 = credit_note_payment_amount($felt_4);
 		}
 	}
 	if ((!$id) && ($konto_id)) {
@@ -3178,8 +3210,8 @@ if ($swap_account || strstr($b_submit, 'Opslag') || strstr($b_submit, 'Gem') && 
 
 	if ((strstr($fokus, 'vare')) && ($art != 'DK')) {
 		// Redirect to new grid-based product lookup page
-		$find_param = urlencode((string) ($_POST['varenr0'] ?? $varenr[0] ?? ''));
-		$find_encoding = isset($_POST['varenr0']) ? 'browser' : 'database';
+		$find_param = urlencode((string) ($_POST['vare0'] ?? $varenr[0] ?? ''));
+		$find_encoding = isset($_POST['vare0']) ? 'browser' : 'database';
 		$bordnr_param = isset($bordnr) ? "&bordnr=$bordnr" : "";
 		$url = "productLookup.php?id=$id&art=$art&sort=$sort&fokus=varenr&vis_kost=$vis_kost&ref=" . urlencode($ref) . "&find_encoding=$find_encoding&find=$find_param$bordnr_param";
 		if (isset($afd_lager)) $url .= "&lager=$afd_lager";
@@ -5422,126 +5454,127 @@ function ordreside($id, $regnskab)
 			$txt666 = findtekst('666|Postnr & by', $sprog_id);
 			#######
 			$da_options = [];
-				$da_primary = null;
-				if ($konto_id) {
-					$q_da = db_select(
-						"SELECT * FROM delivery_addresses WHERE account_id = '$konto_id' ORDER BY is_primary DESC, sort_order ASC, id ASC",
-						__FILE__ . " linje " . __LINE__
-					);
-					while ($r_da = db_fetch_array($q_da)) {
-						$da_options[] = $r_da;
-						if ($r_da['is_primary'] && !$da_primary) $da_primary = $r_da;
-					}
+			$da_primary = null;
+			if ($konto_id) {
+				$q_da = db_select(
+					"SELECT * FROM delivery_addresses WHERE account_id = '$konto_id' ORDER BY is_primary DESC, sort_order ASC, id ASC",
+					__FILE__ . " linje " . __LINE__
+				);
+				while ($r_da = db_fetch_array($q_da)) {
+					$da_options[] = $r_da;
+					if ($r_da['is_primary'] && !$da_primary) $da_primary = $r_da;
 				}
+			}
 
-				// Auto-populate delivery fields if no delivery address set on order yet
-				$blocked_autofill = isset($_SESSION['no_delivery_order_' . $id]) && $_SESSION['no_delivery_order_' . $id];
-				$need_autofill = (!$lev_navn && !$lev_addr1 && !$lev_postnr) && !$blocked_autofill;
-				if ($need_autofill && $da_primary) {
-					$lev_navn    = htmlspecialchars($da_primary['company_name']);
-					$lev_addr1   = htmlspecialchars($da_primary['address_line1']);
-					$lev_addr2   = htmlspecialchars($da_primary['address_line2']);
-					$lev_postnr  = htmlspecialchars($da_primary['postal_code']);
-					$lev_bynavn  = htmlspecialchars($da_primary['city']);
-					$lev_land    = htmlspecialchars($da_primary['country']);
-					$lev_kontakt = htmlspecialchars($da_primary['contact_name']);
-					$lev_email   = htmlspecialchars($da_primary['email']);
-					// Persist to order
-					$s_comp  = db_escape_string($da_primary['company_name']);
-					$s_a1    = db_escape_string($da_primary['address_line1']);
-					$s_a2    = db_escape_string($da_primary['address_line2']);
-					$s_post  = db_escape_string($da_primary['postal_code']);
-					$s_city  = db_escape_string($da_primary['city']);
-					$s_land  = db_escape_string($da_primary['country']);
-					$s_cont  = db_escape_string($da_primary['contact_name']);
-					$s_em    = db_escape_string($da_primary['email']);
-					if ($id) {
-						db_modify("UPDATE ordrer SET lev_navn='$s_comp', lev_addr1='$s_a1', lev_addr2='$s_a2', lev_postnr='$s_post', lev_bynavn='$s_city', lev_land='$s_land', lev_kontakt='$s_cont', lev_email='$s_em' WHERE id='$id'", __FILE__ . " linje " . __LINE__);
-					}
+			// Auto-populate delivery fields if no delivery address set on order yet.
+			// Not on a webshop order: there empty delivery fields mean "deliver to the invoice address" (SST-1050).
+			$blocked_autofill = isset($_SESSION['no_delivery_order_' . $id]) && $_SESSION['no_delivery_order_' . $id];
+			$need_autofill = (!$lev_navn && !$lev_addr1 && !$lev_postnr) && !$blocked_autofill && !orderIsWebshopOrder($id);
+			if ($need_autofill && $da_primary) {
+				$lev_navn    = htmlspecialchars($da_primary['company_name']);
+				$lev_addr1   = htmlspecialchars($da_primary['address_line1']);
+				$lev_addr2   = htmlspecialchars($da_primary['address_line2']);
+				$lev_postnr  = htmlspecialchars($da_primary['postal_code']);
+				$lev_bynavn  = htmlspecialchars($da_primary['city']);
+				$lev_land    = htmlspecialchars($da_primary['country']);
+				$lev_kontakt = htmlspecialchars($da_primary['contact_name']);
+				$lev_email   = htmlspecialchars($da_primary['email']);
+				// Persist to order
+				$s_comp  = db_escape_string($da_primary['company_name']);
+				$s_a1    = db_escape_string($da_primary['address_line1']);
+				$s_a2    = db_escape_string($da_primary['address_line2']);
+				$s_post  = db_escape_string($da_primary['postal_code']);
+				$s_city  = db_escape_string($da_primary['city']);
+				$s_land  = db_escape_string($da_primary['country']);
+				$s_cont  = db_escape_string($da_primary['contact_name']);
+				$s_em    = db_escape_string($da_primary['email']);
+				if ($id) {
+					db_modify("UPDATE ordrer SET lev_navn='$s_comp', lev_addr1='$s_a1', lev_addr2='$s_a2', lev_postnr='$s_post', lev_bynavn='$s_city', lev_land='$s_land', lev_kontakt='$s_cont', lev_email='$s_em' WHERE id='$id'", __FILE__ . " linje " . __LINE__);
 				}
+			}
 
-				// Build JS map of addresses for client-side population
-				$da_js_map = 'var daAddrMap = {};' . "\n";
+			// Build JS map of addresses for client-side population
+			$da_js_map = 'var daAddrMap = {};' . "\n";
+			foreach ($da_options as $da_opt) {
+				$js_key = (int)$da_opt['id'];
+				$da_js_map .= "daAddrMap[$js_key] = " . json_encode([
+					'lev_navn'    => $da_opt['company_name'],
+					'lev_addr1'   => $da_opt['address_line1'],
+					'lev_addr2'   => $da_opt['address_line2'],
+					'lev_postnr'  => $da_opt['postal_code'],
+					'lev_bynavn'  => $da_opt['city'],
+					'lev_land'    => $da_opt['country'],
+					'lev_kontakt' => $da_opt['contact_name'],
+					'lev_email'   => $da_opt['email'],
+				]) . ";\n";
+			}
+
+			if (count($da_options) > 0) {
+				print "<tr>";
+				print "<td colspan='1'></td>";
+				print "<td id='delivery_dropdown' colspan='1' align='left' style='padding:0;'>\n";
+				print "<select id='da_select' class='inputbox' style='width:200px;' onchange='daFillDelivery(this.value)'>\n";
+				print "<option value=''>-- " . findtekst('8530|Vælg leveringsadresse', $sprog_id) . " --</option>\n";
+				print "<option value='none'>-- " . findtekst('8531|Ingen leveringsadresse', $sprog_id) . " --</option>\n";
 				foreach ($da_options as $da_opt) {
-					$js_key = (int)$da_opt['id'];
-					$da_js_map .= "daAddrMap[$js_key] = " . json_encode([
-						'lev_navn'    => $da_opt['company_name'],
-						'lev_addr1'   => $da_opt['address_line1'],
-						'lev_addr2'   => $da_opt['address_line2'],
-						'lev_postnr'  => $da_opt['postal_code'],
-						'lev_bynavn'  => $da_opt['city'],
-						'lev_land'    => $da_opt['country'],
-						'lev_kontakt' => $da_opt['contact_name'],
-						'lev_email'   => $da_opt['email'],
-					]) . ";\n";
+					$label = htmlspecialchars($da_opt['description'] ?: $da_opt['company_name'] ?: $da_opt['city']);
+					if ($da_opt['is_primary']) $label .= ' ★';
+					$selected = ($need_autofill && $da_opt['is_primary']) ? ' selected' : '';
+					print "<option value='" . (int)$da_opt['id'] . "'$selected>$label</option>\n";
 				}
-
-				if (count($da_options) > 0) {
-					print "<tr>";
-					print "<td colspan='1'></td>";  
-					print "<td id='delivery_dropdown' colspan='1' align='left' style='padding:0;'>\n";
-					print "<select id='da_select' class='inputbox' style='width:200px;' onchange='daFillDelivery(this.value)'>\n";
-					print "<option value=''>-- " . findtekst('8530|Vælg leveringsadresse', $sprog_id) . " --</option>\n";
-					print "<option value='none'>-- " . findtekst('8531|Ingen leveringsadresse', $sprog_id) . " --</option>\n";
-					foreach ($da_options as $da_opt) {
-						$label = htmlspecialchars($da_opt['description'] ?: $da_opt['company_name'] ?: $da_opt['city']);
-						if ($da_opt['is_primary']) $label .= ' ★';
-						$selected = ($need_autofill && $da_opt['is_primary']) ? ' selected' : '';
-						print "<option value='" . (int)$da_opt['id'] . "'$selected>$label</option>\n";
+				print "</select></td></tr>\n";
+				print "<script>\n$da_js_map\n";
+				print "function daFillDelivery(id) {
+					var f = document.forms['ordre'];
+					if (!f) return;
+					function set(name, val) {
+						var el = f.elements[name];
+						if (el) el.value = val;
 					}
-					print "</select></td></tr>\n";
-					print "<script>\n$da_js_map\n";
-					print "function daFillDelivery(id) {
-						var f = document.forms['ordre'];
-						if (!f) return;
-						function set(name, val) {
-							var el = f.elements[name];
-							if (el) el.value = val;
-						}
-						if (id === 'none') {
-							set('lev_navn', ''); set('lev_addr1', ''); set('lev_addr2', '');
-							set('lev_postnr', ''); set('lev_bynavn', ''); set('lev_land', '');
-							set('lev_kontakt', ''); set('lev_email', '');
-							var idfNone = f.elements['delivery_address_id'];
-							if (idfNone) idfNone.value = '';
-							docChange = true;
-							var orderIdNone = '" . (int)$id . "';
-							if (orderIdNone) {
-								var xhrNone = new XMLHttpRequest();
-								xhrNone.open('POST', window.location.pathname);
-								xhrNone.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
-								xhrNone.send('id=' + encodeURIComponent(orderIdNone) + '&clear_delivery=1');
-							}
-							return;
-						}
-						if (!id || !daAddrMap[id]) return;
-						var a = daAddrMap[id];
-						set('lev_navn',    a.lev_navn);
-						set('lev_addr1',   a.lev_addr1);
-						set('lev_addr2',   a.lev_addr2);
-						set('lev_postnr',  a.lev_postnr);
-						set('lev_bynavn',  a.lev_bynavn);
-						set('lev_land',    a.lev_land);
-						set('lev_kontakt', a.lev_kontakt);
-						set('lev_email',   a.lev_email);
-						// Set the hidden field to the selected address ID
-						var idField = f.elements['delivery_address_id'];
-						if (idField) idField.value = id;
+					if (id === 'none') {
+						set('lev_navn', ''); set('lev_addr1', ''); set('lev_addr2', '');
+						set('lev_postnr', ''); set('lev_bynavn', ''); set('lev_land', '');
+						set('lev_kontakt', ''); set('lev_email', '');
+						var idfNone = f.elements['delivery_address_id'];
+						if (idfNone) idfNone.value = '';
 						docChange = true;
-						var orderId = '" . (int)$id . "';
-						if (orderId) {
-							var xhr = new XMLHttpRequest();
-							xhr.open('POST', window.location.pathname);
-							xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
-							xhr.send('id=' + encodeURIComponent(orderId) + '&clear_delivery=0');
+						var orderIdNone = '" . (int)$id . "';
+						if (orderIdNone) {
+							var xhrNone = new XMLHttpRequest();
+							xhrNone.open('POST', window.location.pathname);
+							xhrNone.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+							xhrNone.send('id=' + encodeURIComponent(orderIdNone) + '&clear_delivery=1');
 						}
+						return;
 					}
-					</script>\n";
-				} else {
-					// No delivery addresses saved — show empty placeholder row
-					print "<tr><td id='delivery_dropdown' colspan='2' align='right' style='padding-right:11px; color:#999; font-size:11px;'>";
-					
+					if (!id || !daAddrMap[id]) return;
+					var a = daAddrMap[id];
+					set('lev_navn',    a.lev_navn);
+					set('lev_addr1',   a.lev_addr1);
+					set('lev_addr2',   a.lev_addr2);
+					set('lev_postnr',  a.lev_postnr);
+					set('lev_bynavn',  a.lev_bynavn);
+					set('lev_land',    a.lev_land);
+					set('lev_kontakt', a.lev_kontakt);
+					set('lev_email',   a.lev_email);
+					// Set the hidden field to the selected address ID
+					var idField = f.elements['delivery_address_id'];
+					if (idField) idField.value = id;
+					docChange = true;
+					var orderId = '" . (int)$id . "';
+					if (orderId) {
+						var xhr = new XMLHttpRequest();
+						xhr.open('POST', window.location.pathname);
+						xhr.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+						xhr.send('id=' + encodeURIComponent(orderId) + '&clear_delivery=0');
+					}
 				}
+				</script>\n";
+			} else {
+				// No delivery addresses saved — show empty placeholder row
+				print "<tr><td id='delivery_dropdown' colspan='2' align='right' style='padding-right:11px; color:#999; font-size:11px;'>";
+
+			}
 			#######
 			print "<tr><td>$txt28</td><td colspan=\"2\"><input class = 'inputbox' type = 'text' style=\"width:200px\" onfocus=\"document.forms[0].fokus.value=this.name;\" name=\"lev_navn\" value=\"$lev_navn\" onchange=\"javascript:docChange = true;\" $disabled></td></tr>\n";
 			print "<tr><td>$txt140</td><td colspan=\"2\"><input class = 'inputbox' type = 'text' style=\"width:200px\" onfocus=\"document.forms[0].fokus.value=this.name;\" name=\"lev_addr1\" value=\"$lev_addr1\" onchange=\"javascript:docChange = true;\" $disabled></td></tr>\n";
@@ -6578,25 +6611,52 @@ function ordreside($id, $regnskab)
 			//print "<tr><td></td></tr>\n";
 		} # end if ($status < 3)
 		if ($konto_id) {
-			$r = db_fetch_array(db_select("select kreditmax from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__));
+			$r = db_fetch_array(db_select("select kreditmax from adresser where id = '" . (int)$konto_id . "'", __FILE__ . " linje " . __LINE__));
 			if ($kreditmax = floatval(ifset($r, 'kreditmax', 0))) { // 20210719 checked whether it is set as it was throwing a boolean error // Changed it from string * int to floatval to avoid type errors.
 				if ($valutakurs) $kreditmax = $kreditmax * 100 / $valutakurs;
-				$q = db_select("select * from openpost where konto_id = '$konto_id' and udlignet='0'", __FILE__ . " linje " . __LINE__);
+				$q = db_select("select * from openpost where konto_id = '" . (int)$konto_id . "' and udlignet='0'", __FILE__ . " linje " . __LINE__);
 				$tilgode = 0;
+				$noRateInvoices = array(); // invoices whose post could not be converted, shown in one alert after the loop
+				$noRateFound = false;
 				while ($r = db_fetch_array($q)) {
 					if (!$r['valuta']) $r['valuta'] = $baseCurrency;
-					if (!$r['valutakurs']) $r['valutakurs'] = 100;
-					if ($valuta == $baseCurrency && $r['valuta'] != $baseCurrency) $opp_amount = $r['amount'] * $r['valutakurs'] / 100;
-					elseif ($valuta != $baseCurrency && $r['valuta'] == $baseCurrency) {
-						if ($r3 = db_fetch_array(db_select("select kurs from grupper,valuta where grupper.art='VK' and grupper.box1='$valuta' and valuta.gruppe = grupper.kodenr and valuta.valdate <= '$r[transdate]' order by valuta.valdate desc"))) {
-							$opp_amount = $r['amount'] * 100 / $r3['kurs'];
-							$alert = findtekst('1850|Ingen valutakurs for faktura', $sprog_id);
-						} elseif ($valuta) print "<BODY onLoad=\"javascript:alert('$alert $r[faktnr]')\">\n";
+					if (!$r['valutakurs'] && $r['valuta'] == $baseCurrency) $r['valutakurs'] = 100; // only a base-currency post may default to 100
+					// NULL or NaN cannot be calculated with: such an amount counts as 0
+					$postAmount = is_numeric($r['amount']) ? (float)$r['amount'] : 0;
+					// a foreign post needs a positive rate; a missing, zero, negative or non-numeric rate means it cannot be converted
+					$postRate = is_numeric($r['valutakurs']) ? (float)$r['valutakurs'] : 0;
+					if (!is_finite($postRate) || $postRate <= 0) $postRate = null;
+					$opp_amount = 0; // a post that cannot be converted adds nothing, and the previous post's amount is not counted again
+					$noRate = false;
+					if ($valuta == $baseCurrency && $r['valuta'] != $baseCurrency) {
+						if ($postRate === null) $noRate = true;
+						else $opp_amount = $postAmount * $postRate / 100;
+					} elseif ($valuta != $baseCurrency && $r['valuta'] == $baseCurrency) {
+						$r3 = false; // a post without a date has no rate to look up
+						if ($r['transdate']) {
+							$r3 = db_fetch_array(db_select("select kurs from grupper,valuta where grupper.art='VK' and grupper.box1='" . db_escape_string((string)$valuta) . "' and valuta.gruppe = " . nr_cast('grupper.kodenr') . " and valuta.valdate <= '" . db_escape_string((string)$r['transdate']) . "' order by valuta.valdate desc", __FILE__ . " linje " . __LINE__));
+						}
+						$rateKurs = ($r3 && is_numeric($r3['kurs'])) ? (float)$r3['kurs'] : 0;
+						if ($rateKurs > 0) $opp_amount = $postAmount * 100 / $rateKurs; // a rate of 0 or no rate is handled as no rate
+						else $noRate = true;
 					} elseif ($valuta != $baseCurrency && $r['valuta'] != $baseCurrency && $r['valuta'] != $valuta) {
-						$tmp == $r['amount'] * $r['valuta'] / 100;
-						$opp_amount = $tmp * 100 / $r['valutakurs'];
-					} else $opp_amount = $r['amount'];
+						if ($postRate === null) $noRate = true;
+						else {
+							$tmp = $postAmount * $postRate / 100; // the post in the base currency
+							$opp_amount = ($valutakurs) ? $tmp * 100 / $valutakurs : $tmp; // and in the order's currency
+						}
+					} else $opp_amount = $postAmount;
+					if ($noRate && $valuta) {
+						$noRateFound = true;
+						$noRateInvoice = trim((string)$r['faktnr']); // a post without an invoice number is not named, and each invoice only once
+						if ($noRateInvoice !== '') $noRateInvoices[] = $noRateInvoice;
+					}
 					$tilgode = $tilgode + $opp_amount;
+				}
+				if ($noRateFound) {
+					$noRateInvoices = array_values(array_unique($noRateInvoices));
+					$alertJs = jsString(array(findtekst('1850|Ingen valutakurs for faktura', $sprog_id), ($noRateInvoices) ? ' ' . implode(', ', $noRateInvoices) : ''));
+					print "<script>window.addEventListener('load', function () { alert($alertJs); });</script>\n";
 				}
 				if ($kreditmax < $ialt + $tilgode) {
 					$tmp = dkdecimal(($ialt + $tilgode) - $kreditmax, 2);
@@ -6814,6 +6874,21 @@ function ordreside($id, $regnskab)
 	if (($gls_user) || (($dfm_user) && ($status >= 3))) print "</tr></td>\n";
 
 	print "<!--Function ordreside slut-->";
+}
+
+/**
+ * Tell whether an order came from a webshop, i.e. it has a shop order id (ordrer.shop_id set and not 0).
+ * Such orders are created by insert_shop_order() in api/rest_api.php or through api/v2/ordrer.php.
+ *
+ * @param int|string|null $orderId The order id (ordrer.id).
+ * @return bool True when the order has a non-zero shop_id.
+ */
+function orderIsWebshopOrder($orderId) {
+	$orderId = (int)$orderId;
+	if (!$orderId) return false;
+	$qtxt = "select shop_id from ordrer where id = '$orderId'";
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	return $r && (int)$r['shop_id'] !== 0;
 }
 
 /**
