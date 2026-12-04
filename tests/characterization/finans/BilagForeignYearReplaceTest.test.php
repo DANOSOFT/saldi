@@ -15,6 +15,8 @@
 // History:
 // 20261130 LOE SST-906 (review): created, after a second line carrying a moved proposal but staying in its year let a taken replacement be freed and handed out twice.
 //              The lines the save has already inserted are pinned as no part of the series, and so is the number their "<bilag>+N" lines take with the row they belong to.
+// 20261204 LOE SST-906 (review) The staged rows are read in lobenr order, and a "<bilag>+N" row the save skips hands its companion lines the series of the year the row is dated in.
+//              A number the operator typed keeps its lines.
 
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -211,5 +213,66 @@ final class BilagForeignYearReplaceTest extends TestCase
             1 => array('ids' => array(77, 78), 'to' => 43),
             2 => array('ids' => array(79), 'to' => 0),
         ), $updates, 'only rows the pass moved have companions to renumber; a refused row takes its lines with it');
+    }
+
+    /**
+     * A skipped row with "<bilag>+N" hands its lines the series of the year the row is dated in.
+     *
+     * The row has only a number and a date, so the save stores neither it nor a line the year pass could
+     * move; without an answer here its companion lines would stay under the proposal drawn for the other year.
+     */
+    public function testTheCompanionLinesOfASkippedRowTakeTheRowsYear(): void
+    {
+        self::boot(array(
+            array(
+                'lobenr' => '1', 'id' => 0, 'bilag' => '50', 'transdate' => '20-11-2025',
+                'beskrivelse' => '', 'debet' => 0, 'kredit' => 0,
+            ),
+        ));
+        $freed = array();
+        $companions = array();
+        $replacements = bilagReplaceForeignYearProposals(
+            1,
+            array(1 => 50),          # the number the page proposed for the closing year for the row
+            array(1 => '2026-11-20'),
+            0,
+            array(),
+            $freed,
+            array(),
+            array(1 => array(101, 102)),
+            $companions
+        );
+        self::assertSame(array(), $replacements, 'a row the save skips is not touched by the year pass');
+        self::assertSame(array(1 => array('from' => 50, 'to' => 42)), $companions,
+            'its companion lines take the series of the year the row is dated in');
+        self::assertNotSame(0, count(array_filter($GLOBALS['__queries'], function ($q) {
+            return strpos($q, 'FROM tmpkassekl') !== false && strpos($q, 'ORDER BY lobenr') !== false;
+        })), 'the staged rows are read in lobenr order, like the save reads them');
+    }
+
+    /** A number the operator typed is not a proposal: the companion lines of a skipped row keep it. */
+    public function testTheCompanionLinesOfATypedNumberKeepIt(): void
+    {
+        self::boot(array(
+            array(
+                'lobenr' => '1', 'id' => 0, 'bilag' => '51', 'transdate' => '20-11-2025',
+                'beskrivelse' => '', 'debet' => 0, 'kredit' => 0,
+            ),
+        ));
+        $freed = array();
+        $companions = array();
+        $replacements = bilagReplaceForeignYearProposals(
+            1,
+            array(1 => 50),          # the page proposed 50; the operator typed 51 over it
+            array(1 => '2026-11-20'),
+            0,
+            array(),
+            $freed,
+            array(),
+            array(1 => array(101, 102)),
+            $companions
+        );
+        self::assertSame(array(), $replacements);
+        self::assertSame(array(), $companions, "a typed number stays the operator's");
     }
 }

@@ -57,6 +57,8 @@
 //              A year typed as 00 is 2000, the way the save's usdate() reads it, while a value the operator gave no year to stays yearless.
 //              The lines the save has already inserted are not the journal's series, so the allocator can be told their ids and leaves them out of both counts.
 //              A staged row keeps the taken-proposal replacement reserved whether its number was proposed or typed, and a day its month does not have is clamped the way usdate() clamps it.
+// 20261204 LOE SST-906 (review) The staged rows are read in lobenr order, like the save reads them, so two moved proposals cannot swap their new numbers.
+//              A "<bilag>+N" row the save skips gives its companion lines the series of the year it is dated in.
 
 /**
  * @param int|string $journal_max     Highest voucher number already used in the journal (0 when none).
@@ -222,7 +224,7 @@ function bilagReplaceTakenProposals($kladde_id, $proposed, $from = 0, $own_ids =
 	}
 	$kept = array();
 	$held = bilagStagedNumbersWillBeSaved($kladde_id);
-	$q = db_select("SELECT lobenr, id, bilag FROM tmpkassekl WHERE kladde_id = '$kladde_id'", __FILE__ . " linje " . __LINE__);
+	$q = db_select("SELECT lobenr, id, bilag FROM tmpkassekl WHERE kladde_id = '$kladde_id' ORDER BY lobenr", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$bilag = (int)$r['bilag'];
 		if ((int)$r['id'] > 0) {
@@ -287,11 +289,16 @@ function bilagReplaceTakenProposals($kladde_id, $proposed, $from = 0, $own_ids =
  *                                          announce it.
  * @param array<int, int>    $own_ids       Lines this save already inserted ("<bilag>+N"), passed on to the
  *                                          allocator: they are not the journal's series (SST-906 review).
+ * @param array<int, array<int, int>> $companionRows Staged rows (lobenr) that carry "<bilag>+N" lines, which the
+ *                                          save inserted into the journal before this pass ran (SST-906 review).
+ * @param array<int, array{from: int, to: int}> $companionReplacements Set (by reference) for a staged row the
+ *                                          save skips: the number its companion lines take instead ('to' = 0
+ *                                          removes them with the row). Only rows that are not in the answer above.
  * @return array<int, array{from: int, to: int}> Line number => the number it carries and the number to save it
  *                                               under; 'to' = 0 when that year has no number left. Lines this
  *                                               does not touch are absent.
  */
-function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates, $from = 0, $alreadyUsed = array(), &$freed = array(), $own_ids = array()) {
+function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates, $from = 0, $alreadyUsed = array(), &$freed = array(), $own_ids = array(), $companionRows = array(), &$companionReplacements = array()) {
 	$kladde_id = (int)$kladde_id;
 	$replacements = array();
 	if ($kladde_id <= 0 || !$proposed || !$proposedDates) {
@@ -301,7 +308,7 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 	# read the staged rows first: a proposal another save took is free again only when every line carrying it
 	# moved to another year - a line that stays in its own year is still stored under that replacement
 	$rows = array();
-	$q = db_select("SELECT * FROM tmpkassekl WHERE kladde_id = '$kladde_id'", __FILE__ . " linje " . __LINE__);
+	$q = db_select("SELECT * FROM tmpkassekl WHERE kladde_id = '$kladde_id' ORDER BY lobenr", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$rows[] = $r;
 	}
@@ -440,6 +447,38 @@ function bilagReplaceForeignYearProposals($kladde_id, $proposed, $proposedDates,
 			$replacements[$lobenr] = array('from' => $bilag, 'to' => 0);   # refused with the voucher
 		} elseif ((int)$targets[$bilag] !== $bilag) {
 			$replacements[$lobenr] = array('from' => $bilag, 'to' => (int)$targets[$bilag]);
+		}
+	}
+	# SST-906 (review) a "<bilag>+N" row the save skips never moves, so the lines it already inserted would
+	# stay under the number the page proposed for the other year. They are lines of that voucher and take the
+	# series of the year the row is dated in - or go with it when that year has no number left.
+	$plusTargets = array();
+	foreach ($rows as $r) {
+		$lobenr = (int)$r['lobenr'];
+		if (!isset($companionRows[$lobenr]) || isset($replacements[$lobenr]) || (int)$r['id'] > 0
+			|| bilagStagedRowWillBeSaved($r)) {
+			continue;   # a line the save stores is the year pass's business
+		}
+		$bilag = (int)$r['bilag'];
+		if ($bilag <= 0 || !isset($proposed[$lobenr]) || (int)$proposed[$lobenr] !== $bilag) {
+			continue;   # a number the operator typed is the operator's
+		}
+		$lineDate = bilagForeignYearMove($r, $proposedDates, $activeBounds);
+		if ($lineDate === '') {
+			continue;   # the proposal's year is the year the row is dated in
+		}
+		$heldHere = $held;
+		unset($heldHere[$bilag]);
+		$target = bilagNextNumberForJournal($kladde_id, null, null, $lineDate, $own_ids);
+		if ((int)$from > 0 && $target <= 0) {
+			$target = (int)$from;
+		}
+		$target = bilagNextNumberSkipping($heldHere, array_merge($used, array_values($targets), $plusTargets), $target);
+		$plusTargets[] = (int)$target;
+		if ($target <= 0) {
+			$companionReplacements[$lobenr] = array('from' => $bilag, 'to' => 0);   # removed with the row
+		} elseif ($target !== $bilag) {
+			$companionReplacements[$lobenr] = array('from' => $bilag, 'to' => (int)$target);
 		}
 	}
 	return $replacements;

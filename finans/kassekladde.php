@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-03 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -241,6 +241,7 @@
 // 20261127 LOE SST-906 (review) A taken-proposal replacement is only kept out of the series while a line still stores under it, and its notice is suppressed exactly when the year pass freed it.
 // 20261130 LOE SST-906 (review) The "<bilag>+N" lines this save inserted take the number the row they belong to moves onto, and a refused row takes them with it instead of leaving them behind as a voucher of their own.
 //              The ids of those lines are handed to the allocators, so a save that has already inserted them reads the journal's and the year's series where they really stand.
+// 20261204 LOE SST-906 (review) A "<bilag>+N" row the save skips leaves its lines in the series of the year the row is dated in instead of the year the page proposed for it.
 // 20261130 CL/MMR SST-1039 The text link «Genveje til Kassekladden» stays next to the «?» icon (Morten).
 // 20261203 CL/MMR SD-706 The header row has a CSV link next to the printer, on open and posted journals alike.
 //                 It downloads every saved line of the journal (kassekladde_includes/journalCsv.php).
@@ -4893,11 +4894,12 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		# the other. The replacements made above are handed over, because their numbers are this save's already:
 		# the year's allocator must not pick one of them for a line of its own
 		$kk_aar_frigivet = array();
-		$kk_aar_erstat = bilagReplaceForeignYearProposals($kladde_id, $bilagForslag, $bilagForslagDato, $kk_bilag_fra, $bilagErstat, $kk_aar_frigivet, $kk_egne_linjer);
+		$kk_aar_comp = array();
+		$kk_aar_erstat = bilagReplaceForeignYearProposals($kladde_id, $bilagForslag, $bilagForslagDato, $kk_bilag_fra, $bilagErstat, $kk_aar_frigivet, $kk_egne_linjer, $GLOBALS['kk_plus_line_ids'], $kk_aar_comp);
 		# SST-906 (review) those lines belong to the row they were typed under, so they take the number it moves
 		# onto - and a refused row takes them with it, or they would stay behind as a voucher of their own
-		if ($kk_aar_erstat && !empty($GLOBALS['kk_plus_line_ids'])) {
-			foreach (bilagCompanionNumbers($GLOBALS['kk_plus_line_ids'], $kk_aar_erstat) as $kkPlusRow => $kkPlusSvar) {
+		if (($kk_aar_erstat || $kk_aar_comp) && !empty($GLOBALS['kk_plus_line_ids'])) {
+			foreach (bilagCompanionNumbers($GLOBALS['kk_plus_line_ids'], $kk_aar_erstat + $kk_aar_comp) as $kkPlusRow => $kkPlusSvar) {
 				$kkPlusIn = implode(',', $kkPlusSvar['ids']);
 				$kkPlusTo = (int)$kkPlusSvar['to'];
 				if ($kkPlusTo > 0) {
