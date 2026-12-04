@@ -28,6 +28,7 @@
 // 20261204 CL/MMR SST-913 Codex round 33: the request's db and id and the stored API key are read through ifset().
 // 20261204 CL/MMR SST-913 Codex round 34: the stored binding of a retry is read through ifset().
 // 20261204 CL/MMR SST-913 Codex round 45: the "No order id found" and "No Vibrant API key configured" answers read the request id through ifset(), so a request without an id gets JSON only.
+// 20261204 CL/MMR SST-913 Codex round 46: no link when the order date is in a closed VAT period (booking_invoice_preview()'s period_error), as invoicing would then be refused.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -73,6 +74,13 @@ $currencyError = (string)ifset($preview, 'currency_error', '');
 if ($currencyError !== '') {
     // the link charges Danish kroner, and an order in another currency would be paid but not invoiced
     echo json_encode(["error" => "No payment link: $currencyError", "id" => ifset($customerData, "id")]);
+    exit;
+}
+$periodError = (string)ifset($preview, 'period_error', '');
+if ($periodError !== '') {
+    // invoicing posts on the order date, and a closed VAT period would refuse it after the customer has paid
+    error_log("vibrantPaymentLink: booking $bookingId (order $orderId): $periodError; no payment link");
+    echo json_encode(["error" => "No payment link: $periodError, so the order could not be invoiced", "id" => ifset($customerData, "id")]);
     exit;
 }
 $amount = (int)ifset($preview, 'charge', 0);

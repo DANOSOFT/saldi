@@ -76,6 +76,7 @@
 // 20261204 CL/MMR SST-913 Codex round 33: booking_posting_check() reads a group's VAT account through ifset().
 // 20261204 CL/MMR SST-913 Codex round 34: booking_payment_decision(), booking_invoice_once() and update_booking_payment() read their rows through ifset(); the project map is read through ifset().
 // 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() decodes Vibrant's answer as an array and reads its status through ifset().
+// 20261204 CL/MMR SST-913 Codex round 46: booking_closed_period_error(); booking_invoice_preview() answers period_error when the order date is in a closed VAT period, so no link is made for an order bogfor() would refuse.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -477,6 +478,47 @@ function booking_header_matches_lines($orderId) {
 }
 }
 
+if (!function_exists('booking_closed_period_error')) {
+/**
+ * Whether the booking's invoice date lies in a closed VAT period. fakturer_ordre() in the booking APIs invoices on the order
+ * date (fakturadate = ordredate) and bogfor() (includes/ordrefunc.php) then refuses a date whose month is closed in
+ * moms_periode_luk (check_periode_luk(), includes/db_query.php), so such an order would be paid but not invoiced. The same
+ * rule as check_periode_luk(), read quietly (booking_query_quiet()), so the page can still answer JSON.
+ *
+ * @param string|null $invoiceDate  ordrer.ordredate of the booking's order (Y-m-d); empty: bogfor() checks nothing either.
+ * @return string|null  '' when the period is open or there is no period table; the reason when it is closed; null when it
+ *                      could not be read (logged).
+ */
+function booking_closed_period_error($invoiceDate) {
+	$invoiceDate = trim((string)$invoiceDate);
+	if ($invoiceDate === '') {
+		return '';
+	}
+	if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $invoiceDate)) {
+		error_log("booking_closed_period_error: unexpected order date '$invoiceDate'");
+		return null;
+	}
+	$q = booking_query_quiet("SELECT to_regclass('moms_periode_luk') IS NOT NULL AS present");
+	if (!$q) {
+		return null;
+	}
+	$table = db_fetch_array($q);
+	if (!in_array(ifset($table, 'present'), array(true, 't', 1, '1'), true)) {
+		return '';
+	}
+	$q = booking_query_quiet("SELECT kalender_aar, kalender_maaned FROM moms_periode_luk WHERE kalender_aar = EXTRACT(YEAR FROM CAST('$invoiceDate' AS DATE))"
+		. " AND kalender_maaned = EXTRACT(MONTH FROM CAST('$invoiceDate' AS DATE)) AND status = 'closed'");
+	if (!$q) {
+		return null;
+	}
+	$closed = db_fetch_array($q);
+	if (!$closed) {
+		return '';
+	}
+	return sprintf('the VAT period %02d-%s is closed for posting', (int)ifset($closed, 'kalender_maaned', 0), (string)ifset($closed, 'kalender_aar', ''));
+}
+}
+
 if (!function_exists('booking_invoice_preview')) {
 /**
  * What invoicing the booking's order would charge and how it would post, worked out before a payment link is made, on the
@@ -492,9 +534,11 @@ if (!function_exists('booking_invoice_preview')) {
  * @return array{
  *   charge: int,             The locked header's sum + moms in øre, what the link asks for.
  *   currency_error: string,  booking_currency_error() of the locked header: '' for DKK; when set, momsupdat() is not run.
+ *   period_error: string,    booking_closed_period_error() of the locked order date: '' when open; when set, momsupdat() is not run.
  *   amount: int|null,        The invoice amount in øre after momsupdat(), or null when currency_error is set.
  *   posting: string|null,    booking_posting_check(): "ok", "rounding", "unbalanced" or "failed"; null when currency_error is set.
- * }|null  null when the order cannot be locked or read, fakturer_ordre() would refuse it, or momsupdat() is not loaded or fails.
+ * }|null  null when the order cannot be locked or read (also its VAT period), fakturer_ordre() would refuse it, or momsupdat()
+ *          is not loaded or fails.
  */
 function booking_invoice_preview($orderId) {
 	global $webservice, $db_modify_fejl; // db_modify()'s mode and write-failure flag (includes/db_query.php)
@@ -530,7 +574,7 @@ function booking_invoice_preview($orderId) {
 			error_log("booking_invoice_preview: order $orderId would not be invoiced: $check");
 			return null;
 		}
-		$q = booking_query_quiet("SELECT sum, moms, valuta FROM ordrer WHERE id = $orderId");
+		$q = booking_query_quiet("SELECT sum, moms, valuta, ordredate FROM ordrer WHERE id = $orderId");
 		$stored = $q ? db_fetch_array($q) : false;
 		if (!$stored) {
 			return null;
@@ -538,7 +582,15 @@ function booking_invoice_preview($orderId) {
 		$charge = booking_payment_amount(ifset($stored, 'sum'), ifset($stored, 'moms'));
 		$currencyError = booking_currency_error(ifset($stored, 'valuta', ''));
 		if ($currencyError !== '') {
-			return array('charge' => $charge, 'currency_error' => $currencyError, 'amount' => null, 'posting' => null);
+			return array('charge' => $charge, 'currency_error' => $currencyError, 'period_error' => '', 'amount' => null, 'posting' => null);
+		}
+		// invoiced on the order date; a closed VAT period would refuse the posting after the customer has paid
+		$periodError = booking_closed_period_error(ifset($stored, 'ordredate'));
+		if ($periodError === null) {
+			return null;
+		}
+		if ($periodError !== '') {
+			return array('charge' => $charge, 'currency_error' => '', 'period_error' => $periodError, 'amount' => null, 'posting' => null);
 		}
 		$svar = momsupdat($orderId);
 		if ($svar != 'OK') {
@@ -578,6 +630,7 @@ function booking_invoice_preview($orderId) {
 		return array(
 			'charge' => $charge,
 			'currency_error' => '',
+			'period_error' => '',
 			'amount' => booking_payment_amount(ifset($r, 'sum'), ifset($r, 'moms')),
 			'posting' => $posting,
 		);

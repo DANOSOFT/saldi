@@ -27,6 +27,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR Codex round 30: a later line on the same account with another VAT account is not posted; the posting engine's dry run decides.
  * 20261204 CL/MMR Codex round 31: a project with a quote cannot be posted; an unreadable base currency makes the posting check fail.
  * 20261204 CL/MMR Codex round 32: a project with a backslash is posted as it is.
+ * 20261204 CL/MMR Codex round 46: an order dated in a closed VAT period gets period_error and no momsupdat(); open, no table, no date or an unreadable period.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -368,8 +369,50 @@ final class bookingPaymentAmount extends TestCase
         eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
               function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
         $preview = booking_invoice_preview(7);
-        $this->assertSame(['charge' => 15625, 'currency_error' => 'the order is in EUR, the payment in DKK', 'amount' => null, 'posting' => null], $preview);
+        $this->assertSame(['charge' => 15625, 'currency_error' => 'the order is in EUR, the payment in DKK', 'period_error' => '', 'amount' => null, 'posting' => null], $preview);
         $this->assertNotContains('momsupdat:7', $GLOBALS['__sql'], 'momsupdat() is not run for it');
+    }
+
+    public function testAnOrderDatedInAClosedVatPeriodGetsItsPeriodErrorAndNoMomsupdat(): void
+    {
+        // Codex round 46: fakturer_ordre() invoices on the order date and bogfor() refuses a closed VAT period
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25', 'valuta' => 'DKK', 'ordredate' => '2026-11-20']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+            "to_regclass('moms_periode_luk')" => [['present' => 't']],
+            'FROM moms_periode_luk' => [['kalender_aar' => '2026', 'kalender_maaned' => '11']],
+        ]);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        $preview = booking_invoice_preview(7);
+        $this->assertSame(['charge' => 15625, 'currency_error' => '', 'period_error' => 'the VAT period 11-2026 is closed for posting', 'amount' => null, 'posting' => null], $preview);
+        $this->assertNotContains('momsupdat:7', $GLOBALS['__sql'], 'momsupdat() is not run for it');
+        $this->assertContains("SELECT kalender_aar, kalender_maaned FROM moms_periode_luk WHERE kalender_aar = EXTRACT(YEAR FROM CAST('2026-11-20' AS DATE)) AND kalender_maaned = EXTRACT(MONTH FROM CAST('2026-11-20' AS DATE)) AND status = 'closed'", $GLOBALS['__sql']);
+    }
+
+    public function testAnOpenPeriodOrNoPeriodTableOrNoOrderDateIsNoPeriodError(): void
+    {
+        self::boot(["to_regclass('moms_periode_luk')" => [['present' => 't']]]);
+        $this->assertSame('', booking_closed_period_error('2026-11-20'), 'no closed row: open');
+        // no period table: nothing is closed, as in check_periode_luk(), and the table is not read
+        $GLOBALS['__rows'] = ["to_regclass('moms_periode_luk')" => [['present' => 'f']], 'FROM moms_periode_luk' => [['kalender_aar' => '2026', 'kalender_maaned' => '11']]];
+        $GLOBALS['__sql'] = [];
+        $this->assertSame('', booking_closed_period_error('2026-11-20'));
+        $this->assertSame(["SELECT to_regclass('moms_periode_luk') IS NOT NULL AS present"], $GLOBALS['__sql']);
+        $this->assertSame('', booking_closed_period_error(null), 'no order date: bogfor() checks nothing either');
+    }
+
+    public function testAPeriodThatCannotBeReadGivesNoPreview(): void
+    {
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25', 'valuta' => 'DKK', 'ordredate' => '2026-11-20']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+            "to_regclass('moms_periode_luk')" => [['present' => 't']],
+        ], ['FROM moms_periode_luk']);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        $this->assertNull(booking_invoice_preview(7));
+        $this->assertNull(booking_closed_period_error('20-11-2026'), 'a date in another form is not put into SQL');
     }
 
     public function testWithoutMomsupdatThereIsNoPreview(): void

@@ -31,6 +31,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR SST-913 Codex round 26: another session's row lock on the order stops the preview quietly before momsupdat().
  * 20261204 CL/MMR SST-913 Codex round 27: a VAT change another session commits while the preview waits for its lock is seen by the check.
  * 20261204 CL/MMR SST-913 Codex round 30: two VAT accounts on one sales account: the real posting dry run makes the preview unbalanced.
+ * 20261204 CL/MMR SST-913 Codex round 46: booking_invoice_preview() with a real moms_periode_luk: a closed month gives period_error and changes nothing; reopened, the preview works.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -310,7 +311,7 @@ final class bookingPaymentDbErrors extends TestCase
     private static function previewFixture(): void
     {
         $main = ifset($GLOBALS, 'connection');
-        pg_query($main, "ALTER TABLE ordrer ADD COLUMN art varchar(2), ADD COLUMN momssats numeric(15,3), ADD COLUMN sum numeric(15,3), ADD COLUMN moms numeric(15,3), ADD COLUMN valuta varchar(3)");
+        pg_query($main, "ALTER TABLE ordrer ADD COLUMN art varchar(2), ADD COLUMN momssats numeric(15,3), ADD COLUMN sum numeric(15,3), ADD COLUMN moms numeric(15,3), ADD COLUMN valuta varchar(3), ADD COLUMN ordredate date");
         pg_query($main, "UPDATE ordrer SET art = 'DO', momssats = 25, sum = 125, moms = 31.25, valuta = 'DKK' WHERE id = 7");
         pg_query($main, "CREATE TABLE ordrelinjer (id serial PRIMARY KEY, ordre_id integer, posnr integer, vare_id integer, bogf_konto integer, vat_account integer,"
             . " antal numeric(15,3), pris numeric(15,3), rabat numeric(15,3), rabatart varchar(10), procent numeric(15,3), momssats numeric(15,3),"
@@ -479,5 +480,23 @@ final class bookingPaymentDbErrors extends TestCase
         pg_query($main, "UPDATE ordrelinjer SET vat_account = NULL WHERE ordre_id = 7");
         [, $preview] = self::preview(7);
         $this->assertSame('ok', ifset($preview, 'posting'), 'one VAT account: posted together');
+    }
+
+    public function testAnOrderInAClosedVatPeriodGetsNoPreviewAmountUntilTheMonthIsReopened(): void
+    {
+        // Codex round 46 (SST-913): fakturer_ordre() invoices on the order date and bogfor() refuses a closed month
+        self::previewFixture();
+        $main = ifset($GLOBALS, 'connection');
+        pg_query($main, "UPDATE ordrer SET ordredate = '2026-11-20' WHERE id = 7");
+        pg_query($main, "CREATE TABLE moms_periode_luk (id serial PRIMARY KEY, kalender_aar integer, kalender_maaned integer, status varchar(10))");
+        pg_query($main, "INSERT INTO moms_periode_luk (kalender_aar, kalender_maaned, status) VALUES (2026, 10, 'closed'), (2026, 11, 'closed'), (2026, 12, 'open')");
+        [$out, $preview, $warnings] = self::preview(7);
+        $this->assertSame(['', []], [$out, $warnings]);
+        $this->assertSame(['the VAT period 11-2026 is closed for posting', null], [ifset($preview, 'period_error'), ifset($preview, 'amount')]);
+        $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main));
+        $this->assertSame(1, self::rows("SELECT count(*) FROM ordrer WHERE id = 7 AND sum = 125 AND moms = 31.25"), 'the stored header is kept');
+        pg_query($main, "UPDATE moms_periode_luk SET status = 'open' WHERE kalender_maaned = 11");
+        [$out, $preview, $warnings] = self::preview(7);
+        $this->assertSame(['', [], '', 7813], [$out, $warnings, ifset($preview, 'period_error'), ifset($preview, 'amount')]);
     }
 }
