@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/bogfor.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- kreditor/bogfor.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,6 +46,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261113 CDX/NTR Delegate supplier ledger posting to its dedicated module (SD-599).
 // 20261119 CDX/NTR Merge master while retaining supplier posting initialization and permission checks.
+// 20261204 MMR Sets are recalculated from their parts once per item, also when the item is on several lines and when
+//              the item is not marked as delvare (Havemøbelland: the price difference was added once per line).
 
 @session_start();
 $s_id=session_id();
@@ -175,6 +177,7 @@ if (!$row['levdate']){
 			}
 		}
 		$linjeantal=$x;
+		$setsUpdated = array();
 		for ($x=1; $x<=$linjeantal; $x++) {
 			$totQtyPos[$x]=0;
 			$totPricePos[$x]=0;
@@ -265,13 +268,14 @@ if (!$row['levdate']){
 							if ($ny_kostpris!=$gl_kostpris[$x] && $art=="KO") {
 								include_once("../lager/productsIncludes/updateProductPrice.php");
 								updateProductPrice($vare_id[$x],$ny_kostpris,$levdate);
-								if ($delvare[$x] == 'on') {
-									$costDiff = $ny_kostpris - $gl_kostpris[$x];
+								// 20261204 MMR Update the sets once per item, also when the item is on several lines
+								if (!isset($setsUpdated[$vare_id[$x]])) {
+									$setsUpdated[$vare_id[$x]] = true;
 									$query = db_select("select retail_price from varer where id='$vare_id[$x]'", __FILE__ . " linje " . __LINE__);
 									$row = db_fetch_array($query);
 									$retailDiff = $row['retail_price'] - $gl_retail_price[$x];
 									include_once('../lager/productCardIncludes/updateParentPrice.php');
-									updateParentPrice($vare_id[$x], $costDiff, $retailDiff);
+									updateParentPrice($vare_id[$x], 0, $retailDiff);
 								}
 							}
 						}	

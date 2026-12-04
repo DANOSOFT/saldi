@@ -4,7 +4,7 @@
 //                     \__ \/ _ \| |_| |) | | _ | |) |  <
 //                     |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/importer_varer.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- systemdata/importer_varer.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -75,6 +75,7 @@
 //                A line the number checks reject (kostpris, salgspris, montage, min_lager ...) is now listed too; numbers such as 123.0 and 1E+05 find their item again (itemImport.php).
 //                An existing item keeps its item number: the update no longer writes the sheet's spelling over it (since 20140201/20161015 abc renamed ABC and 123 renamed 000123); new items get the sheet's number as before.
 // 20261117 CL/LH Codex review 3: a number cell is checked before salgspris_incl_moms converts it, so a rejected price is listed; a last line "0" without a newline is read, and item number 0 can be created.
+// 20261204 MMR Sets follow their parts after an import: kostpris is recalculated from the parts and vejl. pris gets the change (Havemøbelland, sets kept old cost prices).
 @session_start();
 $s_id=session_id();
 ini_set('max_execution_time', 120);
@@ -619,6 +620,7 @@ if ($fp) {
 	$lokation=0;
 	$varenr="";
 	$salgspris_isset=$tier_price_isset=$retail_price_isset=$kostpris_isset=false;
+	$setPriceOld = array();
 	while (!feof($fp)) {
 		$skriv_linje=0;
 		$varenr=''; # 20261117 a line never inherits the item number, cells or new-item flag of the line before
@@ -807,6 +809,10 @@ if ($fp) {
 				if (($filterOption=='all_products')||($filterOption!='only_unknown_products')) {
 					$upd_antal++;
 					if ($upd) { # 20261117 nothing to set when only varenr and campaign columns are mapped
+						if (!isset($setPriceOld[$vare_id])) { # 20261204 prices before the import, so the sets can follow afterwards
+							$r0 = db_fetch_array(db_select("select kostpris, retail_price from varer where id='$vare_id'",__FILE__ . " linje " . __LINE__));
+							$setPriceOld[$vare_id] = array((float)$r0['kostpris'], (float)$r0['retail_price']);
+						}
 						$qtxt="update varer set $upd where id='$vare_id'";
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					}
@@ -928,6 +934,16 @@ if ($fp) {
 #xit;
 fclose($fp);
 #xit;
+# 20261204 Sets follow their parts: cost is recalculated, vejl. pris gets the change. A set whose own vejl. pris came from the file keeps it.
+if (!empty($setPriceOld)) {
+	include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+	$skipRetail = $retail_price_isset ? $setPriceOld : array();
+	foreach ($setPriceOld as $itemId => $old) {
+		$r0 = db_fetch_array(db_select("select kostpris, retail_price from varer where id='$itemId'",__FILE__ . " linje " . __LINE__));
+		$retailDiff = (float)$r0['retail_price'] - $old[1];
+		if ((float)$r0['kostpris'] != $old[0] || $retailDiff != 0) updateParentPrice($itemId, 0, $retailDiff, array(), $skipRetail);
+	}
+}
 transaktion('commit');
 print "</tbody></table>";
 print "</td></tr>";

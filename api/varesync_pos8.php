@@ -32,6 +32,7 @@
 // 2021-03-12 PHR filenames for products is now randomized to avoid same caches file to be fetched. 
 // 2022-02-09 PHR added kostpris; 
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
+// 20261204 MMR Sets the item is part of are recalculated when the sync changes its cost price.
 
 function varesync($valg) {
 	global $brugernavn,$db;
@@ -194,12 +195,17 @@ function varesync($valg) {
 		}
 		if ($vare_id[$y] && $varenr[$y]) {
 			if ($valg=='2') {
+				$r0 = db_fetch_array(db_select("select kostpris from varer where id = '$vare_id[$y]'",__FILE__ . " linje " . __LINE__));
 				$qtxt = "update varer set varenr='$varenr[$y]',beskrivelse='$beskrivelse[$y]',stregkode='$stregkode[$y]',salgspris='$salgspris[$y]',";
 #				if ($kostpris[$y]) 
 				$qtxt.= "kostpris='$kostpris[$y]',";
 				$qtxt.= "special_price='0' where id = '$vare_id[$y]'";
 #if ($brugernavn=='phr') echo __line__." $qtxt<br>";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+				if ((float)$kostpris[$y] != (float)$r0['kostpris']) { # 20261204 sets follow the new cost price
+					include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+					updateParentPrice($vare_id[$y], 0, 0);
+				}
 				if ($tilbud[$y]) {
 					$qtxt="update varer set special_price='$tilbud[$y]',special_from_date='2018-01-01',special_to_date='2099-12-31' where id = '$vare_id[$y]'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);

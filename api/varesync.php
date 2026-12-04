@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/varesync.php --- ver 5.1.0 --- 2026.11.05 ---
+// --- api/varesync.php --- ver 5.1.0 --- 2026.12.04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,7 @@
 // 2024-03-27 PHR Some improvemnets
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
 // 20261105 CL/SZ MB-119 $svSaldiId starts as an empty array, so 'Opdater fra shop' no longer dies in in_array() when shop_varer is empty.
+// 20261204 MMR Sets the item is part of are recalculated when the sync changes its cost price.
 // 20261105 CL/SZ MB-121 $variantVareId starts as an empty array, so a shop with no variant rows no longer dies in in_array() at the end of the run.
 // 20261105 CL/SZ MB-125 The $sProduct... arrays start empty, so 'Hent nye varer' and 'Opdater fra shop' no longer die in in_array() when varer is empty.
 // 20261105 CL/SZ MB-133 Initialize $stockVariant and $vt_id so a new variant no longer hits a fatal count() on null when the file has no qty column or variant_typer is empty.
@@ -272,6 +273,10 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 file_put_contents("../temp/$db/varesync.log","$qtxt\n",FILE_APPEND);
 #if ($brugernavn=='phr') echo __line__." $qtxt<br>";
 							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+							if ($kostpris[$y] > 0 && $kostpris[$y] != $sProductCost[$i]) { # 20261204 sets follow the new cost price
+								include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+								updateParentPrice($sProductId[$i], 0, 0);
+							}
 						}
 						if ($tilbud[$y]) {
 							$qtxt = "update varer set special_price='$tilbud[$y]',special_from_date='2018-01-01',";
