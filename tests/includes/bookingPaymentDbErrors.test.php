@@ -30,6 +30,7 @@ use PHPUnit\Framework\TestCase;
  * 20261203 CL/MMR SST-913 Codex round 25: a lock timeout on the item lines during the preview is answered without output; a later preview works.
  * 20261204 CL/MMR SST-913 Codex round 26: another session's row lock on the order stops the preview quietly before momsupdat().
  * 20261204 CL/MMR SST-913 Codex round 27: a VAT change another session commits while the preview waits for its lock is seen by the check.
+ * 20261204 CL/MMR SST-913 Codex round 28: tbl_exists() for an existing and a missing table, without warnings.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -459,5 +460,24 @@ final class bookingPaymentDbErrors extends TestCase
         $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main));
         $this->assertSame(2, self::rows("SELECT count(*) FROM ordrelinjer WHERE ordre_id = 7 AND momssats = 0"), 'the committed change is kept');
         $this->assertStringContainsString('order 7 would not be invoiced: Error in amount', (string)file_get_contents($this->work . '/php.log'));
+    }
+
+    public function testTableExistsAnswersForAnExistingAndAMissingTable(): void
+    {
+        // Codex round 28 (SST-913): tbl_exists() reads the PostgreSQL answer through ifset(); a missing table gives no warning
+        $warnings = [];
+        set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+            return true;
+        }, E_WARNING | E_NOTICE);
+        try {
+            ob_start();
+            $existing = tbl_exists('rentalperiod');
+            $missing = tbl_exists('no_such_table_' . bin2hex(random_bytes(4)));
+            $out = (string)ob_get_clean();
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertSame([1, 0, '', []], [$existing, $missing, $out, $warnings]);
     }
 }

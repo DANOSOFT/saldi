@@ -69,6 +69,7 @@
 // 20261203 CL/MMR SST-913 Codex round 25: booking_invoice_preview() catches output from the header-vs-lines check too, and rolls back only a transaction it opened.
 // 20261204 CL/MMR SST-913 Codex round 26: booking_invoice_preview() locks the order's row and lines quietly (FOR UPDATE) before momsupdat(), so momsupdat()'s reads cannot be blocked meanwhile.
 // 20261204 CL/MMR SST-913 Codex round 27: booking_invoice_preview() locks the order first, then runs the header-vs-lines check and reads the charge and currency on that locked order.
+// 20261204 CL/MMR SST-913 Codex round 28: booking_invoice_preview()'s @return is a multiline array shape with each field's description.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -466,11 +467,12 @@ if (!function_exists('booking_invoice_preview')) {
  * includes/ordrefunc.php.
  *
  * @param int $orderId  ordrer.id of the booking.
- * @return array{charge: int, currency_error: string, amount: int|null, posting: string|null}|null
- *         charge: the locked header's sum + moms in øre (what the link asks for); currency_error: booking_currency_error()
- *         of the locked header ('' for DKK; when set, amount and posting are null and momsupdat() is not run); amount: the
- *         invoice amount in øre after momsupdat(); posting: "ok", "rounding", "unbalanced" or "failed". null when the order
- *         cannot be locked or read, fakturer_ordre() would refuse it, or momsupdat() is not loaded or fails.
+ * @return array{
+ *   charge: int,             The locked header's sum + moms in øre, what the link asks for.
+ *   currency_error: string,  booking_currency_error() of the locked header: '' for DKK; when set, momsupdat() is not run.
+ *   amount: int|null,        The invoice amount in øre after momsupdat(), or null when currency_error is set.
+ *   posting: string|null,    booking_posting_check(): "ok", "rounding", "unbalanced" or "failed"; null when currency_error is set.
+ * }|null  null when the order cannot be locked or read, fakturer_ordre() would refuse it, or momsupdat() is not loaded or fails.
  */
 function booking_invoice_preview($orderId) {
 	global $webservice, $db_modify_fejl; // db_modify()'s mode and write-failure flag (includes/db_query.php)

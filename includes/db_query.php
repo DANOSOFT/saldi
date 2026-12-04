@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-12-03--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-04--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -92,6 +92,7 @@
 // 20261130 CDX/NTR Route the remaining legacy mysql helpers through MySQLi and preserve scalar field metadata.
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
 // 20261203 CL/MMR SST-913: tbl_exists() reads the PostgreSQL answer with ??, so a missing table gives no PHP warning.
+// 20261204 CL/MMR SST-913 Codex round 28: tbl_exists() reads the PostgreSQL answer through ifset(), loading std_func.php first when a caller has not.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -868,7 +869,9 @@ if (!function_exists('tbl_exists')) {
 		} else {
 			$qtxt="SELECT tablename FROM pg_tables where tablename='$table'";
 			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			(($r['tablename'] ?? ''))?$tbl_exists=1:$tbl_exists=0;
+			// ifset() (std_func.php), loaded here as db_select() loads std_func.php for alert(), for a caller that has not loaded it
+			if (!function_exists('ifset')) include_once(__DIR__ . '/std_func.php');
+			(ifset($r, 'tablename', ''))?$tbl_exists=1:$tbl_exists=0;
 		}
 		return($tbl_exists);
 	}

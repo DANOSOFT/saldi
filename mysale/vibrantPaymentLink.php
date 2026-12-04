@@ -24,6 +24,7 @@
 // 20261203 CL/MMR SST-913 Codex round 25: no link either when the posting check could not read the order (booking_posting_check() "failed").
 // 20261204 CL/MMR SST-913 Codex round 26: the booking, order and API key are read through booking_query_quiet(); a failed read or a missing order is answered in JSON, never with db_select()'s error page.
 // 20261204 CL/MMR SST-913 Codex round 27: the currency and the amount charged come from booking_invoice_preview()'s locked order, not from an earlier read.
+// 20261204 CL/MMR SST-913 Codex round 28: the refusal log names the charge and the invoice amount only when there is a preview, never a made-up 0.00.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -73,7 +74,12 @@ if ($currencyError !== '') {
 }
 $amount = (int)ifset($preview, 'charge', 0);
 if (!$preview || ifset($preview, 'amount') !== $amount) {
-    error_log("vibrantPaymentLink: booking $bookingId (order $orderId) could not be invoiced for " . number_format($amount / 100, 2, '.', '') . "; no payment link");
+    // booking_invoice_preview() logged why it gave no preview; with a preview, the charge and the invoice amount differ
+    if ($preview) {
+        error_log("vibrantPaymentLink: booking $bookingId (order $orderId) would be charged " . number_format($amount / 100, 2, '.', '') . " but invoiced for " . number_format((int)ifset($preview, 'amount', 0) / 100, 2, '.', '') . "; no payment link");
+    } else {
+        error_log("vibrantPaymentLink: booking $bookingId (order $orderId) has no invoice preview; no payment link");
+    }
     echo json_encode(["error" => "No payment link: the order could not be invoiced for the amount it shows, so it cannot be paid as it stands", "id" => ifset($customerData, "id")]);
     exit;
 }
