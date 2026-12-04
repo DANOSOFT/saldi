@@ -610,6 +610,30 @@ while($r=db_fetch_array($q)){
 }
 $enc = ($charset == 'UTF-8') ? 'UTF-8' : 'ISO-8859-1';
 $itemIndex = itemImportIndex($v_nr, $enc); # 20261117 the preview's resolver: exact item number first, other matches only when unique
+# 20261204 SST-1087 Lock the file's existing items and every set above them in one id order before anything is written,
+# the same order the item card and purchase invoice posting use, so an import and a save at the same moment wait for each other.
+include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+$varenrCol = -1;
+foreach ($feltnavn as $y => $fn) {
+	if (strtolower(trim((string) $fn)) == 'varenr') {
+		$varenrCol = $y;
+		break;
+	}
+}
+if ($varenrCol >= 0 && ($fpLock = fopen("$filnavn", "r"))) {
+	$lockIds = array();
+	while (($lockLine = fgets($fpLock)) !== false) {
+		if (!itemImportIsRow($lockLine)) continue;
+		$cells = opdel($splitter, itemImportLine($lockLine, $tegnset, $charset));
+		$cell = isset($cells[$varenrCol]) ? trim($cells[$varenrCol]) : '';
+		if (substr($cell, 0, 1) == '"' && substr($cell, -1) == '"') $cell = substr($cell, 1, strlen($cell) - 2);
+		if ($cell === '') continue;
+		$lockMatch = itemImportResolve($itemIndex, $cell, $enc);
+		if (!empty($lockMatch['id'])) $lockIds[(int) $lockMatch['id']] = (int) $lockMatch['id'];
+	}
+	fclose($fpLock);
+	if ($lockIds) lockSetsAbove(array_values($lockIds), true);
+}
 
 
 $fp=fopen("$filnavn","r");
