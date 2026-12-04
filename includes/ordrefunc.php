@@ -211,6 +211,7 @@
 //                 A ledger-only rounding goes to the øre account as before MB-80 (the currency account only when there is no usable øre account).
 // 20261204 CL/MMR MB-80 (Codex round 20): the open item's project list comes from the projects posted on the revenue and VAT rows, not from a second read of the lines.
 // 20261204 CL/MMR MB-80 (Codex round 21): the projects are read in the database's order again (no order by), so the open item's project list keeps its old form.
+// 20261204 CL/MMR MB-80 (Codex round 22): that order is only used for the open item's list; the posting and the VAT allocation use the same projects sorted, independent of the query plan.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2487,7 +2488,8 @@ function bogfor_indbetaling($id, $webservice) {
  *   difference: float,  Control debit minus credit in the base currency, rounded once to 2 decimals.
  *   sideDifference: float,  Control debit and credit each rounded to 2 decimals, then subtracted.
  *   rounding: float,    Posted debit minus credit in the base currency, 2 decimals.
- *   projects: array<int, string>,  The projects posted, 1-based.
+ *   projects: array<int, string>,  The projects posted, 1-based, sorted (byte order), so the posting does not depend on the query plan.
+ *   projectList: array<int, string>,  The same item-line projects in the order the database listed them, for the open item's list.
  *   postingLines: array,  salesPostingLoadGroups() for those projects; bogfor_nu() posts exactly these groups.
  *   vatAllocations: array<int, array<int, float>>|null,  salesPostingVatAllocations() for them, or null.
  *   lines: int,         Number of order lines posted (bogfor_nu() allows 2 øre per line in a foreign currency).
@@ -2513,17 +2515,23 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 		}
 		$tmp .= ")";
 	}
-	$p = 0;
-	$projekt = array();
-	# the projects in the order the database lists them, as bogfor_nu() read them before MB-80: the open item's project
-	# list is built from this order and must keep its old form, which payments are matched against (Codex round 21)
+	# One read of the item lines' projects. In the order the database lists them (no order by), as bogfor_nu() read
+	# them before MB-80, they give the open item's project list, which keeps its old form because payments are matched
+	# against it (Codex round 21). The posting itself (groups, VAT allocation and its øre tie-breaks) uses them sorted,
+	# so it does not depend on the query plan (Codex round 22).
+	$projectList = array();
 	$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		$p++;
-		$projekt[$p] = trim($r['projekt']);
+		$projectList[] = trim($r['projekt']);
 	}
-	$projektantal = ($p) ? $p : 1;
-	if (!$p) {
+	$sortedProjects = $projectList;
+	sort($sortedProjects, SORT_STRING);
+	$projekt = array();
+	foreach ($sortedProjects as $i => $project) {
+		$projekt[$i + 1] = $project;
+	}
+	$projektantal = count($projekt) ? count($projekt) : 1;
+	if (!count($projekt)) {
 		$projekt[1] = '';
 	}
 	$postingLines = salesPostingLoadGroups($tmp, $projekt, $projektantal);
@@ -2564,6 +2572,7 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 		'rounding' => afrund($posted, 2),
 		'lines' => $postingLines['lines'],
 		'projects' => $projekt,
+		'projectList' => $projectList,
 		'postingLines' => $postingLines,
 		'vatAllocations' => $vatAllocations,
 	);
@@ -3302,14 +3311,17 @@ function bogfor_nu($id, $kilde) {
 	# forkontrolPosteringsbalance()). Before, a line on an account already seen with another VAT account was dropped.
 	# The groups, projects and foreign-currency VAT (rounded to øre in the invoice currency before it is converted)
 	# are exactly those checked before the first row, POS included; the lines are not read again. The open item's
-	# project list comes from the same projects as the revenue and VAT rows (Codex round 20), escaped once, in the
-	# order and with the joining it had before MB-80 (Codex round 21).
+	# project list comes from the same read as the revenue and VAT rows (Codex round 20), escaped once, in the
+	# database's order and with the joining it had before MB-80 (Codex round 21); the rows use them sorted (round 22).
 	$postingLines = $postingControl['postingLines'];
 	$vatAllocations = $postingControl['vatAllocations'];
 	$projektantal = count($postingControl['projects']);
 	foreach ($postingControl['projects'] as $p => $project) {
 		$projekt[$p] = salesPostingSqlText($project); # MB-80 (CodeRabbit): a project code with an apostrophe
-		($projektliste) ? $projektliste .= "<br>" . $projekt[$p] : $projektliste = $projekt[$p];
+	}
+	foreach ($postingControl['projectList'] as $project) {
+		$project = salesPostingSqlText($project);
+		($projektliste) ? $projektliste .= "<br>" . $project : $projektliste = $project;
 	}
 	if ($projektliste && $openpost) {
 		db_modify("update openpost set projekt='$projektliste' where id='$openpost_id'", __FILE__ . " linje " . __LINE__);
