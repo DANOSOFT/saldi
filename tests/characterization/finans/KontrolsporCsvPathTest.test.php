@@ -153,6 +153,10 @@ final class KontrolsporCsvPathTest extends TestCase
         self::assertStringContainsString('$kladdenumre, $cookieProjektnumre, $beskrivelse, $linjeantal) = array_pad(', $code);
         // a projektnumre in the address still wins over the saved search
         self::assertStringContainsString("if (!isset(\$_GET['projektnumre'])) \$projektnumre = \$cookieProjektnumre;", $code);
+        // and the CSV button carries an address value along, encoded and HTML escaped
+        self::assertStringContainsString("if (isset(\$_GET['projektnumre'])) \$csvHref.= \"&projektnumre=\" . urlencode((string)\$projektnumre);", $code);
+        self::assertStringContainsString('$csvHref = htmlspecialchars($csvHref, ENT_QUOTES);', $code);
+        self::assertSame(2, substr_count($code, '<a href=\\"$csvHref\\" title='));
     }
 
     public function testRetTransaktionSavesWithTheCallerArgumentAndEscaping(): void

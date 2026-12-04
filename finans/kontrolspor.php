@@ -43,7 +43,7 @@
 //                 The search cookie stores and restores $projektnumre (it said $projeknumre), so a Projekt search also limits the CSV export.
 //                 A Projekt value of 0 (the old empty placeholder) is shown as an empty search field.
 //                 A Projekt search alone still shows the fiscal year by default, as before.
-//                 A projektnumre value in the address still wins over the saved search.
+//                 A projektnumre value in the address still wins over the saved search, and the CSV button carries it along.
 //                 The CSV export makes the company's temp folder again if it is missing and checks the file can be written.
 //                 If not, it shows a message instead of the link and never writes to the shared temp folder.
 //                 The folder and file use the shared runtime-file helpers (sharedDirectory, sharedFileOpen), and every write is checked in full.
@@ -138,6 +138,10 @@ if ($submit=$_POST['submit']){
 }
 // 0 was the empty Projekt placeholder in older cookies and when the form has no Projekt field: show it as empty
 if ((string)$projektnumre === '0') $projektnumre = '';
+// The CSV button repeats a Projekt value given in the address, so the file matches the list on screen
+$csvHref = "kontrolspor.php?csv=1&valg=$valg";
+if (isset($_GET['projektnumre'])) $csvHref.= "&projektnumre=" . urlencode((string)$projektnumre);
+$csvHref = htmlspecialchars($csvHref, ENT_QUOTES);
 ob_end_flush();  //Sender det "bufferede" output afsted... 
 
 // Without other search fields the report shows the fiscal year. A Projekt search alone keeps that period, as it always has
@@ -210,7 +214,7 @@ if ($menu=='T') {
 
 	print "<td width=80% align='center' style='$topStyle'>".findtekst(905,$sprog_id)."</td>";
 
-	print "<td width=10%><a href=kontrolspor.php?csv=1&valg=$valg $hreftext' title=\"".findtekst(505,$sprog_id)."\">
+	print "<td width=10%><a href=\"$csvHref\" title=\"".findtekst(505,$sprog_id)."\">
 		   <button style='$buttonStyle; width:100%' onMouseOver=\"this.style.cursor='pointer'\">
 			CSV</button></a></td>";
 
@@ -226,7 +230,7 @@ if ($menu=='T') {
 	if ($popup) print "<a href=../includes/luk.php accesskey=L>".findtekst(30,$sprog_id)."</a></td>";
 	else print "<a href=rapport.php accesskey=L>".findtekst(30,$sprog_id)."</a></td>";
 	print "<td width=80% $top_bund>".findtekst(905,$sprog_id)."</td>";
-	print "<td width=10% $top_bund><a href=kontrolspor.php?csv=1&valg=$valg $hreftext' title=\"".findtekst(505,$sprog_id)."\">CSV</a></td>";
+	print "<td width=10% $top_bund><a href=\"$csvHref\" title=\"".findtekst(505,$sprog_id)."\">CSV</a></td>";
 	print "</tr>\n";
 	print "</tbody></table></td></tr>";
 	print "<tr style='height: 10px;'><td>";
