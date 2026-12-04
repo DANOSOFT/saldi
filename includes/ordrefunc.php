@@ -192,6 +192,7 @@
 // 20261204 CL/MMR SST-913 Codex round 36: the conditions SST-913 gave braces in opret_ordrelinje() read the text and VAT group boxes through ifset().
 // 20261204 CL/MMR SST-913 Codex round 37: the five branches SST-913 braced reuse the value they test (ifset()); the existing-line lookup in opret_ordrelinje() has its own variable, so a line that takes neither branch (a VAT-free booking) no longer reads an undefined $tmp.
 // 20261204 CL/MMR SST-913 Codex round 38: the existing-line lookup casts its numbers and escapes the add-on list and the barcode once; the new line's insert escapes them the same way.
+// 20261204 CL/MMR SST-913 Codex round 41: bogfor_nu() includes genberegn.php, forfaldsdag.php and stdFunc/findAccountVat.php through __DIR__.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2560,8 +2561,8 @@ function pos_lines_amount(int $ordreId): float {
  */
 function bogfor_nu($id, $kilde) {
 
-	include("../includes/genberegn.php");
-	include("../includes/forfaldsdag.php");
+	include(__DIR__ . "/genberegn.php");
+	include(__DIR__ . "/forfaldsdag.php");
 	global $baseCurrency;
 	global $brugernavn; // the logged-in user for the error mails; not set on the login-free booking pages
 	global $db, $db_skriv_id;
@@ -3222,7 +3223,7 @@ function bogfor_nu($id, $kilde) {
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					if ($linjemoms[$y]) {
 						if (!$vat_account[$y]) {
-							include_once('../includes/stdFunc/findAccountVat.php');
+							include_once(__DIR__ . '/stdFunc/findAccountVat.php');
 							$vat_account[$y] = findAccountVat($bogf_konto[$y]);
 						}
 						if (!$vat_account[$y]) {
