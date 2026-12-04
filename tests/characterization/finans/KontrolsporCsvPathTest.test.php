@@ -21,6 +21,7 @@ use PHPUnit\Framework\TestCase;
 //                  A double quote or semicolon in a CSV field round-trips through $csvField.
 //                  The Projekt search survives into the CSV request, and ret_transaktion.php saves a project.
 //                  ret_transaktion.php compares grupper.kodenr only with a project number; an old 0 shows as an empty search.
+//                  The project number guard covers the whole integer range (up to 2147483647).
 
 final class KontrolsporCsvPathTest extends TestCase
 {
@@ -162,7 +163,7 @@ final class KontrolsporCsvPathTest extends TestCase
         $code = self::codeOf('includes/ret_transaktion.php');
         self::assertStringNotContainsString("kodenr = '\".addslashes(\$feltvaerdi)", $code);
         self::assertStringNotContainsString("kodenr != '\".addslashes(\$feltvaerdi)", $code);
-        self::assertStringContainsString("\$projektnr = (ctype_digit(trim(\$feltvaerdi)) && strlen(trim(\$feltvaerdi)) <= 9) ? (int)trim(\$feltvaerdi) : null;", $code);
+        self::assertStringContainsString("if (strlen(\$cifre) <= 10 && (int)\$cifre <= 2147483647) \$projektnr = (int)\$cifre;", $code);
         self::assertStringContainsString("kodenr = '\$projektnr'", $code);
         self::assertStringContainsString("if (\$projektnr !== null) \$qtxt.= \" and kodenr != '\$projektnr'\";", $code);
     }
@@ -174,5 +175,33 @@ final class KontrolsporCsvPathTest extends TestCase
         // after the cookie is read, before the search is used
         self::assertGreaterThan(strpos($code, 'array_pad(explode(";", $_COOKIE[\'saldi_kontrolspor\'])'), strpos($code, "if ((string)\$projektnumre === '0')"));
         self::assertLessThan(strpos($code, '$next=udskriv('), strpos($code, "if ((string)\$projektnumre === '0')"));
+    }
+
+    /** The project number guard from ret_transaktion.php, run on one value. */
+    private static function projektnrOf(string $feltvaerdi): ?int
+    {
+        $code = self::codeOf('includes/ret_transaktion.php');
+        $start = strpos($code, '$projektnr = null;');
+        self::assertNotFalse($start, 'the project number guard exists');
+        $end = strpos($code, '$beskrivelse = \'\';', $start);
+        self::assertNotFalse($end, 'the guard ends before the description lookup');
+        $projektnr = 'unset';
+        eval(substr($code, $start, $end - $start));
+        return $projektnr;
+    }
+
+    public function testEveryProjectNumberInTheIntegerRangeIsAProjectNumber(): void
+    {
+        self::assertSame(100, self::projektnrOf('100'));
+        self::assertSame(2147483647, self::projektnrOf('2147483647'));
+        self::assertSame(7, self::projektnrOf(' 007 '));
+        self::assertSame(2147483647, self::projektnrOf('000000002147483647'));
+        self::assertSame(0, self::projektnrOf('0'));
+        self::assertNull(self::projektnrOf('2147483648'));
+        self::assertNull(self::projektnrOf('99999999999999999999'));
+        self::assertNull(self::projektnrOf(''));
+        self::assertNull(self::projektnrOf('Bygø<b>"x'));
+        self::assertNull(self::projektnrOf('-5'));
+        self::assertNull(self::projektnrOf('1.5'));
     }
 }

@@ -66,7 +66,12 @@ if ($id && $ny_feltvaerdi && $ny_feltvaerdi!=$feltvaerdi) {
 // grupper.kodenr is an integer column: compare only a value that is a project number, so an empty or text value
 // (a posting without a project, or one no PRJ group matches) opens the editor without a query error
 $feltvaerdi = (string)$feltvaerdi;
-$projektnr = (ctype_digit(trim($feltvaerdi)) && strlen(trim($feltvaerdi)) <= 9) ? (int)trim($feltvaerdi) : null;
+$projektnr = null;
+if (ctype_digit(trim($feltvaerdi))) {
+	$cifre = ltrim(trim($feltvaerdi), '0');
+	// within the integer column's range (up to 2147483647); leading zeros do not count
+	if (strlen($cifre) <= 10 && (int)$cifre <= 2147483647) $projektnr = (int)$cifre;
+}
 $beskrivelse = '';
 if ($projektnr !== null) {
 	$r=db_fetch_array(db_select("select beskrivelse from grupper where art = 'PRJ' and kodenr = '$projektnr'",__FILE__ . " linje " . __LINE__));
