@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Codex round 32: no @ suppression; the mock's readiness is checked with curl and a failed start fails with its output.
  * 20261202 CL/MMR Codex round 34: the column limits: a 100-byte id and a 500-byte link are bound, one byte more gives no link.
  * 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() answers the status string, or null for anything else, without output.
+ * 20261204 CL/MMR SST-913 Codex round 45: both payment-link pages read the posted fields only through ifset() or ??.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -221,5 +222,16 @@ PHP);
         $this->assertSame('', ob_get_clean(), 'nothing printed');
         $this->assertSame($expected, $state);
         $this->assertSame([['GET', '/pos/v1/payment_intents/pi_1', $key]], $this->requests(), 'one request, no retry');
+    }
+
+    public function testThePaymentLinkPagesReadThePostedFieldsSafely(): void
+    {
+        // SST-913 Codex round 45: a request without "id" got a PHP warning in front of the JSON answer from a direct
+        // $customerData["id"] read; every posted field must be read through ifset() (or ??), so the answer stays JSON only
+        foreach (['mysale', 'remoteBooking'] as $page) {
+            $source = (string)file_get_contents(__DIR__ . "/../../$page/vibrantPaymentLink.php");
+            $this->assertStringContainsString('json_decode(file_get_contents("php://input"), true)', $source, $page);
+            $this->assertSame(0, preg_match('/\$customerData\s*\[/', $source), "$page reads a posted field directly");
+        }
     }
 }

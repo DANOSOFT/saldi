@@ -27,6 +27,7 @@
 // 20261204 CL/MMR SST-913 Codex round 28: the refusal log names the charge and the invoice amount only when there is a preview, never a made-up 0.00.
 // 20261204 CL/MMR SST-913 Codex round 33: the request's db and id and the stored API key are read through ifset().
 // 20261204 CL/MMR SST-913 Codex round 34: the stored binding of a retry is read through ifset().
+// 20261204 CL/MMR SST-913 Codex round 45: the "No order id found" and "No Vibrant API key configured" answers read the request id through ifset(), so a request without an id gets JSON only.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -55,7 +56,7 @@ $res = db_fetch_array($query);
 $orderId = $res ? (int)$res["order_id"] : 0;
 
 if($orderId == null || $orderId == 0) {
-    echo json_encode(["error" => "No order id found", "id" => $customerData["id"]]);
+    echo json_encode(["error" => "No order id found", "id" => ifset($customerData, "id")]);
     exit;
 }
 if ((string)ifset($res, "payment_id", '') !== '' && (string)ifset($res, "payment_url", '') !== '') {
@@ -109,7 +110,7 @@ if (!$query) {
 $res = db_fetch_array($query);
 $apiKey = (string)ifset($res, "apikey", '');
 if ($apiKey === '') {
-    echo json_encode(["error" => "No Vibrant API key configured", "id" => $customerData["id"]]);
+    echo json_encode(["error" => "No Vibrant API key configured", "id" => ifset($customerData, "id")]);
     exit;
 }
 
