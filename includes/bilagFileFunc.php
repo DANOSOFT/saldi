@@ -28,6 +28,7 @@
 //                 A rename that would land on another file's .desc is left out (bilagPoolDescTaken()), so Slet never takes that .desc along.
 //                 The same check guards the conversion's new name, and the page reloads only when the shown file's name has changed.
 //                 bilagPostedFields() reads the page's posted pool and voucher fields in one place.
+//                 bilagFileInFolder() never takes a link, so Slet and the other steps act on the named entry only.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -52,20 +53,22 @@ function bilagFileName($name) {
 /**
  * The full path of a file that lies directly in the given folder.
  *
- * The path is resolved, so a link in the folder that points elsewhere does not count as being in it.
+ * A link is never taken, also not one that points at another file in the same folder, so a copy, rename or delete
+ * always acts on the entry the name names.
  *
  * @param string $folder The folder, e.g. "../documents/<db>/pulje".
  * @param mixed $name The file's name.
- * @return string The resolved path, or '' when the name is refused, the folder or file is missing, the entry is
- *                not a regular file, or it resolves outside the folder.
+ * @return string The resolved path, or '' when the name is refused, the folder or file is missing, or the entry is a
+ *                link or not a regular file.
  */
 function bilagFileInFolder($folder, $name) {
 	$name = bilagFileName($name);
 	if ($name === '') return '';
 	$dir = realpath((string) $folder);
 	if ($dir === false || !is_dir($dir)) return '';
+	if (is_link($dir . '/' . $name)) return '';
 	$path = realpath($dir . '/' . $name);
-	if ($path === false || !is_file($path) || dirname($path) !== $dir) return '';
+	if ($path === false || !is_file($path) || dirname($path) !== $dir || basename($path) !== $name) return '';
 	return $path;
 }
 

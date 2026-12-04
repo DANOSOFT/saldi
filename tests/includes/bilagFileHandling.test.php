@@ -670,6 +670,21 @@ namespace {
 			$this->assertSame('', bilagFileInFolder('../documents/mangler/pulje', 'a.pdf'));
 		}
 
+		/** Two pool names for one file (a link to another voucher in the pool): Slet of the link removes nothing. */
+		public function testSletNeverFollowsALinkInThePool(): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4 first');
+			file_put_contents($this->pool('faktura_1.desc'), "bilag: 4\n");
+			symlink($this->pool('faktura_1.pdf'), $this->pool('genvej.pdf'));
+			$_POST = array('unlink' => 'Slet', 'puljefil' => 'genvej.pdf', 'csrf_token' => 'synthetic-token');
+			$this->browse('genvej.pdf');
+			$this->assertSame('%PDF-1.4 first', file_get_contents($this->pool('faktura_1.pdf')));
+			$this->assertFileExists($this->pool('faktura_1.desc'));
+			$this->assertTrue(is_link($this->pool('genvej.pdf')));
+			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', 'genvej.pdf'));
+			$this->assertNoShell();
+		}
+
 		public function testBilagRunProgramPassesArgumentsUnchanged(): void
 		{
 			$this->assertTrue(function_exists('bilagRunProgram'), 'includes/bilagFileFunc.php defines bilagRunProgram()');

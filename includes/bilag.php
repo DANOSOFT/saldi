@@ -45,6 +45,7 @@
 //                 Gennemse picks, renames, converts and copies the pool file as before, but in named handlers before the page is drawn (bilagPoolRenameSpaces(), bilagPoolSelect(), bilagPoolPrepare(), bilagPoolTempCopy()).
 //                 The posted pool and voucher fields are read once at the top ($posted) and passed to upload_bilag() and gennemse(); upload_bilag()'s journal update casts or escapes every value.
 //                 A new journal line from the pool gets intval() of the voucher number, so an empty or missing one is 0 as before.
+//                 The remaining if_isset() key lookups in gennemse() ($r['faktura']) and in the request block ($_GET/$_POST) use ifset().
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -66,19 +67,19 @@ $filnavn = NULL;
 
 if(($_GET)||($_POST)) {
 
-	$funktion=if_isset($_GET['funktion']);
+	$funktion=ifset($_GET, 'funktion');
 	if (isset($_GET['kilde_id'])) {
 		$kilde_id = (int) $_GET['kilde_id'];
-		$kilde    = if_isset($_GET['kilde']);
-		$bilag_id = (int) if_isset($_GET['bilag_id']);
-		$bilag    = if_isset($_GET['bilag']);
-		$fokus    = if_isset($_GET['fokus']);
-		$ny       = if_isset($_GET['ny']);
-		$vis      = if_isset($_GET['vis']);
-		$filnavn  = basename((string) if_isset($_GET['filnavn']));
+		$kilde    = ifset($_GET, 'kilde');
+		$bilag_id = (int) ifset($_GET, 'bilag_id');
+		$bilag    = ifset($_GET, 'bilag');
+		$fokus    = ifset($_GET, 'fokus');
+		$ny       = ifset($_GET, 'ny');
+		$vis      = ifset($_GET, 'vis');
+		$filnavn  = basename((string) ifset($_GET, 'filnavn'));
 	} 
 	if (isset($_POST['kilde_id']) && $_POST['kilde_id']) {
-		$submit      = if_isset($_POST['submit']);
+		$submit      = ifset($_POST, 'submit');
 		$kilde_id    = (int) $_POST['kilde_id'];
 		$kilde       = $_POST['kilde'];
 		$bilag_id    = (int) $_POST['bilag_id'];
@@ -497,7 +498,7 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 		$beskrivelse=$r['beskrivelse'];
 		$debet=$r['d_type'].$r['debet'];
 		$kredit=$r['k_type'].$r['kredit'];
-		$fakturanr = if_isset($r['faktura']);
+		$fakturanr = ifset($r, 'faktura');
 		$sum=dkdecimal($r['amount']);
 		$qtxt = "select bogfort from kladdeliste where id='$r[kladde_id]'";
 		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
