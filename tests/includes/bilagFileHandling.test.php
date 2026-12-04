@@ -379,6 +379,7 @@ namespace {
 
 		public function testTheHelpersRunNoShell(): void
 		{
+			$this->assertFileExists(__DIR__ . '/../../includes/bilagFileFunc.php');
 			$source = (string) file_get_contents(__DIR__ . '/../../includes/bilagFileFunc.php');
 			foreach (array('system(', 'exec(', 'shell_exec(', 'passthru(', 'popen(', '`') as $call) {
 				$this->assertStringNotContainsString($call, preg_replace('/^\s*(\/\/|\*|\/\*).*$/m', '', $source), $call);
