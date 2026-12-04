@@ -42,6 +42,9 @@ if (!function_exists('updateParentPrice')) {
 	{
 		$id = (int) $id;
 		if (!$id || in_array($id, $path)) return;
+		// The first call opens a transaction when the caller has none, so the set locks below last until the sets are written
+		$ownTransaction = !$path && setPriceNeedsTransaction();
+		if ($ownTransaction) transaktion('begin');
 		$path[] = $id;
 		$parents = array();
 		$q = db_select("select indgaar_i, antal from styklister where vare_id = '$id'", __FILE__ . " linje " . __LINE__);
@@ -62,6 +65,27 @@ if (!function_exists('updateParentPrice')) {
 			}
 			updateParentPrice($parentId, 0, $retailAmount, $path, $skipRetail);
 		}
+		if ($ownTransaction) transaktion('commit');
+	}
+}
+
+if (!function_exists('setPriceNeedsTransaction')) {
+	/**
+	 * True when the database connection is outside a transaction (PostgreSQL, MariaDB).
+	 * The item card's variant stock save commits early, so a caller can be outside one.
+	 * MySQL cannot tell; there the caller's state is kept.
+	 *
+	 * @return bool
+	 */
+	function setPriceNeedsTransaction()
+	{
+		global $db_type, $connection;
+		if ($db_type == 'mysql' || $db_type == 'mysqli') {
+			if (stripos((string) mysqli_get_server_info($connection), 'mariadb') === false) return false;
+			$row = db_fetch_array(db_select("select @@in_transaction as in_trx", __FILE__ . " linje " . __LINE__));
+			return $row && (string) $row['in_trx'] === '0';
+		}
+		return function_exists('pg_transaction_status') && pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE;
 	}
 }
 
@@ -74,10 +98,15 @@ if (!function_exists('recalcSetCost')) {
 	function recalcSetCost($setId)
 	{
 		$setId = (int) $setId;
-		$qtxt = "update varer set kostpris = (select round(coalesce(sum(v.kostpris * s.antal), 0), 3) ";
-		$qtxt .= "from styklister s join varer v on v.id = s.vare_id where s.indgaar_i = '$setId') ";
-		$qtxt .= "where id = '$setId' and samlevare = 'on'";
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		// Lock the set first; the sum is read in a new statement after the lock, so it includes parts saved by
+		// someone who held the lock before us. Three statements, so it also works on MySQL/MariaDB.
+		$r = db_fetch_array(db_select("select id from varer where id = '$setId' and samlevare = 'on' for update", __FILE__ . " linje " . __LINE__));
+		if (!$r) return;
+		$qtxt = "select coalesce(sum(v.kostpris * s.antal), 0) as cost from styklister s ";
+		$qtxt .= "join varer v on v.id = s.vare_id where s.indgaar_i = '$setId'";
+		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+		$cost = sprintf('%.3F', round((float) $r['cost'], 3));
+		db_modify("update varer set kostpris = '$cost' where id = '$setId'", __FILE__ . " linje " . __LINE__);
 	}
 }
 ?>
