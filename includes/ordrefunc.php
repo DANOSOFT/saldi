@@ -207,12 +207,12 @@
 // 20261203 CL/MMR MB-80 (review): a POS sale or day-end batch posts the groups checked before its first row (no second read of its lines).
 //                 Project codes are escaped in the ledger and open-item inserts.
 //                 A foreign-currency invoice gets its VAT allocated at any rate, from ordrer.moms also when the header VAT rate is 0.
-//                 Every VAT account must exist in this year's kontoplan before writing.
+//                 A VAT account stored on a line must exist in this year's kontoplan before writing.
 //                 A ledger-only rounding goes to the øre account as before MB-80 (the currency account only when there is no usable øre account).
 // 20261204 CL/MMR MB-80 (Codex round 20): the open item's project list comes from the projects posted on the revenue and VAT rows, not from a second read of the lines.
-// 20261204 CL/MMR MB-80 (Codex round 21): the projects are read in the database's order again (no order by), so the open item's project list keeps its old form.
-// 20261204 CL/MMR MB-80 (Codex round 22): that order is only used for the open item's list; the posting and the VAT allocation use the same projects sorted, independent of the query plan.
-// 20261204 CL/MMR MB-80 (Codex round 23): forkontrolSortProjects() sorts them as the database sorts the project column (its collation), not by bytes.
+// 20261204 CL/MMR MB-80 (Codex round 21): the projects are read with the query and order used before MB-80 (no order by), so the open item's project list keeps its old form.
+// 20261204 CL/MMR MB-80 (Codex round 22): the VAT allocation breaks øre ties by revenue account, VAT account and project code, not by the order the projects were read.
+// 20261204 CL/MMR MB-80 (Codex round 17): a VAT account found from the revenue account's VAT code is used as before (findAccountVat() unchanged), not checked in kontoplan.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2469,41 +2469,6 @@ function bogfor_indbetaling($id, $webservice) {
 	transaktion("commit");
 	return ('OK');
 }
-/**
- * Sorts project codes as the database sorts ordrelinjer.projekt (its collation; byte order breaks ties between codes
- * the collation finds equal), so the posting order does not depend on the query plan. Only the given codes are sorted
- * (a query on literals, no table read), so they stay the ones read before writing.
- *
- * @param array<int, string> $projects Project codes, as read.
- * @return array<int, string> The same codes sorted, 0-based.
- */
-function forkontrolSortProjects(array $projects)
-{
-	global $db_type;
-
-	$projects = array_values($projects);
-	if (count($projects) < 2) {
-		return $projects;
-	}
-	$collation = '';
-	if ($db_type != 'mysql' && $db_type != 'mysqli') {
-		# PostgreSQL: the column's own collation when it has one (else the database default, as the literal has)
-		$qtxt = "select collation_name from information_schema.columns where table_schema = current_schema() ";
-		$qtxt .= "and table_name = 'ordrelinjer' and column_name = 'projekt'";
-		$collation = trim((string)ifset(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)), 'collation_name', ''));
-	}
-	$sorted = array();
-	$q = db_select(salesPostingProjectOrderSql($projects, $db_type, $collation), __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) {
-		$sorted[] = $projects[(int)$r['pos']];
-	}
-	if (count($sorted) != count($projects)) {
-		# the query failed: keep a fixed order rather than the database's listing order
-		$sorted = $projects;
-		sort($sorted, SORT_STRING);
-	}
-	return $sorted;
-}
 ######################################################################################################################################
 /**
  * Pre-flight for bogfor_nu(): predicts the difference between the debtor posting and the revenue and VAT
@@ -2524,8 +2489,8 @@ function forkontrolSortProjects(array $projects)
  *   difference: float,  Control debit minus credit in the base currency, rounded once to 2 decimals.
  *   sideDifference: float,  Control debit and credit each rounded to 2 decimals, then subtracted.
  *   rounding: float,    Posted debit minus credit in the base currency, 2 decimals.
- *   projects: array<int, string>,  The projects posted, 1-based, sorted as the database sorts ordrelinjer.projekt (forkontrolSortProjects()).
- *   projectList: array<int, string>,  The same item-line projects in the order the database listed them, for the open item's list.
+ *   projects: array<int, string>,  The projects posted, 1-based, in the order the database listed them (as before MB-80).
+ *   projectList: array<int, string>,  The item lines' projects (none when no item line), for the open item's list.
  *   postingLines: array,  salesPostingLoadGroups() for those projects; bogfor_nu() posts exactly these groups.
  *   vatAllocations: array<int, array<int, float>>|null,  salesPostingVatAllocations() for them, or null.
  *   lines: int,         Number of order lines posted (bogfor_nu() allows 2 øre per line in a foreign currency).
@@ -2551,22 +2516,20 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 		}
 		$tmp .= ")";
 	}
-	# One read of the item lines' projects. In the order the database lists them (no order by), as bogfor_nu() read
-	# them before MB-80, they give the open item's project list, which keeps its old form because payments are matched
-	# against it (Codex round 21). The posting itself (groups, VAT allocation and its øre tie-breaks) uses them sorted
-	# as the database sorts the project column, so it does not depend on the query plan (Codex rounds 22 and 23).
+	# One read of the item lines' projects, with the query and order bogfor_nu() used before MB-80 (no order by; the
+	# coalesce stands for its NULL→'' update, which comes later). The open item's project list and the posting both use
+	# this read, so they agree (Codex rounds 20-21) and the list keeps its old form, which payments are matched against.
+	$p = 0;
+	$projekt = array();
 	$projectList = array();
 	$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		$projectList[] = trim($r['projekt']);
+		$p++;
+		$projekt[$p] = trim($r['projekt']);
+		$projectList[] = $projekt[$p];
 	}
-	$sortedProjects = forkontrolSortProjects($projectList);
-	$projekt = array();
-	foreach ($sortedProjects as $i => $project) {
-		$projekt[$i + 1] = $project;
-	}
-	$projektantal = count($projekt) ? count($projekt) : 1;
-	if (!count($projekt)) {
+	$projektantal = ($p) ? $p : 1;
+	if (!$p) {
 		$projekt[1] = '';
 	}
 	$postingLines = salesPostingLoadGroups($tmp, $projekt, $projektantal);
@@ -2576,7 +2539,7 @@ function forkontrolPosteringsdifference($id, $headerTotal, $valutakurs, $headerV
 		$vatAllocations = salesPostingVatAllocations($postingLines['groups'][1], $headerVat, $valutakurs, function ($account) {
 			include_once(__DIR__ . '/stdFunc/findAccountVat.php');
 			return findAccountVat($account);
-		});
+		}, $projekt);
 	}
 	# Debit and credit control totals as bogfor_nu() keeps them
 	$control = array('d' => 0, 'k' => 0);
@@ -2722,8 +2685,8 @@ function forkontrolDifferenceAccount($valuta, $sideDifference)
  * Finds the VAT account of every VAT row bogfor_nu() will post from the pre-flight's groups, before anything is
  * written: the line's own VAT account, else its revenue account's (findAccountVat()), as the posting loop does.
  * The found account is stored in the group and in 'foundVatAccounts' (per revenue account), so the posting uses the
- * same one and does not look it up again after its first rows. Every VAT account, stored on the line or found,
- * must exist in kontoplan for the year being posted.
+ * same one and does not look it up again after its first rows. A VAT account stored on the line must exist in
+ * kontoplan for the year being posted.
  *
  * @param array $postingControl forkontrolPosteringsdifference()'s result, updated in place.
  * @param int|string $id The order id(s), for the message.
@@ -2745,7 +2708,8 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 				if (!(($postedVat !== null) ? $postedVat != 0 : $group['linjemoms'])) {
 					continue;
 				}
-				if (!$group['vat_account']) {
+				$storedVatAccount = (int)$group['vat_account'];
+				if (!$storedVatAccount) {
 					$account = (string)$group['bogf_konto'];
 					if (!isset($postingControl['foundVatAccounts'][$account])) {
 						include_once(__DIR__ . '/stdFunc/findAccountVat.php');
@@ -2757,15 +2721,14 @@ function forkontrolVatAccounts(array &$postingControl, $id)
 					}
 					$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'] = $postingControl['foundVatAccounts'][$account];
 				}
-				# MB-80 (CodeRabbit): the VAT row goes on an account of this year's kontoplan, also when the line
-				# keeps a VAT account stored earlier
-				$vatAccount = (int)$postingControl['postingLines']['groups'][$t][$p][$y]['vat_account'];
-				if (!isset($checkedVatAccounts[$vatAccount])) {
-					$qtxt = "select id from kontoplan where kontonr = '$vatAccount' and regnskabsaar = '" . (int)$regnaar . "'";
+				# MB-80 (CodeRabbit): a VAT account stored on the line (possibly in an earlier year) must be in this year's
+				# kontoplan; an account found from the revenue account's VAT code is used as before (findAccountVat())
+				if ($storedVatAccount && !isset($checkedVatAccounts[$storedVatAccount])) {
+					$qtxt = "select id from kontoplan where kontonr = '$storedVatAccount' and regnskabsaar = '" . (int)$regnaar . "'";
 					if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-						return "Kontroller moms & momsopsætning: momskonto $vatAccount findes ikke i kontoplanen for regnskabsaar " . (int)$regnaar . " (ordre $id)";
+						return "Kontroller moms & momsopsætning: momskonto $storedVatAccount findes ikke i kontoplanen for regnskabsaar " . (int)$regnaar . " (ordre $id)";
 					}
-					$checkedVatAccounts[$vatAccount] = true;
+					$checkedVatAccounts[$storedVatAccount] = true;
 				}
 			}
 		}
@@ -3347,7 +3310,7 @@ function bogfor_nu($id, $kilde) {
 	# The groups, projects and foreign-currency VAT (rounded to øre in the invoice currency before it is converted)
 	# are exactly those checked before the first row, POS included; the lines are not read again. The open item's
 	# project list comes from the same read as the revenue and VAT rows (Codex round 20), escaped once, in the
-	# database's order and with the joining it had before MB-80 (Codex round 21); the rows use them sorted (round 22).
+	# database's order and with the joining it had before MB-80 (Codex round 21), as the rows.
 	$postingLines = $postingControl['postingLines'];
 	$vatAllocations = $postingControl['vatAllocations'];
 	$projektantal = count($postingControl['projects']);

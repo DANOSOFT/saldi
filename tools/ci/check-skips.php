@@ -22,7 +22,6 @@ $allowed = [
 	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
 	// Same: salesPostingSqlText()'s MySQL/MariaDB branch runs where SALDI_TEST_MYSQL_SOCKET points at a server (MB-80).
 	'salesPostingVat::testSqlTextOnMysqlKeepsTheBytesAndEscapesQuotes',
-	'salesPostingVat::testProjectOrderSqlOnMysql',
 ];
 
 $file = $argv[1] ?? '';

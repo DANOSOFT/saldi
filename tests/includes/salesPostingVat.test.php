@@ -14,7 +14,7 @@
 // 20261130 CL/MMR MB-80 (Codex round 12): nor do lines with a zero VAT rate read as '0.000'.
 // 20261201 CL/MMR MB-80 (review): an allocation that could only take a share across zero is declined (null).
 // 20261203 CL/MMR MB-80 (review): no øre is allocated to a VAT account whose groups net to 0; salesPostingSqlText() on MySQL/MariaDB.
-// 20261204 CL/MMR MB-80 (Codex round 23): salesPostingProjectOrderSql() on MySQL/MariaDB (PostgreSQL: SalesPostingPrecisionTest).
+// 20261204 CL/MMR MB-80 (Codex round 22): the allocation does not depend on the order of the projects.
 
 declare(strict_types=1);
 
@@ -324,34 +324,17 @@ final class salesPostingVat extends TestCase
     }
 
     /**
-     * Codex round 23: on MySQL/MariaDB the project codes are sorted by the connection's collation, then by bytes, then
-     * by position. Runs where SALDI_TEST_MYSQL_SOCKET is set (on the CI skip allowlist, like the test above).
+     * Codex round 22: the øre ties are broken by revenue account, VAT account and project code, so the same invoice
+     * gets the same allocation whatever order its projects come in (they come in the database's read order).
      */
-    public function testProjectOrderSqlOnMysql(): void
+    public function testTheAllocationDoesNotDependOnTheProjectOrder(): void
     {
-        $socket = getenv('SALDI_TEST_MYSQL_SOCKET');
-        if (!extension_loaded('mysqli') || $socket === false || $socket === '') {
-            self::markTestSkipped('needs the mysqli extension and SALDI_TEST_MYSQL_SOCKET (a MySQL/MariaDB test server)');
-        }
-        $db = new mysqli('localhost', getenv('SALDI_TEST_MYSQL_USER') ?: 'root', getenv('SALDI_TEST_MYSQL_PASS') ?: '', '', 0, $socket);
-        $saved = [$GLOBALS['connection'] ?? null, $GLOBALS['db_type'] ?? null];
-        try {
-            $GLOBALS['connection'] = $db;
-            $GLOBALS['db_type'] = 'mysqli';
-            self::assertTrue($db->set_charset('utf8mb4'));
-            $projects = ['b', "O'B", 'B', '', 'a', 'A'];
-            $result = $db->query(salesPostingProjectOrderSql($projects, 'mysqli'));
-            self::assertNotFalse($result, $db->error);
-            $sorted = [];
-            while ($row = $result->fetch_assoc()) {
-                $sorted[] = $projects[(int)$row['pos']];
-            }
-            // the connection's case-insensitive collation puts a/A before b/B; bytes break the ties (A before a)
-            self::assertSame(['', 'A', 'a', 'B', 'b', "O'B"], $sorted);
-        } finally {
-            [$GLOBALS['connection'], $GLOBALS['db_type']] = $saved;
-            $db->close();
-        }
+        $blank = salesPostingGroupLines([self::line(1010, 7680, 0.024)]);
+        $projA = salesPostingGroupLines([self::line(1200, 7700, 0.056, 10)]);
+        $first = salesPostingVatAllocations([1 => $blank, 2 => $projA], 0.01, 745, null, [1 => '', 2 => 'PROJ-A']);
+        $second = salesPostingVatAllocations([1 => $projA, 2 => $blank], 0.01, 745, null, [1 => 'PROJ-A', 2 => '']);
+        self::assertEqualsWithDelta([1 => [1 => 0.00], 2 => [1 => 0.07]], $first, 0.000001);
+        self::assertEqualsWithDelta([1 => [1 => 0.07], 2 => [1 => 0.00]], $second, 0.000001);
     }
 
     public function testAllocateCentsKeepsTheTotal(): void

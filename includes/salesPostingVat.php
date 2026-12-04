@@ -39,7 +39,7 @@
 // 20261201 CL/MMR MB-80 (review): salesPostingAllocateCents() returns null when only a share taken across zero could absorb an øre, and the VAT is then not allocated.
 //                 salesPostingSqlText() escapes with mysqli for $db_type 'mysql' too, as db_escape_string() on master does.
 // 20261203 CL/MMR MB-80 (review): salesPostingAllocateCents() never moves an øre onto an amount of 0 (a VAT account whose groups net to 0).
-// 20261204 CL/MMR MB-80 (Codex round 23): salesPostingProjectOrderSql() sorts project codes as the database sorts the project column.
+// 20261204 CL/MMR MB-80 (Codex round 22): salesPostingVatAllocations() breaks øre ties by revenue account, VAT account and project code, so the order the groups come in does not matter.
 
 require_once __DIR__ . '/std_func.php';
 
@@ -187,34 +187,6 @@ if (!function_exists('salesPostingSqlText')) {
 	}
 }
 
-if (!function_exists('salesPostingProjectOrderSql')) {
-	/**
-	 * The query that sorts project codes as the database sorts ordrelinjer.projekt, on literals only (no table read).
-	 * It returns one row per code with its position in $projects (column pos), sorted by the collation, then by bytes,
-	 * then by position.
-	 *
-	 * @param array<int, string> $projects Project codes, 0-based.
-	 * @param string $dbType $db_type ('postgres', 'mysql' or 'mysqli').
-	 * @param string $collation PostgreSQL: the column's collation (information_schema), '' for the database default.
-	 *                          Ignored on MySQL/MariaDB, where a literal has the connection's collation.
-	 * @return string The SQL.
-	 */
-	function salesPostingProjectOrderSql(array $projects, $dbType, $collation = '')
-	{
-		$parts = array();
-		foreach (array_values($projects) as $i => $project) {
-			$parts[] = "select '" . salesPostingSqlText($project) . "' as projekt, " . (int)$i . " as pos";
-		}
-		if ($dbType == 'mysql' || $dbType == 'mysqli') {
-			$order = "projekt, cast(projekt as binary), pos";
-		} else {
-			$collate = preg_match('/^[A-Za-z0-9_.@-]+$/', (string)$collation) ? ' collate "' . $collation . '"' : '';
-			$order = "projekt$collate, projekt collate \"C\", pos";
-		}
-		return "select pos from (" . implode(" union all ", $parts) . ") p order by $order";
-	}
-}
-
 if (!function_exists('salesPostingLoadGroups')) {
 	/**
 	 * Reads the order lines bogfor_nu() posts and groups them per phase and project.
@@ -320,12 +292,15 @@ if (!function_exists('salesPostingVatAllocations')) {
 	 * @param float|string $currencyRate ordrer.valutakurs.
 	 * @param callable|null $vatAccountOf Finds the VAT account of a revenue account for a group without one, as
 	 *                                    bogfor_nu() does before it posts (findAccountVat()); null leaves it 0.
+	 * @param array<int, string> $projectCodes The project code of each project index in $groups (1-based); only used
+	 *                                         to break øre ties, so the result does not depend on the order the projects
+	 *                                         were read in. Missing codes count as ''.
 	 * @return array<int, array<int, float>>|null Base-currency VAT per [project][group], or null when the lines' VAT
 	 *                                            is more than rounding away from the invoice VAT, or the invoice VAT
 	 *                                            can only be split by taking a share across zero (then bogfor_nu()
 	 *                                            posts the lines' VAT as before and the control check decides).
 	 */
-	function salesPostingVatAllocations(array $groups, $invoiceVat, $currencyRate, $vatAccountOf = null)
+	function salesPostingVatAllocations(array $groups, $invoiceVat, $currencyRate, $vatAccountOf = null, array $projectCodes = array())
 	{
 		$raw = $taxRaw = $taxMembers = $result = $foundVatAccount = array();
 		$vatLines = 0;
@@ -355,6 +330,47 @@ if (!function_exists('salesPostingVatAllocations')) {
 		$invoiceVat = afrund($invoiceVat, 2);
 		if (!$raw) {
 			return $invoiceVat ? null : $result;
+		}
+		# MB-80 (Codex round 22): the øre allocation keeps the first amount on a tie, so the amounts go in a fixed
+		# order: by revenue account, the line's VAT account and project code (then group number), and each VAT account
+		# where its first group comes. Neither the projects' read order nor the query plan can move an øre.
+		$order = array_keys($raw);
+		usort($order, function ($a, $b) use ($groups, $projectCodes) {
+			list($pa, $ya) = explode(':', $a);
+			list($pb, $yb) = explode(':', $b);
+			$ga = $groups[$pa][$ya];
+			$gb = $groups[$pb][$yb];
+			$c = (int)$ga['bogf_konto'] <=> (int)$gb['bogf_konto'];
+			if (!$c) {
+				$c = (int)$ga['vat_account'] <=> (int)$gb['vat_account'];
+			}
+			if (!$c) {
+				$c = strcmp((string)ifset($projectCodes, $pa, ''), (string)ifset($projectCodes, $pb, ''));
+			}
+			if (!$c) {
+				$c = array((int)$pa, (int)$ya) <=> array((int)$pb, (int)$yb);
+			}
+			return $c;
+		});
+		$rank = array_flip($order);
+		$orderedRaw = $orderedTax = array();
+		foreach ($order as $key) {
+			$orderedRaw[$key] = $raw[$key];
+		}
+		$raw = $orderedRaw;
+		foreach ($order as $key) {
+			foreach ($taxMembers as $taxKey => $members) {
+				if (isset($members[$key]) && !isset($orderedTax[$taxKey])) {
+					$orderedTax[$taxKey] = $taxRaw[$taxKey];
+				}
+			}
+		}
+		$taxRaw = $orderedTax;
+		foreach ($taxMembers as $taxKey => $members) {
+			uksort($members, function ($a, $b) use ($rank) {
+				return $rank[$a] <=> $rank[$b];
+			});
+			$taxMembers[$taxKey] = $members;
 		}
 		if (abs(array_sum($taxRaw) - $invoiceVat) > max(0.01, ($vatLines + 1) * 0.0051) + 0.0000001) {
 			return null;

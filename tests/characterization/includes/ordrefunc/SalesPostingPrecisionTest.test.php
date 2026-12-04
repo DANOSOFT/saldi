@@ -34,13 +34,10 @@
 //                 A foreign-currency invoice at rate 100, and one with header VAT rate 0, get the invoice VAT on the VAT account.
 //                 A stored VAT account missing from this year's kontoplan is refused before writing.
 //                 A ledger-only rounding in EUR goes on the øre account as before MB-80; the trigger fixtures must be created and must have run.
-// 20261204 CL/MMR MB-80 (Codex round 17): a VAT code with another account in another fiscal year posts on the posting year's account (DKK and EUR); a group without a year is the fallback.
-// 20261204 CL/MMR MB-80 (Codex round 18): a malformed VAT code on the revenue account is refused before writing.
-// 20261204 CL/MMR MB-80 (Codex round 19): a VAT group number outside the integer range is refused without a query error.
 // 20261204 CL/MMR MB-80 (Codex round 20): the open item keeps the revenue and VAT rows' project when a line's project changes during the posting.
 // 20261204 CL/MMR MB-80 (Codex round 21): the open item's project list keeps its old form (database order, old joining) on a hashed and a sorted plan.
 // 20261204 CL/MMR MB-80 (Codex round 22): an EUR invoice's VAT øre goes to the same VAT account on a hashed and a sorted project read.
-// 20261204 CL/MMR MB-80 (Codex round 23): the projects are posted in the project column's collation order (Danish ICU, mixed case).
+// 20261204 CL/MMR MB-80 (Codex round 23): the same with mixed-case project codes in a Danish ICU collation.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -65,8 +62,6 @@ final class SalesPostingPrecisionTest extends TestCase
     private static int $regnaar;
     private static int $debtorId;
     private static string $tempDir = '';
-    /** @var array{exit: int, stdout: string, stderr: string}|null The last child runner's raw output. */
-    private ?array $lastChild = null;
 
     public static function setUpBeforeClass(): void
     {
@@ -180,7 +175,6 @@ final class SalesPostingPrecisionTest extends TestCase
             __DIR__ . '/../../support/run_order_invoice.php',
             [$scenario, $orderId, CharacterizationEnv::testDb()]
         );
-        $this->lastChild = $res;
         $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
         $json = $lines !== [] ? json_decode(end($lines), true) : null;
         $this->assertIsArray($json, "runner must emit JSON (stdout: {$res['stdout']} stderr: {$res['stderr']})");
@@ -1478,196 +1472,6 @@ final class SalesPostingPrecisionTest extends TestCase
     }
 
     /**
-     * Runs $fn while VAT code S1 has a group in another fiscal year (the year after, pointing at $otherAccount) stored
-     * before the posting year's own group (7680), as in a company whose VAT setup changed between years. The posting
-     * year's S1 group is put back as it was afterwards.
-     *
-     * @template T
-     * @param callable(): T $fn
-     * @return T
-     */
-    private function withVatCodeS1InAnotherYear(string $otherAccount, callable $fn)
-    {
-        $t = self::$tenant;
-        $original = CharacterizationEnv::one($t, "SELECT * FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1 ORDER BY id LIMIT 1", [self::$regnaar]);
-        $this->assertIsArray($original, 'the posting year has a VAT group S1');
-        $this->assertSame((string)self::VAT25, (string)$original['box1']);
-        $row = $original;
-        unset($row['id']);
-        $insert = static function (array $values) use ($t): void {
-            $columns = array_keys($values);
-            $placeholders = array_map(static fn(int $n): string => '$' . $n, range(1, count($columns)));
-            CharacterizationEnv::rows($t, 'INSERT INTO grupper (' . implode(',', $columns) . ') VALUES (' . implode(',', $placeholders) . ')', array_values($values));
-        };
-        CharacterizationEnv::rows($t, 'DELETE FROM grupper WHERE id = $1', [$original['id']]);
-        try {
-            // the other year's group first, so a lookup without the year finds it first
-            $insert(array_merge($row, ['box1' => $otherAccount, 'fiscal_year' => self::$regnaar + 1]));
-            $insert($row);
-            return $fn();
-        } finally {
-            CharacterizationEnv::rows($t, "DELETE FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year IN ($1, $2)", [self::$regnaar, self::$regnaar + 1]);
-            $insert($row);
-        }
-    }
-
-    /**
-     * @return array<string, array{string, string, array<int, array{0: string, 1: string, 2: string}>}>
-     *         currency, the other year's account for S1, expected rows
-     */
-    public static function vatCodeInTwoYears(): array
-    {
-        $dkk = [[self::DEBTOR, '125.00', '0.00'], [self::REVENUE, '0.00', '100.00'], [(string)self::VAT25, '0.00', '25.00']];
-        $eur = [[self::DEBTOR, '9312.43', '0.00'], [self::REVENUE, '0.00', '7449.93'], [(string)self::VAT25, '0.00', '1862.50']];
-        return [
-            'DKK, other year on an account missing from this year' => ['DKK', '99990', $dkk],
-            'DKK, other year on 7700, which this year has too' => ['DKK', (string)self::VAT10, $dkk],
-            'EUR (allocated), other year on an account missing from this year' => ['EUR', '99990', $eur],
-            'EUR (allocated), other year on 7700' => ['EUR', (string)self::VAT10, $eur],
-        ];
-    }
-
-    /**
-     * Codex round 17: a line without a VAT account on 1010 (VAT code S1) posts its VAT on the account S1 has in the
-     * posting year (7680), also when S1 points at another account in another fiscal year. findAccountVat() read the
-     * VAT group without the year and took whichever row came first: the other year's account was posted (master), or
-     * refused when it is not in this year's chart (round 17 candidate).
-     *
-     * @param array<int, array{0: string, 1: string, 2: string}> $expectedRows
-     */
-    #[DataProvider('vatCodeInTwoYears')]
-    public function test_vat_account_is_found_for_the_posting_year_when_another_year_uses_the_same_vat_code(string $currency, string $otherAccount, array $expectedRows): void
-    {
-        $line = ($currency === 'EUR') ? self::line(self::REVENUE, 0, 25, 333.33, 3) : self::line(self::REVENUE, 0, 25, 100);
-        $id = ($currency === 'EUR')
-            ? $this->createOrder('EUR', 'DO', [$line], 999.99, 250.00)
-            : $this->createOrder('DKK', 'DO', [$line], 100, 25);
-        $rows = $this->withVatCodeS1InAnotherYear($otherAccount, fn() => $this->invoiceRows($id));
-        $this->assertSame($expectedRows, $rows);
-        $openItems = CharacterizationEnv::one(self::$tenant, 'SELECT count(*) AS n FROM openpost WHERE refnr = $1', [$id]);
-        $this->assertSame(1, (int)$openItems['n']);
-    }
-
-    /**
-     * Codex round 17, compatibility: a company whose S1 group has no year (fiscal_year 0, from before VAT groups had
-     * one) and none for the posting year still posts its VAT on that group's account; another year's group is not used.
-     */
-    public function test_vat_group_without_a_year_is_used_when_the_posting_year_has_none(): void
-    {
-        $t = self::$tenant;
-        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE, 0, 25, 100)], 100, 25);
-        $original = CharacterizationEnv::one($t, "SELECT id FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1 ORDER BY id LIMIT 1", [self::$regnaar]);
-        $this->assertIsArray($original);
-        CharacterizationEnv::rows($t, 'UPDATE grupper SET fiscal_year = 0 WHERE id = $1', [$original['id']]);
-        try {
-            $rows = $this->withVatCodeS1InAnotherYearOnly('99990', fn() => $this->invoiceRows($id));
-        } finally {
-            CharacterizationEnv::rows($t, 'UPDATE grupper SET fiscal_year = $2 WHERE id = $1', [$original['id'], self::$regnaar]);
-        }
-        $this->assertSame(self::rows(
-            [self::DEBTOR, '125.00', '0.00'],
-            [self::REVENUE, '0.00', '100.00'],
-            [(string)self::VAT25, '0.00', '25.00']
-        ), $rows);
-    }
-
-    /**
-     * Runs $fn with an extra S1 group on $otherAccount for the year after the posting year; it is removed afterwards.
-     *
-     * @template T
-     * @param callable(): T $fn
-     * @return T
-     */
-    private function withVatCodeS1InAnotherYearOnly(string $otherAccount, callable $fn)
-    {
-        $t = self::$tenant;
-        CharacterizationEnv::rows(
-            $t,
-            "INSERT INTO grupper (beskrivelse, kode, kodenr, art, box1, box2, fiscal_year) VALUES ('MB-80 S1 next year', 'S', 1, 'SM', $1, '25', $2)",
-            [$otherAccount, self::$regnaar + 1]
-        );
-        try {
-            return $fn();
-        } finally {
-            CharacterizationEnv::rows($t, "DELETE FROM grupper WHERE art = 'SM' AND kodenr = '1' AND fiscal_year = $1", [self::$regnaar + 1]);
-        }
-    }
-
-    /**
-     * Codex round 18: findAccountVat() only takes a VAT code of a letter and a group number into SQL. A malformed code
-     * on the revenue account (S9' or '1'='1, where no group 9 exists) gives no VAT account, so a line with VAT on it is
-     * refused before anything is written with the posting's own message. Before, the code's text became part of the
-     * VAT group query, which then matched another group (7680) and posted on it.
-     */
-    public function test_malformed_vat_code_on_the_revenue_account_is_refused_before_writing(): void
-    {
-        $t = self::$tenant;
-        $before = CharacterizationEnv::one($t, 'SELECT moms FROM kontoplan WHERE kontonr = $1 AND regnskabsaar = $2', [self::REVENUE_EXEMPT, self::$regnaar]);
-        $this->assertIsArray($before);
-        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE_EXEMPT, 0, 25, 100)], 100, 25);
-        $this->deliver($id, 100);
-        CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', ["S9' or '1'='1", self::REVENUE_EXEMPT, self::$regnaar]);
-        try {
-            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
-        } finally {
-            CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$before['moms'], self::REVENUE_EXEMPT, self::$regnaar]);
-        }
-        $this->assertSame(
-            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE_EXEMPT . " har ingen momskode, men ordre $id har en linje med moms",
-            (string)$result['out']['bogfor']
-        );
-        $this->assertSame('2', $result['status']);
-        $this->assertSame(0, $result['openItems']);
-        $this->assertSame([], $result['rows']);
-    }
-
-    /**
-     * @return array<string, array{string}> VAT code on the revenue account
-     */
-    public static function vatCodesWithoutAGroup(): array
-    {
-        return [
-            'group number just past the integer range' => ['S2147483648'],
-            'group number far past the integer range' => ['S99999999999999999999'],
-            'largest integer, no such group' => ['S2147483647'],
-            'leading zeroes past the integer range' => ['S0002147483648'],
-            'no group number' => ['Sabc'],
-        ];
-    }
-
-    /**
-     * Codex round 19: a VAT code whose group number does not fit grupper.kodenr (a 32-bit integer) gives no VAT
-     * account without a query error: the posting is refused before anything is written with the posting's own
-     * message, and the runner reports no database error. Before, PostgreSQL refused the VAT group query
-     * («value "2147483648" is out of range for type integer»).
-     */
-    #[DataProvider('vatCodesWithoutAGroup')]
-    public function test_vat_code_without_a_usable_group_number_is_refused_without_a_query_error(string $vatCode): void
-    {
-        $t = self::$tenant;
-        $before = CharacterizationEnv::one($t, 'SELECT moms FROM kontoplan WHERE kontonr = $1 AND regnskabsaar = $2', [self::REVENUE_EXEMPT, self::$regnaar]);
-        $this->assertIsArray($before);
-        $id = $this->createOrder('DKK', 'DO', [self::line(self::REVENUE_EXEMPT, 0, 25, 100)], 100, 25);
-        $this->deliver($id, 100);
-        CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$vatCode, self::REVENUE_EXEMPT, self::$regnaar]);
-        try {
-            $result = $this->postDirectly($id, self::CURRENCY_DIFF, self::ORE_DIFF);
-        } finally {
-            CharacterizationEnv::rows($t, 'UPDATE kontoplan SET moms = $1 WHERE kontonr = $2 AND regnskabsaar = $3', [$before['moms'], self::REVENUE_EXEMPT, self::$regnaar]);
-        }
-        $output = $this->lastChild['stdout'] . $this->lastChild['stderr'];
-        $this->assertStringNotContainsString('out of range', $output, 'no database error');
-        $this->assertStringNotContainsStringIgnoringCase('invalid', $output, 'no invalid query result');
-        $this->assertSame(
-            'Kontroller moms & momsopsætning: kontonr ' . self::REVENUE_EXEMPT . " har ingen momskode, men ordre $id har en linje med moms",
-            (string)$result['out']['bogfor']
-        );
-        $this->assertSame('2', $result['status']);
-        $this->assertSame(0, $result['openItems']);
-        $this->assertSame([], $result['rows']);
-    }
-
-    /**
      * Codex round 20: the open item gets the same line projects as the revenue and VAT rows. A trigger moves the item
      * line from PROJ-A to PROJ-B at the first ledger row (a concurrent edit after the plan was read); the posting
      * keeps PROJ-A on the revenue and VAT rows and on the open item. Before, the open item took PROJ-B from a second
@@ -1770,8 +1574,8 @@ final class SalesPostingPrecisionTest extends TestCase
      * invoice VAT 0.010: 0.024 at 25% on 1010/7680 with no project and 0.056 at 10% on 1200/7700 on PROJ-A, each
      * 0.006 VAT at three decimals, plus 88 VAT-free item lines priced 0 on no project, PROJ-A and PROJ-B. Posted on a
      * hashed and on a sorted distinct plan, the rows (account, amounts, project) are the same, with the 0.07 on 7700
-     * (PROJ-A) as in round 21: the projects are sorted for the posting. With the database's order (round 22's
-     * candidate) the øre went to 7680 on the hashed plan.
+     * (PROJ-A): the allocation breaks øre ties by revenue account, VAT account and project code, not by the order the
+     * projects were read (which stays as before MB-80). Breaking ties by read order put the øre on 7680 on the hashed plan.
      */
     #[DataProvider('projectListPlans')]
     public function test_vat_allocation_does_not_depend_on_the_project_query_plan(string $planOptions, string $sessionSetting): void
@@ -1801,25 +1605,26 @@ final class SalesPostingPrecisionTest extends TestCase
         $rows = CharacterizationEnv::rows(
             $t,
             "SELECT kontonr, to_char(debet, 'FM999999990.00') AS debet, to_char(kredit, 'FM999999990.00') AS kredit, projekt
-             FROM transaktioner WHERE ordre_id = $1 ORDER BY id",
+             FROM transaktioner WHERE ordre_id = $1 ORDER BY kontonr",
             [$id]
         );
+        // by account: the rows of each project come in the order the projects were read, as before MB-80
         $this->assertSame([
-            [self::DEBTOR, '0.67', '0.00', ''],
             [self::REVENUE, '0.00', '0.18', ''],
             [self::REVENUE_ABROAD, '0.00', '0.42', 'PROJ-A'],
+            [self::DEBTOR, '0.67', '0.00', ''],
             [(string)self::VAT10, '0.00', '0.07', 'PROJ-A'],
         ], array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit'], (string)$r['projekt']], $rows));
     }
 
     /**
-     * Codex round 23: the projects are posted in the order the database sorts the project column, also when its
-     * collation differs from byte order. With ordrelinjer.projekt in Danish ICU collation ('a' before 'B'; bytes put
-     * 'B' first) the EUR fixture of round 22 with projects 'a' (1010/7680) and 'B' (1200/7700) gives the VAT øre to
-     * 7700 on 'B' on a hashed and a sorted plan, as SQL ordering did in round 21. A byte sort gave it to 7680.
+     * Codex round 23: the same with mixed-case project codes in a collation that differs from byte order. With
+     * ordrelinjer.projekt in Danish ICU collation ('a' before 'B'; bytes put 'B' first) the EUR fixture of round 22
+     * with projects 'a' (1010/7680) and 'B' (1200/7700) gives the VAT øre to 7700 on 'B' on a hashed and a sorted plan;
+     * neither the read order nor the collation decides it.
      */
     #[DataProvider('projectListPlans')]
-    public function test_projects_are_posted_in_the_database_collation_order(string $planOptions, string $sessionSetting): void
+    public function test_vat_allocation_does_not_depend_on_the_project_collation(string $planOptions, string $sessionSetting): void
     {
         $t = self::$tenant;
         $collation = CharacterizationEnv::one($t, "SELECT collname FROM pg_collation WHERE collname = 'da-DK-x-icu'");
@@ -1852,16 +1657,17 @@ final class SalesPostingPrecisionTest extends TestCase
         $rows = CharacterizationEnv::rows(
             $t,
             "SELECT kontonr, to_char(debet, 'FM999999990.00') AS debet, to_char(kredit, 'FM999999990.00') AS kredit, projekt, moms
-             FROM transaktioner WHERE ordre_id = $1 ORDER BY id",
+             FROM transaktioner WHERE ordre_id = $1 ORDER BY kontonr",
             [$id]
         );
+        // by account: the rows of each project come in the order the projects were read, as before MB-80
         $this->assertSame([
-            [self::DEBTOR, '0.67', '0.00', ''],
             [self::REVENUE, '0.00', '0.18', 'a'],
             [self::REVENUE_ABROAD, '0.00', '0.42', 'B'],
+            [self::DEBTOR, '0.67', '0.00', ''],
             [(string)self::VAT10, '0.00', '0.07', 'B'],
         ], array_map(static fn(array $r): array => [(string)$r['kontonr'], $r['debet'], $r['kredit'], (string)$r['projekt']], $rows));
-        $this->assertEqualsWithDelta(0.0, (float)$rows[1]['moms'], 0.001, 'no VAT on the 1010 row');
-        $this->assertEqualsWithDelta(-0.07, (float)$rows[2]['moms'], 0.001, 'the VAT is on the 1200 row');
+        $this->assertEqualsWithDelta(0.0, (float)$rows[0]['moms'], 0.001, 'no VAT on the 1010 row');
+        $this->assertEqualsWithDelta(-0.07, (float)$rows[1]['moms'], 0.001, 'the VAT is on the 1200 row');
     }
 }
