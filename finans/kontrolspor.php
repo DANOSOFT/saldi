@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kontrolspor.php --- ver 5.1.1 --- 2026-12-03 ---
+// --- finans/kontrolspor.php --- ver 5.1.1 --- 2026-12-04 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,9 @@
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
 // 20261203 CL/MMR SST-1073 udskriv() declares $db global, so the CSV export and its link use the company's own temp folder.
 //                 Without it the path was ../temp//kontrolspor.csv, one file shared by every company on the install.
+// 20261204 CL/MMR SST-1073 The CSV line takes Bilag, Faktura and Projekt from its own posting ($z).
+//                 Bilag was the next posting's ($x), and Faktura and Projekt read $row, the last chart of accounts row, so they were empty.
+//                 The Projekt column on screen shows the posting's project, and its edit link carries the posting's id.
 
 
 ob_start();
@@ -380,6 +383,7 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 		$kladde_id[$z]=$r['kladde_id'];
 		$bilag[$z]=$r['bilag'];
 		$faktura[$z]=$r['faktura'];
+		$projekt[$z]=$r['projekt'];
 		$kontonr[$z]=$r['kontonr'];
 		$kasse[$z]=$r['kasse_nr'];
 		$valuta[$z] = (int)$r['valuta'];
@@ -470,8 +474,9 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 							if ($kredit[$z]) print "<td align=\"right\"> ".dkdecimal($kredit[$z],2)."<br></td>";
 							else print "<td>&nbsp;</td>";
 							if ($vis_projekt) {
-								($row['projekt'] && $ret_projekt)?$title="".findtekst(1621, $sprog_id)."":$title=NULL;
-								($ret_projekt)?$tmp="<a href=\"../includes/ret_transaktion.php?id=$row[id]&felt=projekt\">$row[projekt]</a>":$tmp=$row['projekt'];
+								$projektTxt = htmlspecialchars((string)$projekt[$z], ENT_QUOTES);
+								($projekt[$z] && $ret_projekt)?$title="".findtekst(1621, $sprog_id)."":$title=NULL;
+								($ret_projekt)?$tmp="<a href=\"../includes/ret_transaktion.php?id=$id[$z]&felt=projekt\">$projektTxt</a>":$tmp=$projektTxt;
 								print "<td align=\"right\" title=\"$title\">$tmp<br></td>";
 							}
 							print "<td align=\"right\">$valuta[$z]<br></td>";
@@ -482,7 +487,7 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 							}
 						}
 						if ($csv) {
-							fwrite($fp,"\"".$id[$z]."\";\"".$transdato."\";\"".$logdato."\";\"".substr($logtime[$z],0,5)."\";\"".$kladde_id[$z]."\";\"".$bilag[$x]."\";\"".$kontonr[$z]."\";\"".mb_convert_encoding(stripslashes($kontonavn[$z]), 'ISO-8859-1', 'UTF-8')."\";\"".$row['faktura']."\";\"".dkdecimal($debet[$z],2)."\";\"".dkdecimal($kredit[$z],2)."\";\"".$row['projekt']."\";\"".mb_convert_encoding(stripslashes($transtxt[$z]), 'ISO-8859-1', 'UTF-8')."\"\n");
+							fwrite($fp,"\"".$id[$z]."\";\"".$transdato."\";\"".$logdato."\";\"".substr($logtime[$z],0,5)."\";\"".$kladde_id[$z]."\";\"".$bilag[$z]."\";\"".$kontonr[$z]."\";\"".mb_convert_encoding(stripslashes($kontonavn[$z]), 'ISO-8859-1', 'UTF-8')."\";\"".mb_convert_encoding((string)$faktura[$z], 'ISO-8859-1', 'UTF-8')."\";\"".dkdecimal($debet[$z],2)."\";\"".dkdecimal($kredit[$z],2)."\";\"".mb_convert_encoding((string)$projekt[$z], 'ISO-8859-1', 'UTF-8')."\";\"".mb_convert_encoding(stripslashes($transtxt[$z]), 'ISO-8859-1', 'UTF-8')."\"\n");
 						}
 					}
 				}
