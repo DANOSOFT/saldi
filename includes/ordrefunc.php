@@ -225,6 +225,7 @@
 // 20261204 CL/MMR MB-80 (Codex round 36): forkontrolPlainAccount() accepts a negative account number, as kontoplan does.
 // 20261204 CL/MMR MB-80 (decision after round 36): the final ledger recheck's correction (øre account, row, balance) is master's again; MB-80 keeps only the quoted lookup and the own-rows scope for a single invoice (POS: SST-1090).
 // 20261204 CL/MMR MB-80 (Codex round 37): the numbers on the lines the quoting sweep changed are cast (ids as integers, amounts as numbers); the POS difference branch is master's text again (SST-1090).
+// 20261204 CL/MMR MB-80 (Codex round 38): bogfor_nu() reads the order, account, credit-note, employee, open-item ids, afd, the year and the report number as integers, and the debtor balance and the rate as numbers.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2892,8 +2893,8 @@ function bogfor_nu($id, $kilde) {
 	$indbetaling = $konto_id = $kontonr = $no_faktbill = NULL;
 	$svar = "OK";
 
-	$reportNumber *= 1;
-	$regnaar = $regnaar * 1;
+	$reportNumber = (int)$reportNumber; # MB-80 (Codex round 38): an integer, as report_number
+	$regnaar = (int)$regnaar; # MB-80: an integer
 
 	#20130820 -->
 	$x = 0;
@@ -2969,12 +2970,12 @@ function bogfor_nu($id, $kilde) {
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$art = $r['art'];
-		$afd = $r['afd'] * 1; # 21081206
+		$afd = (int)$r['afd']; # 21081206 (MB-80: integer)
 		if ($kilde == 'Dagsafslutning') {
 			$art = 'PO';
 		}
-		$ordre_id = $r['id']; #20120905
-		$konto_id = $r['konto_id'];
+		$ordre_id = (int)$r['id']; #20120905 (MB-80: the ids read here are integers, Codex round 38)
+		$konto_id = (int)$r['konto_id'];
 		$kontonr = str_replace(" ", "", $r['kontonr']);
 		$kundeordnr = trim($r['kundeordnr']);
 		$firmanavn = trim($r['firmanavn']);
@@ -2984,7 +2985,7 @@ function bogfor_nu($id, $kilde) {
 		$ordrenr = $r['ordrenr'];
 		$momssats = $r['momssats'] * 1;
 		$valuta = $r['valuta'];
-		$kred_ord_id = $r['kred_ord_id'];
+		$kred_ord_id = (int)$r['kred_ord_id'];
 		if (!$valuta) {
 			$valuta = $baseCurrency;
 		}
@@ -3061,7 +3062,7 @@ function bogfor_nu($id, $kilde) {
 			$r2 = db_fetch_array(db_select("select id, afd from ansatte where navn = '" . salesPostingSqlText($r['ref']) . "'", __FILE__ . " linje " . __LINE__));
 		}
 		#		$afd=$r2['afd']*1;#sikkerhed for at 'afd' har en vaerdi # udkommenteret 20181128
-		$ansat = $r2['id'] * 1;
+		$ansat = (int)$r2['id'];
 		if ($no_faktbill == 1) {
 			$bilag = '0';
 		} else {
@@ -3209,7 +3210,7 @@ function bogfor_nu($id, $kilde) {
 		fwrite($hmlog, __LINE__ . "  $qtxt\n");
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		$r = db_fetch_array(db_select("select max(id) as id from openpost where konto_id = '" . (int)$konto_id . "' and faktnr = '" . salesPostingSqlText($fakturanr) . "' and refnr='" . (int)$id . "'", __FILE__ . " linje " . __LINE__));
-		$openpost_id = $r['id'];
+		$openpost_id = (int)$r['id'];
 		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'", __FILE__ . " linje " . __LINE__));
 		$r = db_fetch_array(db_select("select beskrivelse, box2 from grupper where art = 'DG' and kodenr='" . salesPostingSqlText($r['gruppe']) . "' and fiscal_year = '" . (int)$regnaar . "'", __FILE__ . " linje " . __LINE__));
 		$kontonr = $r['box2']; # Kontonr aendres fra at vaere leverandoerkontonr til finanskontonr
@@ -3714,7 +3715,7 @@ function bogfor_nu($id, $kilde) {
 		$tmp .= ")";
 	}
 	$tidspkt = date("H:i");
-	$qtxt = "update ordrer set status='4',report_number='$reportNumber',valutakurs='$valutakurs' where $tmp";
+	$qtxt = "update ordrer set status='4',report_number='$reportNumber',valutakurs='" . (float)$valutakurs . "' where $tmp";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	if (is_numeric($id)) {
 		$tmp = "ordre_id = '" . $id . "'";
@@ -3961,7 +3962,7 @@ function bogfor_nu($id, $kilde) {
 	# <- 201701004
 	if ($konto_id) {
 		$r = db_fetch_array(db_select("select sum(amount) as amount from openpost where udlignet!='1' and konto_id = '$konto_id'", __FILE__ . " linje " . __LINE__));
-		$saldo = $r['amount'] * 1;
+		$saldo = (float)$r['amount'];
 		db_modify("update adresser set saldo='$saldo' where id='$konto_id'", __FILE__ . " linje " . __LINE__);
 	}
 	if ($title != "Massefakturering" && !$webservice && $art != 'PO') {
