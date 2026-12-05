@@ -1,0 +1,27 @@
+/* 20261205 CDX/ASR Help for recurring invoice settings, including narrow screens and keyboard focus. */
+.ri-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 18px 0; }
+.ri-field-label { display: flex; align-items: center; gap: 8px; }
+.ri-field-label label { margin: 0; }
+.ri-help { position: relative; flex: 0 0 auto; }
+.ri-help > summary {
+    display: flex; align-items: center; justify-content: center; list-style: none;
+    width: 26px; height: 26px; box-sizing: border-box; border: 1px solid #b7c8db;
+    border-radius: 50%; background: #f3f7fc; color: #1b599d; cursor: help;
+    font: 600 14px/1 system-ui, sans-serif;
+}
+.ri-help > summary::-webkit-details-marker { display: none; }
+.ri-help > summary:hover, .ri-help[open] > summary { background: #e4eefb; border-color: #1b68bd; }
+.ri-help > summary:focus-visible { outline: 2px solid #1b68bd; outline-offset: 3px; }
+.ri-help-text {
+    position: absolute; z-index: 1000; top: 100%; left: 0; box-sizing: border-box;
+    width: min(360px, calc(100vw - 32px)); padding: 14px 16px;
+    border: 1px solid #d5deea; border-radius: 8px; background: #fff; color: #263445;
+    box-shadow: 0 6px 24px #132a4a26; font: 14px/1.6 system-ui, sans-serif;
+    white-space: normal; text-align: left; overflow-y: auto;
+}
+.ri-help-text[data-positioned] { position: fixed; }
+@media (max-width: 600px) {
+    .ri-field { align-items: flex-start; flex-direction: column; }
+    .ri-field-label { width: 100%; }
+}
+@media print { .ri-help { display: none; } }

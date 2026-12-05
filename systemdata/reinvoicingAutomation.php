@@ -2,6 +2,7 @@
 // systemdata/reinvoicingAutomation.php — ver 5.1.1 — 2026.12.05
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Add opt-in recurring invoicing settings, due preview and delivery recovery in the sales settings.
+// 20261205 CDX/ASR Explain every scheduling and invoicing choice with help available on hover, click and keyboard focus.
 
 /**
  * Injected by connect.php and online.php below:
@@ -33,6 +34,7 @@ if (empty($_SESSION['csrf_token'])) {
 $csrf = (string)$_SESSION['csrf_token'];
 $canWrite = perm_can('debitor.ordre', 'write');
 $canConfigure = $canWrite && perm_can('settings.sales', 'write');
+$configureDisabled = !$installed || !$canConfigure;
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     try {
         if (!$service) {
@@ -54,10 +56,24 @@ $flash = $_SESSION['reinvoicing_flash'] ?? null;
 unset($_SESSION['reinvoicing_flash']);
 $labels = array('draft'=>'Kladde til behandling','queued'=>'Afventer afsendelse','sending'=>'Afsendelse skal kontrolleres','uncertain'=>'Afsendelse skal kontrolleres','held'=>'På pause','sent'=>'Afsendt','accepted'=>'Overdraget til e-fakturaudbyder','pbs'=>'Lagt i PBS-leverance','manual_delivery'=>'Afventer manuel afsendelse');
 $choiceLabels = array('org_nr'=>'Brug originalt ordrenummer','komplet'=>'Komplet fakturering: bogfør og send','fakt_dato'=>'Brug den forvalgte genfaktureringsdato som fakturadato','opdat_pris'=>'Opdater priser fra varekartoteket','opdat_text'=>'Opdater varetekster fra varekartoteket','slet_gfdato'=>'Ryd genfaktureringsdatoen på den gamle faktura');
+$fieldLabels = array('enabled'=>'Automatisk genfakturering','start_date'=>'Medtag genfaktureringsdatoer fra','run_time'=>'Kør dagligt efter kl. (dansk tid)') + $choiceLabels;
+$fieldHelp = array(
+    'enabled'=>'Slå til for at lade den planlagte kørsel oprette nye fakturaer efter dine valg. Gem starter ikke en kørsel med det samme. Slå fra sætter også ventende afsendelser på pause; en afsendelse, der allerede er startet, kan dog færdiggøres.',
+    'start_date'=>'Kun fakturaer med genfaktureringsdato på eller efter denne dato medtages. Fremtidige datoer afventer deres tur. Vælger du en dato tilbage i tiden, kan manglende perioder blive faktureret. Kontrollér derfor listen nedenfor, før du slår automatikken til.',
+    'run_time'=>'Kørslen må starte efter dette tidspunkt i dansk tid, også ved skift mellem sommer- og vintertid. Det præcise starttidspunkt afhænger af serverens planlagte kørsel.',
+    'org_nr'=>'Ja: Den nye faktura beholder det oprindelige ordrenummer. Nej: Den får et nyt ordrenummer. Fakturanummeret tildeles stadig ved bogføring.',
+    'komplet'=>'Ja: De nye fakturaer bogføres og sendes automatisk med den afsendelsesmetode, der er valgt på fakturaen. Print og andre manuelle valg kræver fortsat behandling. Nej: Der oprettes kladder, som du selv skal bogføre og sende. Eksisterende kladder behandles ikke automatisk, hvis du senere vælger Ja.',
+    'fakt_dato'=>'Ja: Den nye fakturas dato bliver den genfaktureringsdato, der står på den gamle faktura. Nej: Fakturadatoen bliver den dag, kørslen sker. Det kan give forskellige datoer, hvis en faktura genfaktureres forsinket.',
+    'opdat_pris'=>'Ja: Salgs- og kostpriser hentes fra varekartoteket, når den nye faktura oprettes. Nej: Priserne kopieres fra den gamle faktura. Antal og rabatter kopieres i begge tilfælde.',
+    'opdat_text'=>'Ja: Varebeskrivelserne hentes fra varekartoteket. Nej: Beskrivelserne kopieres fra den gamle faktura, så eventuelle tilpassede varetekster bevares.',
+    'slet_gfdato'=>'Ja: Genfaktureringsdatoen fjernes på den gamle faktura. Den nye faktura får næste dato, så forløbet fortsætter derfra. Ved månedlig genfakturering den 6. december får den nye faktura fx næste dato den 6. januar. Nej: Datoen bevares også på den gamle faktura. Den samme periode oprettes ikke igen.'
+);
 ob_end_flush();
 $notes = $flash ? '<div class="st-flash st-flash-' . st_h($flash[0]) . '" role="status">' . st_h($flash[1]) . '</div>' : '';
 settings_layout_open(array('at'=>'sales.reinvoicing','title'=>$title,'lead'=>$regnskab,'notes'=>$notes,'legacy'=>false));
 ?>
+<link rel="stylesheet" href="../css/reinvoicing-help.css?v=20261205">
+<script src="../javascript/reinvoicing-help.js?v=20261205" defer></script>
 <main class="st-form">
   <section class="st-card" style="padding:24px">
     <h2><?= 'Automatisk genfakturering' ?></h2>
@@ -66,18 +82,30 @@ settings_layout_open(array('at'=>'sales.reinvoicing','title'=>$title,'lead'=>$re
     <?php if ($config['enabled'] && !$config['armed']) { ?><p role="alert"><?= 'Indstillingen stammer fra en anden installation. Gem den her for at aktivere kørslen.' ?></p><?php } ?>
     <form method="post">
       <input type="hidden" name="csrf_token" value="<?= st_h($csrf) ?>"><input type="hidden" name="ledger" value="<?= st_h($db) ?>"><input type="hidden" name="action" value="configure">
-      <fieldset style="border:0;padding:0"<?= !$installed || !$canConfigure ? ' disabled' : '' ?>>
+      <fieldset style="border:0;padding:0">
         <legend><?= 'Planlagt kørsel' ?></legend>
-        <p><label><?= 'Automatisk genfakturering' ?> <select name="enabled"><option value="0"<?= !$config['enabled'] ? ' selected' : '' ?>><?= 'Slået fra' ?></option><option value="1"<?= $config['enabled'] ? ' selected' : '' ?>><?= 'Slået til' ?></option></select></label></p>
-        <p><label><?= 'Medtag genfaktureringsdatoer fra' ?> <input type="date" name="start_date" required value="<?= st_h($config['start_date']) ?>"></label></p>
-        <p><?= 'Ældre datoer springes over. En dato tilbage i tiden medtager også manglende perioder; kontrollér listen nedenfor, før du aktiverer kørslen.' ?></p>
-        <p><label><?= 'Kør dagligt efter kl. (dansk tid)' ?> <input type="time" name="run_time" required value="<?= st_h($config['run_time']) ?>"></label></p>
-        <?php foreach ($choiceLabels as $key=>$label) { ?>
-        <p><label><?= st_h($label) ?> <select name="<?= st_h($key) ?>"><option value="1"<?= $config['choices'][$key] ? ' selected' : '' ?>><?= 'Ja' ?></option><option value="0"<?= !$config['choices'][$key] ? ' selected' : '' ?>><?= 'Nej' ?></option></select></label></p>
+        <?php foreach ($fieldLabels as $key=>$label) { ?>
+        <div class="ri-field">
+          <div class="ri-field-label">
+            <label for="ri-<?= st_h($key) ?>"><?php if ($key === 'enabled') { ?><?= 'Automatisk genfakturering' ?><?php } elseif ($key === 'start_date') { ?><?= 'Medtag genfaktureringsdatoer fra' ?><?php } elseif ($key === 'run_time') { ?><?= 'Kør dagligt efter kl. (dansk tid)' ?><?php } else { ?><?= st_h($label) ?><?php } ?></label>
+            <details class="ri-help">
+              <summary aria-label="<?= st_h('Hjælp: ' . $label) ?>" aria-describedby="ri-help-<?= st_h($key) ?>">?</summary>
+              <div class="ri-help-text" id="ri-help-<?= st_h($key) ?>" role="tooltip"><?= st_h($fieldHelp[$key]) ?></div>
+            </details>
+          </div>
+          <?php if ($key === 'enabled') { ?>
+          <select id="ri-enabled" name="enabled"<?= $configureDisabled ? ' disabled' : '' ?>><option value="0"<?= !$config['enabled'] ? ' selected' : '' ?>><?= 'Slået fra' ?></option><option value="1"<?= $config['enabled'] ? ' selected' : '' ?>><?= 'Slået til' ?></option></select>
+          <?php } elseif ($key === 'start_date' || $key === 'run_time') { ?>
+          <input id="ri-<?= st_h($key) ?>" type="<?= $key === 'start_date' ? 'date' : 'time' ?>" name="<?= st_h($key) ?>" required value="<?= st_h($config[$key]) ?>"<?= $configureDisabled ? ' disabled' : '' ?>>
+          <?php } else { ?>
+          <select id="ri-<?= st_h($key) ?>" name="<?= st_h($key) ?>"<?= $configureDisabled ? ' disabled' : '' ?>><option value="1"<?= $config['choices'][$key] ? ' selected' : '' ?>><?= 'Ja' ?></option><option value="0"<?= !$config['choices'][$key] ? ' selected' : '' ?>><?= 'Nej' ?></option></select>
+          <?php } ?>
+        </div>
+        <?php if ($key === 'start_date') { ?><p><?= 'Ældre datoer springes over. En dato tilbage i tiden medtager også manglende perioder; kontrollér listen nedenfor, før du aktiverer kørslen.' ?></p><?php } ?>
         <?php } ?>
         <p><?= 'Uden komplet fakturering oprettes kladder til manuel behandling. Eksisterende kladder behandles fortsat manuelt, hvis du senere slår komplet fakturering til. Når forvalgt fakturadato er slået fra, bruges kørselsdatoen.' ?></p>
         <p><?= 'Afsendelsen følger fakturaens valgte metode: almindelig fakturamail, betalingslink, Digitalt/NemHandel eller OIOUBL. PBS lægges i den eksisterende leverance. Print og andre manuelle valg kræver fortsat behandling.' ?></p>
-        <button class="st-btn st-btn-primary" type="submit"><?= 'Gem indstillinger' ?></button>
+        <button class="st-btn st-btn-primary" type="submit"<?= $configureDisabled ? ' disabled' : '' ?>><?= 'Gem indstillinger' ?></button>
       </fieldset>
     </form>
     <p><?= 'Planlagt kørsel skal tilknyttes regnskabet af administratoren. Gem starter ikke en kørsel. Slår du funktionen fra, sættes ventende afsendelser på pause; en allerede startet afsendelse kan færdiggøres.' ?></p>
