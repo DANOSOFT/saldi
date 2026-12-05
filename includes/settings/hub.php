@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.12.05 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 // 20261110 CDX/ASR Use clear people and activity-log names in settings navigation.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR Abonnement & konto's hint no longer promises Nulstil: a ledger is reset only from the admin panel.
+// 20261205 CDX/ASR Expose automatic recurring invoicing under Sales, Orders and prices.
 if (!function_exists('getSettingsHub')):
 
 /**
@@ -155,6 +156,8 @@ function getSettingsHub(): array
 			'ordrer' => array('label' => '7715|Ordrer & priser', 'icon' => 'bx-receipt', 'description' => '7727|Fakturering, rabatter, prisgrupper og provision', 'rows' => array(
 				array('label' => '5679|Ordrer & fakturering', 'maps' => array('sales.orders', 'ordre_valg'),
 					'hint' => $h('Priser og moms, fakturering, massefakturering og følgeseddel', 'Prices and VAT, invoicing, batch invoicing and delivery note', 'Priser og mva, fakturering, massefakturering og følgeseddel')),
+				array('label' => $h('Automatisk genfakturering', 'Automatic recurring invoicing', 'Automatisk gjentakende fakturering'), 'maps' => array('sales.reinvoicing'),
+					'hint' => $h('Planlagte kladder, fakturering og afsendelse', 'Scheduled drafts, invoicing and delivery', 'Planlagte kladder, fakturering og sending')),
 				array('label' => '6851|Rabatter & prisgrupper', 'maps' => array('sales.discounts', 'rabatgrupper'),
 					'hint' => $h('Prisgrupper, tilbud, mængderabat og rabatmatrix', 'Price groups, offers, quantity discount and discount matrix', 'Prisgrupper, tilbud, mengderabatt og rabattmatrise')),
 				array('label' => '657|Provision', 'maps' => array('organisation.commission', 'provision'),

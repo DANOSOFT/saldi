@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-11-27 ---
+// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-05 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,8 @@
 // 20261110 CDX/NTR Release 5.1.1: create tekst_key and its lookup index for new tenants.
 // 20261117 CL/ASR kassekladde gets ompost_id, the posted line a line written by Tilbagefør reverses, as includes/betweenUpdates.php adds it on existing accounts.
 // 20261127 ASR create_regnskab() creates nothing while includes/connect.php sets $allowedLedgers: it returns not_allowed before the master database is read or written.
+//
+// 20261205 CDX/ASR Install dormant recurring invoicing tables in new PostgreSQL tenants and include the existing PBS attempt fields on fresh installations.
 
 /**
  * Create a new regnskab: a master `regnskab` row plus a full dedicated tenant
@@ -416,7 +418,7 @@ if ($db_type=="mysql" or $db_type=="mysqli") {
 	db_modify("CREATE TABLE modtagelser ($id_column,varenr text,beskrivelse text,leveres $decimal_type(15,3),liste_id integer,lager $decimal_type(15,3),ordre_id integer,vare_id integer,antal $decimal_type(15,3),PRIMARY KEY (id))",__FILE__ . " linje " . __LINE__);
 	db_modify("CREATE TABLE pbs_kunder($id_column,konto_id integer,kontonr varchar(30),pbs_nr text,PRIMARY KEY (id))",__FILE__ . " linje " . __LINE__);
 	db_modify("CREATE TABLE pbs_liste($id_column,liste_date date,afsendt varchar(8),PRIMARY KEY (id))",__FILE__ . " linje " . __LINE__);
-	db_modify("CREATE TABLE pbs_ordrer($id_column,liste_id integer,ordre_id integer,PRIMARY KEY (id))",__FILE__ . " linje " . __LINE__);
+	db_modify("CREATE TABLE pbs_ordrer($id_column,liste_id integer,ordre_id integer,oprettet timestamp,bruger_id integer,brugernavn text,gensendt_fra integer,resultat varchar(16),resultat_ref text,resultat_dato date,resultat_bruger_id integer,PRIMARY KEY (id))",__FILE__ . " linje " . __LINE__);
 	$qtxt = "CREATE TABLE pos_betalinger ($id_column, ordre_id integer, betalingstype varchar(40), ";
 	$qtxt.= "amount $decimal_type(15,3), valuta varchar(3), valutakurs $decimal_type(15,3), receipt_id varchar(75), payment_id integer, PRIMARY KEY (id))";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -844,6 +846,8 @@ if ($db_type=="mysql" or $db_type=="mysqli") {
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		db_modify("insert into grupper (beskrivelse,kodenr,art,box1,box2,box3,box4,box5,box6,box7,box8,box9,box10,box11,box12,box13,box14) values ('Div_valg (Rykker)','4','DIV','','','','','','','','','1','','','','','')",__FILE__ . " linje " . __LINE__); //since table indexes starts from one, manual insertions gives id =1
 	}
+	require_once __DIR__ . '/opdat_func/reinvoicing.php';
+	reinvoicing_schema_install();
 	transaktion("commit");
 	}
 }

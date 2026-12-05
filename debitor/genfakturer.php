@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------debitor/genfakturer.php-----ver 5.1.1-----2026-11-26------
+// ---------debitor/genfakturer.php-----ver 5.1.1-----2026-12-05------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -45,6 +45,7 @@
 // 20261027 CL/ASR A customer with automatic card payment gets the copy as Stripe (stripe_enrolled_copy_delivery).
 // 20261126 CL/ASR Stripe port (#909): genfakt() asks stripe_enrolled_copy_delivery() for an e-mail or Link copy; stripeEnrol.php is included through __DIR__.
 // 20261126 CL/ASR Review round 1 (I9): genfakt() asks stripe_enrolled_copy_delivery() after the copy's invoice date is known, and for a Stripe copy too, so a copy dated before the enrolment keeps Link/e-mail.
+// 20261205 CDX/ASR Use the shared recurring copy with period locking and duplicate protection.
 @session_start();
 $s_id=session_id();
 
@@ -70,6 +71,7 @@ include("../includes/ordrefunc.php");
 #include("levering.php");
 #include("bogfor.php");
 include("pbsfakt.php");
+require_once __DIR__ . '/../includes/reinvoiceCopy.php';
 
 $r=db_fetch_array(db_select("select id,box1 from grupper where art = 'GF' and kodenr = '$bruger_id'",__FILE__ . " linje " . __LINE__));
 $gf_id=$r['id'];
@@ -132,7 +134,13 @@ if ($_POST) {
 		$udskriv_antal=0;
 		$ny_liste='';
 		for ($q=0; $q<$ordre_antal; $q++) {
-			list($id,$pbs)=explode(",",genfakt($ordre_id[$q],$org_nr,$fakt_dato,$opdat_pris,$opdat_text,$slet_gfdato,$regnaar));
+			try {
+				list($id,$pbs)=explode(",",genfakt($ordre_id[$q],$org_nr,$fakt_dato,$opdat_pris,$opdat_text,$slet_gfdato,$regnaar));
+			} catch (Throwable $error) {
+				print '<p role="alert">' . htmlspecialchars($error->getMessage(), ENT_QUOTES, 'UTF-8') . '</p>';
+				print '<a href="ordreliste.php">Tilbage til ordrer</a>';
+				exit;
+			}
 
 			if ($komplet) {
 				levering($id,'on','on');
@@ -179,158 +187,6 @@ if ($_POST) {
 	print "</form>";
 }
 	
-function genfakt($id,$org_nr,$fakt_dato,$opdat_pris,$opdat_text,$slet_gfdato,$regnaar) {
-	
-	transaktion('begin');
-	if ($r=db_fetch_array(db_select("select * from ordrer where id = $id",__FILE__ . " linje " . __LINE__))){
-		$pbs=$r['pbs'];
-		$konto_id=$r['konto_id'];
-		$firmanavn=db_escape_string($r['firmanavn']);
-		$addr1=db_escape_string($r['addr1']);
-		$addr2=db_escape_string($r['addr2']);
-		$bynavn=db_escape_string($r['bynavn']);
-		$land=db_escape_string($r['land']);
-		$cvrnr=db_escape_string($r['cvrnr']);
-		$cvrnr=str_replace(' ','',$cvrnr);
-		if ($cvrnr && !is_numeric(substr($cvrnr,2))) {
-			$cvrnr='';
-			alert("fejl i CVR nr for $firmanavn\\rCVR nr fjernet"); 
-		}
-		$ean=db_escape_string($r['ean']);
-		$sprog=db_escape_string($r['sprog']);
-		$valuta=db_escape_string($r['valuta']);
-		$projekt=db_escape_string($r['projekt']);
-		$institution=db_escape_string($r['institution']);
-		$notes=db_escape_string($r['notes']);
-		$ref=db_escape_string($r['ref']);
-		$kontakt=db_escape_string($r['kontakt']);
-		$kundeordnr=db_escape_string($r['kundeordnr']);
-		$lev_navn=db_escape_string($r['lev_navn']);
-		$lev_addr1=db_escape_string($r['lev_addr1']);
-		$lev_addr2=db_escape_string($r['lev_addr2']);
-		$lev_bynavn=db_escape_string($r['lev_bynavn']);
-		$email=db_escape_string($r['email']);
-		$udskriv_til=db_escape_string($r['udskriv_til']);
-		$procenttillag=db_escape_string($r['procenttillag']);
-		if ($r['nextfakt']) $tmp=$r['nextfakt'];
-		else $tmp=date("Y-m-d");			
-		$nextfakt=find_nextfakt($r['fakturadate'],$tmp);
-		if ($fakt_dato) $fakturadate=$r['nextfakt'];
-		else $fakturadate=date("Y-m-d");
-		if (!$fakturadate) $fakturadate=date("Y-m-d");
-		if (strstr($udskriv_til,'PBS')) $udskriv_til='PBS';
-		elseif (($udskriv_til == 'email' || $udskriv_til == 'Link' || $udskriv_til == 'Stripe') && is_file(__DIR__ . '/../includes/stripeIncludes/stripeEnrol.php')) { #20261027
-			// 20261126 the copy's date decides: a copy dated before the customer's enrolment is not charged and keeps Link/e-mail
-			include_once(__DIR__ . '/../includes/stripeIncludes/stripeEnrol.php');
-			$udskriv_til = stripe_enrolled_copy_delivery($r, $fakturadate);
-		}
-		if ($org_nr) $ordrenr=$r['ordrenr'];
-		else {
-			$r2=db_fetch_array(db_select("select MAX(ordrenr) as ordrenr from ordrer where art='DO' or art='DK'",__FILE__ . " linje " . __LINE__));
-			$ordrenr=$r2['ordrenr']+1;
-		}
-		$r2=db_fetch_array(db_select("select kontonr from adresser where id = '$konto_id'",__FILE__ . " linje " . __LINE__)); #20160825
-		$kontonr=$r2['kontonr'];
-		$qtxt = "insert into ordrer ";
-		$qtxt.= "(ordrenr, konto_id, kontonr,firmanavn,addr1,addr2,postnr,bynavn,land,betalingsdage,betalingsbet,cvrnr,ean,";
-		$qtxt.= "institution,notes,art,ordredate,momssats,moms,ref,valuta,sprog,kontakt,kundeordnr,lev_navn,lev_addr1,lev_addr2,";
-		$qtxt.= "lev_postnr,lev_bynavn,levdate,fakturadate,nextfakt,sum,status,projekt,email,mail_fakt,pbs,udskriv_til,procenttillag,omvbet)";
-		$qtxt.= " values ";
-		$qtxt.= "('$ordrenr','$konto_id','$kontonr','$firmanavn','$addr1','$addr2','$r[postnr]','$bynavn','$land','$r[betalingsdage]',";
-		$qtxt.= "'$r[betalingsbet]','$cvrnr','$ean','$institution','$notes','$r[art]','$r[ordredate]','$r[momssats]','$r[moms]','$ref','$valuta',";
-		$qtxt.= "'$sprog','$kontakt','$kundeordnr','$lev_navn','$lev_addr1','$lev_addr2','$r[lev_postnr]','$lev_bynavn','$fakturadate',";
-		$qtxt.= "'$fakturadate','$nextfakt','$r[sum]','2','$projekt','$email','$r[mail_fakt]','$pbs','$udskriv_til','$procenttillag',";
-		$qtxt.= "'".db_escape_string($r['omvbet'])."')";
-		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-		$r2=db_fetch_array(db_select("select id from ordrer where ordrenr='$ordrenr' and nextfakt='$nextfakt' and (art='DO' or art='DK') order by id desc",__FILE__ . " linje " . __LINE__));
-		$ny_id=$r2['id'];
-		$sum=0;
-		$x=0;
-		$q=db_select("select * from ordrelinjer where ordre_id = $id and (kdo!='on' or kdo is NULL) order by posnr",__FILE__ . " linje " . __LINE__);
-		while($r=db_fetch_array($q)) {
-			($r['projekt'])?$projekt=$r['projekt']:$projekt='';
-			$lev_varenr=$r['lev_varenr'];
-			if ($r['vare_id']){
-				$r2=db_fetch_array(db_select("select varenr,gruppe from varer where id='$r[vare_id]'",__FILE__ . " linje " . __LINE__));
-				$gruppe=$r2['gruppe'];
-				$varenr=$r2['varenr'];
-				$qtxt = "select box4,box7 from grupper where art='VG' and kodenr='$gruppe' and fiscal_year = '$regnaar'";
-				$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				$bogfkto = $r2['box4'];
-				$momsfri=$r2['box7'];
-				if ($opdat_pris) {
-					$r2=db_fetch_array(db_select("select salgspris,kostpris from varer where id='$r[vare_id]'",__FILE__ . " linje " . __LINE__));
-					$pris=$r2['salgspris']*1;
-					$kostpris=$r2['kostpris']*1;
-					if ($r['rabatart']=='amount') $sum=$sum+$r['antal']*($pris-$r['rabat']);
-					else $sum=$sum+$r['antal']*$pris-($r['antal']*$pris*$r['rabat']/100);
-				} else {
-					$pris=$r['pris']*1;
-					$kostpris=$r['kostpris']*1;
-				}
-				if ($opdat_text) {
-					$r2=db_fetch_array(db_select("select beskrivelse from varer where id='$r[vare_id]'",__FILE__ . " linje " . __LINE__));
-					$beskrivelse=$r2['beskrivelse'];
-				} else {
-					$beskrivelse=$r['beskrivelse'];
-				}
-				if ($r['vare_id']){
-					
-				}
-				if ($bogfkto && !$momsfri) {
-					$qtxt="select moms from kontoplan where kontonr = '$bogfkto' and regnskabsaar = '$regnaar'";
-					$r2 = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-					if ($tmp=trim($r2['moms'])) { # f.eks S3
-						$tmp=substr($tmp,1); #f.eks 3
-						$qtxt="select box1,box2 from grupper where art = 'SM' and kodenr = '$tmp'";
-						$r2 = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-						if ($r2['box1']) $vatAccount=$r2['box1']*1;
-						if ($r2['box2']) $varemomssats=$r2['box2']*1;
-					}	else {
-						$varemomssats=$momssats;
-						$vatAccount=0;
-					}	
-				} else {
-					$varemomssats=0;
-					$vatAccount=0;
-				}
-				if (!$momsfri && !$vatAccount && $varemomssats) {
-					$alerttxt = "Varegruppe $gruppe som er momsbelagt er tilknyttet konto $bogfkto. (varenr $varenr)\\n";
-					$alerttxt.= "Konto $bogfkto er ikke momsbelagt i regnskabsår $regnaar.\\n";
-					$alerttxt.= "Genfakturering afbrudt";
-					alert ($alerttxt);
-					print "<meta http-equiv=\"refresh\" content=\"1;URL=ordreliste.php\">";
-					exit;
-				}
-/*
-				if ($varemomssats && !$vatAccount) {
-					$alerttxt="Manglende konto for salgsmoms. (Varenr: $varenr) \\nGenfakturering afbrudt";
-					alert ($alerttxt);
-					print "<meta http-equiv=\"refresh\" content=\"1;URL=ordreliste.php\">";
-					exit;
-				}
-*/				
-				$qtxt="insert into ordrelinjer ";
-				$qtxt.="(ordre_id,posnr,varenr,vare_id,beskrivelse,enhed,antal,pris,rabat,rabatart,procent,lev_varenr,momsfri,omvbet,samlevare,kostpris";
-				$qtxt.=",leveres,projekt,bogf_konto) ";
-				$qtxt.="values ";
-				$qtxt.="('$ny_id','$r[posnr]','".db_escape_string($varenr)."','$r[vare_id]','".db_escape_string($beskrivelse)."','$r[enhed]','$r[antal]',";
-				$qtxt.="'$pris','$r[rabat]','".db_escape_string($r['rabatart'])."','$r[procent]','".db_escape_string($lev_varenr)."','$momsfri',";
-				$qtxt.="'".db_escape_string($r['omvbet'])."','$r[samlevare]','$kostpris','$r[antal]',";
-				$qtxt.="'".db_escape_string($projekt)."','$bogfkto')";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			}	else {
-				$qtxt="insert into ordrelinjer (ordre_id, posnr, beskrivelse) values ('$ny_id','$r[posnr]','".db_escape_string($r['beskrivelse'])."')";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			}
-		}	
-		if ($opdat_pris) db_modify("update ordrer set sum=$sum where id='$ny_id'",__FILE__ . " linje " . __LINE__);	
-		if ($slet_gfdato) db_modify("update ordrer set nextfakt=NULL where id='$id'",__FILE__ . " linje " . __LINE__);	
-	}
-	transaktion('commit');
-#exit;
-	$tmp=$ny_id.",".$pbs;
-	return($tmp);
-}	
+
 ########################################################################################
 ?>

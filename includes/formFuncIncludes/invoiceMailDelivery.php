@@ -3,6 +3,9 @@
 // 20261022 CL/LH S5 Udskriv til = Stripe sends the pre-charge notice (invoice link, card, charge date); PDF mail on failure.
 // 20261025 CL/ASR Link/Stripe mails also prepare the payment page's invoice page images (stripe_invoice_page_images).
 // 20261126 CL/ASR Review round 1 (I9): a Stripe invoice that cannot be charged automatically (dated before the enrolment, below the card minimum, ...) is sent as the link mail, not the classic PDF mail.
+// 20261205 CDX/ASR Guard queued recurring invoices against a concurrent manual send and expose the actual mail result to the scheduler.
+
+require_once __DIR__ . '/../reinvoicingGuard.php';
 
 /**
  * Deliver one rendered batch entry. The mail index is independent of the source order index.
@@ -20,7 +23,7 @@
  * @param callable $classicSender Classic mail transport; injectable for regression tests.
  * @return array{result: mixed, error: string} Classic result and a persistent batch error after fallback.
  */
-function formSendMailEntry($mailOrderIds, $mailnr, $pdf, $email, $language, $form, $subject, $text, $attachments, $classicSender = 'send_mails') {
+function formSendMailEntryUntracked($mailOrderIds, $mailnr, $pdf, $email, $language, $form, $subject, $text, $attachments, $classicSender = 'send_mails') {
 	if (!isset($mailOrderIds[$mailnr]) || (int)$mailOrderIds[$mailnr] <= 0) {
 		throw new InvalidArgumentException('Missing order id for batch mail entry');
 	}
@@ -73,4 +76,21 @@ function formSendMailEntry($mailOrderIds, $mailnr, $pdf, $email, $language, $for
 	}
 	return array('result' => $result, 'error' => 'Ordre ' . $ordreId . ': Fakturamailen med link kunne ikke sendes. '
 		. ($sent ? 'Klassisk PDF-mail er forsøgt.' : 'Klassisk PDF-mail kunne heller ikke sendes.'));
+}
+
+/** @return array{result:mixed,error:string} Dispatch one mail; preserve the result for an active scheduled attempt. */
+function formSendMailEntry($mailOrderIds, $mailnr, $pdf, $email, $language, $form, $subject, $text, $attachments, $classicSender = 'send_mails') {
+    $id = (int)($mailOrderIds[$mailnr] ?? 0);
+    $reason = (int)$form === 4 ? reinvoicing_delivery_guard($id) : '';
+    if ($reason !== '') {
+        return array('result'=>false,'error'=>$reason);
+    }
+    if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $id && (!is_readable($pdf) || file_get_contents($pdf, false, null, 0, 5) !== '%PDF-')) {
+        throw new RuntimeException('Fakturaens PDF kunne ikke dannes. Mailen er ikke sendt.');
+    }
+    $result = formSendMailEntryUntracked($mailOrderIds,$mailnr,$pdf,$email,$language,$form,$subject,$text,$attachments,$classicSender);
+    if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $id) {
+        $GLOBALS['reinvoicing_mail_result'] = $result;
+    }
+    return $result;
 }
