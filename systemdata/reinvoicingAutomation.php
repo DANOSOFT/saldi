@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Add opt-in recurring invoicing settings, due preview and delivery recovery in the sales settings.
 // 20261205 CDX/ASR Explain every scheduling and invoicing choice with help available on hover, click and keyboard focus.
+// 20261205 CDX/ASR Place help after each control and use the shared settings field design.
 
 /**
  * Injected by connect.php and online.php below:
@@ -72,7 +73,7 @@ ob_end_flush();
 $notes = $flash ? '<div class="st-flash st-flash-' . st_h($flash[0]) . '" role="status">' . st_h($flash[1]) . '</div>' : '';
 settings_layout_open(array('at'=>'sales.reinvoicing','title'=>$title,'lead'=>$regnskab,'notes'=>$notes,'legacy'=>false));
 ?>
-<link rel="stylesheet" href="../css/reinvoicing-help.css?v=20261205">
+<link rel="stylesheet" href="../css/reinvoicing-help.css?v=20261205b">
 <script src="../javascript/reinvoicing-help.js?v=20261205" defer></script>
 <main class="st-form">
   <section class="st-card" style="padding:24px">
@@ -88,18 +89,20 @@ settings_layout_open(array('at'=>'sales.reinvoicing','title'=>$title,'lead'=>$re
         <div class="ri-field">
           <div class="ri-field-label">
             <label for="ri-<?= st_h($key) ?>"><?php if ($key === 'enabled') { ?><?= 'Automatisk genfakturering' ?><?php } elseif ($key === 'start_date') { ?><?= 'Medtag genfaktureringsdatoer fra' ?><?php } elseif ($key === 'run_time') { ?><?= 'Kør dagligt efter kl. (dansk tid)' ?><?php } else { ?><?= st_h($label) ?><?php } ?></label>
+          </div>
+          <div class="ri-field-control">
+            <?php if ($key === 'enabled') { ?>
+            <select class="st-input st-select" id="ri-enabled" name="enabled"<?= $configureDisabled ? ' disabled' : '' ?>><option value="0"<?= !$config['enabled'] ? ' selected' : '' ?>><?= 'Slået fra' ?></option><option value="1"<?= $config['enabled'] ? ' selected' : '' ?>><?= 'Slået til' ?></option></select>
+            <?php } elseif ($key === 'start_date' || $key === 'run_time') { ?>
+            <input class="st-input" id="ri-<?= st_h($key) ?>" type="<?= $key === 'start_date' ? 'date' : 'time' ?>" name="<?= st_h($key) ?>" required value="<?= st_h($config[$key]) ?>"<?= $configureDisabled ? ' disabled' : '' ?>>
+            <?php } else { ?>
+            <select class="st-input st-select" id="ri-<?= st_h($key) ?>" name="<?= st_h($key) ?>"<?= $configureDisabled ? ' disabled' : '' ?>><option value="1"<?= $config['choices'][$key] ? ' selected' : '' ?>><?= 'Ja' ?></option><option value="0"<?= !$config['choices'][$key] ? ' selected' : '' ?>><?= 'Nej' ?></option></select>
+            <?php } ?>
             <details class="ri-help">
               <summary aria-label="<?= st_h('Hjælp: ' . $label) ?>" aria-describedby="ri-help-<?= st_h($key) ?>">?</summary>
               <div class="ri-help-text" id="ri-help-<?= st_h($key) ?>" role="tooltip"><?= st_h($fieldHelp[$key]) ?></div>
             </details>
           </div>
-          <?php if ($key === 'enabled') { ?>
-          <select id="ri-enabled" name="enabled"<?= $configureDisabled ? ' disabled' : '' ?>><option value="0"<?= !$config['enabled'] ? ' selected' : '' ?>><?= 'Slået fra' ?></option><option value="1"<?= $config['enabled'] ? ' selected' : '' ?>><?= 'Slået til' ?></option></select>
-          <?php } elseif ($key === 'start_date' || $key === 'run_time') { ?>
-          <input id="ri-<?= st_h($key) ?>" type="<?= $key === 'start_date' ? 'date' : 'time' ?>" name="<?= st_h($key) ?>" required value="<?= st_h($config[$key]) ?>"<?= $configureDisabled ? ' disabled' : '' ?>>
-          <?php } else { ?>
-          <select id="ri-<?= st_h($key) ?>" name="<?= st_h($key) ?>"<?= $configureDisabled ? ' disabled' : '' ?>><option value="1"<?= $config['choices'][$key] ? ' selected' : '' ?>><?= 'Ja' ?></option><option value="0"<?= !$config['choices'][$key] ? ' selected' : '' ?>><?= 'Nej' ?></option></select>
-          <?php } ?>
         </div>
         <?php if ($key === 'start_date') { ?><p><?= 'Ældre datoer springes over. En dato tilbage i tiden medtager også manglende perioder; kontrollér listen nedenfor, før du aktiverer kørslen.' ?></p><?php } ?>
         <?php } ?>
