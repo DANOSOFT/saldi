@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/std_func.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/std_func.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -128,6 +128,8 @@
 // 20261109 CL/SZ SST-966 Added boks_charset() for tekstboks(), bokshjoerne() and infoboks().
 //                If $charset is not set it follows $db_encode, so a text with æøå on a LATIN9 install no longer comes back empty from htmlspecialchars().
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261203 CL/MMR SST-1070 cvrnr_omr() counts Bulgaria (bg) and Croatia (hr) as EU countries.
+//                 Their VAT numbers now get the EU sales and purchase accounts and come on the EU sales list.
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
@@ -1004,6 +1006,9 @@ if (!function_exists('cvrnr_omr')) {
 				case "be":
 					$retur = "EU";
 					break 1;
+				case "bg":
+					$retur = "EU";
+					break 1;
 				case "cy":
 					$retur = "EU";
 					break 1;
@@ -1029,6 +1034,9 @@ if (!function_exists('cvrnr_omr')) {
 					$retur = "EU";
 					break 1;
 				#case "gb": $retur = "EU"; break 1;
+				case "hr":
+					$retur = "EU";
+					break 1;
 				case "hu":
 					$retur = "EU";
 					break 1;
