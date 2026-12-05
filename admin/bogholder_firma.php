@@ -2,7 +2,7 @@
 ob_start(); # for the redirect after an action (vr_prg)
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_firma.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/bogholder_firma.php --- ver 5.1.1 --- 2026.12.05 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -20,23 +20,24 @@ $s_id=session_id();
 //                 The list of access requests shows the account's e-mail masked.
 //                 Under Priser for a group, the footer says that companies not invoiced via the parent are not listed, which also covers a company that another firm pays for.
 // 20261203 CL/ASR Review #960 (CodeRabbit): without a billing customer number the firm's invoices are looked up by CVR as a CVR, and the next price date is the first day of the next month on any day.
+// 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
-include("../includes/topline_settings.php");
-include("../includes/partnerScope.php");
-include("../includes/entitlements.php");
-include("../includes/partnerPanel.php");
+include(__DIR__."/../includes/connect.php");
+include(__DIR__."/../includes/online.php");
+include(__DIR__."/../includes/std_func.php");
+include(__DIR__."/../includes/topline_settings.php");
+include(__DIR__."/../includes/partnerScope.php");
+include(__DIR__."/../includes/entitlements.php");
+include(__DIR__."/../includes/partnerPanel.php");
 include("vr_ui.php");
 include("inc_betalinger.php");
 include("bogholder_ui.php");
 if ($db != $sqdb) { print "<meta http-equiv=\"refresh\" content=\"0;URL=../index/logud.php\">"; exit; }
 $me = bp_require_partner();
 $notes = vr_flash(); $p = bp_partner(); $pid = bp_pid(); $owner = bp_is_owner(); $custWord = bp_cust_word();
-$tab = (string)if_isset($_GET, 'oversigt', 'tab'); if (!in_array($tab, array('oversigt','medarbejdere','invitationer','priser','fakturaer','log'), true)) $tab = 'oversigt';
+$tab = (string)ifset($_GET, 'tab', 'oversigt'); if (!in_array($tab, array('oversigt','medarbejdere','invitationer','priser','fakturaer','log'), true)) $tab = 'oversigt';
 $rights = partner_rights_all(); $myRights = bp_my_rights(); $myAll = bp_my_scope_all(); # 20261109 CL/ASR what this user may give
 $rights['subscription'][2] = 'Foreslå opgraderinger, slå kundens funktioner fra og til, skifte betaler og opsige'; # 20261109 CL/ASR the right also covers features in the panel (the shared text is in partnerScope.php)
 
@@ -44,19 +45,19 @@ $rights['subscription'][2] = 'Foreslå opgraderinger, slå kundens funktioner fr
 if (isset($_POST['bp_action'])) {
 	$a = $_POST['bp_action'];
 	if ($a == 'firm' && $owner) {
-		$set = array(); foreach (array('name' => 120, 'contact_name' => 120, 'contact_email' => 120, 'contact_phone' => 40, 'address' => 120, 'zip' => 10, 'city' => 60, 'billing_email' => 120, 'billing_ref' => 60) as $k => $len) $set[] = "$k = '".db_escape_string(mb_substr(trim((string)if_isset($_POST, '', $k)), 0, $len))."'";
-		if (trim((string)if_isset($_POST, '', 'name')) === '') $notes[] = bp_t('Firmanavn mangler','Firm name missing');
+		$set = array(); foreach (array('name' => 120, 'contact_name' => 120, 'contact_email' => 120, 'contact_phone' => 40, 'address' => 120, 'zip' => 10, 'city' => 60, 'billing_email' => 120, 'billing_ref' => 60) as $k => $len) $set[] = "$k = '".db_escape_string(mb_substr(trim((string)ifset($_POST, $k, '')), 0, $len))."'";
+		if (trim((string)ifset($_POST, 'name', '')) === '') $notes[] = bp_t('Firmanavn mangler','Firm name missing');
 		else { db_modify("update partners set ".implode(', ', $set)." where id = '$pid'", __FILE__ . " linje " . __LINE__); bp_log('partner.updated', null, bp_t('firmaoplysninger','firm details')); $notes[] = bp_t('Firmaoplysninger gemt','Firm details saved'); }
 	}
-	elseif ($a == 'emp_invite' && bp_can('users')) { list($iid, $e) = bp_invite_create('employee', 0, if_isset($_POST, '', 'name'), if_isset($_POST, '', 'email'), array('partner_role' => $owner && if_isset($_POST, '', 'partner_role') == 'owner' ? 'owner' : 'employee', 'rights' => implode(',', array_intersect(array_keys($rights), (array)if_isset($_POST, array(), 'rights'))) ?: '-', 'scope' => if_isset($_POST, 'all', 'scope') == 'selected' ? 'sel:'.implode(',', array_map('intval', (array)if_isset($_POST, array(), 'ids'))) : 'all', 'message' => if_isset($_POST, '', 'message'))); $notes[] = $e ?: bp_t('Invitationen er sendt til','The invitation was sent to').' '.trim((string)if_isset($_POST, '', 'email')); }
-	elseif ($a == 'emp_create' && bp_can('users')) { list($bid, $e) = bp_employee_create(if_isset($_POST, '', 'brugernavn'), (string)if_isset($_POST, '', 'kode'), if_isset($_POST, '', 'name'), if_isset($_POST, '', 'email'), $owner && if_isset($_POST, '', 'partner_role') == 'owner' ? 'owner' : 'employee', (array)if_isset($_POST, array(), 'rights'), if_isset($_POST, 'all', 'scope'), (array)if_isset($_POST, array(), 'ids')); $notes[] = $e ?: bp_t('Medarbejderen er oprettet og kan logge ind nu','The employee was created and can log in now'); }
-	elseif ($a == 'emp_save' && bp_can('users')) { $bid = (int)if_isset($_POST, 0, 'bruger_id'); $e = bp_employee_save($bid, array('name' => if_isset($_POST, '', 'name'), 'email' => if_isset($_POST, '', 'email'), 'partner_role' => $owner ? if_isset($_POST, 'employee', 'partner_role') : (bp_employee($bid)['partner_role'] ?? 'employee'), 'rights' => (array)if_isset($_POST, array(), 'rights'))); if (!$e) $e = bp_employee_save_scope($bid, if_isset($_POST, 'all', 'scope'), (array)if_isset($_POST, array(), 'ids')); $notes[] = $e ?: bp_t('Medarbejderen er gemt','The employee was saved'); }
-	elseif (($a == 'emp_off' || $a == 'emp_on') && bp_can('users')) { $e = bp_employee_active((int)if_isset($_POST, 0, 'bruger_id'), $a == 'emp_on'); $notes[] = $e ?: ($a == 'emp_on' ? bp_t('Medarbejderen er aktiveret','The employee is activated') : bp_t('Medarbejderen er deaktiveret og logget ud','The employee is deactivated and logged out')); }
-	elseif ($a == 'emp_remove' && $owner) { $e = bp_employee_remove((int)if_isset($_POST, 0, 'bruger_id')); $notes[] = $e ?: bp_t('Medarbejderen er fjernet fra firmaet','The employee was removed from the firm'); }
-	elseif ($a == 'inv_resend' && bp_can('users')) { $e = bp_invite_resend((int)if_isset($_POST, 0, 'id')); $notes[] = $e ?: bp_t('Invitationen er sendt igen','The invitation was resent'); }
-	elseif ($a == 'inv_revoke' && bp_can('users')) { $e = bp_invite_revoke((int)if_isset($_POST, 0, 'id')); $notes[] = $e ?: bp_t('Invitationen er tilbagekaldt','The invitation was revoked'); }
-	elseif ($a == 'req_resend' && bp_can('create')) { $e = bp_access_request_resend((int)if_isset($_POST, 0, 'id')); $notes[] = $e ?: bp_t('Anmodningen er sendt igen','The request was resent'); }
-	elseif ($a == 'req_cancel' && bp_can('create')) { $e = bp_access_request_cancel((int)if_isset($_POST, 0, 'id')); $notes[] = $e ?: bp_t('Anmodningen er trukket tilbage','The request was cancelled'); }
+	elseif ($a == 'emp_invite' && bp_can('users')) { list($iid, $e) = bp_invite_create('employee', 0, ifset($_POST, 'name', ''), ifset($_POST, 'email', ''), array('partner_role' => $owner && ifset($_POST, 'partner_role', '') == 'owner' ? 'owner' : 'employee', 'rights' => implode(',', array_intersect(array_keys($rights), (array)ifset($_POST, 'rights', array()))) ?: '-', 'scope' => ifset($_POST, 'scope', 'all') == 'selected' ? 'sel:'.implode(',', array_map('intval', (array)ifset($_POST, 'ids', array()))) : 'all', 'message' => ifset($_POST, 'message', ''))); $notes[] = $e ?: bp_t('Invitationen er sendt til','The invitation was sent to').' '.trim((string)ifset($_POST, 'email', '')); }
+	elseif ($a == 'emp_create' && bp_can('users')) { list($bid, $e) = bp_employee_create(ifset($_POST, 'brugernavn', ''), (string)ifset($_POST, 'kode', ''), ifset($_POST, 'name', ''), ifset($_POST, 'email', ''), $owner && ifset($_POST, 'partner_role', '') == 'owner' ? 'owner' : 'employee', (array)ifset($_POST, 'rights', array()), ifset($_POST, 'scope', 'all'), (array)ifset($_POST, 'ids', array())); $notes[] = $e ?: bp_t('Medarbejderen er oprettet og kan logge ind nu','The employee was created and can log in now'); }
+	elseif ($a == 'emp_save' && bp_can('users')) { $bid = (int)ifset($_POST, 'bruger_id', 0); $e = bp_employee_save($bid, array('name' => ifset($_POST, 'name', ''), 'email' => ifset($_POST, 'email', ''), 'partner_role' => $owner ? ifset($_POST, 'partner_role', 'employee') : (bp_employee($bid)['partner_role'] ?? 'employee'), 'rights' => (array)ifset($_POST, 'rights', array()))); if (!$e) $e = bp_employee_save_scope($bid, ifset($_POST, 'scope', 'all'), (array)ifset($_POST, 'ids', array())); $notes[] = $e ?: bp_t('Medarbejderen er gemt','The employee was saved'); }
+	elseif (($a == 'emp_off' || $a == 'emp_on') && bp_can('users')) { $e = bp_employee_active((int)ifset($_POST, 'bruger_id', 0), $a == 'emp_on'); $notes[] = $e ?: ($a == 'emp_on' ? bp_t('Medarbejderen er aktiveret','The employee is activated') : bp_t('Medarbejderen er deaktiveret og logget ud','The employee is deactivated and logged out')); }
+	elseif ($a == 'emp_remove' && $owner) { $e = bp_employee_remove((int)ifset($_POST, 'bruger_id', 0)); $notes[] = $e ?: bp_t('Medarbejderen er fjernet fra firmaet','The employee was removed from the firm'); }
+	elseif ($a == 'inv_resend' && bp_can('users')) { $e = bp_invite_resend((int)ifset($_POST, 'id', 0)); $notes[] = $e ?: bp_t('Invitationen er sendt igen','The invitation was resent'); }
+	elseif ($a == 'inv_revoke' && bp_can('users')) { $e = bp_invite_revoke((int)ifset($_POST, 'id', 0)); $notes[] = $e ?: bp_t('Invitationen er tilbagekaldt','The invitation was revoked'); }
+	elseif ($a == 'req_resend' && bp_can('create')) { $e = bp_access_request_resend((int)ifset($_POST, 'id', 0)); $notes[] = $e ?: bp_t('Anmodningen er sendt igen','The request was resent'); }
+	elseif ($a == 'req_cancel' && bp_can('create')) { $e = bp_access_request_cancel((int)ifset($_POST, 'id', 0)); $notes[] = $e ?: bp_t('Anmodningen er trukket tilbage','The request was cancelled'); }
 	else $notes[] = bp_t('Handlingen kræver en rettighed, du ikke har','The action requires a right you do not hold');
 	vr_prg($notes);
 }
@@ -90,7 +91,7 @@ if ($tab == 'oversigt') {
 	print "</div></section></div>";
 
 } elseif ($tab == 'medarbejdere') {
-	$edit = (int)if_isset($_GET, 0, 'ret');
+	$edit = (int)ifset($_GET, 'ret', 0);
 	print "<section class=\"vr-sect\"><h2>".bp_t('Medarbejdere','Employees')." <small>".count($emps)."</small></h2><div class=\"vr-card\"><table class=\"vr-t\"><thead><tr><th>".bp_t('Navn','Name')."</th><th>".bp_t('Rolle','Role')."</th><th>".bp_t('Rettigheder','Rights')."</th><th>".bp_t('Ser','Sees')."</th><th class=\"vr-r\">".bp_t('Ansvarlig for','Responsible for')."</th><th>".bp_t('Sidst set','Last seen')."</th><th></th></tr></thead><tbody>";
 	foreach ($emps as $e) { $bid = (int)$e['bruger_id']; $isMe = ($bid == (int)$me['id']);
 		print "<tr".(!$e['active'] ? " class=\"vr-closed\"" : "").($edit == $bid ? " style=\"background:var(--surface-2)\"" : "")."><td class=\"vr-nm\"><a href=\"bogholder_firma.php?tab=medarbejdere&ret=$bid#ret\">".bp_h($e['name'] ?: $e['brugernavn'])."</a><small>".bp_h($e['brugernavn']).($e['email'] ? ' · '.bp_h($e['email']) : '').(!$e['active'] ? ' · '.bp_t('deaktiveret','deactivated') : '')."</small></td><td>".($e['partner_role'] == 'owner' ? bp_t('Ejer','Owner') : bp_t('Medarbejder','Employee'))."</td><td><div class=\"bp-rights\">"; foreach ($rights as $k => $t) print "<span".(in_array($k, $e['rights_list']) ? '' : ' class="bp-off"').">".bp_h($t[0])."</span>"; print "</div></td><td class=\"vr-mut\">".($e['scope'] == 'selected' ? (int)$e['n_scope'].' '.bp_t('udvalgte','selected') : bp_t('Alle','All'))."</td><td class=\"vr-r vr-num\">".(int)$e['n_resp']."</td><td class=\"vr-mut\">".($e['last_seen'] ? vr_rel($e['last_seen']) : '–')."</td><td class=\"vr-r\" style=\"white-space:nowrap\">";
@@ -138,7 +139,7 @@ if ($tab == 'oversigt') {
 	print "<div class=\"vr-foot\"><span>".bp_t('Selskaber, der ikke faktureres via hovedselskabet, står ikke her. Betaleren ændres under selskabets Handlinger.','Companies not invoiced via the parent are not listed. The payer is changed under the company\'s Actions.')."</span></div></div></section>";
 
 } elseif ($tab == 'priser') {
-	$scheme = bp_scheme_rows(); list($n, $list, $pct, $total, $avg, $tier) = bp_price_calc(count($scheme)); $calcN = max(0, (int)if_isset($_GET, $n, 'n'));
+	$scheme = bp_scheme_rows(); list($n, $list, $pct, $total, $avg, $tier) = bp_price_calc(count($scheme)); $calcN = max(0, (int)ifset($_GET, 'n', $n));
 	print "<section class=\"vr-sect\"><h2>".bp_t('Prisoverblik','Price overview')." <small>".bp_t('bogholderordningen: Finans-regnskaber firmaet betaler for','the scheme: Finans accounts the firm pays for')."</small>".(BP_PRICING_PROVISIONAL ? " <span class=\"bp-prov\">".bp_t('foreløbige satser – prisen er ikke fastsat endnu','provisional rates – the price is not decided yet')."</span>" : "")."</h2><div class=\"vr-card\"><div class=\"bp-calc-out\" style=\"border-top:0\"><div class=\"bp-price\"><span>".bp_t('Regnskaber i ordningen','Accounts in the scheme')."</span><b>$n</b></div><div class=\"bp-price\"><span>".bp_t('Samlet pr. måned','Total per month')."</span><b>".bp_kr($total)."<small>".bp_t('ekskl. moms','excl. VAT')."</small></b></div><div class=\"bp-price\"><span>".bp_t('Gennemsnit pr. regnskab','Average per account')."</span><b>".($n ? bp_kr($avg) : '–')."</b></div><div class=\"bp-price\"><span>".bp_t('Forventet afregning','Expected settlement')."</span><b>".bp_kr($total)."<small>".bp_date(date('Y-m-d', strtotime('first day of next month')))."</small></b></div></div>";
 	print "<div class=\"vr-foot\"><span>".bp_t('Mængderabat','Volume discount').": ".($pct + 0)." % ".bp_t('ved','at')." $n ".bp_t('regnskaber','accounts')." · ".bp_t('listepris','list price')." ".bp_kr($list)."/".bp_t('md.','mo.')." ".bp_t('pr. Finans-regnskab. Rabatten beregnes automatisk, når antallet ændres.','per Finans account. The discount follows the count automatically.')."</span></div></div></section>";
 	print "<div class=\"vr-grid2\" style=\"margin-top:22px\"><section class=\"vr-sect\"><h2>".bp_t('Prisberegner','Price calculator')." <small>".bp_t('ændrer intet','changes nothing')."</small></h2><div class=\"vr-card\"><form method=\"get\" class=\"bp-calc\" style=\"border-top:0\"><input type=\"hidden\" name=\"tab\" value=\"priser\"><label>".bp_t('Antal Finans-regnskaber','Number of Finans accounts')."<input class=\"vr-inp\" type=\"number\" name=\"n\" min=\"0\" max=\"5000\" value=\"$calcN\" id=\"calcN\" oninput=\"calc()\"></label><button type=\"submit\" class=\"vr-btn vr-quiet\">".bp_t('Beregn','Calculate')."</button></form><div class=\"bp-calc-out\" id=\"calcOut\"></div>";
@@ -151,7 +152,7 @@ if ($tab == 'oversigt') {
 	foreach ($scheme as $r) if (!isset($mine[(int)$r['id']])) $hid++; else print "<div class=\"bp-row\"><div><b><a href=\"bogholder_panel.php?regnskab_id=".(int)$r['id']."\">".bp_h($r['regnskab'])."</a></b><small>".bp_plan_html($r)." · ".bp_status_html($r)."</small></div><div class=\"bp-acts\"><span class=\"vr-mut\">".bp_kr((int)round($list * (1 - $pct / 100)))."/".bp_t('md.','mo.')."</span></div></div>"; if ($hid) print $hidHtml($hid); if (!$scheme) print "<div class=\"vr-empty\"><span>".bp_t('Ingen regnskaber i ordningen endnu. Vælg "Firmaet betaler" ved oprettelse, eller overtag betalingen fra kundens kort.','No accounts in the scheme yet. Choose "The firm pays" when creating, or take over payment from the customer card.')."</span></div>"; print "</div></section>";
 
 } elseif ($tab == 'fakturaer') {
-	include("../includes/saldiBillingApi.php"); bill_cache_ensure();
+	include(__DIR__."/../includes/saldiBillingApi.php"); bill_cache_ensure();
 	$search = ''; $by = 'kontonr'; if ($p['home_regnskab_id']) { $bc = bill_get((int)$p['home_regnskab_id']); $search = $bc['billing_kontonr']; } if (!$search) { $search = $p['cvr']; $by = 'cvr'; } # 20261203 CL/ASR the CVR is looked up as a CVR, not as a customer number (review #960) # Saldi-maintained only (the firm cannot edit CVR), never the editable name
 	$data = trim((string)$search) !== '' ? bill_fetch($search, $by) : array(); $c = $data['customer'] ?? null; $inv = $data['invoices'] ?? array(); $days = $c ? (int)($c['betaling']['betalingsdage'] ?? 0) : 0;
 	$stTxt = array('paid' => array(bp_t('Betalt','Paid'), 'vr-ok'), 'pending' => array(bp_t('Afventer betaling','Awaiting payment'), 'vr-warn'), 'overdue' => array(bp_t('Forfalden','Overdue'), 'vr-bad'));

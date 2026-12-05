@@ -2,7 +2,7 @@
 ob_start(); # for the redirect after an action (vr_prg)
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_panel.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/bogholder_panel.php --- ver 5.1.1 --- 2026.12.05 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -27,16 +27,19 @@ $s_id=session_id();
 // 20261203 CL/ASR Review #960 (CodeRabbit): a group cannot change the payer in either direction while another firm pays, company details save only the fields that were changed, users cannot be created, invited or reopened in a closed account, and the Open links follow bp_can_open().
 // 20261203 CL/ASR When the firm ends its own access, its users also leave the account in their adgang_til list (partner_revoke_legacy(), CodeRabbit's second round on #960).
 // 20261203 CL/ASR Taking over payment and a group's payer switch go through bp_payer_locked(), so the check for another paying firm and the change happen under one account lock (CodeRabbit's fourth round on #960).
+// 20261205 ASR Review #960 (sawaneh1, Zayn): the firm ends its access under the account lock and only while it does not pay, so a takeover at the same moment cannot leave a paying firm without access.
+//              A feature switch changes only the firm's own override and is refused while one from Saldi is active, and a favourite needs access to the account.
+// 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
-include("../includes/topline_settings.php");
-include("../includes/partnerScope.php");
-include("../includes/entitlements.php");
-include("../includes/partnerPanel.php");
+include(__DIR__."/../includes/connect.php");
+include(__DIR__."/../includes/online.php");
+include(__DIR__."/../includes/std_func.php");
+include(__DIR__."/../includes/topline_settings.php");
+include(__DIR__."/../includes/partnerScope.php");
+include(__DIR__."/../includes/entitlements.php");
+include(__DIR__."/../includes/partnerPanel.php");
 include("vr_ui.php");
 include("inc_betalinger.php");
 include("inc_forslag.php");
@@ -48,66 +51,72 @@ ent_tables_ensure(); fs_tables_ensure();
 $notes = vr_flash(); $pid = bp_pid(); $custWord = bp_cust_word();
 
 // ---------- open a ledger from the panel (records "recently opened", then the normal entry) ----------
-if ($open = (int)if_isset($_GET, 0, 'open')) {
+if ($open = (int)ifset($_GET, 'open', 0)) {
 	if (!partner_can($open, 'open') || !bp_can('work')) { vr_prg(array(bp_t('Du har ikke adgang til at åbne regnskabet','You may not open the account')), 'bogholder_panel.php', 'warn'); $_SERVER['REQUEST_METHOD'] = 'POST'; vr_prg(array(bp_t('Du har ikke adgang til at åbne regnskabet','You may not open the account')), 'bogholder_panel.php', 'warn'); }
 	$ol = partner_link($open); if ($ol && $ol['access'] == 'readonly') { $_SERVER['REQUEST_METHOD'] = 'POST'; vr_prg(array(bp_t('Firmaet har kun læseadgang til regnskabet. Se oplysningerne her i panelet, eller bed kunden om fuld adgang.','The firm has read-only access to the account. See the details here in the panel, or ask the customer for full access.')), 'bogholder_panel.php?regnskab_id='.$open, 'warn'); }
-	bp_recent_add($open); bp_log('ledger.opened', $open, (string)if_isset($_GET, '', 'goto'));
-	$goto = in_array(if_isset($_GET, '', 'goto'), array('kassekladde', 'pulje'), true) ? '&goto='.$_GET['goto'] : '';
+	bp_recent_add($open); bp_log('ledger.opened', $open, (string)ifset($_GET, 'goto', ''));
+	$goto = in_array(ifset($_GET, 'goto', ''), array('kassekladde', 'pulje'), true) ? '&goto='.$_GET['goto'] : '';
 	while (ob_get_level()) ob_end_clean();
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=aaben_regnskab.php?db_id=$open$goto\">"; exit;
 }
 
-$rid = (int)if_isset($_GET, 0, 'regnskab_id');
-$tab = (string)if_isset($_GET, 'oversigt', 'tab');
+$rid = (int)ifset($_GET, 'regnskab_id', 0);
+$tab = (string)ifset($_GET, 'tab', 'oversigt');
 
 // ---------- actions (list and card) ----------
 if (isset($_POST['bp_action'])) {
-	$a = $_POST['bp_action']; $arid = (int)if_isset($_POST, $rid, 'regnskab_id');
-	if ($a == 'fav') { $on = bp_fav_toggle($arid); $notes[] = $on ? bp_t('Tilføjet til favoritter','Added to favourites') : bp_t('Fjernet fra favoritter','Removed from favourites'); }
+	$a = $_POST['bp_action']; $arid = (int)ifset($_POST, 'regnskab_id', $rid);
+	if ($a == 'fav') { $on = bp_fav_toggle($arid); $notes[] = $on === null ? bp_t('Regnskabet er ikke tilknyttet','The account is not linked') : ($on ? bp_t('Tilføjet til favoritter','Added to favourites') : bp_t('Fjernet fra favoritter','Removed from favourites')); }
 	elseif (!$arid || !partner_can($arid, 'open')) $notes[] = bp_t('Regnskabet er ikke tilknyttet','The account is not linked');
 	else {
 		$reg = db_fetch_array(db_select("select * from regnskab where id = '$arid'", __FILE__ . " linje " . __LINE__));
 		$alink = partner_link($arid);
 		if ($alink && $alink['access'] == 'readonly' && !in_array($a, array('responsible', 'request_cancel', 'unlink'), true)) $notes[] = bp_t('Firmaet har kun læseadgang til regnskabet','The firm has read-only access to the account'); # 20261109 CL/ASR allow-list: on a read-only link only the firm's own matters (responsible employee, withdrawing its own request, ending its access)
-		elseif (bp_is_group() && ($a == 'payer_partner' || ($a == 'request' && in_array((string)if_isset($_POST, '', 'kind'), array('payer_to_partner', 'payer_to_customer'), true)))) $notes[] = bp_t('En koncern kan ikke skifte betaling herfra. Brug selskabets Handlinger › Betaling, som kun findes for selskaber, koncernen ejer.','A group cannot change payment from here. Use the company\'s Actions › Payment, which is only offered for companies the group owns.'); # 20261109 CL/ASR a group switches payment only through group_payer, which needs owner access (review #960)
-		elseif ($a == 'request' && (string)if_isset($_POST, '', 'kind') == 'payer_to_partner') $notes[] = bp_t('Betalingen kan ikke overtages via en anmodning. Brug Overtag betalingen under Handlinger › Betaling.','Payment cannot be taken over through a request. Use Take over payment under Actions › Payment.'); # 20261109 CL/ASR taking over payment goes through payer_partner, which refuses while another firm pays (review #960)
+		elseif (bp_is_group() && ($a == 'payer_partner' || ($a == 'request' && in_array((string)ifset($_POST, 'kind', ''), array('payer_to_partner', 'payer_to_customer'), true)))) $notes[] = bp_t('En koncern kan ikke skifte betaling herfra. Brug selskabets Handlinger › Betaling, som kun findes for selskaber, koncernen ejer.','A group cannot change payment from here. Use the company\'s Actions › Payment, which is only offered for companies the group owns.'); # 20261109 CL/ASR a group switches payment only through group_payer, which needs owner access (review #960)
+		elseif ($a == 'request' && (string)ifset($_POST, 'kind', '') == 'payer_to_partner') $notes[] = bp_t('Betalingen kan ikke overtages via en anmodning. Brug Overtag betalingen under Handlinger › Betaling.','Payment cannot be taken over through a request. Use Take over payment under Actions › Payment.'); # 20261109 CL/ASR taking over payment goes through payer_partner, which refuses while another firm pays (review #960)
 		elseif ($a == 'responsible' && !bp_can('users')) $notes[] = bp_t('Handlingen kræver retten Administrere brugere','The action requires the right Manage users');
 		elseif ($a == 'company' && !bp_can('work')) $notes[] = bp_t('Handlingen kræver retten Arbejde i regnskaber','The action requires the right Work in accounts');
-		elseif ($a == 'responsible') { $e = bp_set_responsible($arid, (int)if_isset($_POST, 0, 'bruger_id')); $notes[] = $e ?: bp_t('Ansvarlig medarbejder gemt','Responsible employee saved'); }
-		elseif ($a == 'company') { $f = array(); foreach (array('firmanavn','cvrnr','addr1','postnr','bynavn','kontakt','tlf','email') as $k) { $v = (string)if_isset($_POST, '', $k); if (!isset($_POST['orig_'.$k]) || (string)$_POST['orig_'.$k] !== $v) $f[$k] = $v; } $e = $f ? bp_ledger_company_save($reg, $f) : ''; $notes[] = $e ?: ($f ? bp_t('Virksomhedsoplysninger gemt','Company details saved') : bp_t('Intet er ændret','Nothing changed')); } # 20261203 CL/ASR only the fields the accountant changed, so a value the customer changed meanwhile is not written back from the cache (review #960)
+		elseif ($a == 'responsible') { $e = bp_set_responsible($arid, (int)ifset($_POST, 'bruger_id', 0)); $notes[] = $e ?: bp_t('Ansvarlig medarbejder gemt','Responsible employee saved'); }
+		elseif ($a == 'company') { $f = array(); foreach (array('firmanavn','cvrnr','addr1','postnr','bynavn','kontakt','tlf','email') as $k) { $v = (string)ifset($_POST, $k, ''); if (!isset($_POST['orig_'.$k]) || (string)$_POST['orig_'.$k] !== $v) $f[$k] = $v; } $e = $f ? bp_ledger_company_save($reg, $f) : ''; $notes[] = $e ?: ($f ? bp_t('Virksomhedsoplysninger gemt','Company details saved') : bp_t('Intet er ændret','Nothing changed')); } # 20261203 CL/ASR only the fields the accountant changed, so a value the customer changed meanwhile is not written back from the cache (review #960)
 		elseif (in_array($a, array('user_create', 'user_invite', 'user_unlock'), true) && ($reg['lukket'] ?? '') == 'on') $notes[] = bp_t('Regnskabet er lukket, så der kan ikke oprettes, inviteres eller genåbnes brugere i det.','The account is closed, so users cannot be created, invited or reopened in it.'); # 20261203 CL/ASR (review #960)
 		elseif (in_array($a, array('user_create', 'user_invite', 'user_unlock'), true) && bp_can('users') && !bp_can('work')) $notes[] = bp_t('Kundebrugere med alle rettigheder kræver også rettigheden Arbejde i regnskaber','Customer users with all rights also require the right Work in accounts'); # 20261109 CL/ASR a customer login gives the books, so Manage users alone cannot create, invite or reopen one (review #960)
-		elseif ($a == 'user_create' && bp_can('users')) { list($nid, $e) = bp_ledger_user_create($reg, if_isset($_POST, '', 'brugernavn'), (string)if_isset($_POST, '', 'kode'), if_isset($_POST, '', 'email'), if_isset($_POST, '', 'tlf'), 'all'); $notes[] = $e ?: bp_t('Brugeren er oprettet i regnskabet','The user was created in the account'); }
-		elseif ($a == 'user_invite' && bp_can('users')) { list($iid, $e) = bp_invite_create('customer_user', $arid, if_isset($_POST, '', 'name'), if_isset($_POST, '', 'email'), array('role' => 'all', 'message' => if_isset($_POST, '', 'message'), 'replaces' => (int)if_isset($_POST, 0, 'replaces'))); $notes[] = $e ?: bp_t('Invitationen er sendt til','Invitation sent to').' '.trim((string)if_isset($_POST, '', 'email')); }
-		elseif (($a == 'user_lock' || $a == 'user_unlock') && bp_can('users')) { $e = bp_ledger_user_set($reg, (int)if_isset($_POST, 0, 'user_id'), $a == 'user_lock' ? 'lock' : 'unlock'); $notes[] = $e ?: ($a == 'user_lock' ? bp_t('Brugeren er lukket','The user is locked') : bp_t('Brugeren er genåbnet med alle rettigheder','The user is reopened with all rights')); }
+		elseif ($a == 'user_create' && bp_can('users')) { list($nid, $e) = bp_ledger_user_create($reg, ifset($_POST, 'brugernavn', ''), (string)ifset($_POST, 'kode', ''), ifset($_POST, 'email', ''), ifset($_POST, 'tlf', ''), 'all'); $notes[] = $e ?: bp_t('Brugeren er oprettet i regnskabet','The user was created in the account'); }
+		elseif ($a == 'user_invite' && bp_can('users')) { list($iid, $e) = bp_invite_create('customer_user', $arid, ifset($_POST, 'name', ''), ifset($_POST, 'email', ''), array('role' => 'all', 'message' => ifset($_POST, 'message', ''), 'replaces' => (int)ifset($_POST, 'replaces', 0))); $notes[] = $e ?: bp_t('Invitationen er sendt til','Invitation sent to').' '.trim((string)ifset($_POST, 'email', '')); }
+		elseif (($a == 'user_lock' || $a == 'user_unlock') && bp_can('users')) { $e = bp_ledger_user_set($reg, (int)ifset($_POST, 'user_id', 0), $a == 'user_lock' ? 'lock' : 'unlock'); $notes[] = $e ?: ($a == 'user_lock' ? bp_t('Brugeren er lukket','The user is locked') : bp_t('Brugeren er genåbnet med alle rettigheder','The user is reopened with all rights')); }
 		elseif ($a == 'feature' && bp_can('features')) {
-			$fk = trim((string)if_isset($_POST, '', 'feature_key')); $to = if_isset($_POST, 'off', 'to') == 'on' ? 'on' : 'off'; $ent0 = ent_resolve($arid); $cat0 = ent_catalog();
+			$fk = trim((string)ifset($_POST, 'feature_key', '')); $to = ifset($_POST, 'to', 'off') == 'on' ? 'on' : 'off'; $ent0 = ent_resolve($arid); $cat0 = ent_catalog();
 			if (!$ent0['plan'] || !isset($cat0['feature_names'][$fk]) || $fk == 'finans.core') $notes[] = bp_t('Funktionen kan ikke ændres','The feature cannot be changed');
 			elseif (!in_array($cat0['features'][$ent0['plan']['plan_key']][$fk] ?? 'none', array('included','basic'))) $notes[] = bp_t('Funktionen er ikke med i pakken – foreslå en opgradering i stedet','The feature is not in the plan – propose an upgrade instead');
 			else {
-				db_modify("update regnskab_overrides set expires_at = current_date - 1 where regnskab_id = '$arid' and kind = 'feature' and key = '".db_escape_string($fk)."' and (expires_at is null or expires_at >= current_date)", __FILE__ . " linje " . __LINE__);
+				# 20261205 ASR the firm changes only its own switch: an override Saldi (or another firm) set stays, and the switch is refused while it is active (review #960)
+				$ovw = "regnskab_id = '$arid' and kind = 'feature' and key = '".db_escape_string($fk)."' and (expires_at is null or expires_at >= current_date)"; $own = "created_by in (select b.brugernavn from brugere b join partner_users pu on pu.bruger_id = b.id where pu.partner_id = '".(int)$pid."')";
+				if (db_fetch_array(db_select("select 1 from regnskab_overrides where $ovw and not ($own)", __FILE__ . " linje " . __LINE__))) $notes[] = bp_t('Saldi har en særlig aftale om funktionen for kunden, så den kan ikke ændres herfra. Kontakt Saldi.','Saldi has a separate arrangement for this feature for the customer, so it cannot be changed from here. Contact Saldi.');
+				else { db_modify("update regnskab_overrides set expires_at = current_date - 1 where $ovw and $own", __FILE__ . " linje " . __LINE__);
 				if ($to == 'off') { $e = ent_add_override($arid, 'feature', $fk, 'off', bp_t('Slået fra af','Switched off by').' '.bp_display_name().' ('.bp_partner()['name'].')', date('Y-m-d', strtotime('+10 years'))); $notes[] = $e ?: bp_t('Funktionen er slået fra for kunden','The feature is switched off for the customer'); }
-				else { ent_log('entitlement.override_expired', $arid, "feature $fk – slået til igen af ".bp_display_name()); $notes[] = bp_t('Funktionen er slået til igen','The feature is switched on again'); }
+				else { ent_log('entitlement.override_expired', $arid, "feature $fk – slået til igen af ".bp_display_name()); $notes[] = bp_t('Funktionen er slået til igen','The feature is switched on again'); } }
 			}
 		}
 		elseif ($a == 'propose' && bp_can('subscription')) {
-			$key = (string)if_isset($_POST, '', 'plan_key'); $to = filter_var(trim((string)$reg['email']), FILTER_VALIDATE_EMAIL) ? trim((string)$reg['email']) : ''; $reason = trim((string)if_isset($_POST, '', 'reason'));
+			$key = (string)ifset($_POST, 'plan_key', ''); $to = filter_var(trim((string)$reg['email']), FILTER_VALIDATE_EMAIL) ? trim((string)$reg['email']) : ''; $reason = trim((string)ifset($_POST, 'reason', ''));
 			$e = fs_create($arid, 'plan', $key, $reason, $to, $pid); $notes[] = $e ?: ($to ? bp_t('Forslaget er sendt til','The proposal was sent to').' '.$to : bp_t('Forslaget er oprettet – Saldi afgør det, da kunden ingen e-mail har','Proposal created – Saldi decides, as the customer has no e-mail'));
 		}
-		elseif ($a == 'request' && bp_can('subscription')) { $e = bp_request_create($arid, (string)if_isset($_POST, '', 'kind'), trim((string)if_isset($_POST, '', 'details')), trim((string)if_isset($_POST, '', 'effective_from'))); $notes[] = $e ?: bp_t('Anmodningen er sendt','The request was sent'); }
-		elseif ($a == 'request_cancel' && bp_can('subscription')) { $e = bp_request_cancel((int)if_isset($_POST, 0, 'request_id'), $arid); $notes[] = $e ?: bp_t('Anmodningen er annulleret','The request was cancelled'); }
-		elseif ($a == 'group_plan' && bp_is_group()) { $e = bp_group_set_plan($reg, (string)if_isset($_POST, '', 'plan_key'), trim((string)if_isset($_POST, '', 'effective_from')), (string)if_isset($_POST, '', 'reason'), isset($_POST['force'])); $ef = trim((string)if_isset($_POST, '', 'effective_from')); $notes[] = $e ?: (($ef && $ef > date('Y-m-d')) ? bp_t('Pakkeskiftet er planlagt','The plan change is scheduled') : bp_t('Pakken er skiftet','The plan was changed')); }
+		elseif ($a == 'request' && bp_can('subscription')) { $e = bp_request_create($arid, (string)ifset($_POST, 'kind', ''), trim((string)ifset($_POST, 'details', '')), trim((string)ifset($_POST, 'effective_from', ''))); $notes[] = $e ?: bp_t('Anmodningen er sendt','The request was sent'); }
+		elseif ($a == 'request_cancel' && bp_can('subscription')) { $e = bp_request_cancel((int)ifset($_POST, 'request_id', 0), $arid); $notes[] = $e ?: bp_t('Anmodningen er annulleret','The request was cancelled'); }
+		elseif ($a == 'group_plan' && bp_is_group()) { $e = bp_group_set_plan($reg, (string)ifset($_POST, 'plan_key', ''), trim((string)ifset($_POST, 'effective_from', '')), (string)ifset($_POST, 'reason', ''), isset($_POST['force'])); $ef = trim((string)ifset($_POST, 'effective_from', '')); $notes[] = $e ?: (($ef && $ef > date('Y-m-d')) ? bp_t('Pakkeskiftet er planlagt','The plan change is scheduled') : bp_t('Pakken er skiftet','The plan was changed')); }
 		elseif ($a == 'group_payer' && bp_is_group() && bp_can('subscription') && (!$alink || $alink['access'] != 'owner')) $notes[] = bp_t('Koncernen ejer ikke selskabet','The group does not own the company'); # 20261109 CL/ASR as for the plan: only on a company the group owns (review #960)
 		elseif ($a == 'group_payer' && bp_is_group() && bp_can('subscription') && bp_other_payer($arid, $pid)) $notes[] = bp_t('Et andet firma betaler i dag for regnskabet, så betalingen kan ikke ændres herfra. Kontakt Saldi.','Another firm pays for the account today, so payment cannot be changed from here. Contact Saldi.'); # 20261203 CL/ASR in both directions: the company paying itself would also override the other firm (review #960)
-		elseif ($a == 'group_payer' && bp_is_group() && bp_can('subscription')) { $to = if_isset($_POST, '', 'to') == 'partner' ? 'partner' : 'customer'; $why = trim((string)if_isset($_POST, '', 'details')); if ($e = bp_payer_locked($arid, $pid, $to, bp_display_name().($why ? ": $why" : ''))) $notes[] = $e; else { bp_mail(bp_saldi_mail(), '[Koncernpanel] Betaler ændret: '.$reg['regnskab'], bp_mail_wrap('Betaler ændret i koncern', array(bp_h(bp_partner()['name']).': '.bp_h($reg['regnskab']).' (id '.$arid.') '.($to == 'partner' ? 'faktureres nu via hovedselskabet' : 'betaler nu selv').'. '.bp_h($why).' Opdatér faktureringen.'))); $notes[] = $to == 'partner' ? bp_t('Selskabet faktureres nu via hovedselskabet. Saldi er orienteret.','The company is now invoiced via the parent. Saldi has been told.') : bp_t('Selskabet betaler nu selv. Saldi er orienteret.','The company now pays itself. Saldi has been told.'); } } # 20261203 CL/ASR under the account lock (bp_payer_locked())
+		elseif ($a == 'group_payer' && bp_is_group() && bp_can('subscription')) { $to = ifset($_POST, 'to', '') == 'partner' ? 'partner' : 'customer'; $why = trim((string)ifset($_POST, 'details', '')); if ($e = bp_payer_locked($arid, $pid, $to, bp_display_name().($why ? ": $why" : ''))) $notes[] = $e; else { bp_mail(bp_saldi_mail(), '[Koncernpanel] Betaler ændret: '.$reg['regnskab'], bp_mail_wrap('Betaler ændret i koncern', array(bp_h(bp_partner()['name']).': '.bp_h($reg['regnskab']).' (id '.$arid.') '.($to == 'partner' ? 'faktureres nu via hovedselskabet' : 'betaler nu selv').'. '.bp_h($why).' Opdatér faktureringen.'))); $notes[] = $to == 'partner' ? bp_t('Selskabet faktureres nu via hovedselskabet. Saldi er orienteret.','The company is now invoiced via the parent. Saldi has been told.') : bp_t('Selskabet betaler nu selv. Saldi er orienteret.','The company now pays itself. Saldi has been told.'); } } # 20261203 CL/ASR under the account lock (bp_payer_locked())
 		elseif ($a == 'payer_partner' && bp_can('subscription') && bp_other_payer($arid, $pid)) $notes[] = bp_t('Et andet firma betaler i dag for regnskabet, så betalingen kan ikke overtages herfra. Kontakt Saldi.','Another firm pays for the account today, so payment cannot be taken over from here. Contact Saldi.'); # 20261109 CL/ASR never a second payer (review #960)
-		elseif ($a == 'payer_partner' && bp_can('subscription')) { $det = trim((string)if_isset($_POST, '', 'details')); $e = bp_payer_locked($arid, $pid, 'partner', bp_display_name(), fn() => bp_request_create($arid, 'payer_to_partner', $det)); $notes[] = $e ?: bp_t('Firmaet er registreret som betaler – Saldi flytter faktureringen','The firm is registered as payer – Saldi moves the invoicing'); }
+		elseif ($a == 'payer_partner' && bp_can('subscription')) { $det = trim((string)ifset($_POST, 'details', '')); $e = bp_payer_locked($arid, $pid, 'partner', bp_display_name(), fn() => bp_request_create($arid, 'payer_to_partner', $det)); $notes[] = $e ?: bp_t('Firmaet er registreret som betaler – Saldi flytter faktureringen','The firm is registered as payer – Saldi moves the invoicing'); }
 		elseif ($a == 'unlink' && (bp_is_owner() || bp_can('subscription'))) {
-			$l = partner_link($arid); $reason = trim((string)if_isset($_POST, '', 'reason'));
+			# 20261205 ASR under the account lock every payer change takes: the link is read again there and ended only while the firm does not pay, so a takeover at the same moment never leaves a paying firm without access (review #960)
+			$reason = trim((string)ifset($_POST, 'reason', '')); transaktion('begin'); db_fetch_array(db_select("select id from regnskab where id = '$arid' for update", __FILE__ . " linje " . __LINE__));
+			$l = partner_link($arid); $ended = ($l && $l['payer'] != 'partner') ? db_fetch_array(db_select("update regnskab_partners set until = now(), note = concat(coalesce(note,''), '".db_escape_string(bp_self_end_mark().$reason)."') where id = '".(int)$l['id']."' and until is null and coalesce(payer, '') <> 'partner' returning id", __FILE__ . " linje " . __LINE__)) : null;
+			transaktion($ended ? 'commit' : 'rollback');
 			if (!$l) $notes[] = bp_t('Ingen adgang at afslutte','No access to end');
-			elseif ($l['payer'] == 'partner') $notes[] = bp_is_group() ? bp_t('Selskabet faktureres via hovedselskabet. Lad selskabet betale selv først.','The company is invoiced via the parent. Let it pay itself first.') : bp_t('Firmaet betaler for regnskabet. Skift betaler eller opsig abonnementet først.','The firm pays for the account. Change payer or cancel the subscription first.');
+			elseif (!$ended) $notes[] = bp_is_group() ? bp_t('Selskabet faktureres via hovedselskabet. Lad selskabet betale selv først.','The company is invoiced via the parent. Let it pay itself first.') : bp_t('Firmaet betaler for regnskabet. Skift betaler eller opsig abonnementet først.','The firm pays for the account. Change payer or cancel the subscription first.');
 			else { $keep = array(); foreach (bp_requests($arid, 'open') as $oq) { if (in_array($oq['kind'], array('payer_to_partner', 'payer_to_customer'), true)) bp_request_cancel((int)$oq['id'], $arid); else $keep[] = '"'.bp_request_label($oq['kind']).'"'; } # 20261109 CL/ASR only payer requests end with the firm's access, and Saldi is told; a cancellation or archiving concerns the customer's account and stays open for Saldi (review #960)
-				db_modify("update regnskab_partners set until = now(), note = concat(coalesce(note,''), '".db_escape_string(bp_self_end_mark().$reason)."') where id = '".(int)$l['id']."'", __FILE__ . " linje " . __LINE__); db_modify("delete from partner_user_access where regnskab_id = '$arid' and bruger_id in (select bruger_id from partner_users where partner_id = '$pid')", __FILE__ . " linje " . __LINE__); partner_revoke_legacy($pid, array($arid)); /* 20261203 CL/ASR and the classic adgang_til list (review #960) */ db_modify("delete from partner_favorites where regnskab_id = '$arid' and bruger_id in (select bruger_id from partner_users where partner_id = '$pid')", __FILE__ . " linje " . __LINE__); db_modify("update partner_invites set status = 'revoked' where partner_id = '$pid' and regnskab_id = '$arid' and status in ('sent', 'expired')", __FILE__ . " linje " . __LINE__); bp_end_partner_sessions($reg['db'], $pid); bp_log(bp_is_group() && $l['access'] == 'owner' ? 'partner.company_detached' : 'partner.link_removed', $arid, bp_partner()['name'].' – '.bp_t('afsluttet af','ended by').' '.bp_display_name().($reason ? ": $reason" : '')); if ($l['access'] == 'owner') bp_group_notify($pid, 'Selskab udskilt', $reg['regnskab'].' (id '.$arid.')'.($reason ? " – $reason" : '')); # 20261109 CL/ASR only a real detach: a group never invoiced a company it did not own (review #960)
+				db_modify("delete from partner_user_access where regnskab_id = '$arid' and bruger_id in (select bruger_id from partner_users where partner_id = '$pid')", __FILE__ . " linje " . __LINE__); partner_revoke_legacy($pid, array($arid)); /* 20261203 CL/ASR and the classic adgang_til list (review #960) */ db_modify("delete from partner_favorites where regnskab_id = '$arid' and bruger_id in (select bruger_id from partner_users where partner_id = '$pid')", __FILE__ . " linje " . __LINE__); db_modify("update partner_invites set status = 'revoked' where partner_id = '$pid' and regnskab_id = '$arid' and status in ('sent', 'expired')", __FILE__ . " linje " . __LINE__); bp_end_partner_sessions($reg['db'], $pid); bp_log(bp_is_group() && $l['access'] == 'owner' ? 'partner.company_detached' : 'partner.link_removed', $arid, bp_partner()['name'].' – '.bp_t('afsluttet af','ended by').' '.bp_display_name().($reason ? ": $reason" : '')); if ($l['access'] == 'owner') bp_group_notify($pid, 'Selskab udskilt', $reg['regnskab'].' (id '.$arid.')'.($reason ? " – $reason" : '')); # 20261109 CL/ASR only a real detach: a group never invoiced a company it did not own (review #960)
 				vr_prg(array_merge(array(bp_t('Firmaets adgang til','The firm\'s access to').' '.$reg['regnskab'].' '.bp_t('er afsluttet','has ended')), !$keep ? array() : array(count($keep) == 1 ? bp_t('Anmodningen','The request').' '.$keep[0].' '.bp_t('står stadig åben hos Saldi og bliver gennemført. Kontakt Saldi, hvis den ikke skal gennemføres alligevel.','is still open with Saldi and will be carried out. Contact Saldi if it should not be carried out after all.') : bp_t('Anmodningerne','The requests').' '.implode(' '.bp_t('og','and').' ', $keep).' '.bp_t('står stadig åbne hos Saldi og bliver gennemført. Kontakt Saldi, hvis de ikke skal gennemføres alligevel.','are still open with Saldi and will be carried out. Contact Saldi if they should not be carried out after all.'))), 'bogholder_panel.php'); }
 		}
 		else $notes[] = bp_t('Handlingen kræver en rettighed, du ikke har','The action requires a right you do not hold');
@@ -291,8 +300,8 @@ if ($rid) {
 }
 
 // ====================================================================== LIST
-$showClosed = (string)if_isset($_GET, '', 'showClosed') === 'on';
-$f = (string)if_isset($_GET, '', 'f'); $q = trim((string)if_isset($_GET, '', 'q')); $fEmp = (int)if_isset($_GET, 0, 'emp'); $fPlan = (string)if_isset($_GET, '', 'plan'); $fPayer = (string)if_isset($_GET, '', 'payer'); $fStatus = (string)if_isset($_GET, '', 'status'); $sort = (string)if_isset($_GET, 'navn', 'sort');
+$showClosed = (string)ifset($_GET, 'showClosed', '') === 'on';
+$f = (string)ifset($_GET, 'f', ''); $q = trim((string)ifset($_GET, 'q', '')); $fEmp = (int)ifset($_GET, 'emp', 0); $fPlan = (string)ifset($_GET, 'plan', ''); $fPayer = (string)ifset($_GET, 'payer', ''); $fStatus = (string)ifset($_GET, 'status', ''); $sort = (string)ifset($_GET, 'sort', 'navn');
 $rows = bp_customers($showClosed); bp_cache_refresh($rows);
 $all = $rows;
 if ($fEmp && bp_is_owner()) $rows = array_filter($rows, fn($r) => $r['responsible_id'] == $fEmp);

@@ -2,7 +2,7 @@
 ob_start(); # for the redirect after an action (vr_prg)
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_opret.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/bogholder_opret.php --- ver 5.1.1 --- 2026.12.05 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -20,19 +20,21 @@ $s_id=session_id();
 //                 Creating or inviting the customer's first user needs Manage users and Work in accounts; without them only Not yet is offered and accepted.
 //                 When Saldi has not let the firm manage the customer's users, the texts say so and point to Saldi instead of to a colleague.
 // 20261203 CL/ASR Review #960 (CodeRabbit): passwords are used as typed and never kept in the session, the chart-of-accounts choice survives a validation error, and a note about an access request replaces the confirmation.
+// 20261205 ASR A lookup by number or CVR no longer shows the account's name or masked e-mail, so numbers cannot be tried one by one to list customers (review #960).
+// 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
-include("../includes/connect.php");
-include("../includes/std_func.php");
+include(__DIR__."/../includes/connect.php");
+include(__DIR__."/../includes/std_func.php");
 $modulnr=101;
-$online_result=include("../includes/online.php"); // the only auth check, must run for every request regardless of $_POST content (SD-615)
+$online_result=include(__DIR__."/../includes/online.php"); // the only auth check, must run for every request regardless of $_POST content (SD-615)
 if ($online_result === 'Session expired' || $db != $sqdb) { print "<meta http-equiv=\"refresh\" content=\"0;URL=../index/logud.php\">"; exit; }
-include("../includes/version.php");
-include("../includes/topline_settings.php");
-include("../includes/partnerScope.php");
-include("../includes/entitlements.php");
-include("../includes/partnerPanel.php");
+include(__DIR__."/../includes/version.php");
+include(__DIR__."/../includes/topline_settings.php");
+include(__DIR__."/../includes/partnerScope.php");
+include(__DIR__."/../includes/entitlements.php");
+include(__DIR__."/../includes/partnerPanel.php");
 include("vr_ui.php");
 include("inc_betalinger.php");
 include("inc_proeve.php");
@@ -41,7 +43,7 @@ include(__DIR__ . "/../includes/opretfunc.php"); // create_regnskab(), shared wi
 $me = bp_require_partner();
 ent_tables_ensure(); tr_tables_ensure();
 $notes = vr_flash(); $pid = bp_pid(); $p = bp_partner(); $custWord = bp_cust_word();
-$tab = if_isset($_GET, 'ny', 'tab') == 'tilknyt' ? 'tilknyt' : 'ny';
+$tab = ifset($_GET, 'tab', 'ny') == 'tilknyt' ? 'tilknyt' : 'ny';
 $crumbs = array(bp_crumb_root(), bp_t('Opret og tilknyt','Create and link'));
 
 if (!bp_can('create')) {
@@ -53,13 +55,13 @@ if (!bp_can('create')) {
 if (isset($_POST['bp_action'])) {
 	$a = $_POST['bp_action'];
 	if ($a == 'request') {
-		$rid = (int)if_isset($_POST, 0, 'regnskab_id'); list($id, $note) = bp_access_request_create($rid, trim((string)if_isset($_POST, '', 'message')));
+		$rid = (int)ifset($_POST, 'regnskab_id', 0); list($id, $note) = bp_access_request_create($rid, trim((string)ifset($_POST, 'message', '')));
 		if (!$id || $note) $notes[] = $note; else { $reg = db_fetch_array(db_select("select regnskab from regnskab where id = '$rid'", __FILE__ . " linje " . __LINE__)); $notes[] = bp_t('Anmodningen om adgang til','The access request for').' '.$reg['regnskab'].' '.bp_t('er sendt','was sent'); } # 20261203 CL/ASR a note (sent to Saldi, or saved but not sent) replaces the confirmation (review #960)
 		vr_prg($notes, 'bogholder_opret.php?tab=tilknyt');
 	}
 	if ($a == 'create') {
-		$f = array(); foreach (array('regnskab','firmanavn','cvrnr','addr1','postnr','bynavn','kontakt','tlf','email','model','plan','userMode','brugernavn','kode','kode2','uname','uemail','umessage') as $k) $f[$k] = in_array($k, array('kode', 'kode2'), true) ? (string)if_isset($_POST, '', $k) : trim((string)if_isset($_POST, '', $k)); # 20261203 CL/ASR the password exactly as typed (review #960)
-		$resp = (int)if_isset($_POST, 0, 'responsible'); $std = isset($_POST['std_kto_plan']);
+		$f = array(); foreach (array('regnskab','firmanavn','cvrnr','addr1','postnr','bynavn','kontakt','tlf','email','model','plan','userMode','brugernavn','kode','kode2','uname','uemail','umessage') as $k) $f[$k] = in_array($k, array('kode', 'kode2'), true) ? (string)ifset($_POST, $k, '') : trim((string)ifset($_POST, $k, '')); # 20261203 CL/ASR the password exactly as typed (review #960)
+		$resp = (int)ifset($_POST, 'responsible', 0); $std = isset($_POST['std_kto_plan']);
 		$err = array();
 		if ($f['regnskab'] === '') $err[] = bp_t('Regnskabets navn mangler','The account name is missing'); elseif (is_input_too_long($f['regnskab'], 60)) $err[] = findtekst('5150|Regnskabsnavnet må højst være 60 tegn', $sprog_id);
 		elseif (db_fetch_array(db_select("select 1 from regnskab where regnskab = '".db_escape_string($f['regnskab'])."'", __FILE__ . " linje " . __LINE__))) $err[] = findtekst('2682|Regnskab', $sprog_id).' '.$f['regnskab'].' '.findtekst('2683|findes allerede', $sprog_id);
@@ -100,7 +102,7 @@ if (isset($_POST['bp_action'])) {
 		$one = array($db_id => array('id' => $db_id, 'db' => $newdb, 'closed' => false, 'cache' => null)); bp_cache_refresh($one, true);
 		$done = array(bp_t('Regnskabet','The account').' '.$f['regnskab'].' '.bp_t('er oprettet','was created').($grp ? ' – '.ent_plan_name($f['plan']).', '.($f['model'] == 'partner' ? bp_t('faktureres via hovedselskabet','invoiced via the parent') : bp_t('betaler selv','pays itself')) : ($f['model'] == 'partner' ? ' – '.bp_t('Finans i bogholderordningen','Finans in the scheme') : ' – '.bp_t('kunden betaler','the customer pays').' '.ent_plan_name($f['plan']).($f['plan'] != 'finans' ? ' ('.bp_t('30 dages prøve','30-day trial').')' : ''))));
 		if ($f['userMode'] == 'invite') {
-			$uid = 0; if (@db_connect($sqhost, $squser, $sqpass, $newdb, __FILE__ . " linje " . __LINE__)) { $u = db_fetch_array(db_select("select id from brugere where brugernavn = 'kunde'", __FILE__ . " linje " . __LINE__)); $uid = $u ? (int)$u['id'] : 0; include("../includes/connect.php"); $db = $sqdb; }
+			$uid = 0; if (@db_connect($sqhost, $squser, $sqpass, $newdb, __FILE__ . " linje " . __LINE__)) { $u = db_fetch_array(db_select("select id from brugere where brugernavn = 'kunde'", __FILE__ . " linje " . __LINE__)); $uid = $u ? (int)$u['id'] : 0; include(__DIR__."/../includes/connect.php"); $db = $sqdb; }
 			list($iid, $e) = bp_invite_create('customer_user', $db_id, $f['uname'], $f['uemail'], array('role' => 'all', 'message' => $f['umessage'], 'replaces' => $uid));
 			$done[] = $e ? ($iid ? $e : bp_t('Invitationen kunne ikke sendes','The invitation could not be sent').': '.$e) : bp_t('Invitation sendt til','Invitation sent to').' '.$f['uemail'];
 		} elseif ($f['userMode'] == 'none') $done[] = $cu ? bp_t('Ingen kundebruger endnu – invitér fra kortets fane Brugere (Udskift ved brugeren "kunde").','No customer user yet – invite from the card\'s Users tab (Replace on the user "kunde").') : ($cuFirm ? bp_t('Ingen kundebruger endnu – en kollega med rettighederne Administrere brugere og Arbejde i regnskaber kan invitere brugeren fra kortets fane Brugere.','No customer user yet – a colleague with the rights Manage users and Work in accounts can invite the user from the card\'s Users tab.') : bp_t('Ingen kundebruger endnu – Saldi har ikke givet firmaet lov til at styre kundens brugere. Kontakt Saldi for at få oprettet den første bruger i regnskabet.','No customer user yet – Saldi has not allowed the firm to manage the customer\'s users. Contact Saldi to have the first user in the account created.'));
@@ -141,11 +143,11 @@ if ($tab == 'ny') {
 	print "<div><button type=\"submit\" class=\"vr-btn vr-primary\" onclick=\"this.disabled=true;this.textContent='".bp_t('Opretter…','Creating…')."';this.form.submit()\">".bp_t('Opret kunderegnskab','Create customer account')."</button> <span class=\"bp-note-inline\">".bp_t('Alt logges i firmaets historik.','Everything is logged in the firm\'s history.')."</span></div></div></div></section></form>";
 	print "<script>function modelChange(){if(".(bp_is_group() ? 'true' : 'false').")return;var c=document.querySelector('input[name=model][value=customer]').checked;document.getElementById('planBox').style.opacity=c?1:.45;document.querySelector('select[name=plan]').disabled=!c;}function userChange(){var c=document.querySelector('input[name=userMode]:checked'),m=c?c.value:'none',a=document.getElementById('uInvite'),b=document.getElementById('uNow');if(a)a.hidden=m!=='invite';if(b)b.hidden=m!=='now';}modelChange();userChange();</script>";
 } else {
-	$s = trim((string)if_isset($_GET, '', 's')); $found = null; $fnote = '';
+	$s = trim((string)ifset($_GET, 's', '')); $found = null; $fnote = '';
 	if ($s !== '') { list($found, $fnote) = bp_find_ledger($s); if ($found && partner_link((int)$found['id'])) { $fnote = bp_t('I har allerede adgang til','You already have access to').' '.$found['regnskab']; $found = null; } }
 	print "<section class=\"vr-sect\"><h2>".bp_t('Find regnskabet','Find the account')."</h2><div class=\"vr-card\"><form method=\"get\" class=\"vr-form bp-wide\"><input type=\"hidden\" name=\"tab\" value=\"tilknyt\"><div class=\"vr-inline\"><label style=\"flex:1;min-width:260px\">".bp_t('Regnskabsnummer, regnskabsnavn eller CVR','Account number, account name or CVR')."<input class=\"vr-inp\" name=\"s\" value=\"".bp_h($s)."\" required autofocus placeholder=\"".bp_t('Fx 391, Byens Blomster eller 12345678','e.g. 391, Byens Blomster or 12345678')."\"></label><button type=\"submit\" class=\"vr-btn\" style=\"align-self:flex-end\">".bp_t('Søg','Search')."</button></div><p class=\"bp-note-inline\">".bp_t('Navnet skal skrives præcist, som kunden har det i Saldi. Regnskabsnummeret står i kundens Saldi under Indstillinger.','The name must match the customer\'s name in Saldi exactly. The account number is in the customer\'s Saldi under Settings.')."</p></form>";
 	if ($s !== '') {
-		if ($found) print "<div style=\"padding:0 20px 18px\"><div class=\"bp-consequence\"><b>".bp_t('Fundet','Found').": ".bp_h($found['regnskab'])."</b> <span class=\"vr-mut2\">· ".bp_t('nr.','no.')." ".(int)$found['id']."</span><br>".($found['email'] ? bp_t('Anmodningen sendes til regnskabets registrerede e-mail','The request is sent to the account\'s registered e-mail').' ('.bp_h(bp_mask_email($found['email'])).'). '.bp_t('Kunden godkender med ét klik.','The customer approves with one click.') : bp_t('Regnskabet har ingen e-mail registreret, så anmodningen sendes til Saldi, der godkender på kundens vegne.','The account has no e-mail, so the request goes to Saldi, who approves on the customer\'s behalf.'))."<br>".(!bp_is_group() ? bp_t('Pakke, betaler og andre bogholderes adgang ændres ikke. Adgangen kan altid fjernes igen.','Plan, payer and other bookkeepers\' access are not changed. The access can always be removed again.') : bp_t('Når selskabet godkender, bliver koncernen ejer af regnskabet, medmindre det allerede har en anden ejer i Saldi. Bliver koncernen ejer, kommer selskabet på hovedselskabets samlede faktura fra næste periode, medmindre et andet firma betaler for det; Saldi får besked og flytter faktureringen. Den, der godkender, ser i anmodningen, hvad det betyder for netop dette regnskab. Andre bogholderes adgang ændres ikke.','When the company approves, the group becomes the owner of the account, unless it already has another owner in Saldi. If the group becomes the owner, the company goes on the parent\'s combined invoice from next period, unless another firm pays for it; Saldi is told and moves the invoicing. Whoever approves sees in the request what it means for this account. Other bookkeepers\' access does not change.'))."</div><form method=\"post\" class=\"vr-form bp-wide\" style=\"padding:0\"><input type=\"hidden\" name=\"bp_action\" value=\"request\"><input type=\"hidden\" name=\"regnskab_id\" value=\"".(int)$found['id']."\"><label>".bp_t('Besked til kunden (valgfri)','Message to the customer (optional)')."<input class=\"vr-inp\" name=\"message\" placeholder=\"".bp_t('Fx: Som aftalt pr. telefon overtager vi bogføringen fra 1. november','e.g. As agreed by phone we take over the bookkeeping from 1 November')."\"></label><div><button type=\"submit\" class=\"vr-btn vr-primary\">".bp_t('Send anmodning om adgang','Send access request')."</button></div></form></div>";
+		if ($found) print "<div style=\"padding:0 20px 18px\"><div class=\"bp-consequence\"><b>".bp_t('Fundet','Found').": ".(!ctype_digit($s) ? bp_h($found['regnskab'])."</b> <span class=\"vr-mut2\">· ".bp_t('nr.','no.')." ".(int)$found['id']."</span>" : bp_t('regnskab nr.','account no.')." ".(int)$found['id']."</b> <span class=\"vr-mut2\">· ".bp_t('navnet vises ikke ved søgning på nummer eller CVR','the name is not shown for a number or CVR search')."</span>")."<br>".($found['email'] ? bp_t('Anmodningen sendes til regnskabets registrerede e-mail','The request is sent to the account\'s registered e-mail').(!ctype_digit($s) ? ' ('.bp_h(bp_mask_email($found['email'])).')' : '').'. '.bp_t('Kunden godkender med ét klik.','The customer approves with one click.') : bp_t('Regnskabet har ingen e-mail registreret, så anmodningen sendes til Saldi, der godkender på kundens vegne.','The account has no e-mail, so the request goes to Saldi, who approves on the customer\'s behalf.'))."<br>".(!bp_is_group() ? bp_t('Pakke, betaler og andre bogholderes adgang ændres ikke. Adgangen kan altid fjernes igen.','Plan, payer and other bookkeepers\' access are not changed. The access can always be removed again.') : bp_t('Når selskabet godkender, bliver koncernen ejer af regnskabet, medmindre det allerede har en anden ejer i Saldi. Bliver koncernen ejer, kommer selskabet på hovedselskabets samlede faktura fra næste periode, medmindre et andet firma betaler for det; Saldi får besked og flytter faktureringen. Den, der godkender, ser i anmodningen, hvad det betyder for netop dette regnskab. Andre bogholderes adgang ændres ikke.','When the company approves, the group becomes the owner of the account, unless it already has another owner in Saldi. If the group becomes the owner, the company goes on the parent\'s combined invoice from next period, unless another firm pays for it; Saldi is told and moves the invoicing. Whoever approves sees in the request what it means for this account. Other bookkeepers\' access does not change.'))."</div><form method=\"post\" class=\"vr-form bp-wide\" style=\"padding:0\"><input type=\"hidden\" name=\"bp_action\" value=\"request\"><input type=\"hidden\" name=\"regnskab_id\" value=\"".(int)$found['id']."\"><label>".bp_t('Besked til kunden (valgfri)','Message to the customer (optional)')."<input class=\"vr-inp\" name=\"message\" placeholder=\"".bp_t('Fx: Som aftalt pr. telefon overtager vi bogføringen fra 1. november','e.g. As agreed by phone we take over the bookkeeping from 1 November')."\"></label><div><button type=\"submit\" class=\"vr-btn vr-primary\">".bp_t('Send anmodning om adgang','Send access request')."</button></div></form></div>";
 		else print "<div class=\"vr-foot\"><span class=\"vr-st\"><span class=\"vr-dot vr-warn\"></span>".bp_h($fnote)."</span></div>";
 	}
 	print "</div></section>";

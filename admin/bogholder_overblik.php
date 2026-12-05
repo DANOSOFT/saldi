@@ -2,7 +2,7 @@
 ob_start(); # for the redirect after an action (vr_prg)
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_overblik.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/bogholder_overblik.php --- ver 5.1.1 --- 2026.12.05 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -10,16 +10,18 @@ $s_id=session_id();
 //                 Counts (active, in trial, needing a decision), customers with work waiting (open journals, documents in the pool – read from the customer databases through the work cache), pending actions (invitations, access requests, trials ending, upgrades awaiting the customer, requests to Saldi), recently opened and favourites, shortcuts by right, and a small price overview for employees who may see prices.
 //                 Scoped to the employee's customers; the owner can narrow to one responsible employee.
 // 20261203 CL/ASR Review #960 (CodeRabbit): Refresh now reports the customers that could not be read, Se alle links to each queue the pending count covers, and Open shows only where the account can be opened.
+// 20261205 ASR An open access request is shown by account number, and a favourite needs access to the account (review #960).
+// 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
-include("../includes/topline_settings.php");
-include("../includes/partnerScope.php");
-include("../includes/entitlements.php");
-include("../includes/partnerPanel.php");
+include(__DIR__."/../includes/connect.php");
+include(__DIR__."/../includes/online.php");
+include(__DIR__."/../includes/std_func.php");
+include(__DIR__."/../includes/topline_settings.php");
+include(__DIR__."/../includes/partnerScope.php");
+include(__DIR__."/../includes/entitlements.php");
+include(__DIR__."/../includes/partnerPanel.php");
 include("vr_ui.php");
 include("inc_betalinger.php");
 include("bogholder_ui.php");
@@ -28,7 +30,7 @@ $me = bp_require_partner();
 $notes = vr_flash();
 
 if (isset($_POST['bp_action'])) {
-	if ($_POST['bp_action'] == 'fav') { $on = bp_fav_toggle((int)if_isset($_POST, 0, 'regnskab_id')); $notes[] = $on ? bp_t('Tilføjet til favoritter','Added to favourites') : bp_t('Fjernet fra favoritter','Removed from favourites'); }
+	if ($_POST['bp_action'] == 'fav') { $on = bp_fav_toggle((int)ifset($_POST, 'regnskab_id', 0)); $notes[] = $on === null ? bp_t('Regnskabet er ikke tilknyttet','The account is not linked') : ($on ? bp_t('Tilføjet til favoritter','Added to favourites') : bp_t('Fjernet fra favoritter','Removed from favourites')); }
 	elseif ($_POST['bp_action'] == 'refresh') { @set_time_limit(300); $all = bp_customers(false); $n = bp_cache_refresh($all, true, 500, $nf); $notes[] = bp_t('Kladder og bilag er læst igen for','Journals and documents re-read for').' '.$n.' '.bp_cust_word(); if ($nf) $notes[] = $nf.' '.bp_cust_word().' '.bp_t('kunne ikke læses, så de viser de tidligere tal.','could not be read, so they show the earlier figures.'); } # 20261203 CL/ASR (review #960)
 	vr_prg($notes);
 }
@@ -48,7 +50,7 @@ usort($work, fn($a, $b) => ($b['journal_lines'] + $b['pool_docs'] * 10) <=> ($a[
 // ---------- pending actions: everything that waits for someone ----------
 $pending = array();
 if (bp_can('users')) foreach (bp_invites('sent') as $i) $pending[] = array('t' => ($i['kind'] == 'employee' ? bp_t('Invitation til medarbejder','Employee invitation') : bp_t('Invitation til kundebruger','Customer user invitation')).': '.($i['name'] ?: $i['email']), 's' => ($i['regnskab'] ? bp_h($i['regnskab']).' · ' : '').bp_t('sendt','sent').' '.bp_date($i['sent_at']).' · '.bp_t('ubesvaret – gensend eller tilbagekald','unanswered – resend or revoke'), 'h' => 'bogholder_firma.php?tab=invitationer', 'a' => bp_t('Invitationer','Invitations'), 'w' => strtotime($i['sent_at']));
-if (bp_can('create')) foreach (bp_access_requests('open') as $a) $pending[] = array('t' => bp_t('Adgang til','Access to').' '.$a['regnskab'], 's' => bp_t('afventer','awaiting').' '.($a['sent_to'] == bp_saldi_mail() ? 'Saldi' : bp_t('kundens godkendelse','the customer\'s approval')).' · '.bp_t('sendt','sent').' '.bp_date($a['sent_at']), 'h' => 'bogholder_opret.php?tab=tilknyt', 'a' => bp_t('Anmodninger','Requests'), 'w' => strtotime($a['sent_at']));
+if (bp_can('create')) foreach (bp_access_requests('open') as $a) $pending[] = array('t' => bp_t('Adgang til regnskab nr.','Access to account no.').' '.(int)$a['regnskab_id'], 's' => bp_t('afventer','awaiting').' '.($a['sent_to'] == bp_saldi_mail() ? 'Saldi' : bp_t('kundens godkendelse','the customer\'s approval')).' · '.bp_t('sendt','sent').' '.bp_date($a['sent_at']), 'h' => 'bogholder_opret.php?tab=tilknyt', 'a' => bp_t('Anmodninger','Requests'), 'w' => strtotime($a['sent_at']));
 foreach ($att as $r) foreach ($r['attention'] as $x) $pending[] = array('t' => $r['regnskab'], 's' => $x[1], 'h' => $x[2], 'a' => in_array($x[0], array('trial_soon','trial_over')) ? bp_t('Vælg pakke','Choose plan') : (in_array($x[0], array('proposal_open','proposal_failed')) ? bp_t('Se forslag','View proposal') : bp_t('Se status','View status')), 'w' => in_array($x[0], array('trial_over','proposal_failed','canceled')) ? 0 : 1);
 usort($pending, fn($a, $b) => $a['w'] <=> $b['w']);
 
@@ -61,7 +63,7 @@ vr_note($notes, vr_flash_kind());
 
 // ---------- counts ----------
 print "<section class=\"vr-sect\"><h2 style=\"display:flex;align-items:center;gap:12px\">".bp_t('Dine','Your')." ".$custWord."<span class=\"vr-grow\"></span>".bp_emp_filter_html('bogholder_overblik.php')."</h2><div class=\"vr-card\"><div class=\"vr-stats bp-stats3\">";
-$emp = (int)if_isset($_GET, 0, 'emp'); $lq = $emp ? "&emp=$emp" : '';
+$emp = (int)ifset($_GET, 'emp', 0); $lq = $emp ? "&emp=$emp" : '';
 print "<a class=\"vr-stat\" href=\"bogholder_panel.php?f=open$lq\"><span>".bp_t('Aktive regnskaber','Active accounts')."</span><b>".count($rows)."</b><small>".($nScheme ? $nScheme.' '.(bp_is_group() ? bp_t('faktureres via hovedselskabet','invoiced via the parent') : bp_t('i bogholderordningen','in the scheme')).' · ' : '').$nWork.' '.bp_t('med arbejde der venter','with work waiting')."</small></a>";
 print "<a class=\"vr-stat".($nTrialSoon ? ' bp-warn' : '')."\" href=\"bogholder_panel.php?f=trial$lq\"><span>".bp_t('I prøveperiode','In trial')."</span><b>$nTrial</b><small>".($nTrialSoon ? $nTrialSoon.' '.bp_t('udløber inden for 7 dage','end within 7 days') : bp_t('ingen udløber inden for 7 dage','none end within 7 days'))."</small></a>";
 print "<a class=\"vr-stat".($nAtt ? ' bp-bad' : '')."\" href=\"bogholder_panel.php?f=attention$lq\"><span>".bp_t('Kræver handling','Need a decision')."</span><b>$nAtt</b><small>".($nAtt ? bp_t('prøveperioder, opgraderinger og anmodninger','trials, upgrades and requests') : bp_t('intet venter på en beslutning','nothing waits for a decision'))."</small></a>";

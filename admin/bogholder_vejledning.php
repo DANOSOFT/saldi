@@ -1,7 +1,7 @@
 <?php
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_vejledning.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/bogholder_vejledning.php --- ver 5.1.1 --- 2026.12.05 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261013 CL/ASR New.
@@ -14,16 +14,17 @@ $s_id=session_id();
 //                 The section on the customer's users says that inviting, creating, replacing and reopening users also need the right Work in accounts.
 //                 The group's link section says that another firm that pays for the company keeps paying.
 // 20261203 CL/ASR Review #960 (CodeRabbit): the missing-right notice names the right in the user's language.
+// 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
-include("../includes/topline_settings.php");
-include("../includes/partnerScope.php");
-include("../includes/entitlements.php");
-include("../includes/partnerPanel.php");
+include(__DIR__."/../includes/connect.php");
+include(__DIR__."/../includes/online.php");
+include(__DIR__."/../includes/std_func.php");
+include(__DIR__."/../includes/topline_settings.php");
+include(__DIR__."/../includes/partnerScope.php");
+include(__DIR__."/../includes/entitlements.php");
+include(__DIR__."/../includes/partnerPanel.php");
 include("vr_ui.php");
 include("bogholder_ui.php");
 if ($db != $sqdb) { print "<meta http-equiv=\"refresh\" content=\"0;URL=../index/logud.php\">"; exit; }

@@ -1,5 +1,5 @@
 <?php
-// --- admin/bogholder_ui.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/bogholder_ui.php --- ver 5.1.1 --- 2026.12.05 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -10,6 +10,7 @@
 //                 While the panel is being prepared, a partner user gets a link to the classic account list, which then shows instead of redirecting back here.
 //                 The payer shows another firm that pays for the account through its own link, by name for a group that owns the company and otherwise as another firm, never as the company or the customer itself.
 // 20261203 CL/ASR Review #960 (CodeRabbit): new bp_can_open(); work counts are plain text where the account cannot be opened.
+// 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 
 if (!function_exists('bp_require_partner')) {
 
@@ -88,13 +89,13 @@ function bp_star_html($r) { return "<form method=\"post\" class=\"bp-starform\" 
 function bp_attention_html($r) { if (!$r['attention']) return ''; $o = array(); foreach ($r['attention'] as $a) $o[] = "<a class=\"vr-st\" href=\"".bp_h($a[2])."\" onclick=\"event.stopPropagation()\"><span class=\"vr-dot ".(in_array($a[0], array('trial_over','canceled','proposal_failed')) ? 'vr-bad' : 'vr-warn')."\"></span>".bp_h($a[1])."</a>"; return implode('<br>', $o); }
 // The current employee's view of the customers: the owner may narrow to one responsible employee (?emp=)
 function bp_scope_rows($includeClosed = false) {
-	$rows = bp_customers($includeClosed); $emp = (int)if_isset($_GET, 0, 'emp');
+	$rows = bp_customers($includeClosed); $emp = (int)ifset($_GET, 'emp', 0);
 	if ($emp && bp_is_owner()) $rows = array_filter($rows, fn($r) => $r['responsible_id'] == $emp);
 	return $rows;
 }
 function bp_emp_filter_html($page) {
 	if (!bp_is_owner()) return '';
-	$emp = (int)if_isset($_GET, 0, 'emp'); $h = "<form method=\"get\" action=\"$page\" class=\"vr-inline\">"; foreach ($_GET as $k => $v) if ($k != 'emp' && !is_array($v)) $h .= "<input type=\"hidden\" name=\"".bp_h($k)."\" value=\"".bp_h($v)."\">";
+	$emp = (int)ifset($_GET, 'emp', 0); $h = "<form method=\"get\" action=\"$page\" class=\"vr-inline\">"; foreach ($_GET as $k => $v) if ($k != 'emp' && !is_array($v)) $h .= "<input type=\"hidden\" name=\"".bp_h($k)."\" value=\"".bp_h($v)."\">";
 	$h .= "<select name=\"emp\" class=\"vr-sel\" onchange=\"this.form.submit()\"><option value=\"0\">".bp_t('Alle medarbejdere','All employees')."</option>"; foreach (bp_employees() as $e) $h .= "<option value=\"".(int)$e['bruger_id']."\"".($emp == (int)$e['bruger_id'] ? " selected" : "").">".bp_t('Ansvarlig','Responsible').": ".bp_h($e['name'] ?: $e['brugernavn'])."</option>"; return $h."</select></form>";
 }
 function bp_updated_html($rows) { $t = bp_cache_age($rows); return "<span class=\"bp-updated\">".bp_t('Kladder og bilag læses fra kundernes regnskaber hvert 10. minut','Journals and documents are read from the customer accounts every 10 minutes').($t ? ' · '.bp_t('ældste tal','oldest figure').' '.bp_h(substr($t, 11, 5)) : '')."</span>"; }

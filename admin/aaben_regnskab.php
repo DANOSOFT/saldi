@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/aaben_regnskab.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- admin/aaben_regnskab.php --- ver 5.1.1 --- 2026-12-05 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,8 @@
 //                 A user whose access list holds '*' (all accounts) may open any numeric account id again, as on master (review #785).
 //                 Partner users are checked through the partner layer only when the accountant panel is ready (partner_panel_ready()); until then, and on MySQL/MariaDB, they keep the account list's own rule, as vis_regnskaber.php then shows them that list (review #960).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261205 ASR Only a plain numeric db_id is accepted, so the partner check, which compares the id as an integer, and the queries below see the same account (review #960).
+//              An array in ?goto[]= no longer throws a TypeError.
 @session_start();
 $s_id=session_id();
 
@@ -63,6 +65,7 @@ if ($db != $sqdb) {
 }
 
 $tmp_db_id=if_isset($_GET,NULL,'db_id');
+if (!is_string($tmp_db_id) || !ctype_digit($tmp_db_id)) $tmp_db_id = ''; # 20261205 ASR anything but a plain id is refused below (review #960)
 
 // 20261012 CL/ASR Access check (none existed): the same rule as the account list in vis_regnskaber.php – the admin flag
 //                  or the account in the user's access list – so everything the list shows can still be opened, and
@@ -77,7 +80,7 @@ $adgang_til = explode(",", $tmp);
 $alle_regnskaber = in_array('*', array_map('trim', $adgang_til), true) && is_string($tmp_db_id) && ctype_digit($tmp_db_id);
 if ($vr_pu['partner'] && partner_panel_ready()) { $vr_ok = partner_can($tmp_db_id, 'open') && partner_user_can('work'); if ($vr_ok) { $vr_lk = partner_link($tmp_db_id); $vr_readonly = ($vr_lk && $vr_lk['access'] == 'readonly'); if ($vr_readonly) $vr_ok = false; } }
 else $vr_ok = ($admin || $alle_regnskaber || in_array($tmp_db_id, $adgang_til));
-if (!$vr_ok) {
+if (!$vr_ok || $tmp_db_id === '') {
 	print "<center><br><br>".findtekst('1905|Hmm du har vist ikke noget at gøre her! Dit IP nummer, brugernavn og regnskab er registreret!', $sprog_id)."<br><br>";
 	print "<a href='vis_regnskaber.php'>".findtekst('2692|Tilbage til oversigt', $sprog_id)."</a></center>";
 	exit;
@@ -182,7 +185,8 @@ if (function_exists('audit_log')) {
 	audit_log('session.revisor_open', 'db_id ' . (int) $tmp_db_id . ', ' . $brugernavn, 'session', (string) (int) $tmp_db_id, 'admin');
 }
 $vr_goto = array('kassekladde' => '../finans/kassekladde.php', 'pulje' => '../finans/pulje_review.php'); # deep links from the accountant panel
-print "<meta http-equiv=\"refresh\" content=\"1;URL=".(isset($vr_goto[$_GET['goto'] ?? '']) ? $vr_goto[$_GET['goto']] : '../index/menu.php')."\">";
+$vr_g = is_string($_GET['goto'] ?? null) ? $_GET['goto'] : '';
+print "<meta http-equiv=\"refresh\" content=\"1;URL=".($vr_goto[$vr_g] ?? '../index/menu.php')."\">";
 
 ?>
 </tbody></table>

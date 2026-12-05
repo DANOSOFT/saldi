@@ -1,5 +1,5 @@
 <?php
-// --- admin/bogholder_godkend.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/bogholder_godkend.php --- ver 5.1.1 --- 2026.12.05 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -22,15 +22,17 @@
 //                 The expiry write changes only an invitation or request that is still open and past its date, and seats are counted without auditor rows.
 //                 The access approval form carries the terms it showed, and an approval is refused when they have changed.
 // 20261203 CL/ASR The access decision's result is handled again: a comment had ended the line before it (CodeRabbit's second round on #960).
-include("../includes/connect.php");
-if (!function_exists('db_select')) include("../includes/db_query.php");
-include("../includes/std_func.php");
-include("../includes/partnerScope.php");
-include("../includes/partnerPanel.php");
+// 20261205 ASR A login whose insert returned no id is reported as an error and the invitation is given back, for employees and customer users alike (review #960).
+// 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
+include(__DIR__."/../includes/connect.php");
+if (!function_exists('db_select')) include(__DIR__."/../includes/db_query.php");
+include(__DIR__."/../includes/std_func.php");
+include(__DIR__."/../includes/partnerScope.php");
+include(__DIR__."/../includes/partnerPanel.php");
 $brugernavn = 'gæst'; $sprog_id = 1;
 bp_tables_ensure();
 if (!bp_ready()) { print "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Saldi</title></head><body style=\"font-family:system-ui,sans-serif;max-width:560px;margin:80px auto\">".(partner_panel_supported() ? "<h1 style=\"font-size:20px\">Saldi er lige blevet opdateret</h1><p>Prøv linket igen om et øjeblik.</p>" : "<h1 style=\"font-size:20px\">Linket kan ikke bruges her</h1><p>Bogholderpanelet findes ikke på denne Saldi-installation. Kontakt den, der sendte dig linket.</p>")."</body></html>"; exit; } # 20261029 CL/ASR tables not created yet; 20261109 CL/ASR never on a MySQL/MariaDB master (partner_panel_ready())
-$t = preg_replace('/[^a-f0-9]/', '', (string)if_isset($_REQUEST, '', 't'));
+$t = preg_replace('/[^a-f0-9]/', '', (string)ifset($_REQUEST, 't', ''));
 $kind = ''; $row = null;
 if (strlen($t) == 48) {
 	if ($row = db_fetch_array(db_select("select i.*, p.name as pname, r.regnskab, r.db as rdb from partner_invites i join partners p on p.id = i.partner_id left join regnskab r on r.id = i.regnskab_id where i.token = '$t'", __FILE__ . " linje " . __LINE__))) $kind = 'invite';
@@ -43,7 +45,7 @@ if ($kind == 'access' && $row['status'] == 'open' && $row['expires_at'] < date('
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $row) {
 	if ($kind == 'invite' && $row['status'] == 'sent') {
-		$un = trim((string)if_isset($_POST, '', 'brugernavn')); $pw = (string)if_isset($_POST, '', 'kode'); $pw2 = (string)if_isset($_POST, '', 'kode2');
+		$un = trim((string)ifset($_POST, 'brugernavn', '')); $pw = (string)ifset($_POST, 'kode', ''); $pw2 = (string)ifset($_POST, 'kode2', '');
 		$claimed = false; $busy = 'Invitationen bliver allerede brugt. Prøv igen om et øjeblik.';
 		if ($un === '' || is_input_too_long($un)) $msg = 'Skriv et brugernavn (højst 80 tegn).';
 		elseif (!bp_login_name_ok($un)) $msg = bp_login_name_msg();
@@ -56,7 +58,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $row) {
 			elseif (!partner_login_free($un)) $msg = 'Brugernavnet er optaget – vælg et andet.';
 			elseif ($ge = bp_invite_sender_error($row)) $msg = $ge; # 20261109 CL/ASR the sender must still be allowed to give this access
 			else {
-				$r = db_fetch_array(db_select("insert into brugere (brugernavn, rettigheder, status, email) values ('".db_escape_string($un)."', ',,,', true, '".db_escape_string($row['email'])."') returning id", __FILE__ . " linje " . __LINE__)); $bid = (int)$r['id'];
+				$r = db_fetch_array(db_select("insert into brugere (brugernavn, rettigheder, status, email) values ('".db_escape_string($un)."', ',,,', true, '".db_escape_string($row['email'])."') returning id", __FILE__ . " linje " . __LINE__)); $bid = $r ? (int)$r['id'] : 0;
+				if (!$bid) $msg = 'Dit login kunne ikke oprettes. Prøv igen, eller kontakt den, der inviterede dig.'; # 20261205 ASR the insert is checked (review #960)
+				else {
 				db_modify("update brugere set kode = '".db_escape_string(saldikrypt($bid, $pw))."' where id = '$bid'", __FILE__ . " linje " . __LINE__);
 				list($scope, $scopeIds) = bp_invite_scope($row['scope']); $irights = trim((string)$row['rights']) === '' ? '-' : (string)$row['rights']; # 20261109 CL/ASR no rights ticked stays no rights
 				db_modify("insert into partner_users (bruger_id, partner_id, partner_role, rights, scope, name) values ('$bid', '".(int)$row['partner_id']."', '".($row['partner_role'] == 'owner' ? 'owner' : 'employee')."', '".db_escape_string($irights)."', '$scope', '".db_escape_string((string)$row['name'])."')", __FILE__ . " linje " . __LINE__);
@@ -64,6 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $row) {
 				db_modify("update partner_invites set status = 'accepted', accepted_at = now(), result_user_id = '$bid' where id = '".(int)$row['id']."'", __FILE__ . " linje " . __LINE__);
 				partner_log('partner.invite_accepted', null, (int)$row['partner_id'], "medarbejder $un (".$row['email'].")"); partner_log('partner.employee_added', null, (int)$row['partner_id'], "$un (".($row['partner_role'] == 'owner' ? 'owner' : 'employee')."; ".$irights."; ".($scope == 'selected' ? 'udvalgte' : 'alle').") via invitation");
 				$done = "<h1>Dit login er oprettet</h1><p>Du er nu medarbejder hos <b>".bp_h($row['pname'])."</b> i Saldi. Log ind med brugernavnet <b>".bp_h($un)."</b> og din adgangskode.</p><p><a class=\"vr-btn vr-primary\" href=\"../index/index.php?regnskab=".rawurlencode($sqdb)."\">Gå til login</a></p>";
+				}
 			}
 			transaktion($msg ? 'rollback' : 'commit');
 			if (!$msg) bp_group_notify((int)$row['partner_id'], 'Ny medarbejder', $un.' (via invitation)'); # mail only after the commit
@@ -79,8 +84,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $row) {
 				$ex = db_fetch_array(db_select("select id from brugere where brugernavn = '".db_escape_string($un)."'", __FILE__ . " linje " . __LINE__));
 				$rep = (int)$row['replaces_user_id'];
 				$old = $rep ? db_fetch_array(db_select("select brugernavn from brugere where id = '$rep'", __FILE__ . " linje " . __LINE__)) : null;
-				if ($ex && (int)$ex['id'] != $rep) { include("../includes/connect.php"); $msg = 'Brugernavnet findes allerede i regnskabet – vælg et andet.'; }
-				elseif (!$old && $maxU !== null && bp_ledger_seats_used() >= $maxU) { include("../includes/connect.php"); $msg = 'Regnskabet har ikke plads til flere brugere. Kontakt din bogholder.'; }
+				if ($ex && (int)$ex['id'] != $rep) { include(__DIR__."/../includes/connect.php"); $msg = 'Brugernavnet findes allerede i regnskabet – vælg et andet.'; }
+				elseif (!$old && $maxU !== null && bp_ledger_seats_used() >= $maxU) { include(__DIR__."/../includes/connect.php"); $msg = 'Regnskabet har ikke plads til flere brugere. Kontakt din bogholder.'; }
 				else {
 					$rights = str_repeat('1', 21); # Saldi has no read-only rights level
 					transaktion('begin'); # 20261203 CL/ASR the login and its password in one transaction in the customer database (review #960)
@@ -90,23 +95,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $row) {
 						db_modify("update brugere set brugernavn = '".db_escape_string($un)."', kode = '".db_escape_string(saldikrypt($rep, $pw))."', rettigheder = '$rights', email = '".db_escape_string($row['email'])."'".(in_array('twofactor', $uc) ? ", twofactor = false" : "").(in_array('tlf', $uc) ? ", tlf = ''" : "")." where id = '$rep'", __FILE__ . " linje " . __LINE__); $nid = $rep;
 					} else {
 						$ry = db_fetch_array(db_select("select max(kodenr) as k from grupper where art = 'RA'", __FILE__ . " linje " . __LINE__)); $aar = ($ry && $ry['k']) ? (int)$ry['k'] : 1;
-						$r = db_fetch_array(db_select("insert into brugere (brugernavn, kode, rettigheder, regnskabsaar, email) values ('".db_escape_string($un)."', '', '$rights', '$aar', '".db_escape_string($row['email'])."') returning id", __FILE__ . " linje " . __LINE__)); $nid = (int)$r['id'];
-						db_modify("update brugere set kode = '".db_escape_string(saldikrypt($nid, $pw))."' where id = '$nid'", __FILE__ . " linje " . __LINE__);
+						$r = db_fetch_array(db_select("insert into brugere (brugernavn, kode, rettigheder, regnskabsaar, email) values ('".db_escape_string($un)."', '', '$rights', '$aar', '".db_escape_string($row['email'])."') returning id", __FILE__ . " linje " . __LINE__)); $nid = $r ? (int)$r['id'] : 0;
+						if ($nid) db_modify("update brugere set kode = '".db_escape_string(saldikrypt($nid, $pw))."' where id = '$nid'", __FILE__ . " linje " . __LINE__);
 					}
-					transaktion('commit');
-					include("../includes/connect.php");
+					transaktion($nid ? 'commit' : 'rollback');
+					include(__DIR__."/../includes/connect.php");
+					if (!$nid) $msg = 'Dit login kunne ikke oprettes. Prøv igen, eller kontakt din bogholder.'; # 20261205 ASR the insert is checked, so a failure gives the invitation back instead of reporting a login (review #960)
+					else {
 					if ($old) db_modify("delete from online where db = '".db_escape_string($row['rdb'])."' and brugernavn = '".db_escape_string($old['brugernavn'])."'", __FILE__ . " linje " . __LINE__); # the replaced login is signed out
 					db_modify("update partner_invites set status = 'accepted', accepted_at = now(), result_user_id = '$nid' where id = '".(int)$row['id']."'", __FILE__ . " linje " . __LINE__);
 					partner_log('partner.invite_accepted', (int)$row['regnskab_id'], (int)$row['partner_id'], "kundebruger $un (".$row['email'].")");
 					partner_log($old ? 'ledger.user_replaced' : 'ledger.user_created', (int)$row['regnskab_id'], (int)$row['partner_id'], "$un (alle rettigheder)".($old ? " – overtog bruger $rep" : '').' via invitation');
 					$done = "<h1>Dit login er oprettet</h1><p>Du kan nu logge ind i regnskabet <b>".bp_h($row['regnskab'])."</b> med brugernavnet <b>".bp_h($un)."</b> og din adgangskode.</p><p><a class=\"vr-btn vr-primary\" href=\"../index/index.php?regnskab=".rawurlencode($row['regnskab'])."\">Gå til login</a></p>";
+					}
 				}
 			}
 		}
 		if ($msg && $claimed) db_modify("update partner_invites set status = 'sent' where id = '".(int)$row['id']."' and status = 'accepting'", __FILE__ . " linje " . __LINE__); # give the invitation back after an error, only when this request claimed it (20261203 CL/ASR, review #960)
 	} elseif ($kind == 'access' && $row['status'] == 'open' && isset($_POST['decision'])) {
 		$by = ($row['sent_to'] == bp_saldi_mail()) ? 'Saldi (link)' : 'kunde (link)';
-		$err = bp_access_request_decide($t, $_POST['decision'] == 'accept', $by, (string)if_isset($_POST, '', 'terms')); if ($err) $msg = $err; else $row['status'] = $_POST['decision'] == 'accept' ? 'approved' : 'rejected'; # 20261203 CL/ASR with the terms the page showed (review #960)
+		$err = bp_access_request_decide($t, $_POST['decision'] == 'accept', $by, (string)ifset($_POST, 'terms', '')); if ($err) $msg = $err; else $row['status'] = $_POST['decision'] == 'accept' ? 'approved' : 'rejected'; # 20261203 CL/ASR with the terms the page showed (review #960)
 	} elseif ($kind == 'request' && $row['status'] == 'open' && isset($_POST['decision'])) {
 		$err = bp_request_decide($t, $_POST['decision'] == 'accept', 'kunde (link)'); if ($err) { $msg = $err; $st = db_fetch_array(db_select("select status from partner_requests where id = '".(int)$row['id']."'", __FILE__ . " linje " . __LINE__)); if ($st) $row['status'] = $st['status']; } else $row['status'] = $_POST['decision'] == 'accept' ? 'approved' : 'rejected'; # 20261109 CL/ASR a proposal the firm can no longer stand behind is closed (review #960)
 	}
@@ -124,7 +132,7 @@ elseif ($kind == 'invite') {
 		if ($row['kind'] == 'employee') print "<h1>Velkommen til ".$f($row['pname'])."</h1><p>Du er inviteret som ".($row['partner_role'] == 'owner' ? 'ejer' : 'medarbejder')." og får adgang til ".(bp_invite_scope($row['scope'])[0] == 'selected' ? count(bp_invite_scope($row['scope'])[1]).' udvalgte kunder' : 'alle firmaets kunder')." i Saldi. Vælg brugernavn og adgangskode.</p>";
 		else print "<h1>Dit login til ".$f($row['regnskab'])."</h1><p>".$f($row['pname'])." har sat adgang op til dig i regnskabet. Vælg brugernavn og adgangskode.</p>";
 		if ($row['message']) print "<p><i>".$f($row['message'])."</i></p>";
-		print ($msg ? "<p class=\"err\">".$f($msg)."</p>" : "")."<form method=\"post\"><input type=\"hidden\" name=\"t\" value=\"".$f($t)."\"><label>Brugernavn<input class=\"vr-inp\" name=\"brugernavn\" maxlength=\"80\" value=\"".$f((string)if_isset($_POST, '', 'brugernavn'))."\" required autofocus></label><label>Adgangskode (mindst 8 tegn)<input class=\"vr-inp\" type=\"password\" name=\"kode\" minlength=\"8\" required></label><label>Gentag adgangskode<input class=\"vr-inp\" type=\"password\" name=\"kode2\" minlength=\"8\" required></label><p style=\"font-size:12.5px\">Linket gælder til ".bp_date($row['expires_at']).".</p><button type=\"submit\" class=\"vr-btn vr-primary\">Opret login</button></form>";
+		print ($msg ? "<p class=\"err\">".$f($msg)."</p>" : "")."<form method=\"post\"><input type=\"hidden\" name=\"t\" value=\"".$f($t)."\"><label>Brugernavn<input class=\"vr-inp\" name=\"brugernavn\" maxlength=\"80\" value=\"".$f((string)ifset($_POST, 'brugernavn', ''))."\" required autofocus></label><label>Adgangskode (mindst 8 tegn)<input class=\"vr-inp\" type=\"password\" name=\"kode\" minlength=\"8\" required></label><label>Gentag adgangskode<input class=\"vr-inp\" type=\"password\" name=\"kode2\" minlength=\"8\" required></label><p style=\"font-size:12.5px\">Linket gælder til ".bp_date($row['expires_at']).".</p><button type=\"submit\" class=\"vr-btn vr-primary\">Opret login</button></form>";
 	}
 } elseif ($kind == 'access') {
 	$grp = ($row['pkind'] == 'koncern'); # 20261109 CL/ASR a group's request says what approval does (review #960)
