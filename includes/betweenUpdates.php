@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.11.27
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.05
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -97,6 +97,8 @@
 // 20261127 ASR With $sharedWithLive in includes/connect.php, a stored rights string of a user with a role that holds a read position is rendered again with read as '0' at login (perm_store_shared_rights()), appended at the end.
 // 20261127 ASR A temporary password in the form "reset|<expire>|<code>" is rewritten to "0|0|reset|<expire>|<code>" (includes/tmpCode.php).
 // 20261127 ASR The comment of the $sharedWithLive block at the end names the other installation by how it reads brugere.rettigheder.
+//
+// 20261205 CDX/ASR Install dormant recurring invoice settings, period claims and delivery history at the end of the update path.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1108,5 +1110,9 @@ if (!empty($GLOBALS['sharedWithLive'])) {
 	include_once(__DIR__ . "/permissions.php");
 	perm_store_shared_rights();
 }
+
+// 20261205 CDX/ASR Opt-in recurring invoice automation; only schema, no activation or historical adoption.
+require_once __DIR__ . '/opdat_func/reinvoicing.php';
+reinvoicing_schema_install();
 
 ?>

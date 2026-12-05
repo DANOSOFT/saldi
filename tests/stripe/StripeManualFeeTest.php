@@ -2,6 +2,7 @@
 // 20261025 CL/ASR Fee for manual payment: which paid invoices give a fee on the next invoice, once, and when it is waived.
 // 20261109 CL/ASR The fee line is added by stripe_bogfor_add_fee_line(), shared with the link reminder fee: same line as before.
 // 20261126 CL/ASR Review round 1 (I13): a Kontant or Kreditkort order gets no fee and decides nothing; the next invoice on account still charges it.
+// 20261205 CDX/ASR Check the one-time line exclusion in the shared recurring copy.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -178,7 +179,7 @@ final class StripeManualFeeTest extends StripeDatabaseTestCase
         // No customer discount on the fee line; the order totals follow the stored line; levering() gets the posting context.
         $this->assertStringContainsString("set rabat = 0, m_rabat = 0, leveres = '\$count'", $fee);
         $this->assertStringContainsString('levering($id, \'\', $genfakt, $webservice)', $fee);
-        $this->assertStringContainsString("(kdo!='on' or kdo is NULL)", file_get_contents(__DIR__ . '/../../debitor/genfakturer.php'));
+        $this->assertStringContainsString("(kdo!='on' or kdo is NULL)", file_get_contents(__DIR__ . '/../../includes/reinvoiceCopy.php'));
     }
 
     public function testManualAndReminderFeesShareOneFeeLineHelper(): void

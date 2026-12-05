@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-26 ----
+// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-12-05 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -105,6 +105,7 @@
 // 20261023 CDX/LH Show Stripe invoice and subscription settings in the tenant Integrationer menu and search.
 // 20261126 CL/ASR Stripe port (#850): the Stripe entry (diverse.php?sektion=stripe_valg) is listed in every ledger under the name Stripe, as it now holds the invoice payment settings too.
 //                 The stripeOperator rule and settings_stripe_operator() stay, but no entry uses them now.
+// 20261205 CDX/ASR Register searchable recurring invoicing settings in the sales group.
 
 if (!function_exists('getSettingsRegistry')) {
 	function getSettingsRegistry() {
@@ -192,6 +193,9 @@ if (!function_exists('getSettingsRegistry')) {
 			array('key' => 'pricelists',            'group' => 'purchase', 'url' => 'settingsSection.php?s=purchase.pricelists', 'section' => 'purchase.pricelists', 'category' => 'pricing', 'textId' => 6219,
 				'keywords' => array('price list import','supplier price list','vendor price list','csv price list','csv delimiter','csv encoding','vendor price feed','product price import','price file url','purchase price list','add pricelist url','supplier group pricelist','product group pricelist','prisliste import','prisfil',
 					'price list file type','price list discount','supplier discount','vvs price list','plumbing price list','solar vvs','active price list toggle','delete price list reference')),
+			array('key' => 'sales.reinvoicing', 'group' => 'sales', 'url' => 'reinvoicingAutomation.php', 'category' => 'invoicing',
+				'labelDa' => 'Automatisk genfakturering', 'labelEn' => 'Automatic recurring invoicing', 'labelNo' => 'Automatisk gjentakende fakturering',
+				'keywords' => array('genfakturering','abonnement','automatisk','recurring','subscription','fakturamail','e-faktura','NemHandel')),
 			array('key' => 'rykker_valg',           'group' => 'sales', 'url' => 'settingsSection.php?s=sales.reminders', 'section' => 'sales.reminders', 'category' => 'invoicing', 'textId' => 7739,
 				'keywords' => array('betalingsbetingelser & rykkere', 'payment terms & reminders', 'betalingsbetingelser og purringer', 'reminder settings','dunning settings','debt collection','collection agency','debt collector','inkasso','reminder responsible user','person responsible for reminders','rykkerrelaterede valg','rykker','påminnelsesrelaterte valg','påminnelse',
 					'reminder responsible email','interest rate per month reminder','reminder 1 deadline days','reminder 2 deadline days','reminder 3 deadline days','collection lawyer account number','collection attorney')),

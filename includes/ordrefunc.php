@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-26 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-05 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -180,6 +180,7 @@
 // 20261126 CL/ASR Stripe port (#873): bogfor() adds the fee for manual payment of the customer's earlier invoices to a DO invoice after the procenttillæg line (stripe_manual_fee_bogfor() in stripeIncludes/stripeManualFee.php), in the same transaction; an error rolls back unless the caller owns the transaction.
 // 20261109 CL/ASR bogfor(): the reminder fee and interest of sent, booked link reminders go on the customer's next DO order as VAT-free lines, or are waived (stripe_reminder_fee_bogfor() in stripeReminder.php), in the same transaction.
 // 20261126 CL/ASR Stripe port (#1098): the reminder fee hook in bogfor() from the source line above, right after the manual payment fee hook.
+// 20261205 CDX/ASR Declare the posting actor global for scheduled as well as manual invoice posting.
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
 
@@ -2556,7 +2557,7 @@ function bogfor_nu($id, $kilde) {
 	include("../includes/genberegn.php");
 	include("../includes/forfaldsdag.php");
 	global $baseCurrency;
-	$brugernavn;
+	global $brugernavn;
 	global $db, $db_skriv_id;
 	global $regnaar, $reportNumber;
 	global $valuta;
