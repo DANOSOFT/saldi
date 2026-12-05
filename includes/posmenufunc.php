@@ -58,6 +58,8 @@
 //                 empty, so Udskriv, Find bon and Korrektion are drawn again.
 // 20261029 CL/MJ SD-783 tastatur(): a company without table plans leaves $bord an empty array instead of NULL,
 //                 so the count($bord) for the table buttons no longer stops the POS keypad with a TypeError on PHP 8.
+// 20261117 CL/MMR MB-162 The Ekspedient button opens the password dialog with the user preselected (skift_bruger=1) instead of switching user without a password.
+// 20261130 CL/MMR MB-162 The active Ekspedient button is matched as a string, so the user 01 does not also light up the button for 1.
 // 20261201 CDX/NTR Pass the sale, register and window context from both POS delivery-note buttons.
 
 include(__DIR__ . "/posmenufunc_includes/buttonFunc.php");
@@ -409,11 +411,12 @@ if (!function_exists('menubuttons')) {
 							$tmp = str_replace("background-color: ;", "background-color: $b;", $stil);
 							print "<td onclick=\"return confirm('" . findtekst('2398|Slet alt og start forfra', $sprog_id) . "?')\"><INPUT TYPE=\"submit\" $tmp NAME=\"forfra\" VALUE=\"$txt\" OnClick=\"pos_ordre.$fokus.value += 'f';pos_ordre.$fokus.focus();\">\n";
 						} elseif ($c == '14') {
-							$knap = "<input $disabled onclick=\"window.location.href='pos_ordre.php?{$posNavigationQuery}id=$id&skift_bruger=2&brugernavn=$a&bordnr=$bordnr&$menu=$menu_id'\" type=\"button\" $stil value= \"$a\">\n";
-							if (strtolower($brugernavn) == strtolower($a))
+							$knap = "<input $disabled onclick=\"window.location.href='pos_ordre.php?{$posNavigationQuery}id=$id&skift_bruger=1&brugernavn=" . urlencode($a) . "&bordnr=$bordnr&$menu=$menu_id'\" type=\"button\" $stil value= \"$a\">\n";
+							if (strtolower($brugernavn) === strtolower($a)) {
 								$knap = str_replace("background-color: ;", "background-color: #00ff00;", $knap);
-							else
+							} else {
 								$knap = str_replace("background-color: ;", "background-color: $b;", $knap);
+							}
 							print "<td>" . $knap;
 						} elseif ($c == '15') {
 							$txt = findtekst('2117|Ryd', $sprog_id);
