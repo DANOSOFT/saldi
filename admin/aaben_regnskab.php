@@ -44,6 +44,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261205 ASR Only a plain numeric db_id is accepted, so the partner check, which compares the id as an integer, and the queries below see the same account (review #960).
 //              An array in ?goto[]= no longer throws a TypeError.
+// 20261205 ASR A closed account is not opened through the accountant panel (CodeRabbit on #960).
 @session_start();
 $s_id=session_id();
 
@@ -80,6 +81,7 @@ $adgang_til = explode(",", $tmp);
 $alle_regnskaber = in_array('*', array_map('trim', $adgang_til), true) && is_string($tmp_db_id) && ctype_digit($tmp_db_id);
 if ($vr_pu['partner'] && partner_panel_ready()) { $vr_ok = partner_can($tmp_db_id, 'open') && partner_user_can('work'); if ($vr_ok) { $vr_lk = partner_link($tmp_db_id); $vr_readonly = ($vr_lk && $vr_lk['access'] == 'readonly'); if ($vr_readonly) $vr_ok = false; } }
 else $vr_ok = ($admin || $alle_regnskaber || in_array($tmp_db_id, $adgang_til));
+if ($vr_ok && $vr_pu['partner'] && partner_panel_ready() && ($vr_lu = db_fetch_array(db_select("select lukket from regnskab where id = '".(int)$tmp_db_id."'", __FILE__ . " linje " . __LINE__))) && $vr_lu['lukket'] == 'on') $vr_ok = false; # 20261205 ASR a closed account is not opened through the panel (CodeRabbit on #960)
 if (!$vr_ok || $tmp_db_id === '') {
 	print "<center><br><br>".findtekst('1905|Hmm du har vist ikke noget at gøre her! Dit IP nummer, brugernavn og regnskab er registreret!', $sprog_id)."<br><br>";
 	print "<a href='vis_regnskaber.php'>".findtekst('2692|Tilbage til oversigt', $sprog_id)."</a></center>";

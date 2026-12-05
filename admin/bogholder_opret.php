@@ -22,6 +22,7 @@ $s_id=session_id();
 // 20261203 CL/ASR Review #960 (CodeRabbit): passwords are used as typed and never kept in the session, the chart-of-accounts choice survives a validation error, and a note about an access request replaces the confirmation.
 // 20261205 ASR A lookup by number or CVR no longer shows the account's name or masked e-mail, so numbers cannot be tried one by one to list customers (review #960).
 // 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
+// 20261205 ASR CodeRabbit's review of 4b583650 on #960: the confirmation of an access request names the account by number, and a customer invitation from the create page reconnects to the master and reports an error when the placeholder user cannot be read.
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
@@ -56,7 +57,7 @@ if (isset($_POST['bp_action'])) {
 	$a = $_POST['bp_action'];
 	if ($a == 'request') {
 		$rid = (int)ifset($_POST, 'regnskab_id', 0); list($id, $note) = bp_access_request_create($rid, trim((string)ifset($_POST, 'message', '')));
-		if (!$id || $note) $notes[] = $note; else { $reg = db_fetch_array(db_select("select regnskab from regnskab where id = '$rid'", __FILE__ . " linje " . __LINE__)); $notes[] = bp_t('Anmodningen om adgang til','The access request for').' '.$reg['regnskab'].' '.bp_t('er sendt','was sent'); } # 20261203 CL/ASR a note (sent to Saldi, or saved but not sent) replaces the confirmation (review #960)
+		if (!$id || $note) $notes[] = $note; else $notes[] = bp_t('Anmodningen om adgang til regnskab nr.','The access request for account no.').' '.$rid.' '.bp_t('er sendt','was sent'); # 20261203 CL/ASR a note (sent to Saldi, or saved but not sent) replaces the confirmation (review #960)
 		vr_prg($notes, 'bogholder_opret.php?tab=tilknyt');
 	}
 	if ($a == 'create') {
@@ -102,9 +103,10 @@ if (isset($_POST['bp_action'])) {
 		$one = array($db_id => array('id' => $db_id, 'db' => $newdb, 'closed' => false, 'cache' => null)); bp_cache_refresh($one, true);
 		$done = array(bp_t('Regnskabet','The account').' '.$f['regnskab'].' '.bp_t('er oprettet','was created').($grp ? ' – '.ent_plan_name($f['plan']).', '.($f['model'] == 'partner' ? bp_t('faktureres via hovedselskabet','invoiced via the parent') : bp_t('betaler selv','pays itself')) : ($f['model'] == 'partner' ? ' – '.bp_t('Finans i bogholderordningen','Finans in the scheme') : ' – '.bp_t('kunden betaler','the customer pays').' '.ent_plan_name($f['plan']).($f['plan'] != 'finans' ? ' ('.bp_t('30 dages prøve','30-day trial').')' : ''))));
 		if ($f['userMode'] == 'invite') {
-			$uid = 0; if (@db_connect($sqhost, $squser, $sqpass, $newdb, __FILE__ . " linje " . __LINE__)) { $u = db_fetch_array(db_select("select id from brugere where brugernavn = 'kunde'", __FILE__ . " linje " . __LINE__)); $uid = $u ? (int)$u['id'] : 0; include(__DIR__."/../includes/connect.php"); $db = $sqdb; }
-			list($iid, $e) = bp_invite_create('customer_user', $db_id, $f['uname'], $f['uemail'], array('role' => 'all', 'message' => $f['umessage'], 'replaces' => $uid));
-			$done[] = $e ? ($iid ? $e : bp_t('Invitationen kunne ikke sendes','The invitation could not be sent').': '.$e) : bp_t('Invitation sendt til','Invitation sent to').' '.$f['uemail'];
+			$uid = 0; if (bp_tenant_connect($newdb)) { $u = db_fetch_array(db_select("select id from brugere where brugernavn = 'kunde'", __FILE__ . " linje " . __LINE__)); $uid = $u ? (int)$u['id'] : 0; include(__DIR__."/../includes/connect.php"); } $db = $sqdb; # 20261205 ASR back on the master either way (CodeRabbit on #960)
+			if (!$uid) $done[] = bp_t('Invitationen er ikke sendt, fordi regnskabets bruger "kunde" ikke kunne læses. Invitér fra kortets fane Brugere.','The invitation was not sent, because the account\'s user "kunde" could not be read. Invite from the card\'s Users tab.');
+			else { list($iid, $e) = bp_invite_create('customer_user', $db_id, $f['uname'], $f['uemail'], array('role' => 'all', 'message' => $f['umessage'], 'replaces' => $uid));
+			$done[] = $e ? ($iid ? $e : bp_t('Invitationen kunne ikke sendes','The invitation could not be sent').': '.$e) : bp_t('Invitation sendt til','Invitation sent to').' '.$f['uemail']; }
 		} elseif ($f['userMode'] == 'none') $done[] = $cu ? bp_t('Ingen kundebruger endnu – invitér fra kortets fane Brugere (Udskift ved brugeren "kunde").','No customer user yet – invite from the card\'s Users tab (Replace on the user "kunde").') : ($cuFirm ? bp_t('Ingen kundebruger endnu – en kollega med rettighederne Administrere brugere og Arbejde i regnskaber kan invitere brugeren fra kortets fane Brugere.','No customer user yet – a colleague with the rights Manage users and Work in accounts can invite the user from the card\'s Users tab.') : bp_t('Ingen kundebruger endnu – Saldi har ikke givet firmaet lov til at styre kundens brugere. Kontakt Saldi for at få oprettet den første bruger i regnskabet.','No customer user yet – Saldi has not allowed the firm to manage the customer\'s users. Contact Saldi to have the first user in the account created.'));
 		unset($_SESSION['bp_opret_form']);
 		vr_prg($done, "bogholder_panel.php?regnskab_id=$db_id");

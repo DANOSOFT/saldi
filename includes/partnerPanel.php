@@ -58,6 +58,10 @@
 //              Access requests show the account's name only once the customer has approved, so a number the firm typed does not tell it whose account that is.
 //              A favourite is added only for an account the user can open, and bp_ledger_user_create() checks that the insert returned an id.
 //              Includes use __DIR__ (doc/ai/convention_include_paths.md).
+// 20261205 ASR CodeRabbit's review of 4b583650 on #960: resending, revoking and withdrawing invitations and requests change only a row that is still open, and report it otherwise.
+//              A customer user's login and password are written in one transaction, and a username longer than the login page accepts is refused.
+//              The work cache is written with one upsert, within each column's width, and a failed read in a customer database keeps the earlier figures.
+//              The first company details are cut to the same widths as an update, a group's plan change stops when the company's usage cannot be read, and the firm's history shows an account's name only for accounts it has had access to.
 
 if (!function_exists('bp_tables_ensure')) {
 
@@ -118,7 +122,7 @@ function bp_group_set_plan($reg, $plan_key, $date, $reason, $force) {
 	if (!bp_is_group() || !bp_can('subscription')) return bp_t('Handlingen kræver retten Ændre abonnementer','The action requires the right Change subscriptions');
 	$l = partner_link((int)$reg['id']); if (!$l || $l['access'] != 'owner') return bp_t('Koncernen ejer ikke selskabet','The group does not own the company');
 	$c = ent_catalog(); if (!isset($c['plans'][$plan_key])) return bp_t('Ukendt pakke','Unknown plan');
-	if (function_exists('ent_live_usage_quick') && !$force) { $conf = ent_conflicts($plan_key, ent_live_usage_quick($reg)); if ($conf) return bp_t('Pakken er ikke skiftet, fordi selskabet bruger mere, end den nye pakke tillader:','The plan was not changed because the company uses more than the new plan allows:').' '.implode(' ', $conf); }
+	if (function_exists('ent_live_usage_quick') && !$force) { $use = ent_live_usage_quick($reg); if (!$use) return bp_t('Selskabets forbrug kunne ikke læses, så pakken er ikke skiftet. Prøv igen om lidt.','The company\'s usage could not be read, so the plan was not changed. Try again shortly.'); $conf = ent_conflicts($plan_key, $use); if ($conf) return bp_t('Pakken er ikke skiftet, fordi selskabet bruger mere, end den nye pakke tillader:','The plan was not changed because the company uses more than the new plan allows:').' '.implode(' ', $conf); }
 	$e = ent_set_plan((int)$reg['id'], $plan_key, $date, trim($reason).' ('.bp_t('skiftet af koncernen','changed by the group').': '.bp_display_name().')'); if ($e) return $e;
 	bp_mail(bp_saldi_mail(), '[Koncernpanel] Pakkeskift: '.$reg['regnskab'], bp_mail_wrap('Pakkeskift i koncern', array(bp_h(bp_partner()['name']).' har skiftet '.bp_h($reg['regnskab']).' (id '.(int)$reg['id'].') til '.bp_h($c['plans'][$plan_key]['name']).' fra '.bp_h($date ?: date('Y-m-d')).'. Opdatér genfaktureringen.')));
 	return '';
@@ -226,10 +230,10 @@ function bp_cache_refresh(&$rows, $force = false, $max = 80, &$failed = null) {
 		$live = bp_ledger_live($r);
 		if (!$live['ok']) { $failed++; continue; }
 		$n++;
-		$v = array(); foreach (array('firma','cvr','email','tlf','addr1','postnr','bynavn','kontakt') as $f) $v[] = "$f = '".db_escape_string(mb_substr((string)$live[$f], 0, 120))."'";
-		foreach (array('open_journals','journal_lines','pool_docs','users_active') as $f) $v[] = "$f = ".($live[$f] === null ? 'NULL' : (int)$live[$f]);
-		if (!db_fetch_array(db_select("select 1 from partner_ledger_cache where regnskab_id = '$id'", __FILE__ . " linje " . __LINE__))) db_modify("insert into partner_ledger_cache (regnskab_id) values ('$id')", __FILE__ . " linje " . __LINE__);
-		db_modify("update partner_ledger_cache set ".implode(', ', $v).", checked_at = now() where regnskab_id = '$id'", __FILE__ . " linje " . __LINE__);
+		# 20261205 ASR each text within its cache column's width (partnerPanelSchema.php), and one upsert, so two refreshes of a new account cannot both insert (CodeRabbit on #960)
+		$v = array(); foreach (array('firma' => 120, 'cvr' => 20, 'email' => 120, 'tlf' => 40, 'addr1' => 120, 'postnr' => 10, 'bynavn' => 60, 'kontakt' => 120) as $f => $len) $v[$f] = "'".db_escape_string(mb_substr((string)$live[$f], 0, $len))."'";
+		foreach (array('open_journals','journal_lines','pool_docs','users_active') as $f) $v[$f] = ($live[$f] === null ? 'NULL' : (int)$live[$f]);
+		db_modify("insert into partner_ledger_cache (regnskab_id, ".implode(', ', array_keys($v)).", checked_at) values ('$id', ".implode(', ', $v).", now()) on conflict (regnskab_id) do update set ".implode(', ', array_map(fn($k) => "$k = excluded.$k", array_keys($v))).", checked_at = excluded.checked_at", __FILE__ . " linje " . __LINE__);
 		$r['cache'] = db_fetch_array(db_select("select * from partner_ledger_cache where regnskab_id = '$id'", __FILE__ . " linje " . __LINE__));
 		$r['cvr'] = (string)$live['cvr']; $r['firma'] = (string)$live['firma']; $r['open_journals'] = (int)$live['open_journals']; $r['journal_lines'] = (int)$live['journal_lines']; $r['pool_docs'] = (int)$live['pool_docs']; $r['work'] = ($r['open_journals'] > 0 || $r['pool_docs'] > 0);
 	}
@@ -255,13 +259,14 @@ function bp_ledger_live($reg) {
 	$u = array('ok' => false, 'firma' => '', 'cvr' => '', 'email' => '', 'tlf' => '', 'addr1' => '', 'postnr' => '', 'bynavn' => '', 'kontakt' => '', 'open_journals' => null, 'journal_lines' => null, 'pool_docs' => null, 'users_active' => null);
 	if (!bp_tenant_connect($reg['db'])) return $u;
 	$u['ok'] = true;
-	$one = function($q) { $r = @db_fetch_array(@db_select($q, __FILE__ . " linje " . __LINE__)); return $r ? $r : array(); };
+	$bad = false; $one = function($q) use (&$bad) { $res = @db_select($q, __FILE__ . " linje " . __LINE__); if ($res === false) { $bad = true; return array(); } $r = @db_fetch_array($res); return $r ? $r : array(); }; # 20261205 ASR a failed read is not a count of zero (CodeRabbit on #960)
 	if (tbl_exists('adresser')) { $r = $one("select firmanavn, cvrnr, email, tlf, addr1, postnr, bynavn, kontakt from adresser where art = 'S' order by id limit 1"); if ($r) { $u['firma'] = (string)$r['firmanavn']; $u['cvr'] = str_replace(' ', '', preg_replace('/^DK\s*/i', '', trim((string)$r['cvrnr']))); foreach (array('email','tlf','addr1','postnr','bynavn','kontakt') as $f) $u[$f] = (string)$r[$f]; } }
 	if (tbl_exists('kladdeliste')) { $r = $one("select count(*) as n from kladdeliste where bogfort = '-'"); $u['open_journals'] = (int)($r['n'] ?? 0); }
 	if (tbl_exists('kassekladde')) { $r = $one("select count(*) as n from kassekladde"); $u['journal_lines'] = (int)($r['n'] ?? 0); }
 	if (tbl_exists('pool_files')) { $r = $one("select count(*) as n from pool_files"); $u['pool_docs'] = (int)($r['n'] ?? 0); }
 	if (tbl_exists('brugere')) { $cols = array(); $q = db_select("select column_name from information_schema.columns where table_schema = current_schema() and table_name = 'brugere'", __FILE__ . " linje " . __LINE__); while ($r = db_fetch_array($q)) $cols[] = $r['column_name']; $r = $one("select count(*) as n from brugere".(in_array('revisor', $cols) ? " where revisor is not true" : "")); $u['users_active'] = (int)($r['n'] ?? 0); }
 	include(__DIR__."/connect.php");
+	if ($bad) $u['ok'] = false; # the cache keeps its earlier figures
 	return $u;
 }
 function bp_cache_age($rows) { $t = null; foreach ($rows as $r) if ($r['cache'] && $r['cache']['checked_at'] && (!$t || $r['cache']['checked_at'] < $t)) $t = $r['cache']['checked_at']; return $t; }
@@ -320,8 +325,8 @@ function bp_mail_failed_msg($what, $to) { return $what.' '.bp_t('er gemt, men e-
 function bp_invite_resend($id) { $i = bp_invite_get($id); if (!$i || !in_array($i['status'], array('sent', 'expired'), true)) return bp_t('Invitationen er ikke åben','The invitation is not open');
 	if ($i['kind'] == 'employee') { list($sc, $sids) = bp_invite_scope($i['scope']); $ge = bp_grant_error($i['partner_role'], explode(',', (string)$i['rights']), $sc, $sids); if ($ge) return $ge; } # 20261109 CL/ASR the resender vouches for it and becomes its sender (checked again on acceptance)
 	elseif (!bp_can('work')) return bp_t('Kundebrugere med alle rettigheder kræver også rettigheden Arbejde i regnskaber','Customer users with all rights also require the right Work in accounts'); # 20261109 CL/ASR as for a new customer user invitation (review #960)
-	db_modify("update partner_invites set status = 'sent', expires_at = '".date('Y-m-d', strtotime('+'.BP_INVITE_DAYS.' days'))."', sent_at = now(), created_by = '".(int)bp_me()['id']."' where id = '".(int)$id."'", __FILE__ . " linje " . __LINE__); $sent = bp_invite_mail($id); bp_log('partner.invite_resent', $i['regnskab_id'] ?: null, $i['email']); return $sent ? '' : bp_mail_failed_msg(bp_t('Invitationen','The invitation'), $i['email']); }
-function bp_invite_revoke($id) { $i = bp_invite_get($id); if (!$i || $i['status'] != 'sent') return bp_t('Invitationen er ikke åben','The invitation is not open'); db_modify("update partner_invites set status = 'revoked' where id = '".(int)$id."'", __FILE__ . " linje " . __LINE__); bp_log('partner.invite_revoked', $i['regnskab_id'] ?: null, $i['email']); return ''; }
+	if (!db_fetch_array(db_select("update partner_invites set status = 'sent', expires_at = '".date('Y-m-d', strtotime('+'.BP_INVITE_DAYS.' days'))."', sent_at = now(), created_by = '".(int)bp_me()['id']."' where id = '".(int)$id."' and status in ('sent', 'expired') returning id", __FILE__ . " linje " . __LINE__))) return bp_t('Invitationen er ikke åben','The invitation is not open'); $sent = bp_invite_mail($id); bp_log('partner.invite_resent', $i['regnskab_id'] ?: null, $i['email']); return $sent ? '' : bp_mail_failed_msg(bp_t('Invitationen','The invitation'), $i['email']); }
+function bp_invite_revoke($id) { $i = bp_invite_get($id); if (!$i || $i['status'] != 'sent') return bp_t('Invitationen er ikke åben','The invitation is not open'); if (!db_fetch_array(db_select("update partner_invites set status = 'revoked' where id = '".(int)$id."' and status = 'sent' returning id", __FILE__ . " linje " . __LINE__))) return bp_t('Invitationen er ikke åben','The invitation is not open'); bp_log('partner.invite_revoked', $i['regnskab_id'] ?: null, $i['email']); return ''; }
 // An employee invitation's scope: 'all', or 'sel:' + ledger ids (may be empty = no customers yet). Older rows hold the bare id list.
 function bp_invite_scope($s) {
 	if ($s === null || $s === 'all') return array('all', array());
@@ -375,7 +380,7 @@ function bp_access_request_create($rid, $message) {
 	$tok = bp_token(); $exp = date('Y-m-d', strtotime('+'.BP_INVITE_DAYS.' days'));
 	$r = db_fetch_array(db_select("insert into partner_access_requests (partner_id, regnskab_id, requested_by, message, token, sent_to, sent_at, expires_at) values ('$pid', '$rid', '".(int)bp_me()['id']."', '".db_escape_string($message)."', '$tok', '".db_escape_string($to)."', now(), '$exp') returning id", __FILE__ . " linje " . __LINE__));
 	$sent = bp_access_request_mail((int)$r['id']);
-	bp_log('partner.access_requested', $rid, $reg['regnskab'].' → '.($to == $reg['email'] ? bp_mask_email($to) : 'Saldi').($message ? ' – '.$message : ''));
+	bp_log('partner.access_requested', $rid, 'regnskab nr. '.$rid.' → '.($to == $reg['email'] ? bp_mask_email($to) : 'Saldi').($message ? ' – '.$message : ''));
 	if (!$sent) return array((int)$r['id'], bp_mail_failed_msg(bp_t('Anmodningen','The request'), $to == $reg['email'] ? bp_mask_email($to) : 'Saldi')); # 20261203 CL/ASR saved but not sent (review #960)
 	return array((int)$r['id'], $to == $reg['email'] ? '' : bp_t('Regnskabet har ingen e-mail – anmodningen er sendt til Saldi, som godkender på kundens vegne.','The account has no e-mail – the request went to Saldi, who approves on the customer\'s behalf.'));
 }
@@ -392,7 +397,7 @@ function bp_access_request_mail($id) {
 // 20261205 ASR The account's name shows only once the customer has approved: a number the firm typed must not tell it whose account that is (review #960).
 function bp_access_requests($status = null) { bp_tables_ensure(); db_modify("update partner_access_requests set status = 'expired', decided_at = now() where status = 'open' and expires_at < current_date", __FILE__ . " linje " . __LINE__); $o = array(); $q = db_select("select a.*, r.regnskab, b.brugernavn as by_login from partner_access_requests a join regnskab r on r.id = a.regnskab_id left join brugere b on b.id = a.requested_by where a.partner_id = '".bp_pid()."'".($status ? " and a.status = '".db_escape_string($status)."'" : "")." order by a.id desc", __FILE__ . " linje " . __LINE__); while ($r = db_fetch_array($q)) { if ($r['status'] != 'approved') $r['regnskab'] = bp_t('Regnskab nr.','Account no.').' '.(int)$r['regnskab_id']; $o[] = $r; } return $o; }
 function bp_access_request_resend($id) { $a = db_fetch_array(db_select("select * from partner_access_requests where id = '".(int)$id."' and partner_id = '".bp_pid()."' and status = 'open'", __FILE__ . " linje " . __LINE__)); if (!$a) return bp_t('Anmodningen er ikke åben','The request is not open'); db_modify("update partner_access_requests set expires_at = '".date('Y-m-d', strtotime('+'.BP_INVITE_DAYS.' days'))."', sent_at = now() where id = '".(int)$id."'", __FILE__ . " linje " . __LINE__); $sent = bp_access_request_mail((int)$id); bp_log('partner.access_request_resent', (int)$a['regnskab_id'], $a['sent_to'] == bp_saldi_mail() ? 'Saldi' : bp_mask_email($a['sent_to'])); return $sent ? '' : bp_mail_failed_msg(bp_t('Anmodningen','The request'), $a['sent_to'] == bp_saldi_mail() ? 'Saldi' : bp_mask_email($a['sent_to'])); }
-function bp_access_request_cancel($id) { $a = db_fetch_array(db_select("select * from partner_access_requests where id = '".(int)$id."' and partner_id = '".bp_pid()."' and status = 'open'", __FILE__ . " linje " . __LINE__)); if (!$a) return bp_t('Anmodningen er ikke åben','The request is not open'); db_modify("update partner_access_requests set status = 'cancelled', decided_at = now(), decided_by = '".db_escape_string(bp_me()['brugernavn'])."' where id = '".(int)$id."'", __FILE__ . " linje " . __LINE__); bp_log('partner.access_request_cancelled', (int)$a['regnskab_id'], ''); return ''; }
+function bp_access_request_cancel($id) { $a = db_fetch_array(db_select("select * from partner_access_requests where id = '".(int)$id."' and partner_id = '".bp_pid()."' and status = 'open'", __FILE__ . " linje " . __LINE__)); if (!$a) return bp_t('Anmodningen er ikke åben','The request is not open'); if (!db_fetch_array(db_select("update partner_access_requests set status = 'cancelled', decided_at = now(), decided_by = '".db_escape_string(bp_me()['brugernavn'])."' where id = '".(int)$id."' and status = 'open' returning id", __FILE__ . " linje " . __LINE__))) return bp_t('Anmodningen er ikke åben','The request is not open'); bp_log('partner.access_request_cancelled', (int)$a['regnskab_id'], ''); return ''; }
 // 20261109 CL/ASR A group that is let in becomes the account's owner only when no other partner owns it (addendum 29/10: "koncernen bliver ejer (hvis ingen anden ejer)").
 //                 The approval page, the mail and bp_access_request_decide() use this one rule.
 function bp_group_takes_owner($rid, $pid) { return !db_fetch_array(db_select("select 1 from regnskab_partners where regnskab_id = '".(int)$rid."' and access = 'owner' and until is null and partner_id <> '".(int)$pid."'", __FILE__ . " linje " . __LINE__)); }
@@ -458,7 +463,7 @@ function bp_request_create($rid, $kind, $details, $date = '') {
 function bp_requests($rid = null, $status = null) { bp_tables_ensure(); $o = array(); $q = db_select("select q.*, r.regnskab, b.brugernavn as by_login from partner_requests q join regnskab r on r.id = q.regnskab_id left join brugere b on b.id = q.created_by where q.partner_id = '".bp_pid()."'".($rid ? " and q.regnskab_id = '".(int)$rid."'" : "").($status ? " and q.status = '".db_escape_string($status)."'" : "")." order by q.id desc", __FILE__ . " linje " . __LINE__); while ($r = db_fetch_array($q)) $o[] = $r; return $o; }
 function bp_request_cancel($id, $rid) { # 20261109 CL/ASR only a request on the account the action is posted for, so the customer scope holds (review #960)
 	$r = db_fetch_array(db_select("select * from partner_requests where id = '".(int)$id."' and partner_id = '".bp_pid()."' and regnskab_id = '".(int)$rid."' and status = 'open'", __FILE__ . " linje " . __LINE__)); if (!$r) return bp_t('Anmodningen er ikke åben','The request is not open');
-	db_modify("update partner_requests set status = 'cancelled', decided_at = now(), decided_by = '".db_escape_string(bp_me()['brugernavn'])."' where id = '".(int)$id."'", __FILE__ . " linje " . __LINE__); bp_log('partner.request_cancelled', (int)$r['regnskab_id'], bp_request_label($r['kind']));
+	if (!db_fetch_array(db_select("update partner_requests set status = 'cancelled', decided_at = now(), decided_by = '".db_escape_string(bp_me()['brugernavn'])."' where id = '".(int)$id."' and status = 'open' returning id", __FILE__ . " linje " . __LINE__))) return bp_t('Anmodningen er ikke længere åben','The request is no longer open'); bp_log('partner.request_cancelled', (int)$r['regnskab_id'], bp_request_label($r['kind']));
 	$back = bp_request_payer_back($r, bp_display_name().': '.bp_t('anmodningen er annulleret','the request was cancelled'));
 	if ($r['kind'] != 'payer_to_customer') { # 20261109 CL/ASR Saldi was asked by mail, so Saldi is told by mail that the request is withdrawn
 		$reg = db_fetch_array(db_select("select regnskab from regnskab where id = '".(int)$r['regnskab_id']."'", __FILE__ . " linje " . __LINE__)); $rn = $reg ? $reg['regnskab'] : 'id '.(int)$r['regnskab_id'];
@@ -567,6 +572,7 @@ function bp_ledger_user_create($reg, $un, $pw, $email, $tlf, $role) {
 	global $sqhost, $squser, $sqpass; $un = trim((string)$un);
 	if ($un === '' || strlen($pw) < 6) return array(0, bp_t('Brugernavn og adgangskode (mindst 6 tegn) er påkrævet','Username and password (at least 6 characters) are required'));
 	if (!bp_login_name_ok($un)) return array(0, bp_login_name_msg());
+	if (is_input_too_long($un)) return array(0, bp_t('Brugernavnet må højst være 80 tegn','The username may be at most 80 characters'));
 	$max = bp_ledger_max_users($reg); # on master, before switching to the customer database
 	if (!bp_tenant_connect($reg['db'])) return array(0, bp_t('Kunne ikke forbinde til regnskabet','Could not connect to the account'));
 	$fail = function($m) { include(__DIR__."/connect.php"); return array(0, $m); };
@@ -574,9 +580,12 @@ function bp_ledger_user_create($reg, $un, $pw, $email, $tlf, $role) {
 	if ($max !== null && bp_ledger_seats_used() >= $max) return $fail(bp_t('Pakken har ikke flere brugere. Udskift en bruger, eller foreslå en større pakke.','The plan has no more users. Replace a user, or propose a larger plan.'));
 	$rights = str_repeat('1', 21); # Saldi has no read-only rights level; the customer's administrator narrows the rights per module
 	$ry = db_fetch_array(db_select("select max(kodenr) as k from grupper where art = 'RA'", __FILE__ . " linje " . __LINE__)); $aar = ($ry && $ry['k']) ? (int)$ry['k'] : 1;
+	transaktion('begin'); # the login and its password together
 	$r = db_fetch_array(db_select("insert into brugere (brugernavn, kode, rettigheder, regnskabsaar, email, tlf) values ('".db_escape_string($un)."', '', '$rights', '$aar', '".db_escape_string(trim((string)$email))."', '".db_escape_string(trim((string)$tlf))."') returning id", __FILE__ . " linje " . __LINE__)); $nid = $r ? (int)$r['id'] : 0;
-	if (!$nid) return $fail(bp_t('Brugeren kunne ikke oprettes i regnskabet','The user could not be created in the account')); # 20261205 ASR (review #960)
+	if (!$nid) { transaktion('rollback'); return $fail(bp_t('Brugeren kunne ikke oprettes i regnskabet','The user could not be created in the account')); } # 20261205 ASR (review #960)
 	db_modify("update brugere set kode = '".db_escape_string(saldikrypt($nid, $pw))."' where id = '$nid'", __FILE__ . " linje " . __LINE__);
+	if (!empty($GLOBALS['db_modify_fejl'])) { transaktion('rollback'); return $fail(bp_t('Brugeren kunne ikke oprettes i regnskabet','The user could not be created in the account')); }
+	transaktion('commit');
 	include(__DIR__."/connect.php");
 	bp_log('ledger.user_created', (int)$reg['id'], "$un (alle rettigheder)");
 	return array($nid, '');
@@ -607,9 +616,9 @@ function bp_ledger_user_set($reg, $uid, $mode) {
 function bp_ledger_company_save($reg, $f) {
 	global $sqhost, $squser, $sqpass;
 	if (!bp_tenant_connect($reg['db'])) return bp_t('Kunne ikke forbinde til regnskabet','Could not connect to the account');
-	$set = array(); foreach (array('firmanavn' => 60, 'addr1' => 60, 'postnr' => 10, 'bynavn' => 60, 'kontakt' => 60, 'tlf' => 20, 'email' => 120, 'cvrnr' => 20) as $k => $len) if (isset($f[$k])) $set[] = "$k = '".db_escape_string(mb_substr(trim((string)$f[$k]), 0, $len))."'";
+	$set = array(); $ins = array(); foreach (array('firmanavn' => 60, 'addr1' => 60, 'postnr' => 10, 'bynavn' => 60, 'kontakt' => 60, 'tlf' => 20, 'email' => 120, 'cvrnr' => 20) as $k => $len) if (isset($f[$k])) { $ins[$k] = db_escape_string(mb_substr(trim((string)$f[$k]), 0, $len)); $set[] = "$k = '".$ins[$k]."'"; } # 20261205 ASR the first insert uses the same widths (CodeRabbit on #960)
 	$row = db_fetch_array(db_select("select id from adresser where art = 'S' order by id limit 1", __FILE__ . " linje " . __LINE__));
-	if ($row) db_modify("update adresser set ".implode(', ', $set)." where id = '".(int)$row['id']."'", __FILE__ . " linje " . __LINE__); else db_modify("insert into adresser (art, ".implode(', ', array_keys($f)).") values ('S', '".implode("', '", array_map('db_escape_string', array_values($f)))."')", __FILE__ . " linje " . __LINE__);
+	if ($row) db_modify("update adresser set ".implode(', ', $set)." where id = '".(int)$row['id']."'", __FILE__ . " linje " . __LINE__); else db_modify("insert into adresser (art, ".implode(', ', array_keys($ins)).") values ('S', '".implode("', '", $ins)."')", __FILE__ . " linje " . __LINE__);
 	include(__DIR__."/connect.php");
 	db_modify("update partner_ledger_cache set checked_at = NULL where regnskab_id = '".(int)$reg['id']."'", __FILE__ . " linje " . __LINE__);
 	bp_log('ledger.company_updated', (int)$reg['id'], implode(', ', array_keys($f)));
@@ -737,8 +746,9 @@ function bp_log_where($rid = 0) {
 	if (!bp_is_owner()) { $ids = array_map('intval', (array)partner_ledgers()); $cust .= " and l.regnskab_id in (".($ids ? implode(',', $ids) : '0').")"; }
 	return $rid ? "l.regnskab_id = '".(int)$rid."' and $cust" : "((l.regnskab_id is null and $own) or (l.regnskab_id is not null and $cust))";
 }
+// 20261205 ASR The account's name only for an account the acting firm has had access to (or for Saldi's entries); otherwise the history shows the number (CodeRabbit on #960).
 function bp_log_rows($where, $limit = 200) {
-	$o = array(); $q = db_select("select l.*, b.brugernavn, pu.name as uname, p.name as pname, r.regnskab from partner_log l left join brugere b on b.id = l.actor_bruger_id left join partner_users pu on pu.bruger_id = l.actor_bruger_id left join partners p on p.id = l.actor_partner_id left join regnskab r on r.id = l.regnskab_id where $where order by l.id desc limit ".(int)$limit, __FILE__ . " linje " . __LINE__);
+	$o = array(); $q = db_select("select l.*, b.brugernavn, pu.name as uname, p.name as pname, case when l.actor_partner_id is null or exists (select 1 from regnskab_partners rp where rp.regnskab_id = l.regnskab_id and rp.partner_id = l.actor_partner_id) then r.regnskab end as regnskab from partner_log l left join brugere b on b.id = l.actor_bruger_id left join partner_users pu on pu.bruger_id = l.actor_bruger_id left join partners p on p.id = l.actor_partner_id left join regnskab r on r.id = l.regnskab_id where $where order by l.id desc limit ".(int)$limit, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) $o[] = $r; return $o;
 }
 

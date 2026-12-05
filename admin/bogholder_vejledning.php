@@ -15,6 +15,7 @@ $s_id=session_id();
 //                 The group's link section says that another firm that pays for the company keeps paying.
 // 20261203 CL/ASR Review #960 (CodeRabbit): the missing-right notice names the right in the user's language.
 // 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
+// 20261205 ASR CodeRabbit's review of 4b583650 on #960: the guide says when work figures are read, the invitations link needs Manage users or Create customers like the tab it opens, and a contents link clears the search first.
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
@@ -38,7 +39,7 @@ $G = array(
 		array(bp_t('Tallene øverst viser aktive regnskaber, prøveperioder og forhold, der kræver handling. Klik på et tal for at se de '.$cw.', det dækker.','The figures at the top show active accounts, trials and matters needing action. Click a figure to see the '.$cw.' it covers.'),
 			bp_t('"Regnskaber der kræver arbejde" viser åbne kassekladder og bilag i dokumentpuljen. Klik på Åbn for at gå direkte til kladden eller puljen.','"Accounts with work waiting" shows open journals and documents in the pool. Click Open to go straight to the journal or the pool.'),
 			bp_t('"Afventende handlinger" samler invitationer, adgangsanmodninger, prøveperioder tæt på udløb og opgraderinger, der venter på kunden.','"Pending actions" gathers invitations, access requests, trials close to ending and upgrades awaiting the customer.'),
-			bp_t('Tallene for kladder og bilag læses fra '.$cw.'nes regnskaber hvert 10. minut. Brug "Opdatér nu" for at hente dem med det samme.','Journal and document figures are read from the '.$cw.'\' accounts every 10 minutes. Use "Refresh now" to fetch them at once.')),
+			bp_t('Tallene for kladder og bilag læses fra '.$cw.'nes regnskaber, når oversigten eller kundelisten åbnes, og tal, der er ældre end 10 minutter, læses igen. Brug "Opdatér nu" for at hente dem med det samme. Et regnskab, der ikke kan læses, beholder sine tidligere tal.','Journal and document figures are read from the '.$cw.'\' accounts when the overview or the customer list is opened, and figures older than 10 minutes are read again. Use "Refresh now" to fetch them at once. An account that cannot be read keeps its earlier figures.')),
 		array(bp_t('Gå til overblikket','Go to the overview'), 'bogholder_overblik.php'), null),
 	array('find', bp_t('Kom i gang','Getting started'), bp_t('Find og åbn en '.$cw1,'Find and open a '.$cw1),
 		bp_t('Listen over '.$cw.' viser alle de regnskaber, du har adgang til, med pakke, betaler, status og arbejde der venter.','The '.$cw.' list shows every account you have access to, with plan, payer, status and work waiting.'),
@@ -108,7 +109,7 @@ $G = array(
 		array(bp_t('"Afventer svar" betyder, at modtageren ikke har brugt linket endnu. Links gælder i 14 dage.','"Awaiting reply" means the recipient has not used the link yet. Links are valid for 14 days.'),
 			bp_t('Gensend forlænger gyldigheden og sender mailen igen.','Resend extends validity and sends the mail again.'),
 			bp_t('Tilbagekald gør linket ugyldigt med det samme.','Revoke makes the link invalid at once.')),
-		array(bp_t('Gå til invitationer','Go to invitations'), 'bogholder_firma.php?tab=invitationer'), null),
+		array(bp_t('Gå til invitationer','Go to invitations'), 'bogholder_firma.php?tab=invitationer'), array('users', 'create')),
 	array('firma', bp_t('Mit firma','My firm'), bp_t('Firmaoplysninger, fakturaer og historik','Firm details, invoices and history'),
 		bp_t('Under Mit firma ligger firmaets egne oplysninger, Saldis fakturaer til firmaet og en samlet historik.','My firm holds the firm\'s own details, Saldi\'s invoices to the firm and a combined history.'),
 		array(bp_t('Firmaoplysninger: kontaktperson, adresse, faktura-e-mail og reference. Kun ejeren kan rette dem.','Firm details: contact person, address, invoice e-mail and reference. Only the owner can edit them.'),
@@ -133,11 +134,11 @@ print "<b>".bp_t('Spørgsmål','Questions')."</b><a href=\"#faq\">".bp_t('Ofte s
 print "<div class=\"bp-guide-body\"><label class=\"vr-search bp-gsearch\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-3.5-3.5\"/></svg><input type=\"search\" id=\"bpGq\" placeholder=\"".bp_t('Søg i vejledningen, fx invitation eller opsig','Search the guide, e.g. invitation or cancel')."\" autocomplete=\"off\"></label>";
 foreach ($G as $g) {
 	list($key, , $title, $intro, $steps, $link, $right) = $g;
-	$can = $right === null ? true : bp_can($right);
+	$can = $right === null ? true : (bool)array_filter((array)$right, 'bp_can'); # one of the rights is enough
 	print "<section class=\"vr-sect bp-gs\" id=\"$key\"><h2>".bp_h($title)."</h2><div class=\"vr-card\"><p>".bp_h($intro)."</p><ol>";
 	foreach ($steps as $st) print "<li>".bp_h($st)."</li>";
 	print "</ol>";
-	if ($link || !$can) print "<div class=\"bp-g-foot\">".($link && $can ? "<a class=\"vr-btn\" href=\"".bp_h($link[1])."\">".bp_h($link[0])." &rsaquo;</a>" : "").(!$can ? "<span class=\"bp-g-lock\">".bp_t('Kræver rettigheden','Requires the right')." ".bp_h(isset($rights[$right]) ? bp_t($rights[$right][0], $rights[$right][1]) : $right).". ".bp_t('Spørg firmaets ejer.','Ask the firm\'s owner.')."</span>" : "")."</div>";
+	if ($link || !$can) print "<div class=\"bp-g-foot\">".($link && $can ? "<a class=\"vr-btn\" href=\"".bp_h($link[1])."\">".bp_h($link[0])." &rsaquo;</a>" : "").(!$can ? "<span class=\"bp-g-lock\">".bp_t('Kræver rettigheden','Requires the right')." ".bp_h(implode(' '.bp_t('eller','or').' ', array_map(fn($x) => isset($rights[$x]) ? bp_t($rights[$x][0], $rights[$x][1]) : $x, (array)$right))).". ".bp_t('Spørg firmaets ejer.','Ask the firm\'s owner.')."</span>" : "")."</div>";
 	print "</div></section>";
 }
 print "<section class=\"vr-sect bp-gs\" id=\"faq\"><h2>".bp_t('Ofte stillede spørgsmål','Frequently asked questions')."</h2><div class=\"vr-card bp-faq\">";
@@ -145,6 +146,6 @@ foreach ($FAQ as $f) print "<details><summary>".bp_h($f[0])."</summary><p>".$f[1
 print "</div></section>";
 print "<div class=\"vr-empty\" id=\"bpGnone\" hidden><b>".bp_t('Intet i vejledningen matcher','Nothing in the guide matches')."</b><span>".bp_t('Prøv et andet ord, eller se de ofte stillede spørgsmål.','Try another word, or see the frequently asked questions.')."</span></div>";
 print "</div></div>";
-print "<script>(function(){var q=document.getElementById('bpGq'),secs=[].slice.call(document.querySelectorAll('.bp-gs')),none=document.getElementById('bpGnone');q.addEventListener('input',function(){var s=q.value.trim().toLowerCase(),n=0;secs.forEach(function(el){var hit=!s||el.textContent.toLowerCase().indexOf(s)!==-1;el.hidden=!hit;if(hit){n++;if(s)[].forEach.call(el.querySelectorAll('details'),function(d){if(d.textContent.toLowerCase().indexOf(s)!==-1)d.open=true;});}});none.hidden=n>0;});})();</script>";
+print "<script>(function(){var q=document.getElementById('bpGq'),secs=[].slice.call(document.querySelectorAll('.bp-gs')),none=document.getElementById('bpGnone');q.addEventListener('input',function(){var s=q.value.trim().toLowerCase(),n=0;secs.forEach(function(el){var hit=!s||el.textContent.toLowerCase().indexOf(s)!==-1;el.hidden=!hit;if(hit){n++;if(s)[].forEach.call(el.querySelectorAll('details'),function(d){if(d.textContent.toLowerCase().indexOf(s)!==-1)d.open=true;});}});none.hidden=n>0;});document.addEventListener('click',function(e){var a=e.target.closest?e.target.closest('a[href^=\"#\"]'):null;if(a&&q.value){q.value='';secs.forEach(function(el){el.hidden=false;});none.hidden=true;}});})();</script>";
 bp_close();
 ?>
