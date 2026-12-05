@@ -1148,7 +1148,7 @@ if (!function_exists('formularprint')) {
 
 		global $bruger_id, $brugsamletpris;
 		global $charset;
-		global $db, $db_id, $db_type, $dkdato;
+		global $db, $db_id, $dkdato;
 		global $exec_path;
 		global $form_id, $formularsprog, $psfp;
 		global $htminitxt, $htmfp;

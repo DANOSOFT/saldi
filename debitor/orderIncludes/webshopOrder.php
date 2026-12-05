@@ -40,8 +40,6 @@
  * @return bool True when the order has a non-zero shop_id, or it or the order it credits has a web link.
  */
 function orderIsWebshopOrder($orderId) {
-	global $db_type;
-
 	$orderId = (int)$orderId;
 	if (!$orderId) return false;
 	$qtxt = "select shop_id from ordrer where id = '$orderId'";
