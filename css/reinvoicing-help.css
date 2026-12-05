@@ -1,30 +1,18 @@
 /* 20261205 CDX/ASR Help for recurring invoice settings, including narrow screens and keyboard focus. */
 /* 20261205 CDX/ASR Keep help to the right of the shared settings controls on every screen size. */
-.ri-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 18px 0; }
-.ri-field-label { flex: 1 1 24rem; }
-.ri-field-label label { margin: 0; }
-.ri-field-control { display: flex; align-items: center; gap: 8px; max-width: 100%; }
-.ri-field-control .st-input { width: 10rem; min-width: 0; }
+/* 20261205 CDX/ASR Use shared settings rows, switches and help icons; keep only popup-specific styling here. */
+.st-ctl.ri-control-help { flex-wrap: nowrap; }
 .ri-help { position: relative; flex: 0 0 auto; }
-.ri-help > summary {
-    display: flex; align-items: center; justify-content: center; list-style: none;
-    width: 26px; height: 26px; box-sizing: border-box; border: 1px solid #b7c8db;
-    border-radius: 50%; background: #f3f7fc; color: #1b599d; cursor: help;
-    font: 600 14px/1 system-ui, sans-serif;
-}
+.ri-help > summary { list-style: none; }
 .ri-help > summary::-webkit-details-marker { display: none; }
-.ri-help > summary:hover, .ri-help[open] > summary { background: #e4eefb; border-color: #1b68bd; }
-.ri-help > summary:focus-visible { outline: 2px solid #1b68bd; outline-offset: 3px; }
+.ri-help[open] > summary { color: var(--st-link); }
+.ri-help > summary:focus-visible { outline: 2px solid var(--st-focus); outline-offset: 3px; }
 .ri-help-text {
     position: absolute; z-index: 1000; top: 100%; left: 0; box-sizing: border-box;
     width: min(360px, calc(100vw - 32px)); padding: 14px 16px;
-    border: 1px solid #d5deea; border-radius: 8px; background: #fff; color: #263445;
-    box-shadow: 0 6px 24px #132a4a26; font: 14px/1.6 system-ui, sans-serif;
+    border: 1px solid var(--st-border); border-radius: var(--st-r); background: var(--st-surface); color: var(--st-text);
+    box-shadow: var(--st-shadow-win); font: var(--st-fs)/1.6 var(--st-font);
     white-space: normal; text-align: left; overflow-y: auto;
 }
 .ri-help-text[data-positioned] { position: fixed; }
-@media (max-width: 600px) {
-    .ri-field { align-items: flex-start; flex-direction: column; }
-    .ri-field-label { flex: 0 1 auto; width: 100%; }
-}
 @media print { .ri-help { display: none; } }

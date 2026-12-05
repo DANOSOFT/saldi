@@ -8,6 +8,7 @@
 // 20261004 Sawaneh Skift on a stored secret opens its empty input (it did nothing on form sections).
 // 20261109 CL/ASR ruleHolds(): a field whose parent field is hidden by its own rule is hidden too (a chain of rules), as st_visible() in PHP.
 // 20261126 CL/ASR Stripe port (#1098): the ruleHolds() rule chain from the line above.
+// 20261205 CDX/ASR Let settings-only forms reuse switches and the save bar without an action confirmation dialog.
 (function () {
 	'use strict';
 	var cfg = window.SALDI_SETTINGS || {};
@@ -222,19 +223,21 @@
 		backdrop.hidden = true;
 		if (returnFocus && returnFocus.focus) { returnFocus.focus(); }
 	}
-	document.getElementById('st-dialog-cancel').addEventListener('click', closeDialog);
-	backdrop.addEventListener('click', closeDialog);
-	dform.addEventListener('submit', function () {
-		window.docChange = false;
-		if (dform.target === '_blank') { window.setTimeout(closeDialog, 50); }
-	});
-	dialog.addEventListener('keydown', function (e) {
-		if (e.key !== 'Tab') { return; }
-		var f = dialog.querySelectorAll('button');
-		var first = f[0], last = f[f.length - 1];
-		if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-		else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-	});
+	if (dialog && backdrop && dform) {
+		document.getElementById('st-dialog-cancel').addEventListener('click', closeDialog);
+		backdrop.addEventListener('click', closeDialog);
+		dform.addEventListener('submit', function () {
+			window.docChange = false;
+			if (dform.target === '_blank') { window.setTimeout(closeDialog, 50); }
+		});
+		dialog.addEventListener('keydown', function (e) {
+			if (e.key !== 'Tab') { return; }
+			var f = dialog.querySelectorAll('button');
+			var first = f[0], last = f[f.length - 1];
+			if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+			else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+		});
+	}
 
 	// ------------------------------------------------------------ shortcuts (§8.14)
 	document.addEventListener('keydown', function (e) {
@@ -243,7 +246,7 @@
 			var b = document.getElementById('st-save');
 			if (b && !b.disabled) { form.requestSubmit ? form.requestSubmit() : form.submit(); }
 		}
-		if (e.key === 'Escape' && !dialog.hidden) { closeDialog(); }
+		if (e.key === 'Escape' && dialog && !dialog.hidden) { closeDialog(); }
 	});
 
 	// ------------------------------------------------------------ lookups (§8.1)

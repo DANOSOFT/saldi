@@ -2,6 +2,7 @@
 // tests/characterization/systemdata/ReinvoicingSettingsTest.test.php — 2026.12.05
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Render and save recurring settings through authenticated page requests in a fresh test tenant.
+// 20261205 CDX/ASR Keep boolean choices on the shared switches and verify that saving switched-off choices persists zero.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -21,6 +22,8 @@ final class ReinvoicingSettingsTest extends CharacterizationTestCase
         $page=$this->page();
         $this->assertStringContainsString('Automatisk genfakturering',$page['html']);
         $this->assertStringContainsString('Digitalt/NemHandel',$page['html']);
+        $this->assertSame(7,substr_count($page['html'],'role="switch"'));
+        $this->assertStringContainsString('javascript/settingsSection.js',$page['html']);
         foreach (['org_nr','komplet','fakt_dato','opdat_pris','opdat_text','slet_gfdato'] as $name) {
             $this->assertStringContainsString('name="'.$name.'"',$page['html']);
         }
@@ -36,6 +39,17 @@ final class ReinvoicingSettingsTest extends CharacterizationTestCase
         $request['enabled']='0';
         $this->page($request);
         $this->assertSame('t',self::one('SELECT enabled FROM reinvoicing_config')['enabled']);
+        $request['csrf_token']=$token[1];
+        foreach (['org_nr','komplet','fakt_dato','opdat_pris','opdat_text','slet_gfdato'] as $name) {
+            $request[$name]='0';
+        }
+        $this->assertSame(303,$this->page($request)['status']);
+        $off=self::one('SELECT enabled,choices FROM reinvoicing_config');
+        $this->assertSame('f',$off['enabled']);
+        $this->assertSame([0],array_values(array_unique(array_values(json_decode($off['choices'],true)))));
+        $reloaded=$this->page()['html'];
+        $this->assertSame(7,substr_count($reloaded,'aria-checked="false"'));
+        $this->assertSame($before,self::one('SELECT count(*) AS n FROM ordrer')['n']);
     }
     public function testCommandLineDryRunReadsTheOwnedTenantWithoutMutation(): void
     {
