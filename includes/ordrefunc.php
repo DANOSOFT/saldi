@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-25 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -178,10 +178,22 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261113 CDX/NTR SD-599: Extract GLS labels into their dedicated module.
 // 20261117 CDX/NTR Filter stored order-text lookup HTML, preserving only attribute-free bold and italic formatting.
+// 20261118 CL/MMR SST-1008 batch_salg(): the cost-transfer lines for batch items without automatic stock posting name the saet column.
+// 20261118 CL/MMR SST-1008 Those two lines cast the quantity, cost, order id and accounts and escape the project (Codex).
+// 20261118 CL/MMR SST-1008 batch_salg() stops the invoice with a message when the item group has no purchase account for the cost transfer (Codex).
+// 20261118 CL/MMR SST-1008 In a page that stop rolls back and ends the page, like the database error before, so massefakt.php does not print the order (Codex).
 // 20261119 CDX/NTR Merge master while preserving the SD-599 extraction and both file histories.
+// 20261123 CL/MMR SST-1008 A sale against a purchase reservation keeps the sale line's project on the cost lines, so they are posted (Codex).
+// 20261123 CL/MMR SST-1008 The reservation's purchase line id is cast in that lookup (Codex).
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
 // 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
+// 20261201 CL/MMR SST-1008 batchSalgCostTransferLines(): the cost-transfer lines copy the invoice line's project inside the database (review).
+//                 On a LATIN9 install db_escape_string() re-encoded a project with æøå, so bogfor_nu() did not post the cost lines.
+// 20261201 CL/MMR SST-1008 The missing-purchase-account alert writes «ø» as a JavaScript escape, so a LATIN9 (ISO-8859-1) page shows it (review).
+// 20261201 CL/MMR SST-1008 batchSalgCostAccountsError(): a malformed stock or purchase account (e.g. «1100.5») stops the invoice like a missing one (Codex).
+//                 The cast used to post the cost on account 1100; the base stopped on the database error.
+// 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -1770,7 +1782,11 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 			}
 		}
 		batch_kob($id, $art);
-		batch_salg($id);
+		$batchError = batch_salg($id);
+		if ($batchError) {
+			if (!$callerOwnsTransaction) transaktion('rollback');
+			return $batchError;
+		}
 		$tidspkt = date("H:i");
 		$betaling_id = "";
 		if(isset($_SESSION["payment_id"]) && $_SESSION["payment_id"] != '') {
@@ -1916,6 +1932,108 @@ function momsupdat($id)
 	return ("OK");
 }
 ###########################################################
+/**
+ * An item group account number (stored as text in grupper) as the integer the cost lines are written with.
+ * The whole value must be a positive whole number in the range of ordrelinjer.bogf_konto, written the ways the
+ * database accepts it too («1100», «+1100», «00000001100»). A cast would turn «1100.5» or «1100x» into account 1100
+ * and post the cost on an account nobody chose, where the database used to reject the value.
+ *
+ * @param mixed $account The stored value (VG box2 or box3).
+ * @return int|null The account number, or null when the value is empty, zero, malformed or out of range.
+ */
+function batchSalgAccountNumber($account)
+{
+	if (!preg_match('/^\+?0*([0-9]{1,10})$/', trim((string) $account), $digits)) {
+		return null;
+	}
+	$number = (int) $digits[1];
+	return ($number >= 1 && $number <= 2147483647) ? $number : null;
+}
+###########################################################
+/**
+ * Checks the item group's two accounts for the cost transfer in a year without automatic stock posting, before
+ * either cost line is written. A missing or malformed account stops the invoice with batchSalgStopInvoice().
+ *
+ * @param int|string $gruppe The item group (VG kodenr).
+ * @param mixed $stockAccount The group's stock account (VG box2).
+ * @param mixed $purchaseAccount The group's purchase account (VG box3).
+ * @return string|null The message for bogfor() to return (webservice; a page stops), or null when both accounts are usable.
+ */
+function batchSalgCostAccountsError($gruppe, $stockAccount, $purchaseAccount)
+{
+	$gruppe = (int) $gruppe;
+	if (batchSalgAccountNumber($purchaseAccount) === null) {
+		// Without a purchase account only one side of the cost transfer could be posted.
+		// Missing = empty or a plain zero; anything else that is not an account number («abc», «0.5», «1100.5») is invalid.
+		$empty = (bool) preg_match('/^([+-]?0+)?$/', trim((string) $purchaseAccount));
+		return batchSalgStopInvoice($empty ? "Varegruppe $gruppe mangler kontonummer for varekøb" : "Varegruppe $gruppe har et ugyldigt kontonummer for varekøb");
+	}
+	if (batchSalgAccountNumber($stockAccount) === null) {
+		return batchSalgStopInvoice("Varegruppe $gruppe har et ugyldigt kontonummer for varelager");
+	}
+	return null;
+}
+###########################################################
+/**
+ * Stops the posting of an invoice whose item group is not set up for the cost transfer, the way a failed database
+ * write in batch_salg() always has: in a page (no global $webservice) the transaction is rolled back and the page
+ * stops with the message, so a caller that does not read bogfor()'s answer, like debitor/massefakt.php, never goes on
+ * to print the order. A webservice caller gets the message back.
+ *
+ * @param string $message The message (UTF-8).
+ * @return string The message, for bogfor() to return (webservice only; a page stops here).
+ */
+function batchSalgStopInvoice($message)
+{
+	global $webservice;
+
+	if (!$webservice) {
+		transaktion('rollback');
+		// A LATIN9 install serves its pages as ISO-8859-1, where a literal UTF-8 «ø» shows as «Ã¸»; JSON's \u escapes show «ø» in any page charset.
+		alert(substr(json_encode($message), 1, -1));
+		exit;
+	}
+	return $message;
+}
+###########################################################
+/**
+ * Adds the two lines that move an invoice line's cost from the item group's stock account to its purchase account,
+ * for a fiscal year without automatic stock posting. bogfor_nu() posts them (posnr -1) and then deletes them.
+ * The project is copied from the invoice line inside the database: it is never quoted or re-encoded in PHP, so an
+ * apostrophe cannot break the statement and on a LATIN9 install it stays byte-identical with the invoice line's
+ * project, which is what bogfor_nu() selects the posnr -1 lines by.
+ *
+ * @param int|string $orderId The order being invoiced.
+ * @param int|string $saleLineId The invoice line (ordrelinjer.id) the cost belongs to; the cost lines take its project.
+ * @param int|float|string $qty The quantity; negative for a return.
+ * @param int|float|string $cost The cost per unit in kroner.
+ * @param mixed $stockAccount The item group's stock account (VG box2), credited; checked by batchSalgCostAccountsError().
+ * @param mixed $purchaseAccount The item group's purchase account (VG box3), debited; checked by batchSalgCostAccountsError().
+ * @return void
+ */
+function batchSalgCostTransferLines($orderId, $saleLineId, $qty, $cost, $stockAccount, $purchaseAccount)
+{
+	$orderId = (int) $orderId;
+	$saleLineId = (int) $saleLineId;
+	$qty = (float) $qty;
+	// The accounts were checked by batchSalgCostAccountsError(); batchSalgAccountNumber() returns them as integers.
+	$stockAccount = batchSalgAccountNumber($stockAccount);
+	$purchaseAccount = batchSalgAccountNumber($purchaseAccount);
+	foreach (array(array($stockAccount, (float) $cost), array($purchaseAccount, -(float) $cost)) as $costLine) {
+		[$account, $price] = $costLine;
+		$qtxt = "insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt, saet) ";
+		$qtxt .= "select '-1', '$qty', '$price', 0, '$orderId', '$account', coalesce(projekt, ''), '0' from ordrelinjer where id = '$saleLineId'";
+		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+	}
+}
+###########################################################
+/**
+ * Sets cost and accounts on the invoice's stock lines and, in a fiscal year without automatic stock posting,
+ * adds the lines that move the cost from the stock account to the purchase account. Called by bogfor().
+ *
+ * @param int|string $id The order being invoiced.
+ * @return string|null A message when the invoice cannot be posted (webservice; bogfor() rolls back and returns it), else null.
+ */
 function batch_salg($id)
 {
 	global $fakturadate;
@@ -2116,9 +2234,9 @@ function batch_salg($id)
 					$res_antal = $res_antal + $row['antal'];
 					$res_linje_id = $row['linje_id'];
 					$lager = $row['lager'];
-					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat, projekt from ordrelinjer where id = '$res_linje_id'", __FILE__ . " linje " . __LINE__));
+					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat from ordrelinjer where id = '" . (int) $res_linje_id . "'", __FILE__ . " linje " . __LINE__));
 					$kob_ordre_id = $r1['ordre_id'];
-					$projekt = $r1['projekt'];
+					// The cost lines keep the sale line's project: bogfor_nu() posts posnr -1 lines only for the order's own projects.
 					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$kob_ordre_id'", __FILE__ . " linje " . __LINE__));
 					$kostpris = ($r1['pris'] - ($r1['pris'] * $r1['rabat'] / 100)) * $r2['valutakurs'] / 100;
 					if ($valutakurs && $valutakurs != 100)
@@ -2147,9 +2265,11 @@ function batch_salg($id)
 			}
 			if (!$aut_lager && $box1 && $box2 && $kostpris) { #kostvaerdien flyttes fra "afgang varelager" til "varekob".- hvis der ikke bogfoeres direkte paa varekobs kontoen
 				#	if ($valutakurs) $pris=$pris*100/$valutakurs;
-				db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt) values ('-1','$antal[$x]', '$kostpris', 0, '$id', '$box2','$projekt','0')", __FILE__ . " linje " . __LINE__);
-				$kostpris = $kostpris * -1;
-				db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt) values ('-1','$antal[$x]', '$kostpris', 0, '$id', '$box3','$projekt','0')", __FILE__ . " linje " . __LINE__);
+				$accountError = batchSalgCostAccountsError($gruppe, $box2, $box3);
+				if ($accountError) {
+					return $accountError;
+				}
+				batchSalgCostTransferLines($id, $ordre_linje_id, $antal[$x], $kostpris, $box2, $box3);
 			}
 			#xit;			
 		} elseif ($box8 == 'on') { # hvis box8 er 'on' er varen lagerfoert
@@ -2171,11 +2291,14 @@ function batch_salg($id)
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 			}
 			if (!$aut_lager && $box1 && $box2 && ($kostpris || $linjekostpris)) {
-				if (!$kostpris)
+				$accountError = batchSalgCostAccountsError($gruppe, $box2, $box3);
+				if ($accountError) {
+					return $accountError;
+				}
+				if (!$kostpris) {
 					$kostpris = $linjekostpris;
-				db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt,saet) values ('-1','$antal[$x]', '$kostpris', '0', '$id', '$box2','$projekt','0')", __FILE__ . " linje " . __LINE__);
-				$kostpris = $kostpris * -1;
-				db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt,saet) values ('-1','$antal[$x]', '$kostpris', '0', '$id', '$box3','$projekt','0')", __FILE__ . " linje " . __LINE__);
+				}
+				batchSalgCostTransferLines($id, $ordre_linje_id, $antal[$x], $kostpris, $box2, $box3);
 			}
 		}
 	}
