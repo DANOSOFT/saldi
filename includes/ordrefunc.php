@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-25 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -182,6 +182,9 @@
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
 // 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
+// 20261202 CL/MMR SST-1033 batch_salg(): the purchase lot found for a sale made before the goods arrived is never a deficit row with antal 0.
+//                 The values in that block are cast before they go into SQL.
+//                 Its placeholder lot takes the purchase line's variant; the unset $variant_id made the insert fail on PostgreSQL.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2111,29 +2114,41 @@ function batch_salg($id)
 		if ($box9 == 'on') { # box 9 betyder at der anvendes batch styring
 			if ($antal[$x] > 0) {
 				if (!$batch_kob_id[$x]) { # saa er varen ikke paa lager, dvs at indkobsordren skal findes i tabellen reservation
-					$query = db_select("select linje_id, lager from reservation where batch_salg_id = '$batch_id[$x]'", __FILE__ . " linje " . __LINE__);
+					$saleBatchId = (int)$batch_id[$x];
+					$query = db_select("select linje_id, lager from reservation where batch_salg_id = '$saleBatchId'", __FILE__ . " linje " . __LINE__);
 					$row = db_fetch_array($query);
 					$res_antal = $res_antal + $row['antal'];
 					$res_linje_id = $row['linje_id'];
 					$lager = $row['lager'];
-					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat, projekt from ordrelinjer where id = '$res_linje_id'", __FILE__ . " linje " . __LINE__));
+					$resLineId = (int)$res_linje_id;
+					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat, projekt, variant_id from ordrelinjer where id = '$resLineId'", __FILE__ . " linje " . __LINE__));
 					$kob_ordre_id = $r1['ordre_id'];
+					$purchaseId = (int)$kob_ordre_id;
 					$projekt = $r1['projekt'];
-					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$kob_ordre_id'", __FILE__ . " linje " . __LINE__));
+					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$purchaseId'", __FILE__ . " linje " . __LINE__));
 					$kostpris = ($r1['pris'] - ($r1['pris'] * $r1['rabat'] / 100)) * $r2['valutakurs'] / 100;
-					if ($valutakurs && $valutakurs != 100)
+					if ($valutakurs && $valutakurs != 100) {
 						$kostpris *= 100 / $valutakurs;
-					db_modify("update ordrelinjer set kostpris = '$kostpris' where id='$ordre_linje_id'", __FILE__ . " linje " . __LINE__);
+					}
+					$kostpris = (float)$kostpris;
+					db_modify("update ordrelinjer set kostpris = '$kostpris' where id='" . (int)$ordre_linje_id . "'", __FILE__ . " linje " . __LINE__);
 					# Hvis levering er sket i flere omgange vil der vaere flere batch_salg linjer paa samme kobs linje, derfor nedenstaende.
-					if ($row = db_fetch_array(db_select("select id from batch_kob where linje_id='$res_linje_id' and vare_id='$vare_id[$x]' and ordre_id='$kob_ordre_id'", __FILE__ . " linje " . __LINE__))) {
+					// 20261202 CL/MMR SST-1033 Not a deficit row tied to the purchase line for its price (antal 0, see kreditor/modtag.php):
+					//             it is no lot, and the next receipt would overwrite it through the reservation.
+					$resItemId = (int)$vare_id[$x];
+					$resStockId = (int)$lager;
+					// The placeholder belongs to the purchase line, so it takes that line's variant ($variant_id is not set in
+					// this function, and '' failed on the integer column).
+					$resVariantId = (int)$r1['variant_id'];
+					if ($row = db_fetch_array(db_select("select id from batch_kob where linje_id='$resLineId' and vare_id='$resItemId' and ordre_id='$purchaseId' and (antal is null or antal != 0)", __FILE__ . " linje " . __LINE__))) {
 						$batch_kob_id[$x] = $row['id'];
 					} else {
-						db_modify("insert into batch_kob (linje_id, vare_id, ordre_id, pris, lager,variant_id) values ('$res_linje_id','$vare_id[$x]','$kob_ordre_id','$kostpris','$lager','$variant_id')", __FILE__ . " linje " . __LINE__); #Antal indsaettes ikke - dette styres i "reservation"
-						$row = db_fetch_array(db_select("select id from batch_kob where linje_id='$res_linje_id' and vare_id='$vare_id[$x]' and ordre_id='$kob_ordre_id'", __FILE__ . " linje " . __LINE__));
+						db_modify("insert into batch_kob (linje_id, vare_id, ordre_id, pris, lager,variant_id) values ('$resLineId','$resItemId','$purchaseId','$kostpris','$resStockId','$resVariantId')", __FILE__ . " linje " . __LINE__); #Antal indsaettes ikke - dette styres i "reservation"
+						$row = db_fetch_array(db_select("select id from batch_kob where linje_id='$resLineId' and vare_id='$resItemId' and ordre_id='$purchaseId' and (antal is null or antal != 0)", __FILE__ . " linje " . __LINE__));
 						$batch_kob_id[$x] = $row['id'];
 					}
-					db_modify("update reservation set batch_kob_id='$batch_kob_id[$x]' where linje_id = '$res_linje_id'", __FILE__ . " linje " . __LINE__);
-					db_modify("update batch_salg set batch_kob_id='$batch_kob_id[$x]' where id='$batch_id[$x]'", __FILE__ . " linje " . __LINE__);
+					db_modify("update reservation set batch_kob_id='" . (int)$batch_kob_id[$x] . "' where linje_id = '$resLineId'", __FILE__ . " linje " . __LINE__);
+					db_modify("update batch_salg set batch_kob_id='" . (int)$batch_kob_id[$x] . "' where id='$saleBatchId'", __FILE__ . " linje " . __LINE__);
 				}
 				# Nedenstående er muligvis overflødig - skal testes.
 				# 20120730 Remmet folgende 3 linjer da de giver forkert lagertræk v. salg før køb.
