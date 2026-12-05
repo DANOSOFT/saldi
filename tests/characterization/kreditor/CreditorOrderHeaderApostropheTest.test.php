@@ -2,6 +2,7 @@
 // 20261120 CL/SZ MB-139 Pins that a creditor order keeps a header value with an apostrophe, on screen and through Gem.
 // 20261126 CL/SZ MB-139 A value with a byte the charset can't read shows with a replacement character, not as an empty field.
 // 20261129 CL/SZ MB-139 Gem from an item number on a blank order saves the supplier's city escaped once, not twice.
+// 20261203 CL/SZ MB-136 The order's Att. (kontakt) field keeps its text with a replacement character too, instead of an empty field.
 //
 // kreditor/orderIncludes/openOrderData.php printed each header value raw inside value='...', so O'Brien Trading showed as O and Gem saved O over the full name.
 // Once the full value reached the server, postnr, bynavn, lev_postnr, lev_bynavn, cvrnr and kundeordnr went into update ordrer unescaped and the whole save failed.
@@ -164,6 +165,15 @@ namespace Saldi\Tests\CreditorOrderHeaderApostrophe {
             $shown = self::inputValues($this->renderHeader($values, 'UTF-8'), 'UTF-8');
 
             self::assertSame("Hj\u{FFFD}lp ApS", $shown['lev_navn']);
+        }
+
+        /** The order's Att. (kontakt) field: an unreadable byte shows as a replacement character, so Gem doesn't save an empty contact (MB-136). */
+        public function testAnUnreadableByteDoesNotEmptyTheContactField(): void
+        {
+            $values = self::VALUES + array('kontakt' => "Bo Hj\xe6lper");
+            $shown = self::inputValues($this->renderHeader($values, 'UTF-8'), 'UTF-8');
+
+            self::assertSame("Bo Hj\u{FFFD}lper", $shown['kontakt']);
         }
 
         /** A NULL column (or a value never set on a new order) prints an empty input without a deprecation. */
