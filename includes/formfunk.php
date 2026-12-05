@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formfunk.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- includes/formfunk.php --- ver 5.1.1 --- 2026-12-05 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -116,10 +116,12 @@
 #use PHPMailer\PHPMailer\Exception; 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261126 CL/SZ SD-794 review: a lookup with nothing to find prints a blank field instead of failing the print or printing the field's name: $levering_* without a delivery number, if($ordre_creditedinvoice) (kred_ord_id), $adresser_valuta without an address, $ansat_* without a ref. The rebate item id is trimmed.
+// 20261205 CL/SZ SD-901 Whether an order is a Shopify web order comes from orderIsShopifyWebOrder() (debitor/orderIncludes/webshopOrder.php), which the order page uses too.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
 require_once __DIR__ . '/formFuncIncludes/descriptionLayout.php';
+require_once __DIR__ . '/../debitor/orderIncludes/webshopOrder.php';
 include_once(__DIR__ . "/stdFunc/mbWordwrap.php");
 
 if (!function_exists('skriv')) {
@@ -1876,17 +1878,9 @@ if (!function_exists('formularprint')) {
 					// Track printed line keys to avoid duplicates, but allow discounts to be printed.
 					$printedLineKeys = array();
 					// 20261103 CL/SZ SD-754 A Shopify web order prints every row by its line id: a line drawn from
-					// two lagre is two rows with the same posnr and varenr. A web order is one the intake linked in
-					// shopify_order_links; its credit note through kred_ord_id. Only tenants with the Shopify module have the table.
-					$keepSplitRows = false;
-					if (strtolower((string)$db_type) != 'mysql' && strtolower((string)$db_type) != 'mysqli') {
-						$r2 = db_fetch_array(db_select("select case when to_regclass('shopify_order_links') is null then 0 else 1 end as has_links", __FILE__ . " linje " . __LINE__));
-						if ($r2 && $r2['has_links']) {
-							$qtxt = "select l.id from shopify_order_links l, ordrer o where o.id = " . (int)$ordre_id[$o] . " ";
-							$qtxt .= "and l.direction = 'web' and (l.ordre_id = o.id or l.ordre_id = o.kred_ord_id) limit 1";
-							$keepSplitRows = (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-						}
-					}
+					// two lagre is two rows with the same posnr and varenr. orderIsShopifyWebOrder() says which orders
+					// those are (SD-901: the same check the order page uses).
+					$keepSplitRows = orderIsShopifyWebOrder($ordre_id[$o]);
 					// One name per lager: older tenants have an LG row per accounting year (SST-829).
 					$lagerNavne = array();
 					$qtxt = "select kodenr,beskrivelse from grupper where art='LG' ";
