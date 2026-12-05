@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/mysale.php -----ver 5.1.1 ----2026-11-13--------------
+// --- mysale/mysale.php -----ver 5.1.1 ----2026-11-30--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,8 @@
 // 20260915 CDX/PHR Customer logout returns to customer-number entry and preserves the staff session.
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1045: The session also remembers the account (mySaleDb) the customer logged in to.
+//                 mysale/api.php answers customer data only for that account and customer.
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
@@ -153,11 +155,12 @@ echo "$qtxt<br>";
 			if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 				$id = $r['link'];
 				$_SESSION['mySaleAcId'] = $r['deb_id'];
+				$_SESSION['mySaleDb'] = $c; # 20261130 SST-1045: the account the customer logged in to
 				print "<meta http-equiv=\"refresh\" content=\"0;URL='mysale.php?id=$id&condition=$condition&editProfile=1'\">";
 				exit;
 			}
 		}
-	} else $_SESSION['mySaleAcId'] = $_SESSION['mySalePw'] = NULL;
+	} else $_SESSION['mySaleAcId'] = $_SESSION['mySalePw'] = $_SESSION['mySaleDb'] = NULL;
 }
 
 if ($id) {
@@ -214,6 +217,7 @@ if (isset($_GET['st']) && $accountId && $db) {
 			if (hash_equals(hash('sha256',(string)$rs['session_id']),$st)) {
 				$_SESSION['mySalePw'] = $s_id;
 				$_SESSION['mySaleAcId'] = $accountId;
+				$_SESSION['mySaleDb'] = $db; # 20261130 SST-1045: the account the customer logged in to
 				break;
 			}
 		}
@@ -272,17 +276,19 @@ if ($account && !$resetPW) {
 			}
 			if ($acPw) {
 				if ($pw && saldikrypt($accountId,$pw) == $acPw) {
-				$_SESSION['mySalePw'] = $s_id;
-				$_SESSION['mySaleAcId'] = $accountId;
+					$_SESSION['mySalePw'] = $s_id;
+					$_SESSION['mySaleAcId'] = $accountId;
+					$_SESSION['mySaleDb'] = $db; # 20261130 SST-1045: the account the customer logged in to
 					print "<meta http-equiv=\"refresh\" content=\"0;URL='mysale.php?id=$id'\">";
 				} else {
 					$askPW = 1;
-					$_SESSION['mySaleAcId'] = $_SESSION['mySalePw'] = NULL;
+					$_SESSION['mySaleAcId'] = $_SESSION['mySalePw'] = $_SESSION['mySaleDb'] = NULL;
 				}
 			} else {
 				$askPW = 0;
 				$_SESSION['mySalePw'] = $s_id;
 				$_SESSION['mySaleAcId'] = $accountId;
+				$_SESSION['mySaleDb'] = $db; # 20261130 SST-1045: the account the customer logged in to
 			}
 			if ($askPW) {
 				askPW($accountId,$email,$mobile);
@@ -410,6 +416,7 @@ if ($account && !$resetPW) {
 #						setcookie("mySalePw", $s_id,0,"/");
 						$_SESSION['mySalePw'] = $s_id;
 						$_SESSION['mySaleAcId'] = $accountId;
+						$_SESSION['mySaleDb'] = $found; # 20261130 SST-1045: the account the customer logged in to
 						$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
 						if ($r=db_fetch_array($q)) {
 							$link = $r['link'];

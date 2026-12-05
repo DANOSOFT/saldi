@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/api.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- mysale/api.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,9 @@
 //
 // 20261016 SS Review (PR #803): a discount row from the old page (DG/VG) still applies when the pair has no matrix row (NR).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1045: createBooking also returns the booking's key.
+//                 updateBooking and getOrder answer 403 and change nothing without that key (public_booking_guard()).
+//                 getUser and getAllBookingsByUser answer only the Mit Salg customer logged in to this account, and getUser never returns the password field.
 
 $header = "nix";
 $bg = "nix";
@@ -63,6 +66,10 @@ $baseCurrency = get_settings_value("baseCurrency", "globals", "");
 if($baseCurrency == ""){
     $baseCurrency = "DKK";
 }
+// SST-1045: updateBooking and getOrder need the key createBooking gave the browser that made the booking;
+// getUser and getAllBookingsByUser need the Mit Salg login of that customer.
+include_once(__DIR__ . "/../includes/publicBookingKey.php");
+public_booking_guard($db);
 if(isset($_GET["getAllProducts"])){
     $query = db_select("SELECT * FROM rentalremote WHERE is_active = 1", __FILE__ . " linje " . __LINE__);
         $res = [];
@@ -180,7 +187,7 @@ if(isset($_GET["createBooking"])){
     $data["fromDate"] = date("Y-m-d", $from);
     $data["toDate"] = date("Y-m-d", $to);
     CreateOrder($data);
-    echo json_encode(["id" => $data["booking_id"]]);
+    echo json_encode(["id" => $data["booking_id"], "key" => public_booking_key($data["booking_id"])]);
 }
 
 if(isset($_GET["updateBooking"])){
@@ -242,6 +249,12 @@ if(isset($_GET["getUser"])){
     $id = (int)$_GET["getUser"];
     $query = db_select("SELECT * FROM adresser WHERE id = $id", __FILE__ . " linje " . __LINE__);
     $res = db_fetch_array($query);
+    // SST-1045: the password field is never sent
+    if (is_array($res)) {
+        $res = array_filter($res, function ($key) {
+            return !is_int($key) && $key !== 'password';
+        }, ARRAY_FILTER_USE_KEY);
+    }
     echo json_encode($res);
 }
 

@@ -2,6 +2,9 @@
 // 20261015 CL/LH SST-842: reject the booking (deletes the order and rentalperiod) when no payment link is returned.
 // 20261111 CL/MMR SST-995: the calendar shows without closed days, and closed days are blocked (map returned nothing).
 //                 A start date whose rental would end on a closed day is refused with a message (no onChange loop).
+// 20261130 CL/MMR SST-1045: send the booking's key from createBooking with the payment link, status updates and the confirmation mail.
+// 20261130 CL/MMR SST-1045 Codex round 4: stop before the payment when createBooking gave no booking or no key (e.g. 503, try again).
+// 20261130 CL/MMR SST-1045 Codex round 5: a createBooking answer that is not JSON (an error page), null or a network error goes the same way.
 const productsView = async (main, db) => {
     const products = await fetch(`api.php?getAllProducts&db=${db}`,{
         method: "GET",
@@ -335,11 +338,17 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                 body: JSON.stringify(data)
             }).then(response => {
                 return response.json()
-            })
+            }).then(answer => answer || {}, () => ({})) // SST-1045: a non-JSON answer, null or a network error counts as no booking
             
             const bookingId = response.id
             const loading = document.querySelector("#loading")
             loading.style.display = "flex"
+            if (!response || !response.id || !response.key) {
+                // SST-1045: nothing was booked (the server refused or could not store it): no payment
+                loading.style.display = "none"
+                alert("Bookingen kunne ikke oprettes lige nu. Prøv igen om lidt.")
+                return
+            }
             const quickRes = await fetch("vibrantPaymentLink.php", {
                 method: "POST",
                 headers: {
@@ -348,6 +357,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                 body: JSON.stringify({
                     "price": price,
                     "id": bookingId,
+                    "key": response.key,
                     "db": db
                 })
             }).then(response => {
@@ -364,6 +374,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                     },
                     body: JSON.stringify({
                         "id": bookingId,
+                        "key": response.key,
                         "status": "rejected"
                     })
                 }).then(response => {
@@ -402,6 +413,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                         },
                         body: JSON.stringify({
                             "id": bookingId,
+                            "key": response.key,
                             "status": "approved",
                             "custId": userID
                         })
@@ -422,6 +434,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                         },
                         body: JSON.stringify({
                             "booking_id": bookingId,
+                            "key": response.key,
                             "price": price,
                             "product_id": product.id,
                             "start_date": startDate,
@@ -446,6 +459,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                         },
                         body: JSON.stringify({
                             "id": bookingId,
+                            "key": response.key,
                             "status": "rejected"
                         })
                     }).then(response => {
@@ -464,6 +478,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                         },
                         body: JSON.stringify({
                             "id": bookingId,
+                            "key": response.key,
                             "status": "timeout"
                         })
                     }).then(response => {

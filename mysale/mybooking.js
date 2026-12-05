@@ -1,3 +1,4 @@
+// 20261130 CL/MMR SST-1045: an answer that is not a list (not logged in as this customer) shows the empty table instead of failing.
 const init = async () => {
     const urlParams = new URLSearchParams(window.location.search)
     const userLink = urlParams.get('id')
@@ -33,6 +34,8 @@ const init = async () => {
     table.innerHTML = thead
 
     const tbody = document.querySelector(".tbody")
+    // SST-1045: the bookings are only sent to the customer logged in to Mit Salg; anything else shows an empty list
+    if (!Array.isArray(bookings)) return
     // sort booking by from date
     bookings.sort((a, b) => {
         return b.rt_from - a.rt_from

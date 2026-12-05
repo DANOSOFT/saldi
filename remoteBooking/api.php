@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-11 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,8 @@
 // 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
 // 20261111 CL/MMR SST-993 createCust no longer fails when an account number is not a number.
 //                 The next free number comes from bookingNextFreeKontonr(), which only reads four-digit numeric kontonr.
+// 20261130 CL/MMR SST-1045: createBooking also returns the booking's key.
+//                 updateBooking and getOrder answer 403 and change nothing without that key (public_booking_guard()).
 //
 
 
@@ -64,6 +66,9 @@ $baseCurrency = get_settings_value("baseCurrency", "globals", "");
 if($baseCurrency == ""){
     $baseCurrency = "DKK";
 }
+// SST-1045: updateBooking and getOrder need the key createBooking gave the browser that made the booking.
+include_once(__DIR__ . "/../includes/publicBookingKey.php");
+public_booking_guard($db);
 if(isset($_GET["getAllProducts"])){
     $query = db_select("SELECT * FROM rentalremote WHERE is_active = 1", __FILE__ . " linje " . __LINE__);
         $res = [];
@@ -182,7 +187,7 @@ if(isset($_GET["createBooking"])){
     $data["fromDate"] = date("Y-m-d", $from);
     $data["toDate"] = date("Y-m-d", $to);
     CreateOrder($data);
-    echo json_encode(["id" => $data["booking_id"]]);
+    echo json_encode(["id" => $data["booking_id"], "key" => public_booking_key($data["booking_id"])]);
 }
 
 if(isset($_GET["getRentalReserved"])){
