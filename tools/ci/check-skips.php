@@ -10,6 +10,7 @@
 // Usage: php tools/ci/check-skips.php <phpunit --log-junit file>
 //
 // 20261119 CL/MMR SST-1017 Allow the Kassespor MySQL/MariaDB test to skip in CI, which has no MySQL server.
+// 20261130 CL/MMR SD-831 Allow the kommission item series MySQL/MariaDB test to skip in CI, for the same reason.
 //
 // Entries are Class::method for one test, or Class for a class skipped as a whole.
 $allowed = [
@@ -19,6 +20,16 @@ $allowed = [
 	'JournalDocumentsDeleteRegressionTest::testDocumentInAFolderThatCanNotBeWrittenKeepsItsRow',
 	// CI has no MySQL/MariaDB server; the test runs where SALDI_TEST_MYSQL_SOCKET points at one (SST-1017).
 	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
+	// Same: the kommission item series against a caller's open MySQL/MariaDB transaction (SD-831).
+	'CommissionItemSeriesMysqlTest::testACallersTransactionKeepsItsOwnWork',
+	'CommissionItemSeriesMysqlTest::testASecondConnectionCannotCreateTheSameNumbers',
+	'CommissionItemSeriesMysqlTest::testTheTransactionStateComesFromTheServer',
+	'CommissionItemSeriesMysqlTest::testARefusedInsertCreatesNothingAndTheRetryFinishesTheBlock',
+	'CommissionItemSeriesMysqlTest::testAShopCodeWithAHyphenGetsItsBlock',
+	'CommissionItemSeriesMysqlTest::testTheNewNumbersUseTheShopCodeAsTheSeriesReadsIt',
+	'CommissionItemSeriesMysqlTest::testTheWriteLogHoldsWholeStatementsThatMakeTheSameItems',
+	'CommissionItemSeriesMysqlTest::testALastItemRenamedAfterTheReadMakesNothing',
+	'CommissionItemSeriesMysqlTest::testNumbersSavedByAnotherWriterAfterTheReadAreSkipped',
 ];
 
 $file = $argv[1] ?? '';
