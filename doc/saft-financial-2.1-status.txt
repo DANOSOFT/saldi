@@ -1,0 +1,141 @@
+Danish SAF-T Financial 2.1 — implementation and release review
+Updated 2026-12-06, CDX/ASR
+
+Status
+The Danish export is implemented and covered by schema, mapping and PostgreSQL
+integration tests. This is a draft for technical/accounting review, not a declaration
+that all January 2027 bookkeeping-system obligations have been fulfilled.
+
+Investigation
+ssl12:/var/www/html/phr was on fix/norwegian-saft-cash-register (1e0c5b19).
+Its status document described unfinished Norwegian Cash Register work and said the
+Danish 2027 Financial export was not implemented. Its Financial exporter was 1.0.
+NTR/SAF-T (0faab97cc) supplied a 2.1 header skeleton; GeneralLedger and MasterFiles
+were empty. Neither location supplied a completed Danish Financial export to merge.
+The implementation here starts from master f025ee8df and preserves the legacy
+non-Danish path. No production ledger or server checkout was changed.
+
+References, checked 2026-12-06
+https://erhvervsstyrelsen.dk/vejledning-vejledning-til-udbydere-af-digitale-standard-bogfoeringssystemer
+The guidance updated 26 November 2026 requires 2.1 from 1 January 2027; see sections
+3.5 and 7.9. Section 6.5 also concerns import/data portability. Export alone does
+not establish that the whole bookkeeping system complies.
+https://git.erst.dk/standard-filformater/standard-filformater/-/tree/master/SAF-T
+The schema is pinned, unmodified and attributed in includes/saft/financial/SOURCES.txt.
+
+Implemented export
+- Danish namespace and AuditFileVersion 2.1; UTF-8 output, including old connection
+  encodings; company identification/address/contact/bank and export selection.
+- Actual local account IDs, optional map_to standard IDs, selectable 2023/2026
+  standard-chart version. Several local accounts can share a standard ID.
+- Opening = stored fiscal-year primo plus posted movements before the selected
+  period; closing adds the period's movements. Closed accounts are retained.
+- Posted entries only; all accounts and counterpostings in one fiscal year.
+  Browser-supplied serialized amounts and account ranges are ignored.
+- Journal IDs, distinct posting runs for repeated voucher numbers, original row IDs,
+  posting/entry dates, invoice references and available customer/supplier links.
+- Debtors, creditors, subledger balances, configured VAT table, departments,
+  projects, employee dimensions and journal-type dimension.
+- Products, units, alternate unit conversion, FIFO indicator when configured,
+  historical physical quantities by item/warehouse/variant and delivery date.
+- Monetary calculations aggregate integer ore. Currency amounts use the recorded
+  rate per 100 units; invoices supply currency/rate when transaction columns are
+  absent. Credit notes preserve debit/credit direction and positive tax magnitude.
+- A POST/session-token check and existing finans.regnskab read permission gate.
+  skipPageInit prevents the download from triggering opening-balance maintenance.
+  A read-only repeatable snapshot is rolled back on success or failure.
+- Validate before sending an XML attachment. No public temp XML is created.
+  Each transaction and the whole export must balance; account balances and
+  references are checked. Invalid source data produces a useful error, not a
+  partial file or silent truncation.
+
+Mapping decisions requiring accounting review
+1. transaktioner.moms records a tax amount, but historical tax codes are not
+   consistently persisted. Today's kontoplan.moms cannot prove the original code.
+   The exporter uses P1/P2/... as explicitly described export-local codes for
+   effective rates calculated from posted tax/net amounts. It does not claim that
+   these are historical or public standard tax codes. The exact posted tax amount
+   is preserved. Validate this representation for reverse charge, partial deduction,
+   corrections and zero-rated transactions before release. Missing historical
+   semantics cannot be recovered by guessing current configuration.
+2. D/S account types do not distinguish all five SAF-T account categories. Export
+   AccountType Other rather than infer an asset/liability or sale/expense from sign.
+3. An empty country follows SALDI's existing Danish default. Unknown nonempty
+   countries fail. Missing required company/bank data also fails.
+4. Stored monetary amounts have three decimals; SAF-T has two. Values are rounded
+   half away from zero. A resulting imbalance fails explicitly. Do not repair a
+   historical ledger or insert balancing entries as part of export.
+5. Product groups must explicitly identify varer/ydelser. Old missing/ambiguous
+   classifications must be corrected through normal settings. Stock quantities
+   use receipt/delivery dates, not current varer.beholdning or invoice dates.
+6. The chosen standard-chart version describes existing mappings; selecting a new
+   version does not convert mappings. StandardTaxCode is omitted because no
+   verified mapping to the public tax codes was found.
+
+Release blockers / scope requiring confirmation
+- Have Nicolai review financial mapping and representative exports against the
+  ledger, customer/vendor statements, VAT report and inventory report. No real
+  customer dataset has been exported in this task.
+- Verify full authenticated report/download flow, expired sessions, tenant switching
+  and a user with read-only finance rights. The recorded browser run is a component
+  fixture with real form/authorization/XML code, not a logged-in customer session.
+- Run a production-schema MySQL/MariaDB integration test; the current live database
+  integration test uses PostgreSQL. MySQL's read-only snapshot branch is implemented.
+- ERST Technical Structure describes an audit use of xsi:nil, but the pinned XSD
+  does not declare nillable elements. This implementation neither changes ERST's
+  schema nor claims to implement that audit mode. Resolve the inconsistency.
+- SourceDocuments is labelled optional as a whole; its invoice/payment/movement
+  subsections are MIFU. This export contains Header/MasterFiles/GeneralLedgerEntries
+  and omits SourceDocuments. Confirm whether the intended Danish submission also
+  requires these subsections; if so, add their mappings before rollout. There is
+  no fixed-asset register mapping in this change.
+- A SAF-T import path is outside this export change and has not been verified.
+  Keep that separate requirement in the January readiness review.
+- Very large ledgers still require a capacity test on production-equivalent limits.
+  The implementation uses memory for normalized entries and DOM validation. It does
+  not provide an asynchronous export job. Test a representative largest customer.
+
+Executed verification
+PHP 8.2.35: tests/includes/SaftFinancialTest.test.php — 22 tests, 58 assertions.
+Covers schema, local vs standard accounts, XML escaping/invalid text, opening and
+closing, empty period, repeated vouchers, credit notes, currencies, historic tax
+representation, missing references/rates, fiscal boundaries, old encoding, stock,
+request token/date validation and ignoring posted accounting values.
+PHP 8.3.36 + PostgreSQL 16: tests/characterization/finans/SaftFinancialDatabaseTest.test.php
+— 1 test, 10 assertions. Installs the real production tenant schema in a UUID-owned
+test database. Exercises actual SQL, invoice currency join, transaction cleanup and
+a competing connection that changes a posting after the snapshot starts.
+Browser component: doc/qa/saft-financial-2.1.webm. Production form and export core,
+synthetic company/data, selected 2026 chart, actual downloaded XML inspected, bad
+session token rejected. The result panel is test-harness output, not product UI.
+Synthetic capacity run: 5,000 transactions / 15,000 lines / 28.3 MiB XML, 2.68 sec,
+80.3 MiB PHP-reported peak on local PHP 8.2.35 (excludes libxml native allocations).
+node tools/guardrails/check.mjs — passed; rerun before each push.
+
+Manual scenarios by changed area before draft becomes ready
+finans/saft.php, Form.php, translations:
+  Select a partial month, full year, split fiscal year and 2023/2026 chart mapping;
+  verify displayed/exported dates. Check DK/NO country routing and Danish/English
+  labels. A missing map_to must not hide the Danish download form. Check the full
+  report with legacy public XML present: it must not offer that old file as 2.1.
+finans/saftCreator.php, Export.php, Repository.php:
+  Test read-only finance rights, missing permission, expired login, missing/wrong
+  token, changed tenant and tampered posted amounts. Check response headers, no
+  HTML in XML, no created public file, no changed ledger data, released transactions.
+Data.php, Xml.php:
+  Reconcile a cash journal and invoice (sale/purchase/credit note), EUR invoice,
+  repeated voucher, reverse charge, partial deduction, zero VAT and year opening.
+  Confirm how old transactions without historical tax codes are represented.
+  Include a bad reference, missing bank data, overlong description and imbalance:
+  download must fail with context and never yield incomplete XML.
+Inventory.php:
+  Reconcile purchases, deliveries, returns, variants and warehouse moves around
+  both period boundaries; verify unit conversion and missing group classification.
+Full flow and scale:
+  Export two different tenants successively and verify company, accounts, totals;
+  run the largest representative ledger under deployment memory/time limits.
+
+Suggested local commands (configured test database and vendor dependencies needed)
+vendor/bin/phpunit --do-not-cache-result tests/includes/SaftFinancialTest.test.php
+vendor/bin/phpunit --do-not-cache-result tests/characterization/finans/SaftFinancialDatabaseTest.test.php
+node tools/guardrails/check.mjs
