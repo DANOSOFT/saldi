@@ -645,63 +645,8 @@ for($x=1; $x<=$vareantal; $x++) {
 	$batch_s_antal[$x]=isset($batchSalgSum[$vare_id[$x]])?$batchSalgSum[$vare_id[$x]]:0;
 	$batch_t_antal[$x]-=$batch_s_antal[$x];
 
-/*
-	if ($vare_id[$x]==454) #cho "Bt $batch_t_antal[$x]<br>";		
-	$qtxt="select * from batch_kob where vare_id=$vare_id[$x]"; #20140128
-	if ($lagervalg)	$qtxt.=" and lager='$lagervalg'"; #20140128
-	if ($date!=$dd) $qtxt.=" and kobsdate <= '$date'";
-	$qtxt.=" order by kobsdate desc";
-if ($vare_id[$x]==454) #cho "BP $qtxt	<br>";		
-	$antal=0;
-	$pris=0;
-	$q1=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-	while ($r1=db_fetch_array($q1)){
-		if ($antal+=$r1['antal']<=$batch_t_antal[$x]) {
-			$pris+=$r1['antal']*$r1['pris'];
-			$antal+=$r1['antal'];
-		} else {
-			$pris+=($batch_t_antal[$x]-$antal)*$r1['pris'];
-		}
-	}
-	$batch_pris[$x]=$pris;
-*/	
-/*
-		$batch_k_antal[$x]=$batch_k_antal[$x]+$r1['antal'];
-		$batch_t_antal[$x]=$batch_t_antal[$x]+$r1['antal'];
-		$batch_pris[$x]=$batch_pris[$x]+($r1['pris']*$r1['antal']);
-if ($vare_id[$x]==454) #cho "BP $batch_pris[$x]<br>";		
-		$handlet[$x]=1;
-		if (isset($batchvare[$x]) && $batchvare[$x]) {
-			$qtxt="select * from batch_salg where batch_kob_id=$r1[id]"; #20140128
-			if ($date!=$dd) $qtxt.=" and salgsdate <= '$date'";
-			$q2=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-			while ($r2=db_fetch_array($q2)){
-				$batch_s_antal[$x]=$batch_s_antal[$x]+$r2['antal'];
-				$batch_t_antal[$x]=$batch_t_antal[$x]-$r2['antal'];
-				$batch_pris[$x]=$batch_pris[$x]-($r1['pris']*$r2['antal']);
-			}
-		}	
-#	db_modify("update varer set beholdning = '$batch_t_antal[$x]' where id='$vare_id[$x]'",__FILE__ . " linje " . __LINE__);  
-	}
-*/
-
 	if (!isset($batchvare[$x])) $batchvare[$x]=NULL;
 	if (!$batchvare[$x]) {
-/*
-	$tmp=$batch_t_antal[$x];
-		$qtxt="select * from batch_salg where vare_id=$vare_id[$x]"; #20140128
-		if ($lagervalg) $qtxt.=" and lager='$lagervalg'";
-		if ($date!=$dd) $qtxt.=" and salgsdate <= '$date'";
-		$q2=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-		while ($r2=db_fetch_array($q2)){
-			$batch_s_antal[$x]=afrund($batch_s_antal[$x]+$r2['antal'],2);
-			$batch_t_antal[$x]=afrund($batch_t_antal[$x]-$r2['antal'],2);
-			$handlet[$x]=1;
-#			$batch_pris[$x]=$batch_pris[$x]-($r1['pris']*$r2['antal']);
-		}
-		if ($tmp*$batch_t_antal[$x]!=0) $batch_pris[$x]=$batch_pris[$x]/$tmp*$batch_t_antal[$x];
-		else $batch_pris[$x]=0;
-*/	
 		// Keep fractional receipts and unresolved credit rows in the signed history. Linked
 		// credits cancel their original receipts before the newest-first quantity cutoff.
 		if ($batch_k_antal[$x] && $batch_t_antal[$x] > 0) {

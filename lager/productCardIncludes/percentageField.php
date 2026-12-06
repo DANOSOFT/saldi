@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----------/lager/varekort_includes/percentageField.php---------lap 3.8.1---2019-06-12	-----
+// ----------/lager/varekort_includes/percentageField.php---------ver 5.1.1---2026-12-06-----
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -23,12 +23,13 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2019-2019 saldi.dk aps
+// Copyright (c) 2019-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20190326 LN Make new percentage field if wanted by the customer
 // 20190419 PHR Removed number_format from calculateCost as it makes error when cost >= 1000. and it seems unnessecary
 // 20190621 PHR Added trim() to return in function showProvision()
 // 20190614 LN Changed the setup, so we use the table settings instead of grupper
+// 20261206 GEM/LH Removed unused setFinalCostField().
 
 function getProvisionPercentage($id)
 {
@@ -101,24 +102,6 @@ function setPercentageField($type, $tmp, $enhed2, $salgspris, $forhold, $incl_mo
         }
     }
     print "</tr>";
-}
-
-
-function setFinalCostField($lev_ant, $kostpris, $row, $charset, $lev_varenr, $enhed2, $forhold, $vare_lev_id, $lev_id, $salgspris, $id)
-{
-    $provisionPercentage = getProvisionPercentage($id);
-    for ($x=1; $x<=$lev_ant; $x++) {
-        $query = db_select("select kontonr, firmanavn from adresser where id='$lev_id[$x]'",__FILE__ . " linje " . __LINE__);
-        $row = db_fetch_array($query);
-        $y = dkdecimal(calculateCost($kostpris[$x], $salgspris, $provisionPercentage));
-        print "<td><span title='Pos = minus sletter leverand&oslash;ren';><input class=\"inputbox\" type=text size=1 name=lev_pos[$x] value=$x onchange=\"javascript:docChange = true;\"></span></td><td> $row[kontonr]:".htmlentities($row['firmanavn'],ENT_COMPAT,$charset)."</td><td><input class=\"inputbox\" type=text style=text-align:right size=9 name=lev_varenr[$x] value=\"$lev_varenr[$x]\" onchange=\"javascript:docChange = true;\"></td><td style=text-align:right><input class=\"inputbox\" type=text style=text-align:right size=9 name=kostpris[$x] value=\"$y\" onchange=\"javascript:docChange = true;\"></td>";
-        if (($enhed2)&&($forhold>0)) {
-            $y=dkdecimal($kostpris[$x]/$forhold,2);
-            print "<td><input class=\"inputbox\" type=text style=text-align:right size=9 name=kostpris2[$x] value=\"$y\" onchange=\"javascript:docChange = true;\"></td>";
-        }
-        print "</td></tr>";
-        print "<input class=\"inputbox\" type=hidden name=vare_lev_id[$x] value=$vare_lev_id[$x]>";
-    }
 }
 
 

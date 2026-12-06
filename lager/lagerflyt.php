@@ -143,30 +143,6 @@ transaktion("begin");
 		}
 		$nyt_antal=$antal;
 		$x=0;
-/*
-		$bk_id=array();
-		$qtxt="select * from batch_kob where vare_id = '$vare_id' and kobsdate is NULL and antal='0' and lager = '$nyt_lager' and rest < '0' order by id";
-		while ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-			if ($nyt_antal){
-				$bk_pris[$x]=$r['pris'];
-				$bk_rest[$x]=$r['rest'];
-				$bk_id[$x]=$r['id']*1;
-				if ($nyt_antal >= $bk_rest[$x]) {
-					if ($x+1==count($bk_id)) {
-						$bk_antal[$x]=$bk_rest[$x]*-1;
-						$qtxt="update batch_kob set kobsdate='$dd',fakturadate='$dd',pris='$stkpris',antal=$bk_antal[$x],rest='0' where id='$bk_id[$x]'";
-						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-						$nyt_antal-=$bk_antal[$x];
-					} else {
-						$ny_rest=$nyt_antal+$bk_rest[$x];
-						$qtxt="update batch_kob set kobsdate='$dd',fakturadate='$dd',pris='$stkpris',antal=$nyt_antal,rest='$ny_rest' where id='$bk_id[$x]'";
-						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-						$nyt_antal=0;		
-					}
-				}
-			}
-		}
-		*/
 		if ($nyt_antal) {
 			$qtxt="insert into batch_kob (kobsdate,fakturadate,vare_id,linje_id,ordre_id,pris,antal,lager,rest,variant_id)";
 			$qtxt.=" values ";
