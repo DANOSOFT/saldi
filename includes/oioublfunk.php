@@ -1,5 +1,5 @@
 <?php
-// --- includes/oioublfunk.php --- patch 4.0.6 --- 2026-04-16 ---
+// --- includes/oioublfunk.php --- ver 5.1.1 --- 2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -15,7 +15,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2023 saldi.dk aps
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 //
 // 20140206 Afrundingsfejl,saldi_390 ordre id 16090 differ 1 øre på linjesum. 
@@ -40,6 +40,7 @@
 //                  category found on the lines, so mixed invoices pass F-LIB404
 // 20260820 Sawaneh Invoices include an extra IBAN/SWIFT payment means when IBAN
 //                  is filled in under Systemdata/Stamdata (foreign e-invoices)
+// 20261206 GEM/LH Anchor forfaldsdag.php include on __DIR__ and remove six unused OIOUBL helper functions.
 
 $oioxmlubl="OIOUBL";
 
@@ -48,7 +49,7 @@ function oioubldoc_faktura ($l_ordreid="", $l_doktype="faktura", $l_testdoc="") 
 
 	global $db_encode;
 
-	include("../includes/forfaldsdag.php");
+	include_once(__DIR__ . '/forfaldsdag.php');
 
 	if ($l_testdoc) $l_testdoc="TEST";
 
@@ -560,111 +561,6 @@ function oioubl_test($l_doctype="", $l_ordreid="") {
 	return $l_retur;
 }
 
-
-function oioubl_momssats($l_momsfri="", $l_varenr) {
-
-	if ($l_momsfri == "on" ) {
-		return "0";
-	} 
-	
-	$l_retur="";
-
-	$l_query = db_select("select gruppe from varer where varenr = '$l_varenr'",__FILE__ . " linje " . __LINE__);
-	$r_gruppe = db_fetch_array($l_query);
-#$l_retur.="<!-- $r_gruppe[0] -->";
-
-	$l_query = db_select("select box4 from grupper where kodenr = '".$r_gruppe[0]."' and art = 'VG'",__FILE__ . " linje " . __LINE__);
-	$r_kontonr = db_fetch_array($l_query);
-#$l_retur.="<!-- $r_kontonr[0] -->";
- 
-	$l_query = db_select("select moms from kontoplan where kontonr = '".$r_kontonr[0]."'",__FILE__ . " linje " . __LINE__);
-	$r_gruppe = db_fetch_array($l_query);
-#$l_retur.="<!-- $r_gruppe[0] -->";
- 
-	$r_gruppe = substr($r_gruppe[0], 1);
-#$l_retur.="<!-- $r_gruppe -->";
-
-	$l_query = db_select("select box2 from grupper where kodenr = '$r_gruppe' and art = 'SM'",__FILE__ . " linje " . __LINE__);
-	$r_momssats = db_fetch_array($l_query);
- 
-	$l_retur .= $r_momssats[0];
-
-	return $l_retur;
-}
-
-
-function oioubl_momskode($l_momsfri="") {
-
-	if ($l_momsfri == "on" ) {
-		return "ZERO-RATED";
-	} else {
-		return "VAT";
-	} 
-}
-
-
-function oioubl_betalingsdato($l_dato="", $l_betingelse="", $l_dage=0) {
-
-	if (!$l_dato) return "";
-
-	$l_retur = $l_dato;
-
-	if (strtolower($l_betingelse)=="netto") {
-		list ($l_aar, $l_md, $l_dag) = explode("-", $l_dato);
-		$l_tidsstempel=mktime(12, 00, 00, $l_md, $l_dag, $l_aar); # Saettes til 12:00 for at forhindre sommertidsproblemer
-		if ($l_dage > 0) $l_tidsstempel=$l_tidsstempel+(24*60*60*$l_dage);
-	} 
-
-# Skal gennemtestes om den regner det rigtigt
-	if (strtolower($l_betingelse)=="lb. md.") {
-		list ($l_aar, $l_md, $l_dag) = explode("-", $l_dato);
-		$l_md++;
-
-		if ($l_md==13) {
-			$l_md=1;
-			$l_aar++;
-		}
-		
-		$l_tidsstempel=mktime(12, 00, 00, $l_md, 1, $l_aar); #Saettes til 12:00 for at forhindre sommertidsproblemer
-		if ($l_dage >= 0) $l_tidsstempel=$l_tidsstempel+(24*60*60*($l_dage-1));
-	} 
-
-	
-	if ($l_tidsstempel) $l_retur=date("Y-m-d", $l_tidsstempel);
-
-	return $l_retur;
-}
-
-
-
-# TypeCodeID: Prioriteret raekkefoelge PBS (null), FI-kort (71), bankoverfoersel (null)
-function oioubl_typecodeid ($l_fi="", $l_bankreg="", $l_bankkonto="", $l_pbs="") {
-
-	if ((!$l_fi) && (!$l_bankreg) && (!$l_bankkonto) && (!$l_pbs)) return "";
-
-	$l_retur="";
-
-	if ($l_bankreg && $l_bankkonto) $l_retur="null";
-	if ($l_fi) $l_retur="71";
-	if ($l_pbs) $l_retur="null";
-
-	return $l_retur;
-}
-
-
-function oioubl_paymentchannelcode ($l_fi="", $l_bankreg="", $l_bankkonto="", $l_pbs="") {
-
-	if ((!$l_fi) && (!$l_bankreg) && (!$l_bankkonto) && (!$l_pbs)) return "";
-
-	$l_retur="";
-
-	if ($l_bankreg && $l_bankkonto) $l_retur="KONTOOVERFØRSEL";
-	if ($l_fi) $l_retur="INDBETALINGSKORT";
-	if ($l_pbs) $l_retur="DIRECT DEBET";
-
-	return $l_retur;
-}
-
 function oioubl_kontaktinfo ($l_id="", $l_type) { # $l_type = BuyerContact
 
 	if (!$l_type) return "";
@@ -711,41 +607,6 @@ function oioubl_kontaktinfo ($l_id="", $l_type) { # $l_type = BuyerContact
 	}
 
 #	$l_retur.="\t\t</cbc:$l_type>\n";
-
-	return $l_retur;
-}
-
-function oioubl_tlfnr($l_tlf="") {
-
-	if (!$l_tlf) return "";
-  $l_retur = '';
-	if (substr($l_tlf,0,1) == '+') {
-		$tmp=explode(' ',$l_tlf);
-		$l_prefix = $tmp[0];
-		$l_tlf = str_replace($l_prefix,'',$l_tlf);
-	}  
-	$l_retur=trim($l_tlf);
-	
-	
-/*
-	if (ereg("^(\+[0-9][0-9]*)", $l_retur, $l_regs)) {
-	 $l_prefix=$l_regs[1];
-	 $l_retur=substr($l_retur, strlen($l_prefix));
-	}
-	
-	$l_retur=ereg_replace("[. -]","",$l_retur);
-	
-	if ((strlen($l_retur)==8)&&(!$l_prefix)) {
-	 $l_prefix="+45";
-	} elseif (!$l_prefix) {
-	 if (ereg("^([0-9][0-9]*)", $l_tlf, $l_regs)) {
-	 $l_prefix="+".$l_regs[1];
-	 $l_retur=substr($l_tlf, strlen($l_regs[1]));
-	 $l_retur=ereg_replace("[. -]","",$l_retur);
-	 }
-	}
-*/
-	$l_retur="$l_prefix $l_retur";
 
 	return $l_retur;
 }
