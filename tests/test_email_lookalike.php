@@ -5,6 +5,7 @@
  * CLI: php tests/test_email_lookalike.php
  */
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 include(__DIR__ . "/../includes/formFuncIncludes/emailLookalike.php");
 
 $passed = 0;

@@ -1,6 +1,8 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261008 CDX/PHR Verify statements and reminders preserve earlier print files.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function($severity,$message,$file,$line){throw new ErrorException($message,0,$severity,$file,$line);});
 $source=file_get_contents(__DIR__.'/../includes/formfunk.php');

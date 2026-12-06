@@ -1,5 +1,6 @@
 <?php
 // 20261006 CL/LH SST-838: Regress the bank import charset handling that turned æøå into '?'.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 
 /**
  * Run with: php tests/test_bank_import_encoding.php
@@ -8,6 +9,7 @@
  * No database, session or credentials are needed.
  */
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {
 	throw new ErrorException($message, 0, $severity, $file, $line);

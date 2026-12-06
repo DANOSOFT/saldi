@@ -1,6 +1,8 @@
 <?php
 // 20260923 CDX/PHR Regression coverage for duplicate warehouse aliases in order status.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // All database fixtures are temporary and rolled back.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 if (!getenv('SALDI_CHAR_DSN')) {
     echo "SKIP: set SALDI_CHAR_DSN, SALDI_CHAR_PGUSER and SALDI_CHAR_PGPASS.\n";
     exit;

@@ -4,6 +4,7 @@
  * Run: php tests/test_doc_pool_upload_exactly_once.php
  */
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $passed = 0;
 $failed = 0;
 

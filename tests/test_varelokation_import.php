@@ -1,5 +1,5 @@
 <?php
-// --- tests/test_varelokation_import.php --- 2026-11-05 ---
+// --- tests/test_varelokation_import.php --- 2026-12-06 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261015 LOE Cover SST-875: a location imported from a CSV is stored without the file's line break,
@@ -8,6 +8,7 @@
 //                The trim() ban now covers a trim that rewrites the line, since the page also uses trim() to skip a blank line.
 //                A line without a separator is checked to give an empty location.
 //                tests/characterization/systemdata/VarelokationImportTest.test.php runs this script in CI.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 //
 //   php tests/test_varelokation_import.php
 //
@@ -16,6 +17,7 @@
 // the statements in overfoer_data(), and the rule that is evaluated is the one lifted from the source,
 // so the test cannot drift away from what the page does.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $source = file_get_contents(__DIR__ . '/../systemdata/importer_varelokationer.php');
 $checks = 0;
 $failures = array();

@@ -1,7 +1,9 @@
 <?php
 // 20260914 CDX/LH SST-789: Characterize generator-to-converter session handoff without a database.
 // 20261023 CL/LH MB-58: Define $bulkPrint, which formularprint() sets before the excerpted output branch.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run: php tests/integration/printBatchHandoff.php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {
     throw new ErrorException($message, 0, $severity, $file, $line);

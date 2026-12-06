@@ -1,11 +1,12 @@
 <?php
-// --- tests/test_pool_file_delete.php --- 2026-10-06 ---
+// --- tests/test_pool_file_delete.php --- 2026-12-06 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261006 LOE Cover SST-858: a bilag stored with an upper case extension is deleted from the pulje
 //                 folder together with its side files, and does not return from the next folder sync.
 // 20261008 LOE SST-858 An xml bilag that shares its base name with a pdf is deleted on its own, while
 //                 deleting the pdf leaves that xml alone.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 //
 // Runs against the real database layer (db_select()/db_modify() from includes/connect.php), the same
 // way the application does - no database abstraction of its own.
@@ -16,6 +17,7 @@
 // name starts with pooltest_. The suite skips itself (exit 0) when the tenant database is not
 // reachable, like the other suites here.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 chdir(__DIR__);
 
 $_SERVER['REQUEST_URI'] = '/saldi/includes/documents.php';

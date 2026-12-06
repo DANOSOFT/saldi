@@ -1,10 +1,12 @@
 <?php
 // 20260908 CDX/LH Exercise account matching and journal assignment with isolated SQLite fixtures.
 // 20261028 CL/MMR SD-785 autoSettlementSearchWhere() with a type and no account number matches every open post of that type.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run: php tests/test_auto_settlement.php (pdo_sqlite; no application bootstrap).
 // Optional isolated Postgres: SALDI_CHAR_DSN, SALDI_CHAR_PGUSER, SALDI_CHAR_PGPASS.
 // Fixtures use connection-local temporary tables only.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {
     throw new ErrorException($message, 0, $severity, $file, $line);
