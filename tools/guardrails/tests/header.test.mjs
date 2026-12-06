@@ -308,6 +308,9 @@ test("whitespace inside returned strings is behavior", () => {
 test("a current version satisfies a behavior change", () => {
   assert.deepEqual(version.run(context(old,old.replace('lap 2.0.9','ver 5.1.0').replace('a // b','changed'))),[]);
 });
+test("a case-only <?php to <?PHP open-tag change does not require a version bump", () => {
+  assert.deepEqual(version.run(context(old, old.replace('<?php', '<?PHP'))), []);
+});
 
 test("a GEM/<initials> history tag is part of the vocabulary", () => {
   const before = head + 'function example() {}';
