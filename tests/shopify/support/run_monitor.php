@@ -14,12 +14,15 @@
 //   stale     another scan writes the state while this one waits on Shopify
 //   overview  the 07:00 overview with errors, again for the same date and an earlier one, with
 //             overview_email, without errors
+//   handled   two missing orders; one is marked handled outside the import and read again in a later
+//             pass, an unknown order is refused, the mark is undone, the other order is marked too
 // Prints JSON on stdout.
 //
 // History:
 // 20261204 CL/LH SD-768: created.
 // 20261204 CL/LH SD-768 review: modes stall, pageinfo and stale.
 // 20261206 CL/LH SD-768: the quiet overview's errors are resolved on a fixed date, not now() (failed from 2026-12-06 07:00).
+// 20261206 CL/LH SD-768 review: mode handled (an order handled outside the import).
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_monitor.php <boundary|apifail|overview> <test_db>\n");
@@ -195,6 +198,37 @@ try {
             $quiet = shopify_monitor_overview([], '2026-12-06');
             out(['first' => $first, 'again' => $again, 'to_hml' => $toHml, 'earlier' => $earlier, 'quiet' => $quiet, 'mails' => mails(),
                 'state' => shopify_queue_state_get(SHOPIFY_MONITOR_OVERVIEW_STATE)]);
+        case 'handled':
+            $summary = fn(): ?string => shopify_db_rows("SELECT message FROM shopify_errors WHERE kind = $1 AND ref = 'summary' AND resolved_at IS NULL", [SHOPIFY_MONITOR_KIND])[0]['message'] ?? null;
+            $shop = shopify_db_rows('SELECT * FROM shopify_shops WHERE id = $1', [$shopId])[0];
+            $r1 = $scan(new FakeShopify([page([node(2, '2026-12-02T11:00:00Z'), node(7, '2026-12-02T11:30:00Z')])]));
+            // intake refused order 2 (edited before intake), and order 7's row is from before order_name was kept
+            shopify_error_open($shopId, 'order.edited', 'gid://shopify/Order/2', 'order #2 was edited before intake');
+            shopify_error_open($shopId, 'status.credit_note', 'gid://shopify/Order/2', 'order #2: credit note to post');
+            shopify_db_rows("UPDATE shopify_errors SET correlation = correlation - 'order_name' WHERE ref = 'gid://shopify/Order/7'");
+            $mark = shopify_monitor_mark_handled($shop, '#2', 'support', 'entered by hand as order 1042', false, $now);
+            $afterMark = ['errors' => errors(SHOPIFY_MONITOR_KIND), 'summary' => $summary(), 'intake' => errors('order.edited'), 'credit' => errors('status.credit_note')];
+            // a fulfilment puts order 2 in the next pass
+            $now = new DateTimeImmutable('2026-12-04T12:20:00Z');
+            $r2 = $scan(new FakeShopify([page([node(2, '2026-12-04T12:10:00Z')])]));
+            $afterPass = ['errors' => errors(SHOPIFY_MONITOR_KIND), 'summary' => $summary()];
+            $unknown = null;
+            try {
+                shopify_monitor_mark_handled($shop, '#99', 'support');
+            } catch (InvalidArgumentException $e) {
+                $unknown = $e->getMessage();
+            }
+            $undo = shopify_monitor_mark_handled($shop, 'gid://shopify/Order/2', 'support', '', true);
+            $undoAgain = shopify_monitor_mark_handled($shop, 'gid://shopify/Order/2', 'support', '', true);
+            $rowsAfterUndo = count(shopify_db_rows("SELECT id FROM shopify_errors WHERE ref = 'gid://shopify/Order/2' AND kind = $1", [SHOPIFY_MONITOR_KIND]));
+            $now = new DateTimeImmutable('2026-12-04T12:40:00Z');
+            $r3 = $scan(new FakeShopify([page([])]));
+            $afterUndo = ['errors' => errors(SHOPIFY_MONITOR_KIND), 'summary' => $summary()];
+            $mark7 = shopify_monitor_mark_handled($shop, '#7', 'support', "line one\nline two");
+            $now = new DateTimeImmutable('2026-12-04T13:00:00Z');
+            $r4 = $scan(new FakeShopify([page([node(7, '2026-12-04T12:50:00Z')])]));
+            out(['r1' => $r1, 'mark' => $mark, 'after_mark' => $afterMark, 'r2' => $r2, 'after_pass' => $afterPass, 'unknown' => $unknown,
+                'undo' => $undo, 'undo_again' => $undoAgain, 'rows_after_undo' => $rowsAfterUndo, 'r3' => $r3, 'after_undo' => $afterUndo, 'mark7' => $mark7, 'r4' => $r4, 'summary' => $summary(), 'handled' => shopify_monitor_handled($shopId)]);
         default:
             fwrite(STDERR, "unknown mode $mode\n");
             exit(2);

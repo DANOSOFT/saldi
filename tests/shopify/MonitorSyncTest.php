@@ -8,6 +8,7 @@
 // History:
 // 20261204 CL/LH SD-768: created.
 // 20261204 CL/LH SD-768 review: the summary alarms from a cut pass; a refused page cursor, a pageInfo without hasNextPage and a stale scan.
+// 20261206 CL/LH SD-768 review: an order marked handled outside the import stops alarming, and the command counterpart-handled.
 
 use PHPUnit\Framework\TestCase;
 
@@ -177,6 +178,71 @@ final class MonitorSyncTest extends TestCase
         $this->assertSame("Fejl i Shopify-integrationen fra 03-12-2026 07:00 til 04-12-2026 07:00:\n\n"
             . "- [åben] hml order.sku gid://shopify/Order/1 (1 gange): unknown SKU X\n", $overviews[0]['body'], 'info rows are left out');
         $this->assertStringContainsString("- [løst] hml order.freight gid://shopify/Order/2 (1 gange): unmapped rate\n", $overviews[1]['body']);
+    }
+
+    public function testAnOrderHandledOutsideTheImportStopsAlarmingUntilTheMarkIsUndone(): void
+    {
+        $r = $this->runMode('handled');
+        $o = fn(int $n): string => "gid://shopify/Order/$n";
+
+        $this->assertSame(['scanned' => 2, 'missing' => 2, 'open' => 2], $r['r1']);
+        $this->assertSame(['shop' => 'hml', 'order' => $o(2), 'name' => '#2', 'handled' => true, 'by' => 'support', 'note' => 'entered by hand as order 1042', 'at' => '2026-12-04T12:00:00Z'], $r['mark'],
+            'found by its name');
+        $this->assertFalse($r['after_mark']['errors'][$o(2)]['open'], 'the mark resolves its row');
+        $this->assertFalse($r['after_mark']['intake'][$o(2)]['open'], "and intake's refusal, so the 07:00 overview drops the order too");
+        $this->assertTrue($r['after_mark']['credit'][$o(2)]['open'], "a row that isn't about bringing the order into Saldi stays");
+        $this->assertStringStartsWith("1 paid web orders of shop hml have no posted Saldi invoice:\n", $r['after_mark']['summary'], 'and the summary drops it at once');
+        $this->assertStringNotContainsString('#2 ', $r['after_mark']['summary']);
+
+        $this->assertSame(['scanned' => 1, 'missing' => 0, 'open' => 1], $r['r2'], 'read again in a later pass, the marked order opens no row');
+        $this->assertSame(['occurrences' => 1, 'severity' => 'info', 'open' => false], $r['after_pass']['errors'][$o(2)]);
+        $this->assertStringStartsWith('1 paid web orders', $r['after_pass']['summary']);
+
+        $this->assertSame('order #99 is unknown to the counterpart scan of shop hml: only an order it reported (kind order.counterpart) can be marked', $r['unknown']);
+
+        $this->assertSame(['shop' => 'hml', 'order' => $o(2), 'name' => '#2', 'handled' => false], $r['undo']);
+        $this->assertSame(['shop' => 'hml', 'order' => $o(2), 'name' => '#2', 'handled' => false], $r['undo_again']);
+        $this->assertSame(2, $r['rows_after_undo'], 'undoing an order without a mark opens nothing');
+        $this->assertSame(['scanned' => 0, 'missing' => 0, 'open' => 2], $r['r3'], 'the undone order alarms again on the next pass, though it was not read');
+        $this->assertTrue($r['after_undo']['errors'][$o(2)]['open']);
+        $this->assertStringStartsWith('2 paid web orders', $r['after_undo']['summary']);
+
+        $this->assertSame(['order' => $o(7), 'name' => '#7'], array_intersect_key($r['mark7'], ['order' => 1, 'name' => 1]), 'a row without order_name is found by the name in its message');
+        $this->assertSame(['scanned' => 1, 'missing' => 0, 'open' => 1], $r['r4'], 'order 7 is marked: only order 2 is left');
+        $this->assertSame([$o(7)], array_keys($r['handled']), 'only the marks still in force are listed');
+        $this->assertSame('support', $r['handled'][$o(7)]['by']);
+
+        $status = $this->runTool(['status', '--db=' . self::$db]);
+        $this->assertSame(0, $status['exit'], $status['stderr']);
+        $this->assertSame([$o(7)], array_keys(json_decode($status['stdout'], true)['handled']['hml']), 'status lists the marked orders');
+
+        $cli = $this->runTool(['counterpart-handled', '--db=' . self::$db, '--shop=hml', '--order=#2', '--by=morten', "--note=manual\nentry"]);
+        $this->assertSame(0, $cli['exit'], $cli['stderr']);
+        $this->assertSame(['shop' => 'hml', 'order' => $o(2), 'name' => '#2', 'handled' => true, 'by' => 'morten', 'note' => "manual\nentry"],
+            array_diff_key(json_decode($cli['stdout'], true), ['at' => 1]));
+        $unknown = $this->runTool(['counterpart-handled', '--db=' . self::$db, '--shop=hml', '--order=#99', '--by=morten']);
+        $this->assertSame(2, $unknown['exit']);
+        $this->assertStringContainsString('order #99 is unknown to the counterpart scan of shop hml', $unknown['stderr']);
+        $noBy = $this->runTool(['counterpart-handled', '--db=' . self::$db, '--shop=hml', '--order=#2']);
+        $this->assertSame(2, $noBy['exit'], 'who marked it is required');
+        $this->assertStringContainsString('usage:', $noBy['stderr']);
+        $undo = $this->runTool(['counterpart-handled', '--db=' . self::$db, '--shop=hml', '--order=#2', '--by=morten', '--undo']);
+        $this->assertSame(0, $undo['exit'], $undo['stderr']);
+        $this->assertFalse(json_decode($undo['stdout'], true)['handled']);
+        $this->assertSame(['gid://shopify/Order/7'], array_keys(json_decode($this->runTool(['status', '--db=' . self::$db])['stdout'], true)['handled']['hml']));
+    }
+
+    /** @return array{exit: int, stdout: string, stderr: string} */
+    private function runTool(array $args): array
+    {
+        $cmd = array_merge([PHP_BINARY, ShopifyEnv::repoRoot() . '/tools/shopify_worker.php'], $args);
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, ShopifyEnv::repoRoot());
+        fclose($pipes[0]);
+        $stdout = (string)stream_get_contents($pipes[1]);
+        $stderr = (string)stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return ['exit' => proc_close($proc), 'stdout' => $stdout, 'stderr' => $stderr];
     }
 
     private static function dbName(): string
