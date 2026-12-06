@@ -1,0 +1,4 @@
+Danish SAF-T Financial 2.1
+Source: https://git.erst.dk/standard-filformater/standard-filformater/-/blob/384742630b52187b03c1156d0ff6f7aa28cf421a/SAF-T/XSD/Danish_SAF-T_Financial_Schema_v_2_1.xsd
+Retrieved: 2026-12-06
+The schema is distributed unmodified.
