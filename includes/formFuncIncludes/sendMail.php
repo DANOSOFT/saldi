@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,7 @@
 //                  and offers the ASCII suggestion via emailLookalike.php.
 // 20261126 CL/ASR Review round 1 (I6): the <ledger>@<server> sender on a saldi.dk server comes from server_mail_from() (includes/stdFunc/serverMailSender.php), shared with stripe_mail_send().
 //                 A CLI job sets the server name with cli_server_name(), so its mails get the same sender as a web request's.
+// 20261206 CDX/ASR Skip the legacy FTP attachment lookup when no FTP host is configured; allow missing attachment settings.
 
 include_once(__DIR__ . '/../stdFunc/serverMailSender.php');
 
@@ -246,7 +247,7 @@ print "<!--function send_mails start-->";
 		// Fallback: gammelt bilag-system (bilag/{db}/bilag/ordrer/bilag_{id}[_*])
 		if (!$mailbilag) {
 			$r = db_fetch_array(db_select("select * from grupper where art='bilag'", __FILE__ . " linje " . __LINE__));
-			if ($box6 = $r['box6']) {
+			if (!empty($r['box6'])) {
 				$oldFiles = glob("../bilag/$db/bilag/ordrer/bilag_{$ordre_id}") ?: array();
 				$oldFiles = array_merge($oldFiles, glob("../bilag/$db/bilag/ordrer/bilag_{$ordre_id}_*") ?: array());
 				if ($oldFiles) {
@@ -257,12 +258,15 @@ print "<!--function send_mails start-->";
 				}
 			} else {
 				$r2 = db_fetch_array(db_select("select * from grupper where art='FTP'", __FILE__ . " linje " . __LINE__));
-				$box1 = $r2['box1']; $box2 = $r2['box2']; $box3 = $r2['box3']; $mappe = $r2['box4'];
-				$ftpfilnavn = "bilag_" . $ordre_id;
-				$fp = fopen("../temp/$db/ftpscript.$bruger_id", "w");
-				if ($fp) { fwrite($fp, "cd $mappe\ncd ordrer\nget $ftpfilnavn\nbye\n"); fclose($fp); }
-				$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://$box2:$box3@$box1 < ftpscript.$bruger_id > ftplog\nmv \"$ftpfilnavn\" \"$mailbilag\"\n";
-				system($kommando);
+				// Ledgers without attachment storage must not try an empty FTP URL.
+				if (trim((string)($r2['box1'] ?? '')) !== '') {
+					$box1 = $r2['box1']; $box2 = $r2['box2']; $box3 = $r2['box3']; $mappe = $r2['box4'];
+					$ftpfilnavn = "bilag_" . $ordre_id;
+					$fp = fopen("../temp/$db/ftpscript.$bruger_id", "w");
+					if ($fp) { fwrite($fp, "cd $mappe\ncd ordrer\nget $ftpfilnavn\nbye\n"); fclose($fp); }
+					$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://$box2:$box3@$box1 < ftpscript.$bruger_id > ftplog\nmv \"$ftpfilnavn\" \"$mailbilag\"\n";
+					system($kommando);
+				}
 			}
 		}
 	}

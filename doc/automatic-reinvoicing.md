@@ -32,6 +32,10 @@ php /path/to/saldi/tools/reinvoice_due.php --db=ledger_name --host=ssl3.saldi.dk
 
 Kør som webserverens bruger med samme kodeplacering, værtsnavn og filrettigheder som webinstallationen. `--host` skal være mailservernavnet, som webinstallationen bruger. Kør eksempelvis hvert 15. minut; jobbet venter selv til det valgte tidspunkt. Det gennemløber aldrig alle regnskaber. `--dry-run` slår databaseskrivning fra og viser kun indstillinger/kandidater. Exit 2 betyder fejl i kørslen; læs JSON-resultatet og indstillingernes fejlliste.
 
+Kontrollér også stderr ved dry-run: en vellykket JSON-status udelukker ikke advarsler fra filsystemet. Ved `Untrusted shared-file parent` skal en administrator følge [runtime-permissions.md](runtime-permissions.md), inklusive de overordnede mapper og eksisterende filer i installationens `temp`. En fælles webrod må ikke ændres rekursivt; vurder først, hvilke udviklere og installationer der bruger den. Flyt ikke kun cronjobbet til en anden mappe, og skjul ikke advarslen: web og CLI skal bruge den samme betroede filopsætning.
+
+Fakturamail uden ekstra bilag kræver ingen FTP-opsætning. Mailmotoren bruger dokumentlageret eller lokale bilag, når de findes, og forsøger kun det gamle FTP-opslag, hvis en FTP-vært er konfigureret.
+
 Opsætningen bindes til maskine, kodeplacering og database. En kopieret database/installation er inaktiv, indtil indstillingen gemmes på den nye installation. Digitalt kræver allerede oprettet virksomhed og API-nøgle hos EasyUBL. OIOUBL kræver de eksisterende afsendelsesoplysninger. Funktionen opretter ingen nye udbyderkonti.
 
 Alle manuelle genfaktureringer af det aktiverede regnskab skal bruge denne version eller en nyere. En anden, ældre installation på samme database kender ikke periodebeskyttelsen. Test derfor automatisering i et særskilt regnskab før brug på en database, som også betjenes fra live eller en anden branch.
@@ -55,6 +59,7 @@ Automatiserede tests bruger friske UUID-ejede testdatabaser i en netværksisoler
 - Rollback efter gennemført bogføring, balancerede posteringer og én åben post ved succes.
 - Kommandolinjens dry-run samt reel automatisk bogføring med manuel PDF-afsendelse.
 - Reel faktura-PDF med opfanget mailsender, usikker afsendelse, kontrolleret genforsøg og bekræftelse uden genafsendelse.
+- Fakturamail uden bilagsopsætning eller med tom FTP-vært samt eksisterende lokale, dokumentbaserede og forberedte vedhæftninger; mailtransporten opfanges uden netværksadgang.
 - PBS-kø uden dobbelt indsættelse og eksisterende regressionstests for Stripe, rykkere, mail og e-fakturafelter/svar.
 
 Seneste lokale validering, 5. december 2026: 750 tests / 5.846 assertions i den brede regression, uden fejl eller fejlede tests; kørslen rapporterede 2 PHP-warnings, 35 deprecations og 2 PHPUnit-deprecations. Efter den sidste afgrænsede rettelse af fejlsignalets levetid: 20 genfaktureringstests / 157 assertions, ingen fejl eller warnings (33 deprecations og 2 PHPUnit-deprecations i de kaldte ældre funktioner). Tests kørt med PHP 8.3.36; alle ændrede PHP-filer syntakskontrolleret med PHP 8.2. Repositoryets guardrails og PR-beskrivelseskontrol bestod.
