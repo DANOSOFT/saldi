@@ -12,6 +12,7 @@
 // History:
 // 20261127 ASR Created.
 // 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
+// 20261206 CDX/ASR Preserve a zero-valued PostgreSQL password in the child repair process.
 
 declare(strict_types=1);
 
@@ -22,7 +23,7 @@ if ($argc < 4 || !preg_match('/^t[a-f0-9]{24}$/', $argv[3]) || !preg_match('/^[a
 $db = new PDO(
 	'pgsql:host=' . (getenv('SALDI_CHAR_PGHOST') ?: 'postgres') . ';dbname=' . $argv[3],
 	getenv('SALDI_CHAR_PGUSER') ?: 'user',
-	getenv('SALDI_CHAR_PGPASS') ?: '',
+	(string) getenv('SALDI_CHAR_PGPASS'),
 	array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION)
 );
 $db->exec('set search_path to ' . $argv[1]);
