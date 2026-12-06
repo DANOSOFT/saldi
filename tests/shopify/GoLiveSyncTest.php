@@ -9,6 +9,7 @@
 // 20261206 CL/LH SD-769: created.
 // 20261206 CL/LH SD-769 review: the command itself, a refused activation, the baseline queued again by hand, the early drain end.
 // 20261206 CL/LH SD-769 review (Sol): storefront before activation, a stale stamp, closing again, a held slot lock, no_legacy, K60 per row.
+// 20261206 CL/LH SD-769 review (Sol 2): a hand reconciliation inside the window, the legacy credit form, closed_at kept.
 
 use PHPUnit\Framework\TestCase;
 
@@ -111,7 +112,7 @@ final class GoLiveSyncTest extends TestCase
         $this->assertSame(['publish' => 'f', 'prices' => 'f', 'baseline_jobs' => 1], $r['snap']['baseline_unstamped'], 'publishing stays blocked; nothing is queued again by itself');
         $this->assertSame(['wait', 'baseline'], $at('baseline_requeued'), 'the baseline the operator queued again is waited for');
         $this->assertSame(['stop', 'baseline'], $at('baseline_stale'), 'a stamp from before the display cleanup is refused');
-        $this->assertStringContainsString('older than the display cleanup', $runs['baseline_stale']['message']);
+        $this->assertStringContainsString('was not queued after the display cleanup', $runs['baseline_stale']['message']);
 
         $this->assertSame(['wait', 'prices'], $at('prices_queued'));
         $this->assertSame('t', $r['snap']['prices_queued']['prices']);
@@ -131,10 +132,11 @@ final class GoLiveSyncTest extends TestCase
         $this->assertFalse($r['snap']['drain_open']['outbound']);
         $this->assertSame(['wait', 'drain'], $at('reclose'));
         $this->assertSame($legacy['drain_until'], $r['snap']['reclose']['drain_until'], 'closing again after a crash keeps the first window');
-        $this->assertNull($r['snap']['reclose']['closed_at']);
+        $this->assertSame(strtotime('2026-12-06T10:00:00Z'), strtotime($r['snap']['reclose']['closed_at']), 'and the time it first closed, stored with the switches');
 
         $this->assertSame(['wait', 'drain'], $at('drain_one_left'));
         $this->assertStringContainsString('1 of 2 manifest orders are not posted yet (502)', $runs['drain_one_left']['message'], "an unposted order and another afd's order don't count");
+        $this->assertSame(['wait', 'drain'], $at('drain_confirm_early'), 'a hand reconciliation is not taken while orders may still come in');
         $this->assertSame(['stop', 'drain'], $at('drain_passed'));
         $this->assertStringContainsString('--confirm=drain', $runs['drain_passed']['message']);
 
@@ -163,7 +165,7 @@ final class GoLiveSyncTest extends TestCase
             'locations' => 'FAIL', 'shipping' => 'FAIL', 'payments' => 'FAIL', 'brands' => 'FAIL', 'tracking' => 'MANUAL', 'dtails_hold' => 'MANUAL', 'protected_customer_data' => 'MANUAL',
             'lager_gate' => 'MANUAL'], $first);
         $gate0 = array_values(array_filter($r['first']['checks'], fn($c) => $c['id'] === 'lager_gate'))[0]['detail'];
-        $this->assertStringContainsString('legacy slot 5 is open but no Shopify shop has it', $gate0, 'an open slot no shop owns is never assumed closed');
+        $this->assertStringContainsString('legacy slot 5 is open but no Shopify shop with an afd has it', $gate0, 'an open slot no shop owns is never assumed closed');
         $this->assertSame('FAIL', $r['stale'], 'a heartbeat of 5 minutes is too old');
 
         $manual = array_column($r['manual_only']['checks'], 'status', 'id');

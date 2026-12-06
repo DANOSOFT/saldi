@@ -17,6 +17,7 @@
 // 20261206 CL/LH SD-769: created.
 // 20261206 CL/LH SD-769 review: mode drainearly; a refused activation and the baseline queued again by hand.
 // 20261206 CL/LH SD-769 review (Sol): a stale stamp, closing again, a credit note, a held slot lock, no_legacy, K60 per row.
+// 20261206 CL/LH SD-769 review (Sol 2): --confirm=drain inside the window, a DO below zero, the recorded slot.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_golive.php <resume|readiness|virtual> <test_db>\n");
@@ -218,7 +219,9 @@ try {
             $order(4, 1, 502); // imported, not posted yet
             $order(1, 3, 502); // another afd's order with the same number does not count
             shopify_db_rows("UPDATE ordrer SET art = 'DK' WHERE id = $1", [$order(4, 3, 502)]); // nor a posted credit note
+            shopify_db_rows('UPDATE ordrer SET sum = -100 WHERE id = $1', [$order(4, 3, 502)]); // nor the legacy credit form, a DO below zero
             $go('drain_one_left');
+            $go('drain_confirm_early', 'drain');
             $now += 1801;
             $go('drain_passed');
             $go('flows', 'drain');
@@ -276,7 +279,7 @@ try {
             foreach (array_slice(SHOPIFY_GOLIVE_STEPS, 0, array_search('drain', SHOPIFY_GOLIVE_STEPS, true)) as $step) {
                 $recorded[$step] = ['at' => date('c', $now)];
             }
-            shopify_queue_state_set('golive:hml', ['steps' => $recorded, 'manifest' => ['601']]);
+            shopify_queue_state_set('golive:hml', ['steps' => $recorded, 'manifest' => ['601'], 'legacy_slot' => 5]);
             shopify_db_transaction(function () use ($now): void {
                 foreach (['intake_enabled' => 'off', 'outbound_enabled' => 'off', 'drain_until' => (string)($now + 1800), 'drain_manifest' => '601'] as $name => $value) {
                     shopify_golive_save_setting('shopify_legacy:5', $name, $value);

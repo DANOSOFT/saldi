@@ -19,8 +19,9 @@ and stops at the first step that isn't done:
 Exit codes: 0 for `done`, `wait` and `confirm`, 1 for `stop`, 2 for a usage or tenant problem. The
 command holds the worker lock while it runs, so no worker pass runs at the same time.
 
-`--dry-run` reads only: it writes nothing to Saldi, sends nothing to Shopify, takes no lock and writes no
-file (`--evidence` is ignored), and stops at the first step that would. A step that is done is recorded with its time in the settings row
+`--dry-run` reads only: it writes nothing to the database, sends nothing to Shopify, takes no lock and
+writes no evidence file (`--evidence` is ignored), and stops at the first step that would. Saldi's own
+query log may still record the reads. A step that is done is recorded with its time in the settings row
 `shopify_state` / `golive:<shop_key>` and never run again; that record is the shop's K06 checklist. Pass
 `--evidence=<file>` to write the result, with every step done so far and its time, to a file for the
 go-live record.
@@ -39,9 +40,11 @@ go-live record.
 - **The worker** must run as the web server user (`www-data`). The web server creates `temp/<db>` with
   mode 750, so a worker started as another user can't open its lock file and runs nothing. See
   `doc/shopify/drift-worker.md` for the timer.
-- **Stock activation** (SD-822), after the products are seeded and linked and before the baseline; it can
-  run days before: `php tools/shopify_worker.php activate --db=<tenant> --shop=<shop_key> --dry-run` (sends
-  nothing, counts the pairs not stocked yet), then without `--dry-run`. The result is the shop's `stock` /
+- **Stock activation** (SD-822), after the products are seeded and linked and before the baseline. Before
+  go-live day only the preview: `php tools/shopify_worker.php activate --db=<tenant> --shop=<shop_key>
+  --dry-run` (sends nothing, counts the pairs not stocked yet). The real run zeroes and stocks pairs in
+  Shopify, so it runs on go-live day once DTAILS has closed the storefront: `golive` queues it then, or run
+  the same command without `--dry-run` yourself. The result is the shop's `stock` /
   `activate` row on the error list. Fix the items Shopify refused (their `item:<vare_id>` warnings) and run
   it again; a rerun only does what is left. A bulk run that ends FAILED, CANCELED or EXPIRED: run
   `activate` again. Activation and baseline refuse each other while one is queued or running.
@@ -99,8 +102,8 @@ flows are on.
 7. **baseline** (K19) – queues the stock baseline, a full absolute push. Done when `stock_baseline_at` is
    stamped, which needs every pair acknowledged. A baseline that doesn't stamp leaves its `stock` /
    `baseline` error saying what's missing, publishing stays blocked and `golive` stops here: fix it, run
-   `baseline`, then `golive` again. A stamp older than the display-cleanup confirmation (from a rehearsal)
-   stops it too: clear `stock_baseline_at`, with publishing off, so a new baseline runs on the cleaned data.
+   `baseline`, then `golive` again. A baseline queued before the display-cleanup confirmation (a
+   rehearsal) stops it too: clear `stock_baseline_at`, with publishing off, so a new baseline runs on the cleaned data.
 8. **prices** – the full price push: forgets the price acknowledgements (the old integration may have
    changed prices in Shopify), turns `prices_enabled` on and queues one price run. Done when it finished
    without refused items (`prices.rejected`). `prices_enabled` goes on with the push because the price run
@@ -109,7 +112,7 @@ flows are on.
 9. **publish** – turns on `stock_publish_enabled`.
 10. **manifest** (confirm) – the remote operator freezes the old checkout and supplies the final-order
     manifest: the old shop's order ids still to come into Saldi. `--confirm=manifest --manifest=1001,1002`
-    (`--manifest=` for none). A shop without a legacy slot is never assumed to have no old integration:
+    (`--manifest=` for none; ids as the old shop sends them, without leading zeros). A shop without a legacy slot is never assumed to have no old integration:
     set its slot, or confirm that it never had one with `--confirm=no_legacy`.
 11. **legacy_close** – closes the slot's legacy intake and outbound under the slot's exclusive lock
     (WP15a), and admits the manifest orders for 30 minutes (the drain exception). The time is recorded as
@@ -117,7 +120,9 @@ flows are on.
     when it runs again.
 12. **drain** – every manifest order is posted in Saldi (a sales order, not a credit note, in the shop's
     afd at status 3 or more). While the 30 minutes run it waits; after that it stops with the orders still
-    missing. Post or reconcile them by hand, then `--confirm=drain`; the run records them as reconciled. When the drain is
+    missing. Post or reconcile them by hand, then `--confirm=drain` (taken only once the window has
+    passed); the run records them as reconciled. The legacy slot must stay the one recorded at the manifest
+    step until the shop is live. When the drain is
     done, `golive` takes the slot's exclusive lock, so a legacy import still running finishes first, and ends
     the window if it is still open, so the old intake admits nothing more.
 13. **flows** – checks the legacy slot is still closed (and still set), registers or reconciles the

@@ -41,6 +41,8 @@
 // 20261206 CL/LH SD-769 review (Sol): no shop goes live without a closed slot or --confirm=no_legacy, and the drain ends under the slot lock.
 //                Closing again keeps the first window, the storefront closes before the activation, and an old baseline stamp stops it.
 //                Prices go off again when the full push fails, a dry run writes no file, and K60 lists every nonzero row.
+// 20261206 CL/LH SD-769 review (Sol 2): the slot is pinned at the manifest step and --confirm=drain counts only after the window.
+//                The baseline job must come after the cleanup, closed_at is stored with the switches, and credits and padded ids never count.
 
 require_once __DIR__ . '/../coexistence.php';
 require_once __DIR__ . '/../events.php';
@@ -185,9 +187,9 @@ function shopify_golive_lager_gate(int $shopId, array $mapped, array $sellable):
 	$shops = shopify_db_rows('SELECT id, afd, legacy_slot, go_live_at FROM shopify_shops');
 	$others = array_map('intval', array_column(array_filter($shops, fn(array $s): bool => $s['go_live_at'] === null && (int)$s['id'] !== $shopId && $s['afd'] !== null), 'afd'));
 	// an open legacy slot no shop owns is a shop still on the old integration that Saldi can't place
-	$owned = array_map('intval', array_column(array_filter($shops, fn(array $s): bool => $s['legacy_slot'] !== null), 'legacy_slot'));
+	$owned = array_map('intval', array_column(array_filter($shops, fn(array $s): bool => $s['legacy_slot'] !== null && $s['afd'] !== null), 'legacy_slot'));
 	$unowned = array_values(array_filter(array_keys(shopify_legacy_open_slots(array(), 'intake')), fn(int $slot): bool => !in_array($slot, $owned, true)));
-	$questions = array_map(fn(int $slot): string => "legacy slot $slot is open but no Shopify shop has it: which afd and lager do its draws use?", $unowned);
+	$questions = array_map(fn(int $slot): string => "legacy slot $slot is open but no Shopify shop with an afd has it: which afd and lager do its draws use?", $unowned);
 	$bad = $used = array();
 	$virtual = shopify_lager_config()['virtual_lager'];
 	$hasTable = shopify_db_rows("SELECT to_regclass('shop_ordrer') IS NOT NULL AS ok")[0]['ok'] === 't';
@@ -424,9 +426,11 @@ function shopify_golive_step_baseline(array $ctx, array $shop, array &$state, bo
 	$shopId = (int)$shop['id'];
 	if ($shop['stock_baseline_at'] !== null) {
 		$cleaned = $state['steps']['display_cleanup']['at'] ?? null;
-		if ($cleaned !== null && strtotime((string)$shop['stock_baseline_at']) < strtotime($cleaned)) {
+		// the baseline job, not only its stamp, must come after the cleanup: a job queued before it may have sent stale quantities
+		$queued = shopify_db_rows("SELECT created_at FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.baseline' ORDER BY id DESC LIMIT 1", array($shopId))[0]['created_at'] ?? null;
+		if ($cleaned !== null && (strtotime((string)$shop['stock_baseline_at']) < strtotime($cleaned) || $queued === null || strtotime((string)$queued) < strtotime($cleaned))) {
 			// a rehearsal's stamp would let the shop go live on stock from before the cleanup
-			return shopify_golive_r('stop', "the stock baseline from {$shop['stock_baseline_at']} is older than the display cleanup confirmed at $cleaned. Clear stock_baseline_at (with stock_publish_enabled off) so a new baseline runs on the cleaned data, then run golive again.");
+			return shopify_golive_r('stop', "the stock baseline from {$shop['stock_baseline_at']} was not queued after the display cleanup confirmed at $cleaned. Clear stock_baseline_at (with stock_publish_enabled off) so a new baseline runs on the cleaned data, then run golive again.");
 		}
 		return shopify_golive_r('done', "baseline from {$shop['stock_baseline_at']}", array('stock_baseline_at' => $shop['stock_baseline_at']));
 	}
@@ -501,6 +505,9 @@ function shopify_golive_step_publish(array $ctx, array $shop, array &$state, boo
 function shopify_golive_step_manifest(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
 	if ($shop['legacy_slot'] === null) {
 		// never assumed: a legacy shop whose slot was not set would keep its old intake open
+		if (in_array('no_legacy', $confirm, true) && !$dryRun) {
+			$state['legacy_slot'] = 0;
+		}
 		return in_array('no_legacy', $confirm, true)
 			? shopify_golive_r('done', 'confirmed: no old integration to close', array('ids' => array()))
 			: shopify_golive_r('confirm', 'This shop has no legacy slot. If it is on the old webshop integration, set its legacy slot first; if it never was, run again with --confirm=no_legacy');
@@ -510,14 +517,25 @@ function shopify_golive_step_manifest(array $ctx, array $shop, array &$state, bo
 	}
 	$ids = array_values(array_filter(array_map('trim', explode(',', (string)$opts['manifest'])), fn(string $id): bool => $id !== ''));
 	// shop_ordrer.shop_id is an integer
-	$bad = array_filter($ids, fn(string $id): bool => !ctype_digit($id) || strlen(ltrim($id, '0')) > 10 || (int)$id > 2147483647);
+	// and the old shop sends it without leading zeros, which admission compares as text
+	$bad = array_filter($ids, fn(string $id): bool => !ctype_digit($id) || ($id !== '0' && $id[0] === '0') || strlen($id) > 10 || (int)$id > 2147483647);
 	if ($bad !== array()) {
 		return shopify_golive_r('stop', 'the manifest holds the old shop\'s numeric order ids; not: ' . implode(', ', $bad));
 	}
 	if (!$dryRun) {
 		$state['manifest'] = $ids;
+		$state['legacy_slot'] = (int)$shop['legacy_slot'];
 	}
 	return shopify_golive_r('done', count($ids) . ' orders in the manifest', array('ids' => $ids));
+}
+
+/** Null while the shop's legacy slot is the one the manifest step recorded (0: confirmed none), else why the run stops. */
+function shopify_golive_slot_changed(array $shop, array $state): ?string {
+	$now = $shop['legacy_slot'] === null ? 0 : (int)$shop['legacy_slot'];
+	if (!array_key_exists('legacy_slot', $state) || $now === (int)$state['legacy_slot']) {
+		return null;
+	}
+	return "the shop's legacy slot changed from " . ((int)$state['legacy_slot'] ?: 'none') . ' to ' . ($now ?: 'none') . ' after the manifest step; set it back first';
 }
 
 /**
@@ -525,6 +543,9 @@ function shopify_golive_step_manifest(array $ctx, array $shop, array &$state, bo
  * for the 30-minute drain. The time it closed is part of the K06 checklist.
  */
 function shopify_golive_step_legacy_close(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	if (($changed = shopify_golive_slot_changed($shop, $state)) !== null) {
+		return shopify_golive_r('stop', $changed);
+	}
 	if ($shop['legacy_slot'] === null) {
 		return shopify_golive_r('done', 'no legacy slot; nothing to close');
 	}
@@ -535,17 +556,23 @@ function shopify_golive_step_legacy_close(array $ctx, array $shop, array &$state
 	$settings = shopify_legacy_settings($slot);
 	if (!shopify_legacy_enabled(array(), $slot, 'intake') && !shopify_legacy_enabled(array(), $slot, 'outbound') && isset($settings['drain_until'])) {
 		// closed by a run that stopped before it recorded the step: keep its window, never open a new one
-		return shopify_golive_r('done', "legacy slot $slot was already closed", array('slot' => $slot, 'closed_at' => null, 'drain_until' => date('c', (int)$settings['drain_until'])));
+		$closed = isset($settings['closed_at']) ? date('c', (int)$settings['closed_at']) : null;
+		return shopify_golive_r('done', "legacy slot $slot was already closed", array('slot' => $slot, 'closed_at' => $closed, 'drain_until' => date('c', (int)$settings['drain_until'])));
 	}
-	$now = (int)($ctx['now'] ?? time());
-	$values = array('intake_enabled' => 'off', 'outbound_enabled' => 'off', 'drain_until' => (string)($now + SHOPIFY_GOLIVE_DRAIN_SECONDS), 'drain_manifest' => implode(',', $state['manifest'] ?? array()));
+	$manifest = implode(',', $state['manifest'] ?? array());
 	try {
-		shopify_legacy_cutover(array('db' => (string)($ctx['db'] ?? '')) + $ctx, $slot, function () use ($slot, $values): void {
+		// the time is taken once the lock is held, so waiting for an import doesn't shorten the window, and it is
+		// stored with the switches, so a run that dies before recording the step still knows when the slot closed
+		$now = shopify_legacy_cutover(array('db' => (string)($ctx['db'] ?? '')) + $ctx, $slot, function () use ($slot, $manifest, $ctx): int {
+			$now = (int)($ctx['now'] ?? time());
+			$values = array('intake_enabled' => 'off', 'outbound_enabled' => 'off', 'closed_at' => (string)$now,
+				'drain_until' => (string)($now + SHOPIFY_GOLIVE_DRAIN_SECONDS), 'drain_manifest' => $manifest);
 			shopify_db_transaction(function () use ($slot, $values): void {
 				foreach ($values as $name => $value) {
 					shopify_golive_save_setting("shopify_legacy:$slot", $name, $value);
 				}
 			});
+			return $now;
 		});
 	} catch (RuntimeException $e) {
 		return shopify_golive_r('stop', "legacy slot $slot was not closed: " . $e->getMessage());
@@ -563,6 +590,9 @@ function shopify_golive_save_setting(string $group, string $name, string $value)
 
 /** Every manifest order posted (an invoiced Saldi order in the shop's afd) or, once the window has passed, confirmed reconciled by hand. */
 function shopify_golive_step_drain(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	if (($changed = shopify_golive_slot_changed($shop, $state)) !== null) {
+		return shopify_golive_r('stop', $changed);
+	}
 	$ids = $state['manifest'] ?? array();
 	if ($shop['legacy_slot'] === null || $ids === array()) {
 		return shopify_golive_r('done', 'nothing to drain', array('posted' => array(), 'reconciled' => array()));
@@ -570,21 +600,31 @@ function shopify_golive_step_drain(array $ctx, array $shop, array &$state, bool 
 	if (shopify_db_rows("SELECT to_regclass('shop_ordrer') IS NOT NULL AS ok")[0]['ok'] !== 't') {
 		return shopify_golive_r('stop', 'this tenant has no shop_ordrer table, so the manifest orders can\'t be found');
 	}
-	$posted = array_map('strval', array_column(shopify_db_rows(
-		'SELECT DISTINCT so.shop_id FROM shop_ordrer so JOIN ordrer o ON o.id = so.saldi_id WHERE so.shop_id = ANY($1::int[]) AND o.afd = $2 AND o.art = \'DO\' AND o.status >= 3',
+	// a posted sales invoice: a DK, or a DO with a negative sum (the legacy credit form), is no sale
+	$postedNow = fn(): array => array_map('strval', array_column(shopify_db_rows(
+		'SELECT DISTINCT so.shop_id FROM shop_ordrer so JOIN ordrer o ON o.id = so.saldi_id
+		 WHERE so.shop_id = ANY($1::int[]) AND o.afd = $2 AND o.art = \'DO\' AND coalesce(o.sum, 0) >= 0 AND o.status >= 3',
 		array('{' . implode(',', $ids) . '}', (int)$shop['afd'])
 	), 'shop_id'));
-	$missing = array_values(array_diff($ids, $posted));
-	if ($missing === array() || in_array('drain', $confirm, true)) {
-		if (!$dryRun && ($stop = shopify_golive_end_drain($ctx, (int)$shop['legacy_slot'])) !== null) {
+	$missing = array_values(array_diff($ids, $postedNow()));
+	$until = (int)(shopify_legacy_settings((int)$shop['legacy_slot'])['drain_until'] ?? 0);
+	$open = (int)($ctx['now'] ?? time()) < $until;
+	// a hand reconciliation counts only once the window has passed; before that an order may still come in
+	if ($missing === array() || (!$open && in_array('drain', $confirm, true))) {
+		if ($dryRun) {
+			return shopify_golive_r('would', 'would wait for the legacy requests still running and end the drain window');
+		}
+		if (($stop = shopify_golive_end_drain($ctx, (int)$shop['legacy_slot'])) !== null) {
 			return shopify_golive_r('stop', $stop);
 		}
+		// read again: an import admitted before the window ended has finished by now
+		$posted = $postedNow();
+		$missing = array_values(array_diff($ids, $posted));
 		return $missing === array()
 			? shopify_golive_r('done', 'every manifest order is posted', array('posted' => $ids, 'reconciled' => array()))
 			: shopify_golive_r('done', count($missing) . ' manifest orders confirmed reconciled by hand', array('posted' => $posted, 'reconciled' => $missing));
 	}
-	$until = (int)(shopify_legacy_settings((int)$shop['legacy_slot'])['drain_until'] ?? 0);
-	if ((int)($ctx['now'] ?? time()) < $until) {
+	if ($open) {
 		return shopify_golive_r('wait', count($missing) . ' of ' . count($ids) . ' manifest orders are not posted yet (' . implode(', ', $missing) . '); the drain window is open until ' . date('c', $until));
 	}
 	return shopify_golive_r('stop', 'the drain window has passed and ' . count($missing) . ' manifest orders are not posted: ' . implode(', ', $missing) . '. Post or reconcile them by hand, then run again with --confirm=drain');
@@ -619,9 +659,9 @@ function shopify_golive_step_flows(array $ctx, array $shop, array &$state, bool 
 	if ($shop['legacy_slot'] !== null && (shopify_legacy_enabled(array(), (int)$shop['legacy_slot'], 'intake') || shopify_legacy_enabled(array(), (int)$shop['legacy_slot'], 'outbound'))) {
 		return shopify_golive_r('stop', "legacy slot {$shop['legacy_slot']} is open again; Shopify orders never start while the old intake runs");
 	}
-	if ($shop['legacy_slot'] === null && ($state['steps']['legacy_close']['slot'] ?? null) !== null) {
+	if (($changed = shopify_golive_slot_changed($shop, $state)) !== null || !array_key_exists('legacy_slot', $state)) {
 		// without its slot the shop's afd counts as no shop, and the old intake admits everything again
-		return shopify_golive_r('stop', "the shop's legacy slot was removed after slot {$state['steps']['legacy_close']['slot']} was closed; set it back first");
+		return shopify_golive_r('stop', $changed ?? 'no legacy slot was recorded at the manifest step; run the manifest step again');
 	}
 	$base = shopify_webhook_base_url();
 	if ($base === null) {
