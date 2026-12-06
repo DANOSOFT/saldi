@@ -10,7 +10,7 @@ require_once __DIR__ . '/Xml.php';
 final class SaftFinancialExport
 {
     /** @return array{year:int,start:string,end:string,standardVersion:string} */
-    public static function authorize(string $method, array $request, array $session): array
+    public static function authorize(string $method, array $request, array $session, ?string $tenant = null): array
     {
         if ($method !== 'POST') {
             throw new InvalidArgumentException('SAF-T skal oprettes fra rapportens formular.');
@@ -19,6 +19,9 @@ final class SaftFinancialExport
         $expected = $session['saft_financial_token'] ?? null;
         if (!is_string($token) || !is_string($expected) || $expected === '' || !hash_equals($expected, $token)) {
             throw new InvalidArgumentException('Formularen er udløbet. Åbn SAF-T-rapporten igen.');
+        }
+        if ($tenant !== null && ($session['saft_financial_tenant'] ?? null) !== $tenant) {
+            throw new InvalidArgumentException('Regnskabet er skiftet. Åbn SAF-T-rapporten igen.');
         }
         return SaftFinancialData::selection($request);
     }
@@ -31,6 +34,18 @@ final class SaftFinancialExport
      * @return DOMDocument Validated XML; no public file and no account data written back.
      */
     public static function generate(array $selection, string $dbType, string $version, string $user, string $encoding): DOMDocument
+    {
+        return (new SaftFinancialXml())->build(self::read($selection, $dbType, $version, $user, $encoding));
+    }
+
+    /** @param array{year:int,start:string,end:string,standardVersion:string} $selection @return string Validated private file; caller owns unlink in finally. */
+    public static function generateFile(array $selection, string $dbType, string $version, string $user, string $encoding): string
+    {
+        return (new SaftFinancialXml())->writeFile(self::read($selection, $dbType, $version, $user, $encoding));
+    }
+
+    /** @param array{year:int,start:string,end:string,standardVersion:string} $selection @return array<string,mixed> One consistent snapshot; the transaction always ends before serialization. */
+    private static function read(array $selection, string $dbType, string $version, string $user, string $encoding): array
     {
         $connection = db_query_connection(false);
         $mysql = in_array($dbType, ['mysql', 'mysqli'], true);
@@ -78,6 +93,6 @@ final class SaftFinancialExport
         } finally {
             $execute('ROLLBACK');
         }
-        return (new SaftFinancialXml())->build($data);
+        return $data;
     }
 }

@@ -12,6 +12,8 @@
 ob_start();
 session_start();
 $s_id = session_id();
+$title = 'SAF-T Financial 2.1';
+$css = '';
 
 require_once __DIR__ . '/../includes/connect.php';
 $permission_key = 'finans.regnskab';
@@ -24,9 +26,10 @@ require_once __DIR__ . '/../includes/stdFunc/countryCode.php';
 $saftCompany = db_fetch_array(db_select("SELECT land FROM adresser WHERE art = 'S'", __FILE__ . ' ' . __LINE__));
 if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
     require_once __DIR__ . '/../includes/saft/financial/Export.php';
+    $exportFile = null;
     try {
-        $selection = SaftFinancialExport::authorize($_SERVER['REQUEST_METHOD'] ?? '', $_POST, $_SESSION);
-        $document = SaftFinancialExport::generate($selection, $db_type, $version, (string) $bruger_id, $db_encode ?? 'UTF-8');
+        $selection = SaftFinancialExport::authorize($_SERVER['REQUEST_METHOD'] ?? '', $_POST, $_SESSION, (string) $db);
+        $exportFile = SaftFinancialExport::generateFile($selection, $db_type, $version, (string) $bruger_id, $db_encode ?? 'UTF-8');
         while (ob_get_level() > 0) {
             ob_end_clean();
         }
@@ -34,7 +37,10 @@ if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
         header('Content-Disposition: attachment; filename="SAF-T_Financial_2.1_' . $selection['start'] . '_' . $selection['end'] . '.xml"');
         header('Cache-Control: no-store');
         header('X-Content-Type-Options: nosniff');
-        echo $document->saveXML();
+        header('Content-Length: ' . filesize($exportFile));
+        // A disconnected browser must still reach finally and remove the private file.
+        ignore_user_abort(true);
+        readfile($exportFile);
     } catch (Throwable $error) {
         while (ob_get_level() > 0) {
             ob_end_clean();
@@ -43,6 +49,10 @@ if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
         header('Content-Type: text/plain; charset=UTF-8');
         header('Cache-Control: no-store');
         echo $error->getMessage();
+    } finally {
+        if ($exportFile !== null) {
+            unlink($exportFile);
+        }
     }
     exit;
 }
