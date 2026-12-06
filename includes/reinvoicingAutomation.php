@@ -1,7 +1,8 @@
 <?php
-// includes/reinvoicingAutomation.php — ver 5.1.1 — 2026.12.05
+// includes/reinvoicingAutomation.php — ver 5.1.1 — 2026.12.06
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Schedule recurring copies and posting atomically, then dispatch by the invoice's existing delivery channel.
+// 20261206 CDX/ASR Keep every unresolved delivery accessible and permit delivery of invoices posted before fiscal-year closure.
 
 require_once __DIR__ . '/reinvoicingGuard.php';
 
@@ -131,12 +132,12 @@ final class ReinvoicingAutomation
         return $config;
     }
 
-    /** @return int Exactly one open fiscal year for this invoice date; no fallback to another year. */
-    public function fiscalYear(string $date): int
+    /** @return int Exactly one fiscal year; creation requires an open year, delivery retains the posted invoice’s year. */
+    public function fiscalYear(string $date, bool $requireOpen = true): int
     {
         $year = $this->rows("SELECT kodenr,box5 FROM grupper WHERE art='RA' AND (box2 || lpad(box1,2,'0')) <= $1
             AND (box4 || lpad(box3,2,'0')) >= $1", array(substr(str_replace('-','',$date),0,6)));
-        if (count($year) !== 1 || trim((string)$year[0]['box5']) !== 'on') {
+        if (count($year) !== 1 || ($requireOpen && trim((string)$year[0]['box5']) !== 'on')) {
             throw new RuntimeException('Fakturadatoen skal ligge i ét åbent regnskabsår.');
         }
         return (int)$year[0]['kodenr'];
@@ -195,11 +196,13 @@ final class ReinvoicingAutomation
         return $this->installed() ? ($this->rows('SELECT * FROM reinvoicing_jobs WHERE order_id=$1',array($id))[0] ?? null) : null;
     }
 
-    /** @return array<int,array<string,mixed>> Recent automatic jobs with live delivery status. */
+    /** @return array<int,array<string,mixed>> Recent automatic jobs and every unresolved delivery, including older ones. */
     public function jobs(): array
     {
         return $this->installed() ? $this->rows("SELECT j.*,o.fakturanr,o.firmanavn,o.status,o.digital_status,(o.id IS NULL) AS deleted
-            FROM reinvoicing_jobs j LEFT JOIN ordrer o ON o.id=j.order_id WHERE j.state<>'manual' ORDER BY j.created_at DESC,j.order_id DESC LIMIT 100") : array();
+            FROM reinvoicing_jobs j LEFT JOIN ordrer o ON o.id=j.order_id WHERE j.state IN ('uncertain','sending','held','manual_delivery') OR j.order_id IN
+                (SELECT order_id FROM reinvoicing_jobs WHERE state<>'manual' ORDER BY created_at DESC,order_id DESC LIMIT 100)
+            ORDER BY j.created_at DESC,j.order_id DESC") : array();
     }
 
     /**
@@ -255,7 +258,12 @@ final class ReinvoicingAutomation
                                 $choices['opdat_text'],$choices['slet_gfdato'],$row['fiscal_year'],true,$this->now->format('Y-m-d'));
                             $id = (int)explode(',',$copy)[0];
                             if ($choices['komplet']) {
-                                $booker($id);
+                                $GLOBALS['reinvoicing_posting_id'] = $id;
+                                try {
+                                    $booker($id);
+                                } finally {
+                                    unset($GLOBALS['reinvoicing_posting_id']);
+                                }
                             }
                             $state = $choices['komplet'] ? 'queued':'draft';
                             $this->rows('UPDATE reinvoicing_jobs SET state=$2,actor=$3 WHERE order_id=$1',array($id,$state,$actor));
@@ -313,7 +321,7 @@ final class ReinvoicingAutomation
             }
             $this->rows("UPDATE reinvoicing_jobs SET state='sending',attempted_at=current_timestamp,error='' WHERE order_id=$1",array($id));
             $this->event($id,'sending',$actor);
-            return $this->fiscalYear($order['fakturadate']);
+            return $this->fiscalYear($order['fakturadate'], false);
         });
         try {
             $GLOBALS['reinvoicing_dispatch_id'] = $id;

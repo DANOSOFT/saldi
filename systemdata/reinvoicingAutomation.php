@@ -1,10 +1,11 @@
 <?php
-// systemdata/reinvoicingAutomation.php — ver 5.1.1 — 2026.12.05
+// systemdata/reinvoicingAutomation.php — ver 5.1.1 — 2026.12.06
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Add opt-in recurring invoicing settings, due preview and delivery recovery in the sales settings.
 // 20261205 CDX/ASR Explain every scheduling and invoicing choice with help available on hover, click and keyboard focus.
 // 20261205 CDX/ASR Place help after each control and use the shared settings field design.
 // 20261205 CDX/ASR Use the standard settings rows, switches, sections and shared unsaved-change/save-bar behaviour.
+// 20261206 CDX/ASR Label the history as recent invoices plus every unresolved delivery.
 
 /**
  * Injected by connect.php and online.php below:
@@ -145,7 +146,7 @@ settings_layout_open(array('at'=>'sales.reinvoicing','title'=>$title,'lead'=>$re
     </div>
   </section>
   <section class="st-sect">
-    <h2><?= 'Seneste 100 genfaktureringer' ?></h2>
+    <h2><?= 'Seneste genfaktureringer og uafklarede afsendelser' ?></h2>
     <div class="st-card st-rows">
     <?php if (!$jobs) { ?><p class="st-list-empty"><?= 'Der er endnu ingen automatiske genfaktureringer.' ?></p><?php } else { ?>
     <table class="st-rt"><thead><tr><th><?= 'Faktura / kladde' ?></th><th><?= 'Kunde' ?></th><th><?= 'Status' ?></th><th><?= 'Handling' ?></th></tr></thead><tbody>

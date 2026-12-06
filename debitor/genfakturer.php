@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------debitor/genfakturer.php-----ver 5.1.1-----2026-12-05------
+// ---------debitor/genfakturer.php-----ver 5.1.1-----2026-12-06------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -46,6 +46,7 @@
 // 20261126 CL/ASR Stripe port (#909): genfakt() asks stripe_enrolled_copy_delivery() for an e-mail or Link copy; stripeEnrol.php is included through __DIR__.
 // 20261126 CL/ASR Review round 1 (I9): genfakt() asks stripe_enrolled_copy_delivery() after the copy's invoice date is known, and for a Stripe copy too, so a copy dated before the enrolment keeps Link/e-mail.
 // 20261205 CDX/ASR Use the shared recurring copy with period locking and duplicate protection.
+// 20261206 CDX/ASR Preserve completed invoice delivery after a later source in the manual batch is refused.
 @session_start();
 $s_id=session_id();
 
@@ -133,13 +134,13 @@ if ($_POST) {
 
 		$udskriv_antal=0;
 		$ny_liste='';
+		$batchError = '';
 		for ($q=0; $q<$ordre_antal; $q++) {
 			try {
 				list($id,$pbs)=explode(",",genfakt($ordre_id[$q],$org_nr,$fakt_dato,$opdat_pris,$opdat_text,$slet_gfdato,$regnaar));
 			} catch (Throwable $error) {
-				print '<p role="alert">' . htmlspecialchars($error->getMessage(), ENT_QUOTES, 'UTF-8') . '</p>';
-				print '<a href="ordreliste.php">Tilbage til ordrer</a>';
-				exit;
+				$batchError = $error->getMessage();
+				break;
 			}
 
 			if ($komplet) {
@@ -148,9 +149,8 @@ if ($_POST) {
 				if ($svar != 'OK') {
 					if (strpos($svar,'invoicedate prior to')) $tekst="Genfaktureringsdato før fakturadato";
 					else $tekst="Der er konstateret en ubalance i posteringssummen,\\nkontakt venligst Danosoft på tlf. +45 46902208";
-					print "<BODY onLoad=\"javascript:alert('$tekst')\">\n";
-					print "<meta http-equiv=\"refresh\" content=\"0;URL=ordreliste.php\">";
-					exit;
+					$batchError = 'Ordre ' . (int)$id . ': ' . $tekst;
+					break;
 				}
 			} else {
 				if ($ny_liste) $ny_liste.=",$id";
@@ -164,6 +164,20 @@ if ($_POST) {
 				$udskriv_antal++;	
 			}
 		} 	
+	}
+	if (!empty($batchError)) {
+		print '<p role="alert">' . htmlspecialchars($batchError, ENT_QUOTES, 'UTF-8') . '</p>';
+		$remaining = array_map('intval', array_slice($ordre_id, $q));
+		print '<p>Ikke færdigbehandlet: ' . implode(', ', $remaining) . '. Kontrollér disse ordrer før et nyt forsøg.</p>';
+		if ($udskriv_antal && $komplet) {
+			$url = 'formularprint.php?' . http_build_query(array('id'=>-1,'returside'=>'ordreliste.php?valg=faktura',
+				'ordre_antal'=>$udskriv_antal,'skriv'=>$udskriv,'formular'=>4));
+			print '<p><a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '">Send/udskriv de færdige fakturaer</a></p>';
+		} elseif ($ny_liste !== '') {
+			print '<p><a href="ret_genfakt.php?ordreliste=' . rawurlencode($ny_liste) . '">Åbn de oprettede kladder</a></p>';
+		}
+		print '<a href="ordreliste.php">Tilbage til ordrelisten</a>';
+		exit;
 	}
 	// 20261025 CL/ASR Same window as the other mass actions (ret_genfakt.php, ordreliste.php): print/mail the new invoices,
 	// then return to the invoice list. A popup opened outside the new shell and left this page empty.

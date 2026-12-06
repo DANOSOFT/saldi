@@ -1,7 +1,8 @@
 <?php
-// tests/stripe/ReinvoicingAutomationTest.php — 2026.12.05
+// tests/stripe/ReinvoicingAutomationTest.php — 2026.12.06
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Verify recurring copies, atomic failure, delivery states and guarded settings in UUID-owned test tenants.
+// 20261206 CDX/ASR Cover reviewed copy, calendar, locking, delivery-recovery and installation regressions.
 
 require_once __DIR__ . '/support/bootstrap.php';
 require_once __DIR__ . '/../../includes/reinvoicingActions.php';
@@ -387,6 +388,245 @@ final class ReinvoicingAutomationTest extends StripeDatabaseTestCase
         $second=reinvoicing_deliver($this->source);
         $this->assertSame('pbs',$second['state']);
         $this->assertSame('1',pg_fetch_result(StripeTestEnvironment::query('SELECT count(*) FROM pbs_ordrer WHERE ordre_id=$1',[$this->source]),0,0));
+    }
+
+    public function testClearedOrAbsentSourceDateStillClaimsTheEffectivePeriod(): void
+    {
+        $this->fixture();
+        require_once __DIR__ . '/../../includes/ordrefunc.php';
+        require_once __DIR__ . '/../../includes/reinvoiceCopy.php';
+        $first = (int)genfakt($this->source,1,1,0,0,1,5,true,'2026-11-30');
+        $this->assertNull(StripeFixtures::row('ordrer',$this->source)['nextfakt']);
+        try {
+            genfakt($this->source,1,1,0,0,1,5,true,'2026-11-30');
+            $this->fail('Clearing the date allowed a second invoice for the same period.');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString((string)$first,$error->getMessage());
+        }
+        StripeTestEnvironment::query('DELETE FROM reinvoicing_jobs');
+        $copy = (int)genfakt($this->source,1,1,0,0,1,5,true,'2026-11-30');
+        $this->assertSame('2026-11-30',$this->service->job($copy)['due_date']);
+    }
+
+    public function testMonthEndCrossesDecemberAndShortIntervalsReturnIsoDates(): void
+    {
+        require_once __DIR__ . '/../../includes/ordrefunc.php';
+        $this->assertSame('2027-01-31',find_nextfakt('2026-05-31','2026-09-30'));
+        $this->assertSame('2026-10-07',find_nextfakt('2026-10-01','2026-10-04'));
+        $this->assertSame('2028-02-29',find_nextfakt('2027-12-31','2028-01-31'));
+    }
+
+    public function testCopyRejectsNextDateBeforeActualInvoiceDate(): void
+    {
+        $this->fixture();
+        StripeTestEnvironment::query("UPDATE ordrer SET fakturadate='2026-10-01',nextfakt='2026-10-04' WHERE id=$1",[$this->source]);
+        $this->service=$this->at('2026-10-10 09:00:00');
+        $this->configure(['start_date'=>'2026-10-01','fakt_dato'=>0]);
+        $result=$this->runFlow();
+        $this->assertSame(0,$result['created']);
+        $this->assertCount(1,$result['errors']);
+        $this->assertSame([],$this->service->jobs());
+        $this->service=$this->at('2026-10-04 09:00:00');
+        $this->assertSame(1,$this->runFlow()['created']);
+    }
+
+    public function testCopyRetainsVariantAndClearsMalformedCvr(): void
+    {
+        $this->fixture();
+        $variant=StripeFixtures::insert('variant_varer',['vare_id'=>$this->item]);
+        StripeTestEnvironment::query('UPDATE ordrelinjer SET variant_id=$1 WHERE ordre_id=$2',[$variant,$this->source]);
+        StripeTestEnvironment::query("UPDATE ordrer SET cvrnr='DK1234X678' WHERE id=$1",[$this->source]);
+        $this->configure();
+        $this->assertSame(1,$this->runFlow()['created']);
+        $id=(int)$this->service->jobs()[0]['order_id'];
+        $this->assertSame('',StripeFixtures::row('ordrer',$id)['cvrnr']);
+        $this->assertSame((string)$variant,$this->service->rows('SELECT variant_id FROM ordrelinjer WHERE ordre_id=$1',[$id])[0]['variant_id']);
+    }
+
+    public function testDeliveryOfPostedInvoiceSurvivesFiscalYearClosure(): void
+    {
+        $this->fixture();
+        $this->configure(['komplet'=>1]);
+        $this->runFlow();
+        $id=(int)$this->service->jobs()[0]['order_id'];
+        StripeTestEnvironment::query("UPDATE reinvoicing_jobs SET state='queued' WHERE order_id=$1",[$id]);
+        StripeTestEnvironment::query("UPDATE grupper SET box5='' WHERE art='RA'");
+        $this->assertSame('sent',$this->service->dispatch($id,'test',function () {
+            $this->assertSame(5,$GLOBALS['regnaar']);
+            return ['state'=>'sent','channel'=>'email'];
+        }));
+        $this->expectException(RuntimeException::class);
+        $this->service->fiscalYear('2026-11-30');
+    }
+
+    public function testOldUnresolvedJobsRemainReachableBeyondRecentHistoryLimit(): void
+    {
+        $this->fixture();
+        StripeTestEnvironment::query("INSERT INTO reinvoicing_jobs(source_id,order_id,due_date,state,created_at)
+            SELECT -n,-n,'2026-11-01','sent',current_timestamp FROM generate_series(1,105) n");
+        StripeTestEnvironment::query("INSERT INTO reinvoicing_jobs(source_id,order_id,due_date,state,created_at)
+            VALUES(-200,-200,'2026-10-01','uncertain','2026-10-01'),(-201,-201,'2026-10-01','held','2026-10-01')");
+        $jobs=$this->service->jobs();
+        $this->assertCount(102,$jobs);
+        $this->assertContains('-200',array_column($jobs,'order_id'));
+        $this->assertContains('-201',array_column($jobs,'order_id'));
+    }
+
+    public function testManualDeliveryReservesWorkerLockAndRecordsSuccessOrUncertainty(): void
+    {
+        $this->fixture();
+        $this->configure(['komplet'=>1]);
+        $this->runFlow();
+        $id=(int)$this->service->jobs()[0]['order_id'];
+        $other=TestDatabase::connect($GLOBALS['db']);
+        try {
+            foreach ([true,false] as $confirmed) {
+                StripeTestEnvironment::query("UPDATE reinvoicing_jobs SET state='manual_delivery' WHERE order_id=$1",[$id]);
+                $this->assertSame('',reinvoicing_delivery_guard($id));
+                $this->assertSame('sending',$this->service->job($id)['state']);
+                $lock=TestDatabase::query($other,"SELECT pg_try_advisory_lock(hashtext(current_database()),hashtext('reinvoicing')) AS ok");
+                $this->assertSame('f',pg_fetch_result($lock,0,'ok'),'A concurrent worker/recovery must not acquire the manual send lock.');
+                reinvoicing_manual_complete($id,$confirmed,'sent','email');
+                $this->assertSame($confirmed ? 'sent':'uncertain',$this->service->job($id)['state']);
+                $lock=TestDatabase::query($other,"SELECT pg_try_advisory_lock(hashtext(current_database()),hashtext('reinvoicing')) AS ok");
+                $this->assertSame('t',pg_fetch_result($lock,0,'ok'));
+                TestDatabase::query($other,"SELECT pg_advisory_unlock(hashtext(current_database()),hashtext('reinvoicing'))");
+            }
+            $this->assertCount(2,$this->service->rows("SELECT * FROM reinvoicing_events WHERE order_id=$1 AND action LIKE 'manual_%'",[$id]));
+        } finally {
+            reinvoicing_manual_complete($id,false,'','');
+            pg_close($other);
+        }
+    }
+
+    public function testRepeatedSchemaInstallDoesNotExclusivelyLockPbsQueue(): void
+    {
+        reinvoicing_schema_install();
+        $exclusive=$this->serviceRows("SELECT mode FROM pg_locks WHERE relation='pbs_ordrer'::regclass AND pid=pg_backend_pid() AND mode='AccessExclusiveLock'");
+        $this->assertSame([],$exclusive);
+    }
+
+    /** @return array<int,array<string,mixed>> Checked fixture rows before a scheduler is needed. */
+    private function serviceRows(string $query): array
+    {
+        return pg_fetch_all(StripeTestEnvironment::query($query)) ?: [];
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testEasyUblCallbackUsesConfiguredBaseAndRejectsMissingPublicUrl(): void
+    {
+        define('SALDI_EASYUBL_LIBRARY',true);
+        require_once __DIR__ . '/../../debitor/api.php';
+        unset($_SERVER['SERVER_NAME']);
+        $_SERVER['REQUEST_URI']='/cli/tools/reinvoice_due.php';
+        StripeTestEnvironment::query("UPDATE adresser SET cvrnr='DK12345678',addr1='Testvej 1',addr2='' WHERE art='S'");
+        StripeTestEnvironment::setting('easyUBL','public_base_url','https://billing.example.invalid/redesign');
+        $this->assertSame('https://billing.example.invalid/redesign/debitor/easyUBL.php',createCompany('')['webhookUrl']);
+        $this->assertSame('https://billing.example.invalid/redesign/debitor/easyUBL.php',reinvoicing_easyubl_webhook());
+        StripeTestEnvironment::setting('easyUBL','public_base_url',null);
+        $this->assertSame('https://stripe-tests.invalid/master/debitor/easyUBL.php',reinvoicing_easyubl_webhook());
+        StripeTestEnvironment::setting('stripe','public_base_url',null);
+        $this->expectException(RuntimeException::class);
+        reinvoicing_easyubl_webhook();
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testDigitalInvoiceWithoutAnyReceiverIdentifierThrowsInsteadOfExiting(): void
+    {
+        $this->fixture();
+        StripeTestEnvironment::query("UPDATE ordrer SET cvrnr='',ean='' WHERE id=$1",[$this->source]);
+        StripeTestEnvironment::query("UPDATE adresser SET cvrnr='',ean='' WHERE id=(SELECT konto_id FROM ordrer WHERE id=$1)",[$this->source]);
+        define('SALDI_EASYUBL_LIBRARY',true);
+        require_once __DIR__ . '/../../debitor/api.php';
+        $cwd=getcwd();
+        chdir(dirname(__DIR__,2).'/debitor');
+        try {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('Kunden mangler både CVR-nummer og EAN/GLN-nummer');
+            sendInvoice($this->source,'invoice');
+        } finally {
+            chdir($cwd);
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testMissingVariantRollsBackItsCandidateAndContinuesWithTheNextInvoice(): void
+    {
+        $this->fixture();
+        $bad=$this->source;
+        StripeFixtures::insert('variant_varer',['vare_id'=>$this->item]);
+        $this->fixture();
+        $variant=StripeFixtures::insert('variant_varer',['vare_id'=>$this->item]);
+        StripeTestEnvironment::query('UPDATE ordrelinjer SET variant_id=$1 WHERE ordre_id=$2',[$variant,$this->source]);
+        $this->configure(['komplet'=>1]);
+        $result=$this->service->run('test',static function ($id) {
+            levering($id,'on','on',true);
+            StripeTestEnvironment::query('UPDATE ordrer SET status=4 WHERE id=$1',[$id]);
+        },static fn()=>['state'=>'sent','channel'=>'email']);
+        $this->assertSame(1,$result['created']);
+        $this->assertSame(1,$result['delivered']);
+        $this->assertCount(1,$result['errors']);
+        $this->assertStringContainsString('Ingen variantinformation',$result['errors'][0]);
+        $this->assertSame('2026-11-30',StripeFixtures::row('ordrer',$bad)['nextfakt']);
+        $this->assertCount(1,$this->service->jobs());
+    }
+
+    public function testQueueWriterWaitsUntilExportClosesItsBatchThenUsesANewBatch(): void
+    {
+        $owned=TestDatabase::create(__METHOD__);
+        $beforeConnection=$GLOBALS['connection'];
+        $beforeDb=$GLOBALS['db'];
+        $GLOBALS['db']=$owned->name();
+        $GLOBALS['connection']=TestDatabase::connect($owned->name());
+        $cwd=getcwd();
+        chdir(dirname(__DIR__,2).'/debitor');
+        $process=null;
+        try {
+            $this->service=$this->at('2026-11-30 09:00:00');
+            $customer=StripeFixtures::insert('adresser',['art'=>'D','kontonr'=>'123']);
+            $this->source=StripeFixtures::insert('ordrer',['art'=>'DO','konto_id'=>$customer,'status'=>4,'fakturanr'=>1,'sum'=>100,'moms'=>25]);
+            $second=StripeFixtures::insert('ordrer',['art'=>'DO','konto_id'=>$customer,'status'=>4,'fakturanr'=>2,'sum'=>100,'moms'=>25]);
+            require_once __DIR__ . '/../../includes/pbsfunc.php';
+            $this->assertSame('i_koe',reinvoicing_queue_pbs($this->source)['status']);
+            $batch=(int)$this->service->rows('SELECT liste_id FROM pbs_ordrer WHERE ordre_id=$1',[$this->source])[0]['liste_id'];
+            $this->assertTrue(pbs_laas());
+            try {
+                // The exporter snapshots while holding this same session lock, then closes that batch.
+                $snapshot=$this->service->rows('SELECT ordre_id FROM pbs_ordrer WHERE liste_id=$1',[$batch]);
+                $process=proc_open([PHP_BINARY,__DIR__.'/support/reinvoicePbsQueue.php',$owned->name(),(string)$second],
+                    [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+                stream_set_timeout($pipes[1],10);
+                $this->assertSame("blocked\n",fgets($pipes[1]));
+                $this->assertCount(1,$snapshot);
+                StripeTestEnvironment::query("UPDATE pbs_liste SET afsendt='on' WHERE id=$1",[$batch]);
+            } finally {
+                pbs_frigiv();
+            }
+            $stdout=stream_get_contents($pipes[1]);
+            $stderr=stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $exit=proc_close($process);
+            $process=null;
+            $this->assertSame(0,$exit,$stdout.$stderr);
+            $result=json_decode($stdout,true,512,JSON_THROW_ON_ERROR);
+            $this->assertSame('i_koe',$result['status']);
+            $this->assertNotSame($batch,$result['batch']);
+            $this->assertCount(1,$this->service->rows('SELECT ordre_id FROM pbs_ordrer WHERE liste_id=$1',[$batch]));
+        } finally {
+            if (is_resource($process)) {
+                proc_terminate($process);
+                proc_close($process);
+            }
+            pg_close($GLOBALS['connection']);
+            $GLOBALS['connection']=$beforeConnection;
+            $GLOBALS['db']=$beforeDb;
+            chdir($cwd);
+            $owned->release();
+        }
     }
 
 }

@@ -1,6 +1,12 @@
 <?php
 // 20261111 CDX/NTR Run the production tenant installer against an already owned empty database.
 // 20261111 CDX/NTR Document the production installer adapter contracts.
+// 20261206 CDX/ASR Expose the checked-statement scope to the installer using the existing strict query adapter.
+
+/** @return mixed The adapter already checks every statement via TestDatabase::query(). */
+function db_checked(callable $work) {
+    return $work();
+}
 
 require_once __DIR__ . '/TestDatabase.php';
 require_once __DIR__ . '/../../../TestCredentials.php';

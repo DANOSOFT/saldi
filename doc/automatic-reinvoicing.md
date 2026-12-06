@@ -36,7 +36,7 @@ Kontrollér også stderr ved dry-run: en vellykket JSON-status udelukker ikke ad
 
 Fakturamail uden ekstra bilag kræver ingen FTP-opsætning. Mailmotoren bruger dokumentlageret eller lokale bilag, når de findes, og forsøger kun det gamle FTP-opslag, hvis en FTP-vært er konfigureret.
 
-Opsætningen bindes til maskine, kodeplacering og database. En kopieret database/installation er inaktiv, indtil indstillingen gemmes på den nye installation. Digitalt kræver allerede oprettet virksomhed og API-nøgle hos EasyUBL. OIOUBL kræver de eksisterende afsendelsesoplysninger. Funktionen opretter ingen nye udbyderkonti.
+Opsætningen bindes til maskine, kodeplacering og database. Når værtsnavn, kodeplacering eller databasenavn ændres, er kopien inaktiv, indtil indstillingen gemmes på den nye installation. Databaseserveren indgår ikke i bindingen: en gendannelse på en anden PostgreSQL-server med samme værtsnavn, kodeplacering og databasenavn kan derfor stadig være aktiv. Stop altid worker/cron før en sådan gendannelse, og slå automatisk genfakturering fra i det gendannede regnskab, før test eller genstart. Digitalt kræver allerede oprettet virksomhed og API-nøgle hos EasyUBL. Hvis EasyUBL stadig skal opdatere virksomhedens oplysninger, bruges installationens offentlige HTTPS-adresse fra `settings` (`var_grp=easyUBL`, `var_name=public_base_url`), med Stripe-installationens `public_base_url` som fallback. URL’en skal indeholde den rigtige installationssti; en manglende URL stopper kandidaten før bogføring. OIOUBL kræver de eksisterende afsendelsesoplysninger. Funktionen opretter ingen nye udbyderkonti.
 
 Alle manuelle genfaktureringer af det aktiverede regnskab skal bruge denne version eller en nyere. En anden, ældre installation på samme database kender ikke periodebeskyttelsen. Test derfor automatisering i et særskilt regnskab før brug på en database, som også betjenes fra live eller en anden branch.
 
@@ -44,9 +44,9 @@ Alle manuelle genfaktureringer af det aktiverede regnskab skal bruge denne versi
 
 Kopiering, bogføring, ændring af originalens dato og registrering af `(source_id, due_date)` gemmes i samme transaktion. Den manuelle Genfakturer-dialog bruger samme beskyttelse. At bevare originalens dato eller slette en ny kladde åbner ikke perioden igen.
 
-Afsendelsen starter først efter commit. Et vedvarende forsøg registreres før mail/udbyderkontakt. Efter timeout eller afbrydelse sendes der ikke automatisk igen. En bruger med skriveret kan kontrollere SMTP-/udbyderlog og enten godkende et nyt forsøg på den samme faktura eller registrere den som afsendt. Handlingerne logges i `reinvoicing_events`. Der slettes ingen bilag eller historik ved pause eller genforsøg.
+Afsendelsen starter først efter commit. Et vedvarende forsøg registreres før mail/udbyderkontakt. Efter timeout eller afbrydelse sendes der ikke automatisk igen. En bruger med skriveret kan kontrollere SMTP-/udbyderlog og enten godkende et nyt forsøg på den samme faktura eller registrere den som afsendt. Handlingerne logges i `reinvoicing_events`. Der slettes ingen bilag eller historik ved pause eller genforsøg. Historikken viser de 100 seneste forløb samt alle ældre afsendelser, der stadig kræver afklaring.
 
-Ved deaktivering bevares fakturaerne, og ventende afsendelser sættes på pause. En allerede igangsat afsendelse kan færdiggøres. Parallelle job udelukkes med en regnskabslås; almindelig mail, Digitalt og OIOUBL afviser manuel afsendelse af en automatisk faktura med uafklaret status. PBS har sin eksisterende dubletbeskyttelse.
+Ved deaktivering bevares fakturaerne, og ventende afsendelser sættes på pause. En allerede igangsat afsendelse kan færdiggøres. Parallelle job udelukkes med en regnskabslås; almindelig mail, Digitalt og OIOUBL afviser manuel afsendelse af en automatisk faktura med uafklaret status. En faktura, der afventer manuel afsendelse, reserveres under den samme lås før mail/Digitalt/OIOUBL og får sit resultat registreret. Et usikkert link-mailresultat udløser ingen ekstra PDF-mail. PBS-eksport og tilføjelse til køen bruger samme lås, så en faktura, der kommer under eksporten, først tilføjes efter leverancens afslutning.
 
 ## Validering og review
 
@@ -62,7 +62,9 @@ Automatiserede tests bruger friske UUID-ejede testdatabaser i en netværksisoler
 - Fakturamail uden bilagsopsætning eller med tom FTP-vært samt eksisterende lokale, dokumentbaserede og forberedte vedhæftninger; mailtransporten opfanges uden netværksadgang.
 - PBS-kø uden dobbelt indsættelse og eksisterende regressionstests for Stripe, rykkere, mail og e-fakturafelter/svar.
 
-Seneste lokale validering, 5. december 2026: 750 tests / 5.846 assertions i den brede regression, uden fejl eller fejlede tests; kørslen rapporterede 2 PHP-warnings, 35 deprecations og 2 PHPUnit-deprecations. Efter den sidste afgrænsede rettelse af fejlsignalets levetid: 20 genfaktureringstests / 157 assertions, ingen fejl eller warnings (33 deprecations og 2 PHPUnit-deprecations i de kaldte ældre funktioner). Tests kørt med PHP 8.3.36; alle ændrede PHP-filer syntakskontrolleret med PHP 8.2. Repositoryets guardrails og PR-beskrivelseskontrol bestod.
+Seneste lokale validering, 6. december 2026: 502 tests / 5.274 assertions i regressionen for genfakturering, Stripe, rykkere, bogføring, mail og testdatabasernes livscyklus, uden fejl eller fejlede tests. De 2 warnings kommer fra eksisterende tests, der med vilje får databasen til at afvise en rykkerbogføring; derudover 35 deprecations og 2 PHPUnit-deprecations i ældre kode. PHP 8.2: 13 målrettede mail-, installations- og parameter-tests / 100 assertions, uden fejl. Alle ændrede PHP-filer syntakskontrolleret med PHP 8.2; guardrails består mod `origin/redesign`.
+
+Indstillingssiden er desuden kontrolleret i Chromium i et isoleret lokalt testregnskab: 7 switches, 9 hjælpeknapper placeret til højre, hjælp med hover/klik/tastatur/Escape, Gem og bevaring af valgene efter genindlæsning samt mobilvisning på 390 px. Testen er optaget; automatiseringen blev slået fra igen bagefter.
 
 Ekstern levering til SMTP, EasyUBL, OIOUBL-FTP og Nets er **ikke afprøvet mod rigtige modtagere**. Til review i et særskilt testregnskab:
 
@@ -75,4 +77,4 @@ Ekstern levering til SMTP, EasyUBL, OIOUBL-FTP og Nets er **ikke afprøvet mod r
 | PBS / print | Kontrollér én køpost uden at sende leverancen; PDF må stå som manuel behandling. |
 | Fejl / pause | Afbryd en testsending, kontrollér at den ikke gentages, og afklar den via indstillingerne. Slå fra og kontrollér, at allerede oprettede fakturaer bevares. |
 
-Ændringen berører bogføring og migration og skal derfor gennemgås af Nicolai efter repositoryets reviewregler. CodeRabbit-fund skal håndteres før menneskeligt review. PR'en skal forblive draft, indtil denne gennemgang og de relevante udbyderprøver er udført.
+Ændringen berører bogføring og migration og skal derfor gennemgås af Nicolai efter repositoryets reviewregler. CodeRabbit-fund skal håndteres før menneskeligt review. Merge til redesign kræver grøn CI og denne gennemgang. Prøver mod rigtige udbydere og modtagere gennemføres før aktivering til drift.

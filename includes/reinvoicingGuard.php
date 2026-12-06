@@ -1,7 +1,8 @@
 <?php
-// includes/reinvoicingGuard.php — ver 5.1.1 — 2026.12.05
+// includes/reinvoicingGuard.php — ver 5.1.1 — 2026.12.06
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Share period claims between manual and automatic recurring invoices; never install schema at runtime.
+// 20261206 CDX/ASR Reserve manual delivery against scheduler/recovery and persist its result or interruption.
 
 /** @return bool A calendar date in ISO format. */
 function reinvoicing_valid_date($date): bool
@@ -52,15 +53,56 @@ function reinvoicing_copy_record(int $id, $date, int $copy): void
     db_modify("INSERT INTO reinvoicing_jobs(source_id,due_date,order_id,state,actor) VALUES($id,'$date',$copy,'manual','$actor')", __FILE__);
 }
 
-/** @return string Block a manual send that could race or repeat an unresolved automatic attempt. */
+/** @return string Block unresolved sends and reserve manual continuations against concurrent work or recovery. */
 function reinvoicing_delivery_guard(int $id): string
 {
-    if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $id || !reinvoicing_installed()) {
+    if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $id || isset($GLOBALS['reinvoicing_manual_attempt'][$id]) || !reinvoicing_installed()) {
         return '';
     }
     $job = db_fetch_array(db_select("SELECT state FROM reinvoicing_jobs WHERE order_id=$id", __FILE__));
+    if ($job && $job['state'] === 'manual_delivery') {
+        $connection = $GLOBALS['connection'];
+        $lock = pg_query($connection, "SELECT pg_try_advisory_lock(hashtext(current_database()),hashtext('reinvoicing')) AS ok");
+        if (!$lock || pg_fetch_result($lock, 0, 'ok') !== 't') {
+            return 'En genfakturering eller afsendelse er stadig i gang.';
+        }
+        $reserved = pg_query_params($connection, "UPDATE reinvoicing_jobs SET state='sending',attempted_at=current_timestamp,error='' WHERE order_id=$1 AND state='manual_delivery' RETURNING order_id", array($id));
+        if (!$reserved || pg_num_rows($reserved) !== 1) {
+            pg_query($connection, "SELECT pg_advisory_unlock(hashtext(current_database()),hashtext('reinvoicing'))");
+            return 'Fakturaens afsendelsesstatus er ændret. Åbn indstillingerne igen.';
+        }
+        $GLOBALS['reinvoicing_manual_attempt'][$id] = $connection;
+        register_shutdown_function(static function () use ($id) {
+            reinvoicing_manual_complete($id, false, '', '');
+        });
+        return '';
+    }
     return $job && in_array($job['state'], array('queued','sending','uncertain','held'), true)
         ? 'Fakturaen indgår i automatisk genfakturering. Kontrollér afsendelsen under Indstillinger → Automatisk genfakturering.' : '';
+}
+
+/** @return void Finish a manually reserved send; shutdown records an interrupted request as uncertain. */
+function reinvoicing_manual_complete(int $id, bool $confirmed, string $state, string $channel): void
+{
+    $connection = $GLOBALS['reinvoicing_manual_attempt'][$id] ?? null;
+    if (!$connection) {
+        return;
+    }
+    unset($GLOBALS['reinvoicing_manual_attempt'][$id]);
+    $state = $confirmed ? $state : 'uncertain';
+    $message = $confirmed ? '' : 'Manuel afsendelse blev ikke bekræftet. Kontrollér SMTP-/udbyderloggen.';
+    try {
+        $result = pg_query_params($connection, "UPDATE reinvoicing_jobs SET state=$2::varchar,channel=$3,error=$4,completed_at=CASE WHEN $2::varchar='uncertain' THEN NULL ELSE current_timestamp END WHERE order_id=$1", array($id,$state,$channel,$message));
+        if (!$result) {
+            throw new RuntimeException('Den manuelle afsendelsesstatus kunne ikke gemmes.');
+        }
+        $event = pg_query_params($connection, 'INSERT INTO reinvoicing_events(order_id,action,actor,detail) VALUES($1,$2,$3,$4)', array($id,'manual_' . $state,(string)($GLOBALS['brugernavn'] ?? ''),$message));
+        if (!$event) {
+            throw new RuntimeException('Den manuelle afsendelseslog kunne ikke gemmes.');
+        }
+    } finally {
+        pg_query($connection, "SELECT pg_advisory_unlock(hashtext(current_database()),hashtext('reinvoicing'))");
+    }
 }
 
 /** @return int The id from this INSERT, never a later MAX(id) lookup. The SQL comes only from the copy implementation. */

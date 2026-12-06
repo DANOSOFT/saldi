@@ -37,6 +37,7 @@
 // 20261126 CL/ASR Review round 1 (I6): the <ledger>@<server> sender on a saldi.dk server comes from server_mail_from() (includes/stdFunc/serverMailSender.php), shared with stripe_mail_send().
 //                 A CLI job sets the server name with cli_server_name(), so its mails get the same sender as a web request's.
 // 20261206 CDX/ASR Skip the legacy FTP attachment lookup when no FTP host is configured; allow missing attachment settings.
+// 20261206 CDX/ASR Accept the same recipient separators as preflight and return SMTP failures to the scheduler.
 
 include_once(__DIR__ . '/../stdFunc/serverMailSender.php');
 
@@ -55,9 +56,7 @@ print "<!--function send_mails start-->";
 	global $sprog_id;
 
 	$email=str_replace(' ','',$email);
-	if (strpos($email,';')) $emails=explode(';',$email);
-	elseif (strpos($email,',')) $emails=explode(',',$email);
-	else $emails[0]=$email;
+	$emails = preg_split('/[;,]/', $email);
 	for ($x=0;$x<count($emails);$x++) {
 		if (!filter_var($emails[$x], FILTER_VALIDATE_EMAIL)) { #20200122
 			include_once(__DIR__ . "/emailLookalike.php");
@@ -454,6 +453,9 @@ print "<!--function send_mails start-->";
 	}
 	print "-->";
 	if ($svar) {
+		if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === (int)$ordre_id) {
+			throw new RuntimeException('Fakturamailens afsendelse blev ikke bekræftet. Kontrollér SMTP-loggen.');
+		}
 		echo $svar."<br>";
 		exit;
 	}

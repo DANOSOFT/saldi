@@ -29,6 +29,8 @@
 // 20261119 CL/ASR Created.
 //                 A Genfakturer copy and a Del ordre remainder invoiced with Fakturér on the order page are checked, with and without a VAT-free line.
 //                 The credit note of a Delfakturer remainder, and a remainder the bulk run left open and invoiced on the order page, are checked.
+//
+// 20261206 CDX/ASR Check partial manual batches retain delivery for already posted invoices.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../support/PageForm.php';
@@ -740,4 +742,24 @@ final class ReverseChargeInvoiceTest extends CharacterizationTestCase
         $this->assertSame([100.0, 0.0, 100.0], $this->posted($restId), 'revenue 100,00, no output VAT, receivable 100,00 (it was 125,00 with 25,00 VAT)');
         $this->assertSame(100.0, self::openPost($restId), 'the open item is 100,00 (it was 125,00)');
     }
+    public function testManualBatchOffersCompletedInvoicesWhenALaterSourceIsAlreadyClaimed(): void
+    {
+        $first=$this->invoicedReverseChargeSubscription();
+        $claimed=$this->invoicedReverseChargeSubscription();
+        $last=$this->invoicedReverseChargeSubscription();
+        $this->genfakturer($claimed,false);
+        $query="id=-1&ordre_antal=3&genfakt=$first,$claimed,$last";
+        $form=$this->page('debitor/genfakturer.php',$query);
+        $this->assertSame(1,preg_match('/name=Ok value=([^ >]+)/',$form,$ok));
+        $html=$this->page('debitor/genfakturer.php',$query,[
+            'Ok'=>$ok[1],'org_nr'=>'0','komplet'=>'1','fakt_dato'=>'0','opdat_pris'=>'0','opdat_text'=>'0','slet_gfdato'=>'0',
+        ]);
+        $copy=self::one('SELECT o.id,o.status FROM ordrer o JOIN reinvoicing_jobs j ON j.order_id=o.id WHERE j.source_id=$1',[$first]);
+        $this->assertSame('4',$copy['status']);
+        $this->assertStringContainsString('Send/udskriv de færdige fakturaer',$html);
+        $this->assertStringContainsString('skriv='.$copy['id'].'&amp;formular=4',$html);
+        $this->assertStringContainsString("Ikke færdigbehandlet: $claimed, $last",$html);
+        $this->assertSame('0',self::one('SELECT count(*) AS n FROM reinvoicing_jobs WHERE source_id=$1',[$last])['n']);
+    }
+
 }

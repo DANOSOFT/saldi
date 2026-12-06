@@ -1,7 +1,8 @@
 <?php
-// includes/reinvoiceCopy.php — ver 5.1.1 — 2026.12.05
+// includes/reinvoiceCopy.php — ver 5.1.1 — 2026.12.06
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Share recurring invoice copying, preserving line discounts and reverse VAT; lock and claim each period atomically.
+// 20261206 CDX/ASR Claim the effective copy date, retain item variants and restore CVR cleanup.
 
 require_once __DIR__ . '/reinvoicingGuard.php';
 
@@ -39,7 +40,7 @@ function genfakt($id, $org_nr, $fakt_dato, $opdat_pris, $opdat_text, $slet_gfdat
             if (!reinvoicing_valid_date($source['fakturadate']) || !reinvoicing_valid_date($due) || $due <= $source['fakturadate']) {
                 throw new RuntimeException('Genfaktureringsdatoen skal ligge efter fakturadatoen.');
             }
-            reinvoicing_copy_check($id, $source['nextfakt']);
+            reinvoicing_copy_check($id, $due);
             $account = (int)$source['konto_id'];
             $debtor = db_fetch_array(db_select("SELECT kontonr FROM adresser WHERE id=$account", __FILE__));
             if (!$debtor) {
@@ -49,11 +50,20 @@ function genfakt($id, $org_nr, $fakt_dato, $opdat_pris, $opdat_text, $slet_gfdat
             $copy = array_intersect_key($source,array_flip($columns));
             $copy['omvbet'] = (string)($copy['omvbet'] ?? '');
             $copy['kontonr'] = $debtor['kontonr'];
+            $copy['cvrnr'] = str_replace(' ', '', (string)($copy['cvrnr'] ?? ''));
+            if ($copy['cvrnr'] !== '' && !is_numeric(substr($copy['cvrnr'], 2))) {
+                $copy['cvrnr'] = '';
+                $warning = 'Ugyldigt CVR-nummer fjernet fra genfakturering af ordre ' . $id . '.';
+                error_log($warning);
+                if (PHP_SAPI !== 'cli') {
+                    alert($warning);
+                }
+            }
             $copy['status'] = 2;
             $copy['fakturadate'] = $fakt_dato ? $due : $runDate;
             $copy['levdate'] = $copy['fakturadate'];
             $copy['nextfakt'] = find_nextfakt($source['fakturadate'],$due);
-            if ($copy['nextfakt'] <= $copy['fakturadate']) {
+            if (!reinvoicing_valid_date($copy['nextfakt']) || $copy['nextfakt'] <= $copy['fakturadate']) {
                 throw new RuntimeException('Næste genfaktureringsdato er passeret. Brug den forvalgte fakturadato, eller ret datoerne på den oprindelige faktura.');
             }
             if (!$org_nr) {
@@ -104,7 +114,7 @@ function genfakt($id, $org_nr, $fakt_dato, $opdat_pris, $opdat_text, $slet_gfdat
                 if (!$group['box7'] && !$vatAccount && $vat) {
                     throw new RuntimeException("Momskontoen mangler for varegruppe $groupId i regnskabsår $regnaar.");
                 }
-                $columns = explode(',', 'posnr,vare_id,enhed,antal,rabat,rabatart,procent,lev_varenr,omvbet,samlevare,projekt');
+                $columns = explode(',', 'posnr,vare_id,variant_id,enhed,antal,rabat,rabatart,procent,lev_varenr,omvbet,samlevare,projekt');
                 $newLine = array_intersect_key($line,array_flip($columns));
                 $newLine['omvbet'] = (string)($newLine['omvbet'] ?? '');
                 $newLine['rabatart'] = (string)($newLine['rabatart'] ?? '');
@@ -118,7 +128,7 @@ function genfakt($id, $org_nr, $fakt_dato, $opdat_pris, $opdat_text, $slet_gfdat
             if ($opdat_pris) {
                 db_modify("UPDATE ordrer SET sum=" . (float)$sum . " WHERE id=$newId",__FILE__);
             }
-            reinvoicing_copy_record($id,$source['nextfakt'],$newId);
+            reinvoicing_copy_record($id,$due,$newId);
             if ($slet_gfdato) {
                 db_modify("UPDATE ordrer SET nextfakt=NULL WHERE id=$id",__FILE__);
             }

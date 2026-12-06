@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pbsfile.php --- patch 5.0.0 --- 2026-07-11 ---
+// --- debitor/pbsfile.php --- ver 5.1.1 --- 2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -21,9 +21,9 @@
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2003-2026 Danosoft.ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-
+//
 // 23.08.2012 Tilretning til Leverandørservice
 // 25.08.2012 Tilfojet mulighed for at slette fakturaer fra listen.
 // 24.10.2012 Tilføjet afmelding af leverandservice kunder. (funktion l_stop_aftale)
@@ -45,7 +45,8 @@
 //                     invoices with attempt status and a resend link (debitor/pbs_gensend.php).
 // 20260910 CL/NTR SST-763: tekst ids 5170-5190 moved to 3385-3404; 5180 replaced by existing 828 (Fakturanr.).
 // 20260623 MJ Added two spaces after BS10601 in the first PBS order export line.
-
+// 20261206 CDX/ASR Hold the PBS queue lock from batch selection through export and closing the batch.
+//
 @session_start();
 $s_id=session_id();
 
@@ -94,6 +95,11 @@ else $returside="ordreliste.php?valg=pbs";
 	print "</tbody></table>";
 	print "</td></tr>\n";
 ######## TOPLINJE SLUT #########
+require_once __DIR__ . '/../includes/pbsfunc.php';
+if (!pbs_laas()) {
+    throw new RuntimeException('PBS-leverancen behandles allerede. Prøv igen om lidt.');
+}
+try {
 if (!$id) {
 	if ($r=db_fetch_array(db_select("select id from pbs_liste where afsendt = ''",__FILE__ . " linje " . __LINE__))) {
 		$id=$r['id'];
@@ -292,6 +298,9 @@ if (!$afsendt) {
 			fwrite($fp,$linje);
 		}
 		fclose($fp);
+}
+} finally {
+    pbs_frigiv();
 }
 $tmp1="";$tmp2="";
 if (!$afslut) for ($x=1;$x<=$lnr;$x++)	{

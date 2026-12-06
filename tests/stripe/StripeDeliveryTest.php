@@ -8,6 +8,8 @@
 // 20261118 CDX/ASR Verify that customer mails greet the recipient company rather than a contact person.
 // 20261126 CL/ASR Review round 1 (I9): a Stripe invoice dated before the enrolment is sent as the link mail and its page does not promise a charge.
 // 20261126 ASR Review PAY-R2-5: without a Base-URL a Link order is sent as the classic mail without a failed link mail; a link that cannot be signed still falls back with an error.
+//
+// 20261206 CDX/ASR Verify no second message follows an uncertain scheduled link-mail attempt.
 
 require_once __DIR__ . '/support/bootstrap.php';
 require_once __DIR__ . '/../../includes/formFuncIncludes/invoiceMailDelivery.php';
@@ -38,6 +40,22 @@ final class StripeDeliveryTest extends StripeDatabaseTestCase
             }
         } finally {
             parent::tearDown();
+        }
+    }
+
+    public function testScheduledUncertainLinkMailNeverFallsBackToASecondMessage(): void
+    {
+        [$orders,$mailIds,$pdfs]=$this->mixedBatch('Link');
+        $GLOBALS['reinvoicing_dispatch_id']=$mailIds[1];
+        StripeTestTransport::$mailSucceeds=false;
+        try {
+            $this->deliver($mailIds,1,$pdfs[1]);
+            $this->fail('Uncertain scheduled mail must propagate to recovery.');
+        } catch (RuntimeException $error) {
+            $this->assertCount(1,StripeTestTransport::$mails);
+            $this->assertSame([],$this->classic);
+        } finally {
+            unset($GLOBALS['reinvoicing_dispatch_id']);
         }
     }
 

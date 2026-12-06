@@ -1,5 +1,6 @@
 <?php
 // 20261206 CDX/ASR Run the actual mail function in disposable storage with database and transport doubles.
+// 20261206 CDX/ASR Exercise mixed recipients and continuation after scheduled SMTP failure.
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
@@ -101,10 +102,25 @@ $exec_path = '';
 chdir($fixture . '/app/debitor');
 require $fixture . '/app/includes/formFuncIncludes/sendMail.php';
 ob_start();
-$result = send_mails(42, '../temp/tenant/invoice.pdf', 'customer@example.com', 'Dansk', 4, 'Invoice', 'Invoice attached', $scenario === 'prepared' ? 'extra.pdf' : '', 1);
+$recipient = $scenario === 'mixed-recipients' ? 'first@example.com,second@example.com;third@example.com' : 'customer@example.com';
+$error = '';
+if ($scenario === 'smtp-failure') {
+    require_once $fixture . '/vendor/autoload.php';
+    PHPMailer\PHPMailer\PHPMailer::$failNext = true;
+    $GLOBALS['reinvoicing_dispatch_id'] = 41;
+    try {
+        send_mails(41, '../temp/tenant/invoice.pdf', $recipient, 'Dansk', 4, 'Invoice', 'Invoice attached', '', 1);
+    } catch (RuntimeException $exception) {
+        $error = $exception->getMessage();
+    }
+    $GLOBALS['reinvoicing_dispatch_id'] = 42;
+}
+$result = send_mails(42, '../temp/tenant/invoice.pdf', $recipient, 'Dansk', 4, 'Invoice', 'Invoice attached', $scenario === 'prepared' ? 'extra.pdf' : '', 1);
 ob_end_clean();
 print json_encode([
     'result'=>$result,
+    'error'=>$error,
+    'addresses'=>PHPMailer\PHPMailer\PHPMailer::$addresses,
     'messages'=>PHPMailer\PHPMailer\PHPMailer::$messages,
     'attachments'=>PHPMailer\PHPMailer\PHPMailer::$attachments,
     'ftp_files'=>glob($fixture . '/app/temp/tenant/ftp*'),

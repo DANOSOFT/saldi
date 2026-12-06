@@ -8,6 +8,7 @@
 // 20261111 CDX/NTR Remove the exact routing row if persistent ownership recording fails.
 // 20261113 CDX/NTR Store routing-account activity as Unix seconds, matching login and the admin account list.
 // 20261206 CDX/ASR Share escaped connection settings with child processes using owned SQL fixtures.
+// 20261206 CDX/ASR Preserve a configured zero-valued PostgreSQL password in every connection path.
 
 require_once __DIR__ . '/RetainedTestDatabases.php';
 
@@ -154,7 +155,7 @@ final class TestDatabase
         return new PDO(
             'pgsql:host=' . $host . ';dbname=' . $this->name,
             getenv('SALDI_CHAR_PGUSER') ?: 'user',
-            getenv('SALDI_CHAR_PGPASS') ?: '',
+            (string)getenv('SALDI_CHAR_PGPASS'),
             [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
         );
     }
@@ -179,7 +180,7 @@ final class TestDatabase
         if (!extension_loaded('pgsql')) {
             return 'pgsql extension not loaded';
         }
-        if (!getenv('SALDI_CHAR_PGPASS')) {
+        if (getenv('SALDI_CHAR_PGPASS') === false || getenv('SALDI_CHAR_PGPASS') === '') {
             return 'SALDI_CHAR_PGPASS is required for PostgreSQL tests';
         }
         // A failed connection must not print a credential-bearing connection string.
@@ -221,7 +222,7 @@ final class TestDatabase
         $values = [
             'host' => getenv('SALDI_CHAR_PGHOST') ?: 'postgres',
             'user' => getenv('SALDI_CHAR_PGUSER') ?: 'user',
-            'password' => getenv('SALDI_CHAR_PGPASS') ?: '',
+            'password' => (string)getenv('SALDI_CHAR_PGPASS'),
             'dbname' => $database,
             'connect_timeout' => '3',
         ];

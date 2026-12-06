@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/api.php --- ver 5.1.1 --- 2026-12-05 ---
+// --- debitor/api.php --- ver 5.1.1 --- 2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -84,6 +84,7 @@
 // 20261104 CL/MMR SST-746 Review (PR #998): the SST-746 history line no longer names a customer's item number.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261205 CDX/ASR Allow the authenticated recurring-invoice worker to use the same EasyUBL client without a browser session.
+// 20261206 CDX/ASR Use the configured public webhook in CLI and propagate missing receiver identifiers without exiting the worker.
 if (!defined('SALDI_EASYUBL_LIBRARY')) {
     if (session_status() !== PHP_SESSION_ACTIVE) {
         session_start();
@@ -145,11 +146,15 @@ if (!defined('SALDI_EASYUBL_LIBRARY')) {
         if(substr($res["cvrnr"], 0, 2) == "DK"){
             $res["cvrnr"] = substr($res["cvrnr"], 2);
         }
-        // get domain name
-        $domain = "https://".$_SERVER['SERVER_NAME'];
-        $path = trim($_SERVER['REQUEST_URI'], '/');
-        $firstFolder = explode('/', $path)[0];
-        $webhookUrl = "$domain/$firstFolder/debitor/easyUBL.php";
+        if (defined('SALDI_EASYUBL_LIBRARY')) {
+            require_once __DIR__ . '/../includes/reinvoicingDelivery.php';
+            $webhookUrl = reinvoicing_easyubl_webhook();
+        } else {
+            $domain = "https://".$_SERVER['SERVER_NAME'];
+            $path = trim($_SERVER['REQUEST_URI'], '/');
+            $firstFolder = explode('/', $path)[0];
+            $webhookUrl = "$domain/$firstFolder/debitor/easyUBL.php";
+        }
         $companyAddress = splitStreetAddress($res["addr1"], $res["addr2"]);
         $data = [
             "name" => $res["firmanavn"],
@@ -547,6 +552,18 @@ if (!defined('SALDI_EASYUBL_LIBRARY')) {
      * @param array $context SD-774: 'db_encode' and 'sprog_id' of the caller, for the missing-CVR page
      */
     function sendInvoice($id, $type, array $context = array()) {
+        $confirmed = false;
+        try {
+            $result = sendInvoiceUntracked($id, $type, $context);
+            $confirmed = (bool)$result;
+            return $result;
+        } finally {
+            reinvoicing_manual_complete((int)$id, $confirmed, 'accepted', 'Digitalt');
+        }
+    }
+
+    /** @return mixed Existing invoice transmission; sendInvoice owns manual delivery tracking. */
+    function sendInvoiceUntracked($id, $type, array $context = array()) {
         $refusal = reinvoicing_delivery_guard((int)$id);
         if ($refusal !== '') {
             if (defined('SALDI_EASYUBL_LIBRARY')) {
@@ -659,6 +676,9 @@ if (!defined('SALDI_EASYUBL_LIBRARY')) {
             }elseif($endpointType !== "GLN" && !einvoice_cvr_missing($r_faktura["ean"], $r_faktura["cvrnr"], $r_faktura["land"] ?? "")){
                 // SD-774: a Danish receiver on a GLN scheme ("GLN:...") goes on to easyUblCvrMissing() below, which says what is missing
                 // No CVR and no GLN — cannot route via Peppol
+                if (defined('SALDI_EASYUBL_LIBRARY')) {
+                    throw new RuntimeException('Kunden mangler både CVR-nummer og EAN/GLN-nummer.');
+                }
                 file_put_contents("../temp/$db/missing-cvr-error-" . date("Y-m-d-H-i-s") . ".json", json_encode(["error" => "Missing CVR number", "order_id" => $id, "customer" => $r_faktura["firmanavn"]], JSON_PRETTY_PRINT));
                 ?>
                 <script>

@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-05 ---
+// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,7 @@
 // 20261127 ASR create_regnskab() creates nothing while includes/connect.php sets $allowedLedgers: it returns not_allowed before the master database is read or written.
 //
 // 20261205 CDX/ASR Install dormant recurring invoicing tables in new PostgreSQL tenants and include the existing PBS attempt fields on fresh installations.
+// 20261206 CDX/ASR Route checked schema failures through tenant-build compensation before restoring the master connection.
 
 /**
  * Create a new regnskab: a master `regnskab` row plus a full dedicated tenant
@@ -149,7 +150,13 @@ if (!function_exists('create_regnskab')) {
 		$GLOBALS['db_modify_fejl'] = false;
 
 		// --- tenant build: db_create() switches $connection to the new tenant ---
-		opret_build_tenant($sqhost, $squser, $sqpass, $db, $brugernavn, $passwd, $std_kto_plan);
+		try {
+			opret_build_tenant($sqhost, $squser, $sqpass, $db, $brugernavn, $passwd, $std_kto_plan);
+		} catch (Throwable $error) {
+			$GLOBALS['db_modify_fejl'] = true;
+			transaktion('rollback');
+			error_log('Tenant build failed: ' . $error->getMessage());
+		}
 
 		$failed = !empty($GLOBALS['db_modify_fejl']);
 

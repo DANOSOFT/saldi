@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-05 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -181,6 +181,7 @@
 // 20261109 CL/ASR bogfor(): the reminder fee and interest of sent, booked link reminders go on the customer's next DO order as VAT-free lines, or are waived (stripe_reminder_fee_bogfor() in stripeReminder.php), in the same transaction.
 // 20261126 CL/ASR Stripe port (#1098): the reminder fee hook in bogfor() from the source line above, right after the manual payment fee hook.
 // 20261205 CDX/ASR Declare the posting actor global for scheduled as well as manual invoice posting.
+// 20261206 CDX/ASR Normalize recurring dates across year-end and let the worker recover from missing item variants.
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
 
@@ -417,6 +418,9 @@ function levering($id,$hurtigfakt,$genfakt,$webservice=false) {
 			if (count($variant_varer)) { //20181223
 				for ($x = 1; $x <= $linjeantal; $x++) {
 					if (!$variant_id[$x] && in_array($vare_id[$x], $variant_varer)) {
+						if (!empty($GLOBALS['reinvoicing_posting_id'])) {
+							throw new RuntimeException("Ingen variantinformation for varenr: $varenr[$x].");
+						}
 						alert("Ingen variantinformation for varenr: $varenr[$x], variantvarer skal indsættes med stregkode");
 						print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 						exit;
@@ -6072,12 +6076,10 @@ if (!function_exists('find_nextfakt')) {
 		list($faktaar, $faktmd, $faktdag) = explode("-", $fakturadate);
 		list($nextfaktaar, $nextfaktmd, $nextfaktdag) = explode("-", $nextfakt);
 		if (!checkdate($faktmd, $faktdag, $faktaar)) {
-			/* echo "Fakturadato er ikke en gyldig dato<br>"; */
-			exit;
+			throw new InvalidArgumentException('Fakturadato er ikke en gyldig dato.');
 		}
 		if (!checkdate($nextfaktmd, $nextfaktdag, $nextfaktaar)) {
-			/* echo "Genfaktureringsadato er ikke en gyldig dato<br>"; */
-			exit;
+			throw new InvalidArgumentException('Genfaktureringsdato er ikke en gyldig dato.');
 		}
 
 		$faktultimo = 0;
@@ -6110,10 +6112,19 @@ if (!function_exists('find_nextfakt')) {
 		}
 		if ($faktultimo && $nextfaktultimo) {# fast faktura sidste dag i md.
 			$nextfaktdag = 31;
-			if ($dagantal > 27)
+			if ($dagantal > 27) {
 				$nextfaktmd++;
-			while (!checkdate($nextfaktmd, $nextfaktdag, $nextfaktaar))
+			}
+			if ($nextfaktmd > 12) {
+				$nextfaktaar++;
+				$nextfaktmd -= 12;
+			}
+			while ($nextfaktdag > 0 && !checkdate($nextfaktmd, $nextfaktdag, $nextfaktaar)) {
 				$nextfaktdag--;
+			}
+			if ($nextfaktdag === 0) {
+				throw new InvalidArgumentException('Næste genfaktureringsdato kunne ikke beregnes.');
+			}
 		} else {
 			$nextfaktdag = $nextfaktdag + $dagantal;
 			if ($nextfaktdag > $faktmd_len) {
@@ -6136,7 +6147,7 @@ if (!function_exists('find_nextfakt')) {
 				while (!checkdate($nextfaktmd, $nextfaktdag, $nextfaktaar))
 					$nextfaktdag--;
 		}
-		$nextfakt = $nextfaktaar . "-" . $nextfaktmd . "-" . $nextfaktdag;
+		$nextfakt = sprintf('%04d-%02d-%02d', $nextfaktaar, $nextfaktmd, $nextfaktdag);
 		return ($nextfakt);
 	}
 }# endfunc find_nextfakt							

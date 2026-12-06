@@ -4,6 +4,7 @@
 // 20261025 CL/ASR Link/Stripe mails also prepare the payment page's invoice page images (stripe_invoice_page_images).
 // 20261126 CL/ASR Review round 1 (I9): a Stripe invoice that cannot be charged automatically (dated before the enrolment, below the card minimum, ...) is sent as the link mail, not the classic PDF mail.
 // 20261205 CDX/ASR Guard queued recurring invoices against a concurrent manual send and expose the actual mail result to the scheduler.
+// 20261206 CDX/ASR Never attempt a second transport after an uncertain scheduled link-mail attempt.
 
 require_once __DIR__ . '/../reinvoicingGuard.php';
 
@@ -59,6 +60,9 @@ function formSendMailEntryUntracked($mailOrderIds, $mailnr, $pdf, $email, $langu
 				return array('result' => 'OK', 'error' => '');
 			}
 		} catch (Throwable $e) {
+			if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $ordreId || isset($GLOBALS['reinvoicing_manual_attempt'][$ordreId])) {
+				throw $e;
+			}
 			$failed = true;
 			stripe_log('invoice delivery order ' . $ordreId . ': ' . $e->getMessage());
 		}
@@ -88,9 +92,16 @@ function formSendMailEntry($mailOrderIds, $mailnr, $pdf, $email, $language, $for
     if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $id && (!is_readable($pdf) || file_get_contents($pdf, false, null, 0, 5) !== '%PDF-')) {
         throw new RuntimeException('Fakturaens PDF kunne ikke dannes. Mailen er ikke sendt.');
     }
-    $result = formSendMailEntryUntracked($mailOrderIds,$mailnr,$pdf,$email,$language,$form,$subject,$text,$attachments,$classicSender);
-    if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $id) {
-        $GLOBALS['reinvoicing_mail_result'] = $result;
+    $confirmed = false;
+    try {
+        $result = formSendMailEntryUntracked($mailOrderIds,$mailnr,$pdf,$email,$language,$form,$subject,$text,$attachments,$classicSender);
+        $confirmed = $result['error'] === '' && is_string($result['result'])
+            && ($result['result'] === 'OK' || strpos($result['result'], 'Mail sent to ') === 0);
+        if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $id) {
+            $GLOBALS['reinvoicing_mail_result'] = $result;
+        }
+        return $result;
+    } finally {
+        reinvoicing_manual_complete($id, $confirmed, 'sent', 'email');
     }
-    return $result;
 }

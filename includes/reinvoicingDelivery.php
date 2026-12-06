@@ -1,9 +1,27 @@
 <?php
-// includes/reinvoicingDelivery.php — ver 5.1.1 — 2026.12.05
+// includes/reinvoicingDelivery.php — ver 5.1.1 — 2026.12.06
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Deliver recurring invoices through ordinary PDF mail, Stripe links, EasyUBL, OIOUBL or the existing PBS batch.
+// 20261206 CDX/ASR Preflight receiver identifiers and require a public URL for unattended EasyUBL company updates.
 
 require_once __DIR__ . '/reinvoicingGuard.php';
+
+/** @return string Public callback URL, independent of the worker's synthetic request path. */
+function reinvoicing_easyubl_webhook(): string
+{
+    $row = db_fetch_array(db_select("SELECT var_value FROM settings WHERE var_grp='easyUBL' AND var_name='public_base_url'", __FILE__));
+    $base = trim((string)($row['var_value'] ?? ''));
+    if ($base === '') {
+        $row = db_fetch_array(db_select("SELECT var_value FROM settings WHERE var_grp='stripe' AND var_name='public_base_url'", __FILE__));
+        $base = trim((string)($row['var_value'] ?? ''));
+    }
+    $url = parse_url($base);
+    if (!filter_var($base, FILTER_VALIDATE_URL) || !$url || ($url['scheme'] ?? '') !== 'https' || empty($url['host'])
+        || isset($url['user']) || isset($url['pass']) || isset($url['query']) || isset($url['fragment'])) {
+        throw new RuntimeException('Angiv installationens offentlige HTTPS-adresse i easyUBL.public_base_url før automatisk virksomhedsopdatering.');
+    }
+    return rtrim($base, '/') . '/debitor/easyUBL.php';
+}
 
 /** @return string Existing delivery choice; old PBS variants share the same batch implementation. */
 function reinvoicing_channel(array $order): string
@@ -34,7 +52,25 @@ function reinvoicing_delivery_reason(array $order): string
             return 'Opsæt Digitalt/NemHandel under Integrationer før automatisk afsendelse.';
         }
         $company = db_fetch_array(db_select("SELECT var_value FROM settings WHERE var_grp='easyUBL' AND var_name='companyID'",__FILE__));
-        return empty($company['var_value']) ? 'Aktivér virksomheden hos Digitalt/NemHandel før automatisk afsendelse.' : '';
+        if (empty($company['var_value'])) {
+            return 'Aktivér virksomheden hos Digitalt/NemHandel før automatisk afsendelse.';
+        }
+        $customerId = (int)($order['konto_id'] ?? 0);
+        $customer = db_fetch_array(db_select("SELECT ean,cvrnr FROM adresser WHERE id=$customerId", __FILE__)) ?: array();
+        if (trim((string)($order['ean'] ?? $customer['ean'] ?? '')) === ''
+            && trim((string)($order['cvrnr'] ?? '')) === '' && trim((string)($customer['ean'] ?? '')) === ''
+            && trim((string)($customer['cvrnr'] ?? '')) === '') {
+            return 'Kunden mangler både CVR-nummer og EAN/GLN-nummer.';
+        }
+        $updated = db_fetch_array(db_select("SELECT var_value FROM settings WHERE var_grp='easyUBL' AND var_name='updatedCompany'", __FILE__));
+        if (!$updated) {
+            try {
+                reinvoicing_easyubl_webhook();
+            } catch (RuntimeException $error) {
+                return $error->getMessage();
+            }
+        }
+        return '';
     }
     if ($channel === 'oioubl') {
         $row = db_fetch_array(db_select("SELECT box8 FROM grupper WHERE art='DIV' AND kodenr='2'",__FILE__));
