@@ -8,6 +8,7 @@
 // History:
 // 20261206 CL/LH SD-769: created.
 // 20261206 CL/LH SD-769 review: the command itself, a refused activation, the baseline queued again by hand, the early drain end.
+// 20261206 CL/LH SD-769 review (Sol): storefront before activation, a stale stamp, closing again, a held slot lock, no_legacy, K60 per row.
 
 use PHPUnit\Framework\TestCase;
 
@@ -87,6 +88,7 @@ final class GoLiveSyncTest extends TestCase
         $this->assertSame(['capture' => 'f', 'jobs' => 0], $r['snap']['no_link']);
         $this->assertMatchesRegularExpression('/1 webshop items have no complete link in hml .*: \d+\./', $runs['no_link']['message']);
 
+        $this->assertSame(['confirm', 'storefront_closed'], $at('storefront'), 'the storefront closes before anything is written to Shopify');
         $this->assertSame(['wait', 'activate'], $at('activate_queued'));
         $this->assertSame(['would', 'activate'], [$runs['activate_queued']['dry']['status'], $runs['activate_queued']['dry']['step']], 'the dry run says what it would queue');
         $this->assertSame('queued', $r['snap']['activate_job']['state']);
@@ -98,7 +100,6 @@ final class GoLiveSyncTest extends TestCase
         $this->assertSame(['stop', 'activate'], $at('activate_dry_last'), "a dry run's info row is not a clean activation");
         $this->assertStringContainsString('a dry run ran after the last activation', $runs['activate_dry_last']['message']);
 
-        $this->assertSame(['confirm', 'storefront_closed'], $at('storefront'), 'the activation done, it waits for DTAILS');
         $this->assertSame(['confirm', 'display_cleanup'], $at('display'));
         $this->assertSame(['would', 'capture'], [$runs['display']['dry']['status'], $runs['display']['dry']['step']]);
         $this->assertSame(['capture' => 't'], $r['snap']['display'], 'capture is armed before the display cleanup and the baseline');
@@ -109,6 +110,8 @@ final class GoLiveSyncTest extends TestCase
         $this->assertStringContainsString('did not stamp: The stock baseline is not complete', $runs['baseline_unstamped']['message']);
         $this->assertSame(['publish' => 'f', 'prices' => 'f', 'baseline_jobs' => 1], $r['snap']['baseline_unstamped'], 'publishing stays blocked; nothing is queued again by itself');
         $this->assertSame(['wait', 'baseline'], $at('baseline_requeued'), 'the baseline the operator queued again is waited for');
+        $this->assertSame(['stop', 'baseline'], $at('baseline_stale'), 'a stamp from before the display cleanup is refused');
+        $this->assertStringContainsString('older than the display cleanup', $runs['baseline_stale']['message']);
 
         $this->assertSame(['wait', 'prices'], $at('prices_queued'));
         $this->assertSame('t', $r['snap']['prices_queued']['prices']);
@@ -126,7 +129,9 @@ final class GoLiveSyncTest extends TestCase
         $this->assertSame(strtotime('2026-12-06T10:00:00Z') + 1800, (int)$legacy['drain_until']);
         $this->assertFalse($r['snap']['drain_open']['intake']);
         $this->assertFalse($r['snap']['drain_open']['outbound']);
-        $this->assertSame(['drain', 'closed'], [$r['snap']['drain_open']['admit_501'], $r['snap']['drain_open']['admit_503']], 'only manifest orders are still admitted');
+        $this->assertSame(['wait', 'drain'], $at('reclose'));
+        $this->assertSame($legacy['drain_until'], $r['snap']['reclose']['drain_until'], 'closing again after a crash keeps the first window');
+        $this->assertNull($r['snap']['reclose']['closed_at']);
 
         $this->assertSame(['wait', 'drain'], $at('drain_one_left'));
         $this->assertStringContainsString('1 of 2 manifest orders are not posted yet (502)', $runs['drain_one_left']['message'], "an unposted order and another afd's order don't count");
@@ -143,8 +148,8 @@ final class GoLiveSyncTest extends TestCase
         $this->assertSame(['done', true], [$r['again']['status'], $r['again']['unchanged']], 'a run after go-live changes nothing');
         $steps = $r['evidence']['steps'];
         $this->assertSame('done', $r['evidence']['status']);
-        $this->assertSame('2026-12-06 11:00:00', $steps['baseline']['stock_baseline_at'], 'K06: the checklist has the baseline');
-        $this->assertSame(strtotime('2026-12-06T10:00:00Z'), strtotime($steps['legacy_close']['closed_at']), 'and the time the old integration closed');
+        $this->assertSame('2026-12-06 12:00:00', $steps['baseline']['stock_baseline_at'], 'K06: the checklist has the baseline');
+        $this->assertSame(strtotime('2026-12-06T10:00:00Z') + 1800, strtotime($steps['legacy_close']['drain_until']), 'and the window of the old integration closing');
         $this->assertSame(['502'], $steps['drain']['reconciled']);
         $this->assertSame(array_keys($steps), array_keys($r['state']['steps']));
     }
@@ -164,7 +169,7 @@ final class GoLiveSyncTest extends TestCase
         $manual = array_column($r['manual_only']['checks'], 'status', 'id');
         $this->assertSame('MANUAL', $r['manual_only']['status'], 'MANUAL never counts as passed');
         $this->assertNotContains('FAIL', $manual);
-        $this->assertSame(['support_email', 'overview_email', 'shipping', 'payments', 'tracking', 'dtails_hold', 'protected_customer_data', 'lager_gate'],
+        $this->assertSame(['support_email', 'overview_email', 'shipping', 'payments', 'brands', 'tracking', 'dtails_hold', 'protected_customer_data', 'lager_gate'],
             array_keys(array_filter($manual, fn($s) => $s === 'MANUAL')),
             'map completeness and tracking in a non-primary shop are questions; the lager gate is MANUAL while the shop still on the old integration has no legacy draws to read');
         $hold = array_values(array_filter($r['manual_only']['checks'], fn($c) => $c['id'] === 'dtails_hold'))[0]['detail'];
@@ -176,7 +181,7 @@ final class GoLiveSyncTest extends TestCase
         $this->assertStringContainsString('all three shops must cut over on the same day', $gate['detail']);
         $this->assertSame(['confirm', 'readiness'], [$r['golive']['status'], $r['golive']['step']]);
         $this->assertStringContainsString('--confirm=same_day', $r['golive']['message']);
-        $this->assertSame(['done', ['support_email', 'overview_email', 'shipping', 'payments', 'tracking', 'dtails_hold', 'protected_customer_data']],
+        $this->assertSame(['done', ['support_email', 'overview_email', 'shipping', 'payments', 'brands', 'tracking', 'dtails_hold', 'protected_customer_data']],
             [$r['same_day']['readiness'], $r['same_day']['answered']]);
     }
 
@@ -219,9 +224,14 @@ final class GoLiveSyncTest extends TestCase
     public function testADrainDoneInsideItsWindowEndsTheWindow(): void
     {
         $r = $this->runMode('drainearly');
+        $this->assertSame(['stop', 'drain'], [$r['busy']['status'], $r['busy']['step']], 'a legacy request still holding the slot keeps Shopify orders off');
+        $this->assertStringContainsString('admitted requests still running', $r['busy']['message']);
         $this->assertSame('done', $r['drain']['status']);
         $this->assertSame((string)$r['now'], $r['drain_until'], 'the window ends when the drain is done');
-        $this->assertSame('closed', $r['admit'], 'the old intake admits no manifest order after that');
+        $this->assertSame(['closed', 'closed'], [$r['admit'], $r['admit_other']], 'the old intake admits no manifest order after that');
+        $this->assertSame(['confirm', 'manifest'], [$r['ask']['status'], $r['ask']['step']], 'a shop without a legacy slot is never assumed to have none');
+        $this->assertStringContainsString('--confirm=no_legacy', $r['ask']['message']);
+        $this->assertSame('done', $r['told']['manifest']);
     }
 
     public function testTheVirtualLagerPassesOnlyWhenEveryRowIsZero(): void
@@ -229,10 +239,10 @@ final class GoLiveSyncTest extends TestCase
         $r = $this->runMode('virtual');
         $s = $r['steps'];
         $this->assertSame([false, null, ['settings shopify/virtual_lager is not set']], [$s['unset']['passed'], $s['unset']['lager'], $s['unset']['problems']]);
-        $this->assertSame([true, 9, [], []], [$s['zero']['passed'], $s['zero']['lager'], $s['zero']['problems'], $s['zero']['rows']], 'rows that sum to zero pass');
-        $this->assertFalse($s['stock']['passed']);
-        $this->assertSame([['vare_id' => $r['vare'], 'variant_id' => 0, 'varenr' => 'SD769-V', 'beholdning' => '3.000']], $s['stock']['rows']);
-        $this->assertSame(['1 stock rows at lager 9 are not zero'], $s['stock']['problems']);
+        $this->assertSame([true, 9, [], []], [$s['zero']['passed'], $s['zero']['lager'], $s['zero']['problems'], $s['zero']['rows']], 'a row at zero passes');
+        $this->assertFalse($s['stock']['passed'], 'a +2 and a -2 are two rows to clear, not a zero');
+        $this->assertSame([[$r['vare'], 'SD769-V', '2.000'], [$r['vare'], 'SD769-V', '-2.000']], array_map(fn($x) => [$x['vare_id'], $x['varenr'], $x['beholdning']], $s['stock']['rows']));
+        $this->assertSame(['2 stock rows at lager 9 are not zero'], $s['stock']['problems']);
         $this->assertFalse($s['mapped']['passed']);
         $this->assertSame(['lager 9 has the role saelgbar, not ingen', 'lager 9 has a location in shop hml'], $s['mapped']['problems']);
     }

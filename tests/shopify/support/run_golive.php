@@ -9,12 +9,14 @@
 //              change nothing
 //   readiness  a bare shop, then a configured one while another shop's legacy draws use an unmapped lager
 //   virtual    the virtual lager unset, clean, with stock left, and mapped
-//   drainearly a drain finished inside its 30 minutes ends the window
+//   drainearly a drain waits for a legacy request that holds the slot, then ends its window early; a shop
+//              without a legacy slot waits for --confirm=no_legacy
 // Prints JSON on stdout.
 //
 // History:
 // 20261206 CL/LH SD-769: created.
 // 20261206 CL/LH SD-769 review: mode drainearly; a refused activation and the baseline queued again by hand.
+// 20261206 CL/LH SD-769 review (Sol): a stale stamp, closing again, a credit note, a held slot lock, no_legacy, K60 per row.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_golive.php <resume|readiness|virtual> <test_db>\n");
@@ -153,7 +155,8 @@ try {
             $go('no_link', 'readiness');
             $snap['no_link'] = ['capture' => $shop()['stock_capture_enabled'], 'jobs' => count(shopify_db_rows('SELECT id FROM shopify_jobs'))];
             shopify_db_rows("INSERT INTO shopify_product_links (shop_id, vare_id, product_gid, variant_gid, inventory_item_gid) VALUES ($1, $2, 'gid://shopify/Product/1', 'gid://shopify/ProductVariant/1', 'gid://shopify/InventoryItem/1')", [$shopId, $vareId]);
-            $go('activate_queued');
+            $go('storefront');
+            $go('activate_queued', 'storefront_closed');
             $snap['activate_job'] = $job('stock.activate');
             $go('activate_waits');
             $snap['activate_jobs'] = count(shopify_db_rows("SELECT id FROM shopify_jobs WHERE type = 'stock.activate'"));
@@ -173,8 +176,7 @@ try {
             $go('activate_dry_last');
             shopify_stock_start_activate([], $shopId, false);
             $finish('stock.activate');
-            $go('storefront');
-            $go('display', 'storefront_closed');
+            $go('display');
             $snap['display'] = ['capture' => $shop()['stock_capture_enabled']];
             $go('baseline_queued', 'display_cleanup');
             $snap['baseline_job'] = $job('stock.baseline');
@@ -187,10 +189,13 @@ try {
             shopify_stock_start_baseline([], $shopId);
             $go('baseline_requeued');
             $finish('stock.baseline');
+            // a stamp from a rehearsal before the display cleanup is refused
             shopify_db_transaction(function () use ($shopId): void {
-                shopify_save_shop(['shop_key' => 'hml', 'stock_baseline_at' => '2026-12-06 11:00:00']);
+                shopify_save_shop(['shop_key' => 'hml', 'stock_baseline_at' => '2026-12-01 09:00:00']);
                 shopify_error_resolve_key($shopId, 'stock', 'baseline');
             });
+            $go('baseline_stale');
+            shopify_db_transaction(fn() => shopify_save_shop(['shop_key' => 'hml', 'stock_baseline_at' => '2026-12-06 12:00:00']));
             shopify_db_rows("INSERT INTO shopify_price_state (shop_id, vare_id, variant_id, price, acknowledged_at) VALUES ($1, $2, 0, 1, now())", [$shopId, $vareId]);
             $go('prices_queued');
             $snap['prices_queued'] = ['prices' => $shop()['prices_enabled'], 'publish' => $shop()['stock_publish_enabled'], 'price_state' => count(shopify_db_rows('SELECT 1 FROM shopify_price_state')),
@@ -199,12 +204,20 @@ try {
             $go('manifest');
             $snap['manifest'] = ['publish' => $shop()['stock_publish_enabled'], 'legacy' => shopify_legacy_settings(5)];
             $go('drain_open', 'manifest', ['manifest' => '501, 502']);
-            $snap['drain_open'] = ['legacy' => shopify_legacy_settings(5), 'intake' => shopify_legacy_enabled([], 5, 'intake'), 'outbound' => shopify_legacy_enabled([], 5, 'outbound'),
-                'admit_501' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 60], 5, 4, 'test', '501')['reason'],
-                'admit_503' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 60], 5, 4, 'test', '503')['reason']];
+            // admission takes the slot's shared lock for the rest of a request, so it is checked in drainearly
+            $snap['drain_open'] = ['legacy' => shopify_legacy_settings(5), 'intake' => shopify_legacy_enabled([], 5, 'intake'), 'outbound' => shopify_legacy_enabled([], 5, 'outbound')];
+            // a closing re-run (as after a crash before the step was recorded) keeps the window
+            $st = shopify_queue_state_get('golive:hml');
+            $close = $st['steps']['legacy_close'];
+            unset($st['steps']['legacy_close'], $st['steps']['drain']);
+            shopify_queue_state_set('golive:hml', $st);
+            $now += 120;
+            $go('reclose');
+            $snap['reclose'] = ['drain_until' => shopify_legacy_settings(5)['drain_until'], 'closed_at' => shopify_queue_state_get('golive:hml')['steps']['legacy_close']['closed_at']];
             $order(4, 3, 501);
             $order(4, 1, 502); // imported, not posted yet
             $order(1, 3, 502); // another afd's order with the same number does not count
+            shopify_db_rows("UPDATE ordrer SET art = 'DK' WHERE id = $1", [$order(4, 3, 502)]); // nor a posted credit note
             $go('drain_one_left');
             $now += 1801;
             $go('drain_passed');
@@ -247,9 +260,9 @@ try {
             });
             $vare = (int)shopify_db_rows("INSERT INTO varer (varenr, beskrivelse, salgspris, gruppe, lukket) VALUES ('SD769-V', 'Virtual', 1, 1, '') RETURNING id")[0]['id'];
             shopify_db_rows('DELETE FROM lagerstatus WHERE lager = 9');
-            shopify_db_rows('INSERT INTO lagerstatus (vare_id, lager, beholdning, variant_id) VALUES ($1, 9, 2, 0), ($1, 9, -2, 0)', [$vare]);
+            shopify_db_rows('INSERT INTO lagerstatus (vare_id, lager, beholdning, variant_id) VALUES ($1, 9, 0, 0)', [$vare]);
             $steps['zero'] = shopify_virtual_lager_status([]);
-            shopify_db_rows('INSERT INTO lagerstatus (vare_id, lager, beholdning, variant_id) VALUES ($1, 9, 3, 0)', [$vare]);
+            shopify_db_rows('INSERT INTO lagerstatus (vare_id, lager, beholdning, variant_id) VALUES ($1, 9, 2, 0), ($1, 9, -2, 0)', [$vare]);
             $steps['stock'] = shopify_virtual_lager_status([]);
             shopify_db_rows('DELETE FROM lagerstatus WHERE lager = 9');
             $shopId = (int)shopify_db_transaction(fn() => shopify_save_shop(['shop_key' => 'hml', 'domain' => 'hml-virtual.myshopify.com', 'afd' => 4]));
@@ -270,9 +283,26 @@ try {
                 }
             });
             $order(4, 3, 601);
-            $r = shopify_golive(['db' => $testDb, 'now' => $now + 600, 'heartbeat_file' => $heartbeat, 'lock_wait' => 1.0], 'hml', []);
-            out(['drain' => $r['steps']['drain'], 'drain_until' => shopify_legacy_settings(5)['drain_until'], 'now' => $now + 600,
-                'admit' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 700], 5, 4, 'test', '601')['reason']]);
+            $ctx = ['db' => $testDb, 'now' => $now + 600, 'heartbeat_file' => $heartbeat, 'lock_wait' => 1.0];
+            // a legacy request still holds the slot's shared lock: the drain waits for it
+            $held = fopen("$temp/.ht_shopify_legacy_5.lock", 'c');
+            flock($held, LOCK_SH);
+            $busy = shopify_golive($ctx, 'hml', []);
+            flock($held, LOCK_UN);
+            fclose($held);
+            $r = shopify_golive($ctx, 'hml', []);
+            $untilAfter = shopify_legacy_settings(5)['drain_until'];
+            // a shop without a legacy slot is never assumed to have none
+            $new = $configure('new', 'new-drain.myshopify.com', 9, null);
+            shopify_queue_state_set('golive:new', ['steps' => array_slice($recorded, 0, array_search('manifest', SHOPIFY_GOLIVE_STEPS, true))]);
+            $ask = shopify_golive($ctx, 'new', []);
+            $told = shopify_golive($ctx, 'new', ['confirm' => 'no_legacy']);
+            out(['busy' => ['status' => $busy['status'], 'step' => $busy['step'], 'message' => $busy['message']], 'drain' => $r['steps']['drain'],
+                'drain_until' => $untilAfter, 'now' => $now + 600,
+                'admit' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 700], 5, 4, 'test', '601')['reason'],
+                'admit_other' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 700], 5, 4, 'test', '602')['reason'],
+                'ask' => ['status' => $ask['status'], 'step' => $ask['step'], 'message' => $ask['message']],
+                'told' => ['status' => $told['status'], 'step' => $told['step'], 'manifest' => $told['steps']['manifest']['status']]]);
         default:
             fwrite(STDERR, "unknown mode $mode\n");
             exit(2);

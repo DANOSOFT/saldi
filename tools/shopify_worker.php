@@ -64,7 +64,7 @@
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
 // 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
 // 20261204 CL/LH SD-768: the monitor.counterpart and monitor.overview handlers; the command status shows the scan cursors and the last overview.
-// 20261206 CL/LH SD-769: the commands golive (the resumable go-live run of a shop) and virtual-lager (K60); golive boots with the fiscal year.
+// 20261206 CL/LH SD-769: the commands golive (the resumable go-live run of a shop) and virtual-lager (K60); golive boots with the fiscal year, and its dry run takes no lock.
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -569,7 +569,7 @@ function shopify_worker_cmd_status(array $opts): int {
 /**
  * Runs the go-live of --shop (shopify_golive()) as far as it can and prints the result as one JSON line:
  * the step it stopped at, why, and every step done so far with its time. Holds the worker lock, so no
- * pass runs meanwhile; the jobs it queues run on the next passes, and running it again goes on.
+ * pass runs meanwhile (a dry run takes no lock and writes nothing, not even --evidence); the jobs it queues run on the next passes, and running it again goes on.
  * Exits 0 when the shop is live or the run waits (for a job or a --confirm), 1 when a step stopped.
  *
  * @param array<string, string> $opts
@@ -584,11 +584,15 @@ function shopify_worker_cmd_golive(array $opts): int {
 		return 2;
 	}
 	require_once __DIR__ . '/../includes/shopify/services/goLive.php';
-	$lock = shopify_worker_lock_file($opts['db']);
+	$dryRun = ($opts['dry-run'] ?? '0') === '1';
+	// a dry run reads only, so it takes no lock and creates no lock file
+	$lock = $dryRun ? null : shopify_worker_lock_file($opts['db']);
 	if ($lock === false) {
 		return 3;
 	}
-	flock($lock, LOCK_EX);
+	if ($lock !== null) {
+		flock($lock, LOCK_EX);
+	}
 	try {
 		$args = array('dry_run' => ($opts['dry-run'] ?? '0') === '1', 'confirm' => (string)($opts['confirm'] ?? ''), 'evidence' => (string)($opts['evidence'] ?? ''));
 		if (array_key_exists('manifest', $opts)) {
@@ -598,8 +602,10 @@ function shopify_worker_cmd_golive(array $opts): int {
 		echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
 		return $result['status'] === 'stop' ? 1 : 0;
 	} finally {
-		flock($lock, LOCK_UN);
-		fclose($lock);
+		if ($lock !== null) {
+			flock($lock, LOCK_UN);
+			fclose($lock);
+		}
 	}
 }
 
