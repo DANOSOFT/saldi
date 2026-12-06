@@ -46,8 +46,50 @@ include("../includes/std_func.php");
 include_once __DIR__ . '/../includes/topline_settings.php';
 require_once __DIR__ . '/../includes/saft/financial/Form.php';
 require_once __DIR__ . '/../includes/stdFunc/countryCode.php';
-if (!isset($_SESSION['saft_financial_token'])) {
+if (!isset($_SESSION['saft_financial_token']) || ($_SESSION['saft_financial_tenant'] ?? null) !== (string) $db) {
 	$_SESSION['saft_financial_token'] = bin2hex(random_bytes(32));
+	$_SESSION['saft_financial_tenant'] = (string) $db;
+}
+
+// The Danish download has its own server-side model. Do not execute the legacy
+// account aggregation, public-file discovery or PostgreSQL-only report SQL here.
+$saftCompany = db_fetch_array(db_select("SELECT firmanavn, land FROM adresser WHERE art = 'S'", __FILE__ . ' ' . __LINE__));
+if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
+	require_once __DIR__ . '/../includes/saft/financial/Data.php';
+	$saftEscape = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+	$saftYear = filter_var($_GET['regnaar'] ?? $regnaar, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+	$saftSelection = null;
+	$saftError = '';
+	try {
+		if (!$saftYear) {
+			throw new InvalidArgumentException('Vælg et gyldigt regnskabsår.');
+		}
+		$saftFiscal = db_fetch_array(db_select("SELECT box1, box2, box3, box4 FROM grupper WHERE art = 'RA' AND kodenr = " . (int) $saftYear, __FILE__ . ' ' . __LINE__));
+		if (!$saftFiscal) {
+			throw new InvalidArgumentException('Regnskabsåret findes ikke.');
+		}
+		$saftSelection = SaftFinancialData::reportSelection($_GET, $saftFiscal, (int) $saftYear);
+	} catch (InvalidArgumentException $error) {
+		$saftError = $error->getMessage();
+	}
+	if ($menu === 'T') {
+		include_once __DIR__ . '/../includes/top_header.php';
+		include_once __DIR__ . '/../includes/top_menu.php';
+	}
+	print '<main style="padding:16px"><a href="rapport.php?rapportart=saft&amp;regnaar=' . (int) $saftYear . '">' . $saftEscape(findtekst('30|Tilbage', $sprog_id)) . '</a>';
+	print '<h1>SAF-T Financial 2.1</h1><p>' . $saftEscape($saftCompany['firmanavn'] ?? '') . '</p>';
+	if ($saftSelection !== null) {
+		print '<p>' . $saftEscape($saftSelection['start']) . ' – ' . $saftEscape($saftSelection['end']) . '</p>';
+		print saftFinancialForm($saftSelection, $_SESSION['saft_financial_token'], [
+			'description' => findtekst('common.saft_financial_description', $sprog_id),
+			'version' => findtekst('common.saft_standard_version', $sprog_id),
+			'download' => findtekst('common.saft_financial_download', $sprog_id),
+		]);
+	} else {
+		print '<p role="alert">' . $saftEscape($saftError) . '</p>';
+	}
+	print '</main></body></html>';
+	exit;
 }
 
 global $db;

@@ -4,6 +4,11 @@
 
 require_once __DIR__ . '/Inventory.php';
 
+/** A lightweight writer position; it never retains child nodes or accounting data. */
+final class SaftFinancialXmlElement
+{
+}
+
 /**
  * Writes the financial export from server-owned, normalized accounting data.
  * Amounts are integer øre; no browser-supplied accounting values are accepted.
@@ -11,7 +16,9 @@ require_once __DIR__ . '/Inventory.php';
 final class SaftFinancialXml
 {
     public const NS = 'urn:StandardAuditFile-Taxation-Financial:DK';
-    private DOMDocument $document;
+    private XMLWriter $writer;
+    /** @var list<SaftFinancialXmlElement> Open XML elements, bounded by schema depth. */
+    private array $stack = [];
 
     /**
      * @param array<string,mixed> $data Normalized header, accounts, parties, taxes and journals.
@@ -19,10 +26,52 @@ final class SaftFinancialXml
      */
     public function build(array $data): DOMDocument
     {
-        $this->document = new DOMDocument('1.0', 'UTF-8');
-        $this->document->formatOutput = true;
-        $root = $this->document->createElementNS(self::NS, 'AuditFile');
-        $this->document->appendChild($root);
+        $path = $this->writeFile($data);
+        try {
+            $document = new DOMDocument('1.0', 'UTF-8');
+            if (!$document->load($path, LIBXML_NONET)) {
+                throw new RuntimeException('SAF-T kunne ikke læse XML-dokumentet.');
+            }
+            return $document;
+        } finally {
+            unlink($path);
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $data Normalized export.
+     * @return string Private, validated temporary file. The caller must unlink it in finally.
+     */
+    public function writeFile(array $data): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'saldi-saft-');
+        if ($path === false) {
+            throw new RuntimeException('SAF-T kunne ikke oprette en midlertidig fil.');
+        }
+        try {
+            $this->writer = new XMLWriter();
+            $this->stack = [];
+            if (!$this->writer->openUri($path)) {
+                throw new RuntimeException('SAF-T kunne ikke skrive den midlertidige fil.');
+            }
+            $this->write($data);
+            unset($this->writer);
+            self::validateFile($path);
+            return $path;
+        } catch (Throwable $error) {
+            unset($this->writer);
+            unlink($path);
+            throw $error;
+        }
+    }
+
+    /** @param array<string,mixed> $data @return void Write directly to disk, without a DOM tree or full XML string. */
+    private function write(array $data): void
+    {
+        $this->writer->startDocument('1.0', 'UTF-8');
+        $this->writer->startElementNS(null, 'AuditFile', self::NS);
+        $root = new SaftFinancialXmlElement();
+        $this->stack[] = $root;
         $header = $this->node($root, 'Header');
         $this->fields($header, [
             'AuditFileVersion' => '2.1', 'AuditFileCountry' => 'DK',
@@ -30,7 +79,7 @@ final class SaftFinancialXml
             'SoftwareID' => 'SALDI', 'SoftwareVersion' => $data['version'],
         ]);
         $this->company($this->node($header, 'Company'), $data['company'], true);
-        $this->node($header, 'DefaultCurrencyCode', 'DKK');
+        $this->node($header, 'DefaultCurrencyCode', $data['currency']);
         $this->fields($this->node($header, 'SelectionCriteria'), [
             'SelectionStartDate' => $data['start'], 'SelectionEndDate' => $data['end'],
         ]);
@@ -99,6 +148,12 @@ final class SaftFinancialXml
                     'AnalysisType' => $analysis['type'], 'AnalysisTypeDescription' => $analysis['typeDescription'],
                     'AnalysisID' => $analysis['id'], 'AnalysisIDDescription' => $analysis['description'],
                 ]);
+            }
+        }
+        if ($data['stockMovements']) {
+            $table = $this->node($master, 'MovementTypeTable');
+            foreach (['Receipt' => 'Lagertilgang', 'Issue' => 'Lagerafgang'] as $type => $description) {
+                $this->fields($this->node($table, 'MovementTypeTableEntry'), ['MovementType' => $type, 'Description' => $description]);
             }
         }
         if ($data['products']) {
@@ -191,20 +246,22 @@ final class SaftFinancialXml
                 $this->transaction($node, $transaction);
             }
         }
-        // All elements share the root's default namespace. Resolve it in one parse
-        // instead of libxml reconciling namespaces for every appended element, which
-        // becomes quadratic on large ledgers. No external entities are loaded.
-        $serialized = $this->document->saveXML();
-        $this->document = new DOMDocument('1.0', 'UTF-8');
-        if (!$this->document->loadXML($serialized, LIBXML_NONET)) {
-            throw new RuntimeException('SAF-T kunne ikke danne XML-dokumentet.');
+        if (!empty($data['invoices']['sales']) || !empty($data['invoices']['purchases']) || $data['payments'] || $data['stockMovements']) {
+            $source = $this->node($root, 'SourceDocuments');
+            $this->invoices($source, $data);
+            $this->payments($source, $data);
+            $this->stockMovements($source, $data);
         }
-        self::validate($this->document);
-        return $this->document;
+        while ($this->stack) {
+            $this->writer->endElement();
+            array_pop($this->stack);
+        }
+        $this->writer->endDocument();
+        $this->writer->flush();
     }
 
     /** @param array<string,mixed> $transaction @return void */
-    private function transaction(DOMElement $journal, array $transaction): void
+    private function transaction(SaftFinancialXmlElement $journal, array $transaction): void
     {
         $node = $this->node($journal, 'Transaction');
         $this->fields($node, [
@@ -245,8 +302,158 @@ final class SaftFinancialXml
         }
     }
 
+    /** @param array<string,mixed> $data @return void */
+    private function invoices(SaftFinancialXmlElement $source, array $data): void
+    {
+        foreach (['sales' => 'SalesInvoices', 'purchases' => 'PurchaseInvoices'] as $key => $name) {
+            $invoices = $data['invoices'][$key];
+            if (!$invoices) {
+                continue;
+            }
+            $totals = ['D' => 0, 'C' => 0];
+            foreach ($invoices as $invoice) {
+                foreach ($invoice['lines'] as $line) {
+                    $totals[$line['side']] += $line['amount'];
+                }
+            }
+            $collection = $this->node($source, $name);
+            $this->fields($collection, ['NumberOfEntries' => count($invoices), 'TotalDebit' => self::money($totals['D']), 'TotalCredit' => self::money($totals['C'])]);
+            foreach ($invoices as $invoice) {
+                $partyType = $invoice['sale'] ? 'Customer' : 'Supplier';
+                if (!isset($data[$invoice['sale'] ? 'customers' : 'suppliers'][$invoice['party']])) {
+                    throw new RuntimeException('Faktura ' . $invoice['id'] . ' henviser til manglende debitor/kreditor.');
+                }
+                $node = $this->node($collection, 'Invoice');
+                $this->node($node, 'InvoiceNo', $invoice['number']);
+                $party = $this->node($node, $partyType . 'Info');
+                $this->node($party, $partyType . 'ID', $invoice['party']);
+                $address = $this->node($party, 'BillingAddress');
+                $this->node($address, 'StreetName', $invoice['address']['street']);
+                $this->optional($address, 'AdditionalAddressDetail', $invoice['address']['detail']);
+                $this->fields($address, ['City' => $invoice['address']['city'], 'PostalCode' => $invoice['address']['postal'], 'Country' => $invoice['address']['country']]);
+                $this->optional($node, 'AccountID', $invoice['account']);
+                $this->fields($node, ['Period' => (int) substr($invoice['date'], 5, 2), 'PeriodYear' => substr($invoice['date'], 0, 4), 'InvoiceDate' => $invoice['date'], 'InvoiceType' => $invoice['type']]);
+                if ($invoice['shipping']) {
+                    $shipping = $this->node($node, 'ShipTo');
+                    $this->optional($shipping, 'DeliveryDate', $invoice['shipping']['date']);
+                    $shippingAddress = $this->node($shipping, 'Address');
+                    foreach (['street' => 'StreetName', 'detail' => 'AdditionalAddressDetail', 'city' => 'City', 'postal' => 'PostalCode', 'country' => 'Country'] as $field => $element) {
+                        $this->optional($shippingAddress, $element, $invoice['shipping'][$field]);
+                    }
+                }
+                $this->optional($node, 'PaymentTerms', $invoice['terms']);
+                $this->optional($node, 'SourceID', $invoice['source']);
+                $this->fields($node, ['GLPostingDate' => $invoice['postingDate'], 'SystemID' => $invoice['id'], 'TransactionID' => $invoice['transaction']]);
+                foreach ($invoice['lines'] as $line) {
+                    if (!isset($data['accounts'][$line['account']]) || ($line['product'] !== '' && !isset($data['products'][$line['product']]))) {
+                        throw new RuntimeException('Fakturalinje ' . $line['id'] . ' henviser til manglende konto/vare.');
+                    }
+                    $child = $this->node($node, 'Line');
+                    $this->fields($child, ['LineNumber' => $line['id'], 'AccountID' => $line['account']]);
+                    if ($line['orderNumber'] !== '' || $line['orderDate'] !== '') {
+                        $reference = $this->node($child, 'OrderReferences');
+                        $this->optional($reference, 'OriginatingON', $line['orderNumber']);
+                        $this->optional($reference, 'OrderDate', $line['orderDate']);
+                    }
+                    $this->node($child, 'GoodsServicesID', $line['kind']);
+                    $this->optional($child, 'ProductCode', $line['product']);
+                    if ($line['product'] !== '') {
+                        $this->node($child, 'ProductDescription', $line['description']);
+                    }
+                    $this->node($child, 'Quantity', $line['quantity']);
+                    $this->optional($child, 'InvoiceUOM', $line['unit']);
+                    $this->node($child, 'UnitPrice', self::money($line['price']));
+                    if ($line['creditReference'] !== '') {
+                        $this->node($this->node($this->node($child, 'References'), 'CreditNote'), 'Reference', $line['creditReference']);
+                    }
+                    $this->node($child, 'Description', $line['description']);
+                    $this->amount($child, 'InvoiceLineAmount', $line['amount'], $invoice, $line['currencyAmount']);
+                    $this->node($child, 'DebitCreditIndicator', $line['side']);
+                    $this->invoiceTax($child, 'TaxInformation', $line['tax'], $invoice, $data['taxes']);
+                }
+                $totalsNode = $this->node($node, 'DocumentTotals');
+                foreach ($invoice['taxTotals'] as $tax) {
+                    $this->invoiceTax($totalsNode, 'TaxInformationTotals', $tax, $invoice, $data['taxes']);
+                }
+                $this->fields($totalsNode, ['NetTotal' => self::money(abs($invoice['net'])), 'GrossTotal' => self::money(abs($invoice['gross']))]);
+            }
+        }
+    }
+
+    /** @param array<string,mixed> $tax @param array<string,mixed> $invoice @param array<string,array> $taxes @return void */
+    private function invoiceTax(SaftFinancialXmlElement $parent, string $name, array $tax, array $invoice, array $taxes): void
+    {
+        if (!isset($taxes[$tax['id']])) {
+            throw new RuntimeException('Faktura ' . $invoice['id'] . ' henviser til manglende momskode.');
+        }
+        $node = $this->node($parent, $name);
+        $this->fields($node, ['TaxType' => 'VAT', 'TaxCode' => $tax['id'], 'Country' => $tax['country'], 'TaxPercentage' => $tax['rate']]);
+        $this->amount($node, 'TaxAmount', $tax['amount'], $invoice, $tax['currencyAmount']);
+    }
+
+    /** @param array<string,mixed> $data @return void */
+    private function stockMovements(SaftFinancialXmlElement $source, array $data): void
+    {
+        if (!$data['stockMovements']) {
+            return;
+        }
+        $received = $issued = 0;
+        foreach ($data['stockMovements'] as $movement) {
+            if ($movement['type'] === 'Receipt') {
+                $received += $movement['quantity'];
+            } else {
+                $issued += $movement['quantity'];
+            }
+        }
+        $collection = $this->node($source, 'MovementOfGoods');
+        $this->fields($collection, ['NumberOfMovementLines' => count($data['stockMovements']), 'TotalQuantityReceived' => SaftFinancialInventory::quantity($received), 'TotalQuantityIssued' => SaftFinancialInventory::quantity($issued)]);
+        foreach ($data['stockMovements'] as $movement) {
+            if (!isset($data['stock'][$movement['stock']]) || !isset($data['products'][$movement['product']])) {
+                throw new RuntimeException('Lagerbevægelse ' . $movement['id'] . ' henviser til manglende vare/lagerkonto.');
+            }
+            $node = $this->node($collection, 'StockMovement');
+            $this->fields($node, ['MovementReference' => $movement['id'], 'MovementDate' => $movement['date'], 'MovementType' => $movement['type'], 'SystemID' => $movement['id']]);
+            $line = $this->node($node, 'Line');
+            $this->fields($line, ['LineNumber' => $movement['id'], 'ProductCode' => $movement['product'], 'StockAccountNo' => $movement['stock'], 'Quantity' => SaftFinancialInventory::quantity($movement['quantity'])]);
+            $this->optional($line, 'UnitOfMeasure', $movement['unit']);
+            $this->node($line, 'MovementSubType', $movement['subtype']);
+        }
+    }
+
+    /** @param array<string,mixed> $data @return void */
+    private function payments(SaftFinancialXmlElement $source, array $data): void
+    {
+        if (!$data['payments']) {
+            return;
+        }
+        $totals = ['D' => 0, 'C' => 0];
+        foreach ($data['payments'] as $payment) {
+            foreach ($payment['lines'] as $line) {
+                $totals[$line['side']] += $line['amount'];
+            }
+        }
+        $collection = $this->node($source, 'Payments');
+        $this->fields($collection, ['NumberOfEntries' => count($data['payments']), 'TotalDebit' => self::money($totals['D']), 'TotalCredit' => self::money($totals['C'])]);
+        foreach ($data['payments'] as $payment) {
+            if ($payment['customer'] !== '' && !isset($data['customers'][$payment['customer']])) {
+                throw new RuntimeException('POS-betaling ' . $payment['id'] . ' henviser til manglende debitor.');
+            }
+            $node = $this->node($collection, 'Payment');
+            $this->fields($node, ['PaymentRefNo' => $payment['id'], 'Period' => (int) substr($payment['date'], 5, 2), 'PeriodYear' => substr($payment['date'], 0, 4), 'TransactionDate' => $payment['date'], 'PaymentMethod' => 'POS', 'Description' => 'POS-kvittering ' . $payment['document'], 'SystemID' => $payment['id']]);
+            $this->optional($node, 'SourceID', $payment['source']);
+            foreach ($payment['lines'] as $line) {
+                $child = $this->node($node, 'Line');
+                $this->node($child, 'LineNumber', $line['id']);
+                $this->optional($child, 'SourceDocumentID', $payment['document']);
+                $this->optional($child, 'CustomerID', $payment['customer']);
+                $this->fields($child, ['Description' => $line['description'], 'DebitCreditIndicator' => $line['side'] === 'D' ? 'Debit' : 'Credit']);
+                $this->amount($child, 'PaymentLineAmount', $line['amount'], $line, $line['currencyAmount']);
+            }
+        }
+    }
+
     /** @param array<string,mixed> $company @return void */
-    private function company(DOMElement $node, array $company, bool $header): void
+    private function company(SaftFinancialXmlElement $node, array $company, bool $header): void
     {
         if ($company['registration'] !== '') {
             $this->node($node, $company['country'] === 'DK' && preg_match('/^[0-9]{8}$/D', $company['registration']) ? 'CVR' : 'RegistrationNumber', $company['registration']);
@@ -284,13 +491,13 @@ final class SaftFinancialXml
     }
 
     /** @return void */
-    private function balance(DOMElement $node, string $prefix, int $amount): void
+    private function balance(SaftFinancialXmlElement $node, string $prefix, int $amount): void
     {
         $this->node($node, $prefix . ($amount < 0 ? 'CreditBalance' : 'DebitBalance'), self::money(abs($amount)));
     }
 
     /** @param array{currency:string,rate:float} $currency @return void */
-    private function amount(DOMElement $parent, string $name, int $amount, array $currency): void
+    private function amount(SaftFinancialXmlElement $parent, string $name, int $amount, array $currency, ?int $currencyAmount = null): void
     {
         if ($currency['rate'] <= 0) {
             throw new RuntimeException('Valutakursen skal være positiv.');
@@ -298,13 +505,13 @@ final class SaftFinancialXml
         $node = $this->node($parent, $name);
         $this->fields($node, [
             'Amount' => self::money($amount), 'CurrencyCode' => $currency['currency'],
-            'CurrencyAmount' => self::money((int) round($amount / $currency['rate'])),
+            'CurrencyAmount' => self::money($currencyAmount ?? (int) round($amount / $currency['rate'])),
             'ExchangeRate' => number_format($currency['rate'], 8, '.', ''),
         ]);
     }
 
     /** @param array<string,scalar> $values @return void */
-    private function fields(DOMElement $parent, array $values): void
+    private function fields(SaftFinancialXmlElement $parent, array $values): void
     {
         foreach ($values as $name => $value) {
             $this->node($parent, $name, (string) $value);
@@ -312,25 +519,61 @@ final class SaftFinancialXml
     }
 
     /** @return void */
-    private function optional(DOMElement $parent, string $name, string $value): void
+    private function optional(SaftFinancialXmlElement $parent, string $name, string $value): void
     {
         if ($value !== '') {
             $this->node($parent, $name, $value);
         }
     }
 
-    /** @return DOMElement Text is always escaped by DOM, including ampersands and markup. */
-    private function node(DOMElement $parent, string $name, ?string $value = null): DOMElement
+    /** @return SaftFinancialXmlElement XMLWriter escapes text; only the currently open ancestors are retained. */
+    private function node(SaftFinancialXmlElement $parent, string $name, ?string $value = null): SaftFinancialXmlElement
     {
-        $node = $this->document->createElement($name);
+        while ($this->stack && end($this->stack) !== $parent) {
+            $this->writer->endElement();
+            array_pop($this->stack);
+        }
+        if (!$this->stack) {
+            throw new LogicException('SAF-T XML parent has already been closed.');
+        }
+        $node = new SaftFinancialXmlElement();
+        $this->writer->startElement($name);
         if ($value !== null) {
             if (!mb_check_encoding($value, 'UTF-8') || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $value)) {
                 throw new RuntimeException('Ugyldige tegn i ' . $name . '.');
             }
-            $node->appendChild($this->document->createTextNode($value));
+            $this->writer->text($value);
+            $this->writer->endElement();
+        } else {
+            $this->stack[] = $node;
         }
-        $parent->appendChild($node);
         return $node;
+    }
+
+    /** @return void Validate incrementally, before any download headers or file bytes are sent. */
+    public static function validateFile(string $path): void
+    {
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $reader = new XMLReader();
+        try {
+            if (!$reader->open($path, null, LIBXML_NONET) || !$reader->setSchema(__DIR__ . '/Danish_SAF-T_Financial_Schema_v_2_1.xsd')) {
+                throw new RuntimeException('SAF-T kunne ikke starte XML-valideringen.');
+            }
+            while ($reader->read()) {
+                if (libxml_get_last_error() !== false) {
+                    break;
+                }
+            }
+            if (!$reader->isValid() || libxml_get_last_error() !== false) {
+                $errors = array_map(static fn($error) => trim($error->message), libxml_get_errors());
+                throw new RuntimeException('SAF-T 2.1-validering fejlede: ' . implode(' ', array_slice($errors, 0, 8)));
+            }
+        } finally {
+            $reader->close();
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
     }
 
     /** @return string A decimal without binary-float summation or locale formatting. */

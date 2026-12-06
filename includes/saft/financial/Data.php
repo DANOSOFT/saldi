@@ -4,10 +4,42 @@
 
 require_once __DIR__ . '/../../stdFunc/countryCode.php';
 require_once __DIR__ . '/Inventory.php';
+require_once __DIR__ . '/Invoices.php';
+require_once __DIR__ . '/Payments.php';
 
 /** Mapping of SALDI's persisted financial data to the Danish SAF-T 2.1 model. */
 final class SaftFinancialData
 {
+    /**
+     * The report picker uses day 31 for month end, including February. Resolve
+     * that convention using the selected calendar year, including split years.
+     * @param array<string,mixed> $request Report query parameters.
+     * @param array{box1:mixed,box2:mixed,box3:mixed,box4:mixed} $fiscal Fiscal boundaries.
+     * @return array{year:int,start:string,end:string,standardVersion:string}
+     */
+    public static function reportSelection(array $request, array $fiscal, int $year): array
+    {
+        $request['regnaar'] = $request['regnaar'] ?? $year;
+        foreach (['fra' => ['box1', 'box2'], 'til' => ['box3', 'box4']] as $suffix => [$month, $calendarYear]) {
+            foreach (['maaned_' . $suffix => $fiscal[$month], 'aar_' . $suffix => $fiscal[$calendarYear], 'dato_' . $suffix => ($suffix === 'fra' ? 1 : 31)] as $key => $default) {
+                if (!isset($request[$key]) || $request[$key] === '' || $request[$key] === '0') {
+                    $request[$key] = $default;
+                }
+            }
+            // Validate month and year through the same parser as the download.
+            $probe = self::selection([
+                'regnaar' => $request['regnaar'],
+                'aar_fra' => $request['aar_' . $suffix], 'aar_til' => $request['aar_' . $suffix],
+                'maaned_fra' => $request['maaned_' . $suffix], 'maaned_til' => $request['maaned_' . $suffix],
+                'dato_fra' => 1, 'dato_til' => 1,
+            ]);
+            if ($suffix === 'til' && in_array($request['dato_til'], [31, '31'], true)) {
+                $request['dato_til'] = (new DateTimeImmutable($probe['end']))->format('t');
+            }
+        }
+        return self::selection($request);
+    }
+
     /**
      * Parse the existing report form without accepting its serialized amounts or account filters.
      *
@@ -83,6 +115,11 @@ final class SaftFinancialData
             'created' => date('Y-m-d'), 'version' => $version, 'user' => $user, 'company' => $company,
             'accounts' => [], 'customers' => [], 'suppliers' => [], 'taxes' => [], 'analyses' => [], 'journals' => [],
         ];
+        $baseCurrencies = array_unique(array_map(static fn($row) => strtoupper($text($row['var_value'])), $rows['baseCurrency'] ?? []));
+        if (count($baseCurrencies) > 1) {
+            throw new RuntimeException('Regnskabet har modstridende basisvalutaer.');
+        }
+        $data['currency'] = self::currency($baseCurrencies ? reset($baseCurrencies) : '', []);
         $rawAccounts = [];
         foreach ($rows['accounts'] as $account) {
             if (!in_array($account['kontotype'], ['D', 'S'], true)) {
@@ -161,8 +198,8 @@ final class SaftFinancialData
             if (!$party) {
                 throw new RuntimeException('Åben post ' . $row['id'] . ' henviser til en manglende debitor/kreditor.');
             }
-            $currency = self::currency($row['valuta'] ?? '', $currencies);
-            $rate = $currency === 'DKK' ? 1.0 : (float) ($row['valutakurs'] ?? 0) / 100;
+            $currency = self::currency($row['valuta'] ?? '', $currencies, $data['currency']);
+            $rate = $currency === $data['currency'] ? 1.0 : (float) ($row['valutakurs'] ?? 0) / 100;
             if ($rate <= 0) {
                 throw new RuntimeException('Valutakursen mangler på åben post ' . $row['id'] . '.');
             }
@@ -205,11 +242,11 @@ final class SaftFinancialData
             if (!self::isDate($entryDate)) {
                 throw new RuntimeException('Registreringsdatoen mangler på postering ' . $id . '.');
             }
-            // Invoice posting stores DKK amounts but sometimes leaves the transaction's
+            // Invoice posting stores base-currency amounts but sometimes leaves the transaction's
             // currency empty. The linked invoice retains the currency and posting rate.
             $useOrderCurrency = trim((string) ($row['valuta'] ?? '')) === '' && !empty($row['ordre_id']);
-            $currency = self::currency($useOrderCurrency ? ($row['order_currency'] ?? '') : ($row['valuta'] ?? ''), $currencies);
-            $rate = $currency === 'DKK' ? 1.0 : (float) ($useOrderCurrency ? ($row['order_rate'] ?? 0) : ($row['valutakurs'] ?? 0)) / 100;
+            $currency = self::currency($useOrderCurrency ? ($row['order_currency'] ?? '') : ($row['valuta'] ?? ''), $currencies, $data['currency']);
+            $rate = $currency === $data['currency'] ? 1.0 : (float) ($useOrderCurrency ? ($row['order_rate'] ?? 0) : ($row['valutakurs'] ?? 0)) / 100;
             if ($rate <= 0) {
                 throw new RuntimeException('Valutakursen mangler på postering ' . $id . '.');
             }
@@ -217,6 +254,7 @@ final class SaftFinancialData
                 'id' => $id, 'account' => $account, 'description' => $text($row['beskrivelse']),
                 'document' => $text($row['faktura'] ?? ''), 'debit' => $debit, 'credit' => $credit,
                 'currency' => $currency, 'rate' => $rate, 'customer' => '', 'supplier' => '', 'tax' => null, 'analyses' => [],
+                'order' => empty($row['ordre_id']) ? '' : (string) $row['ordre_id'],
             ];
             $partyId = (string) (($row['adresser_id'] ?? 0) ?: ($row['order_account'] ?? 0));
             if ($partyId === '0' && !empty($row['kladde_id'])) {
@@ -287,6 +325,8 @@ final class SaftFinancialData
             $data['journals']['GL'] = ['id' => 'GL', 'description' => 'Bogførte transaktioner', 'transactions' => []];
         }
         SaftFinancialInventory::append($rows, $data, $text);
+        SaftFinancialInvoices::append($rows, $data, $text, $parties, $currencies);
+        SaftFinancialPayments::append($rows, $data, $text, $parties, $currencies);
         return $data;
     }
 
@@ -333,11 +373,11 @@ final class SaftFinancialData
     }
 
     /** @param array<string,string> $currencies @return string */
-    private static function currency($value, array $currencies): string
+    public static function currency($value, array $currencies, string $base = 'DKK'): string
     {
         $value = strtoupper(trim((string) $value));
-        if ($value === '' || $value === '0' || $value === 'DKK') {
-            return 'DKK';
+        if ($value === '' || $value === '0') {
+            return $base;
         }
         $value = $currencies[$value] ?? $value;
         if (!preg_match('/^[A-Z]{3}$/D', $value)) {

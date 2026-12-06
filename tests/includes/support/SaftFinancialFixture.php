@@ -4,6 +4,23 @@
 
 final class SaftFinancialFixture
 {
+    /** @return array<string,mixed> A posted sales invoice matching the journal fixture. */
+    public static function invoiceRows(): array
+    {
+        $rows = self::rows();
+        $rows['invoices'] = [array_replace(array_intersect_key($rows['addresses'][1], array_flip(['firmanavn', 'addr1', 'addr2', 'bynavn', 'postnr', 'land', 'cvrnr'])), [
+            'id' => 20, 'konto_id' => 2, 'art' => 'DO', 'status' => 4, 'fakturanr' => 'F1',
+            'fakturadate' => '2026-02-01', 'sum' => '100', 'moms' => '25', 'valuta' => 'DKK', 'valutakurs' => 100,
+            'hvem' => 'tester', 'betalingsbet' => 'Netto', 'betalingsdage' => 30,
+        ])];
+        $rows['invoiceLines'] = [[
+            'id' => 30, 'ordre_id' => 20, 'bogf_konto' => 1000, 'pris' => '100', 'antal' => '1',
+            'rabat' => '0', 'rabatart' => '', 'procent' => null, 'momssats' => '25', 'momsfri' => '',
+            'varenr' => '', 'beskrivelse' => 'Ydelse fra faktura & <test>', 'enhed' => 'stk',
+        ]];
+        return $rows;
+    }
+
     /** @return array<string,mixed> Synthetic accounting records; no production tenant is read. */
     public static function rows(): array
     {

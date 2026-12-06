@@ -14,6 +14,207 @@ require_once __DIR__ . '/../../includes/saft/financial/Form.php';
 
 final class SaftFinancialTest extends TestCase
 {
+    public function testInvoiceLinksToItsFinancialPostingWhenTheOrderAlsoHasStockPostings(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $stock = array_replace($rows['entries'][0], ['id' => 80, 'faktura' => '--', 'transdate' => '2026-02-03', 'moms' => 0, 'kredit' => 60]);
+        $rows['entries'][] = $stock;
+        $rows['entries'][] = array_replace($stock, ['id' => 81, 'kontonr' => 1100, 'debet' => 60, 'kredit' => 0]);
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('1-10', $xml->evaluate('string(//s:Invoice/s:TransactionID)'));
+        self::assertSame(2, $xml->query('//s:Journal/s:Transaction')->length);
+        $rows['entries'][3]['faktura'] = 'F1';
+        $this->expectExceptionMessage('ikke én entydig bogført transaktion');
+        $this->data($rows);
+    }
+
+    public function testInvoiceWithoutPostedRowsCannotInventAGeneralLedgerReference(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['entries'] = [];
+        $this->expectExceptionMessage('ikke én entydig bogført transaktion');
+        $this->data($rows);
+    }
+
+    public function testRecordedPosPaymentIncludesTenderAndCashChange(): void
+    {
+        $rows = SaftFinancialFixture::rows();
+        $rows['posPayments'] = [[
+            'id' => 50, 'ordre_id' => 20, 'betalingstype' => 'Kontant', 'amount' => '150', 'valuta' => 'DKK', 'valutakurs' => 100,
+            'fakturadate' => '2026-02-01', 'fakturanr' => 'P1', 'konto_id' => 0, 'order_net' => '100', 'order_tax' => '25',
+        ]];
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('150.00', $xml->evaluate('string(//s:Payments/s:TotalDebit)'));
+        self::assertSame('25.00', $xml->evaluate('string(//s:Payments/s:TotalCredit)'));
+        self::assertSame(2, $xml->query('//s:Payment/s:Line')->length);
+        self::assertSame('Kontant returbeløb', $xml->evaluate('string(//s:Payment/s:Line[s:LineNumber="Change"]/s:Description)'));
+        $rows['posPayments'][0]['betalingstype'] = 'Konto';
+        $rows['posPayments'][0]['amount'] = '125';
+        self::assertSame(0, $this->xml($this->data($rows))->query('//s:Payments')->length, 'Account credit is a receivable, not a received payment');
+    }
+
+    public function testRecordedPosRefundIsAnOutgoingPayment(): void
+    {
+        $rows = SaftFinancialFixture::rows();
+        $rows['posPayments'] = [[
+            'id' => 50, 'ordre_id' => 20, 'betalingstype' => 'Visa', 'amount' => '-125', 'valuta' => 'DKK', 'valutakurs' => 100,
+            'fakturadate' => '2026-02-01', 'fakturanr' => 'P2', 'konto_id' => 0, 'order_net' => '-100', 'order_tax' => '-25',
+        ]];
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('0.00', $xml->evaluate('string(//s:Payments/s:TotalDebit)'));
+        self::assertSame('125.00', $xml->evaluate('string(//s:Payments/s:TotalCredit)'));
+        self::assertSame(1, $xml->query('//s:Payment/s:Line')->length);
+    }
+    public function testConfiguredBaseCurrencyIsNotRelabelledAsDkk(): void
+    {
+        $rows = SaftFinancialFixture::rows();
+        $rows['baseCurrency'] = [['var_value' => 'EUR']];
+        foreach ($rows['entries'] as &$row) {
+            $row['valuta'] = '';
+        }
+        unset($row);
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('EUR', $xml->evaluate('string(//s:DefaultCurrencyCode)'));
+        self::assertSame('EUR', $xml->evaluate('string(//s:DebitAmount/s:CurrencyCode)'));
+        self::assertSame('1.00000000', $xml->evaluate('string(//s:DebitAmount/s:ExchangeRate)'));
+    }
+    public function testSourceInvoicePreservesSavedVatAddressAndTotals(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['addresses'][1]['addr1'] = 'New address';
+        $rows['invoices'][0]['lev_addr1'] = 'Warehouse 2';
+        $rows['invoices'][0]['lev_land'] = 'SE';
+        $rows['invoices'][0]['lev_bynavn'] = 'Stockholm';
+        $rows['invoices'][0]['lev_postnr'] = '12345';
+        $rows['invoices'][0]['levdate'] = '2026-01-30';
+        $rows['invoices'][0]['ordrenr'] = 99;
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('125.00', $xml->evaluate('string(//s:Invoice/s:DocumentTotals/s:GrossTotal)'));
+        self::assertSame('Testvej 1', $xml->evaluate('string(//s:Invoice//s:BillingAddress/s:StreetName)'));
+        self::assertSame('25.000', $xml->evaluate('string(//s:Invoice/s:Line/s:TaxInformation/s:TaxPercentage)'));
+        self::assertSame('I1', $xml->evaluate('string(//s:Line[s:RecordID="10"]/s:TaxInformation/s:TaxCode)'));
+        self::assertSame('C', $xml->evaluate('string(//s:Invoice/s:Line/s:DebitCreditIndicator)'));
+        self::assertSame('100.00', $xml->evaluate('string(//s:SalesInvoices/s:TotalCredit)'));
+        self::assertSame('SE', $xml->evaluate('string(//s:Invoice/s:ShipTo/s:Address/s:Country)'));
+        self::assertSame('99', $xml->evaluate('string(//s:Invoice/s:Line/s:OrderReferences/s:OriginatingON)'));
+    }
+
+    public function testSourceCreditNotePreservesTheDebitDirection(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoices'][0]['art'] = 'DK';
+        $rows['invoices'][0]['credited_invoice'] = 'F0';
+        $rows['invoices'][0]['sum'] = '-100';
+        $rows['invoices'][0]['moms'] = '-25';
+        $rows['invoiceLines'][0]['antal'] = '-1';
+        foreach ($rows['entries'] as &$entry) {
+            [$entry['debet'], $entry['kredit']] = [$entry['kredit'], $entry['debet']];
+            $entry['moms'] = (string) -(float) $entry['moms'];
+        }
+        unset($entry);
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('Credit', $xml->evaluate('string(//s:Invoice/s:InvoiceType)'));
+        self::assertSame('F0', $xml->evaluate('string(//s:Invoice/s:Line/s:References/s:CreditNote/s:Reference)'));
+        self::assertSame('D', $xml->evaluate('string(//s:Invoice/s:Line/s:DebitCreditIndicator)'));
+        self::assertSame('25.00', $xml->evaluate('string(//s:Invoice/s:DocumentTotals/s:TaxInformationTotals/s:TaxAmount/s:Amount)'));
+    }
+
+    public function testForeignPurchaseInvoiceUsesSavedRateAndSupplier(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoices'][0]['art'] = 'KO';
+        $rows['invoices'][0]['konto_id'] = 3;
+        $rows['invoices'][0]['valuta'] = 'EUR';
+        $rows['invoices'][0]['valutakurs'] = '750';
+        foreach ($rows['entries'] as &$entry) {
+            [$entry['debet'], $entry['kredit']] = [(string) ((float) $entry['kredit'] * 7.5), (string) ((float) $entry['debet'] * 7.5)];
+            $entry['moms'] = (string) (-(float) $entry['moms'] * 7.5);
+            $entry['order_account'] = 3;
+            $entry['valuta'] = 'EUR';
+            $entry['valutakurs'] = '750';
+        }
+        unset($entry);
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('100', $xml->evaluate('string(//s:PurchaseInvoices/s:Invoice/s:SupplierInfo/s:SupplierID)'));
+        self::assertSame('937.50', $xml->evaluate('string(//s:Invoice/s:DocumentTotals/s:GrossTotal)'));
+        self::assertSame('100.00', $xml->evaluate('string(//s:Invoice/s:Line/s:InvoiceLineAmount/s:CurrencyAmount)'));
+        self::assertSame('D', $xml->evaluate('string(//s:Invoice/s:Line/s:DebitCreditIndicator)'));
+    }
+
+    public function testSourceInvoiceRejectsARecalculatedAmountThatDoesNotMatchThePostedLedger(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoices'][0]['sum'] = '200';
+        $rows['invoices'][0]['moms'] = '50';
+        $rows['invoiceLines'][0]['pris'] = '200';
+        $this->expectExceptionMessage('stemmer ikke med bogført konto');
+        $this->data($rows);
+    }
+
+    public function testSourceInvoiceRetainsZeroVatAndDiscounts(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoices'][0]['moms'] = '0';
+        $rows['invoiceLines'][0]['pris'] = '125';
+        $rows['invoiceLines'][0]['rabat'] = '20';
+        $rows['invoiceLines'][0]['momsfri'] = 'on';
+        $rows['entries'][0]['moms'] = '0';
+        $rows['entries'][1]['kredit'] = '0';
+        $rows['entries'][2]['debet'] = '100';
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('100.00', $xml->evaluate('string(//s:Invoice/s:Line/s:InvoiceLineAmount/s:Amount)'));
+        self::assertSame('0.000', $xml->evaluate('string(//s:Invoice/s:Line/s:TaxInformation/s:TaxPercentage)'));
+        self::assertSame('0.00', $xml->evaluate('string(//s:Invoice/s:Line/s:TaxInformation/s:TaxAmount/s:Amount)'));
+        self::assertSame('0.000', $xml->evaluate('string(//s:Line[s:RecordID="10"]/s:TaxInformation/s:TaxPercentage)'));
+    }
+
+    public function testStreamedFileIsPrivateValidatedAndFailureLeavesNoFile(): void
+    {
+        $writer = new SaftFinancialXml();
+        $path = $writer->writeFile($this->data());
+        try {
+            self::assertSame(0600, fileperms($path) & 0777);
+            SaftFinancialXml::validateFile($path);
+        } finally {
+            unlink($path);
+        }
+        $before = glob(sys_get_temp_dir() . '/saldi-saft-*');
+        $data = $this->data();
+        $data['company']['name'] = str_repeat('x', 300);
+        try {
+            $writer->writeFile($data);
+            self::fail('Invalid source data must not produce a file');
+        } catch (RuntimeException $error) {
+            self::assertStringContainsString('validering fejlede', $error->getMessage());
+        }
+        self::assertSame([], array_values(array_diff(glob(sys_get_temp_dir() . '/saldi-saft-*'), $before)));
+    }
+
+    public function testReportMonthEndUsesSelectedYearInSplitFiscalYear(): void
+    {
+        $selection = SaftFinancialData::reportSelection([
+            'maaned_fra' => 'februar', 'maaned_til' => 'februar',
+            'aar_fra' => '2028', 'aar_til' => '2028', 'dato_fra' => '1', 'dato_til' => '31',
+        ], ['box1' => 7, 'box2' => 2027, 'box3' => 6, 'box4' => 2028], 7);
+        self::assertSame('2028-02-01', $selection['start']);
+        self::assertSame('2028-02-29', $selection['end']);
+        $default = SaftFinancialData::reportSelection([], ['box1' => 7, 'box2' => 2027, 'box3' => 6, 'box4' => 2028], 7);
+        self::assertSame('2027-07-01', $default['start']);
+        self::assertSame('2028-06-30', $default['end']);
+    }
+
+    public function testReportDoesNotRepairAnInvalidExplicitDate(): void
+    {
+        $this->expectExceptionMessage('gyldig start- og slutdato');
+        SaftFinancialData::reportSelection(['dato_fra' => 32], ['box1' => 1, 'box2' => 2026, 'box3' => 12, 'box4' => 2026], 7);
+    }
+
+    public function testDownloadTokenIsBoundToTheCompanyThatRenderedIt(): void
+    {
+        $this->expectExceptionMessage('Regnskabet er skiftet');
+        SaftFinancialExport::authorize('POST', ['saft_token' => 'test'], ['saft_financial_token' => 'test', 'saft_financial_tenant' => 'first'], 'second');
+    }
+
     /** @return array<string,mixed> */
     private function data(?array $rows = null, string $start = '2026-01-01', string $end = '2026-12-31'): array
     {
@@ -195,6 +396,9 @@ final class SaftFinancialTest extends TestCase
         self::assertSame('Goods', $xml->evaluate('string(//s:GoodsServicesID)'));
         self::assertSame('stk', $xml->evaluate('string(//s:UOMBase)'));
         self::assertSame('3', $xml->evaluate('string(//s:StockCharacteristicValue)'));
+        self::assertSame('2', $xml->evaluate('string(//s:NumberOfMovementLines)'));
+        self::assertSame('2.000', $xml->evaluate('string(//s:TotalQuantityReceived)'));
+        self::assertSame('3.250', $xml->evaluate('string(//s:TotalQuantityIssued)'));
     }
 
     public function testInvoiceCurrencySurvivesMissingTransactionCurrency(): void

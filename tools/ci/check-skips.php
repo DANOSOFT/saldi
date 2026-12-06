@@ -10,6 +10,7 @@
 // Usage: php tools/ci/check-skips.php <phpunit --log-junit file>
 //
 // 20261119 CL/MMR SST-1017 Allow the Kassespor MySQL/MariaDB test to skip in CI, which has no MySQL server.
+// 20261206 CDX/ASR Declare the SAF-T MySQL integration test's explicit external test-server prerequisite.
 //
 // Entries are Class::method for one test, or Class for a class skipped as a whole.
 $allowed = [
@@ -19,6 +20,8 @@ $allowed = [
 	'JournalDocumentsDeleteRegressionTest::testDocumentInAFolderThatCanNotBeWrittenKeepsItsRow',
 	// CI has no MySQL/MariaDB server; the test runs where SALDI_TEST_MYSQL_SOCKET points at one (SST-1017).
 	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
+	// CI exercises SAF-T on PostgreSQL; run this test with SALDI_TEST_MYSQL_HOST/USER/PASS for MySQL/MariaDB.
+	'SaftFinancialMysqlTest::testInstalledMysqlSchemaAndReadOnlySnapshot',
 ];
 
 $file = $argv[1] ?? '';

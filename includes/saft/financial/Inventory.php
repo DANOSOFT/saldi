@@ -16,6 +16,7 @@ final class SaftFinancialInventory
         $data['products'] = [];
         $data['units'] = [];
         $data['stock'] = [];
+        $data['stockMovements'] = [];
         $groups = [];
         $fifo = false;
         foreach ($rows['groups'] as $group) {
@@ -86,6 +87,15 @@ final class SaftFinancialInventory
                     $data['stock'][$id]['opening'] += $quantity;
                 }
                 $data['stock'][$id]['closing'] += $quantity;
+                if ($row[$dateColumn] >= $data['start']) {
+                    $data['stockMovements'][] = [
+                        'id' => ($collection === 'purchases' ? 'K' : 'S') . $row['id'],
+                        'date' => $row[$dateColumn], 'product' => $code, 'stock' => $id,
+                        'type' => $quantity < 0 ? 'Issue' : 'Receipt',
+                        'subtype' => ($quantity < 0 ? -1 : 1) === $sign ? 'Normal' : 'Return',
+                        'quantity' => abs($quantity), 'unit' => $data['products'][$code]['unit'],
+                    ];
+                }
             }
         }
     }
