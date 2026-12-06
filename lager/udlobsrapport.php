@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- lager/udlobsrapport.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- lager/udlobsrapport.php --- ver 5.1.1 --- 2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //                 The link to batch_udfyld.php is shown only to users who may change batches (write on Varer).
 // 20261104 CL/ASR Eksporter CSV sends the CSV alone: the page's output before it (the page head, the header and the filter) is buffered and discarded.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261206 GEM/LH Extracted expiry cutoff and per-row preparation into lager/udlobsrapportHelper.php while streaming rows.
 @session_start();
 $s_id = session_id();
 $css = "../css/standard.css";
@@ -46,6 +47,7 @@ include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/topline_settings.php");
+include(__DIR__ . "/udlobsrapportHelper.php");
 
 $title = findtekst('5014|Udl&oslash;bsrapport', $sprog_id);
 
@@ -132,7 +134,8 @@ print "</td></tr></tbody></table>";
 print "<br>";
 
 // Build query
-$today = date('Y-m-d');
+$cutoffs = udlobsrapport_cutoff_dates($filter_days);
+$today = $cutoffs['today'];
 if ($show_expired) {
 	$qtxt = "SELECT bk.*, v.varenr, v.beskrivelse, v.kostpris, v.enhed
 	         FROM batch_kob bk
@@ -140,7 +143,7 @@ if ($show_expired) {
 	         WHERE bk.due_date IS NOT NULL AND bk.rest > 0 AND bk.due_date < '$today'
 	         ORDER BY bk.due_date ASC, bk.kobsdate ASC";
 } elseif ($filter_days > 0) {
-	$end_date = date('Y-m-d', strtotime("+$filter_days days"));
+	$end_date = $cutoffs['end_date'];
 	$qtxt = "SELECT bk.*, v.varenr, v.beskrivelse, v.kostpris, v.enhed
 	         FROM batch_kob bk
 	         JOIN varer v ON bk.vare_id = v.id
@@ -173,20 +176,8 @@ if ($export_csv) {
 	fputcsv($fp, array('Varenr', 'Beskrivelse', 'Batchnr', 'Udlobsdato', 'Dage til udlob', 'Restlager', 'Lagervaerdi', 'Lager'), ';');
 	$query = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($query)) {
-		$days = days_until_expiry($row['due_date']);
-		$lager_nr = $row['lager'] ? $row['lager'] : 1;
-		$lager_name = isset($lagernavn[$lager_nr]) ? $lagernavn[$lager_nr] : $lager_nr;
-		$value = $row['rest'] * $row['kostpris'];
-		fputcsv($fp, array(
-			$row['varenr'],
-			$row['beskrivelse'],
-			$row['batch_no'],
-			$row['due_date'],
-			$days,
-			$row['rest'],
-			number_format($value, 2, ',', '.'),
-			$lager_name
-		), ';');
+		$prepared = udlobsrapport_prepare_row($row, $lagernavn, $warning_days);
+		fputcsv($fp, $prepared['csv'], ';');
 	}
 	fclose($fp);
 	exit;
@@ -211,33 +202,21 @@ $total_value = 0;
 $row_count = 0;
 while ($row = db_fetch_array($query)) {
 	$row_count++;
-	$due_date = $row['due_date'];
-	$days = days_until_expiry($due_date);
-	$status = batch_expiry_status($due_date, $warning_days);
-	$rest = $row['rest'];
-	$value = $rest * $row['kostpris'];
-	$total_value += $value;
+	$prepared = udlobsrapport_prepare_row($row, $lagernavn, $warning_days);
+	$total_value += $prepared['value'];
 
-	$bg = '';
-	if ($status == 'expired') $bg = "style='background-color:#ffcccc;'";
-	elseif ($status == 'warning') $bg = "style='background-color:#ffffcc;'";
-	elseif ($status == 'ok') $bg = "style='background-color:#ccffcc;'";
-
-	$lager_nr = $row['lager'] ? $row['lager'] : 1;
-	$lager_name = isset($lagernavn[$lager_nr]) ? $lagernavn[$lager_nr] : $lager_nr;
-
-	print "<tr $bg>";
+	print "<tr {$prepared['bg']}>";
 	print "<td><a href='varekort.php?id=$row[vare_id]'>" . htmlentities($row['varenr']) . "</a>";
 	# The batch overview was otherwise only reachable from the item card; offer it on the item here.
 	$batch_back = 'udlobsrapport.php?dage=' . $filter_days . ($show_expired ? '&udloebet=1' : '') . ($returparam ? '&returside=' . rawurlencode($returside) : '');
 	print "<br><a href='batch_oversigt.php?vare_id=" . (int)$row['vare_id'] . "&returside=" . urlencode($batch_back) . "' title='" . findtekst('5004|Batch oversigt', $sprog_id) . "'>" . findtekst('5004|Batch oversigt', $sprog_id) . "</a></td>";
 	print "<td>" . htmlentities($row['beskrivelse']) . "</td>";
 	print "<td>" . htmlentities($row['batch_no']) . "</td>";
-	print "<td>" . dkdato($due_date) . "</td>";
-	print "<td align='right'>" . $days . "</td>";
-	print "<td align='right'>" . dkdecimal($rest) . "</td>";
-	print "<td align='right'>" . dkdecimal($value, 2) . "</td>";
-	print "<td>" . htmlentities($lager_name) . "</td>";
+	print "<td>" . $prepared['due_date_dk'] . "</td>";
+	print "<td align='right'>" . $prepared['days'] . "</td>";
+	print "<td align='right'>" . $prepared['rest_dk'] . "</td>";
+	print "<td align='right'>" . $prepared['value_dk'] . "</td>";
+	print "<td>" . htmlentities($prepared['lager_name']) . "</td>";
 	print "</tr>";
 }
 
