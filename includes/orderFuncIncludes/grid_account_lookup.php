@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/orderFuncIncludes/grid_account_lookup.php --- rel. 5.0.0 --- 20260513
+//--- includes/orderFuncIncludes/grid_account_lookup.php --- ver 5.1.1 --- 20261206
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 // 20260911 LOE SD-685: filter selections are keyed, column setup follows the code.
 // 20260916 LOE SD-685: a legacy stored header is kept as a rename unless the code produces it.
 // 20260923 LOE SD-685 review: a setup saved before the visibility flags is normalised when the grid loads.
+// 20261206 GEM/LH Removed unused performAjaxSearch() JavaScript alias.
 
 /**
  * Extracts values from a specific column in a multi-dimensional array.
@@ -2056,12 +2057,6 @@ function render_ajax_search_script($id) {
             }
         };
         xhr.send();
-    }
-
-    // Public alias used by clearSearch (called from render_dropdown_script)
-    function performAjaxSearch(gridId, clearParam) {
-        // if (gridId === '{$id}') performAjaxSearch_{$id}();
-        if (gridId === '{$id}') performAjaxSearch_{$id}(clearParam);
     }
 
     // ── clearSearch (also exported globally) ────────────────────────────────
