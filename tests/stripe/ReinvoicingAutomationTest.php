@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Verify recurring copies, atomic failure, delivery states and guarded settings in UUID-owned test tenants.
 // 20261206 CDX/ASR Cover reviewed copy, calendar, locking, delivery-recovery and installation regressions.
+// 20261206 CDX/ASR Verify unavailable purchase batches roll back one invoice and leave later deliveries running.
 
 require_once __DIR__ . '/support/bootstrap.php';
 require_once __DIR__ . '/../../includes/reinvoicingActions.php';
@@ -572,6 +573,63 @@ final class ReinvoicingAutomationTest extends StripeDatabaseTestCase
         $this->assertStringContainsString('Ingen variantinformation',$result['errors'][0]);
         $this->assertSame('2026-11-30',StripeFixtures::row('ordrer',$bad)['nextfakt']);
         $this->assertCount(1,$this->service->jobs());
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testMissingPurchaseBatchRollsBackItsCandidateAndContinues(bool $missingReservedBatch): void
+    {
+        $this->fixture();
+        $bad=$this->source;
+        $item=$this->item;
+        $group=$this->service->rows("SELECT * FROM grupper WHERE art='VG' AND kodenr=1 AND fiscal_year=5")[0];
+        unset($group['id']);
+        StripeFixtures::insert('grupper',array_replace($group,['kodenr'=>905,'box8'=>'on','box9'=>'on']));
+        StripeTestEnvironment::query('UPDATE varer SET gruppe=905,beholdning=0 WHERE id=$1',[$item]);
+        StripeFixtures::insert('lagerstatus',['vare_id'=>$item,'variant_id'=>0,'lager'=>1,'beholdning'=>0]);
+        $this->fixture();
+        $good=$this->source;
+        $ordersBefore=(int)$this->service->rows('SELECT count(*) AS count FROM ordrer')[0]['count'];
+        $copies=[];
+        $delivered=[];
+        $this->configure(['komplet'=>1]);
+        $result=$this->service->run('test',static function ($id) use ($item,$missingReservedBatch,&$copies) {
+            $copies[]=$id;
+            if ($missingReservedBatch) {
+                $line=pg_fetch_assoc(StripeTestEnvironment::query('SELECT id,antal FROM ordrelinjer WHERE ordre_id=$1 AND vare_id=$2',[$id,$item]));
+                if ($line) {
+                    $missing=(int)pg_fetch_result(StripeTestEnvironment::query('SELECT coalesce(max(id),0)+1000000 FROM batch_kob'),0,0);
+                    StripeTestEnvironment::query(
+                        'INSERT INTO reservation(linje_id,vare_id,batch_kob_id,antal,lager) VALUES ($1,$2,$3,$4,1)',
+                        [$line['id'],$item,$missing,$line['antal']]
+                    );
+                }
+            }
+            levering($id,'on','on',true);
+            StripeTestEnvironment::query('UPDATE ordrer SET status=4 WHERE id=$1',[$id]);
+        },static function ($id) use (&$delivered) {
+            $delivered[]=$id;
+            return ['state'=>'sent','channel'=>'email'];
+        });
+        $this->assertSame(1,$result['created']);
+        $this->assertSame(1,$result['delivered']);
+        $this->assertCount(1,$result['errors']);
+        $this->assertStringContainsString($missingReservedBatch ? 'Indkøbsordre kan ikke findes' : 'Reserveret antal stemmer ikke',$result['errors'][0]);
+        $this->assertCount(2,$copies);
+        $this->assertSame([$copies[1]],$delivered);
+        $this->assertSame([],$this->service->rows('SELECT id FROM ordrer WHERE id=$1',[$copies[0]]));
+        $this->assertSame($ordersBefore+1,(int)$this->service->rows('SELECT count(*) AS count FROM ordrer')[0]['count']);
+        $this->assertSame('2026-11-30',StripeFixtures::row('ordrer',$bad)['nextfakt']);
+        $this->assertSame(0.0,(float)$this->service->rows('SELECT beholdning FROM varer WHERE id=$1',[$item])[0]['beholdning']);
+        $this->assertSame(0.0,(float)$this->service->rows('SELECT beholdning FROM lagerstatus WHERE vare_id=$1',[$item])[0]['beholdning']);
+        $this->assertSame([],$this->service->rows('SELECT linje_id FROM reservation WHERE vare_id=$1',[$item]));
+        $jobs=$this->service->jobs();
+        $this->assertCount(1,$jobs);
+        $this->assertSame($good,(int)$jobs[0]['source_id']);
+        $this->assertSame('sent',$jobs[0]['state']);
+        $this->assertArrayNotHasKey('reinvoicing_posting_id',$GLOBALS);
     }
 
     public function testQueueWriterWaitsUntilExportClosesItsBatchThenUsesANewBatch(): void

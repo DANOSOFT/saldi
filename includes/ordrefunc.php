@@ -182,6 +182,7 @@
 // 20261126 CL/ASR Stripe port (#1098): the reminder fee hook in bogfor() from the source line above, right after the manual payment fee hook.
 // 20261205 CDX/ASR Declare the posting actor global for scheduled as well as manual invoice posting.
 // 20261206 CDX/ASR Normalize recurring dates across year-end and let the worker recover from missing item variants.
+// 20261206 CDX/ASR Return purchase-batch delivery failures to scheduled posting for rollback and continued processing.
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
 
@@ -661,10 +662,11 @@ function linjeopdat($id, $gruppe, $linje_id, $beholdning, $vare_id, $antal, $pri
 			db_modify("update variant_varer set variant_beholdning=variant_beholdning+$tmp where id='$variant_id'", __FILE__ . " linje " . __LINE__);
 		}
 		if ($box9 == 'on') { # #box 9 angiver om vare(gruppen) er underlagt batchkontrol
-			if ($antal < 0)
+			if ($antal < 0) {
 				krediter($id, $levdate, $beholdning, $vare_id, $antal * -1, $pris, $linje_id, $serienr, $kred_linje_id, $lager, $variant_id);
-			else
-				batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $antal, $pris, $nettopris, $linje_id, $linje_n, $posnr, $serienr, $lager, $variant_id);
+			} else {
+				batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $antal, $pris, $nettopris, $linje_id, $linje_nr, $posnr, $serienr, $lager, $variant_id);
+			}
 		} else {
 			if ($bogf_konto)
 				$box4 = $bogf_konto;
@@ -886,6 +888,7 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 	$a = 0;
 	$res_sum = 0;
 	$res_linje_antal = 0;
+	$x = 0;
 
 	if (!db_fetch_array(db_select("select * from reservation where linje_id = $linje_id", __FILE__ . " linje " . __LINE__)))
 		batch($linje_id);  #Hvis der ikke manuelt er reserveret varer tages automatisk fra den ldste indkbsordre
@@ -915,6 +918,9 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 			db_modify("update reservation set batch_salg_id='$batch_salg_lev_id' where batch_salg_id=$linje_id*-1", __FILE__ . " linje " . __LINE__);
 			lagerstatus($vare_id, $variant_id, $lager, $rest);
 		} else {
+			if ((int)($GLOBALS['reinvoicing_posting_id'] ?? 0) === (int)$id) {
+				throw new RuntimeException("Reserveret antal stemmer ikke overens med antal til levering (pos nr: $posnr).");
+			}
 			print "<BODY onLoad=\"javascript:alert('Reserveret antal stemmer ikke overens med antal til levering (pos nr: $posnr)')\">";
 			$r2 = db_fetch_array(db_select("select art from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__)); #20131105
 			if ($r2['art'] == 'PO')
@@ -953,6 +959,9 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 			lagerstatus($vare_id, $variant_id, $lager, $rest);
 			$rest = 0;
 		} else {
+			if ((int)($GLOBALS['reinvoicing_posting_id'] ?? 0) === (int)$id) {
+				throw new RuntimeException("Indkøbsordre kan ikke findes; levering kan ikke foretages (pos nr: $posnr).");
+			}
 			print "<BODY onLoad=\"javascript:alert('Hmm - Indkbsordre kan ikke findes - levering kan ikke foretages - Kontakt systemadministrator')\">";
 			print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 			exit;
