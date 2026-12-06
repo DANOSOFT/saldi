@@ -7,7 +7,7 @@
 // behaviour change or not) is still the reviewer's call.
 //
 // For a PHP file that already has a history block, a change beyond comments and formatting must:
-//   1. add a history line: `// YYYYMMDD <TAG> <description>`, TAG = initials or CL/<initials>, CDX/<initials>
+//   1. add a history line: `// YYYYMMDD <TAG> <description>`, TAG = initials or CL/<initials>, CDX/<initials>, GEM/<initials>
 //   2. add it below every existing history line (or, after a rebase, in date order among them)
 //   3. move the date on the `--- path --- ver --- date ---` line to that day or later
 //   4. say `Copyright (c) ...-<that year> Danosoft ApS`
@@ -25,6 +25,7 @@
 // 20261116 CDX/NTR Exempt formatting-only edits from history and header maintenance.
 // 20261124 CDX/NTR Exempt comment edits from maintenance while always validating changed history continuations.
 // 20261126 CDX/NTR Preserve the dated header's path and version during comment and formatting edits.
+// 20261206 CL/LH Accept GEM (Gemini) in the AI helper vocabulary.
 
 import { splitLines } from "../lib/changeset.mjs";
 import { phpBehaviorUnchanged } from "../lib/php-behavior.mjs";
@@ -32,7 +33,7 @@ import { phpBehaviorUnchanged } from "../lib/php-behavior.mjs";
 const HISTORY = /^\s*(\/\/|#)\s*(\d{8})\b/;
 // Leading whitespace is allowed: about 20 files (includes/stdFunc/findTxt.php, includes/grid.php,
 // debitor/api.php, ...) indent their whole history block, and a new line matches its block.
-const WELL_FORMED = /^\s*\/\/ (\d{8})[ \t]+(?:(?:CL|CDX)\/)?[A-Z]{2,4}[ \t]+\S/;
+const WELL_FORMED = /^\s*\/\/ (\d{8})[ \t]+(?:(?:CL|CDX|GEM)\/)?[A-Z]{2,4}[ \t]+\S/;
 const PATH_LINE = /^\s*\/\/.*\S+\.php\b.*?(\d{4})[-./](\d{2})[-./](\d{2})\D*$/;
 const COPYRIGHT = /copyright\s*\(c\)/i;
 
@@ -71,7 +72,7 @@ function retainedMetadata(path, base, lines, today, behaviorUnchanged) {
   const findings = [];
   const current = lines.slice(0, headerLength(lines));
   const identity = (text) => {
-    const match = /^\s*(?:\/\/|#)\s*(\d{8})\b(?:[ \t]+((?:(?:CL|CDX)\/)?[A-Z]{2,4})\b)?/.exec(text);
+    const match = /^\s*(?:\/\/|#)\s*(\d{8})\b(?:[ \t]+((?:(?:CL|CDX|GEM)\/)?[A-Z]{2,4})\b)?/.exec(text);
     return match ? `${match[1]} ${match[2] ?? ""}`.trimEnd() : null;
   };
   const remaining = new Map();
@@ -233,7 +234,7 @@ export default {
         return match;
       };
       for (const line of historyLines) {
-        const prefix = /^(\s*\/\/ \d{8}[ \t]+(?:(?:CL|CDX)\/)?[A-Z]{2,4}[ \t]+)/.exec(lines[line - 1]);
+        const prefix = /^(\s*\/\/ \d{8}[ \t]+(?:(?:CL|CDX|GEM)\/)?[A-Z]{2,4}[ \t]+)/.exec(lines[line - 1]);
         if (!prefix) continue;
         let keepsContinuation = false;
         for (let next = line + 1; next <= header; next++) {
