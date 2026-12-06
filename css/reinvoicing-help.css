@@ -1,0 +1,18 @@
+/* 20261205 CDX/ASR Help for recurring invoice settings, including narrow screens and keyboard focus. */
+/* 20261205 CDX/ASR Keep help to the right of the shared settings controls on every screen size. */
+/* 20261205 CDX/ASR Use shared settings rows, switches and help icons; keep only popup-specific styling here. */
+.st-ctl.ri-control-help { flex-wrap: nowrap; }
+.ri-help { position: relative; flex: 0 0 auto; }
+.ri-help > summary { list-style: none; }
+.ri-help > summary::-webkit-details-marker { display: none; }
+.ri-help[open] > summary { color: var(--st-link); }
+.ri-help > summary:focus-visible { outline: 2px solid var(--st-focus); outline-offset: 3px; }
+.ri-help-text {
+    position: absolute; z-index: 1000; top: 100%; left: 0; box-sizing: border-box;
+    width: min(360px, calc(100vw - 32px)); padding: 14px 16px;
+    border: 1px solid var(--st-border); border-radius: var(--st-r); background: var(--st-surface); color: var(--st-text);
+    box-shadow: var(--st-shadow-win); font: var(--st-fs)/1.6 var(--st-font);
+    white-space: normal; text-align: left; overflow-y: auto;
+}
+.ri-help-text[data-positioned] { position: fixed; }
+@media print { .ri-help { display: none; } }

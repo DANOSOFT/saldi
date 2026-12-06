@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formfunk.php --- ver 5.1.1 --- 2026-11-27 ---
+// --- includes/formfunk.php --- ver 5.1.1 --- 2026-12-05 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -130,6 +130,7 @@
 // 20261126 ASR Review GPT-R-8: the reminder letter's overdue balance ($forfalden_sum, $rykker_sum) leaves out the open items its lines leave out (formReminderPdfTreatment(): a link reminder's paid, settled or credited invoices), so it agrees with the lines and "I alt".
 // 20261127 ASR Review GPT-H-1: rykkerprint() checks a reminder printed on paper once more and records it as sent under the customer's dispatch lock (formReminderPrintChecked()), before anything of it is printed.
 //              A refused one is left out with its message, as at the first check.
+// 20261205 CDX/ASR Allow scheduled invoice mail to render in its own directory, without deleting another request's print files; tolerate the exhausted line cursor when checking discounts.
 
 require_once __DIR__ . '/formFuncIncludes/invoiceMailDelivery.php';
 require_once __DIR__ . '/formFuncIncludes/reminderMailDelivery.php';
@@ -1113,7 +1114,7 @@ if (!function_exists('modulus_10')) {
 }
 
 if (!function_exists('formularprint')) {
-	function formularprint($id, $formular, $lev_nr, $charset, $udskriv_alle_til, $background_file = null)
+	function formularprint($id, $formular, $lev_nr, $charset, $udskriv_alle_til, $background_file = null, $printWorkDirectory = null)
 	{
 		print "<!--function formularprint start-->";
 
@@ -1234,9 +1235,9 @@ if (!function_exists('formularprint')) {
 		$htm_ini = fread($initfil, $fsize);
 		fclose($initfil);
 
-		if (!empty($GLOBALS['saldi_pdf_only'])) {
-			// The CLI renderer owns this private per-render directory and its cleanup.
-			$mappe = (string)($GLOBALS['saldi_pdf_work_dir'] ?? '');
+		if ($printWorkDirectory !== null || !empty($GLOBALS['saldi_pdf_only'])) {
+			// The CLI renderer or scheduled sender owns this private per-render directory and its cleanup.
+			$mappe = $printWorkDirectory ?? (string)($GLOBALS['saldi_pdf_work_dir'] ?? '');
 			if ($mappe === '' || !is_dir($mappe) || is_link($mappe)) {
 				throw new RuntimeException('Missing private invoice render directory');
 			}
@@ -2106,7 +2107,7 @@ if (!function_exists('formularprint')) {
 					 *											  $saetpris=0;
 				}
 				*/
-					$tmp = (float) $row['rabat'];
+					$tmp = (float) ($row['rabat'] ?? 0);
 					if ($x > 0 && $formular < 4 && !$tmp && $m_rabat[$x] && $status < 3) {
 						$y = $x;
 						$x++;

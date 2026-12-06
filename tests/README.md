@@ -26,6 +26,12 @@ files. Each mutating test class gets its own tenant and session. SQL-only groups
 explicitly share an empty database through `sqlFixture()` because every table
 is connection-local (`TEMP`) or inside a private randomized schema.
 
+CRM, role administration, fiscal-year SQL and concurrency tests use these same
+settings. They do not need legacy `SALDI_CHAR_DSN`, `SALDI_CHAR_PG_DSN` or
+`SALDI_ROLE_TEST_*` overrides. Child processes receive their parent's owned
+fixture; the real `pg_dump` check installs its own fresh tenant instead of
+reading `SALDI_CHAR_TEMPLATE_DB`.
+
 Each creation prints its group, full UUID, database name, and retention setting.
 The identity is also attached to each database-backed test result, so IDE
 “Result Output” and JUnit `system-out` include it. Names fit the master registry's

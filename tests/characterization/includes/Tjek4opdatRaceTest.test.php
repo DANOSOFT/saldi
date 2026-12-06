@@ -7,7 +7,7 @@
 // of that request (includes/betweenUpdates.php comes after the chain), and reads the version again once it has the
 // lock: a login that waited for another one's update does not run it again, and goes on from where that one stopped.
 //
-// Set SALDI_CHAR_PG_DSN to an isolated PostgreSQL connection string. Every test owns a randomized schema and drops
+// Use the shared UUID-owned SQL fixture. Every test owns a randomized schema and drops
 // only that schema again. The other login is a PHP process of its own (support/run_tjek4opdat.php); this login runs
 // in the test's process. The update chain is the stand-in opdat_4_3() and opdat_5_0() in support/tjek4opdat_database.php,
 // and a stand-in opdat_5_1() there that does nothing (the 5.1.1 step is Release511UpgradeTest's).
@@ -19,6 +19,7 @@
 // History:
 // 20261105 CL/LH Created.
 // 20261115 CL/ASR Integration: includes/login.php is only a redirect to index/index.php now (owner's login redesign) and is no longer named as a page that writes the version; the chain's new 5.1.1 step has a stand-in in the fixture.
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -36,23 +37,14 @@ final class Tjek4opdatRaceTest extends TestCase
 
     protected function setUp(): void
     {
-        if (!extension_loaded('pgsql') || !getenv('SALDI_CHAR_PG_DSN')) {
-            self::markTestSkipped('Set SALDI_CHAR_PG_DSN for an isolated PostgreSQL fixture.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
-        // Report an unavailable fixture without echoing a potentially credential-bearing DSN.
-        set_error_handler(static function () {
-            throw new RuntimeException('Configured PostgreSQL connection is unavailable.');
-        });
-        try {
-            $this->observer = pg_connect(getenv('SALDI_CHAR_PG_DSN'), PGSQL_CONNECT_FORCE_NEW);
-        } catch (Throwable $error) {
-            self::markTestSkipped('Configured PostgreSQL connection is unavailable.');
-        } finally {
-            restore_error_handler();
-        }
-        if (!$this->observer) {
-            self::markTestSkipped('The configured isolated PostgreSQL fixture is unavailable.');
-        }
+        $database = TestDatabase::sqlFixture(self::class);
+        // Both login processes must use this parent's owned database.
+        putenv('SALDI_CHAR_PG_DSN=' . TestDatabase::connectionString($database->name()));
+        $this->observer = TestDatabase::connect($database->name());
         $suffix = bin2hex(random_bytes(8));
         $this->schema = 'tjek4opdat_race_' . $suffix;
         $this->regnskab = 'race_' . $suffix;

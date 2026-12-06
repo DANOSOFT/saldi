@@ -29,6 +29,9 @@
 // 20261119 CL/ASR Created.
 //                 A Genfakturer copy and a Del ordre remainder invoiced with Fakturér on the order page are checked, with and without a VAT-free line.
 //                 The credit note of a Delfakturer remainder, and a remainder the bulk run left open and invoiced on the order page, are checked.
+//
+// 20261206 CDX/ASR Check partial manual batches retain delivery for already posted invoices.
+// 20261206 CDX/ASR Verify manual posting rollback and XML downloads through authenticated page requests.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../support/PageForm.php';
@@ -740,4 +743,79 @@ final class ReverseChargeInvoiceTest extends CharacterizationTestCase
         $this->assertSame([100.0, 0.0, 100.0], $this->posted($restId), 'revenue 100,00, no output VAT, receivable 100,00 (it was 125,00 with 25,00 VAT)');
         $this->assertSame(100.0, self::openPost($restId), 'the open item is 100,00 (it was 125,00)');
     }
+    public function testManualBatchOffersCompletedInvoicesWhenALaterSourceIsAlreadyClaimed(): void
+    {
+        $first=$this->invoicedReverseChargeSubscription();
+        $claimed=$this->invoicedReverseChargeSubscription();
+        $last=$this->invoicedReverseChargeSubscription();
+        $this->genfakturer($claimed,false);
+        $query="id=-1&ordre_antal=3&genfakt=$first,$claimed,$last";
+        $form=$this->page('debitor/genfakturer.php',$query);
+        $this->assertSame(1,preg_match('/name=Ok value=([^ >]+)/',$form,$ok));
+        $html=$this->page('debitor/genfakturer.php',$query,[
+            'Ok'=>$ok[1],'org_nr'=>'0','komplet'=>'1','fakt_dato'=>'0','opdat_pris'=>'0','opdat_text'=>'0','slet_gfdato'=>'0',
+        ]);
+        $copy=self::one('SELECT o.id,o.status FROM ordrer o JOIN reinvoicing_jobs j ON j.order_id=o.id WHERE j.source_id=$1',[$first]);
+        $this->assertSame('4',$copy['status']);
+        $this->assertStringContainsString('Send/udskriv de færdige fakturaer',$html);
+        $this->assertStringContainsString('skriv='.$copy['id'].'&amp;formular=4',$html);
+        $this->assertStringContainsString("Ikke færdigbehandlet: $claimed, $last",$html);
+        $this->assertSame('0',self::one('SELECT count(*) AS n FROM reinvoicing_jobs WHERE source_id=$1',[$last])['n']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testManualPostingFailureRollsBackOnlyTheFailedSourceAndCanBeRetried(bool $clearDate): void
+    {
+        $first=$this->invoicedReverseChargeSubscription();
+        $bad=$this->invoicedReverseChargeSubscription();
+        $last=$this->invoicedReverseChargeSubscription();
+        self::rows("UPDATE ordrer SET valuta='ZZZ' WHERE id=$1",[$bad]);
+        $before=self::one('SELECT nextfakt FROM ordrer WHERE id=$1',[$bad]);
+        $orders=self::one('SELECT count(*) AS n FROM ordrer')['n'];
+        $stock=self::rows('SELECT v.id,v.beholdning FROM varer v JOIN ordrelinjer l ON l.vare_id=v.id WHERE l.ordre_id=$1',[$bad]);
+        $query="id=-1&ordre_antal=3&genfakt=$first,$bad,$last";
+        $form=$this->page('debitor/genfakturer.php',$query);
+        $this->assertSame(1,preg_match('/name=Ok value=([^ >]+)/',$form,$ok));
+        $post=['Ok'=>$ok[1],'org_nr'=>'0','komplet'=>'1','fakt_dato'=>'0','opdat_pris'=>'0','opdat_text'=>'0','slet_gfdato'=>$clearDate ? '1':'0'];
+        $html=$this->page('debitor/genfakturer.php',$query,$post);
+        $copy=self::one('SELECT o.id,o.status FROM ordrer o JOIN reinvoicing_jobs j ON j.order_id=o.id WHERE j.source_id=$1',[$first]);
+        $this->assertSame('4',$copy['status']);
+        $this->assertStringContainsString('skriv='.$copy['id'].'&amp;formular=4',$html);
+        $this->assertSame((int)$orders+1,(int)self::one('SELECT count(*) AS n FROM ordrer')['n']);
+        $this->assertStringContainsString('valutakurs for ZZZ',$html);
+        $this->assertSame($before,self::one('SELECT nextfakt FROM ordrer WHERE id=$1',[$bad]));
+        $this->assertSame($stock,self::rows('SELECT v.id,v.beholdning FROM varer v JOIN ordrelinjer l ON l.vare_id=v.id WHERE l.ordre_id=$1',[$bad]));
+        $this->assertSame('0',self::one('SELECT count(*) AS n FROM reinvoicing_jobs WHERE source_id IN ($1,$2)',[$bad,$last])['n']);
+        self::rows("UPDATE ordrer SET valuta='DKK' WHERE id=$1",[$bad]);
+        $retry=$this->page('debitor/genfakturer.php',"id=$bad",$post);
+        $this->assertStringContainsString('formularprint.php',$retry);
+        $this->assertSame('1',self::one('SELECT count(*) AS n FROM reinvoicing_jobs WHERE source_id=$1',[$bad])['n']);
+        $this->assertSame($clearDate ? null : $before['nextfakt'],self::one('SELECT nextfakt FROM ordrer WHERE id=$1',[$bad])['nextfakt']);
+    }
+
+    public function testManualOioublFileExportLeavesDeliveryStateUntouched(): void
+    {
+        $source=$this->invoicedReverseChargeSubscription();
+        $copy=$this->genfakturer($source,true);
+        self::rows("UPDATE reinvoicing_jobs SET state='manual_delivery' WHERE order_id=$1",[$copy]);
+        $config=self::one("SELECT id,box8 FROM grupper WHERE art='DIV' AND kodenr=2");
+        $this->restore[]=['UPDATE grupper SET box8=$1 WHERE id=$2',[$config['box8'],$config['id']]];
+        self::rows("UPDATE grupper SET box8='' WHERE id=$1",[$config['id']]);
+        $html=$this->page('debitor/oioubl_dok.php',"id=$copy&doktype=faktura");
+        $this->assertStringContainsString('Gem OIOUBL-filen',$html);
+        $this->assertSame(1,preg_match('~href="(../temp/[^"<>]+\.xml)"~',$html,$match));
+        $file=dirname(__DIR__,3).'/debitor/'.$match[1];
+        try {
+            $this->assertFileExists($file);
+            $this->assertStringContainsString('<Invoice',file_get_contents($file));
+            $this->assertSame('manual_delivery',self::one('SELECT state FROM reinvoicing_jobs WHERE order_id=$1',[$copy])['state']);
+            $this->assertSame('0',self::one('SELECT count(*) AS n FROM reinvoicing_events WHERE order_id=$1',[$copy])['n']);
+        } finally {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+    }
+
 }

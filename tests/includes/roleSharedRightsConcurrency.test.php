@@ -1,5 +1,6 @@
 <?php
 // 20261127 ASR Created. $sharedWithLive: the repair of stored rights strings at login takes the locks of role administration first.
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -28,13 +29,12 @@ final class roleSharedRightsConcurrency extends TestCase
 
 	protected function setUp(): void
 	{
-		$dsn = getenv('SALDI_ROLE_TEST_DSN');
-		if (!$dsn || !extension_loaded('pdo_pgsql')) {
-			self::markTestSkipped('Requires pdo_pgsql and SALDI_ROLE_TEST_DSN/USER/PASSWORD for an isolated test database');
+		require_once __DIR__ . '/../characterization/support/database/TestDatabase.php';
+		if (($reason = TestDatabase::unavailableReason()) !== null) {
+			self::markTestSkipped($reason);
 		}
-		preg_match_all('/(?:^|;)dbname=([^;]+)/', $dsn, $databases);
-		if (count($databases[1]) !== 1 || !preg_match('/^(?:roles_test_|saldi_chartest)[A-Za-z0-9_]*$/', $databases[1][0])) {
-			throw new RuntimeException('Role tests require an explicitly named disposable database');
+		if (!extension_loaded('pdo_pgsql')) {
+			self::markTestSkipped('Requires pdo_pgsql for the role SQL fixture');
 		}
 		$this->db = self::connect();
 		$this->observer = self::connect();
@@ -82,7 +82,7 @@ final class roleSharedRightsConcurrency extends TestCase
 
 	private static function connect(): PDO
 	{
-		return new PDO((string) getenv('SALDI_ROLE_TEST_DSN'), getenv('SALDI_ROLE_TEST_USER') ?: '', getenv('SALDI_ROLE_TEST_PASSWORD') ?: '', array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+		return TestDatabase::sqlFixture(self::class)->pdo();
 	}
 
 	private function seedLevels(int $id, array $levels): void
@@ -111,8 +111,11 @@ final class roleSharedRightsConcurrency extends TestCase
 	private function startRepairAndWaitForItsLock(): array
 	{
 		$name = 'saldi_repair_' . bin2hex(random_bytes(4));
-		$proc = proc_open(array(PHP_BINARY, __DIR__ . '/support/run_shared_rights_repair.php', $this->schema, $name),
-			array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
+		$proc = proc_open(
+			array(PHP_BINARY, __DIR__ . '/support/run_shared_rights_repair.php', $this->schema, $name, TestDatabase::sqlFixture(self::class)->name()),
+			array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')),
+			$pipes
+		);
 		self::assertIsResource($proc);
 		$deadline = microtime(true) + 20;
 		$stmt = $this->observer->prepare("select count(*) from pg_stat_activity where application_name = ? and wait_event_type = 'Lock'");
@@ -179,8 +182,11 @@ final class roleSharedRightsConcurrency extends TestCase
 
 	public function test_a_repair_with_nothing_under_way_renders_the_string_once(): void
 	{
-		$child = proc_open(array(PHP_BINARY, __DIR__ . '/support/run_shared_rights_repair.php', $this->schema, 'saldi_repair_alone'),
-			array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
+		$child = proc_open(
+			array(PHP_BINARY, __DIR__ . '/support/run_shared_rights_repair.php', $this->schema, 'saldi_repair_alone', TestDatabase::sqlFixture(self::class)->name()),
+			array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')),
+			$pipes
+		);
 		$result = self::finish(array('proc' => $child, 'pipes' => $pipes));
 		self::assertSame(0, $result['exit'], $result['out']);
 		self::assertStringContainsString('{"rendered":1}', $result['out']);

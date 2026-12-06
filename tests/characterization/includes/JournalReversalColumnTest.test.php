@@ -1,4 +1,5 @@
 <?php
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -16,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  *
  * The function is read from includes/betweenUpdates.php, which runs every migration of the file when included.
  * Runs on a real Postgres with search_path set to pg_temp, so current_schema() is this session's temporary schema and
- * every table is a TEMP table: nothing in the database behind SALDI_CHAR_DSN is read or changed. A query that fails
+ * every table is a TEMP table: nothing in the database in the UUID-owned SQL fixture is read or changed. A query that fails
  * fails the test.
  *
  * History:
@@ -32,25 +33,11 @@ final class JournalReversalColumnTest extends TestCase
 
     private static function boot(): void
     {
-        if (!extension_loaded('pgsql')) {
-            self::markTestSkipped('the pgsql extension is required to run the migration.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
-        $dsn = (string) getenv('SALDI_CHAR_DSN');
-        if ($dsn === '') {
-            self::markTestSkipped('set SALDI_CHAR_DSN, SALDI_CHAR_PGUSER and SALDI_CHAR_PGPASS to run the migration.');
-        }
-        $host = preg_match('/host=([^;]+)/', $dsn, $m) ? $m[1] : 'localhost';
-        $name = preg_match('/dbname=([^;]+)/', $dsn, $m) ? $m[1] : '';
-        $conn = pg_connect(sprintf(
-            "host=%s dbname=%s user=%s password=%s connect_timeout=5",
-            $host,
-            $name,
-            (string) getenv('SALDI_CHAR_PGUSER'),
-            (string) getenv('SALDI_CHAR_PGPASS')
-        ));
-        if ($conn === false) {
-            self::markTestSkipped('could not connect to the database SALDI_CHAR_DSN names.');
-        }
+        $conn = TestDatabase::connect(TestDatabase::sqlFixture(self::class)->name());
         self::$conn = $conn;
         $GLOBALS['__jrc_conn'] = $conn;
         eval('

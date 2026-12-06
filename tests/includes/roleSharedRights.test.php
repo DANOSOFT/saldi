@@ -2,6 +2,7 @@
 // 20261127 ASR Created. $sharedWithLive: the rights string stored for a user with a role holds read as '0', and this installation takes the levels from the role.
 // 20261127 ASR The daily summary, the assistant's record reads and the SOAP login take the levels from the role too.
 // 20261127 ASR The copied gate is named for what it does: it reads the string position by position, without roles.
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -96,15 +97,14 @@ final class roleSharedRights extends TestCase
 	/** A disposable schema with the role tables (tests/includes/support/RoleDatabase.php). */
 	private function database(): void
 	{
-		$dsn = getenv('SALDI_ROLE_TEST_DSN');
-		if (!$dsn || !extension_loaded('pdo_pgsql')) {
-			self::markTestSkipped('Requires pdo_pgsql and SALDI_ROLE_TEST_DSN/USER/PASSWORD for an isolated test database');
+		require_once __DIR__ . '/../characterization/support/database/TestDatabase.php';
+		if (($reason = TestDatabase::unavailableReason()) !== null) {
+			self::markTestSkipped($reason);
 		}
-		preg_match_all('/(?:^|;)dbname=([^;]+)/', $dsn, $databases);
-		if (count($databases[1]) !== 1 || !preg_match('/^(?:roles_test_|saldi_chartest)[A-Za-z0-9_]*$/', $databases[1][0])) {
-			throw new RuntimeException('Role tests require an explicitly named disposable database');
+		if (!extension_loaded('pdo_pgsql')) {
+			self::markTestSkipped('Requires pdo_pgsql for the role SQL fixture');
 		}
-		$this->db = new PDO($dsn, getenv('SALDI_ROLE_TEST_USER') ?: '', getenv('SALDI_ROLE_TEST_PASSWORD') ?: '', array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+		$this->db = TestDatabase::sqlFixture(self::class)->pdo();
 		$this->schema = 'roles_shared_' . bin2hex(random_bytes(8));
 		$this->db->exec('create schema ' . $this->schema);
 		$this->db->exec('set search_path to ' . $this->schema);

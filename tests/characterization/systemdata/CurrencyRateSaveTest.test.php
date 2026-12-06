@@ -1,4 +1,5 @@
 <?php
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -37,7 +38,7 @@ use PHPUnit\Framework\TestCase;
  *   nothing is posted behind is deleted.
  * The queries run on a real Postgres against TEMP tables shaped like includes/opretfunc.php and
  * includes/betweenUpdates.php create them, and saldi_schema_filter() scopes the save's information_schema lookups to
- * the session's temp schema, so nothing in the database behind SALDI_CHAR_DSN is read or changed, also when it is a
+ * the session's temp schema, so nothing in the database in the UUID-owned SQL fixture is read or changed, also when it is a
  * SALDI regnskab. genberegn() is a stub that counts the recalculations; texts come from importfiler/tekster.csv. A
  * query that fails fails the test.
  *
@@ -61,25 +62,11 @@ final class CurrencyRateSaveTest extends TestCase
 
     private static function boot(): void
     {
-        if (!extension_loaded('pgsql')) {
-            self::markTestSkipped('the pgsql extension is required to run the save SQL.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
-        $dsn = (string) getenv('SALDI_CHAR_DSN');
-        if ($dsn === '') {
-            self::markTestSkipped('set SALDI_CHAR_DSN, SALDI_CHAR_PGUSER and SALDI_CHAR_PGPASS to run the save SQL.');
-        }
-        $host = preg_match('/host=([^;]+)/', $dsn, $m) ? $m[1] : 'localhost';
-        $name = preg_match('/dbname=([^;]+)/', $dsn, $m) ? $m[1] : '';
-        $conn = pg_connect(sprintf(
-            "host=%s dbname=%s user=%s password=%s connect_timeout=5",
-            $host,
-            $name,
-            (string) getenv('SALDI_CHAR_PGUSER'),
-            (string) getenv('SALDI_CHAR_PGPASS')
-        ));
-        if ($conn === false) {
-            self::markTestSkipped('could not connect to the database SALDI_CHAR_DSN names.');
-        }
+        $conn = TestDatabase::connect(TestDatabase::sqlFixture(self::class)->name());
         self::$conn = $conn;
         $GLOBALS['__crs_conn'] = $conn;
         $GLOBALS['__crs_texts'] = self::ROOT . '/importfiler/tekster.csv';

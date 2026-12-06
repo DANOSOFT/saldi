@@ -2,6 +2,7 @@
 // 20261022 CDX/LH Preserve Stripe order selection, validate Afmeld tokens and identify the current saved card.
 // 20261126 CL/ASR Review round 1 (I10): Stripe is offered only where saved cards are charged; a stored Stripe that cannot be charged says it goes out as e-mail; the card row only where invoice payments are used.
 // 20261126 ASR Review CARD2-2: a credit note is not offered Stripe, also for a customer whose invoices are charged; a stored Stripe on one says it is printed as PDF; ordre.php passes the order's art.
+// 20261205 CDX/ASR Follow the extracted recurring copy and check enrolment selection before insertion.
 
 require_once __DIR__ . '/support/bootstrap.php';
 require_once __DIR__ . '/../../debitor/orderIncludes/orderDelivery.php';
@@ -123,13 +124,12 @@ final class StripeStaffTest extends StripeDatabaseTestCase
         StripeTestEnvironment::setting('stripe', 'enrolment', 'off');
         $this->assertSame('Link', $copy($enrolled));
         StripeTestEnvironment::setting('stripe', 'enrolment', 'on');
-        $genfakt = file_get_contents(__DIR__ . '/../../debitor/genfakturer.php');
-        $this->assertStringContainsString('$udskriv_til = stripe_enrolled_copy_delivery($r, $fakturadate);', $genfakt);
-        $call = strpos($genfakt, 'stripe_enrolled_copy_delivery($r, $fakturadate)');
-        $this->assertLessThan(strpos($genfakt, "\$qtxt.= \"lev_postnr,lev_bynavn,levdate,fakturadate,nextfakt"), $call);
-        // The copy's date is known before it is asked for, and a Stripe template is asked too.
-        $this->assertLessThan($call, strpos($genfakt, 'if (!$fakturadate) $fakturadate=date("Y-m-d");'));
-        $this->assertStringContainsString("\$udskriv_til == 'Stripe') && is_file(", $genfakt);
+        $genfakt = file_get_contents(__DIR__ . '/../../includes/reinvoiceCopy.php');
+        $call = strpos($genfakt, 'stripe_enrolled_copy_delivery($source, $copy[\'fakturadate\'])');
+        $this->assertNotFalse($call);
+        $this->assertLessThan(strpos($genfakt, 'reinvoicing_insert_order('), $call);
+        $this->assertLessThan($call, strpos($genfakt, '$copy[\'fakturadate\'] ='));
+        $this->assertStringContainsString("array('email','Link','Stripe')", $genfakt);
     }
 
     public function testGenfaktKeepsLinkOrEmailForACopyDatedBeforeTheEnrolment(): void

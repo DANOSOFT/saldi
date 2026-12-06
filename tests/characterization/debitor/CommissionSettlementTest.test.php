@@ -1,4 +1,5 @@
 <?php
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -38,7 +39,7 @@ use PHPUnit\Framework\TestCase;
  *
  * The include runs as posbogfor() in debitor/pos_ordre.php runs it, with the local variables posbogfor() sets, on a
  * real Postgres against TEMP tables shaped like includes/opretfunc.php creates them, so nothing in the database
- * behind SALDI_CHAR_DSN is read or changed. A query that fails fails the test. "Fra liste" and the list's Gem are the
+ * in the UUID-owned SQL fixture is read or changed. A query that fails fails the test. "Fra liste" and the list's Gem are the
  * page's own `if (...) { ... }` blocks, taken from debitor/betalinger.php and run the same way, and the XML export is
  * udskriv_xml() from includes/payListFunc.php.
  *
@@ -65,25 +66,11 @@ final class CommissionSettlementTest extends TestCase
 
     private static function boot(): void
     {
-        if (!extension_loaded('pgsql')) {
-            self::markTestSkipped('the pgsql extension is required to run the settlement SQL.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
-        $dsn = (string) getenv('SALDI_CHAR_DSN');
-        if ($dsn === '') {
-            self::markTestSkipped('set SALDI_CHAR_DSN, SALDI_CHAR_PGUSER and SALDI_CHAR_PGPASS to run the settlement SQL.');
-        }
-        $host = preg_match('/host=([^;]+)/', $dsn, $m) ? $m[1] : 'localhost';
-        $name = preg_match('/dbname=([^;]+)/', $dsn, $m) ? $m[1] : '';
-        $conn = pg_connect(sprintf(
-            "host=%s dbname=%s user=%s password=%s connect_timeout=5",
-            $host,
-            $name,
-            (string) getenv('SALDI_CHAR_PGUSER'),
-            (string) getenv('SALDI_CHAR_PGPASS')
-        ));
-        if ($conn === false) {
-            self::markTestSkipped('could not connect to the database SALDI_CHAR_DSN names.');
-        }
+        $conn = TestDatabase::connect(TestDatabase::sqlFixture(self::class)->name());
         self::$conn = $conn;
         $GLOBALS['__cs_conn'] = $conn;
         eval('

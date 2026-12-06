@@ -1,4 +1,5 @@
 <?php
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -20,13 +21,12 @@ final class FiscalYearSideskiftCarryScriptTest extends TestCase
 {
     public function test_the_sideskift_carry_script_passes(): void
     {
-        if (!extension_loaded('pgsql')) {
-            self::markTestSkipped('the pgsql extension is required to run the script.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
-        $dsn = (string) getenv('SALDI_CHAR_PG_DSN');
-        if ($dsn === '') {
-            self::markTestSkipped('set SALDI_CHAR_PG_DSN (a libpq connection string) to run the script.');
-        }
+        $dsn = TestDatabase::connectionString(TestDatabase::sqlFixture(self::class)->name());
+        TestDatabase::reportGroup(self::class);
         $script = dirname(__DIR__, 3) . '/tests/test_following_opening_balances.php';
         $process = proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname($script),
             array_merge(getenv(), ['SALDI_TEST_DSN' => $dsn]));

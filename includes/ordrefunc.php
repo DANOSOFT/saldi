@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-26 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -180,6 +180,11 @@
 // 20261126 CL/ASR Stripe port (#873): bogfor() adds the fee for manual payment of the customer's earlier invoices to a DO invoice after the procenttillæg line (stripe_manual_fee_bogfor() in stripeIncludes/stripeManualFee.php), in the same transaction; an error rolls back unless the caller owns the transaction.
 // 20261109 CL/ASR bogfor(): the reminder fee and interest of sent, booked link reminders go on the customer's next DO order as VAT-free lines, or are waived (stripe_reminder_fee_bogfor() in stripeReminder.php), in the same transaction.
 // 20261126 CL/ASR Stripe port (#1098): the reminder fee hook in bogfor() from the source line above, right after the manual payment fee hook.
+// 20261205 CDX/ASR Declare the posting actor global for scheduled as well as manual invoice posting.
+// 20261206 CDX/ASR Normalize recurring dates across year-end and let the worker recover from missing item variants.
+// 20261206 CDX/ASR Return purchase-batch delivery failures to scheduled posting for rollback and continued processing.
+// 20261206 CDX/ASR Match purchase batches to the sales variant and reject incompatible reservations before consumption.
+// 20261206 CDX/ASR Update warehouse stock once, using each consumed batch quantity instead of the full sales line.
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
 
@@ -416,6 +421,9 @@ function levering($id,$hurtigfakt,$genfakt,$webservice=false) {
 			if (count($variant_varer)) { //20181223
 				for ($x = 1; $x <= $linjeantal; $x++) {
 					if (!$variant_id[$x] && in_array($vare_id[$x], $variant_varer)) {
+						if (!empty($GLOBALS['reinvoicing_posting_id'])) {
+							throw new RuntimeException("Ingen variantinformation for varenr: $varenr[$x].");
+						}
 						alert("Ingen variantinformation for varenr: $varenr[$x], variantvarer skal indsættes med stregkode");
 						print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 						exit;
@@ -639,27 +647,33 @@ function linjeopdat($id, $gruppe, $linje_id, $beholdning, $vare_id, $antal, $pri
 			}
 		}
 		$tmp = $antal * -1;
-		$qtxt = "select id,beholdning from lagerstatus where vare_id='$vare_id' and variant_id = '$variant_id' and lager='$lager'";
-		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)); #20161011 + næste 2
-		if ($lager > 0)
-			$ny_beh = $r['beholdning'] + $tmp;
-		else
-			$ny_beh = $beholdning;
-		if ($r['id']) {
-			$qtxt = "delete from lagerstatus where vare_id='$vare_id' and variant_id = '$variant_id' and lager='$lager' and id !='$r[id]'";
+		// Batch delivery/returns update the actual purchase warehouse below, once per quantity.
+		if ($box9 !== 'on') {
+			$qtxt = "select id,beholdning from lagerstatus where vare_id='$vare_id' and variant_id = '$variant_id' and lager='$lager'";
+			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)); #20161011 + næste 2
+			if ($lager > 0) {
+				$ny_beh = $r['beholdning'] + $tmp;
+			} else {
+				$ny_beh = $beholdning;
+			}
+			if ($r['id']) {
+				$qtxt = "delete from lagerstatus where vare_id='$vare_id' and variant_id = '$variant_id' and lager='$lager' and id !='$r[id]'";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+				$qtxt = "update lagerstatus set beholdning='$ny_beh' where id='$r[id]'";
+			} else {
+				$qtxt = "insert into lagerstatus (vare_id,variant_id,beholdning,lager) values ('$vare_id','$variant_id','$tmp','$lager')";
+			}
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-			$qtxt = "update lagerstatus set beholdning='$ny_beh' where id='$r[id]'";
-		} else
-			$qtxt = "insert into lagerstatus (vare_id,variant_id,beholdning,lager) values ('$vare_id','$variant_id','$tmp','$lager')";
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		}
 		if ($variant_id) {
 			db_modify("update variant_varer set variant_beholdning=variant_beholdning+$tmp where id='$variant_id'", __FILE__ . " linje " . __LINE__);
 		}
 		if ($box9 == 'on') { # #box 9 angiver om vare(gruppen) er underlagt batchkontrol
-			if ($antal < 0)
+			if ($antal < 0) {
 				krediter($id, $levdate, $beholdning, $vare_id, $antal * -1, $pris, $linje_id, $serienr, $kred_linje_id, $lager, $variant_id);
-			else
-				batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $antal, $pris, $nettopris, $linje_id, $linje_n, $posnr, $serienr, $lager, $variant_id);
+			} else {
+				batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $antal, $pris, $nettopris, $linje_id, $linje_nr, $posnr, $serienr, $lager, $variant_id);
+			}
 		} else {
 			if ($bogf_konto)
 				$box4 = $bogf_konto;
@@ -881,14 +895,29 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 	$a = 0;
 	$res_sum = 0;
 	$res_linje_antal = 0;
+	$x = 0;
 
-	if (!db_fetch_array(db_select("select * from reservation where linje_id = $linje_id", __FILE__ . " linje " . __LINE__)))
+	if (!db_fetch_array(db_select("select * from reservation where linje_id = $linje_id", __FILE__ . " linje " . __LINE__))) {
 		batch($linje_id);  #Hvis der ikke manuelt er reserveret varer tages automatisk fra den ldste indkbsordre
+	}
 	$query = db_select("select * from reservation where linje_id = $linje_id", __FILE__ . " linje " . __LINE__); #Finder reserverede varer som er koebt hjem
 	while (($row = db_fetch_array($query)) && ($res_sum < $antal)) {
+		$purchaseId = (int)$row['batch_kob_id'];
+		$purchase = db_fetch_array(db_select("SELECT vare_id,variant_id FROM batch_kob WHERE id=$purchaseId", __FILE__));
+		if ($purchase && ((int)$purchase['vare_id'] !== (int)$vare_id
+			|| (int)$purchase['variant_id'] !== (int)$variant_id)) {
+			$message = 'Reservationen passer ikke til varen eller varianten (pos nr: ' . (int)$posnr . ').';
+			if ((int)($GLOBALS['reinvoicing_posting_id'] ?? 0) === (int)$id) {
+				throw new RuntimeException($message);
+			}
+			alert($message);
+			print '<meta http-equiv="refresh" content="0;URL=ordre.php?id=' . (int)$id . '">';
+			exit;
+		}
 		$x++;
 		$batch_kob_id[$x] = $row['batch_kob_id'];
 		$res_antal[$x] = $row['antal'];
+		$diff[$x] = 0;
 		$res_sum = $res_sum + $row['antal'];
 		$lager = $row['lager'];
 		if ($res_sum >= $antal) {  #Indsat 091106 for
@@ -910,6 +939,9 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 			db_modify("update reservation set batch_salg_id='$batch_salg_lev_id' where batch_salg_id=$linje_id*-1", __FILE__ . " linje " . __LINE__);
 			lagerstatus($vare_id, $variant_id, $lager, $rest);
 		} else {
+			if ((int)($GLOBALS['reinvoicing_posting_id'] ?? 0) === (int)$id) {
+				throw new RuntimeException("Reserveret antal stemmer ikke overens med antal til levering (pos nr: $posnr).");
+			}
 			print "<BODY onLoad=\"javascript:alert('Reserveret antal stemmer ikke overens med antal til levering (pos nr: $posnr)')\">";
 			$r2 = db_fetch_array(db_select("select art from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__)); #20131105
 			if ($r2['art'] == 'PO')
@@ -941,13 +973,17 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 				db_modify("update serienr set batch_salg_id=$row2[id] where salgslinje_id=$linje_id", __FILE__ . " linje " . __LINE__);
 			}
 			db_modify("update ordrelinjer set leveres='0' where id='$linje_id'", __FILE__ . " linje " . __LINE__);
-			if ($diff[$x])
+			if ($diff[$x]) {
 				db_modify("update reservation set antal='$diff[$x]' where linje_id='$linje_id' and vare_id='$vare_id' and batch_kob_id='$batch_kob_id[$x]'", __FILE__ . " linje " . __LINE__);
-			else
+			} else {
 				db_modify("delete from reservation where linje_id='$linje_id' and vare_id='$vare_id' and batch_kob_id='$batch_kob_id[$x]'", __FILE__ . " linje " . __LINE__);
-			lagerstatus($vare_id, $variant_id, $lager, $rest);
+			}
+			lagerstatus($vare_id, $variant_id, $lager, $res_antal[$x]);
 			$rest = 0;
 		} else {
+			if ((int)($GLOBALS['reinvoicing_posting_id'] ?? 0) === (int)$id) {
+				throw new RuntimeException("Indkøbsordre kan ikke findes; levering kan ikke foretages (pos nr: $posnr).");
+			}
 			print "<BODY onLoad=\"javascript:alert('Hmm - Indkbsordre kan ikke findes - levering kan ikke foretages - Kontakt systemadministrator')\">";
 			print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 			exit;
@@ -1254,6 +1290,7 @@ function batch($linje_id)
 		$leveres = $row['leveres'] * 1;
 		$posnr = $row['posnr'];
 		$vare_id = $row['vare_id'] * 1;
+		$variant_id = (int)$row['variant_id'];
 		$varenr = $row['varenr'];
 		$serienr = $row['serienr'];
 		$query = db_select("select status, art, konto_id, ref from ordrer where id = '$row[ordre_id]'", __FILE__ . " linje " . __LINE__);
@@ -1281,9 +1318,9 @@ function batch($linje_id)
 		# FEFO: batches with the earliest due_date are drawn first. Batches without a due_date
 		# sort last and then by kobsdate, so items without expiry dates keep the old FIFO order.
 		if ($lager) {
-			$query = db_select("select * from batch_kob where vare_id=$vare_id and rest > 0 and lager = $lager order by " . fefo_order_clause(), __FILE__ . " linje " . __LINE__);
+			$query = db_select("select * from batch_kob where vare_id=$vare_id and coalesce(variant_id,0)=$variant_id and rest > 0 and lager = $lager order by " . fefo_order_clause(), __FILE__ . " linje " . __LINE__);
 		} else {
-			$query = db_select("select * from batch_kob where vare_id=$vare_id and rest > 0 order by " . fefo_order_clause(), __FILE__ . " linje " . __LINE__);
+			$query = db_select("select * from batch_kob where vare_id=$vare_id and coalesce(variant_id,0)=$variant_id and rest > 0 order by " . fefo_order_clause(), __FILE__ . " linje " . __LINE__);
 		}
 		while ($row = db_fetch_array($query)) {
 			$x++;
@@ -1323,9 +1360,9 @@ function batch($linje_id)
 		db_modify("delete from reservation where batch_salg_id=$temp", __FILE__ . " linje " . __LINE__);
 		for ($x = 1; $x <= $batch_antal; $x++) {
 			$lager = $lager * 1;
-			if (($valg[$x] > 0) && (!$res_linje_id[$x])) {
+			if (($valg[$x] > 0) && empty($res_linje_id[$x])) {
 				db_modify("insert into reservation (linje_id, vare_id, batch_kob_id, antal, lager) values ($linje_id, $vare_id, $batch_kob_id[$x], $valg[$x], $lager)", __FILE__ . " linje " . __LINE__);
-			} elseif (($valg[$x] > 0) && ($res_linje_id[$x])) {
+			} elseif (($valg[$x] > 0) && !empty($res_linje_id[$x])) {
 				db_modify("insert into reservation (linje_id, vare_id, batch_salg_id, antal, lager) values ($res_linje_id[$x], $vare_id, $temp, $valg[$x], $lager)", __FILE__ . " linje " . __LINE__);
 			}
 		}
@@ -2556,7 +2593,7 @@ function bogfor_nu($id, $kilde) {
 	include("../includes/genberegn.php");
 	include("../includes/forfaldsdag.php");
 	global $baseCurrency;
-	$brugernavn;
+	global $brugernavn;
 	global $db, $db_skriv_id;
 	global $regnaar, $reportNumber;
 	global $valuta;
@@ -6071,12 +6108,10 @@ if (!function_exists('find_nextfakt')) {
 		list($faktaar, $faktmd, $faktdag) = explode("-", $fakturadate);
 		list($nextfaktaar, $nextfaktmd, $nextfaktdag) = explode("-", $nextfakt);
 		if (!checkdate($faktmd, $faktdag, $faktaar)) {
-			/* echo "Fakturadato er ikke en gyldig dato<br>"; */
-			exit;
+			throw new InvalidArgumentException('Fakturadato er ikke en gyldig dato.');
 		}
 		if (!checkdate($nextfaktmd, $nextfaktdag, $nextfaktaar)) {
-			/* echo "Genfaktureringsadato er ikke en gyldig dato<br>"; */
-			exit;
+			throw new InvalidArgumentException('Genfaktureringsdato er ikke en gyldig dato.');
 		}
 
 		$faktultimo = 0;
@@ -6109,10 +6144,19 @@ if (!function_exists('find_nextfakt')) {
 		}
 		if ($faktultimo && $nextfaktultimo) {# fast faktura sidste dag i md.
 			$nextfaktdag = 31;
-			if ($dagantal > 27)
+			if ($dagantal > 27) {
 				$nextfaktmd++;
-			while (!checkdate($nextfaktmd, $nextfaktdag, $nextfaktaar))
+			}
+			if ($nextfaktmd > 12) {
+				$nextfaktaar++;
+				$nextfaktmd -= 12;
+			}
+			while ($nextfaktdag > 0 && !checkdate($nextfaktmd, $nextfaktdag, $nextfaktaar)) {
 				$nextfaktdag--;
+			}
+			if ($nextfaktdag === 0) {
+				throw new InvalidArgumentException('Næste genfaktureringsdato kunne ikke beregnes.');
+			}
 		} else {
 			$nextfaktdag = $nextfaktdag + $dagantal;
 			if ($nextfaktdag > $faktmd_len) {
@@ -6135,7 +6179,7 @@ if (!function_exists('find_nextfakt')) {
 				while (!checkdate($nextfaktmd, $nextfaktdag, $nextfaktaar))
 					$nextfaktdag--;
 		}
-		$nextfakt = $nextfaktaar . "-" . $nextfaktmd . "-" . $nextfaktdag;
+		$nextfakt = sprintf('%04d-%02d-%02d', $nextfaktaar, $nextfaktmd, $nextfaktdag);
 		return ($nextfakt);
 	}
 }# endfunc find_nextfakt							

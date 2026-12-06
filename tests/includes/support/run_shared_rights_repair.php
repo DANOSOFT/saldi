@@ -6,19 +6,26 @@
 // $sharedWithLive = true. The connection is named by application_name, so the test can see when it waits for a lock.
 // Prints the number of users the repair rendered again as JSON.
 //
-// argv: 1 = the schema, 2 = the application_name of this connection
-// env:  SALDI_ROLE_TEST_DSN, SALDI_ROLE_TEST_USER, SALDI_ROLE_TEST_PASSWORD (as the test)
+// argv: 1 = the schema, 2 = the application_name of this connection, 3 = parent-owned database
+// env: SALDI_CHAR_PGHOST, SALDI_CHAR_PGUSER, SALDI_CHAR_PGPASS (as the test)
 //
 // History:
 // 20261127 ASR Created.
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
+// 20261206 CDX/ASR Preserve a zero-valued PostgreSQL password in the child repair process.
 
 declare(strict_types=1);
 
-if ($argc < 3 || !preg_match('/^[a-z0-9_]+$/', $argv[1]) || !preg_match('/^[a-z0-9_]+$/', $argv[2])) {
-	fwrite(STDERR, "usage: php run_shared_rights_repair.php <schema> <application_name>\n");
+if ($argc < 4 || !preg_match('/^t[a-f0-9]{24}$/', $argv[3]) || !preg_match('/^[a-z0-9_]+$/', $argv[1]) || !preg_match('/^[a-z0-9_]+$/', $argv[2])) {
+	fwrite(STDERR, "usage: php run_shared_rights_repair.php <schema> <application_name> <database>\n");
 	exit(2);
 }
-$db = new PDO((string) getenv('SALDI_ROLE_TEST_DSN'), getenv('SALDI_ROLE_TEST_USER') ?: '', getenv('SALDI_ROLE_TEST_PASSWORD') ?: '', array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+$db = new PDO(
+	'pgsql:host=' . (getenv('SALDI_CHAR_PGHOST') ?: 'postgres') . ';dbname=' . $argv[3],
+	getenv('SALDI_CHAR_PGUSER') ?: 'user',
+	(string) getenv('SALDI_CHAR_PGPASS'),
+	array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION)
+);
 $db->exec('set search_path to ' . $argv[1]);
 $db->exec("set application_name = '" . $argv[2] . "'");
 $db->exec("set lock_timeout = '20s'");

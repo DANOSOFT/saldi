@@ -1,5 +1,6 @@
 <?php
 // 20261110 CDX/ASR Verify independent CRM rights, action denial, cross-module data isolation and calendar revocation.
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -14,10 +15,11 @@ final class Permissions extends TestCase
 
     protected function setUp(): void
     {
-        $dsn = (string) getenv('SALDI_CHAR_PG_DSN');
-        if ($dsn === '') {
-            self::markTestSkipped('Set SALDI_CHAR_PG_DSN to the disposable fixture database.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
+        $dsn = TestDatabase::connectionString(TestDatabase::sqlFixture(self::class)->name());
         require_once __DIR__ . '/../support/CrmLeadFixture.php';
         $this->fixture = new CrmLeadFixture($dsn);
         $this->fixture->query('CREATE TEMPORARY TABLE roles (id integer PRIMARY KEY)');
