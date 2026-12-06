@@ -55,12 +55,19 @@ $shopId = function (string $key) use ($domain): int {
 };
 $job = fn(string $type, string $key, array $payload): array => ['id' => 0, 'type' => $type, 'shop_id' => $shopId($key), 'payload' => $payload];
 $results = [];
+$orderCreates = [];
 try {
     shopify_bootstrap($testDb);
     shopify_store_orders_require();
     foreach ($steps as $step) {
         try {
             switch ($step[0]) {
+                case 'locations':
+                    $results[] = $store->locations($domain($step[1]));
+                    break;
+                case 'location':
+                    $results[] = $store->addLocation($domain($step[1]), (string)$step[2]);
+                    break;
                 case 'product':
                     // [product, shop, vare_id, sku]: the item has a variant in the shop
                     $p = $store->seedProduct($domain($step[1]), strtolower($step[3]), $step[3]);
@@ -71,7 +78,49 @@ try {
                     $results[] = shopify_store_orders_enqueue((int)$step[1], new DateTimeImmutable($step[2] ?? 'now'));
                     break;
                 case 'job':
-                    $results[] = shopify_store_orders_run($job('store.export', $step[1], ['ordre_id' => (int)$step[2]]), microtime(true) + 50, fn(): bool => true, ['graphql' => $store->opts()]);
+                    $opts = $store->opts(['transport' => function (string $url, array $headers, string $body, float $connect, float $timeout) use ($store, &$orderCreates): array {
+                        if (str_contains($body, 'orderCreate(')) {
+                            $decoded = json_decode($body, true);
+                            $orderCreates[] = $decoded['variables'] ?? [];
+                        }
+                        return $store->send($url, $headers, $body, $connect, $timeout);
+                    }]);
+                    $results[] = shopify_store_orders_run($job('store.export', $step[1], ['ordre_id' => (int)$step[2]]), microtime(true) + 50, fn(): bool => true, ['graphql' => $opts]);
+                    break;
+                case 'job_with_errors':
+                    // [job_with_errors, shop, ordre_id, rules]: per-attempt overrides for orderCreate (index 0, 1, ...):
+                    // ['user_errors' => [...]] returns GraphQL userErrors; ['timeout' => true] drops the request;
+                    // ['lose_after_apply' => true, 'search_fails' => N] applies the create, loses the response, and fails N reconcile searches;
+                    // null delegates to the fake store
+                    $attempt = 0;
+                    $searchFails = 0;
+                    $rules = (array)($step[3] ?? []);
+                    $opts = $store->opts(['transport' => function (string $url, array $headers, string $body, float $connect, float $timeout) use ($store, $rules, &$attempt, &$searchFails, &$orderCreates): array {
+                        if (str_contains($body, 'orders(') && $searchFails > 0) {
+                            $searchFails--;
+                            return FakeShopify::json(['errors' => 'Internal error'], 500);
+                        }
+                        if (str_contains($body, 'orderCreate(')) {
+                            $decoded = json_decode($body, true);
+                            $orderCreates[] = $decoded['variables'] ?? [];
+                            $rule = $rules[$attempt++] ?? null;
+                            if (is_array($rule)) {
+                                if (!empty($rule['timeout'])) {
+                                    return FakeShopify::timeout();
+                                }
+                                if (!empty($rule['lose_after_apply'])) {
+                                    $store->send($url, $headers, $body, $connect, $timeout);
+                                    $searchFails = (int)($rule['search_fails'] ?? 0);
+                                    return FakeShopify::timeout();
+                                }
+                                if (isset($rule['user_errors'])) {
+                                    return FakeShopify::json(['data' => ['orderCreate' => ['order' => null, 'userErrors' => $rule['user_errors']]]]);
+                                }
+                            }
+                        }
+                        return $store->send($url, $headers, $body, $connect, $timeout);
+                    }]);
+                    $results[] = shopify_store_orders_run($job('store.export', $step[1], ['ordre_id' => (int)$step[2]]), microtime(true) + 50, fn(): bool => true, ['graphql' => $opts]);
                     break;
                 case 'job_lose':
                     // [job_lose, shop, ordre_id, searches that fail after it]: orderCreate is applied but its answer is lost
@@ -132,13 +181,16 @@ $orders = [];
 $receipts = [];
 foreach ($state['shops'] as $s) {
     foreach ($s['orders'] as $gid => $o) {
-        $orders[$s['key']][] = ['gid' => $gid, 'name' => $o['name'], 'tags' => $o['tags'], 'customer' => $o['customer'], 'email' => $o['email'],
+        $orders[$s['key']][] = ['gid' => $gid, 'name' => $o['name'], 'tags' => $o['tags'], 'customer' => $o['customer'], 'email' => $o['email'], 'phone' => $o['phone'],
+            'shipping_phone' => $o['shipping_address']['phone'] ?? null,
             'lines' => array_map(fn(array $l): array => [$l['variant'], $l['title'], $l['quantity'], $l['price']], $o['lines']),
             'paid' => array_sum(array_column($o['transactions'], 'amount')), 'financial' => $o['financial'], 'behaviour' => $o['inventory_behaviour'],
-            'fulfilled' => $o['fulfillments'] !== [], 'attributes' => $o['custom_attributes'], 'shipping' => $o['shipping_address'] !== null, 'note' => $o['note']];
+            'fulfilled' => $o['fulfillments'] !== [],
+            'fulfillment_locations' => array_values(array_map(fn(string $f): ?string => $s['fulfillments'][$f]['location'] ?? null, $o['fulfillments'])),
+            'attributes' => $o['custom_attributes'], 'shipping' => $o['shipping_address'] !== null, 'note' => $o['note']];
     }
     $receipts[$s['key']] = $s['receipts'];
 }
 $calls = array_map(fn(array $c): array => ['shop' => substr($c['shop'], 0, strpos($c['shop'], '-')), 'operation' => $c['operation'], 'status' => $c['status']],
     array_slice($store->calls, $sent));
-echo json_encode(['results' => $results, 'calls' => $calls, 'orders' => $orders, 'receipts' => $receipts], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+echo json_encode(['results' => $results, 'calls' => $calls, 'order_creates' => $orderCreates, 'orders' => $orders, 'receipts' => $receipts], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

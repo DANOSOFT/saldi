@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/storeOrders.php --- ver 5.1.1 --- 2026.12.04
+// --- includes/shopify/services/storeOrders.php --- ver 5.1.1 --- 2026.12.06
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,7 @@
 // 20261123 CL/LH SD-804 follow-up: a pickup with a wished date carries Delivery Date too (K36 (2), Lui 23/11); the undated note stays for deliveries.
 // 20261127 CDX/NTR SD-804: reuse the web-order metafield builder without ownerId for orderCreate.
 // 20261204 CL/LH SD-732: the delivery attribute names and Leveringstype's values DTAILS reads are in partners.php.
+// 20261206 CL/LH SD-745: retry a store order once without its phone when Shopify refuses only the phone; fulfil a taken-along order at the single mapped lager posting drew from (batch_salg).
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
@@ -119,15 +120,23 @@ function shopify_store_orders_snapshot(int $ordreId): ?array {
 	$shop = shopify_brand_shop((string)$order['sprog']);
 	$lines = shopify_db_rows('SELECT l.*, g.beskrivelse AS lager_navn FROM ordrelinjer l
 		LEFT JOIN grupper g ON g.art = \'LG\' AND g.kodenr::text = l.lager::text WHERE l.ordre_id = $1 AND l.posnr >= 0 ORDER BY l.posnr, l.id', array($ordreId));
+	$drawnLagre = array_map(
+		fn(array $r): ?int => $r['lager'] === null || trim((string)$r['lager']) === '' ? null : (int)$r['lager'],
+		shopify_db_rows('SELECT DISTINCT lager FROM batch_salg WHERE ordre_id = $1 AND antal > 0', array($ordreId))
+	);
 	$payments = shopify_db_rows('SELECT betalingstype, amount, valutakurs FROM pos_betalinger WHERE ordre_id = $1 ORDER BY id', array($ordreId));
 	$links = array();
+	$locations = array();
 	if ($shop !== null) {
 		foreach (shopify_db_rows('SELECT vare_id, variant_id, variant_gid FROM shopify_product_links WHERE shop_id = $1 AND variant_gid IS NOT NULL
 			AND vare_id IN (SELECT vare_id FROM ordrelinjer WHERE ordre_id = $2)', array((int)$shop['id'], $ordreId)) as $l) {
 			$links["{$l['vare_id']}:{$l['variant_id']}"] = $l['variant_gid'];
 		}
+		foreach (shopify_db_rows('SELECT lager, location_gid FROM shopify_location_map WHERE shop_id = $1', array((int)$shop['id'])) as $m) {
+			$locations[(int)$m['lager']] = (string)$m['location_gid'];
+		}
 	}
-	return array('order' => $order, 'lines' => $lines, 'payments' => $payments, 'links' => $links, 'shop_id' => $shop === null ? null : (int)$shop['id']);
+	return array('order' => $order, 'lines' => $lines, 'drawn_lagre' => $drawnLagre, 'payments' => $payments, 'links' => $links, 'locations' => $locations, 'shop_id' => $shop === null ? null : (int)$shop['id']);
 }
 
 /**
@@ -363,15 +372,99 @@ function shopify_store_orders_project_payments(array $snap): array {
 }
 
 /**
- * The orderCreate variables (pure). Every delivery type is paid; one taken along is fulfilled at once,
- * a pickup has no shipping address (so no route), a delivery carries its address and its date, or the
- * fixed note when it has none (K36a). The invoice number goes in a metafield (K54).
+ * The Shopify location GID to fulfil a taken-along store order at (pure): uses posting's own record
+ * of what was drawn (batch_salg rows with antal > 0 for the sale). When every drawing row carries
+ * the same non-null lager and that lager is mapped to a Shopify location for this shop, returns
+ * that GID; otherwise returns null with a warning explaining why (no batch_salg rows, a drawing
+ * row with no lager, several lagre, or an unmapped lager). Non-taken-along orders (pickup,
+ * delivery) are not fulfilled on create, so they return neither location nor warning.
+ *
+ * @param array<int, string> $locations lager => Shopify location GID
+ * @return array{location_gid: string|null, warning: string|null}
+ */
+function shopify_store_orders_fulfillment_location(array $snap, array $locations, string $shopKey = ''): array {
+	$o = $snap['order'];
+	if (shopify_store_orders_mode($o) !== 'taget_med') {
+		return array('location_gid' => null, 'warning' => null);
+	}
+	$ordreId = (int)($o['id'] ?? 0);
+	$rows = $snap['drawn_lagre'] ?? array();
+	if ($rows === array()) {
+		return array('location_gid' => null, 'warning' => "sale $ordreId has no batch_salg drawing rows; fulfilled at Shopify's default location");
+	}
+	$lagre = array();
+	$hasEmpty = false;
+	foreach ($rows as $raw) {
+		if ($raw === null || trim((string)$raw) === '') {
+			$hasEmpty = true;
+		} else {
+			$lagre[(int)$raw] = true;
+		}
+	}
+	if ($hasEmpty) {
+		return array('location_gid' => null, 'warning' => "sale $ordreId has a batch_salg drawing row without a lager; fulfilled at Shopify's default location");
+	}
+	$distinct = array_keys($lagre);
+	sort($distinct);
+	if (count($distinct) > 1) {
+		return array('location_gid' => null, 'warning' => "sale $ordreId draws from several lagre (" . implode(', ', $distinct) . "); fulfilled at Shopify's default location");
+	}
+	$lager = $distinct[0];
+	$gid = $locations[$lager] ?? null;
+	if ($gid === null || trim((string)$gid) === '') {
+		$forShop = $shopKey !== '' ? " for shop $shopKey" : '';
+		return array('location_gid' => null, 'warning' => "sale $ordreId draws from lager $lager, which is not mapped to a Shopify location$forShop; fulfilled at Shopify's default location");
+	}
+	return array('location_gid' => (string)$gid, 'warning' => null);
+}
+
+/** True when every userError from orderCreate is on the order's or shipping address's phone. */
+function shopify_store_orders_phone_only_error(array $userErrors): bool {
+	if ($userErrors === array()) {
+		return false;
+	}
+	$phoneFields = array(
+		array('order', 'phone'),
+		array('phone'),
+		array('order', 'shippingAddress', 'phone'),
+		array('shippingAddress', 'phone'),
+	);
+	foreach ($userErrors as $e) {
+		$field = array_values(array_map('strval', (array)($e['field'] ?? array())));
+		if (!in_array($field, $phoneFields, true)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/** True when the orderCreate variables carry a phone on the order or its shipping address. */
+function shopify_store_orders_has_phone(array $vars): bool {
+	return isset($vars['order']['phone']) || isset($vars['order']['shippingAddress']['phone']);
+}
+
+/** Returns the orderCreate variables with the phone dropped from the order and its shipping address. */
+function shopify_store_orders_drop_phone(array $vars): array {
+	if (isset($vars['order']) && is_array($vars['order'])) {
+		unset($vars['order']['phone']);
+		if (isset($vars['order']['shippingAddress']) && is_array($vars['order']['shippingAddress'])) {
+			unset($vars['order']['shippingAddress']['phone']);
+		}
+	}
+	return $vars;
+}
+
+/**
+ * The orderCreate variables (pure). Every delivery type is paid; one taken along is fulfilled at once
+ * (at $fulfillmentLocation when given), a pickup has no shipping address (so no route), a delivery
+ * carries its address and its date, or the fixed note when it has none (K36a). The invoice number
+ * goes in a metafield (K54).
  *
  * @param array{gid: string|null, contact: bool} $customer contact false: no email or phone go, so Shopify associates no one
  * @param list<array<string, mixed>> $lines shopify_store_orders_project_lines()
  * @param list<array<string, mixed>> $payments shopify_store_orders_project_payments()
  */
-function shopify_store_orders_build_payload(array $snap, array $customer, array $lines, array $payments, ?string $invoiceUrl): array {
+function shopify_store_orders_build_payload(array $snap, array $customer, array $lines, array $payments, ?string $invoiceUrl, ?string $fulfillmentLocation = null): array {
 	$o = $snap['order'];
 	$id = (int)$o['id'];
 	$mode = shopify_store_orders_mode($o);
@@ -404,6 +497,9 @@ function shopify_store_orders_build_payload(array $snap, array $customer, array 
 	}
 	if ($mode === 'taget_med') {
 		$order['fulfillmentStatus'] = 'FULFILLED';
+		if ($fulfillmentLocation !== null && $fulfillmentLocation !== '') {
+			$order['fulfillment'] = array('locationId' => $fulfillmentLocation);
+		}
 	} else {
 		$method = trim((string)($o['shopify_vaerdi'] ?? '')) ?: (trim((string)($o['lev_valg'] ?? '')) ?: trim((string)$o['leveringsmaade']));
 		$order['customAttributes'] = array(
@@ -539,13 +635,18 @@ function shopify_store_orders_run(array $job, float $deadline, callable $heartbe
 			shopify_error_open((int)$shop['id'], 'store.export', "ordre:$ordreId", "sale $ordreId was not created in Shopify: " . $e->getMessage(), 'error', array('ordre_id' => $ordreId));
 			return array('outcome' => 'done');
 		}
-		$vars = shopify_store_orders_build_payload($snap, $customer, $lines, shopify_store_orders_project_payments($snap), $url);
-		$link = shopify_db_transaction(function () use ($shop, $ordreId, $vars): array {
+		$fulfill = shopify_store_orders_fulfillment_location($snap, $snap['locations'] ?? array(), (string)$shop['shop_key']);
+		$vars = shopify_store_orders_build_payload($snap, $customer, $lines, shopify_store_orders_project_payments($snap), $url, $fulfill['location_gid']);
+		$storeFlags = array('vars' => $vars, 'sent_at' => null);
+		if ($fulfill['warning'] !== null) {
+			$storeFlags['location_warning'] = $fulfill['warning'];
+		}
+		$link = shopify_db_transaction(function () use ($shop, $ordreId, $storeFlags): array {
 			$reserved = shopify_reserve_order_link((int)$shop['id'], null, 'store', array('ordre_id' => $ordreId, 'state' => 'create_started'));
 			if (!$reserved['created'] && $reserved['state'] !== 'refused') {
 				return $reserved['link'];
 			}
-			return shopify_advance_order_link($reserved['id'], 'create_started', array('flags' => array('store' => array('vars' => $vars, 'sent_at' => null))));
+			return shopify_advance_order_link($reserved['id'], 'create_started', array('flags' => array('store' => $storeFlags)));
 		});
 		if ($link['order_gid'] !== null) {
 			return array('outcome' => 'done');
@@ -562,32 +663,49 @@ function shopify_store_orders_send(array $rt, array $shop, array $link, array $s
 	if ($stored['sent_at'] !== null) {
 		$found = shopify_store_orders_find_remote($rt, $shop, $db, $ordreId);
 		if ($found !== null) {
-			return shopify_store_orders_adopt($link, $found);
+			return shopify_store_orders_adopt($link, $found, $stored);
 		}
 		if (time() - (int)$stored['sent_at'] < SHOPIFY_STORE_ORDER_SETTLE) {
 			return array('outcome' => 'yield', 'checkpoint' => array(), 'run_after' => SHOPIFY_STORE_ORDER_SETTLE - (time() - (int)$stored['sent_at']));
 		}
 	}
-	$mark = fn(?int $at): array => shopify_advance_order_link((int)$link['id'], 'create_started', array('flags' => array('store' => array('vars' => $stored['vars'], 'sent_at' => $at))));
+	$mark = function (?int $at) use ($link, &$stored): array {
+		$stored['sent_at'] = $at;
+		return shopify_advance_order_link((int)$link['id'], 'create_started', array('flags' => array('store' => $stored)));
+	};
 	$mark(time());
 	$reconcile = function () use ($rt, $shop, $db, $ordreId): array {
 		$found = shopify_store_orders_find_remote($rt, $shop, $db, $ordreId);
 		return $found === null ? array('state' => 'unknown') : array('state' => 'applied', 'data' => array('orderCreate' => array('order' => $found, 'userErrors' => array())));
 	};
-	$res = shopify_graphql($shop, 'orderCreate', SHOPIFY_STORE_ORDER_CREATE, $stored['vars'], ($rt['graphql'] ?? array()) + array('deadline' => (float)$rt['deadline'],
+	$send = fn(array $vars): array => shopify_graphql($shop, 'orderCreate', SHOPIFY_STORE_ORDER_CREATE, $vars, ($rt['graphql'] ?? array()) + array('deadline' => (float)$rt['deadline'],
 		'retry_mode' => 'reconcile', 'reconcile' => $reconcile, 'correlation' => array('ref' => shopify_store_orders_tag($db, $ordreId), 'ordre_id' => $ordreId)));
+	$res = $send($stored['vars']);
+	if (!$res['ok'] && $res['error'] === 'user_errors' && shopify_store_orders_phone_only_error($res['user_errors']) && shopify_store_orders_has_phone($stored['vars'])) {
+		$phone = (string)($stored['vars']['order']['phone'] ?? $stored['vars']['order']['shippingAddress']['phone'] ?? '');
+		$refused = implode('; ', array_column($res['user_errors'], 'message'));
+		$stored['vars'] = shopify_store_orders_drop_phone($stored['vars']);
+		// before the resend: keep the phone-less frozen input and the info row in case the resend's answer is lost
+		shopify_db_transaction(function () use ($mark, $shop, $ordreId, $phone, $refused): void {
+			$mark(time());
+			shopify_error_open((int)$shop['id'], 'store.phone', "ordre:$ordreId", "sale $ordreId goes to Shopify without its phone $phone, which Shopify refused ($refused)", 'info', array('ordre_id' => $ordreId));
+		});
+		$res = $send($stored['vars']);
+	}
 	if ($res['ok']) {
 		$order = $res['data']['orderCreate']['order'] ?? null;
 		if (!is_array($order) || (string)($order['id'] ?? '') === '') {
 			throw new ShopifyStoreOrderError("orderCreate for sale $ordreId answered without the order");
 		}
-		return shopify_store_orders_adopt($link, $order);
+		return shopify_store_orders_adopt($link, $order, $stored);
 	}
 	if ($res['error'] === 'user_errors') {
 		$why = implode('; ', array_map(fn(array $e): string => ($e['field'] ? implode('.', (array)$e['field']) . ': ' : '') . $e['message'], $res['user_errors']));
 		shopify_db_transaction(function () use ($link, $shop, $ordreId, $why): void {
 			shopify_advance_order_link((int)$link['id'], 'refused');
 			shopify_error_open((int)$shop['id'], 'store.export', "ordre:$ordreId", "sale $ordreId was not created in Shopify: $why", 'error', array('ordre_id' => $ordreId));
+			// no order went without its phone after all (including after a restart on a phone-less frozen input)
+			shopify_error_resolve_key((int)$shop['id'], 'store.phone', "ordre:$ordreId");
 		});
 		return array('outcome' => 'done');
 	}
@@ -603,10 +721,13 @@ function shopify_store_orders_send(array $rt, array $shop, array $link, array $s
 }
 
 /** Links the sale to its order: GID and name on the link (K54: the name shows in the order's Shopify panel). */
-function shopify_store_orders_adopt(array $link, array $order): array {
-	shopify_db_transaction(function () use ($link, $order): void {
+function shopify_store_orders_adopt(array $link, array $order, array $stored = array()): array {
+	shopify_db_transaction(function () use ($link, $order, $stored): void {
 		shopify_advance_order_link((int)$link['id'], 'created', array('order_gid' => (string)$order['id'], 'order_name' => (string)($order['name'] ?? '')));
 		shopify_error_resolve_key((int)$link['shop_id'], 'store.export', "ordre:{$link['ordre_id']}");
+		if (isset($stored['location_warning']) && (string)$stored['location_warning'] !== '') {
+			shopify_error_open((int)$link['shop_id'], 'store.location', "ordre:{$link['ordre_id']}", (string)$stored['location_warning'], 'warning', array('ordre_id' => (int)$link['ordre_id']));
+		}
 	});
 	return array('outcome' => 'done');
 }

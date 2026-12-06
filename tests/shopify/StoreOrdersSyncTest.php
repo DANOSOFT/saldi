@@ -46,13 +46,25 @@ final class StoreOrdersSyncTest extends TestCase
         $this->conn = ShopifyEnv::connect(self::$db);
         $this->state = tempnam(sys_get_temp_dir(), 'sd804_');
         $this->sql('ALTER TABLE adresser ADD COLUMN IF NOT EXISTS mobile varchar(15)');
-        foreach (['shopify_order_links', 'shopify_customer_links', 'shopify_customer_exports', 'shopify_product_links', 'shopify_jobs', 'shopify_errors', 'shopify_brands', 'shopify_shops', 'pos_leveringsvalg'] as $table) {
+        foreach (['shopify_order_links', 'shopify_customer_links', 'shopify_customer_exports', 'shopify_product_links', 'shopify_location_map', 'shopify_jobs', 'shopify_errors', 'shopify_brands', 'shopify_shops', 'pos_leveringsvalg'] as $table) {
             $this->sql("DELETE FROM $table");
         }
+        $this->sql("DELETE FROM batch_salg WHERE ordre_id IN (SELECT id FROM ordrer WHERE ref = 'SD804')");
         $this->sql("DELETE FROM pos_betalinger WHERE ordre_id IN (SELECT id FROM ordrer WHERE ref = 'SD804')");
         $this->sql("DELETE FROM ordrelinjer WHERE ordre_id IN (SELECT id FROM ordrer WHERE ref = 'SD804')");
         $this->sql("DELETE FROM ordrer WHERE ref = 'SD804'");
         $this->sql("DELETE FROM adresser WHERE kontonr LIKE 'SD804%'");
+        $this->sql("DELETE FROM varer WHERE id IN (9804, 9805, 9806, 9807) OR varenr LIKE 'SD804%'");
+        $this->sql("DELETE FROM grupper WHERE art = 'VG' AND kodenr IN ('980', '981')");
+        $this->sql("INSERT INTO grupper (beskrivelse, kodenr, art, fiscal_year, box3, box4, box8)
+            SELECT 'SD804 Lagervare', '980', 'VG', kodenr::int, '1000', '1000', 'on' FROM grupper WHERE art = 'RA'");
+        $this->sql("INSERT INTO grupper (beskrivelse, kodenr, art, fiscal_year, box3, box4, box8)
+            SELECT 'SD804 Service', '981', 'VG', kodenr::int, '1000', '1000', '' FROM grupper WHERE art = 'RA'");
+        $this->sql("INSERT INTO varer (id, varenr, beskrivelse, gruppe) VALUES
+            (9804, 'SD804-1', 'Havestol', 980),
+            (9805, 'SD804-2', 'Hynde', 980),
+            (9806, 'SD804-SVC', 'Samling', 980),
+            (9807, 'SD804-OTHER-FY', 'Sæsonvare', 999)");
         $this->sql("INSERT INTO shopify_shops (shop_key, domain, is_primary, customers_enabled, store_orders_enabled, go_live_at)
             VALUES ('hml', 'hml-fake.myshopify.com', true, true, true, '2026-11-10 08:00')");
         $this->sql("INSERT INTO shopify_brands (sprog, shop_id) SELECT 'dansk', id FROM shopify_shops WHERE shop_key = 'hml'");
@@ -87,15 +99,30 @@ final class StoreOrdersSyncTest extends TestCase
     }
 
     /** A posted POS sale of one item 10 (100 + 25 VAT), paid 125 by card. */
-    private function sale(int $kontoId, string $fakturadate = '2026-11-12', string $tidspkt = '10:30', ?int $leveringsvalg = null): int
+    private function sale(int $kontoId, string $fakturadate = '2026-11-12', string $tidspkt = '10:30', ?int $leveringsvalg = null, string $phone = '', int $lager = 0, ?array $drawnLagre = null): int
     {
         $email = $kontoId > 0 ? (string)$this->sql('SELECT email FROM adresser WHERE id = $1', [$kontoId])[0]['email'] : '';
-        $id = (int)$this->sql("INSERT INTO ordrer (art, status, fakturanr, fakturadate, tidspkt, sum, moms, momssats, valuta, felt_1, konto_id, sprog, email, phone, firmanavn, kontakt, land, ref, leveringsvalg_id)
-            VALUES ('PO', 3, $1, $2, $3, 100, 25, 25, 'DKK', 'Dankort', $4, 'Dansk', $5, '', 'SD804 Kunde', 'Hans Jensen', 'Danmark', 'SD804', $6) RETURNING id",
-            [(string)random_int(10000, 99999), $fakturadate, $tidspkt, $kontoId, $email, $leveringsvalg])[0]['id'];
-        $this->sql("INSERT INTO ordrelinjer (ordre_id, posnr, vare_id, varenr, beskrivelse, antal, pris, rabat, momssats, lager) VALUES ($1, 1, 9804, 'SD804-1', 'Havestol', 1, 100, 0, 25, 0)", [$id]);
+        $id = (int)$this->sql("INSERT INTO ordrer (art, status, fakturanr, fakturadate, tidspkt, sum, moms, momssats, valuta, felt_1, konto_id, sprog, email, phone, firmanavn, kontakt, addr1, postnr, bynavn, land, ref, leveringsvalg_id)
+            VALUES ('PO', 3, $1, $2, $3, 100, 25, 25, 'DKK', 'Dankort', $4, 'Dansk', $5, $6, 'SD804 Kunde', 'Hans Jensen', 'Havevej 1', '2000', 'Frederiksberg', 'Danmark', 'SD804', $7) RETURNING id",
+            [(string)random_int(10000, 99999), $fakturadate, $tidspkt, $kontoId, $email, $phone, $leveringsvalg])[0]['id'];
+        $lineId = (int)$this->sql("INSERT INTO ordrelinjer (ordre_id, posnr, vare_id, varenr, beskrivelse, antal, pris, rabat, momssats, lager) VALUES ($1, 1, 9804, 'SD804-1', 'Havestol', 1, 100, 0, 25, $2) RETURNING id", [$id, $lager])[0]['id'];
         $this->sql("INSERT INTO pos_betalinger (ordre_id, betalingstype, amount, valuta, valutakurs) VALUES ($1, 'Dankort', 125, 'DKK', 100)", [$id]);
+        $draws = $drawnLagre ?? ($lager !== 0 ? [$lager] : []);
+        foreach ($draws as $drawn) {
+            $this->drawBatchSalg($id, $lineId, 9804, 1.0, $drawn);
+        }
         return $id;
+    }
+
+    private function drawBatchSalg(int $ordreId, int $lineId, int $vareId, float $antal, ?int $lager): void
+    {
+        $this->sql("INSERT INTO batch_salg (batch_kob_id, vare_id, linje_id, salgsdate, ordre_id, antal, pris, lev_nr, lager, variant_id)
+            VALUES (0, $1, $2, '2026-11-12', $3, $4, 100, 1, $5, 0)", [$vareId, $lineId, $ordreId, $antal, $lager]);
+    }
+
+    private function mapLocation(int $lager, string $locationGid): void
+    {
+        $this->sql("INSERT INTO shopify_location_map (shop_id, lager, location_gid) SELECT id, $1, $2 FROM shopify_shops WHERE shop_key = 'hml'", [$lager, $locationGid]);
     }
 
     private function link(int $id): ?array
@@ -225,9 +252,11 @@ final class StoreOrdersSyncTest extends TestCase
 
     public function testARefusalIsListedAndTheNextRunBuildsTheOrderAgain(): void
     {
+        $locs = $this->steps(['locations', 'hml'])['results'][0];
+        $this->mapLocation(1, $locs[0]);
         $debtor = $this->debtor('SD804F', 'f@example.dk');
         $this->park($debtor);
-        $id = $this->sale($debtor);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '', 1);
         $this->sql("INSERT INTO shopify_product_links (shop_id, vare_id, variant_id, variant_gid) SELECT id, 9804, 0, 'gid://shopify/ProductVariant/999999' FROM shopify_shops");
 
         $r = $this->steps(['job', 'hml', $id]);
@@ -299,5 +328,376 @@ final class StoreOrdersSyncTest extends TestCase
         $this->assertNull($byTag['dated']['note']);
         $this->assertSame([['key' => 'Leveringsmaade', 'value' => 'EasyRoutes'], ['key' => 'Leveringstype', 'value' => 'levering']], $byTag['undated']['attributes']);
         $this->assertSame('Leveringsdato aftales med kunden', $byTag['undated']['note']);
+    }
+
+    public function testARefusedOrderPhoneRetriesOnceWithoutPhoneAndRecordsAnInfoRow(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['remote_customer', 'hml', ['firstName' => 'Morten', 'email' => 'm@example.dk', 'tags' => ['x']]]);
+        $this->mapLocation(1, $setup['results'][0][0]);
+        $debtor = $this->debtor('SD804P1', 'm@example.dk');
+        $this->sql("INSERT INTO shopify_customer_links (shop_id, customer_gid, adresser_id) SELECT id, $1, $2 FROM shopify_shops WHERE shop_key = 'hml'", [$setup['results'][1], $debtor]);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '11223344', 1);
+
+        $r = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [['field' => ['order', 'phone'], 'message' => 'Phone is invalid']]],
+        ]]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertCount(2, $r['order_creates'], 'sent once with the phone, then once without');
+        $this->assertSame('+4511223344', $r['order_creates'][0]['order']['phone']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][1]['order']);
+        $this->assertCount(1, $r['orders']['hml']);
+        $this->assertNull($r['orders']['hml'][0]['phone']);
+        $flags = json_decode((string)$this->sql("SELECT flags FROM shopify_order_links WHERE ordre_id = $1 AND direction = 'store'", [$id])[0]['flags'], true);
+        $this->assertArrayNotHasKey('phone', $flags['store']['vars']['order'], 'frozen input on link is updated without phone');
+        $this->assertSame([['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
+    }
+
+    public function testARefusedShippingAddressPhoneDropsPhoneFromBothAndPersistsTheFrozenInput(): void
+    {
+        $choice = (int)$this->sql("INSERT INTO pos_leveringsvalg (navn, type, shopify_vaerdi) VALUES ('Levering', 'levering', 'EasyRoutes') RETURNING id")[0]['id'];
+        $setup = $this->steps(['remote_customer', 'hml', ['firstName' => 'Morten', 'email' => 'm2@example.dk', 'tags' => ['x']]]);
+        $debtor = $this->debtor('SD804P2', 'm2@example.dk');
+        $this->sql("INSERT INTO shopify_customer_links (shop_id, customer_gid, adresser_id) SELECT id, $1, $2 FROM shopify_shops WHERE shop_key = 'hml'", [$setup['results'][0], $debtor]);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', $choice, '11223344', 1);
+
+        // first send refused on shippingAddress.phone; second send (phone-less) times out before reaching Shopify
+        $r = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [['field' => ['order', 'shippingAddress', 'phone'], 'message' => 'Phone is invalid']]],
+            1 => ['timeout' => true],
+        ]]);
+
+        $this->assertSame('yield', $r['results'][0]['outcome']);
+        $this->assertSame('create_started', $this->link($id)['state']);
+        $this->assertCount(2, $r['order_creates']);
+        $this->assertSame('+4511223344', $r['order_creates'][0]['order']['shippingAddress']['phone']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][1]['order']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][1]['order']['shippingAddress']);
+        // info row recorded BEFORE the resend, and frozen vars already phone-less
+        $this->assertSame([['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
+        $flags = json_decode((string)$this->sql("SELECT flags FROM shopify_order_links WHERE ordre_id = $1 AND direction = 'store'", [$id])[0]['flags'], true);
+        $this->assertArrayNotHasKey('phone', $flags['store']['vars']['order']);
+        $this->assertArrayNotHasKey('phone', $flags['store']['vars']['order']['shippingAddress']);
+
+        // after settle time, the retry resends the frozen phone-less input directly (1 create call)
+        $this->sql("UPDATE shopify_order_links SET flags = jsonb_set(flags, '{store,sent_at}', to_jsonb(extract(epoch FROM now())::int - 601)) WHERE ordre_id = $1", [$id]);
+        $r = $this->steps(['job', 'hml', $id]);
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertCount(1, $r['order_creates']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][0]['order']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][0]['order']['shippingAddress']);
+        $this->assertNull($r['orders']['hml'][0]['phone']);
+        $this->assertNull($r['orders']['hml'][0]['shipping_phone']);
+        $this->assertSame([['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
+    }
+
+    public function testASecondRefusalAfterDroppingPhoneRefusesTheSaleAndResolvesPhoneInfo(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['remote_customer', 'hml', ['firstName' => 'Morten', 'email' => 'm3@example.dk', 'tags' => ['x']]]);
+        $this->mapLocation(1, $setup['results'][0][0]);
+        $debtor = $this->debtor('SD804P3', 'm3@example.dk');
+        $this->sql("INSERT INTO shopify_customer_links (shop_id, customer_gid, adresser_id) SELECT id, $1, $2 FROM shopify_shops WHERE shop_key = 'hml'", [$setup['results'][1], $debtor]);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '11223344', 1);
+
+        $r = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [['field' => ['order', 'phone'], 'message' => 'Phone is invalid']]],
+            1 => ['user_errors' => [['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist']]],
+        ]]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('refused', $this->link($id)['state']);
+        $this->assertCount(2, $r['order_creates'], 'sent once with phone, once without, then refused');
+        $this->assertSame([['kind' => 'store.export', 'ref' => "ordre:$id", 'severity' => 'error']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
+    }
+
+    public function testAPhoneErrorAlongsideAnotherUserErrorRefusesWithoutRetrying(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['remote_customer', 'hml', ['firstName' => 'Morten', 'email' => 'm4@example.dk', 'tags' => ['x']]]);
+        $this->mapLocation(1, $setup['results'][0][0]);
+        $debtor = $this->debtor('SD804P4', 'm4@example.dk');
+        $this->sql("INSERT INTO shopify_customer_links (shop_id, customer_gid, adresser_id) SELECT id, $1, $2 FROM shopify_shops WHERE shop_key = 'hml'", [$setup['results'][1], $debtor]);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '11223344', 1);
+
+        $r = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [
+                ['field' => ['order', 'phone'], 'message' => 'Phone is invalid'],
+                ['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist'],
+            ]],
+        ]]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('refused', $this->link($id)['state']);
+        $this->assertCount(1, $r['order_creates'], 'mixed user errors refuse immediately without resending');
+        $this->assertSame([['kind' => 'store.export', 'ref' => "ordre:$id", 'severity' => 'error']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
+    }
+
+    public function testATakenAlongSaleFromAMappedLagerIsFulfilledAtThatLocation(): void
+    {
+        // default shop has Lager 1 first; add Mårum as a later location so routing without fulfillment.locationId would pick Lager 1 instead
+        $setup = $this->steps(['locations', 'hml'], ['location', 'hml', 'Mårum']);
+        $defaultLoc = $setup['results'][0][0];
+        $maarumLoc = $setup['results'][1];
+        $this->assertNotSame($defaultLoc, $maarumLoc);
+        $this->mapLocation(3, $defaultLoc);
+        $this->mapLocation(4, $maarumLoc);
+        $debtor = $this->debtor('SD804M1', 'loc1@example.dk');
+        $this->park($debtor);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '', 4);
+
+        $r = $this->steps(['job', 'hml', $id]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertSame(['locationId' => $maarumLoc], $r['order_creates'][0]['order']['fulfillment'] ?? null);
+        $this->assertSame([$maarumLoc], $r['orders']['hml'][0]['fulfillment_locations'], 'fulfilled at Mårum, not Shopify\'s first location');
+        $this->assertSame([], $this->sql('SELECT kind FROM shopify_errors WHERE resolved_at IS NULL'));
+    }
+
+    public function testATakenAlongSaleWithSeveralOrUnmappedLagreFallsBackWithAWarning(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['location', 'hml', 'Mårum']);
+        $defaultLoc = $setup['results'][0][0];
+        $maarumLoc = $setup['results'][1];
+        $this->mapLocation(3, $defaultLoc);
+        $this->mapLocation(4, $maarumLoc);
+        $debtor = $this->debtor('SD804M2', 'loc2@example.dk');
+        $this->park($debtor);
+
+        // sale 1: draws from two different lagre (4 and 3)
+        $multi = $this->sale($debtor, '2026-11-12', '10:30', null, '', 4);
+        $line2 = (int)$this->sql("INSERT INTO ordrelinjer (ordre_id, posnr, vare_id, varenr, beskrivelse, antal, pris, rabat, momssats, lager) VALUES ($1, 2, 9805, 'SD804-2', 'Hynde', 1, 100, 0, 25, 3) RETURNING id", [$multi])[0]['id'];
+        $this->drawBatchSalg($multi, $line2, 9805, 1.0, 3);
+        $this->sql('UPDATE ordrer SET sum = 200, moms = 50 WHERE id = $1', [$multi]);
+        $this->sql('UPDATE pos_betalinger SET amount = 250 WHERE ordre_id = $1', [$multi]);
+
+        // sale 2: draws from lager 9 which is not mapped for this shop
+        $unmapped = $this->sale($debtor, '2026-11-12', '10:35', null, '', 9);
+
+        // sale 3: pickup (afhentning) from unmapped lager 9 — not fulfilled on create, so no warning
+        $pickupChoice = (int)$this->sql("INSERT INTO pos_leveringsvalg (navn, type, shopify_vaerdi) VALUES ('Afhentning', 'afhentning', 'Afhentning') RETURNING id")[0]['id'];
+        $pickup = $this->sale($debtor, '2026-11-12', '10:40', $pickupChoice, '', 9);
+
+        $r = $this->steps(['job', 'hml', $multi], ['job', 'hml', $unmapped], ['job', 'hml', $pickup]);
+
+        $this->assertSame([['outcome' => 'done'], ['outcome' => 'done'], ['outcome' => 'done']], $r['results']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][0]['order']);
+        $this->assertSame('FULFILLED', $r['order_creates'][0]['order']['fulfillmentStatus']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][1]['order']);
+        $this->assertSame('FULFILLED', $r['order_creates'][1]['order']['fulfillmentStatus']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][2]['order']);
+        $this->assertArrayNotHasKey('fulfillmentStatus', $r['order_creates'][2]['order']);
+
+        $errors = $this->sql("SELECT kind, ref, severity, message FROM shopify_errors WHERE resolved_at IS NULL ORDER BY id");
+        $this->assertCount(2, $errors);
+        $this->assertSame(['store.location', "ordre:$multi", 'warning'], [$errors[0]['kind'], $errors[0]['ref'], $errors[0]['severity']]);
+        $this->assertStringContainsString('several lagre', $errors[0]['message']);
+        $this->assertSame(['store.location', "ordre:$unmapped", 'warning'], [$errors[1]['kind'], $errors[1]['ref'], $errors[1]['severity']]);
+        $this->assertStringContainsString('not mapped', $errors[1]['message']);
+    }
+
+    public function testBatchSalgLagerOneFulfilsAtLagerOneWhenLineHasLagerZero(): void
+    {
+        // default shop has Lager 1 first; map lager 1 to a second location so routing without fulfillment.locationId would miss it.
+        // Item 9807 has no VG in the worker's fiscal year, proving we read posting's batch_salg rather than re-deriving from VG/fiscal_year.
+        $setup = $this->steps(['locations', 'hml'], ['location', 'hml', 'Lager 1 Mapped']);
+        $mappedLoc = $setup['results'][1];
+        $this->assertNotSame($setup['results'][0][0], $mappedLoc);
+        $this->mapLocation(1, $mappedLoc);
+        $debtor = $this->debtor('SD804M3', 'loc3@example.dk');
+        $this->park($debtor);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '', 0, [1]);
+        $this->sql("UPDATE ordrelinjer SET vare_id = 9807, varenr = 'SD804-OTHER-FY' WHERE ordre_id = $1", [$id]);
+        $this->sql("UPDATE batch_salg SET vare_id = 9807 WHERE ordre_id = $1", [$id]);
+
+        $r = $this->steps(['job', 'hml', $id]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertSame(['locationId' => $mappedLoc], $r['order_creates'][0]['order']['fulfillment'] ?? null);
+        $this->assertSame([$mappedLoc], $r['orders']['hml'][0]['fulfillment_locations']);
+        $this->assertSame([], $this->sql('SELECT kind FROM shopify_errors WHERE resolved_at IS NULL'));
+    }
+
+    public function testBatchSalgSeveralLagreWarnsEvenWhenOrderLinesShareOneLager(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['location', 'hml', 'Mårum'], ['location', 'hml', 'Lejre']);
+        $maarumLoc = $setup['results'][1];
+        $lejreLoc = $setup['results'][2];
+        $this->mapLocation(4, $maarumLoc);
+        $this->mapLocation(6, $lejreLoc);
+        $debtor = $this->debtor('SD804M4', 'loc4@example.dk');
+        $this->park($debtor);
+
+        // both order lines are marked lager 4, but posting drew from lager 4 and lager 6 in batch_salg (e.g. batch-controlled reservation)
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '', 4, [4]);
+        $line2 = (int)$this->sql("INSERT INTO ordrelinjer (ordre_id, posnr, vare_id, varenr, beskrivelse, antal, pris, rabat, momssats, lager) VALUES ($1, 2, 9805, 'SD804-2', 'Hynde', 1, 100, 0, 25, 4) RETURNING id", [$id])[0]['id'];
+        $this->drawBatchSalg($id, $line2, 9805, 1.0, 6);
+        $this->sql('UPDATE ordrer SET sum = 200, moms = 50 WHERE id = $1', [$id]);
+        $this->sql('UPDATE pos_betalinger SET amount = 250 WHERE ordre_id = $1', [$id]);
+
+        $r = $this->steps(['job', 'hml', $id]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][0]['order']);
+        $this->assertSame('FULFILLED', $r['order_creates'][0]['order']['fulfillmentStatus']);
+        $errors = $this->sql("SELECT kind, ref, severity, message FROM shopify_errors WHERE resolved_at IS NULL");
+        $this->assertCount(1, $errors);
+        $this->assertSame(['store.location', "ordre:$id", 'warning'], [$errors[0]['kind'], $errors[0]['ref'], $errors[0]['severity']]);
+        $this->assertStringContainsString('several lagre (4, 6)', $errors[0]['message']);
+    }
+
+    public function testBatchSalgNullLagerFallsBackWithAWarning(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['location', 'hml', 'Mårum']);
+        $this->mapLocation(4, $setup['results'][1]);
+        $debtor = $this->debtor('SD804M5', 'loc5@example.dk');
+        $this->park($debtor);
+
+        // order line says mapped lager 4, but posting inserted batch_salg without lager (NULL)
+        $nullLager = $this->sale($debtor, '2026-11-12', '10:30', null, '', 4, [null]);
+        // order line says mapped lager 4, but there are no batch_salg rows at all
+        $noBatch = $this->sale($debtor, '2026-11-12', '10:35', null, '', 4, []);
+
+        $r = $this->steps(['job', 'hml', $nullLager], ['job', 'hml', $noBatch]);
+
+        $this->assertSame([['outcome' => 'done'], ['outcome' => 'done']], $r['results']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][0]['order']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][1]['order']);
+        $errors = $this->sql("SELECT kind, ref, severity, message FROM shopify_errors WHERE resolved_at IS NULL ORDER BY id");
+        $this->assertCount(2, $errors);
+        $this->assertSame(['store.location', "ordre:$nullLager", 'warning'], [$errors[0]['kind'], $errors[0]['ref'], $errors[0]['severity']]);
+        $this->assertStringContainsString('without a lager', $errors[0]['message']);
+        $this->assertSame(['store.location', "ordre:$noBatch", 'warning'], [$errors[1]['kind'], $errors[1]['ref'], $errors[1]['severity']]);
+        $this->assertStringContainsString('no batch_salg drawing rows', $errors[1]['message']);
+    }
+
+    public function testNegativeLagerInBatchSalgIsNotMappedToLagerOne(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['location', 'hml', 'Lager 1 Mapped']);
+        $this->mapLocation(1, $setup['results'][1]);
+        $debtor = $this->debtor('SD804M6', 'loc6@example.dk');
+        $this->park($debtor);
+
+        // lager -1 in both ordrelinjer and batch_salg: must NOT fall back to mapped lager 1
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '', -1, [-1]);
+
+        $r = $this->steps(['job', 'hml', $id]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][0]['order']);
+        $this->assertSame('FULFILLED', $r['order_creates'][0]['order']['fulfillmentStatus']);
+        $errors = $this->sql("SELECT kind, ref, severity, message FROM shopify_errors WHERE resolved_at IS NULL");
+        $this->assertCount(1, $errors);
+        $this->assertSame(['store.location', "ordre:$id", 'warning'], [$errors[0]['kind'], $errors[0]['ref'], $errors[0]['severity']]);
+        $this->assertStringContainsString('lager -1', $errors[0]['message']);
+        $this->assertStringContainsString('not mapped', $errors[0]['message']);
+    }
+
+    public function testServiceLineWithoutBatchSalgRowOnAnotherLagerIsIgnored(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['location', 'hml', 'Mårum']);
+        $defaultLoc = $setup['results'][0][0];
+        $maarumLoc = $setup['results'][1];
+        $this->mapLocation(4, $maarumLoc);
+        $this->mapLocation(6, $defaultLoc);
+        $debtor = $this->debtor('SD804M7', 'loc7@example.dk');
+        $this->park($debtor);
+
+        // line 1: drew from lager 4 in batch_salg; line 2: service line on ordrelinjer.lager 6 with no batch_salg row
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '', 4, [4]);
+        $this->sql("INSERT INTO ordrelinjer (ordre_id, posnr, vare_id, varenr, beskrivelse, antal, pris, rabat, momssats, lager) VALUES ($1, 2, 9806, 'SD804-SVC', 'Samling', 1, 100, 0, 25, 6)", [$id]);
+        $this->sql('UPDATE ordrer SET sum = 200, moms = 50 WHERE id = $1', [$id]);
+        $this->sql('UPDATE pos_betalinger SET amount = 250 WHERE ordre_id = $1', [$id]);
+
+        $r = $this->steps(['job', 'hml', $id]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertSame(['locationId' => $maarumLoc], $r['order_creates'][0]['order']['fulfillment'] ?? null);
+        $this->assertSame([$maarumLoc], $r['orders']['hml'][0]['fulfillment_locations']);
+        $this->assertSame([], $this->sql('SELECT kind FROM shopify_errors WHERE resolved_at IS NULL'));
+    }
+
+    public function testARefusalAfterRestartOnPhoneLessReplayResolvesStorePhoneInfo(): void
+    {
+        $setup = $this->steps(['locations', 'hml'], ['remote_customer', 'hml', ['firstName' => 'Morten', 'email' => 'm5@example.dk', 'tags' => ['x']]]);
+        $this->mapLocation(1, $setup['results'][0][0]);
+        $debtor = $this->debtor('SD804P5', 'm5@example.dk');
+        $this->sql("INSERT INTO shopify_customer_links (shop_id, customer_gid, adresser_id) SELECT id, $1, $2 FROM shopify_shops WHERE shop_key = 'hml'", [$setup['results'][1], $debtor]);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', null, '11223344', 1);
+
+        // run 1: phone refused, then phone-less send times out before reaching Shopify
+        $r1 = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [['field' => ['order', 'phone'], 'message' => 'Phone is invalid']]],
+            1 => ['timeout' => true],
+        ]]);
+        $this->assertSame('yield', $r1['results'][0]['outcome']);
+        $this->assertSame('create_started', $this->link($id)['state']);
+        $this->assertSame([['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
+
+        // after settle window and a fresh worker run: negative reconcile, then phone-less replay is refused on variantId
+        $this->sql("UPDATE shopify_order_links SET flags = jsonb_set(flags, '{store,sent_at}', to_jsonb(extract(epoch FROM now())::int - 601)) WHERE ordre_id = $1", [$id]);
+        $r2 = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist']]],
+        ]]);
+
+        $this->assertSame(['outcome' => 'done'], $r2['results'][0]);
+        $this->assertSame('refused', $this->link($id)['state']);
+        $this->assertCount(1, $r2['order_creates']);
+        $this->assertArrayNotHasKey('phone', $r2['order_creates'][0]['order']);
+        $this->assertSame([['kind' => 'store.export', 'ref' => "ordre:$id", 'severity' => 'error']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'), 'store.phone is resolved even when the refusal happens in a later run');
+    }
+
+    public function testARefusedShippingAddressPhoneWhosePhoneLessCreateIsLostAdoptsWithoutAThirdCreate(): void
+    {
+        $choice = (int)$this->sql("INSERT INTO pos_leveringsvalg (navn, type, shopify_vaerdi) VALUES ('Levering', 'levering', 'EasyRoutes') RETURNING id")[0]['id'];
+        $setup = $this->steps(['remote_customer', 'hml', ['firstName' => 'Morten', 'email' => 'm6@example.dk', 'tags' => ['x']]]);
+        $debtor = $this->debtor('SD804P6', 'm6@example.dk');
+        $this->sql("INSERT INTO shopify_customer_links (shop_id, customer_gid, adresser_id) SELECT id, $1, $2 FROM shopify_shops WHERE shop_key = 'hml'", [$setup['results'][0], $debtor]);
+        $id = $this->sale($debtor, '2026-11-12', '10:30', $choice, '11223344', 1);
+
+        // run 1: shippingAddress.phone refused; phone-less create is APPLIED in Shopify, response is lost, and reconcile searches fail
+        $r1 = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [['field' => ['order', 'shippingAddress', 'phone'], 'message' => 'Phone is invalid']]],
+            1 => ['lose_after_apply' => true, 'search_fails' => 20],
+        ]]);
+
+        $this->assertSame('yield', $r1['results'][0]['outcome']);
+        $this->assertSame('create_started', $this->link($id)['state']);
+        $this->assertCount(2, $r1['order_creates']);
+        $this->assertSame('+4511223344', $r1['order_creates'][0]['order']['shippingAddress']['phone']);
+        $this->assertArrayNotHasKey('phone', $r1['order_creates'][1]['order']);
+        $this->assertArrayNotHasKey('phone', $r1['order_creates'][1]['order']['shippingAddress']);
+        $this->assertCount(1, $r1['orders']['hml'], 'the phone-less create was applied in Shopify');
+        $createdGid = $r1['orders']['hml'][0]['gid'];
+        $this->assertSame([['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
+
+        // run 2: finds the existing order by tag/sourceIdentifier and adopts it without a third orderCreate
+        $r2 = $this->steps(['job', 'hml', $id]);
+
+        $this->assertSame(['outcome' => 'done'], $r2['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertSame($createdGid, $this->link($id)['order_gid']);
+        $this->assertCount(0, $r2['order_creates'], 'no third orderCreate');
+        $this->assertCount(1, $r2['orders']['hml']);
+        $this->assertNull($r2['orders']['hml'][0]['phone']);
+        $this->assertNull($r2['orders']['hml'][0]['shipping_phone']);
+        $flags = json_decode((string)$this->sql("SELECT flags FROM shopify_order_links WHERE ordre_id = $1 AND direction = 'store'", [$id])[0]['flags'], true);
+        $this->assertArrayNotHasKey('phone', $flags['store']['vars']['order']);
+        $this->assertArrayNotHasKey('phone', $flags['store']['vars']['order']['shippingAddress']);
+        $this->assertSame([['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info']],
+            $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
     }
 }
