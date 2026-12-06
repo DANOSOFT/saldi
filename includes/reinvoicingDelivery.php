@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Deliver recurring invoices through ordinary PDF mail, Stripe links, EasyUBL, OIOUBL or the existing PBS batch.
 // 20261206 CDX/ASR Preflight receiver identifiers and require a public URL for unattended EasyUBL company updates.
+// 20261206 CDX/ASR Validate Danish GLN receivers with the shared CVR rules before posting.
 
 require_once __DIR__ . '/reinvoicingGuard.php';
 
@@ -57,10 +58,14 @@ function reinvoicing_delivery_reason(array $order): string
         }
         $customerId = (int)($order['konto_id'] ?? 0);
         $customer = db_fetch_array(db_select("SELECT ean,cvrnr FROM adresser WHERE id=$customerId", __FILE__)) ?: array();
-        if (trim((string)($order['ean'] ?? $customer['ean'] ?? '')) === ''
-            && trim((string)($order['cvrnr'] ?? '')) === '' && trim((string)($customer['ean'] ?? '')) === ''
-            && trim((string)($customer['cvrnr'] ?? '')) === '') {
+        require_once __DIR__ . '/stdFunc/einvoiceCvr.php';
+        $ean = trim((string)($order['ean'] ?? '')) ?: trim((string)($customer['ean'] ?? ''));
+        $cvr = einvoice_cvr_present($order['cvrnr'] ?? '') ? $order['cvrnr'] : ($customer['cvrnr'] ?? '');
+        if ($ean === '' && !einvoice_cvr_present($cvr)) {
             return 'Kunden mangler både CVR-nummer og EAN/GLN-nummer.';
+        }
+        if (einvoice_cvr_missing($ean, $cvr, $order['land'] ?? '')) {
+            return 'Modtageren har EAN/GLN-nummer, men mangler CVR-nummer. Ret ordren eller debitorkortet før automatisk afsendelse.';
         }
         $updated = db_fetch_array(db_select("SELECT var_value FROM settings WHERE var_grp='easyUBL' AND var_name='updatedCompany'", __FILE__));
         if (!$updated) {

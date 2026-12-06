@@ -1,5 +1,6 @@
 <?php
 // 20261206 CDX/ASR Exercise the production creation controller and checked schema installer with failed DDL, without a real database.
+// 20261206 CDX/ASR Isolate schema-failure fixtures from installation-specific ledger allowlists.
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
@@ -59,5 +60,6 @@ require_once __DIR__ . '/../../../includes/db_query.php';
 require_once __DIR__ . '/../../../includes/opdat_func/reinvoicing.php';
 require_once __DIR__ . '/../../../includes/opretfunc.php';
 require_once __DIR__ . '/../../TestCredentials.php';
+$GLOBALS['allowedLedgers']=false;
 $result=create_regnskab('Fixture','admin',TestCredentials::password('tenant_failure'),'fixture@example.invalid',1000,1,true);
 print json_encode(['result'=>$result,'connection'=>$connection,'calls'=>$calls],JSON_THROW_ON_ERROR);

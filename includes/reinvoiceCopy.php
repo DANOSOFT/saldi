@@ -3,8 +3,45 @@
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Share recurring invoice copying, preserving line discounts and reverse VAT; lock and claim each period atomically.
 // 20261206 CDX/ASR Claim the effective copy date, retain item variants and restore CVR cleanup.
+// 20261206 CDX/ASR Keep each manual copy, delivery and posting in one transaction.
 
 require_once __DIR__ . '/reinvoicingGuard.php';
+
+/** @return string New order id and PBS flag; a failed manual candidate leaves no copy or period claim. */
+function reinvoicing_manual_copy($id, $orgNr, $invoiceDate, $updatePrice, $updateText, $clearDate, $year, $complete): string
+{
+    transaktion('begin');
+    try {
+        $result = db_checked(function () use ($id,$orgNr,$invoiceDate,$updatePrice,$updateText,$clearDate,$year,$complete) {
+            $result = genfakt($id,$orgNr,$invoiceDate,$updatePrice,$updateText,$clearDate,$year,true);
+            if ($complete) {
+                $copyId = (int)explode(',', $result)[0];
+                $GLOBALS['reinvoicing_posting_id'] = $copyId;
+                try {
+                    $status = levering($copyId,'on','on',true);
+                    if ($status !== 'OK') {
+                        throw new RuntimeException('Ordre ' . (int)$id . ': ' . $status);
+                    }
+                    $status = bogfor($copyId,'on','on',true);
+                    if ($status !== 'OK') {
+                        throw new RuntimeException('Ordre ' . (int)$id . ': ' . $status);
+                    }
+                } finally {
+                    unset($GLOBALS['reinvoicing_posting_id']);
+                }
+            }
+            return $result;
+        });
+        transaktion('commit');
+    } catch (Throwable $error) {
+        transaktion('rollback');
+        throw $error;
+    }
+    if ($complete) {
+        shopSyncDrainQueue();
+    }
+    return $result;
+}
 
 /** @return string Escaped INSERT built only from the fixed table/column lists below. */
 function reinvoicing_copy_insert(string $table, array $values): string

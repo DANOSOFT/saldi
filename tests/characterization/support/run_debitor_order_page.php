@@ -38,6 +38,7 @@
 // 20261117 CL/ASR Or debitor/genfakturer.php, for the subscription copy test (audit finding sales-F2).
 // 20261119 CL/ASR Or debitor/levering.php, debitor/bogfor.php and debitor/massefakt.php, for the reverse-charge invoicing tests (audit finding p1-sales-F1).
 // 20261205 CDX/ASR Exercise recurring invoice settings through the same authenticated page runner.
+// 20261206 CDX/ASR Permit the OIOUBL export page for manual-delivery regression checks.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_debitor_order_page.php <query string> <session_id> [body] [page]\n");
@@ -48,7 +49,7 @@ $chartestSessionId = $argv[2];
 $chartestBody = $argv[3] ?? '';
 $chartestPage = $argv[4] ?? 'debitor/ordre.php';
 if (!in_array($chartestPage, ['debitor/ordre.php', 'finans/ordre.php', 'debitor/ret_genfakt.php', 'debitor/genfakturer.php',
-    'debitor/levering.php', 'debitor/bogfor.php', 'debitor/massefakt.php', 'systemdata/reinvoicingAutomation.php'], true)) {
+    'debitor/levering.php', 'debitor/bogfor.php', 'debitor/massefakt.php', 'debitor/oioubl_dok.php', 'systemdata/reinvoicingAutomation.php'], true)) {
     fwrite(STDERR, "unknown page $chartestPage\n");
     exit(2);
 }

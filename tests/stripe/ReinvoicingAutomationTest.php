@@ -4,6 +4,7 @@
 // 20261205 CDX/ASR Verify recurring copies, atomic failure, delivery states and guarded settings in UUID-owned test tenants.
 // 20261206 CDX/ASR Cover reviewed copy, calendar, locking, delivery-recovery and installation regressions.
 // 20261206 CDX/ASR Verify unavailable purchase batches roll back one invoice and leave later deliveries running.
+// 20261206 CDX/ASR Cover variant stock allocation, Danish GLN preflight and observed PBS lock waiting.
 
 require_once __DIR__ . '/support/bootstrap.php';
 require_once __DIR__ . '/../../includes/reinvoicingActions.php';
@@ -632,6 +633,115 @@ final class ReinvoicingAutomationTest extends StripeDatabaseTestCase
         $this->assertArrayNotHasKey('reinvoicing_posting_id',$GLOBALS);
     }
 
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    #[\PHPUnit\Framework\Attributes\TestWith(['matching'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['split'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['return'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['other'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['reserved'])]
+    public function testVariantPurchaseBatchesCannotBeMixed(string $scenario): void
+    {
+        $this->fixture();
+        $group=$this->service->rows("SELECT * FROM grupper WHERE art='VG' AND kodenr=1 AND fiscal_year=5")[0];
+        unset($group['id']);
+        StripeFixtures::insert('grupper',array_replace($group,['kodenr'=>905,'box8'=>'on','box9'=>'on']));
+        StripeTestEnvironment::query('UPDATE varer SET gruppe=905,beholdning=10 WHERE id=$1',[$this->item]);
+        $wanted=StripeFixtures::insert('variant_varer',['vare_id'=>$this->item,'variant_beholdning'=>5]);
+        $other=StripeFixtures::insert('variant_varer',['vare_id'=>$this->item,'variant_beholdning'=>5]);
+        StripeTestEnvironment::query('UPDATE ordrelinjer SET variant_id=$1 WHERE ordre_id=$2',[$wanted,$this->source]);
+        foreach ([$wanted,$other] as $variant) {
+            StripeFixtures::insert('lagerstatus',['vare_id'=>$this->item,'variant_id'=>$variant,'lager'=>1,'beholdning'=>5]);
+        }
+        $wrongBatch=StripeFixtures::insert('batch_kob',['vare_id'=>$this->item,'variant_id'=>$other,'ordre_id'=>$this->source,'antal'=>5,'rest'=>5,'lager'=>1,'kobsdate'=>'2026-01-01','pris'=>50]);
+        $rightBatch=$scenario==='other' ? null : StripeFixtures::insert('batch_kob',['vare_id'=>$this->item,'variant_id'=>$wanted,'ordre_id'=>$this->source,'antal'=>5,'rest'=>5,'lager'=>1,'kobsdate'=>'2026-02-01','pris'=>50]);
+        $secondBatch=null;
+        if ($scenario==='split') {
+            StripeTestEnvironment::query('UPDATE batch_kob SET antal=1,rest=1 WHERE id=$1',[$rightBatch]);
+            StripeTestEnvironment::query('UPDATE lagerstatus SET beholdning=1 WHERE vare_id=$1 AND variant_id=$2',[$this->item,$wanted]);
+            StripeFixtures::insert('lagerstatus',['vare_id'=>$this->item,'variant_id'=>$wanted,'lager'=>2,'beholdning'=>4]);
+            $secondBatch=StripeFixtures::insert('batch_kob',['vare_id'=>$this->item,'variant_id'=>$wanted,'ordre_id'=>$this->source,'antal'=>4,'rest'=>4,'lager'=>2,'kobsdate'=>'2026-03-01','pris'=>50]);
+        }
+        $this->configure(['komplet'=>1]);
+        $result=$this->service->run('test',function ($id) use ($scenario,$wrongBatch) {
+            if ($scenario==='reserved') {
+                $line=$this->service->rows('SELECT id FROM ordrelinjer WHERE ordre_id=$1',[$id])[0];
+                StripeTestEnvironment::query('INSERT INTO reservation(linje_id,vare_id,batch_kob_id,antal,lager) VALUES ($1,$2,$3,2,1)',[$line['id'],$this->item,$wrongBatch]);
+            }
+            $this->assertSame('OK',levering($id,'on','on',true));
+            StripeTestEnvironment::query('UPDATE ordrer SET status=4 WHERE id=$1',[$id]);
+        },static fn()=>['state'=>'sent','channel'=>'email']);
+        $this->assertSame(5.0,(float)$this->service->rows('SELECT rest FROM batch_kob WHERE id=$1',[$wrongBatch])[0]['rest']);
+        if (in_array($scenario,['matching','split','return'],true)) {
+            $this->assertSame([],$result['errors']);
+            $this->assertSame(1,$result['created']);
+            $this->assertSame($scenario==='split' ? 0.0:3.0,(float)$this->service->rows('SELECT rest FROM batch_kob WHERE id=$1',[$rightBatch])[0]['rest']);
+            $copy=(int)$this->service->jobs()[0]['order_id'];
+            $sales=$this->service->rows('SELECT batch_kob_id,variant_id,antal FROM batch_salg WHERE ordre_id=$1 ORDER BY id',[$copy]);
+            $this->assertCount($scenario==='split' ? 2:1,$sales);
+            $this->assertSame($rightBatch,(int)$sales[0]['batch_kob_id']);
+            $this->assertSame($wanted,(int)$sales[0]['variant_id']);
+            $this->assertSame($scenario==='split' ? 1.0:2.0,(float)$sales[0]['antal']);
+            $this->assertSame($scenario==='split' ? 0.0:3.0,(float)$this->service->rows('SELECT beholdning FROM lagerstatus WHERE vare_id=$1 AND variant_id=$2 AND lager=1',[$this->item,$wanted])[0]['beholdning']);
+            if ($scenario==='split') {
+                $this->assertSame($secondBatch,(int)$sales[1]['batch_kob_id']);
+                $this->assertSame($wanted,(int)$sales[1]['variant_id']);
+                $this->assertSame(1.0,(float)$sales[1]['antal']);
+                $this->assertSame(3.0,(float)$this->service->rows('SELECT beholdning FROM lagerstatus WHERE vare_id=$1 AND variant_id=$2 AND lager=2',[$this->item,$wanted])[0]['beholdning']);
+            }
+            $this->assertSame(3.0,(float)$this->service->rows('SELECT variant_beholdning FROM variant_varer WHERE id=$1',[$wanted])[0]['variant_beholdning']);
+            $this->assertSame(8.0,(float)$this->service->rows('SELECT beholdning FROM varer WHERE id=$1',[$this->item])[0]['beholdning']);
+            if ($scenario==='return') {
+                $saleLine=$this->service->rows('SELECT id FROM ordrelinjer WHERE ordre_id=$1',[$copy])[0]['id'];
+                $customer=(int)StripeFixtures::row('ordrer',$copy)['konto_id'];
+                $note=StripeFixtures::order($customer,['art'=>'DK','ref'=>'Recurring test','fakturadate'=>'2026-11-30','levdate'=>'2026-11-30','ordredate'=>'2026-11-30']);
+                StripeTestEnvironment::query('DELETE FROM ordrelinjer WHERE ordre_id=$1',[$note]);
+                StripeFixtures::insert('ordrelinjer',['ordre_id'=>$note,'vare_id'=>$this->item,'variant_id'=>$wanted,'varenr'=>'RETURN','antal'=>-2,'leveres'=>-2,'pris'=>125.01,'kostpris'=>50,'kred_linje_id'=>$saleLine,'posnr'=>1,'lager'=>1]);
+                $this->assertSame('OK',levering($note,'on','on',true));
+                $this->assertSame(5.0,(float)$this->service->rows('SELECT rest FROM batch_kob WHERE id=$1',[$rightBatch])[0]['rest']);
+                $this->assertSame(5.0,(float)$this->service->rows('SELECT beholdning FROM lagerstatus WHERE vare_id=$1 AND variant_id=$2 AND lager=1',[$this->item,$wanted])[0]['beholdning']);
+                $this->assertSame(5.0,(float)$this->service->rows('SELECT variant_beholdning FROM variant_varer WHERE id=$1',[$wanted])[0]['variant_beholdning']);
+                $this->assertSame(10.0,(float)$this->service->rows('SELECT beholdning FROM varer WHERE id=$1',[$this->item])[0]['beholdning']);
+            }
+        } else {
+            $this->assertSame(0,$result['created']);
+            $this->assertCount(1,$result['errors']);
+            $this->assertStringContainsString($scenario==='other' ? 'Reserveret antal' : 'Reservationen passer ikke',$result['errors'][0]);
+            $this->assertSame([],$this->service->jobs());
+            $this->assertSame('2026-11-30',StripeFixtures::row('ordrer',$this->source)['nextfakt']);
+            $this->assertSame(10.0,(float)$this->service->rows('SELECT beholdning FROM varer WHERE id=$1',[$this->item])[0]['beholdning']);
+            $this->assertSame(5.0,(float)$this->service->rows('SELECT variant_beholdning FROM variant_varer WHERE id=$1',[$wanted])[0]['variant_beholdning']);
+            $this->assertSame([],$this->service->rows('SELECT linje_id FROM reservation WHERE vare_id=$1',[$this->item]));
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['', '', 'Danmark', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['5798000000000', 'N/A', 'DK', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['N/A', 'DK12345678', 'DK', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['', '', 'Sverige', true])]
+    public function testDigitalGlnPreflightStopsMissingCvrBeforeCopy(string $orderCvr, string $cardCvr, string $country, bool $allowed): void
+    {
+        $this->fixture();
+        StripeTestEnvironment::setting('easyUBL','apiKey',TestCredentials::password('preflight_api'));
+        StripeTestEnvironment::setting('easyUBL','companyID','fixture-company');
+        StripeTestEnvironment::setting('easyUBL','updatedCompany','1');
+        StripeTestEnvironment::query("UPDATE ordrer SET udskriv_til='Digitalt',ean='',cvrnr=$1,land=$2 WHERE id=$3",[$orderCvr,$country,$this->source]);
+        StripeTestEnvironment::query("UPDATE adresser SET ean='0088:5798000000000',cvrnr=$1 WHERE id=(SELECT konto_id FROM ordrer WHERE id=$2)",[$cardCvr,$this->source]);
+        $this->configure(['komplet'=>1]);
+        $reason=reinvoicing_delivery_reason(StripeFixtures::row('ordrer',$this->source));
+        if ($allowed) {
+            $this->assertSame('',$reason);
+        } else {
+            $this->assertStringContainsString('mangler CVR-nummer',$reason);
+            $result=$this->runFlow();
+            $this->assertSame(0,$result['created']);
+            $this->assertSame(0,$this->sent);
+            $this->assertSame([],$this->service->jobs());
+            $this->assertSame('2026-11-30',StripeFixtures::row('ordrer',$this->source)['nextfakt']);
+        }
+    }
+
     public function testQueueWriterWaitsUntilExportClosesItsBatchThenUsesANewBatch(): void
     {
         $owned=TestDatabase::create(__METHOD__);
@@ -657,7 +767,17 @@ final class ReinvoicingAutomationTest extends StripeDatabaseTestCase
                 $process=proc_open([PHP_BINARY,__DIR__.'/support/reinvoicePbsQueue.php',$owned->name(),(string)$second],
                     [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
                 stream_set_timeout($pipes[1],10);
-                $this->assertSame("blocked\n",fgets($pipes[1]));
+                $pid=(int)trim(fgets($pipes[1]));
+                $this->assertGreaterThan(0,$pid);
+                $deadline=microtime(true)+10;
+                do {
+                    $waiting=$this->service->rows("SELECT pid FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND NOT granted",[$pid]);
+                    if ($waiting) {
+                        break;
+                    }
+                    usleep(10000);
+                } while (microtime(true)<$deadline);
+                $this->assertCount(1,$waiting,'The queue writer must actually wait on the exporter lock.');
                 $this->assertCount(1,$snapshot);
                 StripeTestEnvironment::query("UPDATE pbs_liste SET afsendt='on' WHERE id=$1",[$batch]);
             } finally {

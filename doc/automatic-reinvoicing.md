@@ -44,6 +44,10 @@ Alle manuelle genfaktureringer af det aktiverede regnskab skal bruge denne versi
 
 Kopiering, bogføring, ændring af originalens dato og registrering af `(source_id, due_date)` gemmes i samme transaktion. Den manuelle Genfakturer-dialog bruger samme beskyttelse. At bevare originalens dato eller slette en ny kladde åbner ikke perioden igen.
 
+I en manuel batch rulles kun den fejlede kandidat tilbage. Tidligere færdige fakturaer bevares, og siden viser et link til at sende/udskrive dem. Den fejlede kilde beholder sin dato og kan forsøges igen, når årsagen er rettet. Lagerreservationer skal tilhøre samme vare og variant som fakturalinjen.
+
+En dansk EAN/GLN-modtager uden brugbart CVR-nummer stoppes før automatisk bogføring; ordren kan bruge CVR-nummeret fra debitorkortet. Manuel OIOUBL-eksport uden afsendelsesopsætning tilbyder fortsat XML-filen. Et download starter ikke et afsendelsesforsøg og ændrer ikke fakturaens afsendelsesstatus.
+
 Afsendelsen starter først efter commit. Et vedvarende forsøg registreres før mail/udbyderkontakt. Efter timeout eller afbrydelse sendes der ikke automatisk igen. En bruger med skriveret kan kontrollere SMTP-/udbyderlog og enten godkende et nyt forsøg på den samme faktura eller registrere den som afsendt. Handlingerne logges i `reinvoicing_events`. Der slettes ingen bilag eller historik ved pause eller genforsøg. Historikken viser de 100 seneste forløb samt alle ældre afsendelser, der stadig kræver afklaring.
 
 Ved deaktivering bevares fakturaerne, og ventende afsendelser sættes på pause. En allerede igangsat afsendelse kan færdiggøres. Parallelle job udelukkes med en regnskabslås; almindelig mail, Digitalt og OIOUBL afviser manuel afsendelse af en automatisk faktura med uafklaret status. En faktura, der afventer manuel afsendelse, reserveres under den samme lås før mail/Digitalt/OIOUBL og får sit resultat registreret. Et usikkert link-mailresultat udløser ingen ekstra PDF-mail. PBS-eksport og tilføjelse til køen bruger samme lås, så en faktura, der kommer under eksporten, først tilføjes efter leverancens afslutning.
@@ -56,13 +60,16 @@ Automatiserede tests bruger friske UUID-ejede testdatabaser i en netværksisoler
 - Standard fra, kopieret installation, tidspunkt, startdato, lukkede år og ugyldige datoer.
 - Priser, tekster, ordrenummer, ultimo, engangslinjer, beløbsrabat og omvendt betalingspligt.
 - Manuel/automatisk periodebeskyttelse, gentagen kørsel, slettet kladde og parallel joblås.
+- Manuel batch med bogføringsfejl, rollback med begge datovalg, genforsøg og bevaret afsendelseslink til tidligere færdige fakturaer.
+- Varevarianter med korrekt indkøbsparti, lager kun på en anden variant og forkert eksisterende reservation. Beholdning trækkes én gang, også ved levering fra to lagre; en retur på det oprindelige parti lægger varerne tilbage én gang.
+- OIOUBL-download uden afsendelsesforsøg samt CVR-kontrol før bogføring med fallback til debitorkort og uden ændring af reglerne for udenlandske modtagere.
 - Rollback efter gennemført bogføring, balancerede posteringer og én åben post ved succes.
 - Kommandolinjens dry-run samt reel automatisk bogføring med manuel PDF-afsendelse.
 - Reel faktura-PDF med opfanget mailsender, usikker afsendelse, kontrolleret genforsøg og bekræftelse uden genafsendelse.
 - Fakturamail uden bilagsopsætning eller med tom FTP-vært samt eksisterende lokale, dokumentbaserede og forberedte vedhæftninger; mailtransporten opfanges uden netværksadgang.
 - PBS-kø uden dobbelt indsættelse og eksisterende regressionstests for Stripe, rykkere, mail og e-fakturafelter/svar.
 
-Seneste lokale validering, 6. december 2026: 502 tests / 5.274 assertions i regressionen for genfakturering, Stripe, rykkere, bogføring, mail og testdatabasernes livscyklus, uden fejl eller fejlede tests. De 2 warnings kommer fra eksisterende tests, der med vilje får databasen til at afvise en rykkerbogføring; derudover 35 deprecations og 2 PHPUnit-deprecations i ældre kode. PHP 8.2: 13 målrettede mail-, installations- og parameter-tests / 100 assertions, uden fejl. Alle ændrede PHP-filer syntakskontrolleret med PHP 8.2; guardrails består mod `origin/redesign`.
+Seneste lokale validering, 6. december 2026: 824 tests / 6.575 assertions i regressionen for genfakturering, Stripe, rykkere, bogføring, lager, mail, e-fakturering og testdatabasernes livscyklus, uden fejl eller fejlede tests. De 2 warnings kommer fra eksisterende tests, der med vilje får databasen til at afvise en rykkerbogføring; derudover 35 deprecations og 2 PHPUnit-deprecations i ældre kode. PHP 8.2: 13 målrettede mail-, installations- og parameter-tests / 100 assertions, uden fejl. Alle ændrede PHP-filer syntakskontrolleret med PHP 8.2; guardrails består mod `origin/redesign`.
 
 Indstillingssiden er desuden kontrolleret i Chromium i et isoleret lokalt testregnskab: 7 switches, 9 hjælpeknapper placeret til højre, hjælp med hover/klik/tastatur/Escape, Gem og bevaring af valgene efter genindlæsning samt mobilvisning på 390 px. Testen er optaget; automatiseringen blev slået fra igen bagefter.
 

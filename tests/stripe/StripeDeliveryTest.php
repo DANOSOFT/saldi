@@ -10,6 +10,7 @@
 // 20261126 ASR Review PAY-R2-5: without a Base-URL a Link order is sent as the classic mail without a failed link mail; a link that cannot be signed still falls back with an error.
 //
 // 20261206 CDX/ASR Verify no second message follows an uncertain scheduled link-mail attempt.
+// 20261206 CDX/ASR Restore or remove cached PDFs even when scheduled mail delivery throws.
 
 require_once __DIR__ . '/support/bootstrap.php';
 require_once __DIR__ . '/../../includes/formFuncIncludes/invoiceMailDelivery.php';
@@ -54,6 +55,10 @@ final class StripeDeliveryTest extends StripeDatabaseTestCase
         } catch (RuntimeException $error) {
             $this->assertCount(1,StripeTestTransport::$mails);
             $this->assertSame([],$this->classic);
+            $cache = stripe_invoice_pdf_path((int)$mailIds[1], false);
+            $this->assertNotFalse($cache);
+            $this->assertArrayHasKey($cache, $this->cacheBackups);
+            $this->assertNull($this->cacheBackups[$cache]);
         } finally {
             unset($GLOBALS['reinvoicing_dispatch_id']);
         }
@@ -523,19 +528,31 @@ final class StripeDeliveryTest extends StripeDatabaseTestCase
         if ($oldCache && !array_key_exists($oldCache, $this->cacheBackups)) {
             $this->cacheBackups[$oldCache] = file_get_contents($oldCache);
         }
-        $result = formSendMailEntry($mailIds, $slot, $pdf, StripeFixtures::row('ordrer', $id)['email'], 'Dansk', 4,
-            'Subject $fakturanr til $firmanavn', 'Body override', 'Attachment override',
-            function ($orderId, $file, $email, $language, $form, $subject, $text, $attachments, $mailnr): string {
-                $row = StripeFixtures::row('ordrer', (int)$orderId);
-                $this->classic[] = ['id' => (int)$orderId, 'pdf' => $file, 'email' => $email, 'language' => $language,
-                    'form' => $form, 'subject' => $subject, 'text' => $text, 'attachments' => $attachments, 'mailnr' => $mailnr,
-                    'resolvedSubject' => 'Faktura ' . $row['fakturanr'] . ' til ' . $row['firmanavn'],
-                    'pdfIdentity' => is_file($file) ? strtok(file_get_contents($file), "\n") : 'missing'];
-                return $this->classicResult;
-            });
-        $newCache = stripe_invoice_pdf_path($id, false);
-        if ($newCache && !array_key_exists($newCache, $this->cacheBackups)) {
-            $this->cacheBackups[$newCache] = null;
+        try {
+            $result = formSendMailEntry(
+                $mailIds,
+                $slot,
+                $pdf,
+                StripeFixtures::row('ordrer', $id)['email'],
+                'Dansk',
+                4,
+                'Subject $fakturanr til $firmanavn',
+                'Body override',
+                'Attachment override',
+                function ($orderId, $file, $email, $language, $form, $subject, $text, $attachments, $mailnr): string {
+                    $row = StripeFixtures::row('ordrer', (int)$orderId);
+                    $this->classic[] = ['id' => (int)$orderId, 'pdf' => $file, 'email' => $email, 'language' => $language,
+                        'form' => $form, 'subject' => $subject, 'text' => $text, 'attachments' => $attachments, 'mailnr' => $mailnr,
+                        'resolvedSubject' => 'Faktura ' . $row['fakturanr'] . ' til ' . $row['firmanavn'],
+                        'pdfIdentity' => is_file($file) ? strtok(file_get_contents($file), "\n") : 'missing'];
+                    return $this->classicResult;
+                }
+            );
+        } finally {
+            $newCache = stripe_invoice_pdf_path($id, false);
+            if ($newCache && !array_key_exists($newCache, $this->cacheBackups)) {
+                $this->cacheBackups[$newCache] = null;
+            }
         }
         return $result;
     }

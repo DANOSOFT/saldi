@@ -1,5 +1,6 @@
 <?php
 // 20261206 CDX/ASR Competing queue writer for a parent's fresh UUID tenant; no external transport.
+// 20261206 CDX/ASR Report the backend PID so the parent observes actual advisory lock contention.
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
@@ -21,11 +22,7 @@ $bruger_id=0;
 $webservice=true;
 $_SERVER['REQUEST_URI']='/saldi/debitor/pbsfile.php';
 chdir(dirname(__DIR__,3).'/debitor');
-$lock=TestDatabase::query($connection,'SELECT pg_try_advisory_lock(hashtext($1)) AS ok',['pbs_liste_'.$db]);
-if (pg_fetch_result($lock,0,'ok')!=='f') {
-    throw new RuntimeException('The exporter did not retain the queue lock.');
-}
-echo "blocked\n";
+echo pg_get_pid($connection) . "\n";
 flush();
 $status=reinvoicing_queue_pbs((int)$argv[2]);
 $row=pg_fetch_assoc(TestDatabase::query($connection,'SELECT liste_id FROM pbs_ordrer WHERE ordre_id=$1',[(int)$argv[2]]));

@@ -30,6 +30,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261205 CDX/ASR Refuse manual OIOUBL transmission while an automatic attempt is pending or uncertain.
 // 20261206 CDX/ASR Use checked upload and release the manual delivery reservation on OIOUBL outcomes.
+// 20261206 CDX/ASR Keep XML-only downloads available without reserving or completing a manual send.
 session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -46,7 +47,10 @@ include("../includes/topline_settings.php");
 
 $id        = (int)if_isset($_GET, 0,['id']);
 require_once __DIR__ . '/../includes/reinvoicingGuard.php';
-if ($reason = reinvoicing_delivery_guard($id)) {
+$transport = db_fetch_array(db_select("SELECT box8 FROM grupper WHERE art='DIV' AND kodenr='2'", __FILE__));
+list($oiourl,$oiobruger,$oiokode) = array_pad(explode("\t", (string)($transport['box8'] ?? '')), 3, '');
+$hasTransport = trim($oiourl) !== '' && $oiobruger !== '' && $oiokode !== '';
+if ($reason = reinvoicing_delivery_guard($id, $hasTransport)) {
     print '<p role="alert">' . htmlspecialchars($reason, ENT_QUOTES, 'UTF-8') . '</p>';
     exit;
 }
@@ -118,9 +122,7 @@ if ((strtolower($doktype)=="faktura")||(strtolower($doktype)=="kreditnota")) fwr
 fclose($fp);
 
 // 2012.09.20 Integration med ebconnect.
-$r=db_fetch_array(db_select("select box8 from grupper where art = 'DIV' and kodenr = '2'",__FILE__ . " linje " . __LINE__));
-if ($r['box8']) {
-	list($oiourl,$oiobruger,$oiokode)=explode(chr(9),$r['box8']);
+if ($hasTransport) {
 	if ($oiourl&&$oiobruger&&$oiokode) {
 		$fp=fopen("../temp/$db/oioftpscript.$bruger_id","w");
 		if ($fp) {

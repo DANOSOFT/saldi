@@ -47,6 +47,7 @@
 // 20261126 CL/ASR Review round 1 (I9): genfakt() asks stripe_enrolled_copy_delivery() after the copy's invoice date is known, and for a Stripe copy too, so a copy dated before the enrolment keeps Link/e-mail.
 // 20261205 CDX/ASR Use the shared recurring copy with period locking and duplicate protection.
 // 20261206 CDX/ASR Preserve completed invoice delivery after a later source in the manual batch is refused.
+// 20261206 CDX/ASR Roll back a failed manual candidate including its copy, stock changes and period claim.
 @session_start();
 $s_id=session_id();
 
@@ -137,22 +138,13 @@ if ($_POST) {
 		$batchError = '';
 		for ($q=0; $q<$ordre_antal; $q++) {
 			try {
-				list($id,$pbs)=explode(",",genfakt($ordre_id[$q],$org_nr,$fakt_dato,$opdat_pris,$opdat_text,$slet_gfdato,$regnaar));
+				list($id,$pbs)=explode(",",reinvoicing_manual_copy($ordre_id[$q],$org_nr,$fakt_dato,$opdat_pris,$opdat_text,$slet_gfdato,$regnaar,$komplet));
 			} catch (Throwable $error) {
 				$batchError = $error->getMessage();
 				break;
 			}
 
-			if ($komplet) {
-				levering($id,'on','on');
-				$svar=bogfor($id,'on','on');
-				if ($svar != 'OK') {
-					if (strpos($svar,'invoicedate prior to')) $tekst="Genfaktureringsdato før fakturadato";
-					else $tekst="Der er konstateret en ubalance i posteringssummen,\\nkontakt venligst Danosoft på tlf. +45 46902208";
-					$batchError = 'Ordre ' . (int)$id . ': ' . $tekst;
-					break;
-				}
-			} else {
+			if (!$komplet) {
 				if ($ny_liste) $ny_liste.=",$id";
 				else $ny_liste="$id";
 			}

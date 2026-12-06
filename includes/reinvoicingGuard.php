@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Danosoft ApS. GNU GPL version 2 or later.
 // 20261205 CDX/ASR Share period claims between manual and automatic recurring invoices; never install schema at runtime.
 // 20261206 CDX/ASR Reserve manual delivery against scheduler/recovery and persist its result or interruption.
+// 20261206 CDX/ASR Allow read-only exports without creating a manual transport attempt.
 
 /** @return bool A calendar date in ISO format. */
 function reinvoicing_valid_date($date): bool
@@ -53,14 +54,20 @@ function reinvoicing_copy_record(int $id, $date, int $copy): void
     db_modify("INSERT INTO reinvoicing_jobs(source_id,due_date,order_id,state,actor) VALUES($id,'$date',$copy,'manual','$actor')", __FILE__);
 }
 
-/** @return string Block unresolved sends and reserve manual continuations against concurrent work or recovery. */
-function reinvoicing_delivery_guard(int $id): string
+/**
+ * @param bool $reserve False for a file-only export, which starts no transport or shutdown recovery.
+ * @return string Block unresolved sends and reserve manual continuations against concurrent work or recovery.
+ */
+function reinvoicing_delivery_guard(int $id, bool $reserve = true): string
 {
     if (($GLOBALS['reinvoicing_dispatch_id'] ?? 0) === $id || isset($GLOBALS['reinvoicing_manual_attempt'][$id]) || !reinvoicing_installed()) {
         return '';
     }
     $job = db_fetch_array(db_select("SELECT state FROM reinvoicing_jobs WHERE order_id=$id", __FILE__));
     if ($job && $job['state'] === 'manual_delivery') {
+        if (!$reserve) {
+            return '';
+        }
         $connection = $GLOBALS['connection'];
         $lock = pg_query($connection, "SELECT pg_try_advisory_lock(hashtext(current_database()),hashtext('reinvoicing')) AS ok");
         if (!$lock || pg_fetch_result($lock, 0, 'ok') !== 't') {
