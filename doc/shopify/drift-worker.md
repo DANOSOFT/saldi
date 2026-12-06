@@ -36,6 +36,8 @@ Production: the systemd templates in `doc/shopify/systemd/`, one timer per tenan
 
 ## Before go-live: stock every item at its locations
 
+The whole switch of a shop, activation included, is `golive` (doc/shopify/golive-runbook.md).
+
 Once a shop's products exist and are linked, and before its stock baseline, stock every item
 at the shop's mapped locations in one bulk run (SD-822), so the baseline only sets quantities:
 

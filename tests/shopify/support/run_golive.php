@@ -1,0 +1,248 @@
+<?php
+// tests/shopify/support/run_golive.php
+//
+// Child-process runner for GoLiveSyncTest (SD-769). Bootstraps the tenant like run_monitor.php and runs
+// one mode; the worker is played by hand (a queued job is marked done, with the row its handler writes):
+//   resume     one shop from readiness to live, a run at a time: a failed precondition, the activation,
+//              the gates, a baseline that does not stamp, the price push, the legacy close and drain, the
+//              webhooks and flags; before every real run a dry run with the same options, which must
+//              change nothing
+//   readiness  a bare shop, then a configured one while another shop's legacy draws use an unmapped lager
+//   virtual    the virtual lager unset, clean, with stock left, and mapped
+// Prints JSON on stdout.
+//
+// History:
+// 20261206 CL/LH SD-769: created.
+
+if ($argc < 3) {
+    fwrite(STDERR, "usage: php run_golive.php <resume|readiness|virtual> <test_db>\n");
+    exit(2);
+}
+$mode = $argv[1];
+$testDb = $argv[2];
+
+require_once __DIR__ . '/ShopifyEnv.php';
+require_once __DIR__ . '/FakeShopifyStore.php';
+ShopifyEnv::assertSafeTestDb($testDb);
+
+function alert($msg)
+{
+    fwrite(STDERR, "alert: $msg\n");
+    exit(3);
+}
+
+function out(array $data, int $exit = 0): void
+{
+    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit($exit);
+}
+
+/** Everything a go-live run may write, as one hash. */
+function fingerprint(): string
+{
+    $parts = [];
+    foreach (['SELECT * FROM shopify_shops ORDER BY id', 'SELECT id, type, dedupe_key, state FROM shopify_jobs ORDER BY id',
+        "SELECT var_grp, var_name, var_value FROM settings WHERE var_grp LIKE 'shopify%' ORDER BY var_grp, var_name, id",
+        'SELECT * FROM shopify_price_state ORDER BY shop_id, vare_id', 'SELECT kind, ref, occurrences, resolved_at FROM shopify_errors ORDER BY id'] as $sql) {
+        $parts[] = shopify_db_rows($sql);
+    }
+    return md5(json_encode($parts));
+}
+
+/** @return array<string, string> check id => status */
+function statuses(array $readiness): array
+{
+    return array_column($readiness['checks'], 'status', 'id');
+}
+
+$db_type = 'postgresql';
+$db_encode = 'UTF8';
+$sqhost = ShopifyEnv::pgHost();
+$squser = ShopifyEnv::pgUser();
+$sqpass = ShopifyEnv::pgPass();
+$sqdb = ShopifyEnv::masterDb();
+$db = $sqdb;
+$db_skriv_id = null;
+$brugernavn = '';
+$webservice = false;
+
+require_once ShopifyEnv::repoRoot() . '/includes/db_query.php';
+$connection = db_connect($sqhost, $squser, $sqpass, $sqdb);
+require_once ShopifyEnv::repoRoot() . '/includes/shopify/bootstrap.php';
+require_once ShopifyEnv::repoRoot() . '/includes/shopify/services/goLive.php';
+
+try {
+    shopify_bootstrap($testDb);
+    $temp = ShopifyEnv::repoRoot() . "/temp/$testDb";
+    if (!is_dir($temp)) {
+        mkdir($temp, 0777, true);
+    }
+    $heartbeat = "$temp/.ht_shopify_worker.heartbeat";
+    $now = strtotime('2026-12-06T10:00:00Z');
+    file_put_contents($heartbeat, json_encode(['unix' => $now - 30]));
+    shopify_db_rows("CREATE TABLE IF NOT EXISTS shop_ordrer (id serial NOT NULL, saldi_id integer, shop_id integer, PRIMARY KEY (id))");
+
+    // a shop with everything readiness reads from Saldi
+    $configure = function (string $key, string $domain, int $afd, ?int $slot): int {
+        $id = shopify_db_transaction(fn() => shopify_save_shop(['shop_key' => $key, 'domain' => $domain, 'afd' => $afd, 'legacy_slot' => $slot, 'products_enabled' => true]));
+        shopify_db_transaction(function () use ($key, $id): void {
+            foreach (['access_token' => 'tok', 'client_id' => 'cid', 'webhook_secret' => 'sec'] as $name => $value) {
+                shopify_save_secret($key, $name, $value);
+            }
+            shopify_save_map($id, 1, 'gid://shopify/Location/' . (100 + $id));
+        });
+        shopify_db_rows("INSERT INTO shopify_shipping_map (shop_id, rate_name, vare_id) VALUES ($1, 'Fragt', NULL)", [$id]);
+        shopify_db_rows("INSERT INTO shopify_payment_map (shop_id, gateway, card_brand, betalingstype) VALUES ($1, 'shopify_payments', '', 'Dankort')", [$id]);
+        return $id;
+    };
+    $settings = function (array $values): void {
+        foreach ($values as $name => $value) {
+            shopify_db_transaction(fn() => shopify_golive_save_setting('shopify', $name, $value));
+        }
+    };
+    $order = function (int $afd, int $status, ?int $shopOrderId = null, ?int $lager = null): int {
+        $id = (int)shopify_db_rows("INSERT INTO ordrer (konto_id, art, momssats, status, ordredate, valuta, valutakurs, afd) VALUES (0, 'DO', 25, $1, CURRENT_DATE, 'DKK', 100, $2) RETURNING id", [$status, $afd])[0]['id'];
+        if ($shopOrderId !== null) {
+            shopify_db_rows('INSERT INTO shop_ordrer (saldi_id, shop_id) VALUES ($1, $2)', [$id, $shopOrderId]);
+        }
+        if ($lager !== null) {
+            $vare = (int)shopify_db_rows("INSERT INTO varer (varenr, beskrivelse, salgspris, gruppe, lukket) VALUES ('SD769-L' || $1, 'Legacy', 1, 1, '') RETURNING id", [$id])[0]['id'];
+            shopify_db_rows("INSERT INTO ordrelinjer (ordre_id, vare_id, antal, pris, lager, posnr) VALUES ($1, $2, 1, 100, $3, 1)", [$id, $vare, $lager]);
+        }
+        return $id;
+    };
+    shopify_db_transaction(fn() => shopify_save_lager(1, 'saelgbar', 1));
+    if (shopify_db_rows("SELECT 1 FROM grupper WHERE art = 'API'") === []) {
+        shopify_db_rows("INSERT INTO grupper (beskrivelse, kodenr, art, box5) VALUES ('API', 1, 'API', 'https://old-shop.example/api')");
+    } else {
+        shopify_db_rows("UPDATE grupper SET box5 = 'https://old-shop.example/api' WHERE art = 'API'");
+    }
+
+    switch ($mode) {
+        case 'resume':
+            $store = new FakeShopifyStore();
+            $domain = $store->addShop('hml', ['domain' => 'hml-golive.myshopify.com', 'locations' => ['Lager 1']])['domain'];
+            $shopId = $configure('hml', $domain, 4, 5);
+            shopify_db_rows("INSERT INTO shopify_brands (sprog, shop_id) VALUES ('dansk', $1)", [$shopId]);
+            $settings(['support_email' => 'support@saldi.dk', 'overview_email' => 'hml@example.test', 'webhook_base_url' => 'https://saldi.example/hml']);
+            putenv("SALDI_SHOPIFY_DB=$testDb");
+            // one webshop item, in a group of its own
+            shopify_db_rows("UPDATE grupper SET box8 = '' WHERE art = 'VG'");
+            shopify_db_rows("INSERT INTO grupper (beskrivelse, kodenr, art, box8, fiscal_year) VALUES ('Golive', 9769, 'VG', 'on', $1)", [shopify_catalogue_fiscal_year()]);
+            $vareId = (int)shopify_db_rows("INSERT INTO varer (varenr, beskrivelse, salgspris, gruppe, lukket) VALUES ('SD769-1', 'Havebord', 100, 9769, '') RETURNING id")[0]['id'];
+
+            $runs = [];
+            $go = function (string $label, string $confirm = '', array $extra = []) use (&$runs, &$now, $testDb, $heartbeat, $store): array {
+                $ctx = ['db' => $testDb, 'now' => $now, 'heartbeat_file' => $heartbeat, 'graphql' => $store->opts(), 'lock_wait' => 1.0];
+                $before = fingerprint();
+                $dry = shopify_golive($ctx, 'hml', ['dry_run' => true, 'confirm' => $confirm] + $extra);
+                $unchanged = fingerprint() === $before;
+                $r = shopify_golive($ctx, 'hml', ['confirm' => $confirm] + $extra);
+                $runs[$label] = ['status' => $r['status'], 'step' => $r['step'], 'message' => $r['message'], 'steps' => array_keys($r['steps']),
+                    'dry' => ['status' => $dry['status'], 'step' => $dry['step'], 'unchanged' => $unchanged]];
+                return $r;
+            };
+            $shop = fn(): array => shopify_shop('hml');
+            $job = fn(string $type): ?array => shopify_db_rows('SELECT id, state FROM shopify_jobs WHERE shop_id = $1 AND type = $2 ORDER BY id DESC LIMIT 1', [$shopId, $type])[0] ?? null;
+            $finish = fn(string $type) => shopify_db_rows("UPDATE shopify_jobs SET state = 'done' WHERE shop_id = $1 AND type = $2 AND state IN ('queued', 'running')", [$shopId, $type]);
+            $snap = [];
+
+            $go('manual');
+            $go('no_link', 'readiness');
+            $snap['no_link'] = ['capture' => $shop()['stock_capture_enabled'], 'jobs' => count(shopify_db_rows('SELECT id FROM shopify_jobs'))];
+            shopify_db_rows("INSERT INTO shopify_product_links (shop_id, vare_id, product_gid, variant_gid, inventory_item_gid) VALUES ($1, $2, 'gid://shopify/Product/1', 'gid://shopify/ProductVariant/1', 'gid://shopify/InventoryItem/1')", [$shopId, $vareId]);
+            $go('activate_queued');
+            $snap['activate_job'] = $job('stock.activate');
+            $go('activate_waits');
+            $snap['activate_jobs'] = count(shopify_db_rows("SELECT id FROM shopify_jobs WHERE type = 'stock.activate'"));
+            $finish('stock.activate');
+            shopify_error_open($shopId, 'stock', 'activate', 'Stocked 1 of 1 pair at 1 item.', 'info');
+            $go('storefront');
+            $go('display', 'storefront_closed');
+            $snap['display'] = ['capture' => $shop()['stock_capture_enabled']];
+            $go('baseline_queued', 'display_cleanup');
+            $snap['baseline_job'] = $job('stock.baseline');
+            // the worker's baseline does not stamp: a pair is missing
+            $finish('stock.baseline');
+            shopify_error_open($shopId, 'stock', 'baseline', 'The stock baseline is not complete, so stock_baseline_at stays unset; 1 missing: item 1 at lager 1 has no acknowledgement');
+            $go('baseline_unstamped');
+            $snap['baseline_unstamped'] = ['publish' => $shop()['stock_publish_enabled'], 'prices' => $shop()['prices_enabled'], 'baseline_jobs' => count(shopify_db_rows("SELECT id FROM shopify_jobs WHERE type = 'stock.baseline'"))];
+            $finish('stock.baseline');
+            shopify_db_transaction(function () use ($shopId): void {
+                shopify_save_shop(['shop_key' => 'hml', 'stock_baseline_at' => '2026-12-06 11:00:00']);
+                shopify_error_resolve_key($shopId, 'stock', 'baseline');
+            });
+            shopify_db_rows("INSERT INTO shopify_price_state (shop_id, vare_id, variant_id, price, acknowledged_at) VALUES ($1, $2, 0, 1, now())", [$shopId, $vareId]);
+            $go('prices_queued');
+            $snap['prices_queued'] = ['prices' => $shop()['prices_enabled'], 'publish' => $shop()['stock_publish_enabled'], 'price_state' => count(shopify_db_rows('SELECT 1 FROM shopify_price_state')),
+                'job' => $job('price.window')];
+            $finish('price.window');
+            $go('manifest');
+            $snap['manifest'] = ['publish' => $shop()['stock_publish_enabled'], 'legacy' => shopify_legacy_settings(5)];
+            $go('drain_open', 'manifest', ['manifest' => '501, 502']);
+            $snap['drain_open'] = ['legacy' => shopify_legacy_settings(5), 'intake' => shopify_legacy_enabled([], 5, 'intake'), 'outbound' => shopify_legacy_enabled([], 5, 'outbound'),
+                'admit_501' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 60], 5, 4, 'test', '501')['reason'],
+                'admit_503' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 60], 5, 4, 'test', '503')['reason']];
+            $order(4, 3, 501);
+            $order(4, 1, 502); // imported, not posted yet
+            $order(1, 3, 502); // another afd's order with the same number does not count
+            $go('drain_one_left');
+            $now += 1801;
+            $go('drain_passed');
+            $go('flows', 'drain');
+            $snap['flows'] = array_intersect_key($shop(), array_flip(['orders_enabled', 'customers_enabled', 'store_orders_enabled', 'go_live_at']))
+                + ['subscriptions' => count($store->shop($domain)['subscriptions'])];
+            $evidence = "$temp/golive-evidence.json";
+            $final = $go('live', 'storefront_reopened', ['evidence' => $evidence]);
+            $before = fingerprint();
+            $again = shopify_golive(['db' => $testDb, 'now' => $now], 'hml', []);
+            out(['runs' => $runs, 'snap' => $snap, 'final' => $final, 'again' => ['status' => $again['status'], 'unchanged' => fingerprint() === $before],
+                'evidence' => json_decode((string)file_get_contents($evidence), true), 'state' => shopify_queue_state_get('golive:hml')]);
+        case 'readiness':
+            $bare = (int)shopify_db_transaction(fn() => shopify_save_shop(['shop_key' => 'bare', 'domain' => 'bare.myshopify.com', 'afd' => 7]));
+            unlink($heartbeat);
+            $first = shopify_golive_readiness(['db' => $testDb, 'now' => $now, 'heartbeat_file' => $heartbeat], $bare);
+            file_put_contents($heartbeat, json_encode(['unix' => $now - 300]));
+            $stale = statuses(shopify_golive_readiness(['db' => $testDb, 'now' => $now, 'heartbeat_file' => $heartbeat], $bare))['worker'];
+            file_put_contents($heartbeat, json_encode(['unix' => $now - 30]));
+            $hml = $configure('hml', 'hml-ready.myshopify.com', 4, 5);
+            shopify_db_rows("INSERT INTO shopify_brands (sprog, shop_id) VALUES ('dansk', $1)", [$hml]);
+            $ctx = ['db' => $testDb, 'now' => $now, 'heartbeat_file' => $heartbeat];
+            $manualOnly = shopify_golive_readiness($ctx, $hml);
+            // another shop still on the old integration draws from lager 10, which hml doesn't publish
+            $configure('hms', 'hms-ready.myshopify.com', 5, 6);
+            shopify_db_rows("UPDATE shopify_shops SET go_live_at = now() WHERE shop_key = 'bare'");
+            $order(5, 3, 9001, 10);
+            $gate = shopify_golive_readiness($ctx, $hml);
+            $golive = shopify_golive($ctx, 'hml', ['confirm' => 'readiness']);
+            $sameDay = shopify_golive($ctx, 'hml', ['confirm' => 'readiness,same_day']);
+            out(['first' => $first, 'stale' => $stale, 'manual_only' => $manualOnly, 'gate' => $gate,
+                'golive' => ['status' => $golive['status'], 'step' => $golive['step'], 'message' => $golive['message']],
+                'same_day' => ['status' => $sameDay['status'], 'step' => $sameDay['step'], 'readiness' => $sameDay['steps']['readiness']['status'], 'answered' => $sameDay['steps']['readiness']['answered'] ?? null]]);
+        case 'virtual':
+            $steps = [];
+            $steps['unset'] = shopify_virtual_lager_status([]);
+            shopify_db_transaction(function (): void {
+                shopify_save_lager(9, 'ingen');
+                shopify_golive_save_setting('shopify', 'virtual_lager', '9');
+            });
+            $vare = (int)shopify_db_rows("INSERT INTO varer (varenr, beskrivelse, salgspris, gruppe, lukket) VALUES ('SD769-V', 'Virtual', 1, 1, '') RETURNING id")[0]['id'];
+            shopify_db_rows('DELETE FROM lagerstatus WHERE lager = 9');
+            shopify_db_rows('INSERT INTO lagerstatus (vare_id, lager, beholdning, variant_id) VALUES ($1, 9, 2, 0), ($1, 9, -2, 0)', [$vare]);
+            $steps['zero'] = shopify_virtual_lager_status([]);
+            shopify_db_rows('INSERT INTO lagerstatus (vare_id, lager, beholdning, variant_id) VALUES ($1, 9, 3, 0)', [$vare]);
+            $steps['stock'] = shopify_virtual_lager_status([]);
+            shopify_db_rows('DELETE FROM lagerstatus WHERE lager = 9');
+            $shopId = (int)shopify_db_transaction(fn() => shopify_save_shop(['shop_key' => 'hml', 'domain' => 'hml-virtual.myshopify.com', 'afd' => 4]));
+            shopify_db_transaction(fn() => shopify_save_map($shopId, 9, 'gid://shopify/Location/9'));
+            shopify_db_transaction(fn() => shopify_save_lager(9, 'saelgbar', 9));
+            $steps['mapped'] = shopify_virtual_lager_status([]);
+            out(['steps' => $steps, 'vare' => $vare]);
+        default:
+            fwrite(STDERR, "unknown mode $mode\n");
+            exit(2);
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . "\n" . $e->getTraceAsString() . "\n");
+    exit(1);
+}

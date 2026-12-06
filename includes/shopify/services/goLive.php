@@ -1,0 +1,581 @@
+<?php
+//                ___   _   _   ___  _     ___  _ _
+//               / __| / \ | | |   \| |   |   \| / /
+//               \__ \/ _ \| |_| |) | | _ | |) |  <
+//               |___/_/ \_|___|___/|_||_||___/|_\_\
+//
+// --- includes/shopify/services/goLive.php --- ver 5.1.1 --- 2026.12.06
+// LICENSE
+//
+// This program is free software. You can redistribute it and / or
+// modify it under the terms of the GNU General Public License (GPL)
+// which is published by The Free Software Foundation; either in version 2
+// of this license or later version of your choice.
+// However, respect the following:
+//
+// It is forbidden to use this program in competition with Saldi.DK ApS
+// or other proprietor of the program without prior written agreement.
+//
+// The program is published with the hope that it will be beneficial,
+// but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
+// GNU General Public License for more details.
+//
+// Copyright (c) 2026 Danosoft ApS
+// ----------------------------------------------------------------------
+// Go-live tooling (WP15-2, K06, K19, K60): the readiness check of a shop, the resumable go-live run
+// that switches it from the old webshop integration to Shopify, and the virtual lager's status after
+// the last old shop has closed. The operator's runbook is doc/shopify/golive-runbook.md.
+//
+// shopify_golive() walks SHOPIFY_GOLIVE_STEPS in order and stops at the first step that isn't done:
+// it waits for a queued job (activation, baseline, price push), waits for a person outside Saldi
+// (a confirm gate, passed with confirm=<step>), or stops on a failed precondition with its message.
+// Each step it finishes is recorded with its time in the durable state golive:<shop_key> (settings
+// group shopify_state), so the next run goes on where this one stopped; that record is also the
+// shop's K06 checklist. It reuses what exists: shopify_stock_start_activate(), shopify_stock_start_baseline(),
+// the price.window job, shopify_legacy_cutover() and shopify_register_webhooks(). A dry run reads
+// only and stops at the first step that would change something.
+//
+// 20261206 CL/LH SD-769: created (the POS part of the counterpart scan follows separately).
+
+require_once __DIR__ . '/../coexistence.php';
+require_once __DIR__ . '/../events.php';
+require_once __DIR__ . '/../worker.php';
+require_once __DIR__ . '/stock.php';
+require_once __DIR__ . '/catalogue.php';
+
+/** The go-live steps in the runbook's order (SD-769); the ones in SHOPIFY_GOLIVE_GATES wait for a person. */
+const SHOPIFY_GOLIVE_STEPS = array(
+	'readiness', 'links', 'activate', 'storefront_closed', 'capture', 'display_cleanup', 'baseline',
+	'prices', 'publish', 'manifest', 'legacy_close', 'drain', 'flows', 'storefront_reopened',
+);
+
+/** Confirm gates: what the person outside Saldi has to have done before confirm=<step> passes it. */
+const SHOPIFY_GOLIVE_GATES = array(
+	'storefront_closed' => 'DTAILS has closed the storefront; it stays closed until Saldi has set stock and prices',
+	'display_cleanup' => "HML has finished the display-stock cleanup, so the baseline is set on cleaned data",
+	'manifest' => 'the remote operator has frozen the old checkout and supplied the final-order manifest (manifest=<shop order ids>)',
+	'storefront_reopened' => 'DTAILS has reopened the storefront',
+);
+
+/** The drain exception after the legacy slot closes: orders in the manifest are still admitted this long. */
+const SHOPIFY_GOLIVE_DRAIN_SECONDS = 1800;
+
+/** Readiness: the worker heartbeat must be younger than this. */
+const SHOPIFY_GOLIVE_HEARTBEAT_MAX_AGE = 120;
+
+/** Readiness: how far back the legacy draws are read for the lager gate. */
+const SHOPIFY_GOLIVE_LEGACY_DAYS = 30;
+
+/**
+ * Every readiness check of a shop (SD-769). A check is PASS, FAIL or MANUAL; MANUAL is a check Saldi
+ * and the Shopify Admin API can't answer, with the question to ask, and never counts as passed. The
+ * overall status is FAIL when any check fails, else MANUAL when any is manual, else PASS.
+ *
+ * @param array{db?: string, now?: int, heartbeat_file?: string} $ctx
+ * @return array{shop_id: int, shop: string|null, status: 'PASS'|'FAIL'|'MANUAL', checks: list<array{id: string, status: 'PASS'|'FAIL'|'MANUAL', detail: string}>}
+ */
+function shopify_golive_readiness(array $ctx, int $shopId): array {
+	$shop = shopify_db_rows('SELECT * FROM shopify_shops WHERE id = $1', array($shopId))[0] ?? null;
+	$checks = array();
+	$add = function (string $id, string $status, string $detail) use (&$checks): void {
+		$checks[] = array('id' => $id, 'status' => $status, 'detail' => $detail);
+	};
+	if ($shop === null) {
+		$add('shop', 'FAIL', "shop $shopId is unknown");
+		return array('shop_id' => $shopId, 'shop' => null, 'status' => 'FAIL', 'checks' => $checks);
+	}
+	$key = (string)$shop['shop_key'];
+
+	// shop, afd and legacy slot
+	$slot = $shop['legacy_slot'] === null ? null : (int)$shop['legacy_slot'];
+	if ($shop['afd'] === null) {
+		$add('mapping', 'FAIL', "shop $key has no afd");
+	} elseif ($slot === null) {
+		$add('mapping', 'MANUAL', "shop $key (afd {$shop['afd']}) has no legacy slot. Is it on the old webshop integration? If so, set its legacy slot (4, 5 or 6) first, or the old intake is never closed.");
+	} else {
+		$api = shopify_db_rows("SELECT box4, box5, box6 FROM grupper WHERE art = 'API' ORDER BY id LIMIT 1")[0] ?? array();
+		$url = trim((string)($api["box$slot"] ?? ''));
+		$add('mapping', $url === '' ? 'FAIL' : 'PASS', $url === ''
+			? "shop $key has legacy slot $slot, but that slot has no legacy URL (grupper API box$slot)"
+			: "shop $key: afd {$shop['afd']}, legacy slot $slot ($url)");
+	}
+
+	// credentials
+	$missing = array();
+	foreach (array('access_token', 'client_id', 'webhook_secret') as $name) {
+		if ((string)shopify_secret($key, $name) === '') {
+			$missing[] = $name;
+		}
+	}
+	$add('credentials', $missing === array() ? 'PASS' : 'FAIL', $missing === array()
+		? 'access token, client id and client secret are set'
+		: 'missing: ' . implode(', ', $missing) . ' (set-app for the client id and secret, the app install for the access token)');
+
+	// worker heartbeat
+	$file = $ctx['heartbeat_file'] ?? shopify_worker_heartbeat_path((string)($ctx['db'] ?? ''));
+	$beat = is_file($file) ? (int)(json_decode((string)file_get_contents($file), true)['unix'] ?? filemtime($file)) : null;
+	$age = $beat === null ? null : (int)($ctx['now'] ?? time()) - $beat;
+	$add('worker', $age !== null && $age < SHOPIFY_GOLIVE_HEARTBEAT_MAX_AGE ? 'PASS' : 'FAIL', $age === null
+		? 'no worker heartbeat; the worker must run as the web server user (www-data), or it can\'t open temp/<db> and runs nothing'
+		: "the worker's last run was {$age}s ago" . ($age < SHOPIFY_GOLIVE_HEARTBEAT_MAX_AGE ? '' : ' (needs < ' . SHOPIFY_GOLIVE_HEARTBEAT_MAX_AGE . 's; check the timer and that it runs as www-data)'));
+
+	// recipients
+	$setting = fn(string $name): string => trim((string)(shopify_db_rows("SELECT var_value FROM settings WHERE var_grp = 'shopify' AND var_name = $1 LIMIT 1", array($name))[0]['var_value'] ?? ''));
+	$support = $setting('support_email');
+	$add('support_email', $support === '' ? 'MANUAL' : 'PASS', $support === ''
+		? 'support_email is not set, so alarms go to ' . SHOPIFY_SUPPORT_EMAIL_DEFAULT . '. Is that the agreed support recipient?'
+		: "alarms go to $support");
+	$overview = $setting('overview_email');
+	$add('overview_email', $overview === '' ? 'MANUAL' : 'PASS', $overview === ''
+		? 'overview_email is not set, so the 07:00 overview goes to support\'s address. Who at HML gets it?'
+		: "the 07:00 overview goes to $overview");
+
+	// maps
+	$sellable = array_map('intval', array_column(shopify_db_rows("SELECT lager FROM shopify_lager WHERE rolle = 'saelgbar' ORDER BY prioritet"), 'lager'));
+	$mapped = array_map('intval', array_column(shopify_db_rows('SELECT lager FROM shopify_location_map WHERE shop_id = $1', array($shopId)), 'lager'));
+	$unmapped = array_values(array_diff($sellable, $mapped));
+	$add('locations', $sellable !== array() && $unmapped === array() ? 'PASS' : 'FAIL', $sellable === array()
+		? 'no lager has the role saelgbar'
+		: ($unmapped === array() ? 'every sellable lager has a location: ' . implode(', ', $sellable) : 'sellable lager without a location: ' . implode(', ', $unmapped)));
+	$count = fn(string $table): int => (int)shopify_db_rows("SELECT count(*) AS n FROM $table WHERE shop_id = $1", array($shopId))[0]['n'];
+	$unseen = '; a rate or gateway Shopify has and Saldi doesn\'t map shows up as an alarm on its first order';
+	$n = $count('shopify_shipping_map');
+	$add('shipping', $n > 0 ? 'PASS' : 'FAIL', $n > 0 ? "$n shipping rates mapped$unseen" : 'no shipping rate is mapped');
+	$n = $count('shopify_payment_map');
+	$add('payments', $n > 0 ? 'PASS' : 'FAIL', $n > 0 ? "$n payment gateways mapped$unseen" : 'no payment gateway is mapped');
+	$brands = array_column(shopify_db_rows('SELECT sprog FROM shopify_brands WHERE shop_id = $1 ORDER BY sprog', array($shopId)), 'sprog');
+	$add('brands', $brands !== array() ? 'PASS' : 'FAIL', $brands !== array() ? 'brands: ' . implode(', ', $brands) : 'no brand (ordrer.sprog) points at this shop');
+
+	// outside Saldi
+	$add('dtails_hold', 'MANUAL', "Ask DTAILS: is the hold rule active on {$shop['domain']}, so its orders wait until Saldi has taken them?");
+	$add('protected_customer_data', 'MANUAL', "Is protected customer data access (level 1 and 2) granted to the app on {$shop['domain']}, with the distribution set to custom and a new app version released, and is the shop on a plan that allows it (Grow or higher)? Without it Shopify refuses every webhook topic but APP_UNINSTALLED.");
+
+	$checks[] = shopify_golive_lager_gate($shopId, $mapped, $sellable);
+
+	$statuses = array_column($checks, 'status');
+	$status = in_array('FAIL', $statuses, true) ? 'FAIL' : (in_array('MANUAL', $statuses, true) ? 'MANUAL' : 'PASS');
+	return array('shop_id' => $shopId, 'shop' => $key, 'status' => $status, 'checks' => $checks);
+}
+
+/**
+ * The lager gate (lager 10): the legacy draws of the shops still on the old integration must come from a
+ * physical sellable lager this shop publishes, or their sales don't reach the new shop's stock and all three
+ * shops must cut over on the same day. Read from the legacy order lines of the last 30 days, which is what
+ * the live rest_api.php and legacy imports actually did.
+ *
+ * @param list<int> $mapped this shop's mapped lagre
+ * @param list<int> $sellable the lagre with role saelgbar
+ * @return array{id: string, status: string, detail: string}
+ */
+function shopify_golive_lager_gate(int $shopId, array $mapped, array $sellable): array {
+	$check = array('id' => 'lager_gate', 'status' => 'MANUAL', 'detail' => '');
+	$others = array_map('intval', array_column(shopify_db_rows('SELECT afd FROM shopify_shops WHERE go_live_at IS NULL AND id <> $1 AND afd IS NOT NULL', array($shopId)), 'afd'));
+	if ($others === array()) {
+		$check['status'] = 'PASS';
+		$check['detail'] = 'no other shop is still on the old integration';
+		return $check;
+	}
+	if (shopify_db_rows("SELECT to_regclass('shop_ordrer') IS NOT NULL AS ok")[0]['ok'] !== 't') {
+		$check['detail'] = 'this tenant has no shop_ordrer table. Which lager do the old integration\'s draws use for afd ' . implode(', ', $others) . '?';
+		return $check;
+	}
+	$lagre = array_map('intval', array_column(shopify_db_rows(
+		'SELECT DISTINCT coalesce(l.lager, 0) AS lager FROM shop_ordrer so JOIN ordrer o ON o.id = so.saldi_id JOIN ordrelinjer l ON l.ordre_id = o.id
+		 WHERE o.afd = ANY($1::int[]) AND l.vare_id IS NOT NULL AND o.ordredate >= CURRENT_DATE - $2::int ORDER BY 1',
+		array('{' . implode(',', $others) . '}', SHOPIFY_GOLIVE_LEGACY_DAYS)
+	), 'lager'));
+	if ($lagre === array()) {
+		$check['detail'] = 'no legacy order lines for afd ' . implode(', ', $others) . ' in the last ' . SHOPIFY_GOLIVE_LEGACY_DAYS . ' days. Which lager do the old integration\'s draws use (rest_api.php and the imports)?';
+		return $check;
+	}
+	$bad = array_values(array_filter($lagre, fn(int $l): bool => !in_array($l, $sellable, true) || !in_array($l, $mapped, true)));
+	$check['status'] = $bad === array() ? 'PASS' : 'FAIL';
+	$check['detail'] = $bad === array()
+		? 'the legacy draws of afd ' . implode(', ', $others) . ' use mapped sellable lagre: ' . implode(', ', $lagre)
+		: 'the legacy draws of afd ' . implode(', ', $others) . ' use lager ' . implode(', ', $bad) . ', which is not a mapped sellable lager of this shop: all three shops must cut over on the same day';
+	return $check;
+}
+
+/**
+ * K60: the virtual lager from the merger, after the last old shop has closed and drained. It must have the
+ * role ingen, no location in any shop, and no stock: every nonzero row is listed, and HML empties them through
+ * the normal inventory workflows. Passes only when all of that holds.
+ *
+ * @param array<string, mixed> $ctx unused; the caller's runtime
+ * @return array{passed: bool, lager: int|null, problems: list<string>, rows: list<array{vare_id: int, variant_id: int, varenr: string|null, beholdning: string}>}
+ */
+function shopify_virtual_lager_status(array $ctx): array {
+	$lager = shopify_lager_config()['virtual_lager'];
+	if ($lager === null) {
+		return array('passed' => false, 'lager' => null, 'problems' => array('settings shopify/virtual_lager is not set'), 'rows' => array());
+	}
+	$problems = array();
+	$role = shopify_db_rows('SELECT rolle FROM shopify_lager WHERE lager = $1', array($lager))[0]['rolle'] ?? null;
+	if ($role !== 'ingen') {
+		$problems[] = "lager $lager has the role " . ($role ?? 'unset') . ', not ingen';
+	}
+	foreach (shopify_db_rows('SELECT s.shop_key FROM shopify_location_map m JOIN shopify_shops s ON s.id = m.shop_id WHERE m.lager = $1 ORDER BY s.shop_key', array($lager)) as $row) {
+		$problems[] = "lager $lager has a location in shop {$row['shop_key']}";
+	}
+	$rows = array_map(fn(array $r): array => array('vare_id' => (int)$r['vare_id'], 'variant_id' => (int)$r['variant_id'], 'varenr' => $r['varenr'], 'beholdning' => (string)$r['beholdning']), shopify_db_rows(
+		'SELECT l.vare_id, coalesce(l.variant_id, 0) AS variant_id, v.varenr, sum(l.beholdning) AS beholdning FROM lagerstatus l LEFT JOIN varer v ON v.id = l.vare_id
+		 WHERE l.lager = $1 GROUP BY l.vare_id, coalesce(l.variant_id, 0), v.varenr HAVING sum(l.beholdning) <> 0 ORDER BY l.vare_id, 2',
+		array($lager)
+	));
+	if ($rows !== array()) {
+		$problems[] = count($rows) . " stock rows at lager $lager are not zero";
+	}
+	return array('passed' => $problems === array(), 'lager' => $lager, 'problems' => $problems, 'rows' => $rows);
+}
+
+/** The durable state key of a shop's go-live run. */
+function shopify_golive_state_key(string $shopKey): string {
+	return "golive:$shopKey";
+}
+
+/**
+ * The go-live run of one shop (SD-769, K06/K19): walks SHOPIFY_GOLIVE_STEPS and stops at the first that
+ * isn't done. Run it again to go on; a step already recorded is not run again.
+ *
+ * @param array{db?: string, now?: int, heartbeat_file?: string, lock_wait?: float, graphql?: array<string, mixed>} $ctx
+ * @param array{dry_run?: bool, confirm?: list<string>|string, manifest?: string, evidence?: string} $opts
+ *   confirm: the gates the person running it confirms; manifest: the final-order manifest (comma list of the
+ *   old shop's order ids, empty for none) with confirm=manifest; evidence: a file the result is written to
+ * @return array{shop: string, dry_run: bool, status: 'done'|'wait'|'confirm'|'stop'|'would', step: string|null, message: string, steps: array<string, array<string, mixed>>}
+ */
+function shopify_golive(array $ctx, string $shopKey, array $opts = array()): array {
+	$dryRun = !empty($opts['dry_run']);
+	$confirm = is_array($opts['confirm'] ?? null) ? $opts['confirm'] : array_filter(array_map('trim', explode(',', (string)($opts['confirm'] ?? ''))));
+	$unknown = array_diff($confirm, array_keys(SHOPIFY_GOLIVE_GATES), array('readiness', 'same_day', 'drain'));
+	$result = array('shop' => $shopKey, 'dry_run' => $dryRun, 'status' => 'stop', 'step' => null, 'message' => '', 'steps' => array());
+	$shop = shopify_shop($shopKey);
+	if ($shop === null || $unknown !== array()) {
+		$result['message'] = $shop === null ? "shop $shopKey is unknown" : 'unknown confirm: ' . implode(', ', $unknown);
+		return shopify_golive_evidence($result, $opts);
+	}
+	$key = shopify_golive_state_key($shopKey);
+	$state = shopify_queue_state_get($key) + array('steps' => array());
+	foreach (SHOPIFY_GOLIVE_STEPS as $step) {
+		if (isset($state['steps'][$step])) {
+			$result['steps'][$step] = array('status' => 'done') + $state['steps'][$step];
+			continue;
+		}
+		$before = $state;
+		$r = ('shopify_golive_step_' . $step)($ctx, $shop, $state, $dryRun, $confirm, $opts);
+		if ($r['status'] === 'done' && !$dryRun) {
+			$state['steps'][$step] = array('at' => date('c', (int)($ctx['now'] ?? time()))) + array_diff_key($r, array('status' => 1, 'message' => 1));
+		}
+		if (!$dryRun && $state !== $before) {
+			shopify_queue_state_set($key, $state);
+		}
+		$result['steps'][$step] = $r;
+		if ($r['status'] !== 'done') {
+			return shopify_golive_evidence(array('status' => $r['status'], 'step' => $step, 'message' => $r['message']) + $result, $opts);
+		}
+		$shop = shopify_shop($shopKey);
+	}
+	return shopify_golive_evidence(array('status' => 'done', 'message' => "shop $shopKey is live; hypercare starts (doc/shopify/golive-runbook.md)") + $result, $opts);
+}
+
+/** Writes the result to $opts['evidence'] when given, and returns it. */
+function shopify_golive_evidence(array $result, array $opts): array {
+	if (($opts['evidence'] ?? '') !== '') {
+		if (@file_put_contents((string)$opts['evidence'], json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n") === false) {
+			$result['evidence_error'] = "the evidence file {$opts['evidence']} could not be written";
+		}
+	}
+	return $result;
+}
+
+/** A step's outcome. */
+function shopify_golive_r(string $status, string $message, array $detail = array()): array {
+	return array('status' => $status, 'message' => $message) + $detail;
+}
+
+/** A confirm gate: done once the person running it confirms it. */
+function shopify_golive_gate(string $step, array $confirm): array {
+	return in_array($step, $confirm, true)
+		? shopify_golive_r('done', 'confirmed')
+		: shopify_golive_r('confirm', 'Waiting until ' . SHOPIFY_GOLIVE_GATES[$step] . "; then run again with --confirm=$step");
+}
+
+/** The readiness check: a FAIL stops; MANUAL questions are answered with confirm=readiness; a failed lager gate alone with confirm=same_day. */
+function shopify_golive_step_readiness(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	$ready = shopify_golive_readiness($ctx, (int)$shop['id']);
+	$failed = array_values(array_filter($ready['checks'], fn(array $c): bool => $c['status'] === 'FAIL'));
+	$manual = array_values(array_filter($ready['checks'], fn(array $c): bool => $c['status'] === 'MANUAL'));
+	$sameDay = array_values(array_filter($failed, fn(array $c): bool => $c['id'] === 'lager_gate'));
+	$blocking = array_values(array_filter($failed, fn(array $c): bool => $c['id'] !== 'lager_gate'));
+	$line = fn(array $c): string => "{$c['id']}: {$c['detail']}";
+	if ($blocking !== array()) {
+		return shopify_golive_r('stop', 'Readiness failed: ' . implode(' | ', array_map($line, $blocking)), array('checks' => $ready['checks']));
+	}
+	if ($sameDay !== array() && !in_array('same_day', $confirm, true)) {
+		return shopify_golive_r('confirm', $line($sameDay[0]) . '. Run again with --confirm=same_day once all three shops go live today.', array('checks' => $ready['checks']));
+	}
+	if ($manual !== array() && !in_array('readiness', $confirm, true)) {
+		return shopify_golive_r('confirm', 'Answer these, then run again with --confirm=readiness: ' . implode(' | ', array_map($line, $manual)), array('checks' => $ready['checks']));
+	}
+	return shopify_golive_r('done', 'ready', array('answered' => array_column($manual, 'id'), 'same_day' => $sameDay !== array()));
+}
+
+/** Seed and links: every webshop item is linked with its inventory item (the catalogue tracks it) or deliberately unlisted. */
+function shopify_golive_step_links(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	$shopId = (int)$shop['id'];
+	if (shopify_stock_job_active($shopId, 'catalogue.seed', null)) {
+		return shopify_golive_r('wait', "the catalogue seed of {$shop['shop_key']} is still running");
+	}
+	$missing = array_map('intval', array_column(shopify_db_rows(
+		'SELECT v.id FROM varer v JOIN grupper g ON g.art = \'VG\' AND g.kodenr = v.gruppe AND g.fiscal_year = $2
+		 WHERE ' . SHOPIFY_CATALOGUE_MANAGED . ' AND NOT EXISTS (SELECT 1 FROM shopify_product_links l WHERE l.shop_id = $1 AND l.vare_id = v.id AND l.variant_id = 0
+		   AND (NOT l.listed OR (l.product_gid IS NOT NULL AND l.variant_gid IS NOT NULL AND l.inventory_item_gid IS NOT NULL)))
+		 ORDER BY v.id',
+		array($shopId, shopify_catalogue_fiscal_year())
+	), 'id'));
+	if ($missing !== array()) {
+		return shopify_golive_r('stop', count($missing) . " webshop items have no complete link in {$shop['shop_key']} (linked with its inventory item, or listed=false): " . implode(', ', array_slice($missing, 0, 20)) . '. Run seed, or unlist them.');
+	}
+	$counts = shopify_db_rows('SELECT count(*) FILTER (WHERE listed) AS listed, count(*) FILTER (WHERE NOT listed) AS unlisted FROM shopify_product_links WHERE shop_id = $1 AND variant_id = 0', array($shopId))[0];
+	return shopify_golive_r('done', 'every webshop item is linked or unlisted', array('listed' => (int)$counts['listed'], 'unlisted' => (int)$counts['unlisted']));
+}
+
+/** Stock activation (SD-822): every pair stocked before the baseline; queued again until nothing is refused. */
+function shopify_golive_step_activate(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	$shopId = (int)$shop['id'];
+	if ($shop['stock_baseline_at'] !== null) {
+		return shopify_golive_r('done', 'the shop already has a baseline; the push stocks new pairs itself');
+	}
+	if (shopify_stock_job_active($shopId, 'stock.activate', "{$shop['shop_key']}:activate")) {
+		return shopify_golive_r('wait', 'the stock activation is queued or running; run again once the worker has finished it');
+	}
+	$last = shopify_db_rows("SELECT state FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.activate' AND dedupe_key = $2 ORDER BY id DESC LIMIT 1", array($shopId, "{$shop['shop_key']}:activate"))[0]['state'] ?? null;
+	$row = shopify_db_rows("SELECT severity, message FROM shopify_errors WHERE shop_id = $1 AND kind = 'stock' AND ref = 'activate' AND resolved_at IS NULL ORDER BY id DESC LIMIT 1", array($shopId))[0] ?? null;
+	$refused = (int)shopify_db_rows("SELECT count(*) AS n FROM shopify_errors WHERE shop_id = $1 AND kind = 'stock' AND ref LIKE 'item:%' AND resolved_at IS NULL", array($shopId))[0]['n'];
+	if ($last === 'done' && $row !== null && $row['severity'] === 'info' && $refused === 0) {
+		return shopify_golive_r('done', $row['message']);
+	}
+	$why = $last === null ? 'not run yet' : ($row['message'] ?? "the last run ended $last") . ($refused > 0 ? " $refused refused items are open." : '');
+	if ($dryRun) {
+		return shopify_golive_r('would', "would queue the stock activation ($why)");
+	}
+	try {
+		$job = shopify_stock_start_activate(array(), $shopId, false);
+	} catch (ShopifyConfigError $e) {
+		return shopify_golive_r('stop', $e->getMessage());
+	}
+	return shopify_golive_r('wait', "the stock activation is queued as job {$job['id']} ($why); run again once the worker has finished it");
+}
+
+function shopify_golive_step_storefront_closed(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	return shopify_golive_gate('storefront_closed', $confirm);
+}
+
+/** Arms stock capture, so no change is lost from here on (stock_capture_enabled). */
+function shopify_golive_step_capture(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	return shopify_golive_flags($shop, array('stock_capture_enabled' => true), $dryRun, 'stock capture is armed');
+}
+
+function shopify_golive_step_display_cleanup(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	return shopify_golive_gate('display_cleanup', $confirm);
+}
+
+/** K19: the full absolute push; done once stock_baseline_at is stamped, which needs every pair acknowledged. */
+function shopify_golive_step_baseline(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	$shopId = (int)$shop['id'];
+	if ($shop['stock_baseline_at'] !== null) {
+		return shopify_golive_r('done', "baseline from {$shop['stock_baseline_at']}", array('stock_baseline_at' => $shop['stock_baseline_at']));
+	}
+	if (shopify_stock_job_active($shopId, 'stock.baseline', null)) {
+		return shopify_golive_r('wait', 'the stock baseline is queued or running; run again once the worker has finished it');
+	}
+	$open = shopify_db_rows("SELECT message FROM shopify_errors WHERE shop_id = $1 AND kind = 'stock' AND ref = 'baseline' AND resolved_at IS NULL ORDER BY id DESC LIMIT 1", array($shopId))[0]['message'] ?? null;
+	$why = $open === null ? '' : " The last one did not stamp: $open";
+	if ($dryRun) {
+		return shopify_golive_r('would', 'would queue the stock baseline.' . $why);
+	}
+	try {
+		$job = shopify_stock_start_baseline(array(), $shopId);
+	} catch (ShopifyConfigError $e) {
+		return shopify_golive_r('stop', $e->getMessage());
+	}
+	return shopify_golive_r('wait', "the stock baseline is queued as job $job; run again once the worker has finished it.$why");
+}
+
+/**
+ * Full price push: forgets what Shopify acknowledged (the old integration may have changed prices), turns
+ * prices_enabled on (the price window only sends for such shops; the storefront is still closed) and queues
+ * one price.window run. Done when that run has finished with no refused item.
+ */
+function shopify_golive_step_prices(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	$shopId = (int)$shop['id'];
+	if ($shop['stock_baseline_at'] === null) {
+		return shopify_golive_r('stop', 'no stock baseline yet');
+	}
+	if (isset($state['prices_job'])) {
+		$job = shopify_db_rows('SELECT state, last_error FROM shopify_jobs WHERE id = $1', array((int)$state['prices_job']))[0] ?? array('state' => 'dead', 'last_error' => 'the job is gone');
+		if (in_array($job['state'], array('queued', 'running'), true)) {
+			return shopify_golive_r('wait', "the full price push (job {$state['prices_job']}) is queued or running; run again once the worker has finished it");
+		}
+		$rejected = (int)shopify_db_rows("SELECT count(*) AS n FROM shopify_errors WHERE shop_id = $1 AND kind = 'prices.rejected' AND resolved_at IS NULL", array($shopId))[0]['n'];
+		if ($job['state'] === 'done' && $rejected === 0) {
+			return shopify_golive_r('done', 'every linked item has its price', array('job' => (int)$state['prices_job']));
+		}
+		if (!$dryRun) {
+			unset($state['prices_job']);
+		}
+		return shopify_golive_r('stop', $job['state'] === 'done'
+			? "Shopify refused the prices of $rejected items (prices.rejected rows); fix them and run again, which pushes again"
+			: "the full price push ended {$job['state']}: {$job['last_error']}; run again to push again");
+	}
+	if ($dryRun) {
+		return shopify_golive_r('would', 'would forget the price acknowledgements, turn prices_enabled on and queue a full price push');
+	}
+	$job = shopify_db_transaction(function () use ($shop, $shopId): array {
+		shopify_db_rows('DELETE FROM shopify_price_state WHERE shop_id = $1', array($shopId));
+		shopify_save_shop(array('shop_key' => $shop['shop_key'], 'prices_enabled' => true));
+		return shopify_queue_enqueue('price.window', $shopId, "{$shop['shop_key']}:golive", array(), SHOPIFY_QUEUE_PRIORITY['price.window']);
+	});
+	$state['prices_job'] = (int)$job['id'];
+	return shopify_golive_r('wait', "the full price push is queued as job {$job['id']}; run again once the worker has finished it");
+}
+
+/** Stock publishing on (the baseline is stamped, so the push may send). */
+function shopify_golive_step_publish(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	if ($shop['stock_baseline_at'] === null || $shop['prices_enabled'] !== 't') {
+		return shopify_golive_r('stop', 'stock is published only after the baseline and the full price push');
+	}
+	return shopify_golive_flags($shop, array('stock_publish_enabled' => true), $dryRun, 'stock is published');
+}
+
+/** The final-order manifest from the remote operator, with the old checkout frozen. */
+function shopify_golive_step_manifest(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	if ($shop['legacy_slot'] === null) {
+		return shopify_golive_r('done', 'no legacy slot; nothing to close', array('ids' => array()));
+	}
+	if (!in_array('manifest', $confirm, true) || !array_key_exists('manifest', $opts)) {
+		return shopify_golive_r('confirm', 'Waiting until ' . SHOPIFY_GOLIVE_GATES['manifest'] . '; then run again with --confirm=manifest --manifest=<ids> (empty for none)');
+	}
+	$ids = array_values(array_filter(array_map('trim', explode(',', (string)$opts['manifest'])), fn(string $id): bool => $id !== ''));
+	$bad = array_filter($ids, fn(string $id): bool => !ctype_digit($id));
+	if ($bad !== array()) {
+		return shopify_golive_r('stop', 'the manifest holds the old shop\'s numeric order ids; not: ' . implode(', ', $bad));
+	}
+	if (!$dryRun) {
+		$state['manifest'] = $ids;
+	}
+	return shopify_golive_r('done', count($ids) . ' orders in the manifest', array('ids' => $ids));
+}
+
+/**
+ * Closes the slot's legacy intake and outbound under its exclusive lock (WP15a), with the manifest admitted
+ * for the 30-minute drain. The time it closed is part of the K06 checklist.
+ */
+function shopify_golive_step_legacy_close(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	if ($shop['legacy_slot'] === null) {
+		return shopify_golive_r('done', 'no legacy slot; nothing to close');
+	}
+	$slot = (int)$shop['legacy_slot'];
+	if ($dryRun) {
+		return shopify_golive_r('would', "would close legacy intake and outbound for slot $slot, with " . count($state['manifest'] ?? array()) . ' manifest orders admitted for ' . (SHOPIFY_GOLIVE_DRAIN_SECONDS / 60) . ' minutes');
+	}
+	$now = (int)($ctx['now'] ?? time());
+	$values = array('intake_enabled' => 'off', 'outbound_enabled' => 'off', 'drain_until' => (string)($now + SHOPIFY_GOLIVE_DRAIN_SECONDS), 'drain_manifest' => implode(',', $state['manifest'] ?? array()));
+	try {
+		shopify_legacy_cutover(array('db' => (string)($ctx['db'] ?? '')) + $ctx, $slot, function () use ($slot, $values): void {
+			shopify_db_transaction(function () use ($slot, $values): void {
+				foreach ($values as $name => $value) {
+					shopify_golive_save_setting("shopify_legacy:$slot", $name, $value);
+				}
+			});
+		});
+	} catch (RuntimeException $e) {
+		return shopify_golive_r('stop', "legacy slot $slot was not closed: " . $e->getMessage());
+	}
+	return shopify_golive_r('done', "legacy slot $slot closed", array('slot' => $slot, 'closed_at' => date('c', $now), 'drain_until' => date('c', $now + SHOPIFY_GOLIVE_DRAIN_SECONDS)));
+}
+
+/** Writes one settings row, serialized like shopify_queue_state_set() (settings has no unique key). */
+function shopify_golive_save_setting(string $group, string $name, string $value): void {
+	shopify_db_rows('SELECT pg_advisory_xact_lock(hashtext($1))', array("shopify_setting:$group:$name"));
+	if (shopify_db_rows('UPDATE settings SET var_value = $3 WHERE var_grp = $1 AND var_name = $2 RETURNING id', array($group, $name, $value)) === array()) {
+		shopify_db_rows('INSERT INTO settings (var_name, var_grp, var_value, var_description) VALUES ($2, $1, $3, $4)', array($group, $name, $value, 'Shopify go-live (SD-769)'));
+	}
+}
+
+/** Every manifest order posted (an invoiced Saldi order in the shop's afd) or, once the window has passed, confirmed reconciled by hand. */
+function shopify_golive_step_drain(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	$ids = $state['manifest'] ?? array();
+	if ($shop['legacy_slot'] === null || $ids === array()) {
+		return shopify_golive_r('done', 'nothing to drain', array('posted' => array(), 'reconciled' => array()));
+	}
+	$posted = array_map('strval', array_column(shopify_db_rows(
+		'SELECT DISTINCT so.shop_id FROM shop_ordrer so JOIN ordrer o ON o.id = so.saldi_id WHERE so.shop_id = ANY($1::int[]) AND o.afd = $2 AND o.status >= 3',
+		array('{' . implode(',', $ids) . '}', (int)$shop['afd'])
+	), 'shop_id'));
+	$missing = array_values(array_diff($ids, $posted));
+	if ($missing === array()) {
+		return shopify_golive_r('done', 'every manifest order is posted', array('posted' => $ids, 'reconciled' => array()));
+	}
+	if (in_array('drain', $confirm, true)) {
+		return shopify_golive_r('done', count($missing) . ' manifest orders confirmed reconciled by hand', array('posted' => $posted, 'reconciled' => $missing));
+	}
+	$until = (int)(shopify_legacy_settings((int)$shop['legacy_slot'])['drain_until'] ?? 0);
+	if ((int)($ctx['now'] ?? time()) < $until) {
+		return shopify_golive_r('wait', count($missing) . ' of ' . count($ids) . ' manifest orders are not posted yet (' . implode(', ', $missing) . '); the drain window is open until ' . date('c', $until));
+	}
+	return shopify_golive_r('stop', 'the drain window has passed and ' . count($missing) . ' manifest orders are not posted: ' . implode(', ', $missing) . '. Post or reconcile them by hand, then run again with --confirm=drain');
+}
+
+/** Webhooks registered or reconciled, then orders, customers, store orders and go_live_at in one transaction. */
+function shopify_golive_step_flows(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	if ($shop['orders_enabled'] === 't' && $shop['customers_enabled'] === 't' && $shop['store_orders_enabled'] === 't' && $shop['go_live_at'] !== null) {
+		return shopify_golive_r('done', "live since {$shop['go_live_at']}", array('go_live_at' => $shop['go_live_at']));
+	}
+	$base = shopify_webhook_base_url();
+	if ($base === null) {
+		return shopify_golive_r('stop', 'no webhook base URL; run register-webhooks --base-url=https://... once');
+	}
+	try {
+		$served = shopify_bootstrap_configured_db();
+	} catch (ShopifyBootstrapError $e) {
+		$served = '';
+	}
+	if ($served !== (string)($ctx['db'] ?? '')) {
+		return shopify_golive_r('stop', "this install's webhook endpoint serves " . ($served === '' ? 'no tenant' : $served) . ', not ' . ($ctx['db'] ?? '') . '; set SALDI_SHOPIFY_DB or includes/shopify/.ht_shopify_db first');
+	}
+	if ($dryRun) {
+		return shopify_golive_r('would', "would register the webhooks at $base, then turn on orders, customers and store orders and set go_live_at");
+	}
+	try {
+		$hooks = shopify_register_webhooks($shop, $base, isset($ctx['graphql']) ? $ctx['graphql'] : array());
+	} catch (RuntimeException | InvalidArgumentException $e) {
+		return shopify_golive_r('stop', 'the webhooks could not be registered: ' . $e->getMessage());
+	}
+	if ($hooks['failed'] > 0) {
+		return shopify_golive_r('stop', "Shopify refused {$hooks['failed']} webhook topics: " . implode('; ', $hooks['errors'])
+			. '. Without protected customer data access only APP_UNINSTALLED registers.');
+	}
+	$at = shopify_db_transaction(function () use ($shop): string {
+		$at = shopify_db_rows('SELECT now()::timestamp AS at')[0]['at'];
+		shopify_save_shop(array('shop_key' => $shop['shop_key'], 'orders_enabled' => true, 'customers_enabled' => true, 'store_orders_enabled' => true, 'go_live_at' => $at));
+		return $at;
+	});
+	return shopify_golive_r('done', "live since $at", array('go_live_at' => $at, 'webhooks' => $hooks['topics']));
+}
+
+function shopify_golive_step_storefront_reopened(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	return shopify_golive_gate('storefront_reopened', $confirm);
+}
+
+/** Turns the given flags on unless they are; a dry run only says so. */
+function shopify_golive_flags(array $shop, array $flags, bool $dryRun, string $done): array {
+	$off = array_keys(array_filter($flags, fn(bool $on, string $flag): bool => $shop[$flag] !== 't', ARRAY_FILTER_USE_BOTH));
+	if ($off === array()) {
+		return shopify_golive_r('done', $done);
+	}
+	if ($dryRun) {
+		return shopify_golive_r('would', 'would turn on ' . implode(', ', $off));
+	}
+	shopify_db_transaction(fn() => shopify_save_shop(array('shop_key' => $shop['shop_key']) + $flags));
+	return shopify_golive_r('done', $done);
+}

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.04
+// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.06
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,8 @@
 //        php tools/shopify_worker.php remap --db=<tenant> --shop=<shop_key> --lager=<kodenr> [--location=gid://shopify/Location/...]
 //        php tools/shopify_worker.php set-app --db=<tenant> --shop=<shop_key> --client-id=<id> < client-secret
 //        php tools/shopify_worker.php status --db=<tenant>
+//        php tools/shopify_worker.php golive --db=<tenant> --shop=<shop_key> [--dry-run] [--confirm=<step>[,<step>]] [--manifest=<ids>] [--evidence=<file>]
+//        php tools/shopify_worker.php virtual-lager --db=<tenant>
 //
 // 20261026 Sawaneh SD-737: created (WP02-2).
 // 20261028 Sawaneh SD-738: the alarm mail (mail.alert) and the call-log purge (runtime.purge) are wired in.
@@ -62,6 +64,7 @@
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
 // 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
 // 20261204 CL/LH SD-768: the monitor.counterpart and monitor.overview handlers; the command status shows the scan cursors and the last overview.
+// 20261206 CL/LH SD-769: the commands golive (the resumable go-live run of a shop) and virtual-lager (K60).
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -85,6 +88,8 @@ function shopify_worker_commands(): array {
 		'remap' => 'shopify_worker_cmd_remap',
 		'set-app' => 'shopify_worker_cmd_set_app',
 		'status' => 'shopify_worker_cmd_status',
+		'golive' => 'shopify_worker_cmd_golive',
+		'virtual-lager' => 'shopify_worker_cmd_virtual_lager',
 	);
 }
 
@@ -559,6 +564,58 @@ function shopify_worker_cmd_status(array $opts): int {
 	}
 	echo json_encode(array('counterpart' => $scan, 'overview' => shopify_queue_state_get(SHOPIFY_MONITOR_OVERVIEW_STATE)), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
 	return 0;
+}
+
+/**
+ * Runs the go-live of --shop (shopify_golive()) as far as it can and prints the result as one JSON line:
+ * the step it stopped at, why, and every step done so far with its time. Holds the worker lock, so no
+ * pass runs meanwhile; the jobs it queues run on the next passes, and running it again goes on.
+ * Exits 0 when the shop is live or the run waits (for a job or a --confirm), 1 when a step stopped.
+ *
+ * @param array<string, string> $opts
+ */
+function shopify_worker_cmd_golive(array $opts): int {
+	$usage = 'golive --db=<tenant> --shop=<shop_key> [--dry-run] [--confirm=<step>[,<step>]] [--manifest=<ids>] [--evidence=<file>]';
+	if (($opts['shop'] ?? '') === '' || !in_array($opts['dry-run'] ?? '0', array('0', '1'), true)) {
+		fwrite(STDERR, "usage: php tools/shopify_worker.php $usage\n");
+		return 2;
+	}
+	if (!shopify_worker_boot($opts, $usage)) {
+		return 2;
+	}
+	require_once __DIR__ . '/../includes/shopify/services/goLive.php';
+	$lock = shopify_worker_lock_file($opts['db']);
+	if ($lock === false) {
+		return 3;
+	}
+	flock($lock, LOCK_EX);
+	try {
+		$args = array('dry_run' => ($opts['dry-run'] ?? '0') === '1', 'confirm' => (string)($opts['confirm'] ?? ''), 'evidence' => (string)($opts['evidence'] ?? ''));
+		if (array_key_exists('manifest', $opts)) {
+			$args['manifest'] = $opts['manifest'];
+		}
+		$result = shopify_golive(array('db' => $opts['db']), $opts['shop'], $args);
+		echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+		return $result['status'] === 'stop' ? 1 : 0;
+	} finally {
+		flock($lock, LOCK_UN);
+		fclose($lock);
+	}
+}
+
+/**
+ * Prints the virtual lager's status (K60, shopify_virtual_lager_status()) as one JSON line; exits 1 unless it passes.
+ *
+ * @param array<string, string> $opts
+ */
+function shopify_worker_cmd_virtual_lager(array $opts): int {
+	if (!shopify_worker_boot($opts, 'virtual-lager --db=<tenant>')) {
+		return 2;
+	}
+	require_once __DIR__ . '/../includes/shopify/services/goLive.php';
+	$status = shopify_virtual_lager_status(array('db' => $opts['db']));
+	echo json_encode($status, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+	return $status['passed'] ? 0 : 1;
 }
 
 /**
