@@ -6,11 +6,12 @@
 // later one wait for an index that is still being created, so it failed on pg_class_relname_nsp_index and
 // db_modify() ended that login (testlab login-race, test_39, 3 of 3 rounds).
 //
-// Set SALDI_CHAR_PG_DSN to an isolated PostgreSQL connection string. Every test owns a randomized schema and
+// Use the shared UUID-owned SQL fixture. Every test owns a randomized schema and
 // drops only that schema again.
 //
 // History:
 // 20261105 CL/LH Created.
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -29,28 +30,16 @@ final class PoolContentHashSchemaRaceTest extends TestCase
 
     protected function setUp(): void
     {
-        if (!extension_loaded('pgsql') || !getenv('SALDI_CHAR_PG_DSN')) {
-            self::markTestSkipped('Set SALDI_CHAR_PG_DSN for an isolated PostgreSQL fixture.');
+        require_once __DIR__ . '/../../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
         require_once __DIR__ . '/support/pool_hash_database.php';
         require_once dirname(__DIR__, 4) . '/includes/docsIncludes/poolContentHash.php';
-        $dsn = getenv('SALDI_CHAR_PG_DSN');
-        // Report an unavailable fixture without echoing a potentially credential-bearing DSN.
-        set_error_handler(static function () {
-            throw new RuntimeException('Configured PostgreSQL connection is unavailable.');
-        });
-        try {
-            $this->request = pg_connect($dsn, PGSQL_CONNECT_FORCE_NEW);
-            $this->rival = pg_connect($dsn, PGSQL_CONNECT_FORCE_NEW);
-            $this->observer = pg_connect($dsn, PGSQL_CONNECT_FORCE_NEW);
-        } catch (Throwable $error) {
-            self::markTestSkipped('Configured PostgreSQL connection is unavailable.');
-        } finally {
-            restore_error_handler();
-        }
-        if (!$this->request || !$this->rival || !$this->observer) {
-            self::markTestSkipped('The configured isolated PostgreSQL fixture is unavailable.');
-        }
+        $database = TestDatabase::sqlFixture(self::class);
+        $this->request = TestDatabase::connect($database->name());
+        $this->rival = TestDatabase::connect($database->name());
+        $this->observer = TestDatabase::connect($database->name());
         $this->schema = 'pool_hash_race_' . bin2hex(random_bytes(8));
         pg_query($this->observer, 'CREATE SCHEMA ' . $this->schema);
         foreach ([$this->request, $this->rival, $this->observer] as $connection) {

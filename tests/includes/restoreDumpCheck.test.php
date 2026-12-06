@@ -1,5 +1,6 @@
 <?php
 // 20261127 ASR Created. The line check of a restored dump (includes/restoreDumpCheck.php) and how admin/restore.php uses it.
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -58,12 +59,16 @@ SQL);
 
 	public function test_a_real_pg_dump_of_a_ledger_is_accepted(): void
 	{
-		$db = getenv('SALDI_CHAR_TEMPLATE_DB');
-		$pgDump = is_executable('/usr/bin/pg_dump') ? '/usr/bin/pg_dump' : '';
-		if (!$db || $pgDump === '' || !getenv('SALDI_CHAR_PGHOST')) {
-			self::markTestSkipped('needs pg_dump and the characterization database (SALDI_CHAR_TEMPLATE_DB, SALDI_CHAR_PGHOST)');
+		require_once __DIR__ . '/../characterization/support/database/TestDatabase.php';
+		if (($reason = TestDatabase::unavailableReason()) !== null) {
+			self::markTestSkipped($reason);
 		}
-		$cmd = escapeshellarg($pgDump) . ' -h ' . escapeshellarg((string) getenv('SALDI_CHAR_PGHOST')) . ' -U ' . escapeshellarg((string) getenv('SALDI_CHAR_PGUSER')) . ' ' . escapeshellarg($db);
+		$pgDump = is_executable('/usr/bin/pg_dump') ? '/usr/bin/pg_dump' : '';
+		if ($pgDump === '') {
+			self::markTestSkipped('needs pg_dump');
+		}
+		$database = TestDatabase::create(self::class);
+		$cmd = escapeshellarg($pgDump) . ' -h ' . escapeshellarg(getenv('SALDI_CHAR_PGHOST') ?: 'postgres') . ' -U ' . escapeshellarg(getenv('SALDI_CHAR_PGUSER') ?: 'user') . ' ' . escapeshellarg($database->name());
 		$proc = proc_open($cmd, array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, array('PGPASSWORD' => (string) getenv('SALDI_CHAR_PGPASS')) + getenv());
 		$state = restore_dump_check_start(true);
 		$refused = '';

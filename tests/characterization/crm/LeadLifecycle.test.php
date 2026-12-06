@@ -1,5 +1,6 @@
 <?php
 // 20261110 CDX/ASR Cover CRM-only leads, validation and in-place conversion at the first quotation or order.
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -14,11 +15,11 @@ final class LeadLifecycle extends TestCase
 
     protected function setUp(): void
     {
-        $dsn = (string) getenv('SALDI_CHAR_PG_DSN');
-        if ($dsn === '') {
-            self::markTestSkipped('Set SALDI_CHAR_PG_DSN to the disposable PostgreSQL fixture database.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
-        self::assertTrue(extension_loaded('pgsql'), 'The configured fixture requires the pgsql extension.');
+        $dsn = TestDatabase::connectionString(TestDatabase::sqlFixture(self::class)->name());
         require_once __DIR__ . '/../support/CrmLeadFixture.php';
         $this->fixture = new CrmLeadFixture($dsn);
     }
@@ -367,7 +368,7 @@ final class LeadLifecycle extends TestCase
 
     public function testConversionAndDebtorCardShareTheNumberAllocationLock(): void
     {
-        $other = pg_connect((string) getenv('SALDI_CHAR_PG_DSN'), PGSQL_CONNECT_FORCE_NEW);
+        $other = TestDatabase::connect(TestDatabase::sqlFixture(self::class)->name());
         self::assertNotFalse($other);
         $this->fixture->query('BEGIN');
         try {

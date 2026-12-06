@@ -1,6 +1,7 @@
 <?php
 // 20261110 CDX/ASR Database-backed role rollback, concurrent edits, transfer preflight and privilege regression tests.
 // 20261114 CL/ASR The fixture's roles table names the built-in flag is_built_in, as roles.system is renamed (master d7cdeb81).
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -17,15 +18,14 @@ final class roleManagement extends TestCase
 
 	protected function setUp(): void
 	{
-		$dsn = getenv('SALDI_ROLE_TEST_DSN');
-		if (!$dsn || !extension_loaded('pdo_pgsql')) {
-			self::markTestSkipped('Requires pdo_pgsql and SALDI_ROLE_TEST_DSN/USER/PASSWORD for an isolated test database');
+		require_once __DIR__ . '/../characterization/support/database/TestDatabase.php';
+		if (($reason = TestDatabase::unavailableReason()) !== null) {
+			self::markTestSkipped($reason);
 		}
-		preg_match_all('/(?:^|;)dbname=([^;]+)/', $dsn, $databases);
-		if (count($databases[1]) !== 1 || !preg_match('/^(?:roles_test_|saldi_chartest)[A-Za-z0-9_]*$/', $databases[1][0])) {
-			throw new RuntimeException('Role tests require an explicitly named disposable database');
+		if (!extension_loaded('pdo_pgsql')) {
+			self::markTestSkipped('Requires pdo_pgsql for the role SQL fixture');
 		}
-		$this->db = new PDO($dsn, getenv('SALDI_ROLE_TEST_USER') ?: '', getenv('SALDI_ROLE_TEST_PASSWORD') ?: '', array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+		$this->db = TestDatabase::sqlFixture(self::class)->pdo();
 		$this->schema = 'roles_case_' . bin2hex(random_bytes(8));
 		$this->db->exec('create schema ' . $this->schema);
 		$this->db->exec('set search_path to ' . $this->schema);
@@ -256,7 +256,7 @@ final class roleManagement extends TestCase
 
 	public function testLockSerializesConcurrentRoleWriters(): void
 	{
-		$other = new PDO(getenv('SALDI_ROLE_TEST_DSN'), getenv('SALDI_ROLE_TEST_USER') ?: '', getenv('SALDI_ROLE_TEST_PASSWORD') ?: '', array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+		$other = TestDatabase::sqlFixture(self::class)->pdo();
 		$other->exec('set search_path to ' . $this->schema);
 		$other->exec("set lock_timeout = '100ms'");
 		perm_atomic(function () use ($other) {

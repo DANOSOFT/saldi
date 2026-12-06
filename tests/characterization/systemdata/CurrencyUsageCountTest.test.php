@@ -1,4 +1,5 @@
 <?php
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -25,7 +26,7 @@ use PHPUnit\Framework\TestCase;
  * ignores case and trailing spaces, so a GBP whose only references are an order in 'gbp', an open item in 'GBP ' and
  * a posting in '4 ' is in use (an exact match in PHP found none, and the currency could be deleted or recoded).
  * The queries run on a real Postgres against TEMP tables shaped like the SALDI schema, so nothing in the database
- * behind SALDI_CHAR_DSN is read or changed. A query that fails fails the test.
+ * in the UUID-owned SQL fixture is read or changed. A query that fails fails the test.
  *
  * History:
  * 20261105 CL/LH Created.
@@ -39,25 +40,11 @@ final class CurrencyUsageCountTest extends TestCase
 
     private static function boot(): void
     {
-        if (!extension_loaded('pgsql')) {
-            self::markTestSkipped('the pgsql extension is required to run the usage SQL.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
-        $dsn = (string) getenv('SALDI_CHAR_DSN');
-        if ($dsn === '') {
-            self::markTestSkipped('set SALDI_CHAR_DSN, SALDI_CHAR_PGUSER and SALDI_CHAR_PGPASS to run the usage SQL.');
-        }
-        $host = preg_match('/host=([^;]+)/', $dsn, $m) ? $m[1] : 'localhost';
-        $name = preg_match('/dbname=([^;]+)/', $dsn, $m) ? $m[1] : '';
-        $conn = pg_connect(sprintf(
-            "host=%s dbname=%s user=%s password=%s connect_timeout=5",
-            $host,
-            $name,
-            (string) getenv('SALDI_CHAR_PGUSER'),
-            (string) getenv('SALDI_CHAR_PGPASS')
-        ));
-        if ($conn === false) {
-            self::markTestSkipped('could not connect to the database SALDI_CHAR_DSN names.');
-        }
+        $conn = TestDatabase::connect(TestDatabase::sqlFixture(self::class)->name());
         self::$conn = $conn;
         $GLOBALS['__cu_conn'] = $conn;
         $GLOBALS['__cu_queries'] = [];

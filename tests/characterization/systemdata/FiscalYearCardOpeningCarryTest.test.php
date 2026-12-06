@@ -1,4 +1,5 @@
 <?php
+// 20261206 CDX/ASR Use UUID-owned test databases with the shared CI PostgreSQL settings.
 
 declare(strict_types=1);
 
@@ -21,7 +22,7 @@ use PHPUnit\Framework\TestCase;
  * card's creation path (POST without an id, the chart copied from last year) places the result as Indstillinger's Opret
  * does, so the new year opens balanced. A chart with an X account is saved from its Resultat row as before. The page runs
  * in a child process against stub includes, the real includes/std_func.php and includes/updateFollowingOpeningBalances.php,
- * and TEMP tables on the Postgres behind SALDI_CHAR_DSN, so nothing in that database is read or changed.
+ * and TEMP tables in the UUID-owned SQL fixture, so nothing in that database is read or changed.
  *
  * Where the carry stops at the year because its chart has no Resultat account with a status account after it, the rows
  * write the opening without the result as before, and the card shows a warning saying so (p1-yearend-F1, owner's decision
@@ -51,12 +52,11 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
 
     protected function setUp(): void
     {
-        if (!extension_loaded('pgsql')) {
-            self::markTestSkipped('the pgsql extension is required to save the card.');
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        if (($reason = TestDatabase::unavailableReason()) !== null) {
+            self::markTestSkipped($reason);
         }
-        if ((string) getenv('SALDI_CHAR_DSN') === '') {
-            self::markTestSkipped('set SALDI_CHAR_DSN, SALDI_CHAR_PGUSER and SALDI_CHAR_PGPASS to save the card.');
-        }
+        TestDatabase::sqlFixture(self::class);
         $this->fixture = sys_get_temp_dir() . '/saldi-yearcard-' . bin2hex(random_bytes(8));
         mkdir($this->fixture . '/systemdata', 0700, true);
         mkdir($this->fixture . '/includes/oldDesign', 0700, true);
@@ -525,14 +525,7 @@ final class FiscalYearCardOpeningCarryTest extends TestCase
      */
     private function runCard(array $post): array
     {
-        $dsn = (string) getenv('SALDI_CHAR_DSN');
-        $conn = sprintf(
-            'host=%s dbname=%s user=%s password=%s connect_timeout=5',
-            preg_match('/host=([^;]+)/', $dsn, $m) ? $m[1] : 'localhost',
-            preg_match('/dbname=([^;]+)/', $dsn, $m) ? $m[1] : '',
-            (string) getenv('SALDI_CHAR_PGUSER'),
-            (string) getenv('SALDI_CHAR_PGPASS')
-        );
+        $conn = TestDatabase::connectionString(TestDatabase::sqlFixture(self::class)->name());
         // The page's own legacy warnings (row 0 of a chart without a Sideskift account, ...) are collected, not fatal.
         $script = 'set_error_handler(static function ($severity, $message, $file, $line) {'
             . 'fwrite(STDERR, "WARN $file:$line $message\n"); return true; });'

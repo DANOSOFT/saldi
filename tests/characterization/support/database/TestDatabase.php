@@ -7,6 +7,7 @@
 // 20261111 CDX/NTR Document shared fixture helper contracts at their definitions.
 // 20261111 CDX/NTR Remove the exact routing row if persistent ownership recording fails.
 // 20261113 CDX/NTR Store routing-account activity as Unix seconds, matching login and the admin account list.
+// 20261206 CDX/ASR Share escaped connection settings with child processes using owned SQL fixtures.
 
 require_once __DIR__ . '/RetainedTestDatabases.php';
 
@@ -203,6 +204,20 @@ final class TestDatabase
      */
     public static function connect(string $database): PgSql\Connection
     {
+        $connection = pg_connect(self::connectionString($database), PGSQL_CONNECT_FORCE_NEW);
+        if ($connection === false) {
+            throw new RuntimeException('Could not connect to test database');
+        }
+        return $connection;
+    }
+
+    /**
+     * Connection settings for a child process sharing its parent's owned fixture.
+     * @param string $database Installed test master or generated test database name.
+     * @return string Escaped libpq connection string; contains credentials, never log it.
+     */
+    public static function connectionString(string $database): string
+    {
         $values = [
             'host' => getenv('SALDI_CHAR_PGHOST') ?: 'postgres',
             'user' => getenv('SALDI_CHAR_PGUSER') ?: 'user',
@@ -214,11 +229,7 @@ final class TestDatabase
         foreach ($values as $key => $value) {
             $parts[] = $key . "='" . str_replace(['\\', "'"], ['\\\\', "\\'"], $value) . "'";
         }
-        $connection = pg_connect(implode(' ', $parts), PGSQL_CONNECT_FORCE_NEW);
-        if ($connection === false) {
-            throw new RuntimeException('Could not connect to test database');
-        }
-        return $connection;
+        return implode(' ', $parts);
     }
 
     /**
