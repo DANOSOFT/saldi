@@ -39,9 +39,18 @@ go-live record.
 - **The worker** must run as the web server user (`www-data`). The web server creates `temp/<db>` with
   mode 750, so a worker started as another user can't open its lock file and runs nothing. See
   `doc/shopify/drift-worker.md` for the timer.
-- **Stock activation** (SD-822) can run days before: `php tools/shopify_worker.php activate --db=<tenant>
-  --shop=<shop_key> --dry-run`, then without `--dry-run`. The `golive` command queues it too if it hasn't
-  run or left refused items. Details and troubleshooting are in `doc/shopify/drift-worker.md`.
+- **Stock activation** (SD-822), after the products are seeded and linked and before the baseline; it can
+  run days before: `php tools/shopify_worker.php activate --db=<tenant> --shop=<shop_key> --dry-run` (sends
+  nothing, counts the pairs not stocked yet), then without `--dry-run`. The result is the shop's `stock` /
+  `activate` row on the error list. Fix the items Shopify refused (their `item:<vare_id>` warnings) and run
+  it again; a rerun only does what is left. A bulk run that ends FAILED, CANCELED or EXPIRED: run
+  `activate` again. Activation and baseline refuse each other while one is queued or running.
+  If the baseline refuses with "a zero call from stock.activate without an answer", run `activate` again;
+  it sends that call first. If it keeps failing (credentials or scope), fix that. **Don't delete the
+  `stock.activate_zero:<shop_key>` row by hand**: a late copy of the call could then set pairs to 0 after
+  the baseline. The result file is read into memory in one go, which is fine at the measured sizes (54,000
+  items plan in 7 s); revisit it if HML's catalogue grows far beyond that. More in
+  `doc/shopify/drift-worker.md`.
 - **Readiness**: `golive --dry-run` runs the readiness check first and lists every check.
 
 ## The steps, in order
@@ -58,28 +67,35 @@ flows are on.
    - `worker`: the worker's heartbeat is younger than 2 minutes.
    - `support_email`, `overview_email`: the alarm and 07:00 overview recipients (settings group
      `shopify`). Unset is `MANUAL`: they fall back to `support@saldi.dk` and support's address.
-   - `locations`, `shipping`, `payments`, `brands`: every sellable lager has a location in this shop,
-     and the shop has shipping rates, payment gateways and at least one brand mapped. A rate or gateway
-     Shopify has and Saldi doesn't map shows up as an alarm on its first order.
+   - `locations`, `brands`: every sellable lager has a location in this shop, and at least one brand
+     (`ordrer.sprog`) points at it.
+   - `shipping`, `payments`: none mapped (or a gateway without a Saldi payment type) fails; otherwise
+     `MANUAL`, because Saldi can't see the shop's rates and gateways: does every one have a mapping? An
+     unmapped one alarms on its first order.
+   - `tracking`: the primary shop passes (the catalogue sends `tracked=true` with every product it
+     writes); for the other shops it is `MANUAL`: Saldi links the products already there and doesn't
+     change their inventory tracking.
    - `dtails_hold` (`MANUAL`): is DTAILS' hold rule active on the shop?
    - `protected_customer_data` (`MANUAL`): see above.
-   - `lager_gate` (lager 10): the legacy draws of the shops still on the old integration (their legacy
+   - `lager_gate` (lager 10): the legacy draws of each shop still on the old integration (its legacy
      order lines of the last 30 days) must use a sellable lager this shop has a location for, or their
      sales never reach this shop's stock. If not, it fails with "all three shops must cut over on the
-     same day"; when that is the plan, pass `--confirm=same_day`. With no legacy lines to read it is
-     `MANUAL`.
-2. **links** – every webshop item has a link in this shop with its product, variant and inventory item
-   (the catalogue creates items with tracking on), or is unlisted (`listed=false`). Waits while a seed
+     same day"; when that is the plan, pass `--confirm=same_day`. A shop with no legacy lines to read, or
+     an open legacy slot no Shopify shop has, makes it `MANUAL`.
+2. **links** – every webshop item has a link in this shop with its product, variant and inventory item,
+   or is unlisted (`listed=false`); tracking is the readiness check above. Waits while a seed
    runs; otherwise stops with the items that are missing. Run `seed` or unlist them.
-3. **activate** – the stock activation (SD-822) has run with nothing refused. Queues it when it hasn't;
-   rerun until Shopify refuses nothing (fix the `item:<vare_id>` warnings in between).
+3. **activate** – the stock activation (SD-822) has run with nothing refused. Queues it when no real run
+   has been. A run that left refused items or ended early stops here: fix the items, run `activate`, then
+   `golive` again.
 4. **storefront_closed** (confirm) – DTAILS has closed the storefront. `--confirm=storefront_closed`.
 5. **capture** – turns on `stock_capture_enabled`, so no stock change is lost from here on.
 6. **display_cleanup** (confirm) – HML has finished the display-stock cleanup, so the baseline runs on
    cleaned data. `--confirm=display_cleanup`.
 7. **baseline** (K19) – queues the stock baseline, a full absolute push. Done when `stock_baseline_at` is
    stamped, which needs every pair acknowledged. A baseline that doesn't stamp leaves its `stock` /
-   `baseline` error saying what's missing; the next run queues it again, and publishing stays blocked.
+   `baseline` error saying what's missing, publishing stays blocked and `golive` stops here: fix it, run
+   `baseline`, then `golive` again.
 8. **prices** – the full price push: forgets the price acknowledgements (the old integration may have
    changed prices in Shopify), turns `prices_enabled` on and queues one price run. Done when it finished
    without refused items (`prices.rejected`). `prices_enabled` goes on with the push because the price run
@@ -93,7 +109,8 @@ flows are on.
     `closed_at`.
 12. **drain** – every manifest order is posted in Saldi (an order in the shop's afd at status 3 or
     more). While the 30 minutes run it waits; after that it stops with the orders still missing. Post or
-    reconcile them by hand, then `--confirm=drain`; the run records them as reconciled.
+    reconcile them by hand, then `--confirm=drain`; the run records them as reconciled. When the drain is
+    done before its 30 minutes are up, the window is ended there, so the old intake admits nothing more.
 13. **flows** – registers or reconciles the webhooks at the stored base URL (refused when this install's
     webhook endpoint serves another tenant), then sets `orders_enabled`, `customers_enabled`,
     `store_orders_enabled` and `go_live_at` in one transaction. A topic Shopify refuses stops it, usually

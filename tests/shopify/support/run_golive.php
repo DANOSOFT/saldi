@@ -9,10 +9,12 @@
 //              change nothing
 //   readiness  a bare shop, then a configured one while another shop's legacy draws use an unmapped lager
 //   virtual    the virtual lager unset, clean, with stock left, and mapped
+//   drainearly a drain finished inside its 30 minutes ends the window
 // Prints JSON on stdout.
 //
 // History:
 // 20261206 CL/LH SD-769: created.
+// 20261206 CL/LH SD-769 review: mode drainearly; a refused activation and the baseline queued again by hand.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_golive.php <resume|readiness|virtual> <test_db>\n");
@@ -155,8 +157,22 @@ try {
             $snap['activate_job'] = $job('stock.activate');
             $go('activate_waits');
             $snap['activate_jobs'] = count(shopify_db_rows("SELECT id FROM shopify_jobs WHERE type = 'stock.activate'"));
+            // the worker's activation: Shopify refused the item
+            $finish('stock.activate');
+            shopify_error_open($shopId, 'stock', 'activate', 'Stocked 0 of 1 pair at 1 item. Shopify refused 1 item (see their warnings).', 'warning');
+            shopify_error_open($shopId, 'stock', "item:$vareId", 'refused', 'warning');
+            $go('activate_refused');
+            $snap['activate_refused'] = count(shopify_db_rows("SELECT id FROM shopify_jobs WHERE type = 'stock.activate'"));
+            // fixed, activate run again; then a dry run after it
+            shopify_error_resolve_key($shopId, 'stock', "item:$vareId");
+            shopify_stock_start_activate([], $shopId, false);
             $finish('stock.activate');
             shopify_error_open($shopId, 'stock', 'activate', 'Stocked 1 of 1 pair at 1 item.', 'info');
+            shopify_stock_start_activate([], $shopId, true);
+            $finish('stock.activate');
+            $go('activate_dry_last');
+            shopify_stock_start_activate([], $shopId, false);
+            $finish('stock.activate');
             $go('storefront');
             $go('display', 'storefront_closed');
             $snap['display'] = ['capture' => $shop()['stock_capture_enabled']];
@@ -167,6 +183,9 @@ try {
             shopify_error_open($shopId, 'stock', 'baseline', 'The stock baseline is not complete, so stock_baseline_at stays unset; 1 missing: item 1 at lager 1 has no acknowledgement');
             $go('baseline_unstamped');
             $snap['baseline_unstamped'] = ['publish' => $shop()['stock_publish_enabled'], 'prices' => $shop()['prices_enabled'], 'baseline_jobs' => count(shopify_db_rows("SELECT id FROM shopify_jobs WHERE type = 'stock.baseline'"))];
+            // fixed; the operator queues the baseline again
+            shopify_stock_start_baseline([], $shopId);
+            $go('baseline_requeued');
             $finish('stock.baseline');
             shopify_db_transaction(function () use ($shopId): void {
                 shopify_save_shop(['shop_key' => 'hml', 'stock_baseline_at' => '2026-12-06 11:00:00']);
@@ -238,6 +257,22 @@ try {
             shopify_db_transaction(fn() => shopify_save_lager(9, 'saelgbar', 9));
             $steps['mapped'] = shopify_virtual_lager_status([]);
             out(['steps' => $steps, 'vare' => $vare]);
+        case 'drainearly':
+            $shopId = $configure('hml', 'hml-drain.myshopify.com', 4, 5);
+            $recorded = [];
+            foreach (array_slice(SHOPIFY_GOLIVE_STEPS, 0, array_search('drain', SHOPIFY_GOLIVE_STEPS, true)) as $step) {
+                $recorded[$step] = ['at' => date('c', $now)];
+            }
+            shopify_queue_state_set('golive:hml', ['steps' => $recorded, 'manifest' => ['601']]);
+            shopify_db_transaction(function () use ($now): void {
+                foreach (['intake_enabled' => 'off', 'outbound_enabled' => 'off', 'drain_until' => (string)($now + 1800), 'drain_manifest' => '601'] as $name => $value) {
+                    shopify_golive_save_setting('shopify_legacy:5', $name, $value);
+                }
+            });
+            $order(4, 3, 601);
+            $r = shopify_golive(['db' => $testDb, 'now' => $now + 600, 'heartbeat_file' => $heartbeat, 'lock_wait' => 1.0], 'hml', []);
+            out(['drain' => $r['steps']['drain'], 'drain_until' => shopify_legacy_settings(5)['drain_until'], 'now' => $now + 600,
+                'admit' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 700], 5, 4, 'test', '601')['reason']]);
         default:
             fwrite(STDERR, "unknown mode $mode\n");
             exit(2);

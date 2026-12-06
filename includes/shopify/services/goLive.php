@@ -36,6 +36,8 @@
 // only and stops at the first step that would change something.
 //
 // 20261206 CL/LH SD-769: created (the POS part of the counterpart scan follows separately).
+// 20261206 CL/LH SD-769 review: the lager gate per afd and for open slots no shop has; tracking and map completeness are MANUAL.
+//                An activation or baseline that isn't clean stops instead of being queued again, and a drain done early ends its window.
 
 require_once __DIR__ . '/../coexistence.php';
 require_once __DIR__ . '/../events.php';
@@ -138,13 +140,21 @@ function shopify_golive_readiness(array $ctx, int $shopId): array {
 		? 'no lager has the role saelgbar'
 		: ($unmapped === array() ? 'every sellable lager has a location: ' . implode(', ', $sellable) : 'sellable lager without a location: ' . implode(', ', $unmapped)));
 	$count = fn(string $table): int => (int)shopify_db_rows("SELECT count(*) AS n FROM $table WHERE shop_id = $1", array($shopId))[0]['n'];
-	$unseen = '; a rate or gateway Shopify has and Saldi doesn\'t map shows up as an alarm on its first order';
+	// Saldi can't see the shop's rates and gateways, so a non-empty map is a question, not a pass
 	$n = $count('shopify_shipping_map');
-	$add('shipping', $n > 0 ? 'PASS' : 'FAIL', $n > 0 ? "$n shipping rates mapped$unseen" : 'no shipping rate is mapped');
+	$add('shipping', $n > 0 ? 'MANUAL' : 'FAIL', $n > 0 ? "$n shipping rates mapped. Does every shipping rate in {$shop['domain']} have one? An unmapped rate alarms on its first order." : 'no shipping rate is mapped');
 	$n = $count('shopify_payment_map');
-	$add('payments', $n > 0 ? 'PASS' : 'FAIL', $n > 0 ? "$n payment gateways mapped$unseen" : 'no payment gateway is mapped');
+	$empty = (int)shopify_db_rows("SELECT count(*) AS n FROM shopify_payment_map WHERE shop_id = $1 AND coalesce(betalingstype, '') = ''", array($shopId))[0]['n'];
+	$add('payments', $n === 0 || $empty > 0 ? 'FAIL' : 'MANUAL', $n === 0 ? 'no payment gateway is mapped'
+		: ($empty > 0 ? "$empty payment gateways are mapped to no Saldi payment type" : "$n payment gateways mapped. Does every gateway in {$shop['domain']} have one? An unmapped gateway alarms on its first order."));
 	$brands = array_column(shopify_db_rows('SELECT sprog FROM shopify_brands WHERE shop_id = $1 ORDER BY sprog', array($shopId)), 'sprog');
 	$add('brands', $brands !== array() ? 'PASS' : 'FAIL', $brands !== array() ? 'brands: ' . implode(', ', $brands) : 'no brand (ordrer.sprog) points at this shop');
+
+	// tracking: the catalogue sends tracked=true for the products it creates and updates in the primary shop; the
+	// other shops link products that already exist there and keep their own setting
+	$add('tracking', $shop['is_primary'] === 't' ? 'PASS' : 'MANUAL', $shop['is_primary'] === 't'
+		? 'the catalogue sends tracked=true with every product it writes to the primary shop'
+		: "Is inventory tracking on for every linked variant in {$shop['domain']}? Saldi links the products that are already there and doesn't change their tracking.");
 
 	// outside Saldi
 	$add('dtails_hold', 'MANUAL', "Ask DTAILS: is the hold rule active on {$shop['domain']}, so its orders wait until Saldi has taken them?");
@@ -169,30 +179,41 @@ function shopify_golive_readiness(array $ctx, int $shopId): array {
  */
 function shopify_golive_lager_gate(int $shopId, array $mapped, array $sellable): array {
 	$check = array('id' => 'lager_gate', 'status' => 'MANUAL', 'detail' => '');
-	$others = array_map('intval', array_column(shopify_db_rows('SELECT afd FROM shopify_shops WHERE go_live_at IS NULL AND id <> $1 AND afd IS NOT NULL', array($shopId)), 'afd'));
-	if ($others === array()) {
+	$shops = shopify_db_rows('SELECT id, afd, legacy_slot, go_live_at FROM shopify_shops');
+	$others = array_map('intval', array_column(array_filter($shops, fn(array $s): bool => $s['go_live_at'] === null && (int)$s['id'] !== $shopId && $s['afd'] !== null), 'afd'));
+	// an open legacy slot no shop owns is a shop still on the old integration that Saldi can't place
+	$owned = array_map('intval', array_column(array_filter($shops, fn(array $s): bool => $s['legacy_slot'] !== null), 'legacy_slot'));
+	$unowned = array_values(array_filter(array_keys(shopify_legacy_open_slots(array(), 'intake')), fn(int $slot): bool => !in_array($slot, $owned, true)));
+	$questions = array_map(fn(int $slot): string => "legacy slot $slot is open but no Shopify shop has it: which afd and lager do its draws use?", $unowned);
+	$bad = $used = array();
+	$hasTable = shopify_db_rows("SELECT to_regclass('shop_ordrer') IS NOT NULL AS ok")[0]['ok'] === 't';
+	foreach ($others as $afd) {
+		$lagre = !$hasTable ? array() : array_map('intval', array_column(shopify_db_rows(
+			'SELECT DISTINCT coalesce(l.lager, 0) AS lager FROM shop_ordrer so JOIN ordrer o ON o.id = so.saldi_id JOIN ordrelinjer l ON l.ordre_id = o.id
+			 WHERE o.afd = $1 AND l.vare_id IS NOT NULL AND o.ordredate >= CURRENT_DATE - $2::int ORDER BY 1',
+			array($afd, SHOPIFY_GOLIVE_LEGACY_DAYS)
+		), 'lager'));
+		if ($lagre === array()) {
+			$questions[] = "no legacy order lines for afd $afd in the last " . SHOPIFY_GOLIVE_LEGACY_DAYS . " days: which lager do the old integration's draws use there (rest_api.php and the imports)?";
+		}
+		foreach ($lagre as $lager) {
+			$used[$lager] = true;
+			if (!in_array($lager, $sellable, true) || !in_array($lager, $mapped, true)) {
+				$bad[$lager][] = $afd;
+			}
+		}
+	}
+	if ($bad !== array()) {
+		$check['status'] = 'FAIL';
+		$check['detail'] = implode('; ', array_map(fn(int $lager, array $afds): string => 'the legacy draws of afd ' . implode(', ', $afds) . " use lager $lager", array_keys($bad), $bad))
+			. ', which is not a mapped sellable lager of this shop: all three shops must cut over on the same day' . ($questions === array() ? '' : '. Also: ' . implode(' ', $questions));
+	} elseif ($questions !== array()) {
+		$check['detail'] = implode(' ', $questions);
+	} else {
 		$check['status'] = 'PASS';
-		$check['detail'] = 'no other shop is still on the old integration';
-		return $check;
+		$check['detail'] = $others === array() ? 'no other shop is still on the old integration'
+			: 'the legacy draws of afd ' . implode(', ', $others) . ' use mapped sellable lagre: ' . implode(', ', array_keys($used));
 	}
-	if (shopify_db_rows("SELECT to_regclass('shop_ordrer') IS NOT NULL AS ok")[0]['ok'] !== 't') {
-		$check['detail'] = 'this tenant has no shop_ordrer table. Which lager do the old integration\'s draws use for afd ' . implode(', ', $others) . '?';
-		return $check;
-	}
-	$lagre = array_map('intval', array_column(shopify_db_rows(
-		'SELECT DISTINCT coalesce(l.lager, 0) AS lager FROM shop_ordrer so JOIN ordrer o ON o.id = so.saldi_id JOIN ordrelinjer l ON l.ordre_id = o.id
-		 WHERE o.afd = ANY($1::int[]) AND l.vare_id IS NOT NULL AND o.ordredate >= CURRENT_DATE - $2::int ORDER BY 1',
-		array('{' . implode(',', $others) . '}', SHOPIFY_GOLIVE_LEGACY_DAYS)
-	), 'lager'));
-	if ($lagre === array()) {
-		$check['detail'] = 'no legacy order lines for afd ' . implode(', ', $others) . ' in the last ' . SHOPIFY_GOLIVE_LEGACY_DAYS . ' days. Which lager do the old integration\'s draws use (rest_api.php and the imports)?';
-		return $check;
-	}
-	$bad = array_values(array_filter($lagre, fn(int $l): bool => !in_array($l, $sellable, true) || !in_array($l, $mapped, true)));
-	$check['status'] = $bad === array() ? 'PASS' : 'FAIL';
-	$check['detail'] = $bad === array()
-		? 'the legacy draws of afd ' . implode(', ', $others) . ' use mapped sellable lagre: ' . implode(', ', $lagre)
-		: 'the legacy draws of afd ' . implode(', ', $others) . ' use lager ' . implode(', ', $bad) . ', which is not a mapped sellable lager of this shop: all three shops must cut over on the same day';
 	return $check;
 }
 
@@ -319,7 +340,7 @@ function shopify_golive_step_readiness(array $ctx, array $shop, array &$state, b
 	return shopify_golive_r('done', 'ready', array('answered' => array_column($manual, 'id'), 'same_day' => $sameDay !== array()));
 }
 
-/** Seed and links: every webshop item is linked with its inventory item (the catalogue tracks it) or deliberately unlisted. */
+/** Seed and links: every webshop item is linked with its inventory item or deliberately unlisted (tracking is a readiness check). */
 function shopify_golive_step_links(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
 	$shopId = (int)$shop['id'];
 	if (shopify_stock_job_active($shopId, 'catalogue.seed', null)) {
@@ -339,31 +360,41 @@ function shopify_golive_step_links(array $ctx, array $shop, array &$state, bool 
 	return shopify_golive_r('done', 'every webshop item is linked or unlisted', array('listed' => (int)$counts['listed'], 'unlisted' => (int)$counts['unlisted']));
 }
 
-/** Stock activation (SD-822): every pair stocked before the baseline; queued again until nothing is refused. */
+/**
+ * Stock activation (SD-822): every pair stocked before the baseline. Queued when no real run has been; a run
+ * that left refused items or ended early stops the go-live until they are fixed and `activate` has run again.
+ */
 function shopify_golive_step_activate(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
 	$shopId = (int)$shop['id'];
+	$real = "{$shop['shop_key']}:activate";
 	if ($shop['stock_baseline_at'] !== null) {
 		return shopify_golive_r('done', 'the shop already has a baseline; the push stocks new pairs itself');
 	}
-	if (shopify_stock_job_active($shopId, 'stock.activate', "{$shop['shop_key']}:activate")) {
-		return shopify_golive_r('wait', 'the stock activation is queued or running; run again once the worker has finished it');
+	if (shopify_stock_job_active($shopId, 'stock.activate', null)) {
+		return shopify_golive_r('wait', 'a stock activation is queued or running; run again once the worker has finished it');
 	}
-	$last = shopify_db_rows("SELECT state FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.activate' AND dedupe_key = $2 ORDER BY id DESC LIMIT 1", array($shopId, "{$shop['shop_key']}:activate"))[0]['state'] ?? null;
+	// the last activation of either kind wrote the stock/activate row; a dry run's count says nothing about stocking
+	$last = shopify_db_rows("SELECT state, dedupe_key FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.activate' ORDER BY id DESC LIMIT 1", array($shopId))[0] ?? null;
+	$ranReal = shopify_db_rows("SELECT 1 FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.activate' AND dedupe_key = $2 LIMIT 1", array($shopId, $real)) !== array();
+	if (!$ranReal) {
+		if ($dryRun) {
+			return shopify_golive_r('would', 'would queue the stock activation');
+		}
+		try {
+			$job = shopify_stock_start_activate(array(), $shopId, false);
+		} catch (ShopifyConfigError $e) {
+			return shopify_golive_r('stop', $e->getMessage());
+		}
+		return shopify_golive_r('wait', "the stock activation is queued as job {$job['id']}; run again once the worker has finished it");
+	}
 	$row = shopify_db_rows("SELECT severity, message FROM shopify_errors WHERE shop_id = $1 AND kind = 'stock' AND ref = 'activate' AND resolved_at IS NULL ORDER BY id DESC LIMIT 1", array($shopId))[0] ?? null;
 	$refused = (int)shopify_db_rows("SELECT count(*) AS n FROM shopify_errors WHERE shop_id = $1 AND kind = 'stock' AND ref LIKE 'item:%' AND resolved_at IS NULL", array($shopId))[0]['n'];
-	if ($last === 'done' && $row !== null && $row['severity'] === 'info' && $refused === 0) {
+	if ($last['dedupe_key'] === $real && $last['state'] === 'done' && $row !== null && $row['severity'] === 'info' && $refused === 0) {
 		return shopify_golive_r('done', $row['message']);
 	}
-	$why = $last === null ? 'not run yet' : ($row['message'] ?? "the last run ended $last") . ($refused > 0 ? " $refused refused items are open." : '');
-	if ($dryRun) {
-		return shopify_golive_r('would', "would queue the stock activation ($why)");
-	}
-	try {
-		$job = shopify_stock_start_activate(array(), $shopId, false);
-	} catch (ShopifyConfigError $e) {
-		return shopify_golive_r('stop', $e->getMessage());
-	}
-	return shopify_golive_r('wait', "the stock activation is queued as job {$job['id']} ($why); run again once the worker has finished it");
+	$why = $last['dedupe_key'] !== $real ? 'a dry run ran after the last activation' : ($row['message'] ?? "the last activation ended {$last['state']}");
+	return shopify_golive_r('stop', "the stock activation is not clean: $why" . ($refused > 0 ? " $refused refused items are open (item:<vare_id> warnings)." : '')
+		. " Fix them, run `php tools/shopify_worker.php activate --db=<tenant> --shop={$shop['shop_key']}`, then run golive again.");
 }
 
 function shopify_golive_step_storefront_closed(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
@@ -389,16 +420,19 @@ function shopify_golive_step_baseline(array $ctx, array $shop, array &$state, bo
 		return shopify_golive_r('wait', 'the stock baseline is queued or running; run again once the worker has finished it');
 	}
 	$open = shopify_db_rows("SELECT message FROM shopify_errors WHERE shop_id = $1 AND kind = 'stock' AND ref = 'baseline' AND resolved_at IS NULL ORDER BY id DESC LIMIT 1", array($shopId))[0]['message'] ?? null;
-	$why = $open === null ? '' : " The last one did not stamp: $open";
+	if ($open !== null) {
+		// publishing stays blocked; the operator fixes what is missing and queues the baseline again
+		return shopify_golive_r('stop', "the last stock baseline did not stamp: $open Fix it, run `php tools/shopify_worker.php baseline --db=<tenant> --shop={$shop['shop_key']}`, then run golive again.");
+	}
 	if ($dryRun) {
-		return shopify_golive_r('would', 'would queue the stock baseline.' . $why);
+		return shopify_golive_r('would', 'would queue the stock baseline');
 	}
 	try {
 		$job = shopify_stock_start_baseline(array(), $shopId);
 	} catch (ShopifyConfigError $e) {
 		return shopify_golive_r('stop', $e->getMessage());
 	}
-	return shopify_golive_r('wait', "the stock baseline is queued as job $job; run again once the worker has finished it.$why");
+	return shopify_golive_r('wait', "the stock baseline is queued as job $job; run again once the worker has finished it");
 }
 
 /**
@@ -508,22 +542,46 @@ function shopify_golive_step_drain(array $ctx, array $shop, array &$state, bool 
 	if ($shop['legacy_slot'] === null || $ids === array()) {
 		return shopify_golive_r('done', 'nothing to drain', array('posted' => array(), 'reconciled' => array()));
 	}
+	if (shopify_db_rows("SELECT to_regclass('shop_ordrer') IS NOT NULL AS ok")[0]['ok'] !== 't') {
+		return shopify_golive_r('stop', 'this tenant has no shop_ordrer table, so the manifest orders can\'t be found');
+	}
 	$posted = array_map('strval', array_column(shopify_db_rows(
 		'SELECT DISTINCT so.shop_id FROM shop_ordrer so JOIN ordrer o ON o.id = so.saldi_id WHERE so.shop_id = ANY($1::int[]) AND o.afd = $2 AND o.status >= 3',
 		array('{' . implode(',', $ids) . '}', (int)$shop['afd'])
 	), 'shop_id'));
 	$missing = array_values(array_diff($ids, $posted));
-	if ($missing === array()) {
-		return shopify_golive_r('done', 'every manifest order is posted', array('posted' => $ids, 'reconciled' => array()));
-	}
-	if (in_array('drain', $confirm, true)) {
-		return shopify_golive_r('done', count($missing) . ' manifest orders confirmed reconciled by hand', array('posted' => $posted, 'reconciled' => $missing));
+	if ($missing === array() || in_array('drain', $confirm, true)) {
+		if (!$dryRun && ($stop = shopify_golive_end_drain($ctx, (int)$shop['legacy_slot'])) !== null) {
+			return shopify_golive_r('stop', $stop);
+		}
+		return $missing === array()
+			? shopify_golive_r('done', 'every manifest order is posted', array('posted' => $ids, 'reconciled' => array()))
+			: shopify_golive_r('done', count($missing) . ' manifest orders confirmed reconciled by hand', array('posted' => $posted, 'reconciled' => $missing));
 	}
 	$until = (int)(shopify_legacy_settings((int)$shop['legacy_slot'])['drain_until'] ?? 0);
 	if ((int)($ctx['now'] ?? time()) < $until) {
 		return shopify_golive_r('wait', count($missing) . ' of ' . count($ids) . ' manifest orders are not posted yet (' . implode(', ', $missing) . '); the drain window is open until ' . date('c', $until));
 	}
 	return shopify_golive_r('stop', 'the drain window has passed and ' . count($missing) . ' manifest orders are not posted: ' . implode(', ', $missing) . '. Post or reconcile them by hand, then run again with --confirm=drain');
+}
+
+/**
+ * Ends the drain window now when it is still open, so no manifest order (one reconciled by hand included) is
+ * admitted by the old intake once Shopify orders start. Null when done, else why not.
+ */
+function shopify_golive_end_drain(array $ctx, int $slot): ?string {
+	$now = (int)($ctx['now'] ?? time());
+	if ((int)(shopify_legacy_settings($slot)['drain_until'] ?? 0) <= $now) {
+		return null;
+	}
+	try {
+		shopify_legacy_cutover(array('db' => (string)($ctx['db'] ?? '')) + $ctx, $slot, function () use ($slot, $now): void {
+			shopify_db_transaction(fn() => shopify_golive_save_setting("shopify_legacy:$slot", 'drain_until', (string)$now));
+		});
+	} catch (RuntimeException $e) {
+		return "the drain window of legacy slot $slot could not be ended: " . $e->getMessage();
+	}
+	return null;
 }
 
 /** Webhooks registered or reconciled, then orders, customers, store orders and go_live_at in one transaction. */

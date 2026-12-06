@@ -12,6 +12,7 @@
 //
 // History:
 // 20261206 CL/LH SD-769: created.
+// 20261206 CL/LH SD-769 review: SKIP without a shop.
 
 if (PHP_SAPI !== 'cli') {
     exit;
@@ -39,6 +40,10 @@ try {
     shopify_bootstrap($tenant, false);
 } catch (Throwable $e) {
     echo 'K06 SKIP: ' . get_class($e) . ': ' . $e->getMessage() . "\n";
+    exit(0);
+}
+if (shopify_shops() === []) {
+    echo "K06 SKIP: no shop\n";
     exit(0);
 }
 $failed = false;

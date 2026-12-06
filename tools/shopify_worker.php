@@ -64,7 +64,7 @@
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
 // 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
 // 20261204 CL/LH SD-768: the monitor.counterpart and monitor.overview handlers; the command status shows the scan cursors and the last overview.
-// 20261206 CL/LH SD-769: the commands golive (the resumable go-live run of a shop) and virtual-lager (K60).
+// 20261206 CL/LH SD-769: the commands golive (the resumable go-live run of a shop) and virtual-lager (K60); golive boots with the fiscal year.
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -235,7 +235,7 @@ function shopify_worker_lock_file(string $db) {
  *
  * @param array<string, string> $opts
  */
-function shopify_worker_boot(array $opts, string $usage): bool {
+function shopify_worker_boot(array $opts, string $usage, bool $fiscalYear = false): bool {
 	global $db_type, $sqhost, $squser, $sqpass, $sqdb, $db_encode, $connection;
 	$db = $opts['db'] ?? '';
 	if (!preg_match('/^[a-z0-9_]{1,40}$/', $db)) {
@@ -247,7 +247,7 @@ function shopify_worker_boot(array $opts, string $usage): bool {
 	require_once __DIR__ . '/../includes/shopify/bootstrap.php';
 	require_once __DIR__ . '/../includes/shopify/events.php';
 	try {
-		shopify_bootstrap($db, false); // the commands post nothing, so no fiscal year is needed
+		shopify_bootstrap($db, $fiscalYear); // the commands post nothing; golive reads the webshop groups of the fiscal year
 	} catch (ShopifyBootstrapError $e) {
 		fwrite(STDERR, "shopify worker: $db can't be used: " . $e->getMessage() . "\n");
 		return false;
@@ -580,7 +580,7 @@ function shopify_worker_cmd_golive(array $opts): int {
 		fwrite(STDERR, "usage: php tools/shopify_worker.php $usage\n");
 		return 2;
 	}
-	if (!shopify_worker_boot($opts, $usage)) {
+	if (!shopify_worker_boot($opts, $usage, true)) {
 		return 2;
 	}
 	require_once __DIR__ . '/../includes/shopify/services/goLive.php';
