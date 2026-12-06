@@ -17,6 +17,7 @@
 //
 // History:
 // 20260724 CL/LH SD-603: created.
+// 20261206 CDX/ASR Check and acknowledge the already-posted notice in Saldi's message dialog.
 
 import { test, expect } from "@playwright/test";
 
@@ -30,11 +31,8 @@ const DEBIT_ACCOUNT = "1050";
 const CREDIT_ACCOUNT = "1100";
 
 test("login, create kassekladde voucher, post it, verify it is posted", async ({ page }) => {
-  // The legacy UI throws confirm()/alert() dialogs - accept them all and
-  // remember the messages (step 4 asserts on one of them).
-  const dialogMessages = [];
+  // Accept browser dialogs from legacy pages. Step 4 checks Saldi's own dialog.
   page.on("dialog", (dialog) => {
-    dialogMessages.push(dialog.message());
     dialog.accept().catch(() => {});
   });
 
@@ -100,14 +98,13 @@ test("login, create kassekladde voucher, post it, verify it is posted", async ({
 
   // --- 4. Verify via the UI that the voucher is posted ---
   // Re-opening the posting page for the same kladde must refuse: the page
-  // raises an "already posted" alert and bails out (finans/bogfor.php:107).
+  // shows an "already posted" notice in Saldi's dialog and bails out.
   await page.goto(`/saldi/finans/bogfor.php?funktion=bogfor&kladde_id=${kladdeId}`);
-  await expect
-    .poll(() => dialogMessages.some((m) => /allerede bogf/i.test(m)), {
-      timeout: 15_000,
-      message: "re-opening a posted kladde must announce it is already posted",
-    })
-    .toBe(true);
+  const postedNotice = page.getByRole("dialog").filter({ hasText: /Kladden er allerede bogført/i });
+  await expect(postedNotice, "re-opening a posted kladde must announce it is already posted")
+    .toBeVisible({ timeout: 15_000 });
+  await postedNotice.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(postedNotice).toBeHidden();
 
   // Leave a clean session behind for the next run.
   await page.goto("/saldi/index/logud.php").catch(() => {});
