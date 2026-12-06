@@ -19,6 +19,7 @@
 // History:
 // 20261204 CL/LH SD-768: created.
 // 20261204 CL/LH SD-768 review: modes stall, pageinfo and stale.
+// 20261206 CL/LH SD-768: the quiet overview's errors are resolved on a fixed date, not now() (failed from 2026-12-06 07:00).
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_monitor.php <boundary|apifail|overview> <test_db>\n");
@@ -190,7 +191,7 @@ try {
             shopify_db_rows("INSERT INTO settings (var_name, var_grp, var_value, var_description) VALUES ('overview_email', 'shopify', 'hml@example.test', 'test')");
             $toHml = shopify_monitor_overview([], '2026-12-05');
             $earlier = shopify_monitor_overview([], '2026-12-04');
-            shopify_db_rows("UPDATE shopify_errors SET resolved_at = now(), last_at = '2026-11-01 00:00:00'");
+            shopify_db_rows("UPDATE shopify_errors SET resolved_at = '2026-11-01 00:00:00', last_at = '2026-11-01 00:00:00'");
             $quiet = shopify_monitor_overview([], '2026-12-06');
             out(['first' => $first, 'again' => $again, 'to_hml' => $toHml, 'earlier' => $earlier, 'quiet' => $quiet, 'mails' => mails(),
                 'state' => shopify_queue_state_get(SHOPIFY_MONITOR_OVERVIEW_STATE)]);
