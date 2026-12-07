@@ -8,6 +8,7 @@
 //
 // History:
 // 20261028 Sawaneh SD-738: created.
+// 20261201 CL/SS SD-869: an outage that opens many errors sends five alarm mails in the hour and one digest, not a mail per error.
 
 use PHPUnit\Framework\TestCase;
 
@@ -134,6 +135,31 @@ final class AlarmsLoggingTest extends TestCase
         $this->assertStringContainsString(': order.sku gid://shopify/Order/1', $mail['payload']['subject']);
         $this->assertStringContainsString('Occurrences: 1', $mail['payload']['body']);
         $this->assertStringNotContainsString('shpat_', json_encode($r['mail_jobs']));
+    }
+
+    public function testManyErrorsInAnHourSendFiveAlarmMailsAndOneDigestOfTheRest(): void
+    {
+        $r = $this->runMode('storm');
+
+        $this->assertSame(['errors' => 9, 'mails' => 5], $r['after_storm'], 'five alarm mails; the rest are on the error list only; info never mails');
+        $this->assertCount(5, $r['mailed']);
+        $this->assertCount(1, $r['digest'], 'one digest for the hour');
+        $digest = $r['digest'][0];
+        $this->assertSame([5, 't'], [$digest['priority'], $digest['next_hour']], 'due at the top of the next hour');
+        $this->assertStringStartsWith('tenant:alarm.digest:', $digest['dedupe_key']);
+        $this->assertSame(array_slice($r['ids'], 5), $digest['payload']['held'], 'the three errors past the cap');
+        $this->assertSame('done', $r['ran']);
+        $mail = $r['digest_mail'];
+        $this->assertSame(5, $mail['priority']);
+        $this->assertStringStartsWith('tenant:alert-digest:', $mail['dedupe_key']);
+        $this->assertStringContainsString('3 more errors', $mail['payload']['subject']);
+        foreach ([6, 7, 8] as $i) {
+            $this->assertStringContainsString("job.failed stock.push:hml:item-$i", $mail['payload']['body']);
+        }
+        $this->assertStringContainsString('shop down (8)', $mail['payload']['body']);
+        $this->assertStringNotContainsString('item-5', $mail['payload']['body'], 'a mailed error is not in the digest');
+        $this->assertSame(['errors' => 9, 'mails' => 6], $r['after_digest'], 'the digest is one mail');
+        $this->assertSame(['errors' => 9, 'mails' => 7], $r['next_hour'], 'an hour on, an alarm mails again');
     }
 
     public function testAFailingJobAlarmsOnItsThirdFailureThrottledHourly(): void

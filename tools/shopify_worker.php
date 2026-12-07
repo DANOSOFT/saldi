@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.11.23
+// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.01
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,7 @@
 // 20261112 CL/SS SD-804: the store.export and store.recover handlers (a posted POS sale becomes a Shopify order).
 // 20261113 CL/MJ SD-760: the order.move and barrier.sweep handlers.
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
+// 20261201 CL/SS SD-869: the alarm.digest handler (the hour's alarms past the tenant cap, as one mail).
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -118,6 +119,7 @@ function shopify_worker_wiring(): array {
 		},
 	);
 	shopify_worker_register($registry, 'mail.alert', 'shopify_mail_alert_job');
+	shopify_worker_register($registry, 'alarm.digest', 'shopify_alarm_digest_job');
 	shopify_worker_register($registry, 'runtime.purge', 'shopify_runtime_purge_job');
 	// SD-741: items to the primary shop as drafts, links in the others, and the seed.
 	shopify_worker_register($registry, 'catalogue.upsert', 'shopify_catalogue_upsert_job');
