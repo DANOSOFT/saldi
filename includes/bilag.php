@@ -47,7 +47,7 @@
 //                 A new journal line from the pool gets intval() of the voucher number, so an empty or missing one is 0 as before.
 //                 The remaining if_isset() key lookups in gennemse() ($r['faktura']) and in the request block ($_GET/$_POST) use ifset().
 // 20261207 CL/MMR SST-1080 Slet and Ret filnavn act only on the file the form posts (puljefil); the address only picks the file that is shown.
-//                 Ret filnavn for a file that is not in the pool changes nothing and shows only a link back to the pool.
+//                 Ret filnavn for a file that is not in the pool changes nothing and shows only a link back to the pool; that link and the pool list's links encode their values.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -483,7 +483,8 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 
 	if ($rename && $target === '') {
 		// The posted file is not in the pool (any more): nothing is renamed or prepared, only a link back to the pool.
-		print "<tr><td align=center><a href=\"../includes/bilag.php?bilag=$bilag&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde&fokus=$fokus&funktion=gennemse\">" . findtekst(1413, $sprog_id) . "</a></td></tr>\n";
+		$back = "../includes/bilag.php?" . http_build_query(array('bilag' => (string) $bilag, 'bilag_id' => (int) $bilag_id, 'kilde_id' => (int) $kilde_id, 'kilde' => (string) $kilde, 'fokus' => (string) $fokus, 'funktion' => 'gennemse'), '', '&', PHP_QUERY_RFC3986);
+		print "<tr><td align=center><a href=\"" . htmlspecialchars($back) . "\">" . findtekst(1413, $sprog_id) . "</a></td></tr>\n";
 		exit;
 	}
 	if ($rename && $newFileName && $newFileName != $target) {
@@ -558,7 +559,7 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 				($file == $puljefil)?$bgcolor='#aaaaaa':$bgcolor='#ffffff';
 				$fil_nr++;
 				$hreftxt = "../includes/bilag.php?funktion=gennemse&kilde_id=$kilde_id&kilde=$kilde";
-				$hreftxt.= "&bilag=$bilag&bilag_id=$bilag_id&dato=$dato&fokus=$fil_nr&puljefil=" . rawurlencode($file) . " ";
+				$hreftxt.= "&bilag=" . rawurlencode((string) $bilag) . "&bilag_id=$bilag_id&dato=" . rawurlencode((string) $dato) . "&fokus=$fil_nr&puljefil=" . rawurlencode($file) . " ";
 				$hreftxt.= "onfocus=\"document.forms[0].fokus.value=this.name;\" id=\"$fil_nr\"";
 				print "<tr><td bgcolor=\"$bgcolor\">";
 				print "<a href=$hreftxt>" . htmlspecialchars($file) . "</a></td></tr>\n";

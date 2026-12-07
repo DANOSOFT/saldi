@@ -111,6 +111,9 @@ namespace {
 		private const DB = 'bilagtest';
 
 		private static bool $loaded = false;
+		/** Voucher number and focus field the page passes on in its links (bilag and fokus from the request). */
+		private string $bilag = '';
+		private string $fokus = '';
 		private string $root = '';
 		private string $cwd = '';
 		/** @var array<string, mixed> */
@@ -199,7 +202,7 @@ namespace {
 		private function browse(string $puljefil = ''): string
 		{
 			return $this->runPage(function () use ($puljefil) {
-				\BilagFileHandlingFixture\gennemse(9, 'kassekladde', 0, '', '', '', $puljefil, 'documents', bilagPostedFields($_POST));
+				\BilagFileHandlingFixture\gennemse(9, 'kassekladde', 0, $this->bilag, $this->fokus, '', $puljefil, 'documents', bilagPostedFields($_POST));
 			});
 		}
 
@@ -726,13 +729,20 @@ namespace {
 			$before = array();
 			foreach (array_diff(scandir($this->pool()), array('.', '..')) as $file) $before[$file] = file_get_contents($this->pool($file));
 			$_POST = array('rename' => 'Ret filnavn', 'newFileName' => 'nyt', 'csrf_token' => 'synthetic-token') + $post;
+			$this->bilag = '4&5';
+			$this->fokus = 'Køb & salg "1"';
 			$output = $this->browse('x y.pdf');
 			$after = array();
 			foreach (array_diff(scandir($this->pool()), array('.', '..')) as $file) $after[$file] = file_get_contents($this->pool($file));
 			$this->assertSame($before, $after);
 			$this->assertFileDoesNotExist($this->root . '/bin/convert.args');
 			$this->assertStringNotContainsString('name="gennemse"', $output);
-			$this->assertStringContainsString('funktion=gennemse">', $output);
+			$this->assertSame(1, preg_match('/<a href="([^"]*)">/', $output, $m));
+			$query = array();
+			parse_str((string) parse_url(html_entity_decode($m[1], ENT_QUOTES), PHP_URL_QUERY), $query);
+			$this->assertSame('gennemse', $query['funktion']);
+			$this->assertSame('Køb & salg "1"', $query['fokus']);
+			$this->assertSame('4&5', $query['bilag']);
 		}
 
 		/** « invoice.pdf» and «invoice.pdf» are two files: choosing the first never reaches the second or its .desc. */
