@@ -215,7 +215,7 @@
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
 // 20261203 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the credit note keeps the credited order's payments, turned in the Kred branch.
 //                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
-// 20261207 CL/MMR SST-1095 Both "Bemærkning til ordre" text fields print the note escaped with the page charset (orderNoteTextareaValue()), so a note with <, >, & or quotes shows as text.
+// 20261207 CL/MMR SST-1095 Both "Bemærkning til ordre" text fields print the note escaped (orderNoteTextareaValue()), so a note with < or > shows as text.
 @session_start();
 $s_id = session_id();
 
@@ -4718,7 +4718,7 @@ function ordreside($id, $regnskab)
 				print "<title='" . findtekst('1713|Udvid tekstfeltet ved at hive i hjørnet', $sprog_id) . "'>";
 				print "<a href='#nav'><span style='color:$color'>" . findtekst('1712|Bemærkning til ordre', $sprog_id) . "</span></a><br />\n";
 				print "<div class='expandable' id='nav'>";
-				print "<textarea rows='3'cols='100' name='orderNoteText' onchange='javascript:this.form.submit()'>" . orderNoteTextareaValue($orderNoteText, $charset) . "</textarea>";
+				print "<textarea rows='3'cols='100' name='orderNoteText' onchange='javascript:this.form.submit()'>" . orderNoteTextareaValue($orderNoteText) . "</textarea>";
 				print "</div>\n";
 				print "</div>\n";
 			}
@@ -6443,7 +6443,7 @@ function ordreside($id, $regnskab)
 				print "<div class='textareaBeholder'>";
 				print "<a href='#nav'><span title='" . findtekst('1713|Udvid tekstfeltet ved at hive i hjørnet', $sprog_id) . "' style='color:$color; font-weight:bold;'>" . findtekst('1712|Bemærkning til ordre', $sprog_id) . "</span></a><br />\n";
 				print "<div class='expandable' id='nav'><div class='textwrapper'>";
-				print "<textarea rows='3' style='width:100%;' name='orderNoteText'>" . orderNoteTextareaValue($orderNoteText, $charset) . "</textarea>";
+				print "<textarea rows='3' style='width:100%;' name='orderNoteText'>" . orderNoteTextareaValue($orderNoteText) . "</textarea>";
 				print "</div>\n";
 				print "</div>\n";
 				print "</div>\n";

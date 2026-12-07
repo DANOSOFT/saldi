@@ -24,25 +24,26 @@
 // ----------------------------------------------------------------------
 // 20261207 CL/MMR SST-1095 Created. The order page (debitor/ordre.php) prints "Bemærkning til ordre" (ordrer.notes) through orderNoteTextareaValue().
 //                 It uses the HTML5 entity table, so a stored entity the browser shows, such as &apos;, is not escaped a second time (Codex).
+//                 It escapes only < and >, so the browser decodes every stored character reference and byte as before, also &eacute or &#39 without a semicolon (Codex round 2).
 
 if (!function_exists('orderNoteTextareaValue')) {
 	/**
 	 * "Bemærkning til ordre" (ordrer.notes) escaped for the orderNoteText textarea on the order page.
 	 *
-	 * The note can come from a webshop (api/rest_api.php, the Shopify import), so it is printed as
-	 * text, never as markup. The page's own charset is used, so æøå stay as they are on LATIN9
-	 * installs. An entity already in the stored note (the shop API stores &#39; for an apostrophe,
-	 * or a named HTML5 entity such as &apos;) is left as it is, so the user sees the same text as
-	 * before. The HTML5 entity table is used, as that is what the browser decodes the textarea with.
-	 * A byte that is not valid in the charset is replaced instead of emptying the field, as the field
-	 * is saved again on submit.
-	 * The stored value is not changed.
+	 * The note can come from a webshop (api/rest_api.php, the Shopify import), so it must not be able to
+	 * end the textarea and add markup to the page. Inside a textarea the browser treats nothing but
+	 * </textarea as markup and decodes character references in the rest, so escaping < and > is enough,
+	 * and & is left alone on purpose: every reference already in a stored note (the shop API stores &#39;,
+	 * also &apos;, or &eacute without a semicolon) is decoded by the browser exactly as before the fix.
+	 * htmlspecialchars() with double_encode false would escape the & of a reference without a semicolon
+	 * and change what the user sees and saves. The bytes are not changed either, so æøå stay as they are
+	 * on UTF-8 and LATIN9 installs and an invalid byte never empties the field, which is saved again on
+	 * submit. The stored value is not changed.
 	 *
-	 * @param string|null $text    ordrer.notes
-	 * @param string      $charset The page charset from includes/online.php (UTF-8 or ISO-8859-1)
+	 * @param string|null $text ordrer.notes
 	 * @return string The textarea content
 	 */
-	function orderNoteTextareaValue($text, $charset) {
-		return htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, $charset, false);
+	function orderNoteTextareaValue($text) {
+		return str_replace(array('<', '>'), array('&lt;', '&gt;'), (string) $text);
 	}
 }
