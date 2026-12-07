@@ -28,6 +28,7 @@
 // 20261118 CL/MMR SD-815 Codex round 44: in autocommit and in a caller's transaction, a temporary pool_files shadowing an indexed one changes nothing and writes no flag (the next run without it fills the permanent row), and a partly migrated table with an inheriting one keeps both tables' columns as they were.
 // 20261118 CL/MMR SD-815 Codex round 45: a partly migrated UNLOGGED pool_files with duplicates in current_schema() is repaired and backfilled like a logged one and stays unlogged (autocommit and a caller's transaction).
 // 20261118 CL/MMR SD-815 Codex round 46: a temporary settings (empty, or holding the flag) neither receives nor hides the backfill flag: the permanent row is filled and the flag is written to current_schema()'s settings, the temporary one untouched (autocommit and a caller's transaction).
+// 20261207 CL/MMR SST-1097 The new-regnskab test sets $db_type = 'postgresql', which opretfunc.php now reads before it makes the unique filename key (PostgreSQL only).
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -246,6 +247,7 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertNotFalse($end);
         $end = strpos($source, "\n", $end);
         $id_column = 'id SERIAL NOT NULL';
+        $db_type = 'postgresql'; // opret_build_tenant()'s global; the unique filename key is made on PostgreSQL only (SST-1097)
         eval(substr($source, $start, $end - $start));
 
         self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('postgresql'), 'a new regnskab has the schema; only the (empty) backfill is recorded once');
