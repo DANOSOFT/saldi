@@ -1,5 +1,5 @@
 <?php
-// ----------finans/importer.php------------ver 5.1.1-----2026.11.13-----------
+// ----------finans/importer.php------------ver 5.1.1-----2026.12.07-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -23,13 +23,15 @@
 //
 /*              SKAL RETTES TIL             */
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261207 CL/MMR SST-1076 Hardened file handling: the unused file name branch and vis_bilag() are removed.
+//                 Ids from the request and the session's ans_id are read as numbers and request values are escaped in the form.
+//                 The page follows the Sager rights (no $permission_key = 'any').
 @session_start();
 $s_id=session_id();
 
-include("../includes/connect.php");
-$permission_key = 'any';
-include("../includes/online.php");
-include("../includes/std_func.php");
+include(__DIR__ . "/../includes/connect.php");
+include(__DIR__ . "/../includes/online.php");
+include(__DIR__ . "/../includes/std_func.php");
 
 //$sag_id=if_isset($_GET['sag_id']);
 //$sag_id=if_isset($_POST['sag_id']);
@@ -54,10 +56,10 @@ include("../includes/std_func.php");
 		global $ansat_navn;
 		global $ansat_id;
 		
-		$ans_id        = $_SESSION['ans_id'];
-		$ansatmappe_id = if_isset($_GET['ansatmappe_id']);
+		$ans_id        = (int) ifset($_SESSION, 'ans_id', 0);
+		$ansatmappe_id = (int) ifset($_GET, 'ansatmappe_id', 0);
 		
-		if(!$ans_id) $ans_id=$ansat_id;
+		if(!$ans_id) $ans_id=(int) $ansat_id;
 	
 		
 		/*
@@ -72,8 +74,8 @@ include("../includes/std_func.php");
 		$r=db_fetch_array(db_select("select * from ansatmappe where id='$ansatmappe_id'",__FILE__ . " linje " . __LINE__));
 		$ansatmappebeskrivelse=htmlspecialchars($r['beskrivelse']);
 		
-		include_once '../includes/top_header_sager_small.php';
-		include_once '../includes/sagsmenu.php';
+		include_once __DIR__ . '/../includes/top_header_sager_small.php';
+		include_once __DIR__ . '/../includes/sagsmenu.php';
 		
 		//echo "ansat_id: $ansat_id<br>";echo "ans_id: $ans_id";
 		
@@ -97,38 +99,40 @@ include("../includes/std_func.php");
 		//print "<tbody>\n";
 
 $filnavn = NULL;
+$bilag_id = 0;
 
-if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
-	if ($_GET['kilde_id']) {
-		$kilde_id    = if_isset($_GET['kilde_id']);
-		$kilde       = if_isset($_GET['kilde']);
-		$bilag_id    = if_isset($_GET['bilag_id']);
-		$bilag       = if_isset($_GET['bilag']);
-		$fokus       = if_isset($_GET['fokus']);
-		$ny          = if_isset($_GET['ny']);
-		$vis         = if_isset($_GET['vis']);
-		$filnavn     = if_isset($_GET['filnavn']);
-		$fase        = if_isset($_GET['fase']);
+// The ids are read as numbers: they name the upload folder and the rows the page reads and writes.
+$kilde_id = (int) ifset($_GET, 'kilde_id', 0);
+$kildeFraGet = ($kilde_id > 0);
+if (!$kildeFraGet) {
+	$kilde_id = (int) ifset($_POST, 'kilde_id', 0);
+}
+if ($kilde_id > 0) {
+	if ($kildeFraGet) {
+		$kilde       = ifset($_GET, 'kilde');
+		$bilag_id    = (int) ifset($_GET, 'bilag_id', 0);
+		$bilag       = ifset($_GET, 'bilag');
+		$fokus       = ifset($_GET, 'fokus');
+		$ny          = ifset($_GET, 'ny');
+		$vis         = ifset($_GET, 'vis');
+		$fase        = ifset($_GET, 'fase');
 	} else {
-		$submit      = $_POST['submit'];
-		$kilde_id    = $_POST['kilde_id'];
-		$kilde       = $_POST['kilde'];
-		$bilag_id    = $_POST['bilag_id'];
-		$bilag       = $_POST['bilag'];
-		$fokus       = $_POST['fokus'];
-		$kategori    = trim(if_isset($_POST['ny_kategori']));
-		if (!$kategori) $kategori = if_isset($_POST['kategori']);
-		$beskrivelse = if_isset($_POST['beskrivelse']);
-		$fase        = if_isset($_POST['fase']);
-		$bilag_fase  = if_isset($_POST['bilag_fase']);
+		$submit      = ifset($_POST, 'submit');
+		$kilde       = ifset($_POST, 'kilde');
+		$bilag_id    = (int) ifset($_POST, 'bilag_id', 0);
+		$bilag       = ifset($_POST, 'bilag');
+		$fokus       = ifset($_POST, 'fokus');
+		$kategori    = trim((string) ifset($_POST, 'ny_kategori', ''));
+		if (!$kategori) $kategori = ifset($_POST, 'kategori');
+		$beskrivelse = ifset($_POST, 'beskrivelse');
+		$fase        = ifset($_POST, 'fase');
+		$bilag_fase  = ifset($_POST, 'bilag_fase');
 	} 
 	
 	
 	if ($bilag_id) {
 		ret_bilag($bilag_id);
-	} elseif ($filnavn) { 
-		vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn);
-	} elseif (if_isset($_FILES['uploadedfile']['name'])) { 
+	} elseif (ifset($_FILES, array('uploadedfile', 'name'))) {
 	
 		//$filnavn=basename($_FILES['uploadedfile']['name']);
 		//$filnavn=htmlentities($filnavn,ENT_COMPAT,$charset);
@@ -235,10 +239,10 @@ function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$message
 	global $ansat_id;
 	global $sprog_id;
 		
-	$ans_id = $_SESSION['ans_id'];
-	$ansatmappe_id=if_isset($_GET['ansatmappe_id']);
+	$ans_id = (int) ifset($_SESSION, 'ans_id', 0);
+	$ansatmappe_id=(int) ifset($_GET, 'ansatmappe_id', 0);
 	
-	if(!$ans_id) $ans_id=$ansat_id;
+	if(!$ans_id) $ans_id=(int) $ansat_id;
 	
 	$r=db_fetch_array(db_select("select * from ansatmappe where id='$ansatmappe_id'",__FILE__ . " linje " . __LINE__));
 	$ansatmappebeskrivelse=htmlspecialchars($r['beskrivelse']);
@@ -289,16 +293,16 @@ print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\"><h3>".findtekst('31
 print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
 print "<input type=\"hidden\" name=\"MAX_FILE_SIZE\" value=\"100000000\">\n";
-print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"$kilde\">\n";
-print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
-print "<input type=\"hidden\" name=\"bilag\" value=\"$bilag\">\n";
-print "<input type=\"hidden\" name=\"fokus\" value=\"$fokus\">\n";
-print "<input type=\"hidden\" name=\"fase\" value=\"$fase\">\n";
+print "<input type=\"hidden\" name=\"kilde_id\" value=\"".(int) $kilde_id."\">\n";
+print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"bilag_id\" value=\"".(int) $bilag_id."\">\n";
+print "<input type=\"hidden\" name=\"bilag\" value=\"".htmlspecialchars((string) $bilag, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"fokus\" value=\"".htmlspecialchars((string) $fokus, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"fase\" value=\"".htmlspecialchars((string) $fase, ENT_QUOTES)."\">\n";
 
 print "</td></tr>\n";
 print "<tr><td>".findtekst('3121|Mappenavn', $sprog_id).":</td><td><b>$ansatmappebeskrivelse</b></td></tr>\n";
-print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id).":</td><td><input style=\"width:380px\" type=\"text\" name=\"beskrivelse\" value=\"$beskrivelse\"></td></tr>\n";
+print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id).":</td><td><input style=\"width:380px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars((string) $beskrivelse, ENT_QUOTES)."\"></td></tr>\n";
 /*
 print "<tr><td>Fase</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
 for($y=0;$y<=count($tjek_id);$y++) {
@@ -395,47 +399,13 @@ function upload_til_ftp($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn){
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=$tmp\">";
 }
 */
-function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn){
-
-	global $charset;
-	global $db;
-	global $bruger_id;
-	global $exec_path;
-	
-	if (!isset($exec_path)) $exec_path="/usr/bin";
-
-	$ftpfilnavn="bilag_".$bilag_id;
-	$r=db_fetch_array(db_select("select * from grupper where art='FTP'",__FILE__ . " linje " . __LINE__));
-	$box1=$r['box1'];
-	$box2=$r['box2'];
-	$box3=$r['box3'];
-	if ($kilde=="kassekladde") {
-		$mappe=$r['box4'];
-		$undermappe="kladde_$kilde_id";
-		$ftpfilnavn="bilag_".$bilag_id;
-	} else {
-		$mappe=$r['box5'];
-		$undermappe="debitor_$kilde_id";
-		$ftpfilnavn="doc_".$bilag_id;
-	}
-	
-	$fp=fopen("../temp/$db/ftpscript.$bruger_id","w");
-	if ($fp) {
-		fwrite ($fp, "cd $mappe\ncd $undermappe\nget $ftpfilnavn\nbye\n");
-	}
-	fclose($fp);
-	$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":".$box3."@".$box1." < ftpscript.$bruger_id > ftplog\nmv \"$ftpfilnavn\" \"$filnavn\"\n";
-	system ($kommando);
-	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=$filnavn&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>";
-}
-
 function ret_bilag() {
 	global $charset;
 	global $sprog_id;
 	
-	$bilag_id=if_isset($_GET['bilag_id']);
-	$kilde=if_isset($_GET['kilde']);
-	$kilde_id=if_isset($_GET['kilde_id']);
+	$bilag_id=(int) ifset($_GET, 'bilag_id', 0);
+	$kilde=ifset($_GET, 'kilde');
+	$kilde_id=(int) ifset($_GET, 'kilde_id', 0);
 	/*
 // Query til kategori
 	if ($kilde=='sager') {
@@ -478,7 +448,7 @@ print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\">".findtekst('3151|R
 print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
 print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"$kilde\">\n";
+print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES)."\">\n";
 print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
 
 print "</td></tr>\n";

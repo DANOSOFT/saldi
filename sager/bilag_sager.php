@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-11-13-----------
+// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-12-07-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -26,18 +26,20 @@
 // 20261103 CL/MMR SD-799 The task names of the forms ("Opgave N") follow the user's language.
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261207 CL/MMR SST-1076 Hardened file handling: the unused file name branch and vis_bilag() are removed.
+//                 Ids from the request are read as numbers, the category is escaped in SQL and request values in the form.
+//                 The page follows the Sager rights (no $permission_key = 'any'); the voucher form's save is retBilagGem().
 @session_start();
 $s_id = session_id();
 
-include("../includes/connect.php");
-$permission_key = 'any';
-include("../includes/online.php");
-include("../includes/std_func.php");
+include(__DIR__ . "/../includes/connect.php");
+include(__DIR__ . "/../includes/online.php");
+include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/sagerTxt.php');
 
-$sag_id   = if_isset($_GET['sag_id']);
+$sag_id   = (int) ifset($_GET, 'sag_id', 0);
 //$sag_id = if_isset($_POST['sag_id']);
-$konto_id = if_isset($_GET['konto_id']);
+$konto_id = (int) ifset($_GET, 'konto_id', 0);
 
 
 		$bg     = "nix";
@@ -62,8 +64,8 @@ $konto_id = if_isset($_GET['konto_id']);
 		$udf_postnr      = $r['udf_postnr'];
 		$udf_bynavn      = htmlspecialchars($r['udf_bynavn']);
 		
-		include_once '../includes/top_header_sager_small.php';
-		include_once '../includes/top_sagsmenu.php';
+		include_once __DIR__ . '/../includes/top_header_sager_small.php';
+		include_once __DIR__ . '/../includes/top_sagsmenu.php';
 		print "<div id=\"breadcrumbbar\">
 
 			<ul id=\"breadcrumb\">
@@ -79,38 +81,41 @@ $konto_id = if_isset($_GET['konto_id']);
 		//print "<tbody>\n";
 
 $filnavn = NULL;
+$bilag_id = 0;
 
-if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
-	if ($_GET['kilde_id']) {
-		$kilde_id = if_isset($_GET['kilde_id']);
-		$kilde    = if_isset($_GET['kilde']);
-		$bilag_id = if_isset($_GET['bilag_id']);
-		$bilag    = if_isset($_GET['bilag']);
-		$fokus    = if_isset($_GET['fokus']);
-		$ny       = if_isset($_GET['ny']);
-		$vis      = if_isset($_GET['vis']);
-		$filnavn  = if_isset($_GET['filnavn']);
-		$fase     = if_isset($_GET['fase']);
+// The ids are read as numbers: they name the upload folder and the rows the page reads and writes.
+$kilde_id = (int) ifset($_GET, 'kilde_id', 0);
+$kildeFraGet = ($kilde_id > 0);
+if (!$kildeFraGet) {
+	$kilde_id = (int) ifset($_POST, 'kilde_id', 0);
+}
+if ($kilde_id > 0) {
+	if ($kildeFraGet) {
+		$kilde    = ifset($_GET, 'kilde');
+		$bilag_id = (int) ifset($_GET, 'bilag_id', 0);
+		$bilag    = ifset($_GET, 'bilag');
+		$fokus    = ifset($_GET, 'fokus');
+		$ny       = ifset($_GET, 'ny');
+		$vis      = ifset($_GET, 'vis');
+		$fase     = ifset($_GET, 'fase');
 	} else {
-		$submit      = $_POST['submit'];
-		$kilde_id    = $_POST['kilde_id'];
-		$kilde       = $_POST['kilde'];
-		$bilag_id    = $_POST['bilag_id'];
-		$bilag       = $_POST['bilag'];
-		$fokus       = $_POST['fokus'];
-		$kategori    = trim(if_isset($_POST['ny_kategori']));
-		if (!$kategori) $kategori = if_isset($_POST['kategori']);
-		$beskrivelse = if_isset($_POST['beskrivelse']);
-		$fase        = if_isset($_POST['fase']);
-		$bilag_fase  = if_isset($_POST['bilag_fase']);
+		$submit      = ifset($_POST, 'submit');
+		$kilde       = ifset($_POST, 'kilde');
+		$bilag_id    = (int) ifset($_POST, 'bilag_id', 0);
+		$bilag       = ifset($_POST, 'bilag');
+		$fokus       = ifset($_POST, 'fokus');
+		$kategori    = trim((string) ifset($_POST, 'ny_kategori', ''));
+		if (!$kategori) $kategori = (string) ifset($_POST, 'kategori', '');
+		$kategori    = db_escape_string($kategori); // only used in the insert of an upload
+		$beskrivelse = ifset($_POST, 'beskrivelse');
+		$fase        = ifset($_POST, 'fase');
+		$bilag_fase  = ifset($_POST, 'bilag_fase');
 	} 
 	
 	
 	if ($bilag_id) {
 		ret_bilag($bilag_id);
-	} elseif ($filnavn) { 
-		vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn);
-	} elseif (if_isset($_FILES['uploadedfile']['name'])) { 
+	} elseif (ifset($_FILES, array('uploadedfile', 'name'))) {
 	
 		//$filnavn=basename($_FILES['uploadedfile']['name']);
 		//$filnavn=htmlentities($filnavn,ENT_COMPAT,$charset);
@@ -206,48 +211,47 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 }
 // Her updateres fase, kategori og bilag til bilag + tilknyt af arbejdsseddel
 if (isset($_POST['ret_bilag']) && $bilag_id) {
-		$bilag_beskrivelse=db_escape_string($_POST['beskrivelse']);
-		$bilag_fase=db_escape_string($_POST['bilag_fase']);
-		$bilag_kategori=trim(if_isset($_POST['ny_kategori']));
-		if (!$bilag_kategori) $bilag_kategori=if_isset($_POST['kategori']);
-		$skemavalg=$_POST['skemavalg']; // array fra checkbox
-		$tjekskema=$_POST['tjekskema']; // array med tjeksmema id fra hidden field efter checkbox
-		
-		if ($tjekskema) {
-		
-			
-			
-			for($x=0;$x<count($tjekskema);$x++) {
-				
-				$r=db_fetch_array(db_select("select * from bilag_tjekskema where bilag_id = '$bilag_id' and tjekskema_id = '$tjekskema[$x]'",__FILE__ . " linje " . __LINE__));
-				$chk_id=$r['id'];
-				$chk_tjekskema_id=$r['tjekskema_id'];
-				$chk_bilag_id=$r['bilag_id']; 
-				
-				if ($skemavalg[$x] == 'on') { 
-					if (!$chk_tjekskema_id) {
-						db_modify("INSERT INTO bilag_tjekskema (tjekskema_id,bilag_id) VALUES ('$tjekskema[$x]','$bilag_id')",__FILE__ . " linje " . __LINE__);
-					}
-				} elseif ($skemavalg[$x] == 'off') { 
-					if ($chk_tjekskema_id) {
-						db_modify("delete from bilag_tjekskema where id = '$chk_id'",__FILE__ . " linje " . __LINE__);
-					}
-				} 
-			}
-		}
-		/*
-		print "<pre>";
-		print_r($skemavalg); 
-		print_r($tjekskema); 
-		print "</pre>";
-	
-		exit();
-		*/
-		
-		db_modify("update bilag set beskrivelse='$bilag_beskrivelse',bilag_fase='$bilag_fase',kategori='$bilag_kategori' where id = '$bilag_id'",__FILE__ . " linje " . __LINE__);
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=../sager/sager.php?sag_id=$kilde_id&funktion=vis_sag\">";
+	retBilagGem($bilag_id, $_POST);
+	print "<meta http-equiv=\"refresh\" content=\"0;URL=../sager/sager.php?sag_id=$kilde_id&funktion=vis_sag\">";
 }
 ################################################################################################################
+/**
+ * Saves the voucher form "Ret fase & kategori i bilag": description, phase, category and the forms (tjekskema) the
+ * voucher is attached to. The ids are used as numbers and the texts are escaped for SQL.
+ *
+ * @param int $bilagId The voucher's id (bilag.id).
+ * @param array<string, mixed> $post The posted form fields: beskrivelse, bilag_fase, ny_kategori, kategori,
+ *                                   tjekskema (the forms' ids) and skemavalg ('on'/'off' per form, same index).
+ * @return void
+ */
+function retBilagGem($bilagId, array $post) {
+	$bilagId = (int) $bilagId;
+	$beskrivelse = db_escape_string((string) ifset($post, 'beskrivelse', ''));
+	$fase = db_escape_string((string) ifset($post, 'bilag_fase', ''));
+	$kategori = trim((string) ifset($post, 'ny_kategori', ''));
+	if (!$kategori) $kategori = (string) ifset($post, 'kategori', '');
+	$kategori = db_escape_string($kategori);
+	$skemavalg = ifset($post, 'skemavalg', array()); // array fra checkbox
+	$tjekskema = ifset($post, 'tjekskema', array()); // array med tjekskema id fra hidden field efter checkbox
+	if (is_array($tjekskema) && is_array($skemavalg)) {
+		for ($x = 0; $x < count($tjekskema); $x++) {
+			$skemaId = (int) ifset($tjekskema, $x, 0);
+			$r = db_fetch_array(db_select("select * from bilag_tjekskema where bilag_id = '$bilagId' and tjekskema_id = '$skemaId'",__FILE__ . " linje " . __LINE__));
+			$chk_id = (int) ifset($r, 'id', 0);
+			$chk_tjekskema_id = ifset($r, 'tjekskema_id');
+			if (ifset($skemavalg, $x) == 'on') {
+				if (!$chk_tjekskema_id) {
+					db_modify("INSERT INTO bilag_tjekskema (tjekskema_id,bilag_id) VALUES ('$skemaId','$bilagId')",__FILE__ . " linje " . __LINE__);
+				}
+			} elseif (ifset($skemavalg, $x) == 'off') {
+				if ($chk_tjekskema_id) {
+					db_modify("delete from bilag_tjekskema where id = '$chk_id'",__FILE__ . " linje " . __LINE__);
+				}
+			}
+		}
+	}
+	db_modify("update bilag set beskrivelse='$beskrivelse',bilag_fase='$fase',kategori='$kategori' where id = '$bilagId'",__FILE__ . " linje " . __LINE__);
+}
 function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse){
 global $charset;
 global $sprog_id;
@@ -288,15 +292,15 @@ print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\"><h3>".findtekst('14
 print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
 print "<input type=\"hidden\" name=\"MAX_FILE_SIZE\" value=\"100000000\">\n";
-print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"$kilde\">\n";
-print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
-print "<input type=\"hidden\" name=\"bilag\" value=\"$bilag\">\n";
-print "<input type=\"hidden\" name=\"fokus\" value=\"$fokus\">\n";
-print "<input type=\"hidden\" name=\"fase\" value=\"$fase\">\n";
+print "<input type=\"hidden\" name=\"kilde_id\" value=\"".(int) $kilde_id."\">\n";
+print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"bilag_id\" value=\"".(int) $bilag_id."\">\n";
+print "<input type=\"hidden\" name=\"bilag\" value=\"".htmlspecialchars((string) $bilag, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"fokus\" value=\"".htmlspecialchars((string) $fokus, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"fase\" value=\"".htmlspecialchars((string) $fase, ENT_QUOTES)."\">\n";
 
 print "</td></tr>\n";
-print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"$beskrivelse\"></td></tr>\n";
+print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars((string) $beskrivelse, ENT_QUOTES)."\"></td></tr>\n";
 print "<tr><td>".findtekst('2836|Fase', $sprog_id)."</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
 for($y=0;$y<=count($tjek_id);$y++) {
 		if ($bilag_status==$tjek_punkt[$y]) print "<option value=\"$tjek_punkt[$y]\">$tjek_punkt[$y]</option>";
@@ -389,47 +393,13 @@ function upload_til_ftp($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn){
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=$tmp\">";
 }
 */
-function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn){
-
-	global $charset;
-	global $db;
-	global $bruger_id;
-	global $exec_path;
-	
-	if (!isset($exec_path)) $exec_path="/usr/bin";
-
-	$ftpfilnavn="bilag_".$bilag_id;
-	$r=db_fetch_array(db_select("select * from grupper where art='FTP'",__FILE__ . " linje " . __LINE__));
-	$box1=$r['box1'];
-	$box2=$r['box2'];
-	$box3=$r['box3'];
-	if ($kilde=="kassekladde") {
-		$mappe=$r['box4'];
-		$undermappe="kladde_$kilde_id";
-		$ftpfilnavn="bilag_".$bilag_id;
-	} else {
-		$mappe=$r['box5'];
-		$undermappe="debitor_$kilde_id";
-		$ftpfilnavn="doc_".$bilag_id;
-	}
-	
-	$fp=fopen("../temp/$db/ftpscript.$bruger_id","w");
-	if ($fp) {
-		fwrite ($fp, "cd $mappe\ncd $undermappe\nget $ftpfilnavn\nbye\n");
-	}
-	fclose($fp);
-	$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":".$box3."@".$box1." < ftpscript.$bruger_id > ftplog\nmv \"$ftpfilnavn\" \"$filnavn\"\n";
-	system ($kommando);
-	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=$filnavn&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>";
-}
-
 function ret_bilag() {
 	global $charset;
 	global $sprog_id;
 	
-	$bilag_id=if_isset($_GET['bilag_id']);
-	$kilde=if_isset($_GET['kilde']);
-	$kilde_id=if_isset($_GET['kilde_id']);
+	$bilag_id=(int) ifset($_GET, 'bilag_id', 0);
+	$kilde=ifset($_GET, 'kilde');
+	$kilde_id=(int) ifset($_GET, 'kilde_id', 0);
 	
 // Query til kategori
 	if ($kilde=='sager') {
@@ -499,7 +469,7 @@ print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\">".findtekst('3151|R
 print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
 print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"$kilde\">\n";
+print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES)."\">\n";
 print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
 
 print "</td></tr>\n";

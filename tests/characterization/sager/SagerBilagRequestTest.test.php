@@ -41,8 +41,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	/** @var array{sag:int, sagsnr:string, bilag:int, mappe:int, ansatmappe:int, ansat:int, gruppe:int} */
 	private static array $ids;
 
-	/** The tenant user's rights as the tenant was created with them. */
+	/** The tenant user's rights and role as the tenant was created with them. */
 	private static string $rettigheder;
+	private static ?string $roleId;
 
 	public static function setUpBeforeClass(): void
 	{
@@ -86,7 +87,18 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		}
 		// The pages add their own rows with the column default, so the sequences must be past the rows above.
 		CharacterizationEnv::resyncSequences(self::$tenant);
+		// The seeded session row says revisor = false, which PHP reads as the string 'f', a true value: online.php would
+		// then treat every request as an auditor's. A normal login leaves the column empty, so this session does too.
+		$master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+		try {
+			CharacterizationEnv::rows($master, 'UPDATE online SET revisor = NULL WHERE session_id = $1 AND db = $2',
+				[CharacterizationEnv::sessionId(), CharacterizationEnv::testDb()]);
+		} finally {
+			pg_close($master);
+		}
 		self::$rettigheder = (string)self::one("SELECT rettigheder FROM brugere WHERE brugernavn = 'chartest'")['rettigheder'];
+		$hasRole = self::one("SELECT 1 AS x FROM information_schema.columns WHERE table_name = 'brugere' AND column_name = 'role_id'");
+		self::$roleId = $hasRole ? self::one("SELECT role_id FROM brugere WHERE brugernavn = 'chartest'")['role_id'] : null;
 
 		self::$ids = [
 			'sag' => $sag, 'sagsnr' => (string)(7000 + $sag), 'bilag' => $bilag, 'mappe' => $mappe,
@@ -210,6 +222,21 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		return $list;
 	}
 
+	/** @return list<string> every path below a folder in the repository, relative to it */
+	private static function tree(string $relative): array
+	{
+		$path = CharacterizationEnv::repoRoot() . '/' . $relative;
+		if (!is_dir($path)) {
+			return [];
+		}
+		$list = [];
+		foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $entry) {
+			$list[] = substr($entry->getPathname(), strlen($path) + 1);
+		}
+		sort($list);
+		return $list;
+	}
+
 	/** The folder an upload on the page goes to, below the tenant's folder (the employee folder adds the employee). */
 	private static function uploadParent(string $page, string $root): string
 	{
@@ -232,7 +259,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$out = $this->request($page, ['kilde' => 'sager', 'kilde_id' => $id, $idField => $id, 'filnavn' => 'faktura.pdf']);
 
 		$this->assertSame([], $out['programs'], 'no program is started for a file name in the address');
-		$this->assertSame([], self::entries("temp/$db"), 'and nothing is written in temp/<db>');
+		// The database layer keeps its own query logs there (.ht_*.log); nothing else may be written.
+		$written = array_values(array_filter(self::entries("temp/$db"), static fn(string $name): bool => !preg_match('/^\.ht_\w+\.log$/', $name)));
+		$this->assertSame([], $written, 'and nothing is written in temp/<db>');
 		$this->assertSame(200, $out['status']);
 	}
 
@@ -254,7 +283,8 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			@unlink($tmp);
 		}
 
-		$this->assertSame([(string)$id], self::entries(self::uploadParent($page, $root)), 'the upload folder is the id as a number');
+		$this->assertSame([(string)$id], self::entries(self::uploadParent($page, $root)),
+			'the upload folder is the id as a number; found: ' . json_encode(self::tree("$root/" . CharacterizationEnv::testDb())));
 		$row = self::one("SELECT assign_id FROM $table WHERE beskrivelse = 'Upload med tekst i id' ORDER BY id DESC LIMIT 1");
 		$this->assertNotNull($row, 'the voucher row is written');
 		$this->assertSame((string)$id, (string)$row['assign_id']);
@@ -361,6 +391,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$query = ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id];
 		self::rows("INSERT INTO settings (var_grp, var_name, var_value, var_description) VALUES ('permissions', 'enforce', 'deny', 'test')");
 		self::rows("UPDATE brugere SET rettigheder = '00000000000000000000' WHERE brugernavn = 'chartest'");
+		if (self::$roleId !== null) {
+			self::rows("UPDATE brugere SET role_id = NULL WHERE brugernavn = 'chartest'");
+		}
 		try {
 			$out = $this->request($page, $query);
 			$this->assertSame(403, $out['status'], 'a user without Sager rights is refused');
@@ -374,6 +407,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			}
 		} finally {
 			self::rows("UPDATE brugere SET rettigheder = $1 WHERE brugernavn = 'chartest'", [self::$rettigheder]);
+			if (self::$roleId !== null) {
+				self::rows("UPDATE brugere SET role_id = $1 WHERE brugernavn = 'chartest'", [self::$roleId]);
+			}
 		}
 	}
 
