@@ -104,6 +104,7 @@ namespace {
 	 *
 	 * History:
 	 * 20261204 CL/MMR Created (SST-1080).
+	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -668,6 +669,37 @@ namespace {
 			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', 'link.pdf'));
 			$this->assertSame('', bilagFileInFolder('../documents/' . self::DB . '/pulje', '../../../outside/keep.txt'));
 			$this->assertSame('', bilagFileInFolder('../documents/mangler/pulje', 'a.pdf'));
+		}
+
+		/** @return array<string, array{array<string, string>, string[]}> */
+		public static function formAndAddressDiffer(): array
+		{
+			return array(
+				'Slet: the form names a.pdf, the address b.pdf' => array(array('unlink' => 'Slet', 'puljefil' => 'a.pdf'), array('b.desc', 'b.pdf')),
+				'Ret filnavn: the form names a.pdf, the address b.pdf' => array(array('rename' => 'Ret filnavn', 'puljefil' => 'a.pdf', 'newFileName' => 'c'), array('a.desc', 'b.desc', 'b.pdf', 'c.pdf')),
+				'Slet without a posted name' => array(array('unlink' => 'Slet'), array('a.desc', 'a.pdf', 'b.desc', 'b.pdf')),
+				'Ret filnavn without a posted name' => array(array('rename' => 'Ret filnavn', 'newFileName' => 'c'), array('a.desc', 'a.pdf', 'b.desc', 'b.pdf')),
+			);
+		}
+
+		/**
+		 * Slet and Ret filnavn change only the file the form posts; the address only chooses the file that is shown.
+		 *
+		 * @param array<string, string> $post
+		 * @param string[] $expected The pool afterwards.
+		 */
+		#[DataProvider('formAndAddressDiffer')]
+		public function testWriteActionsUseOnlyThePostedName(array $post, array $expected): void
+		{
+			file_put_contents($this->pool('a.pdf'), '%PDF-1.4 a');
+			file_put_contents($this->pool('a.desc'), "bilag: 1\n");
+			file_put_contents($this->pool('b.pdf'), '%PDF-1.4 b');
+			file_put_contents($this->pool('b.desc'), "bilag: 2\n");
+			$_POST = $post + array('csrf_token' => 'synthetic-token');
+			$this->browse('b.pdf');
+			$this->assertSame($expected, array_values(array_diff(scandir($this->pool()), array('.', '..'))));
+			$this->assertSame('%PDF-1.4 b', file_get_contents($this->pool('b.pdf')));
+			$this->assertSame("bilag: 2\n", file_get_contents($this->pool('b.desc')));
 		}
 
 		/** « invoice.pdf» and «invoice.pdf» are two files: choosing the first never reaches the second or its .desc. */

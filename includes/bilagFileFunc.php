@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/bilagFileFunc.php --- ver 5.1.1 --- 2026-12-04 ---
+// --- includes/bilagFileFunc.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //                 bilagPostedFields() reads the page's posted pool and voucher fields in one place.
 //                 bilagFileInFolder() never takes a link, so Slet and the other steps act on the named entry only.
 //                 bilagFileName() keeps the name byte for byte (no trim), so a name with a leading or trailing space never reaches another file.
+// 20261207 CL/MMR SST-1080 bilagPostedFields() documents its result as an array shape.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -103,13 +104,26 @@ function bilagCsrfToken() {
 /**
  * The posted pool and voucher fields of a request to includes/bilag.php, read in one place for the page's actions.
  *
- * puljefil is kept as posted (an array stays an array), so an absent name ('') and a refused one can be told apart;
- * the text fields are strings ('' when absent or not a scalar); unlink, rename and indsaet are flags.
  * Needs includes/std_func.php (ifset()).
  *
  * @param array<string, mixed> $post The posted values.
- * @return array<string, mixed> puljefil, newFileName, bilag, dato, beskrivelse, debet, kredit, fakturanr, sum, sag, afd,
- *                              projekt, unlink, rename, indsaet.
+ * @return array{
+ *   puljefil: mixed,      The pool file name as posted ('' when absent; an array stays an array), so an absent name and a refused one can be told apart.
+ *   newFileName: string,  The new name typed for Ret filnavn ('' when absent or not a scalar).
+ *   bilag: string,        Voucher number ('' when absent or not a scalar).
+ *   dato: string,         Date as typed.
+ *   beskrivelse: string,  Text.
+ *   debet: string,        Debit account as typed.
+ *   kredit: string,       Credit account as typed.
+ *   fakturanr: string,    Invoice number.
+ *   sum: string,          Amount as typed.
+ *   sag: string,          Case.
+ *   afd: string,          Department.
+ *   projekt: string,      Project.
+ *   unlink: bool,         Slet was clicked.
+ *   rename: bool,         Ret filnavn was clicked.
+ *   indsaet: bool,        The old upload_bilag button value 'inds&aelig;t' was posted.
+ * }
  */
 function bilagPostedFields(array $post) {
 	$posted = array('puljefil' => ifset($post, 'puljefil', ''));

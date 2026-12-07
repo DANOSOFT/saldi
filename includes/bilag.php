@@ -1,5 +1,5 @@
 <?php
-// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-04 ---
+// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,6 +46,7 @@
 //                 The posted pool and voucher fields are read once at the top ($posted) and passed to upload_bilag() and gennemse(); upload_bilag()'s journal update casts or escapes every value.
 //                 A new journal line from the pool gets intval() of the voucher number, so an empty or missing one is 0 as before.
 //                 The remaining if_isset() key lookups in gennemse() ($r['faktura']) and in the request block ($_GET/$_POST) use ifset().
+// 20261207 CL/MMR SST-1080 Slet and Ret filnavn act only on the file the form posts (puljefil); the address only picks the file that is shown.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -469,18 +470,21 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 	$newFileName = $posted['newFileName'];
 	if (!isset($exec_path)) $exec_path = "/usr/bin";
 
-	// The pool file is named by its bare name (from the address, else the form) and must be a file in this
-	// regnskab's pool; anything else counts as no choice, so the first file is shown.
+	// The shown pool file is named by its bare name (from the address, else the form) and must be a file in this
+	// regnskab's pool; anything else counts as no choice, so the first file is shown. Slet and Ret filnavn change only
+	// the file the form names (puljefil), and only when that is a file in the pool; otherwise they change nothing.
 	$poolDir = "../".$nfs_mappe."/".$db."/pulje";
 	$puljefil = bilagFileName($puljefil);
 	if ($puljefil === '') $puljefil = bilagFileName($posted['puljefil']);
 	if ($puljefil !== '' && bilagFileInFolder($poolDir, $puljefil) === '') $puljefil = '';
+	$target = bilagFileName($posted['puljefil']);
+	if ($target !== '' && bilagFileInFolder($poolDir, $target) === '') $target = '';
 
-	if ($rename && $puljefil && $newFileName && $newFileName != $puljefil) {
-		$puljefil = bilagPoolRename($poolDir, $puljefil, $newFileName);
+	if ($rename && $target !== '' && $newFileName && $newFileName != $target) {
+		$puljefil = bilagPoolRename($poolDir, $target, $newFileName);
 	}
 	if ($unlink) {
-		bilagPoolDelete($poolDir, $puljefil);
+		if ($target !== '') bilagPoolDelete($poolDir, $target);
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/bilag.php?bilag=$bilag&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde&fokus=$fokus&funktion=gennemse\">";
 		exit;
 	}
