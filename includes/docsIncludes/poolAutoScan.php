@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/poolAutoScan.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/docsIncludes/poolAutoScan.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,7 @@
 //                A reading cut short by Bilagsmatch's 20 seconds does not count as a try, and "Aflæs nu" takes the documents tried fewest times first.
 //                A reading whose amount can't be saved stores no snapshot, so the document stays unread (a document from before the update stays in "Aflæs nu").
 //                The date read is taken through poolParseDate(), the same allow-list as the folder sync and the row editor.
+// 20261202 CL/LH poolAutoScanReady() requires norm_amount and manually_edited as well as scan_queued: the scan writes both.
 
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
@@ -64,7 +65,9 @@ if (!function_exists('poolAutoScanReady')) {
 			return $ready;
 		}
 		$schema = ($db_type == 'mysql' || $db_type == 'mysqli') ? " AND table_schema = DATABASE()" : " AND table_schema = current_schema()";
-		$ready = (bool)db_fetch_array(db_select("SELECT column_name FROM information_schema.columns WHERE table_name = 'pool_files' AND column_name = 'scan_queued'$schema", __FILE__ . " linje " . __LINE__));
+		$q = db_select("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_name = 'pool_files' AND column_name IN ('scan_queued', 'norm_amount', 'manually_edited')$schema", __FILE__ . " linje " . __LINE__);
+		$r = db_fetch_array($q);
+		$ready = (int)(array_change_key_case($r ?: array(), CASE_LOWER)['n'] ?? 0) === 3;
 		return $ready;
 	}
 }

@@ -165,11 +165,24 @@
 //                The rest of that return, and a return without a reference, gets a batch of its own at the line's cost.
 // 20261106 CDX/NTR Use the shared file writer for momslog.log to apply shared runtime permissions.
 // 20261117 CDX/NTR Filter stored order-text lookup HTML, preserving only attribute-free bold and italic formatting.
+// 20261112 CL/SS MB-49 bogfor_nu(): a POS sale with a card payment that posts nothing is refused instead of set to status 4.
+//                A card name without a card account on a 0-kr sale (cash withdrawal) wrote no rows, so the cash count couldn't see the sale.
+// 20261116 CL/SS MB-49 bogfor_nu(): the nothing-posted check counts the rows this posting wrote on the till.
+//                Day-end posting writes several sales' rows with ordre_id 0, and it is no longer refused.
+// 20261117 CL/SS MB-49 bogfor_nu(): the nothing-posted check counts the rows this call inserted, not rows read back from transaktioner.
+//                Rows another checkout commits on the same till meanwhile can no longer hide a sale that posted nothing.
+// 20261118 CL/SS MB-49 pos_lines_amount(): an order's lines as absolute amounts after discount, for afslut()'s card-0 refusal.
+// 20261118 CL/SS MB-49 bogfor_nu(): a card payment on a 0-kr sale with no card account is refused per sale, before the day-end batch adds them up.
+//                Another sale's rows in the same batch no longer hide it.
+// 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
+// 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
+// 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
 // 20261124 CL/LH MB-177 ansatopslag() sends the contact name URL-encoded, so a name with & or ' arrives whole.
 //                It sorts only by its four headings (the link's sort went into ORDER BY as it came) and reads the order id and konto_id as integers.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
+require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
 
 /**
  * Check whether a delivery date invalidly precedes its order date.
@@ -2511,6 +2524,16 @@ function forkontrolPosteringsbalance($id, $headerTotal, $valuta, $valutakurs)
 		return NULL;
 	return $diff;
 }
+/**
+ * The order's lines added up as absolute amounts after discount, worked out as bogfor_nu() does.
+ * 0 means no line carries an amount; an exchange of +100 and -100 gives 200.
+ */
+function pos_lines_amount(int $ordreId): float {
+	$qtxt = "select coalesce(sum(abs(case when rabatart = 'amount' then antal * (pris - coalesce(rabat, 0)) ";
+	$qtxt .= "else antal * pris * (100 - coalesce(rabat, 0)) / 100 end)), 0) as lines from ordrelinjer where ordre_id = '$ordreId'";
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	return (float)($r['lines'] ?? 0);
+}
 ######################################################################################################################################
 /**
  * Posts one or more orders' lines to the ledger (transaktioner/kontoplan), validating VAT/account
@@ -2532,8 +2555,9 @@ function bogfor_nu($id, $kilde) {
 	global $valutakurs;
 	global $difkto;
 	global $title;
+	global $sprog_id;
 
-	$korttyper = $kortkonti = $vatAccount = array();
+	$korttyper = $kortkonti = $vatAccount = $cardPosted = $zeroTotalPayments = array();
 	// 20260312 next 2 lines
 	if (!$valuta)    $valuta      = $baseCurrency;
 	if (!$valutakurs) $valutakurs = 100;
@@ -2668,17 +2692,26 @@ function bogfor_nu($id, $kilde) {
 			// -----
 			$qtxt = "select * from pos_betalinger where ordre_id='$ordre_id' order by betalingstype";
 			$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+			$orderPaid = array();
 			while ($r2 = db_fetch_array($q2)) {
 				if (in_array($r2['betalingstype'], $betaling)) {
 					for ($c = 0; $c < count($betaling); $c++) {
 						if ($betaling[$c] == $r2['betalingstype']) {
 							$modtaget[$c] += $r2['amount'];
+							$b = $c;
 						}
 					}
 				} else {
 					$bnr++;
 					$betaling[$bnr] = $r2['betalingstype'];
 					$modtaget[$bnr] = $r2['amount'];
+					$b = $bnr;
+				}
+				$orderPaid[$b] = ($orderPaid[$b] ?? 0) + (float)$r2['amount'];
+			}
+			if (!afrund((float)$r['sum'] + (float)$r['moms'], 2)) {
+				foreach ($orderPaid as $b => $paid) {
+					$zeroTotalPayments[] = array($b, $paid);
 				}
 			}
 			$kasse = (int)$r['felt_5'];
@@ -2805,6 +2838,7 @@ function bogfor_nu($id, $kilde) {
 		print "<BODY onLoad=\"javascript:alert('$tekst')\">";
 		return ($tekst);
 	}
+	$postedRows = 0;
 	$hmlog = fopen("../temp/$db/hmlog.log", "a");
 	if (is_numeric($id))
 		$id *= 1;
@@ -2949,6 +2983,7 @@ function bogfor_nu($id, $kilde) {
 			for ($b = 0; $b < count($betaling); $b++) {
 				$cardVat = $cardVatPercent = $cardVatAccount = 0;
 				if (strtolower($betaling[$b]) == strtolower($korttyper[$x])) { #20170816
+					$cardPosted[$b] = true;
 					$kontonr = $kortkonti[$x]; #20150507
 					$qtxt = "select moms from kontoplan where kontonr='$kontonr' and regnskabsaar = '$regnaar'";
 					if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
@@ -2977,6 +3012,7 @@ function bogfor_nu($id, $kilde) {
 						$qtxt .= "'$projekt[0]','$ansat','$reportNumber','$kasse','$cardVat',";
 						(is_numeric($id)) ? $qtxt .= "'$fakturanr','$id')" : $qtxt .= "'0','0')";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+						$postedRows++;
 						$qtxt = "update kontoplan set saldo=saldo+'$debet' where kontonr='$kontonr' and regnskabsaar='$regnaar'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
@@ -2987,6 +3023,7 @@ function bogfor_nu($id, $kilde) {
 						$qtxt .= "'$projekt[0]','$ansat','$reportNumber','$kasse','0',";
 						(is_numeric($id)) ? $qtxt .= "'$fakturanr','$id')" : $qtxt .= "'0','0')";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+						$postedRows++;
 						$qtxt = "update kontoplan set saldo=saldo+'$cardVat' where kontonr='$cardVatAccount' and regnskabsaar='$regnaar'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					}
@@ -3022,6 +3059,7 @@ function bogfor_nu($id, $kilde) {
 		fwrite($hmlog, __LINE__ . "  $qtxt\n");
 		fclose($hmlog);
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		$postedRows++;
 		$tmp = $debet - $kredit;
 		$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$kontonr' and regnskabsaar='$regnaar'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -3159,6 +3197,7 @@ function bogfor_nu($id, $kilde) {
 						$qtxt .= "'$logtime','$projekt[$p]','$ansat','0','$kasse',$vat)";
 					}
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+					$postedRows++;
 					$tmp = $debet - $kredit;
 					$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$bogf_konto[$y]' and regnskabsaar='$regnaar'";
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -3210,6 +3249,7 @@ function bogfor_nu($id, $kilde) {
 						if ($vat_account[$y] == '1')
 							exit;
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+						$postedRows++;
 						$tmp = $debet - $kredit;
 						$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$vat_account[$y]' and regnskabsaar='$regnaar'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -3286,6 +3326,7 @@ function bogfor_nu($id, $kilde) {
 					$qtxt.="('0', '$transdate', '$beskrivelse', '$vatAccount[$v]', '0', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '0','$kasse')";
 				}
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+				$postedRows++;
 				$tmp=$debet-$kredit;
 				$qtxt="update kontoplan set saldo=saldo+'$tmp' where kontonr='$vatAccount[$v]' and regnskabsaar='$regnaar'";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -3321,6 +3362,7 @@ function bogfor_nu($id, $kilde) {
 										$qtxt="insert into transaktioner (bilag, transdate, beskrivelse, kontonr, faktura, debet, kredit, kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '0', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '0','$kasse')";
 									}
 									db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+									$postedRows++;
 									$tmp=$debet-$kredit;
 									$qtxt="update kontoplan set saldo=saldo+'$tmp' where kontonr='$box1' and regnskabsaar='$regnaar'";
 									db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -3330,6 +3372,32 @@ function bogfor_nu($id, $kilde) {
 				 
 						}
 				*/
+	if ($art == 'PO') {
+		foreach ($zeroTotalPayments as list($b, $paid)) {
+			if (afrund($paid, 2) && empty($cardPosted[$b]) && pos_payment_is_card($betaling[$b])) {
+				$txt = findtekst('pos.posting.card_account_missing|Betalingen med %s kan ikke bogføres, da %s ikke har en konto under kortbetalinger. Salget er ikke afsluttet.', $sprog_id);
+				return sprintf($txt, $betaling[$b], $betaling[$b]);
+			}
+		}
+		$cardTotal = 0;
+		$unpostedCard = '';
+		for ($b = 0; $b < count($betaling); $b++) {
+			if (!pos_payment_is_card($betaling[$b])) {
+				continue;
+			}
+			$cardTotal += abs((float)$modtaget[$b]);
+			if (afrund($modtaget[$b], 2) && empty($cardPosted[$b]) && !$unpostedCard) {
+				$unpostedCard = $betaling[$b];
+			}
+		}
+		if (afrund($cardTotal, 2) && !$postedRows) {
+			if ($unpostedCard) {
+				$txt = findtekst('pos.posting.card_account_missing|Betalingen med %s kan ikke bogføres, da %s ikke har en konto under kortbetalinger. Salget er ikke afsluttet.', $sprog_id);
+				return sprintf($txt, $unpostedCard, $unpostedCard);
+			}
+			return findtekst('pos.posting.nothing_posted|Salget kunne ikke bogføres, da der ikke blev dannet nogen posteringer. Salget er ikke afsluttet.', $sprog_id);
+		}
+	}
 	if (is_numeric($id)) {
 		$tmp = "id = '" . $id . "'";
 	} else {
@@ -4087,7 +4155,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$x++;
 	}
 
-	$qtxt = "SELECT id, vare_id, variant_type FROM variant_varer WHERE upper(variant_stregkode) = '$varenr_up'";
+	$qtxt = "SELECT id, vare_id, variant_type, variant_salgspris FROM variant_varer WHERE upper(variant_stregkode) = '$varenr_up'";
 	if (strlen($varenr) == 12 && is_numeric($varenr)) {
 		$qtxt .= " or variant_stregkode='0$varenr'";
 	}
@@ -4096,6 +4164,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$vare_id = $r['vare_id'];
 		$variant_id = $r['id'];
 		$variant_type = $r['variant_type'];
+		$variantPrice = (float) $r['variant_salgspris'];
 		$variant_type_array = explode(chr(9), $variant_type);
 		$variant_descriptions = array();
 
@@ -4119,6 +4188,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	} else {
 		$variant_id = 0;
 		$variant_type = $variantText = NULL;
+		$variantPrice = 0.0;
 	}
 
 	$qtxt = NULL;
@@ -4178,6 +4248,12 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		$m_antal = trim($m_antal);
 		if (!is_numeric($m_antal))
 			$m_antal = 0;
+		// SST-959 A variant's own price, as the quick search shows it, takes the item's place. 0 is no price:
+		// the webshop sync creates variants with variant_salgspris 0 when the shop sends none. Not on an item
+		// with a quantity discount: m_rabat() only discounts lines at the item's price, so the line would lose it.
+		if ($variant_id && $variantPrice > 0 && !$m_antal) {
+			$productPrice = $variantPrice;
+		}
 		if (!$varegruppe) {
 			return ("Varenr $varenr er ikke tilknyttet en varegruppe!");
 		}

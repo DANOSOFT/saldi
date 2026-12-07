@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/structure/poolScanSchema.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- includes/structure/poolScanSchema.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,10 +30,11 @@
 //                The default is checked on its own, so a login that stopped after adding the column is completed by the next; MySQL/MariaDB logins are serialised with GET_LOCK().
 //                The column check reads information_schema case-insensitively, since MySQL 8 answers in capitals.
 // 20261201 CDX/NTR Move this schema helper to includes/structure.
+// 20261202 CL/LH Also adds pool_files.norm_amount and manually_edited when missing (companies made by opretfunc.php or at 5.1): the folder check and the scan write both.
 
 if (!function_exists('pool_scan_schema')) {
 	/**
-	 * Adds the four columns the automatic AI scan keeps on pool_files, each only when it is missing.
+	 * Adds the four columns the automatic AI scan keeps on pool_files, and norm_amount and manually_edited it writes, each only when it is missing.
 	 * scan_queued (1 = read this document automatically), scan_attempts, scan_after (no new try before) and scan_lease (being read until).
 	 * Does nothing while the account has no pool_files table: poolUploadEnsureSchema() creates it on the first upload, and the next login adds these.
 	 *
@@ -76,7 +77,7 @@ if (!function_exists('pool_scan_schema_columns')) {
 	function pool_scan_schema_columns($mysql, $schema) {
 		$present = array();
 		// MySQL 8 returns information_schema's labels in capitals (COLUMN_NAME): the keys and names are compared in lower case
-		$q = db_select("SELECT column_name AS col, column_default AS def FROM information_schema.columns WHERE table_name = 'pool_files' AND column_name IN ('scan_queued', 'scan_attempts', 'scan_after', 'scan_lease')$schema", __FILE__ . " linje " . __LINE__);
+		$q = db_select("SELECT column_name AS col, column_default AS def FROM information_schema.columns WHERE table_name = 'pool_files' AND column_name IN ('scan_queued', 'scan_attempts', 'scan_after', 'scan_lease', 'norm_amount', 'manually_edited')$schema", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$r = array_change_key_case($r, CASE_LOWER);
 			$present[strtolower((string)$r['col'])] = trim((string)($r['def'] ?? ''), " '()");
@@ -84,6 +85,12 @@ if (!function_exists('pool_scan_schema_columns')) {
 		$time = $mysql ? 'datetime NULL' : 'timestamp NULL';
 		// PostgreSQL: a second login at the same moment makes the ALTER a no-op instead of an error
 		$add = $mysql ? 'ADD COLUMN' : 'ADD COLUMN IF NOT EXISTS';
+		if (!isset($present['norm_amount'])) {
+			db_modify("ALTER TABLE pool_files $add norm_amount numeric(15,3)", __FILE__ . " linje " . __LINE__);
+		}
+		if (!isset($present['manually_edited'])) {
+			db_modify("ALTER TABLE pool_files $add manually_edited " . ($mysql ? 'tinyint(1)' : 'boolean') . " NOT NULL DEFAULT false", __FILE__ . " linje " . __LINE__);
+		}
 		if (!isset($present['scan_attempts'])) {
 			db_modify("ALTER TABLE pool_files $add scan_attempts smallint NOT NULL DEFAULT 0", __FILE__ . " linje " . __LINE__);
 		}

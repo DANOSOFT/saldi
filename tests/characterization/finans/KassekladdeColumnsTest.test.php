@@ -2,6 +2,7 @@
 // 20261127 CDX/NTR Check actual journal cell rendering against its header across row types.
 // 20261127 CDX/NTR Load the real null-safe lookup helpers in rendering regressions.
 // 20261127 CDX/NTR Exercise the proposed row without stored VAT codes and fail on rendering warnings.
+// 20261130 CL/LH Load kkPrintText() too: the journal rows print their Bilagstekst through it.
 
 declare(strict_types=1);
 
@@ -30,6 +31,11 @@ final class KassekladdeColumnsTest extends TestCase
         $path = __DIR__ . '/../../../finans/kassekladde_includes/columnLayout.php';
         if (is_file($path)) {
             eval('namespace ' . __NAMESPACE__ . ';' . substr(file_get_contents($path), 5));
+        }
+        // The journal rows print their Bilagstekst through kkPrintText()
+        $printText = __DIR__ . '/../../../finans/kassekladde_includes/printText.php';
+        if (is_file($printText)) {
+            eval('namespace ' . __NAMESPACE__ . ';' . substr(file_get_contents($printText), 5));
         }
     }
 

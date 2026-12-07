@@ -15,6 +15,7 @@
 //
 // History:
 // 20261130 CL/LH Created.
+// 20261202 CL/LH A company without norm_amount and manually_edited opens and reads; the scan waits while one is missing.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -438,6 +439,36 @@ final class PoolAutoScanTest extends CharacterizationTestCase
 
         $this->assertTrue($extract['answer']['alreadyRead'] ?? false, $extract['stdout']);
         $this->assertCount(1, $this->serviceCalls(), 'not read a second time');
+    }
+
+    public function test_a_company_without_norm_amount_and_manually_edited_still_opens_and_reads(): void
+    {
+        // opretfunc.php makes pool_files without norm_amount and manually_edited, and a company made at 5.1 never ran opdat_5.0.php:
+        // the folder check's INSERT and the scan use both, so opening the kassekladde adds them first
+        self::rows('ALTER TABLE pool_files DROP COLUMN norm_amount, DROP COLUMN manually_edited');
+        try {
+            $this->pdf('Ny-5-1.pdf');
+            $this->drive('sync', ['answers' => ['Ny-5-1' => self::invoice('640,00', '2026-11-19', 'N-2')]]);
+            $this->assertRead('Ny-5-1.pdf', '640,00', 640.0, '2026-11-19');
+            $have = array_column(self::rows("SELECT column_name FROM information_schema.columns WHERE table_name = 'pool_files'
+                AND table_schema = current_schema() AND column_name IN ('norm_amount', 'manually_edited') ORDER BY column_name"), 'column_name');
+            $this->assertSame(['manually_edited', 'norm_amount'], $have);
+        } finally {
+            self::rows('ALTER TABLE pool_files ADD COLUMN IF NOT EXISTS norm_amount NUMERIC(15,3), ADD COLUMN IF NOT EXISTS manually_edited BOOLEAN NOT NULL DEFAULT false');
+        }
+    }
+
+    public function test_the_scan_waits_while_norm_amount_or_manually_edited_is_missing(): void
+    {
+        // A company whose login added scan_queued before this fix but not the other two: the scan leaves it alone until its next login
+        self::rows('ALTER TABLE pool_files DROP COLUMN manually_edited');
+        try {
+            $this->pdf('Vent.pdf');
+            $this->drive('cron', ['db' => CharacterizationEnv::testDb(), 'answers' => ['Vent' => self::invoice('10,00', '2026-11-19', 'V-1')]]);
+            $this->assertCount(0, $this->serviceCalls(), 'not read without manually_edited');
+        } finally {
+            self::rows('ALTER TABLE pool_files ADD COLUMN IF NOT EXISTS manually_edited BOOLEAN NOT NULL DEFAULT false');
+        }
     }
 
     public function test_a_half_done_migration_is_completed(): void
