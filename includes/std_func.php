@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/std_func.php --- ver 5.1.1 --- 2026-11-14 ---
+// --- includes/std_func.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -143,6 +143,8 @@
 // 20261113 CL/ASR cvrnr_omr(): Bulgaria (bg) and Croatia (hr) are EU countries, so their customers and suppliers are on the EU sales list and book to the item group's EU accounts, not as export.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR send_email() sends the mail once (it went out twice) and prints nothing: its one caller, the two-factor step, shows its own message.
+// 20261207 CL/LH send_sms() no longer includes connect.php and online.php: it reads the master SMS key and counter through the master connection.
+//                With permission enforcement on 'deny', online.php's page gate refused the login's SMS step, which declares no permission.
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
@@ -3808,10 +3810,10 @@ if (!function_exists('send_sms')) {
 			throw new InvalidArgumentException("Invalid 'from' parameter. Must be numeric (max 15 chars) or alphanumeric (max 11 chars).");
 		}
 
-		# Access global db
-		include (get_relative().'includes/connect.php');
+		// The key is a master setting and the counter is in the master table regnskab: both are read through the master
+		// connection (the $global flag), so the ledger's connection stays as it is. includes/online.php is not included
+		// here: in this function it has none of the page's permission declarations, and the login page calls this.
 		$apikey = get_settings_value("apikey", "cpsms", NULL, NULL, NULL, true);
-		include (get_relative().'includes/online.php');
 
 		# Alert the user if it is unable to send if misconfigured
 		if ($apikey == NULL) {
@@ -3845,10 +3847,9 @@ if (!function_exists('send_sms')) {
 			// Extract the cost
 			if (isset($responseData['success'][0]['cost'])) {
 				$cost = $responseData['success'][0]['cost'];
-				$regnskab = $db;
+				$regnskab = db_escape_string((string) $GLOBALS['db']);
 
 				# Update the value for the client of how manu sms they send
-				include (get_relative().'includes/connect.php');
 				$r=db_fetch_array(db_select("select coalesce(sms, 0) as sms from regnskab where db='$regnskab'",__FILE__ . " linje " . __LINE__, true));
 				if ($r["sms"] == 0) {
 					echo "<script>alert('Dette er den første SMS der afsendes fra Saldi i dit regnskab. Bemærk venligst at såfremt du overstiger en grænse på 10 afstente sms'ser, vil du modregnes 0,89 kr. pr. sms på din næste faktura.');</script>";
@@ -3856,7 +3857,6 @@ if (!function_exists('send_sms')) {
 				$sms = $r["sms"] + $cost;
 
 				db_modify("update regnskab set sms = $sms where db='$regnskab'",__FILE__ . " linje " . __LINE__, true);
-				include (get_relative().'includes/online.php');
 				return true;
 			} else {
 				return false;

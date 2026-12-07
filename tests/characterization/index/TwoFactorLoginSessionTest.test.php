@@ -14,6 +14,7 @@
 // History:
 // 20261127 CL/LH Created for the two-factor session fix.
 // 20261204 CL/LH Merge of master into #1199: the two-factor step is the integration line's (includes/twoFactor.php), so a valid code is stored where it keeps it (settings 2fa/code) and the texts are its own.
+// 20261207 CL/LH The SMS step is not refused when the company has permission enforcement on deny (send_sms() ran online.php's page gate).
 //                The session assertions are unchanged.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
@@ -153,6 +154,27 @@ final class TwoFactorLoginSessionTest extends CharacterizationTestCase
 		$this->assertNull($this->onlineRow($jar), 'no session after the SMS step');
 		$this->assertSame([], $this->onlineRowsOf($user), 'no row for the user is left under any key');
 		$this->assertSessionRefused($jar);
+	}
+
+	public function testSmsStepIsNotRefusedWhenTheCompanyDeniesUnguardedPages(): void
+	{
+		// With permission enforcement on 'deny', a request whose page declares no permission is refused (403). The login
+		// page declares none, so the SMS step must not run the page gate: the send gets as far as the missing SMS key.
+		$user = $this->createUser(true, self::CODE . '|' . (time() - 10), false, '4512345678');
+		$jar = $this->newSession();
+		self::rows("INSERT INTO settings (var_grp, var_name, var_value, var_description) VALUES ('permissions', 'enforce', 'deny', 'test')");
+		try {
+			$login = self::http('POST', '/index/login.php', $this->loginFields($user), $jar);
+		} finally {
+			self::rows("DELETE FROM settings WHERE var_grp = 'permissions' AND var_name = 'enforce'");
+		}
+
+		$this->assertNotSame(403, $login['status'], 'the SMS step is not refused by the page gate');
+		$this->assertStringNotContainsString('Du har ikke adgang til denne funktion', $login['body']);
+		$this->assertStringContainsString('SMS network not setup', $login['body'], 'send_sms() read the master SMS key');
+		$this->assertStringContainsString(self::CODE_FORM, $login['body'], 'the code step is shown');
+		$this->assertNull($this->onlineRow($jar), 'no session after the SMS step');
+		$this->assertSame([], $this->onlineRowsOf($user), 'no row for the user is left under any key');
 	}
 
 	public function testTwoFactorUserWithoutPhoneOrEmailIsRefused(): void
