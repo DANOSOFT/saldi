@@ -13,6 +13,7 @@
 //   node tools/guardrails/check.mjs --pr-body body.md --pr-edits edits.json --base <sha> --head <sha>   # as CI does
 //   node tools/guardrails/check.mjs --station          # station, reviewer and proof for this change
 //   printf '%s\n' a.php b.php | node tools/guardrails/check.mjs --station --json --paths -
+//   ... | node tools/guardrails/check.mjs --pr-body - --base origin/master --head <sha>   # also the UI recording
 //
 // Exit code 1 when any check finds something. An exception for a single line is
 // described in lib/exceptions.mjs.
@@ -28,7 +29,8 @@
 // --pr-body judges the description. When the base exists it also builds the
 // change (--base, --head as above), so the description's door is held against
 // the paths the change touches; without a base, or with --text-only, only the
-// text is judged. --pr-edits names the description's edit history as CI reads it
+// text is judged. The description checks that read the change (pr-recording)
+// run when --base is given, --text-only or not. --pr-edits names the description's edit history as CI reads it
 // from GitHub (guardrails.yml); a door exception counts only when that history
 // shows a reviewer put it into the Merge Danger section, so without it no
 // exception counts, and only while the file is as it was at the commit it names.
@@ -56,8 +58,11 @@
 // 20261109 CL/LH A flag followed by another flag has no value; --flag=value. --station refuses a change it cannot build.
 // 20261109 CL/LH A file whose diff header git could not be read for is read whole, and check.mjs says so; a path with a
 //                quote, a backslash or a control character is printed quoted.
+// 20261118 CL/LH The description checks: pr-body, and pr-recording when --base names the change.
 // 20261119 CL/LH --pr-body, --pr-edits and --paths files are read from the caller's directory, not the repository root.
 // 20261119 CL/LH --station reads removed lines in their base file, as the door cross-check does.
+// 20261126 CDX/NTR Pass the check date to description checks for expiring reviewer waivers.
+// 20261129 CL/LH Merge master: --pr-body runs the description checks (pr-recording) on the change the door is held against.
 
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -108,6 +113,7 @@ class UsageError extends Error {}
 function parseArgs(argv) {
   const args = {
     base: "origin/master",
+    baseGiven: false,
     head: undefined,
     only: null,
     prBody: null,
@@ -136,7 +142,7 @@ function parseArgs(argv) {
       return argv[++i];
     };
     switch (flag) {
-      case "--base": args.base = value(); break;
+      case "--base": args.base = value(); args.baseGiven = true; break;
       case "--head": args.head = value(); break;
       case "--only": args.only = value().split(","); break;
       case "--pr-body": args.prBody = value(); break;
@@ -286,9 +292,11 @@ async function main() {
     for (const check of loaded) console.log(`${check.id.padEnd(15)} ${check.summary}`);
     process.exit(0);
   }
-  // pr-body judges the PR description instead of the change, so it only runs with --pr-body.
-  const CHECKS = loaded.filter((check) => check.id !== "pr-body");
+  // pr-body and pr-recording judge the PR description instead of the change (`description: true`), so they only run
+  // with --pr-body; pr-recording also reads the change, so it runs only when --base names it.
+  const CHECKS = loaded.filter((check) => check.id !== "pr-body" && !check.description);
   const prBody = loaded.find((check) => check.id === "pr-body");
+  const DESCRIPTION_CHECKS = loaded.filter((check) => check.description);
 
   process.chdir(git(["rev-parse", "--show-toplevel"]).trim());
   const today = process.env.GUARDRAILS_TODAY ?? new Date().toISOString().slice(0, 10);
@@ -304,29 +312,54 @@ async function main() {
         ctx.edits = { error: `--pr-edits ${args.prEdits} cannot be read (${error.code ?? error.message.split("\n")[0]})` };
       }
     }
+    // The change, for the door cross-check and for the description checks that read it. --text-only skips the door
+    // cross-check only: with --base the change is still read for the description checks (pr-recording).
+    let change = null;
     let skipped = null;
-    if (args.textOnly) console.log("door cross-check skipped: --text-only");
-    else if (!revExists(args.base)) skipped = `no base ${args.base}`;
+    if (args.textOnly && !args.baseGiven) {
+      // Only the text is judged.
+    } else if (!revExists(args.base)) skipped = `no base ${args.base}`;
     else if (args.head !== undefined && !revExists(args.head)) skipped = `no head ${args.head}`;
     else {
       try {
-        ctx = { ...buildChangeset({ base: args.base, head: args.head }), ...ctx };
+        change = buildChangeset({ base: args.base, head: args.head });
       } catch (error) {
         skipped = `no change between ${args.base} and ${args.head ?? "the working tree"} (${changeFailure(error)})`;
       }
     }
-    if (skipped) console.log(`door cross-check skipped: ${skipped}`);
+    if (args.textOnly) {
+      console.log("door cross-check skipped: --text-only");
+    } else {
+      if (change) ctx = { ...change, ...ctx };
+      if (skipped) console.log(`door cross-check skipped: ${skipped}`);
+    }
     const findings = prBody.run(body, ctx).map((finding) => ({ check: prBody.id, path: ".github/pull_request_template.md", ...finding }));
     for (const note of skipped || args.textOnly ? [] : [await phpNote(), unreadableNote(ctx)]) {
       if (note) console.log(`door cross-check: ${note}`);
     }
     // In CI a skipped cross-check is a broken job, not a pass: the job must give it the change.
-    if (skipped && process.env.GITHUB_ACTIONS === "true") {
+    if (skipped && !args.textOnly && process.env.GITHUB_ACTIONS === "true") {
       findings.push({
         check: prBody.id,
         path: ".github/workflows/guardrails.yml",
         message: `the door cross-check did not run (${skipped}); the description job checks out the PR's full history and passes --base and --head, or --text-only for a sync PR.`,
       });
+    }
+    // The description checks that read the change run when --base names it.
+    if (args.baseGiven) {
+      if (change) {
+        for (const check of DESCRIPTION_CHECKS) {
+          for (const finding of check.run(body, change.files, { today })) findings.push({ check: check.id, path: ".github/pull_request_template.md", ...finding });
+        }
+      } else {
+        // Skipped as the door cross-check is: said here, and in CI a finding, since the job must give it the change.
+        for (const check of DESCRIPTION_CHECKS) {
+          console.log(`${check.id} skipped: ${skipped}`);
+          if (process.env.GITHUB_ACTIONS === "true") {
+            findings.push({ check: check.id, path: ".github/workflows/guardrails.yml", message: `${check.id} did not run (${skipped}); the description job passes --base and --head.` });
+          }
+        }
+      }
     }
     report(findings);
     console.log(findings.length ? `\n${findings.length} problem(s) in the PR description.` : "PR description: ok");

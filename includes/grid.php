@@ -1,8 +1,8 @@
 <?php
-
+//
 #..includes/grid.php
 ######################### >>>>>>>Notice before editing this file<<<<<<###############
-
+//
 // This file contains the core logic for creating and managing data grids on Saldi.
 // If you have a specific logic or feature you want to implement just for a single file, please consider the following before making changes:
 // 1. If the logic is specific to a single page, consider implementing it directly in that page's PHP file instead of here.
@@ -37,7 +37,15 @@ Regards:) 20260220 LOE
 //                 wildcard character no longer matches (almost) every row.
 // 20261006 CL/NTR Made the grid action-menu and its Redigér submenu triggers native type="button" buttons that
 //                 open on focus as well as hover.
+// 20261110 CL/MMR SST-990 grid_html() decodes HTML entities before escaping, so a legacy tekster row such as "Bem&aelig;rkning" shows as "Bemærkning" instead of the code.
+//                 A stored legacy header is matched against the code's texts in decoded form.
+// 20261113 CL/LH SST-990 review: the kolonner editor's own header and description inputs use grid_html_exact(), so a saved text round-trips unchanged.
+//                Only displayed texts are decoded, including the placeholders of a column added since the setup.
+// 20261125 CDX/NTR Escape all text and dropdown cell values with the shared grid text helper before rendering.
+// 20261126 CDX/NTR Pass the database encoding when preparing text and search highlighting.
 ######################### >>>>>>>EndNotice<<<<<<<<<<<<##############################
+include_once(__DIR__ . '/grid/text.php');
+
 /**
  * Extracts values from a specific column in a multi-dimensional array.
  *
@@ -675,11 +683,44 @@ function grid_known_header_texts($column) {
  *
  * ENT_QUOTES because every attribute grid.php writes is single-quoted.
  *
+ * For displayed text only: it decodes entities first (SST-990). A value an input posts back goes
+ * through grid_html_exact() instead.
+ *
  * @param mixed $value The stored value.
  * @return string Safe for HTML text and for a single- or double-quoted attribute.
  */
 function grid_html($value) {
+    return htmlspecialchars(grid_plain_text($value), ENT_QUOTES, 'UTF-8');
+}
+
+/**
+ * SST-990 review: escapes a value an input posts back, without decoding its entities first.
+ *
+ * The kolonner editor's header and description inputs are posted back and stored by
+ * save_column_setup(). grid_html() would decode them, so every unchanged save would strip one level
+ * of entities from the user's own text ("A &amp;amp; B" becomes "A &amp; B", then "A & B"). Escaping
+ * the stored text as-is makes the browser post back exactly what was saved.
+ *
+ * @param mixed $value The stored value.
+ * @return string Safe for HTML text and for a single- or double-quoted attribute.
+ */
+function grid_html_exact($value) {
     return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+}
+
+/**
+ * SST-990: decodes the HTML entities in a column header or description to plain text.
+ *
+ * Older regnskaber still hold texts such as "Bem&aelig;rkning" in the tekster table, and findtekst()
+ * returns them as stored. grid_html() escapes every header, so without this step the entity itself is
+ * shown. Decoding first is safe because grid_html() escapes the result again: "&lt;script&gt;" ends
+ * up as escaped text, never as a tag.
+ *
+ * @param mixed $value A header or description, possibly holding HTML entities.
+ * @return string The same text with the entities decoded.
+ */
+function grid_plain_text($value) {
+    return html_entity_decode((string) $value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 }
 
 /**
@@ -851,8 +892,11 @@ function merge_column_setup(array $setup, array $codeColumns, $honourRemovedColu
         $customHeaderName = isset($saved['customHeaderName']) ? $saved['customHeaderName'] : '';
         // Kept unless the code provably produces it: dropping a value the code cannot
         // produce would destroy a rename saved before customHeaderName existed.
+        // SST-990: compared in decoded form, so a legacy "Bem&aelig;rkning" still counts as the
+        // code's "Bemærkning" once the tekster row is corrected.
         if ($customHeaderName === '' && isset($saved['headerName']) && $saved['headerName'] !== ''
-                && !in_array($saved['headerName'], grid_known_header_texts($column), true)) {
+                && !in_array(grid_plain_text($saved['headerName']),
+                    array_map('grid_plain_text', grid_known_header_texts($column)), true)) {
             $customHeaderName = $saved['headerName'];
         }
         $column['customHeaderName']  = $customHeaderName;
@@ -1692,8 +1736,10 @@ function render_table_row($columns, $row, $searchTerms) {
             ? $column['valueGetter']($rawValue, $row, $column)
             : $rawValue;
 
-        // Optimize text search and highlighting - also highlight number fields with partial matching
-        if (($column["type"] == "text" || $column["type"] == "number") && $term !== '' && mb_stripos((string)$value, $term, 0, 'UTF-8') !== false) {
+        $textColumn = in_array($column['type'] ?? 'text', array('text', 'dropdown'), true);
+        if ($textColumn) {
+            $value = is_string($value) ? grid_text_html($value, $term, $GLOBALS['db_encode'] ?? 'UTF8') : $value;
+        } elseif ($column["type"] == "number" && $term !== '' && mb_stripos((string)$value, $term, 0, 'UTF-8') !== false) {
             $value = preg_replace_callback(
                 '/' . preg_quote($term, '/') . '/iu',
                 function ($match) {
@@ -1706,7 +1752,7 @@ function render_table_row($columns, $row, $searchTerms) {
         // Render the final data
         $data = isset($column['render']) && is_callable($column['render'])
             ? $column['render']($value, $row, $column)
-            : htmlspecialchars($value);
+            : ($textColumn ? $value : htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
 
         echo $data;
     }
@@ -1764,9 +1810,10 @@ function render_columns($id, $columns, $all_columns, $hidden_columns = array()) 
             }
         }
         // The stored per-user texts are echoed straight back into value='...' here, so the
-        // kolonner editor is a second sink for the same stored XSS as the header row.
-        $customHeaderSafe      = grid_html($column['customHeaderName']);
-        $customDescriptionSafe = grid_html($column['customDescription']);
+        // kolonner editor is a second sink for the same stored XSS as the header row. They are
+        // posted back on save, so they are escaped without decoding; the placeholders are display only.
+        $customHeaderSafe      = grid_html_exact($column['customHeaderName']);
+        $customDescriptionSafe = grid_html_exact($column['customDescription']);
         $codeHeaderSafe        = grid_html($codeHeader);
         $codeDescriptionSafe   = grid_html($codeDescription);
         $alignSafe             = grid_align($column['align']);
@@ -1841,8 +1888,8 @@ HTML;
                 break;
             }
         }
-        $codeHeaderHtml = htmlspecialchars($codeHeader, ENT_QUOTES, 'UTF-8');
-        $codeDescriptionHtml = htmlspecialchars($codeDescription, ENT_QUOTES, 'UTF-8');
+        $codeHeaderHtml = grid_html($codeHeader);
+        $codeDescriptionHtml = grid_html($codeDescription);
         echo <<<HTML
             <tr>
                 <td>

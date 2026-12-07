@@ -21,6 +21,7 @@
 // 20261109 CL/LH Paths git quotes in a diff header are read exactly; a header that cannot be read reads the file whole.
 // 20261109 CL/LH A change's .gitattributes (binary, -diff, a text conversion driver) hides none of its lines.
 // 20261119 CL/LH --station routes a removed DROP DATABASE as the door cross-check claims it.
+// 20261129 CL/LH Merge master: the sample descriptions carry a screen recording, as the template now asks.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -40,9 +41,12 @@ const AUTHOR = "a-contributor";
 
 const SUMMARY = "## Summary\nThe settlement date is set when a payment settles the invoices it names.\n";
 const VERIFIED = "## How I verified this\nLocal tenant, kassekladde: posted a payment and saw the date on both open posts; the suite ran green.\n";
+// The template's screen recording (pr-recording, from master): the door tests judge UI commits, and a recording keeps
+// pr-recording out of their verdict.
+const RECORDING = "## Screen recording\nhttps://github.com/user-attachments/assets/5f0c2a7e-1b3d-4c5e-9f00-0123456789ab\n";
 
 function body({ door = "two-way", after = "none", extra = "" } = {}) {
-  return `## Merge Danger\n**Door:** ${door}\n**Blast Radius:** one feature\n**Undo:** revert\n**After merge:** ${after}\n${extra}\n${SUMMARY}\n${VERIFIED}`;
+  return `## Merge Danger\n**Door:** ${door}\n**Blast Radius:** one feature\n**Undo:** revert\n**After merge:** ${after}\n${extra}\n${SUMMARY}\n${VERIFIED}\n${RECORDING}`;
 }
 
 /**
@@ -359,7 +363,7 @@ test("the existing rules are unchanged: an empty template still fails on what an
 // Built at run time, so this file holds no literal for the marker to find.
 const NAME = ["pass", "word"].join("");
 const DROP = 'db.query("DROP DATABASE scratch")';
-const dangerBody = (door) => `## Merge Danger\n**Door:** ${door}\n**Blast Radius:** one feature\n**Undo:** revert\n**After merge:** none\n\n${SUMMARY}\n${VERIFIED}`;
+const dangerBody = (door) => `## Merge Danger\n**Door:** ${door}\n**Blast Radius:** one feature\n**Undo:** revert\n**After merge:** none\n\n${SUMMARY}\n${VERIFIED}\n${RECORDING}`;
 
 /**
  * A scratch git repository: `files` ([path, base content or null, head content]) committed as base, then the head

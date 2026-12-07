@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/online.php --- ver 5.1.0 --- 2026-11-06---
+// --- includes/online.php --- ver 5.1.1 --- 2026-12-03---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -63,18 +63,45 @@
 // 20260424 PHR Added thisDb to prevent admins updating in the wrong accunt
 // 20260904 Sawaneh WP-1.3: nav_push popup arg now uses the popup=1 request flag, not the user preference
 // 20260909 CDX/LH SST-782: Use the light default for missing or empty background settings.
+// 20260916 SS Denied module access is now written to audit_log (the message always said so).
+//             Phase 3 gate: perm_enforce_request() after the legacy check ($permission_key / $permission_level / $permission_post_read declared by the page, $modulnr as fallback); auditor sessions get the Revisor role once enforcement is 'deny'.
 // 20260924 Sawaneh SST-757: Empty online.regnskabsaar falls back to the newest open fiscal year and is written back to online and brugere.
 //                  Users created via Sager -> Ansatte had none, and every fiscal_year = '' query failed on Postgres.
+// 20261001 SS Settings insert skipped when a parallel request already added the key (unique index on settings).
+// 20261002 SS Same for the USET row in grupper (unique index on the settings arts of grupper).
 // 20261002 CL/SZ SST-812: Inline javascript/posScanBuffer.js first in the head of the POS Ordre page, so scanner keystrokes typed while the page loads are not lost.
+// 20261004 SS $brugernavn_raw holds the user name unescaped; $brugernavn stays escaped as before.
+// 20261031 CL/ASR <html data-theme/data-size> and css/saldi-fonts.css only on the shell, the dashboard and the settings pages (systemdata except kontoplan.php and kontokort.php).
+//                 Every other page prints master's plain <html>.
+// 20261031 CL/ASR $skipLogtime (set by the topbar's polling endpoints, index/notifications.php and index/globalSearch.php) leaves online.logtime alone, so a tab that only polls still ages out.
+// 20261101 CL/ASR The per-user colours (settings colors/buttonColor and buttonTxtColor) are no longer read: $buttonColor and $buttonTxtColor are always the standard #114691 / #ffffff, as for a user who never chose a colour.
 // 20261102 CL/ASR $regnskab_pakke: the account's package from the self-service signup, used by finans/bogfor.php.
+// 20261103 CL/ASR QA round 2: the old module gate refuses through perm_refuse(), so both gates give the same translated text (5548), HTTP 403 and the way back to Oversigt.
+// 20261104 CL/ASR A fatal PHP error (E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR) on an HTML page with a session shows the error box of includes/errorReport.php, so the user can send a report.
+//                 API, JSON, webservice and CLI requests, redirects and non-HTML answers (PDF, CSV) are left as before.
+//                 A page load also shows the box of an earlier page that moved on before it could be seen (a meta refresh right after a failed query).
+// 20261109 NTR - Moved the cookie include below the comment header.
 // 20261105 CL/MMR SD-807 'Session expired' uses the language chosen on the login page (languageId cookie), as there is no online row, and 'Account closed' is translated.
 //                 'Account closed' uses the login page language during login and loads std_func.php itself, as some pages include online.php first.
 // 20261106 CL/MMR SD-812 The 'account switched', 'logged out' and 'no rights' messages are translated; the account switch alert is JS-escaped.
 //                 Their blocks include std_func.php through __DIR__.
+// 20261112 LOE SST-967 An empty rights string is no rights; the sag workflow and the Mit Salg label page are the exceptions, and every order or history row a request names is bound to what the gate proved.
+//              The label page's Mit Salg proof is that the account has no brugere row.
+// 20261112 CL/MMR SST-1005 Call refreshFollowingOpeningBalances(), so postings in an earlier fiscal year reach the later years' opening balances.
+// 20261113 CDX/NTR Merge translated session messages with role enforcement and error reporting.
+// 20261113 CDX/NTR Normalize the file header for guardrail checks.
+// 20261113 LOE SST-967 The module refusal is #1033's perm_refuse(), and an admitted case or Mit Salg page reaches the role gate as 'any'.
+// 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
+// 20261203 CL/MMR SD-706 $skipPageInit (set by a page that answers with a file, such as the cash journal's CSV download) skips the page setup: no user settings row (USET), no navigation entry and no opening-balance check.
+//                 An empty fiscal year is used for the request only, saved neither on the session nor on the user, so the next page saves both.
+//                 The session, its logtime and both permission gates run as before.
+include_once(__DIR__ . '/stdFunc/cookie.php'); // 20261009 Sawaneh saldi_setcookie() on every page, also before login
 
 #include("../includes/connect.php"); #20211001
 if (!isset($buttonColor))    $buttonColor = '#114691';
 if (!isset($buttonTxtColor)) $buttonTxtColor = '#ffffff';
+if (!isset($uiTheme))        $uiTheme = 'light';
+if (!isset($uiSize))         $uiSize = 'normal'; // text size: normal | large (front-page addendum 3 §3.3), printed as data-size
 if (!isset($nextver))        $nextver = 0;
 if (!isset($useSettings))    $useSettings = '';
 
@@ -88,14 +115,20 @@ if ($questionMarkPos !== false) {
 $slashCount = substr_count($path, '/');
 $relativePath = str_repeat('../', max(0, $slashCount - 2));
 
-if (isset($_COOKIE['timezone'])) { #20190110
-	$timezone = $_COOKIE['timezone'];
-	date_default_timezone_set($timezone);
-} else date_default_timezone_set('Europe/Copenhagen');
+// 20261005 Sawaneh The timezone cookie is gone (settings redesign G1.3): the setting below decides.
+// 20261006 Sawaneh Every page prints its breadcrumb for the shell (page_auto_breadcrumb(), stdFunc/pageChrome.php).
+// 20261009 Sawaneh $uiSize (settings ui/text_size per user) printed as <html data-size>, css/saldi-fonts.css linked (shell/settings/dashboard only).
+// 20261013 Sawaneh data-size is also set by a one-line script: pages print a <title> before this html tag, and not every
+// 20261124 LOE SST-967 History entries are ordered oldest first again; the case admission still refuses through the gate.
+//                  parser merges the attributes of a second html tag onto the element it already created.
+date_default_timezone_set('Europe/Copenhagen');
 	#$r=db_fetch_array(db_select("select lukket,version from regnskab where id='1'",__FILE__ . " linje " . __LINE__)); # 20190605
 $r = db_fetch_array(db_select("select id, var_value from settings where var_name='timezone'", __FILE__ . " linje " . __LINE__));
 if ($r['var_value']) {
 	$timezone = $r['var_value'];
+	if (in_array($timezone, timezone_identifiers_list(), true)) {
+		date_default_timezone_set($timezone);
+	}
 } else {
 	$timezone = 'Europe/Copenhagen';
 	if ($r['id']) $qtxt = "update settings set var_value='$timezone' where id='$r[id]'";
@@ -103,6 +136,7 @@ if ($r['var_value']) {
 		$qtxt = "insert into settings (var_name,var_value,var_description)";
 		$qtxt .= " values ";
 		$qtxt .= "('timezone','$timezone','Generel tidszone. Anvendes hvis der ikke er sat tidszone i det enkelte regnskab')";
+		$qtxt .= (in_array($GLOBALS['db_type'], array('mysql', 'mysqli')) ? '' : ' ON CONFLICT DO NOTHING');
 	}
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 }
@@ -134,6 +168,9 @@ if (!isset($webservice)) $webservice = NULL;
 $ip = $_SERVER['REMOTE_ADDR'];
 $ip              = substr($ip, 0, 10);
 $sag_rettigheder = NULL;
+# SST-967 the rights the session row itself carries, before the brugere lookup below replaces
+# $rettigheder. A Mit Salg session has no brugere row, so this is where its placeholder '0' survives.
+$online_rights = NULL;
 $unixtime        = date("U");
 
 $qtxt = "select * from online where session_id = '$s_id' order by logtime desc limit 1";
@@ -143,13 +180,15 @@ if ($r = db_fetch_array($q)) {
 	$db = trim(if_isset($r['db'], ''));
 	$regnaar = trim(if_isset($r['regnskabsaar'], ''));
 	$brugernavn = db_escape_string($r['brugernavn']);
+	$brugernavn_raw = (string) $r['brugernavn']; // unescaped, for values that are escaped again later (audit_log)
 	$rettigheder = $r['rettigheder'];
+	$online_rights = $r['rettigheder'];
 	$superUserPermission = $rettigheder;
 	$revisor = $r['revisor'];
 	$logtime = $r['logtime'];
 	($r['language_id']) ? $languageID = $r['language_id'] : $languageID = 0;
 	$sprog_id = $languageID;
-	if ($logtime) {
+	if ($logtime && empty($skipLogtime)) {
 		$qtxt = "update online set logtime = '$unixtime' where session_id = '$s_id'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
 	}
@@ -259,13 +298,17 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 		$fallbackYear = newest_active_fiscal_year();
 		if ($fallbackYear) {
 			$regnaar = (string) $fallbackYear;
-			$qtxt = "update online set regnskabsaar = '$fallbackYear' where session_id = '" . db_escape_string($s_id) . "'";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
-			if (!$revisor) {
-				$qtxt = "update brugere set regnskabsaar = '$fallbackYear' where brugernavn = '$brugernavn' and regnskabsaar is null";
-				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			// A file download ($skipPageInit) uses the year for this request only: the next page saves it on the
+			// session and the user, as it would have without the download
+			if (empty($skipPageInit)) {
+				$qtxt = "update online set regnskabsaar = '$fallbackYear' where session_id = '" . db_escape_string($s_id) . "'";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
+				if (!$revisor) {
+					$qtxt = "update brugere set regnskabsaar = '$fallbackYear' where brugernavn = '$brugernavn' and regnskabsaar is null";
+					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+				}
+				error_log("online.php: empty regnskabsaar for user '$brugernavn' in $db, set to newest open fiscal year $fallbackYear");
 			}
-			error_log("online.php: empty regnskabsaar for user '$brugernavn' in $db, set to newest open fiscal year $fallbackYear");
 		}
 	}
 	if ($db_ver > '3.7.4') {
@@ -304,17 +347,164 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 			$ansat_navn = $brugernavn;
 			$sag_rettigheder = NULL;
 		}
-	} else
+	} else {
 		$bruger_id = -1;
+		// Phase 3 (spec decision 2): once enforcement is 'deny', an auditor/master-admin
+		// session holds the read-only Revisor role instead of every right.
+		include_once(__DIR__ . "/permissions.php");
+		if (perm_tables_ready() && perm_enforcement_mode() === 'deny') {
+			$rettigheder = perm_legacy_string(perm_levels_from_role(perm_role_id_by_key('revisor')));
+		}
+	}
 	if (!$sprog_id)
 		$sprog_id = 1;
-	if (!strpos($css, 'mysale') && $bruger_id) {
+
+	# SST-967 the module gate. It is computed here, before the user-settings block below, because a session
+	# with no brugere row leaves $bruger_id empty and would otherwise skip the gate altogether - the Mit Salg
+	# sessions are exactly that shape, and one of them could open any module page, including the stock-move
+	# page. Three terms decide it:
+	# - an empty rights string is NO rights. It used to switch the whole condition off, because the first
+	#   term asked whether the string was truthy, and a user whose string is empty could open every page that
+	#   sets $modulnr by typing its address;
+	# - a page that belongs to the sag workflow runs on the craft right instead, once it has proven its
+	#   request. The page declares $sag_workflow_page, and the proof runs here because this is the first
+	#   point where the tenant database is open:
+	#     'sag'      - an offer or an order for a case: the case must exist, an order decides its own case,
+	#                  and the customer comes from the case, never from the request;
+	#     'customer' - a customer's history, reached from a case: the customer must have a case;
+	# - lager/labelprint.php is the one module page a Mit Salg session needs. It declares $mysale_label_page,
+	#   and the proof is that the account has no brugere row - which is what makes it a shop account rather
+	#   than a user - on a session inside a tenant, with the placeholder rights, and not the booking account.
+	# SST-967 the case that admitted this page, for the page to check the orders it loads or saves. It stays
+	# 0 for every other page and every other user, which is what keeps the finance lane untouched.
+	$sag_workflow_case_id = 0;
+	$sag_workflow_allowed = false;
+	# Whether the module right is what would have to admit this page; the exception may only narrow the page
+	# for a user who does not hold it (a user with the Ordre right keeps the page's own behaviour).
+	$no_module_right = ($modulnr) && (substr((string)$rettigheder, (int)$modulnr, 1) < '1');
+	if (!empty($sag_workflow_page) && substr((string)$sag_rettigheder, 2, 1)) {
+		$wf_konto = (int) ($sag_workflow_konto ?? 0);
+		if ($sag_workflow_page === 'sag') {
+			$wf_sag = (int) ($sag_workflow_sag ?? 0);
+			$wf_order = (int) ($sag_workflow_order ?? 0);
+			$wf_selectors = array();
+			# Every order the request names has to be of that case, not only the one that decided it: the page
+			# takes its id from id or ordre_id, on the GET and on the POST, and any of them can reach a write -
+			# a valid id= on the address with a different id on the POST body was a way past the case.
+			foreach (array(array($_GET, 'id'), array($_POST, 'id'), array($_GET, 'ordre_id'), array($_POST, 'ordre_id')) as $wf_source) {
+				if (isset($wf_source[0][$wf_source[1]]) && is_numeric($wf_source[0][$wf_source[1]]) && (int) $wf_source[0][$wf_source[1]] > 0) {
+					$wf_selectors[(int) $wf_source[0][$wf_source[1]]] = true;
+				}
+			}
+			# kundeordnr is not an id, so the order it selects is looked up here.
+			if (!empty($_GET['kundeordnr'])) {
+				$wf_row = db_fetch_array(db_select("select max(id) as id from ordrer where kundeordnr = '" . db_escape_string($_GET['kundeordnr']) . "'", __FILE__ . " linje " . __LINE__));
+				if ($wf_row && $wf_row['id']) {
+					$wf_selectors[(int) $wf_row['id']] = true;
+				}
+			}
+			$wf_order_konto = 0;
+			if ($wf_order) {
+				$wf_row = db_fetch_array(db_select("select sag_id, konto_id from ordrer where id = '$wf_order'", __FILE__ . " linje " . __LINE__));
+				$wf_order_sag = $wf_row ? (int) $wf_row['sag_id'] : 0;
+				$wf_order_konto = $wf_row ? (int) $wf_row['konto_id'] : 0;
+				$wf_sag = (!$wf_order_sag || ($wf_sag && $wf_sag !== $wf_order_sag)) ? 0 : $wf_order_sag;
+			}
+			if ($wf_sag) {
+				$wf_row = db_fetch_array(db_select("select konto_id from sager where id = '$wf_sag'", __FILE__ . " linje " . __LINE__));
+				$wf_customer = $wf_row ? (int) $wf_row['konto_id'] : 0;
+				# Both relationships have to hold: the order is in the case, and it belongs to the case's
+				# customer. An order moved to another customer would otherwise borrow the case.
+				if ($wf_order && (!$wf_order_konto || $wf_order_konto !== $wf_customer)) {
+					$wf_customer = 0;
+				}
+				foreach (array_keys($wf_selectors) as $wf_selector) {
+					if ($wf_selector === $wf_order) {
+						continue;
+					}
+					# The same both relationships as the order that decided the case: in the case, and on the
+					# case's customer. A second order of the same case but another customer must not borrow it.
+					$wf_row = db_fetch_array(db_select("select sag_id, konto_id from ordrer where id = '$wf_selector'", __FILE__ . " linje " . __LINE__));
+					if (!$wf_row || (int) $wf_row['sag_id'] !== $wf_sag || (int) $wf_row['konto_id'] !== $wf_customer) {
+						$wf_customer = 0;
+						break;
+					}
+				}
+				if ($wf_customer && (!$wf_konto || $wf_konto === $wf_customer)) {
+					$sag_workflow_allowed = true;
+					if ($no_module_right) {
+						$sag_workflow_case_id = $wf_sag;
+					}
+					# The order belongs to the case's customer, whatever the address tried to pass in. This is
+					# pinned only when the exception is what admits the page, so a user with the module right
+					# keeps the page's own behaviour. The POST matters as much as the GET - debitor/ordre.php
+					# saves with $_POST['konto_id'] - or a craft user could book the order on another customer
+					# while the case in the URL keeps the page open.
+					# Pin the customer only while the page is about to CREATE an order: once an order id is in the
+					# request the order already owns its customer, and setting $_GET['konto_id'] would make
+					# debitor/ordre.php take its "skift kontonr" branch and rewrite that order's customer.
+					if (substr((string)$rettigheder, (int)$modulnr, 1) < '1') {
+						if (!$wf_order) {
+							$_GET['konto_id'] = $wf_customer;
+						}
+						$_POST['konto_id'] = $wf_customer;
+					}
+				}
+			}
+		} elseif ($sag_workflow_page === 'customer' && $wf_konto) {
+			$wf_row = db_fetch_array(db_select("select id from sager where konto_id = '$wf_konto' limit 1", __FILE__ . " linje " . __LINE__));
+			$sag_workflow_allowed = (bool) $wf_row;
+			# The pinning and the row check belong to the exception: a user who holds the module right keeps the
+			# page's own behaviour, as on the order page.
+			if ($sag_workflow_allowed && substr((string)$rettigheder, (int)$modulnr, 1) < '1') {
+				# The save path files the note and the contact dates on the customer in $_POST['id'] - not only
+				# on $_POST['konto_id'] - and the delete path names the history row by its id, so both have to
+				# be the customer this request proved, or the page could write on another customer's history.
+				# The row can be named on the GET (the delete link) or on the POST body (the save form), and a
+				# value that is not a row of this customer is refused either way.
+				foreach (array(array($_GET, 'historik_id'), array($_POST, 'historik_id')) as $wf_source) {
+					if (!isset($wf_source[0][$wf_source[1]]) || trim((string) $wf_source[0][$wf_source[1]]) === '') {
+						continue;
+					}
+					$wf_hist_id = (int) $wf_source[0][$wf_source[1]];
+					$wf_row = $wf_hist_id > 0 ? db_fetch_array(db_select("select id from historik where id = '$wf_hist_id' and konto_id = '$wf_konto' limit 1", __FILE__ . " linje " . __LINE__)) : false;
+					if (!$wf_row) {
+						$sag_workflow_allowed = false;
+						break;
+					}
+				}
+				if ($sag_workflow_allowed) {
+					$_POST['konto_id'] = $wf_konto;
+					$_POST['id'] = $wf_konto;
+				}
+			}
+		}
+		unset($wf_row, $wf_sag, $wf_order, $wf_order_sag, $wf_order_konto, $wf_customer, $wf_selectors, $wf_source, $wf_selector, $wf_hist_id);
+	}
+	unset($wf_konto);
+	$mysale_label_ok = false;
+	if (!empty($mysale_label_page) && (string)$online_rights === '0' && $brugernavn !== 'booking'
+			&& isset($db) && $db !== '' && $db !== $sqdb) {
+		$mysale_row = db_fetch_array(db_select("select id from brugere where brugernavn = '$brugernavn' limit 1", __FILE__ . " linje " . __LINE__));
+		$mysale_label_ok = !$mysale_row;
+		unset($mysale_row);
+	}
+	$no_module_right = ($modulnr) && (substr((string)$rettigheder, (int)$modulnr, 1) < '1');
+	if ($no_module_right && !$sag_workflow_allowed && !$mysale_label_ok) { #20190529
+		# #1033's shared refusal: HTTP 403, the audit entry, JSON to scripts and one text for both gates. The
+		# exceptions above are what keeps an admitted case or Mit Salg page out of it.
+		include_once(__DIR__ . '/std_func.php');
+		include_once(__DIR__ . '/permissions.php');
+		perm_refuse('modulnr ' . (int) $modulnr, isset($_SERVER['REQUEST_URI']) ? (string) $_SERVER['REQUEST_URI'] : '');
+	}
+	// SD-706: a file download ($skipPageInit) is no page: no USET row, colours or navigation entry
+	if (!strpos($css, 'mysale') && $bruger_id && empty($skipPageInit)) {
 		$jsvars = "statusbar=0,menubar=0,titlebar=0,toolbar=0,scrollbars=1,resizable=1,dependent=1";
 		$qtxt = "select box1,box2,box3,box4,box5 from grupper where art = 'USET' and kodenr = '$bruger_id'";
 		if (!$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 			#			$r = db_fetch_array(db_select("select max(id) as id from grupper",__FILE__ . " linje " . __LINE__)); 20140117 
 #			$g_id=$r['id']+1;
-			db_modify("insert into grupper(beskrivelse,art,kodenr,box1,box2,box3,box4,box5) values ('Usersettings','USET','$bruger_id','$jsvars','','S','#eeeef0','')", __FILE__ . " linje " . __LINE__);
+			db_modify("insert into grupper(beskrivelse,art,kodenr,box1,box2,box3,box4,box5) values ('Usersettings','USET','$bruger_id','$jsvars','','S','#eeeef0','')" . (in_array($db_type, array('mysql', 'mysqli')) ? '' : ' ON CONFLICT DO NOTHING'), __FILE__ . " linje " . __LINE__);
 		} else {
 			$jsvars = $r['box1'];
 			$popup = $r['box2'];
@@ -330,19 +520,17 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 		// (popup=1 on the URL), not when the user merely prefers popups — the preference
 		// made the nav stack permanently empty for those users, and genuine popups
 		// opened by others polluted the opener's stack.
+		# SST-967 a page this user may not see never reaches this point: the gate above has already
+		# refused it, so the stack only has to skip this request when it is a popup window.
 		nav_push(null, !empty($_GET['popup']) || !empty($_POST['popup']));
 		if ($db_ver > '3.7.4') {
-			$qtxt = "select var_value from settings where var_name = 'buttonColor' and var_grp = 'colors' and user_id = '$bruger_id'";
+			// The personal colour choice is gone: everyone gets the standard colours (stored rows are left alone).
+			$buttonColor = '#114691'; // Default button color
+			$buttonTxtColor = '#ffffff'; // Default button text color
+			// The user's text size (Normal / Større, front-page addendum 3 §3.3): <html data-size> on the shell, settings and dashboard.
+			$qtxt = "select var_value from settings where var_name = 'text_size' and var_grp = 'ui' and user_id = '$bruger_id'";
 			if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-				$buttonColor = "#$r[var_value]";
-			} else {
-				$buttonColor = '#114691'; // Default button color
-			}
-			$qtxt = "select var_value from settings where var_name = 'buttonTxtColor' and var_grp = 'colors' and user_id = '$bruger_id'";
-			if ($useSettings && $r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-				$buttonTxtColor = "#$r[var_value]";
-			} else {
-				$buttonTxtColor = '#ffffff'; // Default button text color
+				if (trim((string) $r['var_value']) === 'large') $uiSize = 'large';
 			}
 		}
 		$textcolor = "#000077";
@@ -371,11 +559,30 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 		$bg = 'nix';
 		$css = NULL;
 	}
-	if (($rettigheder) && ($modulnr) && (substr($rettigheder, $modulnr, 1) < '1')) { #20190529
-		include(__DIR__ . '/std_func.php');
-		$txt = findtekst('8465|Du har ikke nogen rettigheder her - din aktivitet er blevet logget', $sprog_id);
-		print tekstboks($txt);
-		exit;
+	// 20260916 Phase 3 gate (spec R4). Pages declare $permission_key ('any' = every logged-in
+	// user), optionally $permission_level = 'write' and $permission_post_read = true (POST is a
+	// filter, not a write). Undeclared pages fall back to $modulnr. Until the company switches
+	// enforcement to 'deny', this only records what would have been refused in audit_log.
+	// The helpers (perm_require_post_csrf, audit_log) are available on every page; the gate itself runs as before.
+	// SST-967 only a request the exception actually admitted reaches the role model as 'any' - the key for every
+	// logged-in user - because the exception replaces the module right, not the login or the role. A user who
+	// holds the module right keeps the key its page declared, so #1033's gate decides that request as on master,
+	// even when the page proved a case. $no_module_right is what makes the exception the reason the page opened.
+	$sst967_admitted = ($no_module_right && $sag_workflow_allowed) || $mysale_label_ok;
+	include_once(__DIR__ . "/permissions.php");
+	if (!$webservice && !$nextver) {
+		perm_enforce_request(
+			$sst967_admitted ? 'any' : (isset($permission_key) ? (string) $permission_key : null),
+			isset($permission_level) ? (string) $permission_level : 'read',
+			!empty($permission_post_read),
+			($modulnr !== NULL && $modulnr !== '') ? (int) $modulnr : null
+		);
+	}
+	// SST-1005: postings that reached an earlier fiscal year are carried into the later years' opening balances
+	// once a session in a later year opens a page that both permission gates above allow. Normally one indexed query; see includes/updateFollowingOpeningBalances.php.
+	if ($db_ver > '3.7.4' && $regnaar && !$webservice && !$nextver && !(isset($css) && strpos($css, 'mysale') !== false) && empty($skipPageInit)) {
+		include_once(__DIR__ . '/updateFollowingOpeningBalances.php');
+		refreshFollowingOpeningBalances($regnaar);
 	}
 }
 
@@ -393,10 +600,13 @@ if (!file_exists($cssPath)) {
 if ($header != 'nix') {
 	if ($db_encode == "UTF8") $charset = "UTF-8";
 	else $charset = "ISO-8859-1";
+	// The new layout's fonts, text size and light tokens: only the shell, the dashboard and the settings pages
+	// (systemdata, except the chart of accounts, which keeps master's look). Every other page gets a plain <html>.
+	$uiChromePage = isset($_SERVER['SCRIPT_NAME']) && preg_match('#/(index/(main|dashboard)|systemdata/(?!(kontoplan|kontokort)\.php$)[A-Za-z0-9_]+)\.php$#', (string) $_SERVER['SCRIPT_NAME']);
 	print "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\">\n
 	
-	<html>\n
-	<head><title>$title</title><meta http-equiv=\"content-type\" content=\"text/html; charset=$charset;\">\n
+	" . ($uiChromePage ? "<html data-theme=\"$uiTheme\"" . ($uiSize === 'large' ? " data-size=\"large\"" : '') . ">" : "<html>") . "\n
+	<head><title>$title</title>" . (($uiChromePage && $uiSize === 'large') ? "<script>document.documentElement.setAttribute('data-size','large')</script>" : '') . "<meta http-equiv=\"content-type\" content=\"text/html; charset=$charset;\">\n
 	<meta http-equiv=\"content-language\" content=\"da\">\n
 	<meta name=\"google\" content=\"notranslate\">\n";
 	// print '<!DOCTYPE html>';
@@ -410,6 +620,7 @@ if ($header != 'nix') {
 		print "$meta_returside"; #20140502
 	// Before the stylesheets and other scripts, so scanner keystrokes that arrive while the page loads are kept (SST-812).
 	if ($title == 'POS Ordre') print "<script type=\"text/javascript\">" . file_get_contents(__DIR__ . '/../javascript/posScanBuffer.js') . "</script>\n";
+	if ($uiChromePage) print "<link rel=\"stylesheet\" type=\"text/css\" href=\"$cssPath/saldi-fonts.css?v=2\">\n"; // 20261009 Sawaneh fonts + text size (shell/settings/dashboard only)
 	if ($css) print "<link rel=\"stylesheet\" type=\"text/css\" href=\"$css\">\n";
 	else      print "<link rel=\"stylesheet\" type=\"text/css\" href=\"$cssPath/saldimenu.css\"/>\n";
 	print "<link rel=\"stylesheet\" type=\"text/css\" href=\"$cssPath/saft.css\"/>\n";
@@ -467,6 +678,10 @@ if ($header != 'nix') {
 	</script>
 	<?php
 	# <-- 20140502
+	// 20261006 Sawaneh Breadcrumb on every page (topbar addendum 2026-10-05 §3-4, Adam 2026-10-06): from the central page map.
+	include_once(__DIR__ . "/stdFunc/findTxt.php");
+	include_once(__DIR__ . "/stdFunc/pageChrome.php");
+	print page_auto_breadcrumb(isset($title) ? (string) $title : '', isset($sprog_id) ? (int) $sprog_id : 1, $charset) . "\n";
 	print "</head>\n";
 }
 /*
@@ -553,6 +768,11 @@ $isApiCall = (
     isset($_GET['api']) ||
     isset($_POST['api'])
 );
+// 20261104 CL/ASR A fatal PHP error on an HTML page shows the error box (includes/errorReport.php), and so does a box an earlier page moved past; API, JSON and webservice requests are left alone.
+if (!$isApiCall && !$webservice && PHP_SAPI !== 'cli') {
+	include_once(__DIR__ . '/errorReport.php');
+	saldi_error_page_start();
+}
 
 $pathParts = explode('/', trim($path, '/'));
 $firstFolder = '';

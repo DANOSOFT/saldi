@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kontospec.php --- ver 5.1.0 --- 2026.11.04 ---
+// --- finans/kontospec.php --- ver 5.1.1 --- 2026.11.26 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,9 +29,11 @@
 // 20251203 LOE Updated the file to use grid framework
 // 20260821 CL/SZ Faktura column now links to ordre.php/pos_ordre.php via ordre_id
 // 20260826 LOE Linked to debitor/ordre.php instead of finans/ordre.php
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20260929 CL/SZ SD-698: Optional returside; when set, Tilbage goes back there instead of regnskab.php (used by the kassekladde account lookup).
 // 20261104 CL/MMR SST-914: Debet/Kredit filters use <> 0, so postings with a negative debet or kredit amount are shown.
-
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261126 CDX/NTR Truncate raw statement text before shared escaping and use raw row values for links and tooltips.
 
 $fakturanr = array();
 $ordrenr   = array();
@@ -48,6 +50,7 @@ $css = "../css/standard.css";
 global $menu;
     
 include("../includes/connect.php");
+$permission_key = 'finans.regnskab';
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/topline_settings.php");
@@ -335,8 +338,8 @@ $columns = [
         'searchable' => true,
         'align' => 'left',
         'render' => function($value, $row, $column) {
-            if ($value) {
-                 return "<td><a href='kontospec.php?bilag=" . urlencode($value) . "' style='text-decoration: underline;'>$value</a></td>";
+            if ($row['bilag']) {
+                 return "<td><a href='kontospec.php?bilag=" . urlencode($row['bilag']) . "' style='text-decoration: underline;'>$value</a></td>";
             }
             return "<td></td>";
         }
@@ -387,13 +390,14 @@ $columns = [
         'sortable' => true,
         'searchable' => true,
         'align' => 'left',
+        'valueGetter' => function($value, $row, $column) {
+            $value = (string) $value;
+            $encoding = ($GLOBALS['db_encode'] ?? 'UTF8') === 'UTF8' ? 'UTF-8' : 'ISO-8859-15';
+            return mb_strlen($value, $encoding) > 100 ? mb_substr($value, 0, 100, $encoding) . '...' : $value;
+        },
         'render' => function($value, $row, $column) {
-            // Truncate very long descriptions for display
-            if (strlen($value) > 100) {
-                $short = substr($value, 0, 100) . '...';
-                return "<td title='$value'>$short</td>";
-            }
-            return "<td>$value</td>";
+            $title = grid_text_html((string) ($row['beskrivelse'] ?? ''), '', $GLOBALS['db_encode'] ?? 'UTF8');
+            return "<td title='$title'>$value</td>";
         }
     ],
     [
@@ -406,8 +410,8 @@ $columns = [
         'align' => 'right',
          'render' => function($value, $row, $column) use ($bilag) {
         // If we're viewing by invoice (bilag), make account numbers clickable
-        if ($value && $bilag) {
-            return "<td align='right'><a href='kontospec.php?kontonr=$value' style='text-decoration: underline;'>$value</a></td>";
+        if ($row['kontonr'] && $bilag) {
+            return "<td align='right'><a href='kontospec.php?kontonr=" . urlencode($row['kontonr']) . "' style='text-decoration: underline;'>$value</a></td>";
         } else {
             return "<td align='right'>$value</td>";
         }
@@ -462,7 +466,8 @@ $columns = [
         'searchable' => true,
         'align' => 'right',
         'render' => function($value, $row, $column) {
-            $title = isset($row['ordrenr']) && $row['ordrenr'] ? "title='Ordrenr: {$row['ordrenr']}'" : '';
+            $orderNo = grid_text_html((string) ($row['ordrenr'] ?? ''), '', $GLOBALS['db_encode'] ?? 'UTF8');
+            $title = $orderNo !== '' ? "title='Ordrenr: $orderNo'" : '';
             $ordre_id = isset($row['ordre_id']) ? intval($row['ordre_id']) : 0;
             if ($value !== '' && $value !== null && $ordre_id > 0) {
                 $target = (isset($row['pos']) && $row['pos']) ? '../debitor/pos_ordre.php' : '../debitor/ordre.php';
@@ -480,8 +485,8 @@ $columns = [
         'searchable' => true,
         'align' => 'right',
         'render' => function($value, $row, $column) {
-			if ($value) {
-				return "<td align='right'><a href='kassekladde.php?kladde_id=" . urlencode($value) . "&returside=../finans/kontospec.php' style='text-decoration: underline;'>$value</a></td>";
+			if ($row['kladde_id']) {
+				return "<td align='right'><a href='kassekladde.php?kladde_id=" . urlencode($row['kladde_id']) . "&returside=../finans/kontospec.php' style='text-decoration: underline;'>$value</a></td>";
 			}
 			return "<td align='right'></td>";
        }
