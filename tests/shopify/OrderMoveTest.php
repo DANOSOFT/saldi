@@ -10,6 +10,7 @@
 //                Collecting the files no longer loads it, and ClientRetryTest keeps a client without a redactor.
 // 20261126 CL/MJ SD-760: a move the client stops at the deadline yields, and a line that can't be planned is never unresolved.
 // 20261127 CL/MJ SD-760: a read the client stops at the deadline yields too.
+// 20261204 CL/LH SD-760: a line no fulfillment order lists yet waits; a fulfilled line is done without waiting.
 
 use PHPUnit\Framework\TestCase;
 
@@ -54,7 +55,7 @@ final class OrderMoveTest extends TestCase
     public function testNoMoveWhenTheLagerIsWhereShopifyAssignedTheLine(): void
     {
         $plan = shopify_plan_moves(['lines' => [self::line('L11', [1 => 3000])]], [self::fo('F1', self::L1, ['L11' => 3])], self::LOCATIONS);
-        $this->assertSame(['moves' => [], 'unresolved' => []], $plan);
+        $this->assertSame(['moves' => [], 'unresolved' => [], 'waiting' => []], $plan);
     }
 
     public function testAPartOfALineDrawnFromAnotherLagerMovesWithItsQuantity(): void
@@ -86,7 +87,7 @@ final class OrderMoveTest extends TestCase
     {
         foreach ([3, 4, 9] as $lager) {
             $plan = shopify_plan_moves(['lines' => [self::line('L11', [1 => 1000, $lager => 1000])]], [self::fo('F1', self::L1, ['L11' => 2])], self::LOCATIONS);
-            $this->assertSame(['moves' => [], 'unresolved' => []], $plan, "lager $lager");
+            $this->assertSame(['moves' => [], 'unresolved' => [], 'waiting' => []], $plan, "lager $lager");
         }
     }
 
@@ -95,7 +96,7 @@ final class OrderMoveTest extends TestCase
     {
         foreach ([[3 => 1000, 5 => 1000], [5 => 1000, 3 => 1000], [5 => 1500, 1 => 500]] as $rows) {
             $plan = shopify_plan_moves(['lines' => [self::line('L11', $rows)]], [self::fo('F1', self::L1, ['L11' => 2])], self::LOCATIONS + [5 => '']);
-            $this->assertSame(['moves' => [], 'unresolved' => []], $plan, json_encode($rows));
+            $this->assertSame(['moves' => [], 'unresolved' => [], 'waiting' => []], $plan, json_encode($rows));
         }
     }
 
@@ -103,7 +104,7 @@ final class OrderMoveTest extends TestCase
     public function testASellableLagerWithoutALocationIsUnresolved(): void
     {
         $plan = shopify_plan_moves(['lines' => [self::line('L11', [1 => 1000, 5 => 1000])]], [self::fo('F1', self::L1, ['L11' => 2])], self::LOCATIONS + [5 => '']);
-        $this->assertSame(['moves' => [], 'unresolved' => ['L11']], $plan);
+        $this->assertSame(['moves' => [], 'unresolved' => ['L11'], 'waiting' => []], $plan);
     }
 
     /** A refund or an edit since the import: Shopify's open quantity is not what Saldi wrote, so nothing is guessed. */
@@ -129,16 +130,41 @@ final class OrderMoveTest extends TestCase
     {
         $alloc = ['lines' => [self::line('L11', [2 => 1000])]];
         $closed = shopify_plan_moves($alloc, [self::fo('F1', self::L1, ['L11' => 1], true, 'CLOSED')], self::LOCATIONS);
-        $this->assertSame(['moves' => [], 'unresolved' => []], $closed);
+        $this->assertSame(['moves' => [], 'unresolved' => [], 'waiting' => []], $closed);
         $stuck = shopify_plan_moves($alloc, [self::fo('F1', self::L1, ['L11' => 1], false)], self::LOCATIONS);
-        $this->assertSame(['moves' => [], 'unresolved' => ['L11']], $stuck);
+        $this->assertSame(['moves' => [], 'unresolved' => ['L11'], 'waiting' => []], $stuck);
     }
 
     /** A fulfillment order put on hold still holds the line; it can't be moved, so the move fails and is abandoned in the end. */
     public function testALineOnAFulfillmentOrderOnHoldIsUnresolvedNotDone(): void
     {
         $plan = shopify_plan_moves(['lines' => [self::line('L11', [2 => 1000])]], [self::fo('F1', self::L1, ['L11' => 1], false, 'ON_HOLD')], self::LOCATIONS);
-        $this->assertSame(['moves' => [], 'unresolved' => ['L11']], $plan);
+        $this->assertSame(['moves' => [], 'unresolved' => ['L11'], 'waiting' => []], $plan);
+    }
+
+    /** Shopify has not made the fulfillment orders yet (an order imported at authorization): the line waits, it is not done. */
+    public function testALineNoFulfillmentOrderHoldsYetWaits(): void
+    {
+        $alloc = ['lines' => [self::line('L11', [2 => 1000]), self::line('L12', [1 => 1000])]];
+        $this->assertSame(['moves' => [], 'unresolved' => [], 'waiting' => ['L11', 'L12']], shopify_plan_moves($alloc, [], self::LOCATIONS));
+        $plan = shopify_plan_moves($alloc, [self::fo('F1', self::L1, ['L12' => 1])], self::LOCATIONS);
+        $this->assertSame(['moves' => [], 'unresolved' => [], 'waiting' => ['L11']], $plan, 'only the line no fulfillment order lists');
+        $set = ['line_gid' => 'L13', 'quantity' => 1, 'set' => true, 'lager' => 2, 'rows' => []];
+        $this->assertSame(['L13'], shopify_plan_moves(['lines' => [$set]], [], self::LOCATIONS)['waiting'], 'a set waits too');
+        $display = shopify_plan_moves(['lines' => [self::line('L14', [3 => 1000])]], [], self::LOCATIONS);
+        $this->assertSame([], $display['waiting'], 'a line that is never planned does not wait');
+        $unmapped = shopify_plan_moves(['lines' => [self::line('L15', [5 => 1000])]], [], self::LOCATIONS + [5 => '']);
+        $this->assertSame(['moves' => [], 'unresolved' => [], 'waiting' => ['L15']], $unmapped, 'a line from a lager without a location waits, then is unresolved');
+    }
+
+    /** A line already fulfilled (nothing remaining, or on a closed fulfillment order) has nothing to move: done, no wait. */
+    public function testAFulfilledLineIsDoneWithoutWaiting(): void
+    {
+        $alloc = ['lines' => [self::line('L11', [2 => 1000])]];
+        foreach (['OPEN', 'CLOSED', 'CANCELLED'] as $status) {
+            $plan = shopify_plan_moves($alloc, [self::fo('F1', self::L1, ['L11' => 0], true, $status)], self::LOCATIONS);
+            $this->assertSame(['moves' => [], 'unresolved' => [], 'waiting' => []], $plan, $status);
+        }
     }
 
     public function testASetWithoutItsLagerTakesTheLagerOfItsSetLine(): void
@@ -187,6 +213,36 @@ final class OrderMoveTest extends TestCase
             ['graphql' => $fake->opts(), 'deadline' => microtime(true) + 300, 'held' => fn(): bool => true]);
         $this->assertSame(['status' => 'yield', 'moved' => 0, 'errors' => []], $result);
         $this->assertCount(1, $fake->calls, 'the first page only; the second was never sent');
+    }
+
+    /** No fulfillment order yet: the job yields (not a failed attempt) and reads again, instead of recording the move done. */
+    public function testRunMovesYieldsWhileShopifyHasNoFulfillmentOrderForALine(): void
+    {
+        $fake = new FakeShopify([FakeShopify::ok(['order' => ['fulfillmentOrders' => ['pageInfo' => ['hasNextPage' => false], 'nodes' => []]]])]);
+        $result = shopify_run_moves(FakeShopify::shop(), 'gid://shopify/Order/1', ['lines' => [self::line('L11', [2 => 1000])]], self::LOCATIONS,
+            ['graphql' => $fake->opts(), 'deadline' => microtime(true) + 300, 'held' => fn(): bool => true]);
+        $this->assertSame(['status' => 'yield', 'moved' => 0, 'errors' => []], $result);
+        $this->assertCount(1, $fake->calls, 'the read only');
+    }
+
+    /** A line still waiting beside one that can't be moved: wait (no attempt used up) rather than fail toward abandoning. */
+    public function testRunMovesWaitsRatherThanFailsWhenALineIsStillWaitingBesideAnUnresolvedOne(): void
+    {
+        $fake = new FakeShopify([FakeShopify::ok(['order' => ['fulfillmentOrders' => ['pageInfo' => ['hasNextPage' => false],
+            'nodes' => [self::fo('F1', self::L1, ['L11' => 1], false, 'ON_HOLD')]]]])]);
+        $result = shopify_run_moves(FakeShopify::shop(), 'gid://shopify/Order/1', ['lines' => [self::line('L11', [2 => 1000]), self::line('L12', [2 => 1000])]],
+            self::LOCATIONS, ['graphql' => $fake->opts(), 'deadline' => microtime(true) + 300, 'held' => fn(): bool => true]);
+        $this->assertSame(['status' => 'yield', 'moved' => 0, 'errors' => []], $result);
+    }
+
+    /** A fulfilled line: the read shows it closed, so the move is done at once. */
+    public function testRunMovesIsDoneForAFulfilledLine(): void
+    {
+        $fake = new FakeShopify([FakeShopify::ok(['order' => ['fulfillmentOrders' => ['pageInfo' => ['hasNextPage' => false],
+            'nodes' => [self::fo('F1', self::L1, ['L11' => 0], true, 'CLOSED')]]]])]);
+        $result = shopify_run_moves(FakeShopify::shop(), 'gid://shopify/Order/1', ['lines' => [self::line('L11', [2 => 1000])]], self::LOCATIONS,
+            ['graphql' => $fake->opts(), 'deadline' => microtime(true) + 300, 'held' => fn(): bool => true]);
+        $this->assertSame(['status' => 'done', 'moved' => 0, 'errors' => []], $result);
     }
 
     /** A hold that ends before a move sent now could be answered: nothing is sent, and the job abandons at once. */

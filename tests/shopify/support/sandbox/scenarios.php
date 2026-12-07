@@ -14,6 +14,7 @@
 // 20261104 CL/SZ SD-756: K12 and K18.
 // 20261105 CL/SZ SD-756: K18 waits on WP13 only; the BYPASS fulfil check is done.
 // 20261105 CL/SZ SD-757: K09, K13, K19 and K55.
+// 20261204 CL/LH SD-768: NF3; a script's result line may name any scenario id, not only a K.
 
 require_once __DIR__ . '/../ShopifyEnv.php';
 require_once __DIR__ . '/../FakeShopifyStore.php';
@@ -103,6 +104,14 @@ function shopify_sandbox_scenarios(): array
 				'store_invoice_id' => 'SALDI_SHOPIFY_SANDBOX_K54_STORE_INVOICE'],
 			'owner' => 'DTAILS',
 			'elsewhere' => ['status' => 'SKIP', 'detail' => 'runs on the server that hosts the sandbox tenant; on the fake it is FormularprintLagerFieldsTest'],
+		],
+		'NF3' => [
+			'title' => 'a deliberately failed paid web order alarms support within the hour; the 07:00 overview goes out when there were errors',
+			'targets' => ['sandbox'],
+			'script' => 'NF3.php',
+			'args' => ['order_gid' => 'SALDI_SHOPIFY_SANDBOX_NF3_ORDER'],
+			'owner' => 'Lui',
+			'elsewhere' => ['status' => 'SKIP', 'detail' => 'runs on the server that hosts the sandbox tenant; on the fake it is MonitorSyncTest'],
 		],
 		'X01' => [
 			'title' => 'one web order across the lanes: item, webhooks, customer, order, allocation, move, fulfilment, invoice, stock',
@@ -223,7 +232,7 @@ function shopify_sandbox_script(string $id, array $scenario, array $ctx): array
 	$exit = proc_close($proc);
 	$out = [];
 	foreach (explode("\n", trim($stdout)) as $line) {
-		if (preg_match('/^(K\d+)\s+(PASS|FAIL|SKIP|BLOCKED):\s*(.*)$/', $line, $m)) {
+		if (preg_match('/^([A-Z]+\d+)\s+(PASS|FAIL|SKIP|BLOCKED):\s*(.*)$/', $line, $m)) {
 			$owner = preg_match('/\(owner ([^)]+)\)/', $m[3], $o) ? $o[1] : ($m[2] === 'BLOCKED' ? ($scenario['owner'] ?? null) : null);
 			$out[] = shopify_sandbox_result($m[2], $m[3], null, $owner, $m[1] === $id ? null : $m[1]);
 		}

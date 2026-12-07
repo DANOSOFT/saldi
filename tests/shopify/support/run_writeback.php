@@ -15,6 +15,8 @@
 //        ["web_order", [[sku, quantity, {location index: available}], ...]] (an order of those items; the result is
 //            its GID and its line GIDs by sku; Shopify assigns each line to the first location that has it all),
 //        ["unstock", sku, location index] (the location no longer stocks the item),
+//        ["fos_later", order_gid] / ["fos_now", order_gid] (the order lists no fulfillment orders until Shopify makes them),
+//        ["fulfil", order_gid] (every open fulfillment order of the order is fulfilled where it is),
 //        ["movelist", day, ship_lager|null] (shopify_load_move_list()).
 // Prints JSON: one result per step (or its exception), the operations sent, the shop's orders, and per order
 // its open fulfillment-order lines as [location index, line GID, remaining], and the shop's location GIDs.
@@ -23,6 +25,7 @@
 // 20261109 CL/MJ SD-759: created.
 // 20261113 CL/MJ SD-760: order.move and barrier.sweep in the pass; the steps location, web_order, unstock and movelist.
 // 20261130 CL/MJ SD-760: a pass can give order.move no time ("move_out_of_time"), and expire the barriers during its read.
+// 20261204 CL/LH SD-760: the steps fos_later and fos_now (an order whose fulfillment orders Shopify makes later) and fulfil.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_writeback.php <test_db> <state file> '<steps json>'\n");
@@ -137,6 +140,26 @@ try {
                         }
                     }
                     $results[] = 'unstocked';
+                    break;
+                case 'fos_later':
+                    // an order imported at authorization, before Shopify made its fulfillment orders: the order lists none yet
+                    $o = &$store->shop($domain)['orders'][$step[1]];
+                    [$o['fos_later'], $o['fulfillment_orders']] = [$o['fulfillment_orders'], []];
+                    unset($o);
+                    $results[] = 'held back';
+                    break;
+                case 'fos_now':
+                    $o = &$store->shop($domain)['orders'][$step[1]];
+                    [$o['fulfillment_orders'], $o['fos_later']] = [$o['fos_later'], []];
+                    unset($o);
+                    $results[] = 'made';
+                    break;
+                case 'fulfil':
+                    $fulfil = 'mutation f($f: FulfillmentInput!) { fulfillmentCreate(fulfillment: $f) { fulfillment { id } userErrors { message } } }';
+                    foreach ($store->shop($domain)['orders'][$step[1]]['fulfillment_orders'] as $fo) {
+                        $store->request($domain, $fulfil, ['f' => ['lineItemsByFulfillmentOrder' => [['fulfillmentOrderId' => $fo]]]]);
+                    }
+                    $results[] = 'fulfilled';
                     break;
                 case 'movelist':
                     $results[] = shopify_load_move_list($step[1], null, $step[2]);
