@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde_includes/fetchbilagsmatch.php --- ver 5.0.0 --- 2026-10-12 ---
+// --- finans/kassekladde_includes/fetchbilagsmatch.php --- ver 5.1.1 --- 2026-11-30 ---
 // verifying fork target points to DANOSOFT/saldi
 // LICENSE
 //
@@ -21,7 +21,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2026 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260507 NTR - Added batch invoice matching
 // 20260721 CL/SZ - Replaced the raw OR-join (amount = OR date =) with a weighted scoring
@@ -54,7 +54,9 @@
 //                The header named the wrong file (kassekladde.php); corrected.
 // 20261012 CL/SZ SD-730 Each match carries its pool row's version (poolMetadataVersion()): since SST-777 docPool.php refuses an
 //                   attach without it, so "Match valgte" attached nothing.
-
+// 20261130 CL/LH The version sent with a match is made from the pool row as the query scored it, not read again afterwards.
+//                A document the server reads in between (poolAutoScan.php) then makes the attach ask for a reload instead of attaching on values the user did not see.
+//
     // Start buffering
     ob_start();
 
@@ -160,6 +162,10 @@
                 kl.kredit AS modkonto,
                 kl.transdate AS file_date,
                 pf.safe_file_date AS pool_date,
+                -- The row as it was scored, for the attach version below (poolMetadataVersion())
+                pf.subject AS pf_subject, pf.amount AS pf_amount, pf.file_date AS pf_file_date,
+                pf.description AS pf_description, pf.currency AS pf_currency, pf.updated AS pf_updated,
+                pf.manually_edited AS pf_manually_edited,
 
                 -- Amount signal (max 40): exact match, or (when the amount-tolerance
                 -- setting is on) within +/-0.5% (min +/-1 kr) tolerance
@@ -220,9 +226,18 @@
             },
             ARRAY_FILTER_USE_KEY
         );
-        // docPool.php refuses an attach without the pool row's metadata version (SST-777), so send it along
-        $pfRow = db_fetch_array(db_select("SELECT * FROM pool_files WHERE id = " . (int)$row['pf_id'], __FILE__ . " linje " . __LINE__));
-        $row['version'] = $pfRow ? poolMetadataVersion($pfRow) : '';
+        // docPool.php refuses an attach without the pool row's metadata version (SST-777), so send it along.
+        // It is the version of the row as scored here: a document the server reads meanwhile then makes the attach ask for a reload
+        // instead of attaching on values the user never saw.
+        $row['version'] = poolMetadataVersion(array(
+            'id' => $row['pf_id'], 'filename' => $row['filename'], 'subject' => $row['pf_subject'], 'account' => $row['account'],
+            'amount' => $row['pf_amount'], 'file_date' => $row['pf_file_date'], 'invoice_number' => $row['invoice_number'],
+            'description' => $row['pf_description'], 'currency' => $row['pf_currency'], 'updated' => $row['pf_updated'],
+            'manually_edited' => $row['pf_manually_edited'],
+        ));
+        foreach (array('pf_subject', 'pf_amount', 'pf_file_date', 'pf_description', 'pf_currency', 'pf_updated', 'pf_manually_edited') as $pfColumn) {
+            unset($row[$pfColumn]);
+        }
 
         $score = round(
             (float) ($row['amount_score'] ?? 0)

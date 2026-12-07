@@ -37,15 +37,15 @@ $kontoantal = if_isset($_POST['kontoantal']);
 // $kontonrString = if_isset($_POST['kontonrString']);
 // $kontonr = unserialize($kontonrString);
 $kontobeskrivelseString = if_isset($_POST['kontobeskrivelseString']);
-$kontobeskrivelse = unserialize($kontobeskrivelseString);
+$kontobeskrivelse = unserialize($kontobeskrivelseString, ["allowed_classes" => false]);
 $kontotypeString = if_isset($_POST['kontotypeString']);
-$kontotype = unserialize($kontotypeString);
+$kontotype = unserialize($kontotypeString, ["allowed_classes" => false]);
 $openingDbCrString = if_isset($_POST['openingDbCrString']);
-$openingDbCr = unserialize($openingDbCrString);
+$openingDbCr = unserialize($openingDbCrString, ["allowed_classes" => false]);
 $closingDbCrString = if_isset($_POST['closingDbCrString']);
-$closingDbCr = unserialize($closingDbCrString);
+$closingDbCr = unserialize($closingDbCrString, ["allowed_classes" => false]);
 $standardKontonrString = if_isset($_POST['standardKontonrString']);
-$standardKontonr = unserialize($standardKontonrString);
+$standardKontonr = unserialize($standardKontonrString, ["allowed_classes" => false]);
 
 if ($Country == 'NO') {
     $attr1 = 'urn:StandardAuditFile-Taxation-Financial:NO';

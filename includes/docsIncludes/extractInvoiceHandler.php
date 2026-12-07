@@ -42,6 +42,11 @@
 // 20261004 LOE Register automatic-save fallback rows with a stored-file hash.
 // 20261006 CL/SZ SD-717 (CodeRabbit) $brugernavn was escaped here and again by audit_log_write(), which double-escaped a name
 //             with an apostrophe (audit_log.brugernavn stored '' where the name had a single '). Kept raw; only escaped at the query below.
+// 20261130 CL/LH 'extract' takes the document's scan lease (poolAutoScan.php), so the server's automatic reading and this one never read it at the same time.
+//                A document the server is reading is answered with an error instead of being read twice.
+//                "Opdatér alle" and the reading of new arrivals send auto=1: a document read meanwhile is answered alreadyRead and not read again.
+//                An automatic save marks the document done (scan_queued = 0).
+//                The kreditor match is poolVendorMatchScanned() (poolVendorMatcher.php), shared with the server's reading.
 // 20261124 CL/LH A refused save answers with the field it was refused for (poolMetadataErrorText()), not the general text.
 //
 // Set JSON response header FIRST
@@ -145,6 +150,7 @@ if (!$connection) {
 // Include the extraction API
 include_once(__DIR__ . "/invoiceExtractionApi.php");
 include_once(__DIR__ . "/poolCapture.php");
+include_once(__DIR__ . "/poolAutoScan.php");
 
 // Discard any buffered output from includes but keep buffering until shutdown (see the
 // shutdown handler at the top) so nothing can reach the browser outside the JSON response.
@@ -152,29 +158,12 @@ ob_clean();
 
 /**
  * Match the vendor identity of a scanned invoice against the tenant's kreditorer.
- * Two database reads (adresser art='K' and the tenant's own CVR from art='S'), no API calls.
  *
  * @param array{name?:string|null,cvr?:string|null,iban?:string|null,bank_reg?:string|null,bank_konto?:string|null,customerCvr?:string|null} $identity
- * @return array See poolVendorMatch().
+ * @return array|null See poolVendorMatchScanned().
  */
 function extractInvoiceMatchVendor(array $identity) {
-	try {
-		return extractInvoiceMatchVendorUnsafe($identity);
-	} catch (Throwable $e) {
-		// The match is a bonus on top of the scan; never let it take the scan down.
-		error_log("extractInvoiceHandler vendor match failed: " . $e->getMessage() . " in " . $e->getFile() . ":" . $e->getLine());
-		return null;
-	}
-}
-
-function extractInvoiceMatchVendorUnsafe(array $identity) {
-	$ownCvr = poolVendorLoadOwnCvr();
-	// The buyer's CVR on the invoice is a second way to know which number is not the seller's.
-	$customerCvr = normalizePoolVendorCvr($identity['customerCvr'] ?? null);
-	if ($customerCvr !== null && $ownCvr === null) $ownCvr = $customerCvr;
-	$vendorCvr = normalizePoolVendorCvr($identity['cvr'] ?? null);
-	if ($vendorCvr !== null && $customerCvr !== null && $vendorCvr === $customerCvr) $identity['cvr'] = null;
-	return poolVendorMatch($identity, poolVendorLoadIndex(), array('ownCvr' => $ownCvr, 'nameScan' => 'full'));
+	return poolVendorMatchScanned($identity);
 }
 
 
@@ -244,6 +233,19 @@ if ($action === 'extract') {
 		exit;
 	}
 	
+	// The server may be reading this document right now (poolAutoScan.php): it is then not read a second time.
+	// A document already read has no lease to take. The scan icon reads it again, as asked; "Opdatér alle" and the page's
+	// reading of new arrivals (auto=1) only read unread documents, so for them it was read meanwhile and is skipped.
+	$scanLeaseId = $metadata ? poolAutoScanFileLease($poolFile) : null;
+	if ($metadata && $scanLeaseId === null && poolAutoScanIsLeased($poolFile)) {
+		echo json_encode(['success' => false, 'error' => findtekst('document_pool.scan_in_progress|Bilaget aflæses allerede. Prøv igen om lidt.', $sprog_id)]);
+		exit;
+	}
+	if ($metadata && $scanLeaseId === null && poolAutoScanReady() && ($_POST['auto'] ?? '') === '1') {
+		echo json_encode(['success' => true, 'alreadyRead' => true, 'data' => null]);
+		exit;
+	}
+
 	// Generate invoice ID from filename
 	$baseName = pathinfo($poolFile, PATHINFO_FILENAME);
 	$invoiceId = 'pool-' . $baseName . '-' . time();
@@ -291,6 +293,13 @@ if ($action === 'extract') {
 		], JSON_INVALID_UTF8_SUBSTITUTE);
 	} else {
 		echo json_encode(['success' => false, 'error' => 'Kunne ikke udtrække data fra fakturaen']);
+	}
+	// The snapshot is stored now, so the document no longer counts as unread; a failed reading waits before the server tries it again
+	if ($scanLeaseId !== null) {
+		$scanLeaseQuery = db_select("SELECT scan_queued FROM pool_files WHERE id = $scanLeaseId", __FILE__ . ' line ' . __LINE__);
+		$scanLeaseRow = $scanLeaseQuery ? db_fetch_array($scanLeaseQuery) : null;
+		// Not done yet: the save below marks it done. A failed reading waits before the server tries it again.
+		db_modify("UPDATE pool_files SET scan_lease = NULL" . ($result === null ? ", scan_after = " . poolAutoScanTimeSql(poolAutoScanRetrySeconds(2)) : '') . " WHERE id = $scanLeaseId", __FILE__ . ' line ' . __LINE__);
 	}
 	exit;
 }
@@ -367,6 +376,10 @@ if ($action === 'save') {
 			}
 		}
 
+		// A reading saved from the page is done: the server does not read the document again (poolAutoScan.php)
+		if (!$manual && ($_POST['vendorScan'] ?? '') === '1' && poolAutoScanReady()) {
+			db_modify("UPDATE pool_files SET scan_queued = 0 WHERE filename = '" . db_escape_string($poolFile) . "' AND scan_queued = 1", __FILE__ . " linje " . __LINE__);
+		}
 		$result['vendor'] = $vendorMatch;
 		echo json_encode($result, JSON_INVALID_UTF8_SUBSTITUTE);
 	} catch (RuntimeException | InvalidArgumentException $error) {
