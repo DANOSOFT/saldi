@@ -51,6 +51,7 @@
 // 20261126 CL/MMR SST-1005 A year archived on the fifth and last attempt of a transfer is a boundary too (Codex round 47).
 // 20261204 CL/LH Merge of master into #1199: a result without a Sideskift account goes onto the status account after the next year's Resultat account (owner's decision 19 Nov 2026) and blocks only where there is none.
 // 20261204 CL/LH The rebuilds that model the page check pass no carry lock, as updateFollowingOpeningBalanceRanges() does.
+// 20261207 CL/LH A source year with chart rows but no status or Sideskift account stops and leaves the following years' opening balances (Lawrence on PR #1199).
 
 declare(strict_types=1);
 
@@ -307,6 +308,18 @@ final class FollowingOpeningBalancesTest extends TestCase
         $stop = null;
         self::assertSame([], updateFollowingOpeningBalances(9, $stop));
         self::assertSame($this->stop(['noStatusAccounts' => true]), $stop);
+    }
+
+    public function testASourceYearWithoutStatusOrSideskiftAccountsStopsAndLeavesTheNextYearAlone(): void
+    {
+        // Year 9 keeps its operating (D), heading (Z) and Resultat (R) rows: a chart, but nothing to carry.
+        $this->sql("DELETE FROM kontoplan WHERE regnskabsaar = 9 AND kontotype IN ('S', 'X')");
+        $before = $this->yearState(10);
+        $stop = null;
+        self::assertSame([], updateFollowingOpeningBalances(9, $stop));
+        self::assertSame($this->stop(['noStatusAccounts' => true]), $stop, 'the caller is told why the walk stopped');
+        self::assertSame($before, $this->yearState(10), "the next year's opening balances are not replaced by zeros");
+        self::assertSame(777.0, $this->primo(11, 2000), 'later years are left as they were');
     }
 
     public function testPostingsInAnEarlierYearWaitForASessionInALaterYear(): void

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/updateFollowingOpeningBalances.php --- ver 5.1.1 --- 2026.12.04 ---
+// --- includes/updateFollowingOpeningBalances.php --- ver 5.1.1 --- 2026.12.07 ---
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -107,6 +107,8 @@
 //                 The carry's advisory lock stays: a direct call takes openingCarryLock() when it has a following year to write, and the callers that take it before their transaction keep doing so. The range rebuild of the page check, «Sæt aktivt» and the year card does not take it, so a page never waits for a POS close.
 //                 A primo that already holds the carried value is not written again.
 //                 With $throwConflict (the POS day close) a following year's rows are locked first (openingCarryLockYearRows()), and openingCarryStopReason() gives the integration line's callers the reason a walk stopped.
+// 20261207 CL/LH  A source year with chart rows but no status (S) or Sideskift (X) account stops the walk: followingOpeningBalanceTransfer() returns null for noStatusAccounts as for its other blocks (Lawrence on PR #1199).
+//                 It returned the zeros, and the caller wrote them into the following year's kontoplan.primo.
 
 include_once(__DIR__ . '/ledgerYearRecalculation.php'); // recalculateLedgerYear(): a name no page declares, unlike genberegn()
 
@@ -798,7 +800,7 @@ function followingOpeningBalanceTransfer($inputs, &$blocked, $mode = OPENING_CAR
 	} elseif (afrund($result, 2) != 0) {
 		$blocked['noResultAccount'] = true;
 	}
-	if ($blocked['accounts'] || $blocked['resultAccount'] || $blocked['noResultAccount']) {
+	if ($blocked['accounts'] || $blocked['resultAccount'] || $blocked['noResultAccount'] || $blocked['noStatusAccounts']) {
 		return null;
 	}
 	return $opening;
