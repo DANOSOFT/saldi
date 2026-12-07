@@ -32,6 +32,7 @@
 //                 bilagFileName() keeps the name byte for byte (no trim), so a name with a leading or trailing space never reaches another file.
 // 20261207 CL/MMR SST-1080 bilagPostedFields() documents its result as an array shape.
 //                 bilagPoolOwnDesc() finds a pool file's own .desc for Slet and Indsæt.
+//                 An image is not converted when its pdf name is already taken, so names the shell used to stop (O'Brien.jpg) never replace an existing pdf.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -301,7 +302,8 @@ function bilagPoolSelect($poolDir, $requested) {
  * extension gets .pdf, and an image (bmp, jpg, jpeg, png, tif, tiff) is shrunk with mogrify when over 500 kB and
  * converted with convert; the pdf replaces the image when it exists and is over 10 bytes, otherwise it is removed.
  * The tools get an argument list (bilagRunProgram()), never a command line. A step that would give the file the base
- * name of a .desc already there is left out (bilagPoolDescTaken()). The page reloads only when the name has changed.
+ * name of a .desc already there is left out (bilagPoolDescTaken()). An image whose pdf name is already taken is not
+ * converted, so an existing pdf is never replaced (the image stays as it is). The page reloads only when the name has changed.
  *
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
  * @param string $name The shown file's name.
@@ -321,7 +323,7 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 		if (rename("$poolDir/$name", "$poolDir/$name.pdf")) $name .= '.pdf';
 	}
 	$newName = str_replace($ext, 'pdf', $name);
-	if (strtolower($ext) != 'pdf' && in_array(strtolower($ext), array('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff')) && !bilagPoolDescTaken($poolDir, $name, $newName)) {
+	if (strtolower($ext) != 'pdf' && in_array(strtolower($ext), array('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff')) && !file_exists("$poolDir/$newName") && !bilagPoolDescTaken($poolDir, $name, $newName)) {
 		$size = filesize("$poolDir/$name");
 		if ($size > 500000) bilagRunProgram(array("$execPath/mogrify", '-resize', round(50000000 / $size, 0) . '%', "$poolDir/$name"));
 		bilagRunProgram(array("$execPath/convert", "$poolDir/$name", "$poolDir/$newName"));

@@ -112,6 +112,7 @@ namespace {
 	 * 20261204 CL/MMR Created (SST-1080).
 	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form; a refused Ret filnavn.
 	 *                 Indsæt and its own .desc; the new-line lookup must match the insert; the CSRF check is read from code only (SST-1080).
+	 *                 An image is not converted onto an existing pdf (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -418,6 +419,27 @@ namespace {
 		}
 
 		/** The conversion's new name (extension text replaced anywhere in the name) gets the same .desc check. */
+		/** @return array<string, array{string}> */
+		public static function imagesWithATakenPdfName(): array
+		{
+			return array("apostrophe (the shell used to stop it)" => array("O'Brien"), 'plain name' => array('scan'));
+		}
+
+		/** An image whose pdf name is already taken is not converted: both files stay as they are, no reload. */
+		#[DataProvider('imagesWithATakenPdfName')]
+		public function testAConversionNeverReplacesAnExistingPdf(string $base): void
+		{
+			touch($this->root . '/bin/convert-works');
+			file_put_contents($this->pool("$base.jpg"), 'jpeg bytes');
+			file_put_contents($this->pool("$base.pdf"), '%PDF-1.4 the existing one');
+			$output = $this->browse("$base.jpg");
+			$this->assertFileDoesNotExist($this->root . '/bin/convert.args');
+			$this->assertSame('jpeg bytes', file_get_contents($this->pool("$base.jpg")));
+			$this->assertSame('%PDF-1.4 the existing one', file_get_contents($this->pool("$base.pdf")));
+			$this->assertStringNotContainsString('http-equiv="refresh"', $output);
+			$this->assertNoShell();
+		}
+
 		public function testAConversionNeverLandsOnAnotherFilesDesc(): void
 		{
 			touch($this->root . '/bin/convert-works');
