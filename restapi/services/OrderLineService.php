@@ -8,6 +8,8 @@
 //                The line and the totals are written under a lock on the order, so two lines added at once are both counted.
 // 20261110 CL/LH The fiscal year for the line's VAT and the totals is api_current_fiscal_year(), the year the rest of the API works in.
 //                The service's own lookup found no year when none covers today, so a POS følgevare was counted without its VAT.
+// 20261207 CL/LH vatFree is stored as Saldi's own momsfri value, 'on' for a VAT-free line and '' otherwise (vatFreeValue()).
+//                The API's 1 was stored as '1', which the purchase totals (OrderTotalsService, momsfri != 'on') and Saldi's screens read as a line with VAT.
 
 require_once __DIR__ . '/../models/orderlines/OrderLineModel.php';
 require_once __DIR__ . '/OrderTotalsService.php';
@@ -213,8 +215,25 @@ class OrderLineService
         $params['antal'] = $params['antal'] ?? 1;
         $params['procent'] = $params['procent'] ?? 100;
         $params['rabat'] = $params['rabat'] ?? 0;
-        $params['momsfri'] = $params['momsfri'] ?? 0;
+        $params['momsfri'] = self::vatFreeValue($params['momsfri'] ?? '');
         $params['pris'] = $params['pris'] ?? 0;
+    }
+
+    /**
+     * Saldi's own momsfri value for the API's vatFree: 'on' for a VAT-free line, '' otherwise, as the order screens store
+     * it and every reader of ordrelinjer.momsfri expects (OrderTotalsService tests momsfri != 'on'). vatFree comes as a
+     * JSON boolean, 0/1 or Saldi's 'on'.
+     *
+     * @param mixed $vatFree
+     * @return string 'on' or ''
+     */
+    public static function vatFreeValue($vatFree): string
+    {
+        if (is_bool($vatFree)) {
+            return $vatFree ? 'on' : '';
+        }
+        $value = strtolower(trim((string) $vatFree));
+        return ($value === 'on' || $value === 'true' || (is_numeric($value) && (float) $value != 0)) ? 'on' : '';
     }
 
     private function getOrderInfo($orderId) 

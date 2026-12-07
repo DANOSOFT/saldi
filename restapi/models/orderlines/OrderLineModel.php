@@ -1,6 +1,7 @@
 <?php
 // 20261105 CL/LH Line and order ids are cast to int, so "5 OR 1=1" in ?order_id= no longer lists the lines of every order, whatever its type.
 //                save() casts the numbers it writes, as the line INSERT in OrderLineService does.
+// 20261207 CL/LH vatFree reads Saldi's own momsfri value: 1 for 'on' (and for the '1' the API stored before), 0 otherwise; (int) 'on' gave 0 for every VAT-free line.
 
 class OrderLineModel
 {
@@ -54,7 +55,8 @@ class OrderLineModel
             $this->pris = (float)$r['pris'];
             $this->vat_price = (float)$r['vat_price'];
             $this->kostpris = (float)$r['kostpris'];
-            $this->momsfri = (int)$r['momsfri'];
+            $momsfri = strtolower(trim((string)$r['momsfri']));
+            $this->momsfri = ($momsfri === 'on' || (int)$momsfri) ? 1 : 0;
             $this->momssats = (float)$r['momssats'];
             $this->posnr = (int)$r['posnr'];
             $this->variant_id = $r['variant_id'] ? (int)$r['variant_id'] : null;
