@@ -33,6 +33,7 @@
 // 20261207 CL/MMR SST-1080 bilagPostedFields() documents its result as an array shape.
 //                 bilagPoolOwnDesc() finds a pool file's own .desc for Slet and Indsæt.
 //                 An image is not converted when its pdf name is already taken, so names the shell used to stop (O'Brien.jpg) never replace an existing pdf.
+//                 A name taken by a link, also a dangling one, counts as taken (bilagPoolEntryExists()).
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -210,7 +211,18 @@ function bilagPoolRename($poolDir, $name, $newFileName) {
 function bilagPoolDescTaken($poolDir, $name, $newName) {
 	$base = pathinfo($name, PATHINFO_FILENAME);
 	$newBase = pathinfo($newName, PATHINFO_FILENAME);
-	return $base !== $newBase && file_exists("$poolDir/$newBase.desc");
+	return $base !== $newBase && bilagPoolEntryExists("$poolDir/$newBase.desc");
+}
+
+/**
+ * Whether a folder entry exists, a link included even when it points nowhere (file_exists() follows links and says
+ * false for a dangling one), so a name taken by a link is never treated as free.
+ *
+ * @param string $path The entry's path.
+ * @return bool True when there is a file, folder or link with that path.
+ */
+function bilagPoolEntryExists($path) {
+	return file_exists($path) || is_link($path);
 }
 
 /**
@@ -323,7 +335,7 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 		if (rename("$poolDir/$name", "$poolDir/$name.pdf")) $name .= '.pdf';
 	}
 	$newName = str_replace($ext, 'pdf', $name);
-	if (strtolower($ext) != 'pdf' && in_array(strtolower($ext), array('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff')) && !file_exists("$poolDir/$newName") && !bilagPoolDescTaken($poolDir, $name, $newName)) {
+	if (strtolower($ext) != 'pdf' && in_array(strtolower($ext), array('bmp', 'jpg', 'jpeg', 'png', 'tif', 'tiff')) && !bilagPoolEntryExists("$poolDir/$newName") && !bilagPoolDescTaken($poolDir, $name, $newName)) {
 		$size = filesize("$poolDir/$name");
 		if ($size > 500000) bilagRunProgram(array("$execPath/mogrify", '-resize', round(50000000 / $size, 0) . '%', "$poolDir/$name"));
 		bilagRunProgram(array("$execPath/convert", "$poolDir/$name", "$poolDir/$newName"));
