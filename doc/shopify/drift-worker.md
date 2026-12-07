@@ -67,6 +67,26 @@ job ends done instead of being retried.
 
     SELECT severity, occurrences, message, last_at FROM shopify_errors WHERE kind = 'stock' AND ref = 'reconcile' AND resolved_at IS NULL;
 
+## Orders without a Saldi invoice (NF-3) and the 07:00 overview
+
+Every 15 minutes `monitor.counterpart` reads each shop's paid web orders updated since its last pass
+(up to 5 minutes ago; a shop's first pass starts at `go_live_at`, at most 7 days back) and checks
+that each has an invoiced order link with its Saldi order at status 4 (SD-768). Echoes of Saldi's
+own store orders, cancelled orders and orders from before `go_live_at` are skipped; an order paid
+less than 30 minutes ago is checked once its 30 minutes are up. A missing order is an `info` row
+`order.counterpart` / `<order GID>`; while any is open, the shop's `order.counterpart` / `summary`
+row alarms support at most hourly. Once the order is imported (e.g. replayed) or cancelled, a later
+scan resolves its row. A scan that can't read Shopify keeps its pass; the third failure in a row
+opens `monitor.counterpart` / `scan`.
+
+At 07:00 Copenhagen `monitor.overview` mails the open errors and those seen since 07:00 the day
+before (not `info` rows) to `overview_email` (settings group `shopify`; `support_email` until HML names its
+recipients), only when there are any.
+
+    php tools/shopify_worker.php status --db=<tenant>
+
+prints each shop's scan cursor and the last overview.
+
 ## Open facts for ssl3 (December)
 
 PHP CLI path, the web user that owns `temp/`, and permission to install the timer. The
