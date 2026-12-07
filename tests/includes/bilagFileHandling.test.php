@@ -110,7 +110,7 @@ namespace {
 	 *
 	 * History:
 	 * 20261204 CL/MMR Created (SST-1080).
-	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form; a refused Ret filnavn;
+	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form; a refused Ret filnavn.
 	 *                 Indsæt and its own .desc; the new-line lookup must match the insert; the CSRF check is read from code only (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
