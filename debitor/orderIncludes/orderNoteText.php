@@ -23,6 +23,7 @@
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261207 CL/MMR SST-1095 Created. The order page (debitor/ordre.php) prints "Bemærkning til ordre" (ordrer.notes) through orderNoteTextareaValue().
+//                 It uses the HTML5 entity table, so a stored entity the browser shows, such as &apos;, is not escaped a second time (Codex).
 
 if (!function_exists('orderNoteTextareaValue')) {
 	/**
@@ -30,9 +31,11 @@ if (!function_exists('orderNoteTextareaValue')) {
 	 *
 	 * The note can come from a webshop (api/rest_api.php, the Shopify import), so it is printed as
 	 * text, never as markup. The page's own charset is used, so æøå stay as they are on LATIN9
-	 * installs. An entity already in the stored note (the shop API stores &#39; for an apostrophe)
-	 * is left as it is, so the user sees the same text as before. A byte that is not valid in the
-	 * charset is replaced instead of emptying the field, as the field is saved again on submit.
+	 * installs. An entity already in the stored note (the shop API stores &#39; for an apostrophe,
+	 * or a named HTML5 entity such as &apos;) is left as it is, so the user sees the same text as
+	 * before. The HTML5 entity table is used, as that is what the browser decodes the textarea with.
+	 * A byte that is not valid in the charset is replaced instead of emptying the field, as the field
+	 * is saved again on submit.
 	 * The stored value is not changed.
 	 *
 	 * @param string|null $text    ordrer.notes
@@ -40,6 +43,6 @@ if (!function_exists('orderNoteTextareaValue')) {
 	 * @return string The textarea content
 	 */
 	function orderNoteTextareaValue($text, $charset) {
-		return htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, $charset, false);
+		return htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, $charset, false);
 	}
 }
