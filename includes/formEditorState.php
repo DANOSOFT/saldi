@@ -29,6 +29,7 @@
 // 20261114 CL/ASR fe_logo_store() keeps the upload as fe_logo_pending.png until Gem & aktivér; the stamp fits the logo inside its box without stretching, as the editor shows it; Fjern logo removes a pending logo too.
 // 20261207 CL/LH A language name with a folder separator never reaches a logo file name (fe_logo_lang_ok()): fe_composite_logo() stamps nothing and fe_logo_ground() finds no background for it.
 //                A posted sprog of '../7/faktura' stamped this ledger's logo onto ledger 7's faktura_bg.pdf (Saul on PR #1199).
+//                fe_logo_stamp_lang() refuses such a prefix too, so one an earlier save left in fe_logo_meta.json is not stamped again when a background is uploaded or deleted.
 if (!function_exists('fe_state_get')):
 
 function fe_state_get(string $name): string
@@ -258,6 +259,7 @@ function fe_logo_stamp_file(string $dir, string $name, string $ground, array $pl
 }
 // Stamp every file of a language: its bg.pdf, and each group background the user has (or that already carries a stamp).
 function fe_logo_stamp_lang(string $dir, string $p, array $place, array &$m): void {
+	if (!fe_logo_lang_ok($p)) return;   // a prefix an earlier save stored in fe_logo_meta.json (Codex on PR #1199)
 	$names = array($p . 'bg');
 	foreach (fe_logo_groups() as $g) {
 		if (file_exists("$dir/$p$g.pdf") || isset($m['out']["$p$g.pdf"])) $names[] = $p . $g;

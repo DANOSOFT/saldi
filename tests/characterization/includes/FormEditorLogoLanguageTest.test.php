@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
  *
  * History:
  * 20261207 CL/LH Created.
+ *                A prefix fe_logo_meta.json kept from an earlier save is not stamped again (Codex on PR #1199).
  */
 #[RunTestsInSeparateProcesses]
 final class FormEditorLogoLanguageTest extends TestCase
@@ -65,6 +66,18 @@ final class FormEditorLogoLanguageTest extends TestCase
 
         self::assertSame($this->otherBefore, (string) file_get_contents($this->otherBackground), "ledger 7's invoice background is unchanged");
         self::assertFileDoesNotExist($this->root . '/logolib/7/fe_base_faktura_bg.pdf', 'nothing of ledger 1 is written into ledger 7');
+    }
+
+    public function testAPrefixAnEarlierSaveStoredIsNotStampedAgainWhenABackgroundChanges(): void
+    {
+        // fe_logo_meta.json as the code before this fix left it after a save with sprog '../7/faktura'.
+        file_put_contents($this->root . '/logolib/1/fe_logo_meta.json', json_encode(['v' => 2, 'out' => [], 'langs' => [
+            '../7/faktura_' => ['sprog' => '../7/faktura', 'place' => [20, 270, 35, 20]],
+        ]]));
+
+        fe_logo_background_changed(1, 'bg', false);   // a background uploaded on logoupload.php
+
+        self::assertSame($this->otherBefore, (string) file_get_contents($this->otherBackground), "ledger 7's invoice background is unchanged");
     }
 
     public function testTheEditorShowsNoBackgroundFromAnotherLedger(): void
