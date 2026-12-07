@@ -1,4 +1,4 @@
-// --- javascript/crm.js --- ver 5.1.0 --- 2026.11.13 ---
+// --- javascript/crm.js --- ver 5.1.1 --- 2026.12.07 ---
 // 20261020 ASR CRM redesign (debitor/crm.php) after prototype_crm.html v1.1. Draws the data the page embeds as JSON
 //              (#crm-data) and posts every change to crmApi.php, which answers with the whole dataset again.
 //              Every change can be undone from the message at the bottom (the inverse action is posted).
@@ -30,6 +30,8 @@
 // 20261110 CDX/ASR Keep CRM access distinct from debtor/order access and calendar subscription changes.
 // 20261113 CL/ASR openDrawer() says "crmdrawer" on the document once the drawer is open, also when it opens after a fetch
 //              (the server search's pick, openOutside()), so the page help reads the page again (javascript/saldi-help.js).
+// 20261207 CL/LH Undo of a meeting whose contact person was changed invites the first contact again when it was invited, since the change cancelled it (review #1199, ZaynSaul).
+//                The undo invites the colleagues only when the save did, not for a cancellation the contact change sent.
 (function () {
 'use strict';
 
@@ -944,7 +946,8 @@ function meetingDialog(h, cid, dateKey) {
 			const head = h ? t('Mødet er gemt') : t('Møde booket %s kl. %s', fmt(f.date), f.start);
 			// undo: the old meeting back (and to the calendars, if this save sent invitations) / the new one deleted (cancelled, if invited)
 			const sent = !!(r.mail && r.mail.sent);
-			const undo = h ? () => api('save_meeting', {id: h.id, cid: c.id, note: m.note, date: m.date, start: m.start, dur: m.dur, owner: m.owner, with: (h.with || []).slice(), to: m.to, invite: sent})
+			const undo = h ? () => api('save_meeting', {id: h.id, cid: c.id, note: m.note, date: m.date, start: m.start, dur: m.dur, owner: m.owner, with: (h.with || []).slice(), to: m.to,
+				invite: sent && f.invite, inviteContact: !!(m.inv & 2) && f.to !== m.to})
 				: () => api('delete_entry', {id: r.id, cancel: sent});
 			toast(head + mailTxt(r), undo);
 		};

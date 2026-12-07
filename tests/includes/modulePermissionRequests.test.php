@@ -1,6 +1,7 @@
 <?php
 // 20261110 CDX/ASR Cover module mutation gates, safe report dispatch and document ownership.
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261207 CL/LH The invoice counter test is gone with debitor/increaseInvoiceNumber.php and includes/easyUblInvoiceCounter.php, which master removed (#1055); master's EinvoiceCountWebhookTest covers the counter (review #1199, sawaneh1).
 
 declare(strict_types=1);
 
@@ -161,41 +162,6 @@ final class modulePermissionRequests extends TestCase
             rmdir("$root/finance");
             rmdir($root);
         }
-    }
-
-    public function test_invoice_counter_has_no_public_database_action_and_internal_update_is_atomic(): void
-    {
-        $root = dirname(__DIR__, 2);
-        $program = '<?php ' . <<<'CODE'
-$queries = [];
-function db_escape_string($value) { return str_replace("'", "''", $value); }
-function db_modify($sql, $trace, $master = false) { $GLOBALS['queries'][] = [$sql, $master]; return $GLOBALS['writeResult'] ?? "0\tquery accepted"; }
-CODE;
-        $program .= 'require ' . var_export("$root/includes/easyUblInvoiceCounter.php", true) . ';';
-        $program .= '$ok = easyubl_increment_invoice_counter("tenant_42");';
-        $program .= '$invalid = easyubl_increment_invoice_counter("tenant_42\' OR 1=1");';
-        $program .= '$writeResult = "1\tquery failed"; $failed = easyubl_increment_invoice_counter("tenant_42");';
-        $program .= 'ob_start(); $_GET = ["db" => "tenant_42"]; include ' . var_export("$root/debitor/increaseInvoiceNumber.php", true) . '; $body = ob_get_clean();';
-        $program .= 'echo json_encode([$ok, $invalid, $failed, $queries, http_response_code(), json_decode($body, true)]);';
-        $pipes = [];
-        $process = proc_open([PHP_BINARY], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
-        self::assertIsResource($process);
-        fwrite($pipes[0], $program);
-        fclose($pipes[0]);
-        $output = stream_get_contents($pipes[1]);
-        $errors = stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        self::assertSame(0, proc_close($process), $errors);
-        [$ok, $invalid, $failed, $queries, $status, $response] = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
-        self::assertTrue($ok);
-        self::assertFalse($invalid);
-        self::assertFalse($failed, 'A returned database error must not be reported as success.');
-        self::assertCount(2, $queries, 'The retired endpoint and invalid tenant must not reach the database.');
-        self::assertTrue($queries[0][1], 'The counter lives in the master database.');
-        self::assertStringContainsString('COALESCE(invoices, 0) + 1', $queries[0][0]);
-        self::assertSame(410, $status);
-        self::assertFalse($response['success']);
     }
 
     /**

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- lager/varekort.php --- ver 5.1.1 --- 2026-11-16 ---
+// --- lager/varekort.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -146,6 +146,7 @@
 // 20261114 CL/ASR In menu S the POS menuer button only shows when the card was opened from the POS menu editor (posmenuer.php), also after saves.
 // 20261116 CL/ASR Annuller on the Salgspris, Kostpris and Beskrivelse questions only puts the old value back (Kostpris also saved the card, before the answer with Saldi's message box), and the submit an Enter in the field or Gem's accesskey starts waits for the answer, also while Saldi's question is open.
 // 20261116 CL/ASR OK on the Salgspris, Kostpris and Beskrivelse questions clicks Gem only when it is on the card, so a user who may only read items gets no script error.
+// 20261207 CL/LH A variant's stock per warehouse is read from the rows lagerreguler() books (stock_rows_condition()), so a Gem that changes nothing books no stock out of a row saved with warehouse 0 or NULL (review #1199, Loe4g).
 ob_start(); //Starts output buffering
 
 @session_start();
@@ -1588,8 +1589,7 @@ if ($id > 0) {
         $var_beh[$x] = 0;
         foreach ($warehouseNames as $l => $warehouseName) {
             $variantVarerQty[$x][$l] = 0;
-            $qtxt = "select beholdning from lagerstatus ";
-            $qtxt .= "where vare_id='$id' and lager='$l' and variant_id='$variantVarerId[$x]'";
+            $qtxt = "select sum(beholdning) as beholdning from lagerstatus where " . stock_rows_condition($id, $l, $variantVarerId[$x]) . " having count(*) > 0";
             if ($r2 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
                 $variantVarerQty[$x][$l] = $r2['beholdning'];
                 $var_beh[$x] += $variantVarerQty[$x][$l];

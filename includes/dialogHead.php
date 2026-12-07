@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/dialogHead.php --- ver 5.1.1 --- 2026.11.19 ---
+// ---- includes/dialogHead.php --- ver 5.1.1 --- 2026.12.07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,13 +20,14 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2026 Danosoft ApS
+// Copyright (c) 2026-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261114 ASR Created: the head tags of Saldi's own message box (javascript/saldi-dialog.js) for includes/online.php and the shell (index/main.php).
 //              The box's texts and the questions this user chose not to see again (settings var_grp 'dialogs', user_id) go in window.SALDI_DIALOG_CFG.
 // 20261114 CL/ASR The tip on Vis ikke igen says where the question is turned on again (Personlige indstillinger, Skjulte spørgsmål).
 // 20261116 CL/ASR The box's script is linked as saldi-dialog.js?v=3, so a browser loads the changed file (a question holds a click the browser makes under it) instead of its cached copy.
 // 20261119 CL/ASR The box's script is linked as saldi-dialog.js?v=4, so a browser loads the changed file (a form OK sends by its button's click asks prompt() again) instead of its cached copy.
+// 20261207 CL/LH The box's script is linked as saldi-dialog.js?v=5, so a browser loads the changed file (OK no longer answers the same question yes for 5 seconds, review #1199) instead of its cached copy.
 
 if (!function_exists('saldi_dialog_head')):
 
@@ -64,7 +65,7 @@ function saldi_dialog_head(string $javaPath, string $prefUrl): string
 	);
 	// json_encode escapes every non-ASCII letter, so the line is right in an ISO-8859-1 page as well
 	return "<script>window.SALDI_DIALOG_CFG = " . json_encode($cfg) . ";</script>\n"
-		. "<script src=\"" . htmlspecialchars($javaPath, ENT_QUOTES) . "/saldi-dialog.js?v=4\"></script>\n";
+		. "<script src=\"" . htmlspecialchars($javaPath, ENT_QUOTES) . "/saldi-dialog.js?v=5\"></script>\n";
 }
 
 endif;

@@ -145,6 +145,9 @@
 // 20261114 CL/ASR send_email() sends the mail once (it went out twice) and prints nothing: its one caller, the two-factor step, shows its own message.
 // 20261207 CL/LH send_sms() no longer includes connect.php and online.php: it reads the master SMS key and counter through the master connection.
 //                With permission enforcement on 'deny', online.php's page gate refused the login's SMS step, which declares no permission.
+// 20261207 CL/LH lagerreguler() books the lagerstatus rows stock_rows_condition() finds, as its batches and the readers do (review #1199, Loe4g).
+//                An item whose only row had warehouse 0 or NULL or variant NULL got a second row, and the readers counted both.
+//                As set_warehouse_stock() in lager/optalling.php, the stock is what those rows hold together, the first gets the new stock and the warehouse and variant set, and the others 0.
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
@@ -1827,18 +1830,29 @@ if (!function_exists('lagerreguler')) {
 		$qtxt = "update lagerstatus set lager='1' where  vare_id='$vare_id' and lager = '0' or lager is NULL";
 		#	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		# If the item already exsits in lagerstatus, update it, else change it
-		$qtxt = "select id,beholdning from lagerstatus where vare_id='$vare_id' and lager='$lager' and variant_id='$variant_id' order by id limit 1";
-		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r['id']) {
-			# $qtxt = "delete from lagerstatus where vare_id='$vare_id' and lager='$lager' and variant_id='$variant_id' and id !='$r[id]'";
-			#		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			$existingStock = $r['beholdning'];
+		# The row of the warehouse and variant as stock_rows_condition() finds it, as the batches below and the readers
+		# (lager/optalling.php, the REST API) do: warehouse 1 also takes a row saved with 0 or NULL, variant 0 one with NULL.
+		# The readers count every such row, so the stock is what they hold together; the first (as set_warehouse_stock() in
+		# lager/optalling.php) gets the new stock and the warehouse and variant set here, the others 0.
+		# The row already on this warehouse and variant first, so the rows that read it exactly (includes/ordrefunc.php) keep it.
+		$qtxt = "select id,beholdning,lager,variant_id from lagerstatus where " . stock_rows_condition($vare_id, $lager, $variant_id)
+			. " order by case when lager='$lager' and variant_id='$variant_id' then 0 else 1 end, id";
+		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+		$r = db_fetch_array($q);
+		if ($r && $r['id']) {
+			$existingStock = (float) $r['beholdning'];
+			$others = array();
+			while ($o = db_fetch_array($q)) {
+				$existingStock += (float) $o['beholdning'];
+				if ((float) $o['beholdning']) $others[] = (int) $o['id'];
+			}
 			$diff = round($ny_beholdning - $existingStock, 3);
-			if ($diff) {
-#				echo "Updating";
-#						echo $ny_beholdning;
-				$qtxt = "update lagerstatus set beholdning='$ny_beholdning' where id='$r[id]'";
+			if (round((float) $r['beholdning'], 3) != $ny_beholdning || $r['variant_id'] === null || (int) $r['lager'] != $lager) {
+				$qtxt = "update lagerstatus set beholdning='$ny_beholdning', lager='$lager', variant_id='$variant_id' where id='$r[id]'";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			}
+			if ($others) {
+				db_modify("update lagerstatus set beholdning='0' where id in (" . implode(',', $others) . ")", __FILE__ . " linje " . __LINE__);
 			}
 		} else {
 			$qtxt = "insert into lagerstatus(vare_id,variant_id,beholdning,lager) values ('$vare_id','$variant_id','$ny_beholdning','$lager')";

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/crm.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- debitor/crm.php --- ver 5.1.1 --- 2026.12.07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2026 Danosoft ApS
+// Copyright (c) 2026-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261020 ASR CRM redesign after prototype_crm.html v1.1: Opfølgning, Pipeline (now Sager), Kalender, Kunder and Aktivitet in one page plus the customer drawer. Replaces crmkalender.php, crmopret.php, crmvisning.php and historikkort.php as the CRM entry (those pages are left in place). The page renders the data as JSON; javascript/crm.js draws it and posts changes to crmApi.php.
 // 20261109 ASR The page in the new design (prototype D) with the shared UI kit: css/saldi-theme.css, css/saldi-kit.css and then css/crm.css (only what the kit lacks). One root, <div class="sk sk-page crm">, holds everything, the drawer, scrims, menu, dialog and toast too; the kit's classes stand next to the hook classes and ids crm.js uses. The primary button is the kit's fixed navy, so the --btn/--btn-text style tag is gone. Same layout, texts and behaviour as before.
@@ -30,6 +30,7 @@
 // 20261110 CDX/ASR Use explicit CRM access and require migration before displaying the CRM.
 // 20261113 CL/ASR crm.js ?v=31: the drawer says "crmdrawer" when it opens, for the page help.
 // 20261113 CL/ASR css/saldi-kit.css ?v=20261113 (side margin 16 px, the same as the top).
+// 20261207 CL/LH crm.js ?v=32: undo of a meeting whose contact person changed invites the first contact again (review #1199).
 
 /**
  * Injected by ../includes/connect.php and ../includes/online.php:
@@ -110,5 +111,5 @@ $data['api'] = 'crmApi.php';
   <div class="sk-toast crm-toast" id="toast" role="status" aria-live="polite"><span id="toastT"></span><button type="button" class="sk-link" id="toastX"></button><button type="button" class="sk-link" id="toastU"><?= crm_h('Fortryd') ?></button></div>
 </div>
 <script type="application/json" id="crm-data"><?= json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
-<script src="../javascript/crm.js?v=31" charset="utf-8"></script>
+<script src="../javascript/crm.js?v=32" charset="utf-8"></script>
 </body></html>
