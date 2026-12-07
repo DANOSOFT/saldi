@@ -39,7 +39,7 @@
 // 20261028 CL/LH MB-73: ordrelinjer.leveret defaults to 0, as includes/betweenUpdates.php sets it on
 //                existing accounts (moved here from admin/opret.php with opret_build_tenant()).
 // 20261110 CDX/NTR Release 5.1.1: create tekst_key and its lookup index for new tenants.
-// 20261207 CL/MMR SST-1097 A new regnskab's pool_files gets the current schema (as poolUploadEnsureSchema()): norm_amount, manually_edited, source_sha256, the vendor_* columns, a unique filename and the norm_amount index.
+// 20261207 CL/MMR SST-1097 A new regnskab's pool_files gets the current schema (as poolUploadEnsureSchema()): norm_amount, manually_edited, source_sha256, the vendor_* columns, the norm_amount index and, on PostgreSQL, a unique filename.
 //                 Without the unique filename every upload to the Bilagspulje stopped (ON CONFLICT (filename)), and the file stayed in the pulje folder without a row; same code as SD-815 (PR #1110), taken out so the fix does not wait for it.
 
 /**
@@ -627,7 +627,11 @@ if ($db_type=="mysql" or $db_type=="mysqli") {
 	$qtxt.= "content_sha256 char(64), source_sha256 char(64), vendor_name text, vendor_cvr varchar(20), vendor_iban varchar(40), ";
 	$qtxt.= "vendor_konto_id integer, vendor_score numeric(4,3), vendor_match varchar(10), PRIMARY KEY (id))";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	db_modify("CREATE UNIQUE INDEX pool_files_filename_uidx ON pool_files (filename)", __FILE__ . " linje " . __LINE__);
+	// SST-1097: PostgreSQL only, where ON CONFLICT (filename) needs it. On MySQL/MariaDB a full utf8mb4 varchar(255) key
+	// can exceed the 767-byte limit of ROW_FORMAT=COMPACT and stop the new regnskab; ON DUPLICATE KEY works without it.
+	if ($db_type != "mysql" && $db_type != "mysqli") {
+		db_modify("CREATE UNIQUE INDEX pool_files_filename_uidx ON pool_files (filename)", __FILE__ . " linje " . __LINE__);
+	}
 	db_modify("CREATE INDEX idx_pool_files_norm_amount ON pool_files (norm_amount)", __FILE__ . " linje " . __LINE__);
 
 	db_modify("CREATE TABLE kontakt_emails ($id_column, konto_id integer NOT NULL, email varchar(255) NOT NULL, email_type varchar(50) DEFAULT '', PRIMARY KEY (id))", __FILE__ . " linje " . __LINE__);
