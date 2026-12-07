@@ -49,8 +49,8 @@
 // Sets, display stock, reconcile, baseline and remap (WP06-3, K09, K12, K13, K19, K55): a set publishes
 // complete sets per lager and the surplus on the split-set lager, and waits for a barrier on any of
 // its components. A display lager is sent as 0, and stock.display writes the variant metafield
-// saldi.udstillet, the JSON list of the location names the item stands at. stock.reconcile compares
-// a nightly bulk read with Saldi and corrects through the push: it forgets the pair's acknowledgement
+// saldi.udstillet, the JSON list of the location names the item stands at. stock.reconcile, the stock check
+// every 15 minutes, compares a bulk read with Saldi and corrects through the push: it forgets the pair's acknowledgement
 // and marks the item, so it never sends a call itself and never changes Saldi. stock.baseline sends
 // every pair, also with publishing off, and stamps stock_baseline_at only when all are acknowledged.
 // shopify_stock_remap() zeroes a lager's location before its mapping changes.
@@ -86,6 +86,9 @@
 //                After 3 stale answers in a row the next call goes without the check, so a busy pair can't hold back the others.
 // 20261126 CL/SZ SD-826 Review: an empty partialDataUrl is read as no partial result, like a missing one.
 // 20261204 CL/LH SD-732: the udstillet metafield's name is in partners.php.
+// 20261204 CL/LH SD-732: the stock check runs every 15 minutes, and a bulk read Shopify refuses to start ends the job.
+//                While the app's other bulk reads fill the limit it skips quietly, otherwise (no bulk access) it is one warning.
+//                A clean check resolves the warning only an hour after the last finding, so a recurring drift alarms at most hourly.
 
 require_once __DIR__ . '/allocation.php';
 require_once __DIR__ . '/availability.php';
@@ -273,7 +276,7 @@ const SHOPIFY_STOCK_DISPLAY_READ = 'query stockDisplayRead($ids: [ID!]!) {
 const SHOPIFY_STOCK_DISPLAY_SET = 'mutation stockDisplaySet($metafields: [MetafieldsSetInput!]!) {
 	metafieldsSet(metafields: $metafields) { metafields { id } userErrors { field message code } }
 }';
-/** The nightly bulk read: every inventory item's levels, one JSONL line each after the item's own line. */
+/** The stock check's bulk read: every inventory item's levels, one JSONL line each after the item's own line. */
 const SHOPIFY_STOCK_BULK_LEVELS = '{ inventoryItems { edges { node { id inventoryLevels { edges { node { location { id } quantities(names: ["available", "committed"]) { name quantity } } } } } } } }';
 /** Lines of the bulk file, or items of the final check, compared per database read. */
 const SHOPIFY_STOCK_RECONCILE_CHUNK = 500;
@@ -1143,7 +1146,7 @@ function shopify_stock_display_write(array $rt, array $shop, array $metafields, 
 	return $refused;
 }
 
-/** The bulk file of one read, below the tenant's temp folder (.ht: never served); a nightly and a manual reconcile can overlap. $kind names the job's files apart. */
+/** The bulk file of one read, below the tenant's temp folder (.ht: never served); a scheduled and a manual reconcile can overlap. $kind names the job's files apart. */
 function shopify_stock_reconcile_file(array $shop, string $op, string $kind = 'reconcile'): string {
 	require_once __DIR__ . '/../../sharedFile.php';
 	$dir = dirname(__DIR__, 3) . '/temp/' . ($GLOBALS['db'] ?? '');
@@ -1154,7 +1157,7 @@ function shopify_stock_reconcile_file(array $shop, string $op, string $kind = 'r
 }
 
 /**
- * The stock.reconcile job of one shop, the nightly read that corrects drift toward Saldi (K12). It starts
+ * The stock.reconcile job of one shop, the stock check every 15 minutes that corrects drift toward Saldi (K12). It starts
  * a bulk read, waits for it, then compares the JSONL file in chunks of whole items from a byte offset kept
  * in the job's checkpoint; a pair the file has no level for is one the shop stopped stocking. A pair that differs is
  * corrected by the push: its acknowledgement is forgotten and its item marked, in one transaction.
@@ -1162,14 +1165,16 @@ function shopify_stock_reconcile_file(array $shop, string $op, string $kind = 'r
  * marked or behind a barrier, when it was acknowledged after the read started (the file is older
  * than that), and when a call holding it was unanswered as the read started. A pair is compared with what the push
  * would send (SD-868: Saldi's quantity less the units Shopify holds for orders Saldi has not drawn), so stock committed
- * there needs no exception. What was corrected goes on the error list as one warning, resolved by the next clean night. The checks run outside the correcting transaction, so the
+ * there needs no exception. What was corrected goes on the error list as one warning, resolved by the first clean check an hour after its last finding. The checks run outside the correcting transaction, so the
  * caller holds the worker lock, which keeps a push or remap from committing in between (tools/shopify_worker.php does).
+ * A start Shopify refuses ends the job, as the next slot reads again: while the app's other bulk reads fill
+ * Shopify's limit it is skipped quietly; any other refusal (a shop without bulk access) is that same warning row.
  *
  * @param array{heartbeat?: callable(): bool, graphql?: array<string, mixed>, download?: array<string, mixed>, lines_per_run?: int} $rt
  *   lines_per_run: a test seam, yield after each chunk of this many items
  * @param array{id: int, shop_id: int, checkpoint?: array<string, mixed>|null} $job
  * @return array{outcome: string, checkpoint?: array<string, mixed>, run_after?: int, gate?: string, compared?: int, drifted?: int}
- * @throws RuntimeException when the read can't be started, polled or downloaded; the job retries
+ * @throws RuntimeException when the start, poll or download fails in a way a retry may fix; the job retries
  */
 function shopify_stock_reconcile(array $rt, array $job, float $deadline): array {
 	$shopId = (int)$job['shop_id'];
@@ -1185,6 +1190,16 @@ function shopify_stock_reconcile(array $rt, array $job, float $deadline): array 
 	if (!isset($cp['op'])) {
 		$startedAt = shopify_db_rows('SELECT now()::timestamp AS at')[0]['at'];
 		$res = shopify_bulk_start($shop, SHOPIFY_STOCK_BULK_LEVELS, $graphql);
+		if (!$res['ok'] && empty($res['retryable'])) {
+			$codes = array_column($res['user_errors'], 'code');
+			if ($codes !== array() && array_diff($codes, array('OPERATION_IN_PROGRESS', 'LIMIT_REACHED')) === array()) {
+				return array('outcome' => 'done', 'gate' => 'busy');
+			}
+			$named = array_values(array_filter($res['user_errors'], fn(array $e): bool => !in_array($e['code'] ?? null, array('OPERATION_IN_PROGRESS', 'LIMIT_REACHED'), true)));
+			$why = trim((string)$res['error'] . ' ' . (string)($res['errors'][0]['message'] ?? $named[0]['message'] ?? ''));
+			shopify_error_open($shopId, 'stock', 'reconcile', "The stock check could not start its bulk read: $why", 'warning');
+			return array('outcome' => 'done', 'gate' => 'refused');
+		}
 		if (!$res['ok'] || ($res['bulk']['id'] ?? null) === null) {
 			throw new RuntimeException('starting the stock bulk read failed: ' . (string)$res['error']);
 		}
@@ -1199,8 +1214,8 @@ function shopify_stock_reconcile(array $rt, array $job, float $deadline): array 
 			return array('outcome' => 'yield', 'checkpoint' => $cp, 'run_after' => SHOPIFY_STOCK_RECONCILE_POLL);
 		}
 		if ($read !== 'ready') {
-			// tomorrow's slot starts a new read
-			shopify_error_open($shopId, 'stock', 'reconcile', "The nightly stock read ended without a file: $read", 'warning');
+			// the next slot starts a new read
+			shopify_error_open($shopId, 'stock', 'reconcile', "The stock check's read ended without a file: $read", 'warning');
 			return array('outcome' => 'done', 'compared' => 0, 'drifted' => 0);
 		}
 		$cp += array('offset' => 0, 'compared' => 0, 'drifted' => 0, 'named' => array(), 'corrected' => array());
@@ -1211,9 +1226,11 @@ function shopify_stock_reconcile(array $rt, array $job, float $deadline): array 
 	}
 	@unlink($file);
 	if ($cp['drifted'] > 0) {
-		shopify_error_open($shopId, 'stock', 'reconcile', "The nightly read found {$cp['drifted']} of {$cp['compared']} pairs differing from Saldi and corrects them through the push: " . implode('; ', $cp['named']), 'warning');
+		shopify_error_open($shopId, 'stock', 'reconcile', "The stock check found {$cp['drifted']} of {$cp['compared']} pairs differing from Saldi and corrects them through the push: " . implode('; ', $cp['named']), 'warning');
 	} else {
-		shopify_error_resolve_key($shopId, 'stock', 'reconcile');
+		// only an hour after the last finding: a drift that keeps coming back stays on its row, so its alarm stays hourly
+		shopify_db_rows('UPDATE shopify_errors SET resolved_at = now() WHERE error_key = $1 AND resolved_at IS NULL AND last_at <= now() - make_interval(secs => $2)',
+			array(shopify_error_key($shopId, 'stock', 'reconcile'), SHOPIFY_ALARM_THROTTLE));
 	}
 	return array('outcome' => 'done', 'compared' => $cp['compared'], 'drifted' => $cp['drifted']);
 }

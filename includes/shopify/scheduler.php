@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/scheduler.php --- ver 5.1.1 --- 2026.11.13
+// --- includes/shopify/scheduler.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,8 @@
 // 20261026 Sawaneh SD-737: created (WP02-2).
 // 20261112 CL/SS SD-804: store.recover hourly for each shop with store orders.
 // 20261113 CL/MJ SD-760: barrier.sweep every 5 minutes for a shop with orders or stock publishing on.
+// 20261204 CL/LH SD-732: the stock check (stock.reconcile) every 15 minutes instead of nightly.
+//                A slot marked single gets no job while the shop has one of its type queued or running.
 
 require_once __DIR__ . '/queue.php';
 
@@ -37,7 +39,8 @@ const SHOPIFY_SCHEDULE_ZONE = 'Europe/Copenhagen';
 
 /**
  * Slot definitions: every N minutes (UTC grid) or daily at a Copenhagen time; per shop when
- * the shop has one of the listed flows enabled, else once for the tenant.
+ * the shop has one of the listed flows enabled, else once for the tenant. A single slot is skipped
+ * while the shop still has a job of its type queued or running (a stock check outlasting its 15 minutes).
  */
 const SHOPIFY_SCHEDULE_SLOTS = array(
 	'price.window' => array('every' => 15, 'flows' => array('prices')),
@@ -45,7 +48,7 @@ const SHOPIFY_SCHEDULE_SLOTS = array(
 	'monitor.counterpart' => array('every' => 15, 'flows' => array('orders')),
 	'webhook.health' => array('every' => 60, 'flows' => array('orders', 'customers')),
 	'store.recover' => array('every' => 60, 'flows' => array('store_orders')),
-	'stock.reconcile' => array('daily' => '02:00', 'flows' => array('stock_publish')),
+	'stock.reconcile' => array('every' => 15, 'flows' => array('stock_publish'), 'single' => true),
 	'monitor.overview' => array('daily' => '07:00'),
 	'runtime.purge' => array('daily' => '07:15'),
 );
@@ -116,7 +119,7 @@ function shopify_schedule_targets(array $slot, array $shops): array {
 
 /**
  * Inserts the due slots whose job type has a handler; a slot that already has a job is left
- * alone.
+ * alone, and so is a single slot while the shop has a job of its type queued or running.
  *
  * @param list<string> $types job types with a registered handler
  * @return int slots inserted
@@ -125,6 +128,12 @@ function shopify_schedule_insert(DateTimeImmutable $now, array $shops, array $ty
 	$inserted = 0;
 	foreach (shopify_schedule_due($now, $shops) as $slot) {
 		if (!in_array($slot['type'], $types, true)) {
+			continue;
+		}
+		if (!empty(SHOPIFY_SCHEDULE_SLOTS[$slot['type']]['single']) && shopify_db_rows(
+			"SELECT 1 FROM shopify_jobs WHERE type = $1 AND shop_id IS NOT DISTINCT FROM $2 AND state IN ('queued', 'running') LIMIT 1",
+			array($slot['type'], $slot['shop_id'])
+		) !== array()) {
 			continue;
 		}
 		$result = shopify_queue_insert(array(
