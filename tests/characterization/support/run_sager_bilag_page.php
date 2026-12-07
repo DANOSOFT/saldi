@@ -1,0 +1,121 @@
+<?php
+// tests/characterization/support/run_sager_bilag_page.php
+//
+// Child-process runner for the voucher pages under Sager (sager/bilag_sager.php,
+// sager/bilag_mappe.php, sager/bilag_ansatmappe.php), requested the way the browser requests them.
+//
+// The pages start a session and include connect/online/std_func at top level, so they run as a child
+// process with the session CharacterizationEnv seeded in `online`. The query string and form fields are
+// parsed with parse_str(), the same way PHP builds $_GET and $_POST.
+//
+// External programs: the runner puts a folder first on PATH (and in $exec_path, the folder the pages take
+// ncftp from) whose mv, cp, rm and ncftp only write their arguments to a log and change nothing. The log
+// is reported as "programs", so a test can check that a request starts no program.
+//
+// argv: 1 = page file name in sager/ (one of the three above)
+//       2 = query string for $_GET, e.g. "kilde=sager&ny=ja&kilde_id=12"
+//       3 = form fields for $_POST as a query string; empty for a GET request
+//       4 = session id (must match the seeded online row)
+//       5 = optional JSON list of files for uploadedfile[]: [{"name": "a.pdf", "tmp_name": "/path"}]
+//
+// Prints one JSON line on stdout:
+//   status   - the HTTP status the page set (200 when it set none)
+//   html     - the page's output
+//   programs - one entry per program started: "<program> <arguments>"
+//   warnings - PHP warnings/notices raised in the page file itself
+//   fatal    - the message of a fatal error that ended the page, '' when there was none
+//
+// History:
+// 20261207 CL/MMR SST-1076 Created for SagerBilagRequestTest.
+
+if ($argc < 5) {
+	fwrite(STDERR, "usage: php run_sager_bilag_page.php <page> <query> <form fields> <session_id> [files json]\n");
+	exit(2);
+}
+$chartestPage = $argv[1];
+if (!in_array($chartestPage, array('bilag_sager.php', 'bilag_mappe.php', 'bilag_ansatmappe.php'), true)) {
+	fwrite(STDERR, "unknown page: $chartestPage\n");
+	exit(2);
+}
+$chartestQuery = $argv[2];
+$chartestFields = $argv[3];
+$chartestSessionId = $argv[4];
+$chartestFiles = ($argc > 5 && $argv[5] !== '') ? json_decode($argv[5], true) : array();
+
+// Stand-in programs: each writes its name and arguments to the log and exits 0.
+$chartestBin = sys_get_temp_dir() . '/sst1076-bin-' . getmypid();
+@mkdir($chartestBin, 0700, true);
+$chartestLog = "$chartestBin/programs.log";
+@unlink($chartestLog);
+foreach (array('mv', 'cp', 'rm', 'ncftp') as $chartestProgram) {
+	file_put_contents("$chartestBin/$chartestProgram", "#!/bin/sh\nprintf '%s %s\\n' '$chartestProgram' \"\$*\" >> '$chartestLog'\nexit 0\n");
+	chmod("$chartestBin/$chartestProgram", 0700);
+}
+putenv('PATH=' . $chartestBin . ':' . (getenv('PATH') ?: '/usr/bin:/bin'));
+$exec_path = $chartestBin;
+
+error_reporting(E_ALL);
+$chartestWarnings = array();
+set_error_handler(static function (int $errno, string $errstr, string $errfile, int $errline) use (&$chartestWarnings, $chartestPage): bool {
+	// @-suppressed calls (the page's @session_start()) arrive with error_reporting() masked.
+	if ((error_reporting() & $errno) && str_ends_with($errfile, '/sager/' . $chartestPage)) {
+		$chartestWarnings[] = "line $errline: $errstr";
+	}
+	return true; // keep the legacy includes' warnings off stdout
+});
+
+$_SERVER['REQUEST_METHOD'] = ($chartestFields === '' && !$chartestFiles) ? 'GET' : 'POST';
+$_SERVER['SCRIPT_NAME'] = '/saldi/sager/' . $chartestPage;
+$_SERVER['PHP_SELF'] = '/saldi/sager/' . $chartestPage;
+$_SERVER['REQUEST_URI'] = '/saldi/sager/' . $chartestPage . ($chartestQuery !== '' ? '?' . $chartestQuery : '');
+$_SERVER['QUERY_STRING'] = $chartestQuery;
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+$_SERVER['HTTP_USER_AGENT'] = 'chartest';
+parse_str($chartestQuery, $_GET);
+parse_str($chartestFields, $_POST);
+$_REQUEST = array_merge($_GET, $_POST);
+if ($chartestFiles) {
+	$_FILES['uploadedfile'] = array('name' => array(), 'type' => array(), 'tmp_name' => array(), 'error' => array(), 'size' => array());
+	foreach ($chartestFiles as $chartestFile) {
+		$_FILES['uploadedfile']['name'][] = (string) $chartestFile['name'];
+		$_FILES['uploadedfile']['type'][] = 'application/pdf';
+		$_FILES['uploadedfile']['tmp_name'][] = (string) $chartestFile['tmp_name'];
+		$_FILES['uploadedfile']['error'][] = 0;
+		$_FILES['uploadedfile']['size'][] = (int) @filesize((string) $chartestFile['tmp_name']);
+	}
+}
+
+ini_set('session.save_path', sys_get_temp_dir());
+session_id($chartestSessionId);
+
+chdir(dirname(__DIR__, 3) . '/sager'); // the pages use ../includes/... relative includes
+
+// The pages may exit (a refusal), so the result is printed on shutdown.
+register_shutdown_function(static function () use (&$chartestWarnings, $chartestLog, $chartestBin): void {
+	$chartestOutput = '';
+	while (ob_get_level() > 0) {
+		$chartestOutput = (string) ob_get_clean() . $chartestOutput;
+	}
+	if (getenv('SALDI_CHAR_DEBUG')) {
+		fwrite(STDERR, $chartestOutput . "\n");
+	}
+	$chartestPrograms = is_file($chartestLog) ? array_values(array_filter(explode("\n", (string) file_get_contents($chartestLog)))) : array();
+	foreach (glob("$chartestBin/*") ?: array() as $chartestEntry) {
+		@unlink($chartestEntry);
+	}
+	@rmdir($chartestBin);
+	$chartestStatus = http_response_code();
+	$chartestError = error_get_last();
+	$chartestFatal = ($chartestError && in_array($chartestError['type'], array(E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR), true))
+		? (string) $chartestError['message'] : '';
+	fwrite(STDOUT, json_encode(array(
+		'status' => $chartestStatus ? (int) $chartestStatus : 200,
+		'html' => $chartestOutput,
+		'programs' => $chartestPrograms,
+		'warnings' => $chartestWarnings,
+		'fatal' => $chartestFatal,
+	), JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+});
+
+ob_start();
+include $chartestPage;

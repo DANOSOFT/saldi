@@ -1,0 +1,393 @@
+<?php
+// tests/characterization/sager/SagerBilagRequestTest.test.php
+//
+// The voucher pages under Sager: sager/bilag_sager.php (a case's vouchers), sager/bilag_mappe.php (the employee
+// handbook folders) and sager/bilag_ansatmappe.php (an employee's own folders), requested the way the browser
+// requests them, on a fresh test tenant with made-up data.
+//
+// What is pinned (SST-1076):
+// - a file name in the address starts no program and writes nothing in temp/<db>;
+// - the ids from the request are used as numbers: in the upload folder, in the rows written and in the lookups;
+// - a category with an apostrophe is saved;
+// - values from the request are escaped where the page writes them back into its form;
+// - with enforcement 'deny', the pages follow the Sager rights like the rest of Sager (master only: live has no
+//   includes/permissions.php);
+// - the ordinary use still works: the upload form, an upload and a save of a voucher's description and category.
+//
+// Same as master, not part of SST-1076: some calls of upload(), the function that draws the upload form, pass too few
+// arguments, so the page stops with an ArgumentCountError there. On sager/bilag_ansatmappe.php that is every time the
+// form is drawn (the "Nyt bilag" link, and after an upload); on sager/bilag_sager.php only after an upload that could not
+// be moved, which is every upload in a CLI run (move_uploaded_file() takes only files PHP received over HTTP). The rows
+// and folders are written before that point. request() accepts exactly that error in exactly those cases; the tests
+// that look at the form itself run on the two pages that draw it.
+//
+// The pages are run by support/run_sager_bilag_page.php, which puts stand-ins for mv, cp, rm and ncftp first on PATH
+// that only log their arguments.
+//
+// Requires the docker-compose stack - skips cleanly otherwise.
+//
+// History:
+// 20261207 CL/MMR SST-1076 Created.
+
+require_once __DIR__ . '/../support/CharacterizationTestCase.php';
+
+use PHPUnit\Framework\Attributes\DataProvider;
+
+final class SagerBilagRequestTest extends CharacterizationTestCase
+{
+	/** The error the pages stop with where upload() is called with too few arguments (see the header). */
+	private const ANSATMAPPE_FORM_ERROR = 'Uncaught ArgumentCountError: Too few arguments to function upload()';
+
+	/** @var array{sag:int, sagsnr:string, bilag:int, mappe:int, ansatmappe:int, ansat:int, gruppe:int} */
+	private static array $ids;
+
+	/** The tenant user's rights as the tenant was created with them. */
+	private static string $rettigheder;
+
+	public static function setUpBeforeClass(): void
+	{
+		parent::setUpBeforeClass();
+		$db = CharacterizationEnv::testDb();
+		self::removeFolders($db);
+		mkdir(CharacterizationEnv::repoRoot() . "/temp/$db", 0700, true);
+
+		$sag = CharacterizationEnv::nextId(self::$tenant, 'sager');
+		self::rows(
+			"INSERT INTO sager (id, konto_id, firmanavn, beskrivelse, udf_addr1, udf_postnr, udf_bynavn, sagsnr, status)
+			 VALUES ($1, 0, 'Testkunde ApS', 'Testsag 1', 'Testvej 1', '1234', 'Testby', $2, 'Ordre modtaget')",
+			[$sag, (string)(7000 + $sag)]
+		);
+		$bilag = CharacterizationEnv::nextId(self::$tenant, 'bilag');
+		self::rows(
+			"INSERT INTO bilag (id, navn, beskrivelse, datotid, hvem, assign_to, assign_id, fase, kategori, filtype, bilag_fase)
+			 VALUES ($1, 'tegning.pdf', 'Tegning af stillads', '1700000000', 'Test', 'sager', $2, 0, '', 'pdf', '')",
+			[$bilag, $sag]
+		);
+		$mappe = CharacterizationEnv::nextId(self::$tenant, 'mappe');
+		self::rows("INSERT INTO mappe (id, beskrivelse, sort) VALUES ($1, 'Testmappe haandbog', 1)", [$mappe]);
+		$gruppe = CharacterizationEnv::nextId(self::$tenant, 'grupper');
+		self::rows(
+			"INSERT INTO grupper (id, beskrivelse, kode, kodenr, art, box2) VALUES ($1, 'Testgruppe sager', '', 1, 'SAG', '11111111111111111111')",
+			[$gruppe]
+		);
+		$ansat = CharacterizationEnv::nextId(self::$tenant, 'ansatte');
+		self::rows(
+			"INSERT INTO ansatte (id, konto_id, navn, initialer, gruppe, lukket) VALUES ($1, 1, 'Test Medarbejder', 'TM', $2, '')",
+			[$ansat, $gruppe]
+		);
+		$ansatmappe = CharacterizationEnv::nextId(self::$tenant, 'ansatmappe');
+		self::rows("INSERT INTO ansatmappe (id, beskrivelse, ans_id, sort) VALUES ($1, 'Testmappe medarbejder', $2, 1)", [$ansatmappe, $ansat]);
+		// The phases a Sager installation has (the voucher forms list them).
+		foreach ([1 => 'Opstilling', 2 => 'Nedtagning'] as $fase => $tjekpunkt) {
+			self::rows(
+				"INSERT INTO tjekliste (id, tjekpunkt, fase, assign_to, assign_id) VALUES ($1, $2, $3, 'sager', 0)",
+				[CharacterizationEnv::nextId(self::$tenant, 'tjekliste'), $tjekpunkt, $fase]
+			);
+		}
+		// The pages add their own rows with the column default, so the sequences must be past the rows above.
+		CharacterizationEnv::resyncSequences(self::$tenant);
+		self::$rettigheder = (string)self::one("SELECT rettigheder FROM brugere WHERE brugernavn = 'chartest'")['rettigheder'];
+
+		self::$ids = [
+			'sag' => $sag, 'sagsnr' => (string)(7000 + $sag), 'bilag' => $bilag, 'mappe' => $mappe,
+			'ansatmappe' => $ansatmappe, 'ansat' => $ansat, 'gruppe' => $gruppe,
+		];
+	}
+
+	public static function tearDownAfterClass(): void
+	{
+		if (isset(self::$tenant) && self::$tenant) {
+			self::removeFolders(CharacterizationEnv::testDb());
+		}
+		parent::tearDownAfterClass();
+	}
+
+	protected function setUp(): void
+	{
+		// Every test starts as the tenant's own user with the admin rights it was created with, in 'log' mode.
+		self::rows("DELETE FROM settings WHERE var_grp = 'permissions' AND var_name = 'enforce'");
+		self::rows("UPDATE brugere SET ansat_id = NULL WHERE brugernavn = 'chartest'");
+		$db = CharacterizationEnv::testDb();
+		self::removeFolders($db);
+		mkdir(CharacterizationEnv::repoRoot() . "/temp/$db", 0700, true);
+	}
+
+	/** Removes the test tenant's folders under temp/, bilag/, mappe/ and ansatmappe/ in the repository. */
+	private static function removeFolders(string $db): void
+	{
+		if (!preg_match('/^[a-z0-9_]+$/', $db)) {
+			throw new RuntimeException('unexpected test database name');
+		}
+		foreach (['temp', 'bilag', 'mappe', 'ansatmappe'] as $root) {
+			$path = CharacterizationEnv::repoRoot() . "/$root/$db";
+			if (!is_dir($path)) {
+				continue;
+			}
+			$entries = new RecursiveIteratorIterator(
+				new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
+				RecursiveIteratorIterator::CHILD_FIRST
+			);
+			foreach ($entries as $entry) {
+				$entry->isDir() && !$entry->isLink() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+			}
+			rmdir($path);
+		}
+	}
+
+	/**
+	 * Requests a page and fails when the child did not end cleanly.
+	 *
+	 * @param array<string, string|int> $query
+	 * @param array<string, mixed> $fields
+	 * @param list<array{name:string, tmp_name:string}> $files
+	 * @return array{status:int, html:string, programs:list<string>, warnings:list<string>}
+	 */
+	private function request(string $page, array $query, array $fields = [], array $files = []): array
+	{
+		$res = CharacterizationEnv::runChild(__DIR__ . '/../support/run_sager_bilag_page.php', [
+			$page, http_build_query($query), http_build_query($fields), CharacterizationEnv::sessionId(),
+			$files ? json_encode($files) : '',
+		]);
+		$lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
+		$out = $lines !== [] ? json_decode(end($lines), true) : null;
+		$this->assertIsArray($out, "the runner must end with a JSON line.\nexit: {$res['exit']}\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
+		$known = str_starts_with($out['fatal'], self::ANSATMAPPE_FORM_ERROR)
+			&& ($page === 'bilag_ansatmappe.php' || ($page === 'bilag_sager.php' && $files !== []));
+		if ($res['exit'] !== 0 || $out['fatal'] !== '') {
+			$this->assertTrue($known, "the page run ended with exit {$res['exit']}: {$out['fatal']}\nstderr: {$res['stderr']}");
+			$this->assertSame(255, $res['exit'], 'the known error ends the run as a fatal error');
+		}
+		// db_modify()/db_select() answer a failed query with this alert.
+		$this->assertStringNotContainsString('Uforudset hændelse', $out['html'], 'the page ran without a database error');
+		return $out;
+	}
+
+	/**
+	 * The three pages with the id their "Nyt bilag" link names and where an upload goes.
+	 *
+	 * @return array<string, array{string, string, string, string}> page, id field, folder root, table
+	 */
+	public static function pages(): array
+	{
+		return [
+			'case'            => ['bilag_sager.php', 'sag_id', 'bilag', 'bilag'],
+			'handbook folder' => ['bilag_mappe.php', 'mappe_id', 'mappe', 'mappebilag'],
+			'employee folder' => ['bilag_ansatmappe.php', 'ansatmappe_id', 'ansatmappe', 'ansatmappebilag'],
+		];
+	}
+
+	/**
+	 * The two pages whose upload form is drawn (bilag_ansatmappe.php stops before it, see the header).
+	 *
+	 * @return array<string, array{string, string, string, string}> page, id field, folder root, table
+	 */
+	public static function pagesWithForm(): array
+	{
+		$pages = self::pages();
+		unset($pages['employee folder']);
+		return $pages;
+	}
+
+	/** The id the page's own link sends for the page. */
+	private static function idFor(string $page): int
+	{
+		return [
+			'bilag_sager.php' => self::$ids['sag'],
+			'bilag_mappe.php' => self::$ids['mappe'],
+			'bilag_ansatmappe.php' => self::$ids['ansatmappe'],
+		][$page];
+	}
+
+	/** @return list<string> the entries of a folder in the repository, sorted; [] when it is not there */
+	private static function entries(string $relative): array
+	{
+		$path = CharacterizationEnv::repoRoot() . '/' . $relative;
+		if (!is_dir($path)) {
+			return [];
+		}
+		$list = array_values(array_diff(scandir($path), ['.', '..']));
+		sort($list);
+		return $list;
+	}
+
+	/** The folder an upload on the page goes to, below the tenant's folder (the employee folder adds the employee). */
+	private static function uploadParent(string $page, string $root): string
+	{
+		$db = CharacterizationEnv::testDb();
+		return $page === 'bilag_ansatmappe.php' ? "$root/$db/" . self::$ids['ansat'] : "$root/$db";
+	}
+
+	/** Makes the tenant's user a Sager user through an employee in a group with Sager rights. */
+	private static function asSagerUser(): void
+	{
+		self::rows("UPDATE brugere SET ansat_id = $1 WHERE brugernavn = 'chartest'", [self::$ids['ansat']]);
+	}
+
+	#[DataProvider('pages')]
+	public function test_a_file_name_in_the_address_starts_no_program(string $page, string $idField): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$db = CharacterizationEnv::testDb();
+		$out = $this->request($page, ['kilde' => 'sager', 'kilde_id' => $id, $idField => $id, 'filnavn' => 'faktura.pdf']);
+
+		$this->assertSame([], $out['programs'], 'no program is started for a file name in the address');
+		$this->assertSame([], self::entries("temp/$db"), 'and nothing is written in temp/<db>');
+		$this->assertSame(200, $out['status']);
+	}
+
+	#[DataProvider('pages')]
+	public function test_the_upload_goes_to_the_folder_of_the_numeric_id(string $page, string $idField, string $root, string $table): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
+		file_put_contents($tmp, "%PDF-1.4 test\n");
+		try {
+			$out = $this->request(
+				$page,
+				[$idField => $id],
+				['kilde_id' => "$id x", 'kilde' => 'sager', 'bilag_id' => '', 'beskrivelse' => 'Upload med tekst i id', 'fase' => '0'],
+				[['name' => 'kvittering.pdf', 'tmp_name' => $tmp]]
+			);
+		} finally {
+			@unlink($tmp);
+		}
+
+		$this->assertSame([(string)$id], self::entries(self::uploadParent($page, $root)), 'the upload folder is the id as a number');
+		$row = self::one("SELECT assign_id FROM $table WHERE beskrivelse = 'Upload med tekst i id' ORDER BY id DESC LIMIT 1");
+		$this->assertNotNull($row, 'the voucher row is written');
+		$this->assertSame((string)$id, (string)$row['assign_id']);
+		$this->assertSame([], $out['programs']);
+	}
+
+	#[DataProvider('pagesWithForm')]
+	public function test_an_upload_with_the_pages_own_fields_still_works(string $page, string $idField, string $root, string $table): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$form = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id]);
+		$this->assertSame(200, $form['status']);
+		$this->assertStringContainsString('name="uploadedfile[]"', $form['html'], 'the upload form is shown');
+		$this->assertStringContainsString("name=\"kilde_id\" value=\"$id\"", $form['html']);
+
+		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
+		file_put_contents($tmp, "%PDF-1.4 test\n");
+		try {
+			$this->request(
+				$page,
+				[$idField => $id],
+				['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'beskrivelse' => 'Almindelig upload', 'fase' => '0'],
+				[['name' => 'kvittering.pdf', 'tmp_name' => $tmp]]
+			);
+		} finally {
+			@unlink($tmp);
+		}
+		$this->assertSame([(string)$id], self::entries(self::uploadParent($page, $root)));
+		$row = self::one("SELECT assign_id, navn, filtype FROM $table WHERE beskrivelse = 'Almindelig upload' ORDER BY id DESC LIMIT 1");
+		$this->assertNotNull($row);
+		$this->assertSame([(string)$id, 'kvittering.pdf', 'pdf'], [(string)$row['assign_id'], $row['navn'], $row['filtype']]);
+	}
+
+	public function test_a_category_with_an_apostrophe_is_saved(): void
+	{
+		self::asSagerUser();
+		$sag = self::$ids['sag'];
+		$bilag = self::$ids['bilag'];
+
+		$this->request(
+			'bilag_sager.php',
+			['sag_id' => $sag, 'bilag_id' => $bilag],
+			['kilde_id' => (string)$sag, 'kilde' => 'sager', 'bilag_id' => (string)$bilag, 'beskrivelse' => 'Tegning af stillads',
+			 'bilag_fase' => '', 'kategori' => '', 'ny_kategori' => "Tegning's", 'ret_bilag' => 'Gem']
+		);
+		$this->assertSame("Tegning's", self::one('SELECT kategori FROM bilag WHERE id = $1', [$bilag])['kategori'], 'saving a voucher');
+
+		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
+		file_put_contents($tmp, "%PDF-1.4 test\n");
+		try {
+			$this->request(
+				'bilag_sager.php',
+				['sag_id' => $sag],
+				['kilde_id' => (string)$sag, 'kilde' => 'sager', 'bilag_id' => '', 'beskrivelse' => 'Upload med kategori', 'fase' => '0',
+				 'kategori' => '', 'ny_kategori' => "Montør's billeder"],
+				[['name' => 'billede.pdf', 'tmp_name' => $tmp]]
+			);
+		} finally {
+			@unlink($tmp);
+		}
+		$row = self::one("SELECT kategori FROM bilag WHERE beskrivelse = 'Upload med kategori' ORDER BY id DESC LIMIT 1");
+		$this->assertNotNull($row, 'uploading a voucher');
+		$this->assertSame("Montør's billeder", $row['kategori']);
+	}
+
+	public function test_the_ids_in_the_address_are_read_as_numbers(): void
+	{
+		self::asSagerUser();
+		$sag = self::$ids['sag'];
+
+		$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $sag, 'sag_id' => "{$sag}x"]);
+		$this->assertStringContainsString(self::$ids['sagsnr'], $out['html'], 'the case is found from sag_id');
+
+		$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'kilde_id' => $sag, 'sag_id' => $sag, 'bilag_id' => self::$ids['bilag'] . 'x']);
+		$this->assertStringContainsString('value="Tegning af stillads"', $out['html'], 'the voucher is found from bilag_id');
+
+		$out = $this->request('bilag_mappe.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => self::$ids['mappe'], 'mappe_id' => self::$ids['mappe'] . 'x']);
+		$this->assertStringContainsString('Testmappe haandbog', $out['html'], 'the folder is found from mappe_id');
+
+		$out = $this->request('bilag_ansatmappe.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => self::$ids['ansatmappe'], 'ansatmappe_id' => self::$ids['ansatmappe'] . 'x']);
+		$this->assertStringContainsString('Testmappe medarbejder', $out['html'], 'the folder is found from ansatmappe_id');
+	}
+
+	#[DataProvider('pagesWithForm')]
+	public function test_request_values_are_escaped_in_the_form(string $page, string $idField): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$out = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id, 'fokus' => 'a"b', 'bilag' => 'c<d']);
+
+		$this->assertStringContainsString('name="fokus" value="a&quot;b"', $out['html']);
+		$this->assertStringContainsString('name="bilag" value="c&lt;d"', $out['html']);
+		$this->assertStringNotContainsString('value="a"b"', $out['html']);
+	}
+
+	#[DataProvider('pages')]
+	public function test_with_enforcement_deny_the_pages_follow_the_sager_rights(string $page, string $idField): void
+	{
+		if (!is_file(CharacterizationEnv::repoRoot() . '/includes/permissions.php')) {
+			$this->markTestSkipped('this tree has no roles and permissions system (includes/permissions.php)');
+		}
+		$id = self::idFor($page);
+		$query = ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id];
+		self::rows("INSERT INTO settings (var_grp, var_name, var_value, var_description) VALUES ('permissions', 'enforce', 'deny', 'test')");
+		self::rows("UPDATE brugere SET rettigheder = '00000000000000000000' WHERE brugernavn = 'chartest'");
+		try {
+			$out = $this->request($page, $query);
+			$this->assertSame(403, $out['status'], 'a user without Sager rights is refused');
+			$this->assertStringNotContainsString('name="uploadedfile[]"', $out['html']);
+
+			self::asSagerUser();
+			$out = $this->request($page, $query);
+			$this->assertSame(200, $out['status'], 'a Sager user gets the page');
+			if ($page !== 'bilag_ansatmappe.php') {
+				$this->assertStringContainsString('name="uploadedfile[]"', $out['html']);
+			}
+		} finally {
+			self::rows("UPDATE brugere SET rettigheder = $1 WHERE brugernavn = 'chartest'", [self::$rettigheder]);
+		}
+	}
+
+	/**
+	 * Same as master: the employee folder's "Nyt bilag" stops where the page draws its upload form.
+	 *
+	 * Pinned so a change here is noticed; when the form is repaired, this test and ANSATMAPPE_FORM_ERROR go.
+	 */
+	public function test_the_employee_folder_form_stops_as_on_master(): void
+	{
+		self::asSagerUser();
+		$id = self::$ids['ansatmappe'];
+		$out = $this->request('bilag_ansatmappe.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, 'ansatmappe_id' => $id]);
+		$this->assertStringStartsWith(self::ANSATMAPPE_FORM_ERROR, $out['fatal']);
+		$this->assertSame([], $out['programs']);
+	}
+}
