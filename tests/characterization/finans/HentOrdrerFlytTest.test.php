@@ -74,6 +74,7 @@
 //                 A purchase and a sales invoice whose groups have another fiscal year's row read first, and a moved EUR invoice whose rate is corrected before Bogfør (the voucher alone, and after another voucher). The Simulér and Bogfør previews of such invoices, one alone and two in one journal.
 // 20261120 CL/ASR A moved EUR invoice and its credit note in one journal whose rate is corrected: refused although the journal's total is 0, and posted once each voucher balances (p1-journal-J3h).
 // 20261207 CL/LH An invoice whose stock lines the move deleted (stock sales in a fiscal year before 2015) is not put back for Hent ordrer when its journal lines are deleted; one from 2015 on still is.
+//                Also when its batch rows were deleted since (Codex on PR #1199).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -551,23 +552,26 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
         $this->assertSame('4', (string)self::one('SELECT status FROM ordrer WHERE id = $1', [$invoice['id']])['status'], 'and marks it moved');
     }
 
-    /** @return array<string, array{0:bool}> */
+    /** @return array<string, array{0:bool, 1:bool}> */
     public static function stockLineYears(): array
     {
         return [
-            'fiscal year before 2015 (stock lines written)' => [true],
-            'fiscal year from 2015 (stock value kept automatically)' => [false],
+            'fiscal year before 2015 (stock lines written)' => [true, true],
+            'fiscal year before 2015, batch rows deleted since (a stocktaking)' => [true, false],
+            'fiscal year from 2015 (stock value kept automatically)' => [false, true],
         ];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('stockLineYears')]
-    public function test_deleting_the_moved_lines_of_an_invoice_whose_stock_lines_the_move_deleted_leaves_it_moved(bool $before2015): void
+    public function test_deleting_the_moved_lines_of_an_invoice_whose_stock_lines_the_move_deleted_leaves_it_moved(bool $before2015, bool $batchRow): void
     {
         $invoice = $this->salesInvoice([['antal' => 2, 'pris' => 125.00]], false);
         // A stock sale, and the stock lines batch_salg() writes for it in a fiscal year that starts before 2015: the cost
         // moved from the stock account to cost of sales, at posnr -1.
         $line = self::one('SELECT id, vare_id FROM ordrelinjer WHERE ordre_id = $1 AND posnr = 1', [$invoice['id']]);
-        self::rows('INSERT INTO batch_salg (ordre_id, vare_id, linje_id, antal) VALUES ($1, $2, $3, 2)', [$invoice['id'], $line['vare_id'], $line['id']]);
+        if ($batchRow) {
+            self::rows('INSERT INTO batch_salg (ordre_id, vare_id, linje_id, antal) VALUES ($1, $2, $3, 2)', [$invoice['id'], $line['vare_id'], $line['id']]);
+        }
         $accounts = array_column(self::rows("SELECT kontonr FROM kontoplan WHERE regnskabsaar = $1 AND kontotype = 'S' AND (moms IS NULL OR moms = '') ORDER BY kontonr LIMIT 2", [self::$regnaar]), 'kontonr');
         $this->assertCount(2, $accounts, 'two status accounts without VAT for the stock lines');
         if ($before2015) {
@@ -598,7 +602,7 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
         if ($before2015) {
             $this->assertSame('4', (string)self::one('SELECT status FROM ordrer WHERE id = $1', [$invoice['id']])['status'], 'it stays moved: a second move would post it without its stock lines');
             $this->assertStringContainsString('har lagerposteringer, som Hent ordrer ikke kan danne igen', $html, 'the user is told why and what to do');
-            $this->assertStringContainsString('lav en kreditnota', $html);
+            $this->assertStringContainsString('indtast dens posteringer, også lagerposteringerne, i kassekladden', $html);
         } else {
             $this->assertSame('3', (string)self::one('SELECT status FROM ordrer WHERE id = $1', [$invoice['id']])['status'], 'back to status 3: nothing was lost, Hent ordrer lists it again');
             $this->assertStringNotContainsString('lagerposteringer', $html);

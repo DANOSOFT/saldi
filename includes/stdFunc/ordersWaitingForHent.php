@@ -26,6 +26,7 @@
 // 20261120 CL/ASR It counts every order but a POS order (PO) at status 3, as the cash journal's Hent button and Hent ordrer do, split as Hent ordrer moves them: art K* is purchases, every other art is sales, so a reminder (R1-R3) left at status 3 after a failed posting keeps the last setting off too and is no longer left without Hent; it counted only DO/DK and KO/KK.
 // 20261120 CL/ASR finans/kassekladde.php now shows Hent whenever this counts an order of either kind, whatever Omgående bogføring says (owner, 20 Nov 2026), so the doc no longer says the cash journal drops Hent once both settings are on.
 // 20261207 CL/LH hent_order_may_have_lost_stock_lines(): whether the move of an order may have removed stock lines (posnr < 0) a second move cannot write again, so finans/kassekladde.php does not put it back for Hent ordrer.
+//                It goes by the fiscal year alone, not by batch_salg rows: batch_kob() writes such lines for purchase invoices, and a stocktaking can delete batch rows (Codex on PR #1199).
 
 if (!function_exists('orders_waiting_for_hent')) {
 /**
@@ -76,18 +77,15 @@ if (!function_exists('hent_order_may_have_lost_stock_lines')) {
  * Invoicing writes the stock value and cost of sales of a stock item as order lines with a negative posnr (batch_salg()
  * and batch_kob() in includes/ordrefunc.php), and flytordre() in finans/hentordrer.php moves them into the journal and
  * deletes them from the order. A second move of the same order would post the invoice without them. They are written only
- * for an order with stock sales (batch_salg rows) in a fiscal year that starts before 2015: from 2015 on the stock value is
- * kept automatically ($aut_lager there) and no such lines exist. Without a fiscal year covering the invoice date the answer
- * is yes, so nothing is put back that could be posted without its stock lines.
+ * in a fiscal year that starts before 2015: from 2015 on the stock value is kept automatically ($aut_lager there) and no
+ * such lines exist. So any order in such a year, or with no fiscal year covering its invoice date, may have had them; the
+ * batch rows are not asked, as a stocktaking can delete them.
  *
  * @param int $orderId ordrer.id
  * @return bool
  */
 function hent_order_may_have_lost_stock_lines($orderId) {
 	$orderId = (int) $orderId;
-	if (!db_fetch_array(db_select("select id from batch_salg where ordre_id = '$orderId' limit 1", __FILE__ . " linje " . __LINE__))) {
-		return false;
-	}
 	$r = db_fetch_array(db_select("select fakturadate from ordrer where id = '$orderId'", __FILE__ . " linje " . __LINE__));
 	$ym = $r ? str_replace('-', '', substr((string) $r['fakturadate'], 0, 7)) : '';
 	$q = db_select("select box1, box2, box3, box4 from grupper where art = 'RA'", __FILE__ . " linje " . __LINE__);
@@ -95,7 +93,7 @@ function hent_order_may_have_lost_stock_lines($orderId) {
 		$start = trim((string) $ra['box2']) . str_pad(trim((string) $ra['box1']), 2, '0', STR_PAD_LEFT);
 		$end = trim((string) $ra['box4']) . str_pad(trim((string) $ra['box3']), 2, '0', STR_PAD_LEFT);
 		if ($ym !== '' && $ym >= $start && $ym <= $end) {
-			return trim((string) $ra['box2']) < '2015';   // as batch_salg() decides $aut_lager
+			return trim((string) $ra['box2']) < '2015';   // as batch_salg() and batch_kob() decide $aut_lager
 		}
 	}
 	return true;

@@ -268,6 +268,7 @@
 // 20261204 LOE SST-906 (review) A skipped row whose companion lines were removed for an exhausted year tells the operator the same way (7636), instead of deleting them without a word.
 // 20261207 CL/LH Deleting the last journal line of a moved invoice that may have had stock lines (hent_order_may_have_lost_stock_lines()) leaves it at status 4 and says what to do instead.
 //                The move deleted those lines from the order, so fetching it again would post it without its stock value and cost of sales.
+//                The message tells the user to enter its postings; a credit note and a new invoice would cancel revenue that was never posted (Codex on PR #1199).
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -4876,7 +4877,8 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 					// 20261207 The move deleted the invoice's stock lines (posnr < 0) from the order, so a second move would post it
 					// without its stock value and cost of sales: such an invoice stays moved, as before 20261117.
 					if ($ro && hent_order_may_have_lost_stock_lines($hentetOrdre)) {
-						alert("Faktura " . trim((string)$ro['fakturanr']) . " har lagerposteringer, som Hent ordrer ikke kan danne igen, så den kan ikke hentes igen. Fakturaen er ikke bogført: lav en kreditnota på den og fakturér igen, eller indtast dens posteringer i kassekladden.");
+						$fakturanr = preg_replace('/[^0-9A-Za-z_-]/', '', (string)$ro['fakturanr']);   // goes into an inline script
+						alert("Faktura $fakturanr har lagerposteringer, som Hent ordrer ikke kan danne igen, så den kan ikke hentes igen. Fakturaen er ikke bogført: indtast dens posteringer, også lagerposteringerne, i kassekladden.");
 					} elseif ($ro) {
 						db_modify("update ordrer set status = 3 $tilbage", __FILE__ . " linje " . __LINE__);
 					}
