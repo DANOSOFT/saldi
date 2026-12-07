@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/formeditor.php --- ver 5.1.1 --- 2026-11-14 ---
+// --- systemdata/formeditor.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -51,6 +51,8 @@
 //                 An uploaded logo waits as fe_logo_pending.png until Gem & aktivér, so leaving without saving changes nothing on the documents.
 //                 A field followed by a character other than a space (Tlf: $egen_tlf, CVR) gets the terminator ; on save, as the print engine reads a field up to a space or ;.
 //                 The JSON endpoints answer POST only, as the page's write permission assumes; beskrivelse NULL no longer gives PHP 8 deprecation notices.
+// 20261207 CL/LH Gem & aktivér refuses a language the ledger does not already have in formularer, before it writes anything (Saul on PR #1199).
+//                The save inserted rows with any posted sprog, so it could make the LOGO row whose language became part of a logo file name.
 //
 // New visual (drag & drop) form editor - phase 1, increment 1.
 //
@@ -142,6 +144,15 @@ if ($fe_action === 'save') {
 	if (!in_array($form_nr, $valid_forms, true)) {
 		http_response_code(400);
 		print json_encode(array('ok' => false, 'error' => 'form'));
+		exit;
+	}
+
+	// Only a language this ledger already has: it becomes part of a logo file name (fe_composite_logo()), and the rows this
+	// save inserts would otherwise create it, LOGO row and all (Saul on PR #1199: sprog '../7/faktura').
+	$knownLang = db_fetch_array(db_select("select id from formularer where sprog = '$sprog' limit 1", __FILE__ . " linje " . __LINE__));
+	if (!$knownLang || !fe_logo_lang_ok((string) $payload['sprog'])) {
+		http_response_code(400);
+		print json_encode(array('ok' => false, 'error' => 'sprog'));
 		exit;
 	}
 

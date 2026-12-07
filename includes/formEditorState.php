@@ -1,5 +1,5 @@
 <?php
-// ---- includes/formEditorState.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- includes/formEditorState.php --- ver 5.1.1 --- 2026.12.07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,8 @@
 //                 Before, the last form saved put its place on the one shared background, and a second background got the first one's ground.
 // 20261114 CL/ASR fe_logo_store() writes a line to the PHP error log when the logo folder is not writable, so the cause shows on the server.
 // 20261114 CL/ASR fe_logo_store() keeps the upload as fe_logo_pending.png until Gem & aktivér; the stamp fits the logo inside its box without stretching, as the editor shows it; Fjern logo removes a pending logo too.
+// 20261207 CL/LH A language name with a folder separator never reaches a logo file name (fe_logo_lang_ok()): fe_composite_logo() stamps nothing and fe_logo_ground() finds no background for it.
+//                A posted sprog of '../7/faktura' stamped this ledger's logo onto ledger 7's faktura_bg.pdf (Saul on PR #1199).
 if (!function_exists('fe_state_get')):
 
 function fe_state_get(string $name): string
@@ -144,6 +146,11 @@ function fe_logo_group_of(int $form): string {
 	if ($form >= 3) return 'faktura_bg';
 	return ($form == 2) ? 'ordrer_bg' : 'tilbud_bg';
 }
+// A language name that can be part of a file name in the ledger's logo folder: no folder separator, so the prefix below
+// never leads out of the folder (Saul on PR #1199: sprog '../7/faktura' wrote ledger 7's faktura_bg.pdf).
+function fe_logo_lang_ok(string $sprog): bool {
+	return strpbrk($sprog, "/\\\0") === false;
+}
 function fe_logo_prefix(string $sprog): string {
 	$l = strtolower(trim($sprog));
 	return ($l === '' || $l === 'dansk' || $l === 'danish') ? '' : $l . '_';
@@ -192,6 +199,7 @@ function fe_logo_user_file(string $dir, string $name, array $m): string {
 }
 // The user's background of a form as the engine picks it (language + group, group, language bg, bg), seen through the stamps.
 function fe_logo_ground($db_id, $form_nr, $sprog): string {
+	if (!fe_logo_lang_ok((string) $sprog)) return '';
 	$dir = "../logolib/$db_id";
 	$m = fe_logo_meta_load($dir);
 	$p = fe_logo_prefix((string) $sprog);
@@ -280,7 +288,7 @@ function fe_logo_meta_finish(string $dir, array $m): void {
 // wide and the height from the image); every form of the language takes that place, so each form shows in the editor where the
 // logo prints, and the files of the language are stamped. Non-fatal: a tool failure leaves the files as they were.
 function fe_composite_logo($db_id, $form_nr, $sprog, $defaultOut = 'bg.pdf') {
-	if (!function_exists('shell_exec')) return;
+	if (!function_exists('shell_exec') || !fe_logo_lang_ok((string) $sprog)) return;
 	$dir  = "../logolib/$db_id";
 	$logo = "$dir/fe_logo.png";
 	if (!file_exists($logo)) return;
