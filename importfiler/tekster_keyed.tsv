@@ -11,6 +11,12 @@ audit.type.data	Data (varer, kunder, leverandører, konti)	Data (items, customer
 audit.type.invoicing	Fakturering og kreditering	Invoicing and crediting	Fakturering og kreditering
 batch.fill_stock	Udfyld batchoplysninger for varer, der allerede er på lager	Fill in batch details for stock already in the warehouse	Fyll ut batchopplysninger for varer som allerede er på lager
 batch.missing_info_count	%s batches på lager mangler udløbsdato eller batchnummer	%s batches in stock are missing an expiry date or batch number	%s batcher på lager mangler utløpsdato eller batchnummer
+billing.notice.automatic	Tilknyt et kort på betalingssiden, så fremtidige fakturaer betales automatisk.	Add a card on the payment page to pay future invoices automatically.	Legg til et kort på betalingssiden, så fremtidige fakturaer betales automatisk.
+billing.notice.body	Fakturaen er forfalden. Betal den for at undgå afbrydelse af din adgang.	The invoice is overdue. Pay it to avoid interruption of your access.	Fakturaen er forfalt. Betal den for å unngå avbrudd i tilgangen din.
+billing.notice.enrol	Betal og tilknyt kort	Pay and add card	Betal og legg til kort
+billing.notice.invoice	Faktura %s · %s %s · forfaldt %s	Invoice %s · %s %s · due %s	Faktura %s · %s %s · forfalt %s
+billing.notice.pay	Se og betal faktura	View and pay invoice	Se og betal faktura
+billing.notice.title	Du har en ubetalt faktura fra Saldi	You have an unpaid invoice from Saldi	Du har en ubetalt faktura fra Saldi
 commission.settle.already_settled	Kommissionen er lige blevet afregnet af en anden kasseoptælling. Kommissionen er ikke afregnet igen.	The commission has just been settled by another cash count. It was not settled again.	Kommisjonen er nettopp gjort opp av en annen kasseopptelling. Den er ikke gjort opp igjen.
 commission.settle.customer_missing	Konto mangler for varenummer %s. Kommissionen er ikke afregnet.	Account missing for item number %s. The commission was not settled.	Konto mangler for varenummer %s. Kommisjonen er ikke gjort opp.
 commission.settle.group_account_missing	Debitorgruppe %s for konto %s mangler en samlekonto. Kommissionen er ikke afregnet.	Customer group %s for account %s has no collective account. The commission was not settled.	Debitorgruppe %s for konto %s mangler en samlekonto. Kommisjonen er ikke gjort opp.

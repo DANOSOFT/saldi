@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/admin_panel.php --- 2026-11-14 ---
+// --- admin/admin_panel.php --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -21,6 +21,7 @@
 // 20261113 CDX/NTR Use the shared last-activity formatter for legacy registry date strings in both account views.
 // 20261114 CL/ASR Nulstil regnskab on the single ledger's page (action reset_ledger): the reset left the ledger's own settings, so only Saldi's staff can run it.
 //                 It needs the ledger's name typed and the session's CSRF token, and is written to the ledger's audit log.
+// 20261207 CDX/ASR Add a master-owned billing customer mapping and opt-out for automatic administrator payment notices.
 
 ob_start();
 
@@ -194,6 +195,32 @@ $available_features = array(
 
 $message = '';
 $message_type = 'success';
+
+require_once __DIR__ . '/../includes/billingNotice.php';
+require_once __DIR__ . '/../includes/billingNoticeView.php';
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_billing_notice') {
+    if (!is_string($_POST['csrf_token'] ?? null) || !hash_equals((string)$_SESSION['csrf_token'], $_POST['csrf_token'])) {
+        http_response_code(403);
+        exit('Ugyldig forespørgsel. Genindlæs siden.');
+    }
+    try {
+        $billingLedgerId = (int)($_POST['regnskab_id'] ?? 0);
+        $billingCustomer = is_string($_POST['billing_customer'] ?? null) ? trim($_POST['billing_customer']) : '';
+        billing_notice_save($billingLedgerId, $billingCustomer, ($_POST['billing_enabled'] ?? '') === '1');
+        unset($_SESSION['billing_notice_' . $billingLedgerId]);
+        header('Location: admin_panel.php?regnskab_id=' . $billingLedgerId, true, 303);
+        exit;
+    } catch (InvalidArgumentException $e) {
+        $message = $e->getMessage();
+        $message_type = 'error';
+    } catch (SaldiDbStatementError $e) {
+        $message = 'Betalingsbeskeden kunne ikke gemmes. Prøv igen.';
+        $message_type = 'error';
+    }
+}
 
 // Handle form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -474,6 +501,15 @@ if (isset($_GET['ajax_users']) && isset($_GET['regnskab_id'])) {
 
 // Get filter
 $filter_regnskab = (int)if_isset($_GET['regnskab_id'], 0);
+$billingNoticeConfig = null;
+$billingNoticeResult = array('status' => 'unmapped');
+if ($filter_regnskab > 0) {
+    $billingNoticeConfig = billing_notice_config($filter_regnskab);
+    $billingNoticeCacheKey = 'billing_notice_' . $filter_regnskab;
+    $billingNoticeCache = is_array($_SESSION[$billingNoticeCacheKey] ?? null) ? $_SESSION[$billingNoticeCacheKey] : array();
+    $billingNoticeResult = billing_notice_fetch($billingNoticeConfig, billing_notice_api_config(), $billingNoticeCache);
+    $_SESSION[$billingNoticeCacheKey] = $billingNoticeCache;
+}
 
 ?>
 <!DOCTYPE html>
@@ -1436,6 +1472,8 @@ $filter_regnskab = (int)if_isset($_GET['regnskab_id'], 0);
             </div>
         </div>
         
+        <?php billing_notice_admin_card($filter_regnskab, $billingNoticeConfig, $billingNoticeResult, (string)$_SESSION['csrf_token']); ?>
+
         <!-- Seneste Betaling (fra Saldi API) -->
         <div class="card">
             <div class="card-header">💳 Seneste Betaling</div>

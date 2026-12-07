@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/main.php --- ver 5.1.1 --- 2026-11-14 ---
+// ---- index/main.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -129,6 +129,7 @@
 // 20261114 ASR Saldi AI: closing the chat ends the conversation, Hjælp on an open chat minimises it and a dot says one is waiting (saldi-help.js ?v=14, saldi-help-qmark.js ?v=3); no "+ Ny chat".
 // 20261114 CL/ASR Page help for Brugere og roller (systemdata/usersRoles.php): saldi-help-settings.js ?v=8.
 // 20261114 CL/ASR topbar.css ?v=34 for the Kassesystem label on the PoS shortcut.
+// 20261207 CDX/ASR Show verified overdue billing notices only to the current ledger's administrators, controlled by the central admin panel.
 @session_start();
 if (!isset($_SESSION['csrf_token'])) {
 	$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -170,6 +171,9 @@ $topbar['helpSupportSend'] = saldi_help_support_to() !== '';
 $topbar['helpRecords'] = getenv('SALDI_ASSIST_RECORDS_ENABLED') === '1';
 include_once(__DIR__ . "/../systemdata/settingsRegistry.php");
 $settingsGroups = settings_accessible_groups();
+require_once __DIR__ . '/../includes/billingNotice.php';
+require_once __DIR__ . '/../includes/billingNoticeView.php';
+$billingNoticeAdmin = billing_notice_is_admin((int)$bruger_id, (bool)$revisor);
 
 if (substr($brugernavn, 0, 11) == "debitoripad") {
   header('Location: ../debitoripad/await.php');
@@ -205,6 +209,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
 <link href='../css/sidebar_style.css?v=46' rel='stylesheet'>
 <link href='../css/topbar.css?v=34' rel='stylesheet'>
 <link href='../css/saldi-theme.css?v=11' rel='stylesheet'>
+<?php if ($billingNoticeAdmin) { ?><link href='../css/billing-notice.css?v=1' rel='stylesheet'><?php } ?>
 <?php if (!empty($topbar['helpPanel'])) { ?><link href='../css/saldi-help.css?v=6' rel='stylesheet'><?php } ?>
 <script>document.documentElement.classList.add('saldi-shell');</script>
 <meta name="viewport" content="width=device-width, initial-scale=0.8">
@@ -441,6 +446,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
 
 <section class="home-section">
   <?php topbar_render($topbar, (int) $sprog_id); ?>
+  <?php if ($billingNoticeAdmin) { billing_notice_banner((int)$sprog_id); } ?>
 
   <div class="home-content"<?= empty($topbar['helpPanel']) ? '' : ' data-saldi-assist-page' ?>>
     <iframe
@@ -464,6 +470,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
     <div></div>
   </div>
 </section>
+<?php if ($billingNoticeAdmin) { ?><script src="../javascript/billing-notice.js?v=1" defer></script><?php } ?>
 
 <script>
   // ---- topbar (mainIncludes/topbar.php) ----
