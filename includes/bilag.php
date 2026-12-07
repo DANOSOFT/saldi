@@ -47,6 +47,7 @@
 //                 A new journal line from the pool gets intval() of the voucher number, so an empty or missing one is 0 as before.
 //                 The remaining if_isset() key lookups in gennemse() ($r['faktura']) and in the request block ($_GET/$_POST) use ifset().
 // 20261207 CL/MMR SST-1080 Slet and Ret filnavn act only on the file the form posts (puljefil); the address only picks the file that is shown.
+//                 Ret filnavn for a file that is not in the pool changes nothing and shows only a link back to the pool.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -480,7 +481,12 @@ function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$n
 	$target = bilagFileName($posted['puljefil']);
 	if ($target !== '' && bilagFileInFolder($poolDir, $target) === '') $target = '';
 
-	if ($rename && $target !== '' && $newFileName && $newFileName != $target) {
+	if ($rename && $target === '') {
+		// The posted file is not in the pool (any more): nothing is renamed or prepared, only a link back to the pool.
+		print "<tr><td align=center><a href=\"../includes/bilag.php?bilag=$bilag&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde&fokus=$fokus&funktion=gennemse\">" . findtekst(1413, $sprog_id) . "</a></td></tr>\n";
+		exit;
+	}
+	if ($rename && $newFileName && $newFileName != $target) {
 		$puljefil = bilagPoolRename($poolDir, $target, $newFileName);
 	}
 	if ($unlink) {

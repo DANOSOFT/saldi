@@ -104,7 +104,7 @@ namespace {
 	 *
 	 * History:
 	 * 20261204 CL/MMR Created (SST-1080).
-	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form (SST-1080).
+	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form; a refused Ret filnavn (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -700,6 +700,39 @@ namespace {
 			$this->assertSame($expected, array_values(array_diff(scandir($this->pool()), array('.', '..'))));
 			$this->assertSame('%PDF-1.4 b', file_get_contents($this->pool('b.pdf')));
 			$this->assertSame("bilag: 2\n", file_get_contents($this->pool('b.desc')));
+		}
+
+		/** @return array<string, array{array<string, string>}> */
+		public static function refusedRenames(): array
+		{
+			return array(
+				'posted file no longer in the pool' => array(array('puljefil' => 'gone.pdf')),
+				'no posted name' => array(array()),
+			);
+		}
+
+		/**
+		 * A refused Ret filnavn changes nothing in the pool: not even the automatic steps of the pool page run.
+		 *
+		 * @param array<string, string> $post
+		 */
+		#[DataProvider('refusedRenames')]
+		public function testARefusedRenameChangesNothing(array $post): void
+		{
+			file_put_contents($this->pool('x y.pdf'), '%PDF-1.4 x');
+			file_put_contents($this->pool('kvittering æ.pdf'), '%PDF-1.4 k');
+			file_put_contents($this->pool('foto.jpg'), 'jpeg bytes');
+			touch($this->root . '/bin/convert-works');
+			$before = array();
+			foreach (array_diff(scandir($this->pool()), array('.', '..')) as $file) $before[$file] = file_get_contents($this->pool($file));
+			$_POST = array('rename' => 'Ret filnavn', 'newFileName' => 'nyt', 'csrf_token' => 'synthetic-token') + $post;
+			$output = $this->browse('x y.pdf');
+			$after = array();
+			foreach (array_diff(scandir($this->pool()), array('.', '..')) as $file) $after[$file] = file_get_contents($this->pool($file));
+			$this->assertSame($before, $after);
+			$this->assertFileDoesNotExist($this->root . '/bin/convert.args');
+			$this->assertStringNotContainsString('name="gennemse"', $output);
+			$this->assertStringContainsString('funktion=gennemse">', $output);
 		}
 
 		/** « invoice.pdf» and «invoice.pdf» are two files: choosing the first never reaches the second or its .desc. */
