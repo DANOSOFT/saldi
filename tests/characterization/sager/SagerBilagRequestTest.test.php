@@ -325,13 +325,14 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$sag = self::$ids['sag'];
 		$bilag = self::$ids['bilag'];
 
-		$this->request(
+		$out = $this->request(
 			'bilag_sager.php',
 			['sag_id' => $sag, 'bilag_id' => $bilag],
 			['kilde_id' => (string)$sag, 'kilde' => 'sager', 'bilag_id' => (string)$bilag, 'beskrivelse' => 'Tegning af stillads',
 			 'bilag_fase' => '', 'kategori' => '', 'ny_kategori' => "Tegning's", 'ret_bilag' => 'Gem']
 		);
 		$this->assertSame("Tegning's", self::one('SELECT kategori FROM bilag WHERE id = $1', [$bilag])['kategori'], 'saving a voucher');
+		$this->assertStringNotContainsString('<form', $out['html'], 'the save runs before the page draws anything (it redirects to the case)');
 
 		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
 		file_put_contents($tmp, "%PDF-1.4 test\n");

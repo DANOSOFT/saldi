@@ -29,6 +29,7 @@
 // 20261207 CL/MMR SST-1076 Hardened file handling: the unused file name branch and vis_bilag() are removed.
 //                 Ids from the request are read as numbers, the category is escaped in SQL and request values in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any'); the voucher form's save is retBilagGem().
+//                 That save runs before the page draws anything and then redirects to the case.
 @session_start();
 $s_id = session_id();
 
@@ -36,6 +37,18 @@ include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/sagerTxt.php');
+
+// Her updateres fase, kategori og bilag til bilag + tilknyt af arbejdsseddel: saved before anything is drawn, then back
+// to the case (Post/Redirect/Get).
+if (isset($_POST['ret_bilag'])) {
+	$gemBilagId = (int) ifset($_POST, 'bilag_id', 0);
+	$gemKildeId = (int) ifset($_POST, 'kilde_id', 0);
+	if ($gemBilagId > 0 && $gemKildeId > 0) {
+		retBilagGem($gemBilagId, $_POST);
+		header("Location: sager.php?sag_id=$gemKildeId&funktion=vis_sag");
+		exit;
+	}
+}
 
 $sag_id   = (int) ifset($_GET, 'sag_id', 0);
 //$sag_id = if_isset($_POST['sag_id']);
@@ -209,11 +222,6 @@ if ($kilde_id > 0) {
 		}
 	} else upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,'','');
 }
-// Her updateres fase, kategori og bilag til bilag + tilknyt af arbejdsseddel
-if (isset($_POST['ret_bilag']) && $bilag_id) {
-	retBilagGem($bilag_id, $_POST);
-	print "<meta http-equiv=\"refresh\" content=\"0;URL=../sager/sager.php?sag_id=$kilde_id&funktion=vis_sag\">";
-}
 ################################################################################################################
 /**
  * Saves the voucher form "Ret fase & kategori i bilag": description, phase, category and the forms (tjekskema) the
@@ -239,14 +247,10 @@ function retBilagGem($bilagId, array $post) {
 			$r = db_fetch_array(db_select("select * from bilag_tjekskema where bilag_id = '$bilagId' and tjekskema_id = '$skemaId'",__FILE__ . " linje " . __LINE__));
 			$chk_id = (int) ifset($r, 'id', 0);
 			$chk_tjekskema_id = ifset($r, 'tjekskema_id');
-			if (ifset($skemavalg, $x) == 'on') {
-				if (!$chk_tjekskema_id) {
-					db_modify("INSERT INTO bilag_tjekskema (tjekskema_id,bilag_id) VALUES ('$skemaId','$bilagId')",__FILE__ . " linje " . __LINE__);
-				}
-			} elseif (ifset($skemavalg, $x) == 'off') {
-				if ($chk_tjekskema_id) {
-					db_modify("delete from bilag_tjekskema where id = '$chk_id'",__FILE__ . " linje " . __LINE__);
-				}
+			if (ifset($skemavalg, $x) == 'on' && !$chk_tjekskema_id) {
+				db_modify("INSERT INTO bilag_tjekskema (tjekskema_id,bilag_id) VALUES ('$skemaId','$bilagId')",__FILE__ . " linje " . __LINE__);
+			} elseif (ifset($skemavalg, $x) == 'off' && $chk_tjekskema_id) {
+				db_modify("delete from bilag_tjekskema where id = '$chk_id'",__FILE__ . " linje " . __LINE__);
 			}
 		}
 	}

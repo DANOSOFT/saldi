@@ -1,5 +1,5 @@
 <?php
-// ----------finans/importer.php------------ver 5.1.1-----2026.12.07-----------
+// ----------sager/bilag_ansatmappe.php------------ver 5.1.1-----2026.12.07-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
