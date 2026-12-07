@@ -1,5 +1,5 @@
 <?php
-// --- includes/docsIncludes/showDoc.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/docsIncludes/showDoc.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,8 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261110 CDX/ASR Validate the original document and its owner before XML conversion or preview registration.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261207 CL/LH The EasyUBL key is read from the master database (db_select()'s $global), where includes/opdat_5.0.php stores it, so an XML invoice is shown readable again.
+//                The integration had removed the include of connect.php that switched to the master database for this query, so it read the tenant's settings and found no key.
 
 /**
  * @var string $db Authenticated tenant from documents.php's online.php include.
@@ -70,7 +72,7 @@ if ($documentTarget === null) {
 	print "<iframe frameborder='no' width='100%' height='100%' scrolling='auto' src='$showDocUrl'></iframe>";
 } else if (strtolower($fileInfo["extension"] ?? '') == "xml") {
 	// Get the API key from settings
-	$apiKeyQuery = db_select("SELECT var_value FROM settings WHERE var_name = 'apiKey' AND var_grp = 'easyUBL'", __FILE__ . " linje " . __LINE__);
+	$apiKeyQuery = db_select("SELECT var_value FROM settings WHERE var_name = 'apiKey' AND var_grp = 'easyUBL'", __FILE__ . " linje " . __LINE__, true);
 	$apiKeyRow = db_fetch_array($apiKeyQuery);
 	$easyUblApiKey = $apiKeyRow ? $apiKeyRow['var_value'] : '';
 	
