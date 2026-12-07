@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -202,6 +202,9 @@
 //                 The rate lookup for a base-currency post gets the debug argument db_select() requires (ArgumentCountError on PHP 8).
 //                 Without a rate the alert now has its text, and the previous post's amount is no longer counted again.
 //                 The alert text and invoice number are encoded with jsString() for the onload attribute.
+// 20261117 CL/MMR SST-1018 With Brug samlet pris, Kredit gives the new credit note the credited order's payments with the opposite sign before the credit note is created.
+//                 The old sign change came after the credit note was already inserted, so a cash amount stayed positive and the card amount became the total minus it.
+//                 The sign change is credit_note_payment_amount() in orderIncludes/orderPayment.php. The payment check before Fakturér/Kreditér is unchanged.
 // 20261118 CL/MMR SST-1013 The credit-limit queries escape the order currency and the post date, and cast the account id.
 //                 A rate of 0 is handled like a missing rate, so it no longer stops the page with a division by zero.
 //                 A post without a date is handled like a missing rate too, instead of comparing with an empty date.
@@ -211,11 +214,17 @@
 // 20261124 CL/MMR SST-1050 A webshop order (shop_id set) with no delivery address no longer gets the debtor's primary delivery address written onto it when the order is opened with the delivery address shown.
 //                 For a webshop order, empty delivery fields mean the invoice address.
 // 20261126 CDX/NTR Pass original browser search text to item lookup without SQL escaping, with an explicit encoding marker.
+// 20261130 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the payment fields it copies change sign too (CodeRabbit).
 // 20261130 CL/MMR SST-1013 Credit limit: a post in a foreign currency without a positive rate (empty, 0, negative) gives the no-rate alert and adds 0.
 //                 Before, an empty or "0" rate was read as 100 and "0.00" silently added 0. Only a base-currency post defaults to 100 (CodeRabbit).
 // 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
 // 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
+// 20261202 CL/SZ SD-892 orderIsWebshopOrder() moved to orderIncludes/webshopOrder.php.
+//                An HML Shopify web order (linked in shopify_order_links, no shop_id) counts as a webshop order, so opening it no longer fills its empty delivery fields with the debtor's primary delivery address.
+//                The credit note of such an order counts too (kred_ord_id), as in includes/formfunk.php.
+// 20261203 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the credit note keeps the credited order's payments, turned in the Kred branch.
+//                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
 
 @session_start();
 $s_id = session_id();
@@ -264,6 +273,7 @@ include_once(__DIR__ . '/orderIncludes/orderLineReplay.php');
 include_once(__DIR__ . '/orderIncludes/einvoiceCvr.php');
 include_once(__DIR__ . '/orderIncludes/shopifyPanel.php');
 include_once(__DIR__ . '/orderIncludes/creditControls.php');
+include_once(__DIR__ . '/orderIncludes/webshopOrder.php');
 
 // AJAX endpoint: clear persisted delivery address fields for an order (ntr variant)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['clear_delivery']) && isset($_POST['id']) && is_numeric($_POST['id'])) {
@@ -352,6 +362,7 @@ function bg_display_name($sprog_value) {
 include(__DIR__ . "/../includes/gs1_parser.php");  # Absolute import
 include("../includes/tid2decimal.php");
 include("../includes/stdFunc/getKontaktEmail.php");
+include_once(__DIR__ . '/orderIncludes/orderPayment.php');
 
 
 $title = findtekst('1092|Kundeordre', $sprog_id);
@@ -1811,6 +1822,12 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			$id = '';
 			$status = 0;
 		}
+		# SST-1018 the credit note is inserted further down in this block, so its payments change sign here.
+		if ($vis_saet) {
+			$felt_2 = credit_note_payment_amount($felt_2);
+			$felt_4 = credit_note_payment_amount($felt_4);
+			$creditNotePaymentsTurned = true;
+		}
 	} elseif (strstr($b_submit, "Kopi")) {
 		$gl_id = $id;
 		$id = '';
@@ -1870,10 +1887,12 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			$vis_lev_addr = NULL; # <- 20190618
 
 			(findtekst('244|Ordrefelt 1', $sprog_id) == findtekst('255|Ekstrafelt 1', $sprog_id)) ? $felt_1 = db_escape_string($row['felt_1']) : $felt_1 = '';
-			(findtekst('245|Ordrefelt 2', $sprog_id) == findtekst('256|Ekstrafelt 2', $sprog_id)) ? $felt_2 = db_escape_string($row['felt_2']) : $felt_2 = '';
 			(findtekst('246|Ordrefelt 3', $sprog_id) == findtekst('257|Ekstrafelt 3', $sprog_id)) ? $felt_3 = db_escape_string($row['felt_3']) : $felt_3 = '';
-			(findtekst('247|Ordrefelt 4', $sprog_id) == findtekst('258|Ekstrafelt 4', $sprog_id)) ? $felt_4 = db_escape_string($row['felt_4']) : $felt_4 = '';
 			(findtekst('248|Ordrefelt 5', $sprog_id) == findtekst('259|Ekstrafelt 5', $sprog_id)) ? $felt_5 = db_escape_string($row['felt_5']) : $felt_5 = '';
+			if (!($creditNotePaymentsTurned ?? false)) { # SST-1018 a credit note keeps the credited order's payments, turned in the Kred branch above
+				(findtekst('245|Ordrefelt 2', $sprog_id) == findtekst('256|Ekstrafelt 2', $sprog_id)) ? $felt_2 = db_escape_string($row['felt_2']) : $felt_2 = '';
+				(findtekst('247|Ordrefelt 4', $sprog_id) == findtekst('258|Ekstrafelt 4', $sprog_id)) ? $felt_4 = db_escape_string($row['felt_4']) : $felt_4 = '';
+			}
 
 			if ($gruppe) {
 				$qtxt = "select box1,box3,box4,box6 from grupper ";
@@ -2704,9 +2723,9 @@ if ((strstr($b_submit, 'Kopi')) || (strstr($b_submit, 'Kred'))) {
 				$status = 0;
 			}
 		}
-		if ($vis_saet) {
-			$felt_2 *= -1;
-			$felt_4 *= -1;
+		if ($vis_saet && !($creditNotePaymentsTurned ?? false)) { # SST-1018 not twice
+			$felt_2 = credit_note_payment_amount($felt_2);
+			$felt_4 = credit_note_payment_amount($felt_4);
 		}
 	}
 	if ((!$id) && ($konto_id)) {
@@ -6907,21 +6926,6 @@ function ordreside($id, $regnskab)
 	if (($gls_user) || (($dfm_user) && ($status >= 3))) print "</tr></td>\n";
 
 	print "<!--Function ordreside slut-->";
-}
-
-/**
- * Tell whether an order came from a webshop, i.e. it has a shop order id (ordrer.shop_id set and not 0).
- * Such orders are created by insert_shop_order() in api/rest_api.php or through api/v2/ordrer.php.
- *
- * @param int|string|null $orderId The order id (ordrer.id).
- * @return bool True when the order has a non-zero shop_id.
- */
-function orderIsWebshopOrder($orderId) {
-	$orderId = (int)$orderId;
-	if (!$orderId) return false;
-	$qtxt = "select shop_id from ordrer where id = '$orderId'";
-	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	return $r && (int)$r['shop_id'] !== 0;
 }
 
 /**

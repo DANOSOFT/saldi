@@ -20,6 +20,7 @@
 // 20261103 CL/MJ SD-790: a misconfigured shop fails every topic in SHOPIFY_WEBHOOK_TOPICS, APP_UNINSTALLED included.
 // 20261113 CL/MJ SD-760: the worker test also leaves out barrier.sweep, scheduled with orders on.
 // 20261125 CL/SS SD-834: the worker run also does the shop's credit.scan, which finds nothing here.
+// 20261204 CL/LH SD-768: the worker test leaves out monitor.counterpart and monitor.overview, which the worker now schedules.
 
 use PHPUnit\Framework\TestCase;
 
@@ -139,8 +140,8 @@ final class WebhookEndpointTest extends TestCase
         $summary = json_decode($run['stdout'], true);
         $this->assertSame(1, $summary['producers']['events']['queued'] ?? null, $run['stdout']);
         $this->assertSame('queued', $this->events()[0]['state']);
-        // runtime.purge (S02c) is also due from 07:15 to midnight; it isn't this test's business.
-        $jobs = array_values(array_filter($this->jobs(), fn(array $j): bool => !in_array($j['type'], ['runtime.purge', 'barrier.sweep'], true)));
+        // runtime.purge (S02c) is also due from 07:15 to midnight, and the monitor jobs (SD-768); they aren't this test's business.
+        $jobs = array_values(array_filter($this->jobs(), fn(array $j): bool => !in_array($j['type'], ['runtime.purge', 'barrier.sweep', 'monitor.counterpart', 'monitor.overview'], true)));
         $this->assertSame([['credit.scan', 'done', 0], ['order.import', 'queued', (int)$this->events()[0]['id']], ['webhook.health', 'done', 0]],
             array_map(fn(array $j): array => [$j['type'], $j['state'], (int)$j['event_row_id']], $jobs),
             'webhook.health is scheduled for a shop with orders on, and skips without a stored base URL');
