@@ -47,6 +47,8 @@
 //                  invoice's Beløb and Valuta again, without "Brug fakturaens værdier"; "Fortryd" puts the line's own back.
 //                  In the line's currency a filled Beløb is still kept and offered. An empty Valuta counts as window.saldiBaseCurrency.
 // 20261110 CDX/NTR Document VAT lookup inputs, resolved values and stale-request handling.
+// 20261207 CL/MMR SST-1022 Picking an account in the lookup moves the cursor to the next field Tab would reach. It skipped
+//                  nothing before, so in the kassekladde it landed in Moms (tabindex -1); hidden and disabled fields are skipped too.
 (function () {
     'use strict'; 
 
@@ -1564,6 +1566,38 @@
     }
 
 
+    /**
+     * Tells whether Tab can stop on a field: it is not hidden, not disabled and has no negative tabindex.
+     * The kassekladde's Moms selects carry tabindex="-1", so Tab passes them by.
+     *
+     * @param {HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement} field
+     * @returns {boolean} True when Tab can stop on the field.
+     */
+    function isTabStop(field) {
+        if (field.type === 'hidden' || field.matches(':disabled') || field.tabIndex < 0) {
+            return false;
+        }
+        // A field in a hidden column (display: none on it or an ancestor) has no layout boxes
+        return field.getClientRects().length > 0 && window.getComputedStyle(field).visibility !== 'hidden';
+    }
+
+    /**
+     * Finds the field after `input` that Tab would move to, in the order the fields stand in the form
+     * (or the document when the field has no form).
+     *
+     * @param {HTMLInputElement} input The field a selection was just made in.
+     * @returns {HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement|null} The next field, or null when there is none.
+     */
+    function findNextTabField(input) {
+        const scope = input.form || document;
+        const fields = Array.from(scope.querySelectorAll('input, select, textarea'));
+        const currentIndex = fields.indexOf(input);
+        if (currentIndex < 0) {
+            return null;
+        }
+        return fields.slice(currentIndex + 1).find(isTabStop) || null;
+    }
+
     function selectAccount(input, selection) {
         clearTimeout(debounceTimer);
 
@@ -1613,13 +1647,8 @@
             console.error('Input is not connected to form!', input.name);
         }
 
-        let nextInput = null;
-        // If input.form is null use document
-        const scope = input.form || document;
-        const inputs = Array.from(scope.querySelectorAll('input, select, textarea'));
-        const currentIndex = inputs.indexOf(input);
-        if (currentIndex > -1 && currentIndex < inputs.length - 1) {
-            nextInput = inputs[currentIndex + 1];
+        const nextInput = findNextTabField(input);
+        if (nextInput) {
             nextInput.focus();
         }
 
