@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.11.24
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.07
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -53,6 +53,7 @@
 // 20261113 CDX/NTR Use shared update dialect helpers for schema filters, column definitions, index lookups and integer conversions.
 // 20261113 CDX/NTR Name the built-in role flag is_built_in and rename existing system columns before role seeding.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261207 CL/MMR SST-1097 pool_files gets the columns and the unique filename index the pool writers need, where a regnskab created at 5.1 or later lacks them (includes/opdat_func/ensurePoolFilesSchema.php); same code as SD-815 (PR #1110).
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -452,5 +453,14 @@ if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	include_once(__DIR__ . '/structure/operatorPanelSchema.php');
 	operator_panel_schema();
 }
+
+// 20261118 CL/MMR SD-815 A regnskab created at 5.1 or later never ran opdat_5.0.php, so its pool_files has no norm_amount,
+// no unique filename (and no manually_edited, source_sha256 or vendor_* columns), and every write into the Bilagspulje
+// failed: poolUploadRegisterFile() inserts norm_amount with ON CONFLICT (filename). Semantic's incoming invoices go into
+// the pool the same way. ensurePoolFilesSchema() adds what is missing under a lock, collapses duplicate filenames to the
+// newest row first (as opdat_5.0.php) and fills norm_amount from the amount text; when nothing is missing it is one
+// column query and two index lookups.
+require_once __DIR__ . '/opdat_func/ensurePoolFilesSchema.php';
+ensurePoolFilesSchema($db_type);
 
 ?>
