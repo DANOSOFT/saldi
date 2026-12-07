@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/orderMove.php --- ver 5.1.1 --- 2026.11.30
+// --- includes/shopify/services/orderMove.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,9 @@
 // 20261130 CL/MJ SD-760 (review): after the barrier expired, such a read yields too instead of abandoning with an alarm; the next pass reads again.
 //                It yields at most SHOPIFY_MOVE_EXPIRED_READ_YIELDS times per order, then the move is abandoned as before (Sol).
 //                A pass that runs out of time while the barrier expires yields within the same limit (Sol).
+// 20261204 CL/LH SD-760 (Sol): a line no fulfillment order lists yet waits (the job yields and reads again) instead of being recorded done.
+//                A line that is listed with nothing remaining (fulfilled, closed) is still done; after the barrier expires a waiting line is abandoned with the alarm.
+//                A waiting line beside an unresolved one waits too, so the unresolved one does not use up the attempts first (Sol).
 
 require_once __DIR__ . '/../noteAppend.php';
 require_once __DIR__ . '/../errors.php';
@@ -82,17 +85,24 @@ const SHOPIFY_MOVE_MUTATION = 'mutation orderMove($id: ID!, $to: ID!, $lines: [F
  * when every lager it was drawn from is one of $locations, its quantities are whole items, and
  * Shopify still has exactly that quantity open: anything else is left where it is, and the move
  * list carries it. A line drawn from a sellable lager without a location is unresolved. A split
- * set stays one line in Shopify, on the set's own lager.
+ * set stays one line in Shopify, on the set's own lager. A line no fulfillment order lists yet (Shopify
+ * has not made them, e.g. an order imported at authorization) waits; one listed with nothing remaining
+ * (fulfilled, closed) has nothing to move.
  *
  * @param array{lines?: list<array<string, mixed>>} $alloc the link's allocation_v1
  * @param list<array<string, mixed>> $fulfillmentOrders as SHOPIFY_MOVE_READ returns the nodes
  * @param array<int, string> $locations lager => location gid, the sellable lagre only ('' when the shop has no location for one)
  * @return array{moves: list<array{fulfillment_order: string, to: string, lines: list<array{id: string, quantity: int}>}>,
- *   unresolved: list<string>} unresolved: the lines that need a move no movable fulfillment order can make
+ *   unresolved: list<string>, waiting: list<string>} unresolved: the lines that need a move no movable fulfillment order
+ *   can make; waiting: the lines no fulfillment order lists yet (an unresolved one shows only once it is listed)
  */
 function shopify_plan_moves(array $alloc, array $fulfillmentOrders, array $locations): array {
 	$open = array();
+	$listed = array();
 	foreach ($fulfillmentOrders as $fo) {
+		foreach ($fo['lineItems']['nodes'] ?? array() as $li) {
+			$listed[(string)($li['lineItem']['id'] ?? '')] = true;
+		}
 		// an order on hold or scheduled still holds its lines there; without MOVE among its actions it is unresolved
 		if (!in_array(strtoupper((string)($fo['status'] ?? '')), array('OPEN', 'IN_PROGRESS', 'ON_HOLD', 'SCHEDULED'), true)) {
 			continue;
@@ -108,9 +118,14 @@ function shopify_plan_moves(array $alloc, array $fulfillmentOrders, array $locat
 	}
 	$moves = array();
 	$unresolved = array();
+	$waiting = array();
 	foreach ($alloc['lines'] ?? array() as $line) {
 		$gid = (string)($line['line_gid'] ?? '');
 		$want = shopify_move_wanted((array)$line, $locations);
+		if ($want !== null && !isset($listed[$gid])) {
+			$waiting[$gid] = $gid;
+			continue;
+		}
 		if ($want === null || !isset($open[$gid])) {
 			continue;
 		}
@@ -146,7 +161,7 @@ function shopify_plan_moves(array $alloc, array $fulfillmentOrders, array $locat
 			}
 		}
 	}
-	return array('moves' => array_values($moves), 'unresolved' => array_values($unresolved));
+	return array('moves' => array_values($moves), 'unresolved' => array_values($unresolved), 'waiting' => array_values($waiting));
 }
 
 /**
@@ -198,7 +213,7 @@ function shopify_move_wanted(array $line, array $locations): ?array {
  *   sent, until when Shopify may still apply it (0 once it was answered)
  * @return array{status: string, moved: int, errors: list<string>} status done, failed, expired (held said no before a
  *   move), uncertain (a move's answer was lost), or yield when the pass's time or SHOPIFY_MOVE_ROUNDS ran out before the
- *   moves were done (not a failed attempt)
+ *   moves were done, or a line waits for Shopify to make its fulfillment orders (not a failed attempt)
  */
 function shopify_run_moves(array $shop, string $orderGid, array $alloc, array $locations, array $rt = array()): array {
 	$orderGid = shopify_gid($orderGid, 'Order');
@@ -219,7 +234,9 @@ function shopify_run_moves(array $shop, string $orderGid, array $alloc, array $l
 		$plan = shopify_plan_moves($alloc, $read['fulfillment_orders'], $locations);
 		if (!$plan['moves']) {
 			$errors = $plan['unresolved'] ? array('no movable fulfillment order holds ' . implode(', ', $plan['unresolved'])) : array();
-			return array('status' => $errors ? 'failed' : 'done', 'moved' => $moved, 'errors' => $errors);
+			// a line Shopify has no fulfillment order for yet is read again next pass, even beside an unresolved one (no
+			// attempt used up); the barrier's expiry bounds the wait
+			return array('status' => $plan['waiting'] ? 'yield' : ($errors ? 'failed' : 'done'), 'moved' => $moved, 'errors' => $plan['waiting'] ? array() : $errors);
 		}
 		if (isset($rt['held']) && !$rt['held']()) {
 			return array('status' => 'expired', 'moved' => $moved, 'errors' => array('the hold expires before the move would be done'));
@@ -346,7 +363,7 @@ function shopify_move_job(array $job, array $link, array $shop, array $rt): arra
 					return $yield;
 				}
 				$plan = $read['errors'] ? null : shopify_plan_moves($alloc, $read['fulfillment_orders'], shopify_move_locations($shopId));
-				$needed = $plan === null || $plan['moves'] || $plan['unresolved'];
+				$needed = $plan === null || $plan['moves'] || $plan['unresolved'] || $plan['waiting'];
 			}
 			$result = $needed ? array('status' => 'expired', 'moved' => 0, 'errors' => array('the hold expired before the move was done'))
 				: array('status' => 'done', 'moved' => 0, 'errors' => array());

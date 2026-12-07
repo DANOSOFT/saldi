@@ -13,6 +13,7 @@
 // 20261130 CL/MJ SD-760: an expired barrier whose read ran out of time yields, then is done without an alarm.
 //                One whose read keeps running out of time is abandoned after SHOPIFY_MOVE_EXPIRED_READ_YIELDS passes (Sol).
 //                A barrier that expires while the read runs out of time yields the same way (Sol).
+// 20261204 CL/LH SD-760: an order whose fulfillment orders don't exist yet waits, then moves; abandoned at barrier expiry; a fulfilled line is done.
 
 use PHPUnit\Framework\TestCase;
 
@@ -225,6 +226,102 @@ final class OrderMoveSyncTest extends TestCase
         $this->assertSame(['tagsAdd'], self::mutations($after), 'read and found done, not moved again; then saldi-behandlet');
         $this->assertSame([[1, $line, 1]], $after['orders'][$order['order']]['open']);
         $this->assertSame(['released'], $this->barriers($ordreId));
+    }
+
+    /**
+     * Imported before Shopify made the order's fulfillment orders: the move is not done, the barriers stay and
+     * saldi-behandlet waits. The next pass after Shopify made them moves the line and is done.
+     */
+    public function testAnOrderWithoutFulfillmentOrdersYetWaitsThenMovesOnceShopifyMakesThem(): void
+    {
+        $order = $this->steps(['web_order', [['STOL-X', 1, [0 => 5, 1 => 5]]]])['results'][0];
+        $line = $order['lines']['STOL-X'];
+        $ordreId = $this->invoiced($order['order'], [['gid' => $line, 'rows' => [['STOL-X', 92, 1]]]]);
+
+        $first = $this->steps(['fos_later', $order['order']], ['pass']);
+
+        $this->assertContains(['order.move', 'yielded'], $first['results'][1]);
+        $this->assertContains(['order.processed', 'yielded'], $first['results'][1], 'saldi-behandlet waits for the move');
+        $this->assertSame(['metafieldsSet'], self::mutations($first), 'no move, no saldi-behandlet');
+        $this->assertSame(['open'], $this->barriers($ordreId), 'still held');
+        $this->assertSame('pending', $this->writeback($order['order'])['order.move']);
+        $this->assertSame([], $this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move'"));
+        $this->assertSame([['queued', '0']], array_map('array_values', $this->sql("SELECT state, attempts::text FROM shopify_jobs WHERE type = 'order.move'")),
+            'queued again without using up an attempt');
+
+        $this->retryNow();
+        $run = $this->steps(['fos_now', $order['order']], ['pass']);
+
+        $this->assertContains(['order.move', 'done'], $run['results'][1]);
+        $this->assertSame(['fulfillmentOrderMove', 'tagsAdd'], self::mutations($run));
+        $this->assertSame([[1, $line, 1]], $run['orders'][$order['order']]['open']);
+        $this->assertSame(['released'], $this->barriers($ordreId));
+        $this->assertSame('done', $this->writeback($order['order'])['order.move']);
+    }
+
+    /** Shopify never makes the fulfillment orders: once the barrier expires the move is abandoned with the alarm, as any other. */
+    public function testAnOrderWhoseFulfillmentOrdersNeverAppearIsAbandonedWithAnAlarmWhenTheBarrierExpires(): void
+    {
+        $order = $this->steps(['web_order', [['STOL-X', 1, [0 => 5, 1 => 5]]]])['results'][0];
+        $ordreId = $this->invoiced($order['order'], [['gid' => $order['lines']['STOL-X'], 'rows' => [['STOL-X', 92, 1]]]]);
+        $first = $this->steps(['fos_later', $order['order']], ['pass']);
+        $this->sql("UPDATE shopify_move_barriers SET expires_at = now() - interval '1 day'");
+        $this->retryNow();
+
+        $run = $this->steps(['pass']);
+        $this->retryNow();
+        $after = $this->steps(['pass']);
+
+        $this->assertContains(['order.move', 'yielded'], $first['results'][1]);
+        $this->assertContains(['order.move', 'done'], $run['results'][0]);
+        $this->assertSame('abandoned', $this->writeback($order['order'])['order.move']);
+        $this->assertSame(['abandoned'], $this->barriers($ordreId));
+        $this->assertSame([(string)$ordreId], array_column($this->sql("SELECT ref FROM shopify_errors WHERE kind = 'order.move' AND resolved_at IS NULL"), 'ref'));
+        $this->assertNotContains('fulfillmentOrderMove', array_merge(self::mutations($run), self::mutations($after)), 'nothing moved');
+        $this->assertSame('done', $this->writeback($order['order'])['order.processed'] ?? null, 'saldi-behandlet is not held back');
+    }
+
+    /** The sweep expires the barrier first while the waiting move is queued: the move then reads, still finds no fulfillment order, and abandons with the alarm open. */
+    public function testTheSweepFirstThenAMoveStillWithoutFulfillmentOrdersIsAbandonedAndKeepsTheAlarm(): void
+    {
+        $order = $this->steps(['web_order', [['STOL-X', 1, [0 => 5, 1 => 5]]]])['results'][0];
+        $ordreId = $this->invoiced($order['order'], [['gid' => $order['lines']['STOL-X'], 'rows' => [['STOL-X', 92, 1]]]]);
+        $this->steps(['fos_later', $order['order']], ['pass']);
+        $this->sql("UPDATE shopify_jobs SET next_run_at = now() + interval '2 days' WHERE state = 'queued'");
+        $this->sql("UPDATE shopify_move_barriers SET expires_at = now() - interval '1 day'");
+        $this->sql("INSERT INTO shopify_jobs (type, shop_id, dedupe_key, payload, priority) VALUES ('barrier.sweep', $1, 'hml:sweep', '{}'::jsonb, 15)", [$this->shopId()]);
+
+        $swept = $this->steps(['pass']);
+        $pending = $this->writeback($order['order'])['order.move'] ?? null;
+        $sweptBarriers = $this->barriers($ordreId);
+        $sweptAlarm = $this->sql("SELECT id, ref FROM shopify_errors WHERE kind = 'order.move' AND resolved_at IS NULL");
+        $this->retryNow();
+        $run = $this->steps(['pass']);
+
+        $this->assertSame([['barrier.sweep', 'done']], $swept['results'][0]);
+        $this->assertSame('pending', $pending, 'the sweep leaves a queued move to decide');
+        $this->assertSame(['abandoned'], $sweptBarriers, 'the sweep expired the barrier');
+        $this->assertSame([(string)$ordreId], array_column($sweptAlarm, 'ref'), 'the sweep alarms');
+        $this->assertContains(['order.move', 'done'], $run['results'][0]);
+        $this->assertSame('abandoned', $this->writeback($order['order'])['order.move']);
+        $this->assertSame(['abandoned'], $this->barriers($ordreId));
+        $this->assertNotContains('fulfillmentOrderMove', self::mutations($run));
+        $this->assertSame(array_column($sweptAlarm, 'id'), array_column($this->sql("SELECT id FROM shopify_errors WHERE kind = 'order.move' AND resolved_at IS NULL"), 'id'),
+            'the same alarm stays open');
+    }
+
+    /** A line already fulfilled from where Shopify had it: nothing to move, done at once, no wait. */
+    public function testAFulfilledLineIsDoneAtOnceWithoutWaiting(): void
+    {
+        $order = $this->steps(['web_order', [['STOL-X', 1, [0 => 5, 1 => 5]]]])['results'][0];
+        $ordreId = $this->invoiced($order['order'], [['gid' => $order['lines']['STOL-X'], 'rows' => [['STOL-X', 92, 1]]]]);
+
+        $run = $this->steps(['fulfil', $order['order']], ['pass']);
+
+        $this->assertContains(['order.move', 'done'], $run['results'][1]);
+        $this->assertSame(['fulfillmentCreate', 'metafieldsSet', 'tagsAdd'], self::mutations($run), 'no fulfillmentOrderMove');
+        $this->assertSame(['released'], $this->barriers($ordreId));
+        $this->assertSame('done', $this->writeback($order['order'])['order.move']);
     }
 
     /** A partial move makes a new fulfillment order; the next move is planned from a fresh read, not from the ids before it. */
