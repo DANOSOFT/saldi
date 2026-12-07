@@ -39,6 +39,7 @@
 // 20261115 CL/ASR Integration: fit to master's UUID-owned test databases (CharacterizationEnv::sessionId() for the order screens).
 // 20261124 CL/ASR A reverse-charge line without a VAT rate of its own has no VAT, as the order screen draws it.
 // 20261207 CL/LH vatFree is stored as Saldi's 'on' (and false as ''), so a VAT-free line on a purchase order has no VAT, as the purchase order screen draws it.
+//                Only true, 1 and 'on' make a line VAT-free, not any other number (Codex on PR #1199).
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -285,6 +286,14 @@ final class RestOrderLineTotalsTest extends CharacterizationTestCase
         // 133.33 + 20.00; VAT only on the first line: 133.33 x 25 % = 33.333
         $this->assertSame(['sum' => '153.330', 'moms' => '33.333', 'kostpris' => null], $this->totals($orderId));
         $this->assertTheScreenStoresTheSameTotals($orderId, $this->totals($orderId), true);
+    }
+
+    public function test_only_a_true_vat_free_flag_makes_a_line_vat_free(): void
+    {
+        require_once dirname(__DIR__, 3) . '/restapi/services/OrderLineService.php';
+        foreach ([[true, 'on'], [1, 'on'], ['1', 'on'], ['on', 'on'], ['true', 'on'], [false, ''], [0, ''], ['0', ''], ['', ''], [null, ''], [0.5, ''], ['2', ''], ['false', '']] as [$in, $out]) {
+            $this->assertSame($out, OrderLineService::vatFreeValue($in), 'vatFree ' . var_export($in, true));
+        }
     }
 
     public function test_a_quantity_discount_stored_on_a_line_is_taken_off_as_the_order_screen_takes_it_off(): void

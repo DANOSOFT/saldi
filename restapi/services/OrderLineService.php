@@ -222,7 +222,7 @@ class OrderLineService
     /**
      * Saldi's own momsfri value for the API's vatFree: 'on' for a VAT-free line, '' otherwise, as the order screens store
      * it and every reader of ordrelinjer.momsfri expects (OrderTotalsService tests momsfri != 'on'). vatFree comes as a
-     * JSON boolean, 0/1 or Saldi's 'on'.
+     * JSON boolean, 0/1 or Saldi's 'on'; anything else is a line with VAT.
      *
      * @param mixed $vatFree
      * @return string 'on' or ''
@@ -233,7 +233,7 @@ class OrderLineService
             return $vatFree ? 'on' : '';
         }
         $value = strtolower(trim((string) $vatFree));
-        return ($value === 'on' || $value === 'true' || (is_numeric($value) && (float) $value != 0)) ? 'on' : '';
+        return ($value === 'on' || $value === 'true' || $value === '1') ? 'on' : '';
     }
 
     private function getOrderInfo($orderId) 
