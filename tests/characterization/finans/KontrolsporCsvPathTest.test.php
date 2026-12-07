@@ -25,6 +25,8 @@ use PHPUnit\Framework\TestCase;
 //                  A Projekt search alone keeps the fiscal year as the default period.
 //                  The export makes a missing company temp folder, and reports instead of failing when it cannot write.
 //                  It uses the shared runtime-file helpers, writes in full, and refuses a link in the file's place.
+// 20261207 CL/MMR SST-1073 The read-only company folder case runs as an install not yet migrated; with the
+//                  process's own group as the shared group, the folder is repaired and the export works.
 
 final class KontrolsporCsvPathTest extends TestCase
 {
@@ -346,17 +348,50 @@ final class KontrolsporCsvPathTest extends TestCase
             if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
                 return; // root may write anywhere; the read-only cases below need an ordinary user
             }
-            // The temp folder cannot take a new company folder: no handle, no warning, $csvOk false
-            chmod($root . '/temp', 0555);
-            self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_43'));
-            chmod($root . '/temp', 0755);
+            $group = getenv('SALDI_SHARED_FILE_GROUP');
+            try {
+                // An install not yet migrated: the shared group is one this process is not in, so nothing is repaired
+                putenv('SALDI_SHARED_FILE_GROUP=' . self::groupNotOurs());
 
-            // The company folder exists but cannot be written: the same
-            chmod($root . '/temp/regnskab_42', 0555);
-            self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
+                // The temp folder cannot take a new company folder: no handle, no warning, $csvOk false
+                chmod($root . '/temp', 0555);
+                self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_43'));
+                chmod($root . '/temp', 0755);
+
+                // The company folder exists but cannot be written: the same
+                chmod($root . '/temp/regnskab_42', 0555);
+                self::assertSame(['fp' => false, 'ok' => false, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
+
+                // A migrated install: the shared group is this process's own, so sharedDirectory() repairs the
+                // folder it owns to 02770 and the export works
+                putenv('SALDI_SHARED_FILE_GROUP=' . posix_getgrgid(posix_getegid())['name']);
+                self::assertSame(['fp' => true, 'ok' => true, 'warnings' => []], self::prepareCsv($root, 'regnskab_42'));
+                clearstatcache();
+                self::assertSame(02770, fileperms($root . '/temp/regnskab_42') & 07777);
+            } finally {
+                putenv($group === false ? 'SALDI_SHARED_FILE_GROUP' : 'SALDI_SHARED_FILE_GROUP=' . $group);
+            }
         } finally {
             self::removeTree($root);
         }
+    }
+
+    /**
+     * Name an existing group this process is not a member of, so the shared runtime-file helpers cannot repair
+     * permissions with it.
+     *
+     * @return string Group name.
+     */
+    private static function groupNotOurs(): string
+    {
+        $ours = array_merge([posix_getegid()], posix_getgroups());
+        foreach (['www-data', 'nogroup', 'daemon', 'root'] as $name) {
+            $group = posix_getgrnam($name);
+            if ($group !== false && !in_array($group['gid'], $ours, true)) {
+                return $name;
+            }
+        }
+        self::markTestSkipped('no group outside this process\'s own groups');
     }
 
     public function testAFailedCsvShowsAMessageInsteadOfTheLink(): void
