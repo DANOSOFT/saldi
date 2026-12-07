@@ -48,6 +48,7 @@
 //                 The remaining if_isset() key lookups in gennemse() ($r['faktura']) and in the request block ($_GET/$_POST) use ifset().
 // 20261207 CL/MMR SST-1080 Slet and Ret filnavn act only on the file the form posts (puljefil); the address only picks the file that is shown.
 //                 Ret filnavn for a file that is not in the pool changes nothing and shows only a link back to the pool; that link and the pool list's links encode their values.
+//                 Indsæt removes only the inserted file's own .desc (bilagPoolOwnDesc()), not another .desc whose name starts the same way.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -318,18 +319,10 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 				return;
 			}
 			
-			if ($dh = opendir("../".$nfs_mappe."/".$db."/pulje/")) {
-				$slettet=0;	
-				while (($file = readdir($dh)) !== false) {
-					if ($slettet==0 && substr($file,-5)=='.desc') {
-						$descfil=str_replace("desc","",$file);
-						if (substr($puljefil,0,strlen($descfil))==$descfil) {
-							unlink("../".$nfs_mappe."/".$db."/pulje/".$file);
-							$slettet=1;
-						}
-					}
-				}
-				closedir($dh);
+			// The inserted pool file's own .desc (same name, extension .desc) is removed; no other .desc is touched.
+			if ($puljefil) {
+				$desc = bilagPoolOwnDesc("../".$nfs_mappe."/".$db."/pulje", $puljefil);
+				if ($desc !== '') unlink($desc);
 			}
 			
 			if ($puljefil) $filnavn=$puljefil;

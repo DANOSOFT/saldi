@@ -34,7 +34,13 @@ namespace BilagFileHandlingFixture {
 		if (strpos((string) $sql, 'max(bilag)') !== false) return array('bilag' => 0);
 		if (strpos((string) $sql, 'select bogfort') !== false) return array('bogfort' => '-');
 		if (strpos((string) $sql, 'select dokument') !== false) return array('dokument' => '');
-		if (strpos((string) $sql, 'select id from kassekladde') !== false) return array('id' => 3);
+		if (strpos((string) $sql, 'select id from kassekladde') !== false) {
+			// Row 3 is found only by a lookup with the voucher number, timestamp and journal of the last insert.
+			$inserts = preg_grep('/^insert into kassekladde \\(bilag,beskrivelse,kladde_id\\)/', State::$writes);
+			if (!$inserts || !preg_match("/values \\('([^']*)','([^']*)','([^']*)'\\)/", (string) end($inserts), $v)) return false;
+			$match = strpos((string) $sql, "bilag='$v[1]'") !== false && strpos((string) $sql, "beskrivelse='$v[2]'") !== false && strpos((string) $sql, "kladde_id='$v[3]'") !== false;
+			return $match ? array('id' => 3) : false;
+		}
 		return array('bilag' => 0, 'transdate' => '2026-12-04', 'beskrivelse' => '', 'd_type' => 'F', 'debet' => 0, 'k_type' => 'F', 'kredit' => 0, 'faktura' => '', 'amount' => 0, 'kladde_id' => 9);
 	}
 	function db_modify($sql, $where) { State::$writes[] = (string) $sql; return true; }
@@ -104,7 +110,8 @@ namespace {
 	 *
 	 * History:
 	 * 20261204 CL/MMR Created (SST-1080).
-	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form; a refused Ret filnavn (SST-1080).
+	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form; a refused Ret filnavn;
+	 *                 Indsæt and its own .desc; the new-line lookup must match the insert; the CSRF check is read from code only (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -576,6 +583,36 @@ namespace {
 			$this->assertCount(1, glob($this->root . '/documents/' . self::DB . '/bilag/kladde_9/bilag_3_*') ?: array());
 		}
 
+		/** @return array<string, array{string[], string[]}> */
+		public static function indsaetDescFiles(): array
+		{
+			return array(
+				'own .desc and one whose name starts the same' => array(array('my.pdf', 'my.desc', 'mydesc.pdf', 'mydesc.desc'), array('mydesc.desc', 'mydesc.pdf', 'my.pdf')),
+				'only another .desc starting the same' => array(array('my.pdf', 'mydesc.pdf', 'mydesc.desc'), array('mydesc.desc', 'mydesc.pdf', 'my.pdf')),
+				'.desc shared with my.jpg' => array(array('my.pdf', 'my.jpg', 'my.desc'), array('my.desc', 'my.jpg', 'my.pdf')),
+			);
+		}
+
+		/**
+		 * Indsæt from the pool removes only the inserted file's own .desc.
+		 *
+		 * @param string[] $files In the pool before.
+		 * @param string[] $expected In the pool after inserting my.pdf (the pool file itself stays, as before).
+		 */
+		#[DataProvider('indsaetDescFiles')]
+		public function testIndsaetRemovesOnlyTheFilesOwnDesc(array $files, array $expected): void
+		{
+			foreach ($files as $file) file_put_contents($this->pool($file), $file);
+			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'my.pdf', 'csrf_token' => 'synthetic-token');
+			$this->runPage(function () {
+				\BilagFileHandlingFixture\upload_bilag(9, 'kassekladde', 3, '4', '', '', 'gennemse', 'documents', bilagPostedFields($_POST));
+			});
+			$after = array_values(array_diff(scandir($this->pool()), array('.', '..')));
+			sort($after);
+			sort($expected);
+			$this->assertSame($expected, $after);
+		}
+
 		public function testIndsaetRefusesAPuljefilOutsideThePool(): void
 		{
 			$_POST = array('indsaet_bilag' => 'Indsæt', 'puljefil' => '../../outside/keep.txt', 'csrf_token' => 'synthetic-token');
@@ -598,7 +635,12 @@ namespace {
 
 		public function testPageChecksTheCsrfTokenBeforeAnyAction(): void
 		{
-			$source = (string) file_get_contents(__DIR__ . '/../../includes/bilag.php');
+			// Code only: comments are left out, so a commented-out check does not count.
+			$source = '';
+			foreach (token_get_all((string) file_get_contents(__DIR__ . '/../../includes/bilag.php')) as $token) {
+				if (is_array($token) && in_array($token[0], array(T_COMMENT, T_DOC_COMMENT), true)) continue;
+				$source .= is_array($token) ? $token[1] : $token;
+			}
 			$check = strpos($source, 'perm_require_post_csrf(false)');
 			$this->assertNotFalse($check, 'the page checks the token of every POST');
 			foreach (array("isset(\$_POST['indsaet_bilag'])", "\$funktion=='gennemse'", 'move_uploaded_file(') as $action) {

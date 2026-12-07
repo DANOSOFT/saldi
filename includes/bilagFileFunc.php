@@ -31,6 +31,7 @@
 //                 bilagFileInFolder() never takes a link, so Slet and the other steps act on the named entry only.
 //                 bilagFileName() keeps the name byte for byte (no trim), so a name with a leading or trailing space never reaches another file.
 // 20261207 CL/MMR SST-1080 bilagPostedFields() documents its result as an array shape.
+//                 bilagPoolOwnDesc() finds a pool file's own .desc for Slet and Indsæt.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -228,13 +229,27 @@ function bilagPoolDelete($poolDir, $name) {
 	$path = bilagFileInFolder($poolDir, $name);
 	if ($path === '' || !unlink($path)) return $removed;
 	$removed[] = $name;
+	$desc = bilagPoolOwnDesc($poolDir, $name);
+	if ($desc !== '' && unlink($desc)) $removed[] = basename($desc);
+	return $removed;
+}
+
+/**
+ * A pool file's own .desc: the file with the same name and the extension .desc, when no other file in the pool has
+ * that base name (invoice.jpg and invoice.pdf share invoice.desc, so it belongs to neither alone).
+ *
+ * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
+ * @param string $name The pool file's name (it may already be gone, as after Slet).
+ * @return string The .desc's resolved path, or '' when there is none or it is shared.
+ */
+function bilagPoolOwnDesc($poolDir, $name) {
+	$name = bilagFileName($name);
+	if ($name === '' || substr($name, -5) === '.desc') return '';
 	$base = pathinfo($name, PATHINFO_FILENAME);
 	foreach (scandir($poolDir) ?: array() as $file) {
-		if ($file !== $name && substr($file, -5) !== '.desc' && pathinfo($file, PATHINFO_FILENAME) === $base && bilagFileInFolder($poolDir, $file) !== '') return $removed;
+		if ($file !== $name && substr($file, -5) !== '.desc' && pathinfo($file, PATHINFO_FILENAME) === $base && bilagFileInFolder($poolDir, $file) !== '') return '';
 	}
-	$desc = bilagFileInFolder($poolDir, $base . '.desc');
-	if ($desc !== '' && unlink($desc)) $removed[] = $base . '.desc';
-	return $removed;
+	return bilagFileInFolder($poolDir, $base . '.desc');
 }
 
 /**
