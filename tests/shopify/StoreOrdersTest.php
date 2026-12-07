@@ -154,11 +154,10 @@ final class StoreOrdersTest extends TestCase
 	}
 
 	/**
-	 * Saldi reads the date back from the field it writes: a store order's Additional details, as the
-	 * order webhook delivers them (note_attributes, name/value), give statusIn.php the same date, and
-	 * an undated delivery gives none (the note says the date is agreed with the customer).
+	 * The wished date Saldi writes on a store order (Delivery Date) is not the route date: the order webhook
+	 * that brings the store order back gives statusIn.php no EasyRoutes date until DTAILS writes Tildelt dato.
 	 */
-	public function testTheDeliveryDateIsReadFromTheFieldTheStoreOrderWrites(): void
+	public function testTheWishedDateAStoreOrderWritesIsNotReadBackAsTheRouteDate(): void
 	{
 		require_once __DIR__ . '/../../includes/shopify/services/statusIn.php';
 		$asWebhook = fn(array $o): array => ['note_attributes' => array_map(fn(array $a): array => ['name' => $a['key'], 'value' => $a['value']], $o['customAttributes'] ?? [])];
@@ -167,9 +166,12 @@ final class StoreOrdersTest extends TestCase
 		$dated = self::payload(self::snap($levering + ['oensket_levdato' => '2026-11-20', 'levdato_ymd' => '2026-11-20']))['order'];
 		$undated = self::payload(self::snap($levering))['order'];
 
-		$this->assertSame('Delivery Date', SHOPIFY_EASYROUTES_DATE_ATTRIBUTE, 'web orders are read from the key DTAILS confirmed 2026-11-18');
-		$this->assertSame(SHOPIFY_STORE_ORDER_ATTR_DATE, SHOPIFY_EASYROUTES_DATE_ATTRIBUTE, 'one field for store orders and web orders');
-		$this->assertSame('2026-11-20', shopify_status_easyroutes_date($asWebhook($dated)));
+		$this->assertSame('Delivery Date', SHOPIFY_STORE_ORDER_ATTR_DATE, 'the key DTAILS confirmed 2026-11-18 for the wished date');
+		$this->assertSame('Tildelt dato', SHOPIFY_EASYROUTES_DATE_ATTRIBUTE, 'the route date DTAILS writes (mail 2026-11-25)');
+		$this->assertNull(shopify_status_easyroutes_date($asWebhook($dated)), 'the wished date is not routed yet');
+		$routed = $asWebhook($dated);
+		$routed['note_attributes'][] = ['name' => 'Tildelt dato', 'value' => '2026-11-19'];
+		$this->assertSame('2026-11-19', shopify_status_easyroutes_date($routed));
 		$this->assertNull(shopify_status_easyroutes_date($asWebhook($undated)));
 		$this->assertSame('Leveringsdato aftales med kunden', $undated['note']);
 	}
