@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-04 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -266,6 +266,8 @@
 // 20261204 LOE SST-906 (review) A "<bilag>+N" row the save skips leaves its lines in the series of the year the row is dated in instead of the year the page proposed for it.
 // 20261204 LOE SST-906 (review) The number those lines take is reserved for the rest of the save, so a line without a number cannot be given it too.
 // 20261204 LOE SST-906 (review) A skipped row whose companion lines were removed for an exhausted year tells the operator the same way (7636), instead of deleting them without a word.
+// 20261207 CL/LH Deleting the last journal line of a moved invoice that may have had stock lines (hent_order_may_have_lost_stock_lines()) leaves it at status 4 and says what to do instead.
+//                The move deleted those lines from the order, so fetching it again would post it without its stock value and cost of sales.
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -4867,10 +4869,17 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 				// journal line is deleted and nothing of it is in the ledger, it goes back to status 3, so it can be fetched again.
 				$hentetOrdre = $r ? (int)$r['ordre_id'] : 0;
 				if ($hentetOrdre) {
-					$qtxt = "update ordrer set status = 3 where id = $hentetOrdre and status = 4 ";
-					$qtxt.= "and not exists (select 1 from kassekladde where ordre_id = $hentetOrdre) ";
-					$qtxt.= "and not exists (select 1 from transaktioner where ordre_id = $hentetOrdre)";
-					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+					$tilbage = "where id = $hentetOrdre and status = 4 ";
+					$tilbage.= "and not exists (select 1 from kassekladde where ordre_id = $hentetOrdre) ";
+					$tilbage.= "and not exists (select 1 from transaktioner where ordre_id = $hentetOrdre)";
+					$ro = db_fetch_array(db_select("select fakturanr from ordrer $tilbage", __FILE__ . " linje " . __LINE__));
+					// 20261207 The move deleted the invoice's stock lines (posnr < 0) from the order, so a second move would post it
+					// without its stock value and cost of sales: such an invoice stays moved, as before 20261117.
+					if ($ro && hent_order_may_have_lost_stock_lines($hentetOrdre)) {
+						alert("Faktura " . trim((string)$ro['fakturanr']) . " har lagerposteringer, som Hent ordrer ikke kan danne igen, så den kan ikke hentes igen. Fakturaen er ikke bogført: lav en kreditnota på den og fakturér igen, eller indtast dens posteringer i kassekladden.");
+					} elseif ($ro) {
+						db_modify("update ordrer set status = 3 $tilbage", __FILE__ . " linje " . __LINE__);
+					}
 				}
 			}
 		}
