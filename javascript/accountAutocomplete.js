@@ -47,8 +47,8 @@
 //                  invoice's Beløb and Valuta again, without "Brug fakturaens værdier"; "Fortryd" puts the line's own back.
 //                  In the line's currency a filled Beløb is still kept and offered. An empty Valuta counts as window.saldiBaseCurrency.
 // 20261110 CDX/NTR Document VAT lookup inputs, resolved values and stale-request handling.
-// 20261207 CL/MMR SST-1022 Picking an account in the lookup moves the cursor to the next field Tab would reach. It skipped
-//                  nothing before, so in the kassekladde it landed in Moms (tabindex -1); hidden and disabled fields are skipped too.
+// 20261207 CL/MMR SST-1022 Picking an account in the lookup moves the cursor to the next field Tab would reach.
+//                 Before, it landed in the kassekladde's Moms field (tabindex -1). Hidden and disabled fields are skipped too.
 (function () {
     'use strict'; 
 
