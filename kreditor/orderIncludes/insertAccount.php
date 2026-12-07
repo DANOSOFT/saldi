@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordreIncludes/insertAccount.php --- ver 5.1.0 --- 2026-11-05 ---
+// --- kreditor/ordreIncludes/insertAccount.php --- ver 5.1.1 --- 2026-11-29 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,6 +33,8 @@
 // 20260902 CL/LH  L4 finding master-data-supplier DEVY-1: selecting the supplier used to stamp today's date over an Ordredato the operator had already typed, and never stored Levdato. Keep the dates from the form (kreditor/ordre.php passes them along) and only fall back to today when nothing was entered.
 // 20260908 CDX/LH Preserve the caller transaction during creditor order creation (SST-765).
 // 20261105 CL/MMR SST-951 A new creditor order takes the language (Sprog) of its creditor group, so it prints with that language's forms.
+// 20261129 CL/SZ MB-139 bynavn from the supplier card stays unescaped in the global and is escaped where this file builds its SQL.
+//                kreditor/ordre.php escapes it again in update ordrer, so an order made from an item number saved King''s Lynn for King's Lynn.
 
 if (!function_exists('insertAccount')) {
 /**
@@ -101,7 +103,7 @@ function insertAccount($id, $konto_id, $manageTransaction = true) {
 		$addr1         = db_escape_string(trim($r['addr1']));
 		$addr2         = db_escape_string(trim($r['addr2']));
 		$postnr        = trim($r['postnr']);
-		$bynavn        = db_escape_string(trim($r['bynavn']));
+		$bynavn        = trim($r['bynavn']);
 		$land          = db_escape_string(trim($r['land']));
 		$betalingsdage = $r['betalingsdage'];
 		$betalingsbet  = trim($r['betalingsbet']);
@@ -152,7 +154,7 @@ function insertAccount($id, $konto_id, $manageTransaction = true) {
 		$qtxt.= "lev_addr2,lev_postnr,lev_bynavn,lev_kontakt,betalingsdage,betalingsbet,cvrnr,notes,art,ordredate,levdate,";
 		$qtxt.= "email,momssats,status,ref,afd,lager,sum,hvem,tidspkt,valuta,kred_ord_id,omvbet,sprog)";
 		$qtxt.= " values ";
-		$qtxt.= "($ordrenr,$konto_id,'$kontonr','$firmanavn','$addr1','$addr2','$postnr','$bynavn',";
+		$qtxt.= "($ordrenr,$konto_id,'$kontonr','$firmanavn','$addr1','$addr2','$postnr','" . db_escape_string($bynavn) . "',";
 		$qtxt.= "'$land','$kontakt','$lev_navn','$lev_addr1','$lev_addr2','$lev_postnr','$lev_bynavn','$lev_kontakt',";
 		$qtxt.= "'$betalingsdage','$betalingsbet','$cvrnr','$notes','$art','" . db_escape_string($ordredate) . "',$levdate_sql,'$email','$momssats',$status,";
 		$qtxt.="'$insert_ref','$afd','$lager','$sum','$brugernavn','$tidspkt','$valuta','$kred_ord_id','$omlev',";
@@ -184,7 +186,7 @@ function insertAccount($id, $konto_id, $manageTransaction = true) {
 		$q = db_select("select tidspkt from ordrer where id=$id and hvem='$brugernavn'",__FILE__ . " linje " . __LINE__);
 		if ($r = db_fetch_array($q)) {
 			$qtxt = "update ordrer set konto_id=$konto_id, kontonr='$kontonr', firmanavn='$firmanavn', ";
-			$qtxt.= "addr1='$addr1', addr2='$addr2', postnr='$postnr', bynavn='$bynavn', land='$land', ";
+			$qtxt.= "addr1='$addr1', addr2='$addr2', postnr='$postnr', bynavn='" . db_escape_string($bynavn) . "', land='$land', ";
 			$qtxt.= "betalingsdage='$betalingsdage', betalingsbet='$betalingsbet', cvrnr='$cvrnr', ";
 			$qtxt.= "momssats='$momssats', notes='$notes', hvem = '$brugernavn', tidspkt='$tidspkt', ";
 			$qtxt.= "valuta='$valuta', email='$email', mail_fakt='$mail_fakt', udskriv_til='$udskriv_til' ";
