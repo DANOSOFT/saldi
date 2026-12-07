@@ -3,6 +3,8 @@
 // 20261027 CL/LH Account 0 is "not set", as the journal stores an empty account. A stored account the journal can't use
 //                (0, another year's, closed, or an app's suggestion that isn't in kontoplan) no longer refuses "Indsæt" and
 //                Bilagsmatch with 422; the line keeps its empty Debet. A typed Debet/Kredit is still checked (#732).
+// 20261110 CL/SZ SST-949 A manual save checks the account only when the user changed it.
+//                An unchanged stored account the year's kontoplan can't use stays as it is, so a date or amount correction is saved.
 // 20261124 CL/LH The pool row and card editors post the stored account back with every save, so a stored suggestion the kontoplan doesn't have (the Saldi app stores its own unchecked) refused any edit of that row with 422.
 //                An account left as stored is saved as it is; only a changed account is checked (poolMetadataEditedAccount()).
 //                poolMetadataErrorText() says which field a refused save was refused for.
@@ -117,13 +119,13 @@ function poolMetadataSave(string $filename, array $input, bool $manual, ?string 
 			transaktion('commit');
 			return ['success' => true, 'skipped' => true, 'version' => $currentVersion];
 		}
-		$storedAccount = $row['account'] ?? '';
 		// A stored date that is not the document's (the arrival time, or an old row's arrival day, poolTransferDate())
 		// stays an arrival time when the save posts no date (a scan's save) or an empty one (the editors show it as empty).
 		// A date typed in the editor is the document's, even the arrival day.
 		$storedDate = trim((string)($row['file_date'] ?? ''));
 		$storedArrival = $storedDate !== '' && poolTransferDate($row) === '';
 		$fields = ['subject', 'account', 'amount', 'file_date', 'invoice_number', 'description', 'currency'];
+		$storedAccount = trim((string)($row['account'] ?? ''));
 		foreach ($fields as $field) {
 			$value = array_key_exists($field, $input) ? $input[$field] : ($row[$field] ?? '');
 			if (!is_scalar($value) && $value !== null) {
