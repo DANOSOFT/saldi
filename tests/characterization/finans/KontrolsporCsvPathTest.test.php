@@ -6,14 +6,12 @@ use PHPUnit\Framework\TestCase;
 
 // 20261203 CL/MMR SST-1073 Pins that the Kontrolspor CSV export uses the company's own temp folder.
 //
-//                  udskriv() in finans/kontrolspor.php writes ../temp/$db/kontrolspor.csv and links to it. It did not
-//                  declare $db global, so the path became ../temp//kontrolspor.csv, one file for every company on the
-//                  install. The page needs a session and a database, so this test reads the function's code (comments
-//                  left out) and runs its path expression with a company name.
+//                  udskriv() in finans/kontrolspor.php writes ../temp/$db/kontrolspor.csv and links to it.
+//                  It did not declare $db global, so the path became ../temp//kontrolspor.csv, one file for every company on the install.
+//                  The page needs a session and a database, so this test reads the function's code (comments left out) and runs its path expression with a company name.
 //
-//                  The CSV line also took Bilag from the next posting ($bilag[$x]) and Faktura and Projekt from $row,
-//                  the last chart of accounts row, and the Projekt column on screen read $row too. The tests below pin
-//                  that each of them now comes from the posting itself ($z).
+//                  The CSV line also took Bilag from the next posting ($bilag[$x]) and Faktura and Projekt from $row, the last chart of accounts row, and the Projekt column on screen read $row too.
+//                  The tests below pin that each of them now comes from the posting itself ($z).
 //
 // History:
 // 20261203 CL/MMR SST-1073 created.
@@ -25,8 +23,8 @@ use PHPUnit\Framework\TestCase;
 //                  A Projekt search alone keeps the fiscal year as the default period.
 //                  The export makes a missing company temp folder, and reports instead of failing when it cannot write.
 //                  It uses the shared runtime-file helpers, writes in full, and refuses a link in the file's place.
-// 20261207 CL/MMR SST-1073 The read-only company folder case runs as an install not yet migrated; with the
-//                  process's own group as the shared group, the folder is repaired and the export works.
+// 20261207 CL/MMR SST-1073 The read-only company folder case runs as an install not yet migrated.
+//                  With the process's own group as the shared group, the folder is repaired and the export works.
 
 final class KontrolsporCsvPathTest extends TestCase
 {
