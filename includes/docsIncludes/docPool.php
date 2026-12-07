@@ -223,6 +223,9 @@
 //                It saved only the first row and left the unsaved split rows out without a word. "Gem og næste" is unchanged.
 // 20261029 CL/LH "Opdatér alle" scans only the documents not read yet (poolListData() unscanned=1), not the whole pool again.
 // 20261030 CDX/NTR Stop bulk extraction when the unscanned list cannot be loaded, so captured documents are never retried from cached rows.
+// 20261110 CL/SZ SST-949 A row or card edit refused by the save shows the server's reason (<pool-save-problem>) instead of only "Status: 422".
+//                A refused account says which account (pool.account_not_usable); an unchanged stored one no longer refuses the save (poolMetadataSave()).
+// 20261113 CL/LH SST-949 The refused save's message is read with findtekst_utf8(), so æøå survive json_encode() on a LATIN9 regnskab.
 // 20261124 CL/LH The row and card editors' save no longer refuses an edit for the stored account the user left alone (poolMetadataEditedAccount()).
 //                A refused save says why (<pool-save-problem>, poolMetadataErrorText()) instead of "Fejl ved gemning (Status: 422)".
 //                The edit button passes its values as JavaScript strings (poolOnclickArg()), and the date input escapes its value, so a " or ' in a subject or a stored date no longer breaks out.
@@ -1048,9 +1051,20 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			}
 			poolMetadataSave($poolFile, $input, true, $version, (int)$regnaar);
 		} catch (RuntimeException | InvalidArgumentException $error) {
-			http_response_code($error->getCode() === 409 ? 409 : 422);
+			$status = $error->getCode() === 409 ? 409 : 422;
+			http_response_code($status);
 			// documents.php has printed its page head by now, so the reason is marked for the editor to find
-			print '<pool-save-problem>' . jsString([poolMetadataErrorText($error, $sprog_id)]) . '</pool-save-problem>';
+			if ($status !== 409 && $error->getMessage() === 'Invalid account') {
+				// A refused account is named (SST-949). The texts are converted from the database encoding; the account is
+				// UTF-8 already, as fetch() posts FormData as UTF-8
+				$account = is_scalar($input['account'] ?? null) ? trim((string)$input['account']) : '';
+				$message = trim(findtekst_utf8('592|Konto', $sprog_id)) . " $account "
+					. findtekst_utf8('pool.account_not_usable|kan ikke bruges i årets kontoplan. Ingen ændringer er gemt.', $sprog_id);
+				print '<pool-save-problem>' . json_encode($message, JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) . '</pool-save-problem>';
+			} else {
+				// Any other refusal says which field it was refused for (poolMetadataErrorText())
+				print '<pool-save-problem>' . jsString([poolMetadataErrorText($error, $sprog_id)]) . '</pool-save-problem>';
+			}
 		}
 		return;
 	}
@@ -4075,7 +4089,7 @@ print <<<JS
 				// Refresh the file list
 				fetchFiles();
 			} else {
-				response.text().then(text => alert(poolSaveProblemText(text) || '{$txt71}')).catch(() => alert('{$txt71}'));
+				return response.text().then(text => alert(poolAccountProblemText(text, 'pool-save-problem') || '{$txt71}'));
 			}
 		})
 		.catch(error => {
@@ -4427,18 +4441,14 @@ print <<<JS
 		});
 	};
 	
-	// The message insertDoc.php marks when it refuses an account (<pool-account-problem>"…"</pool-account-problem>), or ''
-	function poolAccountProblemText(text) {
-		const match = /<pool-account-problem>([\s\S]*?)<\/pool-account-problem>/.exec(text || '');
-		if (!match) return '';
-		try { return JSON.parse(match[1]); } catch (e) { return ''; }
-	}
-
-	// The reason docPool.php gives for a refused row or card save (<pool-save-problem>"…"</pool-save-problem>), or ''
-	function poolSaveProblemText(text) {
-		const match = /<pool-save-problem>([\s\S]*?)<\/pool-save-problem>/.exec(text || '');
-		if (!match) return '';
-		try { return JSON.parse(match[1]); } catch (e) { return ''; }
+	// The message insertDoc.php marks when it refuses an account (<pool-account-problem>"…"</pool-account-problem>), or ''.
+	// The row and card editors' save marks its message with <pool-save-problem> instead.
+	function poolAccountProblemText(text, mark = 'pool-account-problem') {
+		text = text || '';
+		const start = text.indexOf('<' + mark + '>');
+		const end = start < 0 ? -1 : text.indexOf('</' + mark + '>', start);
+		if (end < 0) return '';
+		try { return JSON.parse(text.slice(start + mark.length + 2, end)); } catch (e) { return ''; }
 	}
 
 	// Save checkbox state to sessionStorage
@@ -5122,7 +5132,7 @@ window.saveRowData = function(input) {
 			// Try to get error message from response
 			response.text().then(text => {
 				console.error('Save failed. Response:', response.status, text);
-				alert(response.status === 409 ? '{$poolStaleText}' : (poolSaveProblemText(text) || '{$txt31} (Status: ' + response.status + '). {$txt32}.'));
+				alert(response.status === 409 ? '{$poolStaleText}' : (poolAccountProblemText(text, 'pool-save-problem') || '{$txt31} (Status: ' + response.status + '). {$txt32}.'));
 			}).catch(() => {
 				alert('{$txt71}');
 			});
