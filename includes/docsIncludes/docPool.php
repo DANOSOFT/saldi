@@ -241,6 +241,7 @@
 //                 The mysqli_sql_exception that PHP 8.1+ throws for a failed statement is caught there and returned as the same failure.
 //                 poolBackgroundRefresh is set only while a background list fetch runs, not while new arrivals are read.
 // 20261208 CL/MMR SST-930 (Codex) poolFolderSyncAdded() reads its list with if_array().
+//                 Its unread lookup catches the mysqli_sql_exception of a failed query and answers null (addedFailed), as the insert does.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -1043,7 +1044,14 @@ function poolFolderSyncAdded() {
 	$inClause = implode(',', array_map(function ($name) { return "'" . db_escape_string($name) . "'"; }, $names));
 	$captureSelect = poolCaptureReady() ? ", captured" : "";
 	$unread = array();
-	$result = db_select("SELECT filename, amount, manually_edited$captureSelect FROM pool_files WHERE filename IN ($inClause)", __FILE__ . " line " . __LINE__);
+	// Since PHP 8.1 mysqli throws mysqli_sql_exception on a failed statement (its default report mode); it is caught here and
+	// answered as the same failure (null, addedFailed), as poolFolderSyncInsert() does
+	try {
+		$result = db_select("SELECT filename, amount, manually_edited$captureSelect FROM pool_files WHERE filename IN ($inClause)", __FILE__ . " line " . __LINE__);
+	} catch (\mysqli_sql_exception $e) {
+		$result = false;
+		error_log("poolFolderSyncAdded failed: " . $e->getMessage());
+	}
 	if ($result === false) {
 		docPoolLog("poolFolderSyncAdded: the unread lookup failed, " . count($names) . " new document(s) are left for \"Opdatér alle\"");
 		return null;
