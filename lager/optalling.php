@@ -57,6 +57,11 @@
 // 20261208 CL/MMR SST-1068 The recount check (gentael) only compares counts on the selected warehouse, so a count of the same item on another warehouse no longer asks for a recount, and it shows every changed item (it skipped the last one in its list).
 // 20261208 CL/MMR SST-1068 The escaped item number in the count form, the red X links and the uncounted-list link use the page charset, so an item number with æøå is no longer emptied on a LATIN9 regnskab.
 
+/**
+ * Injected by ../includes/connect.php (through includes/settings.php) and ../includes/online.php, included below:
+ * @var string $charset
+ */
+
 @session_start();
 $s_id = session_id();
 
