@@ -43,9 +43,12 @@
 //                 An id that is not a booking id (a list, a float, true, text such as ' 2' or '2abc') is refused for both statuses with nothing written, while the id's digits as text still act on the hold.
 //                 Mit salg refuses a signed-out session also when the hold is gone.
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261208 CL/LH Merge of master into #1199: an approval pays through a loopback Vibrant (support/VibrantMock.php), as updateBooking approves only a payment Vibrant confirms (SST-841).
+//                A hold made without an order still waits for its payment (expiry_time set), as createBooking writes it; a hold without one is a booking.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
+require_once __DIR__ . '/support/VibrantMock.php';
 require_once __DIR__ . '/../../../includes/stdFunc/rentalBookingCustomer.php';
 require_once __DIR__ . '/../../../mysale/shopLookup.php';
 
@@ -62,6 +65,7 @@ final class RemoteBookingRejectTest extends CharacterizationTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
+        VibrantMock::start(); // SST-841: an approval needs a payment Vibrant confirms
         $booking = PublicBookingDatabase::name('_rj_1');
         PublicBookingDatabase::create(static::class, $booking);
         self::$booking = $booking; // from here on tearDownAfterClass() drops it, whatever fails below
@@ -86,6 +90,7 @@ final class RemoteBookingRejectTest extends CharacterizationTestCase
             PublicBookingDatabase::drop(self::$booking);
             self::$booking = '';
         }
+        VibrantMock::stop();
         parent::tearDownAfterClass();
     }
 
@@ -311,7 +316,7 @@ final class RemoteBookingRejectTest extends CharacterizationTestCase
         try {
             $hold = (int) CharacterizationEnv::one(
                 $conn,
-                'INSERT INTO rentalperiod (item_id, cust_id, rt_from, rt_to, order_id) VALUES ($1, $2, $3, $4, 0) RETURNING id',
+                "INSERT INTO rentalperiod (item_id, cust_id, rt_from, rt_to, order_id, expiry_time) VALUES ($1, $2, $3, $4, 0, now() + interval '6 minutes') RETURNING id",
                 [self::$fixture['stands'][0], self::$fixture['customer'], strtotime('2027-04-01'), strtotime('2027-04-08')]
             )['id'];
             CharacterizationEnv::rows($conn, "INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 1, 0, 0, 0, 0, 'chartest stray line')");
@@ -499,6 +504,7 @@ final class RemoteBookingRejectTest extends CharacterizationTestCase
         $this->assertFalse(rental_booking_noted($res['session'], $first['hold'], $notes), 'the session no longer has the rejected hold');
         $this->assertTrue(rental_booking_noted($res['session'], $later['hold'], $notes), 'and keeps the other');
 
+        VibrantMock::bindPayment(self::$booking, $later['hold']); // the later hold was paid
         $res = $this->update($script, $param, (string) $later['hold'], 'approved', ['sid' => $later['visitor']['sid'], 'session' => $res['session']]);
 
         $this->assertSame(['status' => 'approved'], $res['answer'], 'updateBooking answered with HTTP ' . var_export($res['status'], true));

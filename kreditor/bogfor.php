@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/bogfor.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- kreditor/bogfor.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -47,6 +47,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261113 CDX/NTR Delegate supplier ledger posting to its dedicated module (SD-599).
 // 20261119 CDX/NTR Merge master while retaining supplier posting initialization and permission checks.
+// 20261204 CL/MMR SST-1087 Sets are recalculated from their parts once per item after all lines are posted, also for parts without delvare.
 
 @session_start();
 $s_id=session_id();
@@ -177,6 +178,10 @@ if (!$row['levdate']){
 			}
 		}
 		$linjeantal=$x;
+		$setsUpdated = array();
+		// Lock the items on the invoice and every set above them in one id order before anything is written
+		include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+		if ($linjeantal) lockSetsAbove($vare_id, true);
 		for ($x=1; $x<=$linjeantal; $x++) {
 			$totQtyPos[$x]=0;
 			$totPricePos[$x]=0;
@@ -267,14 +272,8 @@ if (!$row['levdate']){
 							if ($ny_kostpris!=$gl_kostpris[$x] && $art=="KO") {
 								include_once("../lager/productsIncludes/updateProductPrice.php");
 								updateProductPrice($vare_id[$x],$ny_kostpris,$levdate);
-								if ($delvare[$x] == 'on') {
-									$costDiff = $ny_kostpris - $gl_kostpris[$x];
-									$query = db_select("select retail_price from varer where id='$vare_id[$x]'", __FILE__ . " linje " . __LINE__);
-									$row = db_fetch_array($query);
-									$retailDiff = $row['retail_price'] - $gl_retail_price[$x];
-									include_once('../lager/productCardIncludes/updateParentPrice.php');
-									updateParentPrice($vare_id[$x], $costDiff, $retailDiff);
-								}
+								// Sets are updated once per item after all lines are posted (see below)
+								if (!isset($setsUpdated[$vare_id[$x]])) $setsUpdated[$vare_id[$x]] = (float) $gl_retail_price[$x];
 							}
 						}	
 						$qtxt = "update vare_lev set kostpris='$avPricePos[$x]' where vare_id='$vare_id[$x]' and lev_id='$konto_id'";
@@ -294,6 +293,18 @@ if (!$row['levdate']){
 					} # endif & else ($antal[$x]>0)
 				}
 			}
+		}
+		// Sets follow the parts' final cost price, once per item, also when the item is on several lines
+		if ($setsUpdated) {
+			include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+			// Read every item's own retail change first, so a set on the invoice does not pass on a change it inherited from a part
+			lockSetsAbove(array_keys($setsUpdated)); // all sets of all items, in one fixed order
+			$retailDiffs = array();
+			foreach ($setsUpdated as $itemId => $oldRetail) {
+				$row = db_fetch_array(db_select("select retail_price from varer where id='" . (int) $itemId . "'", __FILE__ . " linje " . __LINE__));
+				$retailDiffs[$itemId] = (float) $row['retail_price'] - $oldRetail;
+			}
+			foreach ($retailDiffs as $itemId => $retailDiff) updateParentPrice($itemId, 0, $retailDiff);
 		}
 		$modtagelse=1;
 		$query = db_select("select modtagelse from ordrer order by modtagelse",__FILE__ . " linje " . __LINE__);

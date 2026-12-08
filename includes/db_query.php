@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-11-30--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-01--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -101,6 +101,8 @@
 // 20261130 CDX/NTR Use MySQLi for database creation and existence checks with the legacy mysql driver setting.
 // 20261130 CDX/NTR Route the remaining legacy mysql helpers through MySQLi and preserve scalar field metadata.
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
+// 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
+// 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -484,6 +486,9 @@ if (!function_exists('db_modify')) {
 				"-- Fejl!! ".$qtext." | $errtxt;\n",
 			]);
 			$message=$db." | ".$qtext." | ".$spor." | ".$brugernavn." ".date("Y-m-d H:i:s")." | $errtxt";
+			if (!empty($GLOBALS['db_throw_errors'])) {
+				throw new RuntimeException('Database write failed.');
+			}
 			if (strstr($spor,"includes/opdat")) {
 				if (file_exists("$temp/opdatfejl.txt")) {
 					$ff=fopen("$temp/opdatfejl.txt","r");
@@ -585,7 +590,7 @@ if (!function_exists('db_select')) {
 				? pg_query($use_connection, $qtext)
 				: pg_query_params($use_connection, $qtext, $params);
 			$errtxt = pg_last_error($use_connection);
-			if ($errtxt) {
+			if ($errtxt && empty($GLOBALS['db_throw_errors'])) {
 				error_log("db_select failed: $qtext");
 				// 20260907 CL/LH Removed the ROLLBACK added 20260824 (#503, SST-672): db_select() only alerts and
 				// continues on the first error, so the rollback discarded the work already done inside a
@@ -596,6 +601,10 @@ if (!function_exists('db_select')) {
 		}
 
 		if ($errtxt)	{		
+			if (!empty($GLOBALS['db_throw_errors'])) {
+				db_log_append("$temp/.ht_select.log", "-- Fejl!! $qtext | $errtxt;\n");
+				throw new RuntimeException('Database query failed.');
+			}
 			$db=trim($db);
 			$linje="";
 			if (file_exists("$temp/lasterror.txt")) {
@@ -794,22 +803,30 @@ if (!function_exists('transaktion')) {
 }
 
 if (!function_exists('db_escape_string')) {
-	function db_escape_string($qtext) {
+	/**
+	 * Escape SQL string contents, normally normalizing application text to the connection encoding first.
+	 * @param string $qtext String contents, without surrounding SQL quotes.
+	 * @param bool $normalizeEncoding False for values already returned in the connection encoding.
+	 * @return string Escaped contents, without surrounding SQL quotes.
+	 */
+	function db_escape_string($qtext, bool $normalizeEncoding = true) {
 		global $db_type, $db_encode;
 		global $connection; #20190704
 		global $db_encode;
 		$qtext = str_replace("\0", "", $qtext);
-		if ($db_type == "mysql" || $db_type == "mysqli") {
-			$utf8Connection = ($db_encode == 'UTF8'); # db_connect() sets the MySQL charset from $db_encode
-		} else {
-			$utf8Connection = (pg_client_encoding($connection) == 'UTF8'); #20261113 the connection's real encoding, also when $db_encode is unset (MB-135)
-		}
-		if ($utf8Connection) {
-			if (!mb_check_encoding($qtext, 'UTF-8')) {
-				$qtext = mb_convert_encoding($qtext, 'UTF-8', 'Windows-1252');
+		if ($normalizeEncoding) {
+			if ($db_type == "mysql" || $db_type == "mysqli") {
+				$utf8Connection = ($db_encode == 'UTF8'); # db_connect() sets the MySQL charset from $db_encode
+			} else {
+				$utf8Connection = (pg_client_encoding($connection) == 'UTF8'); #20261113 the connection's real encoding, also when $db_encode is unset (MB-135)
 			}
-		} elseif (is_string($qtext) && preg_match('/[\x80-\xFF]/', $qtext) && mb_check_encoding($qtext, 'UTF-8')) { #20261109 LATIN9 connection: UTF-8 input becomes Windows-1252, like the browser posts (MB-135)
-			$qtext = mb_convert_encoding($qtext, 'Windows-1252', 'UTF-8');
+			if ($utf8Connection) {
+				if (!mb_check_encoding($qtext, 'UTF-8')) {
+					$qtext = mb_convert_encoding($qtext, 'UTF-8', 'Windows-1252');
+				}
+			} elseif (is_string($qtext) && preg_match('/[\x80-\xFF]/', $qtext) && mb_check_encoding($qtext, 'UTF-8')) { #20261109 LATIN9 connection: UTF-8 input becomes Windows-1252, like the browser posts (MB-135)
+				$qtext = mb_convert_encoding($qtext, 'Windows-1252', 'UTF-8');
+			}
 		}
 		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_real_escape_string($connection, "$qtext"); #20261125 'mysql' has a mysqli connection too (db_connect())
 		else return pg_escape_string($connection, "$qtext");

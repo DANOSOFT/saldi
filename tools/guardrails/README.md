@@ -75,6 +75,11 @@ one in a comment, a string or an inline `<script>` is not judged.
 Run the guardrail regression tests with `node --test tools/guardrails/tests/*.test.mjs`;
 the guardrails workflow runs the same tests before checking a pull request.
 
+`migrations` uses the same PHP command as `php-syntax` to tokenize source without
+executing it. It masks complete PHP comments while retaining SQL strings, and
+attributes helper calls to their full argument span so argument-only changes are
+checked too.
+
 The `whitespace` check allows blank separator lines, including spaces or tabs used
 to indent new lines. Existing blank-line indentation may change alongside content
 edits in the same diff hunk. Hunks that only rewrite trailing whitespace on
@@ -95,7 +100,7 @@ between sections of code.
 | New wording for an existing text id or key: use a new id/key, or purge the cached rows with `deleteStaleTekst()` at the end of `includes/betweenUpdates.php` | guardrails `tekster` | `includes/opdat_func/deleteStaleTekst.php` |
 | `findtekst('NNNN\|fallback')`: the fallback is id NNNN's text in one of the languages | guardrails `tekster` | |
 | `findtekst('descriptive.key\|fallback')`: the key exists in a keyed TSV and the fallback matches the effective custom-or-standard row | guardrails `tekster` | [convention_findtekst_keys](../../doc/ai/convention_findtekst_keys.md) |
-| Schema changes (DDL, `ensureTableAndColumns()`) go at the end of `includes/betweenUpdates.php`; reusable structure builders live in `includes/structure/`; `admin/opret.php` and `includes/opretfunc.php` may define the initial schema when creating a new regnskab | guardrails `migrations` | [convention_database_changes](../../doc/ai/convention_database_changes.md) |
+| Schema changes (DDL, `ensureTableAndColumns()`, `db_ensure_table()`) go at the end of `includes/betweenUpdates.php`; reusable structure builders live in `includes/structure/`; `admin/opret.php` and `includes/opretfunc.php` may define the initial schema when creating a new regnskab | guardrails `migrations` | [convention_database_changes](../../doc/ai/convention_database_changes.md), [schema helper usage](../../doc/database-schema.md) |
 | `includes/opdat_*.php` and `includes/betweenUpdates2.php` are not edited, except in a version cut | guardrails `migrations` | [feedback_protected_update_files](../../doc/ai/feedback_protected_update_files.md) |
 | A new test lives where CI runs it: a `phpunit.xml` suite or `e2e/` | guardrails `test-discovery` | [tests/README.md](../../tests/README.md) |
 | An edited PHP header has no uncommented blank lines; changes beyond comments and formatting require history below older entries and updated header date/copyright | guardrails `file-history` | [convention_file_history](../../doc/ai/convention_file_history.md) |
