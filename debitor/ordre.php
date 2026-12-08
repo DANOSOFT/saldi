@@ -205,6 +205,8 @@
 //                 Before, an empty or "0" rate was read as 100 and "0.00" silently added 0. Only a base-currency post defaults to 100 (CodeRabbit).
 // 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
+// 20261124 CL/LH MB-177 The contact picked in the contact list (GET kontakt, email) is written only on the order whose id is a whole number.
+//                A link whose order id (id, ordre_id) is not a whole number is refused before any query.
 @session_start();
 $s_id = session_id();
 
@@ -232,6 +234,12 @@ $sletslut = $sletstart = 0;
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
 
 $modulnr = 5;
+// MB-177 The order id in the link goes into SQL on this page, so a link whose id is not a whole number is refused.
+require_once __DIR__ . '/../includes/stdFunc/orderIdFromLink.php';
+if (!order_ids_from_link_are_whole_numbers($_GET, array('id', 'ordre_id'))) {
+	print "<meta http-equiv=\"refresh\" content=\"0;URL=ordreliste.php\">";
+	exit;
+}
 
 $css = "../css/standard.css";
 #$css="../css/ordre.css";
@@ -602,10 +610,12 @@ if (isset($_GET['vis_lev_addr']) && $id) {
 	else $qtxt = "update ordrer set vis_lev_addr='' where id='$id'";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 }
-if (($kontakt = if_isset($_GET, NULL, 'kontakt')) && ($id)) {
-	db_modify("update ordrer set kontakt='" . db_escape_string($kontakt) . "' where id='$id'", __FILE__ . " linje " . __LINE__);
-	if (isset($_GET['email']) && $_GET['email']) {
-		db_modify("update ordrer set email='" . db_escape_string($_GET['email']) . "' where id='$id'", __FILE__ . " linje " . __LINE__);
+// MB-177 kontakt, email and id come from the link: the texts are escaped and only an id that is a whole number is used.
+$kontakt = if_isset($_GET, NULL, 'kontakt');
+if ($kontakt && is_scalar($kontakt) && is_scalar($id) && ctype_digit(trim((string) $id)) && (int) $id) {
+	db_modify("update ordrer set kontakt='" . db_escape_string($kontakt) . "' where id='" . (int) $id . "'", __FILE__ . " linje " . __LINE__);
+	if (!empty($_GET['email']) && is_scalar($_GET['email'])) {
+		db_modify("update ordrer set email='" . db_escape_string($_GET['email']) . "' where id='" . (int) $id . "'", __FILE__ . " linje " . __LINE__);
 	}
 }
 
