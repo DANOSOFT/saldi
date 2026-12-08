@@ -31,6 +31,7 @@
 // 20261208 CL/MMR SST-1076 The page is included by its full path; set-up and clean-up errors end the run instead of being hidden.
 //                 Diagnostics from bilagRequest.php are recorded too (sagerBilagWarnings.php); others go to stderr.
 //                 SST1076_RUNNER_PROBE=1 raises one notice from the runner itself, so a test can see that stderr is kept.
+//                 The file fixtures and error_get_last() get defaults for every field before they are read.
 
 if ($argc < 5) {
 	fwrite(STDERR, "usage: php run_sager_bilag_page.php <page> <query> <form fields> <session_id> [files json]\n");
@@ -91,11 +92,13 @@ $_REQUEST = array_merge($_GET, $_POST);
 if ($chartestFiles) {
 	$_FILES['uploadedfile'] = array('name' => array(), 'type' => array(), 'tmp_name' => array(), 'error' => array(), 'size' => array());
 	foreach ($chartestFiles as $chartestFile) {
-		$_FILES['uploadedfile']['name'][] = (string) $chartestFile['name'];
+		// Every field gets a default first, so a fixture without one raises nothing here (ifset() cannot be loaded yet).
+		list('name' => $chartestName, 'tmp_name' => $chartestTmp) = array_replace(array('name' => '', 'tmp_name' => ''), is_array($chartestFile) ? $chartestFile : array());
+		$_FILES['uploadedfile']['name'][] = (string) $chartestName;
 		$_FILES['uploadedfile']['type'][] = 'application/pdf';
-		$_FILES['uploadedfile']['tmp_name'][] = (string) $chartestFile['tmp_name'];
+		$_FILES['uploadedfile']['tmp_name'][] = (string) $chartestTmp;
 		$_FILES['uploadedfile']['error'][] = 0;
-		$_FILES['uploadedfile']['size'][] = is_file((string) $chartestFile['tmp_name']) ? (int) filesize((string) $chartestFile['tmp_name']) : 0;
+		$_FILES['uploadedfile']['size'][] = is_file((string) $chartestTmp) ? (int) filesize((string) $chartestTmp) : 0;
 	}
 }
 
@@ -120,9 +123,9 @@ register_shutdown_function(static function () use (&$chartestWarnings, $chartest
 	}
 	$chartestCleanup = rmdir($chartestBin) && $chartestCleanup;
 	$chartestStatus = http_response_code();
-	$chartestError = error_get_last();
-	$chartestFatal = ($chartestError && in_array($chartestError['type'], array(E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR), true))
-		? (string) $chartestError['message'] : '';
+	$chartestLastError = error_get_last();
+	list('type' => $chartestErrorType, 'message' => $chartestErrorMessage) = array_replace(array('type' => 0, 'message' => ''), is_array($chartestLastError) ? $chartestLastError : array());
+	$chartestFatal = in_array($chartestErrorType, array(E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR), true) ? (string) $chartestErrorMessage : '';
 	fwrite(STDOUT, json_encode(array(
 		'status' => $chartestStatus ? (int) $chartestStatus : 200,
 		'html' => $chartestOutput,

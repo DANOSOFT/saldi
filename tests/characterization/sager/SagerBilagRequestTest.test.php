@@ -34,6 +34,7 @@
 //                 A file named «0» is no file, as on master; temporary files are removed without hiding errors.
 //                 Every request fails on a PHP diagnostic from sager/sagerIncludes/bilagRequest.php.
 //                 Keys are read with ifset(); a page run's stderr is kept in a log that the class reports at its end.
+//                 Page diagnostics go to that log too, and any not in KNOWN_PAGE_DIAGNOSTICS (master's own code) fails the test.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
@@ -47,6 +48,26 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 
 	/** @var array{sag:int, sagsnr:string, bilag:int, mappe:int, ansatmappe:int, ansat:int, gruppe:int, mappebilag:int, ansatmappebilag:int} */
 	private static array $ids;
+
+	/**
+	 * The diagnostics master's own code in the three pages raises in these tests, each tied to the code line it comes
+	 * from (not to a line number): [page, message pattern, source line pattern]. Any other diagnostic from a page fails.
+	 */
+	private const KNOWN_PAGE_DIAGNOSTICS = [
+		// the phase lists read tjekliste.sub_id, which the table does not have
+		['bilag_sager.php', '/^Undefined array key "sub_id"$/', '/\$tjek_sub_id\[\$x\]=\$r\[\'sub_id\'\];/'],
+		// the phase <select> loops run to count() inclusive, one past the last phase
+		['bilag_sager.php', '/^Undefined array key \d+$/', '/\$tjek_punkt\[\$y\]/'],
+		// the category loops stop on the first missing key
+		['bilag_sager.php', '/^Undefined array key \d+$/', '/while \(\$sags_kat\[\$x\]\)/'],
+		// no category stored yet: $sags_kat is never set
+		['bilag_sager.php', '/^(Undefined variable \$sags_kat|Trying to access array offset on null)$/', '/if \(\$sags_kat\[1\]\)/'],
+		// a voucher without attached forms: $tjekskema_id is never set
+		['bilag_sager.php', '/^Undefined variable \$tjekskema_id$/', '/if \(\$tjekskema_id\)/'],
+		// the folder lookup of a request without a folder id finds no row
+		['bilag_mappe.php', '/^(Trying to access array offset on false|htmlspecialchars\(\): Passing null to parameter #1 \(\$string\) of type string is deprecated)$/', '/htmlspecialchars\(\$r\[\'beskrivelse\'\]\)/'],
+		['bilag_ansatmappe.php', '/^(Trying to access array offset on false|htmlspecialchars\(\): Passing null to parameter #1 \(\$string\) of type string is deprecated)$/', '/htmlspecialchars\(\$r\[\'beskrivelse\'\]\)/'],
+	];
 
 	/** File that collects the stderr of every page run of this class (diagnostics outside the watched files). */
 	private static string $childLog = '';
@@ -188,7 +209,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	 * @param array<string, string|int> $query
 	 * @param array<string, mixed> $fields
 	 * @param list<array{name:string, tmp_name:string}> $files
-	 * @return array{status:int, html:string, programs:list<string>, warnings:list<string>}
+	 * @return array{status:int, html:string, programs:list<string>, warnings:list<string>, fatal:string, stderr:string}
 	 */
 	private function request(string $page, array $query, array $fields = [], array $files = []): array
 	{
@@ -210,6 +231,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			'programs' => if_array($out, 'programs'),
 			'warnings' => if_array($out, 'warnings'),
 			'fatal' => (string)ifset($out, 'fatal', ''),
+			'stderr' => $stderr,
 		];
 		$exit = (int)ifset($res, 'exit', -1);
 		$known = str_starts_with(ifset($out, 'fatal'), self::ANSATMAPPE_FORM_ERROR)
@@ -218,12 +240,48 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			$this->assertTrue($known, "the page run ended with exit $exit: " . ifset($out, 'fatal') . "\nstderr: $stderr");
 			$this->assertSame(255, $exit, 'the known error ends the run as a fatal error');
 		}
+		// The page's own diagnostics go to the class log as well (with the run's stderr).
+		$pageWarnings = array_values(array_filter(ifset($out, 'warnings'), static fn(string $w): bool => !str_starts_with($w, 'bilagRequest.php ')));
+		if ($pageWarnings !== []) {
+			file_put_contents(self::$childLog, "== page warnings $page " . http_build_query($query) . "\n" . implode("\n", $pageWarnings) . "\n", FILE_APPEND);
+		}
+		$this->assertSame([], self::unexpectedPageDiagnostics($pageWarnings), 'a page raised a PHP diagnostic master\'s code does not raise');
 		// The request helper is new code: it must run without a single PHP diagnostic.
 		$helper = array_values(array_filter(ifset($out, 'warnings'), static fn(string $w): bool => str_starts_with($w, 'bilagRequest.php ')));
 		$this->assertSame([], $helper, 'sager/sagerIncludes/bilagRequest.php raised a PHP diagnostic');
 		// db_modify()/db_select() answer a failed query with this alert.
 		$this->assertStringNotContainsString('Uforudset hændelse', ifset($out, 'html'), 'the page ran without a database error');
 		return $out;
+	}
+
+	/**
+	 * The page diagnostics that are not in KNOWN_PAGE_DIAGNOSTICS.
+	 *
+	 * @param list<string> $warnings Entries "<page> line <n>: <message>" as the runner records them.
+	 * @return list<string> The entries no known diagnostic matches (message and source line).
+	 */
+	private static function unexpectedPageDiagnostics(array $warnings): array
+	{
+		$unexpected = [];
+		foreach ($warnings as $warning) {
+			if (!preg_match('/^(bilag_\w+\.php) line (\d+): (.*)$/s', $warning, $m)) {
+				$unexpected[] = $warning;
+				continue;
+			}
+			$source = (array)file(CharacterizationEnv::repoRoot() . '/sager/' . $m[1]);
+			$line = (string)ifset($source, (int)$m[2] - 1, '');
+			$known = false;
+			foreach (self::KNOWN_PAGE_DIAGNOSTICS as [$knownPage, $message, $code]) {
+				if ($knownPage === $m[1] && preg_match($message, $m[3]) && preg_match($code, $line)) {
+					$known = true;
+					break;
+				}
+			}
+			if (!$known) {
+				$unexpected[] = $warning;
+			}
+		}
+		return $unexpected;
 	}
 
 	/**
@@ -587,6 +645,35 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$after = is_file(self::$childLog) ? (string)file_get_contents(self::$childLog) : '';
 		$this->assertStringContainsString('runner probe: a diagnostic outside the page and the request helper', substr($after, strlen($before)),
 			'the run\'s stderr is kept in the class log');
+	}
+
+	public function test_a_page_diagnostic_is_kept_in_the_log_and_an_unknown_one_fails(): void
+	{
+		self::asSagerUser();
+		$id = (int)ifset(self::$ids, 'sag', 0);
+		$before = is_file(self::$childLog) ? (string)file_get_contents(self::$childLog) : '';
+		// The case's upload form runs master's phase loop one past the last phase: a known page diagnostic.
+		$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, 'sag_id' => $id]);
+		$pageWarnings = array_values(array_filter(ifset($out, 'warnings'), static fn(string $w): bool => str_starts_with($w, 'bilag_sager.php ')));
+		$this->assertNotSame([], $pageWarnings, 'the page run records the page\'s own diagnostics');
+		$after = is_file(self::$childLog) ? (string)file_get_contents(self::$childLog) : '';
+		$this->assertStringContainsString("== page warnings bilag_sager.php", substr($after, strlen($before)), 'and they are kept in the class log');
+
+		$this->assertSame([], self::unexpectedPageDiagnostics($pageWarnings), 'the known ones pass');
+		$unknown = 'bilag_sager.php line 1: Undefined variable $somethingNew';
+		$this->assertSame([$unknown], self::unexpectedPageDiagnostics([$unknown]), 'an unknown one is reported (request() fails on it)');
+	}
+
+	public function test_a_file_fixture_with_a_missing_field_raises_nothing_in_the_runner(): void
+	{
+		self::asSagerUser();
+		$id = (int)ifset(self::$ids, 'sag', 0);
+		// No tmp_name: the runner gives the field its default instead of reading a missing key.
+		$out = $this->request('bilag_sager.php', ['sag_id' => $id],
+			['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'beskrivelse' => 'Uden tmp_name', 'fase' => '0'],
+			[['name' => 'a.pdf']]);
+		$this->assertStringNotContainsString('run_sager_bilag_page.php', (string)ifset($out, 'stderr', ''), 'the runner itself raised a diagnostic');
+		$this->assertStringContainsString('Der er sket en fejl under upload', ifset($out, 'html'), 'the upload of a file PHP never received fails as on a server');
 	}
 
 	/**
