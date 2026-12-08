@@ -116,43 +116,43 @@ if ($formPost) {
 }
 
 
-		$bg     = "nix";
-		$header = 'nix';
+$bg     = "nix";
+$header = 'nix';
 
-		$menu_sager   = 'id="menuActive"';
-		$menu_dagbog  = NULL;
-		$menu_kunder  = NULL;
-		$menu_loen    = NULL;
-		$menu_ansatte = NULL;
+$menu_sager   = 'id="menuActive"';
+$menu_dagbog  = NULL;
+$menu_kunder  = NULL;
+$menu_loen    = NULL;
+$menu_ansatte = NULL;
 		
-		$modulnr = 0;
+$modulnr = 0;
 		
-		global $brugernavn;
-		global $db;
-		global $ansat_navn;
+global $brugernavn;
+global $db;
+global $ansat_navn;
 		
-		$r               =  db_fetch_array(db_select("select * from sager where id='$sag_id'",__FILE__ . " linje " . __LINE__)); // mister sag_id når der oploades??
-		$sagsnr          = $r['sagsnr'];
-		$sag_beskrivelse = htmlspecialchars($r['beskrivelse']);
-		$udf_addr1       = htmlspecialchars($r['udf_addr1']);
-		$udf_postnr      = $r['udf_postnr'];
-		$udf_bynavn      = htmlspecialchars($r['udf_bynavn']);
+$r               =  db_fetch_array(db_select("select * from sager where id='$sag_id'",__FILE__ . " linje " . __LINE__)); // mister sag_id når der oploades??
+$sagsnr          = $r['sagsnr'];
+$sag_beskrivelse = htmlspecialchars($r['beskrivelse']);
+$udf_addr1       = htmlspecialchars($r['udf_addr1']);
+$udf_postnr      = $r['udf_postnr'];
+$udf_bynavn      = htmlspecialchars($r['udf_bynavn']);
 		
-		include_once __DIR__ . '/../includes/top_header_sager_small.php';
-		include_once __DIR__ . '/../includes/top_sagsmenu.php';
-		print "<div id=\"breadcrumbbar\">
+include_once __DIR__ . '/../includes/top_header_sager_small.php';
+include_once __DIR__ . '/../includes/top_sagsmenu.php';
+print "<div id=\"breadcrumbbar\">
 
 			<ul id=\"breadcrumb\">
 				<li><a href=\"sager.php\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a></li>
 				<!--<li><a href=\"#\" title=\"Sample page 1\">Sample page 1</a></li>-->
 				<li><a href=\"sager.php?funktion=vis_sag&amp;sag_id=$sag_id&amp;konto_id=$konto_id\" title=\"".findtekst('2792|Sag', $sprog_id).": $sagsnr, $sag_beskrivelse, $udf_addr1, $udf_postnr $udf_bynavn\">".findtekst('2813|Tilbage til sag', $sprog_id)." $sagsnr</a></li>\n";
-				print "<li>".findtekst('671|Bilag', $sprog_id)."</li>
+print "<li>".findtekst('671|Bilag', $sprog_id)."</li>
 			</ul>
 		</div><!-- end of breadcrumbbar -->\n";
 		
-		//print "<div class=\"maincontentLargeHolder\">\n";
-		//print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
-		//print "<tbody>\n";
+//print "<div class=\"maincontentLargeHolder\">\n";
+//print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
+//print "<tbody>\n";
 
 $filnavn = NULL;
 

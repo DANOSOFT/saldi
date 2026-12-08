@@ -65,6 +65,7 @@ include_once(__DIR__ . '/sagerIncludes/bilagRequest.php');
 // Request values, read once here as numbers or texts (sagerIncludes/bilagRequest.php); the code below gets them as
 // variables and the functions as parameters. kilde_id comes from the address, else from the form, and so do the values
 // that go with it.
+$mappe_id = bilagRequestId($_GET, 'mappe_id');
 $kilde_id = bilagRequestId($_GET, 'kilde_id');
 $kildeRequest = ($kilde_id > 0) ? $_GET : $_POST;
 if ($kilde_id <= 0) {
@@ -106,25 +107,24 @@ if ($formPost) {
 //$sag_id=if_isset($_GET['sag_id']);
 //$sag_id=if_isset($_POST['sag_id']);
 //$konto_id=if_isset($_GET['konto_id']);
-$mappe_id = bilagRequestId($_GET, 'mappe_id');
 
-		$bg     ="nix";
-		$header ='nix';
+$bg     ="nix";
+$header ='nix';
 
-		$menu_sager            = NULL;
-		$menu_dagbog           = NULL;
-		$menu_kunder           = NULL;
-		$menu_loen             = NULL;
-		$menu_ansatte          = NULL;
-		$menu_certificering    = NULL;
-		$menu_medarbejdermappe = 'id="menuActive"';
+$menu_sager            = NULL;
+$menu_dagbog           = NULL;
+$menu_kunder           = NULL;
+$menu_loen             = NULL;
+$menu_ansatte          = NULL;
+$menu_certificering    = NULL;
+$menu_medarbejdermappe = 'id="menuActive"';
 		
-		$modulnr = 0;
+$modulnr = 0;
 		
-		global $brugernavn;
-		global $db;
-		global $ansat_navn;
-		/*
+global $brugernavn;
+global $db;
+global $ansat_navn;
+/*
 		$r=db_fetch_array(db_select("select * from sager where id='$sag_id'",__FILE__ . " linje " . __LINE__)); // mister sag_id når der oploades??
 		$sagsnr=$r['sagsnr'];
 		$sag_beskrivelse=htmlspecialchars($r['beskrivelse']);
@@ -133,29 +133,29 @@ $mappe_id = bilagRequestId($_GET, 'mappe_id');
 		$udf_bynavn=htmlspecialchars($r['udf_bynavn']);
 		*/
 		
-		$r = db_fetch_array(db_select("select * from mappe where id='$mappe_id'",__FILE__ . " linje " . __LINE__));
-		$mappebeskrivelse = htmlspecialchars($r['beskrivelse']);
+$r = db_fetch_array(db_select("select * from mappe where id='$mappe_id'",__FILE__ . " linje " . __LINE__));
+$mappebeskrivelse = htmlspecialchars($r['beskrivelse']);
 		
-		include_once __DIR__ . '/../includes/top_header_sager_small.php';
-		include_once __DIR__ . '/../includes/sagsmenu.php';
-		print "<div id=\"breadcrumbbar\">
+include_once __DIR__ . '/../includes/top_header_sager_small.php';
+include_once __DIR__ . '/../includes/sagsmenu.php';
+print "<div id=\"breadcrumbbar\">
 
 			<ul id=\"breadcrumb\">
 				<li>";
-					if (substr($sag_rettigheder,2,1)) print "<a href=\"sager.php\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a>";
-					else print "<a href=\"#\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a>";
-					print "</li>
+if (substr($sag_rettigheder,2,1)) print "<a href=\"sager.php\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a>";
+else print "<a href=\"#\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a>";
+print "</li>
 				<li><a href=\"loen.php\" title=\"".findtekst('2787|Lønliste', $sprog_id)."\">".findtekst('2784|Løn', $sprog_id)."</a></li>
 				<li><a href=\"medarbejdermappe.php\" title=\"".findtekst('3093|Medarbejdermappe menu', $sprog_id)."\">".findtekst('2779|Medarbejdermappe', $sprog_id)."</a>
 				<li><a href=\"medarbejdermappe.php?funktion=medarbejderhandbog\" title=\"".findtekst('3153|Medarbejderhåndbog', $sprog_id)."\">".findtekst('3153|Medarbejderhåndbog', $sprog_id)."</a></li>";
-				print "<li title=\"$mappebeskrivelse\"><a href=\"medarbejdermappe.php?funktion=vis_mappe&amp;mappe_id=$mappe_id\" style=\"display:block;max-width:160px;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;\">$mappebeskrivelse</a></li>\n";
-				print "<li>".findtekst('1411|Vedhæft bilag', $sprog_id)."</li>
+print "<li title=\"$mappebeskrivelse\"><a href=\"medarbejdermappe.php?funktion=vis_mappe&amp;mappe_id=$mappe_id\" style=\"display:block;max-width:160px;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;\">$mappebeskrivelse</a></li>\n";
+print "<li>".findtekst('1411|Vedhæft bilag', $sprog_id)."</li>
 			</ul>
 		</div><!-- end of breadcrumbbar -->\n";
 		
-		//print "<div class=\"maincontentLargeHolder\">\n";
-		//print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
-		//print "<tbody>\n";
+//print "<div class=\"maincontentLargeHolder\">\n";
+//print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
+//print "<tbody>\n";
 
 $filnavn = NULL;
 

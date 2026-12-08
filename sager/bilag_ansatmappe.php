@@ -112,27 +112,27 @@ if ($formPost) {
 //$konto_id=if_isset($_GET['konto_id']);
 
 
-		$bg                    = "nix";
-		$header                = 'nix';
+$bg                    = "nix";
+$header                = 'nix';
 
-		$menu_sager            = NULL;
-		$menu_dagbog           = NULL;
-		$menu_kunder           = NULL;
-		$menu_loen             = NULL;
-		$menu_ansatte          = NULL;
-		$menu_certificering    = NULL;
-		$menu_medarbejdermappe = 'id="menuActive"';
+$menu_sager            = NULL;
+$menu_dagbog           = NULL;
+$menu_kunder           = NULL;
+$menu_loen             = NULL;
+$menu_ansatte          = NULL;
+$menu_certificering    = NULL;
+$menu_medarbejdermappe = 'id="menuActive"';
 		
-		$modulnr = 0;
+$modulnr = 0;
 		
-		global $brugernavn;
-		global $db;
-		global $ansat_navn;
-		global $ansat_id;
+global $brugernavn;
+global $db;
+global $ansat_navn;
+global $ansat_id;
 		
 	
 		
-		/*
+/*
 		$r=db_fetch_array(db_select("select * from sager where id='$sag_id'",__FILE__ . " linje " . __LINE__)); // mister sag_id når der oploades??
 		$sagsnr=$r['sagsnr'];
 		$sag_beskrivelse=htmlspecialchars($r['beskrivelse']);
@@ -141,32 +141,32 @@ if ($formPost) {
 		$udf_bynavn=htmlspecialchars($r['udf_bynavn']);
 		*/
 		
-		$r=db_fetch_array(db_select("select * from ansatmappe where id='$ansatmappe_id'",__FILE__ . " linje " . __LINE__));
-		$ansatmappebeskrivelse=htmlspecialchars($r['beskrivelse']);
+$r=db_fetch_array(db_select("select * from ansatmappe where id='$ansatmappe_id'",__FILE__ . " linje " . __LINE__));
+$ansatmappebeskrivelse=htmlspecialchars($r['beskrivelse']);
 		
-		include_once __DIR__ . '/../includes/top_header_sager_small.php';
-		include_once __DIR__ . '/../includes/sagsmenu.php';
+include_once __DIR__ . '/../includes/top_header_sager_small.php';
+include_once __DIR__ . '/../includes/sagsmenu.php';
 		
-		//echo "ansat_id: $ansat_id<br>";echo "ans_id: $ans_id";
+//echo "ansat_id: $ansat_id<br>";echo "ans_id: $ans_id";
 		
-		print "<div id=\"breadcrumbbar\">
+print "<div id=\"breadcrumbbar\">
 
 			<ul id=\"breadcrumb\">
 				<li>";
-					if (substr($sag_rettigheder,2,1)) print "<a href=\"sager.php\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a>";
-					else print "<a href=\"#\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a>";
-					print "</li>
+if (substr($sag_rettigheder,2,1)) print "<a href=\"sager.php\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a>";
+else print "<a href=\"#\" title=\"".findtekst('2781|Hjem', $sprog_id)."\"><img src=\"../img/home.png\" alt=\"".findtekst('2781|Hjem', $sprog_id)."\" class=\"home\" /></a>";
+print "</li>
 				<li><a href=\"loen.php\" title=\"".findtekst('2787|Lønliste', $sprog_id)."\">".findtekst('2784|Løn', $sprog_id)."</a></li>
 				<li><a href=\"medarbejdermappe.php\" title=\"".findtekst('3093|Medarbejdermappe menu', $sprog_id)."\">".findtekst('3093|Medarbejdermappe menu', $sprog_id)."</a>
 				<li><a href=\"medarbejdermappe.php?funktion=medarbejdermappe\" title=\"".findtekst('2779|Medarbejdermappe', $sprog_id)."\">".findtekst('2779|Medarbejdermappe', $sprog_id)."</a></li>";
-				print "<li title=\"$ansatmappebeskrivelse\"><a href=\"medarbejdermappe.php?funktion=vis_ansatmappe&amp;ansatmappe_id=$ansatmappe_id\" style=\"display:block;max-width:160px;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;\">$ansatmappebeskrivelse</a></li>\n";
-				print "<li>".findtekst('1411|Vedhæft bilag', $sprog_id)."</li>
+print "<li title=\"$ansatmappebeskrivelse\"><a href=\"medarbejdermappe.php?funktion=vis_ansatmappe&amp;ansatmappe_id=$ansatmappe_id\" style=\"display:block;max-width:160px;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;\">$ansatmappebeskrivelse</a></li>\n";
+print "<li>".findtekst('1411|Vedhæft bilag', $sprog_id)."</li>
 			</ul>
 		</div><!-- end of breadcrumbbar -->\n";
 		
-		//print "<div class=\"maincontentLargeHolder\">\n";
-		//print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
-		//print "<tbody>\n";
+//print "<div class=\"maincontentLargeHolder\">\n";
+//print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
+//print "<tbody>\n";
 
 $filnavn = NULL;
 
