@@ -23,6 +23,8 @@
 //                 A text lookup with tekst_id stays read, and a kundeordnr that matches no order asks for write.
 //                 The user lookup and the lock check get the escaped and the raw user name as online.php sets them, and the card's pbs is trimmed.
 // 20261204 CL/MMR MB-178 Codex round 35: the move matrix's description sits above its test again and describes the expected outcomes.
+// 20261208 CL/MMR MB-178 Merge with SST-967: the lifted id lines read the id with (int) as the page now does, and the fill-in runs the page's case check first.
+//                 After online.php the page takes konto_id from $_GET again; std_func.php is included once at the top level.
 
 declare(strict_types=1);
 
@@ -38,6 +40,10 @@ namespace OrderGetWriteRightFixture {
         public static array $writes = array();
         /** @var array<int, array<string, string>> Customer cards (adresser) by id. */
         public static array $customers = array();
+        /** @var array<int, int> Order ids the page's case check refuses (sag_workflow_order_ok() below). */
+        public static array $caseRefused = array();
+        /** @var array<int, mixed> The ids sag_workflow_order_ok() was asked about. */
+        public static array $caseChecks = array();
     }
 
     /** @return bool Always true, as the real db_modify() does for a statement that runs. */
@@ -119,6 +125,24 @@ namespace OrderGetWriteRightFixture {
     function db_escape_string($value)
     {
         return str_replace("'", "''", (string) $value);
+    }
+
+    /** The page's SST-967 case check (debitor/ordre.php), recorded: an order id in Rec::$caseRefused is not of the admitted case. */
+    final class CaseRefused extends \RuntimeException
+    {
+    }
+
+    /** @return bool False for an order id listed in Rec::$caseRefused, as the page's check for an order of another case. */
+    function sag_workflow_order_ok($order_id)
+    {
+        Rec::$caseChecks[] = $order_id;
+        return !in_array((int) $order_id, Rec::$caseRefused, true);
+    }
+
+    /** @return void Never returns: the page's refusal ends the request, here with CaseRefused. */
+    function sag_workflow_refuse()
+    {
+        throw new CaseRefused('refused');
     }
 }
 
@@ -205,7 +229,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 self::assertNull(self::permissionBlock(array('id' => array('7001'), 'konto_id' => '3'))['request']['id']);
                 self::assertSame(array('id' => '7001', 'ordre_id' => null, 'kundeordnr' => null, 'konto_id' => '3', 'fokus' => 'kontonr', 'ret_tekst' => null,
                     'funktion' => null, 'vis_lev_addr' => null, 'vare_id' => null, 'tekst_id' => null, 'tekst_sag_id' => null, 'updateOrderCost' => null,
-                    'godkendt' => null), self::permissionBlock(array('id' => '7001', 'konto_id' => '3', 'fokus' => 'kontonr'))['request']);
+                    'godkendt' => null, 'sag_id' => null), self::permissionBlock(array('id' => '7001', 'konto_id' => '3', 'fokus' => 'kontonr'))['request']);
                 // Codex round 24: a list value of a key that asks for write is dropped by the page too, so the link stays a view
                 // link; the same key as a single value still asks for write (vis_lev_addr and vare_id also as '0').
                 $scalar = array('vis_lev_addr' => '0', 'vare_id' => '0', 'tekst_id' => '1', 'tekst_sag_id' => '1', 'updateOrderCost' => '1', 'godkendt' => 'OK');
@@ -245,7 +269,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertSame(array(), Rec::$queries, 'no lookup for a dropped request');
             $src = self::source(self::ORDRE);
             $online = strpos($src, "include(__DIR__ . '/../includes/online.php');\n");
-            $drop = strpos($src, "if (!is_array(\$_GET)) {\n\t\$getKontoId = null;\n\t\$getFokus = null;\n}\n");
+            $drop = strpos($src, "if (!is_array(\$_GET)) {\n\t\$getKontoId = null;\n\t\$getFokus = null;\n} elseif (is_scalar(ifset(\$_GET, 'konto_id'))) {\n\t\$getKontoId = (string) \$_GET['konto_id'];\n}\n");
             $block = strpos($src, "if (!strstr((string) \$getFokus, 'lev_') && is_numeric(\$getKontoId)) {");
             self::assertNotFalse($online);
             self::assertNotFalse($drop, 'the page no longer drops the customer link values after online.php');
@@ -346,16 +370,16 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
          * lookup and the ordre_id fallback) lifted from the page and run with this query string.
          *
          * @param array<string, mixed> $get
-         * @return mixed The page's raw $id after its id lines: a string or int, or null / false / an array when the link names no usable order.
+         * @return mixed The page's $id after its id lines: an int since SST-967 reads it with (int) (0 when the link names no order).
          */
         private static function pageRawOrderId(array $get, $sagId)
         {
             $src = self::source(self::ORDRE);
             $parts = array(
                 "\$id        = if_isset(\$_GET, NULL, 'id');\n",
-                "if (empty(\$sag_id)) { #20210715\n\t\$id = if_isset(\$_GET['id']);\n\tif (!\$id) \$id = if_isset(\$_GET['ordre_id']);\n}\n",
-                "if (isset(\$_GET['kundeordnr']) && \$_GET['kundeordnr']) { #20200407\n\t\$qtxt = \"select max(id) as id from ordrer where kundeordnr ='\" . db_escape_string(\$_GET['kundeordnr']) . \"'\";\n\t\$r = db_fetch_array(db_select(\$qtxt, __FILE__ . \" linje \" . __LINE__));\n\t\$id = \$r['id'];\n}\n",
-                "\nif (!\$id) \$id = ifset(\$_GET, 'ordre_id');\n",
+                "if (empty(\$sag_id)) { #20210715\n\t\$id = if_isset(\$_GET['id']);\n\tif (!\$id) \$id = if_isset(\$_GET['ordre_id']);\n\t\$id = (int) \$id;\n}\n",
+                "if (isset(\$_GET['kundeordnr']) && \$_GET['kundeordnr']) { #20200407\n\t\$qtxt = \"select max(id) as id from ordrer where kundeordnr ='\" . db_escape_string(\$_GET['kundeordnr']) . \"'\";\n\t\$r = db_fetch_array(db_select(\$qtxt, __FILE__ . \" linje \" . __LINE__));\n\t\$id = (int) \$r['id'];\n}\n",
+                "\nif (!\$id) \$id = ifset(\$_GET, 'ordre_id');\n\$id = (int) \$id;\n",
             );
             $at = 0;
             foreach ($parts as $part) {
@@ -386,15 +410,13 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         }
 
         /**
-         * The order the customer move uses for the page's raw id, written out by hand (not with the helper's rule). The decimal
-         * forms are what PostgreSQL 16 makes of "where id = '<raw>'" for an integer column (checked with psql): spaces, a plus
-         * sign and leading zeros give the same order; a decimal, a value above the integer range and text are errors there, so
-         * no order. A negative id names no order. The hex and underscore forms PostgreSQL 16 also reads are deliberately no
-         * order: no Saldi link produces them, and the gate and the move treat them alike.
+         * The order the customer move uses for the page's id, written out by hand (not with the helper's rule). Since SST-967 the
+         * page reads its id with (int), so the move gets a whole number: a positive one within the integer range is that order;
+         * 0, a negative id and a value above the integer range name no order. ('7001.0' and ' 7001 ' reach the move as 7001,
+         * 'abc' and '0x1B59' as 0, and a list value as 1, which the page never sees, as it drops list values before.)
          */
         private const MOVE_ORDER = array(
-            '' => 0, '0' => 0, '7001' => 7001, '7002' => 7002, 'abc' => 0, '+7001' => 7001, ' 7001 ' => 7001, '007001' => 7001,
-            "\t7002\n" => 7002, '7001.0' => 0, '-7001' => 0, '2147483648' => 0, '0x1B59' => 0, '7_001' => 0,
+            '0' => 0, '1' => 1, '7001' => 7001, '7002' => 7002, '-7001' => 0, '2147483648' => 0,
         );
 
         /**
@@ -422,7 +444,9 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                         $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr), function ($v) { return $v !== null; });
                         foreach (array(null, '4') as $sagId) {
                             $label = json_encode($get) . ' sag_id ' . var_export($sagId, true);
-                            self::assertSame(self::moveOrder(self::pageRawOrderId($get, $sagId)), \OrderGetWriteRightFixture\orderGetLinkOrderId($get), $label);
+                            // The page's $sag_id is the request's sag_id, which the permission lines pass on to the helper.
+                            $withSag = $sagId === null ? $get : $get + array('sag_id' => $sagId);
+                            self::assertSame(self::moveOrder(self::pageRawOrderId($get, $sagId)), \OrderGetWriteRightFixture\orderGetLinkOrderId($withSag), $label);
                         }
                     }
                 }
@@ -474,7 +498,13 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
         private const ADMITTED = "\$orderWriteAdmitted = (isset(\$permission_level) && \$permission_level === 'write') || ifset(\$_SERVER, 'REQUEST_METHOD') === 'POST';\n";
         /** The page's calls of the named handlers. */
         private const MOVE_CALL = "\torderMoveToCustomer(\$moveOrderId, \$konto_id, \$orderWriteAdmitted, orderPickCustomerValues(get_defined_vars()));\n";
-        private const FILL_CALL = "\t\$fillOrderId = orderGetPositiveInt(\$id);\n\t\$filled = orderFillInCustomer(\$fillOrderId, \$orderWriteAdmitted, orderPickCustomerValues(get_defined_vars()));\n";
+        private const FILL_CALL = "\t\$fillOrderId = orderGetPositiveInt(\$id);\n"
+            . "\t// SST-967 an order without a firmanavn is checked against the case that admitted the page before it is filled in, as on master.\n"
+            . "\t\$filled = orderFillInCustomer(\$fillOrderId, \$orderWriteAdmitted, orderPickCustomerValues(get_defined_vars()), function () use (\$id) {\n"
+            . "\t\tif (\$id && !sag_workflow_order_ok(\$id)) {\n\t\t\tsag_workflow_refuse();\n\t\t}\n\t});\n";
+        /** SST-967's case check just before the page's call of orderMoveToCustomer(). */
+        private const MOVE_CASE_CHECK = "\tif (\$id && !sag_workflow_order_ok(\$id)) {\n\t\tsag_workflow_refuse();\n\t}\n"
+            . "\t// MB-178 The customer move (another customer than the order has) is the named handler orderMoveToCustomer().\n";
         private const LEV_CALL = "\t\$konto_id = orderGetPositiveInt(\$getKontoId);\n\t\$delivery = orderSetDeliveryCustomer(orderGetPositiveInt(\$id), \$konto_id);\n";
 
         /**
@@ -600,8 +630,11 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertSame(array(), self::runMove('9999', '3', 'write', 'GET'), 'no such order: nothing to move');
         }
 
-        /** The order each id form names in the matrices below, written down apart from orderGetPositiveInt(). */
-        private const ORDER_OF = array('7001' => 7001, '+7001' => 7001, ' 7001 ' => 7001, '007001' => 7001, '7002' => 7002);
+        /**
+         * The order each id form names in the matrices below, written down apart from orderGetPositiveInt(). The page reads its id
+         * with (int) (SST-967), so '7001.0' names order 7001 too; the other forms not listed name no order.
+         */
+        private const ORDER_OF = array('7001' => 7001, '+7001' => 7001, ' 7001 ' => 7001, '007001' => 7001, '7001.0' => 7001, '7002' => 7002);
         /** The customer each konto_id form names. */
         private const KONTO_OF = array('2' => 2, '3' => 3, '5' => 5, '+3' => 3, ' 3' => 3, '03' => 3);
 
@@ -688,12 +721,16 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => 'abc')), 'the page only creates for a whole-number konto_id');
             self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => '0')));
             self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'ret_tekst' => '7001', 'konto_id' => '3')), 'the text lookup stops first');
+            // SST-967: the page reads its id with (int), so an id that is not a number leaves it without an order.
+            self::assertTrue($creates(array('id' => 'abc', 'konto_id' => '3')), "'abc' is no order on the page: a new order");
+            self::assertFalse($creates(array('id' => 'abc', 'ordre_id' => '7002', 'konto_id' => '3')), 'without a sag_id the ordre_id fallback applies');
             // The page agrees: its own id lines leave it without an order exactly when the check says so.
             foreach (array('7001', 'abc', '9999') as $id) {
                 foreach (array(null, '7002') as $ordreId) {
                     foreach (array(null, 'KO-77', 'none') as $kundeordnr) {
                         $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr, 'konto_id' => '3'), function ($v) { return $v !== null; });
                         self::assertSame(!self::pageRawOrderId($get, null), $creates($get), (string) json_encode($get));
+                        self::assertSame(!self::pageRawOrderId($get, '4'), $creates($get + array('sag_id' => '4')), json_encode($get) . ' sag_id 4');
                     }
                 }
             }
@@ -780,6 +817,44 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             Rec::$customers = array();
         }
 
+        /**
+         * Merge with SST-967: the page's case check runs before the fill-in of an order without a firmanavn, also for a request
+         * admitted for read (master refuses there, before its update), and a refusal stops it before any write. An order that
+         * has a firmanavn is not checked there, as on master. The move has the same check just before its call.
+         */
+        public function testTheCaseCheckRunsBeforeTheFillInAndTheMove(): void
+        {
+            Rec::$customers = array(2 => array('firmanavn' => 'Kunde 2'));
+            Rec::$orders = array(
+                7001 => array('konto_id' => '2', 'kundeordnr' => '', 'firmanavn' => '', 'status' => '1'),
+                7002 => array('konto_id' => '2', 'kundeordnr' => '', 'firmanavn' => 'Kunde 2', 'status' => '1'),
+            );
+            $card = array('firmanavn' => 'Kunde 2', 'kontonr' => 'K2');
+            try {
+                Rec::$caseRefused = array(7001);
+                foreach (array('write', null) as $level) {
+                    Rec::$caseChecks = array();
+                    try {
+                        self::runFill(7001, $level, 'GET', $card);
+                        self::fail('an order of another case was filled in, level ' . var_export($level, true));
+                    } catch (\OrderGetWriteRightFixture\CaseRefused $e) {
+                        self::assertSame(array(), Rec::$writes, 'refused before any write');
+                        self::assertSame(array(7001), Rec::$caseChecks);
+                    }
+                }
+                Rec::$caseChecks = array();
+                self::assertSame(array(), self::runFill(7002, 'write', 'GET', $card), 'the order has a firmanavn');
+                self::assertSame(array(), Rec::$caseChecks, 'an order with a firmanavn is not checked there, as on master');
+                Rec::$caseRefused = array();
+                self::assertCount(1, self::runFill(7001, 'write', 'GET', $card), 'an order of the case is filled in');
+                self::assertSame(array(7001), Rec::$caseChecks);
+            } finally {
+                Rec::$caseRefused = Rec::$caseChecks = array();
+                Rec::$customers = array();
+            }
+            self::assertNotFalse(strpos(self::source(self::ORDRE), self::MOVE_CASE_CHECK . self::MOVE_CALL), 'the case check sits just before the move');
+        }
+
         /** The permission lines read the request with ifset(), so the page loads std_func.php before them and before online.php. */
         public function testStdFuncIsLoadedBeforeThePermissionLines(): void
         {
@@ -794,7 +869,8 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertNotFalse($online);
             self::assertLessThan($firstIfset, $include);
             self::assertLessThan($online, $include);
-            self::assertSame(1, substr_count($src, "includes/std_func.php\")") + substr_count($src, "includes/std_func.php')"), 'std_func.php is included once');
+            // sag_workflow_refuse() (SST-967) loads it again with include_once inside the function, which is harmless.
+            self::assertSame(1, substr_count($src, "\ninclude(\"../includes/std_func.php\");") + substr_count($src, "\ninclude(__DIR__ . '/../includes/std_func.php');"), 'std_func.php is included once at the top level');
         }
 
         /**

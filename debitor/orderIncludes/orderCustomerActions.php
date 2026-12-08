@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/orderCustomerActions.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- debitor/orderIncludes/orderCustomerActions.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 //                 They take the order id and customer id as whole numbers (orderGetPositiveInt()) and whether the request was admitted for write.
 // 20261201 CL/MMR MB-178 Codex round 19: orderSetDeliveryCustomer() documents the shape of the array it returns.
 // 20261201 CL/MMR MB-178 Codex round 23: orderCustomerSqlValue() documents its return value.
+// 20261208 CL/MMR MB-178 Merge with SST-967: orderFillInCustomer() takes the page's case check as $beforeFill and runs it before the update, where master checks the case.
 
 /**
  * The page variables the customer move and the fill-in write onto the order. The text values among them are already
@@ -166,17 +167,25 @@ function orderSetDeliveryCustomer(int $orderId, int $kontoId): ?array
  * @param int $orderId The order, as orderGetPositiveInt() read it.
  * @param bool $writeAdmitted Whether the request was admitted for write.
  * @param array<string, mixed> $values orderPickCustomerValues() of the page.
+ * @param callable|null $beforeFill Called once the order is found without a firmanavn, before the write-admission check and
+ *                                  the update (the page passes its case check, which refuses the request itself).
  * @return bool|null True when the details were filled in, false when the order already has a firmanavn or the request was not
  *                   admitted for write, null when the order does not exist (the page then tells who has taken it over).
  */
-function orderFillInCustomer(int $orderId, bool $writeAdmitted, array $values): ?bool
+function orderFillInCustomer(int $orderId, bool $writeAdmitted, array $values, ?callable $beforeFill = null): ?bool
 {
 	// The selected employee is independent of order ownership. Match on id only.
 	$row = db_fetch_array(db_select("select tidspkt,firmanavn from ordrer where id = '$orderId'", __FILE__ . " linje " . __LINE__));
 	if (!$row) {
 		return null;
 	}
-	if (ifset($row, 'firmanavn') || !$writeAdmitted) { # <- 2009.05.13 Eller overskrives v. kontaktopslag.
+	if (ifset($row, 'firmanavn')) { # <- 2009.05.13 Eller overskrives v. kontaktopslag.
+		return false;
+	}
+	if ($beforeFill) {
+		$beforeFill();
+	}
+	if (!$writeAdmitted) {
 		return false;
 	}
 	$v = function (string $name) use ($values): string {

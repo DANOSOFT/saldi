@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/orderGetMovesCustomer.php --- ver 5.1.1 --- 2026-12-04 ---
+// --- debitor/orderIncludes/orderGetMovesCustomer.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,6 +33,7 @@
 // 20261201 CL/MMR MB-178 Codex round 16: orderGetFillsInCustomer() tells whether the link would fill in the customer details of an incomplete order.
 // 20261204 CL/MMR MB-178 PR review: orderGetCreatesOrder() tells whether the link leaves the page without an order, so the page creates one for konto_id.
 //                 orderGetLinkRawOrderId() gives the page's id before it is read as a whole number.
+// 20261208 CL/MMR MB-178 Merge with SST-967: the page now reads its id with (int) (in its sag_id block only without a sag_id), so orderGetLinkRawOrderId() does the same and returns an int.
 
 /**
  * An order or customer id from a request or the database as a whole number, read the way PostgreSQL reads it for an integer
@@ -72,31 +73,37 @@ function orderGetLinkOrderId(array $get): int
 }
 
 /**
- * The page's own $id for a GET link after its id lines (see orderGetLinkOrderId()), before it is read as a whole number.
+ * The page's own $id for a GET link after its id lines (see orderGetLinkOrderId()). Since SST-967 the page reads the id with
+ * (int) in its sag_id block, which runs only without a sag_id, in the kundeordnr lookup and after the last ordre_id fallback,
+ * so this does the same: '7001abc' is 7001, and 'abc' is 0 (without a sag_id the ordre_id fallback then applies).
+ * A request the case exception admits gets the case's sag_id on the page; the role gate does not check such a request.
  *
  * @param array<string, mixed> $get The request's query values ($_GET).
- * @return mixed The raw id: a string, a list value as the request has it, or null / 0 when the link leaves the page without an order.
+ * @return int The page's id as (int) reads it; 0 when the link leaves the page without an order (it may be negative).
  */
-function orderGetLinkRawOrderId(array $get)
+function orderGetLinkRawOrderId(array $get): int
 {
 	// A falsey value ('', '0', 0) counts as missing, as with the page's empty() checks.
 	$id = ifset($get, 'id') ?: null;
 	if (!$id) {
 		$id = ifset($get, 'ordre_id') ?: null;
 	}
+	if (empty(ifset($get, 'sag_id'))) {
+		$id = (int) $id;
+	}
 	$kundeordnr = ifset($get, 'kundeordnr');
 	if ($kundeordnr) {
 		if (!is_scalar($kundeordnr)) {
-			return null;
+			return 0;
 		}
 		$qtxt = "select max(id) as id from ordrer where kundeordnr = '" . db_escape_string((string) $kundeordnr) . "'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		$id = ifset($r, 'id');
+		$id = (int) ifset($r, 'id');
 	}
 	if (!$id) {
 		$id = ifset($get, 'ordre_id') ?: null;
 	}
-	return $id;
+	return (int) $id;
 }
 
 /**
