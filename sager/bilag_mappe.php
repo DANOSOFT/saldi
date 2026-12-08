@@ -21,13 +21,14 @@
 // Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 vis_bilag() fetches the file with ncftpRun() (no shell) and renames it in PHP.
 // 20261207 CL/MMR SST-1076 Hardened file handling: the unused file name branch and vis_bilag() are removed.
 //                 Ids from the request are read as numbers and request values are escaped in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any').
 // 20261208 CL/MMR SST-1076 Request values in the forms are escaped in the page's charset.
 //                 Ids and texts from the request go through bilagRequestId()/bilagRequestText(): a list is no id and no text.
-//                 The request is read once at the top; the save is gemMappeBilag() before anything is drawn (output from the
-//                 includes is buffered and dropped for it), then a redirect.
+//                 The request is read once at the top; the save is gemMappeBilag() before anything is drawn, then a redirect.
+//                 For that save the output of the includes is buffered and dropped.
 //                 ret_bilag() gets the values as parameters.
 /**
  * Set by ../includes/online.php, included below:

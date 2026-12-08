@@ -26,6 +26,7 @@
 // 20261103 CL/MMR SD-799 The task names of the forms ("Opgave N") follow the user's language.
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 vis_bilag() fetches the file with ncftpRun() (no shell) and renames it in PHP.
 // 20261207 CL/MMR SST-1076 Hardened file handling: the unused file name branch and vis_bilag() are removed.
 //                 Ids from the request are read as numbers, the category is escaped in SQL and request values in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any'); the voucher form's save is retBilagGem().
