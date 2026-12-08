@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ret_genfakt.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- debitor/ret_genfakt.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -51,6 +51,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261118 CL/SZ SST-927 The order names are added to the message after the entity decode, so a name is shown exactly as typed.
 // 20261126 CL/SZ SST-927 A name with a byte that isn't UTF-8 no longer blanks the message: json_encode() substitutes it.
+// 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); the XML is only removed after a verified transfer.
+// 20261203 CL/MMR SST-1052 A send that could not be confirmed (not sent, or not checked by downloading it again) says so and asks the user to check with ebConnect before sending again, instead of "fejlet".
 print "<script>
 	function fokuser(that, fgcolor, bgcolor){
 	that.style.color = fgcolor;
@@ -372,30 +374,14 @@ if ($_GET['ordreliste']) {
 						if ($r['box8']) {
 							list($oiourl,$oiobruger,$oiokode)=explode(chr(9),$r['box8']);
 							if ($oiourl&&$oiobruger&&$oiokode) {
-								$fp=fopen("../temp/$db/oioftpscript1.$ordreliste[$x]","w");
-								if ($fp) {
-									fwrite ($fp, "set confirm-close no\nput $printfilnavn\nbye\n");
-								}
-								fclose($fp);
-								$fp=fopen("../temp/$db/oioftplog.$ordreliste[$x]","w");
-								fwrite ($fp, "cd ../temp/$db\n\r$exec_path/ncftp ftp://$oiobruger:$oiokode@$oiourl\n\r");
-								fclose($fp);
-								$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$oiobruger.":".$oiokode."@".$oiourl." < oioftpscript1.$ordreliste[$x] >> oioftplog.$ordreliste[$x]\n";
-#								echo "<br>A ".str_replace("\n","<br>",$kommando)."<br>";
-								system ($kommando);
-								unlink("../temp/$db/$printfilnavn"); 
-								$fp=fopen("../temp/$db/oioftpscript2.$ordreliste[$x]","w");
-								if ($fp) fwrite ($fp, "set confirm-close no\nget $printfilnavn\nbye\n");
-								fclose($fp);
-								$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$oiobruger.":".$oiokode."@".$oiourl." < oioftpscript2.$ordreliste[$x] >> oioftplog.$ordreliste[$x]\n";
-#cho "<br>B ".str_replace("\n","<br>",$kommando)."<br>";
-								system ($kommando);
-								if (file_exists("../temp/$db/$printfilnavn")) {
+								require_once(__DIR__ . '/../includes/ncftpFunc.php');
+								// Sent and checked by downloading it again (ncftpPutVerified()); the XML is only removed after that check.
+								if (ncftpPutVerified($oiourl, $oiobruger, $oiokode, array("set confirm-close no"), array("set confirm-close no"), "../temp/$db", $printfilnavn, $printfilnavn, "oioftplog.$ordreliste[$x]")) {
 									unlink("../temp/$db/$printfilnavn"); 
 #cho 'unlink(\"../temp/$db/$printfilnavn\")';
 									print "<tr><td>$printfilnavn overført til $oiourl</td></tr>";
 								} else {
-									print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
+									print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn kunne ikke bekr&aelig;ftes. Tjek hos ebConnect, om filen er modtaget, f&oslash;r du sender igen, og tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
 									exit;
 								}
 							} else {
