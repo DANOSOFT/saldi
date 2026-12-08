@@ -138,12 +138,18 @@ try {
     $store->voidOrder($domain, $second);
     $phases['voided'] = ['day' => $day()] + $snapshot();
 
+    $store->clock->now += 30; // the imports' reads drained the cost bucket (B10)
     shopify_db_rows('UPDATE varer SET varenr = $2 WHERE varenr = $1', [$sku, "$sku-gone"]);
     $third = $authorize('kim3@example.dk');
     $phases['third_refused'] = ['day' => $day()] + $snapshot();
     shopify_db_rows('UPDATE varer SET varenr = $1 WHERE varenr = $2', [$sku, "$sku-gone"]);
-    $store->request($domain, RUN_AUTHORIZED_TAGS, ['id' => $third, 'tags' => ['VIP']]);
+    $store->clock->now += 30;
+    $tagged = json_decode($store->request($domain, RUN_AUTHORIZED_TAGS, ['id' => $third, 'tags' => ['VIP']])['body'], true);
+    if (($tagged['data']['tagsAdd']['node']['id'] ?? null) !== $third) {
+        throw new RuntimeException('tagsAdd refused: ' . json_encode($tagged));
+    }
     $phases['third_tagged'] = ['day' => $day()] + $snapshot();
+    $store->clock->now += 30;
     $store->captureOrder($domain, $third);
     $phases['third_captured'] = ['day' => $day()] + $snapshot();
     // the deliberate replay (shopify_import_refuse_link()): the refused link deleted, the order's ORDERS_PAID set back to received

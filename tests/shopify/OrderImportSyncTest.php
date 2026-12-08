@@ -414,6 +414,20 @@ final class OrderImportSyncTest extends TestCase
         $this->assertSame([1, 4], [$this->outcome($order)['orders'], $this->outcome($order)['status']]);
     }
 
+    public function testARunStoppedAfterValidationThatIsRefusedOnItsRetryKeepsTheRefusal(): void
+    {
+        $order = $this->order([self::line('NY', 1, '125.00')]);
+        // the run that stopped had validated the order; the item has since gone
+        $this->sql("INSERT INTO shopify_order_links (shop_id, order_gid, order_name, direction, state) VALUES ($1, $2, $3, 'web', 'validated')",
+            [$this->shopId(), $order['gid'], $order['name']]);
+        $this->assertSame(['refused' => ['order.sku']], $this->import($order)['result'] ?? null);
+        $this->assertSame([0, 'refused'], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'the validated link becomes the refusal');
+
+        $this->stock($this->item('NY'), 1, 1);
+        $this->assertSame(['skipped' => "the order's link is in state refused without an order"], $this->import($order)['result'] ?? null, 'not imported by a later ORDERS_PAID');
+        $this->assertSame(0, $this->outcome($order)['orders']);
+    }
+
     public function testOnTheFakeStoreAnAuthorizedOrderIsImportedOnceItsCapturePostsNothingAndAVoidIsListed(): void
     {
         $a = $this->item('A', ['salgspris' => 100]);

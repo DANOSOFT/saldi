@@ -128,10 +128,7 @@ function shopify_import_paid_order(array $job, array $services = array()): array
 			if ($e->retryable) {
 				throw $e;
 			}
-			shopify_db_transaction(function () use ($shopId, $gid, $e, $correlation) {
-				shopify_error_open($shopId, 'order.read', $gid, $e->getMessage(), 'error', $correlation);
-				shopify_import_refuse_link($shopId, $gid, null);
-			});
+			shopify_error_open($shopId, 'order.read', $gid, $e->getMessage(), 'error', $correlation);
 			return array('outcome' => 'done', 'result' => array('refused' => 'read'));
 		}
 		if (shopify_is_echo($order, (string)$GLOBALS['db'])) {
@@ -602,7 +599,8 @@ function shopify_import_before_go_live(array $job, array $shop, array $order): b
 }
 
 /**
- * Records a refused order on a link in state refused, without an order: every later event of it
+ * Records an order the validation refused on a link in state refused, without an order (a link
+ * validated by a run that stopped before it created the order is moved to it): every later event of it
  * (an update, a fulfilment, the capture's ORDERS_PAID) then skips it, as staff may have entered it
  * by hand (shopify_import_not_importable()), and ORDERS_UPDATED queues no import for it. Only a
  * deliberate replay imports it once the cause is fixed: delete the link
@@ -610,8 +608,11 @@ function shopify_import_before_go_live(array $job, array $shop, array $order): b
  * then set the order's ORDERS_PAID event (or, for an order only authorized, its ORDERS_CREATE)
  * back to 'received' with processed_at NULL. A cancellation turns the link cancelled (statusIn.php).
  */
-function shopify_import_refuse_link(int $shopId, string $gid, ?string $name): void {
-	shopify_reserve_order_link($shopId, $gid, 'web', array('order_name' => $name, 'state' => 'refused'));
+function shopify_import_refuse_link(int $shopId, string $gid, string $name): void {
+	$reserved = shopify_reserve_order_link($shopId, $gid, 'web', array('order_name' => $name, 'state' => 'refused'));
+	if (!$reserved['created'] && $reserved['state'] === 'validated' && $reserved['link']['ordre_id'] === null) {
+		shopify_advance_order_link($reserved['id'], 'refused');
+	}
 }
 
 /**
