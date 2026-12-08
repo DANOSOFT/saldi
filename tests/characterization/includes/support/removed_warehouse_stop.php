@@ -125,6 +125,13 @@ namespace {
 		check('A credit line that moves no stock and a set\'s own line are not stopped; a restocking credit line and a sale are',
 			order_lines_on_removed_warehouse(41, '', 10),
 			array(array('varenr' => 'RESTOCK', 'lager' => 10), array('varenr' => 'SALE', 'lager' => 10)));
+		// With hurtigfakturering the quantity is antal minus what is delivered (batch_salg), the other way levering()
+		// gets the sign it passes to order_line_is_stock_neutral(); NO-RESTOCK is half delivered, so -1 is left.
+		$fixture['lines'][0]['antal'] = -2;
+		$fixture['delivered'] = array('21' => '-1');
+		check('With hurtigfakturering a credit line that moves no stock is not stopped either',
+			order_lines_on_removed_warehouse(41, 'on', 10),
+			array(array('varenr' => 'RESTOCK', 'lager' => 10), array('varenr' => 'SALE', 'lager' => 10)));
 
 		$fixture['warehouses'] = array(1);
 		$fixture['lines'] = $lines;
