@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/orderImport.php --- ver 5.1.1 --- 2026.11.25
+// --- includes/shopify/services/orderImport.php --- ver 5.1.1 --- 2026.12.08
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,8 @@
 //                The payment id is the authorization's until it is captured, and an import that validates resolves the order's payment error.
 //                A capture is mapped by its own gateway; a job that took over an ORDERS_PAID event is an ORDERS_PAID job.
 //                A created or updated order of a legacy shop older than its go-live is not imported: the legacy intake may have it.
+// 20261208 CL/LH HML review: a refused order keeps a link in state refused, so no later event imports it; a payment refusal does not.
+//                The go-live skip of a created or updated order is for every shop.
 
 require_once __DIR__ . '/orderIntake.php';
 require_once __DIR__ . '/customers.php';
@@ -126,7 +128,10 @@ function shopify_import_paid_order(array $job, array $services = array()): array
 			if ($e->retryable) {
 				throw $e;
 			}
-			shopify_error_open($shopId, 'order.read', $gid, $e->getMessage(), 'error', $correlation);
+			shopify_db_transaction(function () use ($shopId, $gid, $e, $correlation) {
+				shopify_error_open($shopId, 'order.read', $gid, $e->getMessage(), 'error', $correlation);
+				shopify_import_refuse_link($shopId, $gid, null);
+			});
 			return array('outcome' => 'done', 'result' => array('refused' => 'read'));
 		}
 		if (shopify_is_echo($order, (string)$GLOBALS['db'])) {
@@ -137,9 +142,9 @@ function shopify_import_paid_order(array $job, array $services = array()): array
 		if (!shopify_intake_admitted($shop)) {
 			return array('outcome' => 'done', 'result' => array('skipped' => 'legacy intake open'));
 		}
-		if (shopify_import_legacy_era($job, $shop, $order)) {
-			shopify_import_log('legacy_era', $correlation + array('order_name' => $order['name'], 'topic' => (string)($job['payload']['topic'] ?? '')));
-			return array('outcome' => 'done', 'result' => array('skipped' => 'created before the go-live of a legacy shop'));
+		if (shopify_import_before_go_live($job, $shop, $order)) {
+			shopify_import_log('before_go_live', $correlation + array('order_name' => $order['name'], 'topic' => (string)($job['payload']['topic'] ?? '')));
+			return array('outcome' => 'done', 'result' => array('skipped' => 'created before the go-live'));
 		}
 		if (shopify_import_not_paid_yet($job, $order)) {
 			shopify_import_log('not_paid_yet', $correlation + array('order_name' => $order['name'], 'topic' => (string)($job['payload']['topic'] ?? '')));
@@ -148,8 +153,15 @@ function shopify_import_paid_order(array $job, array $services = array()): array
 		$validated = shopify_validate_paid_order($shop, $order, shopify_intake_context($shop, $order));
 		$validated['header']['betalings_id'] = shopify_import_payment_id($order);
 		if (!$validated['ok']) {
-			shopify_db_transaction(fn() => shopify_intake_report($shopId, $validated, $correlation));
-			return array('outcome' => 'done', 'result' => array('refused' => array_column($validated['errors'], 'kind')));
+			$kinds = array_column($validated['errors'], 'kind');
+			shopify_db_transaction(function () use ($shopId, $gid, $order, $validated, $correlation, $kinds) {
+				shopify_intake_report($shopId, $validated, $correlation);
+				// a payment short of the total is not final: the update that authorizes or pays it in full imports the order
+				if (array_diff($kinds, array('order.payment')) !== array()) {
+					shopify_import_refuse_link($shopId, $gid, (string)$order['name']);
+				}
+			});
+			return array('outcome' => 'done', 'result' => array('refused' => $kinds));
 		}
 		// "paid X of total" listed while the order was only partly authorized; an alarm of this run (an unknown card) is a warning and stays
 		shopify_db_rows("UPDATE shopify_errors SET resolved_at = now() WHERE error_key = $1 AND resolved_at IS NULL AND severity = 'error'",
@@ -573,17 +585,33 @@ function shopify_import_not_paid_yet(array $job, array $order): bool {
 }
 
 /**
- * Whether a job that is not ORDERS_PAID may be about an order the shop's legacy integration
- * imported: the shop has a legacy slot and the order is older than its go_live_at (or no go-live
- * is set). After the cut-over every update of such an order would otherwise import it again.
+ * Whether a job that is not ORDERS_PAID is about an order created before the shop's go_live_at:
+ * Saldi never saw it, or the shop's legacy integration imported it, and every update of it would
+ * otherwise import it. A legacy shop without a go-live can't tell, so it is skipped there too.
  */
-function shopify_import_legacy_era(array $job, array $shop, array $order): bool {
-	if ((string)($job['payload']['topic'] ?? 'ORDERS_PAID') === 'ORDERS_PAID' || !isset($shop['legacy_slot']) || $shop['legacy_slot'] === null) {
+function shopify_import_before_go_live(array $job, array $shop, array $order): bool {
+	if ((string)($job['payload']['topic'] ?? 'ORDERS_PAID') === 'ORDERS_PAID') {
 		return false;
 	}
 	$goLive = isset($shop['go_live_at']) && $shop['go_live_at'] !== null ? strtotime((string)$shop['go_live_at']) : false;
+	if ($goLive === false) {
+		return isset($shop['legacy_slot']) && $shop['legacy_slot'] !== null;
+	}
 	$created = strtotime((string)($order['created_at'] ?? ''));
-	return $goLive === false || $created === false || $created < $goLive;
+	return $created === false || $created < $goLive;
+}
+
+/**
+ * Records a refused order on a link in state refused, without an order: every later event of it
+ * (an update, a fulfilment, the capture's ORDERS_PAID) then skips it, as staff may have entered it
+ * by hand (shopify_import_not_importable()), and ORDERS_UPDATED queues no import for it. Only a
+ * deliberate replay imports it once the cause is fixed: delete the link
+ * (DELETE FROM shopify_order_links WHERE shop_id = <id> AND order_gid = '<gid>' AND state = 'refused'),
+ * then set the order's ORDERS_PAID event (or, for an order only authorized, its ORDERS_CREATE)
+ * back to 'received' with processed_at NULL. A cancellation turns the link cancelled (statusIn.php).
+ */
+function shopify_import_refuse_link(int $shopId, string $gid, ?string $name): void {
+	shopify_reserve_order_link($shopId, $gid, 'web', array('order_name' => $name, 'state' => 'refused'));
 }
 
 /**

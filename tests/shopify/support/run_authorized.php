@@ -6,16 +6,18 @@
 // AUTHORIZED (B41), its webhooks reach the tenant through WebhookReplayer twice over (Shopify's
 // retries), and the worker promotes them and runs the import (reading the order from the store),
 // the status jobs and nothing else. Then the shop captures the order (B42) and the day is drained
-// again; a second order is authorized, imported and voided (B43).
+// again; a second order is authorized, imported and voided (B43). A third is refused at its intake (its item's varenr is
+// gone), the item is restored, the order tagged and captured, and only a deliberate replay imports it.
 //   php run_authorized.php <test_db> <sku> <lager>
 // The tenant is OrderImportSyncTest's: shop hml with its payment, location and shipping maps, and
 // an item <sku> stocked on <lager>, which the runner maps to the store's location.
-// Prints JSON: {phases: {<name>: snapshot}, orders: [gid, gid]}; a snapshot holds the Saldi orders of
+// Prints JSON: {phases: {<name>: snapshot}, orders: [gid, gid, gid]}; a snapshot holds the Saldi orders of
 // the shop with their postings, the order links, the import jobs and the open errors.
 //
 // History:
 // 20261124 CL/LH HML: created.
 // 20261204 CL/LH HML: legacy notices go to stderr, as in the other runners, so they can't break the JSON on stdout.
+// 20261208 CL/LH HML review: a third order, refused, fixed, tagged and captured, then imported by a deliberate replay.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_authorized.php <test_db> <sku> <lager>\n");
@@ -55,6 +57,7 @@ require_once ShopifyEnv::repoRoot() . '/includes/shopify/events.php';
 require_once ShopifyEnv::repoRoot() . '/includes/shopify/services/statusIn.php';
 require_once ShopifyEnv::repoRoot() . '/includes/shopify/services/orderImport.php';
 
+const RUN_AUTHORIZED_TAGS = 'mutation tagsAdd($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { node { id } userErrors { field message } } }';
 const RUN_AUTHORIZED_ORDER = 'mutation orderCreate($order: OrderCreateOrderInput!, $options: OrderCreateOptionsInput) {
 	orderCreate(order: $order, options: $options) { order { id } userErrors { field message } } }';
 
@@ -108,7 +111,7 @@ try {
         'imports' => shopify_db_rows("SELECT dedupe_key, state FROM shopify_jobs WHERE type = 'order.import' ORDER BY id"),
         'errors' => shopify_db_rows("SELECT kind, ref, severity, occurrences FROM shopify_errors WHERE resolved_at IS NULL AND severity <> 'info' ORDER BY kind, ref"),
         'job_errors' => array_column(shopify_db_rows("SELECT type, last_error FROM shopify_jobs WHERE last_error IS NOT NULL ORDER BY id"), 'last_error', 'type'),
-        'stock' => (float)shopify_db_rows('SELECT sum(beholdning) AS n FROM lagerstatus WHERE vare_id = (SELECT id FROM varer WHERE varenr = $1)', [$sku])[0]['n'],
+        'stock' => (float)shopify_db_rows('SELECT sum(beholdning) AS n FROM lagerstatus WHERE vare_id = (SELECT id FROM varer WHERE varenr IN ($1, $2))', [$sku, "$sku-gone"])[0]['n'],
     ];
     $authorize = function (string $email) use ($store, $domain, $variant): string {
         $answer = json_decode($store->request($domain, RUN_AUTHORIZED_ORDER, ['order' => [
@@ -134,7 +137,21 @@ try {
     $phases['second_authorized'] = ['day' => $day()] + $snapshot();
     $store->voidOrder($domain, $second);
     $phases['voided'] = ['day' => $day()] + $snapshot();
-    echo json_encode(['phases' => $phases, 'orders' => [$first, $second]], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+    shopify_db_rows('UPDATE varer SET varenr = $2 WHERE varenr = $1', [$sku, "$sku-gone"]);
+    $third = $authorize('kim3@example.dk');
+    $phases['third_refused'] = ['day' => $day()] + $snapshot();
+    shopify_db_rows('UPDATE varer SET varenr = $1 WHERE varenr = $2', [$sku, "$sku-gone"]);
+    $store->request($domain, RUN_AUTHORIZED_TAGS, ['id' => $third, 'tags' => ['VIP']]);
+    $phases['third_tagged'] = ['day' => $day()] + $snapshot();
+    $store->captureOrder($domain, $third);
+    $phases['third_captured'] = ['day' => $day()] + $snapshot();
+    // the deliberate replay (shopify_import_refuse_link()): the refused link deleted, the order's ORDERS_PAID set back to received
+    shopify_db_rows("DELETE FROM shopify_order_links WHERE order_gid = $1 AND state = 'refused'", [$third]);
+    shopify_db_rows("UPDATE shopify_events SET state = 'received', processed_at = NULL WHERE id IN (SELECT (payload ->> 'event_row_id')::bigint FROM shopify_jobs
+        WHERE type = 'order.import' AND payload ->> 'order_gid' = $1 AND payload ->> 'topic' = 'ORDERS_PAID')", [$third]);
+    $phases['third_replayed'] = ['day' => $day()] + $snapshot();
+    echo json_encode(['phases' => $phases, 'orders' => [$first, $second, $third]], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     echo json_encode(['error' => $e->getMessage(), 'class' => get_class($e), 'at' => $e->getFile() . ':' . $e->getLine(), 'log' => array_slice((array)file($log), -10)]);
     exit(1);

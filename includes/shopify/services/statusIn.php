@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/statusIn.php --- ver 5.1.1 --- 2026.12.04
+// --- includes/shopify/services/statusIn.php --- ver 5.1.1 --- 2026.12.08
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,7 @@
 // 20261204 CL/LH SD-732: the EasyRoutes and DTAILS attribute names and values are in partners.php.
 // 20261124 CL/LH HML: an imported order whose card authorization is voided or expired asks for the credit note once (order.authorization).
 //                Only while that is the newest status, and not for a cancelled order, whose cancellation asks for it.
+// 20261208 CL/LH HML review: an order the import refused (link in state refused) is recorded as cancelled, as one with no link is.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
@@ -554,11 +555,11 @@ function shopify_handle_order_cancelled(array $event): void {
 	}
 	$at = shopify_event_time(shopify_status_text($loaded['body']['cancelled_at'] ?? null)) ?? new DateTimeImmutable('now');
 	$correlation = array('event_row_id' => (int)$event['event_row_id'], 'order_gid' => $gid);
-	if (shopify_order_link($shopId, $gid) === null) {
+	if (in_array(shopify_order_link($shopId, $gid)['state'] ?? null, array(null, 'refused'), true)) {
 		$slot = shopify_status_legacy_may_have($shopId, shopify_event_time(shopify_status_text($loaded['body']['created_at'] ?? null)));
 		shopify_db_transaction(function () use ($shopId, $gid, $name, $at, $correlation, $slot) {
 			$reserved = shopify_reserve_order_link($shopId, $gid, 'web', array('order_name' => $name, 'state' => 'cancelled'));
-			if ($reserved['created']) { // else the import reserved it first, and it is waited for below
+			if ($reserved['created'] || $reserved['state'] === 'refused') { // else the import reserved it first, and it is waited for below
 				shopify_advance_order_link($reserved['id'], 'cancelled', array('cancelled_at' => $at));
 				$message = "Shopify order $name was cancelled before the Shopify import created it; it is recorded as cancelled and is not imported";
 				if ($slot !== null) {

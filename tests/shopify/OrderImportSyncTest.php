@@ -19,6 +19,8 @@
 // 20261124 CL/LH HML: an order authorized but not captured is imported on its card type, and the capture posts nothing.
 //                An order seen before any payment waits quietly; a partial authorization is listed and resolved once authorized in full.
 //                End to end on the fake store (support/run_authorized.php): created, captured and voided through the webhooks.
+// 20261208 CL/LH HML review: a refused order keeps a refused link: no later update or capture imports it, only a deliberate replay.
+//                A payment refusal is not final. An order from before the go-live is skipped in a shop without a legacy slot too.
 
 use PHPUnit\Framework\TestCase;
 
@@ -194,6 +196,12 @@ final class OrderImportSyncTest extends TestCase
         return $wait ? ShopifyEnv::waitChild($child) : $child;
     }
 
+    /** The deliberate replay of a refused order once its cause is fixed: its refused link is deleted by hand. */
+    private function clearRefusal(array $order): void
+    {
+        $this->sql("DELETE FROM shopify_order_links WHERE order_gid = $1 AND state = 'refused'", [$order['gid']]);
+    }
+
     private function import(array $order, ?string $topic = null): array
     {
         $run = $this->runChild($order, '', 0, true, $topic);
@@ -335,22 +343,28 @@ final class OrderImportSyncTest extends TestCase
         $this->assertSame(['order.payment'], $this->import($paidWithout, 'ORDERS_CREATE')['result']['refused'] ?? null, 'and so is an order Shopify calls paid without a payment');
     }
 
-    public function testACreatedOrUpdatedOrderOfALegacyShopFromBeforeItsGoLiveIsNotImported(): void
+    public function testACreatedOrUpdatedOrderFromBeforeTheGoLiveIsNotImported(): void
     {
         $a = $this->item('A');
         $this->stock($a, 1, 10);
         $order = $this->authorized($this->order([self::line('A', 1, '125.00')]), '164.00');
+        // a shop without a legacy integration: Saldi never saw the order, and an update must not import it either
+        $this->sql("UPDATE shopify_shops SET legacy_slot = NULL, go_live_at = now() + interval '1 day'");
+        foreach (['ORDERS_UPDATED', 'ORDERS_CREATE'] as $topic) {
+            $this->assertSame(['skipped' => 'created before the go-live'], $this->import($order, $topic)['result'] ?? null, "$topic, no legacy slot");
+        }
+        $this->assertSame(0, $this->outcome($order)['orders']);
         // slot 4 is cut over: its intake is closed, so the Shopify intake is admitted (K06)
         $this->sql("DELETE FROM settings WHERE var_grp = 'shopify_legacy:4'");
         $this->sql("INSERT INTO settings (var_grp, var_name, var_value) VALUES ('shopify_legacy:4', 'intake_enabled', '0')");
         $this->sql("UPDATE shopify_shops SET legacy_slot = 4, go_live_at = now() + interval '1 day'");
 
         foreach (['ORDERS_UPDATED', 'ORDERS_CREATE'] as $topic) {
-            $this->assertSame(['skipped' => 'created before the go-live of a legacy shop'], $this->import($order, $topic)['result'] ?? null,
+            $this->assertSame(['skipped' => 'created before the go-live'], $this->import($order, $topic)['result'] ?? null,
                 "$topic: the legacy intake may have it; an update after the cut-over must not import it again");
         }
         $this->sql("UPDATE shopify_shops SET go_live_at = NULL");
-        $this->assertSame('created before the go-live of a legacy shop', $this->import($order, 'ORDERS_UPDATED')['result']['skipped'] ?? null, 'no go-live: no telling');
+        $this->assertSame('created before the go-live', $this->import($order, 'ORDERS_UPDATED')['result']['skipped'] ?? null, 'a legacy shop without a go-live: no telling');
         $this->assertSame(0, $this->outcome($order)['orders']);
 
         $this->sql("UPDATE shopify_shops SET go_live_at = now() - interval '1 day'");
@@ -364,14 +378,39 @@ final class OrderImportSyncTest extends TestCase
         $order = $this->order([self::line('A', 1, '125.00')]);
 
         $this->assertSame(['order.payment'], $this->import($this->authorized($order, '100.00'), 'ORDERS_CREATE')['result']['refused'] ?? null);
+        $this->assertNull($this->outcome($order)['link'], 'not final: no refused link');
         $listed = $this->sql('SELECT kind, severity, message FROM shopify_errors WHERE resolved_at IS NULL');
         $this->assertSame([['order.payment', 'error', "order {$order['name']} is paid 100.00 of 164.00"]], array_map('array_values', $listed));
         $this->assertSame(0, $this->outcome($order)['orders']);
 
-        $this->assertSame('invoiced', $this->import($this->authorized($order, $order['total']), 'ORDERS_UPDATED')['result']['state'] ?? null);
+        $this->assertSame('invoiced', $this->import($this->authorized($order, $order['total']), 'ORDERS_UPDATED')['result']['state'] ?? null,
+            'a payment refusal is not final: the update that brings the full authorization imports it');
         $this->assertSame([], $this->sql('SELECT kind FROM shopify_errors WHERE resolved_at IS NULL'), 'the payment error is resolved by the import');
         $this->assertSame(substr($order['transactions'][0]['gid'], strlen('gid://shopify/OrderTransaction/')),
             (string)$this->sql('SELECT betalings_id FROM ordrer WHERE kundeordnr = $1', [$order['name']])[0]['betalings_id']);
+        $this->assertSame([1, 4], [$this->outcome($order)['orders'], $this->outcome($order)['status']]);
+    }
+
+    public function testARefusedOrderIsNotImportedByALaterUpdateOrCaptureOnlyByADeliberateReplay(): void
+    {
+        $order = $this->order([self::line('NY', 2, '250.00')]);
+        $order = $this->authorized($order, $order['total']);
+        $this->assertSame(['refused' => ['order.sku']], $this->import($order, 'ORDERS_CREATE')['result'] ?? null);
+        $this->assertSame([0, 'refused'], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'no order; the refusal is kept on the link');
+        $ny = $this->item('NY');
+        $this->stock($ny, 1, 10); // the cause is fixed; staff may have entered the order by hand meanwhile
+
+        $later = ['skipped' => "the order's link is in state refused without an order"];
+        $this->assertSame($later, $this->import($order, 'ORDERS_UPDATED')['result'] ?? null, 'a tag: orders/updated');
+        foreach (['ORDERS_UPDATED', 'ORDERS_PAID'] as $topic) {
+            $this->assertSame($later, $this->import(self::captured($order), $topic)['result'] ?? null, "the capture at fulfilment: $topic");
+        }
+        $o = $this->outcome($order);
+        $this->assertSame([0, 'refused', 10.0], [$o['orders'], $o['link'], (float)$this->sql('SELECT beholdning FROM lagerstatus WHERE vare_id = $1', [$ny])[0]['beholdning']],
+            'nothing created, posted or drawn');
+
+        $this->clearRefusal($order);
+        $this->assertSame('invoiced', $this->import(self::captured($order), 'ORDERS_PAID')['result']['state'] ?? null, 'a deliberate replay imports it');
         $this->assertSame([1, 4], [$this->outcome($order)['orders'], $this->outcome($order)['status']]);
     }
 
@@ -381,7 +420,7 @@ final class OrderImportSyncTest extends TestCase
         $this->stock($a, 1, 10);
         $run = ShopifyEnv::waitChild(ShopifyEnv::startChild('run_authorized.php', [self::$db, 'SD743A', '1']));
         $this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
-        ['phases' => $p, 'orders' => [$first, $second]] = $run['result'];
+        ['phases' => $p, 'orders' => [$first, $second, $third]] = $run['result'];
         $rows = fn(array $phase, string $part): array => array_map('array_values', $phase[$part]);
 
         $authorized = $p['authorized'];
@@ -407,6 +446,20 @@ final class OrderImportSyncTest extends TestCase
         $this->assertSame($p['second_authorized']['orders'], $voided['orders'], 'nothing is posted or re-posted on the void');
         $this->assertSame([['order.authorization', $second, 'error', '1']], $rows($voided, 'errors'), 'a person makes the credit note (lav kreditnota)');
         $this->assertSame(6.0, (float)$voided['stock']);
+
+        // refused at its intake, the item restored, then a tag and the capture: no order until a replay of the refused event
+        $refusal = fn(array $phase): array => array_values(array_filter($rows($phase, 'errors'), fn(array $e): bool => $e[1] === $third));
+        $this->assertSame([['order.sku', $third, 'error', '1']], $refusal($p['third_refused']), json_encode($p['third_refused']));
+        $this->assertSame(['orders/updated'], $p['third_tagged']['day']['topics']);
+        $this->assertSame(['orders/updated', 'orders/paid'], $p['third_captured']['day']['topics']);
+        $this->assertSame([$third, 'refused'], array_values($p['third_captured']['links'][2]), 'the refusal is kept on the link');
+        foreach (['third_refused', 'third_tagged', 'third_captured'] as $phase) {
+            $this->assertSame($voided['orders'], $p[$phase]['orders'], "$phase: a refused order is not imported by a later event: " . json_encode($p[$phase]['day']['jobs']));
+            $this->assertSame(6.0, (float)$p[$phase]['stock'], "$phase: nothing drawn");
+        }
+        $this->assertSame(['#1003', '4'], [$p['third_replayed']['orders'][2]['kundeordnr'] ?? null, (string)($p['third_replayed']['orders'][2]['status'] ?? '')],
+            'a deliberate replay imports it: ' . json_encode($p['third_replayed']['day']['jobs']));
+        $this->assertSame(4.0, (float)$p['third_replayed']['stock']);
     }
 
     public function testARunKilledAtEveryStageIsResumedToOneOrderAndOneInvoice(): void
@@ -496,7 +549,7 @@ final class OrderImportSyncTest extends TestCase
         $this->stock($a, 1, 10);
         $order = $this->order([self::line('A', 1, '125.00')], ['customer_gid' => null]);
         $this->assertSame(['refused' => ['order.customer']], $this->import($order)['result'] ?? null);
-        $this->assertSame([0, null], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'nothing is written');
+        $this->assertSame([0, 'refused'], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'nothing is written but the refusal');
     }
 
     public function testAPostingThatDoesNotReachStatus4IsRefused(): void
@@ -636,10 +689,11 @@ final class OrderImportSyncTest extends TestCase
         $order = $this->order([self::line('NY', 1, '125.00')]);
         $this->assertSame(['refused' => ['order.sku']], $this->import($order)['result'] ?? null);
         $o = $this->outcome($order);
-        $this->assertSame([0, null], [$o['orders'], $o['link']], 'no order, no link');
+        $this->assertSame([0, 'refused'], [$o['orders'], $o['link']], 'no order; the refusal is kept on the link');
         $this->assertSame(1, (int)$this->sql("SELECT count(*) AS n FROM shopify_errors WHERE kind = 'order.sku' AND resolved_at IS NULL")[0]['n']);
 
         $this->stock($this->item('NY'), 1, 1);
+        $this->clearRefusal($order);
         $this->assertSame('invoiced', $this->import($order)['result']['state'] ?? null);
         $this->assertSame([1, 4], [$this->outcome($order)['orders'], $this->outcome($order)['status']]);
         $this->assertSame(0, (int)$this->sql("SELECT count(*) AS n FROM shopify_errors WHERE severity = 'error' AND resolved_at IS NULL")[0]['n'], 'the K25 error is resolved');

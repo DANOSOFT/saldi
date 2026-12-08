@@ -22,6 +22,7 @@
 // 20261204 CL/LH SD-866: the panel shows a web order's payment method, transaction id and customer note (K21).
 // 20261204 CL/LH SD-744: the EasyRoutes date is read from Tildelt dato; Delivery Date is the wished date and is not stored as it.
 // 20261124 CL/LH HML: an order imported on its authorization: the capture posts nothing, a void or an expiry asks for the credit note once.
+// 20261208 CL/LH HML review: a cancellation of an order the import refused records it as cancelled, as for an order without a link.
 
 use PHPUnit\Framework\TestCase;
 
@@ -409,6 +410,18 @@ final class StatusInSyncTest extends TestCase
         $run = $this->pass();
         $this->assertSame([1, 0], [$run['done'], $run['yielded']], 'a replay of the recorded cancellation is done at once');
         $this->assertSame(['1'], array_column($this->errors(), 'occurrences'));
+    }
+
+    public function testACancellationOfAnOrderTheImportRefusedRecordsItAsCancelled(): void
+    {
+        $this->sql("INSERT INTO shopify_order_links (shop_id, order_gid, order_name, direction, state) SELECT id, $1, '#1042', 'web', 'refused' FROM shopify_shops WHERE shop_key = 'hml'", [self::ORDER_GID]);
+        $this->deliver('ORDERS_CANCELLED', self::body('orders_cancelled.json'));
+        $run = $this->pass();
+
+        $this->assertSame([1, 0], [$run['done'], $run['yielded']], 'not waited for: a refused import is never resumed');
+        $this->assertSame([['cancelled', null, 't']], array_map('array_values', $this->sql('SELECT state, ordre_id, cancelled_at IS NOT NULL FROM shopify_order_links')),
+            'a deliberate replay deletes only a refused link, so the cancelled order is never imported');
+        $this->assertSame([['status.cancelled', 'info']], array_map(fn(array $e): array => [$e['kind'], $e['severity']], $this->errors()));
     }
 
     public function testARefundIsStoredForWp14AndAMatchedOneIsNeverRewritten(): void
