@@ -242,6 +242,7 @@
 //                 poolBackgroundRefresh is set only while a background list fetch runs, not while new arrivals are read.
 // 20261208 CL/MMR SST-930 (Codex) poolFolderSyncAdded() reads its list with if_array().
 //                 Its unread lookup catches the mysqli_sql_exception of a failed query and answers null (addedFailed), as the insert does.
+//                 The rows it reads and the unread names are looked up with ifset(), and the insert's error text without ??.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -1006,7 +1007,7 @@ function poolFolderSyncInsert($qtxt) {
 		$link = db_query_connection(false);
 		db_log_append($log, [
 			"-- " . $brugernavn . " " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
-			"-- Fejl!! " . $qtxt . " | " . ($exceptionText ?? ($mysql ? mysqli_error($link) : pg_last_error($link))) . ";\n",
+			"-- Fejl!! " . $qtxt . " | " . ($exceptionText !== null ? $exceptionText : ($mysql ? mysqli_error($link) : pg_last_error($link))) . ";\n",
 		]);
 		return null;
 	}
@@ -1057,12 +1058,12 @@ function poolFolderSyncAdded() {
 		return null;
 	}
 	while ($row = db_fetch_array($result)) {
-		if (empty($row['captured']) && trim((string)$row['amount']) === '' && !poolMetadataIsManual($row)) {
-			$unread[$row['filename']] = true;
+		if (empty(ifset($row, 'captured')) && trim((string)ifset($row, 'amount', '')) === '' && !poolMetadataIsManual($row)) {
+			$unread[(string)ifset($row, 'filename', '')] = true;
 		}
 	}
 	return array_values(array_filter($names, function ($name) use ($unread) {
-		return isset($unread[$name]);
+		return ifset($unread, $name, false);
 	}));
 }
 

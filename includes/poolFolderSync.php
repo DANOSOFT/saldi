@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/poolFolderSync.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/poolFolderSync.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,6 +32,7 @@
 // 20261118 CL/MMR SST-930 The answer also lists the documents the sync gave a row ("added"), so the page can read a bilag that came by mail.
 // 20261130 CL/MMR SST-930 (CodeRabbit) The "added" list is looked up before the output buffer is closed, so a failed query's error box can't spoil the JSON.
 //                 A failed lookup answers addedFailed: true with an empty list and the sync's "changed".
+// 20261208 CL/MMR SST-930 (Codex) A failed arrival lookup (null) is answered as an empty list without ??.
 
 ob_start(); // nothing from the includes may end up in the JSON answer
 
@@ -70,7 +71,7 @@ $changed = poolFolderSync($docFolder, $db);
 // SST-930 (CodeRabbit): looked up while the output is still buffered, so an error box from a failed query can't end up before the JSON.
 // A failed lookup is answered as addedFailed, not as an empty list; "changed" is answered either way.
 $added = poolFolderSyncAdded();
-$answerData = array('changed' => $changed, 'added' => $added ?? array());
+$answerData = array('changed' => $changed, 'added' => $added === null ? array() : $added);
 if ($added === null) $answerData['addedFailed'] = true;
 
 while (ob_get_level()) ob_end_clean();

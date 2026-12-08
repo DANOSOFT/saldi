@@ -87,7 +87,7 @@ function poolListData(array $q) {
         $account = $row['account'] ?: '';
         $amount = $row['amount'] ?? '';
         $modDate = $row['file_date'] ?: '';
-        $invoiceNumber = ifset($row, 'invoice_number') ?? ''; // SST-930 (CodeRabbit): a fakturanr. "0" is shown, not blanked; ifset() keeps a stored NULL, so ?? blanks it
+        $invoiceNumber = (string)ifset($row, 'invoice_number', ''); // SST-930 (CodeRabbit): a fakturanr. "0" is shown, not blanked; a stored NULL is blank
         $description = $row['description'] ?: '';
         $currency = $row['currency'] ?: '';
 
