@@ -382,8 +382,11 @@ include(__DIR__ . '/../includes/online.php');
 if (!is_array($_GET)) {
 	$getKontoId = null;
 	$getFokus = null;
-} elseif (is_scalar(ifset($_GET, 'konto_id'))) {
-	$getKontoId = (string) $_GET['konto_id'];
+} else {
+	$requestKontoId = ifset($_GET, 'konto_id');
+	if (is_scalar($requestKontoId)) {
+		$getKontoId = (string) $requestKontoId;
+	}
 }
 
 # SST-967 the gate admitted this page through a case ($sag_workflow_case_id), so every order this page loads

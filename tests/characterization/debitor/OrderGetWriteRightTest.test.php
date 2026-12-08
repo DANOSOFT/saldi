@@ -269,7 +269,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertSame(array(), Rec::$queries, 'no lookup for a dropped request');
             $src = self::source(self::ORDRE);
             $online = strpos($src, "include(__DIR__ . '/../includes/online.php');\n");
-            $drop = strpos($src, "if (!is_array(\$_GET)) {\n\t\$getKontoId = null;\n\t\$getFokus = null;\n} elseif (is_scalar(ifset(\$_GET, 'konto_id'))) {\n\t\$getKontoId = (string) \$_GET['konto_id'];\n}\n");
+            $drop = strpos($src, "if (!is_array(\$_GET)) {\n\t\$getKontoId = null;\n\t\$getFokus = null;\n} else {\n\t\$requestKontoId = ifset(\$_GET, 'konto_id');\n\tif (is_scalar(\$requestKontoId)) {\n\t\t\$getKontoId = (string) \$requestKontoId;\n\t}\n}\n");
             $block = strpos($src, "if (!strstr((string) \$getFokus, 'lev_') && is_numeric(\$getKontoId)) {");
             self::assertNotFalse($online);
             self::assertNotFalse($drop, 'the page no longer drops the customer link values after online.php');
