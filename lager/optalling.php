@@ -55,6 +55,7 @@
 // 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
 // 20261203 CL/MMR SST-1068 The red X, the list of uncounted items (and its item link) and the final posting now only touch the selected warehouse, so counts on other warehouses are no longer deleted, hidden or marked as posted.
 // 20261208 CL/MMR SST-1068 The recount check (gentael) only compares counts on the selected warehouse, so a count of the same item on another warehouse no longer asks for a recount, and it shows every changed item (it skipped the last one in its list).
+// 20261208 CL/MMR SST-1068 The escaped item number in the count form, the red X links and the uncounted-list link use the page charset, so an item number with æøå is no longer emptied on a LATIN9 regnskab.
 
 @session_start();
 $s_id = session_id();
@@ -372,7 +373,7 @@ if ($varenr) {
 	}
 	print "<tr><td>$r[varenr]</td><td><!-- $lager --></td><td>$r[beskrivelse]<input type=\"hidden\" name=\"dato\" value=\"$dato\"></td>
 	<td align=\"left\">$tmp</td><td align=\"right\"><input style=\"width:75px;text-align:right;\" type=\"text\" name=\"optalt\">\n";
-	print "<input type=\"hidden\" name=\"varenr\" value=\"" . htmlspecialchars((string)$r['varenr'], ENT_QUOTES) . "\">\n"; # 20261203 an item number may contain quotes
+	print "<input type=\"hidden\" name=\"varenr\" value=\"" . htmlspecialchars((string)$r['varenr'], ENT_QUOTES, $charset) . "\">\n"; # 20261203 an item number may contain quotes
 	print "<input type=\"hidden\" name=\"lager\" value=\"" . (int)$lager . "\">\n";
 	print "<input type=\"hidden\" name=\"vare_id\" value=\"" . (int)$r['id'] . "\">\n";
 	print "<input type=\"hidden\" name='tidspkt' value='" . date('YmdHis') . "'>\n";
@@ -451,6 +452,7 @@ function vis_optalling($lager, $vnr, $gentael)
 	global $regnaar;
 	global $dato;
 	global $sprog_id;
+	global $charset; # 20261208 htmlspecialchars() needs the page charset, or an item number with æøå comes back empty on a LATIN9 regnskab
 
 
 	$behold = $kpris = $lagervalue = $opt = $vareantal = 0;
@@ -532,7 +534,7 @@ function vis_optalling($lager, $vnr, $gentael)
 					print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\"><br></td><td align=\"right\"><br></td><td align=\"right\"><br></td><td colspan=\"4\"><br></td><tr>\n";
 					print "<tr bgcolor=\"$baggrund\"><td>" . $variant_stregkode[$x] . "</td><td><br></td><td>" . $lager . "</td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x]) . "</td><tr>\n";
 				} else {
-					print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x], 2) . "</td><td colspan=\"4\" align=\"right\" title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a style=\"text-decoration:none\" href=\"" . htmlspecialchars('optalling.php?' . http_build_query(array('vare_id' => (int)$vare_id[$x], 'varenr' => $varenr[$x], 'slet' => 'y', 'lager' => (int)$lager, 'gentael' => $gentael)), ENT_QUOTES) . "\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
+					print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x], 2) . "</td><td colspan=\"4\" align=\"right\" title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a style=\"text-decoration:none\" href=\"" . htmlspecialchars('optalling.php?' . http_build_query(array('vare_id' => (int)$vare_id[$x], 'varenr' => $varenr[$x], 'slet' => 'y', 'lager' => (int)$lager, 'gentael' => $gentael)), ENT_QUOTES, $charset) . "\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
 				}
 				$kpris = $kostpris[$x];
 				$behold = $beholdning[$x];
@@ -559,7 +561,7 @@ function vis_optalling($lager, $vnr, $gentael)
 			$minut = substr($tidspkt[$x], 10, 2);
 			$kostsum = $kostpris[$x] * $optalt[$x];
 			$lagervalue += $kostsum;
-			print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\"><b>" . dkdecimal($beholdning[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($optalt[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostpris[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><td title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a  style=\"text-decoration:none\" href=\"" . htmlspecialchars('optalling.php?' . http_build_query(array('vare_id' => (int)$vare_id[$x], 'varenr' => $varenr[$x], 'slet' => 'y', 'lager' => (int)$lager)), ENT_QUOTES) . "\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
+			print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\"><b>" . dkdecimal($beholdning[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($optalt[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostpris[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><td title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a  style=\"text-decoration:none\" href=\"" . htmlspecialchars('optalling.php?' . http_build_query(array('vare_id' => (int)$vare_id[$x], 'varenr' => $varenr[$x], 'slet' => 'y', 'lager' => (int)$lager)), ENT_QUOTES, $charset) . "\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
 		}
 		#		if (!$vnr) print "<tr><td colspan=\"8\"><hr></td></tr>";
 	}
@@ -607,6 +609,7 @@ function vis_ej_optalt($lager)
 	global $bgcolor2;
 	global $dato; # 20140625
 	global $sprog_id;
+	global $charset; # 20261208 htmlspecialchars() needs the page charset, or an item number with æøå comes back empty on a LATIN9 regnskab
 
 	$date = usdate($dato); # 20140625
 
@@ -641,7 +644,7 @@ function vis_ej_optalt($lager)
 				$kostsum = $beholdning * $r['kostpris'];
 				$lagervalue += $kostsum;
 				($baggrund == $bgcolor) ? $baggrund = $bgcolor2 : $baggrund = $bgcolor;
-				print "<tr bgcolor=\"$baggrund\"><td title=\"Klik her for at opt&aelig;lle denne vare.\"><b><a href=\"" . htmlspecialchars('optalling.php?' . http_build_query(array('varenr' => $r['varenr'], 'dato' => $dato, 'lager' => (int)$lager)), ENT_QUOTES) . "\">$r[varenr]</a></b></td><td><b>$r[beskrivelse]</b></td><td align=\"right\"><b>" . dkdecimal($beholdning, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($r['kostpris'], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
+				print "<tr bgcolor=\"$baggrund\"><td title=\"Klik her for at opt&aelig;lle denne vare.\"><b><a href=\"" . htmlspecialchars('optalling.php?' . http_build_query(array('varenr' => $r['varenr'], 'dato' => $dato, 'lager' => (int)$lager)), ENT_QUOTES, $charset) . "\">$r[varenr]</a></b></td><td><b>$r[beskrivelse]</b></td><td align=\"right\"><b>" . dkdecimal($beholdning, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($r['kostpris'], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
 			}
 		}
 	} else { #20140625
