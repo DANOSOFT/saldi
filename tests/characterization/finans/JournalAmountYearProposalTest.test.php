@@ -62,7 +62,11 @@ final class JournalAmountYearProposalTest extends TestCase
         }
     }
 
-    /** Two finance accounts without a VAT code, so the page adds no VAT code to the posted line. */
+    /**
+     * Two finance accounts without a VAT code, so the page adds no VAT code to the posted line.
+     *
+     * @return array{0: int, 1: int} The account number used as debit, then the one used as credit.
+     */
     private function plainAccounts(): array
     {
         $rows = CharacterizationEnv::rows(
