@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/std_func.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/std_func.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -125,7 +125,10 @@
 // 20261104 LOE SST-940 Include datotidTilTekst() for the datotid columns the Dagbog and the check sheets format.
 // 20261105 CL/MMR SD-807 tekstboks(), bokshjoerne() and infoboks() show the close button and tooltips in the user's language.
 //                 The texts are escaped in the page charset (findtekst() + $charset), so æøå also show correctly on a non-UTF8 database.
+// 20261109 CL/SZ SST-966 Added boks_charset() for tekstboks(), bokshjoerne() and infoboks().
+//                If $charset is not set it follows $db_encode, so a text with æøå on a LATIN9 install no longer comes back empty from htmlspecialchars().
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 ftptest() runs ncftp through ncftpRun() (no shell).
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
@@ -1154,6 +1157,28 @@ if (!function_exists('str2up')) {
 	}
 }
 
+if (!function_exists('boks_charset')) {
+	/**
+	 * Returns the charset tekstboks(), bokshjoerne() and infoboks() escape their texts in.
+	 *
+	 * Without a charset htmlspecialchars() assumes UTF-8 and returns an empty string for an
+	 * ISO-8859-1 text with æøå. includes/settings.php normally sets $charset; when it has not run,
+	 * the same choice is made from $db_encode, which is also how findtekst() picks its encoding.
+	 *
+	 * @return string The value of $charset, or else 'UTF-8' or 'ISO-8859-1' from $db_encode.
+	 */
+	function boks_charset()
+	{
+		global $charset;
+		global $db_encode;
+
+		if ($charset) {
+			return $charset;
+		}
+		return ($db_encode == 'UTF8') ? 'UTF-8' : 'ISO-8859-1';
+	}
+}
+
 # Tekstvinduer i CSS i stedet for JavaScript Alert - 20141031 - 20141121 - 20141212
 # boksflytbar=span giver kun div, boksflytbar=td giver en tabel i en div boksflybar=0 giver ingen mulighed for at flytte. 
 if (!function_exists('tekstboks')) {
@@ -1173,7 +1198,6 @@ if (!function_exists('tekstboks')) {
 	function tekstboks($bokstekst, $bokstype = 'advarsel', $boksid = 'boks1', $boksflytbar = 'span', $boksplacering = 'mm')
 	{
 		global $sprog_id;
-		global $charset;
 
 		$boksindhold = "\n<!-- Tekstboks " . $boksid . " - start -->\n";
 
@@ -1243,7 +1267,7 @@ if (!function_exists('tekstboks')) {
 		$boksindhold .= "<p style='font-size: 12pt; text-align:center'>\n";
 		$boksindhold .= "<button type='button' style='width:100px; height:30px'";
 		$boksindhold .= " onClick=\"document.getElementById('" . $boksid . "').style.display = 'none';\">";
-		$boksindhold .= htmlspecialchars(findtekst('2172|Luk', $sprog_id), ENT_QUOTES, $charset) . "</button>\n";
+		$boksindhold .= htmlspecialchars(findtekst('2172|Luk', $sprog_id), ENT_QUOTES, boks_charset()) . "</button>\n";
 		if ($boksflytbar === 'span') {
 			$boksindhold .= "<br />";
 			$boksindhold .= bokshjoerne($boksid, 'tv', 'span');
@@ -1301,7 +1325,6 @@ if (!function_exists('bokshjoerne')) {
 		 * @note The `onClick` event changes the position of the box with the specified ID to the selected corner when clicked.
 		 */
 		global $sprog_id;
-		global $charset;
 
 		if (!$visning) {
 			return "";
@@ -1329,7 +1352,7 @@ if (!function_exists('bokshjoerne')) {
 			$popopbesked = findtekst('8444|Ned til højre', $sprog_id);
 		}
 
-		$bokshjoerne = "<" . $visning . " title='" . htmlspecialchars($popopbesked, ENT_QUOTES, $charset) . "'";
+		$bokshjoerne = "<" . $visning . " title='" . htmlspecialchars($popopbesked, ENT_QUOTES, boks_charset()) . "'";
 		$bokshjoerne .= " onClick=\"document.getElementById('" . $boksid . "').style.top = '" . $vertikal_kant . "';";
 		$bokshjoerne .= " document.getElementById('" . $boksid . "').style.left = '" . $horisontal_kant . "'; \">";
 		$bokshjoerne .= $tv_tegn . "</" . $visning . ">\n";
@@ -1428,7 +1451,6 @@ if (!function_exists('infoboks')) {
 		 *                  The symbol's tooltip is in the user's language ($sprog_id, set by includes/online.php).
 		 */
 		global $sprog_id;
-		global $charset;
 
 		$infoboks = "";
 		$infoboks .= tekstboks($infotekst, $infotype, $boksid);
@@ -1437,7 +1459,7 @@ if (!function_exists('infoboks')) {
 		}
 
 		$hjaelpTitel = findtekst('8445|Hjælpetekst til siden', $sprog_id);
-		$infoboks .= "<" . $visning . " title='" . htmlspecialchars($hjaelpTitel, ENT_QUOTES, $charset) . "'";
+		$infoboks .= "<" . $visning . " title='" . htmlspecialchars($hjaelpTitel, ENT_QUOTES, boks_charset()) . "'";
 		$infoboks .= " onClick=\"document.getElementById('" . $boksid . "').style.display = 'block'; \">";
 		$infoboks .= $infosymbol . "</" . $visning . ">\n";
 		return $infoboks;
@@ -1608,7 +1630,7 @@ if (!function_exists('ftptest')) {
 		 *
 		 * This function performs a basic test of an FTP connection by:
 		 * 1. Creating a temporary test file on the server.
-		 * 2. Uploading the test file to the FTP server using the `ncftp` command-line tool.
+		 * 2. Uploading the test file to the FTP server with ncftp (ncftpRun(), no shell).
 		 * 3. Attempting to download the test file back from the FTP server.
 		 * If the file is successfully downloaded, it confirms that the FTP connection works.
 		 * If there is an issue with the connection, it will alert with an error message.
@@ -1621,26 +1643,18 @@ if (!function_exists('ftptest')) {
 		 */
 
 		global $db;
-		global $exec_path;
+		require_once(__DIR__ . '/ncftpFunc.php');
 		$fp = fopen("../temp/$db/test.txt", "w");
 		fwrite($fp, "Hej der\n");
 		fclose($fp);
-		$fp = fopen("../temp/$db/ftpscript1", "w");
-		fwrite($fp, "set confirm-close no\nput test.txt\nbye\n");
-		fclose($fp);
-		$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://" . $bruger . ":" . $kode . "@" . $server . " < ftpscript1 > ftp1.log ";
-		system($kommando);
+		ncftpRun($server, $bruger, $kode, array('set confirm-close no', 'put test.txt', 'bye'), "../temp/$db", 'ftp1.log');
 		unlink("../temp/$db/test.txt");
-		$fp = fopen("../temp/$db/ftpscript2", "w");
-		fwrite($fp, "set confirm-close no\nget test.txt\nbye\n");
-		fclose($fp);
-		$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://" . $bruger . ":" . $kode . "@" . $server . " < ftpscript2 > ftp2.log ";
-		system($kommando);
+		ncftpRun($server, $bruger, $kode, array('set confirm-close no', 'get test.txt', 'bye'), "../temp/$db", 'ftp2.log');
 		(file_exists("../temp/$db/test.txt")) ? $txt = "FTP tjek OK" : $txt = "Fejl i FTP oplysninger";
 		print "<BODY onLoad=\"JavaScript:alert('$txt')\">";
-		unlink("../temp/$db/test.txt");
-		unlink("../temp/$db/ftpscript1");
-		unlink("../temp/$db/ftpscript2");
+		if (file_exists("../temp/$db/test.txt")) {
+			unlink("../temp/$db/test.txt");
+		}
 	}
 }
 if (!function_exists('valutaopslag')) {
