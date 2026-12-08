@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-11-17 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-03 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,7 @@
 // 20261112 CL/MMR SST-1014 An item with variants is refused however it is opened (form, link, padded number or barcode) through countItemLookup() in optallingIncludes/countItem.php, because recounting it removed the other variants' lagerstatus rows.
 // 20261113 CL/MMR SST-1014 The refusal message is encoded with jsString(), so an item number with an apostrophe no longer breaks the dialog.
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
+// 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
 
 @session_start();
 $s_id = session_id();
@@ -1030,7 +1031,7 @@ function opdat_behold($reg_vare_id)
 	}
 	$x = 0;
 	$lager[0] = '1';
-	$qtxt = "select kodenr from grupper where art = 'LG' order by kodenr";
+	$qtxt = "select distinct kodenr from grupper where art = 'LG' order by kodenr"; # 20261203 one entry per warehouse, not per fiscal-year copy
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$lager[$x] = $r['kodenr'];
@@ -1050,8 +1051,9 @@ function opdat_behold($reg_vare_id)
 	$tmp = 0;
 	$q = db_select("select * from variant_varer order by vare_id,id", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		if ($tmp != $r['vare_id'])
+		if ($tmp != $r['vare_id']) {
 			$v = 0;
+		}
 		for ($x = 0; $x < count($vare_id); $x++) {
 			if ($r['vare_id'] == $vare_id[$x]) {
 				$tmp = $r['vare_id'];
@@ -1064,13 +1066,13 @@ function opdat_behold($reg_vare_id)
 	$qtxt = "select * from lagerstatus order by vare_id,variant_id,lager,id";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		$l = 0;
+		// 20261203 key each row by its warehouse (0 and 1 both count as warehouse 1); the first row per warehouse is the one updated
+		$lk = ((int)$r['lager'] <= 1) ? 1 : (int)$r['lager'];
 		for ($x = 0; $x < count($vare_id); $x++) {
 			for ($v = 0; $v < count($variant_id[$x]); $v++) {
-				if ($r['vare_id'] == $vare_id[$x] && $r['variant_id'] == $variant_id[$x][$v]) {
-					$ls_id[$x][$v][$l] = $r['id'];
-					$ls_beholdning[$x][$v][$l] = $r['beholdning'];
-					$l++;
+				if ($r['vare_id'] == $vare_id[$x] && $r['variant_id'] == $variant_id[$x][$v] && !isset($ls_id[$x][$v][$lk])) {
+					$ls_id[$x][$v][$lk] = $r['id'];
+					$ls_beholdning[$x][$v][$lk] = $r['beholdning'];
 				}
 			}
 		}
@@ -1080,85 +1082,88 @@ function opdat_behold($reg_vare_id)
 		if (in_array($gruppe[$x], $v_grp)) { #if tilføjet 20170915
 			if (count($variant_id[$x])) {
 				# -> 20180703
-				$qtxt = "delete from lagerstatus where vare_id='$vare_id[$x]' and variant_id=0";
+				$qtxt = "delete from lagerstatus where vare_id='" . (int)$vare_id[$x] . "' and variant_id=0";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-				$qtxt = "delete from batch_kob where vare_id='$vare_id[$x]' and variant_id=0";
+				$qtxt = "delete from batch_kob where vare_id='" . (int)$vare_id[$x] . "' and variant_id=0";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-				$qtxt = "delete from batch_salg where vare_id='$vare_id[$x]' and variant_id=0";
+				$qtxt = "delete from batch_salg where vare_id='" . (int)$vare_id[$x] . "' and variant_id=0";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 				# <- 20180703
 				for ($v = 0; $v < count($variant_id[$x]); $v++) {
 					$ny_variant_beholdning = 0;
 					for ($l = 0; $l < count($lager); $l++) {
 						$ny_lager_beholdning = 0;
-						$qtxt = "select sum(antal) as ny_beholdning from batch_kob where vare_id='$vare_id[$x]' and variant_id='" . $variant_id[$x][$v] . "'";
-						if ($lager[$l] <= 1)
+						$lagerNr = (int)$lager[$l]; # 20261203 grupper.kodenr may be text
+						$qtxt = "select sum(antal) as ny_beholdning from batch_kob where vare_id='" . (int)$vare_id[$x] . "' and variant_id='" . (int)$variant_id[$x][$v] . "'";
+						if ($lagerNr <= 1) {
 							$qtxt .= "and lager<='1'";
-						else
-							$qtxt .= "and lager='" . $lager[$l] . "'";
+						} else {
+							$qtxt .= "and lager='" . $lagerNr . "'";
+						}
 						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						$ny_beholdning += $r['ny_beholdning'] * 1;
 						$ny_variant_beholdning += $r['ny_beholdning'] * 1;
 						$ny_lager_beholdning += $r['ny_beholdning'] * 1;
-						$qtxt = "select sum(antal) as ny_beholdning from batch_salg where vare_id='$vare_id[$x]' and variant_id='" . $variant_id[$x][$v] . "' and lager='" . $lager[$l] . "'";
+						$qtxt = "select sum(antal) as ny_beholdning from batch_salg where vare_id='" . (int)$vare_id[$x] . "' and variant_id='" . (int)$variant_id[$x][$v] . "' and lager='" . $lagerNr . "'";
 						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						$ny_beholdning -= $r['ny_beholdning'] * 1;
 						$ny_variant_beholdning -= $r['ny_beholdning'] * 1;
 						$ny_lager_beholdning -= $r['ny_beholdning'] * 1;
 
-						if ($ny_lager_beholdning != $ls_beholdning[$x][$v][$l]) {
-							if ($ls_id[$x][$v][$l]) {
-								$qtxt = "update lagerstatus set beholdning='$ny_lager_beholdning' where id='" . $ls_id[$x][$v][$l] . "'";
+						$lk = ($lagerNr <= 1) ? 1 : $lagerNr; # 20261203 the row for this warehouse
+						if (isset($ls_id[$x][$v][$lk]) ? $ny_lager_beholdning != $ls_beholdning[$x][$v][$lk] : $ny_lager_beholdning != 0) {
+							if (isset($ls_id[$x][$v][$lk])) {
+								$qtxt = "update lagerstatus set beholdning='" . (float)$ny_lager_beholdning . "' where id='" . (int)$ls_id[$x][$v][$lk] . "'";
 							} else {
-								$qtxt = "insert into lagerstatus (lager,vare_id,variant_id,beholdning) values ('$lager[$l]','$vare_id[$x]','" . $variant_id[$x][$v] . "','$ny_lager_beholdning')";
+								$qtxt = "insert into lagerstatus (lager,vare_id,variant_id,beholdning) values ('" . $lagerNr . "','" . (int)$vare_id[$x] . "','" . (int)$variant_id[$x][$v] . "','" . (float)$ny_lager_beholdning . "')";
 							}
 							db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						}
 					}
 					if ($ny_variant_beholdning != $variant_beholdning[$x][$v]) {
-						$qtxt = "update variant_varer set variant_beholdning='$ny_variant_beholdning' where id='" . $variant_id[$x][$v] . "'";
+						$qtxt = "update variant_varer set variant_beholdning='" . (float)$ny_variant_beholdning . "' where id='" . (int)$variant_id[$x][$v] . "'";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 						/*
-												if ($api_fil) {
-													$qtxt="select shop_variant from shop_varer where saldi_id='$vare_id[$x]' and saldi_variant='".$variant_id[$x][$v]."'";
-													if ($r=db_fetch_array($q=db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-														$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
-														$txt = "/usr/bin/curl ";
-						#								$txt = "/usr/bin/wget --spider --no-check-certificate --header='$header' ";
-														$txt.= "'$api_fil?update_stock=$r[shop_variant]&stock=".$ny_variant_beholdning ."'";
-														exec ("$txt > /dev/null 2>&1 &\n");
-													}
-												}
+						if ($api_fil) {
+							$qtxt="select shop_variant from shop_varer where saldi_id='$vare_id[$x]' and saldi_variant='".$variant_id[$x][$v]."'";
+							if ($r=db_fetch_array($q=db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+								$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
+								$txt = "/usr/bin/curl ";
+								#$txt = "/usr/bin/wget --spider --no-check-certificate --header='$header' ";
+								$txt.= "'$api_fil?update_stock=$r[shop_variant]&stock=".$ny_variant_beholdning ."'";
+								exec ("$txt > /dev/null 2>&1 &\n");
+							}
+						}
 						*/
 					}
 				}
 			} else {
-				$qtxt = "select sum(antal) as ny_beholdning from batch_kob where vare_id='$vare_id[$x]'";
+				$qtxt = "select sum(antal) as ny_beholdning from batch_kob where vare_id='" . (int)$vare_id[$x] . "'";
 				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				$ny_beholdning += $r['ny_beholdning'] * 1;
-				$qtxt = "select sum(antal) as ny_beholdning from batch_salg where vare_id='$vare_id[$x]'";
+				$qtxt = "select sum(antal) as ny_beholdning from batch_salg where vare_id='" . (int)$vare_id[$x] . "'";
 				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				$ny_beholdning -= $r['ny_beholdning'] * 1;
 			}
 		}
 		if ($ny_beholdning != $beholdning[$x]) {
-			$qtxt = "update varer set beholdning='$ny_beholdning' where id='$vare_id[$x]'";
+			$qtxt = "update varer set beholdning='" . (float)$ny_beholdning . "' where id='" . (int)$vare_id[$x] . "'";
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		}
 		/*
-				if ($api_fil) {
-					$qtxt="select shop_id from shop_varer where saldi_id='$vare_id[$x]'";
-					if ($r=db_fetch_array($q=db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-						$apilog=fopen("../temp/$db/rest_aip_log","a");
-						fwrite ($apilog, __file__." ".__line__." opdaterer vare_id:$vare_id[$x] ship_id:$r[shop_id] til $ny_beholdning stk\n")	;
-						fclose ($apilog);
-						$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
-						$txt = "/usr/bin/curl ";
-		#				$txt = "/usr/bin/wget --spider --no-check-certificate --header='$header' ";
-						$txt.= "'$api_fil?update_stock=$r[shop_id]&stock=".$ny_beholdning ."'";
-						exec ("$txt > /dev/null 2>&1\n");
-					}
-				}
+		if ($api_fil) {
+			$qtxt="select shop_id from shop_varer where saldi_id='$vare_id[$x]'";
+			if ($r=db_fetch_array($q=db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+				$apilog=fopen("../temp/$db/rest_aip_log","a");
+				fwrite ($apilog, __file__." ".__line__." opdaterer vare_id:$vare_id[$x] ship_id:$r[shop_id] til $ny_beholdning stk\n");
+				fclose ($apilog);
+				$header="User-Agent: Mozilla/5.0 Gecko/20100101 Firefox/23.0";
+				$txt = "/usr/bin/curl ";
+				#$txt = "/usr/bin/wget --spider --no-check-certificate --header='$header' ";
+				$txt.= "'$api_fil?update_stock=$r[shop_id]&stock=".$ny_beholdning ."'";
+				exec ("$txt > /dev/null 2>&1\n");
+			}
+		}
 		*/
 	}
 }
