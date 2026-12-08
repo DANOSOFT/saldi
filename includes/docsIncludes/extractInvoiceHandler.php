@@ -44,6 +44,7 @@
 //             with an apostrophe (audit_log.brugernavn stored '' where the name had a single '). Kept raw; only escaped at the query below.
 // 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1 (the automatic readings) 'extract' does not start on an archived document and answers archived: true.
 //                 A reading already under way when the document is archived finishes as before, so the document is complete if it is restored.
+// 20261208 CL/MMR SST-930 (Codex) activeOnly is read with ifset().
 //
 // Set JSON response header FIRST
 header('Content-Type: application/json');
@@ -183,7 +184,7 @@ function extractInvoiceMatchVendorUnsafe(array $identity) {
 $action = isset($_POST['action']) ? $_POST['action'] : '';
 $poolFile = isset($_POST['poolFile']) ? $_POST['poolFile'] : '';
 // SST-930: sent by the automatic readings ("Opdatér alle", documents that came by mail), not by the row's scan icon
-$activeOnly = ($_POST['activeOnly'] ?? '') === '1';
+$activeOnly = ifset($_POST, 'activeOnly', '') === '1';
 
 if (!is_string($poolFile) || $poolFile === '') {
 	echo json_encode(['success' => false, 'error' => 'Ingen fil angivet']);

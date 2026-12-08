@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/poolListData.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/docsIncludes/poolListData.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,7 @@
 // 20261029 CL/LH filesOnly with unscanned=1 lists only the files "Opdatér alle" still has to scan: never read by the extraction
 //                (no captured snapshot), no amount and not corrected by hand. It used to scan every file in the pool again.
 // 20261130 CL/MMR SST-930 (CodeRabbit) A fakturanr. "0" is listed as 0, not as blank: only a missing (NULL) number is blank.
+// 20261208 CL/MMR SST-930 (Codex) The fakturanr. is read with ifset(); a stored NULL is still blank.
 
 require_once __DIR__ . '/poolVendorMatcher.php';
 require_once __DIR__ . '/poolDuplicateMarker.php';
@@ -86,7 +87,7 @@ function poolListData(array $q) {
         $account = $row['account'] ?: '';
         $amount = $row['amount'] ?? '';
         $modDate = $row['file_date'] ?: '';
-        $invoiceNumber = $row['invoice_number'] ?? ''; // SST-930 (CodeRabbit): a fakturanr. "0" is shown, not blanked
+        $invoiceNumber = ifset($row, 'invoice_number') ?? ''; // SST-930 (CodeRabbit): a fakturanr. "0" is shown, not blanked; ifset() keeps a stored NULL, so ?? blanks it
         $description = $row['description'] ?: '';
         $currency = $row['currency'] ?: '';
 

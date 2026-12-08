@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-02 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -240,6 +240,7 @@
 // 20261202 CL/MMR SST-930 (review) poolFolderSyncInsert() runs the MySQL insert through db_select() too, so a failed insert returns null there and does not end the request.
 //                 The mysqli_sql_exception that PHP 8.1+ throws for a failed statement is caught there and returned as the same failure.
 //                 poolBackgroundRefresh is set only while a background list fetch runs, not while new arrivals are read.
+// 20261208 CL/MMR SST-930 (Codex) poolFolderSyncAdded() reads its list with if_array().
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -1033,7 +1034,7 @@ function poolFolderSyncNoteAdded($filename) {
  * @return string[]|null File names in the pool folder; null when the unread lookup failed (the documents stay for "Opdatér alle").
  */
 function poolFolderSyncAdded() {
-	$names = array_values(array_filter(array_map('strval', array_keys($GLOBALS['poolFolderSyncAdded'] ?? array())), function ($name) {
+	$names = array_values(array_filter(array_map('strval', array_keys(if_array($GLOBALS, 'poolFolderSyncAdded'))), function ($name) {
 		return preg_match('//u', $name) === 1;
 	}));
 	if (!$names) {
