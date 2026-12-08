@@ -55,6 +55,7 @@
 // 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
 // 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again; the check lists a changed variant under its item number, and the «Optalt ialt» line counts each variant's stock once and shows the unit cost price.
 // 20261208 CL/MMR SST-1069 The «Optalt ialt» line starts its totals when the item changes and counts every row in them, so a count of 0 (of the item or of one variant) no longer shows a zero or the previous item's unit price and value, or leaves that variant's stock out.
+// 20261208 CL/MMR SST-1069 A variant counted 0 is listed under its own barcode (it was shown as the item itself), so the recount warning names the variant whose stock changed.
 
 @session_start();
 $s_id = session_id();
@@ -562,7 +563,15 @@ function vis_optalling($lager, $vnr, $gentael)
 			$minut = substr($tidspkt[$x], 10, 2);
 			$kostsum = $kostpris[$x] * $optalt[$x];
 			$lagervalue += $kostsum;
-			print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\"><b>" . dkdecimal($beholdning[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($optalt[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostpris[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><td title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a  style=\"text-decoration:none\" href=\"optalling.php?vare_id=$vare_id[$x]&varenr=$varenr[$x]&slet=y&lager=$lager\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
+			if ($variant_stregkode[$x]) {
+				// 20261208 a variant counted 0 is shown under its own barcode, the same way as a counted variant
+				if ($vare_id[$x] != $vare_id[$x - 1]) {
+					print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\"><br></td><td align=\"right\"><br></td><td align=\"right\"><br></td><td colspan=\"4\"><br></td><tr>\n";
+				}
+				print "<tr bgcolor=\"$baggrund\"><td>" . $variant_stregkode[$x] . "</td><td><br></td><td>" . $lager . "</td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x]) . "</td><tr>\n";
+			} else {
+				print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\"><b>" . dkdecimal($beholdning[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($optalt[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostpris[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><td title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a  style=\"text-decoration:none\" href=\"optalling.php?vare_id=$vare_id[$x]&varenr=$varenr[$x]&slet=y&lager=$lager\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
+			}
 		}
 		#		if (!$vnr) print "<tr><td colspan=\"8\"><hr></td></tr>";
 	}
