@@ -54,7 +54,7 @@
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
 // 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
 // 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again; the check lists a changed variant under its item number, and the «Optalt ialt» line counts each variant's stock once and shows the unit cost price.
-// 20261208 CL/MMR SST-1069 The «Optalt ialt» line starts its totals when the item changes, so a count of 0 before a later count no longer shows a zero (or the previous item's) unit price and value.
+// 20261208 CL/MMR SST-1069 The «Optalt ialt» line starts its totals when the item changes and counts every row in them, so a count of 0 (of the item or of one variant) no longer shows a zero or the previous item's unit price and value, or leaves that variant's stock out.
 
 @session_start();
 $s_id = session_id();
@@ -522,6 +522,12 @@ function vis_optalling($lager, $vnr, $gentael)
 			$opt = 0;
 			$totalVariantSeen = array();
 		}
+		// 20261208 every row of the item counts in its totals, also a count of 0: the stock once per variant (the cost price is the item's unit price, not a sum of rows)
+		if (!isset($totalVariantSeen[$variant_id[$x]])) {
+			$totalVariantSeen[$variant_id[$x]] = 1;
+			$behold += $beholdning[$x];
+		}
+		$opt += $optalt[$x];
 		if ($optalt[$x]) {
 			#			while($optalt[$x]) {
 			$aar = substr($tidspkt[$x], 0, 4);
@@ -537,18 +543,8 @@ function vis_optalling($lager, $vnr, $gentael)
 				} else {
 					print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x], 2) . "</td><td colspan=\"4\" align=\"right\" title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a style=\"text-decoration:none\" href=\"optalling.php?vare_id=$vare_id[$x]&varenr=$varenr[$x]&slet=y&lager=$lager&gentael=$gentael\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
 				}
-				$kpris = $kostpris[$x];
-				$behold = $beholdning[$x];
-				$opt = $optalt[$x];
-				$totalVariantSeen = array($variant_id[$x] => 1); # 20261203
 			} else {
 				print "<tr bgcolor=\"$baggrund\"><td>" . $variant_stregkode[$x] . "</td><td><br></td><td>" . $lager . "<td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x]) . "</td><tr>\n";
-				// 20261203 the stock counts once per variant, and the cost price is the item's unit price, not a sum of rows
-				if (!isset($totalVariantSeen[$variant_id[$x]])) {
-					$totalVariantSeen[$variant_id[$x]] = 1;
-					$behold += $beholdning[$x];
-				}
-				$opt += $optalt[$x];
 			}
 			#				$y++;
 			#}
