@@ -10,6 +10,7 @@
 // Usage: php tools/ci/check-skips.php <phpunit --log-junit file>
 //
 // 20261119 CL/MMR SST-1017 Allow the Kassespor MySQL/MariaDB test to skip in CI, which has no MySQL server.
+// 20261203 CL/MMR MB-80 Allow the salesPostingSqlText() MySQL/MariaDB test to skip in CI too.
 //
 // Entries are Class::method for one test, or Class for a class skipped as a whole.
 $allowed = [
@@ -19,6 +20,8 @@ $allowed = [
 	'JournalDocumentsDeleteRegressionTest::testDocumentInAFolderThatCanNotBeWrittenKeepsItsRow',
 	// CI has no MySQL/MariaDB server; the test runs where SALDI_TEST_MYSQL_SOCKET points at one (SST-1017).
 	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
+	// Same: salesPostingSqlText()'s MySQL/MariaDB branch runs where SALDI_TEST_MYSQL_SOCKET points at a server (MB-80).
+	'salesPostingVat::testSqlTextOnMysqlKeepsTheBytesAndEscapesQuotes',
 ];
 
 $file = $argv[1] ?? '';

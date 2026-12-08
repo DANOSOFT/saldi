@@ -20,6 +20,12 @@
 // Scenarios (argv 1):
 //   invoice <ordre_id>  - run the sequence above on an existing order
 //   reinvoice <ordre_id>- call bogfor() again on an already-invoiced order
+//   preflight <ordre_id>- the posting difference forkontrolPosteringsdifference() predicts
+//                         for the order as it is now (MB-80; run it after 'invoice')
+//   direct <ordre_id>   - bogfor_nu($id,'webservice') with no caller transaction, as the REST send
+//                         method does (MB-80); $valutakurs is taken from the order
+//   pos-direct <ids>    - bogfor_nu(<ids>,'Dagsafslutning') with no caller transaction, as the day-end count
+//                         posts a POS till's sales (MB-80); <ids> is an ordre_id or a comma list
 //
 // Prints a single JSON object on the LAST line of stdout.
 //
@@ -30,12 +36,18 @@
 // 20261028 CL/LH Removed the inline bootstrap that the #815 merge brought back next to the
 //                bootstrap_ordrefunc.php require; it included ordrefunc.php a second time.
 // 20261111 CDX/NTR Require the caller-owned database instead of a fixed fallback.
+// 20261125 CL/MMR MB-80: 'preflight' scenario, so a test can compare the pre-flight check with the posting.
+// 20261125 CL/MMR MB-80 (Codex round 4): 'direct' scenario, bogfor_nu() without a caller transaction.
+// 20261130 CL/MMR MB-80 (CodeRabbit): 'preflight' takes a blank currency as the base currency and judges the plan it returns.
+// 20261201 CL/MMR MB-80 (Saul/CodeRabbit): 'pos-direct' scenario, a POS posting without a caller transaction.
+// 20261203 CL/MMR MB-80 (review): 'preflight' passes the order's currency, which now decides the VAT allocation.
 
 if ($argc < 4) {
-    fwrite(STDERR, "usage: php run_order_invoice.php <invoice|reinvoice> <ordre_id> <tenant_db>\n");
+    fwrite(STDERR, "usage: php run_order_invoice.php <invoice|reinvoice|preflight|direct|pos-direct> <ordre_id> <tenant_db>\n");
     exit(2);
 }
 $scenario = $argv[1];
+$ordreIds = implode(',', array_map('intval', explode(',', $argv[2])));
 $ordreId = (int)$argv[2];
 $tenantDb = $argv[3];
 
@@ -55,6 +67,26 @@ if ($scenario === 'invoice') {
     }
 } elseif ($scenario === 'reinvoice') {
     $out['bogfor'] = bogfor($ordreId, 'on');
+} elseif ($scenario === 'direct') {
+    $r = db_fetch_array(db_select("select valutakurs from ordrer where id = '$ordreId'", __FILE__ . " linje " . __LINE__));
+    $valutakurs = $r['valutakurs'];
+    try {
+        $out['bogfor'] = bogfor_nu($ordreId, 'webservice');
+    } catch (Throwable $error) {
+        $out['bogfor'] = get_class($error) . ': ' . $error->getMessage();
+    }
+} elseif ($scenario === 'pos-direct') {
+    try {
+        $out['bogfor'] = bogfor_nu($ordreIds, 'Dagsafslutning');
+    } catch (Throwable $error) {
+        $out['bogfor'] = get_class($error) . ': ' . $error->getMessage();
+    }
+} elseif ($scenario === 'preflight') {
+    $r = db_fetch_array(db_select("select sum, moms, valuta, valutakurs from ordrer where id = '$ordreId'", __FILE__ . " linje " . __LINE__));
+    # bogfor_nu() posts a blank currency as the base currency; the verdict is on the plan returned below
+    $valuta = ($r['valuta'] !== null && $r['valuta'] !== '') ? $r['valuta'] : $baseCurrency;
+    $out['preflight'] = forkontrolPosteringsdifference($ordreId, $r['sum'] + $r['moms'], $r['valutakurs'], $r['moms'], $valuta);
+    $out['balance'] = forkontrolPosteringsbalance($ordreId, $r['sum'] + $r['moms'], $valuta, $r['valutakurs'], $r['moms'], $out['preflight']);
 } else {
     ob_end_clean();
     fwrite(STDERR, "unknown scenario $scenario\n");
