@@ -685,8 +685,8 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				}
 				print "<td $tmp colspan=\"$cols3\"><b> $kontobeskrivelse[$x] </b></td>";
 				fwrite($csv, "\"\";\"$kontobeskrivelse[$x]\";");
-				// 20261208 SST-899 The sum line uses its own rate, and a missing rate shows the DKK amount instead of dividing by zero.
-				if ($kontovaluta[$x] && $kontokurs[$x]) {
+				// 20261208 SST-899 The sum line uses its own rate, and a missing or zero rate (also "0.0000" from the database) shows the DKK amount instead of dividing by zero.
+				if ($kontovaluta[$x] && (float) $kontokurs[$x] != 0) {
 					$tmp = $periodesum[$x] * 100 / $kontokurs[$x];
 					$title = "DKK " . dkdecimal($periodesum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 				} else {
@@ -695,7 +695,7 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				}
 				print "<td align=\"right\" title=\"$title\"><b>" . dkdecimal($tmp, 2) . "</b></td>";
 				fwrite($csv, "\"" . dkdecimal($tmp, 2) . "\";");
-				if ($kontovaluta[$x] && $kontokurs[$x]) {
+				if ($kontovaluta[$x] && (float) $kontokurs[$x] != 0) {
 					$tmp = $aarsum[$x] * 100 / $kontokurs[$x];
 					$title = "DKK " . dkdecimal($aarsum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 				} else {
@@ -709,7 +709,7 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				print "<td align=\"right\" title=\"$title\"><b>" . dkdecimal($tmp, 2) . "</b></td>";
 				fwrite($csv, "\"" . dkdecimal($tmp, 2) . "\";");
 				if ($rapportart == 'budget') {
-					if ($kontovaluta[$x] && $kontokurs[$x]) {
+					if ($kontovaluta[$x] && (float) $kontokurs[$x] != 0) {
 						$tmp = $aarsum[$x] * 100 / $kontokurs[$x];
 						$title = "DKK " . dkdecimal($aarsum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 					} else {
