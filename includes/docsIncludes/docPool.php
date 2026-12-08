@@ -243,6 +243,9 @@
 // 20261208 CL/MMR SST-930 (Codex) poolFolderSyncAdded() reads its list with if_array().
 //                 Its unread lookup catches the mysqli_sql_exception of a failed query and answers null (addedFailed), as the insert does.
 //                 The rows it reads and the unread names are looked up with ifset(), and the insert's error text without ??.
+//                 poolFolderSyncInsert() takes the company as a parameter and reads the connection type from the connection (poolFolderSyncIsMysql()), without a global.
+//                 The in-window check's conflict clause uses poolFolderSyncIsMysql() too, and the added list is a static (poolFolderSyncAddedNames()).
+//                 The folder check's row lookup uses ifset().
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -789,7 +792,7 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 				'" . db_escape_string($description) . "'" . $syncContentHashSql . "
 			)$onConflictClause";
 			// SST-930: only a row this insert added is a new arrival; the conflict clause makes it a no-op when another writer was first
-			$inserted = poolFolderSyncInsert($qtxt);
+			$inserted = poolFolderSyncInsert($qtxt, $db);
 			if ($inserted === null) {
 				// The folder is not stored as seen, so the next load reads it again and retries this file; the rows added before it stay listed
 				docPoolLog("syncPuljeFilesToDatabase: inserting the row for $file failed, the folder is read again on the next load");
@@ -870,7 +873,7 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 	if (!$skip) {
 		return;
 	}
-	global $db, $db_type, $docFolder;
+	global $db, $docFolder;
 	$puljePath = "$docFolder/$db/pulje";
 	// SD-718: inside the sync window, only read the folder when something was added or removed
 	$observedMtime = poolFolderMtime($puljePath);
@@ -907,7 +910,7 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 	foreach ($files as $file) {
 		$file = basename($file);
 
-		if (isset($dbFiles[$file])) {
+		if (ifset($dbFiles, $file, false)) {
 			continue;
 		}
 		// get date from file
@@ -933,9 +936,9 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		$contentHashSql = ($contentHash) ? ", '" . db_escape_string($contentHash) . "'" : '';
 		// SST-930 (CodeRabbit): the same conflict-safe insert as the full sync. Another writer that gave the file its row first
 		// makes it a no-op instead of an error that ends the request before the arrivals noted so far are answered.
-		$onConflictClause = ($db_type == 'mysql' || $db_type == 'mysqli') ? ' ON DUPLICATE KEY UPDATE id = id' : ' ON CONFLICT (filename) DO NOTHING';
+		$onConflictClause = poolFolderSyncIsMysql() ? ' ON DUPLICATE KEY UPDATE id = id' : ' ON CONFLICT (filename) DO NOTHING';
 		$query = "INSERT INTO pool_files (filename, file_date" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '" . db_escape_string($fileDate) . "'" . $contentHashSql . ")" . $onConflictClause;
-		$inserted = poolFolderSyncInsert($query);
+		$inserted = poolFolderSyncInsert($query, $db);
 		if ($inserted === null) {
 			// The folder is not stored as seen, so the next load retries this file; the rows added before it stay listed
 			docPoolLog("checkIfAllPoolFilesAreInDatabase: inserting the row for $file failed, the folder is read again on the next load");
@@ -957,16 +960,16 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
  */
 function poolFolderSync($docFolder, $db) {
 	$before = poolFilesSignature();
-	$restoredBefore = $GLOBALS['poolArchiveRestoredOnArrival'] ?? 0;
-	$GLOBALS['poolFolderSyncAdded'] = array();
+	$restoredBefore = ifset($GLOBALS, 'poolArchiveRestoredOnArrival', 0);
+	poolFolderSyncAddedNames(null, true);
 	// No table yet: the full sync creates it, so it runs now instead of waiting for the 10-minute window to end
 	if ($before === '') update_settings_value("skip_sync", "docs", 0, "Skip pool sync after initial run");
 	checkIfAllPoolFilesAreInDatabase();
 	syncPuljeFilesToDatabase($docFolder, $db);
 	// SST-930: with no table before, every document in the folder got its row now; they are the pool's old documents, not new arrivals to read
-	if ($before === '') $GLOBALS['poolFolderSyncAdded'] = array();
+	if ($before === '') poolFolderSyncAddedNames(null, true);
 	// SD-727: a document restored because it arrived again changes neither the row count nor the highest id
-	return poolFilesSignature() !== $before || ($GLOBALS['poolArchiveRestoredOnArrival'] ?? 0) !== $restoredBefore;
+	return poolFilesSignature() !== $before || ifset($GLOBALS, 'poolArchiveRestoredOnArrival', 0) !== $restoredBefore;
 }
 
 /**
@@ -975,16 +978,19 @@ function poolFolderSync($docFolder, $db) {
  * result tells the two apart: RETURNING on PostgreSQL, the affected rows on MySQL (0 for ON DUPLICATE KEY UPDATE id = id).
  * On both drivers the statement goes through db_select(). It reports a failure (error log, mail, error box) and goes on,
  * where db_modify() stops the request, so a failure is returned for the caller to stop on, and the arrivals noted before it
- * are still answered. The statement and a failure are written to the modify log here, as db_modify() writes them.
+ * are still answered. A failure is written to the company's modify log, as db_modify() writes it.
+ * db_modify() writes the statement itself there only when online.php has set $db_skriv_id above 1, which poolFolderSync.php
+ * (it does not include online.php) never does, so the statement is not written here either.
  * Since PHP 8.1 mysqli throws mysqli_sql_exception on a failed statement (its default report mode); that is caught here and
  * returned as the same failure, with the error written to the PHP error log, so only this insert is affected.
  *
- * @param string $qtxt The INSERT, ending in its ON CONFLICT / ON DUPLICATE KEY clause.
+ * @param string $qtxt   The INSERT, ending in its ON CONFLICT / ON DUPLICATE KEY clause.
+ * @param string $tenant The company's database, whose temp folder holds its modify log.
  * @return bool|null True when this statement inserted the row, false for the conflict no-op, null when the statement failed.
  */
-function poolFolderSyncInsert($qtxt) {
-	global $brugernavn, $db, $db_skriv_id, $db_type, $sqdb;
-	$mysql = ($db_type == 'mysql' || $db_type == 'mysqli');
+function poolFolderSyncInsert($qtxt, $tenant) {
+	$mysql = poolFolderSyncIsMysql();
+	$tenant = trim((string)$tenant);
 	$spor = __FILE__ . " line " . __LINE__;
 	// MySQL: mysqli_query() gives true for an INSERT, false for a failure; nothing runs a query before the affected rows are read below
 	$exceptionText = null;
@@ -993,20 +999,12 @@ function poolFolderSyncInsert($qtxt) {
 	} catch (\mysqli_sql_exception $e) {
 		$result = false;
 		$exceptionText = $e->getMessage();
-		error_log("poolFolderSyncInsert failed ($db): " . $exceptionText . " | " . $qtxt);
-	}
-	$tenant = trim((string)$db);
-	$log = get_relative() . "temp/$tenant/.ht_modify.log";
-	if ($db_skriv_id > 1 && $tenant != $sqdb) {
-		db_log_append($log, [
-			"-- " . $brugernavn . " " . date("Y-m-d H:i:s") . ": " . $spor . ": " . $db_skriv_id . "\n",
-			$qtxt . ";\n",
-		]);
+		error_log("poolFolderSyncInsert failed ($tenant): " . $exceptionText . " | " . $qtxt);
 	}
 	if ($result === false) {
 		$link = db_query_connection(false);
-		db_log_append($log, [
-			"-- " . $brugernavn . " " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
+		db_log_append(get_relative() . "temp/$tenant/.ht_modify.log", [
+			"-- " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
 			"-- Fejl!! " . $qtxt . " | " . ($exceptionText !== null ? $exceptionText : ($mysql ? mysqli_error($link) : pg_last_error($link))) . ";\n",
 		]);
 		return null;
@@ -1018,6 +1016,16 @@ function poolFolderSyncInsert($qtxt) {
 }
 
 /**
+ * Whether the company's connection is MySQL/MariaDB (SST-930). It is read from the connection the queries use
+ * (db_query_connection()), so the folder check's insert needs neither $db_type nor a global.
+ *
+ * @return bool True for a mysqli connection, false for PostgreSQL.
+ */
+function poolFolderSyncIsMysql() {
+	return db_query_connection(false) instanceof mysqli;
+}
+
+/**
  * Notes a document the folder sync gave a row (SST-930). Such a document came into the folder another way than
  * the pool page's upload, which makes its own row: by mail, as a rule.
  *
@@ -1025,7 +1033,25 @@ function poolFolderSyncInsert($qtxt) {
  * @return void
  */
 function poolFolderSyncNoteAdded($filename) {
-	$GLOBALS['poolFolderSyncAdded'][(string)$filename] = true;
+	poolFolderSyncAddedNames($filename);
+}
+
+/**
+ * The names this request's folder sync gave a row (SST-930), kept in a static list instead of a global.
+ *
+ * @param string|null $filename A name to add, or null to only read the list.
+ * @param bool        $reset    Empty the list first (poolFolderSync() does at its start).
+ * @return array<string, true> The names noted so far, as keys.
+ */
+function poolFolderSyncAddedNames($filename = null, $reset = false) {
+	static $names = array();
+	if ($reset) {
+		$names = array();
+	}
+	if ($filename !== null) {
+		$names[(string)$filename] = true;
+	}
+	return $names;
 }
 
 /**
@@ -1036,7 +1062,7 @@ function poolFolderSyncNoteAdded($filename) {
  * @return string[]|null File names in the pool folder; null when the unread lookup failed (the documents stay for "Opdatér alle").
  */
 function poolFolderSyncAdded() {
-	$names = array_values(array_filter(array_map('strval', array_keys(if_array($GLOBALS, 'poolFolderSyncAdded'))), function ($name) {
+	$names = array_values(array_filter(array_map('strval', array_keys(poolFolderSyncAddedNames())), function ($name) {
 		return preg_match('//u', $name) === 1;
 	}));
 	if (!$names) {

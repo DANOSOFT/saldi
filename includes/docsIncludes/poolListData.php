@@ -30,6 +30,7 @@
 //                (no captured snapshot), no amount and not corrected by hand. It used to scan every file in the pool again.
 // 20261130 CL/MMR SST-930 (CodeRabbit) A fakturanr. "0" is listed as 0, not as blank: only a missing (NULL) number is blank.
 // 20261208 CL/MMR SST-930 (Codex) The fakturanr. is read with ifset(); a stored NULL is still blank.
+//                 The other row fields in the same loop are read with ifset() too.
 
 require_once __DIR__ . '/poolVendorMatcher.php';
 require_once __DIR__ . '/poolDuplicateMarker.php';
@@ -80,20 +81,20 @@ function poolListData(array $q) {
     $result = db_select($qtxt, __FILE__ . " line " . __LINE__);
 
     while ($row = db_fetch_array($result)) {
-        $file = $row['filename'];
+        $file = ifset($row, 'filename');
         $base = pathinfo($file, PATHINFO_FILENAME);
 
-        $subject = $row['subject'] ?: $base;
-        $account = $row['account'] ?: '';
-        $amount = $row['amount'] ?? '';
-        $modDate = $row['file_date'] ?: '';
+        $subject = ifset($row, 'subject') ?: $base;
+        $account = ifset($row, 'account') ?: '';
+        $amount = (string)ifset($row, 'amount', '');
+        $modDate = ifset($row, 'file_date') ?: '';
         $invoiceNumber = (string)ifset($row, 'invoice_number', ''); // SST-930 (CodeRabbit): a fakturanr. "0" is shown, not blanked; a stored NULL is blank
-        $description = $row['description'] ?: '';
-        $currency = $row['currency'] ?: '';
+        $description = ifset($row, 'description') ?: '';
+        $currency = ifset($row, 'currency') ?: '';
 
         // Vendor contract (kravspec afsnit 5), null for files scanned before vendor support.
         $vendor = null;
-        if ($vendorColumnsExist && trim((string) ($row['vendor_match'] ?? '')) !== '') {
+        if ($vendorColumnsExist && trim((string) ifset($row, 'vendor_match', '')) !== '') {
             try {
                 if ($vendorIndex === null) $vendorIndex = poolVendorLoadIndex();
                 if (poolVendorNeedsRematch($row, $vendorIndex)) {
@@ -127,7 +128,7 @@ function poolListData(array $q) {
         }
 
         $fil_nr++;
-        if (empty($row['captured']) && trim((string) $amount) === '' && !poolMetadataIsManual($row)) {
+        if (empty(ifset($row, 'captured')) && trim((string) $amount) === '' && !poolMetadataIsManual($row)) {
             $unscanned[] = $file;
         }
 
@@ -150,8 +151,8 @@ function poolListData(array $q) {
             'fil_nr' => $fil_nr,
             'version' => poolMetadataVersion($row),
             'manuallyEdited' => poolMetadataIsManual($row),
-            'archived' => $row['archived'] ?? null,
-            'deletes' => !empty($row['archived']) ? poolArchiveDeleteDate($row['archived']) : null,
+            'archived' => ifset($row, 'archived'),
+            'deletes' => !empty(ifset($row, 'archived')) ? poolArchiveDeleteDate(ifset($row, 'archived')) : null,
         ];
     }
 
