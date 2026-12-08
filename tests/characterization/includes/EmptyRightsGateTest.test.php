@@ -7,8 +7,8 @@ use PHPUnit\Framework\TestCase;
 // 20261112 LOE SST-967 Pins the gate, the sag workflow, the order and history bindings and the refusal.
 // 20261113 LOE SST-967 Pins that only a copy or a credit note inherits the case customer's card.
 // 20261124 LOE SST-967 Pins master's orderTextLookupHtml() on the library rows, after the merge with #1096.
-// 20261208 CL/MMR MB-178 Merge: debitor/ordre.php includes online.php with __DIR__, and the customer rewrite and the fill-in are the handlers in
-//                 debitor/orderIncludes/orderCustomerActions.php; the checks find the page's calls and the fill-in's case check.
+// 20261208 CL/MMR MB-178 Merge: debitor/ordre.php includes online.php with __DIR__, and its customer rewrite and fill-in are handlers in orderCustomerActions.php.
+//                 The checks find the page's calls of those handlers and the fill-in's case check.
 //
 //                  includes/online.php refuses a page when the user's character at the page's $modulnr
 //                  position is below '1'. The first term of that condition used to be ($rettigheder), so
@@ -466,11 +466,17 @@ final class EmptyRightsGateTest extends TestCase
         self::assertNotFalse($saveWrite, 'the save write is still there');
         $guardBeforeSave = strpos($ordre, 'if ($id && !sag_workflow_order_ok($id)) {', (int)$saveWrite);
         self::assertNotFalse($guardBeforeSave, 'the check before the save write is still there');
-        self::assertLessThan(strpos($ordre, "\n\t});\n", (int)$saveWrite), $guardBeforeSave, 'and is handed to the fill-in as its $beforeFill');
+        $saveCallEnd = strpos($ordre, "\n\t});\n", (int)$saveWrite);
+        self::assertNotFalse($saveCallEnd, 'the fill-in call still ends after its callback');
+        self::assertLessThan($saveCallEnd, $guardBeforeSave, 'and is handed to the fill-in as its $beforeFill');
         $actions = (string)@file_get_contents(__DIR__ . '/../../../debitor/orderIncludes/orderCustomerActions.php');
         $fill = strpos($actions, 'function orderFillInCustomer(');
         self::assertNotFalse($fill, 'the fill-in handler is still there');
-        self::assertLessThan(strpos($actions, "update ordrer set kontonr='", (int)$fill), strpos($actions, '$beforeFill();', (int)$fill),
+        $fillUpdate = strpos($actions, "update ordrer set kontonr='", (int)$fill);
+        $fillCheck = strpos($actions, '$beforeFill();', (int)$fill);
+        self::assertNotFalse($fillUpdate, 'the fill-in update is still there');
+        self::assertNotFalse($fillCheck, 'the fill-in still runs $beforeFill');
+        self::assertLessThan($fillUpdate, $fillCheck,
             'which runs the check once more before the save write');
     }
 
