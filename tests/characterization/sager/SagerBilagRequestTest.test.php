@@ -29,7 +29,7 @@
 // History:
 // 20261207 CL/MMR SST-1076 Created.
 // 20261208 CL/MMR SST-1076 The save must draw nothing at all; an invalid byte in a request value is replaced, not dropped.
-//                 A value sent as a list is neither an id nor a text.
+//                 A value sent as a list is neither an id nor a text; the folder pages save before drawing anything.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -40,7 +40,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	/** The error the pages stop with where upload() is called with too few arguments (see the header). */
 	private const ANSATMAPPE_FORM_ERROR = 'Uncaught ArgumentCountError: Too few arguments to function upload()';
 
-	/** @var array{sag:int, sagsnr:string, bilag:int, mappe:int, ansatmappe:int, ansat:int, gruppe:int} */
+	/** @var array{sag:int, sagsnr:string, bilag:int, mappe:int, ansatmappe:int, ansat:int, gruppe:int, mappebilag:int, ansatmappebilag:int} */
 	private static array $ids;
 
 	/** The tenant user's rights and role as the tenant was created with them. */
@@ -80,6 +80,16 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		);
 		$ansatmappe = CharacterizationEnv::nextId(self::$tenant, 'ansatmappe');
 		self::rows("INSERT INTO ansatmappe (id, beskrivelse, ans_id, sort) VALUES ($1, 'Testmappe medarbejder', $2, 1)", [$ansatmappe, $ansat]);
+		$mappebilag = CharacterizationEnv::nextId(self::$tenant, 'mappebilag');
+		self::rows(
+			"INSERT INTO mappebilag (id, navn, beskrivelse, datotid, hvem, assign_to, assign_id, filtype) VALUES ($1, 'regler.pdf', 'Regler for test', '1700000000', 'Test', 'sager', $2, 'pdf')",
+			[$mappebilag, $mappe]
+		);
+		$ansatmappebilag = CharacterizationEnv::nextId(self::$tenant, 'ansatmappebilag');
+		self::rows(
+			"INSERT INTO ansatmappebilag (id, navn, beskrivelse, datotid, hvem, assign_to, assign_id, filtype) VALUES ($1, 'kontrakt.pdf', 'Kontrakt for test', '1700000000', 'Test', 'sager', $2, 'pdf')",
+			[$ansatmappebilag, $ansatmappe]
+		);
 		// The phases a Sager installation has (the voucher forms list them).
 		foreach ([1 => 'Opstilling', 2 => 'Nedtagning'] as $fase => $tjekpunkt) {
 			self::rows(
@@ -105,6 +115,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		self::$ids = [
 			'sag' => $sag, 'sagsnr' => (string)(7000 + $sag), 'bilag' => $bilag, 'mappe' => $mappe,
 			'ansatmappe' => $ansatmappe, 'ansat' => $ansat, 'gruppe' => $gruppe,
+			'mappebilag' => $mappebilag, 'ansatmappebilag' => $ansatmappebilag,
 		];
 	}
 
@@ -415,6 +426,36 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			 'bilag_fase' => '', 'kategori' => '', 'ny_kategori' => 'Ikke gemt', 'ret_bilag' => 'Gem']
 		);
 		$this->assertSame($before, self::one('SELECT beskrivelse, kategori FROM bilag WHERE id = $1', [$bilag]));
+	}
+
+	/**
+	 * The two folder pages with the table their voucher form saves to.
+	 *
+	 * @return array<string, array{string, string, string}> page, table, key of the voucher in $ids
+	 */
+	public static function folderPages(): array
+	{
+		return [
+			'handbook folder' => ['bilag_mappe.php', 'mappebilag', 'mappebilag'],
+			'employee folder' => ['bilag_ansatmappe.php', 'ansatmappebilag', 'ansatmappebilag'],
+		];
+	}
+
+	#[DataProvider('folderPages')]
+	public function test_a_folder_voucher_description_is_saved_before_anything_is_drawn(string $page, string $table, string $key): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$voucher = self::$ids[$key];
+		$fields = ['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => (string)$voucher, 'ret_bilag' => 'Gem'];
+
+		$out = $this->request($page, [], $fields + ['beskrivelse' => "Beskrivelse's nye \"udgave\""]);
+		$this->assertSame('', trim($out['html']), 'the save draws nothing (it redirects to the folder)');
+		$this->assertSame("Beskrivelse's nye \"udgave\"", self::one("SELECT beskrivelse FROM $table WHERE id = $1", [$voucher])['beskrivelse']);
+
+		$this->request($page, [], $fields + ['beskrivelse' => ['x']]);
+		$this->assertSame("Beskrivelse's nye \"udgave\"", self::one("SELECT beskrivelse FROM $table WHERE id = $1", [$voucher])['beskrivelse'],
+			'a description sent as a list saves nothing');
 	}
 
 	#[DataProvider('pages')]

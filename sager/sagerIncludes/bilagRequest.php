@@ -50,3 +50,44 @@ function bilagRequestText($source, $key) {
 	$value = ifset($source, $key);
 	return is_scalar($value) ? (string) $value : '';
 }
+
+/**
+ * Whether every given field that is present is a text (a scalar), so a form can be saved from them.
+ *
+ * A field sent as a list makes the save stop instead of storing an empty value in its place. Needs
+ * includes/std_func.php (ifset()).
+ *
+ * @param mixed $source The values to read from ($_POST).
+ * @param list<string> $keys The fields.
+ * @return bool True when no field is a list (missing fields count as text).
+ */
+function bilagRequestAllText($source, array $keys) {
+	foreach ($keys as $key) {
+		$value = ifset($source, $key, '');
+		if (!is_scalar($value)) return false;
+	}
+	return true;
+}
+
+/**
+ * The forms (tjekskema) listed in the voucher form "Ret fase & kategori i bilag", each with its tick.
+ *
+ * The form sends tjekskema[N] (the form's id) and skemavalg[N] ('on' when ticked, else the hidden 'off') with the
+ * same N. Ids that are not a number above 0 are left out. Needs includes/std_func.php (ifset()).
+ *
+ * @param mixed $source The posted values ($_POST).
+ * @return list<array{id: int, valg: string}> One entry per listed form: its id and 'on'/'off' ('' when missing).
+ */
+function bilagRequestSkemaer($source) {
+	$skemaer = array();
+	$ids = ifset($source, 'tjekskema', array());
+	$valg = ifset($source, 'skemavalg', array());
+	if (!is_array($ids) || !is_array($valg)) return $skemaer;
+	foreach (array_keys($ids) as $x) {
+		$id = bilagRequestId($ids, $x);
+		if ($id) {
+			$skemaer[] = array('id' => $id, 'valg' => bilagRequestText($valg, $x));
+		}
+	}
+	return $skemaer;
+}

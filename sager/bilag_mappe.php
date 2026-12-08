@@ -26,16 +26,55 @@
 //                 The page follows the Sager rights (no $permission_key = 'any').
 // 20261208 CL/MMR SST-1076 Request values in the forms are escaped in the page's charset.
 //                 Ids and texts from the request go through bilagRequestId()/bilagRequestText(): a list is no id and no text.
-
+//                 The request is read once at the top; the save is gemMappeBilag() before anything is drawn, then a redirect.
+//                 ret_bilag() gets the values as parameters.
+/**
+ * Set by ../includes/online.php, included below:
+ * @var string $db
+ * @var int $sprog_id
+ * @var string $ansat_navn
+ * @var string $charset
+ */
 @session_start();
 $s_id=session_id();
 
-$beskrivelse = $messages = $pageTitle = NULL;
+$messages = $pageTitle = NULL;
 
 include(__DIR__ . "/../includes/connect.php");
+// The voucher form's save (below) draws nothing and redirects, so online.php must not start the page for it.
+$gemBilag = isset($_POST['ret_bilag']);
+if ($gemBilag) {
+	$bg = "nix";
+	$header = 'nix';
+}
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/bilagRequest.php');
+
+// Request values, read once here as numbers or texts (sagerIncludes/bilagRequest.php); the code below gets them as
+// variables and the functions as parameters. kilde_id comes from the address, else from the form, and so do the values
+// that go with it.
+$kilde_id = bilagRequestId($_GET, 'kilde_id');
+$kildeRequest = ($kilde_id > 0) ? $_GET : $_POST;
+if ($kilde_id <= 0) {
+	$kilde_id = bilagRequestId($_POST, 'kilde_id');
+}
+$kilde       = bilagRequestText($kildeRequest, 'kilde');
+$bilag_id    = bilagRequestId($kildeRequest, 'bilag_id');
+$bilag       = bilagRequestText($kildeRequest, 'bilag');
+$fokus       = bilagRequestText($kildeRequest, 'fokus');
+$fase        = bilagRequestText($kildeRequest, 'fase');
+$beskrivelse = bilagRequestText($_POST, 'beskrivelse');
+$gemTekster  = bilagRequestAllText($_POST, array('beskrivelse'));
+$uploadFiler = ifset($_FILES, 'uploadedfile', array()); // the files PHP received for uploadedfile[]
+$uploadNavne = ifset($uploadFiler, 'name');
+
+// Her updateres beskrivelsen af bilaget: saved before anything is drawn, then back to the folder (Post/Redirect/Get).
+if ($gemBilag && $gemTekster && $bilag_id > 0 && $kilde_id > 0) {
+	gemMappeBilag($bilag_id, $beskrivelse);
+	header("Location: medarbejdermappe.php?funktion=vis_mappe&mappe_id=$kilde_id");
+	exit;
+}
 
 //$sag_id=if_isset($_GET['sag_id']);
 //$sag_id=if_isset($_POST['sag_id']);
@@ -92,60 +131,31 @@ $mappe_id = bilagRequestId($_GET, 'mappe_id');
 		//print "<tbody>\n";
 
 $filnavn = NULL;
-$bilag_id = 0;
 
-// The ids are read as numbers: they name the upload folder and the rows the page reads and writes.
-$kilde_id = bilagRequestId($_GET, 'kilde_id');
-$kildeFraGet = ($kilde_id > 0);
-if (!$kildeFraGet) {
-	$kilde_id = bilagRequestId($_POST, 'kilde_id');
-}
 if ($kilde_id > 0) {
-	if ($kildeFraGet) {
-		$kilde    = bilagRequestText($_GET, 'kilde');
-		$bilag_id = bilagRequestId($_GET, 'bilag_id');
-		$bilag    = bilagRequestText($_GET, 'bilag');
-		$fokus    = bilagRequestText($_GET, 'fokus');
-		$ny       = bilagRequestText($_GET, 'ny');
-		$vis      = bilagRequestText($_GET, 'vis');
-		$fase     = bilagRequestText($_GET, 'fase');
-	} else {
-		$submit   = bilagRequestText($_POST, 'submit');
-		$kilde    = bilagRequestText($_POST, 'kilde');
-		$bilag_id = bilagRequestId($_POST, 'bilag_id');
-		$bilag    = bilagRequestText($_POST, 'bilag');
-		$fokus    = bilagRequestText($_POST, 'fokus');
-		$kategori = trim(bilagRequestText($_POST, 'ny_kategori'));
-		if (!$kategori) $kategori = bilagRequestText($_POST, 'kategori');
-		$beskrivelse = bilagRequestText($_POST, 'beskrivelse');
-		$fase        = bilagRequestText($_POST, 'fase');
-		$bilag_fase  = bilagRequestText($_POST, 'bilag_fase');
-	} 
-	
-	
 	if ($bilag_id) {
-		ret_bilag($bilag_id);
-	} elseif (ifset($_FILES, array('uploadedfile', 'name'))) {
+		ret_bilag($bilag_id, $kilde, $kilde_id);
+	} elseif ($uploadNavne) {
 		//$filnavn=basename($_FILES['uploadedfile']['name']);
 		//$filnavn=htmlentities($filnavn,ENT_COMPAT,$charset);
 			//$test=$_FILES['uploadedfile']['name'];
 			//echo "file:$test[0]".count($_FILES['uploadedfile']['name']);
 			//echo "beskrivelse: $beskrivelse";
 			//exit;
-			if ((empty($_FILES['uploadedfile']['name'][0])) && $beskrivelse){
+			if ((empty($uploadFiler['name'][0])) && $beskrivelse){
 				$messages = findtekst('3146|Vælg én eller flere filer der skal uploades', $sprog_id);
 				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
-			} elseif ((empty($beskrivelse)) && $_FILES['uploadedfile']['name'][0]){
+			} elseif ((empty($beskrivelse)) && $uploadFiler['name'][0]){
 				$messages = findtekst('3147|Beskrivelse er ikke udfyldt', $sprog_id);
 				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
-			} elseif ((empty($_FILES['uploadedfile']['name'][0])) && (empty($beskrivelse))) {
+			} elseif ((empty($uploadFiler['name'][0])) && (empty($beskrivelse))) {
 				$messages = findtekst('3148|Der mangler både beskrivelse og filer', $sprog_id)."!";
 				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
 			} else {
-			$count = count($_FILES['uploadedfile']['name']);
+			$count = count($uploadFiler['name']);
 			
 			for($x =0; $x< $count;$x++){
-				$filnavn = basename($_FILES['uploadedfile']['name'][$x]);
+				$filnavn = basename($uploadFiler['name'][$x]);
 				$filnavn = htmlentities($filnavn,ENT_COMPAT,$charset);
 				$i       = strlen($filnavn);
 			
@@ -201,7 +211,7 @@ if ($kilde_id > 0) {
         {
 					$messages[] = $filnavn.' No file uploaded."<br>"';
         }*/
-				if(move_uploaded_file($_FILES['uploadedfile']['tmp_name'][$x],"$tmp")) {
+				if(move_uploaded_file($uploadFiler['tmp_name'][$x],"$tmp")) {
 				
 					print "<meta http-equiv=\"refresh\" content=\"1;URL=medarbejdermappe.php?funktion=vis_mappe&amp;mappe_id=$kilde_id\">";
 					//$messages[] = $filnavn.' Uploaded."<br>"';
@@ -213,17 +223,33 @@ if ($kilde_id > 0) {
 		}
 	} else upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
 }
-// Her updateres fase, kategori og bilag til bilag
-if (isset($_POST['ret_bilag']) && $bilag_id) {
-		$bilag_beskrivelse=db_escape_string($_POST['beskrivelse']);
-		/*$bilag_fase=db_escape_string($_POST['bilag_fase']);
-		$bilag_kategori=trim(if_isset($_POST['ny_kategori']));
-		if (!$bilag_kategori) $bilag_kategori=if_isset($_POST['kategori']);
-		*/
-		db_modify("update mappebilag set beskrivelse='$bilag_beskrivelse' where id = '$bilag_id'",__FILE__ . " linje " . __LINE__);
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=medarbejdermappe.php?funktion=vis_mappe&amp;mappe_id=$kilde_id\">";
-	}
 ################################################################################################################
+/**
+ * Saves the voucher form of a handbook folder voucher (mappebilag): its description.
+ *
+ * @param int $bilagId The voucher's id (mappebilag.id).
+ * @param string $beskrivelse The description as typed.
+ * @return void
+ */
+function gemMappeBilag($bilagId, $beskrivelse) {
+	$bilagId = (int) $bilagId;
+	$beskrivelse = db_escape_string((string) $beskrivelse);
+	db_modify("update mappebilag set beskrivelse='$beskrivelse' where id = '$bilagId'",__FILE__ . " linje " . __LINE__);
+}
+/**
+ * Draws the upload form "Vedhæft bilag" for a handbook folder.
+ *
+ * @param int $kilde_id The folder's id.
+ * @param string $kilde Where the page was opened from ('sager').
+ * @param int $bilag_id The voucher's id (0 for a new one).
+ * @param string $bilag A value the form passes on.
+ * @param string $fokus A value the form passes on.
+ * @param string|null $filnavn Not used.
+ * @param string $fase A value the form passes on.
+ * @param string $messages The message shown above the button.
+ * @param string|null $beskrivelse The description typed so far.
+ * @return void
+ */
 function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse){
 global $charset;
 global $sprog_id;
@@ -367,13 +393,20 @@ function upload_til_ftp($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn){
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=$tmp\">";
 }
 */
-function ret_bilag() {
+/**
+ * Draws the voucher form for a voucher in the folder.
+ *
+ * @param int $bilag_id The voucher's id, as the page read it.
+ * @param string $kilde Where the page was opened from ('sager').
+ * @param int $kilde_id The folder's id.
+ * @return void
+ */
+function ret_bilag($bilag_id, $kilde, $kilde_id) {
 	global $charset;
 	global $sprog_id;
 	
-	$bilag_id = bilagRequestId($_GET, 'bilag_id');
-	$kilde    = bilagRequestText($_GET, 'kilde');
-	$kilde_id = bilagRequestId($_GET, 'kilde_id');
+	$bilag_id = (int) $bilag_id;
+	$kilde_id = (int) $kilde_id;
 	/*
 // Query til kategori
 	if ($kilde=='sager') {
