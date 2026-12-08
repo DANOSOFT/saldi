@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-04 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -207,6 +207,7 @@
 // 20261130 CL/MMR MB-80 (CodeRabbit): forkontrolVatAccounts() finds the VAT account of every VAT row before anything is written; bogfor_nu() refuses an order without one there, with the posting loop's message.
 // 20261201 CL/MMR MB-80 (review): the VAT account check before writing also covers a POS sale and a day-end batch, from a plan read for the check only.
 // 20261201 CL/MMR MB-80 (Codex round 14): the check updates the plan the posting uses, and the posting loop (POS too) takes the VAT accounts it found instead of looking them up again.
+// 20261201 CL/MMR MB-80 Merge master, keeping SST-959's variant price in opret_ordrelinje() (#1104) and both file histories.
 // 20261203 CL/MMR MB-80 (review): a POS sale or day-end batch posts the groups checked before its first row (no second read of its lines).
 //                 Project codes are escaped in the ledger and open-item inserts.
 //                 A foreign-currency invoice gets its VAT allocated at any rate, from ordrer.moms also when the header VAT rate is 0.
