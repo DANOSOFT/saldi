@@ -10,6 +10,9 @@
 // 20261206 CL/LH SD-769 review: the command itself, a refused activation, the baseline queued again by hand, the early drain end.
 // 20261206 CL/LH SD-769 review (Sol): storefront before activation, a stale stamp, closing again, a held slot lock, no_legacy, K60 per row.
 // 20261206 CL/LH SD-769 review (Sol 2): a hand reconciliation inside the window, the legacy credit form, closed_at kept.
+// 20261208 CL/LH SD-769 review (r3): the cleanup gate and a baseline queued before it, and the slot pin in the flows transaction.
+//                The stock push before the reopen, the drain's read under the lock, and a manifest without its slot.
+//                The webhook checks and descriptive lines in readiness, and set-app refusing a literal \n in the secret.
 
 use PHPUnit\Framework\TestCase;
 
@@ -104,12 +107,15 @@ final class GoLiveSyncTest extends TestCase
         $this->assertSame(['confirm', 'display_cleanup'], $at('display'));
         $this->assertSame(['would', 'capture'], [$runs['display']['dry']['status'], $runs['display']['dry']['step']]);
         $this->assertSame(['capture' => 't'], $r['snap']['display'], 'capture is armed before the display cleanup and the baseline');
+        $this->assertSame(['wait', 'display_cleanup'], $at('cleanup_baseline_queued'), 'a baseline queued before the cleanup holds the cleanup gate');
+        $this->assertSame(['stop', 'display_cleanup'], $at('cleanup_baseline_stamped'), 'and its stamp, from before the cleanup, stops it');
+        $this->assertStringContainsString('Clear stock_baseline_at', $runs['cleanup_baseline_stamped']['message']);
 
         $this->assertSame(['wait', 'baseline'], $at('baseline_queued'));
         $this->assertSame('queued', $r['snap']['baseline_job']['state']);
         $this->assertSame(['stop', 'baseline'], $at('baseline_unstamped'), 'a baseline that did not stamp stops the run at the baseline');
         $this->assertStringContainsString('did not stamp: The stock baseline is not complete', $runs['baseline_unstamped']['message']);
-        $this->assertSame(['publish' => 'f', 'prices' => 'f', 'baseline_jobs' => 1], $r['snap']['baseline_unstamped'], 'publishing stays blocked; nothing is queued again by itself');
+        $this->assertSame(['publish' => 'f', 'prices' => 'f', 'baseline_jobs' => 2], $r['snap']['baseline_unstamped'], 'publishing stays blocked; nothing is queued again by itself');
         $this->assertSame(['wait', 'baseline'], $at('baseline_requeued'), 'the baseline the operator queued again is waited for');
         $this->assertSame(['stop', 'baseline'], $at('baseline_stale'), 'a stamp from before the display cleanup is refused');
         $this->assertStringContainsString('was not queued after the display cleanup', $runs['baseline_stale']['message']);
@@ -140,7 +146,19 @@ final class GoLiveSyncTest extends TestCase
         $this->assertSame(['stop', 'drain'], $at('drain_passed'));
         $this->assertStringContainsString('--confirm=drain', $runs['drain_passed']['message']);
 
-        $this->assertSame(['confirm', 'storefront_reopened'], $at('flows'));
+        $this->assertSame(['stop', 'flows'], $at('flows_slot_moved'), 'a slot moved while the webhooks were registered stops the flows transaction');
+        $this->assertStringContainsString('legacy slot changed from 5 to 6', $runs['flows_slot_moved']['message']);
+        $this->assertSame(['orders_enabled' => 'f', 'go_live_at' => null], $r['snap']['flows_slot_moved']);
+        $this->assertSame(['stop', 'flows'], $at('flows_locked'), 'Shopify orders start only under the slot\'s exclusive lock');
+        $this->assertStringContainsString('lock of legacy slot 5', $runs['flows_locked']['message']);
+        $this->assertSame('f', $r['snap']['flows_locked']);
+        $this->assertSame(['wait', 'storefront_reopened'], $at('flows'), 'the storefront reopens only once the last stock changes are in Shopify');
+        $this->assertStringContainsString('not in Shopify yet', $runs['flows']['message']);
+        $this->assertSame(['wait', 'storefront_reopened'], $at('reopen_unpushed'), 'a change drained into the shop\'s set and not sent still waits');
+        $this->assertSame(['stop', 'storefront_reopened'], $at('reopen_refused'), 'a stock push Shopify refused stops the reopen');
+        $this->assertSame(['stop', 'storefront_reopened'], $at('reopen_resolved'), 'resolving the error is not enough: a stock check must run after it');
+        $this->assertStringContainsString('reconcile --db=<tenant> --shop=hml', $runs['reopen_resolved']['message']);
+        $this->assertSame(['wait', 'storefront_reopened'], $at('reopen_checking'));
         $flows = $r['snap']['flows'];
         $this->assertSame(['t', 't', 't'], [$flows['orders_enabled'], $flows['customers_enabled'], $flows['store_orders_enabled']]);
         $this->assertNotNull($flows['go_live_at']);
@@ -162,8 +180,11 @@ final class GoLiveSyncTest extends TestCase
         $first = array_column($r['first']['checks'], 'status', 'id');
         $this->assertSame('FAIL', $r['first']['status']);
         $this->assertSame(['mapping' => 'MANUAL', 'credentials' => 'FAIL', 'worker' => 'FAIL', 'support_email' => 'MANUAL', 'overview_email' => 'MANUAL',
-            'locations' => 'FAIL', 'shipping' => 'FAIL', 'payments' => 'FAIL', 'brands' => 'FAIL', 'tracking' => 'MANUAL', 'dtails_hold' => 'MANUAL', 'protected_customer_data' => 'MANUAL',
+            'locations' => 'FAIL', 'shipping' => 'FAIL', 'payments' => 'FAIL', 'brands' => 'FAIL', 'webhooks' => 'FAIL', 'tracking' => 'MANUAL', 'dtails_hold' => 'MANUAL', 'protected_customer_data' => 'MANUAL',
             'lager_gate' => 'MANUAL'], $first);
+        $this->assertStringContainsString('no webhook base URL', array_values(array_filter($r['first']['checks'], fn($c) => $c['id'] === 'webhooks'))[0]['detail'], 'before legacy intake is closed, not at flows');
+        $this->assertSame('FAIL', $r['other']['status']);
+        $this->assertStringContainsString('serves saldi_other', $r['other']['detail']);
         $gate0 = array_values(array_filter($r['first']['checks'], fn($c) => $c['id'] === 'lager_gate'))[0]['detail'];
         $this->assertStringContainsString('legacy slot 5 is open but no Shopify shop with an afd has it', $gate0, 'an open slot no shop owns is never assumed closed');
         $this->assertSame('FAIL', $r['stale'], 'a heartbeat of 5 minutes is too old');
@@ -171,19 +192,24 @@ final class GoLiveSyncTest extends TestCase
         $manual = array_column($r['manual_only']['checks'], 'status', 'id');
         $this->assertSame('MANUAL', $r['manual_only']['status'], 'MANUAL never counts as passed');
         $this->assertNotContains('FAIL', $manual);
-        $this->assertSame(['support_email', 'overview_email', 'shipping', 'payments', 'brands', 'tracking', 'dtails_hold', 'protected_customer_data', 'lager_gate'],
+        $this->assertSame(['support_email', 'overview_email', 'shipping', 'payments', 'brands', 'webhooks', 'tracking', 'dtails_hold', 'protected_customer_data', 'lager_gate'],
             array_keys(array_filter($manual, fn($s) => $s === 'MANUAL')),
             'map completeness and tracking in a non-primary shop are questions; the lager gate is MANUAL while the shop still on the old integration has no legacy draws to read');
         $hold = array_values(array_filter($r['manual_only']['checks'], fn($c) => $c['id'] === 'dtails_hold'))[0]['detail'];
         $this->assertStringContainsString('Ask DTAILS', $hold);
+        $hooks = array_values(array_filter($r['manual_only']['checks'], fn($c) => $c['id'] === 'webhooks'))[0]['detail'];
+        $this->assertStringContainsString('Does the web server read the same', $hooks, 'the web server\'s environment is a question, never a pass');
 
+        $this->assertSame('MANUAL', $r['descriptive']['status'], 'a descriptive legacy line (vare_id 0, antal 0) is no stock draw');
+        $this->assertStringContainsString('no legacy order lines for afd 5', $r['descriptive']['detail']);
         $gate = array_values(array_filter($r['gate']['checks'], fn($c) => $c['id'] === 'lager_gate'))[0];
         $this->assertSame('FAIL', $gate['status']);
         $this->assertStringContainsString('use lager 10', $gate['detail']);
+        $this->assertStringNotContainsString('use lager 0', $gate['detail']);
         $this->assertStringContainsString('all three shops must cut over on the same day', $gate['detail']);
         $this->assertSame(['confirm', 'readiness'], [$r['golive']['status'], $r['golive']['step']]);
         $this->assertStringContainsString('--confirm=same_day', $r['golive']['message']);
-        $this->assertSame(['done', ['support_email', 'overview_email', 'shipping', 'payments', 'brands', 'tracking', 'dtails_hold', 'protected_customer_data']],
+        $this->assertSame(['done', ['support_email', 'overview_email', 'shipping', 'payments', 'brands', 'webhooks', 'tracking', 'dtails_hold', 'protected_customer_data']],
             [$r['same_day']['readiness'], $r['same_day']['answered']]);
     }
 
@@ -200,18 +226,13 @@ final class GoLiveSyncTest extends TestCase
         ShopifyEnv::rows($conn, "INSERT INTO shopify_shipping_map (shop_id, rate_name) VALUES ($1, 'Fragt')", [$id]);
         ShopifyEnv::rows($conn, "INSERT INTO shopify_payment_map (shop_id, gateway, betalingstype) VALUES ($1, 'shopify_payments', 'Dankort')", [$id]);
         ShopifyEnv::rows($conn, "INSERT INTO shopify_brands (sprog, shop_id) VALUES ('dansk', $1)", [$id]);
+        ShopifyEnv::rows($conn, "INSERT INTO settings (var_name, var_grp, var_value) VALUES ('webhook_base_url', 'shopify', 'https://saldi.example/hml')");
         $temp = ShopifyEnv::repoRoot() . '/temp/' . self::$db;
         @mkdir($temp, 0777, true);
         file_put_contents("$temp/.ht_shopify_worker.heartbeat", json_encode(['unix' => time()]));
         $before = ShopifyEnv::rows($conn, 'SELECT * FROM shopify_shops');
         $cmd = [PHP_BINARY, ShopifyEnv::repoRoot() . '/tools/shopify_worker.php', 'golive', '--db=' . self::$db, '--shop=hml', '--dry-run', '--confirm=readiness'];
-        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, ShopifyEnv::repoRoot());
-        fclose($pipes[0]);
-        $stdout = (string)stream_get_contents($pipes[1]);
-        $stderr = (string)stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $exit = proc_close($proc);
+        ['exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr] = $this->tool($cmd, '', ['SALDI_SHOPIFY_DB' => self::$db]);
         $r = json_decode(trim($stdout), true);
         $this->assertIsArray($r, $stdout . $stderr);
         $this->assertSame(['hml', true], [$r['shop'], $r['dry_run']]);
@@ -223,9 +244,36 @@ final class GoLiveSyncTest extends TestCase
         pg_close($conn);
     }
 
+    public function testSetAppRefusesASecretWithALiteralBackslashN(): void
+    {
+        $conn = ShopifyEnv::connect(self::$db);
+        ShopifyEnv::rows($conn, "INSERT INTO shopify_shops (shop_key, domain, afd) VALUES ('hml', 'hml-app.myshopify.com', 4)");
+        $cmd = [PHP_BINARY, ShopifyEnv::repoRoot() . '/tools/shopify_worker.php', 'set-app', '--db=' . self::$db, '--shop=hml', '--client-id=cid'];
+        $secret = fn(): array => ShopifyEnv::rows($conn, "SELECT var_value FROM settings WHERE var_grp = 'shopify:hml' AND var_name = 'webhook_secret'");
+        // printf '%s\\n' in a shell, or a secret copied with its escape: every Shopify signature would fail
+        $literal = $this->tool($cmd, "shpss_abc\\n\n");
+        $this->assertSame(2, $literal['exit'], $literal['stdout']);
+        $this->assertStringContainsString("printf '%s'", $literal['stderr']);
+        $this->assertSame([], $secret(), 'nothing is stored');
+        $piped = $this->tool($cmd, "shpss_abc\n");
+        $this->assertSame(0, $piped['exit'], $piped['stderr']);
+        $this->assertSame([['var_value' => 'shpss_abc']], $secret(), 'a real newline is trimmed');
+        pg_close($conn);
+    }
+
     public function testADrainDoneInsideItsWindowEndsTheWindow(): void
     {
         $r = $this->runMode('drainearly');
+        $this->assertSame(['ready', [0, '']], [$r['vanished']['ready'], $r['vanished']['child']]);
+        $this->assertSame(['wait', 'drain'], [$r['vanished']['status'], $r['vanished']['step']], 'an order gone by the read under the slot lock is never taken as reconciled');
+        $this->assertStringContainsString('(601)', $r['vanished']['message']);
+        $this->assertSame((string)($r['now'] + 1200), $r['vanished']['drain_until'], 'and the window stays open');
+        $this->assertNotContains('drain', $r['vanished']['recorded']);
+        $this->assertSame(['confirm', 'display_cleanup'], [$r['cleanup']['status'], $r['cleanup']['step']], 'a cleanup recorded without its last job id is asked again');
+        $this->assertSame(['confirm', 'manifest', true], [$r['unpinned']['status'], $r['unpinned']['step'], $r['unpinned']['intake']],
+            'a manifest recorded without its slot is done again, and no slot is closed before it');
+        $this->assertSame(['stop', 'flows'], [$r['closed_unpinned']['status'], $r['closed_unpinned']['step']], 'but not once the slot has closed: its window holds the old manifest');
+        $this->assertStringContainsString('Check by hand', $r['closed_unpinned']['message']);
         $this->assertSame(['stop', 'drain'], [$r['busy']['status'], $r['busy']['step']], 'a legacy request still holding the slot keeps Shopify orders off');
         $this->assertStringContainsString('admitted requests still running', $r['busy']['message']);
         $this->assertSame('done', $r['drain']['status']);
@@ -234,6 +282,19 @@ final class GoLiveSyncTest extends TestCase
         $this->assertSame(['confirm', 'manifest'], [$r['ask']['status'], $r['ask']['step']], 'a shop without a legacy slot is never assumed to have none');
         $this->assertStringContainsString('--confirm=no_legacy', $r['ask']['message']);
         $this->assertSame('done', $r['told']['manifest']);
+    }
+
+    /** @return array{exit: int, stdout: string, stderr: string} */
+    private function tool(array $cmd, string $stdin, array $env = []): array
+    {
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, ShopifyEnv::repoRoot(), $env === [] ? null : $env + getenv());
+        fwrite($pipes[0], $stdin);
+        fclose($pipes[0]);
+        $stdout = (string)stream_get_contents($pipes[1]);
+        $stderr = (string)stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        return ['exit' => proc_close($proc), 'stdout' => $stdout, 'stderr' => $stderr];
     }
 
     public function testTheVirtualLagerPassesOnlyWhenEveryRowIsZero(): void

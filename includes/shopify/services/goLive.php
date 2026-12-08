@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/goLive.php --- ver 5.1.1 --- 2026.12.06
+// --- includes/shopify/services/goLive.php --- ver 5.1.1 --- 2026.12.08
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,10 @@
 //                Prices go off again when the full push fails, a dry run writes no file, and K60 lists every nonzero row.
 // 20261206 CL/LH SD-769 review (Sol 2): the slot is pinned at the manifest step and --confirm=drain counts only after the window.
 //                The baseline job must come after the cleanup, closed_at is stored with the switches, and credits and padded ids never count.
+// 20261208 CL/LH SD-769 review (r3): the storefront reopens only once the last stock changes are in Shopify.
+//                The drain decides under the slot lock, and the flows transaction checks the slot pin.
+//                The cleanup gate holds while a baseline is queued or stamped, and a stamp counts only from a job after it.
+//                A manifest without its slot is done again, readiness checks the webhook endpoint, and descriptive legacy lines draw no stock.
 
 require_once __DIR__ . '/../coexistence.php';
 require_once __DIR__ . '/../events.php';
@@ -156,6 +160,13 @@ function shopify_golive_readiness(array $ctx, int $shopId): array {
 	$brands = array_column(shopify_db_rows('SELECT sprog FROM shopify_brands WHERE shop_id = $1 ORDER BY sprog', array($shopId)), 'sprog');
 	$add('brands', $brands !== array() ? 'MANUAL' : 'FAIL', $brands !== array() ? 'brands (ordrer.sprog) of this shop: ' . implode(', ', $brands) . '. Is that every brand it sells?' : 'no brand (ordrer.sprog) points at this shop');
 
+	// the webhook endpoint, checked here so a wrong one stops the run before legacy intake is closed, not at flows
+	$problem = shopify_golive_webhook_problem((string)($ctx['db'] ?? ''));
+	// this process reads the tenant as the endpoint would, but the web server's environment (SALDI_SHOPIFY_DB in its
+	// PHP-FPM pool) can differ, so a match is a question, not a pass
+	$add('webhooks', $problem === null ? 'MANUAL' : 'FAIL', $problem ?? 'webhooks go to ' . shopify_webhook_base_url()
+		. ", and this command reads tenant {$ctx['db']}. Does the web server read the same: is SALDI_SHOPIFY_DB unset in its PHP-FPM pool, or set to {$ctx['db']}, and includes/shopify/.ht_shopify_db {$ctx['db']}?");
+
 	// tracking: Saldi doesn't read it back. The catalogue sends tracked=true for what it writes to the primary shop,
 	// the other shops link products that are already there, and anyone can turn it off in Shopify afterwards.
 	$add('tracking', 'MANUAL', "Is inventory tracking on for every linked variant in {$shop['domain']}? "
@@ -176,7 +187,7 @@ function shopify_golive_readiness(array $ctx, int $shopId): array {
  * The lager gate (lager 10): the legacy draws of the shops still on the old integration must come from a
  * physical sellable lager this shop publishes, or their sales don't reach the new shop's stock and all three
  * shops must cut over on the same day. Read from the legacy order lines of the last 30 days, which is what
- * the live rest_api.php and legacy imports actually did.
+ * the live rest_api.php and legacy imports actually did; a descriptive line (vare_id 0, antal 0) draws nothing.
  *
  * @param list<int> $mapped this shop's mapped lagre
  * @param list<int> $sellable the lagre with role saelgbar
@@ -196,7 +207,7 @@ function shopify_golive_lager_gate(int $shopId, array $mapped, array $sellable):
 	foreach ($others as $afd) {
 		$lagre = !$hasTable ? array() : array_map('intval', array_column(shopify_db_rows(
 			'SELECT DISTINCT coalesce(l.lager, 0) AS lager FROM shop_ordrer so JOIN ordrer o ON o.id = so.saldi_id JOIN ordrelinjer l ON l.ordre_id = o.id
-			 WHERE o.afd = $1 AND l.vare_id IS NOT NULL AND o.ordredate >= CURRENT_DATE - $2::int ORDER BY 1',
+			 WHERE o.afd = $1 AND l.vare_id > 0 AND l.antal <> 0 AND o.ordredate >= CURRENT_DATE - $2::int ORDER BY 1',
 			array($afd, SHOPIFY_GOLIVE_LEGACY_DAYS)
 		), 'lager'));
 		if ($lagre === array()) {
@@ -288,7 +299,7 @@ function shopify_golive(array $ctx, string $shopKey, array $opts = array()): arr
 	$key = shopify_golive_state_key($shopKey);
 	$state = shopify_queue_state_get($key) + array('steps' => array());
 	foreach (SHOPIFY_GOLIVE_STEPS as $step) {
-		if (isset($state['steps'][$step])) {
+		if (isset($state['steps'][$step]) && !shopify_golive_redo($state, $step, $shop)) {
 			$result['steps'][$step] = array('status' => 'done') + $state['steps'][$step];
 			continue;
 		}
@@ -307,6 +318,21 @@ function shopify_golive(array $ctx, string $shopKey, array $opts = array()): arr
 		$shop = shopify_shop($shopKey);
 	}
 	return shopify_golive_evidence(array('status' => 'done', 'message' => "shop $shopKey is live; hypercare starts (doc/shopify/golive-runbook.md)") + $result, $evidenceOpts);
+}
+
+/**
+ * A recorded step done again because it was recorded without what a later step relies on, as long as that later
+ * step has not run: a manifest without the slot it pins (before legacy_close), a display cleanup without its last
+ * job id (before baseline). Once the later step has run, or the slot has closed, it stops instead and says what to check by hand.
+ */
+function shopify_golive_redo(array $state, string $step, array $shop): bool {
+	return match ($step) {
+		// nor once the slot has closed (golive's close sets drain_until), recorded or not: its drain window holds the old manifest
+		'manifest' => !array_key_exists('legacy_slot', $state) && !isset($state['steps']['legacy_close'])
+			&& ($shop['legacy_slot'] === null || !isset(shopify_legacy_settings((int)$shop['legacy_slot'])['drain_until'])),
+		'display_cleanup' => !isset($state['steps']['display_cleanup']['last_job']) && !isset($state['steps']['baseline']),
+		default => false,
+	};
 }
 
 /** Writes the result to $opts['evidence'] when given, and returns it. */
@@ -417,8 +443,22 @@ function shopify_golive_step_capture(array $ctx, array $shop, array &$state, boo
 	return shopify_golive_flags($shop, array('stock_capture_enabled' => true), $dryRun, 'stock capture is armed');
 }
 
+/**
+ * HML's display cleanup. The baseline must be set on the cleaned data, so the gate holds while a baseline from before it
+ * is queued or has stamped, and records the last job id: only a baseline job after it may stamp (see the baseline step).
+ */
 function shopify_golive_step_display_cleanup(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
-	return shopify_golive_gate('display_cleanup', $confirm);
+	$gate = shopify_golive_gate('display_cleanup', $confirm);
+	if ($gate['status'] !== 'done') {
+		return $gate;
+	}
+	if (shopify_stock_job_active((int)$shop['id'], 'stock.baseline', null)) {
+		return shopify_golive_r('wait', 'a stock baseline queued before the display cleanup is still queued or running; let the worker finish it, then run again');
+	}
+	if ($shop['stock_baseline_at'] !== null) {
+		return shopify_golive_r('stop', "the shop has a stock baseline from {$shop['stock_baseline_at']}, set before the display cleanup. Clear stock_baseline_at (with stock_publish_enabled off) so a new baseline runs on the cleaned data, then run golive again.");
+	}
+	return shopify_golive_r('done', 'confirmed', array('last_job' => (int)shopify_db_rows('SELECT coalesce(max(id), 0) AS id FROM shopify_jobs')[0]['id']));
 }
 
 /** K19: the full absolute push; done once stock_baseline_at is stamped, which needs every pair acknowledged. */
@@ -426,9 +466,11 @@ function shopify_golive_step_baseline(array $ctx, array $shop, array &$state, bo
 	$shopId = (int)$shop['id'];
 	if ($shop['stock_baseline_at'] !== null) {
 		$cleaned = $state['steps']['display_cleanup']['at'] ?? null;
-		// the baseline job, not only its stamp, must come after the cleanup: a job queued before it may have sent stale quantities
-		$queued = shopify_db_rows("SELECT created_at FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.baseline' ORDER BY id DESC LIMIT 1", array($shopId))[0]['created_at'] ?? null;
-		if ($cleaned !== null && (strtotime((string)$shop['stock_baseline_at']) < strtotime($cleaned) || $queued === null || strtotime((string)$queued) < strtotime($cleaned))) {
+		// the gate let no baseline from before the cleanup through, so the stamp needs a finished baseline job queued after it
+		// (job ids, not seconds); the stamp's own time catches one written by hand
+		$after = shopify_db_rows("SELECT 1 FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.baseline' AND state = 'done' AND id > $2 LIMIT 1",
+			array($shopId, (int)($state['steps']['display_cleanup']['last_job'] ?? PHP_INT_MAX))) !== array();
+		if ($cleaned !== null && (strtotime((string)$shop['stock_baseline_at']) < strtotime($cleaned) || !$after)) {
 			// a rehearsal's stamp would let the shop go live on stock from before the cleanup
 			return shopify_golive_r('stop', "the stock baseline from {$shop['stock_baseline_at']} was not queued after the display cleanup confirmed at $cleaned. Clear stock_baseline_at (with stock_publish_enabled off) so a new baseline runs on the cleaned data, then run golive again.");
 		}
@@ -614,15 +656,18 @@ function shopify_golive_step_drain(array $ctx, array $shop, array &$state, bool 
 		if ($dryRun) {
 			return shopify_golive_r('would', 'would wait for the legacy requests still running and end the drain window');
 		}
-		if (($stop = shopify_golive_end_drain($ctx, (int)$shop['legacy_slot'])) !== null) {
-			return shopify_golive_r('stop', $stop);
+		// decided again under the lock: an import admitted before it has finished, and an order may have stopped counting
+		$r = shopify_golive_end_drain($ctx, (int)$shop['legacy_slot'], fn(): array => array_values(array_diff($ids, $postedNow())));
+		if (is_string($r)) {
+			return shopify_golive_r('stop', $r);
 		}
-		// read again: an import admitted before the window ended has finished by now
-		$posted = $postedNow();
-		$missing = array_values(array_diff($ids, $posted));
-		return $missing === array()
-			? shopify_golive_r('done', 'every manifest order is posted', array('posted' => $ids, 'reconciled' => array()))
-			: shopify_golive_r('done', count($missing) . ' manifest orders confirmed reconciled by hand', array('posted' => $posted, 'reconciled' => $missing));
+		[$missing, $until, $open] = $r;
+		if ($missing === array()) {
+			return shopify_golive_r('done', 'every manifest order is posted', array('posted' => $ids, 'reconciled' => array()));
+		}
+		if (!$open && in_array('drain', $confirm, true)) {
+			return shopify_golive_r('done', count($missing) . ' manifest orders confirmed reconciled by hand', array('posted' => array_values(array_diff($ids, $missing)), 'reconciled' => $missing));
+		}
 	}
 	if ($open) {
 		return shopify_golive_r('wait', count($missing) . ' of ' . count($ids) . ' manifest orders are not posted yet (' . implode(', ', $missing) . '); the drain window is open until ' . date('c', $until));
@@ -631,24 +676,30 @@ function shopify_golive_step_drain(array $ctx, array $shop, array &$state, bool 
 }
 
 /**
- * Waits for every admitted legacy request under the slot's exclusive lock and ends the drain window now when it is
- * still open, so no manifest order (one reconciled by hand included) is admitted by the old intake once Shopify
- * orders start. Null when done, else why not.
+ * Under the slot's exclusive lock, once every admitted legacy request has finished: reads which manifest orders are missing
+ * and the window, and ends a window still open when nothing is missing, so no manifest order is admitted by the old intake
+ * once Shopify orders start (a hand reconciliation counts only after the window has passed). Returns [missing, drain_until, window open], or why the
+ * lock could not be taken.
+ *
+ * @param callable(): list<string> $missing
+ * @return array{0: list<string>, 1: int, 2: bool}|string
  */
-function shopify_golive_end_drain(array $ctx, int $slot): ?string {
+function shopify_golive_end_drain(array $ctx, int $slot, callable $missing): array|string {
 	$now = (int)($ctx['now'] ?? time());
 	try {
 		// under the exclusive lock also when the window has passed: a manifest import admitted just before
 		// the deadline may still be running, and Shopify orders start only after it has finished
-		shopify_legacy_cutover(array('db' => (string)($ctx['db'] ?? '')) + $ctx, $slot, function () use ($slot, $now): void {
-			if ((int)(shopify_legacy_settings($slot)['drain_until'] ?? 0) > $now) {
+		return shopify_legacy_cutover(array('db' => (string)($ctx['db'] ?? '')) + $ctx, $slot, function () use ($slot, $now, $missing): array {
+			$left = $missing();
+			$until = (int)(shopify_legacy_settings($slot)['drain_until'] ?? 0);
+			if ($until > $now && $left === array()) {
 				shopify_db_transaction(fn() => shopify_golive_save_setting("shopify_legacy:$slot", 'drain_until', (string)$now));
 			}
+			return array($left, $until, $until > $now);
 		});
 	} catch (RuntimeException $e) {
 		return "the drain window of legacy slot $slot could not be ended: " . $e->getMessage();
 	}
-	return null;
 }
 
 /** Webhooks registered or reconciled, then orders, customers, store orders and go_live_at in one transaction. */
@@ -661,20 +712,13 @@ function shopify_golive_step_flows(array $ctx, array $shop, array &$state, bool 
 	}
 	if (($changed = shopify_golive_slot_changed($shop, $state)) !== null || !array_key_exists('legacy_slot', $state)) {
 		// without its slot the shop's afd counts as no shop, and the old intake admits everything again
-		return shopify_golive_r('stop', $changed ?? 'no legacy slot was recorded at the manifest step; run the manifest step again');
+		return shopify_golive_r('stop', $changed ?? 'no legacy slot was recorded at the manifest step, and legacy_close ran after it. Check by hand which slot was closed and that every manifest order is in, then remove manifest and the steps after it from shopify_state golive:' . $shop['shop_key'] . ' and run golive again');
 	}
-	$base = shopify_webhook_base_url();
-	if ($base === null) {
-		return shopify_golive_r('stop', 'no webhook base URL; run register-webhooks --base-url=https://... once');
+	// readiness checked the endpoint too; it is read again, as it may have changed since
+	if (($problem = shopify_golive_webhook_problem((string)($ctx['db'] ?? ''))) !== null) {
+		return shopify_golive_r('stop', $problem);
 	}
-	try {
-		$served = shopify_bootstrap_configured_db();
-	} catch (ShopifyBootstrapError $e) {
-		$served = '';
-	}
-	if ($served !== (string)($ctx['db'] ?? '')) {
-		return shopify_golive_r('stop', "this install's webhook endpoint serves " . ($served === '' ? 'no tenant' : $served) . ', not ' . ($ctx['db'] ?? '') . '; set SALDI_SHOPIFY_DB or includes/shopify/.ht_shopify_db first');
-	}
+	$base = (string)shopify_webhook_base_url();
 	if ($dryRun) {
 		return shopify_golive_r('would', "would register the webhooks at $base, then turn on orders, customers and store orders and set go_live_at");
 	}
@@ -687,16 +731,82 @@ function shopify_golive_step_flows(array $ctx, array $shop, array &$state, bool 
 		return shopify_golive_r('stop', "Shopify refused {$hooks['failed']} webhook topics: " . implode('; ', $hooks['errors'])
 			. '. Without protected customer data access only APP_UNINSTALLED registers.');
 	}
-	$at = shopify_db_transaction(function () use ($shop): string {
+	// the slot is read again, locked, in the transaction that starts Shopify orders: an admin may have moved it, or the old
+	// intake may have opened, while the webhooks were registered. Under the slot's exclusive lock, which every legacy
+	// switch write (shopify_legacy_cutover()) and admission takes, so neither can change between the check and the commit.
+	$enable = fn(): ?string => shopify_db_transaction(function () use ($shop, $state): ?string {
+		$now = shopify_db_rows('SELECT legacy_slot FROM shopify_shops WHERE id = $1 FOR UPDATE', array((int)$shop['id']))[0];
+		if (shopify_golive_slot_changed($now, $state) !== null || ($now['legacy_slot'] !== null
+			&& (shopify_legacy_enabled(array(), (int)$now['legacy_slot'], 'intake') || shopify_legacy_enabled(array(), (int)$now['legacy_slot'], 'outbound')))) {
+			return null;
+		}
 		$at = shopify_db_rows('SELECT now()::timestamp AS at')[0]['at'];
 		shopify_save_shop(array('shop_key' => $shop['shop_key'], 'orders_enabled' => true, 'customers_enabled' => true, 'store_orders_enabled' => true, 'go_live_at' => $at));
 		return $at;
 	});
+	$slot = (int)($state['legacy_slot'] ?? 0);
+	try {
+		$at = $slot === 0 ? $enable() : shopify_legacy_cutover(array('db' => (string)($ctx['db'] ?? '')) + $ctx, $slot, $enable);
+	} catch (RuntimeException $e) {
+		return shopify_golive_r('stop', "Shopify orders were not started: the lock of legacy slot $slot could not be taken (" . $e->getMessage() . '); the webhooks are registered, run again');
+	}
+	if ($at === null) {
+		$now = shopify_db_rows('SELECT legacy_slot FROM shopify_shops WHERE id = $1', array((int)$shop['id']))[0];
+		return shopify_golive_r('stop', (shopify_golive_slot_changed($now, $state) ?? "legacy slot {$now['legacy_slot']} is open again")
+			. '; the webhooks are registered, but Shopify orders were not started');
+	}
 	return shopify_golive_r('done', "live since $at", array('go_live_at' => $at, 'webhooks' => $hooks['topics']));
 }
 
+/**
+ * DTAILS reopens the storefront, but only once the stock changes up to now are in Shopify: the last legacy orders
+ * posted during the drain changed stock, and golive held the worker lock until now, so nothing has pushed them yet.
+ * Waits until nothing is captured and not drained, and the shop's dirty set and pending call are empty.
+ */
 function shopify_golive_step_storefront_reopened(array $ctx, array $shop, array &$state, bool $dryRun, array $confirm, array $opts): array {
+	$captured = (int)shopify_db_rows('SELECT count(*) AS n FROM shopify_stock_dirty')[0]['n'];
+	$marked = count(shopify_queue_state_get("stock.dirty:{$shop['shop_key']}"));
+	$pending = shopify_queue_state_get("stock.pending:{$shop['shop_key']}") !== array();
+	if ($captured > 0 || $marked > 0 || $pending) {
+		return shopify_golive_r('wait', "the last stock changes are not in Shopify yet ($captured captured, $marked items marked for this shop"
+			. ($pending ? ', a call waiting for its answer' : '') . '); let the worker run a pass or two (an item with an open move barrier waits up to '
+			. SHOPIFY_BARRIER_MINUTES . ' minutes), then run again. Do not ask DTAILS to reopen before.');
+	}
+	// a push Shopify refused clears its mark, so the quantity Shopify shows can still be the old one
+	$refused = array_column(shopify_db_rows("SELECT ref FROM shopify_errors WHERE shop_id = $1 AND kind = 'stock' AND (ref LIKE 'item:%' OR ref = 'inventorySetQuantities') AND resolved_at IS NULL ORDER BY id",
+		array((int)$shop['id'])), 'ref');
+	$check = "php tools/shopify_worker.php reconcile --db=<tenant> --shop={$shop['shop_key']}";
+	if ($refused !== array()) {
+		if (!$dryRun) {
+			// resolving the error sends nothing again: only a stock check queued after this marks what still differs
+			$state['reopen_check_after'] = (int)shopify_db_rows('SELECT coalesce(max(id), 0) AS id FROM shopify_jobs')[0]['id'];
+		}
+		return shopify_golive_r('stop', 'Shopify refused stock for this shop (' . implode(', ', array_slice($refused, 0, 20)) . "), so it may still show old quantities. Fix and resolve those errors, run `$check`, then run golive again. Do not ask DTAILS to reopen before.");
+	}
+	if (isset($state['reopen_check_after'])) {
+		if (shopify_stock_job_active((int)$shop['id'], 'stock.reconcile', null)) {
+			return shopify_golive_r('wait', 'the stock check after the refused stock is queued or running; run again once the worker has finished it');
+		}
+		$checked = shopify_db_rows("SELECT 1 FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.reconcile' AND state = 'done' AND id > $2 LIMIT 1",
+			array((int)$shop['id'], (int)$state['reopen_check_after'])) !== array();
+		if (!$checked) {
+			return shopify_golive_r('stop', "Shopify refused stock earlier; run `$check` so what still differs is sent again, then run golive again");
+		}
+	}
 	return shopify_golive_gate('storefront_reopened', $confirm);
+}
+
+/** Why webhooks can't reach this tenant from Shopify (no base URL, or the endpoint serves another tenant), null when they can. */
+function shopify_golive_webhook_problem(string $db): ?string {
+	if (shopify_webhook_base_url() === null) {
+		return 'no webhook base URL; run register-webhooks --base-url=https://... once';
+	}
+	try {
+		$served = shopify_bootstrap_configured_db();
+	} catch (ShopifyBootstrapError $e) {
+		$served = '';
+	}
+	return $served === $db ? null : "this install's webhook endpoint serves " . ($served === '' ? 'no tenant' : $served) . ", not $db; set SALDI_SHOPIFY_DB or includes/shopify/.ht_shopify_db first";
 }
 
 /** Turns the given flags on unless they are; a dry run only says so. */

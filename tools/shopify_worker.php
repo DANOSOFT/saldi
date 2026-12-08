@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.06
+// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.08
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -65,6 +65,7 @@
 // 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
 // 20261204 CL/LH SD-768: the monitor.counterpart and monitor.overview handlers; the command status shows the scan cursors and the last overview.
 // 20261206 CL/LH SD-769: the commands golive (the resumable go-live run of a shop) and virtual-lager (K60); golive boots with the fiscal year, and its dry run takes no lock.
+// 20261208 CL/LH SD-769 review (r3): set-app refuses a client secret with a backslash or a space (a literal \n from printf).
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -451,6 +452,11 @@ function shopify_worker_cmd_set_app(array $opts): int {
 	}
 	require_once __DIR__ . '/../includes/shopify/oauth.php';
 	$secret = trim((string)fgets(STDIN));
+	if (preg_match('/[\s\\\\]/', $secret)) {
+		// a backslash or a space is no part of a Shopify client secret: most likely printf '%s\\n', which stores a literal \n
+		fwrite(STDERR, "set-app: the client secret has a backslash or a space in it, so every webhook signature would fail; pipe it with printf '%s' \"\$SECRET\" | ...\n");
+		return 2;
+	}
 	shopify_db_transaction(function () use ($opts, $secret) {
 		shopify_save_secret($opts['shop'], SHOPIFY_OAUTH_CLIENT_ID, $opts['client-id']);
 		if ($secret !== '') {

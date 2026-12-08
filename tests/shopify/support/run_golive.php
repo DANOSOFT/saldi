@@ -18,6 +18,10 @@
 // 20261206 CL/LH SD-769 review: mode drainearly; a refused activation and the baseline queued again by hand.
 // 20261206 CL/LH SD-769 review (Sol): a stale stamp, closing again, a credit note, a held slot lock, no_legacy, K60 per row.
 // 20261206 CL/LH SD-769 review (Sol 2): --confirm=drain inside the window, a DO below zero, the recorded slot.
+// 20261208 CL/LH SD-769 review (r3): a baseline queued before the cleanup, and the slot moved during the webhooks.
+//                Stock not pushed before the reopen, and an order gone by the read under the lock (mode unpost).
+//                A manifest without its slot, the webhook checks and a descriptive legacy line in readiness.
+//                Refused stock before the reopen (and the stock check after it), a held slot lock at flows, and a cleanup without its job id.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_golive.php <resume|readiness|virtual> <test_db>\n");
@@ -85,6 +89,17 @@ try {
     $heartbeat = "$temp/.ht_shopify_worker.heartbeat";
     $now = strtotime('2026-12-06T10:00:00Z');
     file_put_contents($heartbeat, json_encode(['unix' => $now - 30]));
+    if ($mode === 'unpost') {
+        // a legacy request holds the slot's shared lock; meanwhile the order stops being a posted one
+        $held = fopen("$temp/.ht_shopify_legacy_5.lock", 'c');
+        flock($held, LOCK_SH);
+        echo "ready\n";
+        fflush(STDOUT);
+        usleep(1500000);
+        shopify_db_rows('UPDATE ordrer SET status = 1 WHERE id = $1', [(int)$argv[3]]);
+        flock($held, LOCK_UN);
+        exit(0);
+    }
     shopify_db_rows("CREATE TABLE IF NOT EXISTS shop_ordrer (id serial NOT NULL, saldi_id integer, shop_id integer, PRIMARY KEY (id))");
 
     // a shop with everything readiness reads from Saldi
@@ -179,6 +194,13 @@ try {
             $finish('stock.activate');
             $go('display');
             $snap['display'] = ['capture' => $shop()['stock_capture_enabled']];
+            // a baseline queued before the display cleanup would send the quantities from before it
+            shopify_stock_start_baseline([], $shopId);
+            $go('cleanup_baseline_queued', 'display_cleanup');
+            $finish('stock.baseline');
+            shopify_db_transaction(fn() => shopify_save_shop(['shop_key' => 'hml', 'stock_baseline_at' => '2026-12-06 10:00:00']));
+            $go('cleanup_baseline_stamped', 'display_cleanup');
+            shopify_db_transaction(fn() => shopify_save_shop(['shop_key' => 'hml', 'stock_baseline_at' => null]));
             $go('baseline_queued', 'display_cleanup');
             $snap['baseline_job'] = $job('stock.baseline');
             // the worker's baseline does not stamp: a pair is missing
@@ -224,9 +246,43 @@ try {
             $go('drain_confirm_early', 'drain');
             $now += 1801;
             $go('drain_passed');
+            // an admin moves the shop's legacy slot while the webhooks are registered
+            $moved = false;
+            $store->handle('mutation', 'webhookSubscriptionCreate', function (FakeShopifyStore $s, string $domain, array $a) use (&$moved): array {
+                if (!$moved) {
+                    $moved = true;
+                    shopify_db_rows("UPDATE shopify_shops SET legacy_slot = 6 WHERE shop_key = 'hml'");
+                }
+                $uri = (string)$a['webhookSubscription']['uri'];
+                return ['webhookSubscription' => ['__typename' => 'WebhookSubscription', 'id' => $s->subscribe($domain, $a['topic'], $uri), 'topic' => $a['topic'], 'uri' => $uri], 'userErrors' => []];
+            });
+            $go('flows_slot_moved', 'drain');
+            $snap['flows_slot_moved'] = array_intersect_key($shop(), array_flip(['orders_enabled', 'go_live_at']));
+            shopify_db_rows("UPDATE shopify_shops SET legacy_slot = 5 WHERE shop_key = 'hml'");
+            // a legacy request holds the slot: Shopify orders wait for its lock
+            $held = fopen("$temp/.ht_shopify_legacy_5.lock", 'c');
+            flock($held, LOCK_SH);
+            $go('flows_locked', 'drain');
+            flock($held, LOCK_UN);
+            fclose($held);
+            $snap['flows_locked'] = $shop()['orders_enabled'];
+            // the last legacy order's stock change, captured and not yet pushed to Shopify
+            shopify_db_rows('INSERT INTO shopify_stock_dirty (vare_id) VALUES ($1)', [$vareId]);
             $go('flows', 'drain');
             $snap['flows'] = array_intersect_key($shop(), array_flip(['orders_enabled', 'customers_enabled', 'store_orders_enabled', 'go_live_at']))
                 + ['subscriptions' => count($store->shop($domain)['subscriptions'])];
+            shopify_stock_drain_dirty([]); // a worker pass moves it into the shop's set; the push has not sent it
+            $go('reopen_unpushed', 'storefront_reopened');
+            shopify_queue_state_set('stock.dirty:hml', []); // the push sent it
+            $finish('stock.push');
+            // or Shopify refused it, which clears the mark too
+            shopify_error_open($shopId, 'stock', "item:$vareId", 'Shopify refused the stock of item', 'warning');
+            $go('reopen_refused', 'storefront_reopened');
+            shopify_error_resolve_key($shopId, 'stock', "item:$vareId");
+            $go('reopen_resolved', 'storefront_reopened');
+            shopify_queue_enqueue('stock.reconcile', $shopId, 'hml:reconcile-golive', [], SHOPIFY_QUEUE_PRIORITY['stock.reconcile']);
+            $go('reopen_checking', 'storefront_reopened');
+            $finish('stock.reconcile');
             $evidence = "$temp/golive-evidence.json";
             $final = $go('live', 'storefront_reopened', ['evidence' => $evidence]);
             $before = fingerprint();
@@ -240,6 +296,11 @@ try {
             file_put_contents($heartbeat, json_encode(['unix' => $now - 300]));
             $stale = statuses(shopify_golive_readiness(['db' => $testDb, 'now' => $now, 'heartbeat_file' => $heartbeat], $bare))['worker'];
             file_put_contents($heartbeat, json_encode(['unix' => $now - 30]));
+            // the webhook endpoint serves another tenant
+            $settings(['webhook_base_url' => 'https://saldi.example/hml']);
+            putenv('SALDI_SHOPIFY_DB=saldi_other');
+            $other = array_values(array_filter(shopify_golive_readiness(['db' => $testDb, 'now' => $now, 'heartbeat_file' => $heartbeat], $bare)['checks'], fn($c) => $c['id'] === 'webhooks'))[0];
+            putenv("SALDI_SHOPIFY_DB=$testDb");
             $hml = $configure('hml', 'hml-ready.myshopify.com', 4, 5);
             shopify_db_rows("INSERT INTO shopify_brands (sprog, shop_id) VALUES ('dansk', $1)", [$hml]);
             $ctx = ['db' => $testDb, 'now' => $now, 'heartbeat_file' => $heartbeat];
@@ -247,11 +308,14 @@ try {
             // another shop still on the old integration draws from lager 10, which hml doesn't publish
             $configure('hms', 'hms-ready.myshopify.com', 5, 6);
             shopify_db_rows("UPDATE shopify_shops SET go_live_at = now() WHERE shop_key = 'bare'");
+            // a descriptive line (vare_id 0, antal 0, lager 0, as rest_api.php writes them) draws no stock
+            shopify_db_rows("INSERT INTO ordrelinjer (ordre_id, vare_id, antal, pris, lager, posnr, beskrivelse) VALUES ($1, 0, 0, 0, 0, 1, 'Levering')", [$order(5, 3, 9000)]);
+            $descriptive = array_values(array_filter(shopify_golive_readiness($ctx, $hml)['checks'], fn($c) => $c['id'] === 'lager_gate'))[0];
             $order(5, 3, 9001, 10);
             $gate = shopify_golive_readiness($ctx, $hml);
             $golive = shopify_golive($ctx, 'hml', ['confirm' => 'readiness']);
             $sameDay = shopify_golive($ctx, 'hml', ['confirm' => 'readiness,same_day']);
-            out(['first' => $first, 'stale' => $stale, 'manual_only' => $manualOnly, 'gate' => $gate,
+            out(['first' => $first, 'stale' => $stale, 'other' => $other, 'manual_only' => $manualOnly, 'descriptive' => $descriptive, 'gate' => $gate,
                 'golive' => ['status' => $golive['status'], 'step' => $golive['step'], 'message' => $golive['message']],
                 'same_day' => ['status' => $sameDay['status'], 'step' => $sameDay['step'], 'readiness' => $sameDay['steps']['readiness']['status'], 'answered' => $sameDay['steps']['readiness']['answered'] ?? null]]);
         case 'virtual':
@@ -285,8 +349,20 @@ try {
                     shopify_golive_save_setting('shopify_legacy:5', $name, $value);
                 }
             });
-            $order(4, 3, 601);
+            $posted = $order(4, 3, 601);
             $ctx = ['db' => $testDb, 'now' => $now + 600, 'heartbeat_file' => $heartbeat, 'lock_wait' => 1.0];
+            // posted at the first read, not any more at the read under the slot lock
+            $child = proc_open([PHP_BINARY, __FILE__, 'unpost', $testDb, (string)$posted], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            fclose($pipes[0]);
+            $ready = trim((string)fgets($pipes[1]));
+            $vanished = shopify_golive(['lock_wait' => 10.0] + $ctx, 'hml', []);
+            $childOut = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $childExit = proc_close($child);
+            $vanishedUntil = shopify_legacy_settings(5)['drain_until'];
+            $vanishedState = array_keys(shopify_queue_state_get('golive:hml')['steps']);
+            shopify_db_rows('UPDATE ordrer SET status = 3 WHERE id = $1', [$posted]);
             // a legacy request still holds the slot's shared lock: the drain waits for it
             $held = fopen("$temp/.ht_shopify_legacy_5.lock", 'c');
             flock($held, LOCK_SH);
@@ -300,7 +376,28 @@ try {
             shopify_queue_state_set('golive:new', ['steps' => array_slice($recorded, 0, array_search('manifest', SHOPIFY_GOLIVE_STEPS, true))]);
             $ask = shopify_golive($ctx, 'new', []);
             $told = shopify_golive($ctx, 'new', ['confirm' => 'no_legacy']);
-            out(['busy' => ['status' => $busy['status'], 'step' => $busy['step'], 'message' => $busy['message']], 'drain' => $r['steps']['drain'],
+            // a manifest recorded without its slot is done again before anything closes
+            $configure('pin', 'pin-drain.myshopify.com', 8, 6);
+            shopify_queue_state_set('golive:pin', ['steps' => array_slice($recorded, 0, array_search('legacy_close', SHOPIFY_GOLIVE_STEPS, true)), 'manifest' => []]);
+            $unpinned = shopify_golive($ctx, 'pin', []);
+            $unpinnedIntake = shopify_legacy_enabled([], 6, 'intake');
+            // the same, but the old run closed the slot and died before it recorded legacy_close: no new manifest then
+            shopify_db_transaction(function () use ($now): void {
+                foreach (['intake_enabled' => 'off', 'outbound_enabled' => 'off', 'drain_until' => (string)($now + 1800), 'drain_manifest' => '701'] as $name => $value) {
+                    shopify_golive_save_setting('shopify_legacy:6', $name, $value);
+                }
+            });
+            $closedUnpinned = shopify_golive($ctx, 'pin', ['confirm' => 'manifest', 'manifest' => '']);
+            // a display cleanup recorded without its last job id is asked again before the baseline
+            $configure('dc', 'dc-drain.myshopify.com', 10, null);
+            shopify_queue_state_set('golive:dc', ['steps' => array_slice($recorded, 0, array_search('baseline', SHOPIFY_GOLIVE_STEPS, true))]);
+            $cleanup = shopify_golive($ctx, 'dc', []);
+            out(['vanished' => ['ready' => $ready, 'child' => [$childExit, $childOut], 'status' => $vanished['status'], 'step' => $vanished['step'], 'message' => $vanished['message'],
+                    'drain_until' => $vanishedUntil, 'recorded' => $vanishedState],
+                'cleanup' => ['status' => $cleanup['status'], 'step' => $cleanup['step']],
+                'unpinned' => ['status' => $unpinned['status'], 'step' => $unpinned['step'], 'intake' => $unpinnedIntake],
+                'closed_unpinned' => ['status' => $closedUnpinned['status'], 'step' => $closedUnpinned['step'], 'message' => $closedUnpinned['message']],
+                'busy' => ['status' => $busy['status'], 'step' => $busy['step'], 'message' => $busy['message']], 'drain' => $r['steps']['drain'],
                 'drain_until' => $untilAfter, 'now' => $now + 600,
                 'admit' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 700], 5, 4, 'test', '601')['reason'],
                 'admit_other' => shopify_legacy_admission(['db' => $testDb, 'now' => $now + 700], 5, 4, 'test', '602')['reason'],
