@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 // Copyright (c) 2026 Danosoft ApS
 // 20261116 CL/MMR SD-827 Run the removed-warehouse stop regression in the discovered CI suite.
 // 20261130 CL/MMR SD-827 The script now runs the page in a UTF-8 and a LATIN9 regnskab, so it reports 15 checks.
+// 20261208 CL/SZ SD-904 A credit line that moves no stock is not stopped: 16 checks.
 final class RemovedWarehouseStopTest extends TestCase
 {
     /**
@@ -27,7 +28,7 @@ final class RemovedWarehouseStopTest extends TestCase
         fclose($pipes[2]);
         $exit = proc_close($process);
         self::assertSame(0, $exit, "$output\n$errors");
-        self::assertSame(15, substr_count($output, 'PASS:'), $output);
+        self::assertSame(16, substr_count($output, 'PASS:'), $output);
         self::assertDoesNotMatchRegularExpression('/(?:Warning|Fatal error|Deprecated|Parse error|FAIL):/', $output . $errors);
     }
 }

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/removedWarehouseLines.php --- ver 5.1.1 --- 2026-11-16 ---
+// --- debitor/orderIncludes/removedWarehouseLines.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,10 @@
 // Copyright (c) 2026-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261116 CL/MMR SD-827 Lists the lines that would move stock on a warehouse that no longer exists, for the stop in debitor/levering.php.
+// 20261208 CL/SZ SD-904 A line levering() delivers without moving stock is left out, as it moves no stock on the removed warehouse.
+//                That is a credit line with no restock or a dekort, or a set's own line (SD-833, order_line_is_stock_neutral()).
+
+require_once __DIR__ . '/../../includes/orderFuncIncludes/stockNeutralLine.php';
 
 /**
  * Order lines that would move stock on a warehouse that is no longer set up.
@@ -36,6 +40,8 @@
  * Only lines levering() would move stock for count: posnr > 0, an item number, a varegruppe
  * with stock (VG box8 'on') and a quantity to deliver now. With hurtigfakturering that is
  * antal minus what is already delivered, otherwise the line's leveres, as in levering().
+ * A line linjeopdat() delivers without moving stock (order_line_is_stock_neutral(), SD-833: a
+ * credit line with no restock or a dekort, a set's own line) is left out too (SD-904).
  * A line without a warehouse (0) is left out: levering() posts it to 1, as before.
  *
  * The check only runs when the regnskab has two or more warehouse rows. With fewer, the
@@ -103,6 +109,9 @@ function order_lines_on_removed_warehouse($ordreId, $hurtigfakt, $regnaar) {
 			$toDeliver = afrund((float)$r['leveres'], 3);
 		}
 		if (abs($toDeliver) < 0.0005) {
+			continue;
+		}
+		if (order_line_is_stock_neutral((int)$r['id'], (float)$toDeliver)) {
 			continue;
 		}
 		$varenr = trim((string)$r['varenr']);
