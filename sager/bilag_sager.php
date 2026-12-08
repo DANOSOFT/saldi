@@ -29,11 +29,17 @@
 // 20261207 CL/MMR SST-1076 Hardened file handling: the unused file name branch and vis_bilag() are removed.
 //                 Ids from the request are read as numbers, the category is escaped in SQL and request values in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any'); the voucher form's save is retBilagGem().
-//                 That save runs before the page draws anything and then redirects to the case.
+//                 That save runs before the page draws anything (online.php draws nothing for it) and then redirects to the case.
+//                 Request values in the forms are escaped in the page's charset.
 @session_start();
 $s_id = session_id();
 
 include(__DIR__ . "/../includes/connect.php");
+// The voucher form's save (below) draws nothing and redirects, so online.php must not start the page for it.
+if (isset($_POST['ret_bilag'])) {
+	$bg = "nix";
+	$header = 'nix';
+}
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/sagerTxt.php');
@@ -297,14 +303,14 @@ print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
 print "<input type=\"hidden\" name=\"MAX_FILE_SIZE\" value=\"100000000\">\n";
 print "<input type=\"hidden\" name=\"kilde_id\" value=\"".(int) $kilde_id."\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
 print "<input type=\"hidden\" name=\"bilag_id\" value=\"".(int) $bilag_id."\">\n";
-print "<input type=\"hidden\" name=\"bilag\" value=\"".htmlspecialchars((string) $bilag, ENT_QUOTES)."\">\n";
-print "<input type=\"hidden\" name=\"fokus\" value=\"".htmlspecialchars((string) $fokus, ENT_QUOTES)."\">\n";
-print "<input type=\"hidden\" name=\"fase\" value=\"".htmlspecialchars((string) $fase, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"bilag\" value=\"".htmlspecialchars((string) $bilag, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
+print "<input type=\"hidden\" name=\"fokus\" value=\"".htmlspecialchars((string) $fokus, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
+print "<input type=\"hidden\" name=\"fase\" value=\"".htmlspecialchars((string) $fase, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
 
 print "</td></tr>\n";
-print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars((string) $beskrivelse, ENT_QUOTES)."\"></td></tr>\n";
+print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars((string) $beskrivelse, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\"></td></tr>\n";
 print "<tr><td>".findtekst('2836|Fase', $sprog_id)."</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
 for($y=0;$y<=count($tjek_id);$y++) {
 		if ($bilag_status==$tjek_punkt[$y]) print "<option value=\"$tjek_punkt[$y]\">$tjek_punkt[$y]</option>";
@@ -473,7 +479,7 @@ print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\">".findtekst('3151|R
 print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
 print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES)."\">\n";
+print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
 print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
 
 print "</td></tr>\n";

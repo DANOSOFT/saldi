@@ -28,6 +28,7 @@
 //
 // History:
 // 20261207 CL/MMR SST-1076 Created.
+// 20261208 CL/MMR SST-1076 The save must draw nothing at all; an invalid byte in a request value is replaced, not dropped.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -332,7 +333,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			 'bilag_fase' => '', 'kategori' => '', 'ny_kategori' => "Tegning's", 'ret_bilag' => 'Gem']
 		);
 		$this->assertSame("Tegning's", self::one('SELECT kategori FROM bilag WHERE id = $1', [$bilag])['kategori'], 'saving a voucher');
-		$this->assertStringNotContainsString('<form', $out['html'], 'the save runs before the page draws anything (it redirects to the case)');
+		$this->assertSame('', trim($out['html']), 'the save runs before the page draws anything (it redirects to the case)');
 
 		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
 		file_put_contents($tmp, "%PDF-1.4 test\n");
@@ -375,9 +376,11 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	{
 		self::asSagerUser();
 		$id = self::idFor($page);
-		$out = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id, 'fokus' => 'a"b', 'bilag' => 'c<d']);
+		$out = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id, 'fokus' => 'a"b', 'bilag' => 'c<d', 'fase' => "Bl\xe5"]);
 
 		$this->assertStringContainsString('name="fokus" value="a&quot;b"', $out['html']);
+		// A byte that is not valid in the page's charset (UTF-8 here) is replaced, not allowed to empty the field.
+		$this->assertStringContainsString("name=\"fase\" value=\"Bl\u{FFFD}\"", $out['html']);
 		$this->assertStringContainsString('name="bilag" value="c&lt;d"', $out['html']);
 		$this->assertStringNotContainsString('value="a"b"', $out['html']);
 	}
