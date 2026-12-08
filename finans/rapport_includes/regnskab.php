@@ -47,6 +47,7 @@
 // 20261204 CL/MMR SD-838 The Budget column of Resultat/budget sums the right fiscal months for every fiscal year.
 //                 Before, months were left out unless the fiscal year lay within one calendar year or ran July-June (April-March counted six).
 // 20261208 CL/MMR SST-899 A sum account (Z) that totals 0 is shown when an account in its range has postings, budget or stock relation.
+//                 A sum account with a currency divides by its own rate, and by none when the rate is missing (no division by zero).
 
 function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_fra, $dato_til, $konto_fra, $konto_til, $rapportart, $ansat_fra, $ansat_til, $afd, $projekt_fra, $projekt_til, $simulering, $lagerbev) {
 	print "<!--Function regnskab start-->\n";
@@ -684,14 +685,9 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				}
 				print "<td $tmp colspan=\"$cols3\"><b> $kontobeskrivelse[$x] </b></td>";
 				fwrite($csv, "\"\";\"$kontobeskrivelse[$x]\";");
-				if ($kontovaluta[$x]) {
-					for ($y = 0; $y <= count($valkode); $y++) {
-						if ($valkode[$y] == $kontovaluta[$x] && $valdate[$y] <= $slutdate) {
-							$transkurs[$x] = $valkurs[$y];
-							break 1;
-						}
-					}
-					$tmp = $periodesum[$x] * 100 / $kontokurs[$y];
+				// 20261208 SST-899 The sum line uses its own rate, and a missing rate shows the DKK amount instead of dividing by zero.
+				if ($kontovaluta[$x] && $kontokurs[$x]) {
+					$tmp = $periodesum[$x] * 100 / $kontokurs[$x];
 					$title = "DKK " . dkdecimal($periodesum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 				} else {
 					$tmp = $periodesum[$x];
@@ -699,7 +695,7 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				}
 				print "<td align=\"right\" title=\"$title\"><b>" . dkdecimal($tmp, 2) . "</b></td>";
 				fwrite($csv, "\"" . dkdecimal($tmp, 2) . "\";");
-				if ($kontovaluta[$x]) {
+				if ($kontovaluta[$x] && $kontokurs[$x]) {
 					$tmp = $aarsum[$x] * 100 / $kontokurs[$x];
 					$title = "DKK " . dkdecimal($aarsum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 				} else {
@@ -713,7 +709,7 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				print "<td align=\"right\" title=\"$title\"><b>" . dkdecimal($tmp, 2) . "</b></td>";
 				fwrite($csv, "\"" . dkdecimal($tmp, 2) . "\";");
 				if ($rapportart == 'budget') {
-					if ($kontovaluta[$x]) {
+					if ($kontovaluta[$x] && $kontokurs[$x]) {
 						$tmp = $aarsum[$x] * 100 / $kontokurs[$x];
 						$title = "DKK " . dkdecimal($aarsum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 					} else {
