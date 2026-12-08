@@ -284,28 +284,28 @@ function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$message
 	}
 	/*
 	if ($kilde=='sager') {
-	$x=0;
-	$q=db_select("select distinct(kategori) from bilag where assign_to = 'sager' order by kategori",__FILE__ . " linje " . __LINE__);
-	while ($r=db_fetch_array($q)) {
-		if ($r['kategori']) {
-			$x++;
-			$sags_kat[$x]=$r['kategori'];
+		$x=0;
+		$q=db_select("select distinct(kategori) from bilag where assign_to = 'sager' order by kategori",__FILE__ . " linje " . __LINE__);
+		while ($r=db_fetch_array($q)) {
+			if ($r['kategori']) {
+				$x++;
+				$sags_kat[$x]=$r['kategori'];
+			}
 		}
-	}
 	}
 
 	// Query til fase
 	$bilag_status = NULL;
 	if ($kilde=='sager') {
-	$x=0;
-	$q = db_select("select * from tjekliste where assign_to = 'sager' and assign_id = '0' order by fase",__FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) {
-		$tjek_id[$x]=$r['id'];
-		$tjek_sub_id[$x]=$r['sub_id'];
-		$tjek_punkt[$x]=$r['tjekpunkt']; 
-		$tjek_fase[$x]=$r['fase']*1;
-		$x++;
-	}
+		$x=0;
+		$q = db_select("select * from tjekliste where assign_to = 'sager' and assign_id = '0' order by fase",__FILE__ . " linje " . __LINE__);
+		while ($r = db_fetch_array($q)) {
+			$tjek_id[$x]=$r['id'];
+			$tjek_sub_id[$x]=$r['sub_id'];
+			$tjek_punkt[$x]=$r['tjekpunkt'];
+			$tjek_fase[$x]=$r['fase']*1;
+			$x++;
+		}
 	}
 	*/
 	print "<div class=\"maincontentLargeHolder\">\n";
@@ -342,14 +342,14 @@ function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$message
 	}
 	print "</select></td></tr>\n";
 	if ($sags_kat[1]) {
-	print "<tr><td>Kategori</td><td><select style=\"width:400px\" name=\"kategori\">\n";
-	print "<option value=\"\">&nbsp;</option>\n";
-	$x=1;
-	while ($sags_kat[$x]) {
-		print "<option value=\"$sags_kat[$x]\">$sags_kat[$x]</option>\n";
-		$x++;
-	}
-	print "</select></td></tr>\n";
+		print "<tr><td>Kategori</td><td><select style=\"width:400px\" name=\"kategori\">\n";
+		print "<option value=\"\">&nbsp;</option>\n";
+		$x=1;
+		while ($sags_kat[$x]) {
+			print "<option value=\"$sags_kat[$x]\">$sags_kat[$x]</option>\n";
+			$x++;
+		}
+		print "</select></td></tr>\n";
 	}
 	print "<tr><td>Evt ny kategori</td><td><input style=\"width:400px\" type=\"text\" name=\"ny_kategori\"></td></tr>\n";
 	*/
@@ -445,27 +445,27 @@ function ret_bilag($bilag_id, $kilde, $kilde_id) {
 	/*
 	// Query til kategori
 	if ($kilde=='sager') {
-	$x=0;
-	$q=db_select("select distinct(kategori) from bilag where assign_to = 'sager' order by kategori",__FILE__ . " linje " . __LINE__);
-	while ($r=db_fetch_array($q)) {
-		if ($r['kategori']) {
-			$x++;
-			$sags_kat[$x]=$r['kategori'];
+		$x=0;
+		$q=db_select("select distinct(kategori) from bilag where assign_to = 'sager' order by kategori",__FILE__ . " linje " . __LINE__);
+		while ($r=db_fetch_array($q)) {
+			if ($r['kategori']) {
+				$x++;
+				$sags_kat[$x]=$r['kategori'];
+			}
 		}
-	}
 	}
 
 	// Query til fase
 	if ($kilde=='sager') {
-	$x=0;
-	$q = db_select("select * from tjekliste where assign_to = 'sager' and assign_id = '0' order by fase",__FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) {
-		$tjek_id[$x]=$r['id'];
-		$tjek_sub_id[$x]=$r['sub_id'];
-		$tjek_punkt[$x]=$r['tjekpunkt']; 
-		$tjek_fase[$x]=$r['fase']*1;
-		$x++;
-	}
+		$x=0;
+		$q = db_select("select * from tjekliste where assign_to = 'sager' and assign_id = '0' order by fase",__FILE__ . " linje " . __LINE__);
+		while ($r = db_fetch_array($q)) {
+			$tjek_id[$x]=$r['id'];
+			$tjek_sub_id[$x]=$r['sub_id'];
+			$tjek_punkt[$x]=$r['tjekpunkt'];
+			$tjek_fase[$x]=$r['fase']*1;
+			$x++;
+		}
 	}
 	*/
 	$r=db_fetch_array(db_select("select * from mappebilag where id='$bilag_id'",__FILE__ . " linje " . __LINE__));
@@ -489,35 +489,35 @@ function ret_bilag($bilag_id, $kilde, $kilde_id) {
 
 	print "</td></tr>\n";
 	if ($kilde=='sager') {
-	print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"$bilag_beskrivelse\"></td></tr>\n";
-	//print "<tr><td>Beskrivelse</td><td><b>$bilag_beskrivelse</b></td></tr>\n";
-	/*
-	print "<tr><td>Fase</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
-	for($y=0;$y<=count($tjek_id);$y++) {
+		print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"$bilag_beskrivelse\"></td></tr>\n";
+		//print "<tr><td>Beskrivelse</td><td><b>$bilag_beskrivelse</b></td></tr>\n";
+		/*
+		print "<tr><td>Fase</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
+		for($y=0;$y<=count($tjek_id);$y++) {
 			if ($bilag_fase==$tjek_punkt[$y]) print "<option value=\"$tjek_punkt[$y]\">$tjek_punkt[$y]&nbsp;</option>";
 		}
 		for($y=0;$y<=count($tjek_id);$y++) {
 			if ($bilag_fase!=$tjek_punkt[$y]) print "<option value=\"$tjek_punkt[$y]\">$tjek_punkt[$y]&nbsp;</option>";
 		}
-	print "</select></td></tr>\n";
-	if ($sags_kat[1]) {
-		print "<tr><td>Kategori</td><td><select style=\"width:400px\" name=\"kategori\">\n";
-		if ($bilag_kategori==NULL) print "<option value=\"\">&nbsp;</option>\n";
-		$x=1;
-		while ($sags_kat[$x]) {
-			if ($bilag_kategori==$sags_kat[$x]) print "<option value=\"$sags_kat[$x]\">$sags_kat[$x]</option>\n";
-			$x++;
-		}
-		$x=1;
-		while ($sags_kat[$x]) {
-			if ($bilag_kategori!=$sags_kat[$x]) print "<option value=\"$sags_kat[$x]\">$sags_kat[$x]</option>\n";
-			$x++;
-		}
-		if ($bilag_kategori!=NULL) print "<option value=\"\">&nbsp;</option>\n";
 		print "</select></td></tr>\n";
-	}
-	#print "<tr><td>Evt ny kategori</td><td><input style=\"width:400px\" type=\"text\" name=\"ny_kategori\"></td></tr>\n";
-	*/
+		if ($sags_kat[1]) {
+			print "<tr><td>Kategori</td><td><select style=\"width:400px\" name=\"kategori\">\n";
+			if ($bilag_kategori==NULL) print "<option value=\"\">&nbsp;</option>\n";
+			$x=1;
+			while ($sags_kat[$x]) {
+				if ($bilag_kategori==$sags_kat[$x]) print "<option value=\"$sags_kat[$x]\">$sags_kat[$x]</option>\n";
+				$x++;
+			}
+			$x=1;
+			while ($sags_kat[$x]) {
+				if ($bilag_kategori!=$sags_kat[$x]) print "<option value=\"$sags_kat[$x]\">$sags_kat[$x]</option>\n";
+				$x++;
+			}
+			if ($bilag_kategori!=NULL) print "<option value=\"\">&nbsp;</option>\n";
+			print "</select></td></tr>\n";
+		}
+		#print "<tr><td>Evt ny kategori</td><td><input style=\"width:400px\" type=\"text\" name=\"ny_kategori\"></td></tr>\n";
+		*/
 	}
 
 	#print "<tr><td>".findtekst('3150|Vælg bilag', $sprog_id).":</td><td><input class=\"inputbox\" name=\"uploadedfile\" type=\"file\" /><br /></td></tr>\n";
