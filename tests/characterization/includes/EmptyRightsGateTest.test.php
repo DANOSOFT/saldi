@@ -7,6 +7,8 @@ use PHPUnit\Framework\TestCase;
 // 20261112 LOE SST-967 Pins the gate, the sag workflow, the order and history bindings and the refusal.
 // 20261113 LOE SST-967 Pins that only a copy or a credit note inherits the case customer's card.
 // 20261124 LOE SST-967 Pins master's orderTextLookupHtml() on the library rows, after the merge with #1096.
+// 20261208 CL/MMR MB-178 Merge: debitor/ordre.php includes online.php with __DIR__, and the customer rewrite and the fill-in are the handlers in
+//                 debitor/orderIncludes/orderCustomerActions.php; the checks find the page's calls and the fill-in's case check.
 //
 //                  includes/online.php refuses a page when the user's character at the page's $modulnr
 //                  position is below '1'. The first term of that condition used to be ($rettigheder), so
@@ -200,7 +202,7 @@ final class EmptyRightsGateTest extends TestCase
         self::assertStringContainsString('$sag_workflow_sag', (string)$ordre, 'and passes the case it was asked for');
         self::assertStringContainsString('$sag_workflow_order', (string)$ordre, 'and the order, for a link that only carries one');
         self::assertStringContainsString('$sag_workflow_konto', (string)$ordre, 'and the customer the address names, so the gate can check it');
-        self::assertLessThan(strpos((string)$ordre, 'include("../includes/online.php");'),
+        self::assertLessThan(strpos((string)$ordre, "include(__DIR__ . '/../includes/online.php');"),
             strpos((string)$ordre, "\$sag_workflow_page = 'sag';"),
             'the declaration is there before online.php reads it');
 
@@ -444,7 +446,8 @@ final class EmptyRightsGateTest extends TestCase
         self::assertNotFalse($guard, 'the check itself is still there');
         self::assertLessThan($firstWrite, $guard, 'the check runs before the first write that uses the id');
 
-        $pinWrite = strpos($ordre, 'update ordrer set konto_id=\'$konto_id\',kontonr=\'$kontonr\'');
+        // MB-178: the customer rewrite and the fill-in are named handlers in orderIncludes/orderCustomerActions.php; the page calls them.
+        $pinWrite = strpos($ordre, 'orderMoveToCustomer($moveOrderId');
         self::assertNotFalse($pinWrite, 'the customer rewrite is still there');
         $guardBeforePin = strpos($ordre, 'if ($id && !sag_workflow_order_ok($id)) {', (int)$firstWrite);
         self::assertNotFalse($guardBeforePin, 'the check before the customer rewrite is still there');
@@ -459,11 +462,16 @@ final class EmptyRightsGateTest extends TestCase
             'and does so before it clears that address'
         );
 
-        $saveWrite = strpos($ordre, 'update ordrer set kontonr=\'$kontonr\',kundeordnr=\'$kundeordnr\',firmanavn=\'$firmanavn\'');
+        $saveWrite = strpos($ordre, 'orderFillInCustomer($fillOrderId');
         self::assertNotFalse($saveWrite, 'the save write is still there');
-        $guardBeforeSave = strpos($ordre, 'if ($id && !sag_workflow_order_ok($id)) {', (int)$pinWrite);
+        $guardBeforeSave = strpos($ordre, 'if ($id && !sag_workflow_order_ok($id)) {', (int)$saveWrite);
         self::assertNotFalse($guardBeforeSave, 'the check before the save write is still there');
-        self::assertLessThan($saveWrite, $guardBeforeSave, 'and once more before the save write');
+        self::assertLessThan(strpos($ordre, "\n\t});\n", (int)$saveWrite), $guardBeforeSave, 'and is handed to the fill-in as its $beforeFill');
+        $actions = (string)@file_get_contents(__DIR__ . '/../../../debitor/orderIncludes/orderCustomerActions.php');
+        $fill = strpos($actions, 'function orderFillInCustomer(');
+        self::assertNotFalse($fill, 'the fill-in handler is still there');
+        self::assertLessThan(strpos($actions, "update ordrer set kontonr='", (int)$fill), strpos($actions, '$beforeFill();', (int)$fill),
+            'which runs the check once more before the save write');
     }
 
     /**
