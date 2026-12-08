@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-03 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-08 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -65,6 +65,11 @@
 // 20261113 CL/MMR SST-1014 The refusal message is encoded with jsString(), so an item number with an apostrophe no longer breaks the dialog.
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
 // 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
+// 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again; the check lists a changed variant under its item number, and the «Optalt ialt» line counts each variant's stock once and shows the unit cost price.
+// 20261208 CL/MMR SST-1069 The «Optalt ialt» line starts its totals when the item changes and counts every row in them, so a count of 0 (of the item or of one variant) no longer shows a zero or the previous item's unit price and value, or leaves that variant's stock out.
+// 20261208 CL/MMR SST-1069 A variant counted 0 is listed under its own barcode (it was shown as the item itself), so the recount warning names the variant whose stock changed; the row keeps its red X.
+// 20261208 CL/LH Merge of master into #1199: SST-1069's summed counts run on this branch's key per item and variant (variant 0 and NULL alike), its recount list and set_warehouse_stock(), which write the summed count on the warehouse's own row.
+//                vis_optalling() takes master's escaped item number and keeps this branch's NULL test, so an item numbered 0 is still looked up alone.
 
 @session_start();
 $s_id = session_id();
@@ -471,8 +476,9 @@ function vis_optalling($lager, $vnr, $gentael)
 
 	$behold = $kpris = $lagervalue = $opt = $vareantal = 0;
 	$x = 0;
-	$lager = (int)$lager;
+	$lager = (int)$lager; # 20261203 callers pass the raw warehouse number and item number; both go into SQL here
 	$oneItem = ($vnr !== NULL);
+	$vnrSql = db_escape_string((string)$vnr);
 
 	#pdat_behold();
 	if ($lager <= 1) {
@@ -481,7 +487,7 @@ function vis_optalling($lager, $vnr, $gentael)
 	#	return (NULL);
 	$vare_id[0] = NULL;
 	if ($oneItem) {
-		$qtxt = "select varer.id,varer.varenr,varer.beskrivelse,varer.kostpris,regulering.beholdning,regulering.tidspkt,regulering.optalt,regulering.variant_id,regulering.lager from regulering,varer where varer.varenr='" . db_escape_string($vnr) . "' and varer.id=regulering.vare_id and regulering.lager='$lager' and varer.id=regulering.vare_id and regulering.bogfort = '0' order by regulering.tidspkt";
+		$qtxt = "select varer.id,varer.varenr,varer.beskrivelse,varer.kostpris,regulering.beholdning,regulering.tidspkt,regulering.optalt,regulering.variant_id,regulering.lager from regulering,varer where varer.varenr='$vnrSql' and varer.id=regulering.vare_id and regulering.lager='$lager' and varer.id=regulering.vare_id and regulering.bogfort = '0' order by regulering.tidspkt";
 	} else {
 		$qtxt = "select varer.id,varer.varenr,varer.beskrivelse,varer.kostpris,regulering.beholdning,regulering.tidspkt,regulering.optalt,regulering.variant_id,regulering.lager from regulering,varer where varer.id=regulering.vare_id and regulering.lager='$lager' and regulering.bogfort = '0' order by varer.varenr,regulering.tidspkt";
 	}
@@ -503,16 +509,16 @@ function vis_optalling($lager, $vnr, $gentael)
 			$variant_stregkode[$x] = NULL;
 			$beholdning[$x] = $r['beholdning'] * 1;
 			#if ($variant_id[$x]) 
-			$qtxt = "select id,beholdning from lagerstatus where vare_id = '" . $vare_id[$x] . "' and variant_id = '" . $variant_id[$x] . "' and lager='$lager'";
+			$qtxt = "select id,beholdning from lagerstatus where vare_id = '" . (int)$vare_id[$x] . "' and variant_id = '" . (int)$variant_id[$x] . "' and lager='$lager'";
 			$r2 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 			if ($r2['id']) {
 				$beholdning[$x] = $r2['beholdning'] * 1;
 			} else {
-				$qtxt = "insert into lagerstatus (vare_id,variant_id,lager) values ('$vare_id[$x]', '$variant_id[$x]', '$lager')";
+				$qtxt = "insert into lagerstatus (vare_id,variant_id,lager) values ('" . (int)$vare_id[$x] . "', '" . (int)$variant_id[$x] . "', '$lager')";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 			}
 			if ($variant_id[$x]) {
-				$r2 = db_fetch_array(db_select("select variant_stregkode from variant_varer where id = '" . $variant_id[$x] . "'", __FILE__ . " linje " . __LINE__));
+				$r2 = db_fetch_array(db_select("select variant_stregkode from variant_varer where id = '" . (int)$variant_id[$x] . "'", __FILE__ . " linje " . __LINE__));
 				$variant_stregkode[$x] = $r2['variant_stregkode'];
 			}
 		}
@@ -529,11 +535,25 @@ function vis_optalling($lager, $vnr, $gentael)
 	}
 	for ($x = 1; $x <= $antal; $x++) {
 		$baggrund = $bgcolor2;
-		if ($vare_id[$x] != $vare_id[$x - 1])
+		if ($vare_id[$x] != $vare_id[$x - 1]) {
 			print "<tr bgcolor=\"$baggrund\"><td>Varenr/Stregkode</td><td>Beskrivelse</td><td>Lager</td><td align=\"center\">Optalt&nbsp;dato</td><td align=\"right\">Beholdning</td><td align=\"right\">Optalt&nbsp;ant.</td><td align=\"right\">Kostpris</td><td align=\"right\">Lagerv&aelig;rdi</td><td align=\"right\">Lagerv&aelig;rdi&nbsp;sum</td><tr>\n";
+		}
 		($baggrund == $bgcolor) ? $baggrund = $bgcolor2 : $baggrund = $bgcolor;
 		$y = 0;
 		$sum = 0;
+		if ($vare_id[$x] != $vare_id[$x - 1]) {
+			// 20261208 start the item's totals here, so a first count of 0 does not leave the unit price and stock of the item before
+			$kpris = $kostpris[$x];
+			$behold = 0;
+			$opt = 0;
+			$totalVariantSeen = array();
+		}
+		// 20261208 every row of the item counts in its totals, also a count of 0: the stock once per variant (the cost price is the item's unit price, not a sum of rows)
+		if (!isset($totalVariantSeen[$variant_id[$x]])) {
+			$totalVariantSeen[$variant_id[$x]] = 1;
+			$behold += $beholdning[$x];
+		}
+		$opt += $optalt[$x];
 		if ($optalt[$x]) {
 			#			while($optalt[$x]) {
 			$aar = substr($tidspkt[$x], 0, 4);
@@ -549,21 +569,16 @@ function vis_optalling($lager, $vnr, $gentael)
 				} else {
 					print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x], 2) . "</td><td colspan=\"4\" align=\"right\" title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a style=\"text-decoration:none\" href=\"optalling.php?vare_id=$vare_id[$x]&varenr=$varenr[$x]&slet=y&lager=$lager&gentael=$gentael\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
 				}
-				$kpris = $kostpris[$x];
-				$behold = $beholdning[$x];
-				$opt = $optalt[$x];
 			} else {
 				print "<tr bgcolor=\"$baggrund\"><td>" . $variant_stregkode[$x] . "</td><td><br></td><td>" . $lager . "<td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x]) . "</td><tr>\n";
-				$kpris += $kostpris[$x];
-				$behold += $beholdning[$x];
-				$opt += $optalt[$x];
 			}
 			#				$y++;
-#			}
+			#}
 			$kostsum = $kostpris[$x] * $sum;
 			$lagervalue += $kostsum;
-			if ($vare_id[$x] != $vare_id[$x + 1])
-				print "<tr bgcolor=\"$baggrund\"><td><b>Optalt ialt</b></td><td><br></td><td><br></td><td><br></td><td align=\"right\"><b>" . dkdecimal($behold, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($opt, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kpris, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
+			if ($vare_id[$x] != $vare_id[$x + 1]) {
+				print "<tr bgcolor=\"$baggrund\"><td><b>Optalt ialt</b></td><td><br></td><td><br></td><td><br></td><td align=\"right\"><b>" . dkdecimal($behold, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($opt, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kpris, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kpris * $opt, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
+			}
 			#			$x++;
 		} else {
 			$aar = substr($tidspkt[$x], 0, 4);
@@ -573,19 +588,28 @@ function vis_optalling($lager, $vnr, $gentael)
 			$minut = substr($tidspkt[$x], 10, 2);
 			$kostsum = $kostpris[$x] * $optalt[$x];
 			$lagervalue += $kostsum;
-			print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\"><b>" . dkdecimal($beholdning[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($optalt[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostpris[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><td title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a  style=\"text-decoration:none\" href=\"optalling.php?vare_id=$vare_id[$x]&varenr=$varenr[$x]&slet=y&lager=$lager\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
+			if ($variant_stregkode[$x]) {
+				// 20261208 a variant counted 0 is shown under its own barcode, the same way as a counted variant, and keeps the red X of the row (same link as before)
+				if ($vare_id[$x] != $vare_id[$x - 1]) {
+					print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\"><br></td><td align=\"right\"><br></td><td align=\"right\"><br></td><td colspan=\"4\"><br></td><tr>\n";
+				}
+				print "<tr bgcolor=\"$baggrund\"><td>" . $variant_stregkode[$x] . "</td><td><br></td><td>" . $lager . "</td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\">" . dkdecimal($beholdning[$x], 2) . "</td><td align=\"right\">" . dkdecimal($optalt[$x]) . "</td><td colspan=\"4\" align=\"right\" title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a  style=\"text-decoration:none\" href=\"optalling.php?vare_id=$vare_id[$x]&varenr=$varenr[$x]&slet=y&lager=$lager\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
+			} else {
+				print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\"><b>" . dkdecimal($beholdning[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($optalt[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostpris[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><td title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a  style=\"text-decoration:none\" href=\"optalling.php?vare_id=$vare_id[$x]&varenr=$varenr[$x]&slet=y&lager=$lager\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
+			}
 		}
 		#		if (!$vnr) print "<tr><td colspan=\"8\"><hr></td></tr>";
 	}
 	$gruppe = NULL;
-	$qtxt = "select kodenr from grupper where box8='on' and art='VG' and fiscal_year = '$regnaar' order by kodenr";
+	$qtxt = "select kodenr from grupper where box8='on' and art='VG' and fiscal_year = '" . (int)$regnaar . "' order by kodenr";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$tmp = $r['kodenr'] * 1;
-		if ($gruppe)
+		if ($gruppe) {
 			$gruppe .= " or gruppe = '" . $tmp . "'";
-		else
+		} else {
 			$gruppe = "gruppe = '" . $tmp . "'";
+		}
 	}
 	if (!$oneItem) {
 		print "<tr><td colspan=\"8\"><hr></td></tr>";
@@ -668,6 +692,8 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 {
 	global $bruger_id, $db, $regnaar, $sprog_id;
 
+	$lager = (int)$lager; # 20261203 the warehouse number is used in SQL below
+
 	$r = db_fetch_array(db_select("select * from grupper where kodenr='$regnaar' and art='RA'", __FILE__ . " linje " . __LINE__));
 	$startaar = $r['box2'] * 1;
 	($startaar >= '2015') ? $aut_lager = 'on' : $aut_lager = NULL;
@@ -686,7 +712,7 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 	$tidspkt = date('YmdHis');
 
 	#xit;	
-#	$bogfor=1;
+	#$bogfor=1;
 	$x = 0;
 	$q = db_select("select * from grupper where box8='on' and art='VG' and fiscal_year = '$regnaar' order by kodenr", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
@@ -694,10 +720,10 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 		$lagertraek[$x] = $r['box2'];
 		$lagerregulering[$x] = $r['box5'];
 		#		if ($lagertraek[$x] && !$lagerregulering[$x]) {
-#			echo "konto for lagerregulering ikke sat for varegruppe $gruppe[$x]<br>";
-#			$bogfor=0;
-#			return ("konto for lagerregulering ikke sat for varegruppe $gruppe[$x]");
-#		}
+			#echo "konto for lagerregulering ikke sat for varegruppe $gruppe[$x]<br>";
+			#$bogfor=0;
+			#return ("konto for lagerregulering ikke sat for varegruppe $gruppe[$x]");
+		#}
 		$x++;
 	}
 	$y = 0;
@@ -753,7 +779,7 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 		}
 		print "<tr><td colspan=8>Klik <a href=optalling.php?nulstil_ej_optalt=$nulstil_ej_optalt&dato=$dato&bogfor=$bogfor&lager=$lager&godkend_regdif=1>her</a> for at acceptere beholdning fra seneste optælling og regulere i forhold til dette</td></tr>";
 		print "<script language=\"javascript\">\n";
-		print "document.optalling.optalt.focus();\n";
+		print "if (document.optalling && document.optalling.optalt) document.optalling.optalt.focus();\n"; # 20261203 the field is not always on the page
 		print "</script>\n";
 		exit;
 	}
@@ -823,11 +849,13 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 		}
 		for ($v = 0; $v < count($vare_id); $v++) {
 			$id = $vare_id[$v];
-			if ($variant_id[$v])
+			if ($variant_id[$v]) {
 				$id .= "." . $variant_id[$v];
+			}
 			$kostdiff = 0;
-			if (!isset($reg_diff[$id]))
+			if (!isset($reg_diff[$id])) {
 				$reg_diff[$id] = 0;
+			}
 			if (!$reg_diff[$id]) {
 				$qtxt = "select sum(antal) as beholdning from batch_kob where vare_id='$vare_id[$v]' and variant_id='$variant_id[$v]' and lager = '$lager' and kobsdate <= '$transdate'";
 				$r2 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
@@ -860,11 +888,11 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 				} elseif ($nulstil_ej_optalt && $gl_beholdning[$id]) {
 					$bgcolor = "#ff0000";
 					#						$qtxt="select sum(antal) as antal from batch_kob where vare_id='$id' and kobsdate > '$transdate' and lager='$lager'";
-#						$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-#						$gl_beholdning[$id]=$gl_beholdning[$id]-$r2['antal']*1;
-#						$qtxt="select sum(antal) as antal from batch_salg where vare_id='$id' and salgsdate > '$transdate' and lager='$lager'";
-#						$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-#						$gl_beholdning[$id]=$gl_beholdning[$id]+$r2['antal']*1;
+						#$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+						#$gl_beholdning[$id]=$gl_beholdning[$id]-$r2['antal']*1;
+						#$qtxt="select sum(antal) as antal from batch_salg where vare_id='$id' and salgsdate > '$transdate' and lager='$lager'";
+						#$r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+						#$gl_beholdning[$id]=$gl_beholdning[$id]+$r2['antal']*1;
 					$gl_kostsum = $gl_beholdning[$id] * $kostpris[$v];
 					$ny_kostsum = 0;
 					$ny_beholdning[$id] = 0;
@@ -874,7 +902,7 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 					if ($bogfor > 1) {
 						db_modify("insert into regulering (vare_id,variant_id,optalt,beholdning,bogfort,tidspkt,lager) values ('$vare_id[$v]','$variant_id[$v]','0','$gl_beholdning[$id]','1','$tidspkt','$lager')", __FILE__ . " linje " . __LINE__);
 						#						} else {
-#							cho "<tr><td colspan=6>insert into regulering (vare_id,optalt,beholdning,bogfort,tidspkt) values ('$id','0','$gl_beholdning[$id]','1','$tidspkt')</td></tr>";
+							#cho "<tr><td colspan=6>insert into regulering (vare_id,optalt,beholdning,bogfort,tidspkt) values ('$id','0','$gl_beholdning[$id]','1','$tidspkt')</td></tr>";
 					}
 				}
 				if (isset($reguleres[$id]) && $reguleres[$id]) {
@@ -940,9 +968,9 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 							if ($reguleres[0]) {
 								$lager = (int)$lager;
 								#									db_modify("insert into batch_kob(vare_id,linje_id,kobsdate,fakturadate,ordre_id, antal,rest,pris,lager) 
-#										values 
-#										('$vare_id[$v]','0','$transdate','$transdate','0','0','$reguleres[0]','$kostpris','$lager[$id]')",__FILE__ . " linje " . __LINE__);
-#									$r2=db_fetch_array(db_select("select max(id) as id from batch_kob where vare_id='$id' and linje_id=0",__FILE__ . " linje " . __LINE__));
+										#values
+										#('$vare_id[$v]','0','$transdate','$transdate','0','0','$reguleres[0]','$kostpris','$lager[$id]')",__FILE__ . " linje " . __LINE__);
+									#$r2=db_fetch_array(db_select("select max(id) as id from batch_kob where vare_id='$id' and linje_id=0",__FILE__ . " linje " . __LINE__));
 								$qtxt = "insert into batch_salg(batch_kob_id, vare_id, linje_id, salgsdate,fakturadate, ordre_id, antal, pris, lev_nr,lager,variant_id)";
 								$qtxt .= "values";
 								$qtxt .= "('0', '$vare_id[$v]', '0', '$transdate', '$transdate', '0', '$reguleres[0]', '$kostpris[$v]', '1','$lager','$variant_id[$v]')";
@@ -1037,13 +1065,14 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 		}
 	}
 	#exit;	
-	if ($bogfor > 1)
+	if ($bogfor > 1) {
 		opdat_behold($reg_vare_id); # $reg_vare_id ADDED 20200629
+	}
 	transaktion('commit');
-	if ($bogfor == 1)
+	if ($bogfor == 1) {
 		print "<tr><td colspan=\"6\">Klik <a href=optalling.php?bogfor=2&nulstil_ej_optalt=$nulstil_ej_optalt&dato=$dato&lager=$lager&godkend_regdif=$godkend_regdif>her</a> for endelig lagerregulering pr. $dato</td></tr>";
-	# else print "<tr><td colspan=\"6\">Lagerregulering udført.</td></tr>";
-	else {
+	} else {
+		#else print "<tr><td colspan=\"6\">Lagerregulering udført.</td></tr>";
 		print "<BODY onLoad=\"javascript:alert('Lagerregulering udført.')\">\n";
 		print "<meta http-equiv=\"refresh\" content=\"1;URL=optalling.php?dato=$dato&lager=$lager\">";
 	}

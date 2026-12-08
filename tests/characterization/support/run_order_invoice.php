@@ -23,6 +23,10 @@
 //                         the test has set (it is not reset to ordredate), as
 //                         the order page invoices an order from an earlier day
 //   reinvoice <ordre_id>- call bogfor() again on an already-invoiced order
+//   invoice-webservice <ordre_id> - "invoice" with the global $webservice set, as the API callers have it:
+//                         a failed write or a stopped posting comes back as bogfor()'s answer instead of
+//                         ending the page. Like remoteBooking/api.php, the runner then rolls back its own
+//                         transaction itself, and reports transactionDepth and connectionIdle.
 //
 // Prints a single JSON object on the LAST line of stdout.
 //
@@ -34,9 +38,12 @@
 //                bootstrap_ordrefunc.php require; it included ordrefunc.php a second time.
 // 20261111 CDX/NTR Require the caller-owned database instead of a fixed fallback.
 // 20261117 CL/ASR Scenario invoice_dated keeps the order's own fakturadate, for the exchange rate of the invoice date.
+// 20261118 CL/MMR SST-1008 Scenario invoice-webservice.
+// 20261201 CL/MMR SST-1008 invoice-webservice closes its own transaction on an error answer, as remoteBooking does (CodeRabbit).
+//                 It reports the transaction depth and whether the connection is idle.
 
 if ($argc < 4) {
-    fwrite(STDERR, "usage: php run_order_invoice.php <invoice|invoice_dated|reinvoice> <ordre_id> <tenant_db>\n");
+    fwrite(STDERR, "usage: php run_order_invoice.php <invoice|invoice_dated|invoice-webservice|reinvoice> <ordre_id> <tenant_db>\n");
     exit(2);
 }
 $scenario = $argv[1];
@@ -48,6 +55,11 @@ error_reporting(E_ALL);
 
 $out = ['scenario' => $scenario, 'ordre_id' => $ordreId];
 
+$webserviceScenario = ($scenario === 'invoice-webservice');
+if ($webserviceScenario) {
+    $webservice = 'on';
+    $scenario = 'invoice';
+}
 if ($scenario === 'invoice' || $scenario === 'invoice_dated') {
     transaktion('begin');
     if ($scenario === 'invoice') {
@@ -58,6 +70,13 @@ if ($scenario === 'invoice' || $scenario === 'invoice_dated') {
     $out['bogfor'] = bogfor($ordreId, 'on');
     if ($out['bogfor'] === 'OK') {
         transaktion('commit');
+    } elseif ($webserviceScenario) {
+        // remoteBooking/api.php rolls back its own scope when bogfor() answers with an error.
+        transaktion('rollback');
+    }
+    if ($webserviceScenario) {
+        $out['transactionDepth'] = (int)$db_transaktion_depth;
+        $out['connectionIdle'] = pg_transaction_status($connection) === PGSQL_TRANSACTION_IDLE;
     }
 } elseif ($scenario === 'reinvoice') {
     $out['bogfor'] = bogfor($ordreId, 'on');
