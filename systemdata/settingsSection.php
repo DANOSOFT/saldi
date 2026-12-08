@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- systemdata/settingsSection.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- systemdata/settingsSection.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -62,6 +62,9 @@
 //                 A row error no longer saves the page's fields (dry run, spec §7.3).
 // 20261108 CL/ASR css/saldi-theme.css linked as ?v=8, css/saldi-kit.css and css/unified-components.css as ?v=20261108: the page ground is Saldi's classic page colour #eeeef0, the panels and fields stay white (owner, 8 Nov 2026).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261116 CL/MMR SST-1005 Regnskabsår shows, above the list, why a later year's opening balances could not be updated automatically, until a later update gets past it.
+// 20261130 CL/MMR SST-1052 settings_section_save(): an FTP field with a control character shows text 5211, also when it is only that character (secret) or otherwise equals the stored value.
+//                 The FTP test reports a stored folder the voucher transfers refuse (ftp=folder, text 5211 with the folder labels).
 /**
  * Injected by ../includes/connect.php and ../includes/online.php, included below:
  * @var int    $sprog_id
@@ -442,14 +445,16 @@ function settings_section_save(string $sectionId, array $defs, array $post, bool
 		if (in_array($def['type'], array('action', 'info', 'link', 'mini'), true) || !isset($posted[$key]) || st_locked($def, null, trim((string) $posted[$key])) || !st_visible($def, $posted) || st_field_access($def) !== 'write') {
 			continue;
 		}
-		if ($def['type'] === 'secret' && trim($posted[$key]) === '') {
+		// An empty secret keeps the stored one; a control character alone is refused below (SST-1052).
+		if ($def['type'] === 'secret' && trim($posted[$key]) === '' && !st_refuses_control_chars($def, $posted[$key])) {
 			continue;
 		}
 		$res = st_posted_to_raw($def, $posted[$key], $posted);
 		$unchanged = (st_current_form_value($def) === trim($posted[$key]));
 		if ($res['error'] !== null) {
 			// A value that was already stored and is left untouched is not this user's error.
-			if (!$unchanged || (is_array($def['validate']) && $def['validate'][0] === 'requires')) {
+			// A control character is, even when the rest matches the stored value (SST-1052).
+			if (!$unchanged || (is_array($def['validate']) && $def['validate'][0] === 'requires') || st_refuses_control_chars($def, $posted[$key])) {
 				$errors[$key] = $res['error'];
 			}
 			continue;
@@ -548,7 +553,14 @@ function settings_section_view(string $sectionId, array $section, array $defs, a
 		unset($_SESSION['settings_newkey']);
 	}
 	if (isset($_GET['ftp'])) {
-		$flash[] = ($_GET['ftp'] === 'ok') ? array('ok', st_txt(6212)) : array('err', st_txt(6213));
+		if ($_GET['ftp'] === 'ok') {
+			$flash[] = array('ok', st_txt(6212));
+		} elseif ($_GET['ftp'] === 'folder') {
+			// SST-1052: a stored folder holds a character the voucher transfers refuse; named by the two folder labels.
+			$flash[] = array('err', st_txt(5211) . ': ' . st_txt(1350) . ' / ' . st_txt(1351));
+		} else {
+			$flash[] = array('err', st_txt(6213));
+		}
 	}
 	if (isset($_GET['qr'])) {
 		$flash[] = array('ok', sprintf(st_txt(6133), (int) $_GET['qr']));
@@ -563,6 +575,14 @@ function settings_section_view(string $sectionId, array $section, array $defs, a
 	if (!empty($_SESSION['settings_error'])) {
 		$flash[] = array('err', (string) $_SESSION['settings_error']);
 		unset($_SESSION['settings_error']);
+	}
+	if ($sectionId === 'company.fiscal_years') {
+		// SST-1005: a transfer into a later year's opening balances that could not be made (the old year list's red line).
+		include_once(__DIR__ . '/../includes/updateFollowingOpeningBalances.php');
+		$openingStop = followingOpeningBalanceStop();
+		if ($openingStop) {
+			$flash[] = array('err', html_entity_decode(followingOpeningBalanceStopText($openingStop, $sprogId), ENT_QUOTES | ENT_HTML5, $charset));
+		}
 	}
 	if (!$canWrite) {
 		$flash[] = array('info', st_txt(5755));

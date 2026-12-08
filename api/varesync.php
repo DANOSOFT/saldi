@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/varesync.php --- ver 5.1.1 --- 2026.11.26 ---
+// --- api/varesync.php --- ver 5.1.1 --- 2026.12.04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,7 @@
 // 20261125 CL/SZ MB-109 The shop files are read as CSV, so a ';' inside quotes stays in its field. The qty and kostpris columns are found by header name in their usual positions, also in LF files and after a BOM. A new item whose item number has an apostrophe gets its stock.
 // 20261126 CL/SZ MB-109 A qty or kostpris header only has to contain the name in its column, as before, so kostpris_dkk still imports cost prices.
 // 20261126 CL/SZ MB-192 The variant barcode check compares the barcodes as text, so 01234 no longer matches a variant's 1234.
+// 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
 
 
 /**
@@ -316,6 +317,10 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 file_put_contents("../temp/$db/varesync.log","$qtxt\n",FILE_APPEND);
 #if ($brugernavn=='phr') echo __line__." $qtxt<br>";
 							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+							if ($kostpris[$y] > 0 && $kostpris[$y] != $sProductCost[$i]) { # 20261204 sets follow the new cost price
+								include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+								updateParentPrice($sProductId[$i], 0, 0);
+							}
 						}
 						if ($tilbud[$y]) {
 							$qtxt = "update varer set special_price='$tilbud[$y]',special_from_date='2018-01-01',";
