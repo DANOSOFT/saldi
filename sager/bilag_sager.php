@@ -30,7 +30,7 @@
 //                 Ids from the request are read as numbers, the category is escaped in SQL and request values in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any'); the voucher form's save is retBilagGem().
 //                 That save runs before the page draws anything and then redirects to the case.
-// 20261208 CL/MMR SST-1076 online.php draws nothing for the voucher form's save, so its redirect always works.
+// 20261208 CL/MMR SST-1076 online.php draws nothing for the voucher form's save, and output before it is dropped, so its redirect always works.
 //                 Request values in the forms are escaped in the page's charset.
 //                 Ids and texts from the request go through bilagRequestId()/bilagRequestText(): a list is no id and no text.
 //                 The request is read once at the top; ret_bilag() and retBilagGem() get its values as parameters.
@@ -45,11 +45,12 @@
 $s_id = session_id();
 
 include(__DIR__ . "/../includes/connect.php");
-// The voucher form's save (below) draws nothing and redirects, so online.php must not start the page for it.
+// The voucher form's save (below) draws nothing and redirects, so the includes must not start the page for it.
 $gemBilag = isset($_POST['ret_bilag']);
 if ($gemBilag) {
 	$bg = "nix";
 	$header = 'nix';
+	ob_start(); // anything the includes still print is dropped when the save redirects, and sent on when it does not
 }
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
@@ -86,8 +87,12 @@ $uploadNavne   = ifset($uploadFiler, 'name');
 // to the case (Post/Redirect/Get).
 if ($gemBilag && $gemTekster && $bilag_id > 0 && $kilde_id > 0) {
 	retBilagGem($bilag_id, $beskrivelse, $bilag_fase, $valgtKategori, $skemaer);
+	ob_end_clean();
 	header("Location: sager.php?sag_id=$kilde_id&funktion=vis_sag");
 	exit;
+}
+if ($gemBilag) {
+	ob_end_flush();
 }
 
 

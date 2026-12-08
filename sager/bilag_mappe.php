@@ -26,7 +26,8 @@
 //                 The page follows the Sager rights (no $permission_key = 'any').
 // 20261208 CL/MMR SST-1076 Request values in the forms are escaped in the page's charset.
 //                 Ids and texts from the request go through bilagRequestId()/bilagRequestText(): a list is no id and no text.
-//                 The request is read once at the top; the save is gemMappeBilag() before anything is drawn, then a redirect.
+//                 The request is read once at the top; the save is gemMappeBilag() before anything is drawn (output from the
+//                 includes is buffered and dropped for it), then a redirect.
 //                 ret_bilag() gets the values as parameters.
 /**
  * Set by ../includes/online.php, included below:
@@ -41,11 +42,12 @@ $s_id=session_id();
 $messages = $pageTitle = NULL;
 
 include(__DIR__ . "/../includes/connect.php");
-// The voucher form's save (below) draws nothing and redirects, so online.php must not start the page for it.
+// The voucher form's save (below) draws nothing and redirects, so the includes must not start the page for it.
 $gemBilag = isset($_POST['ret_bilag']);
 if ($gemBilag) {
 	$bg = "nix";
 	$header = 'nix';
+	ob_start(); // anything the includes still print is dropped when the save redirects, and sent on when it does not
 }
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
@@ -72,8 +74,12 @@ $uploadNavne = ifset($uploadFiler, 'name');
 // Her updateres beskrivelsen af bilaget: saved before anything is drawn, then back to the folder (Post/Redirect/Get).
 if ($gemBilag && $gemTekster && $bilag_id > 0 && $kilde_id > 0) {
 	gemMappeBilag($bilag_id, $beskrivelse);
+	ob_end_clean();
 	header("Location: medarbejdermappe.php?funktion=vis_mappe&mappe_id=$kilde_id");
 	exit;
+}
+if ($gemBilag) {
+	ob_end_flush();
 }
 
 //$sag_id=if_isset($_GET['sag_id']);
