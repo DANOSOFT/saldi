@@ -6,13 +6,14 @@
 // SagerBilagRequestTest can fail on them. No database needed.
 //
 // History:
-// 20261208 CL/MMR SST-1076 Created.
+// 20261208 CL/MMR SST-1076 Created. Keys are read with ifset().
 
 declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/../support/sagerBilagWarnings.php';
+require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
 
 final class SagerBilagWarningsTest extends TestCase
 {
@@ -51,8 +52,8 @@ final class SagerBilagWarningsTest extends TestCase
 		}
 
 		$this->assertCount(1, $recorded);
-		$this->assertStringStartsWith(basename(__FILE__) . ' line ', $recorded[0]);
-		$this->assertStringEndsWith(': raised here', $recorded[0]);
+		$this->assertStringStartsWith(basename(__FILE__) . ' line ', ifset($recorded, 0));
+		$this->assertStringEndsWith(': raised here', ifset($recorded, 0));
 	}
 
 	public function test_a_diagnostic_suppressed_with_at_is_left_alone(): void

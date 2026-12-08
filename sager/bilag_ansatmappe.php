@@ -34,6 +34,8 @@
 //                 ret_bilag() and upload() get the values as parameters.
 //                 The upload is ansatmappeGemUpload() before anything is drawn, then a redirect; the employee's name is escaped in its insert.
 //                 The saved form's fields are read once (bilagRequestFields()).
+//                 Nothing is read from the request before the includes; the includes' output is held until the controller has run.
+//                 Array defaults use if_array().
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -46,19 +48,9 @@
 $s_id=session_id();
 
 include(__DIR__ . "/../includes/connect.php");
-// The voucher form's save and the upload (below) draw nothing when they succeed and redirect, so what the includes
-// print for such a request is buffered: dropped on the redirect, sent on when the page is drawn after all.
-$gemBilag = isset($_POST['ret_bilag']);
-$uploadRequest = $_FILES['uploadedfile'] ?? null; // the files PHP received for uploadedfile[], read once
-$uploadFiler = is_array($uploadRequest) ? $uploadRequest : array();
-$formPost = $gemBilag || $uploadFiler;
-if ($gemBilag) {
-	$bg = "nix";
-	$header = 'nix';
-}
-if ($formPost) {
-	ob_start();
-}
+// What the includes print is held until the controller below has run: dropped when a save or an upload redirects,
+// sent on otherwise (ob_end_flush() before the page is drawn).
+ob_start();
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/bilagRequest.php');
@@ -66,6 +58,9 @@ include_once(__DIR__ . '/sagerIncludes/bilagRequest.php');
 // Request values, read once here as numbers or texts (sagerIncludes/bilagRequest.php); the code below gets them as
 // variables and the functions as parameters. kilde_id comes from the address, else from the form, and so do the values
 // that go with it.
+$gemBilag = (ifset($_POST, 'ret_bilag') !== null);
+$uploadFiler = if_array($_FILES, 'uploadedfile'); // the files PHP received for uploadedfile[]
+if (!is_array($uploadFiler)) $uploadFiler = array();
 $ans_id        = bilagRequestId($_SESSION, 'ans_id'); // set from the address by medarbejdermappe.php
 $ansatmappe_id = bilagRequestId($_GET, 'ansatmappe_id');
 if (!$ans_id) $ans_id = (int) $ansat_id; // $ansat_id: the user's employee, includes/online.php
@@ -80,8 +75,8 @@ $bilag       = bilagRequestText($kildeRequest, 'bilag');
 $fokus       = bilagRequestText($kildeRequest, 'fokus');
 $fase        = bilagRequestText($kildeRequest, 'fase');
 $formFelter  = bilagRequestFields($_POST, array('beskrivelse'));
-$gemTekster  = $formFelter['allText'];
-$beskrivelse = $formFelter['values']['beskrivelse'];
+$gemTekster  = ifset($formFelter, 'allText', false);
+$beskrivelse = ifset($formFelter, array('values', 'beskrivelse'), '');
 $uploadNavne = ifset($uploadFiler, 'name');
 
 // Her updateres beskrivelsen af bilaget: saved before anything is drawn, then back to the folder (Post/Redirect/Get).
@@ -103,9 +98,7 @@ if ($kilde_id > 0 && !$bilag_id && $uploadNavne) {
 		exit;
 	}
 }
-if ($formPost) {
-	ob_end_flush();
-}
+ob_end_flush();
 
 //$sag_id=if_isset($_GET['sag_id']);
 //$sag_id=if_isset($_POST['sag_id']);
@@ -207,9 +200,9 @@ function gemAnsatmappeBilag($bilagId, $beskrivelse) {
  *                that could not be stored).
  */
 function ansatmappeGemUpload($kildeId, $ansId, array $uploadFiler, $beskrivelse, $hvem, $db, $charset, $sprogId) {
-	$navne = ifset($uploadFiler, 'name', array());
+	$navne = if_array($uploadFiler, 'name');
 	if (!is_array($navne)) $navne = array();
-	$tmpNavne = ifset($uploadFiler, 'tmp_name', array());
+	$tmpNavne = if_array($uploadFiler, 'tmp_name');
 	if (!is_array($tmpNavne)) $tmpNavne = array();
 	$foersteNavn = bilagRequestText($navne, 0);
 	$harFil = !empty($foersteNavn); // as master: no name, or the name «0», is no file

@@ -18,7 +18,7 @@
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261208 CL/MMR SST-1076 Created: request ids and texts for the Sager voucher pages, with their type checked before use.
-//                 bilagRequestFields() reads a saved form's fields once each.
+//                 bilagRequestFields() reads a saved form's fields once each; list defaults use if_array().
 
 /**
  * A request id as a whole number above 0.
@@ -88,8 +88,8 @@ function bilagRequestFields($source, array $keys) {
  */
 function bilagRequestSkemaer($source) {
 	$skemaer = array();
-	$ids = ifset($source, 'tjekskema', array());
-	$valg = ifset($source, 'skemavalg', array());
+	$ids = if_array($source, 'tjekskema');
+	$valg = if_array($source, 'skemavalg');
 	if (!is_array($ids) || !is_array($valg)) return $skemaer;
 	foreach (array_keys($ids) as $x) {
 		$id = bilagRequestId($ids, $x);

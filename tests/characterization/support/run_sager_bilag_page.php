@@ -30,6 +30,7 @@
 // 20261207 CL/MMR SST-1076 Created for SagerBilagRequestTest.
 // 20261208 CL/MMR SST-1076 The page is included by its full path; set-up and clean-up errors end the run instead of being hidden.
 //                 Diagnostics from bilagRequest.php are recorded too (sagerBilagWarnings.php); others go to stderr.
+//                 SST1076_RUNNER_PROBE=1 raises one notice from the runner itself, so a test can see that stderr is kept.
 
 if ($argc < 5) {
 	fwrite(STDERR, "usage: php run_sager_bilag_page.php <page> <query> <form fields> <session_id> [files json]\n");
@@ -72,6 +73,10 @@ set_error_handler(sagerBilagWarningHandler(
 	$chartestWarnings,
 	STDERR
 ));
+if (getenv('SST1076_RUNNER_PROBE') === '1') {
+	// For SagerBilagRequestTest: a diagnostic from a file that is not watched (this runner) must reach stderr.
+	trigger_error('runner probe: a diagnostic outside the page and the request helper', E_USER_NOTICE);
+}
 
 $_SERVER['REQUEST_METHOD'] = ($chartestFields === '' && !$chartestFiles) ? 'GET' : 'POST';
 $_SERVER['SCRIPT_NAME'] = '/saldi/sager/' . $chartestPage;

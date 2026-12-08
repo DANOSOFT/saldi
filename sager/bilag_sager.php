@@ -31,12 +31,14 @@
 //                 Ids from the request are read as numbers, the category is escaped in SQL and request values in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any'); the voucher form's save is retBilagGem().
 //                 That save runs before the page draws anything and then redirects to the case.
-// 20261208 CL/MMR SST-1076 online.php draws nothing for the voucher form's save, and output before it is dropped, so its redirect always works.
+// 20261208 CL/MMR SST-1076 The voucher form's save runs before the page is drawn; what the includes printed is dropped, so its redirect always works.
 //                 Request values in the forms are escaped in the page's charset.
 //                 Ids and texts from the request go through bilagRequestId()/bilagRequestText(): a list is no id and no text.
 //                 The request is read once at the top; ret_bilag() and retBilagGem() get its values as parameters.
 //                 The upload is bilagGemUpload() before anything is drawn, then a redirect; the employee's name is escaped in its insert.
 //                 The saved form's fields are read once (bilagRequestFields()).
+//                 Nothing is read from the request before the includes; the includes' output is held until the controller has run.
+//                 Array defaults use if_array().
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -48,19 +50,9 @@
 $s_id = session_id();
 
 include(__DIR__ . "/../includes/connect.php");
-// The voucher form's save and the upload (below) draw nothing when they succeed and redirect, so what the includes
-// print for such a request is buffered: dropped on the redirect, sent on when the page is drawn after all.
-$gemBilag = isset($_POST['ret_bilag']);
-$uploadRequest = $_FILES['uploadedfile'] ?? null; // the files PHP received for uploadedfile[], read once
-$uploadFiler = is_array($uploadRequest) ? $uploadRequest : array();
-$formPost = $gemBilag || $uploadFiler;
-if ($gemBilag) {
-	$bg = "nix";
-	$header = 'nix';
-}
-if ($formPost) {
-	ob_start();
-}
+// What the includes print is held until the controller below has run: dropped when a save or an upload redirects,
+// sent on otherwise (ob_end_flush() before the page is drawn).
+ob_start();
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/bilagRequest.php');
@@ -69,6 +61,9 @@ include_once(__DIR__ . '/sagerIncludes/sagerTxt.php');
 // Request values, read once here as numbers or texts (sagerIncludes/bilagRequest.php); the code below gets them as
 // variables and the functions as parameters. kilde_id comes from the address, else from the form, and so do the values
 // that go with it.
+$gemBilag = (ifset($_POST, 'ret_bilag') !== null);
+$uploadFiler = if_array($_FILES, 'uploadedfile'); // the files PHP received for uploadedfile[]
+if (!is_array($uploadFiler)) $uploadFiler = array();
 $sag_id   = bilagRequestId($_GET, 'sag_id');
 //$sag_id = if_isset($_POST['sag_id']);
 $konto_id = bilagRequestId($_GET, 'konto_id');
@@ -83,11 +78,11 @@ $bilag         = bilagRequestText($kildeRequest, 'bilag');
 $fokus         = bilagRequestText($kildeRequest, 'fokus');
 $fase          = bilagRequestText($kildeRequest, 'fase');
 $formFelter    = bilagRequestFields($_POST, array('beskrivelse', 'bilag_fase', 'ny_kategori', 'kategori'));
-$gemTekster    = $formFelter['allText'];
-$beskrivelse   = $formFelter['values']['beskrivelse'];
-$bilag_fase    = $formFelter['values']['bilag_fase'];
-$valgtKategori = trim($formFelter['values']['ny_kategori']);
-if (!$valgtKategori) $valgtKategori = $formFelter['values']['kategori'];
+$gemTekster    = ifset($formFelter, 'allText', false);
+$beskrivelse   = ifset($formFelter, array('values', 'beskrivelse'), '');
+$bilag_fase    = ifset($formFelter, array('values', 'bilag_fase'), '');
+$valgtKategori = trim(ifset($formFelter, array('values', 'ny_kategori'), ''));
+if (!$valgtKategori) $valgtKategori = ifset($formFelter, array('values', 'kategori'), '');
 $skemaer       = bilagRequestSkemaer($_POST);
 $uploadNavne   = ifset($uploadFiler, 'name');
 
@@ -111,9 +106,7 @@ if ($kilde_id > 0 && !$bilag_id && $uploadNavne) {
 		exit;
 	}
 }
-if ($formPost) {
-	ob_end_flush();
-}
+ob_end_flush();
 
 
 $bg     = "nix";
@@ -179,13 +172,13 @@ function retBilagGem($bilagId, $beskrivelse, $fase, $kategori, array $skemaer) {
 	$fase = db_escape_string((string) $fase);
 	$kategori = db_escape_string((string) $kategori);
 	foreach ($skemaer as $skema) {
-		$skemaId = (int) $skema['id'];
+		$skemaId = (int) ifset($skema, 'id', 0);
 		$r = db_fetch_array(db_select("select * from bilag_tjekskema where bilag_id = '$bilagId' and tjekskema_id = '$skemaId'",__FILE__ . " linje " . __LINE__));
 		$chk_id = (int) ifset($r, 'id', 0);
 		$chk_tjekskema_id = ifset($r, 'tjekskema_id');
-		if ($skema['valg'] == 'on' && !$chk_tjekskema_id) {
+		if (ifset($skema, 'valg', '') == 'on' && !$chk_tjekskema_id) {
 			db_modify("INSERT INTO bilag_tjekskema (tjekskema_id,bilag_id) VALUES ('$skemaId','$bilagId')",__FILE__ . " linje " . __LINE__);
-		} elseif ($skema['valg'] == 'off' && $chk_tjekskema_id) {
+		} elseif (ifset($skema, 'valg', '') == 'off' && $chk_tjekskema_id) {
 			db_modify("delete from bilag_tjekskema where id = '$chk_id'",__FILE__ . " linje " . __LINE__);
 		}
 	}
@@ -209,9 +202,9 @@ function retBilagGem($bilagId, $beskrivelse, $fase, $kategori, array $skemaer) {
  *                that could not be stored).
  */
 function bilagGemUpload($kildeId, array $uploadFiler, $beskrivelse, $kategori, $fase, $bilagFase, $hvem, $db, $charset, $sprogId) {
-	$navne = ifset($uploadFiler, 'name', array());
+	$navne = if_array($uploadFiler, 'name');
 	if (!is_array($navne)) $navne = array();
-	$tmpNavne = ifset($uploadFiler, 'tmp_name', array());
+	$tmpNavne = if_array($uploadFiler, 'tmp_name');
 	if (!is_array($tmpNavne)) $tmpNavne = array();
 	$foersteNavn = bilagRequestText($navne, 0);
 	$harFil = !empty($foersteNavn); // as master: no name, or the name «0», is no file

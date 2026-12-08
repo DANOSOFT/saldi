@@ -33,8 +33,10 @@
 //                 The upload: an employee name with an apostrophe, the field checks and the numbering of several files.
 //                 A file named «0» is no file, as on master; temporary files are removed without hiding errors.
 //                 Every request fails on a PHP diagnostic from sager/sagerIncludes/bilagRequest.php.
+//                 Keys are read with ifset(); a page run's stderr is kept in a log that the class reports at its end.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
+require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -46,6 +48,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	/** @var array{sag:int, sagsnr:string, bilag:int, mappe:int, ansatmappe:int, ansat:int, gruppe:int, mappebilag:int, ansatmappebilag:int} */
 	private static array $ids;
 
+	/** File that collects the stderr of every page run of this class (diagnostics outside the watched files). */
+	private static string $childLog = '';
+
 	/** The tenant user's rights and role as the tenant was created with them. */
 	private static string $rettigheder;
 	private static ?string $roleId;
@@ -53,6 +58,8 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	public static function setUpBeforeClass(): void
 	{
 		parent::setUpBeforeClass();
+		self::$childLog = sys_get_temp_dir() . '/sager-bilag-child-stderr-' . getmypid() . '.log';
+		self::removeFile(self::$childLog);
 		$db = CharacterizationEnv::testDb();
 		self::removeFolders($db);
 		mkdir(CharacterizationEnv::repoRoot() . "/temp/$db", 0700, true);
@@ -111,9 +118,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		} finally {
 			pg_close($master);
 		}
-		self::$rettigheder = (string)self::one("SELECT rettigheder FROM brugere WHERE brugernavn = 'chartest'")['rettigheder'];
+		self::$rettigheder = (string)ifset(self::one("SELECT rettigheder FROM brugere WHERE brugernavn = 'chartest'"), 'rettigheder');
 		$hasRole = self::one("SELECT 1 AS x FROM information_schema.columns WHERE table_name = 'brugere' AND column_name = 'role_id'");
-		self::$roleId = $hasRole ? self::one("SELECT role_id FROM brugere WHERE brugernavn = 'chartest'")['role_id'] : null;
+		self::$roleId = $hasRole ? ifset(self::one("SELECT role_id FROM brugere WHERE brugernavn = 'chartest'"), 'role_id') : null;
 
 		self::$ids = [
 			'sag' => $sag, 'sagsnr' => (string)(7000 + $sag), 'bilag' => $bilag, 'mappe' => $mappe,
@@ -124,6 +131,11 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 
 	public static function tearDownAfterClass(): void
 	{
+		if (self::$childLog !== '' && is_file(self::$childLog)) {
+			$logged = (array)file(self::$childLog);
+			fwrite(STDERR, 'SagerBilagRequestTest: ' . count($logged) . ' lines of page-run stderr kept in ' . self::$childLog . "\n"
+				. implode('', array_slice($logged, 0, 20)));
+		}
 		if (isset(self::$tenant) && self::$tenant) {
 			self::removeFolders(CharacterizationEnv::testDb());
 		}
@@ -184,20 +196,33 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			$page, http_build_query($query), http_build_query($fields), CharacterizationEnv::sessionId(),
 			$files ? json_encode($files) : '',
 		]);
-		$lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
+		$stderr = (string)ifset($res, 'stderr', '');
+		if ($stderr !== '') {
+			// Kept for every run, also when it succeeds: the class reports the log at its end.
+			file_put_contents(self::$childLog, "== $page " . http_build_query($query) . "\n" . $stderr, FILE_APPEND);
+		}
+		$lines = array_values(array_filter(explode("\n", trim((string)ifset($res, 'stdout', '')))));
 		$out = $lines !== [] ? json_decode(end($lines), true) : null;
-		$this->assertIsArray($out, "the runner must end with a JSON line.\nexit: {$res['exit']}\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
-		$known = str_starts_with($out['fatal'], self::ANSATMAPPE_FORM_ERROR)
+		$this->assertIsArray($out, "the runner must end with a JSON line.\nexit: " . ifset($res, 'exit') . "\nstdout: " . ifset($res, 'stdout') . "\nstderr: $stderr");
+		$out = [
+			'status' => (int)ifset($out, 'status', 0),
+			'html' => (string)ifset($out, 'html', ''),
+			'programs' => if_array($out, 'programs'),
+			'warnings' => if_array($out, 'warnings'),
+			'fatal' => (string)ifset($out, 'fatal', ''),
+		];
+		$exit = (int)ifset($res, 'exit', -1);
+		$known = str_starts_with(ifset($out, 'fatal'), self::ANSATMAPPE_FORM_ERROR)
 			&& ($page === 'bilag_ansatmappe.php' || ($page === 'bilag_sager.php' && $files !== []));
-		if ($res['exit'] !== 0 || $out['fatal'] !== '') {
-			$this->assertTrue($known, "the page run ended with exit {$res['exit']}: {$out['fatal']}\nstderr: {$res['stderr']}");
-			$this->assertSame(255, $res['exit'], 'the known error ends the run as a fatal error');
+		if ($exit !== 0 || ifset($out, 'fatal') !== '') {
+			$this->assertTrue($known, "the page run ended with exit $exit: " . ifset($out, 'fatal') . "\nstderr: $stderr");
+			$this->assertSame(255, $exit, 'the known error ends the run as a fatal error');
 		}
 		// The request helper is new code: it must run without a single PHP diagnostic.
-		$helper = array_values(array_filter($out['warnings'], static fn(string $w): bool => str_starts_with($w, 'bilagRequest.php ')));
+		$helper = array_values(array_filter(ifset($out, 'warnings'), static fn(string $w): bool => str_starts_with($w, 'bilagRequest.php ')));
 		$this->assertSame([], $helper, 'sager/sagerIncludes/bilagRequest.php raised a PHP diagnostic');
 		// db_modify()/db_select() answer a failed query with this alert.
-		$this->assertStringNotContainsString('Uforudset hændelse', $out['html'], 'the page ran without a database error');
+		$this->assertStringNotContainsString('Uforudset hændelse', ifset($out, 'html'), 'the page ran without a database error');
 		return $out;
 	}
 
@@ -230,11 +255,12 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	/** The id the page's own link sends for the page. */
 	private static function idFor(string $page): int
 	{
-		return [
-			'bilag_sager.php' => self::$ids['sag'],
-			'bilag_mappe.php' => self::$ids['mappe'],
-			'bilag_ansatmappe.php' => self::$ids['ansatmappe'],
-		][$page];
+		$ids = [
+			'bilag_sager.php' => ifset(self::$ids, 'sag'),
+			'bilag_mappe.php' => ifset(self::$ids, 'mappe'),
+			'bilag_ansatmappe.php' => ifset(self::$ids, 'ansatmappe'),
+		];
+		return (int)ifset($ids, $page, 0);
 	}
 
 	/** @return list<string> the entries of a folder in the repository, sorted; [] when it is not there */
@@ -268,13 +294,13 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	private static function uploadParent(string $page, string $root): string
 	{
 		$db = CharacterizationEnv::testDb();
-		return $page === 'bilag_ansatmappe.php' ? "$root/$db/" . self::$ids['ansat'] : "$root/$db";
+		return $page === 'bilag_ansatmappe.php' ? "$root/$db/" . ifset(self::$ids, 'ansat') : "$root/$db";
 	}
 
 	/** Makes the tenant's user a Sager user through an employee in a group with Sager rights. */
 	private static function asSagerUser(): void
 	{
-		self::rows("UPDATE brugere SET ansat_id = $1 WHERE brugernavn = 'chartest'", [self::$ids['ansat']]);
+		self::rows("UPDATE brugere SET ansat_id = $1 WHERE brugernavn = 'chartest'", [ifset(self::$ids, 'ansat')]);
 	}
 
 	#[DataProvider('pages')]
@@ -285,11 +311,11 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$db = CharacterizationEnv::testDb();
 		$out = $this->request($page, ['kilde' => 'sager', 'kilde_id' => $id, $idField => $id, 'filnavn' => 'faktura.pdf']);
 
-		$this->assertSame([], $out['programs'], 'no program is started for a file name in the address');
+		$this->assertSame([], ifset($out, 'programs'), 'no program is started for a file name in the address');
 		// The database layer keeps its own query logs there (.ht_*.log); nothing else may be written.
 		$written = array_values(array_filter(self::entries("temp/$db"), static fn(string $name): bool => !preg_match('/^\.ht_\w+\.log$/', $name)));
 		$this->assertSame([], $written, 'and nothing is written in temp/<db>');
-		$this->assertSame(200, $out['status']);
+		$this->assertSame(200, ifset($out, 'status'));
 	}
 
 	#[DataProvider('pages')]
@@ -314,8 +340,8 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			'the upload folder is the id as a number; found: ' . json_encode(self::tree("$root/" . CharacterizationEnv::testDb())));
 		$row = self::one("SELECT assign_id FROM $table WHERE beskrivelse = 'Upload med tekst i id' ORDER BY id DESC LIMIT 1");
 		$this->assertNotNull($row, 'the voucher row is written');
-		$this->assertSame((string)$id, (string)$row['assign_id']);
-		$this->assertSame([], $out['programs']);
+		$this->assertSame((string)$id, (string)ifset($row, 'assign_id'));
+		$this->assertSame([], ifset($out, 'programs'));
 	}
 
 	#[DataProvider('pagesWithForm')]
@@ -324,9 +350,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		self::asSagerUser();
 		$id = self::idFor($page);
 		$form = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id]);
-		$this->assertSame(200, $form['status']);
-		$this->assertStringContainsString('name="uploadedfile[]"', $form['html'], 'the upload form is shown');
-		$this->assertStringContainsString("name=\"kilde_id\" value=\"$id\"", $form['html']);
+		$this->assertSame(200, ifset($form, 'status'));
+		$this->assertStringContainsString('name="uploadedfile[]"', ifset($form, 'html'), 'the upload form is shown');
+		$this->assertStringContainsString("name=\"kilde_id\" value=\"$id\"", ifset($form, 'html'));
 
 		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
 		file_put_contents($tmp, "%PDF-1.4 test\n");
@@ -343,7 +369,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$this->assertSame([(string)$id], self::entries(self::uploadParent($page, $root)));
 		$row = self::one("SELECT assign_id, navn, filtype, hvem FROM $table WHERE beskrivelse = 'Almindelig upload' ORDER BY id DESC LIMIT 1");
 		$this->assertNotNull($row, 'the row is written, also for an employee whose name has an apostrophe');
-		$this->assertSame([(string)$id, 'kvittering.pdf', 'pdf', "Test O'Brien"], [(string)$row['assign_id'], $row['navn'], $row['filtype'], $row['hvem']]);
+		$this->assertSame([(string)$id, 'kvittering.pdf', 'pdf', "Test O'Brien"], [(string)ifset($row, 'assign_id'), ifset($row, 'navn'), ifset($row, 'filtype'), ifset($row, 'hvem')]);
 	}
 
 	#[DataProvider('pages')]
@@ -355,7 +381,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 
 		// No file chosen: the browser sends one empty name.
 		$out = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'Uden fil'], [['name' => '', 'tmp_name' => '']]);
-		$this->assertStringContainsString('Vælg én eller flere filer der skal uploades', $out['html']);
+		$this->assertStringContainsString('Vælg én eller flere filer der skal uploades', ifset($out, 'html'));
 		$this->assertNull(self::one("SELECT id FROM $table WHERE beskrivelse = 'Uden fil'"), 'no row without a file');
 
 		// As on master, a file named «0» counts as no file.
@@ -367,7 +393,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		} finally {
 			self::removeFile($zero);
 		}
-		$this->assertStringContainsString('Vælg én eller flere filer der skal uploades', $out['html']);
+		$this->assertStringContainsString('Vælg én eller flere filer der skal uploades', ifset($out, 'html'));
 		$this->assertNull(self::one("SELECT id FROM $table WHERE beskrivelse = 'Fil 0'"), 'no row for a file named 0');
 
 		$a = tempnam(sys_get_temp_dir(), 'sst1076');
@@ -376,7 +402,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		file_put_contents($b, "%PDF-1.4 b\n");
 		try {
 			$out = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => ''], [['name' => 'a.pdf', 'tmp_name' => $a]]);
-			$this->assertStringContainsString('Beskrivelse er ikke udfyldt', $out['html']);
+			$this->assertStringContainsString('Beskrivelse er ikke udfyldt', ifset($out, 'html'));
 
 			$this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'To filer'],
 				[['name' => 'a.pdf', 'tmp_name' => $a], ['name' => 'b.pdf', 'tmp_name' => $b]]);
@@ -391,8 +417,8 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	public function test_a_category_with_an_apostrophe_is_saved(): void
 	{
 		self::asSagerUser();
-		$sag = self::$ids['sag'];
-		$bilag = self::$ids['bilag'];
+		$sag = ifset(self::$ids, 'sag');
+		$bilag = ifset(self::$ids, 'bilag');
 
 		$out = $this->request(
 			'bilag_sager.php',
@@ -400,8 +426,8 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			['kilde_id' => (string)$sag, 'kilde' => 'sager', 'bilag_id' => (string)$bilag, 'beskrivelse' => 'Tegning af stillads',
 			 'bilag_fase' => '', 'kategori' => '', 'ny_kategori' => "Tegning's", 'ret_bilag' => 'Gem']
 		);
-		$this->assertSame("Tegning's", self::one('SELECT kategori FROM bilag WHERE id = $1', [$bilag])['kategori'], 'saving a voucher');
-		$this->assertSame('', trim($out['html']), 'the save runs before the page draws anything (it redirects to the case)');
+		$this->assertSame("Tegning's", ifset(self::one('SELECT kategori FROM bilag WHERE id = $1', [$bilag]), 'kategori'), 'saving a voucher');
+		$this->assertSame('', trim(ifset($out, 'html')), 'the save runs before the page draws anything (it redirects to the case)');
 
 		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
 		file_put_contents($tmp, "%PDF-1.4 test\n");
@@ -418,25 +444,25 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		}
 		$row = self::one("SELECT kategori FROM bilag WHERE beskrivelse = 'Upload med kategori' ORDER BY id DESC LIMIT 1");
 		$this->assertNotNull($row, 'uploading a voucher');
-		$this->assertSame("Montør's billeder", $row['kategori']);
+		$this->assertSame("Montør's billeder", ifset($row, 'kategori'));
 	}
 
 	public function test_the_ids_in_the_address_are_read_as_numbers(): void
 	{
 		self::asSagerUser();
-		$sag = self::$ids['sag'];
+		$sag = ifset(self::$ids, 'sag');
 
 		$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $sag, 'sag_id' => "{$sag}x"]);
-		$this->assertStringContainsString(self::$ids['sagsnr'], $out['html'], 'the case is found from sag_id');
+		$this->assertStringContainsString(ifset(self::$ids, 'sagsnr'), ifset($out, 'html'), 'the case is found from sag_id');
 
-		$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'kilde_id' => $sag, 'sag_id' => $sag, 'bilag_id' => self::$ids['bilag'] . 'x']);
-		$this->assertStringContainsString('value="Tegning af stillads"', $out['html'], 'the voucher is found from bilag_id');
+		$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'kilde_id' => $sag, 'sag_id' => $sag, 'bilag_id' => ifset(self::$ids, 'bilag') . 'x']);
+		$this->assertStringContainsString('value="Tegning af stillads"', ifset($out, 'html'), 'the voucher is found from bilag_id');
 
-		$out = $this->request('bilag_mappe.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => self::$ids['mappe'], 'mappe_id' => self::$ids['mappe'] . 'x']);
-		$this->assertStringContainsString('Testmappe haandbog', $out['html'], 'the folder is found from mappe_id');
+		$out = $this->request('bilag_mappe.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => ifset(self::$ids, 'mappe'), 'mappe_id' => ifset(self::$ids, 'mappe') . 'x']);
+		$this->assertStringContainsString('Testmappe haandbog', ifset($out, 'html'), 'the folder is found from mappe_id');
 
-		$out = $this->request('bilag_ansatmappe.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => self::$ids['ansatmappe'], 'ansatmappe_id' => self::$ids['ansatmappe'] . 'x']);
-		$this->assertStringContainsString('Testmappe medarbejder', $out['html'], 'the folder is found from ansatmappe_id');
+		$out = $this->request('bilag_ansatmappe.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => ifset(self::$ids, 'ansatmappe'), 'ansatmappe_id' => ifset(self::$ids, 'ansatmappe') . 'x']);
+		$this->assertStringContainsString('Testmappe medarbejder', ifset($out, 'html'), 'the folder is found from ansatmappe_id');
 	}
 
 	#[DataProvider('pagesWithForm')]
@@ -446,11 +472,11 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$id = self::idFor($page);
 		$out = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id, 'fokus' => 'a"b', 'bilag' => 'c<d', 'fase' => "Bl\xe5"]);
 
-		$this->assertStringContainsString('name="fokus" value="a&quot;b"', $out['html']);
+		$this->assertStringContainsString('name="fokus" value="a&quot;b"', ifset($out, 'html'));
 		// A byte that is not valid in the page's charset (UTF-8 here) is replaced, not allowed to empty the field.
-		$this->assertStringContainsString("name=\"fase\" value=\"Bl\u{FFFD}\"", $out['html']);
-		$this->assertStringContainsString('name="bilag" value="c&lt;d"', $out['html']);
-		$this->assertStringNotContainsString('value="a"b"', $out['html']);
+		$this->assertStringContainsString("name=\"fase\" value=\"Bl\u{FFFD}\"", ifset($out, 'html'));
+		$this->assertStringContainsString('name="bilag" value="c&lt;d"', ifset($out, 'html'));
+		$this->assertStringNotContainsString('value="a"b"', ifset($out, 'html'));
 	}
 
 	#[DataProvider('pagesWithForm')]
@@ -460,19 +486,19 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$id = self::idFor($page);
 
 		$out = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => [$id], $idField => $id]);
-		$this->assertStringNotContainsString('name="uploadedfile[]"', $out['html'], 'kilde_id sent as a list is no id');
+		$this->assertStringNotContainsString('name="uploadedfile[]"', ifset($out, 'html'), 'kilde_id sent as a list is no id');
 
 		$out = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id, 'fokus' => ['x'], 'bilag' => ['y']]);
-		$this->assertStringContainsString('name="fokus" value=""', $out['html'], 'a text sent as a list is no text');
-		$this->assertStringContainsString('name="bilag" value=""', $out['html']);
-		$this->assertSame([], array_values(array_filter($out['warnings'], static fn(string $w): bool => str_contains($w, 'Array to string'))));
+		$this->assertStringContainsString('name="fokus" value=""', ifset($out, 'html'), 'a text sent as a list is no text');
+		$this->assertStringContainsString('name="bilag" value=""', ifset($out, 'html'));
+		$this->assertSame([], array_values(array_filter(ifset($out, 'warnings'), static fn(string $w): bool => str_contains($w, 'Array to string'))));
 	}
 
 	public function test_a_save_with_a_list_as_voucher_id_changes_nothing(): void
 	{
 		self::asSagerUser();
-		$sag = self::$ids['sag'];
-		$bilag = self::$ids['bilag'];
+		$sag = ifset(self::$ids, 'sag');
+		$bilag = ifset(self::$ids, 'bilag');
 		$before = self::one('SELECT beskrivelse, kategori FROM bilag WHERE id = $1', [$bilag]);
 
 		$this->request(
@@ -502,15 +528,15 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	{
 		self::asSagerUser();
 		$id = self::idFor($page);
-		$voucher = self::$ids[$key];
+		$voucher = ifset(self::$ids, $key);
 		$fields = ['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => (string)$voucher, 'ret_bilag' => 'Gem'];
 
 		$out = $this->request($page, [], $fields + ['beskrivelse' => "Beskrivelse's nye \"udgave\""]);
-		$this->assertSame('', trim($out['html']), 'the save draws nothing (it redirects to the folder)');
-		$this->assertSame("Beskrivelse's nye \"udgave\"", self::one("SELECT beskrivelse FROM $table WHERE id = $1", [$voucher])['beskrivelse']);
+		$this->assertSame('', trim(ifset($out, 'html')), 'the save draws nothing (it redirects to the folder)');
+		$this->assertSame("Beskrivelse's nye \"udgave\"", ifset(self::one("SELECT beskrivelse FROM $table WHERE id = $1", [$voucher]), 'beskrivelse'));
 
 		$this->request($page, [], $fields + ['beskrivelse' => ['x']]);
-		$this->assertSame("Beskrivelse's nye \"udgave\"", self::one("SELECT beskrivelse FROM $table WHERE id = $1", [$voucher])['beskrivelse'],
+		$this->assertSame("Beskrivelse's nye \"udgave\"", ifset(self::one("SELECT beskrivelse FROM $table WHERE id = $1", [$voucher]), 'beskrivelse'),
 			'a description sent as a list saves nothing');
 	}
 
@@ -529,14 +555,14 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		}
 		try {
 			$out = $this->request($page, $query);
-			$this->assertSame(403, $out['status'], 'a user without Sager rights is refused');
-			$this->assertStringNotContainsString('name="uploadedfile[]"', $out['html']);
+			$this->assertSame(403, ifset($out, 'status'), 'a user without Sager rights is refused');
+			$this->assertStringNotContainsString('name="uploadedfile[]"', ifset($out, 'html'));
 
 			self::asSagerUser();
 			$out = $this->request($page, $query);
-			$this->assertSame(200, $out['status'], 'a Sager user gets the page');
+			$this->assertSame(200, ifset($out, 'status'), 'a Sager user gets the page');
 			if ($page !== 'bilag_ansatmappe.php') {
-				$this->assertStringContainsString('name="uploadedfile[]"', $out['html']);
+				$this->assertStringContainsString('name="uploadedfile[]"', ifset($out, 'html'));
 			}
 		} finally {
 			self::rows("UPDATE brugere SET rettigheder = $1 WHERE brugernavn = 'chartest'", [self::$rettigheder]);
@@ -544,6 +570,23 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 				self::rows("UPDATE brugere SET role_id = $1 WHERE brugernavn = 'chartest'", [self::$roleId]);
 			}
 		}
+	}
+
+	public function test_a_diagnostic_outside_the_watched_files_is_kept_when_the_page_run_succeeds(): void
+	{
+		self::asSagerUser();
+		$id = (int)ifset(self::$ids, 'sag', 0);
+		$before = is_file(self::$childLog) ? (string)file_get_contents(self::$childLog) : '';
+		putenv('SST1076_RUNNER_PROBE=1');
+		try {
+			$out = $this->request('bilag_sager.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, 'sag_id' => $id]);
+		} finally {
+			putenv('SST1076_RUNNER_PROBE');
+		}
+		$this->assertSame(200, ifset($out, 'status'), 'the page run succeeds');
+		$after = is_file(self::$childLog) ? (string)file_get_contents(self::$childLog) : '';
+		$this->assertStringContainsString('runner probe: a diagnostic outside the page and the request helper', substr($after, strlen($before)),
+			'the run\'s stderr is kept in the class log');
 	}
 
 	/**
@@ -554,9 +597,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	public function test_the_employee_folder_form_stops_as_on_master(): void
 	{
 		self::asSagerUser();
-		$id = self::$ids['ansatmappe'];
+		$id = ifset(self::$ids, 'ansatmappe');
 		$out = $this->request('bilag_ansatmappe.php', ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, 'ansatmappe_id' => $id]);
-		$this->assertStringStartsWith(self::ANSATMAPPE_FORM_ERROR, $out['fatal']);
-		$this->assertSame([], $out['programs']);
+		$this->assertStringStartsWith(self::ANSATMAPPE_FORM_ERROR, ifset($out, 'fatal'));
+		$this->assertSame([], ifset($out, 'programs'));
 	}
 }
