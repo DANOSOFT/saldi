@@ -42,10 +42,8 @@
 // 20261004 LOE Register automatic-save fallback rows with a stored-file hash.
 // 20261006 CL/SZ SD-717 (CodeRabbit) $brugernavn was escaped here and again by audit_log_write(), which double-escaped a name
 //             with an apostrophe (audit_log.brugernavn stored '' where the name had a single '). Kept raw; only escaped at the query below.
-// 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1 (the automatic readings) 'extract' does not start on an archived document and answers archived: true.
-//                 A reading already under way when the document is archived finishes as before, so the document is complete if it is restored.
-// 20261208 CL/MMR SST-930 (Codex) activeOnly is read with ifset().
-//                 action and poolFile next to it are read with ifset() too.
+// 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1, 'extract' answers archived: true for an archived document before it starts.
+// 20261208 CL/MMR SST-930 (Codex) action, poolFile and activeOnly are read with ifset().
 //
 // Set JSON response header FIRST
 header('Content-Type: application/json');
@@ -184,7 +182,7 @@ function extractInvoiceMatchVendorUnsafe(array $identity) {
 // Get action and poolFile from POST
 $action = ifset($_POST, 'action', '');
 $poolFile = ifset($_POST, 'poolFile', '');
-// SST-930: sent by the automatic readings ("Opdatér alle", documents that came by mail), not by the row's scan icon
+// SST-930: activeOnly=1 is sent by poolReadDocuments(), not by the row's scan icon
 $activeOnly = ifset($_POST, 'activeOnly', '') === '1';
 
 if (!is_string($poolFile) || $poolFile === '') {
@@ -240,13 +238,11 @@ if (!file_exists($filePath)) {
 }
 
 /**
- * Ends an automatic reading (activeOnly=1) of an archived document before it starts (SST-930): answers archived: true.
- * "Opdatér alle" and the reading of documents that came by mail send activeOnly=1; the row's own scan icon does not.
- * Only the start is guarded. A reading already under way finishes its snapshot and save: stopping one of the two would leave a
- * document that, once restored, has a snapshot but no fields, and "Opdatér alle" skips a document with a snapshot.
+  * Answers archived: true and ends the request when the document is archived (SST-930, activeOnly=1).
+  * It runs before the extract starts; the save has no archive check.
  *
  * @param string $poolFile The document's file name in the pool folder.
- * @return void Returns when the document may be read.
+  * @return void Returns when the document is not archived.
  */
 function extractInvoiceRefuseArchived(string $poolFile) {
 	require_once __DIR__ . '/poolArchive.php';

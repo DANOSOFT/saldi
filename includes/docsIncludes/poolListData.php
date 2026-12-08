@@ -28,9 +28,8 @@
 // 20261007 CL/SZ SD-727 An archived document carries the date it will be deleted (deletes), as _docPoolData.php sent it.
 // 20261029 CL/LH filesOnly with unscanned=1 lists only the files "Opdatér alle" still has to scan: never read by the extraction
 //                (no captured snapshot), no amount and not corrected by hand. It used to scan every file in the pool again.
-// 20261130 CL/MMR SST-930 (CodeRabbit) A fakturanr. "0" is listed as 0, not as blank: only a missing (NULL) number is blank.
-// 20261208 CL/MMR SST-930 (Codex) The fakturanr. is read with ifset(); a stored NULL is still blank.
-//                 The other row fields in the same loop are read with ifset() too.
+// 20261130 CL/MMR SST-930 (CodeRabbit) A fakturanr. "0" is listed as 0; NULL is listed blank.
+// 20261208 CL/MMR SST-930 (Codex) The row fields are read with ifset().
 
 require_once __DIR__ . '/poolVendorMatcher.php';
 require_once __DIR__ . '/poolDuplicateMarker.php';
@@ -88,7 +87,7 @@ function poolListData(array $q) {
         $account = ifset($row, 'account') ?: '';
         $amount = (string)ifset($row, 'amount', '');
         $modDate = ifset($row, 'file_date') ?: '';
-        $invoiceNumber = (string)ifset($row, 'invoice_number', ''); // SST-930 (CodeRabbit): a fakturanr. "0" is shown, not blanked; a stored NULL is blank
+        $invoiceNumber = (string)ifset($row, 'invoice_number', ''); // SST-930 (CodeRabbit): "0" is kept, NULL is blank
         $description = ifset($row, 'description') ?: '';
         $currency = ifset($row, 'currency') ?: '';
 

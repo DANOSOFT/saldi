@@ -226,28 +226,10 @@
 // 20261110 CL/SZ SST-949 A row or card edit refused by the save shows the server's reason (<pool-save-problem>) instead of only "Status: 422".
 //                A refused account says which account (pool.account_not_usable); an unchanged stored one no longer refuses the save (poolMetadataSave()).
 // 20261113 CL/LH SST-949 The refused save's message is read with findtekst_utf8(), so æøå survive json_encode() on a LATIN9 regnskab.
-// 20261118 CL/MMR SST-930 A bilag sent to the pool by mail is now read by AI scan when the pool is opened, as an upload is.
-//                 Before, it stayed unread until the user clicked "Opdatér alle" or the scan icon.
-//                 The folder sync lists the documents it gave a row (poolFolderSyncAdded()), and the page whose sync added them reads them, when "AI scan" is on.
-//                 "Opdatér alle" and the new reading share poolReadDocuments().
-//                 Only a row the sync's own insert added (poolFolderSyncInsert()) and that is still unread is listed.
-//                 A reading that finds only a fakturanr. is now saved too.
-//                 "Opdatér alle" and the reading of new arrivals skip a document the other is reading or has saved, so the two do not both read it.
-// 20261130 CL/MMR SST-930 (CodeRabbit) The sync's in-window check inserts with the full sync's conflict clause (poolFolderSyncInsert()).
-//                 A row another writer added first no longer ends the request, and a failed insert leaves the folder unseen.
-//                 A fakturanr. "0" is saved and shown. A document archived since it was listed is not read (activeOnly=1).
-//                 "Opdatér alle" reads a document it left to the reading of new arrivals when that reading could not save it.
-// 20261202 CL/MMR SST-930 (review) poolFolderSyncInsert() runs the MySQL insert through db_select() too, so a failed insert returns null there and does not end the request.
-//                 The mysqli_sql_exception that PHP 8.1+ throws for a failed statement is caught there and returned as the same failure.
-//                 poolBackgroundRefresh is set only while a background list fetch runs, not while new arrivals are read.
-// 20261208 CL/MMR SST-930 (Codex) The names the folder sync gave a row are kept in a static (poolFolderSyncAddedNames()), not in a global.
-//                 poolFolderSyncAdded() takes the names from there. Its unread lookup reads the rows and checks the names with ifset().
-//                 That lookup catches the mysqli_sql_exception of a failed query and answers null (addedFailed), as the insert does.
-//                 poolFolderSyncInsert() takes the company as a parameter and reads the connection type from the connection (poolFolderSyncIsMysql()), without a global.
-//                 Its error text is chosen without ??. The helper writes a failed insert to the modify log, not a successful one.
-//                 The in-window check's conflict clause uses poolFolderSyncIsMysql() too, and its row lookup uses ifset().
-//                 poolFolderSync() reads the SD-727 restore counter with ifset().
-//                 The SST-930 comments say what the code does without absolute words it does not guarantee.
+// 20261118 CL/MMR SST-930 With "AI scan" on, the page reads the unread rows the folder sync added (poolFolderSyncAdded(), poolReadDocuments()).
+// 20261130 CL/MMR SST-930 (CodeRabbit) Conflict-safe in-window insert; fakturanr. "0" kept; activeOnly=1 on automatic readings; skipped documents read again.
+// 20261202 CL/MMR SST-930 (review) poolFolderSyncInsert() returns null for a failed MySQL insert; poolBackgroundRefresh is set during the background list fetches.
+// 20261208 CL/MMR SST-930 (Codex) No new globals (poolFolderSyncAddedNames(), poolFolderSyncIsMysql()); ifset() for array reads; the lookup catches mysqli_sql_exception.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -793,10 +775,10 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 				'" . db_escape_string($invoiceNumber) . "',
 				'" . db_escape_string($description) . "'" . $syncContentHashSql . "
 			)$onConflictClause";
-			// SST-930: only a row this insert added is a new arrival; the conflict clause makes it a no-op when another writer was first
+			// SST-930: note the file when this insert added its row
 			$inserted = poolFolderSyncInsert($qtxt, $db);
 			if ($inserted === null) {
-				// The folder is not stored as seen, so the next load reads it again and retries this file; the rows added before it stay listed
+				// The insert failed: return before the folder is stored as seen
 				docPoolLog("syncPuljeFilesToDatabase: inserting the row for $file failed, the folder is read again on the next load");
 				return;
 			}
@@ -936,13 +918,12 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		}
 		$contentHashColumn = ($contentHash) ? ', content_sha256' : '';
 		$contentHashSql = ($contentHash) ? ", '" . db_escape_string($contentHash) . "'" : '';
-		// SST-930 (CodeRabbit): the same conflict-safe insert as the full sync. Another writer that gave the file its row first
-		// makes it a no-op instead of an error that ends the request before the arrivals noted so far are answered.
+		// SST-930 (CodeRabbit): conflict-safe insert, as in the full sync
 		$onConflictClause = poolFolderSyncIsMysql() ? ' ON DUPLICATE KEY UPDATE id = id' : ' ON CONFLICT (filename) DO NOTHING';
 		$query = "INSERT INTO pool_files (filename, file_date" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '" . db_escape_string($fileDate) . "'" . $contentHashSql . ")" . $onConflictClause;
 		$inserted = poolFolderSyncInsert($query, $db);
 		if ($inserted === null) {
-			// The folder is not stored as seen, so the next load retries this file; the rows added before it stay listed
+			// The insert failed: return before the folder is stored as seen
 			docPoolLog("checkIfAllPoolFilesAreInDatabase: inserting the row for $file failed, the folder is read again on the next load");
 			return;
 		}
@@ -968,23 +949,16 @@ function poolFolderSync($docFolder, $db) {
 	if ($before === '') update_settings_value("skip_sync", "docs", 0, "Skip pool sync after initial run");
 	checkIfAllPoolFilesAreInDatabase();
 	syncPuljeFilesToDatabase($docFolder, $db);
-	// SST-930: with no table before, the documents in the folder got their rows now; they are the pool's old documents, not new arrivals to read
+	// SST-930: when the prior signature is empty, clear the noted names, so the page does not read files recorded during initialization
 	if ($before === '') poolFolderSyncAddedNames(null, true);
 	// SD-727: a document restored because it arrived again changes neither the row count nor the highest id
 	return poolFilesSignature() !== $before || ifset($GLOBALS, 'poolArchiveRestoredOnArrival', 0) !== $restoredBefore;
 }
 
 /**
- * Runs the sync's INSERT into pool_files and tells whether this statement added the row (SST-930).
- * Its conflict clause makes it a no-op when another writer gave the file its row first, and the statement's own
- * result tells the two apart: RETURNING on PostgreSQL, the affected rows on MySQL (0 for ON DUPLICATE KEY UPDATE id = id).
- * On both drivers the statement goes through db_select(). It reports a failure (error log, mail, error box) and goes on,
- * where db_modify() stops the request, so a failure is returned for the caller to stop on, and the arrivals noted before it
- * are still answered. A failure is written to the company's modify log, as db_modify() writes it.
- * db_modify() writes the statement itself there when online.php has set $db_skriv_id above 1. poolFolderSync.php does not
- * include online.php, so it does not write the statement there, and this helper does not either.
- * Since PHP 8.1 mysqli throws mysqli_sql_exception on a failed statement (its default report mode); that is caught here and
- * returned as the same failure, with the error written to the PHP error log, so only this insert is affected.
+  * Runs the sync's INSERT into pool_files through db_select() and tells whether it added the row (SST-930).
+  * PostgreSQL: RETURNING filename; MySQL: the affected rows. A failed statement, also a caught mysqli_sql_exception,
+  * returns null and is written to the modify log.
  *
  * @param string $qtxt   The INSERT, ending in its ON CONFLICT / ON DUPLICATE KEY clause.
  * @param string $tenant The company's database, whose temp folder holds its modify log.
@@ -994,7 +968,7 @@ function poolFolderSyncInsert($qtxt, $tenant) {
 	$mysql = poolFolderSyncIsMysql();
 	$tenant = trim((string)$tenant);
 	$spor = __FILE__ . " line " . __LINE__;
-	// MySQL: mysqli_query() gives true for an INSERT, false for a failure; nothing runs a query before the affected rows are read below
+	// MySQL: the INSERT; PostgreSQL: the INSERT with RETURNING filename
 	$exceptionText = null;
 	try {
 		$result = db_select($mysql ? $qtxt : "$qtxt RETURNING filename", $spor);
@@ -1018,8 +992,7 @@ function poolFolderSyncInsert($qtxt, $tenant) {
 }
 
 /**
- * Whether the company's connection is MySQL/MariaDB (SST-930). It is read from the connection the queries use
- * (db_query_connection()), so the folder check's insert needs neither $db_type nor a global.
+  * Whether the company's connection is MySQL/MariaDB, read from db_query_connection() (SST-930).
  *
  * @return bool True for a mysqli connection, false for PostgreSQL.
  */
@@ -1028,8 +1001,7 @@ function poolFolderSyncIsMysql() {
 }
 
 /**
- * Notes a document the folder sync gave a row (SST-930). Such a document came into the folder another way than
- * the pool page's upload, which makes its own row: by mail, as a rule.
+  * Notes a file whose row the folder sync added (SST-930).
  *
  * @param string $filename The document's file name in the pool folder.
  * @return void
@@ -1039,10 +1011,10 @@ function poolFolderSyncNoteAdded($filename) {
 }
 
 /**
- * The names this request's folder sync gave a row (SST-930), kept in a static list instead of a global.
+  * The file names poolFolderSyncNoteAdded() noted in this request, in a static list (SST-930).
  *
  * @param string|null $filename A name to add, or null to only read the list.
- * @param bool        $reset    Empty the list first (poolFolderSync() does at its start).
+  * @param bool        $reset    Empty the list first.
  * @return array<string, true> The names noted so far, as keys.
  */
 function poolFolderSyncAddedNames($filename = null, $reset = false) {
@@ -1057,11 +1029,10 @@ function poolFolderSyncAddedNames($filename = null, $reset = false) {
 }
 
 /**
- * The documents the last poolFolderSync() gave a row (SST-930), for the page to read with AI scan.
- * Only those still unread, as "Opdatér alle" counts them (poolListData()): no snapshot, no amount, not corrected by hand.
- * A name that is not valid UTF-8 is left out: it can't be sent in the JSON answer, and the document stays for "Opdatér alle".
+  * The noted file names whose rows are unread: no snapshot, no amount, not corrected by hand (SST-930).
+  * Names that are not valid UTF-8 are left out.
  *
- * @return string[]|null File names in the pool folder; null when the unread lookup failed (the documents stay for "Opdatér alle").
+  * @return string[]|null File names; null when the lookup failed.
  */
 function poolFolderSyncAdded() {
 	$names = array_values(array_filter(array_map('strval', array_keys(poolFolderSyncAddedNames())), function ($name) {
@@ -1073,8 +1044,7 @@ function poolFolderSyncAdded() {
 	$inClause = implode(',', array_map(function ($name) { return "'" . db_escape_string($name) . "'"; }, $names));
 	$captureSelect = poolCaptureReady() ? ", captured" : "";
 	$unread = array();
-	// Since PHP 8.1 mysqli throws mysqli_sql_exception on a failed statement (its default report mode); it is caught here and
-	// answered as the same failure (null, addedFailed), as poolFolderSyncInsert() does
+	// A failed lookup, also a mysqli_sql_exception, returns null (addedFailed)
 	try {
 		$result = db_select("SELECT filename, amount, manually_edited$captureSelect FROM pool_files WHERE filename IN ($inClause)", __FILE__ . " line " . __LINE__);
 	} catch (\mysqli_sql_exception $e) {
@@ -4913,18 +4883,14 @@ window.poolReadProgressHtml = function(processed, total) {
 	return '<svg class="icon-svg icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg> <span style="font-size: 12px;">' + processed + '/' + total + '</span>';
 };
 
-// SST-930: "Opdatér alle" and the reading of new arrivals can run at the same time. A document one of them is reading, or
-// has read and saved, is skipped by the other, so the two do not both read it. A document whose reading failed can be tried again.
+// SST-930: poolReadDocuments() skips a document it is already processing (poolReadBusy) or has saved (poolReadDone).
+// A document whose attempt failed is not marked done and can be tried again.
 window.poolReadBusy = new Set();
 window.poolReadDone = new Set();
 
-// Reads the documents with AI scan and saves what was read, four at a time. The save is not marked as made by hand,
-// so a field the user corrected by hand is kept (SST-777). Used by "Opdatér alle" and, for documents that came by mail,
-// when the pool is opened (SST-930). onProgress(processed, total) is called first and after each document.
-// Returns how many were saved and failed, and the total: the documents it read, without those skipped as above.
-// skipped lists those left out because the other reading was busy with them, for the caller to check again after that.
-// The extract carries activeOnly=1: a document archived since it was listed is not read (SST-930, CodeRabbit).
-// A reading already under way finishes, so a document archived meanwhile has its fields when it is restored.
+// Reads the documents with AI scan and saves what was read, four at a time, as an automatic save (SST-777).
+// onProgress(processed, total) is called first and after each document. Returns successful, failed, total and skipped
+// (the documents left out because they were being processed). The extract sends activeOnly=1 (SST-930).
 window.poolReadDocuments = async function(files, onProgress) {
 	const skipped = files.filter(function(file) { return poolReadBusy.has(file) && !poolReadDone.has(file); });
 	const queue = files.filter(function(file) { return !poolReadBusy.has(file) && !poolReadDone.has(file); });
@@ -4956,15 +4922,13 @@ window.poolReadDocuments = async function(files, onProgress) {
 				const extractResult = await extractResponse.json();
 
 				if (extractResult.archived) {
-					// Archived since the list was fetched: not read, and neither saved nor failed (SST-930). It is not marked done,
-					// so after a restore "Opdatér alle" in this tab reads it.
+					// Archived since the list was fetched: not read and not marked done (SST-930)
 				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
 					// Only save if we got some data. amount uses a null/undefined check (not
 					// truthiness) so an explicit 0 still counts as extracted data (CodeRabbit).
-					// A fakturanr. alone is data too: the reading is already stored, so "Opdatér alle" would not try it again (SST-930)
-					// A fakturanr. is any non-blank text, also 0 (CodeRabbit)
+					// A fakturanr. alone is data too (SST-930); any non-blank text, also 0, counts (CodeRabbit)
 					const hasInvoiceNumber = extracted.invoiceNumber !== null && extracted.invoiceNumber !== undefined && String(extracted.invoiceNumber).trim() !== '';
 					if ((extracted.amount !== null && extracted.amount !== undefined) || extracted.date || extracted.vendor || hasInvoiceNumber) {
 						// Save the extracted data to the .info file
@@ -5023,7 +4987,7 @@ window.extractAllPoolFiles = async function() {
 		btn.disabled = false;
 		btn.style.opacity = '1';
 	};
-	// Busy from the click (SST-930): the reading of new arrivals that may start while the list is fetched leaves the button alone
+	// Busy from the click (SST-930)
 	btn.disabled = true;
 	btn.style.opacity = '0.7';
 
@@ -5046,17 +5010,16 @@ window.extractAllPoolFiles = async function() {
 		return;
 	}
 
-	// A document the reading of new arrivals has read or is reading is left to it (SST-930)
+	// Documents the reading of new arrivals is processing or has saved are skipped (SST-930)
 	const showProgress = function(processed, total) {
 		btn.innerHTML = poolReadProgressHtml(processed, total);
 	};
 	const counts = await poolReadDocuments(activeDocs, showProgress);
-	// The folder check and its reading of new arrivals are finished first, so the reload below can't cut them off
+	// Wait for the folder check and its reading of new arrivals before the reload
 	while (window.poolArrivalRead) {
 		await window.poolArrivalRead;
 	}
-	// SST-930 (CodeRabbit): a document left to the reading of new arrivals, which that reading could not save, is read here after all.
-	// One it saved is in poolReadDone and is not read again.
+	// SST-930 (CodeRabbit): read the skipped documents that are not in poolReadDone
 	const leftUnread = counts.skipped.filter(function(file) { return !poolReadDone.has(file); });
 	if (leftUnread.length) {
 		const more = await poolReadDocuments(leftUnread, showProgress);
@@ -5352,8 +5315,7 @@ window.saveRowData = function(input) {
 
 
     // SD-718: the list is shown from pool_files at once; the folder is checked afterwards, and the list is fetched again only when that added or removed documents
-    // SST-930: the whole check, up to the reading of new arrivals, is window.poolArrivalRead. "Opdatér alle" waits for it before it reloads
-    // the page: the folder check may already have given a mailed bilag its row, and a reload before the answer is read would leave it unread.
+    // SST-930: window.poolArrivalRead is the whole check, up to the reading of new arrivals; "Opdatér alle" waits for it before it reloads.
     const folderCheck = fetchFiles().then(function () {
         return fetch('poolFolderSync.php', { method: 'POST', credentials: 'same-origin' });
     }).then(function (response) {
@@ -5362,8 +5324,7 @@ window.saveRowData = function(input) {
         if (!result || !result.changed) return;
         // A row being edited would lose its fields in the re-render: renderCurrentView() holds the drawing back until the edit is closed,
         // also when the edit is opened while the refreshed list is still being fetched.
-        // SST-930 (review): the flag is set only while one of these background fetches runs, not while the new arrivals are read,
-        // so a list fetch the user starts during the reading shows its errors and is drawn straight away, as before.
+        // SST-930 (review): the flag is set during these background fetches (backgroundFetch()), not while the new arrivals are read.
         const backgroundFetch = async function () {
             poolBackgroundRefresh = true;
             try {
@@ -5373,12 +5334,12 @@ window.saveRowData = function(input) {
             }
         };
         await backgroundFetch();
-        // SST-930: a document the folder sync gave a row came by mail, not through the upload here, so nothing read it yet.
-        // With "AI scan" on it is read now, as an upload is; the list is fetched again to show what was read.
+        // SST-930: added lists unread rows this sync inserted, which can include mailed attachments.
+        // With "AI scan" on they are read now; the list is fetched again after a successful reading.
         const added = Array.isArray(result.added) ? result.added : [];
         const btn = document.getElementById('extractAllBtn');
         if (!added.length || !isAutoExtractEnabled() || !btn) return;
-        // The button shows the progress unless "Opdatér alle" holds it. The reading runs either way and skips what that is reading.
+        // The button shows the progress when this reading took it (ownsButton)
         const ownsButton = !btn.disabled;
         const originalContent = btn.innerHTML;
         if (ownsButton) {

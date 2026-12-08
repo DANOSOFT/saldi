@@ -29,10 +29,9 @@
 // 20261003 CL/SZ SD-722 After the answer is sent, e-mails the "Rapportér fejl i aflæsning" reports that are due (a failed send is retried here).
 // 20261021 CL/SZ SD-722 (CodeRabbit) ignore_user_abort() before the answer is sent, so a closed connection can't stop the delivery,
 //                and set_time_limit(300) for the sends.
-// 20261118 CL/MMR SST-930 The answer also lists the documents the sync gave a row ("added"), so the page can read a bilag that came by mail.
-// 20261130 CL/MMR SST-930 (CodeRabbit) The "added" list is looked up before the output buffer is closed, so a failed query's error box can't spoil the JSON.
-//                 A failed lookup answers addedFailed: true with an empty list and the sync's "changed".
-// 20261208 CL/MMR SST-930 (Codex) A failed arrival lookup (null) is answered as an empty list without ??.
+// 20261118 CL/MMR SST-930 The answer lists the rows the sync added ("added").
+// 20261130 CL/MMR SST-930 (CodeRabbit) The "added" lookup runs before the output buffer is closed; a failed lookup answers addedFailed.
+// 20261208 CL/MMR SST-930 (Codex) A failed lookup gives an empty "added" list, without ??.
 
 ob_start(); // nothing from the includes may end up in the JSON answer
 
@@ -68,8 +67,7 @@ else $docFolder = '../bilag';
 
 include_once(__DIR__ . "/docsIncludes/docPool.php");
 $changed = poolFolderSync($docFolder, $db);
-// SST-930 (CodeRabbit): looked up while the output is still buffered, so an error box from a failed query can't end up before the JSON.
-// A failed lookup is answered as addedFailed, not as an empty list; "changed" is answered either way.
+// SST-930 (CodeRabbit): the lookup runs while the output is still buffered; a failed lookup answers addedFailed: true
 $added = poolFolderSyncAdded();
 $answerData = array('changed' => $changed, 'added' => $added === null ? array() : $added);
 if ($added === null) $answerData['addedFailed'] = true;
