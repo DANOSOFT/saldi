@@ -14,11 +14,9 @@
 //   includes/permissions.php);
 // - the ordinary use still works: the upload form, an upload and a save of a voucher's description and category.
 //
-// Same as master, not part of SST-1076: some calls of upload(), the function that draws the upload form, pass too few
-// arguments, so the page stops with an ArgumentCountError there. On sager/bilag_ansatmappe.php that is every time the
-// form is drawn (the "Nyt bilag" link, and after an upload); on sager/bilag_sager.php only after an upload that could not
-// be moved, which is every upload in a CLI run (move_uploaded_file() takes only files PHP received over HTTP). The rows
-// and folders are written before that point. request() accepts exactly that error in exactly those cases; the tests
+// Same as master, not part of SST-1076 (SST-941): the plain "Nyt bilag" view of sager/bilag_ansatmappe.php calls
+// upload(), the function that draws the upload form, with too few arguments, so that page stops with an
+// ArgumentCountError there. request() accepts exactly that error on that page for a request without files; the tests
 // that look at the form itself run on the two pages that draw it.
 //
 // The pages are run by support/run_sager_bilag_page.php, which puts stand-ins for mv, cp, rm and ncftp first on PATH
@@ -35,6 +33,7 @@
 //                 Every request fails on a PHP diagnostic from sager/sagerIncludes/bilagRequest.php.
 //                 Keys are read with ifset(); a page run's stderr is kept in a log that the class reports at its end.
 //                 Page diagnostics go to that log too, and any not in KNOWN_PAGE_DIAGNOSTICS (master's own code) fails the test.
+//                 Review: the known upload() error is accepted only on the employee page without files; uploader without employee.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
@@ -64,6 +63,11 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		['bilag_sager.php', '/^(Undefined variable \$sags_kat|Trying to access array offset on null)$/', '/if \(\$sags_kat\[1\]\)/'],
 		// a voucher without attached forms: $tjekskema_id is never set
 		['bilag_sager.php', '/^Undefined variable \$tjekskema_id$/', '/if \(\$tjekskema_id\)/'],
+		// a user without an employee has no Sager rights string: the folder pages' breadcrumb reads it anyway
+		['bilag_mappe.php', '/^substr\(\): Passing null to parameter #1 \(\$string\) of type string is deprecated$/', '/substr\(\$sag_rettigheder,2,1\)/'],
+		['bilag_ansatmappe.php', '/^substr\(\): Passing null to parameter #1 \(\$string\) of type string is deprecated$/', '/substr\(\$sag_rettigheder,2,1\)/'],
+		// without an employee the employee page's upload form never sets the name and initials it prints
+		['bilag_ansatmappe.php', '/^Undefined variable \$ans_(ini|navn)$/', '/\(\$ans_ini\) \$ans_navn/'],
 		// the folder lookup of a request without a folder id finds no row
 		['bilag_mappe.php', '/^(Trying to access array offset on false|htmlspecialchars\(\): Passing null to parameter #1 \(\$string\) of type string is deprecated)$/', '/htmlspecialchars\(\$r\[\'beskrivelse\'\]\)/'],
 		['bilag_ansatmappe.php', '/^(Trying to access array offset on false|htmlspecialchars\(\): Passing null to parameter #1 \(\$string\) of type string is deprecated)$/', '/htmlspecialchars\(\$r\[\'beskrivelse\'\]\)/'],
@@ -235,7 +239,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		];
 		$exit = (int)ifset($res, 'exit', -1);
 		$known = str_starts_with(ifset($out, 'fatal'), self::ANSATMAPPE_FORM_ERROR)
-			&& ($page === 'bilag_ansatmappe.php' || ($page === 'bilag_sager.php' && $files !== []));
+			&& $page === 'bilag_ansatmappe.php' && $files === [];
 		if ($exit !== 0 || ifset($out, 'fatal') !== '') {
 			$this->assertTrue($known, "the page run ended with exit $exit: " . ifset($out, 'fatal') . "\nstderr: $stderr");
 			$this->assertSame(255, $exit, 'the known error ends the run as a fatal error');
@@ -470,6 +474,32 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		}
 		$names = array_column(self::rows("SELECT navn FROM $table WHERE beskrivelse = 'To filer' ORDER BY navn"), 'navn');
 		$this->assertSame(['1_a.pdf', '2_b.pdf'], $names, 'several files get a number in front of the name');
+	}
+
+	#[DataProvider('pages')]
+	public function test_a_user_without_an_employee_is_stored_as_the_uploader_once_escaped(string $page, string $idField, string $root, string $table): void
+	{
+		// The tenant user has no employee here (setUp) and a login name with an apostrophe.
+		$master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+		$session = [CharacterizationEnv::sessionId(), CharacterizationEnv::testDb()];
+		CharacterizationEnv::rows($master, "UPDATE online SET brugernavn = 'chart''est' WHERE session_id = $1 AND db = $2", $session);
+		self::rows("UPDATE brugere SET brugernavn = 'chart''est' WHERE brugernavn = 'chartest'");
+		$id = self::idFor($page);
+		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
+		$this->assertNotFalse($tmp);
+		file_put_contents($tmp, "%PDF-1.4 test\n");
+		try {
+			$this->request($page, [$idField => $id],
+				['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'beskrivelse' => 'Uden medarbejder', 'fase' => '0'],
+				[['name' => 'kvittering.pdf', 'tmp_name' => $tmp]]);
+		} finally {
+			self::removeFile($tmp);
+			self::rows("UPDATE brugere SET brugernavn = 'chartest' WHERE brugernavn = 'chart''est'");
+			CharacterizationEnv::rows($master, "UPDATE online SET brugernavn = 'chartest' WHERE session_id = $1 AND db = $2", $session);
+			pg_close($master);
+		}
+		$this->assertSame("chart'est", ifset(self::one("SELECT hvem FROM $table WHERE beskrivelse = 'Uden medarbejder' ORDER BY id DESC LIMIT 1"), 'hvem'),
+			'the login name is stored as it is, not escaped twice');
 	}
 
 	public function test_a_category_with_an_apostrophe_is_saved(): void

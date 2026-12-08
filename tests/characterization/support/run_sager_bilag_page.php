@@ -32,6 +32,7 @@
 //                 Diagnostics from bilagRequest.php are recorded too (sagerBilagWarnings.php); others go to stderr.
 //                 SST1076_RUNNER_PROBE=1 raises one notice from the runner itself, so a test can see that stderr is kept.
 //                 The file fixtures and error_get_last() get defaults for every field before they are read.
+//                 A stand-in that cannot be written or made executable ends the run (exit 2).
 
 if ($argc < 5) {
 	fwrite(STDERR, "usage: php run_sager_bilag_page.php <page> <query> <form fields> <session_id> [files json]\n");
@@ -59,8 +60,15 @@ if (is_file($chartestLog) && !unlink($chartestLog)) {
 	exit(2);
 }
 foreach (array('mv', 'cp', 'rm', 'ncftp') as $chartestProgram) {
-	file_put_contents("$chartestBin/$chartestProgram", "#!/bin/sh\nprintf '%s %s\\n' '$chartestProgram' \"\$*\" >> '$chartestLog'\nexit 0\n");
-	chmod("$chartestBin/$chartestProgram", 0700);
+	$chartestScript = "#!/bin/sh\nprintf '%s %s\\n' '$chartestProgram' \"\$*\" >> '$chartestLog'\nexit 0\n";
+	if (file_put_contents("$chartestBin/$chartestProgram", $chartestScript) !== strlen($chartestScript) || !chmod("$chartestBin/$chartestProgram", 0700)) {
+		fwrite(STDERR, "cannot install the stand-in $chartestBin/$chartestProgram\n");
+		foreach (glob("$chartestBin/*") ?: array() as $chartestEntry) {
+			unlink($chartestEntry);
+		}
+		rmdir($chartestBin);
+		exit(2);
+	}
 }
 putenv('PATH=' . $chartestBin . ':' . (getenv('PATH') ?: '/usr/bin:/bin'));
 $exec_path = $chartestBin;

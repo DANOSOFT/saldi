@@ -36,12 +36,14 @@
 //                 The saved form's fields are read once (bilagRequestFields()).
 //                 Nothing is read from the request before the includes; the includes' output is held until the controller has run.
 //                 Array defaults use if_array().
+//                 The uploader's name is escaped once also for a user without an employee ($brugernavn_raw).
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
  * @var int $sprog_id
  * @var string $ansat_navn
  * @var string $charset
+ * @var string $brugernavn_raw
  * @var int|null $ansat_id
  */
 @session_start();
@@ -87,11 +89,15 @@ if ($gemBilag && $gemTekster && $bilag_id > 0 && $kilde_id > 0) {
 	exit;
 }
 
+// Who uploads: the employee's name, else the user name unescaped (online.php sets $ansat_navn to the already escaped
+// $brugernavn for a user without an employee); the upload handler escapes it once.
+$uploaderNavn = ((int) $ansat_id > 0) ? (string) $ansat_navn : (string) $brugernavn_raw;
+
 // Her gemmes de valgte filer (upload): before anything is drawn, then back to the folder (Post/Redirect/Get). A missing
 // file or description, or a file that could not be stored, comes back as a message on the form below.
 $uploadBesked = '';
 if ($kilde_id > 0 && !$bilag_id && $uploadNavne) {
-	$uploadBesked = ansatmappeGemUpload($kilde_id, $ans_id, $uploadFiler, $beskrivelse, (string) $ansat_navn, $db, $charset, $sprog_id);
+	$uploadBesked = ansatmappeGemUpload($kilde_id, $ans_id, $uploadFiler, $beskrivelse, $uploaderNavn, $db, $charset, $sprog_id);
 	if ($uploadBesked === '') {
 		ob_end_clean();
 		header("Location: medarbejdermappe.php?funktion=vis_ansatmappe&ansatmappe_id=$kilde_id");
