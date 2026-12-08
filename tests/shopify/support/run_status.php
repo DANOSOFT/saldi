@@ -6,12 +6,14 @@
 //   php run_status.php <test_db> '<steps json>'
 // Steps: ["promote"] (received events become jobs, as the worker's events producer does),
 //        ["work"] (one worker pass with the status handlers as tools/shopify_worker.php wires them, no producers),
-//        ["read_model", ordre_id], ["debtor_model", adresser_id], ["panel", ordre_id] (the order screen's Shopify panel, with findtekst's defaults).
+//        ["read_model", ordre_id], ["debtor_model", adresser_id], ["panel", ordre_id] (the order screen's Shopify panel, with findtekst's defaults),
+//        ["panel_latin9", ordre_id] (the panel as a LATIN9 tenant renders it: a LATIN9 connection and the ISO-8859-1 page charset; base64 of the bytes).
 // Prints JSON: one result per step (or its exception).
 //
 // History:
 // 20261103 CL/SS SD-801: created.
 // 20261104 CL/SS SD-744: step panel renders the order's Shopify panel (debitor/orderIncludes/shopifyPanel.php).
+// 20261204 CL/LH SD-866: step panel_latin9 renders it as a LATIN9 tenant does.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_status.php <test_db> '<steps json>'\n");
@@ -74,6 +76,7 @@ try {
                     $results[] = shopify_debtor_read_model((int)$step[1]);
                     break;
                 case 'panel':
+                case 'panel_latin9':
                     if (!function_exists('findtekst')) {
                         function findtekst($text, $sprogId)
                         {
@@ -81,7 +84,18 @@ try {
                         }
                     }
                     require_once ShopifyEnv::repoRoot() . '/debitor/orderIncludes/shopifyPanel.php';
-                    $results[] = shopify_order_panel((int)$step[1], 1);
+                    if ($step[0] === 'panel') {
+                        $results[] = shopify_order_panel((int)$step[1], 1);
+                        break;
+                    }
+                    pg_set_client_encoding($connection, 'LATIN9');
+                    $charset = 'ISO-8859-1';
+                    try {
+                        $results[] = base64_encode(shopify_order_panel((int)$step[1], 1));
+                    } finally {
+                        pg_set_client_encoding($connection, 'UTF8');
+                        unset($charset);
+                    }
                     break;
                 default:
                     throw new LogicException("unknown step {$step[0]}");

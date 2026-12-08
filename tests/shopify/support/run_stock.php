@@ -13,7 +13,8 @@
 //        ["display", shop_key, seconds], ["udstillet", shop_key, vare_id] (the metafield's value), ["level", shop_key, vare_id, lager, quantity] (changed in the shop's admin),
 //        ["start_baseline", shop_key], ["baseline", shop_key, checkpoint, seconds], ["reconcile", shop_key, checkpoint, lines_per_run, seconds], ["kill_file", shop_key, bulk operation id], ["file", shop_key, bulk operation id],
 //        ["location", shop_key, name] (a new location, its GID as the result), ["remap", shop_key, lager, new location GID or null],
-//        ["hold", shop_key, vare_id, lager, quantity] (an order Saldi has not drawn holds it), ["ship", shop_key, vare_id, lager, quantity] (that order ships).
+//        ["hold", shop_key, vare_id, lager, quantity] (an order Saldi has not drawn holds it), ["ship", shop_key, vare_id, lager, quantity] (that order ships),
+//        ["limit_bulk", shop_key, "query"] (the next bulk query, not mutation, answers LIMIT_REACHED), ["schedule", ISO time] (the stock.reconcile slots due then).
 // Prints JSON: one result per step (or its exception), the calls sent and every shop's available
 // quantity per SKU and location name (levels), and its on_hand and committed (held).
 //
@@ -28,6 +29,7 @@
 // 20261113 CL/SZ SD-822 Review: or right after it, before the bulk mutation starts.
 // 20261123 CL/SZ SD-826: fail_bulk can leave out the partial result.
 // 20261124 CL/LH SD-868: step ship (the warehouse ships what hold held); the output's on_hand and committed per SKU and location.
+// 20261204 CL/LH SD-732: step schedule; limit_bulk can refuse the bulk query.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_stock.php <test_db> <state file> '<steps json>'\n");
@@ -195,12 +197,15 @@ try {
                     $results[] = 'armed';
                     break;
                 case 'limit_bulk':
-                    $store->limitBulkOnce($domain($step[1]));
+                    $store->limitBulkOnce($domain($step[1]), ($step[2] ?? null) === 'query');
                     $results[] = 'armed';
                     break;
                 case 'fail_bulk':
                     $store->failBulkAfter($domain($step[1]), (int)$step[2], (string)($step[3] ?? 'whole'));
                     $results[] = 'armed';
+                    break;
+                case 'schedule':
+                    $results[] = shopify_schedule_insert(new DateTimeImmutable($step[1]), shopify_shops(), ['stock.reconcile']);
                     break;
                 case 'kill_file':
                     @unlink(shopify_stock_reconcile_file(shopify_shop($step[1]), $step[2]));

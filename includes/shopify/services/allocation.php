@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/allocation.php --- ver 5.1.0 --- 2026.11.02
+// --- includes/shopify/services/allocation.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,10 +45,11 @@
 //
 // 20261028 CL/SS SD-788: created (WP07-1).
 // 20261102 CL/SZ SD-755: shopify_split_set_lager(), shared with availability.
+// 20261204 CL/LH SD-732: the split-set tag is in partners.php.
 
 require_once __DIR__ . '/../schema.php';
+require_once __DIR__ . '/../partners.php';
 
-const SHOPIFY_TAG_SPLIT_SET = 'saldi-saet-delt';
 /** shopify_lager roles, as SHOPIFY_LAGER_ROLES in config.php. config.php is not loaded here: it defines shopify_secret(), which changes the client's token lookup wherever this file is loaded. */
 const SHOPIFY_ALLOCATION_ROLES = array('saelgbar', 'udstilling', 'ingen');
 

@@ -38,6 +38,7 @@
 // 20261123 CL/SZ SD-826: a bulk mutation that ends FAILED serves the lines it ran as its partialDataUrl.
 // 20261124 CL/LH SD-868: shipHeld(), the warehouse ships what holdForOrder() held (B17).
 // 20261126 CL/SZ SD-826 Review: failBulkAfter() can answer an empty partialDataUrl.
+// 20261204 CL/LH SD-732: failure mode access_denied (an app without the scope); limitBulkOnce() can refuse a bulk query.
 
 require_once __DIR__ . '/FakeShopify.php';
 require_once __DIR__ . '/GraphqlDocument.php';
@@ -210,7 +211,7 @@ final class FakeShopifyStore
 		$level['updated'] = $this->clock->now;
 	}
 
-	/** A quantity changed in the shop's admin, not through Saldi: what the nightly read looks for. */
+	/** A quantity changed in the shop's admin, not through Saldi: what the stock check looks for. */
 	public function setAvailable(string $domain, string $item, string $location, int $quantity): void
 	{
 		$this->setQuantity($domain, $item, $location, 'available', $quantity);
@@ -281,10 +282,10 @@ final class FakeShopifyStore
 		$this->shop($domain)['refuse_set'][$item] = true;
 	}
 
-	/** The next bulkOperationRunMutation answers LIMIT_REACHED and starts nothing (B39). */
-	public function limitBulkOnce(string $domain): void
+	/** The next bulkOperationRunMutation (or with $query bulkOperationRunQuery) answers LIMIT_REACHED and starts nothing (B39). */
+	public function limitBulkOnce(string $domain, bool $query = false): void
 	{
-		$this->shop($domain)['bulk_limit_once'] = true;
+		$this->shop($domain)[$query ? 'bulk_query_limit_once' : 'bulk_limit_once'] = true;
 	}
 
 	/** A quantity set at a pair the item isn't stocked at, as an earlier integration may have left it (B20). */
@@ -434,6 +435,11 @@ final class FakeShopifyStore
 		}
 
 		$fail = $this->takeFailure($roots);
+		if ($fail === 'access_denied') {
+			// an app without the scope: the root resolves to null with a top-level error on it, HTTP 200
+			return FakeShopify::json(['data' => array_fill_keys($roots, null), 'errors' => [['message' => "Access denied for {$roots[0]} field.",
+				'path' => [$roots[0]], 'extensions' => ['code' => 'ACCESS_DENIED']]]]);
+		}
 		if (in_array($fail, ['http_500', 'http_401', 'refused'], true)) {
 			$this->calls[$call]['status'] = $fail === 'refused' ? 0 : (int)substr($fail, 5);
 			return match ($fail) {
@@ -571,7 +577,7 @@ final class FakeShopifyStore
 			if ($rest !== null) {
 				$this->fail[$root] = $rest;
 			}
-			if (!in_array($fail, ['user_error', 'timeout_after_apply', 'http_500', 'http_401', 'throttled', 'refused'], true)) {
+			if (!in_array($fail, ['user_error', 'timeout_after_apply', 'http_500', 'http_401', 'throttled', 'refused', 'access_denied'], true)) {
 				throw new LogicException("FakeShopifyStore: unknown failure mode $fail");
 			}
 			return $fail;
@@ -1518,6 +1524,10 @@ final class FakeShopifyStore
 		}
 		$this->uses('B38');
 		$s = &$this->shop($domain);
+		if (!empty($s['bulk_query_limit_once'])) {
+			unset($s['bulk_query_limit_once']);
+			return self::payload(['bulkOperation' => null], [self::userError(['query'], 'A limit of bulk queries is running.', 'LIMIT_REACHED')]);
+		}
 		$names = array_map(fn(string $n): string => trim($n, " \""), explode(',', $q[1]));
 		$lines = [];
 		foreach (array_keys($s['items']) as $item) {
