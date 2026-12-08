@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-03 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-08 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,6 +54,7 @@
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
 // 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
 // 20261203 CL/MMR SST-1069 Bogfør adds up all counts of the same item (and variant) on the warehouse instead of keeping only the last one, which also lets the changed-stock check run again; the check lists a changed variant under its item number, and the «Optalt ialt» line counts each variant's stock once and shows the unit cost price.
+// 20261208 CL/MMR SST-1069 The «Optalt ialt» line starts its totals when the item changes, so a count of 0 before a later count no longer shows a zero (or the previous item's) unit price and value.
 
 @session_start();
 $s_id = session_id();
@@ -514,6 +515,13 @@ function vis_optalling($lager, $vnr, $gentael)
 		($baggrund == $bgcolor) ? $baggrund = $bgcolor2 : $baggrund = $bgcolor;
 		$y = 0;
 		$sum = 0;
+		if ($vare_id[$x] != $vare_id[$x - 1]) {
+			// 20261208 start the item's totals here, so a first count of 0 does not leave the unit price and stock of the item before
+			$kpris = $kostpris[$x];
+			$behold = 0;
+			$opt = 0;
+			$totalVariantSeen = array();
+		}
 		if ($optalt[$x]) {
 			#			while($optalt[$x]) {
 			$aar = substr($tidspkt[$x], 0, 4);
