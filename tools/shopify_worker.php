@@ -61,6 +61,7 @@
 // 20261113 CL/MJ SD-760: the order.move and barrier.sweep handlers.
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
 // 20261125 CL/SS SD-834: the credit.publish and credit.scan handlers (credit notes on the Shopify order, refunds matched).
+// 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
 // 20261204 CL/LH SD-768: the monitor.counterpart and monitor.overview handlers; the command status shows the scan cursors and the last overview.
 
 if (php_sapi_name() !== 'cli') {
@@ -151,7 +152,7 @@ function shopify_worker_wiring(): array {
 	// SD-756: absolute stock per location to each shop.
 	shopify_worker_register($registry, 'stock.push', fn(array $job, float $deadline, callable $heartbeat): array
 		=> shopify_stock_push(array('heartbeat' => $heartbeat), $job, $deadline));
-	// SD-757: the saldi.udstillet metafield, the nightly drift read and the go-live baseline.
+	// SD-757: the saldi.udstillet metafield, the stock check (drift read every 15 minutes) and the go-live baseline.
 	shopify_worker_register($registry, 'stock.display', fn(array $job, float $deadline, callable $heartbeat): array
 		=> shopify_stock_display(array('heartbeat' => $heartbeat), $job, $deadline));
 	shopify_worker_register($registry, 'stock.reconcile', fn(array $job, float $deadline, callable $heartbeat): array
@@ -461,7 +462,7 @@ function shopify_worker_cmd_set_app(array $opts): int {
 }
 
 /**
- * Queues a stock reconcile of --shop now, besides the nightly slot. The shop must publish stock. Prints the job.
+ * Queues a stock reconcile of --shop now, besides the 15-minute slot, unless one is already queued or running. The shop must publish stock. Prints the job.
  *
  * @param array<string, string> $opts
  */
@@ -474,7 +475,9 @@ function shopify_worker_cmd_reconcile(array $opts): int {
 		fwrite(STDERR, "reconcile: shop {$shop['shop_key']} doesn't publish stock yet\n");
 		return 2;
 	}
-	$job = shopify_queue_enqueue('stock.reconcile', (int)$shop['id'], "{$shop['shop_key']}:manual", array(), SHOPIFY_QUEUE_PRIORITY['stock.reconcile']);
+	$active = shopify_db_rows("SELECT id, state FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.reconcile' AND state IN ('queued', 'running') ORDER BY id LIMIT 1", array((int)$shop['id']));
+	$job = isset($active[0]) ? array('id' => (int)$active[0]['id'], 'created' => false, 'state' => (string)$active[0]['state'])
+		: shopify_queue_enqueue('stock.reconcile', (int)$shop['id'], "{$shop['shop_key']}:manual", array(), SHOPIFY_QUEUE_PRIORITY['stock.reconcile']);
 	echo json_encode(array('shop' => $shop['shop_key']) + $job) . "\n";
 	return 0;
 }
