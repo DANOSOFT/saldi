@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-03 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-08 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,6 +54,7 @@
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
 // 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
 // 20261203 CL/MMR SST-1068 The red X, the list of uncounted items (and its item link) and the final posting now only touch the selected warehouse, so counts on other warehouses are no longer deleted, hidden or marked as posted.
+// 20261208 CL/MMR SST-1068 The recount check (gentael) only compares counts on the selected warehouse, so a count of the same item on another warehouse no longer asks for a recount.
 
 @session_start();
 $s_id = session_id();
@@ -1194,7 +1195,7 @@ function gentael($lager)
 	$reg_vare_id = array();
 	$reg_diff = array();
 	$reguleres = array();
-	$q = db_select("select * from regulering where bogfort='0' order by vare_id,id", __FILE__ . " linje " . __LINE__);
+	$q = db_select("select * from regulering where bogfort='0' and lager='" . (int)$lager . "' order by vare_id,id", __FILE__ . " linje " . __LINE__); # 20261208
 	while ($r = db_fetch_array($q)) {
 		if (!in_array($r['vare_id'], $reg_vare_id)) {
 			$x++;
