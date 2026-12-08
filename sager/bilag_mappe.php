@@ -25,6 +25,7 @@
 //                 Ids from the request are read as numbers and request values are escaped in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any').
 // 20261208 CL/MMR SST-1076 Request values in the forms are escaped in the page's charset.
+//                 Ids and texts from the request go through bilagRequestId()/bilagRequestText(): a list is no id and no text.
 
 @session_start();
 $s_id=session_id();
@@ -34,11 +35,12 @@ $beskrivelse = $messages = $pageTitle = NULL;
 include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
+include_once(__DIR__ . '/sagerIncludes/bilagRequest.php');
 
 //$sag_id=if_isset($_GET['sag_id']);
 //$sag_id=if_isset($_POST['sag_id']);
 //$konto_id=if_isset($_GET['konto_id']);
-$mappe_id = (int) ifset($_GET, 'mappe_id', 0);
+$mappe_id = bilagRequestId($_GET, 'mappe_id');
 
 		$bg     ="nix";
 		$header ='nix';
@@ -93,31 +95,31 @@ $filnavn = NULL;
 $bilag_id = 0;
 
 // The ids are read as numbers: they name the upload folder and the rows the page reads and writes.
-$kilde_id = (int) ifset($_GET, 'kilde_id', 0);
+$kilde_id = bilagRequestId($_GET, 'kilde_id');
 $kildeFraGet = ($kilde_id > 0);
 if (!$kildeFraGet) {
-	$kilde_id = (int) ifset($_POST, 'kilde_id', 0);
+	$kilde_id = bilagRequestId($_POST, 'kilde_id');
 }
 if ($kilde_id > 0) {
 	if ($kildeFraGet) {
-		$kilde    = ifset($_GET, 'kilde');
-		$bilag_id = (int) ifset($_GET, 'bilag_id', 0);
-		$bilag    = ifset($_GET, 'bilag');
-		$fokus    = ifset($_GET, 'fokus');
-		$ny       = ifset($_GET, 'ny');
-		$vis      = ifset($_GET, 'vis');
-		$fase     = ifset($_GET, 'fase');
+		$kilde    = bilagRequestText($_GET, 'kilde');
+		$bilag_id = bilagRequestId($_GET, 'bilag_id');
+		$bilag    = bilagRequestText($_GET, 'bilag');
+		$fokus    = bilagRequestText($_GET, 'fokus');
+		$ny       = bilagRequestText($_GET, 'ny');
+		$vis      = bilagRequestText($_GET, 'vis');
+		$fase     = bilagRequestText($_GET, 'fase');
 	} else {
-		$submit   = ifset($_POST, 'submit');
-		$kilde    = ifset($_POST, 'kilde');
-		$bilag_id = (int) ifset($_POST, 'bilag_id', 0);
-		$bilag    = ifset($_POST, 'bilag');
-		$fokus    = ifset($_POST, 'fokus');
-		$kategori = trim((string) ifset($_POST, 'ny_kategori', ''));
-		if (!$kategori) $kategori = ifset($_POST, 'kategori');
-		$beskrivelse = ifset($_POST, 'beskrivelse');
-		$fase        = ifset($_POST, 'fase');
-		$bilag_fase  = ifset($_POST, 'bilag_fase');
+		$submit   = bilagRequestText($_POST, 'submit');
+		$kilde    = bilagRequestText($_POST, 'kilde');
+		$bilag_id = bilagRequestId($_POST, 'bilag_id');
+		$bilag    = bilagRequestText($_POST, 'bilag');
+		$fokus    = bilagRequestText($_POST, 'fokus');
+		$kategori = trim(bilagRequestText($_POST, 'ny_kategori'));
+		if (!$kategori) $kategori = bilagRequestText($_POST, 'kategori');
+		$beskrivelse = bilagRequestText($_POST, 'beskrivelse');
+		$fase        = bilagRequestText($_POST, 'fase');
+		$bilag_fase  = bilagRequestText($_POST, 'bilag_fase');
 	} 
 	
 	
@@ -369,9 +371,9 @@ function ret_bilag() {
 	global $charset;
 	global $sprog_id;
 	
-	$bilag_id = (int) ifset($_GET, 'bilag_id', 0);
-	$kilde    = ifset($_GET, 'kilde');
-	$kilde_id = (int) ifset($_GET, 'kilde_id', 0);
+	$bilag_id = bilagRequestId($_GET, 'bilag_id');
+	$kilde    = bilagRequestText($_GET, 'kilde');
+	$kilde_id = bilagRequestId($_GET, 'kilde_id');
 	/*
 // Query til kategori
 	if ($kilde=='sager') {

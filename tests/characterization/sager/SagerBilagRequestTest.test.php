@@ -29,6 +29,7 @@
 // History:
 // 20261207 CL/MMR SST-1076 Created.
 // 20261208 CL/MMR SST-1076 The save must draw nothing at all; an invalid byte in a request value is replaced, not dropped.
+//                 A value sent as a list is neither an id nor a text.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -383,6 +384,37 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$this->assertStringContainsString("name=\"fase\" value=\"Bl\u{FFFD}\"", $out['html']);
 		$this->assertStringContainsString('name="bilag" value="c&lt;d"', $out['html']);
 		$this->assertStringNotContainsString('value="a"b"', $out['html']);
+	}
+
+	#[DataProvider('pagesWithForm')]
+	public function test_a_list_is_neither_an_id_nor_a_text(string $page, string $idField): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+
+		$out = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => [$id], $idField => $id]);
+		$this->assertStringNotContainsString('name="uploadedfile[]"', $out['html'], 'kilde_id sent as a list is no id');
+
+		$out = $this->request($page, ['kilde' => 'sager', 'ny' => 'ja', 'kilde_id' => $id, $idField => $id, 'fokus' => ['x'], 'bilag' => ['y']]);
+		$this->assertStringContainsString('name="fokus" value=""', $out['html'], 'a text sent as a list is no text');
+		$this->assertStringContainsString('name="bilag" value=""', $out['html']);
+		$this->assertSame([], array_values(array_filter($out['warnings'], static fn(string $w): bool => str_contains($w, 'Array to string'))));
+	}
+
+	public function test_a_save_with_a_list_as_voucher_id_changes_nothing(): void
+	{
+		self::asSagerUser();
+		$sag = self::$ids['sag'];
+		$bilag = self::$ids['bilag'];
+		$before = self::one('SELECT beskrivelse, kategori FROM bilag WHERE id = $1', [$bilag]);
+
+		$this->request(
+			'bilag_sager.php',
+			['sag_id' => $sag],
+			['kilde_id' => (string)$sag, 'kilde' => 'sager', 'bilag_id' => [(string)$bilag], 'beskrivelse' => 'Ikke gemt',
+			 'bilag_fase' => '', 'kategori' => '', 'ny_kategori' => 'Ikke gemt', 'ret_bilag' => 'Gem']
+		);
+		$this->assertSame($before, self::one('SELECT beskrivelse, kategori FROM bilag WHERE id = $1', [$bilag]));
 	}
 
 	#[DataProvider('pages')]

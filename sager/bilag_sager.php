@@ -32,6 +32,7 @@
 //                 That save runs before the page draws anything and then redirects to the case.
 // 20261208 CL/MMR SST-1076 online.php draws nothing for the voucher form's save, so its redirect always works.
 //                 Request values in the forms are escaped in the page's charset.
+//                 Ids and texts from the request go through bilagRequestId()/bilagRequestText(): a list is no id and no text.
 @session_start();
 $s_id = session_id();
 
@@ -43,13 +44,14 @@ if (isset($_POST['ret_bilag'])) {
 }
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
+include_once(__DIR__ . '/sagerIncludes/bilagRequest.php');
 include_once(__DIR__ . '/sagerIncludes/sagerTxt.php');
 
 // Her updateres fase, kategori og bilag til bilag + tilknyt af arbejdsseddel: saved before anything is drawn, then back
 // to the case (Post/Redirect/Get).
 if (isset($_POST['ret_bilag'])) {
-	$gemBilagId = (int) ifset($_POST, 'bilag_id', 0);
-	$gemKildeId = (int) ifset($_POST, 'kilde_id', 0);
+	$gemBilagId = bilagRequestId($_POST, 'bilag_id');
+	$gemKildeId = bilagRequestId($_POST, 'kilde_id');
 	if ($gemBilagId > 0 && $gemKildeId > 0) {
 		retBilagGem($gemBilagId, $_POST);
 		header("Location: sager.php?sag_id=$gemKildeId&funktion=vis_sag");
@@ -57,9 +59,9 @@ if (isset($_POST['ret_bilag'])) {
 	}
 }
 
-$sag_id   = (int) ifset($_GET, 'sag_id', 0);
+$sag_id   = bilagRequestId($_GET, 'sag_id');
 //$sag_id = if_isset($_POST['sag_id']);
-$konto_id = (int) ifset($_GET, 'konto_id', 0);
+$konto_id = bilagRequestId($_GET, 'konto_id');
 
 
 		$bg     = "nix";
@@ -104,32 +106,32 @@ $filnavn = NULL;
 $bilag_id = 0;
 
 // The ids are read as numbers: they name the upload folder and the rows the page reads and writes.
-$kilde_id = (int) ifset($_GET, 'kilde_id', 0);
+$kilde_id = bilagRequestId($_GET, 'kilde_id');
 $kildeFraGet = ($kilde_id > 0);
 if (!$kildeFraGet) {
-	$kilde_id = (int) ifset($_POST, 'kilde_id', 0);
+	$kilde_id = bilagRequestId($_POST, 'kilde_id');
 }
 if ($kilde_id > 0) {
 	if ($kildeFraGet) {
-		$kilde    = ifset($_GET, 'kilde');
-		$bilag_id = (int) ifset($_GET, 'bilag_id', 0);
-		$bilag    = ifset($_GET, 'bilag');
-		$fokus    = ifset($_GET, 'fokus');
-		$ny       = ifset($_GET, 'ny');
-		$vis      = ifset($_GET, 'vis');
-		$fase     = ifset($_GET, 'fase');
+		$kilde    = bilagRequestText($_GET, 'kilde');
+		$bilag_id = bilagRequestId($_GET, 'bilag_id');
+		$bilag    = bilagRequestText($_GET, 'bilag');
+		$fokus    = bilagRequestText($_GET, 'fokus');
+		$ny       = bilagRequestText($_GET, 'ny');
+		$vis      = bilagRequestText($_GET, 'vis');
+		$fase     = bilagRequestText($_GET, 'fase');
 	} else {
-		$submit      = ifset($_POST, 'submit');
-		$kilde       = ifset($_POST, 'kilde');
-		$bilag_id    = (int) ifset($_POST, 'bilag_id', 0);
-		$bilag       = ifset($_POST, 'bilag');
-		$fokus       = ifset($_POST, 'fokus');
-		$kategori    = trim((string) ifset($_POST, 'ny_kategori', ''));
-		if (!$kategori) $kategori = (string) ifset($_POST, 'kategori', '');
+		$submit      = bilagRequestText($_POST, 'submit');
+		$kilde       = bilagRequestText($_POST, 'kilde');
+		$bilag_id    = bilagRequestId($_POST, 'bilag_id');
+		$bilag       = bilagRequestText($_POST, 'bilag');
+		$fokus       = bilagRequestText($_POST, 'fokus');
+		$kategori    = trim(bilagRequestText($_POST, 'ny_kategori'));
+		if (!$kategori) $kategori = bilagRequestText($_POST, 'kategori');
 		$kategori    = db_escape_string($kategori); // only used in the insert of an upload
-		$beskrivelse = ifset($_POST, 'beskrivelse');
-		$fase        = ifset($_POST, 'fase');
-		$bilag_fase  = ifset($_POST, 'bilag_fase');
+		$beskrivelse = bilagRequestText($_POST, 'beskrivelse');
+		$fase        = bilagRequestText($_POST, 'fase');
+		$bilag_fase  = bilagRequestText($_POST, 'bilag_fase');
 	} 
 	
 	
@@ -241,18 +243,21 @@ if ($kilde_id > 0) {
  */
 function retBilagGem($bilagId, array $post) {
 	$bilagId = (int) $bilagId;
-	$beskrivelse = db_escape_string((string) ifset($post, 'beskrivelse', ''));
-	$fase = db_escape_string((string) ifset($post, 'bilag_fase', ''));
-	$kategori = trim((string) ifset($post, 'ny_kategori', ''));
-	if (!$kategori) $kategori = (string) ifset($post, 'kategori', '');
+	$beskrivelse = db_escape_string(bilagRequestText($post, 'beskrivelse'));
+	$fase = db_escape_string(bilagRequestText($post, 'bilag_fase'));
+	$kategori = trim(bilagRequestText($post, 'ny_kategori'));
+	if (!$kategori) $kategori = bilagRequestText($post, 'kategori');
 	$kategori = db_escape_string($kategori);
 	$skemavalg = ifset($post, 'skemavalg', array()); // array fra checkbox
 	$tjekskema = ifset($post, 'tjekskema', array()); // array med tjekskema id fra hidden field efter checkbox
 	if (is_array($tjekskema) && is_array($skemavalg)) {
 		for ($x = 0; $x < count($tjekskema); $x++) {
-			$skemaId = (int) ifset($tjekskema, $x, 0);
+			$skemaId = bilagRequestId($tjekskema, $x);
+			if (!$skemaId) {
+				continue;
+			}
 			$r = db_fetch_array(db_select("select * from bilag_tjekskema where bilag_id = '$bilagId' and tjekskema_id = '$skemaId'",__FILE__ . " linje " . __LINE__));
-			$chk_id = (int) ifset($r, 'id', 0);
+			$chk_id = bilagRequestId($r, 'id');
 			$chk_tjekskema_id = ifset($r, 'tjekskema_id');
 			if (ifset($skemavalg, $x) == 'on' && !$chk_tjekskema_id) {
 				db_modify("INSERT INTO bilag_tjekskema (tjekskema_id,bilag_id) VALUES ('$skemaId','$bilagId')",__FILE__ . " linje " . __LINE__);
@@ -408,9 +413,9 @@ function ret_bilag() {
 	global $charset;
 	global $sprog_id;
 	
-	$bilag_id=(int) ifset($_GET, 'bilag_id', 0);
-	$kilde=ifset($_GET, 'kilde');
-	$kilde_id=(int) ifset($_GET, 'kilde_id', 0);
+	$bilag_id=bilagRequestId($_GET, 'bilag_id');
+	$kilde=bilagRequestText($_GET, 'kilde');
+	$kilde_id=bilagRequestId($_GET, 'kilde_id');
 	
 // Query til kategori
 	if ($kilde=='sager') {
