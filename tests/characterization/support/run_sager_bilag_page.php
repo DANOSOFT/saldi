@@ -22,12 +22,14 @@
 //   status   - the HTTP status the page set (200 when it set none)
 //   html     - the page's output
 //   programs - one entry per program started: "<program> <arguments>"
-//   warnings - PHP warnings/notices raised in the page file itself
+//   warnings - PHP diagnostics raised in the page file and in sager/sagerIncludes/bilagRequest.php, as
+//              "<file name> line <n>: <message>"; every other one is written to stderr
 //   fatal    - the message of a fatal error that ended the page, '' when there was none
 //
 // History:
 // 20261207 CL/MMR SST-1076 Created for SagerBilagRequestTest.
 // 20261208 CL/MMR SST-1076 The page is included by its full path; set-up and clean-up errors end the run instead of being hidden.
+//                 Diagnostics from bilagRequest.php are recorded too (sagerBilagWarnings.php); others go to stderr.
 
 if ($argc < 5) {
 	fwrite(STDERR, "usage: php run_sager_bilag_page.php <page> <query> <form fields> <session_id> [files json]\n");
@@ -63,13 +65,13 @@ $exec_path = $chartestBin;
 
 error_reporting(E_ALL);
 $chartestWarnings = array();
-set_error_handler(static function (int $errno, string $errstr, string $errfile, int $errline) use (&$chartestWarnings, $chartestPage): bool {
-	// @-suppressed calls (the page's @session_start()) arrive with error_reporting() masked.
-	if ((error_reporting() & $errno) && str_ends_with($errfile, '/sager/' . $chartestPage)) {
-		$chartestWarnings[] = "line $errline: $errstr";
-	}
-	return true; // keep the legacy includes' warnings off stdout
-});
+require_once __DIR__ . '/sagerBilagWarnings.php';
+// The page's and the request helper's diagnostics are recorded in the JSON; every other one goes to stderr.
+set_error_handler(sagerBilagWarningHandler(
+	array('/sager/' . $chartestPage, '/sager/sagerIncludes/bilagRequest.php'),
+	$chartestWarnings,
+	STDERR
+));
 
 $_SERVER['REQUEST_METHOD'] = ($chartestFields === '' && !$chartestFiles) ? 'GET' : 'POST';
 $_SERVER['SCRIPT_NAME'] = '/saldi/sager/' . $chartestPage;

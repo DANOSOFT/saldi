@@ -32,6 +32,7 @@
 //                 A value sent as a list is neither an id nor a text; the folder pages save before drawing anything.
 //                 The upload: an employee name with an apostrophe, the field checks and the numbering of several files.
 //                 A file named «0» is no file, as on master; temporary files are removed without hiding errors.
+//                 Every request fails on a PHP diagnostic from sager/sagerIncludes/bilagRequest.php.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -192,6 +193,9 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			$this->assertTrue($known, "the page run ended with exit {$res['exit']}: {$out['fatal']}\nstderr: {$res['stderr']}");
 			$this->assertSame(255, $res['exit'], 'the known error ends the run as a fatal error');
 		}
+		// The request helper is new code: it must run without a single PHP diagnostic.
+		$helper = array_values(array_filter($out['warnings'], static fn(string $w): bool => str_starts_with($w, 'bilagRequest.php ')));
+		$this->assertSame([], $helper, 'sager/sagerIncludes/bilagRequest.php raised a PHP diagnostic');
 		// db_modify()/db_select() answer a failed query with this alert.
 		$this->assertStringNotContainsString('Uforudset hændelse', $out['html'], 'the page ran without a database error');
 		return $out;
