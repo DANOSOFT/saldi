@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-01 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -198,6 +198,7 @@
 // 20261201 CL/MMR SST-1008 batchSalgCostAccountsError(): a malformed stock or purchase account (e.g. «1100.5») stops the invoice like a missing one (Codex).
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
 // 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
+// 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -1747,10 +1748,11 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 			$tmp = afrund($sum + $moms, 2) + $retur;
 			if (afrund($sum + $moms, 2) + $retur != $betalt) { #20140613
 				$returdiff = afrund($sum + $moms, 2) + $retur - $betalt;
-				if (afrund($returdiff, 2) == 0.01)
+				if (afrund($returdiff, 2) == 0.01) {
 					$moms = $moms - 0.01;
-				elseif (afrund($returdiff, 2) == -0.01)
+				} elseif (afrund($returdiff, 2) == -0.01) {
 					$moms = $moms + 0.01;
+				}
 				db_modify("update ordrer set sum = '$sum',moms='$moms' where id = '$id'", __FILE__ . " linje " . __LINE__);
 			}
 			$a = afrund($sum + $moms, 2); #20131111 + næste 3 linjer rettet grundet php fejl??
@@ -1770,10 +1772,11 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 			}
 			$diff = afrund($diff, 2); #20140613
 			if ($centDiffAcc && $diff) {
-				if ($centDiffVat)
+				if ($centDiffVat) {
 					$diffVat = $diff * $centDiffVat / 100;
-				else
+				} else {
 					$diffVat = 0;
+				}
 				$nettodiff = $diff - $diffVat;
 			}
 			if ($nettodiff) {
@@ -1806,27 +1809,30 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 		$qtxt = "update ordrer set status='3', fakturanr='$fakturanr', tidspkt='$tidspkt', valutakurs='$valutakurs', betalings_id='$betaling_id' where id='$id'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		unset($_SESSION['payment_id']);
-		if ($afd)
+		if ($afd) {
 			db_modify("update ordrer set felt_5='$afd' where id='$id' and felt_5 =''", __FILE__ . " linje " . __LINE__);
+		}
 
 		$r = db_fetch_array(db_select("select box5 from grupper where art='DIV' and kodenr='3'", __FILE__ . " linje " . __LINE__));
 
-		if (strstr($r['box5'], ';'))
+		if (strstr($r['box5'], ';')) {
 			list($straksbogfor, $tmp) = explode(';', $r['box5']); # 20170404 
-		else
+		} else {
 			$straksbogfor = $r['box5'];
+		}
 		if ($art == 'PO') {
 			$qtxt = "select var_value from settings where var_name='voucherItems'";
 			if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 				$voucherItems = explode(chr(9), $r['var_value']);
-			} else
+			} else {
 				$voucherItems = array();
+			}
 			if (count($voucherItems)) {
 				$qtxt = "select id,vare_id from ordrelinjer where ordre_id='$id'";
 				$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 				while ($r = db_fetch_array($q)) {
 					if ($r['vare_id'] && in_array($r['vare_id'], $voucherItems)) {
-						include("../debitor/pos_ordre_includes/voucherFunc/createVoucher.php");
+						include(__DIR__ . '/../debitor/pos_ordre_includes/voucherFunc/createVoucher.php');
 						createVoucher($r['id']);
 					}
 				}
@@ -1846,10 +1852,12 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 		}
 		$qtxt = "update adresser set invoiced='$fakturadate' where id=$konto_id";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		if ($dan_kn)
+		if ($dan_kn) {
 			db_modify("update ordrer set art = 'DK' where id = '$id'", __FILE__ . " linje " . __LINE__);
-		if ($straksbogfor)
+		}
+		if ($straksbogfor) {
 			$svar = bogfor_nu($id, $webservice);
+		}
 		if ($svar != "OK") {
 			if (!$callerOwnsTransaction) transaktion('rollback');
 			return ($svar);
@@ -2243,8 +2251,9 @@ function batch_salg($id)
 					// The cost lines keep the sale line's project: bogfor_nu() posts posnr -1 lines only for the order's own projects.
 					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$kob_ordre_id'", __FILE__ . " linje " . __LINE__));
 					$kostpris = ($r1['pris'] - ($r1['pris'] * $r1['rabat'] / 100)) * $r2['valutakurs'] / 100;
-					if ($valutakurs && $valutakurs != 100)
+					if ($valutakurs && $valutakurs != 100) {
 						$kostpris *= 100 / $valutakurs;
+					}
 					db_modify("update ordrelinjer set kostpris = '$kostpris' where id='$ordre_linje_id'", __FILE__ . " linje " . __LINE__);
 					# Hvis levering er sket i flere omgange vil der vaere flere batch_salg linjer paa samme kobs linje, derfor nedenstaende.
 					if ($row = db_fetch_array(db_select("select id from batch_kob where linje_id='$res_linje_id' and vare_id='$vare_id[$x]' and ordre_id='$kob_ordre_id'", __FILE__ . " linje " . __LINE__))) {
@@ -2260,10 +2269,11 @@ function batch_salg($id)
 				# Nedenstående er muligvis overflødig - skal testes.
 				# 20120730 Remmet folgende 3 linjer da de giver forkert lagertræk v. salg før køb.
 				$row = db_fetch_array(db_select("select pris,fakturadate from batch_kob where id='$batch_kob_id[$x]'", __FILE__ . " linje " . __LINE__)); # kostprisen findes..
-				if ($row['fakturadate'])
+				if ($row['fakturadate']) {
 					$kostpris = $row['pris'] * 1; #Hvis fakturadatoen ikker er sat, er købsordren ikke bogført og kostprisen fra ordrelinjer anvendes.
-				else
+				} else {
 					$kostpris = $linjekostpris;
+				}
 				$row = db_fetch_array(db_select("select kostpris from varer where id=$vare_id[$x]", __FILE__ . " linje " . __LINE__));
 				$kostpris = $row['kostpris'] * 1;
 			}
@@ -2282,9 +2292,9 @@ function batch_salg($id)
 			if ($fast_db) {
 				$kostpris = $r['pris'] * $fast_db;
 			} else {
-				if ($samlevare && $saet)
+				if ($samlevare && $saet) {
 					$kostpris = 0;
-				else {
+				} else {
 					$qtxt = "select kostpris from varer where id='$vare_id[$x]'";
 					$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 					$kostpris = $r['kostpris'] * 1;
