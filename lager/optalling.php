@@ -54,7 +54,7 @@
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
 // 20261203 CL/MMR SST-1072 Posting a count of an item with variants writes each warehouse's stock on that warehouse's lagerstatus row (it used the row order, so another warehouse's row got the counted figure and an extra row was inserted).
 // 20261203 CL/MMR SST-1068 The red X, the list of uncounted items (and its item link) and the final posting now only touch the selected warehouse, so counts on other warehouses are no longer deleted, hidden or marked as posted.
-// 20261208 CL/MMR SST-1068 The recount check (gentael) only compares counts on the selected warehouse, so a count of the same item on another warehouse no longer asks for a recount.
+// 20261208 CL/MMR SST-1068 The recount check (gentael) only compares counts on the selected warehouse, so a count of the same item on another warehouse no longer asks for a recount, and it shows every changed item (it skipped the last one in its list).
 
 @session_start();
 $s_id = session_id();
@@ -1211,13 +1211,13 @@ function gentael($lager)
 				$reg_diff[$id] = 1;
 			}
 		}
-		#		if ($reg_diff[$id]) {
-#			cho "$id | $r[beholdning] == $ny_beholdning[$id]<br>"; 
-#			if ($r['beholdning'] == $ny_beholdning[$id]) {
-#				$reg_diff[$id]=0;
-#				$y--;
-#			}
-#		}
+		#if ($reg_diff[$id]) {
+			#cho "$id | $r[beholdning] == $ny_beholdning[$id]<br>";
+			#if ($r['beholdning'] == $ny_beholdning[$id]) {
+				#$reg_diff[$id]=0;
+				#$y--;
+			#}
+		#}
 		$reguleres[$id] = $ny_beholdning[$id] - $gl_beholdning[$id];
 	}
 	$reg_antal = $x;
@@ -1225,14 +1225,14 @@ function gentael($lager)
 	if ($y) {
 		print "<tr><td colspan=\"8\" align=\"center\"><b><big>Følgende varer har ændret antal under optællingen og skal optælles igen.</big></b></td></tr>";
 		print "<tr><td colspan=\"8\" align=\"center\"><hr></td></tr>";
-		for ($x = 0; $x < count($reg_vare_id); $x++) {
-			$id = $reg_vare_id[$x];
+		foreach ($reg_vare_id as $id) { # 20261208 the list starts at 1, so counting from 0 skipped its last item
 			if ($reg_diff[$id]) {
-				$r = db_fetch_array(db_select("select varenr from varer where id='$id'", __FILE__ . " linje " . __LINE__));
-				if ($y > 1)
+				$r = db_fetch_array(db_select("select varenr from varer where id='" . (int)$id . "'", __FILE__ . " linje " . __LINE__));
+				if ($y > 1) {
 					vis_optalling($lager, $r['varenr'], 1);
-				else
+				} else {
 					vis_optalling($lager, $r['varenr'], 0);
+				}
 			}
 		}
 		print "<script language=\"javascript\">\n";
