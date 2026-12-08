@@ -227,7 +227,7 @@
 //                A refused account says which account (pool.account_not_usable); an unchanged stored one no longer refuses the save (poolMetadataSave()).
 // 20261113 CL/LH SST-949 The refused save's message is read with findtekst_utf8(), so æøå survive json_encode() on a LATIN9 regnskab.
 // 20261118 CL/MMR SST-930 With "AI scan" on, the page reads the unread rows the folder sync added (poolFolderSyncAdded(), poolReadDocuments()).
-// 20261130 CL/MMR SST-930 (CodeRabbit) Conflict-safe in-window insert; fakturanr. "0" kept; activeOnly=1 on automatic readings; skipped documents read again.
+// 20261130 CL/MMR SST-930 (CodeRabbit) Conflict-safe in-window insert; fakturanr. "0" kept; activeOnly=1 on automatic readings; bulk read retries skipped documents that are still unsaved.
 // 20261202 CL/MMR SST-930 (review) poolFolderSyncInsert() returns null for a failed MySQL insert; poolBackgroundRefresh is set during the background list fetches.
 // 20261208 CL/MMR SST-930 (Codex) No new globals (poolFolderSyncAddedNames(), poolFolderSyncIsMysql()); ifset() for array reads; the lookup catches mysqli_sql_exception.
 
@@ -956,9 +956,9 @@ function poolFolderSync($docFolder, $db) {
 }
 
 /**
-  * Runs the sync's INSERT into pool_files through db_select() and tells whether it added the row (SST-930).
-  * PostgreSQL: RETURNING filename; MySQL: the affected rows. A failed statement, also a caught mysqli_sql_exception,
-  * returns null and is written to the modify log.
+ * Runs the sync's INSERT into pool_files through db_select() and tells whether it added the row (SST-930).
+ * PostgreSQL: RETURNING filename; MySQL: the affected rows. A failed statement, also a caught mysqli_sql_exception,
+ * returns null and is written to the modify log.
  *
  * @param string $qtxt   The INSERT, ending in its ON CONFLICT / ON DUPLICATE KEY clause.
  * @param string $tenant The company's database, whose temp folder holds its modify log.
@@ -992,7 +992,7 @@ function poolFolderSyncInsert($qtxt, $tenant) {
 }
 
 /**
-  * Whether the company's connection is MySQL/MariaDB, read from db_query_connection() (SST-930).
+ * Whether the company's connection is MySQL/MariaDB, read from db_query_connection() (SST-930).
  *
  * @return bool True for a mysqli connection, false for PostgreSQL.
  */
@@ -1001,7 +1001,7 @@ function poolFolderSyncIsMysql() {
 }
 
 /**
-  * Notes a file whose row the folder sync added (SST-930).
+ * Notes a file whose row the folder sync added (SST-930).
  *
  * @param string $filename The document's file name in the pool folder.
  * @return void
@@ -1011,10 +1011,10 @@ function poolFolderSyncNoteAdded($filename) {
 }
 
 /**
-  * The file names poolFolderSyncNoteAdded() noted in this request, in a static list (SST-930).
+ * The file names poolFolderSyncNoteAdded() noted in this request, in a static list (SST-930).
  *
  * @param string|null $filename A name to add, or null to only read the list.
-  * @param bool        $reset    Empty the list first.
+ * @param bool        $reset    Empty the list first.
  * @return array<string, true> The names noted so far, as keys.
  */
 function poolFolderSyncAddedNames($filename = null, $reset = false) {
@@ -1029,10 +1029,10 @@ function poolFolderSyncAddedNames($filename = null, $reset = false) {
 }
 
 /**
-  * The noted file names whose rows are unread: no snapshot, no amount, not corrected by hand (SST-930).
-  * Names that are not valid UTF-8 are left out.
+ * The noted file names whose rows are unread: no snapshot, no amount, not corrected by hand (SST-930).
+ * Names that are not valid UTF-8 are left out.
  *
-  * @return string[]|null File names; null when the lookup failed.
+ * @return string[]|null File names; null when the lookup failed.
  */
 function poolFolderSyncAdded() {
 	$names = array_values(array_filter(array_map('strval', array_keys(poolFolderSyncAddedNames())), function ($name) {

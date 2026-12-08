@@ -238,11 +238,11 @@ if (!file_exists($filePath)) {
 }
 
 /**
-  * Answers archived: true and ends the request when the document is archived (SST-930, activeOnly=1).
-  * It runs before the extract starts; the save has no archive check.
+ * Answers archived: true and ends the request when the document is archived (SST-930, activeOnly=1).
+ * It runs before the extract starts; the save has no archive check.
  *
  * @param string $poolFile The document's file name in the pool folder.
-  * @return void Returns when the document is not archived.
+ * @return void Returns when the document is not archived.
  */
 function extractInvoiceRefuseArchived(string $poolFile) {
 	require_once __DIR__ . '/poolArchive.php';
