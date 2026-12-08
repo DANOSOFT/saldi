@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/orderNoteText.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- debitor/orderIncludes/orderNoteText.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,7 @@
 // ----------------------------------------------------------------------
 // 20261207 CL/MMR SST-1095 Created. The order page (debitor/ordre.php) prints "Bemærkning til ordre" (ordrer.notes) through orderNoteTextareaValue().
 //                 It escapes only < and >, so the browser decodes every stored character reference and byte as before, also &eacute or &#39 without a semicolon.
+// 20261208 CL/MMR SST-1095 Comments only: the history entry above now describes the final escaping, not an earlier draft.
 
 if (!function_exists('orderNoteTextareaValue')) {
 	/**
