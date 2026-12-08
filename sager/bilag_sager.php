@@ -35,6 +35,8 @@
 //                 Request values in the forms are escaped in the page's charset.
 //                 Ids and texts from the request go through bilagRequestId()/bilagRequestText(): a list is no id and no text.
 //                 The request is read once at the top; ret_bilag() and retBilagGem() get its values as parameters.
+//                 The upload is bilagGemUpload() before anything is drawn, then a redirect; the employee's name is escaped in its insert.
+//                 The saved form's fields are read once (bilagRequestFields()).
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -46,12 +48,17 @@
 $s_id = session_id();
 
 include(__DIR__ . "/../includes/connect.php");
-// The voucher form's save (below) draws nothing and redirects, so the includes must not start the page for it.
+// The voucher form's save and the upload (below) draw nothing when they succeed and redirect, so what the includes
+// print for such a request is buffered: dropped on the redirect, sent on when the page is drawn after all.
 $gemBilag = isset($_POST['ret_bilag']);
+$uploadFiler = (isset($_FILES['uploadedfile']) && is_array($_FILES['uploadedfile'])) ? $_FILES['uploadedfile'] : array(); // the files PHP received for uploadedfile[]
+$formPost = $gemBilag || $uploadFiler;
 if ($gemBilag) {
 	$bg = "nix";
 	$header = 'nix';
-	ob_start(); // anything the includes still print is dropped when the save redirects, and sent on when it does not
+}
+if ($formPost) {
+	ob_start();
 }
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
@@ -74,14 +81,13 @@ $bilag_id      = bilagRequestId($kildeRequest, 'bilag_id');
 $bilag         = bilagRequestText($kildeRequest, 'bilag');
 $fokus         = bilagRequestText($kildeRequest, 'fokus');
 $fase          = bilagRequestText($kildeRequest, 'fase');
-$beskrivelse   = bilagRequestText($_POST, 'beskrivelse');
-$bilag_fase    = bilagRequestText($_POST, 'bilag_fase');
-$valgtKategori = trim(bilagRequestText($_POST, 'ny_kategori'));
-if (!$valgtKategori) $valgtKategori = bilagRequestText($_POST, 'kategori');
-$kategori      = db_escape_string($valgtKategori); // only used in the insert of an upload
+$formFelter    = bilagRequestFields($_POST, array('beskrivelse', 'bilag_fase', 'ny_kategori', 'kategori'));
+$gemTekster    = $formFelter['allText'];
+$beskrivelse   = $formFelter['values']['beskrivelse'];
+$bilag_fase    = $formFelter['values']['bilag_fase'];
+$valgtKategori = trim($formFelter['values']['ny_kategori']);
+if (!$valgtKategori) $valgtKategori = $formFelter['values']['kategori'];
 $skemaer       = bilagRequestSkemaer($_POST);
-$gemTekster    = bilagRequestAllText($_POST, array('beskrivelse', 'bilag_fase', 'ny_kategori', 'kategori'));
-$uploadFiler   = ifset($_FILES, 'uploadedfile', array()); // the files PHP received for uploadedfile[]
 $uploadNavne   = ifset($uploadFiler, 'name');
 
 // Her updateres fase, kategori og bilag til bilag + tilknyt af arbejdsseddel: saved before anything is drawn, then back
@@ -92,7 +98,19 @@ if ($gemBilag && $gemTekster && $bilag_id > 0 && $kilde_id > 0) {
 	header("Location: sager.php?sag_id=$kilde_id&funktion=vis_sag");
 	exit;
 }
-if ($gemBilag) {
+
+// Her gemmes de valgte filer (upload): before anything is drawn, then back to the case (Post/Redirect/Get). A missing
+// file or description, or a file that could not be stored, comes back as a message on the form below.
+$uploadBesked = '';
+if ($kilde_id > 0 && !$bilag_id && $uploadNavne) {
+	$uploadBesked = bilagGemUpload($kilde_id, $uploadFiler, $beskrivelse, $valgtKategori, $fase, $bilag_fase, (string) $ansat_navn, $db, $charset, $sprog_id);
+	if ($uploadBesked === '') {
+		ob_end_clean();
+		header("Location: sager.php?sag_id=$kilde_id&funktion=vis_sag");
+		exit;
+	}
+}
+if ($formPost) {
 	ob_end_flush();
 }
 
@@ -140,99 +158,7 @@ $filnavn = NULL;
 if ($kilde_id > 0) {
 	if ($bilag_id) {
 		ret_bilag($bilag_id, $kilde, $kilde_id);
-	} elseif ($uploadNavne) {
-	
-		//$filnavn=basename($_FILES['uploadedfile']['name']);
-		//$filnavn=htmlentities($filnavn,ENT_COMPAT,$charset);
-			//$test=$_FILES['uploadedfile']['name'];
-			//echo "file:$test[0]".count($_FILES['uploadedfile']['name']);
-			//echo "beskrivelse: $beskrivelse";
-			//exit;
-			if ((empty($uploadFiler['name'][0])) && $beskrivelse){
-				$messages = findtekst('3146|Vælg én eller flere filer der skal uploades', $sprog_id);
-				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
-			} elseif ((empty($beskrivelse)) && $uploadFiler['name'][0]){
-				$messages = findtekst('3147|Beskrivelse er ikke udfyldt', $sprog_id);
-				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
-			} elseif ((empty($uploadFiler['name'][0])) && (empty($beskrivelse))) {
-				$messages = findtekst('3148|Der mangler både beskrivelse og filer', $sprog_id)."!";
-				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
-			} else {
-			$count = count($uploadFiler['name']);
-			
-			for($x =0; $x< $count;$x++){
-				$filnavn=basename($uploadFiler['name'][$x]);
-				$filnavn=htmlentities($filnavn,ENT_COMPAT,$charset);
-				$i=strlen($filnavn);
-			
-				$t="";
-				$filtype="";
-				while ($i>0 && $t!='.'){
-				$filtype=$t.$filtype;
-					$t=substr($filnavn,$i,1);
-					$i--;
-				}
-				// Hvis der er flere end 1 fil får filerne et nr foran navnet
-				if ($count > 1) {
-				 $nyfilnavn = ($x+1)."_".$filnavn;
-				} else {
-				 $nyfilnavn = $filnavn;
-				}
-				$fase = (int)$fase;
-				$datotid=date('U');
-				$qtxt = "insert into bilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,kategori,fase,hvem,bilag_fase) "; 
-				$qtxt.= "values ";
-				$qtxt.= "('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."',";
-				$qtxt.= "'$datotid','sager','$kilde_id','$kategori','$fase','$ansat_navn','".db_escape_string($bilag_fase)."')";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				$qtxt = "select max(id) as id from bilag where assign_to = 'sager' and datotid='$datotid'";
-				$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				$ny_id=$r['id']; // lægger 1 til ved hver gang den kører
-				if (!file_exists("../bilag/".$db."/".$kilde_id)) {
-					if (!file_exists("../bilag")) mkdir("../bilag",0777); 
-					if (!file_exists("../bilag/".$db)) mkdir("../bilag/".$db,0777);
-					if (!file_exists("../bilag/".$db."/".$kilde_id)) mkdir("../bilag/".$db."/".$kilde_id); 
-				}
-				$tmp="../bilag/".$db."/".$kilde_id."/".$ny_id.".".$filtype;
-				
-				//echo "tmp: $tmp<br>";
-				/*
-				// her er til enkelt fil opload
-				$i=strlen($filnavn);
-				$t="";
-				$filtype="";
-				while ($i>0 && $t!='.'){
-				$filtype=$t.$filtype;
-					$t=substr($filnavn,$i,1);
-					$i--;
-				} 
-				
-				$datotid=date('U');
-				db_modify("insert into bilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,kategori,fase,hvem,bilag_fase) values('".db_escape_string($filnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."','$datotid','sager','$kilde_id','$kategori','$fase','$brugernavn','".db_escape_string($bilag_fase)."')",__FILE__ . " linje " . __LINE__);
-				$r=db_fetch_array(db_select("select id from bilag where assign_to = 'sager' and datotid='$datotid'",__FILE__ . " linje " . __LINE__));
-				$ny_id=$r['id'];
-				if (!file_exists("../bilag/".$db."/".$kilde_id)) {
-					if (!file_exists("../bilag")) mkdir("../bilag",0777); 
-					if (!file_exists("../bilag/".$db)) mkdir("../bilag/".$db,0777);
-					if (!file_exists("../bilag/".$db."/".$kilde_id)) mkdir("../bilag/".$db."/".$kilde_id); 
-				}
-				$tmp="../bilag/".$db."/".$kilde_id."/".$ny_id.".".$filtype;
-				*//*
-				if(!is_uploaded_file($_FILES['uploadedfile']['tmp_name'][$x]))
-        {
-					$messages[] = $filnavn.' No file uploaded."<br>"';
-        }*/
-				if(move_uploaded_file($uploadFiler['tmp_name'][$x],"$tmp")) {
-				
-					print "<meta http-equiv=\"refresh\" content=\"1;URL=sager.php?sag_id=$kilde_id&funktion=vis_sag\">";
-					//$messages[] = $filnavn.' Uploaded."<br>"';
-				}	else {
-					$messages = findtekst('3152|Der er sket en fejl under upload, prøv venligst igen', $sprog_id);
-					upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages);
-				}
-			}// her slutter løkke til opload 
-		}
-	} else upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,'','');
+	} else upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$uploadBesked,$beskrivelse);
 }
 ################################################################################################################
 /**
@@ -263,6 +189,67 @@ function retBilagGem($bilagId, $beskrivelse, $fase, $kategori, array $skemaer) {
 		}
 	}
 	db_modify("update bilag set beskrivelse='$beskrivelse',bilag_fase='$fase',kategori='$kategori' where id = '$bilagId'",__FILE__ . " linje " . __LINE__);
+}
+/**
+ * Stores the files posted with the upload form "Vedhæft bilag" on a case: one bilag row per file (a number in front
+ * of the name when there are several) and the file under bilag/<db>/<case>/<id>.<type>. Every text is escaped for SQL.
+ *
+ * @param int $kildeId The case's id.
+ * @param array<string, mixed> $uploadFiler The files PHP received for uploadedfile[] (name, tmp_name, ... as lists).
+ * @param string $beskrivelse The description typed.
+ * @param string $kategori The category: the new one typed, else the one chosen.
+ * @param string $fase The form's phase number (hidden field fase).
+ * @param string $bilagFase The phase chosen (bilag_fase).
+ * @param string $hvem Who uploads (the employee's name, ansatte.navn).
+ * @param string $db The regnskab's database name (names the folder).
+ * @param string $charset The page's charset.
+ * @param int $sprogId The user's language.
+ * @return string '' when every file is stored, else the message for the form (no file, no description, or a file
+ *                that could not be stored).
+ */
+function bilagGemUpload($kildeId, array $uploadFiler, $beskrivelse, $kategori, $fase, $bilagFase, $hvem, $db, $charset, $sprogId) {
+	$navne = ifset($uploadFiler, 'name', array());
+	if (!is_array($navne)) $navne = array();
+	$tmpNavne = ifset($uploadFiler, 'tmp_name', array());
+	if (!is_array($tmpNavne)) $tmpNavne = array();
+	$harFil = (bilagRequestText($navne, 0) !== '');
+	if (!$harFil && $beskrivelse) return findtekst('3146|Vælg én eller flere filer der skal uploades', $sprogId);
+	if (!$beskrivelse && $harFil) return findtekst('3147|Beskrivelse er ikke udfyldt', $sprogId);
+	if (!$harFil && !$beskrivelse) return findtekst('3148|Der mangler både beskrivelse og filer', $sprogId) . "!";
+	$kildeId = (int) $kildeId;
+	$fase = (int) $fase;
+	$besked = '';
+	$count = count($navne);
+	for ($x = 0; $x < $count; $x++) {
+		$filnavn = htmlentities(basename(bilagRequestText($navne, $x)), ENT_COMPAT, $charset);
+		$i = strlen($filnavn);
+		$t = "";
+		$filtype = "";
+		while ($i > 0 && $t != '.') {
+			$filtype = $t . $filtype;
+			$t = substr($filnavn, $i, 1);
+			$i--;
+		}
+		// Hvis der er flere end 1 fil får filerne et nr foran navnet
+		$nyfilnavn = ($count > 1) ? ($x + 1) . "_" . $filnavn : $filnavn;
+		$datotid = date('U');
+		$qtxt = "insert into bilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,kategori,fase,hvem,bilag_fase) values ";
+		$qtxt.= "('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string((string) $beskrivelse)."',";
+		$qtxt.= "'$datotid','sager','$kildeId','".db_escape_string((string) $kategori)."','$fase','".db_escape_string((string) $hvem)."','".db_escape_string((string) $bilagFase)."')";
+		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+		$r = db_fetch_array(db_select("select max(id) as id from bilag where assign_to = 'sager' and datotid='$datotid'",__FILE__ . " linje " . __LINE__));
+		$ny_id = (int) ifset($r, 'id', 0); // lægger 1 til ved hver gang den kører
+		if (!file_exists("../bilag/".$db."/".$kildeId)) {
+			if (!file_exists("../bilag")) mkdir("../bilag",0777);
+			if (!file_exists("../bilag/".$db)) mkdir("../bilag/".$db,0777);
+			if (!file_exists("../bilag/".$db."/".$kildeId)) mkdir("../bilag/".$db."/".$kildeId);
+		}
+		$tmp = "../bilag/".$db."/".$kildeId."/".$ny_id.".".$filtype;
+		if (!move_uploaded_file(bilagRequestText($tmpNavne, $x), $tmp)) {
+			$besked = findtekst('3152|Der er sket en fejl under upload, prøv venligst igen', $sprogId);
+		}
+	}
+	return $besked;
 }
 /**
  * Draws the upload form "Vedhæft bilag" for a case.

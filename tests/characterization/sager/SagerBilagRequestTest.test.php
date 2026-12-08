@@ -30,6 +30,7 @@
 // 20261207 CL/MMR SST-1076 Created.
 // 20261208 CL/MMR SST-1076 The save must draw nothing at all; an invalid byte in a request value is replaced, not dropped.
 //                 A value sent as a list is neither an id nor a text; the folder pages save before drawing anything.
+//                 The upload: an employee name with an apostrophe, the field checks and the numbering of several files.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -75,7 +76,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		);
 		$ansat = CharacterizationEnv::nextId(self::$tenant, 'ansatte');
 		self::rows(
-			"INSERT INTO ansatte (id, konto_id, navn, initialer, gruppe, lukket) VALUES ($1, 1, 'Test Medarbejder', 'TM', $2, '')",
+			"INSERT INTO ansatte (id, konto_id, navn, initialer, gruppe, lukket) VALUES ($1, 1, 'Test O''Brien', 'TO', $2, '')",
 			[$ansat, $gruppe]
 		);
 		$ansatmappe = CharacterizationEnv::nextId(self::$tenant, 'ansatmappe');
@@ -327,9 +328,39 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			@unlink($tmp);
 		}
 		$this->assertSame([(string)$id], self::entries(self::uploadParent($page, $root)));
-		$row = self::one("SELECT assign_id, navn, filtype FROM $table WHERE beskrivelse = 'Almindelig upload' ORDER BY id DESC LIMIT 1");
-		$this->assertNotNull($row);
-		$this->assertSame([(string)$id, 'kvittering.pdf', 'pdf'], [(string)$row['assign_id'], $row['navn'], $row['filtype']]);
+		$row = self::one("SELECT assign_id, navn, filtype, hvem FROM $table WHERE beskrivelse = 'Almindelig upload' ORDER BY id DESC LIMIT 1");
+		$this->assertNotNull($row, 'the row is written, also for an employee whose name has an apostrophe');
+		$this->assertSame([(string)$id, 'kvittering.pdf', 'pdf', "Test O'Brien"], [(string)$row['assign_id'], $row['navn'], $row['filtype'], $row['hvem']]);
+	}
+
+	#[DataProvider('pages')]
+	public function test_the_upload_checks_its_fields_and_numbers_several_files(string $page, string $idField, string $root, string $table): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$fields = ['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'fase' => '0'];
+
+		// No file chosen: the browser sends one empty name.
+		$out = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'Uden fil'], [['name' => '', 'tmp_name' => '']]);
+		$this->assertStringContainsString('Vælg én eller flere filer der skal uploades', $out['html']);
+		$this->assertNull(self::one("SELECT id FROM $table WHERE beskrivelse = 'Uden fil'"), 'no row without a file');
+
+		$a = tempnam(sys_get_temp_dir(), 'sst1076');
+		$b = tempnam(sys_get_temp_dir(), 'sst1076');
+		file_put_contents($a, "%PDF-1.4 a\n");
+		file_put_contents($b, "%PDF-1.4 b\n");
+		try {
+			$out = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => ''], [['name' => 'a.pdf', 'tmp_name' => $a]]);
+			$this->assertStringContainsString('Beskrivelse er ikke udfyldt', $out['html']);
+
+			$this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'To filer'],
+				[['name' => 'a.pdf', 'tmp_name' => $a], ['name' => 'b.pdf', 'tmp_name' => $b]]);
+		} finally {
+			@unlink($a);
+			@unlink($b);
+		}
+		$names = array_column(self::rows("SELECT navn FROM $table WHERE beskrivelse = 'To filer' ORDER BY navn"), 'navn');
+		$this->assertSame(['1_a.pdf', '2_b.pdf'], $names, 'several files get a number in front of the name');
 	}
 
 	public function test_a_category_with_an_apostrophe_is_saved(): void

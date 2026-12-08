@@ -18,6 +18,7 @@
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261208 CL/MMR SST-1076 Created: request ids and texts for the Sager voucher pages, with their type checked before use.
+//                 bilagRequestFields() reads a saved form's fields once each.
 
 /**
  * A request id as a whole number above 0.
@@ -52,21 +53,28 @@ function bilagRequestText($source, $key) {
 }
 
 /**
- * Whether every given field that is present is a text (a scalar), so a form can be saved from them.
+ * The fields of a form that is saved, each read once: its text, and whether every field was a text.
  *
- * A field sent as a list makes the save stop instead of storing an empty value in its place. Needs
- * includes/std_func.php (ifset()).
+ * A field sent as a list gives '' and makes allText false, so the caller saves nothing instead of storing an empty
+ * value in its place. A missing field is ''. Needs includes/std_func.php (ifset()).
  *
- * @param mixed $source The values to read from ($_POST).
+ * @param mixed $source The posted values ($_POST).
  * @param list<string> $keys The fields.
- * @return bool True when no field is a list (missing fields count as text).
+ * @return array{values: array<string, string>, allText: bool} The texts by field, and false when any field was a list.
  */
-function bilagRequestAllText($source, array $keys) {
+function bilagRequestFields($source, array $keys) {
+	$values = array();
+	$allText = true;
 	foreach ($keys as $key) {
 		$value = ifset($source, $key, '');
-		if (!is_scalar($value)) return false;
+		if (is_scalar($value)) {
+			$values[$key] = (string) $value;
+		} else {
+			$values[$key] = '';
+			$allText = false;
+		}
 	}
-	return true;
+	return array('values' => $values, 'allText' => $allText);
 }
 
 /**
