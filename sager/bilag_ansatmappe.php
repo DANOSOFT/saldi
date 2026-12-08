@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_ansatmappe.php------------ver 5.1.1-----2026.12.07-----------
+// ----------sager/bilag_ansatmappe.php------------ver 5.1.1-----2026.12.08-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -26,7 +26,7 @@
 // 20261207 CL/MMR SST-1076 Hardened file handling: the unused file name branch and vis_bilag() are removed.
 //                 Ids from the request and the session's ans_id are read as numbers and request values are escaped in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any').
-//                 Request values in the forms are escaped in the page's charset.
+// 20261208 CL/MMR SST-1076 Request values in the forms are escaped in the page's charset.
 @session_start();
 $s_id=session_id();
 

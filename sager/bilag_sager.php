@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-12-07-----------
+// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-12-08-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -29,7 +29,8 @@
 // 20261207 CL/MMR SST-1076 Hardened file handling: the unused file name branch and vis_bilag() are removed.
 //                 Ids from the request are read as numbers, the category is escaped in SQL and request values in the form.
 //                 The page follows the Sager rights (no $permission_key = 'any'); the voucher form's save is retBilagGem().
-//                 That save runs before the page draws anything (online.php draws nothing for it) and then redirects to the case.
+//                 That save runs before the page draws anything and then redirects to the case.
+// 20261208 CL/MMR SST-1076 online.php draws nothing for the voucher form's save, so its redirect always works.
 //                 Request values in the forms are escaped in the page's charset.
 @session_start();
 $s_id = session_id();
