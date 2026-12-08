@@ -17,10 +17,11 @@ use PHPUnit\Framework\TestCase;
  *
  * strict_types is deliberately off: eval'd code inherits the calling file's setting, and the
  * lifted legacy functions mix ints and strings. The PHP warnings the run reports ($baggrund,
- * $lagervalue, key 0 in gentael()) come from the page's own code and show on master as well.
+ * $lagervalue) come from the page's own code and show on master as well.
  *
  * History:
  * 20261208 CL/MMR Created (SST-1068, review on PR #1273: one regression test for the warehouse scope).
+ * 20261208 CL/MMR The recount check is tested with the only changed item on the warehouse and with the last item in its list (Codex round 8).
  */
 #[RunTestsInSeparateProcesses]
 final class CountWarehouseScopeTest extends TestCase
@@ -186,21 +187,43 @@ final class CountWarehouseScopeTest extends TestCase
 		$this->assertStringNotContainsString('ændret antal', $output);
 	}
 
-	public function test_the_recount_check_still_asks_when_the_stock_changed_on_the_same_warehouse(): void
+	/**
+	 * Runs gentael() on warehouse 1 and returns the item it asked to recount (the first one) and its output.
+	 *
+	 * @param array<int, array{id: int, vare_id: int, variant_id: int, lager: int, beholdning: float, optalt: float, bogfort: string}> $rows
+	 * @return array{recount: string|null, output: string}
+	 */
+	private static function recount(array $rows): array
 	{
-		// OPT-1 counted twice on warehouse 1, and its stock changed from 10 to 12 between the counts.
-		// OPT-2 is there because gentael() walks its 1-based item list from 0 and so never reaches the last item.
-		self::boot(array(self::countRow(1, 1, 1, 10, 3), self::countRow(2, 1, 1, 12, 4), self::countRow(3, 2, 1, 5, 5)));
-
+		self::boot($rows);
+		$recount = null;
 		ob_start();
 		try {
 			gentael(1);
-			$this->fail('gentael() should ask for a recount of OPT-1');
 		} catch (RuntimeException $e) {
-			$this->assertSame('recount asked for OPT-1', $e->getMessage());
+			$recount = $e->getMessage();
 		} finally {
 			$output = (string) ob_get_clean();
 		}
-		$this->assertStringContainsString('ændret antal', $output);
+		return array('recount' => $recount, 'output' => $output);
+	}
+
+	public function test_the_recount_check_asks_for_the_only_changed_item_on_the_warehouse(): void
+	{
+		// OPT-1 counted twice on warehouse 1 and its stock changed from 10 to 12 between the counts; OPT-2 is only counted on warehouse 2
+		$run = self::recount(array(self::countRow(1, 1, 1, 10, 3), self::countRow(2, 1, 1, 12, 4), self::countRow(3, 2, 2, 5, 5)));
+
+		$this->assertSame('recount asked for OPT-1', $run['recount']);
+		$this->assertSame(array('OPT-1'), $GLOBALS['__recounts']);
+		$this->assertStringContainsString('ændret antal', $run['output']);
+	}
+
+	public function test_the_recount_check_reaches_the_last_item_on_the_warehouse(): void
+	{
+		// OPT-1 counted once on warehouse 1; OPT-2, the last item in the list, counted twice with its stock changed from 5 to 6
+		$run = self::recount(array(self::countRow(1, 1, 1, 10, 3), self::countRow(2, 2, 1, 5, 2), self::countRow(3, 2, 1, 6, 4)));
+
+		$this->assertSame('recount asked for OPT-2', $run['recount']);
+		$this->assertSame(array('OPT-2'), $GLOBALS['__recounts']);
 	}
 }
