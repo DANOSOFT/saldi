@@ -23,8 +23,7 @@
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261207 CL/MMR SST-1095 Created. The order page (debitor/ordre.php) prints "Bemærkning til ordre" (ordrer.notes) through orderNoteTextareaValue().
-//                 It uses the HTML5 entity table, so a stored entity the browser shows, such as &apos;, is not escaped a second time (Codex).
-//                 It escapes only < and >, so the browser decodes every stored character reference and byte as before, also &eacute or &#39 without a semicolon (Codex round 2).
+//                 It escapes only < and >, so the browser decodes every stored character reference and byte as before, also &eacute or &#39 without a semicolon.
 
 if (!function_exists('orderNoteTextareaValue')) {
 	/**

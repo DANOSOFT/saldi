@@ -6,13 +6,11 @@ use PHPUnit\Framework\TestCase;
 
 // 20261207 CL/MMR SST-1095 Pins that "Bemærkning til ordre" (ordrer.notes) is escaped when the order page
 //                 (debitor/ordre.php) writes it into its two orderNoteText text fields.
-//                 The note can come from a webshop, so it is printed as text with the page's charset, and
-//                 a note that already holds an entity (the shop API stores &#39;) is shown as before.
+//                 The note can come from a webshop, so nothing in it may end the textarea; only < and > are escaped,
+//                 so every character reference the browser decodes in a textarea (&#39; from the shop API, &apos;,
+//                 &eacute without a semicolon) and every byte (æøå on UTF-8 and LATIN9) is shown as before.
 //                 ordre.php opens a session and a database connection when included, so the helper is
 //                 loaded on its own and the page source is checked to print both fields through it.
-//                 A stored named HTML5 entity (&apos;) is shown as the character, not as the entity text (Codex round 1).
-//                 Only < and > are escaped, so every character reference the browser decodes in a textarea,
-//                 also one without a trailing semicolon (&eacute, &#39), and every byte are shown as before (Codex round 2).
 final class OrderNoteTextEscapeTest extends TestCase
 {
 	private const PAGE = __DIR__ . '/../../../debitor/ordre.php';
