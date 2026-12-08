@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-11-20 ---
+// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -86,6 +86,7 @@
 // 20261119 CL/ASR A journal refused because a foreign-currency invoice moved from Hent ordrer no longer balances in DKK (its date's rate was changed after the move) now names the voucher, the invoice and the rates and says to delete the voucher's lines and move the invoice again (movedInvoiceRateMessage()), instead of "Manglende konto til valutadiffencer!" or an unbalanced journal. The Simulér and Bogfør preview shows the same message under the vouchers with differences, where such a journal stops.
 // 20261120 CL/ASR A posted journal keeps the opening-balance carry's lock until the page has recalculated the year after the commit and again where it shows the posted journal, so a POS day close waiting for the lock no longer starts in between and fails on its posting into that year with the database error box and a mail (p1-pos-close-N1).
 //                 A voucher with an invoice moved from Hent ordrer that does not balance in DKK on its own is refused by Simulér and Bogfør with movedInvoiceRateMessage(), and its preview leaves out the button, also when another such voucher makes up for it in the journal's total (p1-journal-J3h).
+// 20261208 CL/LH Bogfør prints a refusal through jsString() in a script block instead of addslashes() inside onLoad, so a Fakturanr such as &#39;);alert(1);// on a refused moved invoice is no longer run as script (review on PR #1199).
 
 
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
@@ -303,7 +304,7 @@ if ($_POST['bogfor'] || $_POST['simuler']) {
 				transaktion('rollback');
 				openingCarryUnlock();
 				$bogfor = false;
-				print "<BODY onLoad=\"javascript:alert('" . addslashes($postingError ?: "Bogfoering fejlede - databasen afviste transaktionen. Ingen posteringer er gemt.") . "')\">";
+				print "<script>alert(" . jsString(array($postingError ?: "Bogfoering fejlede - databasen afviste transaktionen. Ingen posteringer er gemt.")) . ");</script>";
 			} else {
 				transaktion('commit');
 				// p1-pos-close-N1: the carry's lock stays held through the recalculations of the year: genberegn() here and
@@ -1367,8 +1368,7 @@ function unfinishedJournalVouchers($kladde_id) {
 /**
  * Message refusing simulation/posting because of unfinished rows, in the database encoding like findtekst().
  * Inside a <script> block print it through jsString(), which also converts it from a non-UTF8 database.
- * bogfor() returns it as well and the posting branch prints that inside onLoad="...", so it holds no
- * double quotes or line breaks.
+ * bogfor() returns it as well and the posting branch prints that through jsString() too.
  *
  * @param int[] $vouchers Voucher numbers from unfinishedJournalVouchers().
  * @return string
@@ -1408,7 +1408,7 @@ function unfinishedJournalMessage($vouchers) {
  * note are after the same rate correction, which was posted with each voucher off by its difference (p1-journal-J3h). A voucher
  * whose other lines make up for the order's difference is posted as before, and so is every journal without such a
  * voucher; where bogfor() refuses a journal for another reason, the message names every such order. The message holds
- * no double quotes or line breaks (the posting branch prints it inside onLoad). The preview shows it as text where it
+ * no double quotes or line breaks; Simulér and Bogfør print it as a JavaScript string. The preview shows it as text where it
  * lists vouchers with a difference, since Kassekladde's Simulér and Bogfør open the preview, and leaves out the button
  * that posts where bogfor() would refuse.
  *

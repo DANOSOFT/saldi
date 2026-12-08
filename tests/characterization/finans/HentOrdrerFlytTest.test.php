@@ -75,6 +75,7 @@
 // 20261120 CL/ASR A moved EUR invoice and its credit note in one journal whose rate is corrected: refused although the journal's total is 0, and posted once each voucher balances (p1-journal-J3h).
 // 20261207 CL/LH An invoice whose stock lines the move deleted (stock sales in a fiscal year before 2015) is not put back for Hent ordrer when its journal lines are deleted; one from 2015 on still is.
 //                Also when its batch rows were deleted since (Codex on PR #1199).
+// 20261208 CL/LH Bogfør prints the refusal through json_encode() in a script block: a Fakturanr with an HTML entity or a script tag on a refused moved invoice reaches the page escaped (review on PR #1199).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -1635,7 +1636,7 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
                 . $invoice['fakturanr'] . ' blev flyttet til kladden fra Hent ordrer (bilag ' . $voucher['bilag'] . '), så bilaget ikke længere balancerer i DKK'
                 . ' (difference 0,03). Slet bilagets linjer i kladden, så kommer fakturaen tilbage i Hent ordrer, og flyt den til kladden igen. Ingen posteringer er gemt.';
             $this->assertStringContainsString(json_encode($expected), $this->refusedPosting('simuler', $kladdeId), 'Simulér names the voucher and the rates and says what to do');
-            $this->assertStringContainsString($expected, $this->refusedPosting('bogfor', $kladdeId), 'so does Bogfør');
+            $this->assertStringContainsString(json_encode($expected), $this->refusedPosting('bogfor', $kladdeId), 'so does Bogfør');
             $this->assertCount(3, $this->journalLines($kladdeId, $invoice['id']), 'the voucher\'s lines are kept');
 
             // As the message says: deleting the voucher's lines puts the invoice back in Hent ordrer, and moved again it is
@@ -1651,6 +1652,36 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
                 $this->ledger($invoice['id']),
                 'moved again, the invoice posts at the corrected rate'
             );
+        } finally {
+            if ($invoice) {
+                self::rows('UPDATE ordrer SET status = 2 WHERE id = $1 AND status = 3', [$invoice['id']]); // not for the Flyt alle tests
+            }
+            $this->removeOreAccount();
+            $this->removeEuro($euro);
+        }
+    }
+
+    public function test_bogfor_prints_a_fakturanr_in_the_refusal_escaped_for_the_script(): void
+    {
+        // The journal line's Fakturanr is free text anyone who edits the journal can set. Bogfør printed the refusal inside
+        // onLoad="javascript:alert('...')" with addslashes() only, so &#39; became a quote in the attribute and ran the
+        // rest as script (Saul on PR #1199, finans/bogfor.php:1485). It is now a JSON string in a script block.
+        [$oreAccount, $diffAccount] = self::$fx->plainAccounts(2);
+        $this->setOreAccount($oreAccount);
+        $euro = $this->euro($diffAccount);
+        $invoice = null;
+        try {
+            $invoice = $this->salesInvoice([['antal' => 2, 'pris' => 100.00]], false, ['valuta' => 'EUR', 'valutakurs' => '746']);
+            $kladdeId = $this->moveToJournal($invoice['id']);
+            $payload = "&#39;);alert(1);//</script><script>alert(2)</script>";
+            self::rows('UPDATE kassekladde SET faktura = $1 WHERE kladde_id = $2 AND ordre_id = $3', [$payload, $kladdeId, $invoice['id']]);
+            $this->correctRate($euro, '746.01');
+
+            $html = $this->refusedPosting('bogfor', $kladdeId);
+            $this->assertStringContainsString(substr(json_encode($payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), 1, -1), $html, 'the refusal still names the Fakturanr, escaped');
+            $this->assertStringNotContainsString('&#39;);alert(1)', $html, 'no HTML entity that turns into a quote reaches the page');
+            $this->assertStringNotContainsString('<script>alert(2)', $html, 'no script tag from the Fakturanr reaches the page');
+            $this->assertStringNotContainsString('onLoad="javascript:alert(', $html, 'the refusal is not printed inside an onLoad attribute');
         } finally {
             if ($invoice) {
                 self::rows('UPDATE ordrer SET status = 2 WHERE id = $1 AND status = 3', [$invoice['id']]); // not for the Flyt alle tests
@@ -1696,7 +1727,7 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
             $expected = 'Bilag 900 med faktura ' . $invoice['fakturanr'] . ' er flyttet til kladden fra Hent ordrer og balancerer ikke længere i DKK med kursen 746,02 for EUR den '
                 . date('d-m-Y', strtotime($transdate)) . ' (difference 0,02): kursen for den dato eller bilagets linjer er ændret, efter at fakturaen blev flyttet.'
                 . ' Slet bilagets linjer i kladden, så kommer fakturaen tilbage i Hent ordrer, og flyt den til kladden igen. Ingen posteringer er gemt.';
-            $this->assertStringContainsString($expected, $this->refusedPosting('bogfor', $kladdeId), 'Bogfør names the voucher and the rate now and says what to do, instead of an unbalanced journal');
+            $this->assertStringContainsString(json_encode($expected), $this->refusedPosting('bogfor', $kladdeId), 'Bogfør names the voucher and the rate now and says what to do, instead of an unbalanced journal');
         } finally {
             if ($invoice) {
                 self::rows('UPDATE ordrer SET status = 2 WHERE id = $1 AND status = 3', [$invoice['id']]); // not for the Flyt alle tests
@@ -1818,7 +1849,7 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
                 $this->assertDoesNotMatchRegularExpression('/name="?(simuler|bogfor)"?/', $html, "$funktion preview: no button that posts, although the journal's total is 0");
             }
             $this->assertStringContainsString(json_encode($expected . ' Ingen posteringer er gemt.'), $this->refusedPosting('simuler', $kladdeId), 'Simulér refuses with the message');
-            $this->assertStringContainsString($expected . ' Ingen posteringer er gemt.', $this->refusedPosting('bogfor', $kladdeId), 'so does Bogfør: no voucher is posted 0.03 off');
+            $this->assertStringContainsString(json_encode($expected . ' Ingen posteringer er gemt.'), $this->refusedPosting('bogfor', $kladdeId), 'so does Bogfør: no voucher is posted 0.03 off');
             $this->assertSame([3, 3], [count($this->journalLines($kladdeId, $invoice['id'])), count($this->journalLines($kladdeId, $creditNote['id']))], 'the lines are kept');
             $this->assertSame(['4', '4'], array_column(self::rows('SELECT status FROM ordrer WHERE id IN ($1, $2) ORDER BY id', [$invoice['id'], $creditNote['id']]), 'status'), 'both stay moved');
 
