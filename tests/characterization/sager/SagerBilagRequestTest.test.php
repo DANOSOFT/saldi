@@ -31,6 +31,7 @@
 // 20261208 CL/MMR SST-1076 The save must draw nothing at all; an invalid byte in a request value is replaced, not dropped.
 //                 A value sent as a list is neither an id nor a text; the folder pages save before drawing anything.
 //                 The upload: an employee name with an apostrophe, the field checks and the numbering of several files.
+//                 A file named «0» is no file, as on master; temporary files are removed without hiding errors.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -136,6 +137,14 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$db = CharacterizationEnv::testDb();
 		self::removeFolders($db);
 		mkdir(CharacterizationEnv::repoRoot() . "/temp/$db", 0700, true);
+	}
+
+	/** Removes a temporary file the test made; a file that cannot be removed fails the test. */
+	private static function removeFile(string $path): void
+	{
+		if (is_file($path) && !unlink($path)) {
+			throw new RuntimeException("cannot remove $path");
+		}
 	}
 
 	/** Removes the test tenant's folders under temp/, bilag/, mappe/ and ansatmappe/ in the repository. */
@@ -294,7 +303,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 				[['name' => 'kvittering.pdf', 'tmp_name' => $tmp]]
 			);
 		} finally {
-			@unlink($tmp);
+			self::removeFile($tmp);
 		}
 
 		$this->assertSame([(string)$id], self::entries(self::uploadParent($page, $root)),
@@ -325,7 +334,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 				[['name' => 'kvittering.pdf', 'tmp_name' => $tmp]]
 			);
 		} finally {
-			@unlink($tmp);
+			self::removeFile($tmp);
 		}
 		$this->assertSame([(string)$id], self::entries(self::uploadParent($page, $root)));
 		$row = self::one("SELECT assign_id, navn, filtype, hvem FROM $table WHERE beskrivelse = 'Almindelig upload' ORDER BY id DESC LIMIT 1");
@@ -345,6 +354,18 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$this->assertStringContainsString('Vælg én eller flere filer der skal uploades', $out['html']);
 		$this->assertNull(self::one("SELECT id FROM $table WHERE beskrivelse = 'Uden fil'"), 'no row without a file');
 
+		// As on master, a file named «0» counts as no file.
+		$zero = tempnam(sys_get_temp_dir(), 'sst1076');
+		$this->assertNotFalse($zero);
+		file_put_contents($zero, "%PDF-1.4 0\n");
+		try {
+			$out = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'Fil 0'], [['name' => '0', 'tmp_name' => $zero]]);
+		} finally {
+			self::removeFile($zero);
+		}
+		$this->assertStringContainsString('Vælg én eller flere filer der skal uploades', $out['html']);
+		$this->assertNull(self::one("SELECT id FROM $table WHERE beskrivelse = 'Fil 0'"), 'no row for a file named 0');
+
 		$a = tempnam(sys_get_temp_dir(), 'sst1076');
 		$b = tempnam(sys_get_temp_dir(), 'sst1076');
 		file_put_contents($a, "%PDF-1.4 a\n");
@@ -356,8 +377,8 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 			$this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'To filer'],
 				[['name' => 'a.pdf', 'tmp_name' => $a], ['name' => 'b.pdf', 'tmp_name' => $b]]);
 		} finally {
-			@unlink($a);
-			@unlink($b);
+			self::removeFile($a);
+			self::removeFile($b);
 		}
 		$names = array_column(self::rows("SELECT navn FROM $table WHERE beskrivelse = 'To filer' ORDER BY navn"), 'navn');
 		$this->assertSame(['1_a.pdf', '2_b.pdf'], $names, 'several files get a number in front of the name');
@@ -389,7 +410,7 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 				[['name' => 'billede.pdf', 'tmp_name' => $tmp]]
 			);
 		} finally {
-			@unlink($tmp);
+			self::removeFile($tmp);
 		}
 		$row = self::one("SELECT kategori FROM bilag WHERE beskrivelse = 'Upload med kategori' ORDER BY id DESC LIMIT 1");
 		$this->assertNotNull($row, 'uploading a voucher');

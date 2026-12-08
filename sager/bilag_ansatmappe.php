@@ -49,7 +49,8 @@ include(__DIR__ . "/../includes/connect.php");
 // The voucher form's save and the upload (below) draw nothing when they succeed and redirect, so what the includes
 // print for such a request is buffered: dropped on the redirect, sent on when the page is drawn after all.
 $gemBilag = isset($_POST['ret_bilag']);
-$uploadFiler = (isset($_FILES['uploadedfile']) && is_array($_FILES['uploadedfile'])) ? $_FILES['uploadedfile'] : array(); // the files PHP received for uploadedfile[]
+$uploadRequest = $_FILES['uploadedfile'] ?? null; // the files PHP received for uploadedfile[], read once
+$uploadFiler = is_array($uploadRequest) ? $uploadRequest : array();
 $formPost = $gemBilag || $uploadFiler;
 if ($gemBilag) {
 	$bg = "nix";
@@ -210,7 +211,8 @@ function ansatmappeGemUpload($kildeId, $ansId, array $uploadFiler, $beskrivelse,
 	if (!is_array($navne)) $navne = array();
 	$tmpNavne = ifset($uploadFiler, 'tmp_name', array());
 	if (!is_array($tmpNavne)) $tmpNavne = array();
-	$harFil = (bilagRequestText($navne, 0) !== '');
+	$foersteNavn = bilagRequestText($navne, 0);
+	$harFil = !empty($foersteNavn); // as master: no name, or the name «0», is no file
 	if (!$harFil && $beskrivelse) return findtekst('3146|Vælg én eller flere filer der skal uploades', $sprogId);
 	if (!$beskrivelse && $harFil) return findtekst('3147|Beskrivelse er ikke udfyldt', $sprogId);
 	if (!$harFil && !$beskrivelse) return findtekst('3148|Der mangler både beskrivelse og filer', $sprogId) . "!";
@@ -280,8 +282,8 @@ function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$message
 		$ans_navn=$r['navn'];
 		$ans_ini=$r['initialer'];
 	}
-/*
-if ($kilde=='sager') {
+	/*
+	if ($kilde=='sager') {
 	$x=0;
 	$q=db_select("select distinct(kategori) from bilag where assign_to = 'sager' order by kategori",__FILE__ . " linje " . __LINE__);
 	while ($r=db_fetch_array($q)) {
@@ -290,11 +292,11 @@ if ($kilde=='sager') {
 			$sags_kat[$x]=$r['kategori'];
 		}
 	}
-}
+	}
 
-// Query til fase
-$bilag_status = NULL;
-if ($kilde=='sager') {
+	// Query til fase
+	$bilag_status = NULL;
+	if ($kilde=='sager') {
 	$x=0;
 	$q = db_select("select * from tjekliste where assign_to = 'sager' and assign_id = '0' order by fase",__FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
@@ -304,42 +306,42 @@ if ($kilde=='sager') {
 		$tjek_fase[$x]=$r['fase']*1;
 		$x++;
 	}
-}
-*/
-print "<div class=\"maincontentLargeHolder\">\n";
-print "<form enctype=\"multipart/form-data\" action=\"bilag_ansatmappe.php?ansatmappe_id=$kilde_id\" method=\"POST\">\n";
-print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
-print "<tbody><tr><td>\n";
-print "<table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" align=\"center\" style=\"width:100%;\">\n";
-print "<tbody><tr><td align=\"center\" style=\"color: green;\"><h3>($ans_ini) $ans_navn</h3></td></tr></tbody>\n";
-print "<tbody>\n";
-print "<tr><td width=\"100%\" align=\"center\">\n";
-print "<table width=\"500\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border: 3px solid lightgray; #padding: 0pt 0pt 1px;\">\n";
-print "<tbody>\n";
-print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\"><h3>".findtekst('3149|Vedhæft bilag til mappe', $sprog_id)."</h3></td></tr>\n";
-print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
+	}
+	*/
+	print "<div class=\"maincontentLargeHolder\">\n";
+	print "<form enctype=\"multipart/form-data\" action=\"bilag_ansatmappe.php?ansatmappe_id=$kilde_id\" method=\"POST\">\n";
+	print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
+	print "<tbody><tr><td>\n";
+	print "<table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" align=\"center\" style=\"width:100%;\">\n";
+	print "<tbody><tr><td align=\"center\" style=\"color: green;\"><h3>($ans_ini) $ans_navn</h3></td></tr></tbody>\n";
+	print "<tbody>\n";
+	print "<tr><td width=\"100%\" align=\"center\">\n";
+	print "<table width=\"500\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border: 3px solid lightgray; #padding: 0pt 0pt 1px;\">\n";
+	print "<tbody>\n";
+	print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\"><h3>".findtekst('3149|Vedhæft bilag til mappe', $sprog_id)."</h3></td></tr>\n";
+	print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
-print "<input type=\"hidden\" name=\"MAX_FILE_SIZE\" value=\"100000000\">\n";
-print "<input type=\"hidden\" name=\"kilde_id\" value=\"".(int) $kilde_id."\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
-print "<input type=\"hidden\" name=\"bilag_id\" value=\"".(int) $bilag_id."\">\n";
-print "<input type=\"hidden\" name=\"bilag\" value=\"".htmlspecialchars((string) $bilag, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
-print "<input type=\"hidden\" name=\"fokus\" value=\"".htmlspecialchars((string) $fokus, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
-print "<input type=\"hidden\" name=\"fase\" value=\"".htmlspecialchars((string) $fase, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
+	print "<input type=\"hidden\" name=\"MAX_FILE_SIZE\" value=\"100000000\">\n";
+	print "<input type=\"hidden\" name=\"kilde_id\" value=\"".(int) $kilde_id."\">\n";
+	print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
+	print "<input type=\"hidden\" name=\"bilag_id\" value=\"".(int) $bilag_id."\">\n";
+	print "<input type=\"hidden\" name=\"bilag\" value=\"".htmlspecialchars((string) $bilag, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
+	print "<input type=\"hidden\" name=\"fokus\" value=\"".htmlspecialchars((string) $fokus, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
+	print "<input type=\"hidden\" name=\"fase\" value=\"".htmlspecialchars((string) $fase, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
 
-print "</td></tr>\n";
-print "<tr><td>".findtekst('3121|Mappenavn', $sprog_id).":</td><td><b>$ansatmappebeskrivelse</b></td></tr>\n";
-print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id).":</td><td><input style=\"width:380px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars((string) $beskrivelse, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\"></td></tr>\n";
-/*
-print "<tr><td>Fase</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
-for($y=0;$y<=count($tjek_id);$y++) {
+	print "</td></tr>\n";
+	print "<tr><td>".findtekst('3121|Mappenavn', $sprog_id).":</td><td><b>$ansatmappebeskrivelse</b></td></tr>\n";
+	print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id).":</td><td><input style=\"width:380px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars((string) $beskrivelse, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\"></td></tr>\n";
+	/*
+	print "<tr><td>Fase</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
+	for($y=0;$y<=count($tjek_id);$y++) {
 		if ($bilag_status==$tjek_punkt[$y]) print "<option value=\"$tjek_punkt[$y]\">$tjek_punkt[$y]</option>";
 	}
 	for($y=0;$y<=count($tjek_id);$y++) {
 		if ($bilag_status!=$tjek_punkt[$y]) print "<option value=\"$tjek_punkt[$y]\">$tjek_punkt[$y]</option>";
 	}
-print "</select></td></tr>\n";
-if ($sags_kat[1]) {
+	print "</select></td></tr>\n";
+	if ($sags_kat[1]) {
 	print "<tr><td>Kategori</td><td><select style=\"width:400px\" name=\"kategori\">\n";
 	print "<option value=\"\">&nbsp;</option>\n";
 	$x=1;
@@ -348,26 +350,26 @@ if ($sags_kat[1]) {
 		$x++;
 	}
 	print "</select></td></tr>\n";
-}
-print "<tr><td>Evt ny kategori</td><td><input style=\"width:400px\" type=\"text\" name=\"ny_kategori\"></td></tr>\n";
-*/
-// Tilføj [] i name og multiple for at vælge flere filer til opload
-print "<tr><td>".findtekst('3150|Vælg bilag', $sprog_id).":</td><td><input class=\"inputbox\" name=\"uploadedfile[]\" type=\"file\" multiple/><br /></td></tr>\n";
-print "<tr><td colspan=\"2\" align=\"center\"><i style=\"color:red;\">&nbsp;$messages</i></td></tr>\n";
-//print "<tr><td colspan=\"2\" align=\"center\"><i style=\"color:red;\">";
-//$count= count($messages); for ($i =0; $i < $count; $i++){echo $messages[$i]."<br>";}
-//print "</i></td></tr>\n";
-print "<tr><td colspan=\"2\" align=\"center\"><input type=\"submit\" class=\"button gray medium\" value=\"".findtekst('1078|Hent', $sprog_id)."\" /></td></tr>\n";
-print "</tbody>\n";
-print "</table>\n";
-print "</td></tr>\n";
-print "</tbody>\n";
-print "</table>\n";
-print "</td></tr>\n";
-print "</tbody>\n";
-print "</table>\n";
-print "</form>\n";
-print "</div><!-- end of maincontentLargeHolder -->\n";
+	}
+	print "<tr><td>Evt ny kategori</td><td><input style=\"width:400px\" type=\"text\" name=\"ny_kategori\"></td></tr>\n";
+	*/
+	// Tilføj [] i name og multiple for at vælge flere filer til opload
+	print "<tr><td>".findtekst('3150|Vælg bilag', $sprog_id).":</td><td><input class=\"inputbox\" name=\"uploadedfile[]\" type=\"file\" multiple/><br /></td></tr>\n";
+	print "<tr><td colspan=\"2\" align=\"center\"><i style=\"color:red;\">&nbsp;$messages</i></td></tr>\n";
+	//print "<tr><td colspan=\"2\" align=\"center\"><i style=\"color:red;\">";
+	//$count= count($messages); for ($i =0; $i < $count; $i++){echo $messages[$i]."<br>";}
+	//print "</i></td></tr>\n";
+	print "<tr><td colspan=\"2\" align=\"center\"><input type=\"submit\" class=\"button gray medium\" value=\"".findtekst('1078|Hent', $sprog_id)."\" /></td></tr>\n";
+	print "</tbody>\n";
+	print "</table>\n";
+	print "</td></tr>\n";
+	print "</tbody>\n";
+	print "</table>\n";
+	print "</td></tr>\n";
+	print "</tbody>\n";
+	print "</table>\n";
+	print "</form>\n";
+	print "</div><!-- end of maincontentLargeHolder -->\n";
 }
 /*
 function upload_til_ftp($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn){
@@ -441,7 +443,7 @@ function ret_bilag($bilag_id, $kilde, $kilde_id) {
 	$bilag_id = (int) $bilag_id;
 	$kilde_id = (int) $kilde_id;
 	/*
-// Query til kategori
+	// Query til kategori
 	if ($kilde=='sager') {
 	$x=0;
 	$q=db_select("select distinct(kategori) from bilag where assign_to = 'sager' order by kategori",__FILE__ . " linje " . __LINE__);
@@ -451,10 +453,10 @@ function ret_bilag($bilag_id, $kilde, $kilde_id) {
 			$sags_kat[$x]=$r['kategori'];
 		}
 	}
-}
+	}
 
-// Query til fase
-if ($kilde=='sager') {
+	// Query til fase
+	if ($kilde=='sager') {
 	$x=0;
 	$q = db_select("select * from tjekliste where assign_to = 'sager' and assign_id = '0' order by fase",__FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
@@ -464,29 +466,29 @@ if ($kilde=='sager') {
 		$tjek_fase[$x]=$r['fase']*1;
 		$x++;
 	}
-}
-*/
-$r=db_fetch_array(db_select("select * from mappebilag where id='$bilag_id'",__FILE__ . " linje " . __LINE__));
+	}
+	*/
+	$r=db_fetch_array(db_select("select * from mappebilag where id='$bilag_id'",__FILE__ . " linje " . __LINE__));
 	$bilag_beskrivelse=$r['beskrivelse'];
 	//$bilag_fase=$r['bilag_fase'];
 	//$bilag_kategori=$r['kategori'];
 	
-print "<div class=\"maincontentLargeHolder\">\n";
-print "<form method=\"post\" action=\"bilag_mappe.php?mappe_id=$kilde_id&amp;bilag_id=$bilag_id\">\n";
-print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
-print "<tbody>\n";
-print "<tr><td width=\"100%\" align=\"center\">\n";
-print "<table width=\"500\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border: 3px solid lightgray; padding: 0pt 0pt 1px;\">\n";
-print "<tbody>\n";
-print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\">".findtekst('3151|Ret fase & kategori i bilag', $sprog_id)."</td></tr>\n";
-print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
+	print "<div class=\"maincontentLargeHolder\">\n";
+	print "<form method=\"post\" action=\"bilag_mappe.php?mappe_id=$kilde_id&amp;bilag_id=$bilag_id\">\n";
+	print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
+	print "<tbody>\n";
+	print "<tr><td width=\"100%\" align=\"center\">\n";
+	print "<table width=\"500\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\" style=\"border: 3px solid lightgray; padding: 0pt 0pt 1px;\">\n";
+	print "<tbody>\n";
+	print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\">".findtekst('3151|Ret fase & kategori i bilag', $sprog_id)."</td></tr>\n";
+	print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
-print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
-print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
+	print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
+	print "<input type=\"hidden\" name=\"kilde\" value=\"".htmlspecialchars((string) $kilde, ENT_QUOTES | ENT_SUBSTITUTE, $charset)."\">\n";
+	print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
 
-print "</td></tr>\n";
-if ($kilde=='sager') {
+	print "</td></tr>\n";
+	if ($kilde=='sager') {
 	print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"$bilag_beskrivelse\"></td></tr>\n";
 	//print "<tr><td>Beskrivelse</td><td><b>$bilag_beskrivelse</b></td></tr>\n";
 	/*
@@ -516,18 +518,18 @@ if ($kilde=='sager') {
 	}
 	#print "<tr><td>Evt ny kategori</td><td><input style=\"width:400px\" type=\"text\" name=\"ny_kategori\"></td></tr>\n";
 	*/
-}
+	}
 
-#print "<tr><td>".findtekst('3150|Vælg bilag', $sprog_id).":</td><td><input class=\"inputbox\" name=\"uploadedfile\" type=\"file\" /><br /></td></tr>\n";
-print "<tr><td colspan=\"2\"><br></td></tr>\n";
-print "<tr><td colspan=\"2\" align=\"center\"><input type=\"submit\" name=\"ret_bilag\" class=\"button gray medium\" value=\"".findtekst('3|Gem', $sprog_id)."\" /></td></tr>\n";
-print "</tbody>\n";
-print "</table>\n";
-print "</td></tr>\n";
-print "</tbody>\n";
-print "</table>\n";
-print "</form>\n";
-print "</div><!-- end of maincontentLargeHolder -->\n";
+	#print "<tr><td>".findtekst('3150|Vælg bilag', $sprog_id).":</td><td><input class=\"inputbox\" name=\"uploadedfile\" type=\"file\" /><br /></td></tr>\n";
+	print "<tr><td colspan=\"2\"><br></td></tr>\n";
+	print "<tr><td colspan=\"2\" align=\"center\"><input type=\"submit\" name=\"ret_bilag\" class=\"button gray medium\" value=\"".findtekst('3|Gem', $sprog_id)."\" /></td></tr>\n";
+	print "</tbody>\n";
+	print "</table>\n";
+	print "</td></tr>\n";
+	print "</tbody>\n";
+	print "</table>\n";
+	print "</form>\n";
+	print "</div><!-- end of maincontentLargeHolder -->\n";
 }
 //print "</tbody></table>";
 print "</div><!-- end of wrapper2 -->\n";

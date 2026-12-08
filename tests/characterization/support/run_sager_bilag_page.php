@@ -27,6 +27,7 @@
 //
 // History:
 // 20261207 CL/MMR SST-1076 Created for SagerBilagRequestTest.
+// 20261208 CL/MMR SST-1076 The page is included by its full path; set-up and clean-up errors end the run instead of being hidden.
 
 if ($argc < 5) {
 	fwrite(STDERR, "usage: php run_sager_bilag_page.php <page> <query> <form fields> <session_id> [files json]\n");
@@ -44,9 +45,15 @@ $chartestFiles = ($argc > 5 && $argv[5] !== '') ? json_decode($argv[5], true) : 
 
 // Stand-in programs: each writes its name and arguments to the log and exits 0.
 $chartestBin = sys_get_temp_dir() . '/sst1076-bin-' . getmypid();
-@mkdir($chartestBin, 0700, true);
+if (!is_dir($chartestBin) && !mkdir($chartestBin, 0700, true)) {
+	fwrite(STDERR, "cannot create $chartestBin\n");
+	exit(2);
+}
 $chartestLog = "$chartestBin/programs.log";
-@unlink($chartestLog);
+if (is_file($chartestLog) && !unlink($chartestLog)) {
+	fwrite(STDERR, "cannot remove $chartestLog\n");
+	exit(2);
+}
 foreach (array('mv', 'cp', 'rm', 'ncftp') as $chartestProgram) {
 	file_put_contents("$chartestBin/$chartestProgram", "#!/bin/sh\nprintf '%s %s\\n' '$chartestProgram' \"\$*\" >> '$chartestLog'\nexit 0\n");
 	chmod("$chartestBin/$chartestProgram", 0700);
@@ -81,7 +88,7 @@ if ($chartestFiles) {
 		$_FILES['uploadedfile']['type'][] = 'application/pdf';
 		$_FILES['uploadedfile']['tmp_name'][] = (string) $chartestFile['tmp_name'];
 		$_FILES['uploadedfile']['error'][] = 0;
-		$_FILES['uploadedfile']['size'][] = (int) @filesize((string) $chartestFile['tmp_name']);
+		$_FILES['uploadedfile']['size'][] = is_file((string) $chartestFile['tmp_name']) ? (int) filesize((string) $chartestFile['tmp_name']) : 0;
 	}
 }
 
@@ -100,10 +107,11 @@ register_shutdown_function(static function () use (&$chartestWarnings, $chartest
 		fwrite(STDERR, $chartestOutput . "\n");
 	}
 	$chartestPrograms = is_file($chartestLog) ? array_values(array_filter(explode("\n", (string) file_get_contents($chartestLog)))) : array();
+	$chartestCleanup = true;
 	foreach (glob("$chartestBin/*") ?: array() as $chartestEntry) {
-		@unlink($chartestEntry);
+		$chartestCleanup = unlink($chartestEntry) && $chartestCleanup;
 	}
-	@rmdir($chartestBin);
+	$chartestCleanup = rmdir($chartestBin) && $chartestCleanup;
 	$chartestStatus = http_response_code();
 	$chartestError = error_get_last();
 	$chartestFatal = ($chartestError && in_array($chartestError['type'], array(E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR), true))
@@ -115,7 +123,11 @@ register_shutdown_function(static function () use (&$chartestWarnings, $chartest
 		'warnings' => $chartestWarnings,
 		'fatal' => $chartestFatal,
 	), JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+	if (!$chartestCleanup) {
+		fwrite(STDERR, "cannot remove the stand-in folder $chartestBin\n");
+		exit(3);
+	}
 });
 
 ob_start();
-include $chartestPage;
+include dirname(__DIR__, 3) . '/sager/' . $chartestPage; // the page's own ../includes/ paths rely on the chdir() above
