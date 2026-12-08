@@ -240,12 +240,13 @@
 // 20261202 CL/MMR SST-930 (review) poolFolderSyncInsert() runs the MySQL insert through db_select() too, so a failed insert returns null there and does not end the request.
 //                 The mysqli_sql_exception that PHP 8.1+ throws for a failed statement is caught there and returned as the same failure.
 //                 poolBackgroundRefresh is set only while a background list fetch runs, not while new arrivals are read.
-// 20261208 CL/MMR SST-930 (Codex) poolFolderSyncAdded() reads its list with if_array().
-//                 Its unread lookup catches the mysqli_sql_exception of a failed query and answers null (addedFailed), as the insert does.
-//                 The rows it reads and the unread names are looked up with ifset(), and the insert's error text without ??.
+// 20261208 CL/MMR SST-930 (Codex) The names the folder sync gave a row are kept in a static (poolFolderSyncAddedNames()), not in a global.
+//                 poolFolderSyncAdded() takes the names from there. Its unread lookup reads the rows and checks the names with ifset().
+//                 That lookup catches the mysqli_sql_exception of a failed query and answers null (addedFailed), as the insert does.
 //                 poolFolderSyncInsert() takes the company as a parameter and reads the connection type from the connection (poolFolderSyncIsMysql()), without a global.
-//                 The in-window check's conflict clause uses poolFolderSyncIsMysql() too, and the added list is a static (poolFolderSyncAddedNames()).
-//                 The folder check's row lookup uses ifset().
+//                 Its error text is chosen without ??, and only a failure is written to the modify log.
+//                 The in-window check's conflict clause uses poolFolderSyncIsMysql() too, and its row lookup uses ifset().
+//                 poolFolderSync() reads the SD-727 restore counter with ifset().
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
