@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsDefinitions.php --- Settings registry v2 --- 2026-11-26 ----
+// ----------------systemdata/settingsDefinitions.php --- Settings registry v2 --- 2026-11-30 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -82,6 +82,7 @@
 // 20261118 CL/MJ SD-830 pos.tills.brand: the brand per till (SD-758) had no screen after the PoS-valg page was retired. Same storage (POS kodenr 4 box1, tab list per fiscal year), choices from the form variants, and an unknown brand is refused.
 // 20261124 CL/LH K33 pos.screen.delivery_choices: the delivery choices the cashier picks on a sale had their table on the retired PoS-valg page; a link to posDeliveryChoices.php, shown only where the Shopify schema is installed (module 'pos_delivery').
 // 20261126 CDX/NTR Use descriptive keys for the delivery choices settings link.
+// 20261130 CL/MMR SST-1052 Finans › Bilagsopbevaring: FTP server, user, password and folders are refused with a line break or other control character (folders also with ";").
 if (!function_exists('db_cast')) {
 	function db_cast($expr, $type) {
 		global $db_type;
@@ -1370,23 +1371,23 @@ if (!function_exists('getSettingsSections')) {
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('internFTP')),
 				'keywords' => array('bilag mail', 'scan to mail', 'bilag_')),
 			'finance.document_storage.ftp_server' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1346, 'help' => 6215, 'ensure_suffix' => '/',
-				'storage' => array('grupper', 'bilag', 1, 'box1', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box1', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('no_control_chars'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp server', 'ftp-server', 'host')),
 			'finance.document_storage.ftp_user' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1347,
-				'storage' => array('grupper', 'bilag', 1, 'box2', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box2', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('no_control_chars'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'brugernavn', 'username')),
 			'finance.document_storage.ftp_password' => array('sub' => 'ftp', 'type' => 'secret', 'label' => 1348,
-				'storage' => array('grupper', 'bilag', 1, 'box3', 'urlencode', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box3', 'urlencode', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('no_control_chars'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'adgangskode', 'password')),
 			'finance.document_storage.ftp_folder_vouchers' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1350, 'help' => 6218, 'default' => 'bilag',
-				'storage' => array('grupper', 'bilag', 1, 'box4', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box4', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('ftp_folder'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'mappe', 'folder', 'bilag')),
 			'finance.document_storage.ftp_folder_documents' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1351, 'help' => 6218, 'default' => 'dokumenter',
-				'storage' => array('grupper', 'bilag', 1, 'box5', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box5', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('ftp_folder'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'mappe', 'folder', 'dokumenter')),
 			'finance.document_storage.ftp_test' => array('sub' => 'ftp', 'type' => 'action', 'label' => 6208, 'help' => 6209,

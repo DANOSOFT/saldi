@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/settings/components.php --- ver 5.1.1 --- 2026.11.18 ---
+// ---- includes/settings/components.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,6 +48,7 @@
 // 20261104 CL/ASR Final QA: a setting marked 'empty_is_default' also shows its default when its stored value is empty (Landekonfiguration: an empty adresser.land is Danmark), so the field is not blank and saving the page does not change it.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261118 CL/MJ SD-830 options_from 'pos_form_variants' (the form variants, from pos_sale_brand_variants()); a select with validate 'in_options' refuses a value its list does not offer instead of resetting it to the default; a variant holding a tab or line break is left out, since it would break the tab separated list.
+// 20261130 CL/MMR SST-1052 New checks 'no_control_chars' and 'ftp_folder' (st_refuses_control_chars()): a field whose submitted text has a line break or other control character (folders also ";") is refused (text 5211), also at the start or end.
 include_once(__DIR__ . '/SettingsService.php');
 // The matrix check and the discount transfer run on a POST before any virtual value is read, so load them up front.
 include_once(__DIR__ . '/virtualStorage.php');
@@ -248,6 +249,29 @@ function st_current_form_value(array $def): string
 }
 
 /**
+ * True when the field's rule refuses the submitted text: 'no_control_chars' refuses a control character
+ * (line break, tab, NUL ...), 'ftp_folder' also refuses ";". Used for the FTP fields: ncftp reads its commands
+ * line by line and ends a command at ";" (SST-1052).
+ *
+ * @param array<string, mixed> $def
+ * @param string $value the submitted text, before trim()
+ * @return bool
+ */
+function st_refuses_control_chars(array $def, string $value): bool
+{
+	if (!is_array($def['validate'])) {
+		return false;
+	}
+	if ($def['validate'][0] === 'no_control_chars') {
+		return preg_match('/[\x00-\x1F\x7F]/', $value) === 1;
+	}
+	if ($def['validate'][0] === 'ftp_folder') {
+		return preg_match('/[\x00-\x1F\x7F;]/', $value) === 1;
+	}
+	return false;
+}
+
+/**
  * The stored string for a posted value, or an error text id when the value is not valid.
  *
  * @param array<string, string> $posted every posted field of the form, for 'requires' rules
@@ -255,6 +279,7 @@ function st_current_form_value(array $def): string
  */
 function st_posted_to_raw(array $def, string $value, array $posted): array
 {
+	$submitted = $value;
 	$value = trim($value);
 	$error = null;
 	$raw = $value;
@@ -373,6 +398,10 @@ function st_posted_to_raw(array $def, string $value, array $posted): array
 	}
 	if ($error === null && is_array($def['validate']) && $def['validate'][0] === 'required' && $value === '') {
 		$error = 6252;
+	}
+	if ($error === null && st_refuses_control_chars($def, $submitted)) {
+		// Checked before trim(), so a leading or trailing line break is refused too, not dropped silently.
+		$error = 5211;
 	}
 	if ($error === null && is_array($def['validate']) && $def['validate'][0] === 'csv_url' && $value !== '') {
 		$path = (string) parse_url($value, PHP_URL_PATH);
