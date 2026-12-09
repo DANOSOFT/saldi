@@ -150,7 +150,8 @@ final class PosDeliveryChoicesTest extends TestCase
         // The runner has no database connection in mysqli mode, and php has no mysqli extension
         // here, so any query would end the child with a fatal error.
         $r = $this->steps([['enabled'], ['render_sale', 1, 0], ['sale_save', 1, '3', $this->future()], ['reset_sql'],
-            ['render_settings'], ['save_choices', ['leveringsvalg_ny' => ['navn' => 'Levering', 'type' => 'levering']]]], 'UTF8', 'mysqli');
+            ['render_settings'], ['save_choices', ['leveringsvalg_ny' => ['navn' => 'Levering', 'type' => 'levering']]],
+            ['move_delivery', 1, 2], ['split_delivery', 1, 2]], 'UTF8', 'mysqli');
         self::assertFalse($r[0]['result']);
         self::assertSame('', $r[1]['result']);
         self::assertFalse($r[2]['result']);

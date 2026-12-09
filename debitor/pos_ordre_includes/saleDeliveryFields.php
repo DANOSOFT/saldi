@@ -264,8 +264,8 @@ function pos_move_sale_delivery($fromId, $toId) {
  * whole-table move (pos_move_sale_delivery()). The emptied sale is then reused for the table's next
  * customer, so, as after a whole-table move (SD-844 K61), it starts again as "taget med" and loses
  * the email and phone, which would otherwise satisfy the contact rule for that customer. A sale that
- * keeps lines keeps its delivery and contact. Without the delivery columns (MySQL) only the contact
- * is cleared. Called inside the split's transaction, after the lines are moved.
+ * keeps lines keeps its delivery and contact. Without the delivery columns (MySQL) the split is
+ * exactly as before. Called inside the split's transaction, after the lines are moved.
  *
  * @param int $fromId The sale the lines were split off.
  * @param int $toId   The table's sale that received them.
@@ -274,7 +274,7 @@ function pos_move_sale_delivery($fromId, $toId) {
 function pos_split_sale_delivery($fromId, $toId) {
 	$fromId = (int) $fromId;
 	$toId = (int) $toId;
-	if ($fromId < 1 || $toId < 1 || $fromId === $toId) {
+	if ($fromId < 1 || $toId < 1 || $fromId === $toId || !pos_delivery_supported()) {
 		return;
 	}
 	if (db_fetch_array(db_select("select id from ordrelinjer where ordre_id = '$fromId' and varenr != 'R' and posnr >= 0", __FILE__ . " linje " . __LINE__))) {
