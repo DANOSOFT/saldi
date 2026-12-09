@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/varesync.php --- ver 5.1.1 --- 2026.12.04 ---
+// --- api/varesync.php --- ver 5.1.1 --- 2026.12.09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,11 +46,14 @@
 // 20261126 CL/SZ MB-109 A qty or kostpris header only has to contain the name in its column, as before, so kostpris_dkk still imports cost prices.
 // 20261126 CL/SZ MB-192 The variant barcode check compares the barcodes as text, so 01234 no longer matches a variant's 1234.
 // 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
+// 20261209 CL/SZ MB-109 A blank line in a shop file keeps its row, so the products still line up with the separate stock file on pos_95, pos_85 and laja_7.
 
 
 /**
  * Splits a shop CSV file into rows of fields: ';' separated, '"' quoted, so a ';' inside quotes
- * stays in its field. A UTF-8 BOM, the CR of CRLF line ends and blank lines are dropped.
+ * stays in its field. A UTF-8 BOM and the CR of CRLF line ends are dropped. Each line keeps its row
+ * number, a blank line as an empty row: pos_95, pos_85 and laja_7 pair a separate stock file with
+ * the products file by row number.
  *
  * @param string|false $content the file as read by file_get_contents()
  * @return array<int, array<int, string>>
@@ -64,6 +67,7 @@ function varesyncCsvRows($content) {
 	foreach (explode("\n", $content) as $line) {
 		$line = rtrim($line, "\r");
 		if (trim($line) === '') {
+			$rows[] = array();
 			continue;
 		}
 		$rows[] = str_getcsv($line, ';', '"', '');
