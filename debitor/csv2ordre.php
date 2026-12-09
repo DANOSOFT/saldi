@@ -31,7 +31,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261209 CL/MMR SST-1118 The order import no longer stops on a debitor group without VAT (VAT rate 0).
 //                 The group and VAT group lookups use the active fiscal year, passed to overfoer_data() by its caller.
-//                 The selected group, project and item number/name are cast or escaped, and the import's if/else bodies have braces.
+//                 Values from the file and the copied customer terms are cast or escaped where they reach SQL (also the line text).
+//                 The import's if/else bodies have braces.
 @session_start();
 $s_id = session_id();
 $css = "../css/standard.css";
@@ -202,11 +203,11 @@ function overfoer_data($filnavn, $regnaar)
 					$pris = trim($pris); #20220713
 					if ($skriv_linje == 1) {
 						if (!in_array($kontonr, $kontonumre)) {
-							db_modify("insert into adresser(kontonr,firmanavn,addr1,addr2,postnr,bynavn,email,tlf,gruppe,art,betalingsbet,betalingsdage) values ('$kontonr','" . db_escape_string($firmanavn) . "','" . db_escape_string($addr1) . "','" . db_escape_string($addr2) . "','" . db_escape_string($postnr) . "','" . db_escape_string($bynavn) . "','" . db_escape_string($email) . "','" . db_escape_string($telefon) . "','" . (int) $gruppe . "','D','$betalingsbet','$betalingsdage')", __FILE__ . " linje " . __LINE__);
+							db_modify("insert into adresser(kontonr,firmanavn,addr1,addr2,postnr,bynavn,email,tlf,gruppe,art,betalingsbet,betalingsdage) values ('" . db_escape_string($kontonr) . "','" . db_escape_string($firmanavn) . "','" . db_escape_string($addr1) . "','" . db_escape_string($addr2) . "','" . db_escape_string($postnr) . "','" . db_escape_string($bynavn) . "','" . db_escape_string($email) . "','" . db_escape_string($telefon) . "','" . (int) $gruppe . "','D','" . db_escape_string($betalingsbet) . "','" . (int) $betalingsdage . "')", __FILE__ . " linje " . __LINE__);
 							$kontonumre[count($kontonumre)] = $kontonr;
 						}
 						if ($pre_kontonr != $kontonr) {
-							$qtxt = "select * from adresser where art='D' and kontonr = '$kontonr'";
+							$qtxt = "select * from adresser where art='D' and kontonr = '" . db_escape_string($kontonr) . "'";
 							$r = db_fetch_array(db_select("$qtxt", __FILE__ . " linje " . __LINE__));
 							$konto_id = $r['id'];
 							if (!$firmanavn) {
@@ -286,12 +287,13 @@ function overfoer_data($filnavn, $regnaar)
 							$qtxt .= "(ordrenr,konto_id,kontonr,firmanavn,addr1,addr2,postnr,bynavn,email,mail_fakt,udskriv_til,art,projekt,momssats,";
 							$qtxt .= "betalingsbet,betalingsdage,status,ordredate,levdate,ean)";
 							$qtxt .= " values ";
-							$qtxt .= "('$ordrenr','$konto_id','$kontonr','" . db_escape_string($firmanavn) . "','" . db_escape_string($addr1) . "',";
+							$qtxt .= "('" . (int) $ordrenr . "','" . (int) $konto_id . "','" . db_escape_string($kontonr) . "','" . db_escape_string($firmanavn) . "','" . db_escape_string($addr1) . "',";
 							$qtxt .= "'" . db_escape_string($addr2) . "','" . db_escape_string($postnr) . "','" . db_escape_string($bynavn) . "',";
-							$qtxt .= "'" . db_escape_string($email) . "','$mail_fakt','$udskriv_til','DO','$projektnr','$momssats','$betalingsbet','$betalingsdage',";
+							$qtxt .= "'" . db_escape_string($email) . "','" . db_escape_string($mail_fakt) . "','" . db_escape_string($udskriv_til) . "','DO','" . (int) $projektnr . "','" . (float) $momssats . "',";
+							$qtxt .= "'" . db_escape_string($betalingsbet) . "','" . (int) $betalingsdage . "',";
 							$qtxt .= "'1','" . usdate($dato) . "','" . usdate($dato) . "','" . db_escape_string($ean) . "')";
 							db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-							$r = db_fetch_array($q = db_select("select max(id) as id from ordrer where kontonr='$kontonr'", __FILE__ . " linje " . __LINE__));
+							$r = db_fetch_array($q = db_select("select max(id) as id from ordrer where kontonr='" . db_escape_string($kontonr) . "'", __FILE__ . " linje " . __LINE__));
 							$ordre_id = $r['id'];
 							if (!in_array($ordre_id, $oid)) {
 								$oid[count($oid)] = $ordre_id;
@@ -307,7 +309,7 @@ function overfoer_data($filnavn, $regnaar)
 						}
 						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						if ($r['id']) {
-							opret_ordrelinje($ordre_id, $r['id'], $r['varenr'], usdecimal($antal), $varenavn, usdecimal($pris), 0, 100, 'DO', '', $posnr, '0', 'on', '', '', '0', '', '', '', '', '');
+							opret_ordrelinje($ordre_id, $r['id'], $r['varenr'], usdecimal($antal), db_escape_string($varenavn), usdecimal($pris), 0, 100, 'DO', '', $posnr, '0', 'on', '', '', '0', '', '', '', '', '');
 						} else {
 							if (!$varenavn) {
 								$varenavn = "ukendt, $antal stk á $pris";
