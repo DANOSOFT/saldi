@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/boxCountMethods/posSaleFiscalYear.php --- ver 5.1.1 --- 2026.12.04 ---
+// --- debitor/pos_ordre_includes/boxCountMethods/posSaleFiscalYear.php --- ver 5.1.1 --- 2026.12.09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,7 @@
 //                 posCarryOpeningBalances() also asks the clerk to approve again when a row of the active year that the carry writes was changed by another session after the close's snapshot, or in a deadlock, which was the database error box and its mail.
 // 20261204 CL/LH Merge of master into #1199: posCarryOpeningBalances() calls the merged carry (master's SST-1005 engine) and reads its stop through openingCarryStopReason().
 //                A carry that another session's write of a following year leaves for later asks the clerk to approve the count again, as a conflict does.
+// 20261209 CL/MMR SST-1116: posCloseCarries() takes the active year's start and looks only at sales dated from it, the dates posbogfor() posts again, so an old unposted sale takes no carry lock.
 
 /**
  * The fiscal years (grupper art 'RA') by number.
@@ -267,11 +268,15 @@ function posCarryOpeningBalances($fromYear, $activeYear, $fiscalYears) {
  *
  * @param int|string $kasse The till being closed.
  * @param mixed $visSaet posbogfor()'s $vis_saet: the close also posts the till's sales of art D... (sets).
+ * @param string $regnstart Start of the active fiscal year: posbogfor() posts no sale dated before it (SST-1116), so such a sale is no carry.
  * @return bool
  */
-function posCloseCarries($kasse, $visSaet) {
+function posCloseCarries($kasse, $visSaet, $regnstart = '') {
 	global $regnaar;
 	$qtxt = "select distinct fakturadate from ordrer where felt_5 = '" . (int) $kasse . "' and status = '3' and ";
+	if ($regnstart !== '') {
+		$qtxt.= "fakturadate >= '" . db_escape_string($regnstart) . "' and ";
+	}
 	$qtxt.= $visSaet ? "(art = 'PO' or art like 'D%')" : "art = 'PO'";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
