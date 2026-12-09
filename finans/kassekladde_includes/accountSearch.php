@@ -60,7 +60,11 @@ $fetchLimit = $limit + 1;
 // is still served: with no term there is no ILIKE at all, only a filtered first page,
 // requested once per focus rather than once per keystroke.
 $minSearchLength = 3;
-$minPrefixLength = 2;
+// SD-890 (Codex round 5) The prefix search is PostgreSQL only: its ILIKE and the bare OFFSET 0
+// fence in accountSearchPrefixPage() are not valid MySQL. On MySQL a term below three characters
+// stays refused before any query, as before SD-890, and the popup says to type three.
+// $db_type comes from includes/connect.php.
+$minPrefixLength = ($db_type === 'mysql' || $db_type === 'mysqli') ? $minSearchLength : 2;
 // exact=1 is deliberately NOT exempted. Only the finance branch below honours it, with an
 // equality test on kontoplan.kontonr; the debitor and kreditor branches ignore it and run
 // their ILIKE either way, so exempting them let a one-character
@@ -92,7 +96,8 @@ if ($searchTooShort || $searchHasNoTrigram) {
             'hasMore' => false,
             // So a caller can tell this apart from "no matches" and say why.
             'minLength' => $minSearchLength,
-            // SD-890 Why, for the popup: no letter or digit to search for at all, or one character only.
+            // SD-890 Why, for the popup: no letter or digit to search for at all, or shorter than minPrefixLength
+            // (one character on PostgreSQL, below three on MySQL, where the prefix search is not available).
             'minPrefixLength' => $minPrefixLength,
             'refused' => $searchHasNoTrigram ? 'no_letter_or_digit' : 'too_short',
         ),

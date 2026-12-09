@@ -23,6 +23,7 @@ use PHPUnit\Framework\TestCase;
 // 20261203 CL/MMR SD-890 A two-character debitor/kreditor term is no longer refused: it is a prefix search ('ew%'), which the trigram indexes serve.
 //                 One character, and a term without a letter or digit at any length, are still refused, and the answer says why (refused).
 //                 Pins the prefix decision, the reasons, the fence around the prefix page query and that accountAutocomplete.js sends short terms and shows why.
+// 20261209 CL/MMR SD-890 (Codex round 5) The prefix search is PostgreSQL only; on MySQL two characters stay refused before any query, minimum 3.
 final class AccountSearchShortTermGateTest extends TestCase
 {
     private const ENDPOINT = __DIR__ . '/../../../finans/kassekladde_includes/accountSearch.php';
@@ -43,11 +44,12 @@ final class AccountSearchShortTermGateTest extends TestCase
      * @param string $search The search term as it arrives from the request.
      * @param string $type   finance, debitor or kreditor.
      * @param int    $exact  The exact=1 flag.
+     * @param string $dbType The installation's $db_type (includes/connect.php): postgresql, mysql or mysqli.
      * @return array{refused: bool, reason: string|null, prefix: bool} Whether the endpoint refuses the term
      *         without querying and the reason its answer gives, and whether it matches the term against the
      *         start of kontonr and firmanavn only (SD-890).
      */
-    private function gate(string $search, string $type, int $exact = 0): array
+    private function gate(string $search, string $type, int $exact = 0, string $dbType = 'postgresql'): array
     {
         $src = file_get_contents(self::ENDPOINT);
         self::assertNotFalse($src, 'could not read accountSearch.php');
@@ -70,7 +72,7 @@ final class AccountSearchShortTermGateTest extends TestCase
         $reasonExpression = substr($src, $at + 13, strpos($src, ",\n", $at) - $at - 13);
 
         $minSearchLength = $this->endpointMinimum();
-        $minPrefixLength = $this->endpointPrefixMinimum();
+        $minPrefixLength = $this->endpointPrefixMinimum($dbType);
         eval($block);
 
         // The endpoint refuses when either condition holds - this mirrors its own branch.
@@ -102,13 +104,25 @@ final class AccountSearchShortTermGateTest extends TestCase
         return (int)substr($src, $at + 19, 2);
     }
 
-    /** The shortest debitor/kreditor term the endpoint searches at all (SD-890), read from its source. */
-    private function endpointPrefixMinimum(): int
+    /**
+     * The shortest debitor/kreditor term the endpoint searches at all (SD-890). Its assignment is lifted
+     * from the source and evaluated for the given database type, since the prefix search is PostgreSQL only.
+     *
+     * @param string $dbType The installation's $db_type (includes/connect.php): postgresql, mysql or mysqli.
+     * @return int The minimum length.
+     */
+    private function endpointPrefixMinimum(string $dbType = 'postgresql'): int
     {
         $src = file_get_contents(self::ENDPOINT);
         $at = strpos($src, '$minPrefixLength = ');
         self::assertNotFalse($at, 'the prefix minimum is gone from accountSearch.php');
-        return (int)substr($src, $at + 19, 2);
+        $statement = substr($src, $at, strpos($src, ';', $at) - $at + 1);
+        $db_type = $dbType;
+        $minSearchLength = $this->endpointMinimum();
+        $minPrefixLength = null;
+        eval($statement);
+        self::assertIsInt($minPrefixLength, 'the prefix minimum is not a number');
+        return $minPrefixLength;
     }
 
     /** Three characters, matching what a trigram index can serve. */
@@ -124,6 +138,32 @@ final class AccountSearchShortTermGateTest extends TestCase
     public function testEndpointPrefixMinimumIsTwo(): void
     {
         self::assertSame(2, $this->endpointPrefixMinimum());
+    }
+
+    /**
+     * SD-890 (Codex round 5) The prefix search is PostgreSQL only: its ILIKE and the bare OFFSET 0 fence are
+     * not valid MySQL. On MySQL a two-character debitor/kreditor term stays refused before any query, as
+     * before SD-890, and the answer's minimum (minPrefixLength) is three, so the popup asks for three.
+     */
+    public function testOnMysqlTwoCharactersAreStillRefusedBeforeAnyQuery(): void
+    {
+        foreach (array('mysql', 'mysqli') as $dbType) {
+            self::assertSame(3, $this->endpointPrefixMinimum($dbType), "prefix minimum on $dbType");
+            foreach (array('debitor', 'kreditor') as $type) {
+                foreach (array('xe', 'ew', '69', 'x') as $term) {
+                    $gate = $this->gate($term, $type, 0, $dbType);
+                    self::assertTrue($gate['refused'], "'$term' ($type) on $dbType reaches the query");
+                    self::assertSame('too_short', $gate['reason'], "'$term' ($type) on $dbType");
+                    self::assertFalse($gate['prefix'], "'$term' ($type) on $dbType is a prefix search");
+                }
+                $gate = $this->gate('xe m', $type, 0, $dbType);
+                self::assertFalse($gate['refused'], "'xe m' ($type) on $dbType is refused");
+                self::assertFalse($gate['prefix'], "'xe m' ($type) on $dbType is a prefix search");
+            }
+        }
+        $gate = $this->gate('xe', 'kreditor');
+        self::assertFalse($gate['refused'], "'xe' (kreditor) on postgresql is refused");
+        self::assertTrue($gate['prefix'], "'xe' (kreditor) on postgresql is not a prefix search");
     }
 
     /**
