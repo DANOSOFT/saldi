@@ -54,6 +54,8 @@
 // 20261209 CL/SZ MB-109 A blank line in a shop file keeps its row, so the products still line up with the separate stock file on pos_95, pos_85 and laja_7.
 // 20261209 CL/SZ MB-110 A blank line is not reported as a skipped row.
 // 20261209 CL/SZ MB-110 The new-item stock match compares item numbers as text, so a skipped 00123 row's qty no longer goes to item 123. A shop id linked to an item without an item number counts as taken.
+// 20261209 CL/SZ MB-110 Review: a new item's group must be a whole number (varesyncNewItemGroupProblem()), as varer.gruppe is an integer column; 1.5 or 1e2 passed is_numeric() and stopped the run at the insert.
+//                Opdater fra shop doesn't write the group, so it still accepts any number there.
 
 
 /**
@@ -119,6 +121,23 @@ function varesyncRowProblem($price, $group, $cost) {
 	}
 	if (!is_numeric($cost)) {
 		return findtekst('webshop.sync.bad_cost|kostprisen er ikke et tal', $sprog_id);
+	}
+	return '';
+}
+
+/**
+ * Why the group of a new item can't be stored, or '' when it can.
+ * varer.gruppe is an integer column, so 1.5 or 1e2 (numbers to is_numeric()) would fail the insert and stop the run.
+ * Opdater fra shop doesn't write the group, so it is only checked for a new item.
+ *
+ * @param string $group gruppe, already a number to varesyncRowProblem()
+ * @return string the reason, for the 'CSV-række … sprunget over' message
+ */
+function varesyncNewItemGroupProblem($group) {
+	global $sprog_id;
+	$group = trim((string)$group);
+	if (!ctype_digit($group) || (float)$group > 2147483647) {
+		return findtekst('webshop.sync.group_not_whole|varegruppen er ikke et helt tal', $sprog_id);
 	}
 	return '';
 }
@@ -335,6 +354,9 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 			$rowProblem = varesyncRowProblem($salgspris[$y],$gruppe[$y],$kostpris[$y]);
 			if (!$rowProblem && $valg=='1') {
 				$rowProblem = varesyncShopIdProblem($shop_id[$y]); # in Opdater the shop id is only checked where it is linked
+			}
+			if (!$rowProblem && $valg=='1') {
+				$rowProblem = varesyncNewItemGroupProblem($gruppe[$y]);
 			}
 			if ($valg=='1' && isset($fileRowOfItem[$varenr[$y]])) {
 				if (!$rowProblem) {

@@ -45,6 +45,8 @@
 //   ignores it, an unlinked item gets a message and no link.
 // - A shop id guessed from a numeric item number is dropped when it is not valid or belongs to another
 //   product; the item itself is still created, without a link. A shop id of only spaces counts as none.
+// - In Hent fra shop a group that is not a whole number (1.5, 1e2) is skipped with a message; a group with spaces around it is imported.
+//   Opdater fra shop doesn't write the group, so its price update still runs for such a row.
 //
 // Requires the docker-compose stack - skips cleanly otherwise.
 //
@@ -62,6 +64,7 @@
 // 20261209 CL/SZ MB-109 Review: a blank line keeps its row, so the rows line up with a separate stock file.
 // 20261209 CL/SZ MB-110 A blank line is not reported as a skipped row.
 // 20261209 CL/SZ MB-110 Review: a skipped 00123 row's qty is not used for item 123; a shop id owned by an item without an item number is taken.
+// 20261209 CL/SZ MB-110 Review: a group that is not a whole number skips only that row.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -611,6 +614,35 @@ final class VaresyncTest extends CharacterizationTestCase
 		$this->assertNull(self::one('SELECT id FROM varer WHERE varenr = $1', ['MB110C2']), 'the bad row is not imported');
 		$this->assertSame([], $this->linksOf(1202));
 		$this->assertStringContainsString('CSV-række 3, varenr MB110C2: kostprisen er ikke et tal. Rækken er sprunget over.', $printed);
+	}
+
+	public function test_a_group_that_is_not_a_whole_number_skips_only_that_row(): void
+	{
+		$g = self::$group;
+		$printed = $this->sync(self::PRODUCT_HEADER, [
+			"1951;MB110G1;;100;Decimal group;1.5;;",
+			"1952;MB110G2;;100;Exponent group;1e2;;",
+			"1953;MB110G3;;100;Spaced group; $g ;;",
+			"1954;MB110G4;;100;After;$g;;",
+		], []);
+
+		$this->assertNull(self::one('SELECT id FROM varer WHERE varenr = $1', ['MB110G1']));
+		$this->assertNull(self::one('SELECT id FROM varer WHERE varenr = $1', ['MB110G2']));
+		$this->itemId('MB110G3');
+		$this->itemId('MB110G4');
+		$this->assertStringContainsString('CSV-række 2, varenr MB110G1: varegruppen er ikke et helt tal. Rækken er sprunget over.', $printed);
+		$this->assertStringContainsString('CSV-række 3, varenr MB110G2: varegruppen er ikke et helt tal. Rækken er sprunget over.', $printed);
+	}
+
+	public function test_opdater_still_updates_the_price_when_the_group_is_not_a_whole_number(): void
+	{
+		$g = self::$group;
+		$this->sync(self::PRODUCT_HEADER, ["1961;MB110GOP;;100;Opdater group;$g;;"], []);
+		$printed = $this->sync(self::PRODUCT_HEADER, ["1961;MB110GOP;;175;Opdater group;1.5;;"], [], "\n", '2');
+
+		$r = self::one('SELECT salgspris FROM varer WHERE varenr = $1', ['MB110GOP']);
+		$this->assertSame(175.0, (float)$r['salgspris'], 'Opdater fra shop does not write the group, so the price is still updated');
+		$this->assertStringNotContainsString('varegruppen er ikke et helt tal', $printed);
 	}
 
 	public function test_a_bad_shop_id_or_price_skips_only_that_row(): void
