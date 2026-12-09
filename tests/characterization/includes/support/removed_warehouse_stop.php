@@ -7,6 +7,8 @@
 // 20261130 CL/MMR SD-827 The order id check now has two warehouses, so it reaches the order query (review by Saul).
 //                 The page runs twice in child processes, in a UTF-8 and a LATIN9 regnskab, and the message is decoded and compared in full.
 //                 The text double reads importfiler/tekster_keyed.tsv for a key and returns it in the database encoding, as findtekst() does.
+// 20261208 CL/SZ SD-904 A credit line that moves no stock (no restock or dekort) is not stopped.
+//                The database double answers order_line_is_stock_neutral()'s two queries (SD-833), and a line the fixture does not mark has no credit fields.
 
 namespace {
 	$root = dirname(__DIR__, 4);
@@ -35,6 +37,15 @@ namespace {
 			}
 		} elseif (preg_match("/from batch_salg where linje_id = '(\d+)'/", $qtxt, $m)) {
 			$rows[] = array('antal' => $f['delivered'][$m[1]] ?? null);
+		} elseif (strpos($qtxt, 'from information_schema.columns') !== false) {
+			$rows[] = array('n' => '2'); // the Shopify schema's retur_lager and kredit_art (SD-833)
+		} elseif (preg_match("/^select samlevare, saet, retur_lager, kredit_art from ordrelinjer where id = '(\d+)'$/", $qtxt, $m)) {
+			foreach ($f['lines'] as $line) {
+				if ((string)$line['id'] === $m[1]) {
+					$rows[] = array('samlevare' => $line['samlevare'], 'saet' => $line['saet'],
+						'retur_lager' => $line['retur_lager'] ?? '', 'kredit_art' => $line['kredit_art'] ?? '');
+				}
+			}
 		} elseif (preg_match("/saet = '(\d+)' and samlevare = 'on'/", $qtxt, $m)) {
 			if (isset($f['sets'][$m[1]])) {
 				$rows[] = array('varenr' => $f['sets'][$m[1]]);
@@ -98,6 +109,29 @@ namespace {
 		check('With hurtigfakturering only what is left to deliver counts',
 			order_lines_on_removed_warehouse(41, 'on', 10),
 			array(array('varenr' => 'HALF', 'lager' => 10)));
+
+		// SD-904: a credit line that moves no stock (SD-833: no restock, or a dekort) puts nothing back on the
+		// removed warehouse, so it is not stopped. A restocking credit line still is, and so is a sale, which
+		// order_line_is_stock_neutral() never calls neutral on its retur_lager alone.
+		$fixture['lines'] = array(
+			line(21, 1, 'NO-RESTOCK', -1, -1, 10, '20') + array('retur_lager' => 'of'),
+			line(22, 2, 'DEKORT', -1, -1, 10, '20') + array('kredit_art' => 'dekort'),
+			line(23, 3, 'RESTOCK', -1, -1, 10, '20'),
+			line(24, 4, 'SALE', 1, 1, 10, '20') + array('retur_lager' => 'of'),
+			line(25, 5, 'SET-2', -1, -1, 10, '20', 2, 'on'),      // a set's own line: its parts carry the stock
+			line(26, 100, 'PART-C', -1, -1, 4, '20', 2, ''),       // its part, on an existing warehouse
+		);
+		$fixture['delivered'] = array();
+		check('A credit line that moves no stock and a set\'s own line are not stopped; a restocking credit line and a sale are',
+			order_lines_on_removed_warehouse(41, '', 10),
+			array(array('varenr' => 'RESTOCK', 'lager' => 10), array('varenr' => 'SALE', 'lager' => 10)));
+		// With hurtigfakturering the quantity is antal minus what is delivered (batch_salg), the other way levering()
+		// gets the sign it passes to order_line_is_stock_neutral(); NO-RESTOCK is half delivered, so -1 is left.
+		$fixture['lines'][0]['antal'] = -2;
+		$fixture['delivered'] = array('21' => '-1');
+		check('With hurtigfakturering a credit line that moves no stock is not stopped either',
+			order_lines_on_removed_warehouse(41, 'on', 10),
+			array(array('varenr' => 'RESTOCK', 'lager' => 10), array('varenr' => 'SALE', 'lager' => 10)));
 
 		$fixture['warehouses'] = array(1);
 		$fixture['lines'] = $lines;
