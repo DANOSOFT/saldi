@@ -260,6 +260,25 @@ final class VaresyncTest extends CharacterizationTestCase
 		$this->assertSame((string)$types[0]['id'], (string)$variants[0]['variant_type'], "it stores the Women's type");
 	}
 
+	public function test_a_windows_1252_label_is_not_added_again_on_the_next_sync(): void
+	{
+		$g = self::$group;
+		$product = ["506;MB145ISO;;100;Iso item;$g;;"];
+		$variant = ["MB145ISO;506;9506;MB145ISORED;R\xF8d;Size;Red size"]; // an ISO-8859 shop sends ø as one byte
+		$this->sync(self::PRODUCT_HEADER, $product, $variant);
+		$this->sync(self::PRODUCT_HEADER, $product, $variant);
+
+		$types = self::rows(
+			"SELECT id FROM variant_typer WHERE beskrivelse = 'Rød' AND variant_id = $1",
+			[self::$sizeId]
+		);
+		$this->assertCount(1, $types, 'the second sync finds the stored Size/Rød row instead of adding another');
+
+		$variants = $this->variantsOf($this->itemId('MB145ISO'));
+		$this->assertCount(1, $variants, 'the variant is saved once');
+		$this->assertSame((string)$types[0]['id'], (string)$variants[0]['variant_type'], 'it uses the Rød type');
+	}
+
 	public function test_a_new_shop_variant_id_moves_the_existing_link(): void
 	{
 		$g = self::$group;
