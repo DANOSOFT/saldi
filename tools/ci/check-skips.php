@@ -11,6 +11,7 @@
 //
 // 20261119 CL/MMR SST-1017 Allow the Kassespor MySQL/MariaDB test to skip in CI, which has no MySQL server.
 // 20261124 CL/SZ MB-142 Allow the four DbReadFirstLineTest permission tests to skip in CI, where root reads and writes any file.
+// 20261207 CL/LH Allow DbEscapeStringMysqlTest to skip: since master's Dockerfile installs mysqli (#1054) it no longer stands in for mysqli_real_escape_string() and needs a MySQL/MariaDB server, which CI has none of (review #1199, ZaynSaul).
 //
 // Entries are Class::method for one test, or Class for a class skipped as a whole.
 $allowed = [
@@ -25,6 +26,8 @@ $allowed = [
 	'DbReadFirstLineTest::testUnreadableFileGivesTheCallersDefault',
 	'DbReadFirstLineTest::testMailStampUnreadableCountsAsMailedNow',
 	'DbReadFirstLineTest::testMailStampReadOnlyCountsAsMailedNow',
+	// Same reason, since mysqli is in the image (#1054): the test runs where SALDI_CHAR_MYSQL_HOST, _USER and _PASS name a server.
+	'DbEscapeStringMysqlTest::test_escapes_on_the_mysqli_connection_db_connect_opened',
 ];
 
 $file = $argv[1] ?? '';
