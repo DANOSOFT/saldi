@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/csv2ordre.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- debitor/csv2ordre.php --- ver 5.1.1 --- 2026-12-09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,8 @@
 // 20251219 LOE Added new top header design
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261209 CL/MMR SST-1118 The order import no longer stops on a debitor group without VAT: group and VAT group are read as
+//                 numbers for the active fiscal year, and no VAT group gives VAT rate 0.
 @session_start();
 $s_id = session_id();
 $css = "../css/standard.css";
@@ -151,6 +153,7 @@ function overfoer_data($filnavn)
 {
 	global $charset;
 	global $gruppe;
+	global $regnaar;
 
 
 	$betalingsbet = 'Netto';
@@ -252,12 +255,19 @@ function overfoer_data($filnavn)
 								$r = db_fetch_array(db_select("$qtxt", __FILE__ . " linje " . __LINE__));
 								$projektnr = $r['kodenr'];
 							}
-							$qtxt = "select box1 from grupper where art='DG' and kodenr = '$gruppe'";
-							$r = db_fetch_array(db_select("$qtxt", __FILE__ . " linje " . __LINE__));
-							$momsgruppe = str_replace('S', '', $r['box1']);
-							$qtxt = "select box2 from grupper where art='SM' and kodenr = '$momsgruppe'";
-							$r = db_fetch_array(db_select("$qtxt", __FILE__ . " linje " . __LINE__));
-							$momssats = $r['box2'] * 1;
+							// 20261209 SST-1118 Group and VAT group are read as numbers for the active fiscal year; no VAT group gives VAT rate 0.
+							$momsgruppe = 0;
+							$qtxt = "select box1 from grupper where art='DG' and kodenr = '" . (int) $gruppe . "' and fiscal_year = '" . (int) $regnaar . "'";
+							if ($r = db_fetch_array(db_select("$qtxt", __FILE__ . " linje " . __LINE__))) {
+								$momsgruppe = (int) str_replace('S', '', (string) $r['box1']);
+							}
+							$momssats = 0;
+							if ($momsgruppe) {
+								$qtxt = "select box2 from grupper where art='SM' and kodenr = '$momsgruppe' and fiscal_year = '" . (int) $regnaar . "'";
+								if ($r = db_fetch_array(db_select("$qtxt", __FILE__ . " linje " . __LINE__))) {
+									$momssats = (float) $r['box2'];
+								}
+							}
 
 							$qtxt = "insert into ordrer ";
 							$qtxt .= "(ordrenr,konto_id,kontonr,firmanavn,addr1,addr2,postnr,bynavn,email,mail_fakt,udskriv_til,art,projekt,momssats,";
