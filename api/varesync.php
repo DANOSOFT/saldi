@@ -56,6 +56,7 @@
 // 20261209 CL/SZ MB-110 The new-item stock match compares item numbers as text, so a skipped 00123 row's qty no longer goes to item 123. A shop id linked to an item without an item number counts as taken.
 // 20261209 CL/SZ MB-110 Review: a new item's group must be a whole number (varesyncNewItemGroupProblem()), as varer.gruppe is an integer column; 1.5 or 1e2 passed is_numeric() and stopped the run at the insert.
 //                Opdater fra shop doesn't write the group, so it still accepts any number there.
+// 20261209 CL/SZ MB-110 varesyncHtml() shows the product loop's UTF-8 item numbers in LATIN9 on a LATIN9 page (Greptile); an item number read from the database is not converted.
 // 20261209 CL/SZ MB-109 Review: a doubled quote at the end of a field is kept ("Str. ""XL""" is Str. "XL"), as the fields are no longer trimmed of '"' after str_getcsv().
 //                A line that isn't well-formed CSV (an undoubled quote) is split on ';' as before, so it still imports. The separate stock file loses its quotes where it is read.
 
@@ -162,14 +163,22 @@ function varesyncNewItemGroupProblem($group) {
 
 /**
  * Text for the sync's HTML messages, escaped in the page's own charset.
+ * On a LATIN9 page, text the caller marks as UTF-8 (the product loop converts the shop's text to UTF-8) is shown in
+ * LATIN9. Text from the database is already in the page's encoding and is not converted.
  * Without it PHP assumes UTF-8, so on a LATIN9 install an æ, ø or å became a replacement character.
  *
  * @param string|null $text An item number or a value from the shop file.
+ * @param bool $utf8Text true for text the product loop has converted to UTF-8
  * @return string
  */
-function varesyncHtml($text) {
+function varesyncHtml($text, $utf8Text = false) {
 	$charset = $GLOBALS['charset'] ?? '';
-	return htmlspecialchars((string)$text, ENT_QUOTES | ENT_SUBSTITUTE, $charset ? $charset : 'UTF-8');
+	$text = (string)$text;
+	# the product loop turns the shop's text into UTF-8; a LATIN9 page shows it in LATIN9, as db_escape_string() stores it
+	if ($utf8Text && $charset && strtoupper($charset) != 'UTF-8' && mb_check_encoding($text, 'UTF-8')) {
+		$text = mb_convert_encoding($text, 'Windows-1252', 'UTF-8');
+	}
+	return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, $charset ? $charset : 'UTF-8');
 }
 
 /**
@@ -385,7 +394,7 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 				}
 			}
 			if ($rowProblem) {
-				$showtxt.=sprintf(findtekst('webshop.sync.row_skipped|CSV-række %s, varenr %s: %s. Rækken er sprunget over.', $sprog_id), $y+1, varesyncHtml($varenr[$y]), $rowProblem)."<br>";
+				$showtxt.=sprintf(findtekst('webshop.sync.row_skipped|CSV-række %s, varenr %s: %s. Rækken er sprunget over.', $sprog_id), $y+1, varesyncHtml($varenr[$y], true), $rowProblem)."<br>";
 			}
 		}
 		if ($rowProblem) {
@@ -480,7 +489,7 @@ file_put_contents("../temp/$db/varesync.log","$qtxt\n",FILE_APPEND);
 								}
 							}
 							if ($linkProblem) {
-								$showtxt.=sprintf(findtekst("webshop.sync.link_skipped|CSV-række %s, varenr %s: %s. Shop-id'et er ikke knyttet til varen.", $sprog_id), $y+1, varesyncHtml($itemNo[$y]), $linkProblem)."<br>";
+								$showtxt.=sprintf(findtekst("webshop.sync.link_skipped|CSV-række %s, varenr %s: %s. Shop-id'et er ikke knyttet til varen.", $sprog_id), $y+1, varesyncHtml($itemNo[$y], true), $linkProblem)."<br>";
 							} else {
 								$qtxt = "insert into shop_varer (saldi_id,saldi_variant,shop_id,shop_variant) ";
 								$qtxt.= "values ('" . (int)$sProductId[$i] . "','0','" . (int)$shop_id[$y] . "','0')";
