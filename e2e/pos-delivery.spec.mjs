@@ -165,6 +165,16 @@ test("after a failed save the clicks go straight through without posting again",
   expect(await clicks(page)).toEqual(["product after 1 answers", "product after 1 answers"]);
   expect(await requests(page)).toHaveLength(1);
   expect(await page.evaluate(() => window.alerts)).toEqual(["NOT SAVED"]);
+  // Leaving the page does not post the failed state again, but still sends a change made since.
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  expect(await requests(page)).toHaveLength(1);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await page.evaluate(() => { document.querySelector('[name="leveringsvalg_id"]').value = "3"; });
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  expect(await requests(page)).toEqual([
+    { id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" },
+    { id: "42", leveringsvalg_id: "3", oensket_levdato: "2099-01-01" },
+  ]);
 });
 
 test("a held click on an element without click() still reaches its button", async ({ page }) => {

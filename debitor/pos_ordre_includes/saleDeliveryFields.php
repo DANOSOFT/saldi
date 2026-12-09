@@ -382,7 +382,7 @@ function pos_render_sale_delivery_fields($orderId, $status, $sprog_id) {
  * date cleared segment by segment, which fires no change event), and is held until the queued saves
  * have answered, at most 3 seconds, so the next page reads the saved delivery. A request is sent with
  * keepalive, and a page left another way still sends its last state on pagehide. After a failed
- * save a click no longer tries again; the next change or the sale form does.
+ * save neither a click nor pagehide sends that state again; the next change or the sale form does.
  *
  * An incomplete native date is never sent: the sale keeps its last complete or cleared date. A
  * refusal shows its own text; a save that fails otherwise (a refused token, an expired session, no
@@ -416,7 +416,6 @@ function pos_sale_delivery_script($orderId) {
   }
   function fejl(noegle, tekst) {
     if (iKoe === noegle) { iKoe = null; }
-    if (sendt === noegle) { sendt = null; }
     if (!borte && !advaret && tekst) { advaret = true; alert(tekst); }
   }
   function gem(direkte) {
