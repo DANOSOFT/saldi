@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 
-// 20261209 CL/SS Created (SST-807). GreenKM's new commission items (kbgks<kontonr>) were closed soon after they were set up.
+// 20261209 CL/SS Created (SST-807). New commission items (kbgks<kontonr>) were closed soon after they were set up.
 //                An item stored with lukket='' opened with Udgået ticked, as '' == 0 is false on PHP 8, and saving the card wrote lukket='1'.
 //                notesEtc.php runs here as varekort.php runs it, in the caller's scope, against the fake database of ProductCardIncludesWarningsTest.
 #[RunTestsInSeparateProcesses]
