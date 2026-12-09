@@ -43,12 +43,20 @@
 // 20261125 CL/SZ MB-145 A variant label that exists under another category is created under its own category, so the variant no longer gets variant_type 0. The last stock message names the item instead of a variant-file value. Variant labels are escaped in these queries.
 // 20261125 CL/SZ MB-192 Every variant barcode is read for the product barcode check, not only the last one, and each clash message ends its line. The barcode messages are shown when the run stops at a missing variant file.
 // 20261125 CL/SZ MB-109 The shop files are read as CSV, so a ';' inside quotes stays in its field. The qty and kostpris columns are found by header name in their usual positions, also in LF files and after a BOM. A new item whose item number has an apostrophe gets its stock.
+// 20261125 CL/SZ MB-110 A bad row in the shop product file (price, group or cost not a number, an invalid shop id, an item number twice, a shop id that belongs to another product) is skipped with a message naming the CSV row and item number, instead of stopping the run halfway or creating a second product. A shop id is no longer linked to a second product.
+// 20261125 CL/SZ MB-110 Review: Opdater fra shop checks the shop id only where it links it, so a bad shop id no longer stops a price update. A shop id guessed from the item number or EAN barcode is dropped when it can't be used, and the item is still created.
+// 20261126 CL/SZ MB-110 The sync messages escape item numbers in the page's charset (varesyncHtml()), so æøå show on a LATIN9 install. 'Opdater fra shop' also drops a guessed shop id another product owns, so it no longer reports a link for an id the shop never sent.
 // 20261126 CL/SZ MB-109 A qty or kostpris header only has to contain the name in its column, as before, so kostpris_dkk still imports cost prices.
 // 20261126 CL/SZ MB-192 The variant barcode check compares the barcodes as text, so 01234 no longer matches a variant's 1234.
 // 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
 // 20261209 CL/SZ MB-145 A variant label is converted to the connection encoding when the line is read, so the existing-label check matches what was stored.
 //                It no longer adds the label again on every sync when the shop's encoding differs from the database's.
 // 20261209 CL/SZ MB-109 A blank line in a shop file keeps its row, so the products still line up with the separate stock file on pos_95, pos_85 and laja_7.
+// 20261209 CL/SZ MB-110 A blank line is not reported as a skipped row.
+// 20261209 CL/SZ MB-110 The new-item stock match compares item numbers as text, so a skipped 00123 row's qty no longer goes to item 123. A shop id linked to an item without an item number counts as taken.
+// 20261209 CL/SZ MB-110 Review: a new item's group must be a whole number (varesyncNewItemGroupProblem()), as varer.gruppe is an integer column; 1.5 or 1e2 passed is_numeric() and stopped the run at the insert.
+//                Opdater fra shop doesn't write the group, so it still accepts any number there.
+// 20261209 CL/SZ MB-110 varesyncHtml() shows the product loop's UTF-8 item numbers in LATIN9 on a LATIN9 page (Greptile); an item number read from the database is not converted.
 // 20261209 CL/SZ MB-109 Review: a doubled quote at the end of a field is kept ("Str. ""XL""" is Str. "XL"), as the fields are no longer trimmed of '"' after str_getcsv().
 //                A line that isn't well-formed CSV (an undoubled quote) is split on ';' as before, so it still imports. The separate stock file loses its quotes where it is read.
 
@@ -113,11 +121,108 @@ function varesyncHeaderAt($rows, $position, $name) {
 	return (strpos(strtolower(trim($rows[0][$position], "\" \t")), $name) !== false) ? 1 : 0;
 }
 
+/**
+ * Why a product row from the shop file can't be used, or '' when it can.
+ * Prices, groups and costs must be numbers (a Danish '12,34' is not).
+ *
+ * @param string $price salgspris
+ * @param string $group gruppe
+ * @param string|int $cost kostpris, 0 when the file has no kostpris column
+ * @return string the reason, for the 'CSV-række … sprunget over' message
+ */
+function varesyncRowProblem($price, $group, $cost) {
+	global $sprog_id;
+	if (!is_numeric($price)) {
+		return findtekst('webshop.sync.bad_price|salgsprisen er ikke et tal', $sprog_id);
+	}
+	if (!is_numeric($group)) {
+		return findtekst('webshop.sync.bad_group|varegruppen er ikke et tal', $sprog_id);
+	}
+	if (!is_numeric($cost)) {
+		return findtekst('webshop.sync.bad_cost|kostprisen er ikke et tal', $sprog_id);
+	}
+	return '';
+}
+
+/**
+ * Why the group of a new item can't be stored, or '' when it can.
+ * varer.gruppe is an integer column, so 1.5 or 1e2 (numbers to is_numeric()) would fail the insert and stop the run.
+ * Opdater fra shop doesn't write the group, so it is only checked for a new item.
+ *
+ * @param string $group gruppe, already a number to varesyncRowProblem()
+ * @return string the reason, for the 'CSV-række … sprunget over' message
+ */
+function varesyncNewItemGroupProblem($group) {
+	global $sprog_id;
+	$group = trim((string)$group);
+	if (!ctype_digit($group) || (float)$group > 2147483647) {
+		return findtekst('webshop.sync.group_not_whole|varegruppen er ikke et helt tal', $sprog_id);
+	}
+	return '';
+}
+
+/**
+ * Text for the sync's HTML messages, escaped in the page's own charset.
+ * On a LATIN9 page, text the caller marks as UTF-8 (the product loop converts the shop's text to UTF-8) is shown in
+ * LATIN9. Text from the database is already in the page's encoding and is not converted.
+ * Without it PHP assumes UTF-8, so on a LATIN9 install an æ, ø or å became a replacement character.
+ *
+ * @param string|null $text An item number or a value from the shop file.
+ * @param bool $utf8Text true for text the product loop has converted to UTF-8
+ * @return string
+ */
+function varesyncHtml($text, $utf8Text = false) {
+	$charset = $GLOBALS['charset'] ?? '';
+	$text = (string)$text;
+	# the product loop turns the shop's text into UTF-8; a LATIN9 page shows it in LATIN9, as db_escape_string() stores it
+	if ($utf8Text && $charset && strtoupper($charset) != 'UTF-8' && mb_check_encoding($text, 'UTF-8')) {
+		$text = mb_convert_encoding($text, 'Windows-1252', 'UTF-8');
+	}
+	return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, $charset ? $charset : 'UTF-8');
+}
+
+/**
+ * Why a shop id can't be stored in shop_varer.shop_id (an integer column), or '' when it can or is empty.
+ *
+ * @param string|int $shopId 0 or '' when the row has none
+ * @return string the reason, for the messages
+ */
+function varesyncShopIdProblem($shopId) {
+	global $sprog_id;
+	$shopId = (string)$shopId;
+	if ($shopId !== '' && $shopId !== '0' && (!ctype_digit($shopId) || (float)$shopId > 2147483647)) {
+		return sprintf(findtekst('webshop.sync.bad_shop_id|shop-id %s er ikke et gyldigt id', $sprog_id), varesyncHtml($shopId));
+	}
+	return '';
+}
+
+/**
+ * The item number of the product a shop id is already linked to, or null when it is free.
+ * The item number can be '', so only null means free. A link to a product that no longer
+ * exists counts as free, as before.
+ *
+ * @param string|int $shopId
+ * @param list<string|int> $svShopId shop_varer.shop_id per link
+ * @param list<string|int> $svSaldiId shop_varer.saldi_id per link, same index
+ * @return string|null
+ */
+function varesyncShopIdOwner($shopId, $svShopId, $svSaldiId) {
+	for ($i=0;$i<count($svShopId);$i++) {
+		if ($svShopId[$i] == $shopId) {
+			$qtxt = "select varenr from varer where id = '" . (int)$svSaldiId[$i] . "'";
+			if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+				return (string)$r['varenr'];
+			}
+		}
+	}
+	return null;
+}
+
 function varesync($valg) {
-	global $brugernavn,$db;
+	global $brugernavn,$db,$sprog_id;
 	# if ($db == 'pos_8') transaktion('begin');
 	$showtxt=NULL;
-	$newItemsId = $vare_id = $vnrtjek = array();
+	$newItemsId = $vare_id = $fileRowOfItem = $derivedShopId = array();
 	db_modify("update shop_varer set saldi_variant='0' where saldi_variant is NULL",__FILE__ . " linje " . __LINE__);
 	db_modify("update shop_varer set shop_variant='0' where shop_variant is NULL",__FILE__ . " linje " . __LINE__);
 	$x=0;
@@ -151,7 +256,7 @@ function varesync($valg) {
 	fclose($plf);
 
 	$i = 0;
-	$svSaldiId = array();
+	$svSaldiId = $svShopId = array();
 	$qtxt="select * from shop_varer order by saldi_id";
 	$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 	while($r=db_fetch_array($q)) {
@@ -230,6 +335,7 @@ function varesync($valg) {
 
 #		list($shop_id[$y],$varenr[$y],$stregkode[$y],$salgspris[$y],$beskrivelse[$y],$gruppe[$y],$tilbud[$y],$notes[$y])=explode(";",$linje[$y]);
 		# varesyncCsvRows() has removed the enclosing quotes; a trim of '"' here would cut a doubled quote at the end of a field
+		$shop_id[$y]=trim($shop_id[$y]); # 20261125 a shop id of only spaces counts as none
 		$stockItemNo[$y]=$varenr[$y];
 		$kostpris[$y]=if_isset($kostpris[$y],0);
 		if (!$kostpris[$y]) $kostpris[$y]=0;
@@ -239,6 +345,7 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 		if (!$shop_id[$y]) {
 			if (substr($stregkode[$y],0,3)=='EAN' && is_numeric(substr($stregkode[$y],3))) $shop_id[$y]=substr($stregkode[$y],3);
 			elseif (is_numeric($varenr[$y])) $shop_id[$y]=$varenr[$y];
+			$derivedShopId[$y] = ($shop_id[$y]) ? 1 : 0; # 20261125 guessed, not sent by the shop
 		}
 		if (!$shop_encode) {
 			$tmp=$beskrivelse[$y];
@@ -256,15 +363,42 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 			$stregkode[$y]=mb_convert_encoding($stregkode[$y], 'UTF-8', 'ISO-8859-1'); #20191104
 		}
 		$dbvnr=NULL;
-		if (in_array("'". $varenr[$y]. ",",$vnrtjek)) {
-			for ($i=0;$i<count($vnrtjek);$i++) {
-				if ($vnrtjek[$i]==$varenr[$y]) {
-					$dbvnr=$varenr[$i];
-					$dbbesk=$beskrivelse[$i];
+		$rowProblem = ''; # 20261125 a bad row is skipped with a message before anything is written
+		$knownItem = in_array(db_escape_string($varenr[$y]),$sProductNo);
+		$rowUsed = ($valg=='1') ? !$knownItem : $knownItem;
+		if ($linje[$y] === array()) {
+			$rowUsed = false; # 20261209 a blank line keeps its row number but is not a row to check
+		}
+		if ($rowUsed && ($y > 0 || is_numeric($salgspris[$y]))) { # the first row is the header when its price is not a number
+			if (!empty($derivedShopId[$y]) && (varesyncShopIdProblem($shop_id[$y]) !== '' || varesyncShopIdOwner($shop_id[$y],$svShopId,$svSaldiId) !== null)) {
+				$shop_id[$y] = 0; # a guessed shop id that can't be used is dropped, the item itself is still imported
+			}
+			$rowProblem = varesyncRowProblem($salgspris[$y],$gruppe[$y],$kostpris[$y]);
+			if (!$rowProblem && $valg=='1') {
+				$rowProblem = varesyncShopIdProblem($shop_id[$y]); # in Opdater the shop id is only checked where it is linked
+			}
+			if (!$rowProblem && $valg=='1') {
+				$rowProblem = varesyncNewItemGroupProblem($gruppe[$y]);
+			}
+			if ($valg=='1' && isset($fileRowOfItem[$varenr[$y]])) {
+				if (!$rowProblem) {
+					$rowProblem = sprintf(findtekst('webshop.sync.duplicate_item|varenummeret står også i CSV-række %s', $sprog_id), $fileRowOfItem[$varenr[$y]]);
+				}
+			} elseif ($valg=='1') {
+				$fileRowOfItem[$varenr[$y]] = $y+1; # the first row counts, also when it is skipped
+			}
+			if (!$rowProblem && $valg=='1' && $shop_id[$y]) {
+				$ownerNo = varesyncShopIdOwner($shop_id[$y],$svShopId,$svSaldiId);
+				if ($ownerNo !== null) {
+					$rowProblem = sprintf(findtekst('webshop.sync.shop_id_taken|shop-id %s hører allerede til varenr %s', $sprog_id), $shop_id[$y], varesyncHtml($ownerNo));
 				}
 			}
-#			alert("Varenr $varenr[$y]:$beskrivelse[$y] bruges også i $dbbesk\\n $dbbesk overskrives");
-			$showtxt.="Varenr $varenr[$y]:$beskrivelse[$y] bruges også i $dbbesk-- $dbbesk overskrevet<br>";
+			if ($rowProblem) {
+				$showtxt.=sprintf(findtekst('webshop.sync.row_skipped|CSV-række %s, varenr %s: %s. Rækken er sprunget over.', $sprog_id), $y+1, varesyncHtml($varenr[$y], true), $rowProblem)."<br>";
+			}
+		}
+		if ($rowProblem) {
+			$stregkode[$y]=NULL; # a skipped row's barcode doesn't clear the barcode of a later row
 		} elseif ($stregkode[$y] && in_array("$stregkode[$y]",$strktjek)) {
 			for ($i=0;$i<count($strktjek);$i++) {
 				if ($strktjek[$i]==$stregkode[$y]) {
@@ -280,12 +414,11 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 			$stregkode[$y]=NULL;
 		}
 		$strktjek[$y]=$stregkode[$y];
-		$vnrtjek[$y]="'". $varenr[$y] ."'";
 		$itemNo[$y]=$varenr[$y]; # 20261125 kept for the last stock message, the variant step reuses $varenr
 		$beskrivelse[$y]=db_escape_string($beskrivelse[$y]);
 		$varenr[$y]=db_escape_string($varenr[$y]);
 
-		if (is_numeric($salgspris[$y]) && is_numeric($gruppe[$y])) {
+		if (!$rowProblem && is_numeric($salgspris[$y]) && is_numeric($gruppe[$y])) {
 			if ($valg=='1' && !in_array($varenr[$y],$sProductNo) && is_numeric($salgspris[$y]) && is_numeric($gruppe[$y])) {
 				echo "Opretter $varenr[$y], $beskrivelse[$y]<br>";
 				$query = db_select("SELECT var_value FROM settings WHERE var_name = 'min_beholdning' AND var_grp = 'productOptions'", __FILE__ . " linje " . __LINE__);
@@ -312,12 +445,15 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 					$qtxt = "insert into shop_varer (saldi_id,shop_id,saldi_variant,shop_variant) ";
 					$qtxt.= "values ('$vare_id[$y]','$shop_id[$y]','0','0')";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+					$svShopId[] = $shop_id[$y]; # 20261125 a later row in this file sees the link
+					$svSaldiId[] = $vare_id[$y];
 				}
 				for($s=0;$s<count($stockItemNo);$s++) {
-					if ($stockItemNo[$s]==$itemNo[$y]) {
+					if ((string)$stockItemNo[$s] === (string)$itemNo[$y]) { # 20261209 as text, so 00123 is not 123
 						$newstock[$y]=$stock[$s];
 						lagerreguler($vare_id[$y],$stock[$s],0,0,date("Y-m-d"),'0');
 						if ($stock[$s]) echo "Sætter $itemNo[$y] til ".dkdecimal($stock[$s])." stk<br>";
+						break; # 20261125 the first row wins, a skipped duplicate row's qty is not used
 					}
 				}
 			} elseif ($valg=='2' && $salgspris[$y] && in_array($varenr[$y],$sProductNo)) {
@@ -345,9 +481,22 @@ file_put_contents("../temp/$db/varesync.log","$qtxt\n",FILE_APPEND);
 							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 						}
 						if ($shop_id[$y] && !in_array($sProductId[$i],$svSaldiId)) {
-							$qtxt = "insert into shop_varer (saldi_id,saldi_variant,shop_id,shop_variant) ";
-							$qtxt.= "values ('$sProductId[$i]','0','$shop_id[$y]','0')";
-							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+							$linkProblem = varesyncShopIdProblem($shop_id[$y]); # 20261125
+							if (!$linkProblem) {
+								$ownerNo = varesyncShopIdOwner($shop_id[$y],$svShopId,$svSaldiId);
+								if ($ownerNo !== null) {
+									$linkProblem = sprintf(findtekst('webshop.sync.shop_id_taken|shop-id %s hører allerede til varenr %s', $sprog_id), $shop_id[$y], varesyncHtml($ownerNo));
+								}
+							}
+							if ($linkProblem) {
+								$showtxt.=sprintf(findtekst("webshop.sync.link_skipped|CSV-række %s, varenr %s: %s. Shop-id'et er ikke knyttet til varen.", $sprog_id), $y+1, varesyncHtml($itemNo[$y], true), $linkProblem)."<br>";
+							} else {
+								$qtxt = "insert into shop_varer (saldi_id,saldi_variant,shop_id,shop_variant) ";
+								$qtxt.= "values ('" . (int)$sProductId[$i] . "','0','" . (int)$shop_id[$y] . "','0')";
+								db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+								$svShopId[] = $shop_id[$y];
+								$svSaldiId[] = $sProductId[$i];
+							}
 						}
 					}
 				}
