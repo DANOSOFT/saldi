@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/orderIntake.php --- ver 5.1.0 --- 2026.11.04
+// --- includes/shopify/services/orderIntake.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,21 +42,18 @@
 // 20261104 CL/SS SD-808: the paid order is read in pages, each document under Shopify's query cost limit of 1000.
 // 20261104 CL/SS SD-808 review: an order changed while it was read in pages is refused as changed, and retried.
 // 20261104 CL/SS SD-743 review 2: a kasse VAT code of 0 and a VAT account 1 are refused, as the posting stops at them.
+// 20261204 CL/LH SD-732: the echo marks and the shortage tag are in partners.php.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
 require_once __DIR__ . '/../errors.php';
 require_once __DIR__ . '/../client.php';
 require_once __DIR__ . '/../coexistence.php';
+require_once __DIR__ . '/../partners.php';
 require_once __DIR__ . '/allocation.php';
 require_once __DIR__ . '/availability.php';
 require_once __DIR__ . '/stock.php';
 
-/** A store order Saldi exported (WP13) carries these; such an order is never imported (K37, K38). */
-const SHOPIFY_ECHO_SOURCE = 'saldi-pos';
-const SHOPIFY_ECHO_TAG = 'saldi-butik';
-/** Tag of an order invoiced with a line short everywhere (plan P:215). */
-const SHOPIFY_TAG_SHORTAGE = 'saldi-mangler-lager';
 /** The payment type of a gateway no row in shopify_payment_map names. */
 const SHOPIFY_PAYMENT_UNKNOWN = 'Ukendt kort';
 /** The header's payment terms; also the posting of an order whose payments do not fit felt_1..felt_5 (DIV/3 box10). */

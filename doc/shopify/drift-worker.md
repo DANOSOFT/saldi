@@ -6,9 +6,11 @@ minute per tenant claims and runs them (`tools/shopify_worker.php`, WP02, SD-737
 ## What a pass does
 
 1. Returns jobs whose lease expired (a crashed pass) to the queue.
-2. Inserts the due scheduled slots: price window and counterpart scan every 15 minutes, webhook
-   health hourly, stock reconcile at 02:00, overview at 07:00 and purge at 07:15 Copenhagen time.
-   Only for shops whose flow is enabled, and only for job types that have a handler.
+2. Inserts the due scheduled slots: price window, counterpart scan and the stock check every 15
+   minutes, webhook health hourly, overview at 07:00 and purge at 07:15 Copenhagen time. Only for
+   shops whose flow is enabled, and only for job types that have a handler. While a stock check is
+   still queued or running, no second one is added beside it; the next pass inside the current
+   15-minute slot adds it once the first has ended.
 3. Runs the producers: webhook event promotion (ORDERS_PAID first), then the stock-dirty drain.
 4. Claims jobs by priority (lower first) until 50 seconds are spent.
 
@@ -49,6 +51,41 @@ from Shopify's partial result (SD-826), and the rest are counted as never reache
 those. The rows to look at:
 
     SELECT severity, message, last_at FROM shopify_errors WHERE kind = 'stock' AND (ref = 'activate' OR ref LIKE 'item:%') AND resolved_at IS NULL ORDER BY last_at DESC;
+
+## The stock check (every 15 minutes)
+
+`stock.reconcile` runs for each shop that publishes stock, from its baseline on. It bulk-reads
+Shopify's levels, compares them with what the push would send, and on a difference forgets the
+pair's acknowledgement and marks the item, so the normal push corrects it. It never writes to
+Shopify itself and never changes Saldi. Its report is one row, `kind` `stock`, `ref` `reconcile`:
+the pairs it found differing, or that its read ended without a file. A clean check resolves it
+once the last finding is more than an hour old, so a drift that keeps coming back stays one row
+and alarms at most hourly. If Shopify refuses to start the bulk read because the app's other bulk reads fill its
+limit, the check is skipped until the next slot. Any other refusal, such as an app without bulk
+operations access, is that same row (its occurrences count up, the alarm at most hourly), and the
+job ends done instead of being retried.
+
+    SELECT severity, occurrences, message, last_at FROM shopify_errors WHERE kind = 'stock' AND ref = 'reconcile' AND resolved_at IS NULL;
+
+## Orders without a Saldi invoice (NF-3) and the 07:00 overview
+
+Every 15 minutes `monitor.counterpart` reads each shop's paid web orders updated since its last pass
+(up to 5 minutes ago; a shop's first pass starts at `go_live_at`, at most 7 days back) and checks
+that each has an invoiced order link with its Saldi order at status 4 (SD-768). Echoes of Saldi's
+own store orders, cancelled orders and orders from before `go_live_at` are skipped; an order paid
+less than 30 minutes ago is checked once its 30 minutes are up. A missing order is an `info` row
+`order.counterpart` / `<order GID>`; while any is open, the shop's `order.counterpart` / `summary`
+row alarms support at most hourly. Once the order is imported (e.g. replayed) or cancelled, a later
+scan resolves its row. A scan that can't read Shopify keeps its pass; the third failure in a row
+opens `monitor.counterpart` / `scan`.
+
+At 07:00 Copenhagen `monitor.overview` mails the open errors and those seen since 07:00 the day
+before (not `info` rows) to `overview_email` (settings group `shopify`; `support_email` until HML names its
+recipients), only when there are any.
+
+    php tools/shopify_worker.php status --db=<tenant>
+
+prints each shop's scan cursor and the last overview.
 
 ## Open facts for ssl3 (December)
 

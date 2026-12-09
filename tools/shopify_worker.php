@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.11.23
+// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.04
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,7 @@
 //        php tools/shopify_worker.php activate --db=<tenant> --shop=<shop_key> [--dry-run]
 //        php tools/shopify_worker.php remap --db=<tenant> --shop=<shop_key> --lager=<kodenr> [--location=gid://shopify/Location/...]
 //        php tools/shopify_worker.php set-app --db=<tenant> --shop=<shop_key> --client-id=<id> < client-secret
+//        php tools/shopify_worker.php status --db=<tenant>
 //
 // 20261026 Sawaneh SD-737: created (WP02-2).
 // 20261028 Sawaneh SD-738: the alarm mail (mail.alert) and the call-log purge (runtime.purge) are wired in.
@@ -59,6 +60,8 @@
 // 20261112 CL/SS SD-804: the store.export and store.recover handlers (a posted POS sale becomes a Shopify order).
 // 20261113 CL/MJ SD-760: the order.move and barrier.sweep handlers.
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
+// 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
+// 20261204 CL/LH SD-768: the monitor.counterpart and monitor.overview handlers; the command status shows the scan cursors and the last overview.
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -81,6 +84,7 @@ function shopify_worker_commands(): array {
 		'activate' => 'shopify_worker_cmd_activate',
 		'remap' => 'shopify_worker_cmd_remap',
 		'set-app' => 'shopify_worker_cmd_set_app',
+		'status' => 'shopify_worker_cmd_status',
 	);
 }
 
@@ -102,6 +106,7 @@ function shopify_worker_wiring(): array {
 	require_once __DIR__ . '/../includes/shopify/services/orderWriteback.php';
 	require_once __DIR__ . '/../includes/shopify/oauth.php';
 	require_once __DIR__ . '/../includes/shopify/services/locations.php';
+	require_once __DIR__ . '/../includes/shopify/services/monitor.php';
 	$registry = array();
 	// SD-749: the hourly reconcile that restores webhook subscriptions Shopify deleted.
 	shopify_worker_register($registry, 'webhook.health', 'shopify_webhook_health_job');
@@ -142,7 +147,7 @@ function shopify_worker_wiring(): array {
 	// SD-756: absolute stock per location to each shop.
 	shopify_worker_register($registry, 'stock.push', fn(array $job, float $deadline, callable $heartbeat): array
 		=> shopify_stock_push(array('heartbeat' => $heartbeat), $job, $deadline));
-	// SD-757: the saldi.udstillet metafield, the nightly drift read and the go-live baseline.
+	// SD-757: the saldi.udstillet metafield, the stock check (drift read every 15 minutes) and the go-live baseline.
 	shopify_worker_register($registry, 'stock.display', fn(array $job, float $deadline, callable $heartbeat): array
 		=> shopify_stock_display(array('heartbeat' => $heartbeat), $job, $deadline));
 	shopify_worker_register($registry, 'stock.reconcile', fn(array $job, float $deadline, callable $heartbeat): array
@@ -160,6 +165,9 @@ function shopify_worker_wiring(): array {
 	shopify_worker_register($registry, 'barrier.sweep', 'shopify_barrier_sweep_job');
 	// SD-790: the app was uninstalled; the token goes and every flow is switched off.
 	shopify_worker_register($registry, 'shop.uninstalled', 'shopify_shop_uninstalled_job');
+	// SD-768: paid web orders without a posted invoice (NF-3), and the 07:00 overview of the errors.
+	shopify_worker_register($registry, 'monitor.counterpart', 'shopify_monitor_counterpart_job');
+	shopify_worker_register($registry, 'monitor.overview', 'shopify_monitor_overview_job');
 	return array('registry' => $registry, 'producers' => $producers);
 }
 
@@ -449,7 +457,7 @@ function shopify_worker_cmd_set_app(array $opts): int {
 }
 
 /**
- * Queues a stock reconcile of --shop now, besides the nightly slot. The shop must publish stock. Prints the job.
+ * Queues a stock reconcile of --shop now, besides the 15-minute slot, unless one is already queued or running. The shop must publish stock. Prints the job.
  *
  * @param array<string, string> $opts
  */
@@ -462,7 +470,9 @@ function shopify_worker_cmd_reconcile(array $opts): int {
 		fwrite(STDERR, "reconcile: shop {$shop['shop_key']} doesn't publish stock yet\n");
 		return 2;
 	}
-	$job = shopify_queue_enqueue('stock.reconcile', (int)$shop['id'], "{$shop['shop_key']}:manual", array(), SHOPIFY_QUEUE_PRIORITY['stock.reconcile']);
+	$active = shopify_db_rows("SELECT id, state FROM shopify_jobs WHERE shop_id = $1 AND type = 'stock.reconcile' AND state IN ('queued', 'running') ORDER BY id LIMIT 1", array((int)$shop['id']));
+	$job = isset($active[0]) ? array('id' => (int)$active[0]['id'], 'created' => false, 'state' => (string)$active[0]['state'])
+		: shopify_queue_enqueue('stock.reconcile', (int)$shop['id'], "{$shop['shop_key']}:manual", array(), SHOPIFY_QUEUE_PRIORITY['stock.reconcile']);
 	echo json_encode(array('shop' => $shop['shop_key']) + $job) . "\n";
 	return 0;
 }
@@ -531,6 +541,24 @@ function shopify_worker_cmd_remap(array $opts): int {
 		flock($lock, LOCK_UN);
 		fclose($lock);
 	}
+}
+
+/**
+ * Prints each shop's counterpart scan cursor and the last 07:00 overview (SD-768) as one JSON line.
+ *
+ * @param array<string, string> $opts
+ */
+function shopify_worker_cmd_status(array $opts): int {
+	if (!shopify_worker_boot($opts, 'status --db=<tenant>')) {
+		return 2;
+	}
+	require_once __DIR__ . '/../includes/shopify/services/monitor.php';
+	$scan = array();
+	foreach (shopify_shops() as $shop) {
+		$scan[$shop['shop_key']] = shopify_queue_state_get(shopify_monitor_state_key((string)$shop['shop_key']));
+	}
+	echo json_encode(array('counterpart' => $scan, 'overview' => shopify_queue_state_get(SHOPIFY_MONITOR_OVERVIEW_STATE)), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+	return 0;
 }
 
 /**
