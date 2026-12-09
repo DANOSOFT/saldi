@@ -49,6 +49,18 @@
 // 20260711 SZ Added Grid Framework sticky header (title bar fixed, body scrolls internally); no footer/pagination
 // 20261001 CDX/PHR Show each warehouse number once, preferring its current-year name, and reuse the list during item lookup.
 // 20261001 CDX/PHR Initialize empty product and variant lookups so unmatched import rows do not crash on PHP 8.
+// 20261105 CL/LH Bogfør adds up an item's counts per item and variant, and asks for a recount when the stock changed between them.
+//                Variant 0 comes back from the database as '0' and never matched the NULL kept for it, so each count replaced the one before.
+//                The recount list finds the item by its varenr instead of querying id=''.
+//                vis_optalling() escapes that varenr and lists every item only for NULL, so the recount shows an item like O'RING or 0 alone.
+// 20261105 CL/LH Bogfør with no unposted count on the warehouse, as when the final posting link is opened again, posts nothing and says so.
+//                It died with a TypeError on PHP 8, since $reg_id was only set in the loop over the counts.
+// 20261105 CL/LH Bogfør, opdat_behold() and the import put an item's stock on its oldest lagerstatus row for the variant and warehouse and set the others to 0.
+//                Bogfør updated whichever row came first, so a second row kept its old stock, as -2 next to the 0 of an item zeroed.
+//                opdat_behold() then wrote a variant's stock on its last row on any warehouse, so two rows held the count, and added a row on every other warehouse with stock.
+//                The import set every row to the stock.
+//                The other rows are kept with their shelf locations in lok1-lok5, through set_warehouse_stock().
+//                A row with variant NULL or warehouse 0 counts as variant 0 or warehouse 1, as stock_rows_condition() reads them.
 // 20261112 CL/MMR SST-1014 An item with variants is refused however it is opened (form, link, padded number or barcode) through countItemLookup() in optallingIncludes/countItem.php, because recounting it removed the other variants' lagerstatus rows.
 // 20261113 CL/MMR SST-1014 The refusal message is encoded with jsString(), so an item number with an apostrophe no longer breaks the dialog.
 // 20261117 CDX/NTR Cast stock quantity explicitly to float before formatting instead of multiplying by one.
@@ -59,6 +71,8 @@
 // 20261208 CL/MMR SST-1069 A variant counted 0 is listed under its own barcode (it was shown as the item itself), so the recount warning names the variant whose stock changed; the row keeps its red X.
 // 20261208 CL/MMR SST-1068 The recount check (gentael) only compares counts on the selected warehouse, so a count of the same item on another warehouse no longer asks for a recount, and it shows every changed item (it skipped the last one in its list).
 // 20261208 CL/MMR SST-1068 The escaped item number in the count form, the red X links and the uncounted-list link use the page charset, so an item number with æøå is no longer emptied on a LATIN9 regnskab.
+// 20261208 CL/LH Merge of master into #1199: SST-1069's summed counts run on this branch's key per item and variant (variant 0 and NULL alike), its recount list and set_warehouse_stock(), which write the summed count on the warehouse's own row.
+//                vis_optalling() takes master's escaped item number and keeps this branch's NULL test, so an item numbered 0 is still looked up alone.
 
 /**
  * Injected by ../includes/connect.php (through includes/settings.php) and ../includes/online.php, included below:
@@ -209,7 +223,8 @@ $lagernr = array_keys($warehouseNames);
 $lagernavn = array_values($warehouseNames);
 
 global $menu;
-$vnr = $varenr;
+# 20261105 vis_optalling() lists every count for NULL only. This page looks up no item numbered "0" (if ($varenr) above), so it lists them all then, as before.
+$vnr = ($varenr) ? $varenr : NULL;
 
 $loGridMode = ($menu == 'S');
 
@@ -454,6 +469,15 @@ if ($loGridMode) {
 }
 
 
+/**
+ * Prints the unposted counts on a warehouse, of one item or of all of them.
+ *
+ * @param int|string $lager Warehouse number.
+ * @param string|null $vnr Varenr of the item to show, as stored in varer (unescaped; "0" is an item
+ *                         number too), or NULL for every counted item with the totals below them.
+ * @param int $gentael 1 when the list asks for a recount; passed on in the delete links.
+ * @return int The number of counts listed.
+ */
 function vis_optalling($lager, $vnr, $gentael)
 {
 	global $bgcolor, $bgcolor2;
@@ -466,6 +490,7 @@ function vis_optalling($lager, $vnr, $gentael)
 	$behold = $kpris = $lagervalue = $opt = $vareantal = 0;
 	$x = 0;
 	$lager = (int)$lager; # 20261203 callers pass the raw warehouse number and item number; both go into SQL here
+	$oneItem = ($vnr !== NULL);
 	$vnrSql = db_escape_string((string)$vnr);
 
 	#pdat_behold();
@@ -474,7 +499,7 @@ function vis_optalling($lager, $vnr, $gentael)
 	}
 	#	return (NULL);
 	$vare_id[0] = NULL;
-	if ($vnr) {
+	if ($oneItem) {
 		$qtxt = "select varer.id,varer.varenr,varer.beskrivelse,varer.kostpris,regulering.beholdning,regulering.tidspkt,regulering.optalt,regulering.variant_id,regulering.lager from regulering,varer where varer.varenr='$vnrSql' and varer.id=regulering.vare_id and regulering.lager='$lager' and varer.id=regulering.vare_id and regulering.bogfort = '0' order by regulering.tidspkt";
 	} else {
 		$qtxt = "select varer.id,varer.varenr,varer.beskrivelse,varer.kostpris,regulering.beholdning,regulering.tidspkt,regulering.optalt,regulering.variant_id,regulering.lager from regulering,varer where varer.id=regulering.vare_id and regulering.lager='$lager' and regulering.bogfort = '0' order by varer.varenr,regulering.tidspkt";
@@ -482,7 +507,7 @@ function vis_optalling($lager, $vnr, $gentael)
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$beholddiff[$x] = 0;
-		if ($vnr && $x && $vare_id[$x] == $r['id'] && $variant_id[$x] && $variant_id[$x] == $r['variant_id']) {
+		if ($oneItem && $x && $vare_id[$x] == $r['id'] && $variant_id[$x] && $variant_id[$x] == $r['variant_id']) {
 			$optalt[$x] += $r['optalt'];
 		} else {
 			$x++;
@@ -599,7 +624,7 @@ function vis_optalling($lager, $vnr, $gentael)
 			$gruppe = "gruppe = '" . $tmp . "'";
 		}
 	}
-	if (!$vnr) {
+	if (!$oneItem) {
 		print "<tr><td colspan=\"8\"><hr></td></tr>";
 		$vareantal = 0;
 		if ($gruppe) {
@@ -680,7 +705,7 @@ function vis_ej_optalt($lager)
 ###########################################################################################################
 function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 {
-	global $bruger_id, $db, $regnaar;
+	global $bruger_id, $db, $regnaar, $sprog_id;
 
 	$lager = (int)$lager; # 20261203 the warehouse number is used in SQL below
 
@@ -723,21 +748,18 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 	$reguleres = array();
 	$reg_variant_id = array();
 	$reg_id = array();
-	$prevCountKey = NULL;
 	$qtxt = "select * from regulering where bogfort='0' and lager='$lager' order by vare_id,variant_id,id";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		// 20261203 one entry per item and variant; later counts of the same item are added to it
-		$countKey = (int)$r['vare_id'] . '.' . (int)$r['variant_id'];
-		if ($countKey !== $prevCountKey) {
-			$prevCountKey = $countKey;
+		# 20261105 One entry per item and variant: variant_id 0 arrives as '0', which in_array() never found among the NULLs.
+		$id = $r['vare_id'];
+		if ($r['variant_id']) {
+			$id .= "." . $r['variant_id']; #20180703
+		}
+		if (!isset($reg_diff[$id])) {
 			$x++;
 			$reg_vare_id[$x] = $r['vare_id'];
-			($r['variant_id']) ? $reg_variant_id[$x] = $r['vare_id'] . "." . $r['variant_id'] : $reg_variant_id[$x] = NULL; #20180703
-			$id = $reg_vare_id[$x];
-			if ($reg_variant_id[$x]) {
-				$id = $reg_variant_id[$x];
-			}
+			$reg_variant_id[$x] = ($r['variant_id']) ? $id : NULL;
 			$reg_id[$x] = $id;
 			$reg_diff[$id] = 0;
 			$gl_beholdning[$id] = $r['beholdning'];
@@ -757,15 +779,16 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 	if ($y) {
 		print "<tr><td colspan=\"8\" align=\"center\"><b><big>Følgende varer har ændret antal under optællingen og skal optælles igen.</big></b></td></tr>";
 		print "<tr><td colspan=\"8\" align=\"center\"><hr></td></tr>";
-		$shownVareId = array();
+		# 20261105 vis_optalling() finds an item by its varenr, also for a variant; list each item once.
+		# A string, also for an item without a number, since NULL would list every count.
+		$listed = array();
 		for ($x = 0; $x < count($reg_id); $x++) {
-			$id = $reg_id[$x]; # 20261203 the key the counts were collected under (item id, or item id.variant id)
-			if (!empty($reg_diff[$id])) {
-				$diffVareId = (int)strtok((string)$id, '.'); # 20261203 a variant's counts are listed under the item's own number
-				if (!isset($shownVareId[$diffVareId])) {
-					$shownVareId[$diffVareId] = 1;
-					$r = db_fetch_array(db_select("select varenr from varer where id='" . $diffVareId . "'", __FILE__ . " linje " . __LINE__));
-					vis_optalling($lager, $r['varenr'], 1);
+			$item_id = (int)$reg_vare_id[$x];
+			if ($reg_diff[$reg_id[$x]] && !in_array($item_id, $listed)) {
+				$listed[] = $item_id;
+				$r = db_fetch_array(db_select("select varenr from varer where id = $item_id", __FILE__ . " linje " . __LINE__));
+				if ($r) {
+					vis_optalling($lager, (string)$r['varenr'], 1);
 				}
 			}
 		}
@@ -774,6 +797,12 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 		print "if (document.optalling && document.optalling.optalt) document.optalling.optalt.focus();\n"; # 20261203 the field is not always on the page
 		print "</script>\n";
 		exit;
+	}
+	# 20261105 Nothing is counted on this warehouse, as when the final posting link is opened again after it ran.
+	# Posting it would set every item to 0 with nulstil_ej_optalt, also the items just counted, so stop before anything is written.
+	if (!$reg_id) {
+		print "<tr><td colspan=\"8\" align=\"center\">" . findtekst('stock_count.nothing_to_post|Der er ingen optalte varer at bogføre.', $sprog_id) . "</td></tr>";
+		return;
 	}
 	print "<tr><td colspan=\"8\" align=\"center\">Røde linjer er ikke optalte og reguleres til 0, grønne reguleres i henhold til optælling.</td></tr>";
 	print "<tr><td colspan=\"8\" align=\"center\"><hr></td></tr>";
@@ -903,14 +932,8 @@ function bogfor($lager, $nulstil_ej_optalt, $dato, $bogfor, $godkend_regdif)
 													 $b=0;
 													}else list($a,$b)=explode(".",$id);
 						*/
-						$qtxt = "select id from lagerstatus where vare_id = '$vare_id[$v]' and variant_id = '$variant_id[$v]' and lager = '$lager'";
-						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-						if ($r['id']) {
-							$qtxt = "update lagerstatus set beholdning = '$ny_beholdning[$id]' where id = '$r[id]'";
-						} elseif ($ny_beholdning[$id]) {
-							$qtxt = "insert into lagerstatus (vare_id,variant_id,lager,beholdning) values ('$vare_id[$v]','$variant_id[$v]','$lager','$ny_beholdning[$id]')";
-						}
-						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+						# 20261105 On the row opdat_behold() writes too, with any other row for the variant and warehouse set to 0.
+						set_warehouse_stock($vare_id[$v], $variant_id[$v], $lager, $ny_beholdning[$id]);
 						if ($reguleres[0] < 0) {
 							$tmp = $reguleres[0] * -1;
 							$qtxt = "insert into batch_kob(vare_id,linje_id,kobsdate,fakturadate,ordre_id,antal,pris,rest,lager,variant_id)";
@@ -1117,20 +1140,6 @@ function opdat_behold($reg_vare_id)
 			}
 		}
 	}
-	$qtxt = "select * from lagerstatus order by vare_id,variant_id,lager,id";
-	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) {
-		// 20261203 key each row by its warehouse (0 and 1 both count as warehouse 1); the first row per warehouse is the one updated
-		$lk = ((int)$r['lager'] <= 1) ? 1 : (int)$r['lager'];
-		for ($x = 0; $x < count($vare_id); $x++) {
-			for ($v = 0; $v < count($variant_id[$x]); $v++) {
-				if ($r['vare_id'] == $vare_id[$x] && $r['variant_id'] == $variant_id[$x][$v] && !isset($ls_id[$x][$v][$lk])) {
-					$ls_id[$x][$v][$lk] = $r['id'];
-					$ls_beholdning[$x][$v][$lk] = $r['beholdning'];
-				}
-			}
-		}
-	}
 	for ($x = 0; $x < count($vare_id); $x++) {
 		$ny_beholdning = 0;
 		if (in_array($gruppe[$x], $v_grp)) { #if tilføjet 20170915
@@ -1164,15 +1173,8 @@ function opdat_behold($reg_vare_id)
 						$ny_variant_beholdning -= $r['ny_beholdning'] * 1;
 						$ny_lager_beholdning -= $r['ny_beholdning'] * 1;
 
-						$lk = ($lagerNr <= 1) ? 1 : $lagerNr; # 20261203 the row for this warehouse
-						if (isset($ls_id[$x][$v][$lk]) ? $ny_lager_beholdning != $ls_beholdning[$x][$v][$lk] : $ny_lager_beholdning != 0) {
-							if (isset($ls_id[$x][$v][$lk])) {
-								$qtxt = "update lagerstatus set beholdning='" . (float)$ny_lager_beholdning . "' where id='" . (int)$ls_id[$x][$v][$lk] . "'";
-							} else {
-								$qtxt = "insert into lagerstatus (lager,vare_id,variant_id,beholdning) values ('" . $lagerNr . "','" . (int)$vare_id[$x] . "','" . (int)$variant_id[$x][$v] . "','" . (float)$ny_lager_beholdning . "')";
-							}
-							db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-						}
+						# 20261105 On the row Bogfør put the count on, not the variant's last row on any warehouse.
+						set_warehouse_stock($vare_id[$x], $variant_id[$x][$v], $lager[$l], $ny_lager_beholdning);
 					}
 					if ($ny_variant_beholdning != $variant_beholdning[$x][$v]) {
 						$qtxt = "update variant_varer set variant_beholdning='" . (float)$ny_variant_beholdning . "' where id='" . (int)$variant_id[$x][$v] . "'";
@@ -1219,6 +1221,54 @@ function opdat_behold($reg_vare_id)
 			}
 		}
 		*/
+	}
+}
+
+/**
+ * Sets an item's stock on a warehouse in lagerstatus, for one variant or for the item without variants.
+ *
+ * The stock goes on the oldest of the rows stock_rows_condition() picks, the row lagerreguler() and the page's
+ * item lookup keep too, and any other of those rows is set to 0, so the warehouse sums to the stock once.
+ * Bogfør, opdat_behold() and the import write through here, so they put an item's stock on the same row.
+ * The other rows are kept, as their lok1-lok5 may hold the item's only shelf location.
+ * The row the stock goes on gets the variant and warehouse, so the lookups that ask for them find it.
+ * A row is added only for stock other than 0.
+ *
+ * @param int|string $vare_id Item id
+ * @param int|string|null $variant_id Variant id, 0 for the item without variants
+ * @param int|string $lager Warehouse number; below 1 counts as 1
+ * @param float|string|null $beholdning The stock, kept to the three decimals of lagerstatus.beholdning
+ * @return void
+ */
+function set_warehouse_stock($vare_id, $variant_id, $lager, $beholdning)
+{
+	$vare_id = (int)$vare_id;
+	$variant_id = (int)$variant_id;
+	$lager = max(1, (int)$lager);
+	$beholdning = round((float)$beholdning, 3);
+
+	$rows = array();
+	$qtxt = "select id, lager, variant_id, beholdning from lagerstatus where " . stock_rows_condition($vare_id, $lager, $variant_id) . " order by id";
+	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+	while ($r = db_fetch_array($q)) {
+		$rows[] = $r;
+	}
+	if (!$rows) {
+		if ($beholdning) {
+			$qtxt = "insert into lagerstatus (vare_id,variant_id,lager,beholdning) values ($vare_id,$variant_id,$lager,'$beholdning')";
+			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		}
+		return;
+	}
+	$first = array_shift($rows);
+	if (round((float)$first['beholdning'], 3) != $beholdning || $first['variant_id'] === NULL || (int)$first['lager'] != $lager) {
+		$qtxt = "update lagerstatus set beholdning = '$beholdning', variant_id = $variant_id, lager = $lager where id = " . (int)$first['id'];
+		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+	}
+	foreach ($rows as $r) {
+		if ((float)$r['beholdning']) {
+			db_modify("update lagerstatus set beholdning = 0 where id = " . (int)$r['id'], __FILE__ . " linje " . __LINE__);
+		}
 	}
 }
 
@@ -1442,8 +1492,8 @@ function importer($lager, $dato)
 						$qtxt = "insert into regulering (vare_id,optalt,beholdning,bogfort,tidspkt,variant_id,lager) values ";
 						$qtxt .= "('$vare_id','$antal','$beholdning','0','$tidspkt','$variant_id',$lager)";
 						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-						$qtxt = "update lagerstatus set beholdning = '$beholdning' where vare_id='$vare_id' and lager='$lager' and variant_id='$variant_id'";
-						db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+						# 20261105 On one row, as Bogfør does; it set every row for the variant and warehouse to the stock.
+						set_warehouse_stock($vare_id, $variant_id, $lager, $beholdning);
 						$indsat++;
 					} elseif ($r = db_fetch_array(db_select("select id,vare_id from variant_varer where lower(variant_stregkode)='" . db_escape_string($varenr) . "'", __FILE__ . " linje " . __LINE__))) {
 						$variant_id = $r['id'] * 1;
