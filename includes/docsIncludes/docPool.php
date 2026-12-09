@@ -235,6 +235,7 @@
 // 20261208 CL/MMR SST-930 (Codex) No new globals (poolFolderSyncAddedNames(), poolFolderSyncIsMysql()); ifset() for array reads; the lookup catches mysqli_sql_exception.
 // 20261209 CL/MMR SST-930 (review) poolFolderSyncInsert() runs inside db_with_exceptions(), so the same failure again within the minute returns null instead of stopping the JSON answer.
 //                 "Opdatér alle" also reads the documents whose reading failed on this page (poolReadFailed), and counts the documents the arrival reading saved for it.
+//                 A later read that saves, finds no data or finds the document archived takes it off that list, and an archived document is not counted as processed.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -4917,12 +4918,13 @@ window.poolReadProgressHtml = function(processed, total) {
 // A document whose attempt failed is not marked done and can be tried again.
 // SST-930 (Greptile): poolReadFailed holds the documents whose extract or save failed on this page; "Opdatér alle" reads them again,
 // also a document whose snapshot was stored before its save failed, which the unscanned list leaves out.
+// A later attempt that saves, finds no data or finds the document archived takes it off the list.
 window.poolReadBusy = new Set();
 window.poolReadDone = new Set();
 window.poolReadFailed = new Set();
 
 // Reads the documents with AI scan and saves what was read, four at a time, as an automatic save (SST-777).
-// onProgress(processed, total) is called first and after each document. Returns successful, failed, total and skipped
+// onProgress(processed, total) is called first and after each document. Returns successful, failed, total (without documents archived meanwhile) and skipped
 // (the documents left out because they were being processed). The extract sends activeOnly=1 (SST-930).
 window.poolReadDocuments = async function(files, onProgress) {
 	const skipped = files.filter(function(file) { return poolReadBusy.has(file) && !poolReadDone.has(file); });
@@ -4932,6 +4934,7 @@ window.poolReadDocuments = async function(files, onProgress) {
 	let processed = 0;
 	let successful = 0;
 	let failed = 0;
+	let archived = 0;
 
 	if (onProgress) onProgress(0, total);
 
@@ -4955,7 +4958,9 @@ window.poolReadDocuments = async function(files, onProgress) {
 				const extractResult = await extractResponse.json();
 
 				if (extractResult.archived) {
-					// Archived since the list was fetched: not read and not marked done (SST-930)
+					// Archived since the list was fetched: not read, not marked done, not tried again and not counted as processed (SST-930)
+					archived++;
+					poolReadFailed.delete(poolFile);
 				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
@@ -4993,8 +4998,9 @@ window.poolReadDocuments = async function(files, onProgress) {
 							console.error('Failed to save data for ' + poolFile + ': ' + (saveResult.error || 'Unknown error'));
 						}
 					} else {
-						// No data extracted
+						// No data extracted: not tried again by "Opdatér alle" (SST-930)
 						failed++;
+						poolReadFailed.delete(poolFile);
 					}
 				} else {
 					failed++;
@@ -5012,7 +5018,7 @@ window.poolReadDocuments = async function(files, onProgress) {
 		}
 	});
 	await Promise.all(promises);
-	return { successful: successful, failed: failed, total: total, skipped: skipped };
+	return { successful: successful, failed: failed, total: total - archived, skipped: skipped };
 };
 
 // Extract invoice data from the pool files not read yet ("Opdatér alle")
