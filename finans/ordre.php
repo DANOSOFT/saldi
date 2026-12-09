@@ -1,5 +1,5 @@
 <?php
-// ----------finans/ordre.php---------ver 5.1.1------2026-11-17-------
+// ----------finans/ordre.php---------ver 5.1.1------2026-12-09-------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -42,6 +42,8 @@
 //                The save locks the order row first, so a second save reads the lines the first one wrote.
 // 20261109 CL/SZ MB-136 The kontakt value from the URL is escaped and the order id cast before update ordrer.
 //                The shared contact lookup now sends a full name like Bo O'Neill, which would otherwise crash the page here.
+// 20261209 CL/SZ MB-136 Gem escapes kontakt with db_escape_string() instead of addslashes(), since \' doesn't escape a quote on PostgreSQL.
+//                A full name like Bo O'Neill from the lookup now saves; before, the next Gem stopped with "Noget gik galt".
 
 @session_start();
 $s_id=session_id();
@@ -263,7 +265,7 @@ if (isset($_POST['submit'])) {
 	$postnr = addslashes(trim($_POST['postnr']));
 	$bynavn = addslashes(trim($_POST['bynavn']));
 	$land = addslashes(trim($_POST['land']));
-	$kontakt = addslashes(trim($_POST['kontakt']));
+	$kontakt = db_escape_string(trim($_POST['kontakt']));
 	$kundeordnr =	addslashes(trim($_POST['kundeordnr']));
 	$lev_navn = addslashes(trim($_POST['lev_navn']));
 	$lev_addr1 = addslashes(trim($_POST['lev_addr1']));
