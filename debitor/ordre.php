@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -246,6 +246,8 @@
 //                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
 // 20261204 CL/LH Merge of master into #1199: the credit-limit check of SST-1013 takes an order without a valuta as a kroner order (20261119), so its kroner invoices count in full instead of as posts without a rate.
 // 20261208 CL/LH Merge of master into #1199: a new order takes its id from the insert (SST-967); the CRM returside and deal link use that id.
+// 20261209 CL/LH MB-107 The order note box (Bemærkning til ordre) also shows without orderNoteEnabled when the notes hold a webshop warning for a line that was not created.
+//                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -5144,8 +5146,10 @@ function ordreside($id, $regnskab)
 		print "<table width=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody><tr>\n"; #Tabel 2.5.2 ->
 
 		$qtxt = "select var_value from settings where var_name='orderNoteEnabled'";
-		if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-			if ($r['var_value']) {
+		# MB-107 a webshop line that was not created leaves a warning in the notes; it shows without the setting
+		$webshopWarning = db_fetch_array(db_select("select id from ordrer where id='$id' and notes like '%linjen blev ikke oprettet%'", __FILE__ . " linje " . __LINE__));
+		if (($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) || $webshopWarning) {
+			if ($webshopWarning || $r['var_value']) {
 				$qtxt = "select notes from ordrer where id='$id'";
 				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				$orderNoteText = $r['notes'];
@@ -5154,7 +5158,7 @@ function ordreside($id, $regnskab)
 				print "<title='" . findtekst('1713|Udvid tekstfeltet ved at hive i hjørnet', $sprog_id) . "'>";
 				print "<a href='#nav'><span style='color:$color'>" . findtekst('1712|Bemærkning til ordre', $sprog_id) . "</span></a><br />\n";
 				print "<div class='expandable' id='nav'>";
-				print "<textarea rows='3'cols='100' name='orderNoteText' onchange='javascript:this.form.submit()'>" . $orderNoteText . "</textarea>";
+				print "<textarea rows='3'cols='100' name='orderNoteText' onchange='javascript:this.form.submit()'>" . htmlspecialchars((string)$orderNoteText, ENT_QUOTES, $charset) . "</textarea>";
 				print "</div>\n";
 				print "</div>\n";
 			}
@@ -6875,8 +6879,10 @@ function ordreside($id, $regnskab)
 		print "<table width=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody><tr>\n"; # Tabel 4.5.2 ->
 
 		$qtxt = "select var_value from settings where var_name='orderNoteEnabled'";
-		if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-			if ($r['var_value']) {
+		# MB-107 a webshop line that was not created leaves a warning in the notes; it shows without the setting
+		$webshopWarning = db_fetch_array(db_select("select id from ordrer where id='$id' and notes like '%linjen blev ikke oprettet%'", __FILE__ . " linje " . __LINE__));
+		if (($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) || $webshopWarning) {
+			if ($webshopWarning || $r['var_value']) {
 				$qtxt = "select notes from ordrer where id='$id'";
 				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				$orderNoteText = $r['notes'];
@@ -6884,7 +6890,7 @@ function ordreside($id, $regnskab)
 				print "<div class='textareaBeholder'>";
 				print "<a href='#nav'><span title='" . findtekst('1713|Udvid tekstfeltet ved at hive i hjørnet', $sprog_id) . "' style='color:$color; font-weight:bold;'>" . findtekst('1712|Bemærkning til ordre', $sprog_id) . "</span></a><br />\n";
 				print "<div class='expandable' id='nav'><div class='textwrapper'>";
-				print "<textarea rows='3' style='width:100%;' name='orderNoteText'>" . $orderNoteText . "</textarea>";
+				print "<textarea rows='3' style='width:100%;' name='orderNoteText'>" . htmlspecialchars((string)$orderNoteText, ENT_QUOTES, $charset) . "</textarea>";
 				print "</div>\n";
 				print "</div>\n";
 				print "</div>\n";
