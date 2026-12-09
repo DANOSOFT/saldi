@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/saleDeliveryFields.php --- ver 5.1.1 ---- 2026-12-07 ----
+// --- debitor/pos_ordre_includes/saleDeliveryFields.php --- ver 5.1.1 ---- 2026-12-09 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,6 +33,7 @@
 // 20261207 CL/MJ SD-878 A click outside the delivery fields saves them and waits for the save, so a product button no longer loses a change or a cleared date.
 //                A failed save tells the cashier, a move never changes a table sale that was posted meanwhile, and a split that empties the sale takes its delivery along and clears its contact.
 //                A passed wished date asks the cashier for a new date.
+// 20261209 CL/MJ SD-878 A save that failed is not sent again when the cashier leaves the date field without changing it.
 
 include_once(__DIR__ . "/../../systemdata/diverseIncludes/posSaleSettings.php");
 
@@ -419,8 +420,7 @@ function pos_sale_delivery_script($orderId) {
     if (d) { d.disabled = taget; if (!d.validity.badInput && d.value.charAt(0) !== '0') { dato = d.value; } }
     return { valg: o.value, dato: (d && !taget) ? dato : '', fejl: l ? l.getAttribute('data-fejl') : '' };
   }
-  function fejl(noegle, tekst) {
-    if (iKoe === noegle) { iKoe = null; }
+  function fejl(tekst) {
     if (!borte && !advaret && tekst) { advaret = true; alert(tekst); }
   }
   function gem(direkte) {
@@ -443,16 +443,16 @@ function pos_sale_delivery_script($orderId) {
           if (x.j && x.j.error) {
             if (!borte) { alert(x.j.error); }
           } else if (!x.ok || !x.j || x.j.ok !== true) {
-            fejl(noegle, s.fejl);
+            fejl(s.fejl);
           }
-        }, function () { fejl(noegle, s.fejl); });
+        }, function () { fejl(s.fejl); });
     }
     if (direkte) {
-      try { send(); } catch (e) { fejl(noegle, s.fejl); }
+      try { send(); } catch (e) { fejl(s.fejl); }
       return;
     }
     venter++;
-    koe = koe.then(send).then(null, function () { fejl(noegle, s.fejl); }).then(function () { venter--; });
+    koe = koe.then(send).then(null, function () { fejl(s.fejl); }).then(function () { venter--; });
     window.posLeveringKoe = koe;
   }
   var start = felter();

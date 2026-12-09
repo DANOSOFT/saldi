@@ -1,5 +1,6 @@
 // 20261126 CDX/NTR Exercise the generated POS delivery script in the browser, including date clearing.
 // 20261207 CL/MJ SD-878 A product click waits for the save, a date cleared segment by segment is saved, and a failed save is shown.
+// 20261209 CL/MJ SD-878 A date save that failed is not posted again when the cashier leaves the field.
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -198,6 +199,18 @@ test("after a failed save the clicks go straight through without posting again",
     { id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" },
     { id: "42", leveringsvalg_id: "3", oensket_levdato: "2099-01-01" },
   ]);
+});
+
+test("a date save that failed while the field still has focus is not posted again when the cashier leaves it", async ({ page }) => {
+  await page.evaluate(() => { window.answer = () => ({ ok: false, json: async () => ({ ok: false, message: "csrf" }) }); });
+  const date = page.locator('[name="oensket_levdato"]');
+  await date.focus();
+  await date.evaluate((input) => { input.value = "2099-02-02"; input.dispatchEvent(new Event("change")); });
+  await settled(page);
+  await page.click("#product");
+  expect(await clicks(page)).toEqual(["product after 1 answers"]);
+  expect(await requests(page)).toHaveLength(1);
+  expect(await page.evaluate(() => window.alerts)).toEqual(["NOT SAVED"]);
 });
 
 test("a held click on an element without click() still reaches its button", async ({ page }) => {
