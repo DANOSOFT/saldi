@@ -51,6 +51,7 @@
 // 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
 // 20261209 CL/SZ MB-109 A blank line in a shop file keeps its row, so the products still line up with the separate stock file on pos_95, pos_85 and laja_7.
 // 20261209 CL/SZ MB-110 A blank line is not reported as a skipped row.
+// 20261209 CL/SZ MB-110 The new-item stock match compares item numbers as text, so a skipped 00123 row's qty no longer goes to item 123. A shop id linked to an item without an item number counts as taken.
 
 
 /**
@@ -148,13 +149,14 @@ function varesyncShopIdProblem($shopId) {
 }
 
 /**
- * The item number of the product a shop id is already linked to, or '' when it is free.
- * A link to a product that no longer exists counts as free, as before.
+ * The item number of the product a shop id is already linked to, or null when it is free.
+ * The item number can be '', so only null means free. A link to a product that no longer
+ * exists counts as free, as before.
  *
  * @param string|int $shopId
  * @param list<string|int> $svShopId shop_varer.shop_id per link
  * @param list<string|int> $svSaldiId shop_varer.saldi_id per link, same index
- * @return string
+ * @return string|null
  */
 function varesyncShopIdOwner($shopId, $svShopId, $svSaldiId) {
 	for ($i=0;$i<count($svShopId);$i++) {
@@ -165,7 +167,7 @@ function varesyncShopIdOwner($shopId, $svShopId, $svSaldiId) {
 			}
 		}
 	}
-	return '';
+	return null;
 }
 
 function varesync($valg) {
@@ -325,7 +327,7 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 			$rowUsed = false; # 20261209 a blank line keeps its row number but is not a row to check
 		}
 		if ($rowUsed && ($y > 0 || is_numeric($salgspris[$y]))) { # the first row is the header when its price is not a number
-			if (!empty($derivedShopId[$y]) && (varesyncShopIdProblem($shop_id[$y]) !== '' || varesyncShopIdOwner($shop_id[$y],$svShopId,$svSaldiId) !== '')) {
+			if (!empty($derivedShopId[$y]) && (varesyncShopIdProblem($shop_id[$y]) !== '' || varesyncShopIdOwner($shop_id[$y],$svShopId,$svSaldiId) !== null)) {
 				$shop_id[$y] = 0; # a guessed shop id that can't be used is dropped, the item itself is still imported
 			}
 			$rowProblem = varesyncRowProblem($salgspris[$y],$gruppe[$y],$kostpris[$y]);
@@ -341,7 +343,7 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 			}
 			if (!$rowProblem && $valg=='1' && $shop_id[$y]) {
 				$ownerNo = varesyncShopIdOwner($shop_id[$y],$svShopId,$svSaldiId);
-				if ($ownerNo !== '') {
+				if ($ownerNo !== null) {
 					$rowProblem = sprintf(findtekst('webshop.sync.shop_id_taken|shop-id %s hører allerede til varenr %s', $sprog_id), $shop_id[$y], varesyncHtml($ownerNo));
 				}
 			}
@@ -402,7 +404,7 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 				}
 				for($s=0;$s<count($stockItemNo);$s++) {
 					$stockItemNo[$s] = trim($stockItemNo[$s],'"');
-					if ($stockItemNo[$s]==$itemNo[$y]) {
+					if ((string)$stockItemNo[$s] === (string)$itemNo[$y]) { # 20261209 as text, so 00123 is not 123
 						$newstock[$y]=$stock[$s];
 						lagerreguler($vare_id[$y],$stock[$s],0,0,date("Y-m-d"),'0');
 						if ($stock[$s]) echo "Sætter $itemNo[$y] til ".dkdecimal($stock[$s])." stk<br>";
@@ -437,7 +439,7 @@ file_put_contents("../temp/$db/varesync.log","$qtxt\n",FILE_APPEND);
 							$linkProblem = varesyncShopIdProblem($shop_id[$y]); # 20261125
 							if (!$linkProblem) {
 								$ownerNo = varesyncShopIdOwner($shop_id[$y],$svShopId,$svSaldiId);
-								if ($ownerNo !== '') {
+								if ($ownerNo !== null) {
 									$linkProblem = sprintf(findtekst('webshop.sync.shop_id_taken|shop-id %s hører allerede til varenr %s', $sprog_id), $shop_id[$y], varesyncHtml($ownerNo));
 								}
 							}

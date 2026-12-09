@@ -61,6 +61,7 @@
 // 20261126 CL/SZ MB-192 A barcode that only equals a variant barcode as a number is kept.
 // 20261209 CL/SZ MB-109 Review: a blank line keeps its row, so the rows line up with a separate stock file.
 // 20261209 CL/SZ MB-110 A blank line is not reported as a skipped row.
+// 20261209 CL/SZ MB-110 Review: a skipped 00123 row's qty is not used for item 123; a shop id owned by an item without an item number is taken.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -651,6 +652,35 @@ final class VaresyncTest extends CharacterizationTestCase
 		$this->assertSame([['varenr' => 'MB110LNK', 'shop_variant' => '0']], $this->linksOf(1801));
 		$this->assertStringNotContainsString('MB110LNK', $printed, 'no message for the linked item');
 		$this->assertStringContainsString("CSV-række 3, varenr MB110NOLNK: shop-id 12.5 er ikke et gyldigt id. Shop-id'et er ikke knyttet til varen.", $printed);
+	}
+
+	public function test_a_skipped_row_with_a_numerically_equal_item_number_gives_no_stock(): void
+	{
+		$g = self::$group;
+		$printed = $this->sync(self::PRODUCT_HEADER . ';qty', [
+			"911;00123;;abc;Bad price;$g;;;3",
+			"912;123;;100;Good row;$g;;;7",
+		], [], "\r\n");
+
+		$this->assertStringContainsString('varenr 00123: salgsprisen er ikke et tal', $printed);
+		$this->assertSame(
+			['beholdning' => 7.0, 'kob' => 7.0],
+			$this->stockOf($this->itemId('123')),
+			'item 123 gets the 7 from its own row, not the 3 from the skipped 00123 row'
+		);
+	}
+
+	public function test_a_shop_id_owned_by_an_item_without_an_item_number_is_taken(): void
+	{
+		$g = self::$group;
+		$printed = $this->sync(self::PRODUCT_HEADER, [
+			"921;;;100;No item number;$g;;",
+			"921;MB110NAMED;;100;Named item;$g;;",
+		], []);
+
+		$links = self::rows("SELECT saldi_id FROM shop_varer WHERE shop_id = 921 AND shop_variant = '0'");
+		$this->assertCount(1, $links, 'shop id 921 is linked to one item only');
+		$this->assertStringContainsString('shop-id 921 hører allerede til varenr', $printed);
 	}
 
 	public function test_a_blank_line_is_not_reported_as_a_skipped_row(): void
