@@ -157,8 +157,8 @@
 // 20261125 CL/SS MB-49: The terminal and day-end refusal alerts go through jsString(), so a LATIN9 text with æøå is not blank.
 // 20261125 CL/ASR function posbogfor: the close's own refusals and warnings (fiscal years, carry, till accounts) go through posTextUtf8() and posTextHtml(), so on a LATIN9 ledger a fiscal year name with æøå no longer blanks the alert.
 // 20261209 CL/MMR SST-1116: function posbogfor: only sales from the active fiscal year are posted again (fakturadate >= regnstart), as before 20261117.
-//                  Unposted sales from earlier years were posted into those years without a warning, and the opening-balance carry then rewrote the primo of every following year up to the active one.
-//                  posCloseCarries() gets the same lower bound, so an old unposted sale no longer makes the close wait for the carry's lock.
+//                 Unposted sales from earlier years were posted into those years without a warning, and the opening-balance carry then rewrote the primo of every following year up to the active one.
+//                 posCloseCarries() gets the same lower bound, so an old unposted sale no longer makes the close wait for the carry's lock.
 @session_start();
 $s_id = session_id();
 ob_start();
