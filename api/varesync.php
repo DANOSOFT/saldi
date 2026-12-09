@@ -50,6 +50,7 @@
 // 20261126 CL/SZ MB-192 The variant barcode check compares the barcodes as text, so 01234 no longer matches a variant's 1234.
 // 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
 // 20261209 CL/SZ MB-109 A blank line in a shop file keeps its row, so the products still line up with the separate stock file on pos_95, pos_85 and laja_7.
+// 20261209 CL/SZ MB-110 A blank line is not reported as a skipped row.
 
 
 /**
@@ -320,6 +321,9 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 		$rowProblem = ''; # 20261125 a bad row is skipped with a message before anything is written
 		$knownItem = in_array(db_escape_string($varenr[$y]),$sProductNo);
 		$rowUsed = ($valg=='1') ? !$knownItem : $knownItem;
+		if ($linje[$y] === array()) {
+			$rowUsed = false; # 20261209 a blank line keeps its row number but is not a row to check
+		}
 		if ($rowUsed && ($y > 0 || is_numeric($salgspris[$y]))) { # the first row is the header when its price is not a number
 			if (!empty($derivedShopId[$y]) && (varesyncShopIdProblem($shop_id[$y]) !== '' || varesyncShopIdOwner($shop_id[$y],$svShopId,$svSaldiId) !== '')) {
 				$shop_id[$y] = 0; # a guessed shop id that can't be used is dropped, the item itself is still imported

@@ -60,6 +60,7 @@
 // 20261126 CL/SZ MB-109 A kostpris header with a suffix still imports the cost.
 // 20261126 CL/SZ MB-192 A barcode that only equals a variant barcode as a number is kept.
 // 20261209 CL/SZ MB-109 Review: a blank line keeps its row, so the rows line up with a separate stock file.
+// 20261209 CL/SZ MB-110 A blank line is not reported as a skipped row.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -650,6 +651,16 @@ final class VaresyncTest extends CharacterizationTestCase
 		$this->assertSame([['varenr' => 'MB110LNK', 'shop_variant' => '0']], $this->linksOf(1801));
 		$this->assertStringNotContainsString('MB110LNK', $printed, 'no message for the linked item');
 		$this->assertStringContainsString("CSV-række 3, varenr MB110NOLNK: shop-id 12.5 er ikke et gyldigt id. Shop-id'et er ikke knyttet til varen.", $printed);
+	}
+
+	public function test_a_blank_line_is_not_reported_as_a_skipped_row(): void
+	{
+		$g = self::$group;
+		$printed = $this->sync(self::PRODUCT_HEADER, ["901;MB110BL1;;100;Before blank;$g;;", '', "902;MB110BL2;;100;After blank;$g;;"], []);
+
+		$this->itemId('MB110BL1');
+		$this->itemId('MB110BL2');
+		$this->assertStringNotContainsString('Rækken er sprunget over', $printed, 'neither the blank line nor the empty last line is a bad row');
 	}
 
 	public function test_a_guessed_shop_id_that_cannot_be_used_is_dropped(): void
