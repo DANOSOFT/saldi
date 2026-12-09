@@ -236,6 +236,7 @@
 // 20261209 CL/MMR SST-930 (review) poolFolderSyncInsert() runs inside db_with_exceptions(), so the same failure again within the minute returns null instead of stopping the JSON answer.
 //                 "Opdatér alle" also reads the documents whose reading failed on this page (poolReadFailed), and counts the documents the arrival reading saved for it.
 //                 A later read that saves, finds no data or finds the document archived takes it off that list, and an archived document is not counted as processed.
+//                 A document the arrival reading found empty or archived while "Opdatér alle" waited for it is not read again in that batch (poolReadSettled).
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -4919,9 +4920,12 @@ window.poolReadProgressHtml = function(processed, total) {
 // SST-930 (Greptile): poolReadFailed holds the documents whose extract or save failed on this page; "Opdatér alle" reads them again,
 // also a document whose snapshot was stored before its save failed, which the unscanned list leaves out.
 // A later attempt that saves, finds no data or finds the document archived takes it off the list.
+// poolReadSettled holds the documents whose latest attempt found no data or found them archived; "Opdatér alle" does not read them
+// again after waiting for the arrival reading. A new attempt clears the mark, so a document restored from the archive can still be read.
 window.poolReadBusy = new Set();
 window.poolReadDone = new Set();
 window.poolReadFailed = new Set();
+window.poolReadSettled = new Set();
 
 // Reads the documents with AI scan and saves what was read, four at a time, as an automatic save (SST-777).
 // onProgress(processed, total) is called first and after each document. Returns successful, failed, total (without documents archived meanwhile) and skipped
@@ -4929,7 +4933,10 @@ window.poolReadFailed = new Set();
 window.poolReadDocuments = async function(files, onProgress) {
 	const skipped = files.filter(function(file) { return poolReadBusy.has(file) && !poolReadDone.has(file); });
 	const queue = files.filter(function(file) { return !poolReadBusy.has(file) && !poolReadDone.has(file); });
-	queue.forEach(function(file) { poolReadBusy.add(file); });
+	queue.forEach(function(file) {
+		poolReadBusy.add(file);
+		poolReadSettled.delete(file);
+	});
 	const total = queue.length;
 	let processed = 0;
 	let successful = 0;
@@ -4961,6 +4968,7 @@ window.poolReadDocuments = async function(files, onProgress) {
 					// Archived since the list was fetched: not read, not marked done, not tried again and not counted as processed (SST-930)
 					archived++;
 					poolReadFailed.delete(poolFile);
+					poolReadSettled.add(poolFile);
 				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
@@ -5001,6 +5009,7 @@ window.poolReadDocuments = async function(files, onProgress) {
 						// No data extracted: not tried again by "Opdatér alle" (SST-930)
 						failed++;
 						poolReadFailed.delete(poolFile);
+						poolReadSettled.add(poolFile);
 					}
 				} else {
 					failed++;
@@ -5066,8 +5075,8 @@ window.extractAllPoolFiles = async function() {
 	while (window.poolArrivalRead) {
 		await window.poolArrivalRead;
 	}
-	// SST-930 (CodeRabbit): read the skipped documents that are not in poolReadDone
-	const leftUnread = counts.skipped.filter(function(file) { return !poolReadDone.has(file); });
+	// SST-930 (CodeRabbit): read the skipped documents the arrival reading neither saved (poolReadDone) nor found empty or archived (poolReadSettled)
+	const leftUnread = counts.skipped.filter(function(file) { return !poolReadDone.has(file) && !poolReadSettled.has(file); });
 	if (leftUnread.length) {
 		const more = await poolReadDocuments(leftUnread, showProgress);
 		counts.successful += more.successful;
