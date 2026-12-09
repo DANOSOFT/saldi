@@ -49,6 +49,8 @@
 // 20261209 CL/SZ MB-145 A variant label is converted to the connection encoding when the line is read, so the existing-label check matches what was stored.
 //                It no longer adds the label again on every sync when the shop's encoding differs from the database's.
 // 20261209 CL/SZ MB-109 A blank line in a shop file keeps its row, so the products still line up with the separate stock file on pos_95, pos_85 and laja_7.
+// 20261209 CL/SZ MB-109 Review: a doubled quote at the end of a field is kept ("Str. ""XL""" is Str. "XL"), as the fields are no longer trimmed of '"' after str_getcsv().
+//                A line that isn't well-formed CSV (an undoubled quote) is split on ';' as before, so it still imports. The separate stock file loses its quotes where it is read.
 
 
 /**
@@ -56,6 +58,9 @@
  * stays in its field. A UTF-8 BOM and the CR of CRLF line ends are dropped. Each line keeps its row
  * number, a blank line as an empty row: pos_95, pos_85 and laja_7 pair a separate stock file with
  * the products file by row number.
+ * A quote inside a quoted field is written doubled: "Str. ""XL""" is Str. "XL". A line that isn't well-formed CSV
+ * (an undoubled quote, as in "Fladskaerm 55"";"5") is split on ';' and its fields lose their enclosing quotes, as before
+ * MB-109, so such a row imports as it did.
  *
  * @param string|false $content the file as read by file_get_contents()
  * @return array<int, array<int, string>>
@@ -65,6 +70,10 @@ function varesyncCsvRows($content) {
 	if (substr($content, 0, 3) == "\xEF\xBB\xBF") {
 		$content = substr($content, 3);
 	}
+	# every field is either "quoted, with "" for a quote" (spaces around it allowed, as str_getcsv() skips them)
+	# or has no quote and no ';' at all
+	$field = '(?:[ \t]*+"(?:[^"]++|"")*+"[ \t]*+|[^;"]*+)';
+	$wellFormed = '/^' . $field . '(?:;' . $field . ')*+$/';
 	$rows = array();
 	foreach (explode("\n", $content) as $line) {
 		$line = rtrim($line, "\r");
@@ -72,7 +81,16 @@ function varesyncCsvRows($content) {
 			$rows[] = array();
 			continue;
 		}
-		$rows[] = str_getcsv($line, ';', '"', '');
+		if (preg_match($wellFormed, $line) !== 0) { # false (a PCRE limit on a huge line) reads it as CSV, as before the check
+			$rows[] = str_getcsv($line, ';', '"', '');
+			continue;
+		}
+		# an undoubled quote: read the line as before MB-109
+		$fields = array();
+		foreach (explode(';', $line) as $value) {
+			$fields[] = trim($value, '"');
+		}
+		$rows[] = $fields;
 	}
 	return $rows;
 }
@@ -182,6 +200,7 @@ function varesync($valg) {
 		$stockline=explode("\n",$stockfile);
 		for ($y=0;$y<count($stockline);$y++){
 			list($stockItemNo[$y],$stock[$y])=explode(";",$stockline[$y]);
+			$stockItemNo[$y]=trim($stockItemNo[$y],'"'); # this file is still split on ';', so its quotes are removed here
 		}
 		$stockfile=NULL;
 	} else {
@@ -200,7 +219,7 @@ function varesync($valg) {
 		$shop_id[$y]=0;
 		if ($useQty) {
 			list($shop_id[$y],$varenr[$y],$stregkode[$y],$salgspris[$y],$beskrivelse[$y],$gruppe[$y],$tilbud[$y],$notes[$y],$stock[$y])=array_pad($linje[$y],9,'');
-			$stock[$y]=(float)trim($stock[$y],'"');
+			$stock[$y]=(float)$stock[$y];
 		} elseif ($useCost) {
 			list($shop_id[$y],$varenr[$y],$stregkode[$y],$salgspris[$y],$kostpris[$y],$beskrivelse[$y],$gruppe[$y],$tilbud[$y],$notes[$y])=array_pad($linje[$y],9,'');
 			$variant_qty[$y]=0;
@@ -210,17 +229,10 @@ function varesync($valg) {
 		}
 
 #		list($shop_id[$y],$varenr[$y],$stregkode[$y],$salgspris[$y],$beskrivelse[$y],$gruppe[$y],$tilbud[$y],$notes[$y])=explode(";",$linje[$y]);
-		$shop_id[$y]=trim($shop_id[$y],'"');
-		$varenr[$y]=trim($varenr[$y],'"');
+		# varesyncCsvRows() has removed the enclosing quotes; a trim of '"' here would cut a doubled quote at the end of a field
 		$stockItemNo[$y]=$varenr[$y];
-		$salgspris[$y]=trim($salgspris[$y],'"');
-		$kostpris[$y]=trim(if_isset($kostpris[$y],0),'"');
+		$kostpris[$y]=if_isset($kostpris[$y],0);
 		if (!$kostpris[$y]) $kostpris[$y]=0;
-		$gruppe[$y]=trim($gruppe[$y],'"');
-		$beskrivelse[$y]=trim($beskrivelse[$y],'"');
-		$stregkode[$y]=trim($stregkode[$y],'"');
-		$notes[$y]=trim($notes[$y],'"');
-		$tilbud[$y]=trim($tilbud[$y],'"');
 
 		$newstock[$y]=0;
 if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
@@ -302,7 +314,6 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				}
 				for($s=0;$s<count($stockItemNo);$s++) {
-					$stockItemNo[$s] = trim($stockItemNo[$s],'"');
 					if ($stockItemNo[$s]==$itemNo[$y]) {
 						$newstock[$y]=$stock[$s];
 						lagerreguler($vare_id[$y],$stock[$s],0,0,date("Y-m-d"),'0');
@@ -421,7 +432,7 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 		$shop_id[$y]=0;
 		if ($useQty) {
 			list($varenr[$y],$parent_id[$y],$variant_id[$y],$stregkode[$y],$variant[$y],$variant_type[$y],$variant_text[$y],$stock[$y])=array_pad($linje[$y],8,'');
-			$stockVariant[$y]=trim($stregkode[$y],'"');
+			$stockVariant[$y]=$stregkode[$y];
 #if ($brugernavn=='phr') echo __line__." $varenr[$y],$parent_id[$y],$variant_id[$y],$stregkode[$y]<br>";
 		} else {
 			list($varenr[$y],$parent_id[$y],$variant_id[$y],$stregkode[$y],$variant[$y],$variant_type[$y],$variant_text[$y])=array_pad($linje[$y],7,'');
@@ -429,14 +440,15 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 #if ($brugernavn=='phr') echo __line__." $varenr[$y],$parent_id[$y],$variant_id[$y],$stregkode[$y]<br>";
 
 		}
-		$parent_id[$y]    = trim(trim($parent_id[$y],'"'));
-		$varenr[$y]       = trim(trim($varenr[$y],'"'));
-		$variant_id[$y]   = trim(trim($variant_id[$y],'"'));
-		$stregkode[$y]    = trim(trim($stregkode[$y],'"'));
-		$variant[$y]      = db_normalize_encoding(trim(trim($variant[$y],'"'))); # 20261209 compared with variant_typer below
-		$variant_type[$y] = trim(trim($variant_type[$y],'"'));
-		$variant_text[$y] = trim(trim($variant_text[$y],'"'));
-		$stock[$y]        = trim(trim($stock[$y],'"'));
+		# the enclosing quotes are gone (varesyncCsvRows()); only spaces are trimmed, so a doubled quote at the end stays
+		$parent_id[$y]    = trim($parent_id[$y]);
+		$varenr[$y]       = trim($varenr[$y]);
+		$variant_id[$y]   = trim($variant_id[$y]);
+		$stregkode[$y]    = trim($stregkode[$y]);
+		$variant[$y]      = db_normalize_encoding(trim($variant[$y])); # 20261209 compared with variant_typer below
+		$variant_type[$y] = trim($variant_type[$y]);
+		$variant_text[$y] = trim($variant_text[$y]);
+		$stock[$y]        = trim($stock[$y]);
 		if ($stregkode[$y] && in_array("$stregkode[$y]",$strktjek)) {
 			$alert= "Stregkode $stregkode[$y] brugt i anden variant .\\n";
 			$showtxt.="Stregkode $stregkode[$y] brugt i anden variant. -- ";

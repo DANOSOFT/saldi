@@ -28,6 +28,9 @@
 // - A ';' inside a quoted description stays in the description, so the product is created.
 // - A qty column is found by its header name in an LF file with a BOM, so new items get the stock from the file.
 // - A qty column in an LF variant file sets the stock of a new variant.
+// - A doubled quote at the end of a field is kept ("Str. ""XL""" is Str. "XL"), in the product and the variant file.
+// - A row with an undoubled quote (not well-formed CSV) is split on ';' as before and imports. A well-formed short row with a
+//   quoted ';' is read as CSV, and an item number ending in a doubled quote gets its stock.
 // - A new item whose item number has an apostrophe gets its stock.
 // - qty and kostpris are only used in their fixed column positions, as before: an LF file with
 //   kostpris and a trailing qty keeps the kostpris layout, and a qty column that is not last is ignored.
@@ -44,6 +47,7 @@
 // 20261126 CL/SZ MB-109 A kostpris header with a suffix still imports the cost.
 // 20261126 CL/SZ MB-192 A barcode that only equals a variant barcode as a number is kept.
 // 20261209 CL/SZ MB-109 Review: a blank line keeps its row, so the rows line up with a separate stock file.
+// 20261209 CL/SZ MB-109 Review: doubled quotes at the end of a field, and a row with an undoubled quote.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -410,6 +414,59 @@ final class VaresyncTest extends CharacterizationTestCase
 		$this->assertSame('Bord; rund', $r['beskrivelse']);
 		$this->assertSame(100.0, (float)$r['salgspris']);
 		$this->assertSame((string)$g, (string)$r['gruppe']);
+	}
+
+	public function test_a_doubled_quote_at_the_end_of_a_field_is_kept(): void
+	{
+		$g = self::$group;
+		$this->sync(self::PRODUCT_HEADER, ["881;MB109DQ;;100;\"Str. \"\"XL\"\"\";$g;;"], [
+			"MB109DQ;881;9881;MB109DQV;\"Str. \"\"XL\"\"\";Size;Size XL",
+		]);
+
+		$r = self::one('SELECT beskrivelse FROM varer WHERE varenr = $1', ['MB109DQ']);
+		$this->assertNotNull($r, 'the product is created');
+		$this->assertSame('Str. "XL"', $r['beskrivelse'], 'the doubled quote at the end is kept');
+		$this->assertCount(
+			1,
+			self::rows("SELECT id FROM variant_typer WHERE beskrivelse = $1 AND variant_id = $2", ['Str. "XL"', self::$sizeId]),
+			'the variant label keeps its closing quote'
+		);
+	}
+
+	/** A shop that doesn't double a quote inside a quoted field: the row is read as before MB-109. */
+	public function test_a_row_with_an_undoubled_quote_still_imports(): void
+	{
+		$g = self::$group;
+		$this->sync(self::PRODUCT_HEADER, ["882;MB109UQ;;100;\"Fladskaerm 55\"\";\"$g\";;"], []);
+
+		$r = self::one('SELECT beskrivelse, gruppe FROM varer WHERE varenr = $1', ['MB109UQ']);
+		$this->assertNotNull($r, 'the product is created');
+		$this->assertSame('Fladskaerm 55', $r['beskrivelse']);
+		$this->assertSame((string)$g, (string)$r['gruppe']);
+	}
+
+	/** A well-formed row may stop before the last columns and have a space before a quoted field; a quoted ';' stays in its field. */
+	public function test_a_short_row_with_a_quoted_semicolon_still_imports(): void
+	{
+		$g = self::$group;
+		$this->sync(self::PRODUCT_HEADER, ["883;MB109SHORT;;100; \"Bord; rund\";$g"], []);
+
+		$r = self::one('SELECT beskrivelse, gruppe FROM varer WHERE varenr = $1', ['MB109SHORT']);
+		$this->assertNotNull($r, 'the short row is created');
+		$this->assertSame('Bord; rund', $r['beskrivelse']);
+		$this->assertSame((string)$g, (string)$r['gruppe']);
+	}
+
+	public function test_an_item_number_ending_in_a_doubled_quote_gets_its_stock(): void
+	{
+		$g = self::$group;
+		$this->sync(self::PRODUCT_HEADER . ';qty', ["884;\"MB109Q\"\"\";;100;Quoted number;$g;;;4"], []);
+
+		$this->assertSame(
+			['beholdning' => 4.0, 'kob' => 4.0],
+			$this->stockOf($this->itemId('MB109Q"')),
+			'the new item MB109Q" gets the 4 from the qty column'
+		);
 	}
 
 	public function test_a_qty_column_in_an_lf_file_with_a_bom_sets_the_stock(): void
