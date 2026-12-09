@@ -19,11 +19,11 @@ chdir(dirname(__DIR__, 3) . '/debitor'); // ../includes/... must resolve
 $header = 'nix';
 $bg = 'nix';
 ob_start();
-include('../includes/connect.php');
-include('../includes/std_func.php');
+include(__DIR__ . '/../../../includes/connect.php');
+include(__DIR__ . '/../../../includes/std_func.php');
 $db = $tenantDb;
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
-include('../includes/stdFunc/easyUblWebhookKey.php');
+include(__DIR__ . '/../../../includes/stdFunc/easyUblWebhookKey.php');
 
 if ($action === 'store') {
 	easyubl_webhook_store_new_key((string)($argv[3] ?? ''));
