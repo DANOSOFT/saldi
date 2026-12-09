@@ -10,6 +10,9 @@
 //                 A failed counter update is logged and reported by mail but does not stop the webhook, so an incoming invoice is still stored and mailed.
 // 20261130 CL/MMR SST-984 The counter also catches an error that db_modify() throws (for example when the master connection cannot be opened).
 //                 It is logged and reported by the same rate-limited mail, and the webhook goes on to store and mail the invoice.
+// 20261209 CL/SZ SST-987 A call refused for its webhook key (403) removes the copy of its body saved at the start.
+//                The copy is still made first, so a call the locator can't place keeps its body for diagnosis.
+//                Each copy gets a random suffix, so two calls in the same second no longer share a file and a refused call can't remove another call's copy.
 //
     // This file is used to receive webhooks from EasyUBL
 
@@ -85,7 +88,8 @@
     // save webhook data on server
     $timestamp = date("Y-m-d-H-i-s");
     // SST-983: temp/ is under the web root, so the saved files are named .ht_*, which the web server refuses to hand out
-    file_put_contents("../temp/.ht_webhook-$timestamp.json", $webhookData);
+    $webhookDump = "../temp/.ht_webhook-$timestamp-" . bin2hex(random_bytes(4)) . ".json"; // its own name, so a refused call removes only its own copy
+    file_put_contents($webhookDump, $webhookData);
     // get timestamp
     $timestamp = date("Y-m-d-H-i-s");
     if($webhookData == ""){
@@ -125,6 +129,8 @@
         if (!$keyCheck['valid']) {
             error_log("SST-987 easyUBL.php: call for $db without a valid webhook key (" . $keyCheck['reason'] . "), " . ($keyCheck['required'] ? "refused" : "let through"));
             if ($keyCheck['required']) {
+                // a refused call leaves no copy of its body on disk
+                @unlink($webhookDump);
                 http_response_code(403);
                 exit;
             }
