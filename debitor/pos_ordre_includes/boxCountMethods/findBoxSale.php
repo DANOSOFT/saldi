@@ -47,8 +47,8 @@
 // 20261118 CL/ASR A status 3 sale counts only when posSaleFiscalYear() gives it a fiscal year, the rule posbogfor() posts by: a sale dated in a deleted fiscal year or in none is not counted.
 //                 With box9, cash taken in a foreign currency on a status 3 sale is counted with that currency and not as a card named 'Kontant', as without box9.
 // 20261209 CL/MMR SST-1116: Only sales from the active fiscal year are counted again, in both branches, as before 20261117.
-//                  An unposted sale from an earlier year made the per-rate turnover lines wrong, and the close posted it into that year and rewrote the opening balances of every following year.
-//                  The till number is cast to an integer on entry, as the count page passes it from the request.
+//                 An unposted sale from an earlier year made the per-rate turnover lines wrong, and the close posted it into that year and rewrote the opening balances of every following year.
+//                 The till number is cast to an integer on entry, as the count page passes it from the request.
 function findBoxSale ($kasse,$optalt,$valuta,&$reportOrderIds = null) {
 	$kasse = (int)$kasse; # SST-1116: the count page passes the till number from the request
 	include_once(__DIR__ . '/posSaleFiscalYear.php');
