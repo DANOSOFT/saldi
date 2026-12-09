@@ -1,5 +1,5 @@
 <?php
-// ----------includes/bilag_body.php----------patch 3.3.0-----2012.12.14-----------
+// ----------sager/bilag_body_sager.php----------ver 5.1.1-----2026.11.30-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -18,9 +18,10 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.fundanemt.com/gpl_da.html
 //
-// Copyright (c) 2004-2013 DANOSOFT ApS
+// Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // Tilføjet fase og kategori til sagstyring
+// 20261130 CL/MMR SST-1052 upload_til_ftp() and vis_bilag() run ncftp through ncftpRun() (no shell); files are moved in PHP.
 $filnavn = NULL;
 if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 	if ($_GET['kilde_id']) {
@@ -219,25 +220,14 @@ function upload_til_ftp($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn){
 			$undermappe="debitor_$kilde_id";
 			$ftpfilnavn="doc_".$bilag_id;
 		}
-		$fp=fopen("../temp/$db/ftpscript.$bruger_id","w");
-		if ($fp) {
-			fwrite ($fp, "mkdir $mappe\ncd $mappe\nmkdir $undermappe\ncd $undermappe\nput $ftpfilnavn\nbye\n");
+		require_once(__DIR__ . '/../includes/ncftpFunc.php');
+		// Uploaded and checked by downloading it again (ncftpPutVerified()); the file is only removed after that.
+		$verified = ncftpPutVerified($box1, $box2, $box3, array("mkdir $mappe", "cd $mappe", "mkdir $undermappe", "cd $undermappe"), array("cd $mappe", "cd $undermappe"), "../temp/$db", $filnavn, $ftpfilnavn, "ftplog");
+		if ($verified && $filnavn !== $ftpfilnavn) {
+			unlink("../temp/$db/$filnavn");
 		}
-		fclose($fp);
-		$fp=fopen("../temp/$db/ftplog","w");
-		fwrite ($fp, "cd ../temp/$db\n\rmv \"$filnavn\" \"$ftpfilnavn\"\n\r$exec_path/ncftp ftp://$box2:$box3@$box1\n\rrm $ftpfilnavn\n\r");
-		fclose($fp);
-		$kommando="cd ../temp/$db\nmv \"$filnavn\" \"$ftpfilnavn\"\n$exec_path/ncftp ftp://".$box2.":".$box3."@".$box1." < ftpscript.$bruger_id >> ftplog\nrm $ftpfilnavn\n";#rm ftpscript.$bruger_id";
-		system ($kommando);
-		$fp=fopen("../temp/$db/ftpscript.$bruger_id","w");
-		if ($fp) {
-			fwrite ($fp, "cd $mappe\ncd $undermappe\nget $ftpfilnavn\nbye\n");
-		}
-		fclose($fp);
-		$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":".$box3."@".$box1." < ftpscript.$bruger_id >> ftplog\n";
-		system ($kommando);
 		$langt_filnavn="../temp/$db/".$ftpfilnavn;
-		if (file_exists($langt_filnavn)) {
+		if ($verified) {
 			$filnavn=db_escape_string($filnavn);
 			db_modify("update $kilde set dokument='$filnavn' where id='$bilag_id'",__FILE__ . " linje " . __LINE__);
 			print "<BODY onLoad=\"javascript:alert('$filnavn ".lcfirst(findtekst('3182|Er indlæst', $sprog_id))."')\">";
@@ -274,13 +264,11 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn){
 		$ftpfilnavn="doc_".$bilag_id;
 	}
 	
-	$fp=fopen("../temp/$db/ftpscript.$bruger_id","w");
-	if ($fp) {
-		fwrite ($fp, "cd $mappe\ncd $undermappe\nget $ftpfilnavn\nbye\n");
+	require_once(__DIR__ . '/../includes/ncftpFunc.php');
+	ncftpRun($box1, $box2, $box3, array("cd $mappe", "cd $undermappe", "get $ftpfilnavn", "bye"), "../temp/$db", "ftplog");
+	if (file_exists("../temp/$db/$ftpfilnavn")) {
+		rename("../temp/$db/$ftpfilnavn", "../temp/$db/$filnavn");
 	}
-	fclose($fp);
-	$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":".$box3."@".$box1." < ftpscript.$bruger_id > ftplog\nmv \"$ftpfilnavn\" \"$filnavn\"\n";
-	system ($kommando);
 	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=$filnavn&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>";
 }
 
