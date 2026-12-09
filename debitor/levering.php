@@ -35,6 +35,7 @@
 //                 The includes in the same block now use __DIR__.
 // 20261130 CL/MMR SD-827 The message is built with jsString(), so the letters æ, ø and å show correctly in a regnskab that is not UTF-8.
 //                 Its text has the key debtor.order.warehouse_removed in importfiler/tekster_keyed.tsv instead of a number.
+// 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -43,11 +44,12 @@
  */
 
 $id=NULL;	
-if (isset($_GET['id'])) $id=($_GET['id']);
-echo __line__."<br>";
+if (isset($_GET['id'])) $id = (int)$_GET['id'];
 if ($id && $id>=1) { 
 	$modulnr=5;
 	include(__DIR__ . '/../includes/connect.php');
+	$permission_key = 'debitor.ordre';
+	$permission_level = 'write';
 	include(__DIR__ . '/../includes/online.php');
 	include(__DIR__ . '/../includes/std_func.php');
 	include(__DIR__ . '/../includes/ordrefunc.php');
