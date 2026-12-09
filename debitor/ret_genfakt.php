@@ -42,6 +42,9 @@
 // 20260121 PHR Corrected error in elseif statement  ($gl_betalingsbet && $ny_betaling..... )
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261028 CDX/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
+// 20261105 CL/LH Two users adding lines to one subscription order no longer give lines the same posnr (testlab concurrent-posting DEVY-1, same code as debitor/ordre.php).
+//                Each order in the form carries the ids of the lines it was drawn with (order_lines_drawn), and its save puts a new line after the lines it did not show and keeps those off the positions it writes (includes/stdFunc/orderLinePositions.php).
+//                Each order's lines are saved in a transaction of their own that locks the order row first, so a second save reads the lines the first one wrote.
 // 20261110 CL/SZ SST-879 Quoted the firmanavn key in the stamdata sync update; the bare constant was a fatal error on PHP 8 (white screen).
 //                The sync checkboxes are now read by form row ($x), not by found-order count ($y), so an order dropped from the list no longer shifts them onto the wrong order.
 // 20261110 CL/SZ SST-927 An empty Genfakt. field no longer saves today's date; it keeps the stored date, and '-' clears it as on the order card.
@@ -49,6 +52,8 @@
 //                The alert text is JSON-encoded, so a name with an apostrophe or a multi-line message no longer breaks it.
 // 20261112 CL/SZ SST-927 The fallback text of the message is written with HTML entities, so it shows correctly whatever the company charset.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261117 CL/ASR A line with a discount in kr per unit (rabatart 'amount') counts it as kr in the line's I alt and in the order total the save writes, as posting counts it.
+//                 The VAT the save writes leaves out a reverse-charge line (omvbet), as momsupdat() does.
 // 20261118 CL/SZ SST-927 The order names are added to the message after the entity decode, so a name is shown exactly as typed.
 // 20261126 CL/SZ SST-927 A name with a byte that isn't UTF-8 no longer blanks the message: json_encode() substitutes it.
 // 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); the XML is only removed after a verified transfer.
@@ -77,6 +82,7 @@ include("../includes/ordrefunc.php");
 include("../includes/var2str.php");
 include("../includes/forfaldsdag.php");
 include("../includes/oioublfunk.php");
+include_once(__DIR__ . '/../includes/stdFunc/orderLinePositions.php');
 
 $incl_moms='';
 $art='DO';
@@ -290,34 +296,57 @@ if ($_GET['ordreliste']) {
 		if ($charset != 'UTF-8') $alertTekst=mb_convert_encoding($alertTekst,'UTF-8',$charset);
 		print "<BODY onLoad=\"javascript:alert(".htmlspecialchars(json_encode($alertTekst,JSON_INVALID_UTF8_SUBSTITUTE),ENT_QUOTES).")\">\n";
 	}
+	// Each order's lines are saved in a transaction of their own, which locks the order row first, as debitor/ordre.php
+	// saves an order: a colleague's save of the order ends before this one reads its lines.
+	$linesDrawn = if_array($_POST, 'order_lines_drawn'); // the ids of each order's lines when the form was drawn
+	$linesByOrder = array();
 	for ($x=1 ; $x<=$linjeantal ; $x++) {
-		if ($posnr[$x]=='-') {
-			if ($linje_id[$x]) db_modify("delete from ordrelinjer where id='$linje_id[$x]'",__FILE__ . " linje " . __LINE__);
-		} else {
+		$linesByOrder[(int)($ordre_id[$x] ?? 0)][] = $x;
+	}
+	foreach ($linesByOrder as $lineOrderId => $orderLines) {
+		$linesAddedSinceForm = array();
+		if ($lineOrderId) {
+			transaktion('begin');
+			order_lines_lock($lineOrderId);
+			// Lines this form did not show (added by a colleague), before this save writes any line of the order.
+			$linesAddedSinceForm = order_lines_added_since($lineOrderId, $linesDrawn[$lineOrderId] ?? null, $linje_id);
+		}
+		foreach ($orderLines as $x) {
+			if ($posnr[$x]=='-') {
+				if ($linje_id[$x]) db_modify("delete from ordrelinjer where id='$linje_id[$x]'",__FILE__ . " linje " . __LINE__);
+			} else {
 #			if ($ordreliste[$x])
-			$posnr[$x]=$posnr[$x]*1;
-			if ($dkantal[$x]=='') $dkantal[$x]=1; 
-			$antal=usdecimal($dkantal[$x]);
-			(strlen($dkpris[$x]))?$pris=usdecimal($dkpris[$x]):$pris=NULL; #20130916
-			$rabat=usdecimal($dkrabat[$x]);
-			$procent=usdecimal($dkprocent[$x]);
-			$beskrivelse[$x]=trim(db_escape_string($beskrivelse[$x]));
-			if (!$projekt[$x]) $projekt[$x]='';
+				$posnr[$x]=$posnr[$x]*1;
+				if ($dkantal[$x]=='') $dkantal[$x]=1;
+				$antal=usdecimal($dkantal[$x]);
+				(strlen($dkpris[$x]))?$pris=usdecimal($dkpris[$x]):$pris=NULL; #20130916
+				$rabat=usdecimal($dkrabat[$x]);
+				$procent=usdecimal($dkprocent[$x]);
+				$beskrivelse[$x]=trim(db_escape_string($beskrivelse[$x]));
+				if (!$projekt[$x]) $projekt[$x]='';
+				// A new line put after every line the form showed also goes after the lines added since. Pos is posnr here.
+				if (empty($linje_id[$x]) && $lineOrderId) $posnr[$x] = order_line_new_position($lineOrderId, $linesAddedSinceForm, $posnr[$x], 1);
 # if ($linje_id[$x]) echo "update ordrelinjer set posnr='$posnr[$x]',antal='$antal',beskrivelse='$beskrivelse[$x]',pris='$pris',rabat='$rabat',kdo='$kdo[$x]',projekt='$projekt[$x]' where id='$linje_id[$x]'<br>";
-			if ($linje_id[$x]) {
-				$pris*=1;
-				$qtxt = "update ordrelinjer set posnr='$posnr[$x]',antal='$antal',beskrivelse='$beskrivelse[$x]',pris='$pris',rabat='$rabat',";
-				$qtxt.= "procent='$procent',kdo='$kdo[$x]',projekt='$projekt[$x]' where id='$linje_id[$x]'";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			} elseif ($varenr[$x]) {
-				opret_ordrelinje($ordre_id[$x],'',$varenr[$x],$antal,$beskrivelse[$x],$pris,$rabat,$procent,$art,'',$posnr[$x],0,$incl_moms,
-				$kdo[$x],'','','','','',0,__line__);
-			} elseif ($beskrivelse[$x])  {
-				$qtxt = "insert into ordrelinjer (posnr,antal,beskrivelse,pris,rabat,ordre_id,kdo,procent) values ";
-				$qtxt.= "('$posnr[$x]','0','$beskrivelse[$x]','0','0','$ordre_id[$x]','$kdo[$x]','100')";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			} else $ordre_id[$x]=NULL;
-		}   
+				if ($linje_id[$x]) {
+					$pris*=1;
+					$qtxt = "update ordrelinjer set posnr='$posnr[$x]',antal='$antal',beskrivelse='$beskrivelse[$x]',pris='$pris',rabat='$rabat',";
+					$qtxt.= "procent='$procent',kdo='$kdo[$x]',projekt='$projekt[$x]' where id='$linje_id[$x]'";
+					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+				} elseif ($varenr[$x]) {
+					opret_ordrelinje($ordre_id[$x],'',$varenr[$x],$antal,$beskrivelse[$x],$pris,$rabat,$procent,$art,'',$posnr[$x],0,$incl_moms,
+					$kdo[$x],'','','','','',0,__line__);
+				} elseif ($beskrivelse[$x])  {
+					$qtxt = "insert into ordrelinjer (posnr,antal,beskrivelse,pris,rabat,ordre_id,kdo,procent) values ";
+					$qtxt.= "('$posnr[$x]','0','$beskrivelse[$x]','0','0','$ordre_id[$x]','$kdo[$x]','100')";
+					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+				} else $ordre_id[$x]=NULL;
+			}
+		}
+		if ($lineOrderId) {
+			// The positions this form wrote may be those of lines it never showed.
+			order_lines_keep_added_apart($lineOrderId, $linesAddedSinceForm);
+			transaktion('commit');
+		}
 	}
 	
 	for ($x=0 ; $x<=$ordreantal ; $x++) {
@@ -329,12 +358,13 @@ if ($_GET['ordreliste']) {
 				$bl_moms=0;
 				$momssum=0;
 				$ordresum=0;
-				$q=db_select("select antal,pris,rabat,momsfri from ordrelinjer where ordre_id = '$ordreliste[$x]' and vare_id>'0'",__FILE__ . " linje " . __LINE__);
+				$q=db_select("select antal,pris,rabat,rabatart,momsfri,omvbet from ordrelinjer where ordre_id = '$ordreliste[$x]' and vare_id>'0'",__FILE__ . " linje " . __LINE__);
 				while($r=db_fetch_array($q)){
-					$linjesum=afrund($r['antal']*($r['pris']-($r['pris']*$r['rabat']/100)),2);
+					if ($r['rabatart']=='amount') $linjesum=afrund($r['antal']*($r['pris']-$r['rabat']),2);
+					else $linjesum=afrund($r['antal']*($r['pris']-($r['pris']*$r['rabat']/100)),2);
 					$ordresum+=$linjesum;
-					if ($momssats && !$r['momsfri']) $momssum+=afrund($linjesum*$momssats/100,2);
-					elseif ($momssats && $r['momsfri']) $bl_moms=1;
+					if ($momssats && !$r['momsfri'] && !$r['omvbet']) $momssum+=afrund($linjesum*$momssats/100,2);
+					elseif ($momssats && ($r['momsfri'] || $r['omvbet'])) $bl_moms=1;
 				}
 				if($momssats && !$bl_moms) $momssum=$ordresum*$momssats/100;
 				db_modify("update ordrer set sum='$ordresum',moms='$momssum' where id='$ordreliste[$x]' and status < '3'",__FILE__ . " linje " . __LINE__);
@@ -486,6 +516,8 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 #	if ($stam_email[$x]) $spantekst2.="<br>$stam_email[$x]";
 
 	print "<input type=\"hidden\" name=\"ordreliste[$x]\" value=\"$id[$x]\">";
+	// The ids of the order's lines, read before they are drawn below and printed before the fields each line repeats.
+	print "<input type=\"hidden\" name=\"order_lines_drawn[$id[$x]]\" value=\"" . order_lines_drawn($id[$x]) . "\">";
 	print "<input type=\"hidden\" name=\"projekt[$x]\" value=\"$projekt[$x]\">";
 	print "<tr><td width=\"100%\"><table cellpadding=\"0\" cellspacing=\"0\" border=\"1\" width=\"100%\"><tbody>";
 	print "<tr>";
@@ -612,7 +644,8 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 		if ($r['kdo']) $kdo[$y]='checked';
 		else $kdo[$y]='';
 
-		$linjesum=$r['pris']*$r['antal']-($r['pris']*$r['antal']*$r['rabat']/100);
+		if ($r['rabatart']=='amount') $linjesum=($r['pris']-$r['rabat'])*$r['antal'];
+		else $linjesum=$r['pris']*$r['antal']-($r['pris']*$r['antal']*$r['rabat']/100);
 		if ($procentfakt)$linjesum*=$r['procent']/100;
 		$ordresum+=$linjesum;
 		$linjesum=dkdecimal($linjesum);
