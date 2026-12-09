@@ -236,7 +236,8 @@
 // 20261209 CL/MMR SST-930 (review) poolFolderSyncInsert() runs inside db_with_exceptions(), so the same failure again within the minute returns null instead of stopping the JSON answer.
 //                 "Opdatér alle" also reads the documents whose reading failed on this page (poolReadFailed), and counts the documents the arrival reading saved for it.
 //                 A later read that saves, finds no data or finds the document archived takes it off that list, and an archived document is not counted as processed.
-//                 A document a reading saved, found empty or found archived after the click on "Opdatér alle" is not read again by that bulk (poolReadBulkFinished).
+//                 Every automatic extract passes poolReadClaim(), which refuses a document being read, saved, or found empty or archived on this page (poolReadSettled).
+//                 A click on "Opdatér alle" opens again the listed documents found empty or archived before the click, so a restored unread document is read.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -4920,22 +4921,33 @@ window.poolReadProgressHtml = function(processed, total) {
 // SST-930 (Greptile): poolReadFailed holds the documents whose extract or save failed on this page; "Opdatér alle" reads them again,
 // also a document whose snapshot was stored before its save failed, which the unscanned list leaves out.
 // A later attempt that saves, finds no data or finds the document archived takes it off the list.
-// poolReadBulkFinished exists while "Opdatér alle" runs, from the click on, also while its list is fetched: every reading adds the documents
-// it saved, found empty or found archived. The bulk reads none of them, neither in its first pass nor after waiting for the arrival reading.
-// A new attempt or a real failure takes a document off it; the next "Opdatér alle" starts with an empty set, so a restored document can be read.
+// poolReadSettled holds the documents a reading on this page found empty or archived, with the number of that outcome (poolReadSettleCount).
 window.poolReadBusy = new Set();
 window.poolReadDone = new Set();
 window.poolReadFailed = new Set();
-window.poolReadBulkFinished = null;
+window.poolReadSettled = new Map();
+window.poolReadSettleCount = 0;
 
-// Notes a finished reading in the running bulk's set: true = saved, empty or archived, false = a real failure (SST-930)
-window.poolReadNoteBulk = function(file, finished) {
-	if (!window.poolReadBulkFinished) return;
-	if (finished) {
-		window.poolReadBulkFinished.add(file);
-	} else {
-		window.poolReadBulkFinished.delete(file);
-	}
+// SST-930: the one gate before an automatic extract (the arrival reading and both passes of "Opdatér alle" go through poolReadDocuments()).
+// It refuses a document that is being read, was saved, or was found empty or archived on this page, and claims the others in the same step.
+window.poolReadClaim = function(file) {
+	if (poolReadBusy.has(file) || poolReadDone.has(file) || poolReadSettled.has(file)) return false;
+	poolReadBusy.add(file);
+	return true;
+};
+
+// Notes that a reading found the document empty or archived (SST-930)
+window.poolReadSettle = function(file) {
+	window.poolReadSettleCount++;
+	poolReadSettled.set(file, window.poolReadSettleCount);
+};
+
+// A click on "Opdatér alle" opens again the listed documents that were found empty or archived before the click (number up to sinceCount):
+// the server lists them as unread again, e.g. after a restore. An outcome after the click keeps its mark (SST-930).
+window.poolReadReopen = function(files, sinceCount) {
+	files.forEach(function(file) {
+		if (poolReadSettled.has(file) && poolReadSettled.get(file) <= sinceCount) poolReadSettled.delete(file);
+	});
 };
 
 // Reads the documents with AI scan and saves what was read, four at a time, as an automatic save (SST-777).
@@ -4943,11 +4955,7 @@ window.poolReadNoteBulk = function(file, finished) {
 // (the documents left out because they were being processed). The extract sends activeOnly=1 (SST-930).
 window.poolReadDocuments = async function(files, onProgress) {
 	const skipped = files.filter(function(file) { return poolReadBusy.has(file) && !poolReadDone.has(file); });
-	const queue = files.filter(function(file) { return !poolReadBusy.has(file) && !poolReadDone.has(file); });
-	queue.forEach(function(file) {
-		poolReadBusy.add(file);
-		poolReadNoteBulk(file, false);
-	});
+	const queue = files.filter(poolReadClaim);
 	const total = queue.length;
 	let processed = 0;
 	let successful = 0;
@@ -4979,7 +4987,7 @@ window.poolReadDocuments = async function(files, onProgress) {
 					// Archived since the list was fetched: not read, not marked done, not tried again and not counted as processed (SST-930)
 					archived++;
 					poolReadFailed.delete(poolFile);
-					poolReadNoteBulk(poolFile, true);
+					poolReadSettle(poolFile);
 				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
@@ -5011,29 +5019,25 @@ window.poolReadDocuments = async function(files, onProgress) {
 							successful++;
 							poolReadDone.add(poolFile);
 							poolReadFailed.delete(poolFile);
-							poolReadNoteBulk(poolFile, true);
 						} else {
 							failed++;
 							poolReadFailed.add(poolFile);
-							poolReadNoteBulk(poolFile, false);
 							console.error('Failed to save data for ' + poolFile + ': ' + (saveResult.error || 'Unknown error'));
 						}
 					} else {
 						// No data extracted: not tried again by "Opdatér alle" (SST-930)
 						failed++;
 						poolReadFailed.delete(poolFile);
-						poolReadNoteBulk(poolFile, true);
+						poolReadSettle(poolFile);
 					}
 				} else {
 					failed++;
 					poolReadFailed.add(poolFile);
-					poolReadNoteBulk(poolFile, false);
 					console.error('Failed to extract data from ' + poolFile + ': ' + (extractResult.error || 'Unknown error'));
 				}
 			} catch (error) {
 				failed++;
 				poolReadFailed.add(poolFile);
-				poolReadNoteBulk(poolFile, false);
 				console.error('Error processing ' + poolFile + ': ' + error.message);
 			}
 			poolReadBusy.delete(poolFile);
@@ -5057,8 +5061,8 @@ window.extractAllPoolFiles = async function() {
 	// Busy from the click (SST-930)
 	btn.disabled = true;
 	btn.style.opacity = '0.7';
-	// SST-930: from the click on, the readings note what they finish (poolReadNoteBulk())
-	window.poolReadBulkFinished = new Set();
+	// SST-930: outcomes up to this number are from before the click (poolReadReopen())
+	const clickSettleCount = window.poolReadSettleCount;
 
 	// Every document in the list, not only the loaded pages (SD-719); archived documents are not extracted (SD-717).
 	// Only the ones not read yet: no snapshot, no amount and not corrected by hand (poolListData() unscanned=1)
@@ -5073,12 +5077,12 @@ window.extractAllPoolFiles = async function() {
 			throw new Error();
 		}
 		activeDocs = listData.files;
+		poolReadReopen(activeDocs, clickSettleCount);
 		// SST-930 (Greptile): plus the documents whose reading failed on this page
 		poolReadFailed.forEach(function(file) {
 			if (activeDocs.indexOf(file) === -1) activeDocs.push(file);
 		});
 	} catch (e) {
-		window.poolReadBulkFinished = null;
 		restoreButton();
 		alert({$poolListErrorJs});
 		return;
@@ -5088,21 +5092,20 @@ window.extractAllPoolFiles = async function() {
 	const showProgress = function(processed, total) {
 		btn.innerHTML = poolReadProgressHtml(processed, total);
 	};
-	// Not the documents a reading finished since the click, also while the list was fetched; activeDocs keeps them for the count below
-	const counts = await poolReadDocuments(activeDocs.filter(function(file) { return !window.poolReadBulkFinished.has(file); }), showProgress);
+	// poolReadClaim() leaves out what another reading saved or found empty or archived meanwhile; activeDocs keeps them for the count below
+	const counts = await poolReadDocuments(activeDocs, showProgress);
 	// Wait for the folder check and its reading of new arrivals before the reload
 	while (window.poolArrivalRead) {
 		await window.poolArrivalRead;
 	}
-	// SST-930 (CodeRabbit): read the skipped documents the arrival reading did not finish meanwhile (saved, empty or archived)
-	const leftUnread = counts.skipped.filter(function(file) { return !poolReadDone.has(file) && !window.poolReadBulkFinished.has(file); });
+	// SST-930 (CodeRabbit): read the skipped documents the arrival reading did not finish meanwhile (poolReadClaim() refuses the others)
+	const leftUnread = counts.skipped.filter(function(file) { return !poolReadDone.has(file) && !poolReadSettled.has(file); });
 	if (leftUnread.length) {
 		const more = await poolReadDocuments(leftUnread, showProgress);
 		counts.successful += more.successful;
 		counts.failed += more.failed;
 		counts.total += more.total;
 	}
-	window.poolReadBulkFinished = null;
 	// SST-930 (CodeRabbit): the documents in the list that the arrival reading saved count as processed and successful,
 	// so a bulk whose documents were all saved there does not say that there were none
 	const sharedDone = Math.max(0, activeDocs.filter(function(file) { return poolReadDone.has(file); }).length - counts.successful);
