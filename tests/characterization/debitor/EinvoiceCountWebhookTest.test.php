@@ -23,7 +23,6 @@ use PHPUnit\Framework\TestCase;
 // 20261130 CL/MMR SST-984 (CodeRabbit on PR #1055): a master connection that cannot be opened makes db_modify() throw, and the counter catches it, logs and reports it, and the webhook goes on.
 //                 Teardown cleans up after a setUp() that stopped half-way.
 //                 The quoted-name case must run without a warning or a failure flag.
-// 20261201 CL/LH SST-984 (release port): accept live's pg_query() TypeError alongside master's pg_parameter_status() in the refused-connection test, as live omits #1096's LIKE lexer.
 
 #[RunTestsInSeparateProcesses]
 final class EinvoiceCountWebhookTest extends TestCase
@@ -232,7 +231,7 @@ final class EinvoiceCountWebhookTest extends TestCase
     public function testAMasterConnectionThatCannotBeOpenedDoesNotStopTheWebhook(): void
     {
         // No cached master connection, and the master server refuses the connection: db_connect() returns false
-        // and db_modify() throws an Error (pg_query() on live, pg_parameter_status() on master) before its own error handling.
+        // and db_modify() throws an Error (pg_parameter_status() on false) before its own error handling.
         unset($GLOBALS['global_connection']);
         $GLOBALS['sqhost'] = '127.0.0.1 port=1';
         $GLOBALS['squser'] = 'nobody';
@@ -245,7 +244,7 @@ final class EinvoiceCountWebhookTest extends TestCase
             $this->assertStringNotContainsString('<script>alert(', $out, 'no alert, so no exit');
             // sqdb 'develop' prints the report that would otherwise be mailed.
             $this->assertStringContainsString('tenant_1 | UPDATE regnskab SET invoices', $out, 'the failure is reported');
-            $this->assertMatchesRegularExpression('/pg_(?:parameter_status|query)\(\)/', $out, 'the report names the error');
+            $this->assertStringContainsString('pg_parameter_status()', $out, 'the report names the error');
             $this->assertSame($mode, $GLOBALS['webservice'] ?? null, 'the mode from before the count is back');
             $this->assertSame('1', pg_fetch_result(pg_query($GLOBALS['connection'], 'SELECT count(*) FROM adresser'), 0, 0), 'the tenant connection still works');
             $this->assertNotEmpty($GLOBALS['__warnings'], 'the refused connection warned');

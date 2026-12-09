@@ -1,5 +1,5 @@
 <?php
-// --- includes/bilag.php --- ver 5.0.0 --- 2026-10-05 ---
+// --- includes/bilag.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,13 +33,20 @@
 // 20230304 PHR	Attachments can now be renamed
 // 20260212 LOE Refactored to handle multiple files for orders.
 // 20261005 LOE SST-857 Kassebilag is spelled with one l in the page title.
-
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3)
+// 20261018 SS Review 2 (PR #803): key by the attachment's module instead of 'any'; kilde limited to kassekladde/ordrer/historik (a table name in the queries), ids cast to numbers, file name basename.
+// 20261104 CL/ASR An attachment folder that cannot be made shows the error box (includes/errorReport.php) instead of the text with the phone number; it comes again on the page the refresh leads to.
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 vis_bilag: a voucher on external FTP is fetched with ncftpRun() (no shell), the file is copied in PHP.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
 
 $title="Kassebilag";
 include("../includes/connect.php");
+// The key follows the kilde the page acts on: the posted one only together with a posted kilde_id (as below).
+$bilagKilde = !empty($_POST['kilde_id']) ? (isset($_POST['kilde']) ? (string) $_POST['kilde'] : '') : (isset($_GET['kilde']) ? (string) $_GET['kilde'] : '');
+$permission_key = ($bilagKilde === 'kassekladde') ? 'finans.kassekladde' : (($bilagKilde === 'ordrer') ? 'debitor.ordre|kreditor.ordre' : 'debitor.konti|kreditor.konti');
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/topline_settings.php");
@@ -50,22 +57,26 @@ if(($_GET)||($_POST)) {
 
 	$funktion=if_isset($_GET['funktion']);
 	if (isset($_GET['kilde_id'])) {
-		$kilde_id = $_GET['kilde_id'];
+		$kilde_id = (int) $_GET['kilde_id'];
 		$kilde    = if_isset($_GET['kilde']);
-		$bilag_id = if_isset($_GET['bilag_id']);
+		$bilag_id = (int) if_isset($_GET['bilag_id']);
 		$bilag    = if_isset($_GET['bilag']);
 		$fokus    = if_isset($_GET['fokus']);
 		$ny       = if_isset($_GET['ny']);
 		$vis      = if_isset($_GET['vis']);
-		$filnavn  = if_isset($_GET['filnavn']);
+		$filnavn  = basename((string) if_isset($_GET['filnavn']));
 	} 
 	if (isset($_POST['kilde_id']) && $_POST['kilde_id']) {
 		$submit      = if_isset($_POST['submit']);
-		$kilde_id    = $_POST['kilde_id'];
+		$kilde_id    = (int) $_POST['kilde_id'];
 		$kilde       = $_POST['kilde'];
-		$bilag_id    = $_POST['bilag_id'];
+		$bilag_id    = (int) $_POST['bilag_id'];
 		$bilag       = $_POST['bilag'];
 		$fokus       = $_POST['fokus'];
+	}
+	// kilde is a table name in the queries below: only the three attachment sources are accepted.
+	if (isset($kilde) && $kilde !== '' && !in_array($kilde, array('kassekladde', 'ordrer', 'historik'), true)) {
+		exit;
 	}
 	print "<table width=\"100%\" height=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody>";
 	print "<tr><td colspan= \"3\" height = \"25\" align=\"center\" valign=\"top\">";
@@ -209,7 +220,7 @@ function upload_bilag($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$funktio
 		if (!file_exists("../".$nfs_mappe."/".$db)) {
 		  mkdir ("../".$nfs_mappe."/".$db,0777);
 		  if (!file_exists("../".$nfs_mappe."/".$db)) {
-				print tekstboks("Det er sket en fejl, bilag ikke gemt\nRing venligst på 46902208 så problemet kan blive løst");
+				if (!function_exists('saldi_error_box') || saldi_error_box(__FILE__ . " linje " . __LINE__, "bilag ikke gemt: mappen ../$nfs_mappe/$db kunne ikke oprettes", '', false, 'app') === 'nosession') print tekstboks("Det er sket en fejl, bilag ikke gemt\nRing venligst på 46902208 så problemet kan blive løst"); #20261104 the error box
 				print "<meta http-equiv=\"refresh\" content=\"0;URL=$tmp\">\n";
 				exit;
 			}
@@ -414,12 +425,11 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn,$nfs_mappe){
 			$undermappe="debitor_$kilde_id";
 			$bilagfilnavn="doc_".$bilag_id;
 		}
-		$kommando="cd $mappe\ncd $undermappe\nget $bilagfilnavn\nbye\n";
-		file_put_contents("../temp/$db/ftpscript.txt", $kommando);
-	
-		$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":".$box3."@".$box1." < ftpscript.txt > ftplog.txt\ncp \"$bilagfilnavn\" \"$filnavn\"\n";
-		file_put_contents("../temp/$db/ftpCommand.txt", $kommando);
-		system ($kommando);
+		require_once(__DIR__ . '/ncftpFunc.php');
+		ncftpRun($box1, $box2, $box3, array("cd $mappe", "cd $undermappe", "get $bilagfilnavn", "bye"), "../temp/$db", "ftplog.txt");
+		if (file_exists("../temp/$db/$bilagfilnavn")) {
+			copy("../temp/$db/$bilagfilnavn", "../temp/$db/$filnavn");
+		}
 	}
 	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=$filnavn&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>\n";
 }

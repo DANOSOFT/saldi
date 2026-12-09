@@ -2,7 +2,7 @@
 @session_start();
 $s_id=session_id();
 
-// ---------debitor/oioubl_dok.php----patch 3.6.1---2015-12-23---------
+// ---------debitor/oioubl_dok.php----ver 5.1.1---2026-12-03---------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -21,20 +21,24 @@ $s_id=session_id();
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2003-2015 DANOSOFT ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-
+//
 // 2012.09.20 Tilføjet integration med ebconnect
 // 2015.12.23 Rettet addslashes til db_escape_string
 // 2026.08.14 Sawaneh SST-726 Int-cast id and whitelist doktype from request
 // 2026.08.28 CL MB-22: valideringsfejl-mailadresse rettet fra oio@saldi.dk til Support@danosoft.dk
-
+//
 #$testdok="Tester"; # Skal slettes naar test er faerdig
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); one alert per outcome.
+// 20261203 CL/MMR SST-1052 A send that could not be confirmed (not sent, or not checked by downloading it again) says so and asks the user to check with ebConnect before sending again, instead of "fejlet".
 $css="../css/standard.css";
 
 #$form=array();
 
 include("../includes/connect.php");
+$permission_key = 'debitor.ordre';
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/oioublfunk.php");
@@ -100,31 +104,20 @@ $r=db_fetch_array(db_select("select box8 from grupper where art = 'DIV' and kode
 if ($r['box8']) {
 	list($oiourl,$oiobruger,$oiokode)=explode(chr(9),$r['box8']);
 	if ($oiourl&&$oiobruger&&$oiokode) {
-		$fp=fopen("../temp/$db/oioftpscript.$bruger_id","w");
-		if ($fp) {
-			fwrite ($fp, "set confirm-close no\nput $printfilnavn\nbye\n");
-		}
-		fclose($fp);
-		$fp=fopen("../temp/$db/oioftplog","w");
-		fwrite ($fp, "cd ../temp/$db\n\r$exec_path/ncftp ftp://$oiobruger:$oiokode@$oiourl\n\rrm $printfilnavn\n\r");
-		fclose($fp);
-		$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$oiobruger.":".$oiokode."@".$oiourl." < oioftpscript.$bruger_id >> oioftplog\n";#rm ftpscript.$bruger_id";
-		system ($kommando);
-		$fp=fopen("../temp/$db/oioftpscript.$bruger_id","w");
-		if ($fp) {
-			fwrite ($fp, "get $printfilnavn\nbye\n");
-		}
-		fclose($fp);
-		$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$oiobruger.":".$oiokode."@".$oiourl." < oioftpscript.$bruger_id >> oioftplog\n";
-		system ($kommando);
+		require_once(__DIR__ . '/../includes/ncftpFunc.php');
+		// Sent and checked by downloading it again into a fresh folder (ncftpPutVerified()); the local XML is kept.
+		$sent = ncftpPutVerified($oiourl, $oiobruger, $oiokode, array("set confirm-close no"), array(), "../temp/$db", $printfilnavn, $printfilnavn, "oioftplog");
 		$langt_filnavn="../temp/$db/".$printfilnavn;
-		if (file_exists($langt_filnavn)) {
+		// One message per outcome (the credential hint used to follow every send, also a successful one).
+		if ($sent && file_exists($langt_filnavn)) {
 			$printfilnavn=db_escape_string($printfilnavn);
 			print "<BODY onLoad=\"javascript:alert('$printfilnavn er afsendt')\">";
 		} else {
-			print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet')\">";
+			print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn kunne ikke bekr&aelig;ftes. Tjek hos ebConnect, om filen er modtaget, f&oslash;r du sender igen, og tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
 		}
-	} print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
+	} else {
+		print "<BODY onLoad=\"javascript:alert('Afsendelse af $printfilnavn fejlet tjek brugernavn og adgangskode til ftp hos ebConnect')\">";
+	}
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=$returside\">";
 
 } else {

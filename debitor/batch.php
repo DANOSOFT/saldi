@@ -33,6 +33,8 @@
 //                  identifiers outside a string. On PHP 8 each is an undefined constant and
 //                  throws, and the first one ($row[art], reached on every open of this
 //                  window) made the page a 500 before it printed anything.
+// 20261103 CL/ASR $permission_key declared for the roles and permissions system, as every page does now; nothing else changed here.
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261116 CL/MMR SST-1023 Gem in the batch window no longer gives a blank page on PHP 8: the posted lager, row count and Vælg fields are read as numbers, so an empty field counts as 0.
 // 20261116 CL/MMR SST-1023 The line id from the address and the chosen credit line are cast to whole numbers before they reach SQL.
 @session_start();
@@ -44,6 +46,7 @@ $title="batch";
 
 $linje_id = (int)($_GET['linje_id'] ?? 0);
 include("../includes/connect.php");
+$permission_key = 'debitor.ordre';
 include("../includes/online.php");
 include("../includes/settings.php");
 include("../includes/db_query.php");

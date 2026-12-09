@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ret_tekst_ordre.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- debitor/ret_tekst_ordre.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,7 +35,8 @@
 // 20261118 CDX/NTR Require the session CSRF token and bind text values when saving.
 // 20261118 CDX/NTR Validate CSRF before output and retain text that the account cannot store losslessly.
 // 20261118 CDX/NTR Bind saves to their account, validate form fields and preserve deleted-template edits and leading blank lines.
-// 20261126 CDX/NTR Live port: the CSRF check comes from standardOrderText.php (live has no includes/permissions.php).
+// 20261126 CDX/NTR Live port: the CSRF check came from standardOrderText.php (live had no includes/permissions.php).
+// 20261208 CL/LH Release merge into live: master's version; the POST/CSRF check is perm_require_post_csrf() again.
 //
 // Edits one standard order text (ordretekster) from the text lookup on a case order.
 
@@ -57,8 +58,8 @@ $postedText = $_POST['ordretekst'] ?? null;
 $postedAccount = $_POST['thisDb'] ?? null;
 if ($saveRequested) {
 	// online.php prints styles, so reject invalid tokens before loading it or any other page output.
-	require_once __DIR__ . '/../includes/orderFuncIncludes/standardOrderText.php';
-	orderTextRequirePostCsrf();
+	require_once __DIR__ . '/../includes/permissions.php';
+	perm_require_post_csrf(false);
 	if (!is_string($postedText) || !is_string($postedAccount) || $postedAccount === '') {
 		http_response_code(400);
 		print '<p>400</p>';

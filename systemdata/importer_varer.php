@@ -4,7 +4,7 @@
 //                     \__ \/ _ \| |_| |) | | _ | |) |  <
 //                     |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/importer_varer.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- systemdata/importer_varer.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,21 @@
 // 202605## PHR Added Max_execution_time setting.
 // 20260708 PHR defined v_nr as array()
 // 20260731 MJ Insert first kostpriser row explicitly when a product has none yet (no bool array access)
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3)
+// 20261008 SS The page on the new page head (page_bar) instead of the blue bar: title, Tilbage only outside the shell.
+// 20261031 CL/ASR Tilbage and the return after an import go to Indstillinger > Import & eksport (settingsSection.php?s=import_export.data), not via the old diverse.php?sektion=div_io redirect.
+// 20261101 CL/ASR Tilbage is the shared settings button above the title (settings_back_button(), css/saldi-kit.css), as on every settings page, instead of page_bar's link.
+//                 It goes to the settings page the user came from, or the hub; Alt+L kept.
+// 20261102 CL/ASR Tilbage goes to the hub, a fixed target, so it never loops between settings pages; settings_back_button() adds Alt+L itself.
+//                 The kit is linked as ?v=20261102.
+// 20261102 CL/ASR The standard settings layout (settings_layout_open(), includes/settings/layout.php; owner, 2 Nov 2026: every page reached from Indstillinger keeps the left menu).
+//                 The left menu of Finans with Import & eksport marked, Tilbage above the title back to Import & eksport, the breadcrumb Indstillinger / Finans / Import & eksport / this page.
+//                 The page's own Tilbage and page_bar title are gone; its form and steps are unchanged.
+//                 The div that centres the page's content opens inside the content column, so the title and the menu are not centred.
+//                 Fixed: the first upload of a file without a saved column mapping (no saldi_vareimp cookie) stopped with a PHP fatal error (string offset) before the mapping step.
+// 20261102 CL/ASR Review: the page's output is buffered (ob_start()) before the layout, so the column mapping cookie (saldi_vareimp, set in vis_data()) is sent again.
+//                 The layout prints about 4 KB more than the old head, so PHP's 4 KB output buffer was flushed before setcookie() and the mapping was no longer remembered.
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261117 CL/LH Campaign prices (Havemøbelland, Black Week): special_price is read as a Danish or dot decimal, special_from_date/special_to_date as dd-mm-yyyy, dd.mm.yyyy, dd/mm/yyyy or yyyy-mm-dd with an optional time (includes/itemImport.php).
 //                New columns special_price_incl_moms (converted with the VAT rate of the item's group), special_from_time and special_to_time.
 //                A date without a time gives 00:00:00 and 23:59:59, so the offer lasts the whole last day; an imported offer price above 0 sets specialtype 'price', which find_pris() requires.
@@ -59,10 +74,10 @@
 // 20261117 CL/LH Codex review 2: every non-blank line is a row (a quoted first cell such as "ABC";149,95 was lost by preview and import), short lines show in the preview without warnings.
 //                A line the number checks reject (kostpris, salgspris, montage, min_lager ...) is now listed too; numbers such as 123.0 and 1E+05 find their item again (itemImport.php).
 //                An existing item keeps its item number: the update no longer writes the sheet's spelling over it (since 20140201/20161015 abc renamed ABC and 123 renamed 000123); new items get the sheet's number as before.
-// 20261117 CL/LH Back-port of master's 20261102 CL/ASR fix: the first upload of a file without a saved column mapping (no saldi_vareimp cookie) stopped with a PHP fatal error (string offset) before the mapping step.
 // 20261117 CL/LH Codex review 3: a number cell is checked before salgspris_incl_moms converts it, so a rejected price is listed; a last line "0" without a newline is read, and item number 0 can be created.
+// 20261117 CL/LH Back-port of master's 20261102 CL/ASR fix: the first upload of a file without a saved column mapping (no saldi_vareimp cookie) stopped with a PHP fatal error (string offset) before the mapping step.
 // 20261117 CL/LH Without the settings layout the list of skipped lines is printed inside the full-height page table, with a last row taking the rest, so it shows at the top instead of below an empty screen.
-
+// 20261204 CL/MMR SST-1087 Sets follow their parts after an import: kostpris is recalculated from the parts and vejl. pris gets the change (Havemøbelland, sets kept old cost prices).
 @session_start();
 $s_id=session_id();
 ini_set('max_execution_time', 120);
@@ -71,15 +86,20 @@ $css="../css/standard.css";
 $title="Import&eacute;r varer";
 
 include("../includes/connect.php");
+$permission_key = 'settings.import_export';
 include("../includes/online.php");
 include("../includes/std_func.php");
 include_once(__DIR__ . "/../includes/itemImport.php");
 include("../includes/topline_settings.php");
-$returside="diverse.php?sektion=div_io";
+$returside="settingsSection.php?s=import_export.data";
 $csvFile = NULL;
 $retailPriceFromPurchasePrice = $salesPriceFromPurchasePrice = $tierPriceFromPurchasePrice = NULL;
 $feltnavn = array();
 
+// The standard settings layout (includes/settings/layout.php): Tilbage, the title and the left menu with the page's row marked.
+include_once("../includes/settings/layout.php");
+ob_start(); // vis_data() sets the column mapping cookie after the layout's html (20261102 CL/ASR)
+settings_layout_open();
 print "<div align=\"center\">\n";
 
 print "<table width=\"100%\" height=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody>"; #tabel 1
@@ -87,13 +107,6 @@ print "<tr><td colspan=\"2\" align=\"center\" valign=\"top\">";
 print "<table width=\"100%\" align=\"center\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody><tr><td>"; # tabel 1.1
 print "<table width=\"100%\" align=\"center\" border=\"0\" cellspacing=\"2\" cellpadding=\"0\"><tbody><tr>"; # tabel 1.1.1
 
-print "<td width=\"170px\"><a href=\"$returside\" accesskey=\"L\">
-       <button style='$buttonStyle; width:100%' onMouseOver=\"this.style.cursor='pointer'\">".findtekst(30, $sprog_id)."</button></a></td>
-
-       <td align='center' style='$topStyle'>".findtekst(1380, $sprog_id)."<br></td>
-
-       <td width=\"170px\" style='$topStyle'><br></td></tr>
-       </tbody></table></td></tr>"; # <- tabel 1.1.1
 
 print "</tr></tbody></table></td></tr>";
 
@@ -184,6 +197,7 @@ if($submit || $import) {
 	upload($csvFile);
 }
 print "</tbody></table>";
+settings_layout_close();
 print "</body></html>";
 #####################################################################################################
 function upload($csvFile){
@@ -243,7 +257,7 @@ if ($feltnavn) {
 	list($tmp,$itemGroup) =  explode("|",$_COOKIE['saldi_vareimp']);
 	$feltnavn=explode(";",$tmp);
 }
-if (!is_array($feltnavn)) $feltnavn = array(); // 20261102 CL/ASR on master, back-ported 20261117: the first upload passes '' and there is no saved mapping yet
+if (!is_array($feltnavn)) $feltnavn = array(); // 20261102 CL/ASR the first upload passes '' and there is no saved mapping yet
 $campaignOnly = campaignImportOnly($feltnavn); // 20261117 CL/LH only varenr and campaign columns: existing items only, group kept
 if ($campaignOnly) {
 	$filterOption = 'only_existing_product';
@@ -598,9 +612,43 @@ while($r=db_fetch_array($q)){
 }
 $enc = ($charset == 'UTF-8') ? 'UTF-8' : 'ISO-8859-1';
 $itemIndex = itemImportIndex($v_nr, $enc); # 20261117 the preview's resolver: exact item number first, other matches only when unique
+# 20261204 SST-1087 Lock the file's existing items and every set above them in one id order before anything is written,
+# the same order the item card and purchase invoice posting use, so an import and a save at the same moment wait for each other.
+include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+$varenrCol = -1;
+foreach ($feltnavn as $y => $fn) {
+	if (strtolower(trim((string) $fn)) == 'varenr') {
+		$varenrCol = $y;
+		break;
+	}
+}
+# The import reads a private copy of the upload, opened once and read twice through the same handle (rewound below), so the
+# rows that are locked are the rows that are written, even if a new upload replaces the shared file while the lock waits.
+$fp = false;
+$snapshot = tempnam(sys_get_temp_dir(), 'saldi_import_');
+if ($snapshot && copy($filnavn, $snapshot)) {
+	$fp = fopen($snapshot, "r");
+	unlink($snapshot); // the open handle keeps the contents
+} else {
+	if ($snapshot) unlink($snapshot);
+	$fp = fopen("$filnavn", "r");
+}
+if ($varenrCol >= 0 && $fp) {
+	$lockIds = array();
+	while (($lockLine = fgets($fp)) !== false) {
+		if (!itemImportIsRow($lockLine)) continue;
+		$cells = opdel($splitter, itemImportLine($lockLine, $tegnset, $charset));
+		$cell = isset($cells[$varenrCol]) ? trim($cells[$varenrCol]) : '';
+		if (substr($cell, 0, 1) == '"' && substr($cell, -1) == '"') $cell = substr($cell, 1, strlen($cell) - 2);
+		if ($cell === '') continue;
+		$lockMatch = itemImportResolve($itemIndex, $cell, $enc);
+		if (!empty($lockMatch['id'])) $lockIds[(int) $lockMatch['id']] = (int) $lockMatch['id'];
+	}
+	rewind($fp);
+	if ($lockIds) lockSetsAbove(array_values($lockIds), true);
+}
 
 
-$fp=fopen("$filnavn","r");
 if ($fp) {
 	$kontonumre=array();
 	$x=0;
@@ -608,6 +656,7 @@ if ($fp) {
 	$lokation=0;
 	$varenr="";
 	$salgspris_isset=$tier_price_isset=$retail_price_isset=$kostpris_isset=false;
+	$setPriceOld = array();
 	while (!feof($fp)) {
 		$skriv_linje=0;
 		$varenr=''; # 20261117 a line never inherits the item number, cells or new-item flag of the line before
@@ -796,6 +845,10 @@ if ($fp) {
 				if (($filterOption=='all_products')||($filterOption!='only_unknown_products')) {
 					$upd_antal++;
 					if ($upd) { # 20261117 nothing to set when only varenr and campaign columns are mapped
+						if (!isset($setPriceOld[$vare_id])) { # 20261204 prices before the import, so the sets can follow afterwards
+							$r0 = db_fetch_array(db_select("select kostpris, retail_price from varer where id='$vare_id'",__FILE__ . " linje " . __LINE__));
+							$setPriceOld[$vare_id] = array((float)$r0['kostpris'], (float)$r0['retail_price']);
+						}
 						$qtxt="update varer set $upd where id='$vare_id'";
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					}
@@ -917,9 +970,24 @@ if ($fp) {
 #xit;
 fclose($fp);
 #xit;
+# 20261204 Sets follow their parts: cost is recalculated, vejl. pris gets the change. A set whose own vejl. pris came from the file keeps it.
+if (!empty($setPriceOld)) {
+	include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+	$skipRetail = $retail_price_isset ? $setPriceOld : array();
+	$changed = array(); # read every item's own change first, so a set in the file does not pass on a change it inherited from a part
+	foreach ($setPriceOld as $itemId => $old) {
+		$r0 = db_fetch_array(db_select("select kostpris, retail_price from varer where id='$itemId'",__FILE__ . " linje " . __LINE__));
+		$retailDiff = (float)$r0['retail_price'] - $old[1];
+		if ((float)$r0['kostpris'] != $old[0] || $retailDiff != 0) $changed[$itemId] = $retailDiff;
+	}
+	if ($changed) lockSetsAbove(array_keys($changed)); # all sets of all items, in one fixed order
+	foreach ($changed as $itemId => $retailDiff) updateParentPrice($itemId, 0, $retailDiff, array(), $skipRetail);
+}
 transaktion('commit');
+print "</tbody></table>";
+print "</td></tr>";
 if ($unknownSkipped || $ambiguousSkipped || $lineErrors) { # 20261117 list what was skipped instead of returning at once
-	print "<tr><td colspan='$cols' align='left' valign='top'>";
+	print "<tr><td colspan='$cols' align='left'>";
 	print "<p><b>$imp_antal varer importeret, $upd_antal varer opdateret</b></p>\n";
 	if ($unknownSkipped) {
 		print "<p>".findtekst('item.import.unknown_skipped|Disse varenumre findes ikke og er ikke oprettet:', $sprog_id)."<br>\n";
@@ -941,19 +1009,16 @@ if ($unknownSkipped || $ambiguousSkipped || $lineErrors) { # 20261117 list what 
 		}
 		print "</tbody></table>\n";
 	}
-	print "<p><a href='diverse.php?sektion=div_io'><button type='button'>".findtekst('30|Tilbage', $sprog_id)."</button></a></p>\n";
+	print "<p><a href='settingsSection.php?s=import_export.data'><button type='button'>".findtekst('30|Tilbage', $sprog_id)."</button></a></p>\n";
 	print "</td></tr>";
-	print "<tr><td colspan='$cols' style='height:100%'></td></tr>"; // the page table is full height: this row takes the rest, so the list stays at the top
 	print "</tbody></table>";
-	print "</td></tr>";
+	settings_layout_close();
 	print "</body></html>";
 	exit;
 }
-print "</tbody></table>";
-print "</td></tr>";
 print "<BODY onLoad=\"javascript:alert('$imp_antal varer importeret, $upd_antal varer opdateret')\">";
 #print "<BODY onLoad=\"javascript:alert('$imp_antal varer importeret')\">";
-print "<meta http-equiv=\"refresh\" content=\"0;URL=diverse.php?sektion=div_io\">";
+print "<meta http-equiv=\"refresh\" content=\"0;URL=settingsSection.php?s=import_export.data\">";
 exit;
 } # endfunc overfoer_data
 
