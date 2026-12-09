@@ -11,22 +11,17 @@
 // POS-F1: the Konto part of a mixed tender is the customer's receivable (debtor account + open post,
 //         or the DIV box10 account for a customer on Kreditkort terms), not till cash.
 // POS-F1b: the day close posts an order paid Konto + another tender once, whatever the tender's name.
-// POS-F10: an unposted sale dated before the active fiscal year is posted in its own fiscal year,
-//          the following year's opening balances carry it, and the count expects its cash; when that
-//          year is closed for posting, or a status account of it has no account in the active year's chart, the
-//          count is refused and nothing is posted. The count is also refused when the close posts such a sale, or its
-//          commission, on an account that is not in that year's chart (a sales or commission account of the active year only).
-//          Without a Sideskift account the result is carried onto 6940, the status account after 6935 Årets resultat,
-//          by the change only. Where the result has no account at all, the sale is posted, the opening is left as it
-//          was and the close shows a warning for the bookkeeper (owner's decision 19 Nov 2026).
-// A sale dated in a locked VAT period (moms_periode_luk) refuses the count, also in the active year.
+// SST-1116 (2026-12-09): an unposted sale dated before the active fiscal year is neither counted nor posted, whether its
+//          year is live, closed for posting, deleted or missing. It keeps status 3, no warning lists it, its commission is
+//          not moved and its euro cash is not counted, and the opening balances are left as they were. The cases of the
+//          earlier POS-F10 behaviour (20261117-20261119: such a sale was posted in its own year and carried into the
+//          following years' opening balances, or refused the count) are kept but skipped (skipEarlierYearPosting()).
+// A sale dated in a locked VAT period (moms_periode_luk) of the active year refuses the count.
 // With POS box9 (posted at the sale) the count expects the cash of an account sale the close posts.
-// A sale dated in a deleted fiscal year or in no fiscal year is neither counted nor posted; the close goes through and
-// lists it for the bookkeeper (owner's decision 18 Nov 2026). The commission of a sale from an earlier fiscal year is
-// moved to the commission account in that year, dated as the sale. Euro cash taken on such sales is counted as euro
-// takings, and the close moves it from the kroner till account to the euro till account ('Kassesalg EUR').
 // The commission reclass balances and keeps the VAT charged on the sale, also when the commission account has no VAT code
 // or another rate.
+// The p1-pos-close cases below need a close that carries a sale from an earlier year; since SST-1116 the close carries
+// none, so they are skipped and describe the POS-F10 behaviour.
 // p1-pos-close-R1: the opening-balance carry of a close and of a journal posted into last year, or of a new fiscal year, in
 // another session no longer overwrite each other. A close that posts into an earlier year takes the carry's lock before its
 // transaction, so it waits for another session's carry before its snapshot; a journal's carry waits for the close's lock and
@@ -63,6 +58,7 @@
 // 20261120 CL/ASR A close waiting for the real journal page into last year gets the lock only after the page's recalculations of that year (p1-pos-close-N1).
 // 20261204 CL/LH Merge of master into #1199: the status account that stops the count has a balance, as a zero balance needs no account in the next year since SST-1005.
 //                A journal's carry next to an invoice's recalculation is no longer seen waiting on its rows: the carry tries the year without waiting (SST-1005).
+// 20261209 CL/MMR SST-1116: A sale from before the active fiscal year is neither counted nor posted; the two POS-F10 cases that posted or refused it now assert that, the no-year case no longer expects a warning, and the carry cases are skipped.
 
 declare(strict_types=1);
 
@@ -495,66 +491,62 @@ final class PosTenderDayCloseTest extends TestCase
 
     // ------------------------------------------------------------------ POS-F10, sales from before the fiscal year
 
-    public function testASaleFromBeforeTheYearSwitchIsPostedInItsOwnFiscalYear(): void
+    public function testASaleFromBeforeTheYearSwitchIsNeitherCountedNorPosted(): void
     {
+        // SST-1116: an unposted sale from an earlier fiscal year stays out of the count and the close, as before 20261117:
+        // nothing is posted in its year and the active year's opening balances are left as they were.
         $lastYear = (date('Y') - 1) . '-12-31';
         $old = $this->sale(4, 100, [['Kontant', 125]], false, $lastYear);
         $oldKonto = $this->sale(4, 80, [['Konto', 100]], true, $lastYear);
         $new = $this->sale(4, 16, [['Kontant', 20]], false);
-        $y = self::$year;
         $oldYearTill = $this->account(self::TILL_4, self::$openYear, 'saldo');
-        $oldYearDebtorPrimo = $this->account(self::$debtorAccount, self::$openYear, 'primo');
+        $primoBefore = $this->activePrimo();
 
-        $count = $this->runner('count', '4', '145');
+        $count = $this->runner('count', '4', '20');
         self::assertSame(0.0, (float)$count['byttepenge']);
-        self::assertSame(145.0, (float)$count['tilgang'], 'the count expects the cash of both cash sales');
-        self::assertSame(100.0, (float)$count['kontosum']);
+        self::assertSame(20.0, (float)$count['tilgang'], 'only the cash of this year\'s sale is expected');
+        self::assertSame(0.0, (float)$count['kontosum']);
         self::assertSame(0.0, (float)$count['diff']);
-        self::assertSame([$old, $oldKonto, $new], $count['ids']);
+        self::assertSame([$new], $count['ids']);
 
         $close = $this->runner('close', '4', $this->regnstart(), '0');
         self::assertFalse($close['exit'], json_encode($close));
+        self::assertSame([], $close['alerts'] ?? [], json_encode($close));
 
-        self::assertPostings([self::TILL_4 => 125.0, self::SALES => -100.0, self::$vatAccount => -25.0], $this->postings($old));
-        self::assertPostings([self::$debtorAccount => 100.0, self::SALES => -80.0, self::$vatAccount => -20.0], $this->postings($oldKonto));
-        self::assertSame([$lastYear], array_column(CharacterizationEnv::rows(self::$tenant,
-            'SELECT DISTINCT transdate FROM transaktioner WHERE ordre_id IN ($1, $2)', [$old, $oldKonto]), 'transdate'));
-        self::assertSame(125.0, $this->account(self::TILL_4, self::$openYear, 'saldo') - $oldYearTill, 'posted with the fiscal year of its date');
-        self::assertSame([100.0], $this->openPosts($oldKonto));
-        foreach ([$old, $oldKonto, $new] as $id) {
-            self::assertSame(4, $this->orderStatus($id));
-        }
-        self::assertSame(0, (int)CharacterizationEnv::one(self::$tenant,
-            "SELECT count(*) AS n FROM transaktioner WHERE kasse_nr = 4 AND beskrivelse LIKE 'Kassedifference%'")['n']);
-
-        // The active year opens with what last year's sales left: the cash in the till, the customer's debt
-        // and last year's profit in equity.
-        self::assertSame(125.0, $this->account(self::TILL_4, $y, 'primo'), 'the till opens with last year\'s cash');
-        self::assertSame($oldYearDebtorPrimo + 100.0, $this->account(self::$debtorAccount, $y, 'primo'), 'the debtor account opens with the open post');
-        self::assertSame(-180.0, $this->account(self::RETAINED, $y, 'primo'), 'last year\'s profit 100 + 80 in equity');
-
-        // The next count of the same cash finds no difference: the float is the till's opening balance plus
-        // this year's postings.
-        $recount = $this->runner('count', '4', '145');
-        self::assertSame(145.0, (float)$recount['byttepenge']);
-        self::assertSame(0.0, (float)$recount['tilgang']);
-        self::assertSame(0.0, (float)$recount['diff']);
+        self::assertSame([], $this->postings($old));
+        self::assertSame([], $this->postings($oldKonto));
+        self::assertSame([], $this->openPosts($oldKonto));
+        self::assertSame(3, $this->orderStatus($old));
+        self::assertSame(3, $this->orderStatus($oldKonto));
+        self::assertSame(4, $this->orderStatus($new));
+        self::assertSame(0.0, $this->account(self::TILL_4, self::$openYear, 'saldo') - $oldYearTill, 'nothing is posted in last year');
+        self::assertSame($primoBefore, $this->activePrimo(), 'the active year\'s opening balances are unchanged');
     }
 
-    public function testASaleInAFiscalYearClosedForPostingStopsTheCount(): void
+    public function testASaleInAFiscalYearClosedForPostingNoLongerStopsTheCount(): void
     {
+        // SST-1116: the close no longer looks at a sale from an earlier fiscal year, so a year closed for posting does not
+        // refuse the count. This year's sale is posted, the old one keeps status 3 and nothing is posted on it.
         $old = $this->sale(5, 100, [['Kontant', 125]], false, (date('Y') - 2) . '-06-30');
         $new = $this->sale(5, 16, [['Kontant', 20]], false);
 
         $close = $this->runner('close', '5', $this->regnstart(), '0');
 
-        self::assertTrue($close['exit'], 'the close stops');
-        self::assertStringContainsString('30-06-' . (date('Y') - 2), (string)($close['alerts'][0] ?? ''), json_encode($close));
-        self::assertSame([], $this->postings(null, 5), 'nothing is posted');
+        self::assertFalse($close['exit'], 'the close goes through: ' . json_encode($close));
+        self::assertSame([], $this->postings($old), 'nothing is posted on the old sale');
         self::assertSame(3, $this->orderStatus($old));
-        self::assertSame(3, $this->orderStatus($new));
-        self::assertSame(0, (int)CharacterizationEnv::one(self::$tenant,
+        self::assertSame(4, $this->orderStatus($new));
+        self::assertSame(1, (int)CharacterizationEnv::one(self::$tenant,
             "SELECT count(*) AS n FROM report WHERE description = 'Cash count, box 5'")['n']);
+    }
+
+    /**
+     * SST-1116: the day close no longer counts or posts sales from earlier fiscal years, so the carry and the refusals
+     * these cases characterize (POS-F10, 20261117-20261119) are not reached from the close until that is decided again.
+     */
+    private function skipEarlierYearPosting(): void
+    {
+        self::markTestSkipped('SST-1116: the day close no longer posts sales from earlier fiscal years (POS-F10 reverted).');
     }
 
     /** @return array<int, float> primo per status account of the active year */
@@ -646,6 +638,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testWithoutASideskiftAccountASaleFromBeforeTheYearSwitchMovesTheOpeningByTheChange(): void
     {
+        $this->skipEarlierYearPosting();
         // Before: the count was refused ('31-12-<last year>: resultatet for regnskabsår <last year> kan ikke føres til primo
         // i det følgende regnskabsår, ... Sideskift ...'), nothing was posted and the till could not be closed while the
         // sale waited. Now the sale is posted in last year and the carry moves the active year's opening by the change.
@@ -690,6 +683,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testWithoutAnAccountForLastYearsResultASaleFromBeforeTheYearSwitchIsPostedAndListedForTheBookkeeper(): void
     {
+        $this->skipEarlierYearPosting();
         // Neither a Sideskift account last year nor a Resultat (R) account in the active year's chart, so last year's result
         // has no account to be carried to. Before: refused as above. Now the till can be closed: the sale is posted in last
         // year, the active year's opening is left as it was, and the close shows a warning for the bookkeeper.
@@ -754,6 +748,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testASideskiftAccountWhoseOverforTilIsNotInTheActiveYearsChartLetsTheCountThroughWithAWarning(): void
     {
+        $this->skipEarlierYearPosting();
         // Last year's Sideskift account transfers to an account the active year's chart lacks. The carry takes the Sideskift
         // account and stops at the result. Before: refused before posting ('... Sideskift med overførsel til en statuskonto').
         // Now the sale is posted in last year, the opening is left as it was, and the warning names the account to correct.
@@ -785,6 +780,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testAStatusAccountThatCannotBeCarriedToTheActiveYearStopsTheCount(): void
     {
+        $this->skipEarlierYearPosting();
         // Last year has a status account with a balance that the active year lacks, so updateFollowingOpeningBalances()
         // carries nothing (a zero balance needs no account, SST-1005). The sale is posted first and the whole close is then
         // rolled back.
@@ -852,11 +848,12 @@ final class PosTenderDayCloseTest extends TestCase
 
     // ------------------------------------------------------------------ Sales without a fiscal year (owner's decision 18 Nov 2026)
 
-    public function testASaleWithoutAFiscalYearIsNeitherCountedNorPostedAndIsListedForTheBookkeeper(): void
+    public function testASaleWithoutAFiscalYearIsNeitherCountedNorPosted(): void
     {
         // The year before last is deleted (deleteFiscalYear.php sets box10 to a timestamp) and no fiscal year covers six
         // years ago. Their sales stay at status 3 without a report number, the count does not expect them, and the close
-        // posts today's sale and lists them. A lock on the deleted year's month does not stop the close: nothing is posted there.
+        // posts today's sale. SST-1116: they are dated before the active year, so the close no longer lists them in a warning.
+        // A lock on the deleted year's month does not stop the close: nothing is posted there.
         $t = self::$tenant;
         $deletedDate = (date('Y') - 2) . '-06-30';
         $beforeFirstDate = (date('Y') - 6) . '-12-31';
@@ -879,11 +876,7 @@ final class PosTenderDayCloseTest extends TestCase
             $close = $this->runner('close', '11', $this->regnstart(), '0');
             self::assertFalse($close['exit'], 'the close goes through: ' . json_encode($close));
             self::assertTrue($close['posbogfor']);
-            self::assertCount(1, $close['alerts'] ?? [], json_encode($close));
-            $alert = (string)$close['alerts'][0];
-            self::assertStringContainsString('regnskabsåret for salgsdatoen er slettet eller ikke findes', $alert);
-            self::assertStringContainsString("\n" . date('d-m-Y', strtotime($beforeFirstDate)) . ", bon $beforeFirst: 50,00, kasse 11", $alert);
-            self::assertStringContainsString("\n" . date('d-m-Y', strtotime($deletedDate)) . ", bon $inDeleted: 125,00, kasse 11", $alert);
+            self::assertSame([], $close['alerts'] ?? [], json_encode($close));
 
             self::assertPostings([self::TILL => 20.0, self::SALES => -16.0, self::$vatAccount => -4.0], $this->postings(null, 11),
                 'only today\'s sale is posted');
@@ -909,6 +902,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testACommissionAccountOnlyInTheActiveYearsChartStopsTheCountOfASaleFromBeforeTheYearSwitch(): void
     {
+        $this->skipEarlierYearPosting();
         // The commission account is one setting for all years, but here it names an account that is in the active year's chart
         // only, as an account added after the year switch is. The commission of last year's sale is moved in last year, and
         // updateFollowingOpeningBalances() reads last year's balances from last year's chart: it would leave the 40 on that
@@ -945,6 +939,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testASalesAccountOnlyInTheActiveYearsChartStopsTheCountOfASaleFromBeforeTheYearSwitch(): void
     {
+        $this->skipEarlierYearPosting();
         // A sale rung up after the active year was switched but dated last year has the sales account of the active year's
         // item group, here an account that last year's chart lacks. Posted in last year, its 100 would be left out of last
         // year's result and of the active year's opening balances (100 more than before). The whole close is rolled back.
@@ -1045,6 +1040,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testTheCommissionOfASaleFromBeforeTheYearSwitchIsMovedInItsOwnFiscalYear(): void
     {
+        $this->skipEarlierYearPosting();
         // Before: the close reclassified the commission of every listed date at once, dated today in the active year,
         // while the sale itself is posted in its own year: last year's sales 40 too high and its output VAT 10 too high.
         $lastYear = (date('Y') - 1) . '-12-31';
@@ -1303,6 +1299,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testEuroCashOnASaleFromBeforeTheYearSwitchIsCountedAndPostedAsEuro(): void
     {
+        $this->skipEarlierYearPosting();
         // A sale of 100 dated last year, paid 20 EUR (149,12 kr.), 49,12 kr. back. The sale is posted in last year on the
         // kroner till account; the close moves the euro to the euro till today. Across the years the kroner till account
         // holds the change given, as the kroner count expected, and the active year opens with last year's 100.
@@ -1391,6 +1388,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testAnEarlierYearsTillAccountThatTheCarryDoesNotTakeToTheTillsAccountIsListedForTheBookkeeper(): void
     {
+        $this->skipEarlierYearPosting();
         // Till 23 used 58142 as its till account last year and uses 58141 this year; 58142 has no Overfør til, so the carry
         // takes last year's cash onto 58142 in the active year, where the count does not read it. Before: the close went
         // through without a word, and the next count of the same cash showed the 125 as a difference.
@@ -1595,6 +1593,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testAJournalCarryIntoLastYearWaitsForTheDayClosesCarryAndKeepsIt(): void
     {
+        $this->skipEarlierYearPosting();
         // p1-pos-close-R1, the reproduction: the day close of till 24 posts last year's sale (till 125 / sales 100 / VAT 25)
         // and carries it, and before it commits a journal is posted into last year in another session as finans/bogfor.php
         // posts it (the rows, kontoplan.saldo of safe 50 and a drift account -50 in last year, then the carry), at
@@ -1639,6 +1638,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testADayCloseStartedWhileAJournalIntoLastYearCommitsWaitsForItAndPostsOnTopOfIt(): void
     {
+        $this->skipEarlierYearPosting();
         // p1-pos-close-R1, the other order (review round 1): a journal into last year, posted as finans/bogfor.php posts it
         // (the rows, then kontoplan.saldo of safe 30, sales -24 and VAT -6 in last year, then the carry), is about to
         // commit when the day close of till 25 starts with a sale from last year on the same sales and VAT accounts. The
@@ -1747,6 +1747,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testADayCloseWaitingForTheJournalPageIntoLastYearGetsTheLockOnlyAfterThePagesRecalculationsOfThatYear(): void
     {
+        $this->skipEarlierYearPosting();
         // p1-pos-close-N1: the real journal page posts safe 70 / a drift account without VAT -70 into last year, holding the
         // carry's lock, while the day close of till 25 with a sale from last year (40 + 10 VAT) waits for it. After its
         // commit the page recalculates last year (genberegn(), which rewrites every kontoplan row of the year and then the
@@ -1850,6 +1851,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testADayCloseWhileANewFiscalYearIsCreatedCarriesItsSaleIntoTheNewYearToo(): void
     {
+        $this->skipEarlierYearPosting();
         // p1-pos-close-R1 with a year created meanwhile (review round 1): Indstillinger » Regnskabsår » Opret creates the
         // year after the active one (settings_fiscal_year_create(): the year, its groups, its chart and the carry that places
         // its opening) and is about to commit when the day close of till 24 starts with a sale from last year. Before: the
@@ -1940,6 +1942,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testACarryThatReadsFromASnapshotAndWaitedForAnotherSessionsCarryIsRefused(): void
     {
+        $this->skipEarlierYearPosting();
         // The carry's lock taken inside a transaction that reads one snapshot (REPEATABLE READ, as every transaction on
         // MySQL and MariaDB): the day close of till 24 holds the lock with a sale from last year (125), and a journal into
         // last year in REPEATABLE READ reaches its carry meanwhile. Its snapshot misses the close, so after the wait it is
@@ -1984,6 +1987,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testAJournalThatDeadlocksWithADayCloseHoldingTheCarrysLockIsRolledBackWithAMessage(): void
     {
+        $this->skipEarlierYearPosting();
         // Review round 2: the day close of till 25 takes the carry's lock before its transaction and holds there (hold
         // 'begin') with a sale from last year (till 125 / sales 100 / VAT 25). A journal into last year is posted as
         // finans/bogfor.php posts it, on the same sales and VAT accounts (safe 30, sales -24, VAT -6: the rows, then
@@ -2035,6 +2039,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testANewFiscalYearWhoseCarryLockIsRefusedCreatesNothingAndSaysSo(): void
     {
+        $this->skipEarlierYearPosting();
         // Review round 2: Indstillinger » Regnskabsår » Opret (settings_fiscal_year_create()) and Gem on the year card take
         // the carry's lock before their transaction and did not catch a refusal, so a lock the database refused ended in a
         // PHP fatal error. Here the day close of till 24 holds the lock before its transaction (a sale from last year), and
@@ -2073,6 +2078,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testASaleFromLastYearThatComesAfterTheClosesCheckIsNotCarriedWithoutTheLock(): void
     {
+        $this->skipEarlierYearPosting();
         // The close takes the carry's lock before its transaction only when it finds a sale from an earlier fiscal year
         // (posCloseCarries()). A sale from last year that comes between that check and the transaction is not carried
         // without the lock: nothing is posted, and approved again the close takes the lock first. Before: there was no
@@ -2113,6 +2119,7 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testAPostingIntoTheActiveYearDuringACloseThatCarriesALastYearSaleAsksTheClerkToApproveAgain(): void
     {
+        $this->skipEarlierYearPosting();
         // Review round 3 (accounting): till 24 has an unposted cash sale dated 31-12 last year (125 = 100 + 25 VAT). A journal
         // into the ACTIVE year (safe 10 / a drift account -10, the rows and kontoplan.saldo, as finans/bogfor.php posts it) is
         // about to commit when the close starts. A posting into the newest year has nothing to carry and takes no lock, so
