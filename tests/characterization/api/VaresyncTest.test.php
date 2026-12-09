@@ -59,6 +59,7 @@
 // 20261126 CL/SZ MB-110 Opdater fra shop drops a guessed shop id another product owns, without a message.
 // 20261126 CL/SZ MB-109 A kostpris header with a suffix still imports the cost.
 // 20261126 CL/SZ MB-192 A barcode that only equals a variant barcode as a number is kept.
+// 20261209 CL/SZ MB-109 Review: a blank line keeps its row, so the rows line up with a separate stock file.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -384,6 +385,16 @@ final class VaresyncTest extends CharacterizationTestCase
 			[$itemId, $variantId]
 		);
 		return ['beholdning' => self::sumOf($ls, 'beholdning'), 'kob' => self::sumOf($bk, 'antal')];
+	}
+
+	public function test_a_blank_line_keeps_its_row_number(): void
+	{
+		// pos_95, pos_85 and laja_7 read stock from a separate file with explode("\n") and pair it with
+		// the products file by row number, so the products reader must not drop a line either.
+		require_once CharacterizationEnv::repoRoot() . '/api/varesync.php';
+		$rows = varesyncCsvRows("\u{FEFF}id;varenr\r\nA;1\r\n\r\nB;2\r\n");
+
+		$this->assertSame([['id', 'varenr'], ['A', '1'], [], ['B', '2'], []], $rows);
 	}
 
 	public function test_a_semicolon_inside_a_quoted_description_stays_in_the_description(): void
