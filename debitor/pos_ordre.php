@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.11.25 ---
+// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -156,6 +156,9 @@
 // 20261124 CL/MJ MB-188: A payment on account, or an amount ending in k, without a customer opens the customer lookup (kontoopslag()) instead of stopping on the undefined pos_kontoopslag().
 // 20261125 CL/SS MB-49: The terminal and day-end refusal alerts go through jsString(), so a LATIN9 text with æøå is not blank.
 // 20261125 CL/ASR function posbogfor: the close's own refusals and warnings (fiscal years, carry, till accounts) go through posTextUtf8() and posTextHtml(), so on a LATIN9 ledger a fiscal year name with æøå no longer blanks the alert.
+// 20261209 CL/MMR SST-1116: function posbogfor: only sales from the active fiscal year are posted again (fakturadate >= regnstart), as before 20261117.
+//                  Unposted sales from earlier years were posted into those years without a warning, and the opening-balance carry then rewrote the primo of every following year up to the active one.
+//                  posCloseCarries() gets the same lower bound, so an old unposted sale no longer makes the close wait for the carry's lock.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -2630,7 +2633,7 @@ function fejl($id, $fejltekst)
  * then records cash/card/account totals to the report table.
  *
  * @param int $kasse Cash register (kasse) number being closed.
- * @param string $regnstart Start-of-fiscal-year date. Not read: posSaleFiscalYear() gives each pending sale its fiscal year.
+ * @param string $regnstart Start of the active fiscal year. Sales dated before it are not posted (SST-1116).
  * @param int $reportNumber Report batch number this closing is filed under.
  * @param string|null $cashCountSignature Optional signature for cash count verification.
  * @param bool $requireCashCountSignature Whether a cash count signature is required.
@@ -2655,7 +2658,7 @@ function posbogfor($kasse, $regnstart, $reportNumber, $cashCountSignature = null
 	include_once(__DIR__ . '/pos_ordre_includes/boxCountMethods/posSaleFiscalYear.php');
 	include_once(__DIR__ . '/../includes/updateFollowingOpeningBalances.php');
 	$carryLocked = false;
-	if (posCloseCarries($kasse, $vis_saet)) {
+	if (posCloseCarries($kasse, $vis_saet, $regnstart)) { # 20261209 SST-1116 Only the dates the close posts (fakturadate >= regnstart), so an old open sale takes no lock.
 		try {
 			openingCarryLockBeforeTransaction(true);
 			$carryLocked = true;
@@ -2773,8 +2776,8 @@ function posbogfor($kasse, $regnstart, $reportNumber, $cashCountSignature = null
 		# 20261117 A sale on account counts too: its date was only listed when the same day had a cash sale.
 		$qtxt .= "and art = 'PO' and status='3' ";
 	}
-	# 20261117 No lower bound at regnstart: an unposted sale from before the active fiscal year is posted in its own year below.
-	$qtxt .= "order by fakturadate";
+	# 20261209 SST-1116 Lower bound at regnstart again: a sale from an earlier fiscal year is not posted into that year.
+	$qtxt .= "and fakturadate >= '$regnstart' order by fakturadate";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		if ($r['fakturadate']) {
