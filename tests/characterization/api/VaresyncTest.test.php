@@ -6,7 +6,7 @@
 // varesync() fetches shop_products.csv and shop_variants.csv with wget from the folder of the
 // API URL in grupper art='API' box4. The test starts `php -S` on a free port with
 // support/varesync_stub_router.php, writes the two CSVs into the stub folder, points box4 at it
-// and runs varesync() in a child process (support/run_varesync.php).
+// and runs varesync() in a child process (support/run_varesync_http.php).
 //
 // Pinned (MB-145):
 // - A variant label that exists under one category is created again under another category,
@@ -98,7 +98,7 @@ final class VaresyncTest extends CharacterizationTestCase
 		self::stopServer();
 		self::removeDir(self::$stubDir);
 		if (isset(self::$tenant) && self::$tenant) {
-			// run_varesync.php works in temp/<tenant db>, as the page does.
+			// run_varesync_http.php works in temp/<tenant db>, as the page does.
 			self::removeDir(CharacterizationEnv::repoRoot() . '/temp/' . CharacterizationEnv::testDb());
 		}
 		parent::tearDownAfterClass();
@@ -164,7 +164,7 @@ final class VaresyncTest extends CharacterizationTestCase
 		} else {
 			file_put_contents($variantFile, implode("\n", array_merge([self::VARIANT_HEADER], $variantRows)) . "\n");
 		}
-		$out = $this->runChildJson('run_varesync.php', ['1', CharacterizationEnv::testDb()]);
+		$out = $this->runChildJson('run_varesync_http.php', ['1', CharacterizationEnv::testDb()]);
 		return (string)$out['printed'];
 	}
 
