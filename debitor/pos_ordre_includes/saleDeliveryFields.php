@@ -34,6 +34,7 @@
 //                A failed save tells the cashier, a move never changes a table sale that was posted meanwhile, and a split that empties the sale takes its delivery along and clears its contact.
 //                A passed wished date asks the cashier for a new date.
 // 20261209 CL/MJ SD-878 A save that failed is not sent again when the cashier leaves the date field without changing it.
+//                A held click also waits for a delivery change made while it was held.
 
 include_once(__DIR__ . "/../../systemdata/diverseIncludes/posSaleSettings.php");
 
@@ -475,7 +476,12 @@ function pos_sale_delivery_script($orderId) {
         if (typeof t.click === 'function') { t.click(); } else { t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }
       } finally { genklik = false; }
     }
-    koe.then(slip, slip);
+    function vent() {
+      var k = koe;
+      function svar() { if (k !== koe) { vent(); } else { slip(); } }
+      k.then(svar, svar);
+    }
+    vent();
     setTimeout(slip, 3000);
   }, true);
   window.addEventListener('pagehide', function () { gem(true); borte = true; });

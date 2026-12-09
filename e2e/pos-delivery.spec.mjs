@@ -1,6 +1,7 @@
 // 20261126 CDX/NTR Exercise the generated POS delivery script in the browser, including date clearing.
 // 20261207 CL/MJ SD-878 A product click waits for the save, a date cleared segment by segment is saved, and a failed save is shown.
 // 20261209 CL/MJ SD-878 A date save that failed is not posted again when the cashier leaves the field.
+//                A held click also waits for a change made while it was held.
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -94,6 +95,19 @@ test("a product clicked while a delivery change is saving waits for the save", a
   await page.evaluate(() => window.release());
   await expect.poll(() => clicks(page)).toEqual(["product after 1 answers"]);
   expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" }]);
+});
+
+test("a held click also waits for a delivery change made while it was held", async ({ page }) => {
+  await holdSaves(page);
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await page.click("#product");
+  await page.selectOption('[name="leveringsvalg_id"]', "");
+  await page.evaluate(() => window.release());
+  await expect.poll(() => clicks(page)).toEqual(["product after 2 answers"]);
+  expect(await requests(page)).toEqual([
+    { id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" },
+    { id: "42", leveringsvalg_id: "", oensket_levdato: "" },
+  ]);
 });
 
 test("a click released after 3 seconds first sends the newest change that was still queued", async ({ page }) => {
