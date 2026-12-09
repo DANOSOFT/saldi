@@ -4,7 +4,7 @@
 //                        \__ \/ _ \| |_| | | |
 //                        |___/_/ \_|___|__/|_|
 //
-// --- finans/listeangivelse.php --- lap 5.0.0 --- 2026-06-04 ---
+// --- finans/listeangivelse.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -21,7 +21,7 @@
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2010-2026 Saldi.dk ApS
+// Copyright (c) 2010-2026 Danosoft ApS
 // ----------------------------------------------------------------------------
 // 
 // 20130210 Break ændret til break 
@@ -32,6 +32,29 @@
 // 20260303 PHR - PHP8
 // 20260522 PHR - Fiscal year
 // 20260604 CL/PHR reads baseCountry from settings, passes to cvrnr_land/cvrnr_omr
+// 20261113 CL/ASR Goods or services is decided by eu_sales_list_kind() (includes/euSalesListKind.php), not by MR box3/box4.
+//                 Those are the box A purchase accounts, so EU service sales were listed as goods.
+//                 The EU sales account the line was posted to decides (MR box6 services, box5 goods), then the item group's Varer/ydelser setting, then box4 as before.
+//                 The MR row is the one of the fiscal year (as the VAT report reads it), not the last row of any year.
+//                 The period's month and year are cast to whole numbers, and record 2 carries the period's last day again ($kvartal_slutdato was left undefined when the list went from quarters to months in 2014, so the field was empty).
+//                 Bulgaria and Croatia count as EU countries (cvrnr_omr() in includes/std_func.php).
+// 20261203 CL/MMR SST-1071 The file's customer lines (field 3) and «Periode (1)» get the month's end date.
+//                 They still used $kvartal_slutdato and $kvartal_slutdato_yymmdd from the quarterly version (20140729), so both were empty.
+//                 $linjebg and $listehtml start empty before the debtor loop.
+//                 The month is read as a number and written with two digits once, so «02.2028» no longer becomes «002».
+//                 A period that is not month.year (one or two digits, then a four-digit year not starting with 0) shows «Ugyldig periode» before the debtor and invoice queries and before any file.
+//                 The seller's second address line is shown when addr2 is filled in; it tested an undefined $addr2, so the line never showed.
+//                 The seller's address is escaped as text (<, > and & show as characters; stored entities are kept).
+//                 Provenance docblocks for $charset and $db_encode, which the address escaping reads.
+
+/**
+ * Injected by ../includes/online.php, included below (set only when $header is not 'nix'):
+ * @var string $charset
+ */
+/**
+ * Injected by ../includes/connect.php, included below (written there by index/install.php):
+ * @var string $db_encode
+ */
 
 @session_start();
 $s_id=session_id();
@@ -42,6 +65,7 @@ $css="../css/standard.css";
 include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php");
+include_once(__DIR__ . "/../includes/euSalesListKind.php");
 
 
 $listefilnavn = "../temp/listeangivelse_".trim($db)."_".date('ymdH').".csv";
@@ -65,21 +89,22 @@ if ($popup) {
 }
 
 $query=db_select("select cvrnr, firmanavn, addr1, addr2, postnr, bynavn from adresser where art = 'S'",__FILE__ . " linje " . __LINE__);
+// The seller's address is shown as text: an address may hold <, > or &. Entities already stored (e.g. &oslash;) are kept
+$adrCharset = !empty($charset) ? $charset : ((isset($db_encode) && $db_encode != "UTF8") ? "ISO-8859-1" : "UTF-8");
+$adrTekst = function ($v) use ($adrCharset) {
+	return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, $adrCharset, false);
+};
 while ($row=db_fetch_array($query)) {
-        $egetcvrnr=preg_replace('/\D/', '', $row['cvrnr']);
-	$adrhtml = $row['firmanavn']."<br />\n";
-	$adrhtml.= $row['addr1']."<br />\n";
-	if ( $addr2 ) $adrhtml.= $row['addr2']."<br />\n";
-	$adrhtml.= $row['postnr']." ".$row['bynavn'];
+	$egetcvrnr=preg_replace('/\D/', '', $row['cvrnr']);
+	$adrhtml = $adrTekst($row['firmanavn'])."<br />\n";
+	$adrhtml.= $adrTekst($row['addr1'])."<br />\n";
+	if (trim((string)$row['addr2']) !== '') $adrhtml.= $adrTekst($row['addr2'])."<br />\n";
+	$adrhtml.= $adrTekst($row['postnr']." ".$row['bynavn']);
 }
 
-# Kan forbedres ved at slaa op i kontoplan og se om kontiene er samlekonti og i stedet have euvarekonti[] og euydelsekonti[]
-$query=db_select("select box3, box4 from grupper where art = 'MR'",__FILE__ . " linje " . __LINE__);
-while ($row=db_fetch_array($query)) {
-        $euvarekonto=$row['box3'];
-        $euydelseskonto=$row['box4'];
-}
-$debughtml.="<p>[".$euvarekonto."|".$euydelseskonto."]</p>\n";
+// The EU sales accounts of Indstillinger > Moms (MR box5/box6, and box4 as the list read it before) for the fiscal year.
+$euAccounts = eu_sales_accounts((int) $regnaar);
+$debughtml.="<p>[".$euAccounts['goods']."|".$euAccounts['services']."|".$euAccounts['legacy_services']."]</p>\n";
 
 if ($_POST){ # 20140729 Start afsnit 1
         $listeperiode=isset($_POST['listeperiode'])? $_POST['listeperiode']:NULL;
@@ -93,13 +118,22 @@ if ($_POST){ # 20140729 Start afsnit 1
 	exit;
 }
 
-list($liste_md, $liste_aar) = explode(".", $listeperiode);
+// A period is month.year: one or two digits for the month (13-24 roll into the next year) and four for the year, not starting with 0 (no rollover past 9999)
+$periode_ok = is_string($listeperiode) && preg_match('/^(\d{1,2})\.([1-9]\d{3})\z/', $listeperiode, $periode_del) && (int)$periode_del[1] >= 1 && (int)$periode_del[1] <= 24 && !((int)$periode_del[1] > 12 && (int)$periode_del[2] === 9999);
+if (!$periode_ok) {
+	$bodyhtml.="\n<h1>Ugyldig periode</h1>\n<p>Perioden skal skrives som m&aring;ned.&aring;r, fx 12.2026. Klik p&aring; linket Tilbage og v&aelig;lg en periode.</p>\n\n";
+	$tophtml = listetopmenu("Listeangivelse");
+	print $tophtml.$bodyhtml.$bottomhtml;
+	exit;
+}
+$liste_md = (int)$periode_del[1];
+$liste_aar = (int)$periode_del[2];
 
 if ( $liste_md > 12 ) {
 	$liste_md=$liste_md-12;
 	$liste_aar++;
 }
-if ( $liste_md < 10 ) $liste_md="0".$liste_md; 
+$liste_md = sprintf('%02d', $liste_md);
 $liste_startdato=$liste_aar."-".$liste_md."-01";
 $liste_slutdato=$liste_aar."-".$liste_md."-".sidste_dag_i_maaned($liste_aar, $liste_md);
 $liste_slutdato_yymmdd=substr($liste_aar,2,2).$liste_md.sidste_dag_i_maaned($liste_aar, $liste_md); # 20140729 slut afsnit 1
@@ -115,6 +149,8 @@ $datafil = "0,".$egetcvrnr.",LISTE,,,,,,";
 $eu_debitorgrp[0] = 2;
 $totalsumdkk=0;
 $antal_poster=0;
+$linjebg='';
+$listehtml='';
 $r_bc = db_fetch_array(db_select("select var_value from settings where var_name='baseCountry' limit 1",__FILE__ . " linje " . __LINE__));
 $baseCountry = $r_bc['var_value'] ?: 'dk';
 
@@ -143,16 +179,17 @@ while ($row = db_fetch_array($query)) {
 		$modtagerfirma=$r['firmanavn'];
 		$modtagerlandekode = strtoupper(substr($modtagercvrnr, 0, 2));
 		$modtagercvrnr = strtoupper(substr($modtagercvrnr, 2));
-		$qtxt="select ordrelinjer.pris as pris, ordrelinjer.antal as antal, ordrelinjer.rabat as rabat, grupper.box12 as konto from "; #20171130
-		$qtxt.="ordrelinjer, varer, grupper where ordrelinjer.ordre_id = '$r[id]' and ordrelinjer.vare_id=varer.id ";
-		$qtxt.="and varer.gruppe=grupper.kodenr and grupper.art='VG' and grupper.fiscal_year='$regnaar' order by ordrelinjer.posnr";
+		$qtxt="select ordrelinjer.pris as pris, ordrelinjer.antal as antal, ordrelinjer.rabat as rabat, grupper.box12 as konto, grupper.box5 as varetype from "; #20171130
+		$qtxt.="ordrelinjer, varer, grupper where ordrelinjer.ordre_id = '" . (int) $r['id'] . "' and ordrelinjer.vare_id=varer.id ";
+		$qtxt.="and varer.gruppe=grupper.kodenr and grupper.art='VG' and grupper.fiscal_year='" . (int) $regnaar . "' order by ordrelinjer.posnr";
 		$qq=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 		while ($rr = db_fetch_array($qq)) {
 			$debughtml.="<tr><td>".$rr['antal']." a ".$rr['pris']." (-".$rr['rabat']."</td><td>Konto: ".$rr['konto']."</td></tr>\n";
-			if (( $euvarekonto && $rr['konto'] == $euvarekonto) ||  ($rr['konto'] && $rr['konto'] != $euydelseskonto) || (!$rr['konto'] && !$euydelseskonto)) { #20160824 #20160602
+			// A line of a group without an EU sales account only counts while no EU services account is set up (#20160824 #20160602).
+			$kind = eu_sales_list_kind($rr['varetype'], $rr['konto'], $euAccounts);
+			if ($kind == 'goods') {
 				$varesumdkk+= number_format($r['valutakurs']*$rr['pris']*$rr['antal']*((100-$rr['rabat'])/100)/100,0,'','');
-			}	
-			if ($euydelseskonto && $rr['konto'] == $euydelseskonto ) { #20160602
+			} elseif ($kind == 'services') {
 				$ydelsessumdkk+= number_format($r['valutakurs']*$rr['pris']*$rr['antal']*((100-$rr['rabat'])/100)/100,0,'','');
 			}
 		}
@@ -171,11 +208,11 @@ while ($row = db_fetch_array($query)) {
 		if ( $varesumdkk <> 0 || $ydelsessumdkk <> 0 ) {
 			$totalsumdkk+=$varesumdkk+$ydelsessumdkk;
 			$antal_poster++;
-			$datalinje="2,".$internref.",".$kvartal_slutdato.",".$egetcvrnr.",".$modtagerlandekode.",".$modtagercvrnr.",".$varesumdkk.",0,".$ydelsessumdkk;
+			$datalinje="2,".$internref.",".$liste_slutdato.",".$egetcvrnr.",".$modtagerlandekode.",".$modtagercvrnr.",".$varesumdkk.",0,".$ydelsessumdkk;
 			$datafil .= "\n".$datalinje;
 		}
 
-                if ($linjebg!=$bgcolor) {
+		if ($linjebg!=$bgcolor) {
 			$linjebg=$bgcolor; $color='#000000';
 		} else {
 			$linjebg=$bgcolor5; $color='#000000';
@@ -207,7 +244,7 @@ if ( $antal_poster > 0 ) {
 	$bodyhtml.="<h2>Data til udfyldelse af papirblanket</h2>\n\n";
 	$bodyhtml.="<p>S&aelig;lgers CVR-/SE-nr.: <strong>".$egetcvrnr."</strong></p>\n";
 	$bodyhtml.="<p>S&aelig;lgers navn og adresse:<br /><strong>".$adrhtml."</strong></p>\n";
-	$bodyhtml.="<p>Periode (1): <strong>".$kvartal_slutdato_yymmdd."</strong></p>\n"; # Sidste dag i perioden i formatet YYMMDD
+	$bodyhtml.="<p>Periode (1): <strong>".$liste_slutdato_yymmdd."</strong></p>\n"; # Sidste dag i perioden i formatet YYMMDD
 	$bodyhtml.="<p>Periodens samlede varesalg, ydelsessalg og trekantshandel til EUlande<br />\nuden moms i hele danske kr. (2):<br />\n";
 	$bodyhtml.="<strong>".$totalsumdkk."</strong></p>\n";
 	$bodyhtml.="<table>\n";

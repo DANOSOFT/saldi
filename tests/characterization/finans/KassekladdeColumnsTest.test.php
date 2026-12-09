@@ -3,6 +3,7 @@
 // 20261127 CDX/NTR Load the real null-safe lookup helpers in rendering regressions.
 // 20261127 CDX/NTR Exercise the proposed row without stored VAT codes and fail on rendering warnings.
 // 20261130 CL/LH Load kkPrintText() too: the journal rows print their Bilagstekst through it.
+// 20261209 CL/LH Release merge: the blank line asks bilagOpenVoucher() (master's SST-895), so the fixture sets $kk_lines and stubs it.
 
 declare(strict_types=1);
 
@@ -23,6 +24,7 @@ function render_vat_select($name, ...$unused) { return "<select name='$name'></s
 function lookup_account_vat_code(...$unused) { return ''; }
 function bilagFieldValue($value, $saved) { return (string)$value; }
 function bilagIsUnnumbered($value) { return $value === ''; }
+function bilagOpenVoucher(array $lines) { return null; }
 
 final class KassekladdeColumnsTest extends TestCase
 {
@@ -166,6 +168,8 @@ final class KassekladdeColumnsTest extends TestCase
         $kk_has_saved_lines = true;
         $kk_rows_staged = $error;
         $kk_next_bilag = 2;
+        $kk_lines = [];
+        $kk_next_date = "27-11-2026";
         $vat_codes = $invoiceReuseHits = $kk_doc_source_ids = [];
         foreach (['id', 'bilag', 'dato', 'beskrivelse', 'd_type', 'k_type', 'debet', 'kredit', 'debettext', 'kredittext', 'debetvat', 'kreditvat', 'faktura', 'amount', 'belob', 'dkkamount', 'afd', 'ansat', 'projekt', 'valuta', 'forfaldsdato', 'betal_id', 'momsfri', 'saldo', 'transdate'] as $field) {
             $$field = array_fill(0, 25, '');

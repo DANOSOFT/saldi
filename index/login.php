@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- index/login.php --- ver 5.1.1 --- 2026-11-27 ---
+// --- index/login.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -61,23 +61,65 @@
 //                  shared is_input_too_long() from std_func.php.
 // 20260908 CDX/PHR Preserve Danish characters when redisplaying an unknown account.
 // 20260908 CDX/PHR Count login input characters directly to support older std_func.php installations.
+// 20260916 SS Successful login written to audit_log (roles & permissions, spec R7).
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20260924 Sawaneh SST-757: A user without regnskabsaar takes the fiscal year online.php falls back to.
+// 20260929 SS Roles stage 2 (§8.4, §8.6): tmp_kode read and written in the common format; ?invite= opens the invitation page.
+// 20260930 SS Roles stage 2 (§7.1): login.failed, login.2fa_failed, login.ip_blocked and session.forced_logout in the audit log.
+// 20260930 SS Indexes on online.session_id and online.logtime (roles spec §4.7, without the primary key: see comment); created only when missing.
 // 20261008 CDX/PHR Validate ssl3 locator replies and send installation URL and user email.
+// 20261018 SS Review 2 (PR #803): the invitation's auto-login data is taken from the session before the reset at the top, which lost it.
 // 20261029 CDX/NTR Share online log permissions with the web server.
 // 20261102 CL/NTR Share the tenant SQL log permissions like includes/login.php does.
 // 20261102 CL/ASR The message for a closed account is plain text, so sanitize_input() in login() no longer empties or garbles it.
+// 20261105 CL/LH The version read at login goes to regnskab.version through tjek4opdat_skriv_version(), which writes only under the update lock.
+//                Written straight away, a version read before another login updated the regnskab took regnskab.version back, and the update ran again.
+// 20261105 CL/LH The IP limit is checked by user_ip_allowed() (includes/stdFunc/userIpAllowed.php), which the REST login and token refresh now share.
+//                Addresses may also be separated by spaces or semicolons, as Brugere og roller reads them, and a limit without any address limits nothing.
 // 20261105 CL/MMR SD-807 The login messages and the max users and already logged in screens use the language chosen on the login page (languageId cookie, 1-3).
 //                 A message that names the account is kept within 80 characters (loginFejltxt()), so a long account name no longer makes it disappear.
+// 20261113 CDX/NTR Keep reset-token validation and login auditing alongside translated login messages.
+// 20261118 CL/MMR SST-1016 The max users screen no longer counts or lists the customer sessions from Mit salg, Mine labels, labelprint and booking (shown by their account number or e-mail).
+//                 They are recognised by online.rettigheder '0' together with online.regnskabsaar 0, which a user login never writes.
+// 20261114 CL/ASR Failed logins are counted per user and per IP address (includes/loginThrottle.php): five wrong attempts are answered at once, then the user's login pauses.
+//                 A wrong two-factor code counts too, and a temporary password from Glemt adgangskode works during a pause.
+// 20261114 CL/ASR Two-factor login runs before the session gets its row in online, and the session counts as logged in only once the code is right. Rules and storage in includes/twoFactor.php.
+//                 The user chooses SMS or e-mail and can ask for a new code or for the other way on the code page; without a phone number and an e-mail the user is not let in.
+//                 The code is no longer written over the temporary password in brugere.tmp_kode. A wrong code is answered on the code page and counted with the wrong passwords.
+//                 The question about another login ("Log ud og fortsæt") is asked once the password and the code are right, it takes the temporary password too, and posted values are escaped where they are printed.
+// 20261124 CL/ASR The includes of includes/loginThrottle.php and includes/twoFactor.php are resolved from this file's folder (__DIR__), not the caller's working directory.
+//                 The history lines of 20261114 are reworded; no code change.
+// 20261124 CL/ASR Comments state the current rule; no code change.
 // 20261127 CL/LH A user with two-factor login has no session until the code is verified: the online row is written under a key no browser can send and gets the session id only after the code.
 //                Two-factor login also holds where the database returns 1 (MySQL/MariaDB), and a user without phone number and e-mail is refused.
+//                login.success is written after the code, not after the password.
+// 20261127 CL/LH A user with two-factor login has no session until the code is verified: the online row is written under a key no browser can send and gets the session id only after the code.
+//                Two-factor login also holds where the database returns 1 (MySQL/MariaDB), and a user without phone number and e-mail is refused.
+// 20261204 CL/LH Merge of master into #1199: the two-factor step of 20261114 stays, and runs before the session's row in online is written.
+//                The row a text message needs while it is sent is written under the key no browser can send of 20261127.
+//                A user row that cannot be read counts as two-factor (includes/twoFactor.php), as in 20261127.
 
+if (isset($_GET['invite'])) {
+	$inviteToken = preg_match('/^\d{1,9}-[a-f0-9]{48}$/', (string) $_GET['invite']) ? (string) $_GET['invite'] : '';
+	header('Location: invite.php?t=' . $inviteToken);
+	exit;
+}
 ob_start(); //Starter output buffering 
 @session_start();
+// The auto-login after an invitation (invite.php) is read before the session is reset below, else it is lost.
+$inviteLogin = (!empty($_POST['invite_login']) && isset($_SESSION['invite_login']) && is_array($_SESSION['invite_login'])) ? $_SESSION['invite_login'] : null;
+// So is the note that this browser has just given the right two-factor code (set in the two-factor step below). The
+// questions that can follow the code, "allerede logget ind - fortsæt?" and the user limit, post the login once more,
+// and the code is not asked for a second time.
+$tfaPassedBefore = (isset($_SESSION['twofactor_ok']) && is_array($_SESSION['twofactor_ok'])) ? $_SESSION['twofactor_ok'] : null;
 session_unset();
 session_destroy();
 
 @session_start();
 $s_id=session_id();
+// This request is the login itself. includes/online.php lets a session that still owes its two-factor code through
+// here only (the code is sent and checked below), never on another page.
+$GLOBALS['saldiLoginFlow'] = true;
 $css="../css/std.css";
 $title="login";
 $fortsaet=NULL;
@@ -89,6 +131,7 @@ include("../includes/tjek4opdat.php");
 include("../includes/std_func.php");
 require_once(__DIR__ . '/../includes/locatorClient.php');
 require_once __DIR__ . '/../includes/sharedFile.php';
+require_once __DIR__ . '/../includes/stdFunc/userIpAllowed.php';
 
 // Nobody is logged in yet, so the messages on this page use the language chosen on the login page.
 $languageId = (int) ifset($_COOKIE, 'languageId', 1);
@@ -137,6 +180,26 @@ if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 	$qtxt = "ALTER TABLE online ALTER COLUMN session_id TYPE varchar(32)";
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 }
+// The online table (master database) is read by session and by time on every request. Plain indexes:
+// a primary key on session_id would break mySale, which inserts one session per company it tries.
+if ($db_type == 'mysql' || $db_type == 'mysqli') {
+	foreach (array('online_session_idx' => 'session_id', 'online_logtime_idx' => 'logtime') as $idxName => $idxCol) {
+		$qtxt = "SELECT index_name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'online' AND index_name = '$idxName'";
+		if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+			// guardrails-allow migrations until 2027-06-30 by ASR: the online table is in the master database, which the per-company update chain never touches; the index is looked up before it is created
+			db_modify("CREATE INDEX $idxName ON online ($idxCol)", __FILE__ . " linje " . __LINE__);
+		}
+	}
+} else {
+	// Look first: CREATE INDEX IF NOT EXISTS still takes a lock on the table at every login.
+	foreach (array('online_session_idx' => 'session_id', 'online_logtime_idx' => 'logtime') as $idxName => $idxCol) {
+		$qtxt = "SELECT indexname FROM pg_indexes WHERE tablename = 'online' AND indexname = '$idxName'";
+		if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+			// guardrails-allow migrations until 2027-06-30 by ASR: the online table is in the master database, which the per-company update chain never touches; the index is looked up before it is created
+			db_modify("CREATE INDEX IF NOT EXISTS $idxName ON online ($idxCol)", __FILE__ . " linje " . __LINE__);
+		}
+	}
+}
 #$_COOKIE['timezone'] = $timezone;#20210929
 $qtxt = "SELECT table_name FROM information_schema.columns WHERE table_name = 'settings'";
 (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)))?$useSettings=1:$useSettings=0;
@@ -171,6 +234,18 @@ print "<link rel=\"stylesheet\" type=\"text/css\" href=\"../css/login.css\" />";
 print "</head>";
 
 $dbMail=NULL;
+/**
+ * SQL condition for the online rows that count as users on the max users screen.
+ * Mit salg, Mine labels, labelprint and booking insert the customer with rettigheder '0' and regnskabsaar 0
+ * (brugernavn = account number, e-mail or 'booking'). A user login never writes regnskabsaar 0: it sets the user's
+ * year or leaves it NULL until includes/online.php fills in an open year. So a user is counted whatever its rettigheder.
+ *
+ * @return string condition on the online table, without a leading AND
+ */
+function maxUsersUserSessionCondition() {
+	return "NOT (COALESCE(rettigheder, '') = '0' AND COALESCE(regnskabsaar, -1) = 0)";
+}
+
 /**
  * Whitelist-filter a login form value (account name, username, error text) before it is
  * looked up in the database or echoed back into the login form.
@@ -265,6 +340,14 @@ if (isset($_POST['regnskab'])) {
 	if ($regnskab = trim($_POST['regnskab'])){
 		$brugernavn = isset($_POST['brugernavn']) ? sanitize_input(htmlspecialchars(trim($_POST['brugernavn']), ENT_COMPAT, $charset)) : null;
 		$password = isset($_POST['password']) ? trim($_POST['password']) : null;
+		// 20261014 Sawaneh Review: the auto-login after an invitation reads the password from the session (set by invite.php within the last minute).
+		if ($password === null && $inviteLogin !== null) {
+			$iv = $inviteLogin;
+			$inviteLogin = null;
+			if ((time() - (int) $iv['at']) < 60 && $iv['regnskab'] === $regnskab && $iv['brugernavn'] === (string) $_POST['brugernavn']) {
+				$password = (string) $iv['password'];
+			}
+		}
 		$timestamp = isset($_POST['timestamp']) ? sanitize_input(trim($_POST['timestamp'])) : null;
 		$fortsaet = isset($_POST['fortsaet']) ? sanitize_input(trim($_POST['fortsaet'])) : null;
 	}
@@ -288,6 +371,25 @@ if (isset($_POST['regnskab'])) {
         }
 	}
 	$unixtime=date("U");
+	// Failed logins are counted on the server (includes/loginThrottle.php). A paused address is answered here; a
+	// paused user goes on to the password check below, where only a temporary password from Glemt adgangskode is tried.
+	include_once(__DIR__ . "/../includes/loginThrottle.php");
+	$throttleIp = isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '';
+	$throttleRegnskab = (string) $regnskab;
+	$throttleUser = (string) (isset($brugernavn) ? $brugernavn : '');
+	$throttleLang = isset($_COOKIE['languageId']) ? $_COOKIE['languageId'] : 1;
+	$throttlePausedUntil = 0;
+	if ($regnskab && isset($password) && $password !== null) {
+		$throttleNow = login_throttle_status($throttleRegnskab, $throttleUser, $throttleIp);
+		if ($throttleNow['by'] === 'ip') {
+			$loginHelp = 1;
+			login($regnskab, $brugernavn, login_throttle_message('paused', $throttleLang, $throttleNow['until']));
+			exit;
+		}
+		if ($throttleNow['by'] === 'user') {
+			$throttlePausedUntil = $throttleNow['until'];
+		}
+	}
 	$qtxt = "select * from regnskab where regnskab = '$sqdb'";
 	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 	$masterversion=$r["version"];
@@ -354,12 +456,13 @@ if (isset($_POST['regnskab'])) {
 			$url = htmlspecialchars(preg_replace('#^http://#', 'https://', $location) . '/index/login.php', ENT_QUOTES, 'UTF-8');
 			print "<form name=\"login\" METHOD=\"POST\" ACTION=\"$url\" onSubmit=\"return handleLogin(this);\">\n";
 			print "<input type=\"hidden\" name=\"regnskab\" value=\"$regnskab\">\n";
-			print "<input type=\"hidden\" name=\"brugernavn\" value=\"$_POST[brugernavn]\">\n";
-			print "<input type=\"hidden\" name=\"password\"  value=\"$_POST[password]\">\n";
+			// The posted values go back into the page as they came, escaped for HTML.
+			$fwd = function ($value) use ($charset) { return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, $charset); };
+			print "<input type=\"hidden\" name=\"brugernavn\" value=\"" . $fwd(isset($_POST['brugernavn']) ? $_POST['brugernavn'] : '') . "\">\n";
+			print "<input type=\"hidden\" name=\"password\"  value=\"" . $fwd(isset($_POST['password']) ? $_POST['password'] : '') . "\">\n";
 			if(isset($_COOKIE['languageId'])){
-				print "<input type=\"hidden\" name=\"languageId\"  value=\"$_COOKIE[languageId]\">\n"; #20220330
+				print "<input type=\"hidden\" name=\"languageId\"  value=\"" . (int) $_COOKIE['languageId'] . "\">\n"; #20220330
 			}
-			print "<input type=\"hidden\" name=\"vent\"  value=\"$_POST[vent]\">\n";
 			print "<body onload=\"document.login.submit()\">";
 			print "</form>";
 			?>
@@ -370,6 +473,7 @@ if (isset($_POST['regnskab'])) {
 		exit();
 		}
 		if ($regnskab) $fejltxt = loginFejltxt(findtekst('8429|Regnskab %s findes ikke', $languageId), $regnskab);
+		if ($regnskab && function_exists('login_throttle_fail')) login_throttle_fail('', '', $throttleIp);
 		login($regnskab,$brugernavn,$fejltxt);
  	}
 } else {
@@ -387,16 +491,6 @@ while($row = db_fetch_array($query)) {
 		db_modify("UPDATE regnskab SET brugerantal = 1 WHERE id = $id", __FILE__ . " linje " . __LINE__);
 	}
 }
-if (isset($_POST['force_logout']) && isset($_POST['user_to_logout'])) {
-    $user_to_logout = db_escape_string($_POST['user_to_logout']);
-    
-    // Remove the selected user from online table
-    $qtxt = "DELETE FROM online WHERE brugernavn = '$user_to_logout' AND db = '$db'";
-    db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-    
-    // Continue with login process
-    $_POST['fortsaet'] = true;
-}
 
 #$qtxt = "select id, var_value from settings where var_name = 'languageId'";
 #$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__)); 
@@ -413,6 +507,7 @@ if ($db) {
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 }
 else db_modify("delete from online where db=''",__FILE__ . " linje " . __LINE__); 
+$permission_key = 'any';
 include("../includes/online.php"); #20211115 moved from line 259
 # Versions kontrol / opdatering af database.
 if ( $db && $db!=$sqdb ) {
@@ -426,9 +521,9 @@ if ( $db && $db!=$sqdb ) {
 		$qtxt="select box1 from grupper where art = 'VE'";
 		if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 			if (!$dbver || $dbver>$r['box1']) $dbver=$r['box1'];
-			include("../includes/connect.php");
-			if ($dbver) db_modify("update regnskab set version = '$dbver' where id='$db_id'",__FILE__ . " linje " . __LINE__);
-			include("../includes/online.php"); #20211008 moved from line 259
+			include(__DIR__ . '/../includes/connect.php');
+			if ($dbver) tjek4opdat_skriv_version($dbver);
+			include(__DIR__ . '/../includes/online.php'); #20211008 moved from line 259
 		}
 	}
 	if ($dbver<$version) {
@@ -440,7 +535,9 @@ if ( $db && $db!=$sqdb ) {
 #$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__)); 
 #if ($r['var_value']) $languageId = $r['var_value'];
 $userId=NULL;
-if (isset ($brug_timestamp)) {
+if (isset ($brug_timestamp) && !empty($throttlePausedUntil)) {
+	// Paused after too many wrong attempts: the password is not tried.
+} elseif (isset ($brug_timestamp)) {
 	$qtxt = "select * from brugere where brugernavn='".db_escape_string($brugernavn)."' ";
 	$qtxt.= "and (upper(md5('$timestamp' || upper(kode)))=upper('$password'))";
 	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
@@ -462,23 +559,20 @@ if (isset ($brug_timestamp)) {
 	$qtxt = "select * from brugere where brugernavn='$asIs' or lower(brugernavn)='$low' or upper(brugernavn)='$up' limit 1";
 	$r  = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 	$brugernavn = isset($r['brugernavn']) ? $r['brugernavn'] : $brugernavn;
-	$accepted_ips = isset($r["ip_address"]) ? $r["ip_address"] : NULL;
 	$ip_address = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
-	if ($accepted_ips != null && $accepted_ips != '') {
-		$accepted_ips = explode(',', $accepted_ips);
-		if (!in_array($ip_address, $accepted_ips)) {
-			$fejltxt = findtekst('8432|Din IP-adresse er ikke godkendt til at logge ind.', $languageId);
-			echo "<script type='text/javascript'>
-				alert(" . json_encode(mb_convert_encoding($fejltxt, 'UTF-8', $charset), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ");
-					window.location.href = 'index.php';
-				</script>";
-			exit;
-		}
+	if (!user_ip_allowed(isset($r['ip_address']) ? $r['ip_address'] : NULL, (string) $ip_address)) {
+		$fejltxt = findtekst('8432|Din IP-adresse er ikke godkendt til at logge ind.', $languageId);
+		login_audit('login.ip_blocked', (string) $brugernavn, isset($r['id']) ? (string) $r['id'] : '');
+		echo "<script type='text/javascript'>
+			alert(" . json_encode(mb_convert_encoding($fejltxt, 'UTF-8', $charset), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ");
+				window.location.href = 'index.php';
+			</script>";
+		exit;
 	}
 	$pw1  = md5($password);
 	$pw2  = saldikrypt(isset($r['id']) ? $r['id'] : null, $password);
 	$rkode = isset($r['kode']) ? $r['kode'] : null;
-	if ($rkode && ($rkode == $pw1 || $rkode == $pw2)) {
+	if ($rkode && empty($throttlePausedUntil) && ($rkode == $pw1 || $rkode == $pw2)) {
 		$userId      = isset($r['id']) ? $r['id'] : null;
 		$rettigheder = trim(if_isset($r['rettigheder'], ''));
 		$regnskabsaar = isset($r['regnskabsaar']) ? $r['regnskabsaar'] : '';
@@ -495,15 +589,14 @@ if (isset ($brug_timestamp)) {
 		$qtxt = "select * from brugere where brugernavn='".db_escape_string($brugernavn)."'";
 		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 		if (isset($r['tmp_kode'])) {
-			list($tidspkt,$tmp_kode)=explode("|",$r['tmp_kode']);
-			if (date("U")<=$tidspkt) {
-				if ($tmp_kode==$password) {
-					$userId=$r['id'];
-					$rettigheder=trim(if_isset($r['rettigheder'], '')); #20150209 + næste 2
-					$regnskabsaar=$r['regnskabsaar'];
-					$ansat_id=$r['ansat_id']*1;
-				} 
-			} elseif ($tmp_kode==$password) $fejltxt = findtekst('8430|Midlertidig adgangskode udløbet', $languageId);
+			include_once("../includes/tmpCode.php");
+			$tmpState = tmp_code_check($r['tmp_kode'], 'reset', (string) $password);
+			if ($tmpState == 'ok') {
+				$userId=$r['id'];
+				$rettigheder=trim(if_isset($r['rettigheder'], '')); #20150209 + næste 2
+				$regnskabsaar=$r['regnskabsaar'];
+				$ansat_id=$r['ansat_id']*1;
+			} elseif ($tmpState == 'expired') $tmpCodeExpired = 1;
 		}
 	}
 }
@@ -512,11 +605,137 @@ if (!$dbMail && $db != $sqdb) {
 	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 	$mainMail = $r['email'];
 } else $mainMail = $dbMail;
-// Two-factor login is decided here, before the login writes to online. An unreadable user row counts as two-factor.
-$twoFactorRequired = false;
-if ($userId && (int)$db_id !== 1) {
-	$tfRow = db_fetch_array(db_select("select * from brugere where id = '" . (int) $userId . "'", __FILE__ . " linje " . __LINE__));
-	$twoFactorRequired = !$tfRow || (isset($tfRow['twofactor']) && in_array($tfRow['twofactor'], array('t', true, '1', 1), true)); // MySQL/MariaDB return 1
+// 20260929 Sawaneh Roles stage 2 (§8.2): a closed user (brugere.status = false) cannot log in.
+if ($userId && $db != $sqdb) {
+	$statusRow = db_fetch_array(db_select("select * from brugere where id = '" . (int) $userId . "'", __FILE__ . " linje " . __LINE__));
+	if ($statusRow && array_key_exists('status', $statusRow) && in_array($statusRow['status'], array('f', false, '0', 0), true)) {
+		$fejltxt = "Din bruger er lukket. Kontakt din administrator. / Your user is closed. Contact your administrator.";
+		echo "<script type='text/javascript'>alert(" . json_encode($fejltxt) . "); window.location.href = 'index.php';</script>";
+		exit;
+	}
+}
+// ---- Two-factor login ------------------------------------------------------------------------------------------
+// The password was right. A user with two-factor login is not logged in until the code is right too, so the step
+// runs here: before the session gets its row in the master table online, and before anything is shown about the
+// ledger's other users. From the first line $_SESSION['twofactor_pending'] says for which ledger and user the code
+// is still owed, and includes/online.php refuses that login on every other page. The rules and the code's storage are in
+// includes/twoFactor.php, the page is index/tofaktor.php.
+if ($userId && $db != $sqdb && (int) $db_id !== 1) {
+	include_once(__DIR__ . "/../includes/twoFactor.php");
+	$tfaUser = twofactor_user((int) $userId);
+	if ($tfaUser['on']) {
+		$_SESSION['twofactor_pending'] = array('db' => (string) $db, 'user' => (string) $brugernavn);
+		$tfaLang = isset($throttleLang) ? $throttleLang : 1;
+		$tfaMethods = $tfaUser['methods'];
+		if (!$tfaMethods) {
+			// Two-factor is on, but the user has no phone number and no e-mail, so no code can be sent. The user is
+			// not let in without one: an administrator adds one under Brugere & roller.
+			login_audit('login.2fa_failed', (string) $brugernavn . ' (ingen telefon eller e-mail til koden)', (string) $userId);
+			include("../includes/connect.php");
+			login($regnskab, $brugernavn, login_throttle_message('tfa_nocontact', $tfaLang));
+			exit;
+		}
+		$tfaNow = time();
+		$tfaRemembered = (is_array($tfaPassedBefore) && isset($tfaPassedBefore['db'], $tfaPassedBefore['uid'], $tfaPassedBefore['at'])
+			&& $tfaPassedBefore['db'] === $db && (int) $tfaPassedBefore['uid'] === (int) $userId && $tfaNow - (int) $tfaPassedBefore['at'] < 300);
+		$tfaState = twofactor_state((int) $userId);
+		$tfaLive = ($tfaState['code'] !== '' && $tfaNow <= $tfaState['expire']);
+		// tfa_action: 'resend' asks for a new code, 'sms' or 'email' asks for one the other way (index/tofaktor.php).
+		$tfaAction = isset($_POST['tfa_action']) ? (string) $_POST['tfa_action'] : '';
+		$tfaWantsNew = in_array($tfaAction, array('resend', 'sms', 'email'), true);
+		if (in_array($tfaAction, array('sms', 'email'), true)) {
+			$tfaRequested = $tfaAction;
+		} elseif (isset($_POST['tfa_method'])) {
+			$tfaRequested = (string) $_POST['tfa_method'];
+		} else {
+			$tfaRequested = $tfaLive ? $tfaState['method'] : '';
+		}
+		$tfaMethod = twofactor_pick($tfaMethods, $tfaUser['preferred'], $tfaRequested);
+		$tfaCode = '';
+		foreach (array('code_1', 'code_2', 'code_3', 'code_4', 'code_5', 'code_6') as $tfaField) {
+			$tfaCode .= isset($_POST[$tfaField]) ? (string) $_POST[$tfaField] : '';
+		}
+		$tfaCode = (string) preg_replace('/\D/', '', $tfaCode);
+		$tfaNotice = '';
+		$tfaError = '';
+		$tfaSendOutput = '';
+		// The right code was given in this browser within the last five minutes, and the login was not finished yet
+		// (a question came in between): the step is passed.
+		$tfaPassed = $tfaRemembered;
+		if (!$tfaPassed && $tfaCode !== '' && !$tfaWantsNew) {
+			if ($tfaLive && hash_equals((string) $tfaState['code'], $tfaCode)) {
+				$tfaPassed = true;
+			} else {
+				login_audit('login.2fa_failed', (string) $brugernavn, (string) $userId);
+				$tfaFail = login_throttle_fail($throttleRegnskab, $throttleUser, $throttleIp);
+				if ($tfaFail['until']) {
+					// Too many wrong codes: the user's login pauses, as after too many wrong passwords.
+					include("../includes/connect.php");
+					$loginHelp = 1;
+					login($regnskab, $brugernavn, login_throttle_message('paused', $tfaLang, $tfaFail['until']));
+					exit;
+				}
+				$tfaError = $tfaLive ? 'wrong' : 'expired';
+			}
+		}
+		if ($tfaPassed) {
+			if (!$tfaRemembered) {
+				// A code works once.
+				$tfaState['code'] = '';
+				$tfaState['expire'] = 0;
+				twofactor_save_state((int) $userId, $tfaState);
+			}
+			$_SESSION['twofactor_ok'] = array('db' => $db, 'uid' => (int) $userId, 'at' => $tfaRemembered ? (int) $tfaPassedBefore['at'] : $tfaNow);
+			unset($_SESSION['twofactor_pending']);
+		} else {
+			if ($tfaLive && $tfaWantsNew && $tfaNow - (int) $tfaState['sent'][$tfaMethod] < TWOFACTOR_RESEND_WAIT) {
+				// A code went out this way a moment ago: no new one yet (a text message costs the ledger money).
+				$tfaNotice = 'wait';
+				$tfaMethod = twofactor_pick($tfaMethods, $tfaUser['preferred'], $tfaState['method']);
+			} elseif (!$tfaLive || $tfaWantsNew) {
+				$tfaNew = twofactor_new_code();
+				$tfaBrowserSessionId = $s_id;
+				if ($tfaMethod === 'sms') {
+					// send_sms() reads the ledger from the session's row in online (through includes/online.php, by the
+					// global $s_id), so the row is there while the message is sent and is removed again below. It is
+					// written under a key no browser can send (session ids have no ':', #1236), so no page accepts it,
+					// even should the request die before the row is removed as the request ends.
+					$s_id = '2fa:' . bin2hex(random_bytes(14));
+					register_shutdown_function(function () use ($s_id) {
+						try {
+							db_modify("delete from online where session_id = '$s_id'", __FILE__ . " linje " . __LINE__, true);
+						} catch (Throwable $error) {
+							// Nothing more to do here: no browser can send the key, and old rows are cleaned up at login.
+						}
+					});
+					$qtxt = "insert into online (session_id, brugernavn, db, dbuser, rettigheder, logtime, language_id) values ";
+					$qtxt.= "('$s_id', '" . db_escape_string($brugernavn) . "', '$db', '$dbuser', '" . db_escape_string((string) $rettigheder) . "', '$unixtime', '" . (int) $languageId . "')";
+					db_modify($qtxt, __FILE__ . " linje " . __LINE__, true);
+					if ($regnskabsaar) {
+						db_modify("update online set regnskabsaar = '" . (int) $regnskabsaar . "' where session_id = '$s_id'", __FILE__ . " linje " . __LINE__, true);
+					}
+				}
+				$tfaSent = twofactor_send($tfaMethod, $tfaMethods[$tfaMethod], $tfaNew, $tfaLang, $tfaSendOutput);
+				db_modify("delete from online where session_id = '$s_id'", __FILE__ . " linje " . __LINE__, true);
+				$s_id = $tfaBrowserSessionId;
+				if ($tfaSent) {
+					$tfaState = array('expire' => $tfaNow + TWOFACTOR_TTL, 'code' => $tfaNew, 'method' => $tfaMethod, 'sent' => $tfaState['sent']);
+					$tfaState['sent'][$tfaMethod] = $tfaNow;
+					twofactor_save_state((int) $userId, $tfaState);
+					$tfaNotice = ($tfaError === 'expired') ? 'expired' : ($tfaWantsNew ? 'new' : '');
+					$tfaError = '';
+				} else {
+					$tfaError = 'sendfail';
+				}
+			}
+			// The page is a document of its own: what this file has printed so far (its own head) is dropped.
+			while (ob_get_level()) {
+				ob_end_clean();
+			}
+			include(__DIR__ . "/tofaktor.php");
+			exit;
+		}
+	}
 }
 # Check whether the user exsists
 
@@ -541,6 +760,16 @@ if ($userId) {
 			if (!$connection) die( "Unable to connect to PostgreSQL");
 		}	
 		include("../includes/connect.php"); #20111105
+
+	// "Log ud og fortsæt" from the user-limit question below. It runs for a user whose password (and two-factor
+	// code) is right.
+	if (isset($_POST['force_logout']) && isset($_POST['user_to_logout'])) {
+		$user_to_logout = db_escape_string($_POST['user_to_logout']);
+		$forcedLogoutOf = (string) $_POST['user_to_logout'];
+		// Remove the selected user from online table
+		$qtxt = "DELETE FROM online WHERE brugernavn = '$user_to_logout' AND db = '$db'";
+		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+	}
 
 	# Get 2fa keys for SMS
 	if (!empty($useSettings)) {
@@ -572,13 +801,13 @@ if ($userId) {
 		if($db_type == 'mysql' || $db_type == 'mysqli') {
 			$query = db_select("SELECT COUNT(DISTINCT brugernavn) as user_count
 			FROM online
-			WHERE revisor != 1
+			WHERE revisor != 1 AND " . maxUsersUserSessionCondition() . "
 			AND db = '$db' AND brugernavn != '$userName'", __FILE__ . " linje " . __LINE__);
 		}else{
 			$query = db_select(
 			"SELECT COUNT(DISTINCT brugernavn) as user_count 
 			FROM online 
-			WHERE db = '$db' AND revisor IS NOT true AND brugernavn != '$userName'",
+			WHERE db = '$db' AND revisor IS NOT true AND " . maxUsersUserSessionCondition() . " AND brugernavn != '$userName'",
 			__FILE__ . " linje " . __LINE__
 			);
 		}
@@ -597,7 +826,7 @@ if ($userId) {
 			"SELECT brugernavn, logtime 
 			FROM online 
 			WHERE db = '$db' 
-			AND revisor != 1 AND brugernavn != '$userName'",
+			AND revisor != 1 AND " . maxUsersUserSessionCondition() . " AND brugernavn != '$userName'",
 			__FILE__ . " linje " . __LINE__
 			);
 		}else{
@@ -605,7 +834,7 @@ if ($userId) {
 			"SELECT brugernavn, logtime 
 			FROM online 
 			WHERE db = '$db' 
-			AND revisor IS NOT true AND brugernavn != '$userName'",
+			AND revisor IS NOT true AND " . maxUsersUserSessionCondition() . " AND brugernavn != '$userName'",
 			__FILE__ . " linje " . __LINE__
 			);
 		}
@@ -693,7 +922,7 @@ if ($userId) {
 						"SELECT brugernavn, logtime 
 						FROM online 
 						WHERE db = '$db' 
-						AND revisor != 1 AND brugernavn != '$userName'",
+						AND revisor != 1 AND " . maxUsersUserSessionCondition() . " AND brugernavn != '$userName'",
 						__FILE__ . " linje " . __LINE__
 						);
 					}else{
@@ -701,7 +930,7 @@ if ($userId) {
 							"SELECT brugernavn, logtime 
 							FROM online 
 							WHERE db = '$db' 
-							AND revisor IS NOT true AND brugernavn != '$userName'",
+							AND revisor IS NOT true AND " . maxUsersUserSessionCondition() . " AND brugernavn != '$userName'",
 							__FILE__ . " linje " . __LINE__
 						);
 					}
@@ -749,13 +978,6 @@ if ($userId) {
 			}
 		}
 	}
-	// Every page accepts a session by its row in online. For a two-factor user the row is written under a key no browser
-	// can send (session ids have no ':') until the code is verified; send_sms() and online.php below still find it by $s_id.
-	$browserSessionId = $s_id;
-	if ($twoFactorRequired) {
-		$s_id = '2fa:' . bin2hex(random_bytes(14));
-		register_shutdown_function('login_drop_unverified_session', $s_id);
-	}
 	$qtxt = "insert into online (session_id, brugernavn, db, dbuser, logtime,language_id) values ";
 	$qtxt.= "('$s_id', '".db_escape_string($brugernavn)."', '$db', '$dbuser', '$unixtime','$languageId')";
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -778,138 +1000,19 @@ if ($userId) {
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 	if ($login=="cookie") {setcookie("saldi_std",$regnskab,time()+60*60*24*30);}
 	include("../includes/online.php"); #20111105
+	include_once("../includes/permissions.php");
+	// Logged in: the note that the two-factor code was given has done its job (see the two-factor step above).
+	unset($_SESSION['twofactor_ok']);
+	if (function_exists('audit_log')) {
+		audit_log('login.success', $db, 'session', (string) $db);
+		if (!empty($forcedLogoutOf)) {
+			audit_log('session.forced_logout', $brugernavn . ' -> ' . $forcedLogoutOf, 'session', (string) $db);
+		}
+	}
 	if (!$regnskabsaar && $db != $sqdb) $regnskabsaar = if_isset($regnaar, '');
 
-	# ###################################################
-	#
-	# 2FA SETUP
-	#
-	# ###################################################
-	# If its not an administrator
-	#if ($db_id !== 1) {
-
-	$qtxt = "SELECT * FROM INFORMATION_SCHEMA.COLUMNS ";
-	$qtxt.= "WHERE table_name = 'brugere' AND column_name = 'tlf' ";
-	if (!db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-		$qtxt = "ALTER TABLE brugere add tlf varchar(16)";
-		db_modify($qtxt, __FILE__ . "linje" . __LINE__);
-	}
-
-	if ((int)$db_id !== 1) { // 20240502 Without the integer this always evaluates to true on goods account as admin
-		$qtxt = "select email, twofactor, tmp_kode, tlf from brugere where id=$userId";
-		$r  = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-	} else {
-		$r = array("twofactor" => FALSE);
-	}
-	if ($twoFactorRequired) {
-		$json_data = file_get_contents('php://input');
-		$decoded_data = json_decode($json_data, true);
-							       
-		$tlf_num = $r["tlf"];
-		$email = $r["email"];
-		$bruger_id = $userId; // Set bruger_id to userId
-		$real_code = NULL;
-		$real_expire = 0;
-		if (!empty($r["tmp_kode"])) {
-			$tmp_kode_parts = explode("|", $r["tmp_kode"]);
-			if (count($tmp_kode_parts) >= 2) {
-				$real_code = $tmp_kode_parts[0];
-				$real_expire = $tmp_kode_parts[1];
-			}
-		}
-		$status = NULL;
-
-		$code = $_POST['code_1'] . $_POST['code_2'] . $_POST['code_3'] . $_POST['code_4'] . $_POST['code_5'] . $_POST['code_6'];
-		if ($code && $real_expire && time() <= $real_expire) {
-			if ($real_code == $code) {
-				$status = "success";
-			} else {
-				$status = "Ikke en valid kode, prøv igen";
-			}
-		}
-		if ($bruger_id && $tlf_num) {
-		# The code has expired and a new one needs sent
-		if ((!$real_expire || time() > $real_expire) && $status !== "success") {
-			$status = "En sms er sendt til din telefon +" . substr($tlf_num, 0, 4) . "______";
-
-			# Generate secure random 4 didget integer using urandom
-			$urandom = fopen('/dev/urandom', 'rb');
-			$seed = fread($urandom, 32);
-			fclose($urandom);
-			$seed = unpack('L', $seed)[1];
-			mt_srand($seed);
-			$random_integer = mt_rand(100000, 999999);
-
-			$cleanedPhoneNumber = clean_phone_number($tlf_num);
-			$result = send_sms("Saldi", $cleanedPhoneNumber, "Din tofaktor kode: $random_integer\nDen er valid i 3 minutter");
-
-			// Check for errors
-			if ($result === false) {
-				echo "Der opstod en fejl ved afsendelse af sms. Prøv igen senere.";
-			} else {
-				$current_time = time();
-				$expire = $current_time + 180; // Expires in 3 minutes
-				
-				db_modify("UPDATE brugere SET tmp_kode='$random_integer|$expire' WHERE id=$bruger_id", __FILE__ . "linje" . __LINE__);
-
-				$showTwoFactorForm = true;
-			}
-			$twoFactorPending = true;
-		} else if ($status !== "success") {
-			$showTwoFactorForm = true;
-			$twoFactorPending = true;
-		}
-	}elseif($bruger_id && $email) {
-		# The code has expired and a new one needs sent
-		if ((!$real_expire || time() > $real_expire) && $status !== "success") {
-			# Generate secure random 6 digit integer using urandom
-			$urandom = fopen('/dev/urandom', 'rb');
-			$seed = fread($urandom, 32);
-			fclose($urandom);
-			$seed = unpack('L', $seed)[1];
-			mt_srand($seed);
-			$random_integer = mt_rand(100000, 999999);
-
-			$status = "En email er sendt til din email " . $email;
-			$result = send_email($email, "Saldi 2FA kode", "Din tofaktor kode: $random_integer\nDen er valid i 3 minutter");
-			if ($result === false) {
-				echo "Der opstod en fejl ved afsendelse af email. Prøv igen senere.";
-			} else {
-				$current_time = time();
-				$expire = $current_time + 180; // Expires in 3 minutes
-				db_modify("UPDATE brugere SET tmp_kode='$random_integer|$expire' WHERE id=$bruger_id", __FILE__ . "linje" . __LINE__);
-				$showTwoFactorForm = true;
-			}
-			$twoFactorPending = true;
-		} else if ($status !== "success") {
-			$showTwoFactorForm = true;
-			$twoFactorPending = true;
-		}
-	} elseif ($status !== "success") {
-		// Two-factor login is on, but there is no phone number or e-mail to send the code to.
-		$fejltxt = "Tofaktor-login er slået til, men brugeren har hverken telefonnummer eller e-mail. Kontakt din administrator. / Two-factor login is on, but the user has no phone number or e-mail. Contact your administrator.";
-		echo "<script type='text/javascript'>alert(" . json_encode($fejltxt) . "); window.location.href = 'index.php';</script>";
-		$twoFactorPending = true;
-	}
-	if (!empty($twoFactorPending)) {
-		// login_drop_unverified_session() removes the pending row; the code form posts the login again.
-		if (!empty($showTwoFactorForm)) include("tofaktor.php");
-		exit;
-	}
-	echo "2fa done";
-	# ###################################################
-	#
-	# 2FA SETUP DONE
-	#
-	# ###################################################
-	}
-	if ($s_id !== $browserSessionId) {
-		// The code is verified: the row now gets the browser's session id, which makes the session usable.
-		include("../includes/connect.php");
-		db_modify("update online set session_id = '" . db_escape_string($browserSessionId) . "' where session_id = '" . db_escape_string($s_id) . "'", __FILE__ . " linje " . __LINE__);
-		$s_id = $browserSessionId;
-		include("../includes/online.php");
-	}
+	// Logged in (and past the two-factor step): the count of wrong attempts for this user is gone.
+	if (function_exists('login_throttle_success')) login_throttle_success($throttleRegnskab, $throttleUser);
 	if ($post_max && $db!=$sqdb) {
 		$r=db_fetch_array(db_select("select box6 from grupper where art = 'RA' and kodenr = '".(int)$regnskabsaar."'",__FILE__ . " linje " . __LINE__));
 		$post_antal=$r['box6']*1;
@@ -1005,30 +1108,40 @@ if (!$sag_rettigheder&&$rettigheder) {
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=index.php\">";
 	}
 } else {
+	login_audit('login.failed', (string) $brugernavn, '');
 	include("../includes/connect.php");
 	db_modify("delete from online where session_id='$s_id'",__FILE__ . " linje " . __LINE__);
 	include("../includes/std_func.php");
-	$fejltxt = findtekst('8421|Fejl i brugernavn eller adgangskode', $languageId);
+	// The answer comes at once. From the third wrong attempt it says how many are left, and after the fifth the user's
+	// login pauses (includes/loginThrottle.php). An attempt made during a pause is not counted.
+	if (!empty($tmpCodeExpired)) {
+		// The temporary password was the right one, but too old. Not a guess, so it is not counted.
+		$fejltxt = findtekst('8430|Midlertidig adgangskode udløbet', $languageId);
+	} elseif (!empty($throttlePausedUntil)) {
+		$fejltxt = login_throttle_message('paused', $throttleLang, $throttlePausedUntil);
+	} elseif (function_exists('login_throttle_fail')) {
+		$throttleResult = login_throttle_fail($throttleRegnskab, $throttleUser, $throttleIp);
+		$fejltxt = $throttleResult['until'] ? login_throttle_message('paused', $throttleLang, $throttleResult['until']) : login_throttle_message('wrong', $throttleLang, $throttleResult['remaining']);
+	} else {
+		$fejltxt = findtekst('8421|Fejl i brugernavn eller adgangskode', $languageId);
+	}
+	$loginHelp = 1;
 	login($regnskab,$brugernavn,$fejltxt);
 #	print "<meta http-equiv=\"refresh\" content=\"0;URL=index.php?regnskab=".htmlentities($regnskab,ENT_COMPAT,$charset)."&navn=".htmlentities($brugernavn,ENT_COMPAT,$charset)."\">";
 	exit;
 }
 
 /**
- * Removes the row a two-factor login wrote under its pending key (see $browserSessionId). Registered as a shutdown
- * function, so the row goes when the request ends on the code form, a failed send or an error. After a verified
- * code the row has the browser's session id and nothing matches. No browser can send the key, so a row this
- * misses is only removed later by the cleanup of old rows at the top of this file.
- *
- * @param string $pendingKey Key the row was written under.
- *
- * @return void
+ * Audit entry for a refused login (roles stage 2, §7.1), written to the company database the
+ * connection points at. Never the password or a code.
  */
-function login_drop_unverified_session($pendingKey) {
-	global $connection, $sqhost, $squser, $sqpass, $sqdb;
-	db_connect($sqhost, $squser, $sqpass, $sqdb, __FILE__ . " linje " . __LINE__);
-	db_select_database($connection, $sqdb);
-	db_modify("delete from online where session_id = '" . db_escape_string($pendingKey) . "'", __FILE__ . " linje " . __LINE__);
+function login_audit($handling, $attemptedName, $userId) {
+	global $db, $sqdb;
+	if (!$db || $db == $sqdb) return;
+	include_once("../includes/permissions.php");
+	if (function_exists('audit_log')) {
+		audit_log($handling, 'brugernavn: ' . mb_substr((string) $attemptedName, 0, 80), $userId !== '' ? 'bruger' : '', (string) $userId, 'login');
+	}
 }
 
 /**
@@ -1076,11 +1189,17 @@ function online($regnskab,$db,$userId,$brugernavn,$password,$timestamp,$s_id,$la
 	$pw2=saldikrypt($r['id'],$password);
 	if ($r['kode']==$pw1 || $r['kode']==$pw2) $pw_ok=1;
 	else $pw_ok=0;
+	// The temporary password from Glemt adgangskode is accepted here as in the login above: a user who was logged
+	// in somewhere else got "Fejl i brugernavn eller adgangskode" on the way in with it.
+	if (!$pw_ok && !empty($r['tmp_kode'])) {
+		include_once("../includes/tmpCode.php");
+		if (tmp_code_check($r['tmp_kode'], 'reset', (string) $password) == 'ok') $pw_ok=1;
+	}
 	if ($pw_ok) {
 		print "<FORM METHOD=POST NAME=\"login\" ACTION=\"login.php\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"regnskab\" VALUE=\"$regnskab\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"brugernavn\" VALUE=\"$brugernavn\">";
-		print "<INPUT TYPE=\"hidden\" NAME=\"password\" VALUE=\"$password\">";
+		print "<INPUT TYPE=\"hidden\" NAME=\"password\" VALUE=\"" . htmlspecialchars((string) $password, ENT_QUOTES | ENT_SUBSTITUTE, $charset ?: 'UTF-8') . "\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"timestamp\" VALUE=\"$timestamp\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"vent\" VALUE=\"$vent\">";
 		print "<table width=50% align=center border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody>";
@@ -1097,7 +1216,7 @@ function online($regnskab,$db,$userId,$brugernavn,$password,$timestamp,$s_id,$la
 		print "<FORM METHOD=POST NAME=\"login\" ACTION=\"index.php\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"regnskab\" VALUE=\"$regnskab\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"brugernavn\" VALUE=\"$brugernavn\">";
-		print "<INPUT TYPE=\"hidden\" NAME=\"password\" VALUE=\"$password\">";
+		print "<INPUT TYPE=\"hidden\" NAME=\"password\" VALUE=\"" . htmlspecialchars((string) $password, ENT_QUOTES | ENT_SUBSTITUTE, $charset ?: 'UTF-8') . "\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"timestamp\" VALUE=\"$timestamp\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"vent\" VALUE=\"$vent\">";
 		print "<INPUT TYPE=\"hidden\" NAME=\"fejltxt\" VALUE=\"" . htmlspecialchars(findtekst('8421|Fejl i brugernavn eller adgangskode', $languageId), ENT_QUOTES, $charset) . "\">";
@@ -1135,11 +1254,11 @@ function login($regnskab,$brugernavn,$fejltxt) {
 		}
 		$vent = htmlspecialchars($_POST['vent'], ENT_QUOTES, 'UTF-8'); 
 	}
-	if (!$vent) $vent=0;
-	sleep($vent);
-	$vent*=2;
-	if (!$vent) $vent=2;
+	// Failed logins are counted in includes/loginThrottle.php. The form field vent is sent empty, for an older login
+	// page on another server.
+	$vent = '';
 	print "<form name=\"login\" action=\"index.php\" method=\"POST\">\n";
+	if (!empty($GLOBALS['loginHelp'])) print "<input type=\"hidden\" name=\"loginhelp\" value=\"1\">\n";
 	print "<input type=\"hidden\" name=\"regnskab\" value=\"$regnskab\">\n";
 	print "<input type=\"hidden\" name=\"brugernavn\" value=\"$brugernavn\">\n";
 	print "<input type=\"hidden\" name=\"fejltxt\" value=\"$fejltxt\">\n";
@@ -1208,7 +1327,7 @@ function login($regnskab,$brugernavn,$fejltxt) {
 	print "</tbody></table></td></tr><tr><td align=\"center\" valign=\"middle\">\n"; # <- tabel 1.1 slut
 	print "<table width=\"350\" align=\"center\" border=\"5\" cellspacing=\"5\" cellpadding=\"5\"><tbody>"; # tabel 1.2 ->
 	print "<tr><td><FORM name=\"login\" METHOD=\"POST\" ACTION=\"login.php\" onSubmit=\"return handleLogin(this);\"><table width=\"100%\" align=center border=\"0\" cellspacing=\"0\" cellpadding=\"1\"><tbody>"; # tabel 1.2.1 ->
-	sleep($vent);
+
 	if (isset($mastername)&&$mastername) $tmp="<big><big><big><b>$mastername</b></big></big></big>";   
 	elseif (strpos($_SERVER['PHP_SELF'],"beta")) $tmp="<big><big><big><b>!!! BETA !!!</b></big></big></big>";
 	else $tmp="<big><big><big><b>SALDI</b></big></big></big>";

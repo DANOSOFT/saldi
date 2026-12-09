@@ -25,6 +25,8 @@
 // ----------------------------------------------------------------------
 //
 // 20260609 NTR - Initial version. Bank integration settings.
+// 20261004 SS show_status is a personal setting now (Indstillinger » Personlige indstillinger, settings redesign G2.7); only the date method stays here.
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261118 CL/LH Rewritten for Enable Banking: company toggle, server configuration status, connections and accounts with links to connect/accounts/feed. The Aiia date method is gone. bankIntegrationSave() handles the POST (CSRF and the settings.finance right, then redirect) before diverse.php prints anything. Texts through findtekst() (bank.settings.*), printed in the page's charset (ebPageH()).
 // 20261118 CL/LH Live port: each user switches the bank status icon in the journal on or off here (settings bank_integration/show_status), as live has no personal settings page.
 // 20261118 CL/LH UI pass: heading "Bankforbindelse" and one intro sentence names Enable Banking; no "Server: Klar", and the sandbox pill only outside production.
@@ -33,8 +35,10 @@
 //                Accounts are named ledger-first (ebAccountLabel()) with the holders joined (ebHolderName()), an unmapped one reads "Ikke i brug", a removed connection says so once, and no stale fetch errors.
 // 20261118 CL/LH Switching the feed back on with a bank still connected says that fetching resumes, not "Forbind en bank".
 // 20261118 CL/LH CodeRabbit: "henter igen" only when a connected bank has an account in use, a neutral "Bankforbindelse er slået til." when its accounts are all paused or unused (bankIntegrationEnabledMessage()); a failing lookup after the committed switch no longer reports an error.
+global $bgcolor, $bgcolor5, $bruger_id, $sprog_id;
 
 require_once __DIR__ . '/../../bank_integration/includes/ebAccess.php';
+
 
 /**
  * Saves the section's one form and redirects back (Post/Redirect/Get). Called by diverse.php before output.
