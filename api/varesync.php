@@ -49,6 +49,8 @@
 // 20261126 CL/SZ MB-109 A qty or kostpris header only has to contain the name in its column, as before, so kostpris_dkk still imports cost prices.
 // 20261126 CL/SZ MB-192 The variant barcode check compares the barcodes as text, so 01234 no longer matches a variant's 1234.
 // 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
+// 20261209 CL/SZ MB-145 A variant label is converted to the connection encoding when the line is read, so the existing-label check matches what was stored.
+//                It no longer adds the label again on every sync when the shop's encoding differs from the database's.
 // 20261209 CL/SZ MB-109 A blank line in a shop file keeps its row, so the products still line up with the separate stock file on pos_95, pos_85 and laja_7.
 // 20261209 CL/SZ MB-110 A blank line is not reported as a skipped row.
 // 20261209 CL/SZ MB-110 The new-item stock match compares item numbers as text, so a skipped 00123 row's qty no longer goes to item 123. A shop id linked to an item without an item number counts as taken.
@@ -548,7 +550,7 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 		$varenr[$y]       = trim(trim($varenr[$y],'"'));
 		$variant_id[$y]   = trim(trim($variant_id[$y],'"'));
 		$stregkode[$y]    = trim(trim($stregkode[$y],'"'));
-		$variant[$y]      = trim(trim($variant[$y],'"'));
+		$variant[$y]      = db_normalize_encoding(trim(trim($variant[$y],'"'))); # 20261209 compared with variant_typer below
 		$variant_type[$y] = trim(trim($variant_type[$y],'"'));
 		$variant_text[$y] = trim(trim($variant_text[$y],'"'));
 		$stock[$y]        = trim(trim($stock[$y],'"'));
@@ -605,7 +607,7 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 				}
 			}
 			if (!$vtExists) {
-				$variantSql = db_escape_string($variant[$y]);
+				$variantSql = db_escape_string($variant[$y], false);
 				$qtxt="insert into variant_typer (beskrivelse,variant_id) values ('$variantSql','$var_id[$z]')";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				$qtxt="select id from variant_typer where beskrivelse='$variantSql' and variant_id='$var_id[$z]'";
@@ -662,7 +664,7 @@ echo 	"cd ../temp/$db/<br>wget $lf<br>";
 #echo $r['saldi_id'] ." && $variantVareId[$y] != ". $r['saldi_id'] ."<br>";
 		if (isset($r['saldi_id']) && $variantVareId[$y] != $r['saldi_id']) {
 			$variantVareId[$y] = $r['saldi_id'];
-			$qtxt = "select id from variant_typer where beskrivelse = '" . db_escape_string($variant[$y]) . "'";
+			$qtxt = "select id from variant_typer where beskrivelse = '" . db_escape_string($variant[$y], false) . "'";
 			if ($s_var_id[$y]) $qtxt.= " and variant_id = '" . (int)$s_var_id[$y] . "'"; # 20261125
 			if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 				$qtxt = "select id from variant_varer where vare_id = '$variantVareId[$y]' and variant_type ='$r[id]'";
