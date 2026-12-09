@@ -1,5 +1,5 @@
 <?php
-// ----------includes/ret_transaktion.php-------------lap 3.2.5-----2011-11-17-----
+// ----------includes/ret_transaktion.php-------------ver 5.1.1-----2026-12-04-----
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -18,8 +18,12 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.fundanemt.com/gpl_da.html
 //
-// Copyright (c) 2004-2011 DANOSOFT ApS
+// Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
+// 20261204 CL/MMR SST-1073 Saving a new project passes db_modify() its required caller argument and escapes the value with db_escape_string().
+//                 The call had only one argument, so every save stopped with a fatal error and the posting kept its project.
+//                 The PRJ lookups compare grupper.kodenr only with a whole number in its range, so an empty or text value no longer gives a query error.
+//                 The current value and the options are HTML escaped.
 
 ob_start();
 @session_start();
@@ -56,20 +60,36 @@ $r=db_fetch_array(db_select("select $felt from transaktioner where id = '$id'",_
 $feltvaerdi=$r[$felt];
 
 if ($id && $ny_feltvaerdi && $ny_feltvaerdi!=$feltvaerdi) {
-	db_modify("update transaktioner set $felt = '".addslashes($ny_feltvaerdi)."' where id = '$id'");
+	db_modify("update transaktioner set $felt = '".db_escape_string($ny_feltvaerdi)."' where id = '$id'",__FILE__ . " linje " . __LINE__);
 	$feltvaerdi=$ny_feltvaerdi;
 }
-$r=db_fetch_array(db_select("select beskrivelse from grupper where art = 'PRJ' and kodenr = '".addslashes($feltvaerdi)."'",__FILE__ . " linje " . __LINE__));
-$beskrivelse=$r['beskrivelse'];
+// grupper.kodenr is an integer column: compare only a value that is a project number, so an empty or text value
+// (a posting without a project, or one no PRJ group matches) opens the editor without a query error
+$feltvaerdi = (string)$feltvaerdi;
+$projektnr = null;
+// a whole number with an optional sign, within the integer column's range; leading zeros do not count
+if (preg_match('/^([+-]?)0*(\d{1,10})$/', trim($feltvaerdi), $tal)) {
+	$heltal = (int)($tal[1] . $tal[2]);
+	if ($heltal >= -2147483648 && $heltal <= 2147483647) $projektnr = $heltal;
+}
+$beskrivelse = '';
+if ($projektnr !== null) {
+	$r=db_fetch_array(db_select("select beskrivelse from grupper where art = 'PRJ' and kodenr = '$projektnr'",__FILE__ . " linje " . __LINE__));
+	if ($r) $beskrivelse = $r['beskrivelse'];
+}
 
 
 print "<form name=\"ret_transaktion\" action=\"ret_transaktion.php?id=$id&felt=$felt&returside=$returside\" method=\"post\">";
  print "<td align=\"center\"><table border=\"0\" cellspacing=\"2\" cellpadding=\"0\"><tbody>"; # Tabel 1.2 ->
 print "<tr><td align=\"center\" colspan=\"2\"><b>Vælg nyt projektnr og tryk OK</br><hr></br></b></td></tr>";
 print "<tr><td><select name=ny_feltvaerdi>";
-print "<option value=\"$feltvaerdi\">$feltvaerdi - $beskrivelse</option>";
-$q=db_select("select * from grupper where art = 'PRJ' and kodenr != '0' and kodenr != '".addslashes($feltvaerdi)."' order by kodenr",__FILE__ . " linje " . __LINE__);
-while ($r=db_fetch_array($q)) print "<option value=\"$r[kodenr]\">$r[kodenr] - $r[beskrivelse]</option>";
+print "<option value=\"".htmlspecialchars($feltvaerdi, ENT_QUOTES)."\">".htmlspecialchars($feltvaerdi, ENT_QUOTES)." - ".htmlspecialchars((string)$beskrivelse, ENT_QUOTES)."</option>";
+$qtxt = "select * from grupper where art = 'PRJ' and kodenr != '0'";
+if ($projektnr !== null) $qtxt.= " and kodenr != '$projektnr'";
+$q=db_select("$qtxt order by kodenr",__FILE__ . " linje " . __LINE__);
+while ($r=db_fetch_array($q)) {
+	print "<option value=\"".htmlspecialchars((string)$r['kodenr'], ENT_QUOTES)."\">".htmlspecialchars((string)$r['kodenr'], ENT_QUOTES)." - ".htmlspecialchars((string)$r['beskrivelse'], ENT_QUOTES)."</option>";
+}
 #print "<tr><td><input type=\"text\" name=ny_feltvaerdi value=\"$feltvaerdi\">";
 print "<td><input type=submit value=\"OK\" name=\"submit\"></td></tr>";
 print "</tbody></table></td>"; # <- Tabel 1.2
