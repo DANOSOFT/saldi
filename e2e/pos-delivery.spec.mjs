@@ -1,4 +1,5 @@
 // 20261126 CDX/NTR Exercise the generated POS delivery script in the browser, including date clearing.
+// 20261207 CL/MJ SD-878 A product click waits for the save, a date cleared segment by segment is saved, and a failed save is shown.
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -15,46 +16,176 @@ function deliveryScript() {
   return execFileSync(command, args, { cwd: root, encoding: "utf8" }).replace(/<\/?script>/g, "");
 }
 
+// The till's sale header as pos_render_sale_delivery_fields() prints it, and a product button that,
+// like the real ones, leaves the page by a link (recorded here instead of navigating).
 test.beforeEach(async ({ page }) => {
   await page.setContent(`<form>
-    <select name="leveringsvalg_id"><option value="3" data-type="levering" selected>Delivery</option></select>
-    <input type="date" name="oensket_levdato" onchange="posLeveringGem(this)">
-  </form><span id="pos-levdato"></span>`);
+    <span class="pos-levering" data-fejl="NOT SAVED"><select name="leveringsvalg_id" onchange="posLeveringGem(this)">
+      <option value="" data-type="taget_med">Taken along</option>
+      <option value="3" data-type="levering" selected>Delivery</option>
+      <option value="4" data-type="afhentning">Pickup</option>
+    </select></span>
+    <span id="pos-levdato" class="pos-levdato"><input type="date" name="oensket_levdato" value="2099-01-01" onchange="posLeveringGem(this)" onblur="posLeveringGem(this)"></span>
+  </form>
+  <span id="product" onclick="window.clicks.push('product after ' + window.answered + ' answers')">Product</span>`);
   await page.evaluate(() => {
     window.deliveryRequests = [];
+    window.clicks = [];
+    window.alerts = [];
+    window.answered = 0;
+    window.hold = null;
+    window.answer = () => ({ ok: true, json: async () => ({ ok: true }) });
+    window.alert = (text) => window.alerts.push(text);
     window.fetch = async (url, options) => {
-      window.deliveryRequests.push(Object.fromEntries(options.body.entries()));
-      return { json: async () => ({ ok: true }) };
+      window.deliveryRequests.push({ ...Object.fromEntries(options.body.entries()), keepalive: options.keepalive === true });
+      if (window.hold) await window.hold;
+      try {
+        return window.answer();
+      } finally {
+        window.answered++;
+      }
     };
   });
   await page.addScriptTag({ content: deliveryScript() });
 });
 
-async function changeDate(page, value) {
-  const date = page.locator('[name="oensket_levdato"]');
-  await date.evaluate((input, next) => { input.value = next; }, value);
-  await date.dispatchEvent("change");
-  await page.evaluate(() => window.posLeveringKoe);
-  return page.evaluate(() => window.deliveryRequests);
+const requests = (page) => page.evaluate(() => window.deliveryRequests.map(({ keepalive, ...sent }) => sent));
+const settled = (page) => page.evaluate(() => window.posLeveringKoe);
+const clicks = (page) => page.evaluate(() => window.clicks);
+
+// Holds every save until window.release() is called.
+async function holdSaves(page) {
+  await page.evaluate(() => { window.hold = new Promise((resolve) => { window.release = resolve; }); });
 }
 
 test("clearing a wished delivery date sends an empty value", async ({ page }) => {
-  await page.locator('[name="oensket_levdato"]').evaluate((input) => { input.value = "2099-01-01"; });
-  expect(await changeDate(page, "")).toEqual([
-    { id: "42", leveringsvalg_id: "3", oensket_levdato: "" },
-  ]);
+  const date = page.locator('[name="oensket_levdato"]');
+  await date.evaluate((input) => { input.value = ""; });
+  await date.dispatchEvent("change");
+  await settled(page);
+  expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "3", oensket_levdato: "" }]);
 });
 
 test("an incomplete native date does not clear the stored date", async ({ page }) => {
   // Native date controls expose an empty value with badInput while a date is incomplete.
-  await page.locator('[name="oensket_levdato"]').evaluate((input) => {
+  const date = page.locator('[name="oensket_levdato"]');
+  await date.evaluate((input) => {
     Object.defineProperty(input, "validity", { value: { badInput: true } });
+    input.value = "";
   });
-  expect(await changeDate(page, "")).toEqual([]);
+  await date.dispatchEvent("change");
+  expect(await requests(page)).toEqual([]);
 });
 
 test("a complete past date reaches server validation", async ({ page }) => {
-  expect(await changeDate(page, "2000-01-01")).toEqual([
-    { id: "42", leveringsvalg_id: "3", oensket_levdato: "2000-01-01" },
+  const date = page.locator('[name="oensket_levdato"]');
+  await date.evaluate((input) => { input.value = "2000-01-01"; });
+  await date.dispatchEvent("change");
+  await settled(page);
+  expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "3", oensket_levdato: "2000-01-01" }]);
+});
+
+test("a product clicked while a delivery change is saving waits for the save", async ({ page }) => {
+  await holdSaves(page);
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await page.click("#product");
+  expect(await clicks(page)).toEqual([]);
+  await page.evaluate(() => window.release());
+  await expect.poll(() => clicks(page)).toEqual(["product after 1 answers"]);
+  expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" }]);
+});
+
+test("a product click with nothing to save goes straight through", async ({ page }) => {
+  await page.click("#product");
+  expect(await clicks(page)).toEqual(["product after 0 answers"]);
+  expect(await requests(page)).toEqual([]);
+});
+
+test("every save survives the page being left, and the last state is sent on pagehide", async ({ page }) => {
+  await holdSaves(page);
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await page.selectOption('[name="leveringsvalg_id"]', "");
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  expect(await requests(page)).toEqual([
+    { id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" },
+    { id: "42", leveringsvalg_id: "", oensket_levdato: "" },
   ]);
+  expect(await page.evaluate(() => window.deliveryRequests.every((r) => r.keepalive))).toBe(true);
+});
+
+test("a date cleared segment by segment is saved before the product click goes on", async ({ page }) => {
+  // Chrome fires change only for the first cleared segment (value '' with badInput); clearing the
+  // last segment fires nothing.
+  await holdSaves(page);
+  await page.focus('[name="oensket_levdato"]');
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Backspace");
+  await page.click("#product");
+  expect(await clicks(page)).toEqual([]);
+  expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "3", oensket_levdato: "" }]);
+  await page.evaluate(() => window.release());
+  await expect.poll(() => clicks(page)).toEqual(["product after 1 answers"]);
+});
+
+test("a partly cleared date keeps the stored date", async ({ page }) => {
+  await page.focus('[name="oensket_levdato"]');
+  await page.keyboard.press("Backspace");
+  await page.click("#product");
+  expect(await clicks(page)).toEqual(["product after 0 answers"]);
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await settled(page);
+  expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" }]);
+});
+
+const answers = [
+  ["a refused security token", "() => ({ ok: false, json: async () => ({ ok: false, succes: false, message: 'csrf' }) })", ["NOT SAVED"]],
+  ["an answer that is not JSON", "() => ({ ok: true, json: async () => { throw new SyntaxError('not JSON'); } })", ["NOT SAVED"]],
+  ["no answer at all", "() => { throw new TypeError('Failed to fetch'); }", ["NOT SAVED"]],
+  ["a refusal with its own text", "() => ({ ok: true, json: async () => ({ ok: false, error: 'Past' }) })", ["Past"]],
+  ["a saved change", "() => ({ ok: true, json: async () => ({ ok: true }) })", []],
+];
+for (const [name, answer, alerts] of answers) {
+  test(`the cashier sees what happened with ${name}`, async ({ page }) => {
+    await page.evaluate((source) => { window.answer = (0, eval)(source); }, answer);
+    await page.selectOption('[name="leveringsvalg_id"]', "4");
+    await settled(page);
+    expect(await page.evaluate(() => window.alerts)).toEqual(alerts);
+  });
+}
+
+test("after a failed save the clicks go straight through without posting again", async ({ page }) => {
+  await page.evaluate(() => { window.answer = () => ({ ok: false, json: async () => ({ ok: false, message: "csrf" }) }); });
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await settled(page);
+  await page.click("#product");
+  await page.click("#product");
+  expect(await clicks(page)).toEqual(["product after 1 answers", "product after 1 answers"]);
+  expect(await requests(page)).toHaveLength(1);
+  expect(await page.evaluate(() => window.alerts)).toEqual(["NOT SAVED"]);
+});
+
+test("a held click on an element without click() still reaches its button", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("product").insertAdjacentHTML("beforeend",
+      '<svg width="20" height="20"><rect id="icon" width="20" height="20"></rect></svg>');
+  });
+  await holdSaves(page);
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await page.click("#icon");
+  expect(await clicks(page)).toEqual([]);
+  await page.evaluate(() => window.release());
+  await expect.poll(() => clicks(page)).toEqual(["product after 1 answers"]);
+});
+
+test("a save that fails after the page was left shows nothing", async ({ page }) => {
+  await page.evaluate(() => { window.answer = () => { throw new TypeError("Failed to fetch"); }; });
+  await holdSaves(page);
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  await page.evaluate(() => window.release());
+  await settled(page);
+  expect(await page.evaluate(() => window.alerts)).toEqual([]);
 });

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/saleDeliveryFields.php --- ver 5.1.1 ---- 2026-11-26 ----
+// --- debitor/pos_ordre_includes/saleDeliveryFields.php --- ver 5.1.1 ---- 2026-12-07 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,9 @@
 //                Without an active choice, or without the Shopify schema (MySQL), the POS is exactly as before.
 // 20261124 CL/LH K33 The wished date is read as YYYY-MM-DD whatever the connection's DateStyle, the background save sends the session's CSRF token, and pos_move_sale_delivery() takes a moved sale's delivery to the table's sale.
 // 20261126 CDX/NTR Save cleared dates, validate complete past dates and report whether a background request actually updated an open POS sale.
+// 20261207 CL/MJ SD-878 A click outside the delivery fields saves them and waits for the save, so a product button no longer loses a change or a cleared date.
+//                A failed save tells the cashier, a move never changes a table sale that was posted meanwhile, and a split that empties the sale takes its delivery along and clears its contact.
+//                A passed wished date asks the cashier for a new date.
 
 include_once(__DIR__ . "/../../systemdata/diverseIncludes/posSaleSettings.php");
 
@@ -123,7 +126,7 @@ function pos_save_sale_delivery($orderId, $valg, $dato) {
 		if ($date === null) {
 			$error = findtekst('pos.delivery.error.date|Ønsket leveringsdato skal være en gyldig dato (dd-mm-åååå).', $sprog_id);
 		} elseif ($date < date('Y-m-d')) {
-			$error = findtekst('pos.delivery.error.past|Ønsket leveringsdato kan ikke ligge før i dag.', $sprog_id);
+			$error = findtekst('pos.delivery.error.past_new_date|Ønsket leveringsdato er passeret. Vælg en ny dato, før salget betales.', $sprog_id);
 		}
 	}
 	$refusal = null;
@@ -234,7 +237,8 @@ function pos_reset_sale_delivery_sql() {
 /**
  * A sale moved onto a table that already has an open sale: its lines join that sale, so its
  * delivery choice and wished date go along, unless the table's sale has a choice of its own.
- * Called before the emptied sale is reset.
+ * Called before the emptied sale is reset. A table's sale that another till posts in the
+ * meantime is left alone: the update itself only touches an open POS sale.
  *
  * @param int $fromId The sale that is moved and then emptied.
  * @param int $toId   The table's sale that receives the lines.
@@ -248,8 +252,36 @@ function pos_move_sale_delivery($fromId, $toId) {
 	}
 	$qtxt = "update ordrer set leveringsvalg_id = s.leveringsvalg_id, leveringsmaade = s.leveringsmaade, oensket_levdato = s.oensket_levdato";
 	$qtxt.= " from ordrer s where ordrer.id = '$toId' and s.id = '$fromId'";
+	$qtxt.= " and ordrer.art = 'PO' and ordrer.status < 3";
 	$qtxt.= " and ordrer.leveringsvalg_id is null and s.leveringsvalg_id is not null";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+}
+
+/**
+ * Lines split off to another table's sale: once the split has left the sale without a line the till
+ * shows and can split (showPosLines/ordrelinjerDataII.php hides the total-price line R and the part
+ * payments with a negative posnr), its delivery choice and wished date go along as with a
+ * whole-table move (pos_move_sale_delivery()). The emptied sale is then reused for the table's next
+ * customer, so, as after a whole-table move (SD-844 K61), it starts again as "taget med" and loses
+ * the email and phone, which would otherwise satisfy the contact rule for that customer. A sale that
+ * keeps lines keeps its delivery and contact. Without the delivery columns (MySQL) only the contact
+ * is cleared. Called inside the split's transaction, after the lines are moved.
+ *
+ * @param int $fromId The sale the lines were split off.
+ * @param int $toId   The table's sale that received them.
+ * @return void
+ */
+function pos_split_sale_delivery($fromId, $toId) {
+	$fromId = (int) $fromId;
+	$toId = (int) $toId;
+	if ($fromId < 1 || $toId < 1 || $fromId === $toId) {
+		return;
+	}
+	if (db_fetch_array(db_select("select id from ordrelinjer where ordre_id = '$fromId' and varenr != 'R' and posnr >= 0", __FILE__ . " linje " . __LINE__))) {
+		return;
+	}
+	pos_move_sale_delivery($fromId, $toId);
+	db_modify("update ordrer set email='',phone=''" . pos_reset_sale_delivery_sql() . " where id = '$fromId' and art = 'PO' and status < 3", __FILE__ . " linje " . __LINE__);
 }
 
 /**
@@ -302,7 +334,8 @@ function pos_render_sale_delivery_fields($orderId, $status, $sprog_id) {
 	}
 	$type = $sale ? $sale['type'] : 'taget_med';
 	$types = pos_delivery_types($sprog_id);
-	print "<tr><td colspan='6'><span class='pos-levering'>$label: ";
+	$notSaved = pos_delivery_html(findtekst('pos.delivery.error.not_saved|Leveringen blev ikke gemt. Genindlæs siden, og vælg den igen.', $sprog_id), $utf8Page);
+	print "<tr><td colspan='6'><span class='pos-levering' data-fejl='$notSaved'>$label: ";
 	print "<select class='inputbox' name='leveringsvalg_id' onchange='posLeveringGem(this)'>";
 	// No stored choice is "taget med". Without a taget med choice set up, an empty option stands for
 	// it; otherwise the first taget med choice is shown selected. Either way pos_save_sale_delivery()
@@ -333,7 +366,7 @@ function pos_render_sale_delivery_fields($orderId, $status, $sprog_id) {
 	$hidden = ($type === 'taget_med') ? " style='display:none'" : '';
 	$disabled = ($type === 'taget_med') ? ' disabled' : '';
 	print "<span id='pos-levdato' class='pos-levdato'$hidden> &nbsp; $dateLabel: ";
-	print "<input class='inputbox' type='date' name='oensket_levdato' value='$value'$disabled onchange='posLeveringGem(this)'></span>";
+	print "<input class='inputbox' type='date' name='oensket_levdato' value='$value'$disabled onchange='posLeveringGem(this)' onblur='posLeveringGem(this)'></span>";
 	print pos_sale_delivery_script((int) $orderId);
 	print "</td></tr>\n";
 }
@@ -341,8 +374,20 @@ function pos_render_sale_delivery_fields($orderId, $status, $sprog_id) {
 /**
  * The script behind the delivery fields: shows or hides the date for the picked type, and saves
  * the change in the background through saveDelivery.php, one request after the other so the last
- * edit wins. An incomplete native date is not sent; an intentionally empty date clears the wish. A refusal is
- * shown to the cashier. A sale that has no row yet is saved with the sale form's next submit.
+ * edit wins. Each request carries the whole state (choice and date) and is sent only when that
+ * state changed.
+ *
+ * The till's product buttons leave the page by a link, so the sale form is not posted. A click
+ * anywhere outside the delivery fields therefore first saves the fields as they are (this catches a
+ * date cleared segment by segment, which fires no change event), and is held until the queued saves
+ * have answered, at most 3 seconds, so the next page reads the saved delivery. A request is sent with
+ * keepalive, and a page left another way still sends its last state on pagehide. After a failed
+ * save a click no longer tries again; the next change or the sale form does.
+ *
+ * An incomplete native date is never sent: the sale keeps its last complete or cleared date. A
+ * refusal shows its own text; a save that fails otherwise (a refused token, an expired session, no
+ * answer) shows the text in the data-fejl attribute of .pos-levering once. A sale that has no row
+ * yet is saved with the sale form's next submit.
  *
  * @param int $orderId
  * @return string
@@ -354,26 +399,86 @@ function pos_sale_delivery_script($orderId) {
 		$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 	}
 	$token = preg_replace('/[^0-9a-f]/', '', $_SESSION['csrf_token']);
-	return "<script>\n"
-		. "function posLeveringGem(el) {\n"
-		. "  var f = el.form, o = f.elements['leveringsvalg_id'], d = f.elements['oensket_levdato'];\n"
-		. "  var taget = o.options[o.selectedIndex].getAttribute('data-type') === 'taget_med';\n"
-		. "  var w = document.getElementById('pos-levdato');\n"
-		. "  if (w) { w.style.display = taget ? 'none' : ''; }\n"
-		. "  if (d) { d.disabled = taget; }\n"
-		. "  if (!$orderId) { return; }\n"
-		. "  if (el === d && d.validity.badInput) { return; }\n"
-		. "  var b = new FormData();\n"
-		. "  b.append('id', '$orderId');\n"
-		. "  b.append('leveringsvalg_id', o.value);\n"
-		. "  b.append('oensket_levdato', (d && !d.disabled) ? d.value : '');\n"
-		. "  window.posLeveringKoe = (window.posLeveringKoe || Promise.resolve()).then(function () {\n"
-		. "    return fetch('pos_ordre_includes/saveDelivery.php', { method: 'POST', body: b, credentials: 'same-origin', headers: { 'X-CSRF-Token': '$token' } })\n"
-		. "      .then(function (r) { return r.json(); })\n"
-		. "      .then(function (j) { if (j && j.error) { alert(j.error); } })\n"
-		. "      .catch(function () {});\n"
-		. "  });\n"
-		. "}\n"
-		. "</script>\n";
+	$script = <<<'JS'
+<script>
+(function () {
+  var id = __ID__, token = '__TOKEN__', koe = Promise.resolve(), venter = 0;
+  var iKoe = null, sendt = null, dato = '', borte = false, advaret = false, genklik = false;
+  function felter() {
+    var o = document.querySelector("select[name='leveringsvalg_id']");
+    if (!o || !o.form) { return null; }
+    var d = o.form.elements['oensket_levdato'], w = document.getElementById('pos-levdato');
+    var taget = o.selectedIndex < 0 || o.options[o.selectedIndex].getAttribute('data-type') === 'taget_med';
+    var l = o.closest ? o.closest('.pos-levering') : null;
+    if (w) { w.style.display = taget ? 'none' : ''; }
+    if (d) { d.disabled = taget; if (!d.validity.badInput) { dato = d.value; } }
+    return { valg: o.value, dato: (d && !taget) ? dato : '', fejl: l ? l.getAttribute('data-fejl') : '' };
+  }
+  function fejl(noegle, tekst) {
+    if (iKoe === noegle) { iKoe = null; }
+    if (sendt === noegle) { sendt = null; }
+    if (!borte && !advaret && tekst) { advaret = true; alert(tekst); }
+  }
+  function gem(direkte) {
+    var s = felter();
+    if (!s || !id) { return; }
+    var noegle = s.valg + '|' + s.dato;
+    if (noegle === (direkte ? sendt : iKoe)) { return; }
+    iKoe = noegle;
+    var b = new FormData();
+    b.append('id', String(id));
+    b.append('leveringsvalg_id', s.valg);
+    b.append('oensket_levdato', s.dato);
+    function send() {
+      sendt = noegle;
+      return fetch('pos_ordre_includes/saveDelivery.php', { method: 'POST', body: b, credentials: 'same-origin', keepalive: true, headers: { 'X-CSRF-Token': token } })
+        .then(function (r) {
+          return r.json().then(function (j) { return { ok: r.ok, j: j }; }, function () { return { ok: r.ok, j: null }; });
+        })
+        .then(function (x) {
+          if (x.j && x.j.error) {
+            if (!borte) { alert(x.j.error); }
+          } else if (!x.ok || !x.j || x.j.ok !== true) {
+            fejl(noegle, s.fejl);
+          }
+        }, function () { fejl(noegle, s.fejl); });
+    }
+    if (direkte) {
+      try { send(); } catch (e) { fejl(noegle, s.fejl); }
+      return;
+    }
+    venter++;
+    koe = koe.then(send).then(null, function () { fejl(noegle, s.fejl); }).then(function () { venter--; });
+    window.posLeveringKoe = koe;
+  }
+  var start = felter();
+  iKoe = sendt = start ? start.valg + '|' + start.dato : null;
+  window.posLeveringGem = function () { gem(false); };
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (genklik || !id || !t || (t.closest && t.closest('.pos-levering, .pos-levdato'))) { return; }
+    if (!advaret) { gem(false); }
+    if (!venter) { return; }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var videre = false;
+    function slip() {
+      if (videre) { return; }
+      videre = true;
+      genklik = true;
+      try {
+        if (typeof t.click === 'function') { t.click(); } else { t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }
+      } finally { genklik = false; }
+    }
+    koe.then(slip, slip);
+    setTimeout(slip, 3000);
+  }, true);
+  window.addEventListener('pagehide', function () { gem(true); borte = true; });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) { borte = false; } });
+})();
+</script>
+
+JS;
+	return strtr($script, array('__ID__' => (string) $orderId, '__TOKEN__' => $token));
 }
 
