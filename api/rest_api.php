@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/rest_api.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -114,6 +114,9 @@
 //                 The order number is taken and the order inserted in one transaction, and the new order's id is read inside it, so two orders no longer share a number or an id.
 //                 Before, both calls passed the duplicate check, got the same ordrenr and the same id, the lines were added twice to one order, and the race check could delete the order that had the lines.
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
+// 20261209 CL/LH MB-107 insert_shop_orderline(): an item identity (varenr, vare_id, stregkode, variant) that matched no item creates no line; it answers "Unknown item identity (...); no line created" and appends a Danish note to ordrer.notes.
+//                It used to write two blank 0-kr lines and answer their id, so the order stayed a 0.00 kr offer the user took for junk (pos_52, 2026-12-09); a client may ignore the answer, hence the note.
+//                A line without an identity (description only) is a text line as before. The "eksisterer ikke" log line names what the shop sent.
 
 
 date_default_timezone_set('Europe/Copenhagen');
@@ -807,7 +810,7 @@ function insert_shop_orderline($brugernavn,$ordre_id,$shop_vare_id,$shop_varenr,
 */
 		fwrite($log,__line__." Vare_id $vare_id - Shop_vare_id $shop_vare_id - Shop_varenr $shop_varenr - Beskr. $beskrivelse\n");
 		if (!$vare_id && ($shop_vare_id || $shop_varenr) && $beskrivelse) {
-			fwrite($log,__line__." Vare $varenr eksisterer ikke\n");
+			fwrite($log,__line__." Vare eksisterer ikke: varenr >$shop_varenr< vare_id >$shop_vare_id< stregkode >$stregkode< variant >$shop_variant<\n"); #MB-107 $varenr is empty here
 /* #20220615
 			if (!$varegruppe) $varegruppe=1;
 			($shop_varenr)?$varenr=$shop_varenr:$varenr=$shop_vare_id;
@@ -882,6 +885,27 @@ function insert_shop_orderline($brugernavn,$ordre_id,$shop_vare_id,$shop_varenr,
 		if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) $linje_id = $r['id'];
 		else $linje_id = 0;
 	}else{
+		// MB-107: an item identity the shop sent ('' and '0' are none) that matched no item gets no line. It used to become the
+		// two blank 0-kr lines below, answered as a success, so the order stayed a 0.00 kr offer. A client may ignore the
+		// answer, so the order gets a note too. Shop text there loses markup and backslash (the note can be printed as HTML).
+		$plain = function ($value) {
+			return mb_substr(trim(str_replace(array('<', '>', '\\'), '', shop_input_text($value))), 0, 100);
+		};
+		$sent = array();
+		foreach (array('varenr' => $shop_varenr, 'vare_id' => $shop_vare_id, 'stregkode' => $stregkode, 'variant' => $shop_variant) as $field => $value) {
+			$raw = trim(shop_input_text($value));
+			if ($raw !== '' && $raw !== '0') $sent[] = "$field " . $plain($value);
+		}
+		if ($sent) {
+			$sent = implode(', ', $sent);
+			$noteSql = db_escape_string("Webshop: $sent findes ikke i Saldi - linjen blev ikke oprettet (" . $plain($beskrivelse) . ", antal " . $plain($antal) . ", pris " . $plain($pris) . "). Ordren er ikke komplet.");
+			$qtxt = "update ordrer set notes = CASE WHEN notes IS NULL OR CHAR_LENGTH(notes) = 0 THEN '$noteSql' ELSE CONCAT(notes, '\n', '$noteSql') END where id = '$ordre_id'";
+			fwrite($log,__line__." $qtxt\n");
+			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+			fwrite($log,__line__." Unknown item identity ($sent); no line created\n");
+			fclose($log);
+			return "Unknown item identity ($sent); no line created";
+		}
 		$qtxt="insert into ordrelinjer(ordre_id,beskrivelse,posnr,vare_id,antal,pris,rabat,lager,momsfri)";
 		$qtxt.=" values ";
 		$qtxt.="('$ordre_id','','" . (int)$posnr . "','0','0','0','0','0','')";
