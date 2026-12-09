@@ -203,7 +203,7 @@ function overfoer_data($filnavn, $regnaar)
 					$pris = trim($pris); #20220713
 					if ($skriv_linje == 1) {
 						if (!in_array($kontonr, $kontonumre)) {
-							db_modify("insert into adresser(kontonr,firmanavn,addr1,addr2,postnr,bynavn,email,tlf,gruppe,art,betalingsbet,betalingsdage) values ('" . db_escape_string($kontonr) . "','" . db_escape_string($firmanavn) . "','" . db_escape_string($addr1) . "','" . db_escape_string($addr2) . "','" . db_escape_string($postnr) . "','" . db_escape_string($bynavn) . "','" . db_escape_string($email) . "','" . db_escape_string($telefon) . "','" . (int) $gruppe . "','D','" . db_escape_string($betalingsbet) . "','" . (int) $betalingsdage . "')", __FILE__ . " linje " . __LINE__);
+							db_modify("insert into adresser(kontonr,firmanavn,addr1,addr2,postnr,bynavn,email,tlf,gruppe,art,betalingsbet,betalingsdage) values ('" . db_escape_string($kontonr) . "','" . db_escape_string($firmanavn) . "','" . db_escape_string($addr1) . "','" . db_escape_string($addr2) . "','" . db_escape_string($postnr) . "','" . db_escape_string($bynavn) . "','" . db_escape_string($email) . "','" . db_escape_string($telefon) . "','" . (int) $gruppe . "','D','" . db_escape_string((string) $betalingsbet) . "','" . (int) $betalingsdage . "')", __FILE__ . " linje " . __LINE__);
 							$kontonumre[count($kontonumre)] = $kontonr;
 						}
 						if ($pre_kontonr != $kontonr) {
@@ -289,8 +289,8 @@ function overfoer_data($filnavn, $regnaar)
 							$qtxt .= " values ";
 							$qtxt .= "('" . (int) $ordrenr . "','" . (int) $konto_id . "','" . db_escape_string($kontonr) . "','" . db_escape_string($firmanavn) . "','" . db_escape_string($addr1) . "',";
 							$qtxt .= "'" . db_escape_string($addr2) . "','" . db_escape_string($postnr) . "','" . db_escape_string($bynavn) . "',";
-							$qtxt .= "'" . db_escape_string($email) . "','" . db_escape_string($mail_fakt) . "','" . db_escape_string($udskriv_til) . "','DO','" . (int) $projektnr . "','" . (float) $momssats . "',";
-							$qtxt .= "'" . db_escape_string($betalingsbet) . "','" . (int) $betalingsdage . "',";
+							$qtxt .= "'" . db_escape_string($email) . "','" . db_escape_string((string) $mail_fakt) . "','" . db_escape_string((string) $udskriv_til) . "','DO','" . (int) $projektnr . "','" . (float) $momssats . "',";
+							$qtxt .= "'" . db_escape_string((string) $betalingsbet) . "','" . (int) $betalingsdage . "',";
 							$qtxt .= "'1','" . usdate($dato) . "','" . usdate($dato) . "','" . db_escape_string($ean) . "')";
 							db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 							$r = db_fetch_array($q = db_select("select max(id) as id from ordrer where kontonr='" . db_escape_string($kontonr) . "'", __FILE__ . " linje " . __LINE__));
