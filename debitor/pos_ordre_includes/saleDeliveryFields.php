@@ -262,10 +262,11 @@ function pos_move_sale_delivery($fromId, $toId) {
  * shows and can split (showPosLines/ordrelinjerDataII.php hides the total-price line R and the part
  * payments with a negative posnr), its delivery choice and wished date go along as with a
  * whole-table move (pos_move_sale_delivery()). The emptied sale is then reused for the table's next
- * customer, so, as after a whole-table move (SD-844 K61), it starts again as "taget med" and loses
- * the email and phone, which would otherwise satisfy the contact rule for that customer. A sale that
- * keeps lines keeps its delivery and contact. Without the delivery columns (MySQL) the split is
- * exactly as before. Called inside the split's transaction, after the lines are moved.
+ * customer, so it starts again as "taget med", and while a delivery choice is active it also loses
+ * the email and phone, which would otherwise satisfy the contact rule for that customer (as after a
+ * whole-table move, SD-844 K61). A sale that keeps lines keeps its delivery and contact. Without the
+ * delivery columns (MySQL) the split is exactly as before. Called inside the split's transaction,
+ * after the lines are moved.
  *
  * @param int $fromId The sale the lines were split off.
  * @param int $toId   The table's sale that received them.
@@ -281,7 +282,8 @@ function pos_split_sale_delivery($fromId, $toId) {
 		return;
 	}
 	pos_move_sale_delivery($fromId, $toId);
-	db_modify("update ordrer set email='',phone=''" . pos_reset_sale_delivery_sql() . " where id = '$fromId' and art = 'PO' and status < 3", __FILE__ . " linje " . __LINE__);
+	$contact = pos_delivery_enabled() ? ",email='',phone=''" : '';
+	db_modify("update ordrer set " . ltrim(pos_reset_sale_delivery_sql() . $contact, ',') . " where id = '$fromId' and art = 'PO' and status < 3", __FILE__ . " linje " . __LINE__);
 }
 
 /**
@@ -380,11 +382,13 @@ function pos_render_sale_delivery_fields($orderId, $status, $sprog_id) {
  * The till's product buttons leave the page by a link, so the sale form is not posted. A click
  * anywhere outside the delivery fields therefore first saves the fields as they are (this catches a
  * date cleared segment by segment, which fires no change event), and is held until the queued saves
- * have answered, at most 3 seconds, so the next page reads the saved delivery. A request is sent with
+ * have answered, at most 3 seconds, so the next page reads the saved delivery; a click let go after
+ * those 3 seconds first sends the newest state still waiting in the queue. A request is sent with
  * keepalive, and a page left another way still sends its last state on pagehide. After a failed
  * save neither a click nor pagehide sends that state again; the next change or the sale form does.
  *
- * An incomplete native date is never sent: the sale keeps its last complete or cleared date. A
+ * An incomplete native date, or one whose year is still being typed, is never sent: the sale keeps
+ * its last complete or cleared date. A
  * refusal shows its own text; a save that fails otherwise (a refused token, an expired session, no
  * answer) shows the text in the data-fejl attribute of .pos-levering once. A sale that has no row
  * yet is saved with the sale form's next submit.
@@ -411,7 +415,8 @@ function pos_sale_delivery_script($orderId) {
     var taget = o.selectedIndex < 0 || o.options[o.selectedIndex].getAttribute('data-type') === 'taget_med';
     var l = o.closest ? o.closest('.pos-levering') : null;
     if (w) { w.style.display = taget ? 'none' : ''; }
-    if (d) { d.disabled = taget; if (!d.validity.badInput) { dato = d.value; } }
+    // A year below 1000 is one still being typed: Chrome takes year 2, 20 and 202 as whole dates.
+    if (d) { d.disabled = taget; if (!d.validity.badInput && d.value.charAt(0) !== '0') { dato = d.value; } }
     return { valg: o.value, dato: (d && !taget) ? dato : '', fejl: l ? l.getAttribute('data-fejl') : '' };
   }
   function fejl(noegle, tekst) {
@@ -464,6 +469,7 @@ function pos_sale_delivery_script($orderId) {
     function slip() {
       if (videre) { return; }
       videre = true;
+      gem(true);
       genklik = true;
       try {
         if (typeof t.click === 'function') { t.click(); } else { t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }

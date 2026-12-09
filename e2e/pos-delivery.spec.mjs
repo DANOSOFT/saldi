@@ -95,6 +95,18 @@ test("a product clicked while a delivery change is saving waits for the save", a
   expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" }]);
 });
 
+test("a click released after 3 seconds first sends the newest change that was still queued", async ({ page }) => {
+  await holdSaves(page);
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await page.selectOption('[name="leveringsvalg_id"]', "");
+  await page.click("#product");
+  await expect.poll(() => clicks(page), { timeout: 6000 }).toEqual(["product after 0 answers"]);
+  expect(await requests(page)).toEqual([
+    { id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" },
+    { id: "42", leveringsvalg_id: "", oensket_levdato: "" },
+  ]);
+});
+
 test("a product click with nothing to save goes straight through", async ({ page }) => {
   await page.click("#product");
   expect(await clicks(page)).toEqual(["product after 0 answers"]);
@@ -128,6 +140,17 @@ test("a date cleared segment by segment is saved before the product click goes o
   expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "3", oensket_levdato: "" }]);
   await page.evaluate(() => window.release());
   await expect.poll(() => clicks(page)).toEqual(["product after 1 answers"]);
+});
+
+test("a year still being typed is not sent", async ({ page }) => {
+  // Chrome takes each digit of the year as a whole date (year 2, 20, 202), and the server would
+  // refuse each as passed, one alert after the other.
+  await page.locator('[name="oensket_levdato"]').evaluate((input) => { input.value = ""; });
+  await page.focus('[name="oensket_levdato"]');
+  await page.keyboard.type("12312027");
+  await page.keyboard.press("Tab");
+  await settled(page);
+  expect(await requests(page)).toEqual([{ id: "42", leveringsvalg_id: "3", oensket_levdato: "2027-12-31" }]);
 });
 
 test("a partly cleared date keeps the stored date", async ({ page }) => {

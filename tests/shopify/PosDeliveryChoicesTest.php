@@ -647,6 +647,20 @@ final class PosDeliveryChoicesTest extends TestCase
         self::assertSame(['email' => '', 'phone' => ''], $this->sql('SELECT email, phone FROM ordrer WHERE id = $1', [$from])[0]);
     }
 
+    public function testASplitInAShopWithoutAnActiveDeliveryChoiceKeepsTheContact(): void
+    {
+        // The contact rule only applies where the cashier can pick a delivery; the delivery a sale
+        // still has from a deactivated choice goes along all the same.
+        $valg = $this->choice('Levering', 'levering', null, 0, false);
+        $from = $this->sale(0, $valg, '2027-01-12');
+        $to = $this->sale();
+        $this->contact($from);
+        $this->steps([['split_delivery', $from, $to]]);
+        self::assertSame((string)$valg, $this->order($to)['leveringsvalg_id']);
+        self::assertNull($this->order($from)['leveringsvalg_id']);
+        self::assertSame(['email' => 'k33@example.test', 'phone' => '12345678'], $this->sql('SELECT email, phone FROM ordrer WHERE id = $1', [$from])[0]);
+    }
+
     public function testAPartPaymentLeftBehindDoesNotKeepTheDeliveryOnTheEmptiedSale(): void
     {
         // The till neither shows nor splits a part payment (posnr -99), so the sale looks empty.
