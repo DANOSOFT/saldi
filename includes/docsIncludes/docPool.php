@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -233,6 +233,8 @@
 // 20261207 CL/LH An XML file in the pool reads the EasyUBL key from the master database (db_select()'s $global), where includes/opdat_5.0.php stores it, so it is shown readable again.
 //                The integration had removed the include of connect.php that switched to the master database for this query.
 // 20261208 CL/MMR SST-930 (Codex) No new globals (poolFolderSyncAddedNames(), poolFolderSyncIsMysql()); ifset() for array reads; the lookup catches mysqli_sql_exception.
+// 20261209 CL/MMR SST-930 (review) poolFolderSyncInsert() runs inside db_with_exceptions(), so the same failure again within the minute returns null instead of stopping the JSON answer.
+//                 "Opdatér alle" also reads the documents whose reading failed on this page (poolReadFailed), and counts the documents the arrival reading saved for it.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -244,6 +246,7 @@ include_once(__DIR__ . "/poolVendorSuggestion.php");
 include_once(__DIR__ . "/../kreditorFromCvr.php");
 include_once(__DIR__ . "/poolCapture.php");
 include_once(__DIR__ . "/poolAccountInfo.php");
+include_once(__DIR__ . "/../database/compatibility.php");
 include_once(__DIR__ . "/../../finans/kassekladde_includes/journalHistory.php");
 include_once(__DIR__ . "/../../finans/kassekladde_includes/shortcutProfile.php");
 /**
@@ -961,8 +964,9 @@ function poolFolderSync($docFolder, $db) {
 
 /**
  * Runs the sync's INSERT into pool_files through db_select() and tells whether it added the row (SST-930).
- * PostgreSQL: RETURNING filename; MySQL: the affected rows. A failed statement, also a caught mysqli_sql_exception,
- * returns null and is written to the modify log.
+ * PostgreSQL: RETURNING filename; MySQL: the affected rows. A failed statement returns null and is written to the modify log.
+ * db_with_exceptions() turns every failure into a RuntimeException, also the same error again within the minute,
+ * where db_select() would otherwise stop the request.
  *
  * @param string $qtxt   The INSERT, ending in its ON CONFLICT / ON DUPLICATE KEY clause.
  * @param string $tenant The company's database, whose temp folder holds its modify log.
@@ -973,13 +977,17 @@ function poolFolderSyncInsert($qtxt, $tenant) {
 	$tenant = trim((string)$tenant);
 	$spor = __FILE__ . " line " . __LINE__;
 	// MySQL: the INSERT; PostgreSQL: the INSERT with RETURNING filename
+	$selectQuery = $mysql ? $qtxt : "$qtxt RETURNING filename";
 	$exceptionText = null;
 	try {
-		$result = db_select($mysql ? $qtxt : "$qtxt RETURNING filename", $spor);
-	} catch (\mysqli_sql_exception $e) {
+		$result = db_with_exceptions(function () use ($selectQuery, $spor) {
+			return db_select($selectQuery, $spor);
+		});
+	} catch (\RuntimeException $e) {
 		$result = false;
-		$exceptionText = $e->getMessage();
-		error_log("poolFolderSyncInsert failed ($tenant): " . $exceptionText . " | " . $qtxt);
+		// A mysqli_sql_exception is the previous one; a PostgreSQL error is read below with pg_last_error()
+		$exceptionText = $e->getPrevious() ? $e->getPrevious()->getMessage() : null;
+		error_log("poolFolderSyncInsert failed ($tenant): " . ($exceptionText !== null ? $exceptionText : $e->getMessage()) . " | " . $qtxt);
 	}
 	if ($result === false) {
 		$link = db_query_connection(false);
@@ -4907,8 +4915,11 @@ window.poolReadProgressHtml = function(processed, total) {
 
 // SST-930: poolReadDocuments() skips a document it is already processing (poolReadBusy) or has saved (poolReadDone).
 // A document whose attempt failed is not marked done and can be tried again.
+// SST-930 (Greptile): poolReadFailed holds the documents whose extract or save failed on this page; "Opdatér alle" reads them again,
+// also a document whose snapshot was stored before its save failed, which the unscanned list leaves out.
 window.poolReadBusy = new Set();
 window.poolReadDone = new Set();
+window.poolReadFailed = new Set();
 
 // Reads the documents with AI scan and saves what was read, four at a time, as an automatic save (SST-777).
 // onProgress(processed, total) is called first and after each document. Returns successful, failed, total and skipped
@@ -4975,8 +4986,10 @@ window.poolReadDocuments = async function(files, onProgress) {
 						if (saveResult.success) {
 							successful++;
 							poolReadDone.add(poolFile);
+							poolReadFailed.delete(poolFile);
 						} else {
 							failed++;
+							poolReadFailed.add(poolFile);
 							console.error('Failed to save data for ' + poolFile + ': ' + (saveResult.error || 'Unknown error'));
 						}
 					} else {
@@ -4985,10 +4998,12 @@ window.poolReadDocuments = async function(files, onProgress) {
 					}
 				} else {
 					failed++;
+					poolReadFailed.add(poolFile);
 					console.error('Failed to extract data from ' + poolFile + ': ' + (extractResult.error || 'Unknown error'));
 				}
 			} catch (error) {
 				failed++;
+				poolReadFailed.add(poolFile);
 				console.error('Error processing ' + poolFile + ': ' + error.message);
 			}
 			poolReadBusy.delete(poolFile);
@@ -5026,6 +5041,10 @@ window.extractAllPoolFiles = async function() {
 			throw new Error();
 		}
 		activeDocs = listData.files;
+		// SST-930 (Greptile): plus the documents whose reading failed on this page
+		poolReadFailed.forEach(function(file) {
+			if (activeDocs.indexOf(file) === -1) activeDocs.push(file);
+		});
 	} catch (e) {
 		restoreButton();
 		alert({$poolListErrorJs});
@@ -5049,6 +5068,11 @@ window.extractAllPoolFiles = async function() {
 		counts.failed += more.failed;
 		counts.total += more.total;
 	}
+	// SST-930 (CodeRabbit): the documents in the list that the arrival reading saved count as processed and successful,
+	// so a bulk whose documents were all saved there does not say that there were none
+	const sharedDone = Math.max(0, activeDocs.filter(function(file) { return poolReadDone.has(file); }).length - counts.successful);
+	counts.total += sharedDone;
+	counts.successful += sharedDone;
 	restoreButton();
 	if (counts.total === 0) {
 		alert('{$txt41}');
