@@ -12,14 +12,26 @@
 //                 The request is vibrant_create_payment_link() (includes/vibrantPayment.php), which logs a failed request instead of printing it.
 //                 The binding and the stored booking row are read through ifset() (Codex round 31).
 // 20261202 CL/MMR SST-841 Codex round 34: the binding is booking_bind_payment_link(); a binding that cannot be written answers "No payment link".
+// 20261210 CL/MMR SST-1045: Only a booking this visitor's session made through this page gets a payment link, as updateBooking in api.php asks (rental_booking_noted()); any other id is answered 403 before the booking is read.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
+include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
 $customerData = json_decode(file_get_contents("php://input"), true);
 
 $db = public_tenant_db($customerData["db"] ?? '');
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
+// Only a booking this visitor's session made through this page (createBooking in api.php recorded it there). The session
+// is only read. The id is asked about as the request sent it, so a list, a float or text such as '41abc' is answered 403.
+if (session_status() === PHP_SESSION_NONE && isset($_COOKIE[session_name()])) {
+    session_start(["read_and_close" => true]);
+}
+if (!rental_booking_noted($_SESSION ?? array(), ifset($customerData, "id", 0), $db)) {
+    http_response_code(403);
+    echo json_encode(["error" => "Unknown booking"]);
+    exit;
+}
 if (!rental_payment_ready($db)) {
     // the payment columns come with the login update; never alter the schema from this public page
     echo json_encode(["error" => "Booking payments need the latest Saldi update: log in to Saldi once", "id" => ifset($customerData, "id")]);
