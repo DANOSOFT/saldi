@@ -161,21 +161,25 @@ function shopify_admin_pay_types(int $year): array {
 
 /**
  * Saves the posted shipping-rate rows of a shop: a marked row is deleted, an existing row updated, the
- * new row added. Rows already validated with shopify_admin_validate_shipping(). Call inside
+ * new row added. Deletions run first, so a row can take the name of one deleted in the same save.
+ * Rows already validated with shopify_admin_validate_shipping(). Call inside
  * shopify_db_transaction(); the map's unique key refuses a rate name a concurrent save took.
  *
  * @param array<string, array{rate_name: string, vare_id: int|null, pickup_lager: string, slet: bool}> $rows
  */
 function shopify_admin_save_shipping(int $shopId, array $rows): void {
 	foreach ($rows as $key => $row) {
+		if ($key !== 'new' && $row['slet']) {
+			shopify_db_rows('DELETE FROM shopify_shipping_map WHERE id = $1 AND shop_id = $2', array((int)$key, $shopId));
+		}
+	}
+	foreach ($rows as $key => $row) {
 		$lager = $row['pickup_lager'] === '' ? null : (int)$row['pickup_lager'];
 		if ($key === 'new') {
 			if (!$row['slet'] && $row['rate_name'] !== '') {
 				shopify_db_rows('INSERT INTO shopify_shipping_map (shop_id, rate_name, vare_id, pickup_lager) VALUES ($1, $2, $3, $4)', array($shopId, $row['rate_name'], $row['vare_id'], $lager));
 			}
-		} elseif ($row['slet']) {
-			shopify_db_rows('DELETE FROM shopify_shipping_map WHERE id = $1 AND shop_id = $2', array((int)$key, $shopId));
-		} else {
+		} elseif (!$row['slet']) {
 			shopify_db_rows('UPDATE shopify_shipping_map SET rate_name = $3, vare_id = $4, pickup_lager = $5, updated_at = now() WHERE id = $1 AND shop_id = $2',
 				array((int)$key, $shopId, $row['rate_name'], $row['vare_id'], $lager));
 		}
@@ -189,13 +193,16 @@ function shopify_admin_save_shipping(int $shopId, array $rows): void {
  */
 function shopify_admin_save_payment(int $shopId, array $rows): void {
 	foreach ($rows as $key => $row) {
+		if ($key !== 'new' && $row['slet']) {
+			shopify_db_rows('DELETE FROM shopify_payment_map WHERE id = $1 AND shop_id = $2', array((int)$key, $shopId));
+		}
+	}
+	foreach ($rows as $key => $row) {
 		if ($key === 'new') {
 			if (!$row['slet'] && $row['gateway'] !== '') {
 				shopify_db_rows('INSERT INTO shopify_payment_map (shop_id, gateway, card_brand, betalingstype) VALUES ($1, $2, $3, $4)', array($shopId, $row['gateway'], $row['card_brand'], $row['betalingstype']));
 			}
-		} elseif ($row['slet']) {
-			shopify_db_rows('DELETE FROM shopify_payment_map WHERE id = $1 AND shop_id = $2', array((int)$key, $shopId));
-		} else {
+		} elseif (!$row['slet']) {
 			shopify_db_rows('UPDATE shopify_payment_map SET gateway = $3, card_brand = $4, betalingstype = $5, updated_at = now() WHERE id = $1 AND shop_id = $2',
 				array((int)$key, $shopId, $row['gateway'], $row['card_brand'], $row['betalingstype']));
 		}

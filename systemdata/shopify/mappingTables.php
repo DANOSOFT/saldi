@@ -128,6 +128,11 @@ function shopify_admin_mapping_tables_render(int $shopId, string $self, array $l
 		}
 		print "</tr>\n";
 	};
+	// a form that came back with problems keeps the rows it marked for deletion marked
+	$slet = function (string $form, string $key) use ($postedForm, $posted, $disabled): string {
+		$checked = $postedForm === $form && !empty($posted[$key]['slet']) ? ' checked' : '';
+		return $key === 'new' ? '' : "<input type='checkbox' name='row[$key][slet]' value='1'$checked$disabled>";
+	};
 	$value = function (string $form, string $key, string $field, array $stored) use ($postedForm, $posted): string {
 		if ($postedForm === $form) {
 			$v = $posted[$key][$field] ?? '';
@@ -150,7 +155,7 @@ function shopify_admin_mapping_tables_render(int $shopId, string $self, array $l
 			print "<option value='{$l['lager']}'" . ((string)$l['lager'] === $lager ? ' selected' : '') . '>' . shopify_admin_h($l['lager'] . ' ' . $l['beskrivelse']) . '</option>';
 		}
 		print '</select>' . (isset($errors["shipping.$key.pickup_lager"]) ? '<br>' . shopify_admin_error($errors["shipping.$key.pickup_lager"]) : '') . '</td>';
-		print '<td align="center">' . ($key === 'new' ? '' : "<input type='checkbox' name='row[$key][slet]' value='1'$disabled>") . "</td></tr>\n";
+		print '<td align="center">' . $slet('shipping', $key) . "</td></tr>\n";
 	}
 	print "</table>\n";
 	$close();
@@ -169,7 +174,7 @@ function shopify_admin_mapping_tables_render(int $shopId, string $self, array $l
 		print '<tr>' . shopify_admin_mapping_cell("row[$key][gateway]", $value('payment', $key, 'gateway', $stored), $errors, "payment.$key.gateway", $disabled);
 		print shopify_admin_mapping_cell("row[$key][card_brand]", $value('payment', $key, 'card_brand', $stored), $errors, "payment.$key.card_brand", $disabled, " size='12'");
 		print shopify_admin_mapping_cell("row[$key][betalingstype]", $value('payment', $key, 'betalingstype', $stored), $errors, "payment.$key.betalingstype", $disabled, " list='shopify-pay-types'");
-		print '<td align="center">' . ($key === 'new' ? '' : "<input type='checkbox' name='row[$key][slet]' value='1'$disabled>") . "</td></tr>\n";
+		print '<td align="center">' . $slet('payment', $key) . "</td></tr>\n";
 	}
 	print "</table>\n";
 	$close();
