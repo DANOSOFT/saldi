@@ -18,13 +18,13 @@
 // 20261118 CL/MMR SST-898 (review 11) Only a database this run created is dropped, also after an error; an existing one is never touched.
 // 20261118 CL/MMR SST-898 (review 12) The name check uses \A and \z, so a trailing newline is refused before connecting.
 // 20261210 CL/MMR SST-898 Codex round 23: an optional sixth argument sets character_set_results (binary), and a Spanish form in plain ASCII is seeded.
+// 20261210 CL/MMR SST-898 Codex round 24: the optional argument is read with ifset() after std_func.php is loaded, and the usage line names it.
 
 if ($argc < 6) {
-    fwrite(STDERR, "usage: php run_formular_fax_to_mobile_mysql.php <socket> <database> <column charset> <connection charset> <db_type>\n");
+    fwrite(STDERR, "usage: php run_formular_fax_to_mobile_mysql.php <socket> <database> <column charset> <connection charset> <db_type> [<results charset>]\n");
     exit(2);
 }
 list(, $socket, $database, $columnCharset, $connectionCharset, $db_type) = $argv;
-$resultsCharset = preg_replace('/[^a-z0-9_]/', '', (string)($argv[6] ?? ''));
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {
     throw new ErrorException($message, 0, $severity, $file, $line);
@@ -56,6 +56,7 @@ try {
     $brugernavn = 'sst898_runner';
     require_once __DIR__ . '/../../../../includes/db_query.php';
     require_once __DIR__ . '/../../../../includes/std_func.php';
+    $resultsCharset = preg_replace('/[^a-z0-9_]/', '', (string)ifset($argv, 6, ''));
     require_once __DIR__ . '/../../../../includes/opdat_func/formularFaxToMobile.php';
     mysqli_query($connection, "CREATE TABLE formularer (id INT PRIMARY KEY, sprog VARCHAR(255), beskrivelse TEXT) CHARACTER SET $columnCharset");
     mysqli_query($connection, "CREATE TABLE tekster (id INT AUTO_INCREMENT PRIMARY KEY, tekst_id INT, sprog_id INT, tekst VARCHAR(255)) CHARACTER SET $columnCharset");

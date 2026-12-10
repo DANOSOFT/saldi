@@ -19,6 +19,7 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 //                 are on the tools/ci/check-skips.php allowlist because the CI container has no MySQL/MariaDB server.
 // 20261210 CL/MMR SST-898 Codex round 23: with character_set_results binary only plain-ASCII forms are rewritten, so a Spanish "Móvil" is not stored as UTF-8 bytes in a latin1 column.
 //                 The other forms wait for a login with a known encoding. A Spanish form in plain ASCII is seeded too.
+// 20261210 CL/MMR SST-898 Codex round 24: the binary-results case reads the runner's JSON with ifset().
 final class FormularFaxToMobileMysqlTest extends TestCase
 {
     /** @return array<string, array{string, string, string}> column charset, connection charset, db_type */
@@ -80,8 +81,8 @@ final class FormularFaxToMobileMysqlTest extends TestCase
         self::assertArrayNotHasKey('error', $json, (string)ifset($json, 'error', ''));
         self::assertFalse($this->databaseExists($database), 'the runner removes its database');
 
-        self::assertSame([2, 3], $json['first'], 'the two plain-ASCII forms; the old texts as on any connection');
-        self::assertSame([0, 0], $json['second'], 'a second login changes nothing');
+        self::assertSame([2, 3], ifset($json, 'first'), 'the two plain-ASCII forms; the old texts as on any connection');
+        self::assertSame([0, 0], ifset($json, 'second'), 'a second login changes nothing');
         // read back over utf8mb4: the rewritten rows are right, the others are as they were
         self::assertSame([
             'Fax: $egen_fax; Ærø',
@@ -90,8 +91,8 @@ final class FormularFaxToMobileMysqlTest extends TestCase
             'Mobile: $egen_mobile; Customers like this',
             'Telefax: $egen_fax * Åbent',
             'Fax: $egen_fax',
-        ], $json['forms']);
-        self::assertSame([['378', '1', 'telefax'], ['378', '1', 'Mobiltlf.'], ['50', '2', 'Mobile'], ['5230', '1', 'Mobilnummer ']], $json['texts']);
+        ], ifset($json, 'forms'));
+        self::assertSame([['378', '1', 'telefax'], ['378', '1', 'Mobiltlf.'], ['50', '2', 'Mobile'], ['5230', '1', 'Mobilnummer ']], ifset($json, 'texts'));
     }
 
     public function testAnExistingDatabaseIsLeftIntact(): void
