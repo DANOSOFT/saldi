@@ -390,14 +390,17 @@ final class BankImportFiscalYearTest extends TestCase
              VALUES (7, $1, 'chartest', 'F', $2, 'F', $3, 100, $4)",
             [$date, self::$bankAccount, self::$otherAccount, $kladdeId]
         );
+        $htmlFile = tempnam(sys_get_temp_dir(), 'chartest-bogfor-');
         $run = CharacterizationEnv::runChild(
             __DIR__ . '/../support/run_bogfor_page.php',
-            ['bogfor', $kladdeId, CharacterizationEnv::sessionId(), 'print']
+            ['bogfor', $kladdeId, CharacterizationEnv::sessionId(), '', $htmlFile]
         );
+        $output = (string)file_get_contents($htmlFile);
+        unlink($htmlFile);
         $this->assertSame(0, $run['exit'], $run['stderr'] . $run['stdout']);
         $posted = CharacterizationEnv::one(self::$tenant, 'SELECT count(*) AS n FROM transaktioner WHERE kladde_id = $1', [$kladdeId]);
         $head = CharacterizationEnv::one(self::$tenant, 'SELECT bogfort FROM kladdeliste WHERE id = $1', [$kladdeId]);
-        return ['posted' => (int)$posted['n'], 'bogfort' => (string)$head['bogfort'], 'output' => $run['stdout']];
+        return ['posted' => (int)$posted['n'], 'bogfort' => (string)$head['bogfort'], 'output' => $output];
     }
 
     public function test_posting_refuses_a_journal_line_outside_the_year(): void

@@ -13,6 +13,9 @@
 //
 // History:
 // 20261127 CL/LH Created for the two-factor session fix.
+// 20261204 CL/LH Merge of master into #1199: the two-factor step is the integration line's (includes/twoFactor.php), so a valid code is stored where it keeps it (settings 2fa/code) and the texts are its own.
+// 20261207 CL/LH The SMS step is not refused when the company has permission enforcement on deny (send_sms() ran online.php's page gate).
+//                The session assertions are unchanged.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once dirname(__DIR__, 2) . '/TestCredentials.php';
@@ -20,7 +23,7 @@ require_once dirname(__DIR__, 2) . '/TestCredentials.php';
 final class TwoFactorLoginSessionTest extends CharacterizationTestCase
 {
 	private const CODE = '482913';
-	private const CODE_FORM = 'Tofaktorgodkendelse';
+	private const CODE_FORM = 'Tofaktor-login'; // index/tofaktor.php's heading (login.tfa.title)
 	private const EXPIRED = 'URL=../index/logud.php';
 
 	private static string $baseUrl;
@@ -114,7 +117,7 @@ final class TwoFactorLoginSessionTest extends CharacterizationTestCase
 
 		$login = self::http('POST', '/index/login.php', $this->loginFields($user, '000000'), $jar);
 
-		$this->assertStringContainsString('Ikke en valid kode', $login['body']);
+		$this->assertStringContainsString('Koden er forkert', $login['body']);
 		$this->assertNull($this->onlineRow($jar), 'a wrong code leaves no online row');
 		$this->assertSessionRefused($jar);
 		$this->assertAuditCount(1, 'login.2fa_failed', $user);
@@ -153,6 +156,27 @@ final class TwoFactorLoginSessionTest extends CharacterizationTestCase
 		$this->assertSessionRefused($jar);
 	}
 
+	public function testSmsStepIsNotRefusedWhenTheCompanyDeniesUnguardedPages(): void
+	{
+		// With permission enforcement on 'deny', a request whose page declares no permission is refused (403). The login
+		// page declares none, so the SMS step must not run the page gate: the send gets as far as the missing SMS key.
+		$user = $this->createUser(true, self::CODE . '|' . (time() - 10), false, '4512345678');
+		$jar = $this->newSession();
+		self::rows("INSERT INTO settings (var_grp, var_name, var_value, var_description) VALUES ('permissions', 'enforce', 'deny', 'test')");
+		try {
+			$login = self::http('POST', '/index/login.php', $this->loginFields($user), $jar);
+		} finally {
+			self::rows("DELETE FROM settings WHERE var_grp = 'permissions' AND var_name = 'enforce'");
+		}
+
+		$this->assertNotSame(403, $login['status'], 'the SMS step is not refused by the page gate');
+		$this->assertStringNotContainsString('Du har ikke adgang til denne funktion', $login['body']);
+		$this->assertStringContainsString('SMS network not setup', $login['body'], 'send_sms() read the master SMS key');
+		$this->assertStringContainsString(self::CODE_FORM, $login['body'], 'the code step is shown');
+		$this->assertNull($this->onlineRow($jar), 'no session after the SMS step');
+		$this->assertSame([], $this->onlineRowsOf($user), 'no row for the user is left under any key');
+	}
+
 	public function testTwoFactorUserWithoutPhoneOrEmailIsRefused(): void
 	{
 		$user = $this->createUser(true, null, false);
@@ -160,7 +184,7 @@ final class TwoFactorLoginSessionTest extends CharacterizationTestCase
 
 		$login = self::http('POST', '/index/login.php', $this->loginFields($user), $jar);
 
-		$this->assertStringContainsString('hverken telefonnummer eller e-mail', $login['body']);
+		$this->assertStringContainsString('Tofaktor mangler mobilnummer eller e-mail', $login['body']);
 		$this->assertNull($this->onlineRow($jar), 'no code can be sent, so no session');
 		$this->assertSessionRefused($jar);
 	}
@@ -206,6 +230,15 @@ final class TwoFactorLoginSessionTest extends CharacterizationTestCase
 				$withEmail ? $name . '@example.invalid' : '', $twoFactor ? 't' : 'f', $tmpCode, $phone,
 			]
 		);
+		if ($tmpCode !== null) {
+			// The code sent last, as includes/twoFactor.php keeps it (settings var_grp '2fa', var_name 'code'):
+			// expire|code|method|sent by sms|sent by e-mail.
+			[$code, $expire] = explode('|', $tmpCode);
+			self::rows(
+				'INSERT INTO settings (var_name, var_grp, var_value, var_description, user_id) VALUES ($1, $2, $3, $4, $5)',
+				['code', '2fa', $expire . '|' . $code . '|email|0|0', 'Two-factor login: the code sent last', $id]
+			);
+		}
 		return $name;
 	}
 
