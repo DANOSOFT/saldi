@@ -11,9 +11,21 @@
 //                 An approval that api.php refuses or cannot invoice shows that the booking was not confirmed, with its number, and sends no confirmation mail; a refused rejection says so.
 //                 The payment status is asked for one request at a time, so the booking is approved or rejected once.
 //                 updateBooking counts as done only an answer in JSON with the status it asked for (approved, or deleted for a rejection or a timeout), so a page PHP printed with HTTP 200 instead (an alert from the invoicing) is not taken for a confirmed booking.
+// 20261210 CL/MMR SST-998 (Codex r4): a unit counts as booked by calendar days, the reservation's in Danish time, as api.php checks them,
+//                 so a browser in another time zone (Athens) no longer offers a unit whose rental starts on the last day.
 
 // SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
 const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
+// SST-998: a unix time from api.php as its day YYYY-MM-DD in the booking calendar (Danish time, where api.php reads and checks
+// the days), so a browser in another time zone sees the same days; no time (null) gives 1970-01-01, as (int) does in api.php.
+const bookingDayParts = new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/Copenhagen", year: "numeric", month: "2-digit", day: "2-digit"})
+const bookingDay = t => {
+    const parts = {}
+    bookingDayParts.formatToParts(new Date(Number(t) * 1000)).forEach(part => {
+        parts[part.type] = part.value
+    })
+    return parts.year + "-" + parts.month + "-" + parts.day
+}
 
 // updateBooking answers {"status": ...} when it did what it was asked, and {"error": ...} otherwise: 403 for a booking
 // this browser's session did not make, 409 for an invoiced order (not rejected) or a booking without an order, 500 when
@@ -255,14 +267,9 @@ const calendarView = async (main, product, weeks, price, db) => {
                 const isItemReserved = bookings.some(res => {
                     if (res.id !== itemId) return false
                     
-                    // Convert Unix timestamps to Date objects
-                    const resFrom = new Date(res.rt_from * 1000)
-                    const resTo = new Date(res.rt_to * 1000)
-                    
-                    // Check if this reservation overlaps with requested period
-                    return (date >= resFrom && date <= resTo) ||
-                        (endDate >= resFrom && endDate <= resTo) ||
-                        (date <= resFrom && endDate >= resTo)
+                    // SST-998: compare calendar days, as api.php does (rental_period_taken()): the cell's days as shown,
+                    // the reservation's days in the booking calendar, whatever the browser's time zone
+                    return bookingDay(res.rt_from) <= localDay(endDate) && bookingDay(res.rt_to) >= localDay(date)
                 })
                 // Add this available date to our tracking array
                 if (!isItemReserved) {
