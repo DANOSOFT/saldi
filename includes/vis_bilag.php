@@ -25,6 +25,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261210 CL/MMR SST-1080 The attachment list encodes each file name in its open and Delete links and escapes the shown name, so a name with " or other special characters opens the file; header names this file.
 //                 The list and Delete use the stored name exactly (no trim; trim only spots an empty entry), and Delete keeps the other names as stored.
+//                 Delete all removes only this entry's stored files (doc_<id> / bilag_<id> or that name followed by _), not those of an entry whose id starts the same (9015 and 90150).
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -253,16 +254,13 @@ function slet_bilag($bilag_id, $filnavn, $kilde_id, $kilde, $slet_alle = false){
             // Local storage - delete all files matching pattern
             $dir = "../" . $nfs_mappe . "/" . $db . "/" . $mappe . "/" . $undermappe . "/";
             if (is_dir($dir)) {
+                // This entry's files are named <prefix><id> (one file) or <prefix><id>_<time>_<n> (several files); the
+                // _ after the id keeps another entry whose id starts the same (9015 and 90150) out.
+                $stored = (($kilde == "kassekladde" || $kilde == "ordrer") ? "bilag_" : "doc_") . $bilag_id;
                 $files = scandir($dir);
                 foreach ($files as $file) {
-                    if ($kilde == "kassekladde" || $kilde == "ordrer") {
-                        if (strpos($file, "bilag_" . $bilag_id) === 0) {
-                            unlink($dir . $file);
-                        }
-                    } else {
-                        if (strpos($file, "doc_" . $bilag_id) === 0) {
-                            unlink($dir . $file);
-                        }
+                    if ($file === $stored || strpos($file, $stored . "_") === 0) {
+                        unlink($dir . $file);
                     }
                 }
             }
