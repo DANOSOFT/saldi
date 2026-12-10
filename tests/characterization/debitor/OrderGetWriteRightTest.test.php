@@ -25,6 +25,8 @@
 // 20261204 CL/MMR MB-178 Codex round 35: the move matrix's description sits above its test again and describes the expected outcomes.
 // 20261208 CL/MMR MB-178 Merge with SST-967: the lifted id lines read the id with (int) as the page now does, and the fill-in runs the page's case check first.
 //                 After online.php the page takes konto_id from $_GET again; std_func.php is included once at the top level.
+// 20261210 CL/MMR MB-178 Merge with master's #1199: an order link with a numeric konto_id asks for write with or without fokus, and the expectations say so.
+//                 The check still decides for a konto_id that is not a number.
 
 declare(strict_types=1);
 
@@ -332,14 +334,37 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertSame(array('level' => null, 'check' => false), self::declared($get));
         }
 
-        /** konto_id with an order id and no fokus: the level is left to the check, which the gate runs after the database is open. */
+        /**
+         * konto_id with an order id and no fokus hands the gate the check, which it runs after the database is open. Since master's
+         * #1199 a numeric konto_id asks for write in any case, so the check decides the level only for the other values.
+         */
         public function testACustomerLinkWithoutFokusHandsTheGateACheck(): void
         {
             $caseQuote = array('sag_id' => '4', 'konto_id' => '2', 'tjek' => '7001', 'id' => '7001', 'returside' => 'sager');
-            self::assertSame(array('level' => null, 'check' => true), self::declared($caseQuote));
-            self::assertSame(array('level' => null, 'check' => true), self::declared(array('ordre_id' => '7001', 'konto_id' => '3')));
+            self::assertSame(array('level' => 'write', 'check' => true), self::declared($caseQuote));
+            self::assertSame(array('level' => 'write', 'check' => true), self::declared(array('ordre_id' => '7001', 'konto_id' => '3')));
+            self::assertSame(array('level' => null, 'check' => true), self::declared(array('id' => '7001', 'konto_id' => '3abc')), 'not a number: the check decides');
             self::assertFalse(self::declared(array('id' => '7001', 'konto_id' => '3', 'fokus' => 'kontonr'))['check'], 'fokus is decided before online.php');
             self::assertFalse(self::declared(array('kundeordnr' => 'KO-77', 'konto_id' => '3'))['check'], 'no order id: already write');
+        }
+
+        /**
+         * Master's rule from #1199: an order link with a numeric konto_id needs write with or without fokus (is_numeric(), so also
+         * '0', ' 3', '3.0' and '+3'). Another konto_id value, an empty one or a list value is left to the check or stays a view link.
+         */
+        public function testANumericKontoIdWithAnOrderIdNeedsWrite(): void
+        {
+            foreach (array('2', '3', '0', ' 3', '3.0', '+3', '-3') as $konto) {
+                foreach (array(array('id' => '7001'), array('ordre_id' => '7001')) as $order) {
+                    $get = $order + array('konto_id' => $konto);
+                    self::assertSame('write', self::declared($get)['level'], (string) json_encode($get));
+                }
+            }
+            foreach (array('abc', '3abc', '0x3') as $konto) {
+                self::assertSame(array('level' => null, 'check' => true), self::declared(array('id' => '7001', 'konto_id' => $konto)), $konto);
+            }
+            self::assertSame(array('level' => null, 'check' => false), self::declared(array('id' => '7001', 'konto_id' => '')), 'an empty konto_id');
+            self::assertSame(array('level' => null, 'check' => false), self::declared(array('id' => '7001', 'konto_id' => array('3'))), 'a list value');
         }
 
         /** Loads debitor/orderIncludes/orderGetMovesCustomer.php into the fixture namespace, so its queries reach the stubs. */
@@ -698,7 +723,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertFalse(self::fills(array('id' => '7001', 'konto_id' => '5')), 'no such customer card');
             self::assertFalse(self::fills(array('id' => '9999', 'konto_id' => '2')), 'no such order');
             self::assertFalse(self::fills(array('id' => '7001', 'konto_id' => '2', 'ret_tekst' => '1')), 'the text lookup stops first');
-            self::assertSame(array('level' => null, 'check' => true), self::declared(array('id' => '7001', 'konto_id' => '2')), 'the page hands the gate the check');
+            self::assertSame(array('level' => 'write', 'check' => true), self::declared(array('id' => '7001', 'konto_id' => '2')), 'the page hands the gate the check (and a numeric konto_id asks for write anyway)');
             self::assertStringContainsString('return orderGetMovesCustomer($orderLinkRequest) || orderGetFillsInCustomer($orderLinkRequest) || orderGetCreatesOrder($orderLinkRequest);', self::source(self::ORDRE));
             Rec::$customers = array();
         }
@@ -736,7 +761,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             }
             // The page hands the gate the check, and the check asks for write.
             $declared = self::permissionBlock(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => '3'));
-            self::assertNull($declared['level']);
+            self::assertSame('write', $declared['level'], 'a numeric konto_id asks for write anyway (master, #1199)');
             self::assertTrue(($declared['closure'])());
             self::assertFalse((self::permissionBlock(array('id' => '7001', 'kundeordnr' => 'KO-77', 'konto_id' => '2'))['closure'])(), 'own customer, order found: view');
         }
