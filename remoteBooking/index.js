@@ -1,12 +1,39 @@
 // 20261006 CL/LH SST-842: stop with a message when vibrantPaymentLink.php returns an error instead of a link.
 // 20261015 CL/LH SST-842: reject the booking (deletes the order and rentalperiod) when no payment link is returned.
+// 20261105 CL/LH createBooking's refusal (409: the period is no longer free, 400: no booking) is shown, and no payment link is asked for.
+// 20261105 CL/LH After the payment the page says the confirmation was mailed only when sendMail.php answers sent: true.
 // 20261111 CL/MMR SST-995: the calendar shows without closed days, and closed days are blocked (map returned nothing).
 //                 A start date whose rental would end on a closed day is refused with a message (no onChange loop).
 // 20261111 CL/MMR SST-992: also read the account from ?id=, the form older «Ekstern booking» links use.
 // 20261111 CL/MMR SST-992 (review): the account comes from index.php (validated), not from the link, and is URL-encoded where it is used.
-// 20261130 CL/MMR SST-1045: send the booking's key from createBooking with the payment link, status updates and the confirmation mail.
-// 20261130 CL/MMR SST-1045 Codex round 4: stop before the payment when createBooking gave no booking or no key (e.g. 503, try again).
-// 20261130 CL/MMR SST-1045 Codex round 5: a createBooking answer that is not JSON (an error page), null or a network error goes the same way.
+// 20261116 CL/ASR createCust, createBooking and updateBooking go with the session cookie (credentials "same-origin"): api.php approves or rejects only a booking this browser's session made.
+//                 An approval that api.php refuses or cannot invoice shows that the booking was not confirmed, with its number, and sends no confirmation mail; a refused rejection says so.
+//                 The payment status is asked for one request at a time, so the booking is approved or rejected once.
+//                 updateBooking counts as done only an answer in JSON with the status it asked for (approved, or deleted for a rejection or a timeout), so a page PHP printed with HTTP 200 instead (an alert from the invoicing) is not taken for a confirmed booking.
+
+// updateBooking answers {"status": ...} when it did what it was asked, and {"error": ...} otherwise: 403 for a booking
+// this browser's session did not make, 409 for an invoiced order (not rejected) or a booking without an order, 500 when
+// the order could not be invoiced.
+// The call is done only when the answer is that JSON with the status it asks for: approved for an approval, deleted for
+// a rejection or a timeout. An alert levering() or batch_salg() printed before it stopped comes with HTTP 200, and is not.
+const updateBooking = async (db, bookingId, status) => {
+    const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            "id": bookingId,
+            "status": status
+        })
+    }).catch(() => null)
+    const json = res ? await res.json().catch(() => null) : null
+    const answer = json !== null && typeof json === "object" ? json : {} // a page PHP printed instead of JSON is no answer
+    const done = status === "approved" ? "approved" : "deleted" // what api.php answers when it did what was asked
+    return {"ok": res !== null && res.ok && answer.status === done, "status": res ? res.status : 0, "answer": answer}
+}
+
 const productsView = async (main, db) => {
     const products = await fetch(`api.php?getAllProducts&id=${encodeURIComponent(db)}`,{
         method: "GET",
@@ -369,6 +396,7 @@ const calendarView = async (main, product, weeks, price, db) => {
 
             const res = await fetch(`api.php?createCust&id=${encodeURIComponent(db)}`,{
                 method: "POST",
+                credentials: "same-origin", // the customer's handle is kept in this session
                 headers: {
                     "Content-Type": "application/json"
                 },
@@ -412,26 +440,26 @@ const calendarView = async (main, product, weeks, price, db) => {
                 "unit": product.unit,
             }
 
-            const response = await fetch(`api.php?createBooking&id=${encodeURIComponent(db)}`,{
+            const booking = await fetch(`api.php?createBooking&id=${encodeURIComponent(db)}`,{
                 method: "POST",
+                credentials: "same-origin", // the session holds the customer's handle and gets the booking
                 headers: {
                     "Content-Type": "application/json"
                 },
                 body: JSON.stringify(data)
-            }).then(response => {
-                return response.json()
-            }).then(answer => answer || {}, () => ({})) // SST-1045: a non-JSON answer, null or a network error counts as no booking
-            
+            })
+            const response = await booking.json().catch(() => ({}))
+            // api.php refuses a stand booked or blocked since the calendar was drawn (409), and a booking it cannot make (400).
+            // Then there is no hold to pay for: say so and stop before the payment link.
+            if (!booking.ok || !response.id) {
+                alert(booking.status === 409
+                    ? "Den valgte periode er ikke længere ledig. Opdater siden, og vælg en anden periode."
+                    : "Bookingen kunne ikke oprettes. Kontakt udlejeren.")
+                return
+            }
             const bookingId = response.id
             const loading = document.querySelector("#loading")
             loading.style.display = "flex"
-            if (!response || !response.id || !response.key) {
-                // SST-1045: nothing was booked (the server refused or could not store it): no payment
-                loading.style.display = "none"
-                button.disabled = false
-                alert("Bookingen kunne ikke oprettes lige nu. Prøv igen om lidt.")
-                return
-            }
             const quickRes = await fetch("vibrantPaymentLink.php", {
                 method: "POST",
                 headers: {
@@ -440,7 +468,6 @@ const calendarView = async (main, product, weeks, price, db) => {
                 body: JSON.stringify({
                     "price": price,
                     "id": bookingId,
-                    "key": response.key,
                     "db": db
                 })
             }).then(response => {
@@ -449,30 +476,20 @@ const calendarView = async (main, product, weeks, price, db) => {
             if (!quickRes || quickRes.error || !quickRes.url) {
                 // No tenant Vibrant key or Vibrant issued no link: stop instead of opening "undefined".
                 loading.style.display = "none"
-                // update booking status
-                const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`,{
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        "id": bookingId,
-                        "key": response.key,
-                        "status": "rejected"
-                    })
-                }).then(response => {
-                    return response.json()
-                })
+                // release the hold; if api.php refuses, the hold lapses when it expires
+                await updateBooking(db, bookingId, "rejected")
                 alert("Betalingslinket kunne ikke oprettes. Kontakt udlejeren.")
                 return
             }
             // open payment window in a new windows
             window.open(quickRes.url, '', 'height=700,width=500')
 
-            // get status every other second for 180 seconds
+            // get status every other second for 180 seconds, one request at a time: the booking is approved or rejected once
             let i = 0
-            const interval = setInterval(async () => {
-                i++
+            let polling = false
+            let settled = false
+            let interval
+            const pollPayment = async () => {
                 const status = await fetch(`vibrantPaymentIntent.php?id=${quickRes.id}`,{
                     method: "POST",
                     headers: {
@@ -483,34 +500,30 @@ const calendarView = async (main, product, weeks, price, db) => {
                     })
                 }).then(response => {
                     return response.json()
-                })
+                }).catch(() => ({})) // no answer this time: ask again at the next tick
 
                 if(status.state === "succeeded"){
+                    settled = true
                     clearInterval(interval)
                     loading.style.display = "none"
-                    // update booking status
-                    const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`,{
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            "id": bookingId,
-                            "key": response.key,
-                            "status": "approved",
-                            "custId": custId
-                        })
-                    }).then(response => {
-                        return response.json()
-                    })
-                    console.log(res)
+                    // approving invoices the order; say thank you and mail the confirmation only when api.php did it
+                    const approval = await updateBooking(db, bookingId, "approved")
+                    if (!approval.ok) {
+                        main.innerHTML = `
+                            <div class="w-2/3 mx-auto text-white text-center mt-4">
+                                <h3>Betalingen er gennemført, men bookingen kunne ikke bekræftes.</h3>
+                                <p>Kontakt udlejeren, og oplys booking nr. ${Number(bookingId)}.</p>
+                            </div>
+                        `
+                        return
+                    }
                     main.innerHTML = `
                         <div class="w-2/3 mx-auto text-white text-center mt-4">
                             <h3>Tak for din bestilling!</h3>
-                            <p>Vi har sendt en ordrebekræftelse mail med ordre.</p>
+                            <p id="mailStatus">Sender ordrebekræftelsen på mail ...</p>
                         </div>
                     `
-                    // TODO: send email ?
+                    // sendMail.php answers sent: true only when the confirmation went out. Say it was mailed only then.
                     const emailRes = await fetch(`sendMail.php`,{
                         method: "POST",
                         headers: {
@@ -518,7 +531,6 @@ const calendarView = async (main, product, weeks, price, db) => {
                         },
                         body: JSON.stringify({
                             "booking_id": bookingId,
-                            "key": response.key,
                             "price": price,
                             "product_id": product.id,
                             "start_date": startDate,
@@ -527,48 +539,41 @@ const calendarView = async (main, product, weeks, price, db) => {
                         })
                     }).then(response => {
                         return response.json()
-                    })
-                    console.log(emailRes)
-                    
+                    }).catch(() => ({}))
+                    document.querySelector("#mailStatus").textContent = emailRes && emailRes.sent === true
+                        ? "Vi har sendt en ordrebekræftelse mail med ordre."
+                        : "Ordrebekræftelsen kunne ikke sendes på mail. Kontakt udlejeren."
                 }else if(status.state === "failed"){
+                    settled = true
                     clearInterval(interval)
                     loading.style.display = "none"
                     alert("Betaling afvist")
-                    // update booking status
-                    const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`,{
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            "id": bookingId,
-                            "key": response.key,
-                            "status": "rejected"
-                        })
-                    }).then(response => {
-                        return response.json()
-                    })
+                    const rejection = await updateBooking(db, bookingId, "rejected")
+                    if (!rejection.ok) {
+                        alert(`Bookingen kunne ikke annulleres. Kontakt udlejeren, og oplys booking nr. ${Number(bookingId)}.`)
+                    }
                     location.reload()
-                }else if(i === 95){
+                }else if(i >= 95){
+                    settled = true
                     clearInterval(interval)
                     loading.style.display = "none"
                     alert("Timeout")
-                    // update booking status
-                    const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`,{
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            "id": bookingId,
-                            "key": response.key,
-                            "status": "timeout"
-                        })
-                    }).then(response => {
-                        return response.json()
-                    })
+                    const rejection = await updateBooking(db, bookingId, "timeout")
+                    if (!rejection.ok) {
+                        alert(`Bookingen kunne ikke annulleres. Kontakt udlejeren, og oplys booking nr. ${Number(bookingId)}.`)
+                    }
                     location.reload()
                 }
+            }
+            interval = setInterval(() => {
+                i++
+                if (polling || settled) { // the previous status request is still waiting, or the booking is settled
+                    return
+                }
+                polling = true
+                pollPayment().finally(() => {
+                    polling = false
+                })
             }, 2000)
         })
     })

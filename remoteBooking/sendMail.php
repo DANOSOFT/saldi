@@ -14,9 +14,6 @@
     $db = public_tenant_db($db);
 
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
-    // 20261130 CL/MMR SST-1045: only the browser that made the booking (its key from createBooking) can have the confirmation sent
-    include_once(__DIR__ . "/../includes/publicBookingKey.php");
-    public_booking_require_key($bookingId, ifset($data, 'key', ''));
 
     $query = db_select("SELECT * FROM adresser WHERE art = 'S'", __FILE__ . " linje " . __LINE__);
     $row = db_fetch_array($query);
@@ -76,7 +73,7 @@
             $mail->send();
         }catch(Exception $e){
             file_put_contents("../temp/$db/error-$timestamp.json", $e->errorMessage());
-            echo json_encode(["msg" => "Mail kunne ikke sendes til $userEmail"]);
+            echo json_encode(["sent" => false, "msg" => "Mail kunne ikke sendes til $userEmail"]);
             exit;
         }
     }else{
@@ -101,9 +98,9 @@
             $mail->send();
         }catch(Exception $e){
             file_put_contents("../temp/$db/error-$timestamp.json", $e->errorMessage());
-            echo json_encode(["msg" => "Mail kunne ikke sendes til $userEmail"]);
+            echo json_encode(["sent" => false, "msg" => "Mail kunne ikke sendes til $userEmail"]);
             exit;
         }
     }
 
-    echo json_encode(["msg" => "Mail sendt til $userEmail"]);
+    echo json_encode(["sent" => true, "msg" => "Mail sendt til $userEmail"]);
