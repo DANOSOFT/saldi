@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 // 20261106 CL/MJ SST-882 The production files are loaded with require_once instead of cut out by marker (CodeRabbit on PR #985).
 // 20261113 CL/MJ SST-882 A longer E-APS code is not read as E-APS24003 or E-APS24007 (CodeRabbit on PR #985).
 // 20261130 CDX/NTR Check rejection text with the mapped Latin-9 encoding as well as the legacy page charset.
+// 20261210 CL/MJ SST-882 The notice is shown without a database encoding, and a message that is not valid UTF-8 keeps its text (review).
 final class EinvoiceRejectionTest extends TestCase
 {
     public static function setUpBeforeClass(): void
@@ -183,6 +184,23 @@ final class EinvoiceRejectionTest extends TestCase
         $insert = (string) end($r['sql']);
         self::assertStringContainsString("'send', 'SendFailed'", $insert);
         self::assertStringContainsString("'receiver_rejected'", $insert);
+    }
+
+    /** An install without $db_encode shows the notice as UTF-8; before the cast, null reached dbEncodingToPhp(string) and threw. */
+    public function testWithoutADatabaseEncodingTheNoticeIsStillShown(): void
+    {
+        $r = self::runChild('einvoice_rejection_view.php');
+        self::assertNull($r['no_encoding']['error']);
+        self::assertStringContainsString('Beløb mangler', $r['no_encoding']['html']);
+        self::assertNull($r['latin9']['error']);
+        self::assertStringContainsString('Bel&#248;b mangler', $r['latin9']['html']);
+    }
+
+    /** A message that is not valid UTF-8 keeps its text; the /u pattern alone gave null, and the message came out empty. */
+    public function testAMessageThatIsNotUtf8KeepsItsText(): void
+    {
+        self::assertSame("Bel\xf8b 100 kr", einvoice_unescape_message("Bel\xf8b  100\n\tkr "));
+        self::assertSame('Beløb 100 kr', einvoice_unescape_message("Beløb  100\n kr"));
     }
 
     /** Before the update has run, nothing is written and nothing is created. */

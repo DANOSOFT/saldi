@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/einvoiceRejection.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- debitor/orderIncludes/einvoiceRejection.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 //                It is escaped as UTF-8 and every character outside ASCII becomes an HTML entity, so a € no longer turns into ?.
 //                The message comes from einvoice_events, and a short explanation per kind of rejection says what to do.
 // 20261130 CDX/NTR Resolve database encoding names through the shared mapping.
+// 20261210 CL/MJ SST-882 The database encoding is cast to a string, so an install without $db_encode shows the message as UTF-8 instead of a TypeError (review).
 
 include_once(__DIR__ . '/../../includes/stdFunc/einvoiceEvents.php');
 require_once(__DIR__ . '/../../includes/stdFunc/encoding.php');
@@ -100,7 +101,7 @@ if (!function_exists('einvoiceRejectionView')) {
 		}
 		$rejection = einvoice_latest_rejection($ordreId);
 		if ($rejection) {
-			print einvoiceRejectionHtml($rejection, einvoiceRejectionTexts($sprogId), dbEncodingToPhp($dbEncode));
+			print einvoiceRejectionHtml($rejection, einvoiceRejectionTexts($sprogId), dbEncodingToPhp((string) $dbEncode));
 		}
 	}
 }

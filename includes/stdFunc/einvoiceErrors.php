@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/stdFunc/einvoiceErrors.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/stdFunc/einvoiceErrors.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,7 @@
 // 20261030 CL/MJ SST-882 Created from Morten Ramsing's draft: recognises the rejection texts EasyUBL and Semantic return for e-invoices.
 //                Pure functions, no database and no network, so the patterns can be tested with the texts customers received.
 // 20261113 CL/MJ SST-882 The E-APS codes match as whole codes, so a longer code such as E-APS240030 is not read as E-APS24003.
+// 20261210 CL/MJ SST-882 A message that is not valid UTF-8 keeps its text: the whitespace is collapsed byte-wise when the UTF-8 pattern fails (review).
 
 if (!function_exists('einvoice_unescape_message')) {
 	/**
@@ -39,7 +40,11 @@ if (!function_exists('einvoice_unescape_message')) {
 	function einvoice_unescape_message($message) {
 		$text = html_entity_decode((string) $message, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 		$text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-		return trim(preg_replace('/\s+/u', ' ', $text));
+		$collapsed = preg_replace('/\s+/u', ' ', $text);
+		if ($collapsed === null) { # not valid UTF-8: /u gives null, which would empty the message
+			$collapsed = preg_replace('/\s+/', ' ', $text);
+		}
+		return trim((string) $collapsed);
 	}
 }
 
