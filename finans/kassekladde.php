@@ -278,6 +278,7 @@
 //                The message tells the user to enter its postings; a credit note and a new invoice would cancel revenue that was never posted (Codex on PR #1199).
 // 20261207 CL/MMR SST-1022 accountAutocomplete.js?v= bumped: picking an account in the lookup skips Moms and moves to the field Tab would reach.
 // 20261210 CL/LH The print view does not save a sort (kksort/kkdir) its URL carries, and prints a note "0" in its header (Codex on the PR #1243 merge).
+//                The print header escapes the note with htmlspecialchars() (a LATIN9 € no longer prints as ¤); a rejected amount leaves the balance line off the paper.
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -2112,6 +2113,7 @@ if ($kladde_id) {
 	$query = db_select("select kladdenote, bogfort, kladdedate from kladdeliste where id = $kladde_id", __FILE__ . " linje " . __LINE__);
 	$row = db_fetch_array($query);
 	$kladdenote = htmlentities(stripslashes($row['kladdenote']), ENT_QUOTES, $charset);
+	$kladdenotePrint = htmlspecialchars(stripslashes((string)$row['kladdenote']), ENT_QUOTES, $charset); // no entities: a LATIN9 € stays €
 	$bogfort = $row['bogfort'];
 	$kladdedate = trim((string)$row['kladdedate']);
 }
@@ -2165,7 +2167,7 @@ if (!$simuler) {
 	if ($kladde_id) {
 		$printHead = "<b>" . htmlspecialchars(findtekst('601|Kassekladde', $sprog_id), ENT_QUOTES, $charset, false) . " " . (int)$kladde_id . "</b>";
 		if ($kladdedate) $printHead .= " &ndash; " . htmlspecialchars(implode('-', array_reverse(explode('-', $kladdedate))), ENT_QUOTES, $charset);
-		if ($kladdenote !== '') $printHead .= " &ndash; $kladdenote"; # already htmlentities() above
+		if ($kladdenotePrint !== '') $printHead .= " &ndash; $kladdenotePrint";
 		if ($bogfort == 'S') $printHead .= " (" . htmlspecialchars(findtekst('1085|Simuleret', $sprog_id), ENT_QUOTES, $charset, false) . ")";
 		print "<div class='kassekladde-print-header' style='display:none; font-size:12pt; margin-bottom:6px;'>$printHead</div>";
 	}
@@ -5545,7 +5547,9 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		$balance_pill = "<span style='display:inline-block;white-space:nowrap;background:#fff;border:1px solid #ddd;border-radius:4px;padding:2px 10px;font-size:12px;'>$balance_txt</span>";
 		print "<style>@media print{#kk-balance-status{display:none;}}</style>";
 		# Paa papir staar status som en almindelig linje under kladden
-		print "<div class='kk-print-balance' style='display:none;'>$balance_txt</div>";
+		// A rejected amount shown as typed counts as 0 above, so the status would not match the form on paper
+		$balanceStale = !empty(array_filter(isset($belobRaw) ? (array)$belobRaw : array(), 'strlen')) ? ' kk-print-stale' : '';
+		print "<div class='kk-print-balance$balanceStale' style='display:none;'>$balance_txt</div>";
 		print "<script>var kkBalEl=document.getElementById('kk-balance-status');if(kkBalEl){kkBalEl.innerHTML=" . json_encode($balance_pill) . ";}</script>";
 	}
 	print "<script language=\"javascript\">";
