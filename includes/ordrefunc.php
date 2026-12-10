@@ -173,6 +173,7 @@
 // 20261112 LOE SST-967 The text-selection view escapes what it prints and keeps only b and i.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261113 CDX/NTR SD-599: Extract GLS labels into their dedicated module.
+// 20261113 CDX/NTR SD-599 Load card payment registration from its dedicated module.
 // 20261113 CDX/NTR Delegate invoice ledger posting through order-type adapters (SD-599).
 // 20261116 CL/SS MB-49 bogfor_nu(): the nothing-posted check counts the rows this posting wrote on the till.
 //                Day-end posting writes several sales' rows with ordre_id 0, and it is no longer refused.
@@ -202,8 +203,10 @@
 // 20261123 CL/MMR SST-1008 A sale against a purchase reservation keeps the sale line's project on the cost lines, so they are posted (Codex).
 // 20261123 CL/MMR SST-1008 The reservation's purchase line id is cast in that lookup (Codex).
 // 20261124 LOE SST-967 The library rows keep master's orderTextLookupHtml(); this branch's refusal for an admitted page stays in front of it.
+// 20261124 CDX/NTR Resolve the master merge by loading both extracted card payment and GLS modules.
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
 // 20261125 CL/ASR Integration: bogfor_nu() counts the cash part of a sale with a Konto part (this line's posting of such a sale on its own) in MB-49's rows posted, as every other row it writes.
+// 20261130 CDX/NTR Quote the default employee lookup sort column to avoid an undefined constant on PHP 8.
 // 20261201 CDX/NTR Retain the POS line total helper while moving MB-49 posting safeguards into the sales engine.
 // 20261201 CL/MMR SST-1008 batchSalgCostTransferLines(): the cost-transfer lines copy the invoice line's project inside the database (review).
 //                 On a LATIN9 install db_escape_string() re-encoded a project with æøå, so bogfor_nu() did not post the cost lines.
@@ -217,6 +220,7 @@
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
 require_once __DIR__ . '/orderFuncIncludes/commissionSettlement.php';
+require_once __DIR__ . '/orderFuncIncludes/cardPayment.php';
 require_once __DIR__ . '/orderFuncIncludes/glsLabel.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
 
@@ -2707,11 +2711,6 @@ function stamkunder($art, $sort, $fokus, $id, $kontonr, $firmanavn, $addr1, $add
 			print "</tr><tr>";
 			$linje++;
 			if ($linje == $linjer) {
-				#			print "<td>";
-#			$style=$stil."yellow\"";
-#			$tmp=0; #$x-($linjer*2);
-#			print "<input type=\"button\" $style onclick=\"window.location.href='$href?fokus=$fokus&id=$id&stamkunder=$tmp'\" value=\"Forrige side\">";
-#			print "</td>";
 				break 1;
 			}
 			$y = 0;
@@ -2729,11 +2728,6 @@ function stamkunder($art, $sort, $fokus, $id, $kontonr, $firmanavn, $addr1, $add
 				print "</tr><tr>";
 				$linje++;
 				if ($linje == $linjer) {
-					#				if ($stamkunder) {
-#					$style=$stil."yellow\"";
-#					$tmp=0;
-#					print "</td>";
-#				}
 					break 1;
 				}
 				$y = 0;
@@ -2951,7 +2945,7 @@ function ansatopslag($sort, $fokus, $id)
 
 	$sort = $_GET['sort'];
 	if (!$sort) {
-		$sort = navn;
+		$sort = 'navn';
 	}
 
 	if (!$id) {
@@ -5117,168 +5111,6 @@ if (!function_exists('find_nextfakt')) {
 	}
 }# endfunc find_nextfakt							
 
-if (!function_exists('registrer_betaling')) {
-	function registrer_betaling($betalings_id, $ordre_id, $betalingstype, $amount, $valuta, $valutakurs, $terminal_ip)
-	{
-		global $db, $db_skriv_id, $regnaar, $sprog_id;
-
-		$godkendt = NULL;
-
-		if ($betalingstype == '!') {
-			$termfile = "../temp/$db/$ordre_id-$betalings_id.txt";
-
-			if (file_exists($termfile)) {
-				$tf = fopen($termfile, 'r');
-				list($korttype, $betalt) = explode(chr(9), trim(fgets($tf)));
-				if ($betalt == $amount)
-					$godkendt = 'OK';
-			}
-			$gf = fopen("../temp/$db/godkendt.txt", "a"); #20180816
-			if ($godkendt) {
-				$txt = "pos_ordre.php?id=$ordre_id&modtaget=$amount&korttype=$korttype&betaling=$korttype&godkendt=OK";
-				fwrite($gf, "\n" . __FILE__ . " " . __LINE__ . " " . date("H:i:s") . " $txt\n");
-				fclose($gf);
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=$txt\">\n";
-				exit;
-			} else {
-				$qtxt = "select box5 from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				$korttyper = explode(chr(9), $r['box5']);
-				$qtxt = "select box5 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				$betalingskort = explode(chr(9), $r['box5']);
-				$indbetaling = 0;
-				$qtxt = "select konto_id from ordrer where id = '$ordre_id'";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				if ($r['konto_id']) {
-					$qtxt = "select count(id) as tmp from ordrelinjer where ordre_id = '$ordre_id'";
-					$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-					if (!$r['tmp'])
-						$indbetaling = $amount;
-				}
-				print "<table align='center'><tbody>";
-				fwrite($gf, "\n" . __FILE__ . " " . __LINE__ . " " . date("H:i:s"));
-				fwrite($gf, " Fejlet betaling: ID $ordre_id  kr. " . dkdecimal($amount, 2) . " \n");
-				$txt = "" . findtekst(1114, $sprog_id) . " " . dkdecimal($amount, 2) . ", hvor";
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1114, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1113, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1112, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1111, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1109, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = "";
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1108, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				print "<tr><td><br></td></tr>";
-				fclose($gf);
-				$txt = findtekst(1108, $sprog_id);
-				for ($x = 0; $x < count($korttyper); $x++) {
-					if ($betal_type != $korttyper[$x] && $betalingskort[$x]) {
-						print "<tr><td align='center'><a href='pos_ordre.php?id=$ordre_id&modtaget=$amount&korttype=$korttyper[$x]&betaling=$korttyper[$x]&indbetaling=$indbetaling&godkendt=OK' onclick=\"return confirm('$txt')\"><button style=\"height:100px;width:300px;\">$korttyper[$x]</button></a></td></tr>";
-					}
-				}
-				$txt = findtekst(1107, $sprog_id);
-				print "<tr><td align='center'><br></td></tr>";
-				print "<tr><td align='center'><a href='pos_ordre.php?id=$ordre_id&godkendt=afvist'onclick=\"return confirm('$txt')\"><button style=\"height:100px;width:300px;\">" . findtekst(1106, $sprog_id) . "</button></a></td></tr>";
-				print "</tbody></table>";
-			}
-		}
-		$gf = fopen("../temp/$db/godkendt.txt", "a"); #20180816
-		if ($godkendt) {
-			$txt = "pos_ordre.php?id=$ordre_id&modtaget=$amount&korttype=$korttype&betaling=$korttype&godkendt=OK";
-			fwrite($gf, "\n" . __FILE__ . " " . __LINE__ . " " . date("H:i:s") . " $txt\n");
-			fclose($gf);
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=$txt\">\n";
-			exit;
-		} else {
-			$qtxt = "select box5 from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
-			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			$korttyper = explode(chr(9), $r['box5']);
-			$qtxt = "select box5 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'";
-			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			$betalingskort = explode(chr(9), $r['box5']);
-			$indbetaling = 0;
-			$qtxt = "select konto_id from ordrer where id = '$ordre_id'";
-			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			if ($r['konto_id']) {
-				$qtxt = "select count(id) as tmp from ordrelinjer where ordre_id = '$ordre_id'";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				if (!$r['tmp'])
-					$indbetaling = $amount;
-			}
-			print "<table align='center'><tbody>";
-			fwrite($gf, "\n" . __FILE__ . " " . __LINE__ . " " . date("H:i:s"));
-			fwrite($gf, " Fejlet betaling: ID $ordre_id  kr. " . dkdecimal($amount, 2) . " \n");
-			$txt = "" . findtekst(1114, $sprog_id) . " " . dkdecimal($amount, 2) . ", hvor";
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1114, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1113, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1112, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1111, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1109, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = "";
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1108, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			print "<tr><td><br></td></tr>";
-			fclose($gf);
-			$txt = findtekst(1108, $sprog_id);
-			for ($x = 0; $x < count($korttyper); $x++) {
-				if ($betal_type != $korttyper[$x] && $betalingskort[$x]) {
-					print "<tr><td align='center'><a href='pos_ordre.php?id=$ordre_id&modtaget=$amount&korttype=$korttyper[$x]&betaling=$korttyper[$x]&indbetaling=$indbetaling&godkendt=OK' onclick=\"return confirm('$txt')\"><button style=\"height:100px;width:300px;\">$korttyper[$x]</button></a></td></tr>";
-				}
-			}
-			$txt = findtekst(1107, $sprog_id);
-			print "<tr><td align='center'><br></td></tr>";
-			print "<tr><td align='center'><a href='pos_ordre.php?id=$ordre_id&godkendt=afvist'onclick=\"return confirm('$txt')\"><button style=\"height:100px;width:300px;\">" . findtekst(1106, $sprog_id) . "</button></a></td></tr>";
-			/*
-									print "<tr><td align='center'><hr style=\"width:250px;\"></td></tr>";
-									print "<tr><td align='center'>B<a href='pos_ordre.php?id=$ordre_id&godkendt=afvist'><button style=\"width:250px;\">".findtekst(1105,$sprog_id)."</button></a></td></tr>";
-									print "<tr><td align='center'><hr style=\"width:250px;\"></td></tr>";
-									print "<tr><td align='center'>C<a href='pos_ordre.php?id=$ordre_id&godkendt=afvist'><button style=\"width:250px;\">".findtekst(1104,$sprog_id)."</button></a></td></tr>";
-									if ($_SERVER['HTTPS']) $url='https://';
-									else $url='http://';
-									$url.=$_SERVER['SERVER_NAME'].$_SERVER['PHP_SELF'];
-									if (isset($_COOKIE['salditerm']) && $_COOKIE['salditerm']) $terminal_ip=$_COOKIE['salditerm'];
-									if ($terminal_ip=='box' || $terminal_ip=='saldibox') {
-										$filnavn="http://saldi.dk/kasse/".$_SERVER['REMOTE_ADDR'].".ip";
-										if ($fp=fopen($filnavn,'r')) {
-											$terminal_ip=trim(fgets($fp));
-											fclose ($fp);
-										}
-									} # else $terminal_ip=$printserver;
-									print "<tr><td align='center'><hr style=\"width:250px;\"></td></tr>";
-									print "<tr><td align='center'>D<a href='http://$terminal_ip/pointd/point.php?url=$url&id=$ordre_id'><button style=\"width:250px;\">".findtekst(1103,$sprog_id)."</button></td></tr>";
-						*/
-			print "</tbody></table>";
-		}
-	}
-}
 /*  // if uri contains rental
 if (strpos($_SERVER['REQUEST_URI'], 'rental') !== false || strpos($_SERVER['REQUEST_URI'], 'mysale' !== false)) {
 	// do nothing
