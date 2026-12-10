@@ -12,6 +12,7 @@
 //
 // History:
 // 20261130 CL/LH Created for BankImportFiscalYearTest.
+// 20261210 CL/LH Includes the page by its __DIR__ path (include-paths guardrail).
 
 if ($argc < 6) {
     fwrite(STDERR, "usage: php run_bank_import_page.php <session_id> <show|import> <kladde_id> <file> <kontonr>\n");
@@ -53,6 +54,6 @@ session_id($sessionId);
 chdir(dirname(__DIR__, 4) . '/finans'); // the page uses ../includes/... relative includes
 
 ob_start();
-include 'bankimport.php';
+include __DIR__ . '/../../../../finans/bankimport.php';
 fwrite(STDOUT, (string)ob_get_clean());
 fwrite(STDOUT, "\nCHARTEST_PAGE_DONE\n");
