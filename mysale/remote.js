@@ -12,6 +12,7 @@
 //                 updateBooking counts as done only an answer in JSON with the status it asked for (approved, or deleted for a rejection or a timeout), so a page PHP printed with HTTP 200 instead (an alert from the invoicing) is not taken for a confirmed booking.
 // 20261210 CL/MMR SST-998 (Codex r4): a unit counts as booked by calendar days (the reservation's in Danish time, as api.php checks them), so a browser in another time zone no longer offers a unit whose rental starts on the last day.
 //                 The calendar checks each start day for the period the page books (days for the unit «dag», weeks otherwise), not always weeks of 7 days.
+//                 calendarView is indented consistently (whitespace only).
 
 // SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
 const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
@@ -173,11 +174,11 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
         return end
     }
 
-  const bookings = await fetch(`api.php?getAllDates=${product.product_id}&db=${db}`,{
-    method: "GET",
-    headers: {
-        "Content-Type": "application/json"
-    }
+    const bookings = await fetch(`api.php?getAllDates=${product.product_id}&db=${db}`,{
+        method: "GET",
+        headers: {
+            "Content-Type": "application/json"
+        }
     }).then(response => {
         return response.json()
     })
@@ -307,210 +308,210 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
             startDate = localDay(startDate)
             if (endDate) endDate = localDay(endDate)
         }
-  })
-        const rental = document.querySelector('.rental')
-        rental.addEventListener('click', async (e) => {
-            const selectedDates = datePick.selectedDates
-            let startDate, endDate
-            if (!document.getElementById('terms').checked) {
-                alert("Du skal acceptere handelsbetingelserne");
-                return;
+    })
+    const rental = document.querySelector('.rental')
+    rental.addEventListener('click', async (e) => {
+        const selectedDates = datePick.selectedDates
+        let startDate, endDate
+        if (!document.getElementById('terms').checked) {
+            alert("Du skal acceptere handelsbetingelserne");
+            return;
+        }
+
+        if (selectedDates.length === 2) {
+            rental.disabled = true
+            setTimeout(() => {
+                rental.disabled = false
+            }, 2000);
+            startDate = selectedDates[0]
+            endDate = selectedDates[1]
+        } else if (selectedDates.length === 1) {
+            rental.disabled = true
+            setTimeout(() => {
+                rental.disabled = false
+            }, 2000);
+            startDate = selectedDates[0]
+            endDate = periodEnd(startDate)
+        }else{
+            console.error("No dates selected")
+            alert("Du skal vælge en dato")
+            return
+        }
+
+        let offset = startDate.getTimezoneOffset()
+        let localDate = new Date(startDate.getTime() - offset * 60 * 1000)
+        startDate = localDate.toISOString().split('T')[0]
+
+        offset = endDate.getTimezoneOffset()
+        localDate = new Date(endDate.getTime() - offset * 60 * 1000)
+        endDate = localDate.toISOString().split('T')[0]
+
+        const shuffleArray = array => {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]]; // Swap elements
             }
-
-            if (selectedDates.length === 2) {
-                rental.disabled = true
-                setTimeout(() => {
-                    rental.disabled = false
-                }, 2000);
-                startDate = selectedDates[0]
-                endDate = selectedDates[1]
-            } else if (selectedDates.length === 1) {
-                rental.disabled = true
-                setTimeout(() => {
-                    rental.disabled = false
-                }, 2000);
-                startDate = selectedDates[0]
-                endDate = periodEnd(startDate)
-            }else{
-                console.error("No dates selected")
-                alert("Du skal vælge en dato")
-                return
-            }
-
-            let offset = startDate.getTimezoneOffset()
-            let localDate = new Date(startDate.getTime() - offset * 60 * 1000)
-            startDate = localDate.toISOString().split('T')[0]
-
-            offset = endDate.getTimezoneOffset()
-            localDate = new Date(endDate.getTime() - offset * 60 * 1000)
-            endDate = localDate.toISOString().split('T')[0]
-
-            const shuffleArray = array => {
-                for (let i = array.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [array[i], array[j]] = [array[j], array[i]]; // Swap elements
-                }
-                return array;
-            }
-            // get id from availableDatesById based on startDate
-            const shuffledArray = shuffleArray(availableDatesById);
-            const id = shuffledArray.find(([id, date]) => date === startDate)[0]
+            return array;
+        }
+        // get id from availableDatesById based on startDate
+        const shuffledArray = shuffleArray(availableDatesById);
+        const id = shuffledArray.find(([id, date]) => date === startDate)[0]
             
-            data = {
-                "product_id": product.id,
-                "start_date": startDate,
-                "end_date": endDate,
-                "weeks": weeks,
-                "price": price * 0.8,
-                "item_id": id,
-                "cust_id": userID,
-                "sku": product.sku,
-                "unit": product.unit,
-            }
+        data = {
+            "product_id": product.id,
+            "start_date": startDate,
+            "end_date": endDate,
+            "weeks": weeks,
+            "price": price * 0.8,
+            "item_id": id,
+            "cust_id": userID,
+            "sku": product.sku,
+            "unit": product.unit,
+        }
 
-            const booking = await fetch(`api.php?createBooking&db=${db}`,{
-                method: "POST",
-                credentials: "same-origin", // api.php books for the customer Mit salg signed in in this session
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(data)
+        const booking = await fetch(`api.php?createBooking&db=${db}`,{
+            method: "POST",
+            credentials: "same-origin", // api.php books for the customer Mit salg signed in in this session
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(data)
+        })
+        const response = await booking.json().catch(() => ({}))
+        if (booking.status === 403) {
+            // Mit salg has not signed this customer in (or has signed out): sign in through the link, as mybooking.js does
+            alert("Du er ikke logget ind på Mit salg. Log ind, og book standen igen.")
+            window.location.href = `mysale.php?id=${encodeURIComponent(new URLSearchParams(window.location.search).get('id') || '')}`
+            return
+        }
+        // api.php refuses a stand booked or blocked since the calendar was drawn (409), and a booking it cannot make (400).
+        // Then there is no hold to pay for: say so and stop before the payment link.
+        if (!booking.ok || !response.id) {
+            alert(booking.status === 409
+                ? "Den valgte periode er ikke længere ledig. Opdater siden, og vælg en anden periode."
+                : "Bookingen kunne ikke oprettes. Kontakt butikken.")
+            return
+        }
+        const bookingId = response.id
+        const loading = document.querySelector("#loading")
+        loading.style.display = "flex"
+        const quickRes = await fetch("vibrantPaymentLink.php", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                "price": price,
+                "id": bookingId,
+                "db": db
             })
-            const response = await booking.json().catch(() => ({}))
-            if (booking.status === 403) {
-                // Mit salg has not signed this customer in (or has signed out): sign in through the link, as mybooking.js does
-                alert("Du er ikke logget ind på Mit salg. Log ind, og book standen igen.")
-                window.location.href = `mysale.php?id=${encodeURIComponent(new URLSearchParams(window.location.search).get('id') || '')}`
-                return
-            }
-            // api.php refuses a stand booked or blocked since the calendar was drawn (409), and a booking it cannot make (400).
-            // Then there is no hold to pay for: say so and stop before the payment link.
-            if (!booking.ok || !response.id) {
-                alert(booking.status === 409
-                    ? "Den valgte periode er ikke længere ledig. Opdater siden, og vælg en anden periode."
-                    : "Bookingen kunne ikke oprettes. Kontakt butikken.")
-                return
-            }
-            const bookingId = response.id
-            const loading = document.querySelector("#loading")
-            loading.style.display = "flex"
-            const quickRes = await fetch("vibrantPaymentLink.php", {
+        }).then(response => {
+            return response.json()
+        })
+        if (!quickRes || quickRes.error || !quickRes.url) {
+            // No tenant Vibrant key or Vibrant issued no link: stop instead of opening "undefined".
+            loading.style.display = "none"
+            // release the hold; if api.php refuses, the hold lapses when it expires
+            await updateBooking(db, bookingId, "rejected")
+            alert("Betalingslinket kunne ikke oprettes. Kontakt butikken.")
+            return
+        }
+
+        // open payment window in a new windows
+        window.open(quickRes.url, '', 'height=700,width=500')
+
+        // get status every other second for 180 seconds, one request at a time: the booking is approved or rejected once
+        let i = 0
+        let polling = false
+        let settled = false
+        let interval
+        const pollPayment = async () => {
+            const status = await fetch(`vibrantPaymentIntent.php?id=${quickRes.id}`,{
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json"
                 },
                 body: JSON.stringify({
-                    "price": price,
-                    "id": bookingId,
                     "db": db
                 })
             }).then(response => {
                 return response.json()
-            })
-            if (!quickRes || quickRes.error || !quickRes.url) {
-                // No tenant Vibrant key or Vibrant issued no link: stop instead of opening "undefined".
+            }).catch(() => ({})) // no answer this time: ask again at the next tick
+            if(status.state === "succeeded"){
+                settled = true
+                clearInterval(interval)
                 loading.style.display = "none"
-                // release the hold; if api.php refuses, the hold lapses when it expires
-                await updateBooking(db, bookingId, "rejected")
-                alert("Betalingslinket kunne ikke oprettes. Kontakt butikken.")
-                return
-            }
-
-            // open payment window in a new windows
-            window.open(quickRes.url, '', 'height=700,width=500')
-
-            // get status every other second for 180 seconds, one request at a time: the booking is approved or rejected once
-            let i = 0
-            let polling = false
-            let settled = false
-            let interval
-            const pollPayment = async () => {
-                const status = await fetch(`vibrantPaymentIntent.php?id=${quickRes.id}`,{
+                // approving invoices the order; say thank you and mail the confirmation only when api.php did it
+                const approval = await updateBooking(db, bookingId, "approved")
+                if (!approval.ok) {
+                    main.innerHTML = `
+                        <div class="w-2/3 mx-auto text-white text-center mt-4">
+                            <h3>Betalingen er gennemført, men bookingen kunne ikke bekræftes.</h3>
+                            <p>Kontakt butikken, og oplys booking nr. ${Number(bookingId)}.</p>
+                        </div>
+                    `
+                    return
+                }
+                main.innerHTML = `
+                    <div class="w-2/3 mx-auto text-white text-center mt-4">
+                        <h3>Tak for din bestilling!</h3>
+                        <p id="mailStatus">Sender ordrebekræftelsen på mail ...</p>
+                    </div>
+                `
+                // sendMail.php answers sent: true only when the confirmation went out. Say it was mailed only then.
+                const emailRes = await fetch(`sendMail.php`,{
                     method: "POST",
                     headers: {
                         "Content-Type": "application/json"
                     },
                     body: JSON.stringify({
-                        "db": db
+                        "booking_id": bookingId,
+                        "price": price,
+                        "product_id": product.id,
+                        "start_date": startDate,
+                        "end_date": endDate,
+                        "db": db,
+                        "user": userID
                     })
                 }).then(response => {
                     return response.json()
-                }).catch(() => ({})) // no answer this time: ask again at the next tick
-                if(status.state === "succeeded"){
-                    settled = true
-                    clearInterval(interval)
-                    loading.style.display = "none"
-                    // approving invoices the order; say thank you and mail the confirmation only when api.php did it
-                    const approval = await updateBooking(db, bookingId, "approved")
-                    if (!approval.ok) {
-                        main.innerHTML = `
-                            <div class="w-2/3 mx-auto text-white text-center mt-4">
-                                <h3>Betalingen er gennemført, men bookingen kunne ikke bekræftes.</h3>
-                                <p>Kontakt butikken, og oplys booking nr. ${Number(bookingId)}.</p>
-                            </div>
-                        `
-                        return
-                    }
-                    main.innerHTML = `
-                        <div class="w-2/3 mx-auto text-white text-center mt-4">
-                            <h3>Tak for din bestilling!</h3>
-                            <p id="mailStatus">Sender ordrebekræftelsen på mail ...</p>
-                        </div>
-                    `
-                    // sendMail.php answers sent: true only when the confirmation went out. Say it was mailed only then.
-                    const emailRes = await fetch(`sendMail.php`,{
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            "booking_id": bookingId,
-                            "price": price,
-                            "product_id": product.id,
-                            "start_date": startDate,
-                            "end_date": endDate,
-                            "db": db,
-                            "user": userID
-                        })
-                    }).then(response => {
-                        return response.json()
-                    }).catch(() => ({}))
-                    document.querySelector("#mailStatus").textContent = emailRes && emailRes.sent === true
-                        ? "Vi har sendt en ordrebekræftelse mail med ordre."
-                        : "Ordrebekræftelsen kunne ikke sendes på mail. Kontakt butikken."
-                }else if(status.state === "failed"){
-                    settled = true
-                    clearInterval(interval)
-                    loading.style.display = "none"
-                    alert("Betaling afvist")
-                    const rejection = await updateBooking(db, bookingId, "rejected")
-                    if (!rejection.ok) {
-                        alert(`Bookingen kunne ikke annulleres. Kontakt butikken, og oplys booking nr. ${Number(bookingId)}.`)
-                    }
-                    /* location.reload() */
-                }else if(i >= 95){
-                    settled = true
-                    clearInterval(interval)
-                    loading.style.display = "none"
-                    alert("Timeout")
-                    const rejection = await updateBooking(db, bookingId, "timeout")
-                    if (!rejection.ok) {
-                        alert(`Bookingen kunne ikke annulleres. Kontakt butikken, og oplys booking nr. ${Number(bookingId)}.`)
-                    }
-                    location.reload()
+                }).catch(() => ({}))
+                document.querySelector("#mailStatus").textContent = emailRes && emailRes.sent === true
+                    ? "Vi har sendt en ordrebekræftelse mail med ordre."
+                    : "Ordrebekræftelsen kunne ikke sendes på mail. Kontakt butikken."
+            }else if(status.state === "failed"){
+                settled = true
+                clearInterval(interval)
+                loading.style.display = "none"
+                alert("Betaling afvist")
+                const rejection = await updateBooking(db, bookingId, "rejected")
+                if (!rejection.ok) {
+                    alert(`Bookingen kunne ikke annulleres. Kontakt butikken, og oplys booking nr. ${Number(bookingId)}.`)
                 }
+                /* location.reload() */
+            }else if(i >= 95){
+                settled = true
+                clearInterval(interval)
+                loading.style.display = "none"
+                alert("Timeout")
+                const rejection = await updateBooking(db, bookingId, "timeout")
+                if (!rejection.ok) {
+                    alert(`Bookingen kunne ikke annulleres. Kontakt butikken, og oplys booking nr. ${Number(bookingId)}.`)
+                }
+                location.reload()
             }
-            interval = setInterval(() => {
-                i++
-                if (polling || settled) { // the previous status request is still waiting, or the booking is settled
-                    return
-                }
-                polling = true
-                pollPayment().finally(() => {
-                    polling = false
-                })
-            }, 2000)
-        })
+        }
+        interval = setInterval(() => {
+            i++
+            if (polling || settled) { // the previous status request is still waiting, or the booking is settled
+                return
+            }
+            polling = true
+            pollPayment().finally(() => {
+                polling = false
+            })
+        }, 2000)
+    })
 }
 
 const calculatePrice = (product, unitAmount) => {

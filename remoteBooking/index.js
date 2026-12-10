@@ -13,6 +13,7 @@
 //                 updateBooking counts as done only an answer in JSON with the status it asked for (approved, or deleted for a rejection or a timeout), so a page PHP printed with HTTP 200 instead (an alert from the invoicing) is not taken for a confirmed booking.
 // 20261210 CL/MMR SST-998 (Codex r4): a unit counts as booked by calendar days (the reservation's in Danish time, as api.php checks them), so a browser in another time zone no longer offers a unit whose rental starts on the last day.
 //                 The calendar checks each start day for the period the page books (days for the unit «dag», weeks otherwise), not always weeks of 7 days.
+//                 calendarView is indented consistently (whitespace only).
 
 // SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
 const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
@@ -165,11 +166,11 @@ const calendarView = async (main, product, weeks, price, db) => {
         return end
     }
 
-  const bookings = await fetch(`api.php?getAllDates=${product.product_id}&id=${encodeURIComponent(db)}`,{
-    method: "GET",
-    headers: {
-        "Content-Type": "application/json"
-    }
+    const bookings = await fetch(`api.php?getAllDates=${product.product_id}&id=${encodeURIComponent(db)}`,{
+        method: "GET",
+        headers: {
+            "Content-Type": "application/json"
+        }
     }).then(response => {
         return response.json()
     }) 
@@ -321,23 +322,23 @@ const calendarView = async (main, product, weeks, price, db) => {
             document.querySelector('.from').innerHTML = `${startDate}`
             document.querySelector('.to').innerHTML = `${endDate}`
         }
-  })
+    })
 
-  const rental = document.querySelector('.rental')
+    const rental = document.querySelector('.rental')
     rental.addEventListener('click', (e) => {
         const selectedDates = datePick.selectedDates
-            let startDate, endDate
-            if (selectedDates.length === 2) {
-                startDate = selectedDates[0]
-                endDate = selectedDates[1]
-            } else if (selectedDates.length === 1) {
-                startDate = selectedDates[0]
-                endDate = periodEnd(startDate)
-            }else{
-                console.error("No dates selected")
-                alert("Du skal vælge en dato")
-                return
-            }
+        let startDate, endDate
+        if (selectedDates.length === 2) {
+            startDate = selectedDates[0]
+            endDate = selectedDates[1]
+        } else if (selectedDates.length === 1) {
+            startDate = selectedDates[0]
+            endDate = periodEnd(startDate)
+        }else{
+            console.error("No dates selected")
+            alert("Du skal vælge en dato")
+            return
+        }
         const modal = document.getElementById('crud-modal')
         if (modal) {
             if (modal.classList.contains('hidden')) {
