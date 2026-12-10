@@ -395,21 +395,114 @@ final class restoreDumpCheck extends TestCase
     }
 
     /**
+     * The test PostgreSQL server's settings with the characterization suite's defaults (CharacterizationEnv: host postgres,
+     * user user), so the PostgreSQL tests here run in CI as that suite does; SALDI_CHAR_PGHOST, SALDI_CHAR_PGUSER and
+     * SALDI_CHAR_PGPORT override them.
+     *
+     * @return list<string> "key=value" parts of a connection string, without dbname and password
+     */
+    private function pgParts(): array
+    {
+        $parts = array('host=' . (getenv('SALDI_CHAR_PGHOST') ?: 'postgres'), 'user=' . (getenv('SALDI_CHAR_PGUSER') ?: 'user'));
+        if (getenv('SALDI_CHAR_PGPORT')) $parts[] = 'port=' . getenv('SALDI_CHAR_PGPORT');
+        return $parts;
+    }
+
+    /**
+     * A new connection to the test server's postgres database (password SALDI_CHAR_PGPASS, as the characterization suite).
+     * The test is skipped, without trying to connect, when the pgsql extension is missing or no test server is configured
+     * (neither SALDI_CHAR_PGHOST nor SALDI_CHAR_PGPASS set: a bare checkout); in CI tools/ci/check-skips.php turns such a
+     * skip into a red job. A configured server that does not accept the connection fails the test, with PHP's message
+     * and the password left out of it.
+     *
+     * @return \PgSql\Connection
+     */
+    private function pgConnectOrSkip()
+    {
+        if (!function_exists('pg_connect')) $this->markTestSkipped('pgsql extension not loaded');
+        $password = $this->pgPassword();
+        if (getenv('SALDI_CHAR_PGHOST') === false && $password === '') $this->markTestSkipped('no test PostgreSQL server configured (SALDI_CHAR_PGHOST or SALDI_CHAR_PGPASS)');
+        $conn = implode(' ', $this->pgParts()) . ' dbname=postgres connect_timeout=3';
+        if ($password !== '') $conn .= " password='" . addcslashes($password, "'\\") . "'";
+        $warning = '';
+        set_error_handler(function ($no, $message) use (&$warning) {
+            $warning = (string) $message;
+            return true;
+        });
+        try {
+            $db = pg_connect($conn, PGSQL_CONNECT_FORCE_NEW);
+        } finally {
+            restore_error_handler();
+        }
+        if (!$db) $this->fail('the configured test PostgreSQL server (' . implode(' ', $this->pgParts()) . ') did not accept the connection: ' . ($password === '' ? $warning : str_replace($password, '***', $warning)));
+        return $db;
+    }
+
+    /**
+     * The psql the real-psql tests run: SALDI_CHAR_PSQL, which must name an executable file, else the first psql on PATH
+     * (CI's web container has postgresql-client). The program is found before it is started, so a missing one is a skip
+     * (no psql here; in CI check-skips reports it) and never a proc_open() warning; a psql that is found but does not
+     * answer --version fails the test with what it wrote. PATH is searched as execvp() does (an empty entry is the
+     * current folder; an unset PATH is /bin:/usr/bin). A relative path (in SALDI_CHAR_PSQL or a PATH entry) is made
+     * absolute from the current folder, because restore_psql_import() starts psql in the work file's folder; a symbolic
+     * link is kept as it is (Debian's psql is a link to pg_wrapper, which reads the name it was started by).
+     */
+    private function psqlOrSkip(): string
+    {
+        if (!restore_psql_import_available()) $this->markTestSkipped('proc_open() or proc_close() is disabled');
+        $psql = (string) getenv('SALDI_CHAR_PSQL');
+        if ($psql !== '') {
+            if (!is_file($psql) || !is_executable($psql)) $this->fail("SALDI_CHAR_PSQL ($psql) is not an executable file");
+        } else {
+            // as execvp() searches: an empty entry is the current folder, and an unset PATH is /bin:/usr/bin
+            $path = getenv('PATH');
+            foreach (explode(PATH_SEPARATOR, $path === false ? '/bin:/usr/bin' : $path) as $dir) {
+                if ($dir === '') $dir = '.';
+                if (is_file("$dir/psql") && is_executable("$dir/psql")) {
+                    $psql = "$dir/psql";
+                    break;
+                }
+            }
+            if ($psql === '') $this->markTestSkipped('psql is not on PATH and SALDI_CHAR_PSQL is not set');
+        }
+        if ($psql[0] !== '/') $psql = getcwd() . '/' . $psql;
+        $version = restore_psql_run($psql, array('--version'));
+        if (strpos($version, 'psql') === false) $this->fail("$psql --version did not answer as psql: " . trim($version));
+        return $psql;
+    }
+
+    /**
+     * Gives psql the test server's password (PGPASSWORD = SALDI_CHAR_PGPASS, when set) for the real-psql tests.
+     *
+     * @return string|false the PGPASSWORD before, for the caller to put back
+     */
+    private function psqlPasswordSet()
+    {
+        $before = getenv('PGPASSWORD');
+        $password = $this->pgPassword();
+        if ($password !== '') putenv('PGPASSWORD=' . $password);
+        return $before;
+    }
+
+    /**
+     * The test server's password (SALDI_CHAR_PGPASS), read the same way for pg_connect() and for psql: any non-empty
+     * value, also «0».
+     */
+    private function pgPassword(): string
+    {
+        $password = getenv('SALDI_CHAR_PGPASS');
+        return $password === false ? '' : $password;
+    }
+
+    /**
      * PostgreSQL itself reads the original under standard_conforming_strings on and the rewritten work-file SQL as the same
      * bytes: under on always, and under off as well where every string with a backslash was rewritten (a plain string that
-     * is not rewritten keeps its plain form, which off reads differently with or without this check). Needs SALDI_CHAR_PGHOST (and SALDI_CHAR_PGUSER, SALDI_CHAR_PGPASS, SALDI_CHAR_PGPORT as
-     * needed), as the characterization suite does; skipped without it.
+     * is not rewritten keeps its plain form, which off reads differently with or without this check). Needs the test PostgreSQL
+     * server (pgConnectOrSkip(): the characterization suite's settings and defaults, so it runs in CI).
      */
     public function testRewrittenValuesAreTheSameInPostgres(): void
     {
-        if (!function_exists('pg_connect') || getenv('SALDI_CHAR_PGHOST') === false) {
-            $this->markTestSkipped('SALDI_CHAR_PGHOST is not set');
-        }
-        $parts = array('host=' . getenv('SALDI_CHAR_PGHOST'), 'dbname=postgres', 'user=' . (getenv('SALDI_CHAR_PGUSER') ?: 'postgres'));
-        if (getenv('SALDI_CHAR_PGPORT')) $parts[] = 'port=' . getenv('SALDI_CHAR_PGPORT');
-        if (getenv('SALDI_CHAR_PGPASS')) $parts[] = 'password=' . getenv('SALDI_CHAR_PGPASS');
-        $db = pg_connect(implode(' ', $parts), PGSQL_CONNECT_FORCE_NEW);
-        if (!$db) $this->fail('SALDI_CHAR_PGHOST is set, but the PostgreSQL connection failed');
+        $db = $this->pgConnectOrSkip();
         $value = function (string $sql, string $std) use ($db): string {
             pg_query($db, "SET standard_conforming_strings = $std");
             return (string) pg_fetch_result(pg_query($db, 'SELECT encode(convert_to((' . rtrim($sql, ";\r\n") . ')::text, \'UTF8\'), \'hex\')'), 0, 0);
@@ -759,19 +852,12 @@ final class restoreDumpCheck extends TestCase
 
     /**
      * PostgreSQL runs the work file of a converted LATIN9 dump: whatever the padding of the encoding statement, the session's
-     * client_encoding is UTF8 and a LATIN9 æ (E6) arrives as UTF-8 c3a6. Needs SALDI_CHAR_PGHOST; skipped without it.
+     * client_encoding is UTF8 and a LATIN9 æ (E6) arrives as UTF-8 c3a6. Needs the test PostgreSQL server (pgConnectOrSkip()).
      */
     public function testConvertedEncodingStatementTakesEffectInPostgres(): void
     {
-        if (!function_exists('pg_connect') || getenv('SALDI_CHAR_PGHOST') === false) {
-            $this->markTestSkipped('SALDI_CHAR_PGHOST is not set');
-        }
-        $parts = array('host=' . getenv('SALDI_CHAR_PGHOST'), 'dbname=postgres', 'user=' . (getenv('SALDI_CHAR_PGUSER') ?: 'postgres'));
-        if (getenv('SALDI_CHAR_PGPORT')) $parts[] = 'port=' . getenv('SALDI_CHAR_PGPORT');
-        if (getenv('SALDI_CHAR_PGPASS')) $parts[] = 'password=' . getenv('SALDI_CHAR_PGPASS');
         foreach (array(0, 168, 170, 171, 5000) as $pad) {
-            $db = pg_connect(implode(' ', $parts), PGSQL_CONNECT_FORCE_NEW);
-            if (!$db) $this->fail('SALDI_CHAR_PGHOST is set, but the PostgreSQL connection failed');
+            $db = $this->pgConnectOrSkip();
             $state = restore_dump_check_start(false, 'UTF8');
             $work = '';
             foreach (array("SET client_encoding = 'LATIN9';" . str_repeat(' ', $pad) . "\n", "SELECT current_setting('client_encoding'), encode(convert_to('\xe6', 'UTF8'), 'hex');\n") as $line) {
@@ -1457,7 +1543,7 @@ final class restoreDumpCheck extends TestCase
     }
 
     /**
-     * Real psql and PostgreSQL (when SALDI_CHAR_PSQL names a psql and SALDI_CHAR_PGHOST the test server): restore_psql_import()
+     * Real psql and PostgreSQL (psqlOrSkip(), pgConnectOrSkip(): runs in CI as the characterization suite does): restore_psql_import()
      * on a work file that starts with restore_psql_calibration_sql(), as admin/restore.php writes it, then each case and a
      * statement that works. With SALDI_CHAR_PG_LC_MESSAGES (e.g. da_DK.utf8 with a Danish catalog) the server writes in that
      * language. A division by zero, and an EXCEPTION raised with a warning-class SQLSTATE, are errors (count 1, the error
@@ -1465,11 +1551,10 @@ final class restoreDumpCheck extends TestCase
      */
     public function testRealPsqlErrorsAreFoundInTheServersLanguage(): void
     {
-        $psql = getenv('SALDI_CHAR_PSQL');
-        if ($psql === false || getenv('SALDI_CHAR_PGHOST') === false || !restore_psql_import_available()) {
-            $this->markTestSkipped('SALDI_CHAR_PSQL or SALDI_CHAR_PGHOST is not set');
-        }
-        $conn = 'host=' . getenv('SALDI_CHAR_PGHOST') . ' dbname=postgres user=' . (getenv('SALDI_CHAR_PGUSER') ?: 'postgres') . (getenv('SALDI_CHAR_PGPORT') ? ' port=' . getenv('SALDI_CHAR_PGPORT') : '');
+        $psql = $this->psqlOrSkip();
+        pg_close($this->pgConnectOrSkip());
+        $conn = implode(' ', $this->pgParts()) . ' dbname=postgres';
+        $password = $this->psqlPasswordSet();
         $lc = getenv('SALDI_CHAR_PG_LC_MESSAGES');
         $options = getenv('PGOPTIONS');
         if ($lc !== false && $lc !== '') putenv('PGOPTIONS=' . trim(($options === false ? '' : $options) . ' -c lc_messages=' . $lc));
@@ -1497,6 +1582,8 @@ final class restoreDumpCheck extends TestCase
         }
         rmdir($dir);
         if ($lc !== false && $lc !== '') putenv($options === false ? 'PGOPTIONS' : 'PGOPTIONS=' . $options);
+        putenv($password === false ? 'PGPASSWORD' : 'PGPASSWORD=' . $password);
+        $this->assertSame($password, getenv('PGPASSWORD')); // put back as it was
         foreach ($cases as $k => $case) {
             list($code, $out, $res, $raw) = $runs[$k];
             $this->assertSame(0, $code, "$k: $raw");
@@ -1529,7 +1616,7 @@ final class restoreDumpCheck extends TestCase
     }
 
     /**
-     * Real psql and PostgreSQL (SALDI_CHAR_PSQL, SALDI_CHAR_PGHOST; SALDI_CHAR_PG_LC_MESSAGES for a server in another
+     * Real psql and PostgreSQL (psqlOrSkip(), pgConnectOrSkip(): runs in CI; SALDI_CHAR_PG_LC_MESSAGES for a server in another
      * language): a UTF8 and a LATIN9 ledger (own databases, dropped again), with no PGCLIENTENCODING in the environment and
      * with an inherited PGCLIENTENCODING=UTF8, and a work file that starts with the calibration and then switches
      * client_encoding to UTF8, LATIN1, LATIN9, WIN1252 or SQL_ASCII before each severity case (severityCases()).
@@ -1539,19 +1626,15 @@ final class restoreDumpCheck extends TestCase
      */
     public function testRealPsqlSeverityIsReadAcrossClientEncodings(): void
     {
-        $psql = getenv('SALDI_CHAR_PSQL');
-        if ($psql === false || getenv('SALDI_CHAR_PGHOST') === false || !function_exists('pg_connect') || !restore_psql_import_available()) {
-            $this->markTestSkipped('SALDI_CHAR_PSQL or SALDI_CHAR_PGHOST is not set');
-        }
-        $parts = array('host=' . getenv('SALDI_CHAR_PGHOST'), 'user=' . (getenv('SALDI_CHAR_PGUSER') ?: 'postgres'));
-        if (getenv('SALDI_CHAR_PGPORT')) $parts[] = 'port=' . getenv('SALDI_CHAR_PGPORT');
-        $db = pg_connect(implode(' ', $parts) . ' dbname=postgres');
-        if (!$db) $this->fail('SALDI_CHAR_PGHOST is set, but the PostgreSQL connection failed');
+        $psql = $this->psqlOrSkip();
+        $db = $this->pgConnectOrSkip();
+        $parts = $this->pgParts();
         $suffix = bin2hex(random_bytes(4));
         $ledgers = array('UTF8' => "sst1053enc_u_$suffix", 'LATIN9' => "sst1053enc_l_$suffix");
         $lc = getenv('SALDI_CHAR_PG_LC_MESSAGES');
         $options = getenv('PGOPTIONS');
         $inherited = getenv('PGCLIENTENCODING');
+        $password = $this->psqlPasswordSet();
         $dir = sys_get_temp_dir() . '/sst1053enc' . $suffix;
         mkdir($dir, 0700);
         $runs = array();
@@ -1584,10 +1667,13 @@ final class restoreDumpCheck extends TestCase
         } finally {
             putenv($inherited === false ? 'PGCLIENTENCODING' : "PGCLIENTENCODING=$inherited");
             if ($lc !== false && $lc !== '') putenv($options === false ? 'PGOPTIONS' : 'PGOPTIONS=' . $options);
-            @rmdir($dir);
+            putenv($password === false ? 'PGPASSWORD' : 'PGPASSWORD=' . $password);
+            foreach (glob("$dir/*") ?: array() as $left) unlink($left); // a run that stopped half-way leaves its work and error file
+            rmdir($dir);
             foreach ($ledgers as $name) pg_query($db, "DROP DATABASE IF EXISTS $name");
             pg_close($db);
         }
+        $this->assertSame($password, getenv('PGPASSWORD')); // put back as it was
         $this->assertCount(2 * 2 * 5 * 8, $runs);
         $raws = '';
         foreach ($runs as $run) {
