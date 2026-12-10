@@ -16,12 +16,8 @@
     $db = public_tenant_db($db);
 
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
-    // Only a booking this visitor's session made through this page (createBooking in api.php recorded it there). The
-    // session is only read.
-    if (session_status() === PHP_SESSION_NONE && isset($_COOKIE[session_name()])) {
-        session_start(["read_and_close" => true]);
-    }
-    if (!rental_booking_noted($_SESSION ?? array(), ifset($data, "booking_id", 0), $db)) {
+    // Only a booking this visitor's session made through this page (createBooking in api.php recorded it there).
+    if (!rental_booking_noted(rental_booking_session_read(), ifset($data, "booking_id", 0), $db)) {
         http_response_code(403);
         echo json_encode(["sent" => false, "error" => "Unknown booking"]);
         exit;

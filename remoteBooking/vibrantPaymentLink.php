@@ -22,12 +22,9 @@ $customerData = json_decode(file_get_contents("php://input"), true);
 
 $db = public_tenant_db($customerData["db"] ?? '');
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
-// Only a booking this visitor's session made through this page (createBooking in api.php recorded it there). The session
-// is only read. The id is asked about as the request sent it, so a list, a float or text such as '41abc' is answered 403.
-if (session_status() === PHP_SESSION_NONE && isset($_COOKIE[session_name()])) {
-    session_start(["read_and_close" => true]);
-}
-if (!rental_booking_noted($_SESSION ?? array(), ifset($customerData, "id", 0), $db)) {
+// Only a booking this visitor's session made through this page (createBooking in api.php recorded it there). The id is
+// asked about as the request sent it, so a list, a float or text such as '41abc' is answered 403.
+if (!rental_booking_noted(rental_booking_session_read(), ifset($customerData, "id", 0), $db)) {
     http_response_code(403);
     echo json_encode(["error" => "Unknown booking"]);
     exit;

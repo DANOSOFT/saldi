@@ -6,8 +6,7 @@
     include(__DIR__ . "/../includes/connect.php");
     include(__DIR__ . "/../includes/std_func.php");
     include_once(__DIR__ . "/../includes/publicTenantDb.php");
-    include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
-    include_once(__DIR__ . "/shopLookup.php");
+    include_once(__DIR__ . "/shopLookup.php"); // mySaleBookingAccess(); it loads includes/stdFunc/rentalBookingCustomer.php
 
     $data = json_decode(file_get_contents('php://input'), true);
     $startDate = $data['start_date'];
@@ -17,14 +16,12 @@
     $bookingId = (int)($data['booking_id'] ?? 0);
 
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
-    // Only a booking this visitor's session made through Mit salg (createBooking in api.php recorded it there), and only
-    // while Mit salg has the booking's customer signed in at this regnskab. The session is only read.
-    if (session_status() === PHP_SESSION_NONE && isset($_COOKIE[session_name()])) {
-        session_start(["read_and_close" => true]);
-    }
-    if (!rental_booking_noted($_SESSION ?? array(), ifset($data, "booking_id", 0), rental_booking_mysale_notes($db))) {
+    // Only a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at
+    // this regnskab, as updateBooking in api.php asks (mySaleBookingAccess()).
+    $access = mySaleBookingAccess(rental_booking_session_read(), session_id(), ifset($data, "booking_id", 0), $db, 'rental_booking_cust_id');
+    if ($access !== 'ok') {
         http_response_code(403);
-        echo json_encode(["sent" => false, "error" => "Unknown booking"]);
+        echo json_encode(["sent" => false, "error" => $access === 'unknown' ? "Unknown booking" : "Not signed in"]);
         exit;
     }
 
@@ -33,14 +30,8 @@
 
     $query = db_select("SELECT * FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
     $periodRow = db_fetch_array($query);
-    // The confirmation goes to the booking's customer. A booking that is gone has no customer to ask about: then the
-    // customer the session is signed in as, and nothing is sent.
+    // The confirmation goes to the booking's customer; a booking gone since the check above has none, and nothing is sent.
     $custId = $periodRow ? (int)$periodRow['cust_id'] : 0;
-    if (!mySaleSignedInAs($_SESSION ?? array(), session_id(), $custId ?: ifset($_SESSION, "mySaleAcId", 0), $db)) {
-        http_response_code(403);
-        echo json_encode(["sent" => false, "error" => "Not signed in"]);
-        exit;
-    }
     if ($custId <= 0) {
         echo json_encode(["sent" => false, "error" => "Unknown booking"]);
         exit;

@@ -17,29 +17,18 @@ require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
-include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
-include_once(__DIR__ . "/shopLookup.php");
+include_once(__DIR__ . "/shopLookup.php"); // mySaleBookingAccess(); it loads includes/stdFunc/rentalBookingCustomer.php
 $customerData = json_decode(file_get_contents("php://input"), true);
 
 $db = public_tenant_db($customerData["db"] ?? '');
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
-// Only a booking this visitor's session made through Mit salg (createBooking in api.php recorded it there), and only while
-// Mit salg has the booking's customer signed in at this regnskab, as updateBooking in api.php asks. The session is only
-// read. The id is asked about as the request sent it, so a list, a float or text such as '41abc' is answered 403.
-if (session_status() === PHP_SESSION_NONE && isset($_COOKIE[session_name()])) {
-    session_start(["read_and_close" => true]);
-}
-if (!rental_booking_noted($_SESSION ?? array(), ifset($customerData, "id", 0), rental_booking_mysale_notes($db))) {
+// Only a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at this
+// regnskab, as updateBooking in api.php asks (mySaleBookingAccess()). The id is asked about as the request sent it, so a
+// list, a float or text such as '41abc' is answered 403.
+$access = mySaleBookingAccess(rental_booking_session_read(), session_id(), ifset($customerData, "id", 0), $db, 'rental_booking_cust_id');
+if ($access !== 'ok') {
     http_response_code(403);
-    echo json_encode(["error" => "Unknown booking"]);
-    exit;
-}
-$bookingRow = db_fetch_array(db_select("SELECT cust_id FROM rentalperiod WHERE id = " . (int)$customerData["id"], __FILE__ . " linje " . __LINE__));
-// A booking that is gone has no customer to ask about: then the customer the session is signed in as.
-$bookingCustomer = $bookingRow ? $bookingRow["cust_id"] : ifset($_SESSION, "mySaleAcId", 0);
-if (!mySaleSignedInAs($_SESSION ?? array(), session_id(), $bookingCustomer, $db)) {
-    http_response_code(403);
-    echo json_encode(["error" => "Not signed in"]);
+    echo json_encode(["error" => $access === 'unknown' ? "Unknown booking" : "Not signed in"]);
     exit;
 }
 if (!rental_payment_ready($db)) {
