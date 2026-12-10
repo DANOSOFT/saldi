@@ -211,6 +211,11 @@
 // 20261201 CL/MMR SST-1008 batchSalgCostAccountsError(): a malformed stock or purchase account (e.g. «1100.5») stops the invoice like a missing one (Codex).
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
 // 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
+// 20261204 CL/MMR SST-1093 opret_ordrelinje(): a pure text line (no item id, no item number) is written again.
+//                 A leftover debug line (fwrite() to an undefined $log with the undefined constant __linr__) stopped it before the INSERT.
+//                 Braces on the item-id branch of the same if/elseif chain.
+//                 The text line casts the order id and position to integers, and a failed INSERT answers with the error text instead of '0' (with $webservice set).
+//                 The branch is chosen on the cast values, so a position that is 0 as a number (such as '0.0') gets the missing-input answer and no row.
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
@@ -4212,9 +4217,9 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 	}
 
 	$qtxt = NULL;
-	if (isset($vare_id) && $vare_id)
+	if (isset($vare_id) && $vare_id) {
 		$qtxt = "select * from varer where id='$vare_id'";
-	elseif ($varenr) {
+	} elseif ($varenr) {
 		$qtxt = "select * from varer where varenr = '$varenr' ";
 		$qtxt.= "or varenr_alias = '$varenr'";
 		if (!db_fetch_array(db_select("$qtxt", __FILE__ . " linje " . __LINE__))) {
@@ -4226,15 +4231,20 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		if (strlen($varenr) == 12 && is_numeric($varenr)) {
 			$qtxt .= " or stregkode='0$varenr'";
 		}
-	} elseif ($id && $beskrivelse && $posnr) {
+	} elseif ((int)$id && $beskrivelse && (int)$posnr) {
+		$id = (int)$id;
+		$posnr = (int)$posnr;
 		$qtxt = "insert into ordrelinjer ";
 		$qtxt.= "(ordre_id,vare_id,varenr,enhed,beskrivelse,antal,rabat,rabatart,procent,m_rabat,pris,kostpris,momsfri,momssats,";
 		$qtxt.= "posnr,projekt,folgevare,rabatgruppe,bogf_konto,kred_linje_id,kdo,serienr,variant_id,leveres,samlevare,omvbet,";
 		$qtxt.= "saet,fast_db,tilfravalg,lager) values ";
 		$qtxt.= "('$id','0','','','$beskrivelse','0','0','','100','0','0','0','','0','$posnr','0','0','0','0','0','','','0','0',";
 		$qtxt.= "'','$omvbet','$saet','$fast_db','',$lager)";
-		fwrite($log, __linr__ . " $qtxt\n");
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		$svar = db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		// With $webservice set db_modify() answers a failed write with '1' . chr(9) . <alert text> instead of stopping
+		if (substr((string)$svar, 0, 2) === '1' . chr(9)) {
+			return (substr((string)$svar, 2));
+		}
 		$qtxt = NULL;
 	} else {
 		return ("Manglende varenr eller beskrivelse");
