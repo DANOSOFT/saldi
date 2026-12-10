@@ -28,6 +28,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR Codex round 31: a project with a quote cannot be posted; an unreadable base currency makes the posting check fail.
  * 20261204 CL/MMR Codex round 32: a project with a backslash is posted as it is.
  * 20261204 CL/MMR Codex round 46: an order dated in a closed VAT period gets period_error and no momsupdat(); open, no table, no date or an unreadable period.
+ * 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): the header check applies a line's invoice percentage (procent), also 0; an unset one counts in full.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -331,7 +332,28 @@ final class bookingPaymentAmount extends TestCase
             'kroner discount per unit' => [self::lines(125, 10, 'amount', 25), '115', '28.75', 'OK'],
             'line VAT 0 under a VAT header' => [self::lines(125, 0, '', 0), '125', '31.25', 'Error in amount (125+31.25) vs. item amount (125+0)'],
             'header net off by more than 0.01' => [self::lines(125, 0, '', 25), '125.02', '31.25', 'Error in amount (125.02+31.25) vs. item amount (125+31.25)'],
+            'a VAT-free line invoiced at 50 percent' => [self::withPercent(self::lines(200, 0, '', 0), '50'), '100', '0', 'OK'],
+            'a line invoiced at 50 percent with VAT' => [self::withPercent(self::lines(200, 0, '', 25), '50'), '100', '25', 'OK'],
+            'a line invoiced at 0 percent' => [self::withPercent(self::lines(200, 0, '', 25), '0'), '0', '0', 'OK'],
+            'an unset percentage counts in full' => [self::withPercent(self::lines(200, 0, '', 25), null), '200', '50', 'OK'],
+            'an empty percentage counts in full' => [self::withPercent(self::lines(200, 0, '', 25), ''), '200', '50', 'OK'],
+            'the full price against a 50 percent line' => [self::withPercent(self::lines(200, 0, '', 0), '50'), '200', '0', 'Error in amount (200+0) vs. item amount (100+0)'],
         ];
+    }
+
+    /**
+     * The same lines with another invoice percentage (ordrelinjer.procent).
+     *
+     * @param list<array<string, mixed>> $lines
+     * @param string|null $percent
+     * @return list<array<string, mixed>>
+     */
+    private static function withPercent(array $lines, ?string $percent): array
+    {
+        return array_map(static function (array $line) use ($percent): array {
+            $line['procent'] = $percent;
+            return $line;
+        }, $lines);
     }
 
     /** @param list<array<string, mixed>> $lines */
@@ -355,7 +377,7 @@ final class bookingPaymentAmount extends TestCase
         $sql = $GLOBALS['__sql'];
         $firstLock = array_search('SELECT id FROM ordrer WHERE id = 7 FOR UPDATE', $sql, true);
         $linesLock = array_search('SELECT id FROM ordrelinjer WHERE ordre_id = 7 FOR UPDATE', $sql, true);
-        $check = array_search('SELECT antal, pris, rabat, rabatart, momssats FROM ordrelinjer WHERE ordre_id = 7 AND vare_id > 0', $sql, true);
+        $check = array_search('SELECT antal, pris, rabat, rabatart, procent, momssats FROM ordrelinjer WHERE ordre_id = 7 AND vare_id > 0', $sql, true);
         $this->assertSame([1, 2], [$firstLock, $linesLock], 'the locks come right after begin');
         $this->assertGreaterThan($linesLock, $check, 'the header-vs-lines check reads the locked order');
     }

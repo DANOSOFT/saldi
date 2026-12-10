@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-04 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -78,6 +78,7 @@
 // 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() decodes Vibrant's answer as an array and reads its status through ifset().
 // 20261204 CL/MMR SST-913 Codex round 46: booking_closed_period_error(); booking_invoice_preview() answers period_error when the order date is in a closed VAT period, so no link is made for an order bogfor() would refuse.
 // 20261204 CL/MMR SST-913 Codex round 47: the period query escapes the date with db_escape_string(); the preview's documentation names the period check.
+// 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): booking_header_matches_lines() applies a line's invoice percentage (procent) as momsupdat() does, also an explicit 0.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -436,7 +437,7 @@ if (!function_exists('booking_header_matches_lines')) {
 /**
  * The check fakturer_ordre() (both booking pages' api.php) makes before invoicing: the order header's sum and VAT must match
  * its item lines (vare_id > 0), each line at its own price, discount ('amount' is kroner per unit, any other a percentage,
- * as levering() and bogfor() post it) and VAT rate, to within 0.01. The payment link page runs it too (through
+ * as levering() and bogfor() post it), invoice percentage (procent, as momsupdat() applies it) and VAT rate, to within 0.01. The payment link page runs it too (through
  * booking_invoice_preview()), on the order as stored, so an order invoicing would refuse is never paid.
  *
  * @param int $orderId  ordrer.id of the booking.
@@ -455,7 +456,7 @@ function booking_header_matches_lines($orderId) {
 	$orderSum = ifset($header, 'sum', 0);
 	$orderVat = ifset($header, 'moms', 0);
 	$itemSum = $itemVat = 0;
-	$q = booking_query_quiet("SELECT antal, pris, rabat, rabatart, momssats FROM ordrelinjer WHERE ordre_id = $orderId AND vare_id > 0");
+	$q = booking_query_quiet("SELECT antal, pris, rabat, rabatart, procent, momssats FROM ordrelinjer WHERE ordre_id = $orderId AND vare_id > 0");
 	if (!$q) {
 		return "Error reading order $orderId: its lines could not be read";
 	}
@@ -467,6 +468,11 @@ function booking_header_matches_lines($orderId) {
 			$lineSum = $quantity * ($price - $discount);
 		} else {
 			$lineSum = $quantity * ($price - $price * $discount / 100);
+		}
+		// momsupdat() takes the invoice percentage when the line has one, also 0; an unset one (NULL or '') counts in full
+		$percent = ifset($r, 'procent');
+		if ($percent !== null && (string)$percent !== '') {
+			$lineSum *= (float)$percent / 100;
 		}
 		$lineVat = $lineSum * (float)ifset($r, 'momssats', 0) / 100;
 		$itemSum += afrund($lineSum, 3);

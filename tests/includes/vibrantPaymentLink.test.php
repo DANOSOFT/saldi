@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Codex round 34: the column limits: a 100-byte id and a 500-byte link are bound, one byte more gives no link.
  * 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() answers the status string, or null for anything else, without output.
  * 20261204 CL/MMR SST-913 Codex round 45: both payment-link pages read the posted fields only through ifset() or ??.
+ * 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): a direct read followed by ?? is allowed, as the test says; the booking id must pass the whole-number check.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -231,7 +232,10 @@ PHP);
         foreach (['mysale', 'remoteBooking'] as $page) {
             $source = (string)file_get_contents(__DIR__ . "/../../$page/vibrantPaymentLink.php");
             $this->assertStringContainsString('json_decode(file_get_contents("php://input"), true)', $source, $page);
-            $this->assertSame(0, preg_match('/\$customerData\s*\[/', $source), "$page reads a posted field directly");
+            // a direct read is allowed only with ?? right after it
+            $this->assertSame(0, preg_match('/\$customerData\s*\[[^\]]*\](?!\s*\?\?)/', $source), "$page reads a posted field directly");
+            // a list or a float would cast to another booking's id: only a whole number or digits pass
+            $this->assertStringContainsString('(is_int($requestedId) || (is_string($requestedId) && ctype_digit($requestedId))) ? (int)$requestedId : 0', $source, $page);
         }
     }
 }
