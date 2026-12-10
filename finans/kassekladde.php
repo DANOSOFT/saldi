@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -261,11 +261,6 @@
 // 20261130 LOE SST-906 (review) The "<bilag>+N" lines this save inserted take the number the row they belong to moves onto, and a refused row takes them with it instead of leaving them behind as a voucher of their own.
 //              The ids of those lines are handed to the allocators, so a save that has already inserted them reads the journal's and the year's series where they really stand.
 // 20261130 CL/MMR SST-1039 The text link «Genveje til Kassekladden» stays next to the «?» icon (Morten).
-// 20261203 CL/MMR SD-706 The header row has a CSV link next to the printer, on open and posted journals alike.
-//                 It downloads every saved line of the journal (kassekladde_includes/journalCsv.php).
-// 20261204 LOE SST-906 (review) A "<bilag>+N" row the save skips leaves its lines in the series of the year the row is dated in instead of the year the page proposed for it.
-// 20261204 LOE SST-906 (review) The number those lines take is reserved for the rest of the save, so a line without a number cannot be given it too.
-// 20261204 LOE SST-906 (review) A skipped row whose companion lines were removed for an exhausted year tells the operator the same way (7636), instead of deleting them without a word.
 // 20261130 CL/LH Printouts name the journal again: the JOB-055 print header (Kassekladde N - date - note), lost in #468, is back.
 //                An open journal prints its balance status as a plain line under the lines (left out while changes are unsaved).
 //                The print icon of a posted journal opens the print view with every line (udskriv=1), not the grid page on screen.
@@ -273,10 +268,16 @@
 //                Print targets classes, not the third column: Bilagstekst prints as wrapping text (kkPrintText()).
 //                The clip, position handle and line buttons are hidden in print instead of forced visible.
 //                The print view leaves the journal lock of the tab it was opened from alone (no tjek, no token refresh, no unload beacon).
+// 20261203 CL/MMR SD-706 The header row has a CSV link next to the printer, on open and posted journals alike.
+//                 It downloads every saved line of the journal (kassekladde_includes/journalCsv.php).
+// 20261204 LOE SST-906 (review) A "<bilag>+N" row the save skips leaves its lines in the series of the year the row is dated in instead of the year the page proposed for it.
+// 20261204 LOE SST-906 (review) The number those lines take is reserved for the rest of the save, so a line without a number cannot be given it too.
+// 20261204 LOE SST-906 (review) A skipped row whose companion lines were removed for an exhausted year tells the operator the same way (7636), instead of deleting them without a word.
 // 20261207 CL/LH Deleting the last journal line of a moved invoice that may have had stock lines (hent_order_may_have_lost_stock_lines()) leaves it at status 4 and says what to do instead.
 //                The move deleted those lines from the order, so fetching it again would post it without its stock value and cost of sales.
 //                The message tells the user to enter its postings; a credit note and a new invoice would cancel revenue that was never posted (Codex on PR #1199).
 // 20261207 CL/MMR SST-1022 accountAutocomplete.js?v= bumped: picking an account in the lookup skips Moms and moves to the field Tab would reach.
+// 20261210 CL/LH The print view does not save a sort (kksort/kkdir) its URL carries, and prints a note "0" in its header (Codex on the PR #1243 merge).
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -1064,7 +1065,7 @@ if ($_GET) {
 	$kk_sort_click = kk_sort_click($kksort, $kkdir_get);
 	if ($kk_sort_click !== null) {
 		$kkdir = $kk_sort_click['dir'];
-		db_modify("update grupper set box1='" . db_escape_string($kk_sort_click['sort']) . "', box4='" . db_escape_string($kk_sort_click['dir']) . "' where ART='KASKL' and kode='1' and kodenr='$bruger_id'", __FILE__ . " linje " . __LINE__);
+		if (!$udskriv) db_modify("update grupper set box1='" . db_escape_string($kk_sort_click['sort']) . "', box4='" . db_escape_string($kk_sort_click['dir']) . "' where ART='KASKL' and kode='1' and kodenr='$bruger_id'", __FILE__ . " linje " . __LINE__);
 	}
 
 	if ($kladde_id && ($id[$x] || $lobenr[$x] || $x)) {
@@ -2164,7 +2165,7 @@ if (!$simuler) {
 	if ($kladde_id) {
 		$printHead = "<b>" . htmlspecialchars(findtekst('601|Kassekladde', $sprog_id), ENT_QUOTES, $charset, false) . " " . (int)$kladde_id . "</b>";
 		if ($kladdedate) $printHead .= " &ndash; " . htmlspecialchars(implode('-', array_reverse(explode('-', $kladdedate))), ENT_QUOTES, $charset);
-		if ($kladdenote) $printHead .= " &ndash; $kladdenote"; # already htmlentities() above
+		if ($kladdenote !== '') $printHead .= " &ndash; $kladdenote"; # already htmlentities() above
 		if ($bogfort == 'S') $printHead .= " (" . htmlspecialchars(findtekst('1085|Simuleret', $sprog_id), ENT_QUOTES, $charset, false) . ")";
 		print "<div class='kassekladde-print-header' style='display:none; font-size:12pt; margin-bottom:6px;'>$printHead</div>";
 	}

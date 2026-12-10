@@ -4,6 +4,7 @@
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261130 CL/LH Pin what a printed cash journal contains (customer report "Udskrift af kassekladder").
 // 20261210 CL/LH Uses master's run_kassekladde_page.php (query string, HTML file) instead of its own copy of the runner.
+//                A sort click in the print view's URL is not saved.
 //
 // CHARACTERIZATION suite for the print output of finans/kassekladde.php, rendered by a child process the way a
 // browser GET renders it:
@@ -296,5 +297,14 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
         $this->assertStringNotContainsString('scrollpos-datatable', $scripts, 'the print view neither saves nor resets the screen\'s scroll position');
 
         $this->assertSame(12, self::gridRows($this->page($kladdeId)), 'the screen is not filtered by a search sent to the print view');
+    }
+
+    public function testAPrintRequestWithASortClickStoresNoSort(): void
+    {
+        $kladdeId = self::journal(3, 'V', 'Rotary print sort');
+        $this->page($kladdeId); // the user's journal settings row exists
+        $before = self::rows("SELECT id, box1, box4 FROM grupper WHERE art = 'KASKL' ORDER BY id");
+        $this->page($kladdeId, 'udskriv=1&kksort=amount&kkdir=desc');
+        $this->assertSame($before, self::rows("SELECT id, box1, box4 FROM grupper WHERE art = 'KASKL' ORDER BY id"), 'a sort in the print URL is not saved for the journal on screen');
     }
 }
