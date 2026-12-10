@@ -8,12 +8,15 @@
 // 20261109 CL/MMR SST-984 The e-invoice counter is updated here instead of by an HTTP call to debitor/increaseInvoiceNumber.php, which is removed.
 //                 That file needed no login and put ?db= unescaped into SQL against the master database.
 //                 A failed counter update is logged and reported by mail but does not stop the webhook, so an incoming invoice is still stored and mailed.
+// 20261110 CDX/ASR Update the resolved tenant invoice counter internally.
+// 20261124 CL/ASR Comments state the current rule; no code change.
 // 20261130 CL/MMR SST-984 The counter also catches an error that db_modify() throws (for example when the master connection cannot be opened).
 //                 It is logged and reported by the same rate-limited mail, and the webhook goes on to store and mail the invoice.
+// 20261204 CL/LH Merge of master into #1199: the counter is master's increaseEinvoiceCount() (SST-984); the include of includes/easyUblInvoiceCounter.php, no longer called here, is removed.
 //
     // This file is used to receive webhooks from EasyUBL
 
-    include(__DIR__ . "/../includes/connect.php");
+    include(__DIR__ . '/../includes/connect.php');
     include_once(__DIR__ . "/../includes/std_func.php");
     include_once(__DIR__ . "/../includes/stdFunc/einvoiceEvents.php");
     // Mail function
