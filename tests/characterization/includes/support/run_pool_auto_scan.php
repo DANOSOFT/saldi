@@ -20,6 +20,7 @@
 //
 // History:
 // 20261130 CL/LH Created for PoolAutoScanTest.
+// 20261210 LH Includes anchored on __DIR__ (include-paths guardrail).
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_pool_auto_scan.php <mode> <session id> <json options>\n");
@@ -91,14 +92,14 @@ switch ($ptMode) {
         $_SERVER['REQUEST_METHOD'] = 'POST';
         $_POST = $ptOptions['post'] ?? [];
         chdir("$ptRepo/includes");
-        include 'poolFolderSync.php';
+        include __DIR__ . '/../../../../includes/poolFolderSync.php';
         break;
     case 'fetch':
         $_SERVER['REQUEST_URI'] = '/saldi/finans/kassekladde_includes/fetchbilagsmatch.php';
         $_SERVER['PHP_SELF'] = '/saldi/finans/kassekladde_includes/fetchbilagsmatch.php';
         $_GET = ['kladde_id' => (string)$ptOptions['kladde_id'], 'dateRange' => '3', 'amountTolerance' => '1', 'includePosted' => '0'];
         chdir("$ptRepo/finans/kassekladde_includes");
-        include 'fetchbilagsmatch.php';
+        include __DIR__ . '/../../../../finans/kassekladde_includes/fetchbilagsmatch.php';
         break;
     case 'extract':
         $_SERVER['REQUEST_URI'] = '/saldi/includes/docsIncludes/extractInvoiceHandler.php';
@@ -106,7 +107,7 @@ switch ($ptMode) {
         $_SERVER['REQUEST_METHOD'] = 'POST';
         $_POST = ['action' => 'extract', 'poolFile' => $ptOptions['file'], 'docFolder' => '../bilag'] + ($ptOptions['post'] ?? []);
         chdir("$ptRepo/includes/docsIncludes");
-        include 'extractInvoiceHandler.php';
+        include __DIR__ . '/../../../../includes/docsIncludes/extractInvoiceHandler.php';
         break;
     case 'move':
     case 'upload':
@@ -119,12 +120,12 @@ switch ($ptMode) {
         // As documents.php starts: online.php finds the session's company by $s_id
         @session_start();
         $s_id = session_id();
-        include 'connect.php';
-        include 'online.php';
-        include_once 'std_func.php';
+        include __DIR__ . '/../../../../includes/connect.php';
+        include __DIR__ . '/../../../../includes/online.php';
+        include_once __DIR__ . '/../../../../includes/std_func.php';
         if ($ptMode === 'upload') {
-            require_once 'docsIncludes/poolUpload.php';
-            include_once 'docsIncludes/invoiceExtractionApi.php';
+            require_once __DIR__ . '/../../../../includes/docsIncludes/poolUpload.php';
+            include_once __DIR__ . '/../../../../includes/docsIncludes/invoiceExtractionApi.php';
             $result = poolUploadIngest($ptOptions['source'], $ptOptions['name'], $ptOptions['pool'], false);
             ob_clean(); // the page styles online.php prints are not the answer
             print json_encode($result);
@@ -140,7 +141,7 @@ switch ($ptMode) {
         $poolFile = '';
         $docFolder = '../bilag';
         $params = "kladde_id=$kladde_id&source=kassekladde&sourceId=$sourceId";
-        include 'docsIncludes/moveDoc.php';
+        include __DIR__ . '/../../../../includes/docsIncludes/moveDoc.php';
         break;
     case 'cron':
         $argv = ['poolAutoScan.php', '--db=' . $ptOptions['db']];
