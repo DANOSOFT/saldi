@@ -15,6 +15,7 @@
 //                 The calendar checks each start day for the period the page books (days for the unit «dag», weeks otherwise), not always weeks of 7 days.
 //                 calendarView is indented consistently (whitespace only).
 //                 The days are read in the time zone api.php sends with getAllDates (X-Booking-Timezone), and a start day without a free unit is refused with a message instead of an error.
+//                 The start day's free unit is looked up before createCust; when createCust gives no customer, or a field is empty, the page says so and the button can be used again.
 
 // SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
 const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
@@ -402,31 +403,10 @@ const calendarView = async (main, product, weeks, price, db) => {
             const city = document.querySelector('input[name=city]').value
 
             if(name === "" || email === "" || tlf === "" || addr === "" || zip === "" || city === ""){
+                button.disabled = false // SST-998: the customer fills in the field and sends again
                 alert("Udfyld venligst alle felter")
                 return
             }
-
-            let data = {
-                "name": name,
-                "email": email,
-                "tlf": tlf,
-                "addr": addr,
-                "zip": zip,
-                "city": city
-            }
-
-            const res = await fetch(`api.php?createCust&id=${encodeURIComponent(db)}`,{
-                method: "POST",
-                credentials: "same-origin", // the customer's handle is kept in this session
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(data)
-            }).then(response => {
-                return response.json()
-            })
-
-            const custId = res.id
 
             let offset = startDate.getTimezoneOffset()
             let localDate = new Date(startDate.getTime() - offset * 60 * 1000)
@@ -449,13 +429,42 @@ const calendarView = async (main, product, weeks, price, db) => {
             // get id from availableDatesById based on startDate
             const shuffledArray = shuffleArray(availableDatesById)
             const available = shuffledArray.find(([id, date]) => date === startDate)
-            // SST-998: no free unit from that day (the day is shown as unavailable): book nothing, say so, and let the customer pick again
+            // SST-998: no free unit from that day (the day is shown as unavailable): book nothing, say so, and let the customer pick again.
+            // Checked before createCust, so a day without a free unit does not depend on the customer service.
             if (!available) {
                 button.disabled = false
                 alert("Der er ingen ledig stand i den valgte periode. Vælg en anden dato.")
                 return
             }
             const id = available[0]
+
+            let data = {
+                "name": name,
+                "email": email,
+                "tlf": tlf,
+                "addr": addr,
+                "zip": zip,
+                "city": city
+            }
+
+            const res = await fetch(`api.php?createCust&id=${encodeURIComponent(db)}`,{
+                method: "POST",
+                credentials: "same-origin", // the customer's handle is kept in this session
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(data)
+            }).then(response => {
+                return response.json()
+            }).catch(() => null) // no answer, or a page PHP printed instead of JSON
+            // SST-998: without the customer's handle there is no booking: say so and let the customer try again
+            if (!res || !res.id) {
+                button.disabled = false
+                alert("Bookingen kunne ikke oprettes. Prøv igen, eller kontakt udlejeren.")
+                return
+            }
+
+            const custId = res.id
             data = {
                 "product_id": product.id,
                 "start_date": startDate,
