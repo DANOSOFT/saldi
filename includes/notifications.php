@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/notifications.php --- ver 5.1.1 --- 2026.12.08 ---
+// ---- includes/notifications.php --- ver 5.1.1 --- 2026.12.10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,9 @@
 // 20261110 CDX/ASR Hide existing CRM notification payloads and digests after CRM access is removed.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261208 CL/LH The news item reads settings nyhed from the master database, where Saldi staff set it, not from the company's own settings (it never got there).
+// 20261210 CL/MMR The bank notice reads the Enable Banking connections (access expired or revoked) instead of the removed Aiia login, as in #1140 on master. The live port of #1140 (20 Nov) left this file out, and the release of 9 Dec (#1301) brought the Aiia check to live, so every user of a company with the bank feed on saw "forbindelsen er udløbet". It links to the bank feed.
+//                 Unlike #1140, removing the item also removes the user's read mark on it (notif_bank_clear()), so no orphan notification_read row is left.
+//                 notif_mark_read() no longer marks an item that is gone (a click in a tab opened before the item was removed); it marks, and notif_bank_clear() clears, under the notifications lock (notif_lock()).
 /**
  * @return array<string, string> type -> label text id
  */
@@ -352,8 +355,26 @@ function notif_source_batches(int $brugerId, string $rettigheder, int $sprogId):
 }
 
 /**
- * Bank integration: the connection state lives in the session (OAuth login expiry),
- * so this is per user and only meaningful where the integration is enabled.
+ * Removes the user's bank:expired item and the user's read mark on it (notification_read has no cascading key),
+ * as the news and fiscal-year items clear theirs.
+ */
+function notif_bank_clear(int $brugerId): void
+{
+	// Under the notifications lock, as notif_mark_read() marks under it: a click cannot add a mark between the two deletes.
+	if (!notif_lock()) {
+		return; // The next refresh tries again.
+	}
+	try {
+		db_modify("delete from notification_read where notification_id in (select id from notifications where source_key = 'bank:expired' and user_id = $brugerId)", __FILE__ . " linje " . __LINE__);
+		db_modify("delete from notifications where source_key = 'bank:expired' and user_id = $brugerId", __FILE__ . " linje " . __LINE__);
+	} finally {
+		notif_unlock();
+	}
+}
+
+/**
+ * Bank feed (Enable Banking): a notice while the bank access of a fetching account has expired or been revoked,
+ * the same rule as the status icon (ebNormalizeStatus()). Company-wide, so every user gets it.
  */
 function notif_source_bank(int $brugerId, int $sprogId): void
 {
@@ -363,32 +384,30 @@ function notif_source_bank(int $brugerId, int $sprogId): void
 	}
 	include_once($enabledFile);
 	if (!function_exists('bankIntegrationEnabled') || !bankIntegrationEnabled()) {
+		notif_bank_clear($brugerId);
 		return;
 	}
-	$oauth = (PHP_SAPI !== 'cli' && isset($_SESSION['OAuth'])) ? $_SESSION['OAuth'] : null;
-	if (empty($oauth)) {
-		// A fresh session (or the daily summary) has the connection only in storage, as bank_integration/includes/auth_check.php
-		// restores it: read it from there before calling it expired. oauthSessionLoad() reads the user in the global $bruger_id.
-		$oauth = null;
-		$crypt = __DIR__ . '/../bank_integration/includes/crypt.php';
-		$persist = __DIR__ . '/../bank_integration/includes/persist.php';
-		if ((int) $GLOBALS['bruger_id'] === $brugerId && file_exists($crypt) && file_exists($persist)) {
-			include_once($crypt);
-			include_once($persist);
-			$encrypted = oauthSessionLoad();
-			$json = $encrypted !== null ? oauthDecrypt($encrypted) : null;
-			$oauth = $json !== null ? json_decode($json, true) : null;
+	$expired = false;
+	try {
+		$connections = ebIndexById(ebListConnections());
+		foreach (ebListAccounts() as $account) {
+			if (!in_array((string) $account['state'], array('new', 'active', 'paused'), true) || empty($account['connection_id'])) {
+				continue;
+			}
+			$connection = $connections[(int) $account['connection_id']] ?? array();
+			if (ebNormalizeStatus(array('valid_until' => $connection['valid_until'] ?? null), $account, $connection)['expired']) {
+				$expired = true;
+				break;
+			}
 		}
-	}
-	$expired = ($oauth === null || $oauth === false);
-	if (!$expired && isset($oauth['login']['expires'])) {
-		$expired = (strtotime((string) $oauth['login']['expires']) <= time());
+	} catch (Throwable $e) {
+		return; // The bank state is not readable now; the notification stays as it is.
 	}
 	if (!$expired) {
-		db_modify("delete from notifications where source_key = 'bank:expired' and user_id = $brugerId", __FILE__ . " linje " . __LINE__);
+		notif_bank_clear($brugerId);
 		return;
 	}
-	notif_upsert('bank:expired', $brugerId, 'system', findtekst('5632|Bankintegration: forbindelsen er udløbet', $sprogId), findtekst('5633|Forny forbindelsen til banken, før nye posteringer kan hentes', $sprogId), '/finans/kladdeliste.php', date('Y-m-d', strtotime('+1 day')));
+	notif_upsert('bank:expired', $brugerId, 'system', findtekst('5632|Bankintegration: forbindelsen er udløbet', $sprogId), findtekst('5633|Forny forbindelsen til banken, før nye posteringer kan hentes', $sprogId), '/bank_integration/feed.php', date('Y-m-d', strtotime('+1 day')));
 }
 
 /**
@@ -440,12 +459,21 @@ function notif_mark_read(int $brugerId, ?int $notificationId): void
 			}
 		}
 	}
-	foreach ($ids as $id) {
-		$id = (int) $id;
-		$r = db_fetch_array(db_select("select 1 from notification_read where notification_id = $id and user_id = $brugerId", __FILE__ . " linje " . __LINE__));
-		if (!$r) {
-			db_modify("insert into notification_read (notification_id, user_id, read_at) values ($id, $brugerId, now())", __FILE__ . " linje " . __LINE__);
+	if (!$ids || !notif_lock()) {
+		return;
+	}
+	try {
+		foreach ($ids as $id) {
+			$id = (int) $id;
+			// An item removed meanwhile (another tab, the daily summary) is not marked: the mark would be left without its item.
+			// The lock keeps the look-up and the insert together against notif_bank_clear().
+			$r = db_fetch_array(db_select("select (select count(*) from notifications where id = $id) as found, (select count(*) from notification_read where notification_id = $id and user_id = $brugerId) as marked", __FILE__ . " linje " . __LINE__));
+			if ($r && (int) $r['found'] > 0 && (int) $r['marked'] === 0) {
+				db_modify("insert into notification_read (notification_id, user_id, read_at) values ($id, $brugerId, now())", __FILE__ . " linje " . __LINE__);
+			}
 		}
+	} finally {
+		notif_unlock();
 	}
 }
 
