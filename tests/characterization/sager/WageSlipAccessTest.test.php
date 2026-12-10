@@ -2,6 +2,7 @@
 // 20261110 CDX/NTR SST-980 Exercise malformed targets, stored authorization, lifecycle and safe controller writes.
 // 20261125 CDX/NTR Rejection copies piecework lines only for stored piecework slip types.
 // 20261210 CDX/NTR Cover saved hour types, case and task form values, and LATIN9 refusals.
+// 20261210 CDX/NTR Cover large case numbers and refuse destinations that resolve after locking the slip.
 
 declare(strict_types=1);
 
@@ -133,6 +134,32 @@ final class WageSlipAccessTest extends TestCase {
 		self::assertSame(403, http_response_code());
 		self::assertSame(array(), WageSlipHarness::$writes);
 		self::assertStringContainsString("sager where id='7' for update", WageSlipHarness::$queries[1]);
+	}
+
+	public function testCaseNumbersUseTheCaseFieldRange(): void {
+		$this->boot();
+		$post = array('sag_nr' => ' 2147483648 ');
+		loenRequest(array('id' => '52'), $post);
+		self::assertSame(2147483648, $post['sag_nr']);
+		$post = array('sag_nr' => ' ');
+		loenRequest(array('id' => '52'), $post);
+		self::assertSame(0, $post['sag_nr']);
+		$post = array('sag_nr' => '1000000000000000');
+		$this->expectException(InvalidArgumentException::class);
+		loenRequest(array('id' => '52'), $post);
+	}
+
+	public function testASaveRefusesADestinationThatAppearsAfterLockingTheSlip(): void {
+		$this->boot();
+		WageSlipHarness::$lateDestination = 9;
+		$form = $this->saveForm();
+		$form['sag_nr'] = '2147483648';
+		$this->request($form);
+		self::assertSame(409, http_response_code());
+		self::assertSame(array(), WageSlipHarness::$writes);
+		self::assertSame(array('begin', 'rollback'), WageSlipHarness::$transactions);
+		self::assertContains("select id from sager where sagsnr='2147483648'", WageSlipHarness::$queries);
+		self::assertNotContains("select id from sager where id='9' for update", WageSlipHarness::$queries);
 	}
 
 	/** @return array<string, mixed> A complete empty draft form, as submitted by Gem. */

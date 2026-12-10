@@ -56,6 +56,8 @@
 // 20261210 CDX/NTR Preserve selected hourly rates and render wage-slip refusals in the page encoding.
 //                  Submit zero when clearing the task selection.
 // 20261210 CDX/NTR Persist the recalculated total in the same transaction as the authorized transfer.
+// 20261210 CDX/NTR Verify the destination case lock and commit recalculated transfers before rendering.
+//                  Use the numeric date when PHP intl is unavailable.
 
 require_once(__DIR__ . '/loenAccess.php');
 
@@ -106,7 +108,7 @@ function ret_loen() {
 	$transferSaved = false;
 	$datoMangler = loenDatoMangler($_POST); # 20261104 SST-943
 	transaktion('begin');
-	$storedSlip = loenLockSlip($id, $request['action'] === 'view' ? 0 : (int)($_POST['sag_nr'] ?? 0));
+	$storedSlip = loenLockSlip($id, $request['action'] === 'view' ? 0 : ($_POST['sag_nr'] ?? 0), $lockedCases);
 	$owner = $storedSlip && db_escape_string((string)$storedSlip['oprettet_af']) === $brugernavn;
 	$allowed = $id
 		? ($storedSlip && ($request['action'] === 'view' || loenMayChange($storedSlip, $owner, $approver, $request['action'])))
@@ -381,7 +383,13 @@ function ret_loen() {
 		$korsel.="|$km_sats|$km_fra";
 		$qtxt = "select id,ref from SAGER where sagsnr='$sag_nr'";
 		if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-			$sag_id  = $r['id'];
+			$sag_id = (int)$r['id'];
+			if (!in_array($sag_id, $lockedCases, true)) {
+				transaktion('rollback');
+				http_response_code(409);
+				print htmlspecialchars(findtekst_utf8('salary.invalid_request|Ugyldig lønseddel eller handling', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+				return;
+			}
 			$sag_ref = db_escape_string((string)$r['ref']);
 		}	else {
 			$sag_id  = 0;
@@ -978,6 +986,136 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 	}
 
 	$antal_cat=$y;
+	$employeeCount = count($ansat_id);
+	$l_timer = 0;
+	for ($x = 0; $x <= $employeeCount; $x++) {
+		$fordel_timer[$x] = 0;
+		if (isset($loen_timer[$x])) {
+			$fordel_timer[$x] = $loen_fordeling[$x]
+				? (float)$loen_timer[$x] * (float)$loen_fordeling[$x] / 100
+				: (float)$loen_timer[$x];
+			$l_timer += $fordel_timer[$x];
+		}
+	}
+	$f_sum = 0;
+	$t_sum = $t_sum_total = $aa_sum_total = 0;
+	if ($loen_art!='aconto' && $loen_art!='regulering') $sum=0;
+	$aa = $employeeCount;
+	if ($aa<1) $aa++;
+	if ($loen_art=='akk_afr' || $readonly) {
+		$beskyttet="readonly='readonly'";
+		$aa--;
+	} elseif ($loen_art=='aconto' || $loen_art=='regulering') $aa=0;
+	for($x=0; $x<=$aa;$x++) { # Must be <=
+		$aa_belob[$x]=0;
+#					$loen_sum[$x]=0;
+		if ($loen_art!='akk_afr')        $loen_date[$x]      = $loendate;
+		if (!isset($ansat_id[$x]))       $ansat_id[$x]       = NULL;
+		if (!isset($medarb_nr[$x]))      $medarb_nr[$x]      = NULL;
+		if (!isset($medarb_navn[$x]))    $medarb_navn[$x]    = NULL;
+		if (!isset($loen_fordeling[$x])) $loen_fordeling[$x] = NULL;
+		if (!isset($loen_loen[$x]))      $loen_loen[$x]      = 0;
+		if (!isset($loen_timer[$x]))     $loen_timer[$x]     = 0;
+		$loen_50pct[$x] = if_isset($loen_50pct[$x],0);
+		if (!isset($loen_100pct[$x])) $loen_100pct[$x]=0;
+		if (!isset($loen_date[$x]))      $loen_date[$x]=NULL;
+		$l_skur1[$x]=NULL;
+		if (!isset($loen_skur1[$x]) || !$loen_skur1[$x]) $loen_skur1[$x]=0;
+		elseif ($loen_skur1[$x]>0) $l_skur1[$x]="checked='checked'";
+		$l_skur2[$x]=NULL;
+		if (!isset($loen_skur2[$x]) || !$loen_skur2[$x]) $loen_skur2[$x]=0;
+		elseif ($loen_skur2[$x]>0) $l_skur2[$x]="checked='checked'";
+#					$l_mentor[$x]=NULL;
+#					if (!isset($loen_mentor[$x])) $loen_mentor[$x]=0;
+#					elseif ($loen_mentor[$x]>0) $l_mentor[$x]="checked='checked'";
+		$loen_mentor[$x] = (float)if_isset($loen_mentor[$x],0);
+		$loen_km[$x]     = (float)if_isset($loen_km[$x],0);
+		if (!$afsluttet && $ansat_id[$x]) {
+			if ($loen_art=='sygdom') $loen_loen[$x]=$sygdom_sats;
+			elseif ($loen_art=='barn_syg') $loen_loen[$x]=$sygdom_sats;
+			elseif ($loen_art=='skole') $loen_loen[$x]=$skole_sats;
+			elseif ($loen_art=='plads') $loen_loen[$x]=$plads_sats;
+			elseif ($loen_art=='timer') {
+				if ( $loen_timeArt[$x] ) {
+					for ( $h=0; $h < count($hourTypes); $h++) {
+						if ( $loen_timeArt[$x] == $hourTypes[$h]) $loen_loen[$x]=$hourValue[$h];
+					}
+				} else $loen_loen[$x]=$medarb_loen[$x];#+$medarb_extraloen[$x];
+			} else $loen_loen[$x]=$medarb_extraloen[$x];
+		}
+		if (!is_numeric($loen_loen[$x]))   $loen_loen[$x]   = 0;
+		if (!is_numeric($loen_timer[$x]))  $loen_timer[$x]  = 0;
+		if (!is_numeric($loen_50pct[$x]))  $loen_50pct[$x]  = 0;
+		if (!is_numeric($loen_100pct[$x])) $loen_100pct[$x] = 0;
+		$loen_mentor[$x] = (float)$loen_mentor[$x];
+
+		if (!isset($skur1[$x])) $skur1[$x] = 0;
+		if (!isset($skur2[$x])) $skur2[$x] = 0;
+
+		$t_belob[$x] =
+		$loen_loen[$x]  * $loen_timer[$x] +
+		$overtid_50pct  * $loen_50pct[$x] +
+		$overtid_100pct * $loen_100pct[$x];
+		if ($loen_mentor[$x]) {
+			$t_belob[$x] += $mentorRate * $loen_mentor[$x];
+		}
+		if ($loen_timer[$x] && $l_timer) $aa_belob[$x]=$aa_sum/$l_timer*$fordel_timer[$x];
+		$loen_sum[$x]=
+		$t_belob[$x]+
+		$aa_belob[$x]+
+		$loen_skur1[$x]+
+		$loen_skur2[$x];
+		###
+		$t_sum_total += $t_belob[$x];
+		###
+		if ($loen_date[$x] && ($loen_km[$x] || $skur1[$x] || $skur2[$x])){ #20180117
+			$t_km = 0;
+			$tjek = 0;
+			$qtxt = "select * from loen where (art='akktimer' or art='akkord' or art='timer') ";
+			$qtxt.= "and loendate='$loen_date[$x]' and nummer < '$loen_nr' and afvist = '' order by id";
+			$q=db_select($qtxt,__FILE__ . " linje " . __LINE__); # finder hvormeget kørsel personen har haft samme dag. (incl aktuelle seddel).
+			while ($r=db_fetch_array($q)) {
+				$a=explode(chr(9),$r['ansatte']);
+				if (in_array($ansat_id[$x],$a)) {
+					$k=explode("|",$r['korsel']);
+					for ($i=0;$i<count($a);$i++) { #20150623
+						if ($a[$i]==$ansat_id[$x]) {
+							if ($k[0]) $t_km+=(float)$k[0];
+						}
+					}
+				}
+				$tjek=1;
+			} # 20150617 Flytte fra over '$fratræk' længere nede da km blev forkert
+			if ($t_km==$loen_km[$x]) {
+				if ($km_fra<=$loen_km[$x]) {
+					$fratraek[$x]=$km_fra;
+				}	else $fratraek[$x]=$loen_km[$x];
+			} elseif ($t_km-$loen_km[$x]<$km_fra) $fratraek[$x]=$km_fra-$t_km; # 20150928
+			if ($fratraek[$x]<0) $fratraek[$x]=0;
+		}
+		if (!isset($fratraek[$x])) $fratraek[$x] = 0;
+		(float)$km_sats;
+		if (!$km_sats) $km_sats = 0;
+		if ($loen_km[$x] >= $fratraek[$x]) $loen_sum[$x]+=($loen_km[$x]-$fratraek[$x])*$km_sats;
+		else $fratraek[$x]=$loen_km[$x]; # 20151009
+		if ($x<=count($ansat_id)) $sum+=$loen_sum[$x];
+		if ($x<=count($ansat_id)) $timersum += $loen_timer[$x]; # 20160819
+		$t_sum+=$fordel_timer[$x];
+		if (!isset($loen_loen[$x])   || !$loen_loen[$x])   $loen_loen[$x]    = 0;
+		if (!isset($loen_timer[$x])  || !$loen_timer[$x])  $loen_timer[$x]   = 0;
+		if (!isset($loen_50pct[$x])  || !$loen_50pct[$x])  $loen_50pct[$x]   = 0;
+		if (!isset($loen_100pct[$x]) || !$loen_100pct[$x]) $loen_100pct[$x]  = 0;
+		if (!isset($loen_mentor[$x]) || !$loen_mentor[$x]) $loen_mentor[$x]  = 0;
+		if (!isset($loen_km[$x])     || !$loen_km[$x])     $loen_km[$x]      = 0;
+		if (!isset($loen_sum[$x])    || !$loen_sum[$x])    $loen_sum[$x]     = 0;
+	}
+	if ($allowRenderWrites || $transferSaved) {
+		db_modify("update loen set sum='$sum' where id='$id'", __FILE__ . " linje " . __LINE__);
+	}
+	if ($transferSaved) {
+		transaktion('commit');
+	}
+
 	$datotext_error = $datotext_errortxt = NULL;
 	if ($loendate=='1970-01-01' || $datoMangler) { # 20261104 SST-943 also when Gem/Overfør was stopped for a missing date
 		if ($loendate=='1970-01-01') $loendate = '';
@@ -1000,6 +1138,8 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 #		setlocale(LC_ALL, );
 		if ($loendate==NULL) {
 			$loen_datotext = NULL;
+		} elseif (!class_exists(IntlDateFormatter::class)) {
+			$loen_datotext = $loendato;
 		} else {
 
 			$fmt = new IntlDateFormatter(
@@ -1082,7 +1222,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 			<input type=\"hidden\" name=\"mentorRate\" value=\"$mentorRate\">";
 		}
 		for($x=0;$x<count($a_id);$x++) print "<input type=\"hidden\" name=\"a_id[$x]\" value=\"$a_id[$x]\">";
-		for ($x=0;$x<count($ansat_id);$x++) {
+		for ($x=0;$x<$employeeCount;$x++) {
 			print "<input type=\"hidden\" name=\"ansat_id[$x]\" value=\"$ansat_id[$x]\">";
 			# print "<input type=\"hidden\" name=\"loen_id[$x]\" value=\"$loen_id[$x]\">";
 		}
@@ -1305,131 +1445,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					</thead>
 				<tbody class='akkordTableBody akkordTableBorderAll'>\n";
 
-				$l_timer = 0;
-				for($x=0;$x<=count($ansat_id);$x++) {
-#cho __line__." $loen_timer[$x]<br>";
-					$fordel_timer[$x] = 0;
-				if (isset($loen_timer[$x])) {
-						#cho "$loen_fordeling[$x] :: $fordel_timer[$x]=$loen_timer[$x]*$loen_fordeling[$x]/100<br>";
-					if ($loen_fordeling[$x]) $fordel_timer[$x]=(float)$loen_timer[$x]*(float)$loen_fordeling[$x]/100;
-					else $fordel_timer[$x]=$loen_timer[$x];
-					$fordel_timer[$x] = (float)$fordel_timer[$x];
-#cho "$fordel_timer[$x]<br>";
-					$l_timer+=(float)$fordel_timer[$x];
-					}
-#cho "$loen_timer[$x] :: $fordel_timer[$x]<br>";
-				}
-				$f_sum = 0;
-				$t_sum = $t_sum_total = $aa_sum_total = 0;
-				if ($loen_art!='aconto' && $loen_art!='regulering') $sum=0;
-				$aa = count($ansat_id);
-				if ($aa<1) $aa++;
-				if ($loen_art=='akk_afr' || $readonly) {
-					$beskyttet="readonly='readonly'";
-					$aa--;
-				} elseif ($loen_art=='aconto' || $loen_art=='regulering') $aa=0;
-				for($x=0; $x<=$aa;$x++) { # Must be <=
-					$aa_belob[$x]=0;
-#					$loen_sum[$x]=0;
-					if ($loen_art!='akk_afr')        $loen_date[$x]      = $loendate;
-					if (!isset($ansat_id[$x]))       $ansat_id[$x]       = NULL;
-					if (!isset($medarb_nr[$x]))      $medarb_nr[$x]      = NULL;
-					if (!isset($medarb_navn[$x]))    $medarb_navn[$x]    = NULL;
-					if (!isset($loen_fordeling[$x])) $loen_fordeling[$x] = NULL;
-					if (!isset($loen_loen[$x]))      $loen_loen[$x]      = 0;
-					if (!isset($loen_timer[$x]))     $loen_timer[$x]     = 0;
-					$loen_50pct[$x] = if_isset($loen_50pct[$x],0);
-					if (!isset($loen_100pct[$x])) $loen_100pct[$x]=0;
-					if (!isset($loen_date[$x]))      $loen_date[$x]=NULL;
-					$l_skur1[$x]=NULL;
-					if (!isset($loen_skur1[$x]) || !$loen_skur1[$x]) $loen_skur1[$x]=0;
-					elseif ($loen_skur1[$x]>0) $l_skur1[$x]="checked='checked'";
-					$l_skur2[$x]=NULL;
-					if (!isset($loen_skur2[$x]) || !$loen_skur2[$x]) $loen_skur2[$x]=0;
-					elseif ($loen_skur2[$x]>0) $l_skur2[$x]="checked='checked'";
-#					$l_mentor[$x]=NULL;
-#					if (!isset($loen_mentor[$x])) $loen_mentor[$x]=0;
-#					elseif ($loen_mentor[$x]>0) $l_mentor[$x]="checked='checked'";
-					$loen_mentor[$x] = (float)if_isset($loen_mentor[$x],0);
-					$loen_km[$x]     = (float)if_isset($loen_km[$x],0);
-					if (!$afsluttet && $ansat_id[$x]) {
-						if ($loen_art=='sygdom') $loen_loen[$x]=$sygdom_sats;
-						elseif ($loen_art=='barn_syg') $loen_loen[$x]=$sygdom_sats;
-						elseif ($loen_art=='skole') $loen_loen[$x]=$skole_sats;
-						elseif ($loen_art=='plads') $loen_loen[$x]=$plads_sats;
-						elseif ($loen_art=='timer') {
-							if ( $loen_timeArt[$x] ) {
-								for ( $h=0; $h < count($hourTypes); $h++) {
-									if ( $loen_timeArt[$x] == $hourTypes[$h]) $loen_loen[$x]=$hourValue[$h];
-								}
-							} else $loen_loen[$x]=$medarb_loen[$x];#+$medarb_extraloen[$x];
-						} else $loen_loen[$x]=$medarb_extraloen[$x];
-					}
-					if (!is_numeric($loen_loen[$x]))   $loen_loen[$x]   = 0;
-					if (!is_numeric($loen_timer[$x]))  $loen_timer[$x]  = 0;
-					if (!is_numeric($loen_50pct[$x]))  $loen_50pct[$x]  = 0;
-					if (!is_numeric($loen_100pct[$x])) $loen_100pct[$x] = 0;
-					$loen_mentor[$x] = (float)$loen_mentor[$x];
-
-					if (!isset($skur1[$x])) $skur1[$x] = 0;
-					if (!isset($skur2[$x])) $skur2[$x] = 0;
-
-					$t_belob[$x] =
-					$loen_loen[$x]  * $loen_timer[$x] +
-					$overtid_50pct  * $loen_50pct[$x] +
-					$overtid_100pct * $loen_100pct[$x];
-					if ($loen_mentor[$x]) {
-						$t_belob[$x] += $mentorRate * $loen_mentor[$x];
-					}
-					if ($loen_timer[$x] && $l_timer) $aa_belob[$x]=$aa_sum/$l_timer*$fordel_timer[$x];
-					$loen_sum[$x]=
-					$t_belob[$x]+
-					$aa_belob[$x]+
-					$loen_skur1[$x]+
-					$loen_skur2[$x];
-					###
-					$t_sum_total += $t_belob[$x];
-					###
-					if ($loen_date[$x] && ($loen_km[$x] || $skur1[$x] || $skur2[$x])){ #20180117
-						$t_km = 0;
-						$tjek = 0;
-						$qtxt = "select * from loen where (art='akktimer' or art='akkord' or art='timer') ";
-						$qtxt.= "and loendate='$loen_date[$x]' and nummer < '$loen_nr' and afvist = '' order by id";
-						$q=db_select($qtxt,__FILE__ . " linje " . __LINE__); # finder hvormeget kørsel personen har haft samme dag. (incl aktuelle seddel).
-						while ($r=db_fetch_array($q)) {
-							$a=explode(chr(9),$r['ansatte']);
-							if (in_array($ansat_id[$x],$a)) {
-								$k=explode("|",$r['korsel']);
-								for ($i=0;$i<count($a);$i++) { #20150623
-									if ($a[$i]==$ansat_id[$x]) {
-										if ($k[0]) $t_km+=(float)$k[0];
-									}
-								}
-							}
-							$tjek=1;
-						} # 20150617 Flytte fra over '$fratræk' længere nede da km blev forkert
-						if ($t_km==$loen_km[$x]) {
-							if ($km_fra<=$loen_km[$x]) {
-								$fratraek[$x]=$km_fra;
-							}	else $fratraek[$x]=$loen_km[$x];
-						} elseif ($t_km-$loen_km[$x]<$km_fra) $fratraek[$x]=$km_fra-$t_km; # 20150928
-						if ($fratraek[$x]<0) $fratraek[$x]=0;
-					}
-					if (!isset($fratraek[$x])) $fratraek[$x] = 0;
-					(float)$km_sats;
-					if (!$km_sats) $km_sats = 0;
-					if ($loen_km[$x] >= $fratraek[$x]) $loen_sum[$x]+=($loen_km[$x]-$fratraek[$x])*$km_sats;
-					else $fratraek[$x]=$loen_km[$x]; # 20151009
-					if ($x<=count($ansat_id)) $sum+=$loen_sum[$x];
-					if ($x<=count($ansat_id)) $timersum += $loen_timer[$x]; # 20160819
-						$t_sum+=$fordel_timer[$x];
-					if (!isset($loen_loen[$x])   || !$loen_loen[$x])   $loen_loen[$x]    = 0;
-					if (!isset($loen_timer[$x])  || !$loen_timer[$x])  $loen_timer[$x]   = 0;
-					if (!isset($loen_50pct[$x])  || !$loen_50pct[$x])  $loen_50pct[$x]   = 0;
-					if (!isset($loen_100pct[$x]) || !$loen_100pct[$x]) $loen_100pct[$x]  = 0;
-					if (!isset($loen_mentor[$x]) || !$loen_mentor[$x]) $loen_mentor[$x]  = 0;
-					if (!isset($loen_km[$x])     || !$loen_km[$x])     $loen_km[$x]      = 0;
-					if (!isset($loen_sum[$x])    || !$loen_sum[$x])    $loen_sum[$x]     = 0;
+				for ($x=0; $x<=$aa; $x++) {
 					if ($loen_fordeling[$x] && $loen_fordeling[$x]<100) $medarb_navn[$x].=" (".findtekst('3033|Under oplæring', $sprog_id).")";
 					print "<tr>\n";
 						if ($loen_art=='akk_afr') print "<td title='".findtekst('3050|Akkord seddel nr.', $sprog_id).": $akkord_nr[$x]'><input type='text' $beskyttet placeholder='".findtekst('438|Dato', $sprog_id)."' name='loen_date[$x]' class='medarbejdernr printBorderNone' value='".dkdato($loen_date[$x])."' style='width:66px;'></td>\n";
@@ -1563,10 +1579,6 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 
 					print "</tbody>";
 					//print "<input type=\"hidden\" name=\"sum\" value=\"$sum\">";
-				}
-				#cho "update loen set sum='$sum' where id='$id'<br>";
-				if ($allowRenderWrites || $transferSaved) {
-					db_modify("update loen set sum='$sum' where id='$id'", __FILE__ . " linje " . __LINE__);
 				}
 
 #				print "<tbody class=\"akkordTableBody\">
@@ -1755,7 +1767,9 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					print "<BODY onLoad=\"javascript:alert('$txt')\">";
 				}
 	print "</div><!-- end of printableArea -->";
-	transaktion('commit');
+	if (!$transferSaved) {
+		transaktion('commit');
+	}
 } # endfunc ret_loen
 
 /**

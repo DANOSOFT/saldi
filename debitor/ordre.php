@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-09 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -248,6 +248,7 @@
 // 20261208 CL/LH Merge of master into #1199: a new order takes its id from the insert (SST-967); the CRM returside and deal link use that id.
 // 20261209 CL/LH MB-107 The order note box (Bemærkning til ordre) also shows without orderNoteEnabled when the notes hold a webshop warning for a line that was not created.
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
+// 20261210 CDX/NTR Sort equal-position invoice lines by ID when building the credit form.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -6318,7 +6319,7 @@ function ordreside($id, $regnskab)
 		$kostpris[0] = $kostsum = 0;
 		$blandet_moms = $lagervarer = $tGrossWeight = $tNetWeight = $tVolume = 0;
 		$fast_db=array();
-		$qtxt = "select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr";
+		$qtxt = "select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr,id";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		$lines_found = 0;
 		$lines_with_posnr_gt_0 = 0;

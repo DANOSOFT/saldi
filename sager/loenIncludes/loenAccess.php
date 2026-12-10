@@ -26,15 +26,17 @@
 // 20261125 CDX/NTR Copy piecework lines only when rejecting a stored piecework slip.
 // 20261210 CDX/NTR Trim the typed case number before validating it as an identifier.
 // 20261210 CDX/NTR Clear approval when reopening unpaid slips linked to a rejected settlement.
+// 20261210 CDX/NTR Allow 15-digit case numbers and report the case rows locked for a save.
 
 /**
  * Read an identifier without accepting SQL, signs, fractions, arrays or an overflowing integer.
  *
  * @param mixed $value A request identifier; an empty value represents a new row.
+ * @param string $maximum Largest allowed value as decimal digits.
  * @return int A nonnegative database identifier.
  * @throws InvalidArgumentException When the identifier is malformed.
  */
-function loenRequestId($value): int {
+function loenRequestId($value, string $maximum = '2147483647'): int {
 	if ($value === null || $value === '') {
 		return 0;
 	}
@@ -42,7 +44,7 @@ function loenRequestId($value): int {
 		throw new InvalidArgumentException('Invalid wage-slip identifier');
 	}
 	$digits = ltrim((string)$value, '0');
-	if (strlen($digits) > 10 || (strlen($digits) === 10 && strcmp($digits, '2147483647') > 0)) {
+	if (strlen($digits) > strlen($maximum) || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
 		throw new InvalidArgumentException('Invalid wage-slip identifier');
 	}
 	return (int)$digits;
@@ -71,10 +73,11 @@ function loenRequest(array $get, array &$post): array {
 		throw new InvalidArgumentException('Ambiguous wage-slip action');
 	}
 	$action = $actions[0] ?? 'view';
-	if (isset($post['sag_nr']) && is_string($post['sag_nr'])) {
-		$post['sag_nr'] = trim($post['sag_nr']);
+	if (array_key_exists('sag_nr', $post)) {
+		$caseNumber = $post['sag_nr'];
+		$post['sag_nr'] = loenRequestId(is_string($caseNumber) ? trim($caseNumber) : $caseNumber, '999999999999999');
 	}
-	foreach (array('id', 'sag_id', 'sag_nr', 'opg_id', 'gl_opg_id', 'opg_nr', 'loen_nr', 'listevalg', 'listevalg_ny', 'tr_id', 'telt_id') as $key) {
+	foreach (array('id', 'sag_id', 'opg_id', 'gl_opg_id', 'opg_nr', 'loen_nr', 'listevalg', 'listevalg_ny', 'tr_id', 'telt_id') as $key) {
 		if (array_key_exists($key, $post)) {
 			$post[$key] = loenRequestId($post[$key]);
 		}
@@ -127,9 +130,11 @@ function loenMayChange($slip, bool $owner, bool $approver, string $action): bool
  *
  * @param int $id Validated wage-slip identifier.
  * @param int $targetCaseNumber Validated destination case number during a save or transfer.
+ * @param list<int>|null $lockedCases Receives the case IDs locked before the slip.
  * @return array<string, mixed>|false The locked stored row, or false if it does not exist.
  */
-function loenLockSlip(int $id, int $targetCaseNumber = 0) {
+function loenLockSlip(int $id, int $targetCaseNumber = 0, ?array &$lockedCases = null) {
+	$lockedCases = array();
 	$cases = array();
 	if ($id) {
 		$row = db_fetch_array(db_select("select sag_id from loen where id='$id'", __FILE__ . ' linje ' . __LINE__));
@@ -145,13 +150,16 @@ function loenLockSlip(int $id, int $targetCaseNumber = 0) {
 	}
 	sort($cases, SORT_NUMERIC);
 	foreach (array_unique($cases) as $caseId) {
-		db_select("select id from sager where id='$caseId' for update", __FILE__ . ' linje ' . __LINE__);
+		$lockedCase = db_fetch_array(db_select("select id from sager where id='$caseId' for update", __FILE__ . ' linje ' . __LINE__));
+		if ($lockedCase) {
+			$lockedCases[] = $caseId;
+		}
 	}
 	if (!$id) {
 		return false;
 	}
 	$slip = db_fetch_array(db_select("select * from loen where id='$id' for update", __FILE__ . ' linje ' . __LINE__));
-	if ($slip && (int)$slip['sag_id'] && !in_array((int)$slip['sag_id'], $cases, true)) {
+	if ($slip && (int)$slip['sag_id'] && !in_array((int)$slip['sag_id'], $lockedCases, true)) {
 		return false; // A concurrent case move requires a fresh request with the correct lock order.
 	}
 	return $slip;

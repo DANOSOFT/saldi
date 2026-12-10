@@ -1,6 +1,7 @@
 <?php
 // 20261125 CDX/NTR Exercise piecework rejection on a fresh tenant and repeatable repair of the old tenant schema.
 // 20261210 CDX/NTR Cover reopening approved Dyrtid and saving a recalculated total before transfer commits.
+// 20261210 CDX/NTR Exercise the transferred piecework list with no stored items.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -132,6 +133,18 @@ final class WageSlipSchemaTest extends TestCase {
 		self::assertNotEmpty($commits[0]['afsluttet']);
 		self::assertSame(250.0, (float)$commits[0]['sum']);
 		self::assertCount(1, $commits);
+	}
+
+	public function testTransferredPieceworkListWithNoStoredItemsRenders(): void {
+		require_once __DIR__ . '/../../../includes/std_func.php';
+		require_once __DIR__ . '/../../../sager/loenIncludes/visListe.php';
+		ob_start();
+		try {
+			$total = vis_liste(52, 1, '1700000000', '', 0);
+		} finally {
+			ob_end_clean();
+		}
+		self::assertEquals(0, $total);
 	}
 
 	public function testRepairOfAnOldTenantCanRunTwiceWithoutChangingStoredValues(): void {

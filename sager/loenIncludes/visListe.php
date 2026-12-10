@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loenIncludes/visListe.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- sager/loenIncludes/visListe.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,7 @@
 // 20261105 CL/MMR SST-943 The item category clean-up (update varer) is also skipped while a stopped save is shown.
 // 20261110 CDX/NTR SST-980 Keep piecework rendering read-only when the wage-slip action is unauthorized or finalized.
 // 20261125 CDX/NTR Align the header version with the branch's existing behavior change.
+// 20261210 CDX/NTR Render a transferred piecework list with no stored item rows.
 
 /**
  * Prints the piecework (akkord) lines of a wage slip for the chosen list type and works out their total.
@@ -61,7 +62,7 @@ function vis_liste($id,$listevalg,$afsluttet,$godkendt,$telt_antal,$datoMangler 
 	$nyListe = 1;
 
 	$tr_sum = 0;
-	$l_liste = $l_vare_id = $vare_nr = array();
+	$l_liste = $l_vare_id = $vare_id = $vare_nr = array();
 
 	$bgcolor2="#ffffff";
 	$linjebg=$bgcolor2;
