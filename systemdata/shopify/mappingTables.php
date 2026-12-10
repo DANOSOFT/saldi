@@ -1,5 +1,5 @@
 <?php
-// --- systemdata/shopify/mappingTables.php --- ver 5.1.0 --- 2026-11-23 ---
+// --- systemdata/shopify/mappingTables.php --- ver 5.1.1 --- 2026-11-23 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,8 +24,7 @@
 //
 // 20261123 CL/MJ SD-865: created.
 
-// pos_sale_brand_variants(): the form variants a brand can be, the list the POS offers.
-require_once __DIR__ . '/../diverseIncludes/posSaleSettings.php';
+require_once __DIR__ . '/../diverseIncludes/posSaleSettings.php'; # pos_sale_brand_variants(): the form variants a brand can be, the list the POS offers
 
 /**
  * @var int|string|null $regnaar the session's fiscal year, set by includes/online.php
