@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -131,6 +131,7 @@
 //                Saving the header escapes postnr, bynavn, lev_postnr, lev_bynavn, cvrnr and kundeordnr, so an apostrophe in them no longer breaks update ordrer or insert into ordrer.
 //                postnr and bynavn are escaped where the SQL is built, so the account lookup still gets them unescaped; filling them from the supplier card no longer escapes bynavn early.
 //                Filling the header from the supplier card escapes cvrnr.
+// 20261210 CL/MMR SST-1024 newLineReceiveQuantity() says in its comment why it returns SQL text: both insert paths put it straight into the values list (Lawrence's review).
 @session_start();
 $s_id=session_id();
 
@@ -2000,6 +2001,9 @@ function find_vare_id ($varenr) {
  *
  * @param int|string $status the order status after any «Godkend» promotion in this save
  * @param int|float|string $antal the line quantity from newLineQuantity(), so negative on a credit note
+ * It returns SQL text because both insert paths (the typed line and the «Opslag» pick) put it straight into the
+ * INSERT's values list. $antal is cast to float, so only a number in quotes or NULL can come out.
+ *
  * @return string "'<antal>'" or "NULL"
  */
 function newLineReceiveQuantity($status, $antal) {
