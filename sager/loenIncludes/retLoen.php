@@ -55,6 +55,7 @@
 //                The kept type's label is escaped in the page charset, so a LATIN9 type is not shown blank.
 // 20261210 CDX/NTR Preserve selected hourly rates and render wage-slip refusals in the page encoding.
 //                  Submit zero when clearing the task selection.
+// 20261210 CDX/NTR Persist the recalculated total in the same transaction as the authorized transfer.
 
 require_once(__DIR__ . '/loenAccess.php');
 
@@ -102,6 +103,7 @@ function ret_loen() {
 	$id = $request['id'];
 	$approver = (bool)substr((string)$sag_rettigheder, 6, 1);
 	$gem = NULL;
+	$transferSaved = false;
 	$datoMangler = loenDatoMangler($_POST); # 20261104 SST-943
 	transaktion('begin');
 	$storedSlip = loenLockSlip($id, $request['action'] === 'view' ? 0 : (int)($_POST['sag_nr'] ?? 0));
@@ -464,6 +466,7 @@ function ret_loen() {
 				$qtxt.= "mentor_rate='$mentorRate',sum='$sum',loendate='$loendate',tekst='$loen_tekst',korsel='$korsel',";
 				$qtxt.= "sag_ref='$sag_ref',feriefra='$feriefra',ferietil='$ferietil',hourType='$timeArt' where id='$id'";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+				$transferSaved = (bool)$afslut;
 				if ($opg_id!=$gl_opg_id && $gl_opg_id) { #20131004
 					$qtxt = "update loen set master_id='0' where id='$id'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -661,11 +664,14 @@ function ret_loen() {
 		return;
 	}
 #xit;
-	transaktion('commit');
-	transaktion('begin');
-	$renderSlip = loenLockSlip((int)$id);
-	$renderOwner = $renderSlip && db_escape_string((string)$renderSlip['oprettet_af']) === $brugernavn;
-	$canEditSlip = loenMayChange($renderSlip, $renderOwner, $approver, 'gem');
+	$canEditSlip = false;
+	if (!$transferSaved) {
+		transaktion('commit');
+		transaktion('begin');
+		$renderSlip = loenLockSlip((int)$id);
+		$renderOwner = $renderSlip && db_escape_string((string)$renderSlip['oprettet_af']) === $brugernavn;
+		$canEditSlip = loenMayChange($renderSlip, $renderOwner, $approver, 'gem');
+	}
 	$allowRenderWrites = !$datoMangler && $canEditSlip;
 	$id       = (int)$id;
 	$ansat_id = array();
@@ -1314,7 +1320,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 #cho "$loen_timer[$x] :: $fordel_timer[$x]<br>";
 				}
 				$f_sum = 0;
-				$t_sum = 0;
+				$t_sum = $t_sum_total = $aa_sum_total = 0;
 				if ($loen_art!='aconto' && $loen_art!='regulering') $sum=0;
 				$aa = count($ansat_id);
 				if ($aa<1) $aa++;
@@ -1559,7 +1565,9 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					//print "<input type=\"hidden\" name=\"sum\" value=\"$sum\">";
 				}
 				#cho "update loen set sum='$sum' where id='$id'<br>";
-				if ($allowRenderWrites) db_modify("update loen set sum='$sum' where id='$id'",__FILE__ . " linje " . __LINE__); #20130604 # 20261104 SST-943 not when the save was stopped
+				if ($allowRenderWrites || $transferSaved) {
+					db_modify("update loen set sum='$sum' where id='$id'", __FILE__ . " linje " . __LINE__);
+				}
 
 #				print "<tbody class=\"akkordTableBody\">
 #					<tr>

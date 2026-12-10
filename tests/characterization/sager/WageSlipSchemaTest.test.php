@@ -1,5 +1,6 @@
 <?php
 // 20261125 CDX/NTR Exercise piecework rejection on a fresh tenant and repeatable repair of the old tenant schema.
+// 20261210 CDX/NTR Cover reopening approved Dyrtid and saving a recalculated total before transfer commits.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -67,6 +68,70 @@ final class WageSlipSchemaTest extends TestCase {
 		$line = db_fetch_array(db_select("SELECT * FROM loen_enheder WHERE loen_id=$copyId"));
 		unset($original['id'], $original['loen_id'], $line['id'], $line['loen_id']);
 		self::assertSame($original, $line);
+	}
+
+	public function testRejectingAnApprovedSettlementReopensOnlyItsUnpaidChildren(): void {
+		require_once __DIR__ . '/../../../sager/loenIncludes/loenAccess.php';
+		$parent = db_fetch_array(db_select("INSERT INTO loen (nummer, art, afsluttet, godkendt) VALUES (12, 'akk_afr', '123', '456') RETURNING *"));
+		$parentId = (int)$parent['id'];
+		$children = array();
+		foreach (array('', '789') as $paidStamp) {
+			$children[] = db_fetch_array(db_select("INSERT INTO loen (art, master_id, afsluttet, afsluttet_af, godkendt, godkendt_af, afregnet) VALUES ('akktimer', $parentId, '123', 'foreman', '456', 'approver', '$paidStamp') RETURNING *"));
+		}
+		db_modify('BEGIN');
+		loenRejectSlip($parent, 'Correct the hours', 'reviewer');
+		db_modify('COMMIT');
+		$unpaidId = (int)$children[0]['id'];
+		$paidId = (int)$children[1]['id'];
+		$reopened = db_fetch_array(db_select("SELECT * FROM loen WHERE id=$unpaidId"));
+		self::assertTrue(loenMayChange($reopened, true, false, 'gem'));
+		self::assertSame('', $reopened['godkendt_af']);
+		self::assertSame('0', $reopened['master_id']);
+		self::assertSame($children[1], db_fetch_array(db_select("SELECT * FROM loen WHERE id=$paidId")));
+	}
+
+	public function testFinalTransferPersistsTheRecalculatedTotalBeforeItsFirstCommit(): void {
+		require_once __DIR__ . '/../../../includes/std_func.php';
+		require_once __DIR__ . '/../../../sager/loenIncludes/retLoen.php';
+
+		db_modify("INSERT INTO loen (id, nummer, art, sag_id, opg_id, master_id, kategori, oprettet, oprettet_af, afsluttet, godkendt, afvist, afregnet, sum) VALUES (52, 12, 'timer', 0, 0, 0, 0, '1700000000', 'installer', '', '', '', '', 125)");
+		db_modify("INSERT INTO ansatte (id, nummer, navn, loen, extraloen, trainee) VALUES (11, '11', 'Installer', '125', '125', '0')");
+		$GLOBALS['brugernavn'] = 'installer';
+		$GLOBALS['sag_rettigheder'] = '0000000';
+		$GLOBALS['sprog_id'] = 1;
+		$GLOBALS['db_encode'] = 'UTF8';
+		$GLOBALS['db'] = $this->database->name();
+		$GLOBALS['regnaar'] = 1;
+		$GLOBALS['overtid_50pct'] = $GLOBALS['overtid_100pct'] = 0;
+		$_GET = array('id' => '52');
+		$_POST = array(
+			'id' => '52', 'afslut' => 'Overfør', 'afs' => '2', 'loen_art' => 'timer',
+			'loendato' => '10-11-2026', 'loen_nr' => '12', 'loen_tekst' => 'Changed hours', 'sum' => '125',
+			'medarb_nr' => array('11'), 'medarb_navn' => array('Installer'), 'ansat_id' => array('11'),
+			'loen_date' => array('10-11-2026'), 'loen_timer' => array('2'), 'loen_loen' => array('125'),
+		);
+		foreach (array('skur1', 'skur2', 'loen_50pct', 'loen_100pct', 'loen_km', 'loen_mentor') as $field) {
+			$_POST[$field] = array('0');
+		}
+		foreach (array('hourType', 'a_id', 'a_stk', 'a_txt', 'a_pris', 'vare_tekst', 'op', 'ned', 'enhed_id') as $field) {
+			$_POST[$field] = array();
+		}
+		function transaktion($action) {
+			if ($action === 'commit') {
+				$GLOBALS['wageSlipCommitRows'][] = db_fetch_array(db_select("SELECT afsluttet, sum FROM loen WHERE id=52"));
+			}
+			db_modify($action);
+		}
+		ob_start();
+		try {
+			ret_loen();
+		} finally {
+			ob_end_clean();
+		}
+		$commits = $GLOBALS['wageSlipCommitRows'];
+		self::assertNotEmpty($commits[0]['afsluttet']);
+		self::assertSame(250.0, (float)$commits[0]['sum']);
+		self::assertCount(1, $commits);
 	}
 
 	public function testRepairOfAnOldTenantCanRunTwiceWithoutChangingStoredValues(): void {
