@@ -19,6 +19,7 @@
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer saves in the range after the read are skipped and kept as that writer saved them.
 // 20261130 CL/MMR SD-831 Review round 18: outside webservice mode (the booking signup) a refused write is a failure that returns; the caller's flags are put back.
 // 20261201 CL/MMR SD-831 Review round 20: several account numbers in one run give the same items whatever their order, at most one customer number's worth.
+// 20261210 CL/MMR SD-831 Review round 27: the item numbers are sorted with COLLATE "C" (byte order), so the expected order holds whatever the test database's default collation is (CI's put kbab-5250 before KBAB-5251).
 
 declare(strict_types=1);
 
@@ -362,7 +363,7 @@ final class CommissionItemSeriesRetryTest extends TestCase
     /** @return string[] Every item number in varer, sorted. */
     private function itemNumbers(): array
     {
-        $numbers = pg_fetch_all_columns(pg_query($this->connection, 'SELECT varenr FROM varer ORDER BY varenr'));
+        $numbers = pg_fetch_all_columns(pg_query($this->connection, 'SELECT varenr FROM varer ORDER BY varenr COLLATE "C"'));
         self::assertCount(10003, $numbers);
         return $numbers;
     }
@@ -424,12 +425,12 @@ final class CommissionItemSeriesRetryTest extends TestCase
         self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
         $r = pg_fetch_assoc(pg_query($this->connection, "SELECT count(*) AS n, count(DISTINCT lower(varenr)) AS d FROM varer"));
         self::assertSame(array('n' => '5001', 'd' => '5001'), $r);
-        $kept = pg_fetch_all(pg_query($this->connection, "SELECT varenr, beholdning, beskrivelse FROM varer WHERE lower(varenr) IN ('kbab-5250', 'kbab-5251') ORDER BY varenr"));
+        $kept = pg_fetch_all(pg_query($this->connection, "SELECT varenr, beholdning, beskrivelse FROM varer WHERE lower(varenr) IN ('kbab-5250', 'kbab-5251') ORDER BY varenr COLLATE \"C\""));
         self::assertSame(array(
             array('varenr' => 'KBAB-5251', 'beholdning' => '4.000', 'beskrivelse' => 'Saved in capitals'),
             array('varenr' => 'kbab-5250', 'beholdning' => '3.000', 'beskrivelse' => 'Saved on the item card'),
         ), $kept);
-        $r = pg_fetch_assoc(pg_query($this->connection, "SELECT min(varenr) AS first, max(varenr) AS last FROM varer WHERE varenr ~ '^kbab-[0-9]{4}$' AND varenr <> 'kbab-4999'"));
+        $r = pg_fetch_assoc(pg_query($this->connection, "SELECT min(varenr COLLATE \"C\") AS first, max(varenr COLLATE \"C\") AS last FROM varer WHERE varenr ~ '^kbab-[0-9]{4}$' AND varenr <> 'kbab-4999'"));
         self::assertSame(array('first' => 'kbab-5000', 'last' => 'kbab-9999'), $r);
         self::assertSame(0, $this->runForDebitors());
     }
