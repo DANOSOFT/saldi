@@ -16,6 +16,7 @@
 //
 // History:
 // 20261202 CL/MMR SST-1033 Created.
+// 20261210 CL/MMR SST-1033 The page is included through __DIR__ (guardrail include-paths); the chdir stays for the page's own relative includes.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_kreditor_bogfor_page.php <ordre_id> <session_id>\n");
@@ -38,7 +39,7 @@ session_id($sessionId);
 chdir(dirname(__DIR__, 3) . '/kreditor'); // the page uses ../includes/... relative includes
 
 ob_start();
-include 'bogfor.php';
+include __DIR__ . '/../../../kreditor/bogfor.php';
 $pageOutput = ob_get_clean();
 if (getenv('SALDI_CHAR_DEBUG')) {
     fwrite(STDERR, $pageOutput . "\n");
