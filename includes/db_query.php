@@ -114,6 +114,7 @@
 //                PostgreSQL refusing a connection ("too many clients") ended the request with a TypeError or ArgumentCountError from the driver functions (ssl3, 9-10 Dec 2026).
 //                A query now fails through the usual error handling with "No database connection": a RuntimeException with $db_throw_errors, else the log, the webservice return value or the error box.
 //                db_escape_string() escapes without the driver then, by $db_encode, as the driver would.
+//                An includes/opdat write without a connection stops like any other write, so the update cannot go on and record its version.
 require_once __DIR__ . '/sharedFile.php';
 require_once __DIR__ . '/applicationLog.php';
 
@@ -510,6 +511,8 @@ if (!function_exists('db_modify')) {
 			}
 			if (strstr($spor,"includes/opdat")) {
 				if (applicationLogPathAllowed("$temp/opdatfejl.txt") && file_exists("$temp/opdatfejl.txt")) {
+			if ($use_connection && strstr($spor,"includes/opdat")) { # 20261210 without a connection an update must stop, not go on and record its version
+				if (file_exists("$temp/opdatfejl.txt")) {
 					$ff=fopen("$temp/opdatfejl.txt","r");
 					$lastmail=trim(fgets($ff));
 					fclose($ff);
