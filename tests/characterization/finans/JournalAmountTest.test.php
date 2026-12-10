@@ -21,6 +21,7 @@
 // 20261125 CL/MMR MB-86 (Codex round 4) One rule for both signs (journalAmountToSave()), tested at +-999999999999.995 through the decision opdater() makes.
 // 20261130 CL/MMR MB-86 (CodeRabbit) A refused save draws the Beløb field again as typed (journalAmountRedrawn()); the retry of an edited legacy amount saves the edit.
 // 20261203 CL/MMR MB-86 (Codex round 7) A 0 typed over a voucher stored without a number (NULL) is a change; a voucher number compares as a number.
+// 20261210 CL/MMR MB-86 (Codex round 11) A side without an account is unchanged whether its type is NULL, empty or F; an account or a D/K type on it is a change.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -402,6 +403,36 @@ final class JournalAmountTest extends TestCase
         $this->assertTrue(journalLineUnchanged($stored, $posted));
         $posted['bilag'] = '';
         $this->assertTrue(journalLineUnchanged($stored, $posted));
+    }
+
+    /**
+     * Codex round 11: Hent ordrer stores a side without an account as type NULL and account NULL, and kontroller()
+     * posts it back as type F and account 0. That side is the same, so the untouched line is not written again.
+     */
+    public function testASideWithoutAnAccountIsUnchangedWhateverItsEmptyType(): void
+    {
+        $stored = self::storedLine();
+        $stored['d_type'] = null;
+        $stored['debet'] = null;
+        $posted = self::postedLine();
+        $posted['d_type'] = 'F';
+        $posted['debet'] = 0;
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+        $stored['k_type'] = '';
+        $stored['kredit'] = '0';
+        $posted['k_type'] = 'F';
+        $posted['kredit'] = 0;
+        $this->assertTrue(journalLineUnchanged($stored, $posted));
+        // an account typed on that side is a change, and so is a D or K type on it
+        $posted['debet'] = 2390;
+        $this->assertFalse(journalLineUnchanged($stored, $posted));
+        $posted['debet'] = 0;
+        $posted['d_type'] = 'D';
+        $this->assertFalse(journalLineUnchanged($stored, $posted));
+        // a side with an account still compares its type: NULL over account 2390 is not F
+        $stored = self::storedLine();
+        $stored['d_type'] = null;
+        $this->assertFalse(journalLineUnchanged($stored, self::postedLine()));
     }
 
     public function testAVoucherNumberComparesAsANumber(): void

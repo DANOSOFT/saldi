@@ -29,6 +29,8 @@
 // 20261130 CL/MMR MB-86 (CodeRabbit) journalAmountRedrawn(): a refused save draws the Beløb field again with the text as typed, so 0,006 over a stored 0.005 is not lost on the retry.
 //                 A stored amount left as drawn counts in the page's totals also when it is past the column's range.
 // 20261203 CL/MMR MB-86 (Codex round 7) journalLineUnchanged() tells a line without a voucher number (NULL) from voucher 0, so a 0 typed over it is saved (SST-934).
+// 20261210 CL/MMR MB-86 (Codex round 11) journalLineUnchanged() takes a side without an account as unchanged whether its type is NULL, empty or F (journalSideIsEmpty()).
+//                 Hent ordrer stores such a side as NULL/NULL and kontroller() posts it as F/0, so deleting one line of a fetched invoice wrote its untouched lines again.
 //
 // usdecimal() itself is not changed: it is used all over Saldi, also where three decimals are wanted
 // (quantities, prices). Only the journal's save path rounds to øre.
@@ -178,12 +180,23 @@ function journalAmountRedrawn($staged, $storedAmount = null) {
  * stored amount itself when journalAmountToSave() keeps it. The voucher number compares as a number too (14 and
  * '14' are equal), but a line without a number (NULL) is not voucher 0 (SST-934): a 0 typed over it is a change.
  *
+ * A side without an account (debet or kredit NULL or 0) has no type either: kontroller() posts it as type F and
+ * account 0, while Hent ordrer stores it as NULL and NULL, so an empty or F type on such a side is no change. Deleting
+ * one line of a fetched invoice no longer writes its untouched one-sided lines again. A side with an account, or a
+ * D or K type, compares as before.
+ *
  * @param array<string, mixed>|null $stored The kassekladde row from the database, or null when it was not found.
  * @param array<string, mixed>      $new    Column => the value opdater() would write.
  * @return bool
  */
 function journalLineUnchanged($stored, array $new) {
 	if (!is_array($stored)) return false;
+	foreach (array('d_type' => 'debet', 'k_type' => 'kredit') as $type => $account) {
+		if (journalSideIsEmpty($stored, $type, $account) && journalSideIsEmpty($new, $type, $account)) {
+			$stored[$type] = '';
+			$new[$type] = '';
+		}
+	}
 	$numeric = array('debet', 'kredit', 'afd', 'ansat', 'valuta');
 	foreach ($new as $column => $value) {
 		if (!array_key_exists($column, $stored)) return false;
@@ -205,4 +218,20 @@ function journalLineUnchanged($stored, array $new) {
 		}
 	}
 	return true;
+}
+
+/**
+ * True when a line's debit or credit side has no account and no type of its own: the account is NULL, empty or 0,
+ * and the type is NULL, empty or the F that kontroller() gives every side without D or K.
+ *
+ * @param array<string, mixed> $line    A kassekladde row, or the values opdater() would write.
+ * @param string               $type    The side's type column, d_type or k_type.
+ * @param string               $account The side's account column, debet or kredit.
+ * @return bool
+ */
+function journalSideIsEmpty(array $line, $type, $account) {
+	if (!array_key_exists($type, $line) || !array_key_exists($account, $line)) return false;
+	$number = trim((string)$line[$account]);
+	if ($number !== '' && (!is_numeric($number) || (float)$number != 0)) return false;
+	return in_array(strtoupper(trim((string)$line[$type])), array('', 'F'), true);
 }
