@@ -16,6 +16,8 @@ require_once __DIR__ . '/../../support/LegacyShopStub.php';
 // 20261026 CL/SZ SD-750 An empty box4 no longer disables box5/box6: every slot with an endpoint is called.
 // 20261110 CL/SZ Sync of master into hml/shopify: SST-876 casts the fiscal year, sends a variant's totalStock and sends each call to every slot at once.
 //                The expectations follow that.
+// 20261209 CL/SS Sync of master into hml/shopify: sync_shop_price() and sync_shop_vare() write rest_api.log under includes/../temp/<db> (master 20261105), not the page's.
+//                The test makes that folder when it is missing and removes it again.
 
 final class LegacyShopSyncCharacterizationTest extends TestCase
 {
@@ -23,6 +25,7 @@ final class LegacyShopSyncCharacterizationTest extends TestCase
 
 	private static LegacyShopStub $shop;
 	private string $work;
+	private ?string $logDir = null;
 
 	public static function setUpBeforeClass(): void
 	{
@@ -40,11 +43,19 @@ final class LegacyShopSyncCharacterizationTest extends TestCase
 		$this->work = sys_get_temp_dir() . '/legacy-shop-' . bin2hex(random_bytes(6));
 		mkdir($this->work . '/page', 0777, true);
 		mkdir($this->work . '/temp/' . self::DB, 0777, true);
+		$logDir = CharacterizationEnv::repoRoot() . '/temp/' . self::DB;
+		if (!is_dir($logDir)) {
+			mkdir($logDir, 0777, true);
+			$this->logDir = $logDir;
+		}
 	}
 
 	protected function tearDown(): void
 	{
 		exec('rm -rf ' . escapeshellarg($this->work));
+		if ($this->logDir !== null) {
+			exec('rm -rf ' . escapeshellarg($this->logDir));
+		}
 	}
 
 	/** The eight box4/box5/box6 combinations: which slots hold an endpoint. */

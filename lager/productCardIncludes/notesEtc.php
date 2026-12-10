@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----/lager/varekort_includes/notesEtx.php----ver 5.1.0---2026-11-03-----
+// ----/lager/varekort_includes/notesEtx.php----ver 5.1.1---2026-11-14-----
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,7 @@
 // 20240527 MMK - Added Wolt intergration settings
 // 20260902 Sawaneh Added id pcSecNotes so the field-visibility panel can toggle the section
 // 20261103 CL/SS SD-802 'Tillad oversalg' checkbox (varer.oversalg) where the Shopify schema added the column
+// 20261114 CL/ASR The "Volt intergeret" checkbox is gone: the Wolt integration it was meant for was never built, and nothing saved or read it.
 
 include("../includes/topline_settings.php");
 
@@ -66,7 +67,6 @@ if ($readonly) print "<input type=hidden name='samlevare' value='$samlevare'>";
 if ($lukket==0) print "<td>Udg&aring;et &nbsp;<input class='inputbox' type=checkbox name=lukket></td>";
 else print "<td>Udg&aring;et &nbsp;<input class='inputbox' type=checkbox name=lukket checked></td>";
 if ($oversellColumn) print "<td>" . findtekst(8030, $sprog_id) . "&nbsp;<input class='inputbox' type='checkbox' name='oversalg' " . ($oversalg == 'on' ? 'checked' : '') . "></td>";
-print "<td>Volt intergeret &nbsp;<input class='inputbox' type=checkbox name=volt></td>";
 print "</tbody></table></td></tr>\n";# <- Note tabel 
 print "<!-- varekort_includes/notesEtc.php end -->\n"; 
 
