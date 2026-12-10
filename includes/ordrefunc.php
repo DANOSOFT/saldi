@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-11-25 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -147,18 +147,17 @@
 // 20260716 CL/LH Added caller-owned transactions for atomic imports.
 // 20260916 CDX/LH Preserve the import transaction while posting; retain master invoice savepoints.
 // 20261006 CL/LH SST-851: sidehoved() Tilbage/Luk (menu T and classic layout) ignores clicks in the first 600 ms after it exists, like the menu S header.
+// 20261008 SS The group discount is read from the discount matrix's 'NR' rows only (settings decision 20).
+// 20261016 SS Review (PR #803): a discount row from the old page (DG/VG) still applies when the pair has no matrix row (NR), so no customer loses a discount at deploy.
 // 20261016 CL/MJ SST-876 linjeopdat(): a webshop that refuses the stock update is written to the php error log. Nothing read sync_shop_vare()'s answer before, so a shop could stop taking stock figures for days without a trace.
 // 20261019 CL/LH MB-73: linjeopdat() adds the delivered quantity to coalesce(leveret,0), as NULL+n stayed NULL and fast invoicing and credit notes never recorded it.
 //                opret_ordrelinje() inserts leveret = 0.
 //                krediter_pos() starts the return line at leveret 0, as the sold line's leveret is now recorded and copying it cancelled the return.
 //                Braces added to the brace-less ifs in the edited blocks.
 // 20261022 CL/MJ SST-876 linjeopdat() marks the line instead of syncing it, and levering() tells the webshops once when every line is posted. An item on two lines was two sends, and a set the lines share was sent once per line: item 13054 is a component in 33 sets, so one order line was 198 webshop calls and the 30 second budget skipped everything after it.
+// 20261027 CL/LH MB-73 (review): linjeopdat() starts a line whose leveret is still NULL from its earlier batch_salg delivery records instead of 0, so a delivery before the login backfill reaches the line keeps those earlier units.
 // 20261027 CDX/MJ SST-876 Flush only document items during delivery and drain older webshop updates after posting commits.
 // 20261027 CDX/MJ SST-876 Document that transactional delivery defers webshop sends until the transaction owner commits.
-// 20261027 CL/LH MB-73 (review): linjeopdat() starts a line whose leveret is still NULL from its earlier batch_salg delivery
-//                records instead of 0, so a delivery before the login backfill reaches the line keeps those earlier units.
-// 20261008 SS The group discount is read from the discount matrix's 'NR' rows only (settings decision 20).
-// 20261016 SS Review (PR #803): a discount row from the old page (DG/VG) still applies when the pair has no matrix row (NR), so no customer loses a discount at deploy.
 // 20261029 CDX/MJ SST-876 Align the header version with this branch's behavior changes.
 // 20261029 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
 //                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
@@ -183,9 +182,33 @@
 // 20261118 CL/SS MB-49 pos_lines_amount(): an order's lines as absolute amounts after discount, for afslut()'s card-0 refusal.
 // 20261118 CL/SS MB-49 bogfor_nu(): a card payment on a 0-kr sale with no card account is refused per sale, before the day-end batch adds them up.
 //                Another sale's rows in the same batch no longer hide it.
+// 20261117 CL/ASR bogfor() converts a foreign-currency invoice at the exchange rate of the invoice date.
+//                 It looked that rate up and then replaced it with the rate of the order date, and refused the invoice when the order date had no rate.
+// 20261117 CL/ASR bogfor_nu(): a POS sale paid partly on Konto keeps its customer whichever tender was paid last.
+//                 Only the Konto part becomes the open post and the debtor account debit, or the DIV box10 account debit for Kreditkort terms.
+//                 The cash part goes to the till.
+// 20261118 CL/MMR SST-1008 batch_salg(): the cost-transfer lines for batch items without automatic stock posting name the saet column.
+// 20261118 CL/MMR SST-1008 Those two lines cast the quantity, cost, order id and accounts and escape the project (Codex).
+// 20261118 CL/MMR SST-1008 batch_salg() stops the invoice with a message when the item group has no purchase account for the cost transfer (Codex).
+// 20261118 CL/MMR SST-1008 In a page that stop rolls back and ends the page, like the database error before, so massefakt.php does not print the order (Codex).
+// 20261119 CL/ASR A reverse-charge (omvbet) line of an invoice is posted without output VAT on every route (order page, Genfakturer, Del ordre, bulk invoicing).
+//                 batch_salg() writes rate 0 on the line instead of the sales account's rate, and momsupdat() calculates the header VAT on the other lines.
+//                 forkontrolPosteringsbalance() and bogfor_nu() leave the line's VAT out, so such an invoice is no longer refused as out of balance.
+//                 POS sales and lines without reverse charge post as before.
+//                 The history block above is in date order.
 // 20261119 CDX/NTR Merge master while preserving the SD-599 extraction and both file histories.
+// 20261123 CL/MMR SST-1008 A sale against a purchase reservation keeps the sale line's project on the cost lines, so they are posted (Codex).
+// 20261123 CL/MMR SST-1008 The reservation's purchase line id is cast in that lookup (Codex).
 // 20261124 LOE SST-967 The library rows keep master's orderTextLookupHtml(); this branch's refusal for an admitted page stays in front of it.
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
+// 20261125 CL/ASR Integration: bogfor_nu() counts the cash part of a sale with a Konto part (this line's posting of such a sale on its own) in MB-49's rows posted, as every other row it writes.
+// 20261201 CL/MMR SST-1008 batchSalgCostTransferLines(): the cost-transfer lines copy the invoice line's project inside the database (review).
+//                 On a LATIN9 install db_escape_string() re-encoded a project with æøå, so bogfor_nu() did not post the cost lines.
+// 20261201 CL/MMR SST-1008 The missing-purchase-account alert writes «ø» as a JavaScript escape, so a LATIN9 (ISO-8859-1) page shows it (review).
+// 20261201 CL/MMR SST-1008 batchSalgCostAccountsError(): a malformed stock or purchase account (e.g. «1100.5») stops the invoice like a missing one (Codex).
+//                 The cast used to post the cost on account 1100; the base stopped on the database error.
+// 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
+// 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
 // 20261124 CL/LH MB-177 ansatopslag() sends the contact name URL-encoded, so a name with & or ' arrives whole.
 //                It sorts only by its four headings (the link's sort went into ORDER BY as it came) and reads the order id and konto_id as integers.
 
@@ -1664,15 +1687,7 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 		exit;
 	}
-	if ($valuta && $baseCurrency && $valuta != $baseCurrency) {
-		if ($r = db_fetch_array(db_select("select valuta.kurs from valuta, grupper where grupper.art='VK' and grupper.box1='$valuta' and valuta.gruppe=" . nr_cast("grupper.kodenr") . " and valuta.valdate <= '$ordredate' order by valuta.valdate desc", __FILE__ . " linje " . __LINE__))) {
-			$valutakurs = $r['kurs'];
-		} else {
-			if (!$callerOwnsTransaction) transaktion('rollback');
-			$tmp = dkdato($ordredate);
-			return ("Der er ikke nogen valutakurs for $valuta den $ordredate (ordredatoen)");
-		}
-	}
+	# 20261117 $valutakurs stays the rate of the invoice date, looked up above: the rate of the order date no longer replaces it.
 	$qtxt = "select * from ordrelinjer where pris != '0' and m_rabat != '0' and rabat = '0' and ordre_id='$id'";
 	if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		$rabatkontonr = $r['bogf_konto'];
@@ -1737,10 +1752,11 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 			$tmp = afrund($sum + $moms, 2) + $retur;
 			if (afrund($sum + $moms, 2) + $retur != $betalt) { #20140613
 				$returdiff = afrund($sum + $moms, 2) + $retur - $betalt;
-				if (afrund($returdiff, 2) == 0.01)
+				if (afrund($returdiff, 2) == 0.01) {
 					$moms = $moms - 0.01;
-				elseif (afrund($returdiff, 2) == -0.01)
+				} elseif (afrund($returdiff, 2) == -0.01) {
 					$moms = $moms + 0.01;
+				}
 				db_modify("update ordrer set sum = '$sum',moms='$moms' where id = '$id'", __FILE__ . " linje " . __LINE__);
 			}
 			$a = afrund($sum + $moms, 2); #20131111 + næste 3 linjer rettet grundet php fejl??
@@ -1760,10 +1776,11 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 			}
 			$diff = afrund($diff, 2); #20140613
 			if ($centDiffAcc && $diff) {
-				if ($centDiffVat)
+				if ($centDiffVat) {
 					$diffVat = $diff * $centDiffVat / 100;
-				else
+				} else {
 					$diffVat = 0;
+				}
 				$nettodiff = $diff - $diffVat;
 			}
 			if ($nettodiff) {
@@ -1776,7 +1793,11 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 			}
 		}
 		batch_kob($id, $art);
-		batch_salg($id);
+		$batchError = batch_salg($id);
+		if ($batchError) {
+			if (!$callerOwnsTransaction) transaktion('rollback');
+			return $batchError;
+		}
 		$tidspkt = date("H:i");
 		$betaling_id = "";
 		if(isset($_SESSION["payment_id"]) && $_SESSION["payment_id"] != '') {
@@ -1792,27 +1813,30 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 		$qtxt = "update ordrer set status='3', fakturanr='$fakturanr', tidspkt='$tidspkt', valutakurs='$valutakurs', betalings_id='$betaling_id' where id='$id'";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		unset($_SESSION['payment_id']);
-		if ($afd)
+		if ($afd) {
 			db_modify("update ordrer set felt_5='$afd' where id='$id' and felt_5 =''", __FILE__ . " linje " . __LINE__);
+		}
 
 		$r = db_fetch_array(db_select("select box5 from grupper where art='DIV' and kodenr='3'", __FILE__ . " linje " . __LINE__));
 
-		if (strstr($r['box5'], ';'))
+		if (strstr($r['box5'], ';')) {
 			list($straksbogfor, $tmp) = explode(';', $r['box5']); # 20170404 
-		else
+		} else {
 			$straksbogfor = $r['box5'];
+		}
 		if ($art == 'PO') {
 			$qtxt = "select var_value from settings where var_name='voucherItems'";
 			if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 				$voucherItems = explode(chr(9), $r['var_value']);
-			} else
+			} else {
 				$voucherItems = array();
+			}
 			if (count($voucherItems)) {
 				$qtxt = "select id,vare_id from ordrelinjer where ordre_id='$id'";
 				$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 				while ($r = db_fetch_array($q)) {
 					if ($r['vare_id'] && in_array($r['vare_id'], $voucherItems)) {
-						include("../debitor/pos_ordre_includes/voucherFunc/createVoucher.php");
+						include(__DIR__ . '/../debitor/pos_ordre_includes/voucherFunc/createVoucher.php');
 						createVoucher($r['id']);
 					}
 				}
@@ -1832,10 +1856,12 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 		}
 		$qtxt = "update adresser set invoiced='$fakturadate' where id=$konto_id";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		if ($dan_kn)
+		if ($dan_kn) {
 			db_modify("update ordrer set art = 'DK' where id = '$id'", __FILE__ . " linje " . __LINE__);
-		if ($straksbogfor)
+		}
+		if ($straksbogfor) {
 			$svar = bogfor_nu($id, $webservice);
+		}
 		if ($svar != "OK") {
 			if (!$callerOwnsTransaction) transaktion('rollback');
 			return ($svar);
@@ -1865,6 +1891,7 @@ function momsupdat($id)
 	$sum = 0;
 	$moms = 0;
 	$antal_diff_moms = 0; #indfort 20110323 grundet momsafvigelse paa 3 ore i faktura 30283 regnskab 329
+	$omvbetsum = 0; # 20261119 the net of the reverse-charge (omvbet) lines, which carry no VAT
 
 	$r = db_fetch_array(db_select("select art,momssats,sum,moms from ordrer where id = $id", __FILE__ . " linje " . __LINE__));
 	$art = $r['art'];
@@ -1887,6 +1914,11 @@ function momsupdat($id)
 		# so the corrected moms from the order display is preserved.
 		if ($r['samlevare'] == 'on' && $r['saet']) {
 			$antal_diff_moms++;
+			continue;
+		}
+		if (($r['vare_id'] || $r['bogf_konto'] > 0) && $r['omvbet']) {
+			# 20261119 Reverse charge: the line carries no VAT, and the rest of the order can still be calculated at the order's rate.
+			$omvbetsum += afrund($linjesum, 3);
 			continue;
 		}
 		if (($r['vare_id'] || $r['bogf_konto'] > 0) && $r['momsfri'] != 'on' && !$r['omvbet']) {
@@ -1912,7 +1944,7 @@ function momsupdat($id)
 			$antal_diff_moms++;
 	}
 	if (!$antal_diff_moms && $art != 'PO') {
-		$moms = afrund($sum / 100 * $momssats, 2);
+		$moms = afrund(($sum - $omvbetsum) / 100 * $momssats, 2);
 		$sum = afrund($sum, 2); # 20171003
 		$sum *= 1;
 		$moms *= 1;
@@ -1922,6 +1954,108 @@ function momsupdat($id)
 	return ("OK");
 }
 ###########################################################
+/**
+ * An item group account number (stored as text in grupper) as the integer the cost lines are written with.
+ * The whole value must be a positive whole number in the range of ordrelinjer.bogf_konto, written the ways the
+ * database accepts it too («1100», «+1100», «00000001100»). A cast would turn «1100.5» or «1100x» into account 1100
+ * and post the cost on an account nobody chose, where the database used to reject the value.
+ *
+ * @param mixed $account The stored value (VG box2 or box3).
+ * @return int|null The account number, or null when the value is empty, zero, malformed or out of range.
+ */
+function batchSalgAccountNumber($account)
+{
+	if (!preg_match('/^\+?0*([0-9]{1,10})$/', trim((string) $account), $digits)) {
+		return null;
+	}
+	$number = (int) $digits[1];
+	return ($number >= 1 && $number <= 2147483647) ? $number : null;
+}
+###########################################################
+/**
+ * Checks the item group's two accounts for the cost transfer in a year without automatic stock posting, before
+ * either cost line is written. A missing or malformed account stops the invoice with batchSalgStopInvoice().
+ *
+ * @param int|string $gruppe The item group (VG kodenr).
+ * @param mixed $stockAccount The group's stock account (VG box2).
+ * @param mixed $purchaseAccount The group's purchase account (VG box3).
+ * @return string|null The message for bogfor() to return (webservice; a page stops), or null when both accounts are usable.
+ */
+function batchSalgCostAccountsError($gruppe, $stockAccount, $purchaseAccount)
+{
+	$gruppe = (int) $gruppe;
+	if (batchSalgAccountNumber($purchaseAccount) === null) {
+		// Without a purchase account only one side of the cost transfer could be posted.
+		// Missing = empty or a plain zero; anything else that is not an account number («abc», «0.5», «1100.5») is invalid.
+		$empty = (bool) preg_match('/^([+-]?0+)?$/', trim((string) $purchaseAccount));
+		return batchSalgStopInvoice($empty ? "Varegruppe $gruppe mangler kontonummer for varekøb" : "Varegruppe $gruppe har et ugyldigt kontonummer for varekøb");
+	}
+	if (batchSalgAccountNumber($stockAccount) === null) {
+		return batchSalgStopInvoice("Varegruppe $gruppe har et ugyldigt kontonummer for varelager");
+	}
+	return null;
+}
+###########################################################
+/**
+ * Stops the posting of an invoice whose item group is not set up for the cost transfer, the way a failed database
+ * write in batch_salg() always has: in a page (no global $webservice) the transaction is rolled back and the page
+ * stops with the message, so a caller that does not read bogfor()'s answer, like debitor/massefakt.php, never goes on
+ * to print the order. A webservice caller gets the message back.
+ *
+ * @param string $message The message (UTF-8).
+ * @return string The message, for bogfor() to return (webservice only; a page stops here).
+ */
+function batchSalgStopInvoice($message)
+{
+	global $webservice;
+
+	if (!$webservice) {
+		transaktion('rollback');
+		// A LATIN9 install serves its pages as ISO-8859-1, where a literal UTF-8 «ø» shows as «Ã¸»; JSON's \u escapes show «ø» in any page charset.
+		alert(substr(json_encode($message), 1, -1));
+		exit;
+	}
+	return $message;
+}
+###########################################################
+/**
+ * Adds the two lines that move an invoice line's cost from the item group's stock account to its purchase account,
+ * for a fiscal year without automatic stock posting. bogfor_nu() posts them (posnr -1) and then deletes them.
+ * The project is copied from the invoice line inside the database: it is never quoted or re-encoded in PHP, so an
+ * apostrophe cannot break the statement and on a LATIN9 install it stays byte-identical with the invoice line's
+ * project, which is what bogfor_nu() selects the posnr -1 lines by.
+ *
+ * @param int|string $orderId The order being invoiced.
+ * @param int|string $saleLineId The invoice line (ordrelinjer.id) the cost belongs to; the cost lines take its project.
+ * @param int|float|string $qty The quantity; negative for a return.
+ * @param int|float|string $cost The cost per unit in kroner.
+ * @param mixed $stockAccount The item group's stock account (VG box2), credited; checked by batchSalgCostAccountsError().
+ * @param mixed $purchaseAccount The item group's purchase account (VG box3), debited; checked by batchSalgCostAccountsError().
+ * @return void
+ */
+function batchSalgCostTransferLines($orderId, $saleLineId, $qty, $cost, $stockAccount, $purchaseAccount)
+{
+	$orderId = (int) $orderId;
+	$saleLineId = (int) $saleLineId;
+	$qty = (float) $qty;
+	// The accounts were checked by batchSalgCostAccountsError(); batchSalgAccountNumber() returns them as integers.
+	$stockAccount = batchSalgAccountNumber($stockAccount);
+	$purchaseAccount = batchSalgAccountNumber($purchaseAccount);
+	foreach (array(array($stockAccount, (float) $cost), array($purchaseAccount, -(float) $cost)) as $costLine) {
+		[$account, $price] = $costLine;
+		$qtxt = "insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt, saet) ";
+		$qtxt .= "select '-1', '$qty', '$price', 0, '$orderId', '$account', coalesce(projekt, ''), '0' from ordrelinjer where id = '$saleLineId'";
+		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+	}
+}
+###########################################################
+/**
+ * Sets cost and accounts on the invoice's stock lines and, in a fiscal year without automatic stock posting,
+ * adds the lines that move the cost from the stock account to the purchase account. Called by bogfor().
+ *
+ * @param int|string $id The order being invoiced.
+ * @return string|null A message when the invoice cannot be posted (webservice; bogfor() rolls back and returns it), else null.
+ */
 function batch_salg($id)
 {
 	global $fakturadate;
@@ -1976,11 +2110,12 @@ function batch_salg($id)
 	$mrabatvare = NULL; #20160824
 	for ($x = 0; $x < count($batch_id); $x++) {
 		$kostpris = 0;
-		$qtxt = "select bogf_konto,kostpris,fast_db,id,m_rabat,procent,projekt,pris,rabat,saet,samlevare ";
+		$qtxt = "select bogf_konto,kostpris,fast_db,id,m_rabat,omvbet,procent,projekt,pris,rabat,saet,samlevare ";
 		$qtxt .= "from ordrelinjer where id = '$batch_linje_id[$x]'";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		$row = db_fetch_array($q);
 		$ordre_linje_id = $row['id'];
+		$omvbet = ($row['omvbet'] && $art != 'PO'); # 20261119 a reverse-charge line on an invoice carries no VAT
 		$pris = $row['pris'] - ($row['pris'] * $row['rabat'] / 100);
 		if ($row['procent'] || $row['procent'] == '0')
 			$pris *= $row['procent'] / 100; #20150817
@@ -2057,6 +2192,9 @@ function batch_salg($id)
 				$r2 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				$vatAccount = $r2['box1'] * 1;
 				($r2['box2'] < $momssats) ? $varemomssats = $r2['box2'] * 1 : $varemomssats = $momssats * 1;
+				# 20261119 Reverse charge: rate 0 instead of the account's rate. The VAT account stays, so bogfor_nu() still adds
+				# the line to the other lines on its account and VAT account.
+				if ($omvbet) $varemomssats = 0;
 				if ($varemomssats && !$vatAccount) {
 					$txt = "Manglende kontonummer for momstype $vatAccName -> $varemomssats -> $momssats";
 					alert($txt);
@@ -2122,13 +2260,14 @@ function batch_salg($id)
 					$res_antal = $res_antal + $row['antal'];
 					$res_linje_id = $row['linje_id'];
 					$lager = $row['lager'];
-					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat, projekt from ordrelinjer where id = '$res_linje_id'", __FILE__ . " linje " . __LINE__));
+					$r1 = db_fetch_array(db_select("select ordre_id, pris, rabat from ordrelinjer where id = '" . (int) $res_linje_id . "'", __FILE__ . " linje " . __LINE__));
 					$kob_ordre_id = $r1['ordre_id'];
-					$projekt = $r1['projekt'];
+					// The cost lines keep the sale line's project: bogfor_nu() posts posnr -1 lines only for the order's own projects.
 					$r2 = db_fetch_array(db_select("select valutakurs from ordrer where id = '$kob_ordre_id'", __FILE__ . " linje " . __LINE__));
 					$kostpris = ($r1['pris'] - ($r1['pris'] * $r1['rabat'] / 100)) * $r2['valutakurs'] / 100;
-					if ($valutakurs && $valutakurs != 100)
+					if ($valutakurs && $valutakurs != 100) {
 						$kostpris *= 100 / $valutakurs;
+					}
 					db_modify("update ordrelinjer set kostpris = '$kostpris' where id='$ordre_linje_id'", __FILE__ . " linje " . __LINE__);
 					# Hvis levering er sket i flere omgange vil der vaere flere batch_salg linjer paa samme kobs linje, derfor nedenstaende.
 					if ($row = db_fetch_array(db_select("select id from batch_kob where linje_id='$res_linje_id' and vare_id='$vare_id[$x]' and ordre_id='$kob_ordre_id'", __FILE__ . " linje " . __LINE__))) {
@@ -2144,18 +2283,21 @@ function batch_salg($id)
 				# Nedenstående er muligvis overflødig - skal testes.
 				# 20120730 Remmet folgende 3 linjer da de giver forkert lagertræk v. salg før køb.
 				$row = db_fetch_array(db_select("select pris,fakturadate from batch_kob where id='$batch_kob_id[$x]'", __FILE__ . " linje " . __LINE__)); # kostprisen findes..
-				if ($row['fakturadate'])
+				if ($row['fakturadate']) {
 					$kostpris = $row['pris'] * 1; #Hvis fakturadatoen ikker er sat, er købsordren ikke bogført og kostprisen fra ordrelinjer anvendes.
-				else
+				} else {
 					$kostpris = $linjekostpris;
+				}
 				$row = db_fetch_array(db_select("select kostpris from varer where id=$vare_id[$x]", __FILE__ . " linje " . __LINE__));
 				$kostpris = $row['kostpris'] * 1;
 			}
 			if (!$aut_lager && $box1 && $box2 && $kostpris) { #kostvaerdien flyttes fra "afgang varelager" til "varekob".- hvis der ikke bogfoeres direkte paa varekobs kontoen
 				#	if ($valutakurs) $pris=$pris*100/$valutakurs;
-				db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt) values ('-1','$antal[$x]', '$kostpris', 0, '$id', '$box2','$projekt','0')", __FILE__ . " linje " . __LINE__);
-				$kostpris = $kostpris * -1;
-				db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt) values ('-1','$antal[$x]', '$kostpris', 0, '$id', '$box3','$projekt','0')", __FILE__ . " linje " . __LINE__);
+				$accountError = batchSalgCostAccountsError($gruppe, $box2, $box3);
+				if ($accountError) {
+					return $accountError;
+				}
+				batchSalgCostTransferLines($id, $ordre_linje_id, $antal[$x], $kostpris, $box2, $box3);
 			}
 			#xit;			
 		} elseif ($box8 == 'on') { # hvis box8 er 'on' er varen lagerfoert
@@ -2164,9 +2306,9 @@ function batch_salg($id)
 			if ($fast_db) {
 				$kostpris = $r['pris'] * $fast_db;
 			} else {
-				if ($samlevare && $saet)
+				if ($samlevare && $saet) {
 					$kostpris = 0;
-				else {
+				} else {
 					$qtxt = "select kostpris from varer where id='$vare_id[$x]'";
 					$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 					$kostpris = $r['kostpris'] * 1;
@@ -2177,11 +2319,14 @@ function batch_salg($id)
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 			}
 			if (!$aut_lager && $box1 && $box2 && ($kostpris || $linjekostpris)) {
-				if (!$kostpris)
+				$accountError = batchSalgCostAccountsError($gruppe, $box2, $box3);
+				if ($accountError) {
+					return $accountError;
+				}
+				if (!$kostpris) {
 					$kostpris = $linjekostpris;
-				db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt,saet) values ('-1','$antal[$x]', '$kostpris', '0', '$id', '$box2','$projekt','0')", __FILE__ . " linje " . __LINE__);
-				$kostpris = $kostpris * -1;
-				db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt,saet) values ('-1','$antal[$x]', '$kostpris', '0', '$id', '$box3','$projekt','0')", __FILE__ . " linje " . __LINE__);
+				}
+				batchSalgCostTransferLines($id, $ordre_linje_id, $antal[$x], $kostpris, $box2, $box3);
 			}
 		}
 	}
@@ -2500,7 +2645,8 @@ function forkontrolPosteringsbalance($id, $headerTotal, $valuta, $valutakurs)
 						($r['procent'] || $r['procent'] != '') ? $net[$y] = $linjesum * $r['procent'] / 100 : $net[$y] = $linjesum;
 						$net[$y] = afrund($net[$y], 3);
 					}
-					($r['momssats'] && !$r['momsfri']) ? $vat[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $vat[$y] = 0;
+					# 20261119 A reverse-charge (omvbet) line carries no VAT, as bogfor_nu() posts it.
+					($r['momssats'] && !$r['momsfri'] && !$r['omvbet']) ? $vat[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $vat[$y] = 0;
 				} else {
 					for ($a = 1; $a <= $y; $a++) {
 						if ($konto[$a] == $r['bogf_konto'] && $vatkonto[$a] == $r['vat_account']) {
@@ -2510,7 +2656,7 @@ function forkontrolPosteringsbalance($id, $headerTotal, $valuta, $valutakurs)
 								$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
 							($r['procent'] || $r['procent'] != '') ? $net[$a] += $linjesum * $r['procent'] / 100 : $net[$a] += $linjesum;
 							$net[$a] = afrund($net[$a], 3);
-							if ($r['momssats'] && !$r['momsfri'])
+							if ($r['momssats'] && !$r['momsfri'] && !$r['omvbet'])
 								$vat[$a] += afrund($linjesum / 100 * $r['momssats'], 3);
 						}
 					}
@@ -2698,13 +2844,14 @@ function bogfor_nu($id, $kilde) {
 			}
 		}
 		if ($art == 'PO') { #20150505
-			// 20260305 To make sure that cash sale is not acconted on account sale account.
-			if ($felt_1 != 'Konto' && $felt_3 != 'Konto') $konto_id	= 0;
-			// -----
+			$orderAccountPart = 0;
 			$qtxt = "select * from pos_betalinger where ordre_id='$ordre_id' order by betalingstype";
 			$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 			$orderPaid = array();
 			while ($r2 = db_fetch_array($q2)) {
+				if (strtolower((string)$r2['betalingstype']) == 'konto') {
+					$orderAccountPart += (float)$r2['amount'];
+				}
 				if (in_array($r2['betalingstype'], $betaling)) {
 					for ($c = 0; $c < count($betaling); $c++) {
 						if ($betaling[$c] == $r2['betalingstype']) {
@@ -2725,6 +2872,10 @@ function bogfor_nu($id, $kilde) {
 					$zeroTotalPayments[] = array($b, $paid);
 				}
 			}
+			// 20260305 To make sure that cash sale is not acconted on account sale account.
+			// 20261117 A Konto part keeps the customer also when another tender was paid last (felt_1).
+			if ($felt_1 != 'Konto' && $felt_3 != 'Konto' && !afrund($orderAccountPart, 2)) $konto_id	= 0;
+			// -----
 			$kasse = (int)$r['felt_5'];
 			if ($betalingsbet == 'Kontant') {
 				$konto_id = 0;
@@ -2748,10 +2899,10 @@ function bogfor_nu($id, $kilde) {
 		else
 			$bilag = trim($fakturanr);
 		$udlign = 0;
-		$qtxt = "select pris,vat_price,antal,rabat,momssats,momsfri,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
+		$qtxt = "select pris,vat_price,antal,rabat,momssats,momsfri,omvbet,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
 		$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r2 = db_fetch_array($q2)) {
-			if ($r2['momssats'] && !$r2['momsfri']) {
+			if ($r2['momssats'] && !$r2['momsfri'] && !($r2['omvbet'] && $art != 'PO')) { # 20261119 no VAT on a reverse-charge line of an invoice
 				if (!$r2['vat_account'])
 					$r2['vat_account'] = $vatAccount[0]; # kan fjernes fra ver 3.7.6 
 				$lineTotal = afrund($r2['pris'] * $r2['antal'] - $r2['pris'] * $r2['antal'] * $r2['rabat'] / 100, 2);
@@ -2854,8 +3005,26 @@ function bogfor_nu($id, $kilde) {
 	if (is_numeric($id))
 		$id *= 1;
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
+	# 20261117 A POS sale paid partly on Konto and partly with another tender: only the Konto part is the
+	# customer's receivable (open post and debtor account, or the DIV box10 account for Kreditkort terms).
+	# The cards and the till get the rest further down.
+	$accountPart = NULL;
+	if ($art == 'PO' && $kontonr && $konto_id && is_integer($id)) {
+		$accountAmount = 0;
+		$otherTender = false;
+		for ($b = 0; $b < count($betaling); $b++) {
+			if (strtolower((string)$betaling[$b]) == 'konto') {
+				$accountAmount += (float)$modtaget[$b];
+			} elseif ($betaling[$b] != '!' && afrund($modtaget[$b], 2)) {
+				$otherTender = true;
+			}
+		}
+		if ($otherTender && afrund($accountAmount, 2)) {
+			$accountPart = afrund($accountAmount, 2);
+		}
+	}
 	if ($kontonr && $konto_id && $openpost && is_integer($id)) { #20161211
-		$tmp = $sum;
+		$tmp = ($accountPart !== NULL) ? $accountPart : $sum;
 		$qtxt = "select id from openpost where konto_id='$konto_id' and konto_nr='$kontonr' and faktnr='$fakturanr' and amount='$tmp' ";
 		$qtxt .= "and beskrivelse='$beskrivelse' and udlignet='$udlign' and transdate='$transdate' and kladde_id='$udlign' and refnr='$id' ";
 		$qtxt .= "and valuta='$valuta' and valutakurs='$valutakurs' and forfaldsdate='$forfaldsdate'";
@@ -2938,6 +3107,10 @@ function bogfor_nu($id, $kilde) {
 			$tmparray = explode(chr(9), $r['box2']);
 			$kassekto = $tmparray[$kasse - 1];
 			$kontonr = $kassekto;
+		} elseif ($accountPart !== NULL) { # 20261117 the till takes the cash of a sale paid partly on Konto
+			$tmparray = explode(chr(9), $r['box2']);
+			$kassekto = $tmparray[$kasse - 1];
+			$debtorAccount = $kontonr; # the card loop below overwrites $kontonr
 		} #else
 		$tmparray = explode(chr(9), $r['box3']);
 		#		if (!$afd) $afd=$tmparray[$kasse-1]*1; # udkommenteret 20181128
@@ -3043,6 +3216,41 @@ function bogfor_nu($id, $kilde) {
 		}
 		if (!$konto_id) {
 			$kontonr = $kassekto; #20150518 (Ellers fortsætter den med at bogføre på samme kontonr) #20150521 
+		} elseif ($accountPart !== NULL) {
+			# 20261117 Sale paid partly on Konto: what is left after the cards and the Konto part is till cash
+			# (net of change), as findBoxSale() expects it in the count. The debtor account below gets the Konto part only.
+			$cashPart = afrund($sum - $accountPart, 3);
+			$sum = $accountPart;
+			$kontonr = $debtorAccount;
+			if ($cashPart) {
+				if (!$kassekto) {
+					return ("Kassekonto mangler for kasse $kasse");
+				}
+				if ($cashPart > 0) {
+					$debet = $cashPart;
+					$kredit = 0;
+				} else {
+					$debet = 0;
+					$kredit = $cashPart * -1;
+				}
+				if ($valutakurs) {
+					$kredit = afrund($kredit * $valutakurs / 100, 3);
+					$debet = afrund($debet * $valutakurs / 100, 3);
+				}
+				$d_kontrol = $d_kontrol + $debet;
+				$k_kontrol = $k_kontrol + $kredit;
+				$debet = afrund($debet, 2);
+				$kredit = afrund($kredit, 2);
+				$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,";
+				$qtxt .= "projekt,ansat,ordre_id,kasse_nr) values ";
+				$qtxt .= "('0','$transdate','$beskrivelse','$kassekto','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime',";
+				$qtxt .= "'$projekt[0]','$ansat','$id','$kasse')";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+				$postedRows++;   // master MB-49: every row this posting writes is counted
+				$tmp = $debet - $kredit;
+				$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$kassekto' and regnskabsaar='$regnaar'";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			}
 		}
 	}
 	$sum = afrund($sum, 3);
@@ -3144,7 +3352,8 @@ function bogfor_nu($id, $kilde) {
 						else
 							$pris[$y] = afrund($pris[$y], 3); #Afrunding tilfoejet 20090126 grundet diff i ordre 98 i saldi_104 -- 20110207 ændret til 2 decimaler ordre_id 1325 saldi_329
 					}
-					($r['momssats'] && !$r['momsfri']) ? $linjemoms[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $linjemoms[$y] = 0; #20191127
+					# 20261119 A reverse-charge (omvbet) line of an invoice is posted without VAT; a POS sale posts as before.
+					($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO')) ? $linjemoms[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $linjemoms[$y] = 0; #20191127
 
 				} else {
 					for ($a = 1; $a <= $y; $a++) {
@@ -3159,7 +3368,7 @@ function bogfor_nu($id, $kilde) {
 								$pris[$a] = afrund($pris[$a], 3);
 							else
 								$pris[$a] = afrund($pris[$a], 3); #Afrunding tilfoejet 20090126 grundet diff i ordre 98 i saldi_104 -- 20110207 ændret til 2 decimaler ordre_id 1325 saldi_329
-							if ($r['momssats'] && !$r['momsfri'])
+							if ($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO'))
 								$linjemoms[$a] += afrund($linjesum / 100 * $r['momssats'], 3);
 						}
 					}
