@@ -60,6 +60,7 @@
 //                The preview marks the lines red and lists them, using that same first reading of the prepared file (flyt_data() with $scanOnly).
 //                The posting account must be digits or a shortcut; it is looked up in the active fiscal year only, and that account's number is the one imported.
 // 20261210 CL/LH The cells of a red (refused) preview line are HTML-escaped, so a bank text such as <b>Refund</b> shows as text (Codex on the PR #1246 merge).
+//                A rejected account number is printed through jsString() and htmlspecialchars() and escaped in the saved import settings.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -144,7 +145,7 @@ if(($_GET)||($_POST)) {
 	elseif ($kontonr)	 {
 		$tmp=(int)$kontonr;
 		if (!ctype_digit(trim((string)$kontonr)) || !$row=db_fetch_array(db_select("select id, kontonr from kontoplan where kontonr=$tmp and regnskabsaar='" . (int)$regnaar . "'",__FILE__ . " linje " . __LINE__))) {
-			alert("Kontonummer $kontonr findes ikke i kontoplanen");
+			print "<script>alert(" . jsString(array("Kontonummer ", (string)$kontonr, " findes ikke i kontoplanen")) . ");</script>";
 			$show='Vis';
 			$import=NULL;
 		} else {
@@ -390,7 +391,7 @@ if ($v_ant=count($valuta)) {
 	}
 	print "</select></span>";
 }
-print "&nbsp;<span title='".findtekst(1395, $sprog_id)."'>".findtekst(1396, $sprog_id)."<input type=text size=8 name=kontonr value=$kontonr></span>&nbsp;";
+print "&nbsp;<span title='".findtekst(1395, $sprog_id)."'>".findtekst(1396, $sprog_id)."<input type=text size=8 name=kontonr value='".htmlspecialchars((string)$kontonr, ENT_QUOTES, $charset)."'></span>&nbsp;";
 print "&nbsp;<span title='".findtekst(1398, $sprog_id)."'>".findtekst(1397, $sprog_id)."<input type=text size=8 name=gebyrkonto value=$gebyrkonto></span>&nbsp;";
 print "<input type=\"hidden\" name=\"filnavn\" value=$filnavn>";
 print "<input type=\"hidden\" name=\"feltantal\" value=$feltantal>";
@@ -593,7 +594,7 @@ foreach ($messages as list($messageLines, $refused)) {
 if ($alertText) print "<script>alert(" . jsString(array(implode("\n\n", $alertText))) . ");</script>";
 print "</tbody></table>";
 print "</td></tr>";
-db_modify("update grupper set box1='$kontonr', box2='$feltantal',box11='$gebyrkonto' where ART='KASKL' and kode='3' and kodenr='$bruger_id'",__FILE__ . " linje " . __LINE__);
+db_modify("update grupper set box1='" . db_escape_string($kontonr) . "', box2='" . (int)$feltantal . "',box11='" . db_escape_string($gebyrkonto) . "' where ART='KASKL' and kode='3' and kodenr='" . (int)$bruger_id . "'",__FILE__ . " linje " . __LINE__);
 for ($y=0; $y<=$feltantal; $y++) {
 	$box=$y+3;
 	if ($box<=10) {

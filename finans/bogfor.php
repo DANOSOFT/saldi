@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-12-08 ---
+// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -90,6 +90,7 @@
 //                Saving a line in the journal already refuses such a date; a bank import let it through.
 //                The posting and simulation refusal alerts go through jsString(), so a text from a non-UTF8 database is not lost.
 // 20261208 CL/LH Bogfør prints a refusal through jsString() in a script block instead of addslashes() inside onLoad, so a Fakturanr such as &#39;);alert(1);// on a refused moved invoice is no longer run as script (review on PR #1199).
+// 20261210 CL/LH Simulér and Bogfør print a refusal through postingRefusalJs(): a UTF-8 message stays readable on a LATIN9 database and a LATIN9 one is not lost (Codex on the PR #1246 merge).
 
 
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
@@ -307,7 +308,7 @@ if ($_POST['bogfor'] || $_POST['simuler']) {
 				transaktion('rollback');
 				openingCarryUnlock();
 				$bogfor = false;
-				print "<script>alert(" . jsString(array($postingError ?: "Bogfoering fejlede - databasen afviste transaktionen. Ingen posteringer er gemt.")) . ");</script>";
+				print "<script>alert(" . postingRefusalJs($postingError ?: "Bogfoering fejlede - databasen afviste transaktionen. Ingen posteringer er gemt.") . ");</script>";
 			} else {
 				transaktion('commit');
 				// p1-pos-close-N1: the carry's lock stays held through the recalculations of the year: genberegn() here and
@@ -326,7 +327,7 @@ if ($_POST['bogfor'] || $_POST['simuler']) {
 		if ($postingError || $db_modify_fejl) {
 			transaktion('rollback');
 			$simuler = false;
-			print "<script>alert(" . jsString(array($postingError ?: 'Simulering fejlede. Ingen posteringer er gemt.')) . ");</script>";
+			print "<script>alert(" . postingRefusalJs($postingError ?: 'Simulering fejlede. Ingen posteringer er gemt.') . ");</script>";
 		} else {
 			transaktion('commit');
 			if ($popup) {
@@ -1505,6 +1506,21 @@ function movedInvoiceRateMessage($kladde_id, $refused = true, $unbalancedVoucher
 	else $txt[] = "Slet bilagenes linjer i kladden, så kommer fakturaerne tilbage i Hent ordrer, og flyt dem til kladden igen.";
 	if ($refused) $txt[] = "Ingen posteringer er gemt.";
 	return implode(' ', $txt);
+}
+######################################################################################################################################
+/**
+ * A refusal from bogfor() as a JavaScript string literal for alert(). The text can be UTF-8 (the messages
+ * written in this file) or the tenant's encoding (findtekst() and journal data on a LATIN9 database), so it is
+ * converted from ISO-8859-15 only when it is not valid UTF-8; jsString() would convert a UTF-8 message too, and
+ * json_encode() alone returns false for a LATIN9 one.
+ *
+ * @param string $text
+ * @return string
+ */
+function postingRefusalJs($text) {
+	$text = (string)$text;
+	if (!mb_check_encoding($text, 'UTF-8')) $text = mb_convert_encoding($text, 'UTF-8', 'ISO-8859-15');
+	return json_encode($text, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 }
 ######################################################################################################################################
 /**
