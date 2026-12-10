@@ -29,7 +29,10 @@ ob_start(); //Starter output buffering
 // 2015.01.27 PHR	- Tilføjet rettigheder da man ellers bliver smidt af ved forsøg på login med tmp kode.  
 // 20261001 Sawaneh The temporary password is read with tmp_code_check() (type|expire|code, as in index/login.php).
 // 20261029 CDX/NTR Share login logs and temporary directories with the web server.
+// 20261105 CL/LH The version read at login goes to regnskab.version through tjek4opdat_skriv_version(), which writes only under the update lock, as in index/login.php.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261114 CL/ASR This old copy of the login page is not linked from anywhere. It now sends the visitor to index/login.php.
+// 20261124 CL/ASR Wording of the history line above; no code change.
 // 20261127 CL/LH The page no longer logs in: it wrote the session before checking the password and had no two-factor step.
 //                It sends the browser to the login page in index/.
 header('Location: ../index/index.php');
