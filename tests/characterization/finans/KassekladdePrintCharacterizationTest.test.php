@@ -301,9 +301,11 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
 
     public function testAPrintRequestWithASortClickStoresNoSort(): void
     {
-        $kladdeId = self::journal(3, 'V', 'Rotary print sort');
-        $this->page($kladdeId); // the user's journal settings row exists
+        $kladdeId = self::journal(3, 'S', 'Rotary print sort');
+        $this->page($kladdeId, "tjek=$kladdeId"); // opening the journal creates the user's settings row
+        self::rows("UPDATE grupper SET box1 = 'transdate,bilag', box4 = 'asc' WHERE art = 'KASKL'");
         $before = self::rows("SELECT id, box1, box4 FROM grupper WHERE art = 'KASKL' ORDER BY id");
+        $this->assertNotSame([], $before, 'the journal settings row exists');
         $this->page($kladdeId, 'udskriv=1&kksort=amount&kkdir=desc');
         $this->assertSame($before, self::rows("SELECT id, box1, box4 FROM grupper WHERE art = 'KASKL' ORDER BY id"), 'a sort in the print URL is not saved for the journal on screen');
     }
