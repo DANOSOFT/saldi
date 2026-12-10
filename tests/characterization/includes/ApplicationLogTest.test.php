@@ -5,6 +5,7 @@
 // 20261127 CDX/NTR Cover first-use online events, temp aliases and checkout roots without web-server variables.
 // 20261210 CDX/NTR Check the active login writers and preserve the retired login redirect.
 // 20261210 CDX/NTR Cover tenant runtime directory creation and first log writes when shared permissions are unavailable.
+// 20261210 CDX/NTR Verify first use under writable temp ancestors emits no permission diagnostic.
 
 declare(strict_types=1);
 
@@ -123,10 +124,12 @@ final class ApplicationLogTest extends TestCase
 
     public function testFirstDatabaseDirectoryCreationStillWritesItsOnlineEvent(): void
     {
+        chmod($this->directory . '/ntr/temp', 0777);
         ($this->logger . '\\applicationLogDirectory')('fixture');
         self::assertFalse(is_dir($this->directory . '/ntr/temp/fixture'), 'Resolving injecttjek log paths must not create the directory');
         $this->runFirstDatabaseDirectoryCreation();
         self::assertStringContainsString('fixture-session', file_get_contents($this->directory . '/ntr/temp/fixture/.ht_online.log'));
+        self::assertFileDoesNotExist($this->directory . '/diagnostics.log');
     }
 
     public function testFirstQueryCreatesRuntimeDirectoryEvenWhenTempIsOutsideTheInstallation(): void

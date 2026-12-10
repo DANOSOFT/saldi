@@ -109,6 +109,7 @@
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
 // 20261210 CDX/NTR Keep live database error handling and route query logs and markers through the scoped logger.
 // 20261210 CDX/NTR Create tenant runtime directories independently of the application log location check.
+// 20261210 CDX/NTR Use shared runtime directory creation as a fallback for external temp storage.
 
 require_once __DIR__ . '/sharedFile.php';
 require_once __DIR__ . '/applicationLog.php';
@@ -583,8 +584,10 @@ if (!function_exists('db_select')) {
 		$temp = applicationLogDirectory((string)$db);
 
 		if ($runtimeTemp === $temp && !file_exists($runtimeTemp)) {
-			// Posting and other runtime consumers use this directory even if the logger rejects temp's location.
-			sharedDirectory($runtimeTemp);
+			// Posting still needs the runtime directory when temp is symlinked outside the installation.
+			if (!applicationLogCreateDirectory($runtimeTemp) && is_link(dirname($runtimeTemp))) {
+				sharedDirectory($runtimeTemp);
+			}
 			$onlineTxt = date("Y-m-d")." ".date("H:i:s")." ".($_SERVER['REMOTE_ADDR'] ?? '')." ".$s_id." ".$db." ".$brugernavn."\n";
 			applicationLogPutContents('.ht_online.log', $onlineTxt, true, (string)$db);
 		}
