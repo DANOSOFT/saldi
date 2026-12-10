@@ -211,6 +211,33 @@ final class signupMailboxRules extends TestCase
         self::assertSame('2027-02-15', $d['date']);
     }
 
+    public function testTheOperatorPanelsRecordedClosingComesFirst(): void
+    {
+        // a subscription closed in the operator panel on 8 November: lukkes was cleared long ago and the panel leaves
+        // it, the last login was in May and the trial ended in February; without the panel's row the account would
+        // count from 15 May and the mailbox could start a new trial at once
+        $sub = ['lukket' => 'on', 'lukkes' => null, 'sidst' => (string)mktime(9, 0, 0, 5, 1, 2026), 'trial_end' => '2026-02-01'];
+        self::assertSame('allowed', self::decide([self::account($sub)])['decision']);
+        $d = self::decide([self::account($sub + ['lc_closed' => '2026-11-08 14:12:03.512+01'])]);
+        self::assertSame(['cooldown', '2027-02-08'], [$d['decision'], $d['date']]);
+        // closed during the trial: the panel's day, not the later lukkes
+        $d = self::decide([self::account(['lukket' => 'on', 'lukkes' => '2026-12-15', 'sidst' => (string)mktime(9, 0, 0, 11, 2, 2026), 'lc_closed' => '2026-11-03 10:00:00'])]);
+        self::assertSame('2027-02-03', $d['date']);
+    }
+
+    public function testTheOperatorPanelsClosingIsIgnoredWhenItDoesNotApply(): void
+    {
+        // reopened outside the panel: a login after the recorded closing makes the row old
+        $d = self::decide([self::account(['lukket' => 'on', 'lukkes' => '2026-11-07', 'sidst' => (string)mktime(9, 0, 0, 11, 5, 2026), 'lc_closed' => '2026-10-01 10:00:00'])]);
+        self::assertSame('2027-02-07', $d['date']);
+        // not closed (lukket empty): still open, whatever the table says
+        self::assertSame('already_has_account', self::decide([self::account(['lc_closed' => '2026-10-01 10:00:00'])])['decision']);
+        // no row, or no table (MySQL): the old rules
+        foreach ([null, ''] as $none) {
+            self::assertSame('2027-03-15', self::decide([self::account(['lukket' => 'on', 'lukkes' => '2026-12-15', 'lc_closed' => $none])])['date']);
+        }
+    }
+
     public function testADeletedAccountCountsFromTheDayItsTrialWouldHaveClosed(): void
     {
         // admin/slet_regnskab.php removed the regnskab row; activated 1 July -> trial to 31 July -> closes 14 August

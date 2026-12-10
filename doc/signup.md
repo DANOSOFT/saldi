@@ -216,16 +216,20 @@ history and today's date; `signup_mailbox_rule()` reads the history and the sett
   its last day: closed 30 November -> again from 28 (29) February; 31 August -> 30 November
   (`signup_add_months()`; PHP's `+3 months` would give 2 March). `cooldown_months = 0` turns the waiting period
   off: a closed account then never refuses a signup.
-- **Closing date**: Saldi has no column for when an account was closed (`lukket` is a flag; staff close accounts
-  in `admin/admin_panel.php` and `admin/vis_regnskaber.php`, the customer in Indstillinger via
-  `systemdata/diverse.php`, and `admin/slet_regnskab.php` deletes closed accounts). `signup_account_state()` uses
-  the best date there is:
+- **Closing date**: `regnskab` has no column for when an account was closed (`lukket` is a flag; staff close
+  accounts in `admin/admin_panel.php`, `admin/vis_regnskaber.php` and the operator panel, the customer in
+  Indstillinger via `systemdata/diverse.php`, and `admin/slet_regnskab.php` deletes closed accounts).
+  `signup_account_state()` uses the best date there is:
+  0. Closed or suspended in the operator panel (`admin/inc_lifecycle.php`): `regnskab_lifecycle.applied_at` of the
+     last applied change, when that change is not `active`. The panel leaves `lukkes` as it was, so this date
+     comes before 1-3. If somebody logged in after it (`regnskab.sidst`), the account was reopened outside the
+     panel and the row is ignored. The table exists on PostgreSQL only; on MySQL 1-4 decide.
   1. Deleted by the customer: `systemdata/diverse.php` sets `lukket` and writes `logintekst` "slettet af <user> den
      YYYYMMDD H.i". That date is used (or `lukkes`, if that was earlier). If somebody logged in after that date
      (`regnskab.sidst`), the account was reopened and the text is ignored.
   2. `regnskab.lukkes` when it is a real date (not empty, not `2099-12-31`). The account closes by itself on that
      day (`includes/online.php`), and it counts as closed from then even before the next login sets `lukket`.
-     When staff close an account before `lukkes`, Saldi keeps no date of that, so it still counts from `lukkes`,
+     When staff close an account before `lukkes` outside the operator panel, Saldi keeps no date of that, so it still counts from `lukkes`,
      the day the trial would have ended: the wait is then up to `trial_days` + `trial_grace_days` longer than three
      months from the real closing.
   3. Closed (`lukket`) without such a date, typically a subscription whose date sales cleared: the later of the last
@@ -314,3 +318,4 @@ tested).
 <!-- 20261119 CL/PS A refused mailbox is also pointed to the bookkeeper scheme (revisor_url); why bookkeepers get no exception. -->
 <!-- 20261120 CL/PS Kilde: utm_*, Google Ads click ids, referrer and landing page stored with the signup, shown in the new-customer mail. -->
 <!-- 20261123 CL/PS Measurement: account_activated to GA4 from the server (ga_id, ga_api_secret), with the website's consent cookie. -->
+<!-- 20261210 CL/PS Closing date: the operator panel's recorded closing (regnskab_lifecycle.applied_at) comes first. -->

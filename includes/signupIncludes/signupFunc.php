@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-11-23 ---
+// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -71,6 +71,7 @@
 // 20261123 CL/PS signup_track_activation() sends account_activated to GA4 from the server (Measurement Protocol, ga_id + ga_api_secret), only with the visitor's statistics consent from the website's saldi_consent cookie.
 //                The activation page itself loads no tracking script.
 //                signup_email_sql_match() finds an address whose name is only a +tag (e.g. +trial@firma.dk) among all addresses of its domain.
+// 20261210 CL/PS The mailbox rule counts a closed account from the day the operator panel (admin/inc_lifecycle.php) closed or suspended it, when that is recorded.
 
 /** @var string $sqhost  from includes/connect.php */
 /** @var string $squser  from includes/connect.php */
@@ -1160,8 +1161,12 @@ if (!function_exists('signup_danish_date')) {
 if (!function_exists('signup_account_state')) {
 	/**
 	 * Whether one signup-created account of a mailbox is still open, and if not, from which day it counts as
-	 * closed. Saldi has no column for when an account was closed, so the date is the best one it has:
+	 * closed. regnskab has no column for when an account was closed, so the date is the best one Saldi has:
 	 *
+	 * - closed or suspended in the operator panel (admin/inc_lifecycle.php): regnskab_lifecycle records the day the
+	 *   change was applied (applied_at, read by signup_mailbox_history() as lc_closed) and leaves lukkes as it was.
+	 *   That day is used, unless somebody logged in after it (regnskab.sidst): then the account was reopened outside
+	 *   the panel and the row is old.
 	 * - deleted by the customer (Indstillinger, "Slet regnskab"): systemdata/diverse.php sets lukket and writes
 	 *   logintekst "slettet af <user> den YYYYMMDD H.i". That date is used (or lukkes, if that came first), unless
 	 *   somebody logged in after it (regnskab.sidst): then the account was reopened and the text is old.
@@ -1222,6 +1227,10 @@ if (!function_exists('signup_account_state')) {
 		}
 		$sidst = trim((string)ifset($item, 'sidst', ''));
 		$lastLogin = ($sidst !== '' && ctype_digit($sidst)) ? date('Y-m-d', (int)$sidst) : ''; // index/login.php writes the time of the last login
+		$panelClosed = $day(ifset($item, 'lc_closed', ''));
+		if ($lukket && $panelClosed !== '' && $panelClosed <= $today && ($lastLogin === '' || $lastLogin <= $panelClosed)) {
+			return array('open' => false, 'closed' => $panelClosed);
+		}
 		if ($lukket && preg_match('/slettet af .+ den (\d{4})(\d{2})(\d{2})/', (string)ifset($item, 'logintekst', ''), $m)) {
 			$deleted = $day("$m[1]-$m[2]-$m[3]");
 			if ($deleted !== '' && $deleted <= $today && ($lastLogin === '' || $lastLogin <= $deleted)) {
@@ -1412,11 +1421,18 @@ if (!function_exists('signup_mailbox_history')) {
 			}
 			return $rows;
 		};
-		$signups = $read("SELECT sp.id AS signup_id, sp.status, sp.email, sp.activated, r.id AS r_id, r.lukket, r.lukkes, r.sidst, r.trial_end, r.logintekst"
+		// The day the operator panel closed or suspended the account, when that is its last applied change
+		// (signup_account_state()). The update chain makes regnskab_lifecycle on PostgreSQL only
+		// (includes/structure/operatorPanelSchema.php).
+		$panelClosed = (function_exists('tbl_exists') && tbl_exists('regnskab_lifecycle'))
+			? ", (SELECT CASE WHEN l.state <> 'active' THEN l.applied_at END FROM regnskab_lifecycle l WHERE l.regnskab_id = r.id"
+				. " AND l.applied_at IS NOT NULL AND l.cancelled_at IS NULL ORDER BY l.applied_at DESC, l.id DESC LIMIT 1) AS lc_closed"
+			: '';
+		$signups = $read("SELECT sp.id AS signup_id, sp.status, sp.email, sp.activated, r.id AS r_id, r.lukket, r.lukkes, r.sidst, r.trial_end, r.logintekst$panelClosed"
 			. " FROM signup_pending sp LEFT JOIN regnskab r ON r.id = sp.regnskab_id"
 			. " WHERE sp.status IN ('activating', 'activated') AND (" . signup_email_sql_match('sp.email', $email) . ")");
-		$accounts = $read("SELECT id AS r_id, email, lukket, lukkes, sidst, trial_end, logintekst FROM regnskab"
-			. " WHERE pakke IS NOT NULL AND pakke <> '' AND (" . signup_email_sql_match('email', $email) . ")");
+		$accounts = $read("SELECT r.id AS r_id, r.email, r.lukket, r.lukkes, r.sidst, r.trial_end, r.logintekst$panelClosed FROM regnskab r"
+			. " WHERE r.pakke IS NOT NULL AND r.pakke <> '' AND (" . signup_email_sql_match('r.email', $email) . ")");
 		return signup_mailbox_history_rows($email, $signups, $accounts);
 	}
 }
