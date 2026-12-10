@@ -24,6 +24,7 @@
 // 20261018 SS Review 2 (PR #803): key by the attachment's module instead of 'any'; the ledger comes from the session, not ?db=. kilde limited to kassekladde/ordrer/historik (a table name in the queries), ids cast, file name basename.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261210 CL/MMR SST-1080 The attachment list encodes each file name in its open and Delete links and escapes the shown name, so a name with " or other special characters opens the file; header names this file.
+//                 The list and Delete use the stored name exactly (no trim; trim only spots an empty entry), and Delete keeps the other names as stored.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -187,8 +188,8 @@ if (count($filnavn_array) > 0 && $filnavn_array[0] != '') {
     print "<tr><th>Filename</th><th>Action</th></tr>";
     
     foreach ($filnavn_array as $filnavn) {
-        $filnavn = trim($filnavn);
-        if ($filnavn != '') {
+        // The stored name is used exactly (also with a leading or trailing space); trim only spots an empty entry.
+        if (trim($filnavn) !== '') {
             // The name is one path segment in the open link and a query value in the Delete link.
             $openUrl = "../temp/" . rawurlencode($db) . "/" . rawurlencode($filnavn);
             $deleteUrl = "vis_bilag.php?slet=ok&kilde=$kilde&kilde_id=$kilde_id&bilag_id=$bilag_id&db=" . rawurlencode($db) . "&filnavn=" . rawurlencode($filnavn);
@@ -269,8 +270,7 @@ function slet_bilag($bilag_id, $filnavn, $kilde_id, $kilde, $slet_alle = false){
             // Also delete from temp
             $temp_files = explode('|', $dokumenter);
             foreach ($temp_files as $tf) {
-                $tf = trim($tf);
-                if ($tf && file_exists("../temp/$db/$tf")) {
+                if (trim($tf) !== '' && file_exists("../temp/$db/$tf")) {
                     unlink("../temp/$db/$tf");
                 }
             }
@@ -286,9 +286,9 @@ function slet_bilag($bilag_id, $filnavn, $kilde_id, $kilde, $slet_alle = false){
         $filnavn_array = explode('|', $dokumenter);
         $nye_dokumenter = array();
         
+        // Only the exact name is removed; the other names stay as stored.
         foreach ($filnavn_array as $fil) {
-            $fil = trim($fil);
-            if ($fil != '' && $fil != $filnavn) {
+            if (trim($fil) !== '' && $fil !== $filnavn) {
                 $nye_dokumenter[] = $fil;
             }
         }
