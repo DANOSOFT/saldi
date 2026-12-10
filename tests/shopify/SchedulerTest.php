@@ -7,6 +7,7 @@
 // History:
 // 20261026 Sawaneh SD-737: created.
 // 20261113 CL/MJ SD-760: barrier.sweep on the five-minute grid, for a shop with orders on.
+// 20261125 CL/SS SD-834: credit.scan is due every five minutes for a shop with orders.
 // 20261204 CL/LH SD-732: stock.reconcile on the quarter-hour grid; the DST cases use the 07:00 overview.
 
 use PHPUnit\Framework\TestCase;
@@ -42,6 +43,7 @@ final class SchedulerTest extends TestCase
         $due = self::due(self::at('2026-10-26 09:22:10'));
         $this->assertSame([
             'barrier.sweep 1' => 'hml:2026-10-26T08:20Z',
+            'credit.scan 1' => 'hml:2026-10-26T08:20Z',
             'monitor.counterpart 1' => 'hml:2026-10-26T08:15Z',
             'monitor.overview tenant' => 'tenant:2026-10-26',
             'price.window 1' => 'hml:2026-10-26T08:15Z',
