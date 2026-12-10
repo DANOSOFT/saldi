@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formFuncIncludes/sendMail.php --- patch 4.0.7 --- 2022-11-24 ---
+// --- includes/formFuncIncludes/oldSendMail.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2022 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 //
 // 20211028 PHR moved this function rom ../formfunc,php  
@@ -32,7 +32,8 @@
 //                  callers show it regardless of which mailer is loaded.
 // 20260909 Sawaneh SST-759: Rejected recipient feedback names the offending character
 //                  and offers the ASCII suggestion via emailLookalike.php.
-	
+// 20261130 CL/MMR SST-1052 The FTP attachment is fetched with ncftpRun() (no shell) and renamed in PHP.
+//
 /*if(!class_exists('phpmailer')) {
 	ini_set("include_path", ".:../phpmailer");
 	require_once("class.phpmailer.php");
@@ -164,13 +165,11 @@ print "<!--function send_mails start-->";
 			$mappe=$r['box4'];
 			$undermappe="ordrer";
 			$ftpfilnavn="bilag_".$ordre_id;
-			$fp=fopen("../temp/$db/ftpscript.$bruger_id","w");
-			if ($fp) {
-			fwrite ($fp, "cd $mappe\ncd $undermappe\nget $ftpfilnavn\nbye\n");
+			require_once(__DIR__ . '/../ncftpFunc.php');
+			ncftpRun($box1, $box2, $box3, array("cd $mappe", "cd $undermappe", "get $ftpfilnavn", "bye"), "../temp/$db", "ftplog");
+			if ($mailbilag && file_exists("../temp/$db/$ftpfilnavn")) {
+				rename("../temp/$db/$ftpfilnavn", "../temp/$db/$mailbilag");
 			}
-			fclose($fp);
-			$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":".$box3."@".$box1." < ftpscript.$bruger_id > ftplog\nmv \"$ftpfilnavn\" \"$mailbilag\"\n";
-			system ($kommando);
 		}
 	}
 	

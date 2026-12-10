@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/posmenufunc.php --- ver 5.1.0 --- 2026.10.29 ---
+//--- includes/posmenufunc.php --- ver 5.1.1 --- 2026.12.01 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -58,10 +58,26 @@
 //                 empty, so Udskriv, Find bon and Korrektion are drawn again.
 // 20261029 CL/MJ SD-783 tastatur(): a company without table plans leaves $bord an empty array instead of NULL,
 //                 so the count($bord) for the table buttons no longer stops the POS keypad with a TypeError on PHP 8.
+// 20261201 CDX/NTR Pass the sale, register and window context from both POS delivery-note buttons.
 
 include(__DIR__ . "/posmenufunc_includes/buttonFunc.php");
 require_once __DIR__ . '/stdFunc/navStack.php';
 
+/**
+ * Build the POS delivery-note link, with the checkout URL as its print return target.
+ *
+ * @return string HTML-escaped link for the delivery-note button.
+ */
+function posDeliveryNoteHref($id, $kasse, array $get, array $post): string
+{
+	$returnUrl = '../debitor/pos_ordre.php?' . nav_popup_query($get, $post) . 'id=' . (int)$id . '&kasse=' . (int)$kasse;
+	$posReturnTarget = nav_sanitize_returside($get['returside'] ?? $post['returside'] ?? null);
+	if ($posReturnTarget !== '') {
+		$returnUrl .= '&returside=' . rawurlencode($posReturnTarget);
+	}
+	$printUrl = 'udskriftsvalg.php?id=' . (int)$id . '&valg=1&formular=3&returside=' . rawurlencode($returnUrl);
+	return htmlspecialchars($printUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
 
 if (!function_exists('menubuttons')) {
 	function menubuttons($id, $menu_id, $vare_id, $plads)
@@ -522,7 +538,8 @@ if (!function_exists('menubuttons')) {
 							print "<td><INPUT $disabled $tmp TYPE=\"submit\" NAME=\"saet\" VALUE=\"$a\">";
 						} elseif ($c == '34') {
 							$tmp = str_replace("background-color: ;", "background-color: $b;", $stil);
-							print "<td><a style=\"text-decoration: none\" href=\"udskriftsvalg.php?id=$id&valg=1&formular=3\"><INPUT TYPE=\"button\" $disabled $tmp VALUE=\"$a\"></a>";
+							$deliveryNoteHref = posDeliveryNoteHref($id, $kasse, $_GET, $_POST);
+							print "<td><a style=\"text-decoration: none\" href=\"$deliveryNoteHref\"><INPUT TYPE=\"button\" $disabled $tmp VALUE=\"$a\"></a>";
 						} elseif ($c == '35') {
 							$tmp = str_replace("background-color: ;", "background-color: $b;", $stil);
 							print "<TD align=\"center\"><INPUT TYPE=\"submit\" $disabled $tmp NAME=\"kreditoropslag\" VALUE=\"$a\">\n";
@@ -972,10 +989,12 @@ if (!function_exists('tastatur')) {
 			print "<TD COLSPAN=\"6\"><br></TD></TR>\n";
 			print "<TD COLSPAN=\"6\"><br></TD></TR>\n";
 			print "<TR><TD><br></TD>";
-			if ($id && $vis_saet)
-				print "<TD COLSPAN=\"2\"><a style=\"text-decoration: none\" href=udskriftsvalg.php?id=$id&valg=1&formular=3><INPUT TYPE=\"button\" $stil2 VALUE=\"Følgeseddel\"></a></TD>\n";
-			else
+			if ($id && $vis_saet) {
+				$deliveryNoteHref = posDeliveryNoteHref($id, $kasse, $_GET, $_POST);
+				print "<TD COLSPAN=\"2\"><a style=\"text-decoration: none\" href=\"$deliveryNoteHref\"><INPUT TYPE=\"button\" $stil2 VALUE=\"Følgeseddel\"></a></TD>\n";
+			} else {
 				print "<TD><br></TD>";
+			}
 			print "<TD COLSPAN=\"2\"><INPUT TYPE=\"submit\" $stil2 NAME=\"krediter\"VALUE=\"Korrektion\"></TD>\n";
 			print "<TD COLSPAN=\"2\"><INPUT TYPE=\"submit\" $stil2 NAME=\"return\"VALUE=\"Returnering\"></TD>\n"; # LN 20190205
 #		print "<TD COLSPAN=\"2\"><INPUT TYPE=\"submit\" $stil2 NAME=\"ny\"VALUE=\"Ny kunde\"></TD>\n";
