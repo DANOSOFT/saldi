@@ -28,6 +28,7 @@
 // 20261210 CL/MMR SST-1097 Codex round 6: on PostgreSQL the INSERT names ON CONFLICT (filename) only when a key can serve it, so a session that logged in before the login repair moves the document as before.
 // 20261210 CL/MMR SST-1097 Codex round 7: on PostgreSQL the check and the INSERT run under LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE instead, so neither another writer nor the login repair's key can come in between.
 //                 The pool_files table is looked for in the regnskab's own schema (DATABASE() on MySQL/MariaDB, where 'public' never matched and the move added no pool row).
+// 20261210 CL/MMR SST-1097 Codex round 8: BEGIN and COMMIT go through db_modify(), so a refused COMMIT stops before the file moves; the added row is read back before the move.
 
 
 
@@ -140,8 +141,10 @@ if ($moveDoc) {
 			// key in between, so the plain INSERT never meets a row or a key it did not see. Works with or without the key
 			// (a session that logged in before the repair). None of the pool lock holders waits for this table inside a
 			// transaction; lock_timeout bounds the wait for one that is writing, and a timeout stops before anything moved.
+			// BEGIN and COMMIT go through db_modify(), which stops on a refused statement (transaktion() does not check
+			// the COMMIT), so a COMMIT PostgreSQL refuses (e.g. a deferred constraint) stops before the file moves.
 			$moveConflict = '';
-			transaktion('begin');
+			db_modify("BEGIN", __FILE__ . " linje " . __LINE__);
 			db_modify("SET LOCAL lock_timeout = '15s'", __FILE__ . " linje " . __LINE__);
 			db_modify("LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE", __FILE__ . " linje " . __LINE__);
 		}
@@ -161,7 +164,15 @@ if ($moveDoc) {
 			$movePoolRowAdded = ((int)db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true) > 0);
 		}
 		if (!$moveMysql) {
-			transaktion('commit');
+			db_modify("COMMIT", __FILE__ . " linje " . __LINE__);
+		}
+		// SST-1097: the row this request added must be there before the file moves and the journal row goes.
+		if ($movePoolRowAdded && !db_fetch_array(db_select("SELECT id FROM pool_files WHERE filename = '" . db_escape_string($fileName) . "'", __FILE__ . " linje " . __LINE__))) {
+			echo '<script type="text/javascript">';
+			echo "alert('Kunne ikke flytte filen til pulje.');";
+			echo "window.history.back();";
+			echo '</script>';
+			exit;
 		}
 	}
 
