@@ -16,6 +16,8 @@ namespace BilagFileHandlingFixture {
 		public static array $writes = array();
 		/** grupper.box6 for art='bilag': 'on' = vouchers kept by Saldi, '' = the customer's own FTP. */
 		public static string $box6 = 'on';
+		/** @var array<int, string[]> The command lists handed to ncftpRun(); no FTP server is contacted. */
+		public static array $ftp = array();
 	}
 
 	// Shell calls are recorded, never run.
@@ -24,6 +26,15 @@ namespace BilagFileHandlingFixture {
 	function shell_exec($command) { State::$shell[] = (string) $command; return ''; }
 	function passthru($command, &$code = null) { State::$shell[] = (string) $command; $code = 0; return null; }
 	// Image tools are recorded, never run.
+	// External FTP: the commands are recorded and the file a «get» asks for is written into the work folder.
+	function ncftpRun($host, $user, $pass, $commands, $workDir, $logFile, $appendLog = false)
+	{
+		State::$ftp[] = $commands;
+		foreach ($commands as $command) {
+			if (strpos($command, 'get ') === 0) file_put_contents($workDir . '/' . substr($command, 4), '%PDF-1.4 from ftp');
+		}
+		return true;
+	}
 
 	function db_select($sql, $where) { return (string) $sql; }
 	function db_fetch_array($sql)
@@ -54,7 +65,8 @@ namespace BilagFileHandlingFixture {
 	function tekstboks($text) { return ''; }
 
 	/**
-	 * Loads the named functions of includes/bilag.php into this namespace, with exit turned into Finished.
+	 * Loads the named functions of includes/bilag.php into this namespace, with exit turned into Finished and
+	 * __DIR__ turned into the page's own folder.
 	 *
 	 * @param string $file The page file.
 	 * @param string[] $names The functions to load.
@@ -63,6 +75,7 @@ namespace BilagFileHandlingFixture {
 	function load(string $file, array $names): void
 	{
 		$tokens = token_get_all((string) file_get_contents($file));
+		$dir = var_export(dirname((string) realpath($file)), true);
 		$count = count($tokens);
 		for ($i = 0; $i < $count; $i++) {
 			if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_FUNCTION) continue;
@@ -75,6 +88,7 @@ namespace BilagFileHandlingFixture {
 			for ($k = $i; $k < $count; $k++) {
 				$text = is_array($tokens[$k]) ? $tokens[$k][1] : $tokens[$k];
 				if (is_array($tokens[$k]) && $tokens[$k][0] === T_EXIT) $text = 'throw new Finished()';
+				if (is_array($tokens[$k]) && $tokens[$k][0] === T_DIR) $text = $dir;
 				$source .= $text;
 				if ($text === '{' || (is_array($tokens[$k]) && in_array($tokens[$k][0], array(T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES), true))) {
 					$depth++;
@@ -113,6 +127,7 @@ namespace {
 	 * 20261207 CL/MMR Slet and Ret filnavn with a different name in the address than in the form; a refused Ret filnavn.
 	 *                 Indsæt and its own .desc; the new-line lookup must match the insert; the CSRF check is read from code only (SST-1080).
 	 *                 An image is not converted onto an existing pdf or a name taken by a link (SST-1080).
+	 * 20261210 CL/MMR vis_bilag keeps a name with ", $ or ` for the copy, also from external FTP (stub ncftpRun()); __DIR__ in the loaded functions is includes/ (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -137,7 +152,7 @@ namespace {
 
 		protected function setUp(): void
 		{
-			State::$shell = State::$writes = array();
+			State::$shell = State::$writes = State::$ftp = array();
 			State::$box6 = 'on';
 			$this->root = sys_get_temp_dir() . '/bilagFileHandling_' . bin2hex(random_bytes(4));
 			foreach (array('includes', 'documents/' . self::DB . '/pulje', 'documents/naboregnskab/pulje', 'temp/' . self::DB, 'outside') as $dir) {
@@ -547,17 +562,19 @@ namespace {
 			State::$box6 = $box6;
 			mkdir($this->root . '/documents/' . self::DB . '/dokumenter/debitor_5', 0777, true);
 			file_put_contents($this->root . '/documents/' . self::DB . '/dokumenter/debitor_5/doc_7', '%PDF-1.4');
-			$this->runPage(function () use ($filnavn) {
+			$output = $this->runPage(function () use ($filnavn) {
 				\BilagFileHandlingFixture\vis_bilag(5, 'historik', 7, '', $filnavn, 'documents');
 			});
-			foreach (State::$shell as $command) {
-				$this->assertStringNotContainsString($filnavn, $command);
+			$this->assertNoShell();
+			foreach (State::$ftp as $commands) {
+				$this->assertStringNotContainsString($filnavn, implode("\n", $commands));
 			}
-			$this->assertFileDoesNotExist($this->root . '/temp/' . self::DB . '/' . $filnavn);
-			if ($box6 === 'on') {
-				$this->assertNoShell();
-				$this->assertFileExists($this->root . '/temp/' . self::DB . '/faktura_2.pdf');
-			}
+			$this->assertCount($box6 === 'on' ? 0 : 1, State::$ftp);
+			// The copy keeps the voucher's own name, so the attachment list in vis_bilag.php finds it.
+			$this->assertFileExists($this->root . '/temp/' . self::DB . '/' . $filnavn);
+			$this->assertFileDoesNotExist($this->root . '/temp/' . self::DB . '/faktura_2.pdf');
+			$this->assertStringContainsString('vis_bilag.php?filnavn=' . rawurlencode($filnavn) . '&', $output);
+			$this->assertStringNotContainsString($filnavn, $output);
 		}
 
 		public function testIndsaetFromThePoolCopiesTheFileAndRemovesItsDesc(): void

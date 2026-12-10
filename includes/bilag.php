@@ -1,5 +1,5 @@
 <?php
-// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -50,6 +50,7 @@
 // 20261207 CL/MMR SST-1080 Slet and Ret filnavn act only on the file the form posts (puljefil); the address only picks the file that is shown.
 //                 Ret filnavn for a file that is not in the pool changes nothing and shows only a link back to the pool; that link and the pool list's links encode their values.
 //                 Indsæt removes only the inserted file's own .desc (bilagPoolOwnDesc()), not another .desc whose name starts the same way.
+// 20261210 CL/MMR SST-1080 vis_bilag keeps the voucher's own name for the copy in temp (also with ", $ or `), now that external FTP is fetched without a shell (SST-1052); the name in the frame's address is URL-encoded.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -405,9 +406,8 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn,$nfs_mappe){
 	global $exec_path;
 
 	$readOnly=0;
-	// The copy in temp is named after the voucher: a bare name, where a double quote, $ or backtick becomes _,
-	// so the name can also be passed on to the copy for external FTP below.
-	$filnavn = strtr(bilagFileName($filnavn), '"$`', '___');
+	// The copy in temp is named after the voucher (a bare name), so the attachment list in vis_bilag.php finds it.
+	$filnavn = bilagFileName($filnavn);
 	
 	if (!isset($exec_path)) $exec_path="/usr/bin";
 	$r=db_fetch_array(db_select("select * from kassekladde where id='$bilag_id'",__FILE__ . " linje " . __LINE__));
@@ -444,11 +444,11 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn,$nfs_mappe){
 		}
 		require_once(__DIR__ . '/ncftpFunc.php');
 		ncftpRun($box1, $box2, $box3, array("cd $mappe", "cd $undermappe", "get $bilagfilnavn", "bye"), "../temp/$db", "ftplog.txt");
-		if (file_exists("../temp/$db/$bilagfilnavn")) {
+		if ($filnavn !== '' && file_exists("../temp/$db/$bilagfilnavn")) {
 			copy("../temp/$db/$bilagfilnavn", "../temp/$db/$filnavn");
 		}
 	}
-	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=$filnavn&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>\n";
+	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=".rawurlencode($filnavn)."&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>\n";
 }
 
 function gennemse($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$puljefil,$nfs_mappe,$posted){
