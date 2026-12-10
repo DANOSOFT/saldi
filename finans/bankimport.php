@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankimport.php --- ver 5.1.1 --- 2026.11.30 ---
+// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,7 @@
 //                The refusal names the lines by date, text and amount and shows the preview again.
 //                The preview marks the lines red and lists them, using that same first reading of the prepared file (flyt_data() with $scanOnly).
 //                The posting account must be digits or a shortcut; it is looked up in the active fiscal year only, and that account's number is the one imported.
+// 20261210 CL/LH The cells of a red (refused) preview line are HTML-escaped, so a bank text such as <b>Refund</b> shows as text (Codex on the PR #1246 merge).
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -547,7 +548,7 @@ if ($fp) {
 				print "<tr class='bankimport-outside-year' style='color: #c00; font-weight: bold;'><td>" . ($skriv_linje==1 ? $bilag : '-') . "</td>";
 				for ($y=0; $y<count($feltnavn); $y++) {
 					$align = (isset($feltnavn[$y]) && ($feltnavn[$y]=='belob' || $feltnavn[$y]=='saldo')) ? 'right' : ($feltnavn[$y] ? 'left' : 'center');
-					print "<td align=$align>$felt[$y]&nbsp;</td>\n";
+					print "<td align=$align>" . htmlspecialchars((string)$felt[$y], ENT_QUOTES, $charset) . "&nbsp;</td>\n";
 				}
 				print "</tr>";
 				if ($skriv_linje==1) $bilag++;
