@@ -31,6 +31,8 @@
 // 20261210 CL/MMR SST-1097 Codex round 8: BEGIN and COMMIT go through db_modify(), so a refused COMMIT stops before the file moves; the added row is read back before the move.
 // 20261210 CL/MMR SST-1097 Codex round 9: the pool row is read back whenever the table exists, also when the INSERT reported no row, and the move stops without it.
 // 20261210 CL/MMR SST-1097 Codex round 10: without a pool_files table (or when that lookup fails) the move stops before the file moves.
+// 20261210 CL/MMR SST-1097 Codex round 11: on PostgreSQL the read-back runs inside the locked transaction, before the COMMIT, so a lock queued behind it cannot hold the move up; the cleanup after a failed rename has its own lock_timeout.
+//                 Every refusal after the pool lock is taken releases it before the message.
 
 
 
@@ -108,6 +110,7 @@ if ($moveDoc) {
 
 	if (file_exists($new)) {
 		// File already exists in pulje
+		fclose($movePoolLock);
 		echo '<script type="text/javascript">';
 		echo "alert('Filen findes allerede i pulje.');";
 		echo "window.history.back();";
@@ -165,21 +168,26 @@ if ($moveDoc) {
 			)" . $moveConflict;
 			$movePoolRowAdded = ((int)db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true) > 0);
 		}
-		if (!$moveMysql) {
-			db_modify("COMMIT", __FILE__ . " linje " . __LINE__);
-		}
 		// SST-1097: a pool row for the file (this request's or another writer's) must be there before the file moves and
-		// the journal row goes, also when the INSERT was accepted without writing a row.
+		// the journal row goes, also when the INSERT was accepted without writing a row. On PostgreSQL it is read inside
+		// the transaction, under the table lock and lock_timeout, so nothing queued behind the lock can hold it up; when it
+		// is missing, the exit ends the request and PostgreSQL rolls the INSERT back, so a retry starts clean.
 		if (!db_fetch_array(db_select("SELECT id FROM pool_files WHERE filename = '" . db_escape_string($fileName) . "'", __FILE__ . " linje " . __LINE__))) {
+			fclose($movePoolLock);
 			echo '<script type="text/javascript">';
 			echo "alert('Kunne ikke flytte filen til pulje.');";
 			echo "window.history.back();";
 			echo '</script>';
 			exit;
 		}
+		if (!$moveMysql) {
+			// After the COMMIT this request does not touch pool_files again before the file moves.
+			db_modify("COMMIT", __FILE__ . " linje " . __LINE__);
+		}
 	} else {
 		// SST-1097: without a pool_files table (or when the lookup failed) the pool could neither register nor list the
 		// file, so the move stops here with the file and the journal row untouched.
+		fclose($movePoolLock);
 		echo '<script type="text/javascript">';
 		echo "alert('Kunne ikke flytte filen til pulje.');";
 		echo "window.history.back();";
@@ -192,8 +200,18 @@ if ($moveDoc) {
 		$moveResult = rename($moveDoc, $new);
 		if (!$moveResult) {
 			if ($movePoolRowAdded) {
+				// SST-1097: on PostgreSQL bounded by lock_timeout too; if it runs out, the row stays without a file and the
+				// folder sync removes it (docPool.php, rows whose file is gone).
+				if (!$moveMysql) {
+					db_modify("BEGIN", __FILE__ . " linje " . __LINE__);
+					db_modify("SET LOCAL lock_timeout = '15s'", __FILE__ . " linje " . __LINE__);
+				}
 				db_modify("DELETE FROM pool_files WHERE filename = '" . db_escape_string($fileName) . "'", __FILE__ . " linje " . __LINE__);
+				if (!$moveMysql) {
+					db_modify("COMMIT", __FILE__ . " linje " . __LINE__);
+				}
 			}
+			fclose($movePoolLock);
 			echo '<script type="text/javascript">';
 			echo "alert('Kunne ikke flytte filen til pulje.');";
 			echo "window.history.back();";
