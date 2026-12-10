@@ -17,8 +17,8 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 // 20261118 CL/MMR SST-898 (review 12) A valid name with a trailing newline is refused by the runner's own check.
 // 20261118 CL/MMR SST-898 (CI) admin() asks socket() first, so the test skips instead of failing on a PHP without mysqli; its four tests
 //                 are on the tools/ci/check-skips.php allowlist because the CI container has no MySQL/MariaDB server.
-// 20261210 CL/MMR SST-898 Codex round 23: with character_set_results binary only plain-ASCII forms are rewritten, so a Spanish "Móvil" is not stored
-//                 as UTF-8 bytes in a latin1 column; the other forms wait for a login with a known encoding. A Spanish form in plain ASCII is seeded too.
+// 20261210 CL/MMR SST-898 Codex round 23: with character_set_results binary only plain-ASCII forms are rewritten, so a Spanish "Móvil" is not stored as UTF-8 bytes in a latin1 column.
+//                 The other forms wait for a login with a known encoding. A Spanish form in plain ASCII is seeded too.
 final class FormularFaxToMobileMysqlTest extends TestCase
 {
     /** @return array<string, array{string, string, string}> column charset, connection charset, db_type */

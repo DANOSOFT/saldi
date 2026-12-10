@@ -34,8 +34,8 @@
 //                 On MySQL/MariaDB the text compare uses the connection's _bin collation and CHAR_LENGTH(), so it is exact also when the column has another character set.
 // 20261118 CL/MMR SST-898 (review 10) All texts are sent hex-encoded on MySQL/MariaDB too, so db_escape_string() is not used; the compare converts both sides to utf8mb4_bin.
 //                 The old default texts are deleted with the same exact compare instead of deleteStaleTekst().
-// 20261210 CL/MMR SST-898 Codex round 23: on a connection whose encoding is unknown (MySQL/MariaDB with character_set_results binary) a form is only rewritten when
-//                 its text, its language and the new text are plain ASCII; a Spanish "Móvil" was stored as UTF-8 bytes in a latin1 column there.
+// 20261210 CL/MMR SST-898 Codex round 23: on a connection whose encoding is unknown (MySQL/MariaDB with character_set_results binary) a form is only rewritten when its text, its language and the new text are plain ASCII.
+//                 A Spanish "Móvil" was stored as UTF-8 bytes in a latin1 column there.
 
 if (!function_exists('formular_fax_to_mobile_text')) {
 	/**
