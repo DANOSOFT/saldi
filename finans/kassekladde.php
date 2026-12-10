@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -219,22 +219,58 @@
 //                 numbers this save has already handed out are skipped, and a refused line stays staged so a resend writes nothing (tekst 7636).
 // 20261103 CL/LH SD-796 window.saldiBaseCurrency gives accountAutocomplete.js the base currency, so an invoice pick can tell an invoice in another currency than the line and write its Beløb and Valuta again.
 //                accountAutocomplete.js?v= bumped.
+// 20261105 CL/LH Hent showed only when the order settings row (grupper DIV/3) was missing, and every regnskab is created with it.
+//                Invoices left at status 3 with immediate posting unticked could therefore not be fetched into the journal.
+//                It now shows while sales or purchases are not posted right away and a non-POS order waits, as hentordrer.php lists them.
 // 20261105 CL/MMR SST-934 Voucher number 0 can be used again: a 0 the user types, also on the lines "=*" fills, is saved as 0.
 //                 A line saved under 0 shows 0 and keeps it when the journal is saved again, and lines under 0 are not held to one date.
 //                 Only an empty Bilag field is given the journal's next number (SST-817), see bilagFromInput() in bilagNumber.php.
 //                 The messages show a typed 0 as 0, and kontroller()'s includes use __DIR__.
 //                 The lookup return's $_GET reads use ifset(), and kontroller()'s line-check branch has braces on every multi-line body.
 //                 "0+2" keeps voucher 0 for the line and the two new lines, and the rest of the lookup return block uses ifset() too.
+// 20261107 CL/ASR Tour steps that exist on the page (bilag, debet, fakturanr., balance, Bogfør; on a posted journal Tilbagefør and Kopier til ny); #clip and #questionmark are gone. The tour no longer starts by itself (includes/tutorial.php).
+// 20261107 CL/ASR Review round 2: the tour's balance step says "debet" (new text 8778) instead of tekst 3369's "debit".
+// 20261108 CL/ASR Tour for new customers: the line's fields (Bilag, Dato, Debet/Kredit, Moms, Fakturanr., Beløb), the clip, the balance, Gem and Bogfør; on a posted journal the account link, Tilbagefør and Kopier til ny (texts 8780-8787).
+// 20261108 CL/ASR The link "Genveje til Kassekladden" (saldi.dk/dok/ledgerGuide.pdf) is gone: the help panel has the page's shortcuts and codes.
 // 20261110 CDX/NTR Document how the gear-box save encodes opt-in and opt-out preferences.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261114 CL/ASR A user who has not chosen columns yet (box3 NULL) sees the journal without Moms (Debet), Moms (Kredit), Afd. and Ansat; an empty box3 (Vis alle) still shows every column.
+// 20261114 CL/ASR The button of the first-time gear hint says Ok (text 8795) instead of Forstået (5148).
+// 20261114 CL/ASR The first-time hint bubble at the gear is gone (owner's wish); texts 5147 and 8795 are no longer used here.
+// 20261114 CL/ASR Instead a small amber dot on the gear says there is something new, until the user first opens the panel (the bubble's old storage key).
+// 20261117 CL/ASR ompost() (Tilbagefør postering) read the non-existent column valutakode, so a reversal of a foreign-currency line was written in DKK.
+//                 It now copies valuta and valutakurs from the line, casts the request ids and escapes faktura and projekt.
+// 20261117 CL/ASR Deleting the last journal line of an invoice that Hent ordrer moved here sets the invoice back to status 3, when nothing of it is in the ledger, so it can be fetched again.
+// 20261117 CL/ASR The reversal from ompost() names the line it reverses (ompost_id); posting and the DKK amount shown take the rate that line was posted at (journalLineInBaseCurrency() in bogfor_includes/postingRules.php).
+//                 A rate corrected in the rate table after the original was posted no longer leaves a remainder on the accounts.
 // 20261119 CL/SS SST-895 While the highest voucher does not balance, the blank line continues it with the same number and date.
 //                It posts no proposal, so the save keeps that number instead of treating it as taken.
+// 20261120 CL/ASR Hent shows whenever an order that Hent ordrer lists waits (orders_waiting_for_hent()), also with Omgående bogføring of sales and purchases on (owner's decision 20 Nov 2026: "Vis Hent ved efterladte").
+//                 An invoice fetched into a journal while a setting was off, whose journal lines were deleted after both were switched on, waited at status 3 again without a Hent button.
+//                 With nothing waiting there is still no Hent, and with vis_saet a sales order paid at a till, which Hent ordrer leaves to the register close, no longer shows it on its own.
 // 20261120 CL/MMR SST-1039 The header row with Bemærkning had the clip, Regnskabsår, kontrolkonto, print and help squeezed together on the right.
 //                 They now stand 20px apart, kontrolkonto has the label «Kontrolkonto:» (journal.control_account) instead of a fixed placeholder, and the «?» help icon also has its name as aria-label.
+// 20261125 LOE SST-906 A proposal follows the line's own date: every proposal site is handed it, and each proposal posts the date it was drawn for, so a number kept while the line is dated in another fiscal year is saved under that year's series.
+//              The save hands the replacements it has already made to the year's allocator, so two lines cannot end up on one number.
+//              A replaced number reaches only the line that still carries its proposal, and a line whose own year has no number left is refused instead of stored under another year's number.
+//              A taken-proposal replacement the year pass overrides is not announced, and its number is not held back from the year's own series.
 // 20261125 CDX/NTR Display the grid's prepared account text and use raw row values for escaped SQL and card links.
 // 20261126 CL/SS SST-895 review: the open-voucher check also gets each line's amount in its own currency and its difference account.
 // 20261126 CL/MMR SST-1039 The help link's title and aria-label are escaped with the page charset, so a Danish help text on an ISO-8859-1 tenant no longer comes out empty (CodeRabbit on PR #1171).
+// 20261127 LOE SST-906 (review) A taken-proposal replacement is only kept out of the series while a line still stores under it, and its notice is suppressed exactly when the year pass freed it.
+// 20261130 LOE SST-906 (review) The "<bilag>+N" lines this save inserted take the number the row they belong to moves onto, and a refused row takes them with it instead of leaving them behind as a voucher of their own.
+//              The ids of those lines are handed to the allocators, so a save that has already inserted them reads the journal's and the year's series where they really stand.
 // 20261130 CL/MMR SST-1039 The text link «Genveje til Kassekladden» stays next to the «?» icon (Morten).
+// 20261203 CL/MMR SD-706 The header row has a CSV link next to the printer, on open and posted journals alike.
+//                 It downloads every saved line of the journal (kassekladde_includes/journalCsv.php).
+// 20261204 LOE SST-906 (review) A "<bilag>+N" row the save skips leaves its lines in the series of the year the row is dated in instead of the year the page proposed for it.
+// 20261204 LOE SST-906 (review) The number those lines take is reserved for the rest of the save, so a line without a number cannot be given it too.
+// 20261204 LOE SST-906 (review) A skipped row whose companion lines were removed for an exhausted year tells the operator the same way (7636), instead of deleting them without a word.
+// 20261207 CL/LH Deleting the last journal line of a moved invoice that may have had stock lines (hent_order_may_have_lost_stock_lines()) leaves it at status 4 and says what to do instead.
+//                The move deleted those lines from the order, so fetching it again would post it without its stock value and cost of sales.
+//                The message tells the user to enter its postings; a credit note and a new invoice would cancel revenue that was never posted (Codex on PR #1199).
+// 20261207 CL/MMR SST-1022 accountAutocomplete.js?v= bumped: picking an account in the lookup skips Moms and moves to the field Tab would reach.
+
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
 require_once __DIR__ . '/kassekladde_includes/invoiceReuse.php';
@@ -243,6 +279,8 @@ require_once __DIR__ . '/kassekladde_includes/accountCard.php';
 require_once __DIR__ . '/kassekladde_includes/bilagNumber.php';
 require_once __DIR__ . '/kassekladde_includes/journalSaveLock.php';
 require_once __DIR__ . '/kassekladde_includes/sorting.php';
+require_once __DIR__ . '/bogfor_includes/postingRules.php';
+require_once __DIR__ . '/../includes/stdFunc/ordersWaitingForHent.php';
 
 # A line created during this request is rendered last, whatever the list is sorted by, so the line the
 # user just typed stays where they are working instead of jumping to its sorted position (with
@@ -355,6 +393,7 @@ include("../includes/std_func.php");
 // SD-730: ?aktiver_regnaar=<year> from the header's Regnskabsår select switches the year and comes back here
 require_once __DIR__ . '/kassekladde_includes/fiscalYearSwitch.php';
 require_once __DIR__ . '/kassekladde_includes/journalDocumentsFunc.php';
+require_once __DIR__ . '/kassekladde_includes/journalCsv.php';
 if (!$_POST) fiscalYearSwitchHandle($_GET, $regnaar, $brugernavn, $bruger_id, $revisor, $db_id, session_id());
 include("../includes/forfaldsdag.php");
 include("../includes/topline_settings.php");
@@ -718,7 +757,7 @@ print "<script>
 </script>";
 print "<script LANGUAGE='JavaScript' TYPE='text/javascript' SRC='../javascript/overlib.js'></script>";
 print '<link rel="stylesheet" type="text/css" href="../css/accountAutocomplete.css?v=4.1.6">';
-print '<script src="../javascript/accountAutocomplete.js?v=4.1.17" defer></script>';
+print '<script src="../javascript/accountAutocomplete.js?v=4.1.19" defer></script>';
 // SD-721: "Opret kreditor" in the lookup panel when a kreditor search finds nothing
 include_once("../includes/kreditorFromCvr.php");
 print kreditorCvrClientScript($sprog_id, '1');
@@ -847,13 +886,17 @@ if (isset($_POST['save_kk_cols']) && isset($bruger_id) && (int)$bruger_id != 0) 
 }
 
 
-$kk_hidden_cols = array();
+// Columns hidden until the user chooses in the gear box. box3 is NULL until the first choice;
+// an empty box3 is a choice too ("Vis alle"), so it shows every column.
+$kk_default_hidden = array('vat_d', 'vat_k', 'afd', 'ansat');
+$kk_hidden_cols = $kk_default_hidden;
 $kk_panel_hidden = array();
 $kk_opts_on = array();
 $kk_opts_off = array();
 $kk_shortcuts = kkShortcutProfile('');
 if (isset($bruger_id) && (int)$bruger_id != 0) {
     $kk_r = db_fetch_array(db_select("select box3 from grupper where ART='KASKL' and kode='1' and kodenr='$bruger_id'", __FILE__ . " linje " . __LINE__));
+    if ($kk_r && $kk_r['box3'] !== null) $kk_hidden_cols = array();
     if ($kk_r && trim((string)$kk_r['box3']) !== '') {
         foreach (explode(',', $kk_r['box3']) as $c) {
             $c = trim($c);
@@ -1191,6 +1234,9 @@ if ($_POST) {
 		$bilag[$x] = bilagFromInput(if_isset($_POST[$y], ''));
 		// MB-81 The number the page proposed on this line, so opdater() can tell a kept proposal from a typed number
 		$bilagForslag[$x] = (int)ifset($_POST, "bilf$x", 0);
+		# SST-906 (review) and the date that proposal was drawn for, so the save can tell a proposal from another
+		# fiscal year than the one the line is now dated in
+		$bilagForslagDato[$x] = trim((string)ifset($_POST, "bilfd$x", ''));
 		$y = "dato" . $x;
 		$dato[$x] = trim(if_isset($_POST[$y], ''));
 		if (substr($dato[$x], 4, 1) == '-' && substr($dato[$x], 7, 1) == '-') {
@@ -1960,7 +2006,7 @@ if (!$fejl && $kladde_id) {
 	if (empty($kk_replay)) {
 		// Only lines this request staged and checked (kontroller()). What a refused save left in tmpkassekl must not
 		// reach the journal when the page is opened again: that saved e.g. an unknown account without the check.
-		if (!empty($kkStaged)) opdater($kladde_id, $bilagForslag ?? array());
+		if (!empty($kkStaged)) opdater($kladde_id, $bilagForslag ?? array(), $bilagForslagDato ?? array());
 		# SST-888 (review) opdater() can refuse a single line and still commit the rest: the refused
 		# rows stay staged, so the error re-render shows them and pressing Gem again saves them.
 		if ($fejl) {
@@ -3042,7 +3088,7 @@ print "<tr><td width='100%' valign='top' height='1%' align='center' class='kasse
 print "<tbody>"; # Tabel 1.2 -> bemærkningstekst
 print "<tr style='vertical-align: middle;'>"; # Added vertical-align
 print "<td width='14%' align='center'><span id='kk-balance-status'></span></td>";
-// The note field shrinks (up to 750px) so the row, help link included, fits a 1280px screen
+// The note field shrinks (up to 750px) so the row fits a 1280px screen
 print "<td align='left' style='white-space: nowrap; width: 100%;'><div style='display: flex; align-items: center; gap: 4px;'><b><span title='" . findtekst('1559|Her kan skrives en bemærkning til kladden', $sprog_id) . "'>" . findtekst('599|Bemærkning', $sprog_id) . ":</span></b>
 <input class='inputbox' type='text' style='flex: 1 1 auto; min-width: 120px; max-width: 750px; vertical-align: middle;' name='ny_kladdenote' value='$kladdenote'
 onchange='javascript:docChange = true;'></div></td>";
@@ -3057,18 +3103,12 @@ if ($bogfort == "-") {
 } else {
     print "<td width='120px' align='left' style='padding-left: 20px; vertical-align: middle;'><span title='" . findtekst('1561|Klik her for at opdatere', $sprog_id) . "'><input type='submit' class='button gray small' style='width:120px; vertical-align: middle;' accesskey='o' value='" . findtekst('898|Opdatér', $sprog_id) . "' name='updateNote' onclick='javascript:docChange = false;'></span></td>";
 }
-
-$help_icon  = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" style="vertical-align: middle;"><path d="M478-240q21 0 35.5-14.5T528-290q0-21-14.5-35.5T478-340q-21 0-35.5 14.5T428-290q0 21 14.5 35.5T478-240Zm-36-154h74q0-33 7.5-52t42.5-52q26-26 41-49.5t15-56.5q0-56-41-86t-97-30q-57 0-92.5 30T342-618l66 26q5-18 22.5-39t53.5-21q32 0 48 17.5t16 38.5q0 20-12 37.5T506-526q-44 39-54 59t-10 73Zm38 314q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z"/></svg>';
-$help_txt   = findtekst('3354|Genveje til Kassekladden', $sprog_id);
-$help_title = findtekst('3355|Hjælp til Kassekladden',   $sprog_id);
-// SST-1039: the text link stays; the «?» icon also carries the name as aria-label for screen readers
-$help_link  = "'https://saldi.dk/dok/ledgerGuide.pdf' target='_blank' title='" . htmlspecialchars($help_title, ENT_QUOTES, $charset) . "'";
-$help_icon_link = $help_link . " aria-label='" . htmlspecialchars($help_txt, ENT_QUOTES, $charset) . "'";
+// SD-706: every saved line of the journal as a CSV file, next to the printer
+print journalCsvExportCell($kladde_id, $sprog_id, $charset, $db);
 
 print "<td align='center' style='padding-left: 20px; vertical-align: middle;'>
     <a href='javascript:void(0)' onclick='window.print(); return false;'>
-    <img src='../ikoner/print.png' style='border: 0px solid; vertical-align: middle;' title='Print'></a></td>
-    <td align='center' style='padding-left: 20px; padding-right: 10px; vertical-align: middle; white-space: nowrap;'><a href=$help_link>$help_txt</a> <a href=$help_icon_link>$help_icon</a></td></tr>\n";
+    <img src='../ikoner/print.png' style='border: 0px solid; vertical-align: middle;' title='Print'></a></td></tr>\n";
 print "</tbody></table>"; # Tabel 1.2 <- bemærkningstekst
 	#}
 
@@ -3147,15 +3187,14 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		.kkVisSplit{margin:4px 6px;border:none;border-top:1px solid #dde5f0;}
 		.kkVisFoot{border-top:1px solid #dde5f0;padding:7px 10px;text-align:right;}
 		.kkVisFoot button{background:none;border:none;padding:0;font:inherit;color:#15488f;cursor:pointer;text-decoration:underline;}
-		#kkVisHint{position:fixed;z-index:9997;width:215px;background:#15488f;color:#fff;border-radius:8px;box-shadow:0 6px 18px rgba(21,72,143,.35);font-family:Verdana, Arial, sans-serif;font-size:11px;line-height:1.45;padding:10px 12px;display:none;}
-		#kkVisHint.kkVisHintShow{display:block;animation:kkVisHintIn .35s ease;}
-		#kkVisHint:after{content:'';position:absolute;right:-6px;top:14px;width:12px;height:12px;background:#15488f;transform:rotate(45deg);}
-		#kkVisHintOk{display:inline-block;margin-top:8px;background:#fff;color:#15488f;border:none;border-radius:4px;padding:4px 12px;font-size:11px;font-weight:bold;cursor:pointer;}
-		#kkVisHintOk:hover{background:#dce7f7;}
-		@keyframes kkVisHintIn{from{opacity:0;transform:translateX(10px);}to{opacity:1;transform:translateX(0);}}
-		@media print{#kkVisToggle,#kkVisPanel,#kkVisHint{display:none;}}
+		#kkVisToggle:not(.kkVisFab){position:relative;}
+		.kkVisNewDot{position:absolute;top:3px;right:4px;width:7px;height:7px;border-radius:50%;background:#E0913A;pointer-events:none;}
+		@media print{#kkVisToggle,#kkVisPanel{display:none;}}
 		</style>";
 		$kkVisTitle   = findtekst('3380|Tilpas visning', $sprog_id);
+		// Small dot on the gear until the panel has been opened once (key of the former first-time bubble)
+		$kkVisNewKey  = 'saldiKkHint_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $db . '_' . $bruger_id . '_' . $brugernavn);
+		$kkVisNewTip  = str_replace(array('\\', "'", '"', '<'), array('\\\\', "\\'", '\\x22', '\\x3c'), findtekst('view.gear_new|Tilpas visning: vælg hvad der vises', $sprog_id));
 		$kkVisHelp    = findtekst('5145|Vælg hvilke kolonner og opslagssektioner der vises i kassekladden. Gælder kun visningen for dig.', $sprog_id);
 		# 5146, ikke 3382: pa nogle installationer holder tekster-tabellen allerede 3382 med en anden tekst
 		$kkVisShowAll = findtekst('5146|Vis alle', $sprog_id);
@@ -3203,12 +3242,6 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		print "</div>";
 		print "<div class='kkVisFoot'><button type='button' id='kkVisShowAll'>" . htmlspecialchars($kkVisShowAll, ENT_QUOTES, $charset) . "</button></div>";
 		print "</div>";
-		// First-time hint bubble pointing at the gear (same pattern as the product card's
-		// fieldVisibility hint); dismissal is remembered per company db + user in the browser.
-		$kkVisHintTxt = findtekst('5147|Nyt! Klik på tandhjulet for at tilpasse din opsætning af kassekladden.', $sprog_id);
-		$kkVisGotIt   = findtekst('5148|Forstået', $sprog_id);
-		$kkVisHintKey = 'saldiKkHint_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $db . '_' . $bruger_id . '_' . $brugernavn);
-		print "<div id='kkVisHint'>$kkVisHintTxt<br><button type='button' id='kkVisHintOk'>" . htmlspecialchars($kkVisGotIt, ENT_QUOTES, $charset) . "</button></div>";
 		print "<script>
 		function kkApplyColToggle(col,show){
 			if(col==='ac_forslag'||col==='ac_opslag'){
@@ -3251,25 +3284,22 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			var panel=document.getElementById('kkVisPanel');
 			var toggleBtn=document.getElementById('kkVisToggle');
 			if(!toggleBtn){return;}
-			var hint=document.getElementById('kkVisHint');
-			var hintKey='" . $kkVisHintKey . "';
-			function kkDismissHint(){
-				if(hint){hint.classList.remove('kkVisHintShow');}
-				try{localStorage.setItem(hintKey,'1');}catch(e){}
-			}
+			var newKey='" . $kkVisNewKey . "', newDot=null, oldTitle=toggleBtn.title;
 			try{
-				if(hint && !localStorage.getItem(hintKey)){
-					var hr=toggleBtn.getBoundingClientRect();
-					hint.style.top=Math.max(4,hr.top-4)+'px';
-					hint.style.right=(window.innerWidth-hr.left+10)+'px';
-					hint.classList.add('kkVisHintShow');
+				if(!localStorage.getItem(newKey)){
+					newDot=document.createElement('span');
+					newDot.className='kkVisNewDot';
+					toggleBtn.appendChild(newDot);
+					toggleBtn.title='" . $kkVisNewTip . "';
 				}
 			}catch(e){}
-			if(document.getElementById('kkVisHintOk')){
-				document.getElementById('kkVisHintOk').addEventListener('click',kkDismissHint);
-			}
 			toggleBtn.addEventListener('click',function(){
-				kkDismissHint();
+				if(newDot){
+					newDot.remove();
+					newDot=null;
+					toggleBtn.title=oldTitle;
+					try{localStorage.setItem(newKey,'1');}catch(e){}
+				}
 				var r=toggleBtn.getBoundingClientRect();
 				panel.style.top=(r.bottom+6)+'px';
 				panel.classList.toggle('kkVisOpen');
@@ -3501,6 +3531,8 @@ if ($kladde_id) {
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	$bilagssum = 0;
 	$x = 0;
+	# SST-906 (review) a page opened without a POST has no proposals to carry a date for
+	$bilagForslagDato = isset($bilagForslagDato) ? $bilagForslagDato : array();
 	while ($row = db_fetch_array($q)) {
 		$x++;
 		$id[$x] = $row['id'];
@@ -3509,6 +3541,9 @@ if ($kladde_id) {
 		if ($fejl) {
 			// MB-81 A refused new line is shown again with the proposal it was posted with
 			$kkForslag[$x] = $bilagForslag[(int)$row['lobenr']] ?? 0;
+			# SST-906 (review) and the date that proposal was drawn for, so a save made after the date was
+			# changed into another fiscal year still knows which year the number came from
+			$kkForslagDato[$x] = $bilagForslagDato[(int)$row['lobenr']] ?? '';
 			$transdate[$x] = usdate($row['transdate']);
 			$dato[$x] = dkdato($transdate[$x]);
 			#echo __line__." $row[transdate] | transdate[$x] $transdate[$x] | dato[$x] $dato[$x]<br>";
@@ -3580,7 +3615,8 @@ if ($kladde_id) {
 		}
 		if (!isset($valuta[$x]) || $valuta[$x] == $baseCurrency) $dkkamount[$x] = $amount[$x]; #20240419
 		elseif ($valutakode[$x]) {
-			list($dkkamount[$x], $diffkonto[$x], $valutakurs[$x]) = valutaopslag($amount[$x], $valutakode[$x], $transdate[$x]);
+			// The DKK amount posting will use: a reversal from Tilbagefør (ompost_id) at the rate its original was posted at.
+			list($dkkamount[$x], $diffkonto[$x], $valutakurs[$x]) = journalLineInBaseCurrency($amount[$x], $valutakode[$x], $transdate[$x], ifset($row, 'ompost_id'));
 		} else $dkkamount[$x] = (float) $amount[$x];
 		if (!$beskrivelse) $beskrivelse = '';
 		if (((!$d_type[$x]) || $d_type[$x] == 'F') && ($debet[$x]) && (!$fejl)) {
@@ -3818,11 +3854,19 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		// holds - and at 2147483647 to the column maximum itself. Offer the next number instead, and
 		// nothing at all when the column cannot hold it.
 		if (!$kk_has_saved_lines && $y == 1 && !$bilag[$y]) {
-			$kk_last_bilag_next = bilagNextNumberForJournal($kladde_id, $regnstart, $regnslut);
+			# SST-906 the placeholder line follows its own date: a staged line keeps the date it was typed with,
+			# and a line without one is dated today (usdate('') is today)
+			$kk_last_bilag_dato = usdate($dato[$y] ?? '');
+			$kk_last_bilag_next = bilagNextNumberForJournal($kladde_id, $regnstart, $regnslut, $kk_last_bilag_dato);
 			if (!bilagNumberFits((string)$kk_last_bilag_next)) {
 				$kk_last_bilag_next = '';
 			}
 			$bilag[$y] = $kk_last_bilag_next;
+			# the number and the date it was drawn for travel together, so the save reads the pair and not a stale number
+			if ($bilag[$y] !== '') {
+				$kkForslag[$y] = $bilag[$y];
+				$kkForslagDato[$y] = $kk_last_bilag_dato;
+			}
 		}
 		# SST-888 (review) a line without a number shows an empty voucher field, not a 0 the user reads as a number;
 		# anything else is escaped and printed as it was typed, so a rejected value ("abc", or one carrying a quote)
@@ -3831,6 +3875,9 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		$kk_bila_vaerdi = isset($bilag[$y]) ? htmlspecialchars(bilagFieldValue($bilag[$y], !$kk_rows_staged), ENT_QUOTES) : '';
 		print "<td><input class='inputbox' $title type='text' style='text-align:right;width:80px;$color' name='bila$y' $de_fok value =\"$kk_bila_vaerdi\" onchange='javascript:docChange = true;'>";
 		if (!$id[$y] && !empty($kkForslag[$y])) print "<input type='hidden' name='bilf$y' value='" . (int)$kkForslag[$y] . "'>";
+		# SST-906 (review) the date the proposal was drawn for: the save replaces the number when the line's
+		# date has been changed into another fiscal year since
+		if (!$id[$y] && !empty($kkForslag[$y]) && !empty($kkForslagDato[$y])) print "<input type='hidden' name='bilfd$y' value='" . htmlspecialchars($kkForslagDato[$y], ENT_QUOTES) . "'>";
 		print "</td>";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:85px;' name='dato$y' $de_fok value =\"$dato[$y]\" onchange='javascript:docChange = true;'></td>";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:300px;' name='besk$y' $de_fok value =\"$beskrivelse[$y]\" onchange='javascript:docChange = true;'></td>";
@@ -4000,20 +4047,29 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		&& !$debet[$y] && !$kredit[$y] && !$faktura[$y] && !$amount[$x])) && ($x == 1)) || (!$kladde_id)) {
 		# 20260928 LOE SST-817 Same allocation as the line rendered below: the journal's highest used
 		# number + 1, or the fiscal year's when this journal has no numbered row yet.
-		$bilag[$x] = bilagNextNumberForJournal($kladde_id, $regnstart, $regnslut);
+		# SST-906 the blank line is dated today unless the line above it carries a date, and the number
+		# follows that date - so the number offered and the date shown next to it name the same fiscal year
+		$kk_next_date = (isset($dato[$x]) && $dato[$x] != '') ? $dato[$x]
+			: ((isset($dato[$x - 1]) && $dato[$x - 1] != '') ? $dato[$x - 1] : dkdato(date("Y-m-d")));
+		$bilag[$x] = bilagNextNumberForJournal($kladde_id, $regnstart, $regnslut, usdate($kk_next_date));
 		# SST-888 (review) never offer a number the column cannot hold: at 2147483647 the next number
 		# is 2147483648, and offering it only earns a refusal after the operator has typed it
 		if (!bilagNumberFits((string)$bilag[$x])) {
 			$bilag[$x] = '';
 		}
 	}
+	if (!isset($kk_next_date)) {
+		$kk_next_date = (isset($dato[$x]) && $dato[$x] != '') ? $dato[$x]
+			: ((isset($dato[$x - 1]) && $dato[$x - 1] != '') ? $dato[$x - 1] : dkdato(date("Y-m-d")));
+	}
 	if (!isset($debet[$x - 1]))       $debet[$x - 1] = NULL;
 	if (!isset($kredit[$x - 1]))      $kredit[$x - 1] = NULL;
-	if (($bilag[$x]) && (!$dato[$x])) $dato[$x] = (isset($dato[$x - 1]) && $dato[$x - 1] != '') ? $dato[$x - 1] : dkdato(date("Y-m-d"));
+	if (($bilag[$x]) && (!$dato[$x])) $dato[$x] = $kk_next_date;
 	# 20260928 LOE SST-817 The number the next line carries comes from the journal itself (highest used
 	# number + 1), not from the row above it. A journal whose last row is an empty row used to offer no
 	# number at all there, the line typed on it was stored as bilag 0, and the series restarted at 1.
-	$kk_next_bilag = bilagNextNumberForJournal($kladde_id, $regnstart, $regnslut);
+	# SST-906 the next line takes the series of its own date, which is the date shown on it
+	$kk_next_bilag = bilagNextNumberForJournal($kladde_id, $regnstart, $regnslut, usdate($kk_next_date));
 	# SST-888 (review) no proposal for a number the column cannot hold either
 	if (!bilagNumberFits((string)$kk_next_bilag)) {
 		$kk_next_bilag = 0;
@@ -4106,7 +4162,10 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		$kk_next_vaerdi = ((int)$next > 0) ? (int)$next : ($kk_nul_tastet ? '0' : '');
 		print "<td><input class='inputbox' type='text' style='text-align:right;width:80px;'
 		name='bila$x' $de_fok value =\"$kk_next_vaerdi\" onchange='javascript:docChange = true;'>";
-		print "<input type='hidden' name='bilf$x' value='" . (int)$kk_proposal . "'></td>\n";
+		print "<input type='hidden' name='bilf$x' value='" . (int)$kk_proposal . "'>";
+		# SST-906 (review) the date that proposal was drawn for, so a save that finds the line dated in
+		# another fiscal year takes the number from that year's series instead
+		print "<input type='hidden' name='bilfd$x' value='" . htmlspecialchars(usdate($kk_next_date), ENT_QUOTES) . "'></td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:85px;'
 		name='dato$x' $de_fok value =\"$dato[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:300px;'
@@ -4356,12 +4415,14 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			if (!$fejl) {
 				print "<td align='center'><span title='" . findtekst('1546|Simulering af bogføring viser bevægelser i kontoplanen', $sprog_id) . "'><input type='submit' class='button gray medium' style='width:120px;' accesskey='s' value='" . findtekst('1064|Simulér', $sprog_id) . "' name='simulate' onclick='javascript:docChange = false;'></span></td>";
 				print "<td align='center'><span title='" . findtekst('1547|Bogfør - der foretages først en simulering, som du skal bekræfte', $sprog_id) . "'><input type='submit' class='button gray medium' style='width:120px;' accesskey='b' value='" . findtekst('1065|Bogfør', $sprog_id) . "' name='doPost' onclick='javascript:docChange = false;'></span></td>";
-				$qtxt = "select box5 from grupper where art = 'DIV' and kodenr = '3'";
-				if (!$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-					$qtxt = "select id from ordrer where status=3";
-					if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-						print "<td align='center'><span title='" . findtekst('1548|Henter afsluttede ordrer fra ordreliste', $sprog_id) . "'><input type='submit' style='width:120px;float:left' accesskey='h' value='" . findtekst('1078|Hent', $sprog_id) . "' name='upload' onclick='javascript:docChange = false;'></span></td>";
-					}
+				// Hent is how invoices that were not posted (status 3) reach the journal. It shows whenever an order that
+				// finans/hentordrer.php lists waits, whatever Omgående bogføring (DIV/3 box5) says: orders_waiting_for_hent()
+				// counts exactly those, sales (with reminders) and purchases, no POS order, and with vis_saet no sales order
+				// paid at a till, which the register close takes. With both settings on an order still waits when it was
+				// invoiced while one was off and fetched into a journal whose lines were deleted after both were switched on
+				// (the delete in kontroller() puts it back at status 3). Owner's rule: with nothing waiting there is no Hent.
+				if (orders_waiting_for_hent('sales') || orders_waiting_for_hent('purchases')) {
+					print "<td align='center'><span title='" . findtekst('1548|Henter afsluttede ordrer fra ordreliste', $sprog_id) . "'><input type='submit' style='width:120px;float:left' accesskey='h' value='" . findtekst('1078|Hent', $sprog_id) . "' name='upload' onclick='javascript:docChange = false;'></span></td>";
 				}
 				$qtxt = "select * from grupper where art = 'DIV' and kodenr = '2' and box6='on'";
 				if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
@@ -4802,8 +4863,27 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			if(db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 				alert('Fjern vedhæftet bilag før du sletter linjen');
 			} else {
+				$id = (int)$id;
+				$r = db_fetch_array(db_select("select ordre_id from kassekladde where id = $id", __FILE__ . " linje " . __LINE__));
 				$qtxt = "delete from kassekladde where id = $id";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+				// 20261117 Hent ordrer (finans/hentordrer.php) sets an invoice to status 4 when it moves it here. When its last
+				// journal line is deleted and nothing of it is in the ledger, it goes back to status 3, so it can be fetched again.
+				$hentetOrdre = $r ? (int)$r['ordre_id'] : 0;
+				if ($hentetOrdre) {
+					$tilbage = "where id = $hentetOrdre and status = 4 ";
+					$tilbage.= "and not exists (select 1 from kassekladde where ordre_id = $hentetOrdre) ";
+					$tilbage.= "and not exists (select 1 from transaktioner where ordre_id = $hentetOrdre)";
+					$ro = db_fetch_array(db_select("select fakturanr from ordrer $tilbage", __FILE__ . " linje " . __LINE__));
+					// 20261207 The move deleted the invoice's stock lines (posnr < 0) from the order, so a second move would post it
+					// without its stock value and cost of sales: such an invoice stays moved, as before 20261117.
+					if ($ro && hent_order_may_have_lost_stock_lines($hentetOrdre)) {
+						$fakturanr = preg_replace('/[^0-9A-Za-z_-]/', '', (string)$ro['fakturanr']);   // goes into an inline script
+						alert("Faktura $fakturanr har lagerposteringer, som Hent ordrer ikke kan danne igen, så den kan ikke hentes igen. Fakturaen er ikke bogført: indtast dens posteringer, også lagerposteringerne, i kassekladden.");
+					} elseif ($ro) {
+						db_modify("update ordrer set status = 3 $tilbage", __FILE__ . " linje " . __LINE__);
+					}
+				}
 			}
 		}
 		$prebilag = $bilag;
@@ -4822,8 +4902,9 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 	 *
 	 * @param int             $kladde_id
 	 * @param array<int, int> $bilagForslag Line number => the voucher number the page proposed on that line.
+	 * @param array<int, string> $bilagForslagDato Line number => the date that proposal was drawn for (SST-906).
 	 */
-	function opdater($kladde_id, $bilagForslag = array())
+	function opdater($kladde_id, $bilagForslag = array(), $bilagForslagDato = array())
 	{
 		global $baseCurrency, $egen_kto_id, $sprog_id, $fejl;
 
@@ -4833,20 +4914,72 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		# SST-888 (review) and whether it wrote a row at all: a save that refused every line committed nothing
 		$GLOBALS['kk_committed'] = 0;
 		transaktion('begin');
+		# SST-906 (review) the lines this save inserted over "<bilag>+N" already sit in the journal, under the
+		# number the row carried then. They are no part of the series the journal has used, so the two counts
+		# the allocators below make leave them out; MB-126 they never take a proposal back either
+		$kk_egne_linjer = isset($GLOBALS['kk_plus_line_ids']) ? array_merge(array(), ...array_values($GLOBALS['kk_plus_line_ids'])) : array();
 		# SST-888 (review) one series start for the whole save: read before the first insert, so a line the
 		# save is writing does not pull the next number up behind it
-		$kk_bilag_fra = bilagNextNumberForJournal($kladde_id);
+		$kk_bilag_fra = bilagNextNumberForJournal($kladde_id, null, null, null, $kk_egne_linjer);
 		# SST-888 (review) and every number this save hands out: the next unnumbered line must not get it again
 		$kk_bilag_givet = array();
-		# MB-126 the "<bilag>+N" lines this save inserted never take a proposal back, so they are passed along
-		$kk_egne_linjer = isset($GLOBALS['kk_plus_line_ids']) ? array_merge(array(), ...array_values($GLOBALS['kk_plus_line_ids'])) : array();
 		$bilagErstat = bilagReplaceTakenProposals($kladde_id, $bilagForslag, $kk_bilag_fra, $kk_egne_linjer);
+		# SST-906 (review) a proposal the page drew for a date in another fiscal year is replaced by the series
+		# of the year the line is dated in now, so changing only the date cannot carry one year's numbers into
+		# the other. The replacements made above are handed over, because their numbers are this save's already:
+		# the year's allocator must not pick one of them for a line of its own
+		$kk_aar_frigivet = array();
+		$kk_aar_comp = array();
+		$kk_aar_erstat = bilagReplaceForeignYearProposals($kladde_id, $bilagForslag, $bilagForslagDato, $kk_bilag_fra, $bilagErstat, $kk_aar_frigivet, $kk_egne_linjer, $GLOBALS['kk_plus_line_ids'], $kk_aar_comp);
+		# SST-906 (review) those lines belong to the row they were typed under, so they take the number it moves
+		# onto - and a refused row takes them with it, or they would stay behind as a voucher of their own
+		if (($kk_aar_erstat || $kk_aar_comp) && !empty($GLOBALS['kk_plus_line_ids'])) {
+			foreach (bilagCompanionNumbers($GLOBALS['kk_plus_line_ids'], $kk_aar_erstat + $kk_aar_comp) as $kkPlusRow => $kkPlusSvar) {
+				$kkPlusIn = implode(',', $kkPlusSvar['ids']);
+				$kkPlusTo = (int)$kkPlusSvar['to'];
+				if ($kkPlusTo > 0) {
+					db_modify("update kassekladde set bilag = '$kkPlusTo' where kladde_id = '$kladde_id' and id in ($kkPlusIn)", __FILE__ . " linje " . __LINE__);
+				} else {
+					db_modify("delete from kassekladde where kladde_id = '$kladde_id' and id in ($kkPlusIn)", __FILE__ . " linje " . __LINE__);
+					unset($GLOBALS['kk_plus_line_ids'][$kkPlusRow]);
+				}
+			}
+		}
+		# the numbers those lines move onto are this save's as well, so a line without a number walks past them;
+		# a taken replacement no line stores any more is free, so it is dropped instead of being skipped
+		$kk_erstat_brugt = $bilagErstat;
+		foreach (array_keys($kk_aar_frigivet) as $kk_aar_fri) {
+			unset($kk_erstat_brugt[(int)$kk_aar_fri]);
+		}
+		foreach ($kk_aar_erstat as $kk_aar_lobenr => $kk_aar_svar) {
+			if ((int)$kk_aar_svar['to'] > 0) {
+				$kk_erstat_brugt["aar$kk_aar_lobenr"] = (int)$kk_aar_svar['to'];
+			}
+		}
+		# SST-906 (review) the number a skipped row's "<bilag>+N" lines take is this save's too, or a line
+		# without a number saved later in the same save would be given the same one
+		foreach ($kk_aar_comp as $kk_aar_comp_lobenr => $kk_aar_comp_svar) {
+			if ((int)$kk_aar_comp_svar['to'] > 0) {
+				$kk_erstat_brugt["comp$kk_aar_comp_lobenr"] = (int)$kk_aar_comp_svar['to'];
+			}
+		}
 
 		$forfaldsdate = NULL;
 		$valutakode = '0';
 		$qtxt = "select * from tmpkassekl where kladde_id = $kladde_id order by lobenr";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
+			# SST-906 (review) the year this line is dated in has no number left to give: refuse it here, the same
+			# way an exhausted series is refused below, instead of storing the number offered for another year.
+			# A row the save skips has no line to refuse, but its "<bilag>+N" lines were removed above for the same
+			# reason, so the operator is told the same way instead of losing them without a word
+			$kk_aar_svar = $kk_aar_erstat[(int)$r['lobenr']] ?? $kk_aar_comp[(int)$r['lobenr']] ?? null;
+			if ($kk_aar_svar && (int)$kk_aar_svar['to'] <= 0) {
+				$fejl = 1;
+				$GLOBALS['kk_refused_lobenr'][] = (int)$r['lobenr'];
+				alert(addslashes(findtekst("7636|Bilagsnummeret kan ikke gemmes: bilagsserien for regnskabsåret er brugt op (maks 2147483647). Sænk det højeste nummer, og gem igen.", $sprog_id)));
+				continue;
+			}
 			if (($r['bilag'] != "-") && ($r['transdate'] || $r['debet'] || $r['kredit'])) {
 				if ($r['transdate'])
 					$transdate = usdate($r['transdate']);
@@ -4910,7 +5043,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 						# SST-888 (review) the replacement comes from the same allocator as every other site, so it
 						# skips this save's own numbers and cannot pick one the column cannot hold
 						$bilag_for_stort = $bilag;
-						$bilag = bilagNextNumberReserved($kladde_id, $bilagErstat, $kk_bilag_fra, $kk_bilag_givet);
+						$bilag = bilagNextNumberReserved($kladde_id, $kk_erstat_brugt, $kk_bilag_fra, $kk_bilag_givet);
 						if ($bilag > 0) {
 							$kk_bilag_givet[] = (int)$bilag;
 							alert("Bilagsnummer $bilag_for_stort er for stort (maks 2147483647) og er erstattet med $bilag.");
@@ -4920,7 +5053,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 					# writing the 0 back; a positive number the user entered is kept as it is.
 					# SST-934 only a line whose field was left empty: a typed or saved 0 is kept
 					if ($bilag <= 0 && !$kk_nul_tastet) {
-						$bilag = bilagNextNumberReserved($kladde_id, $bilagErstat, $kk_bilag_fra, $kk_bilag_givet);
+						$bilag = bilagNextNumberReserved($kladde_id, $kk_erstat_brugt, $kk_bilag_fra, $kk_bilag_givet);
 						if ($bilag > 0) {
 							$kk_bilag_givet[] = (int)$bilag;
 						}
@@ -4959,7 +5092,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 							# SST-888 (review) same rule in the insert branch: the allocator hands out the replacement,
 							# so it skips this save's own numbers and never picks one the column cannot hold
 							$insert_for_stort = $insert_bilag;
-							$insert_bilag = bilagNextNumberReserved($kladde_id, $bilagErstat, $kk_bilag_fra, $kk_bilag_givet);
+							$insert_bilag = bilagNextNumberReserved($kladde_id, $kk_erstat_brugt, $kk_bilag_fra, $kk_bilag_givet);
 							if ($insert_bilag > 0) {
 								$kk_bilag_givet[] = (int)$insert_bilag;
 								alert("Bilagsnummer $insert_for_stort er for stort (maks 2147483647) og er erstattet med $insert_bilag.");
@@ -4969,7 +5102,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 						# next one instead of 0, so a balanced line advances the series and no number is
 						# reused while the journal is open.
 						if ($insert_bilag <= 0 && !$kk_nul_tastet) {
-							$insert_bilag = bilagNextNumberReserved($kladde_id, $bilagErstat, $kk_bilag_fra, $kk_bilag_givet);
+							$insert_bilag = bilagNextNumberReserved($kladde_id, $kk_erstat_brugt, $kk_bilag_fra, $kk_bilag_givet);
 							if ($insert_bilag > 0) {
 								$kk_bilag_givet[] = (int)$insert_bilag;
 							}
@@ -4983,6 +5116,11 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 							}
 						}
 						$insert_bilag = $bilagErstat[$insert_bilag] ?? $insert_bilag;
+						# SST-906 (review) a number this save moves to another year belongs to the line that still
+						# carries the proposal: the same number typed on another line is the operator's own
+						if (isset($kk_aar_erstat[(int)$r['lobenr']]) && (int)$kk_aar_erstat[(int)$r['lobenr']]['to'] > 0) {
+							$insert_bilag = (int)$kk_aar_erstat[(int)$r['lobenr']]['to'];
+						}
 						// Insert at the correct bilag/transdate position instead of always at the end.
 						// Find the highest pos of entries that should come before the new entry.
 						$ins_pos_q = db_select("SELECT COALESCE(MAX(pos), 0) as max_pos FROM kassekladde WHERE kladde_id = '$kladde_id' AND (bilag < '$insert_bilag' OR (bilag = '$insert_bilag' AND transdate <= '$transdate'))", __FILE__ . " linje " . __LINE__);
@@ -5011,7 +5149,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 						} elseif ($bilag_tjek['replaced']) {
 							# reserve the replacement through the same allocator a line without a number uses,
 							# so it cannot take a number a staged line already proposes
-							$bilag_tjek['bilag'] = bilagNextNumberReserved($kladde_id, $bilagErstat + $bilag_erstat, $kk_bilag_fra, $kk_bilag_givet);
+							$bilag_tjek['bilag'] = bilagNextNumberReserved($kladde_id, $kk_erstat_brugt + $bilag_erstat, $kk_bilag_fra, $kk_bilag_givet);
 							if ($bilag_tjek['bilag'] > 0) {
 								$kk_bilag_givet[] = (int)$bilag_tjek['bilag'];
 							}
@@ -5035,7 +5173,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 						# 20260928 LOE SST-817 Same allocation as above: a line saved without a voucher
 						# number gets the journal's next one instead of 0.
 						if ($insert_bilag <= 0 && !$kk_nul_tastet) {
-							$insert_bilag = bilagNextNumberReserved($kladde_id, $bilagErstat, $kk_bilag_fra, $kk_bilag_givet);
+							$insert_bilag = bilagNextNumberReserved($kladde_id, $kk_erstat_brugt, $kk_bilag_fra, $kk_bilag_givet);
 							if ($insert_bilag > 0) {
 								$kk_bilag_givet[] = (int)$insert_bilag;
 							}
@@ -5049,6 +5187,11 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 							}
 						}
 						$insert_bilag = $bilagErstat[$insert_bilag] ?? $insert_bilag;
+						# SST-906 (review) a number this save moves to another year belongs to the line that still
+						# carries the proposal: the same number typed on another line is the operator's own
+						if (isset($kk_aar_erstat[(int)$r['lobenr']]) && (int)$kk_aar_erstat[(int)$r['lobenr']]['to'] > 0) {
+							$insert_bilag = (int)$kk_aar_erstat[(int)$r['lobenr']]['to'];
+						}
 						// Insert at the correct bilag/transdate position instead of always at the end.
 						$ins_pos_q = db_select("SELECT COALESCE(MAX(pos), 0) as max_pos FROM kassekladde WHERE kladde_id = '$kladde_id' AND (bilag < '$insert_bilag' OR (bilag = '$insert_bilag' AND transdate <= '$transdate'))", __FILE__ . " linje " . __LINE__);
 						$ins_pos_r = db_fetch_array($ins_pos_q);
@@ -5081,7 +5224,17 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		}
 		transaktion('commit');
 		foreach ($bilagErstat as $taget => $ny) {
+			if (isset($kk_aar_frigivet[(int)$taget])) {
+				continue;   # no line of this save stores under that number any more: the year pass says where it went
+			}
 			alert(addslashes(sprintf(findtekst('5439|Bilagsnummer %s blev brugt af en anden bruger, mens du skrev. Linjen er gemt som bilag %s.', $sprog_id), $taget, $ny)));
+		}
+		foreach ($kk_aar_erstat as $kk_aar_lobenr => $kk_aar_svar) {
+			if ((int)$kk_aar_svar['to'] <= 0) {
+				continue;   # refused above, and the operator has already been told
+			}
+			# SST-906 (review) the number came from another fiscal year, not from another user's save
+			alert(addslashes(sprintf(findtekst('kassekladde.bilag.renumbered_other_year|Bilagsnummer %s hører til et andet regnskabsår end linjens dato. Linjen er gemt som bilag %s.', $sprog_id), (int)$kk_aar_svar['from'], (int)$kk_aar_svar['to'])));
 		}
 	}
 	######################################################################################################################################
@@ -5213,13 +5366,20 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			print "<tbody></table>";
 			exit;
 		} else {
-			$r = db_fetch_array(db_select("select * from kassekladde where id = '$ompost'", __FILE__ . " linje " . __LINE__));
+			$r = db_fetch_array(db_select("select * from kassekladde where id = '" . (int)$ompost . "'", __FILE__ . " linje " . __LINE__));
 			$afd = $r['afd'] * 1;
 			$ansat = $r['ansat'] * 1;
-			$projekt = $r['projekt'];
-			$valutakode = $r['valutakode'] * 1;
+			$projekt = db_escape_string(if_isset($r['projekt'], ''));
+			// The reversal keeps the line's currency (column valuta) and its stored rate (valutakurs, which posting does not read).
+			$valutakode = (int)$r['valuta'];
+			$valutakurs = is_numeric($r['valutakurs']) ? "'" . (float)$r['valutakurs'] . "'" : "NULL";
+			// It names the line it reverses (ompost_id), so posting converts it at the rate that line was posted at
+			// (journalLineInBaseCurrency()) and it posts the same DKK amounts, whatever the rate table says by then.
+			// An account whose update at login has not added the column yet gets the reversal without it.
+			$ompostKolonne = is_array($r) && array_key_exists('ompost_id', $r) ? ",ompost_id" : "";
+			$ompostVaerdi = $ompostKolonne ? ",'" . (int)$r['id'] . "'" : "";
 			#20140718
-			db_modify("insert into kassekladde (bilag,kladde_id,transdate,beskrivelse,d_type,debet,k_type,kredit,debetvat,kreditvat,faktura,amount,momsfri,afd,ansat,projekt,valuta) values ('$r[bilag]','$ompost_til','$r[transdate]','" . db_escape_string(if_isset($r['beskrivelse'], '')) . "','$r[k_type]','$r[kredit]','$r[d_type]','$r[debet]','" . db_escape_string(if_isset($r['kreditvat'], '')) . "','" . db_escape_string(if_isset($r['debetvat'], '')) . "','$r[faktura]','$r[amount]','$r[momsfri]','$afd','$ansat','$projekt','$valutakode')", __FILE__ . " linje " . __LINE__);
+			db_modify("insert into kassekladde (bilag,kladde_id,transdate,beskrivelse,d_type,debet,k_type,kredit,debetvat,kreditvat,faktura,amount,momsfri,afd,ansat,projekt,valuta,valutakurs$ompostKolonne) values ('$r[bilag]','" . (int)$ompost_til . "','$r[transdate]','" . db_escape_string(if_isset($r['beskrivelse'], '')) . "','$r[k_type]','$r[kredit]','$r[d_type]','$r[debet]','" . db_escape_string(if_isset($r['kreditvat'], '')) . "','" . db_escape_string(if_isset($r['debetvat'], '')) . "','" . db_escape_string(if_isset($r['faktura'], '')) . "','$r[amount]','$r[momsfri]','$afd','$ansat','$projekt','$valutakode',$valutakurs$ompostVaerdi)", __FILE__ . " linje " . __LINE__);
 			print "<body onLoad=\"javascript:alert('".findtekst('2596|Posteringen er tilbageført på kladde', $sprog_id)." $ompost_til')\">";
 		}
 	} # endfunc ompost
@@ -5792,38 +5952,38 @@ document.addEventListener('click', function(e) {
 
 	########################
 
+	// Rundvisning (spec §5.4, round 8 Nov 2026): a new or open journal gets the line fields, the clip of a saved line,
+	// the balance, Gem and Bogfør; a posted one the account link, Tilbagefør and Kopier til ny. Steps whose target is
+	// not visible are left out (includes/tutorial.php available()), so a hidden Moms column or a new journal skips them.
 	$steps = array();
-	$steps[] = array(
-		"selector" => "#clip",
-		"content" => findtekst('2600|Her kan du tilføje bilag til kladden', $sprog_id).".",
-	);
-	$steps[] = array(
-		"selector" => "#undo",
-		"content" => findtekst('2601|"Klik her for at tilbageføre denne postering som en ompostering i en åben kassekladde', $sprog_id).".",
-	);
-	$steps[] = array(
-		"selector" => "#questionmark",
-		"content" => findtekst('2602|Klik her for yderligere hjælp', $sprog_id).".",
-	);
-	$steps[] = array(
-		"selector" => "[name^=debe], [name^=kred]",
-		"content" => findtekst('2603|Du kan slå op i Debet/Kredit-felterne: Hvis D/K-feltet er tomt eller indeholder \'F\', søger systemet i kontoplanen. Hvis feltet viser \'D\' (debitor) eller \'K\' (kreditor), søges der i henholdsvis kunder eller leverandører.', $sprog_id) ."<br>".
-					 findtekst('2604|Du kan også selv skrive \'D\' eller \'K\' for at vælge, hvor der skal søges. Når du begynder at skrive et navn eller kontonummer, vises der kun relevante forslag.', $sprog_id),
-	);
-	$steps[] = array(
-		"selector" => "[name^=fakt]",
-		"content" => findtekst('2605|Her kan du tilføje et fakturanummer til bilaget. Du kan også slå op i ikke-udlignede fakturaer ved at klikke på knappen \'Opslag\' i bunden, mens feltet er markeret', $sprog_id),
-	);
-	$steps[] = array(
-		"selector" => "[name=bila1]",
-		"content" => findtekst('2606|Du kan slette linjen ved at skrive \'-\' i feltet i stedet for et tal og trykke Enter', $sprog_id).".",
-	);
-	$steps[] = array(
-		"selector" => "#kk-balance-status",
-		"content" => findtekst('3369|Differencen mellem debit og kredit på denne kassekladde', $sprog_id).".",
-	);
-
-
+	$steps[] = array("selector" => 'input[name="bila1"]',
+		"content" => findtekst('8780|Bilagsnummeret. Linjer med samme nummer er ét bilag. Skriv = for samme nummer som linjen over, eller - for at slette linjen.', $sprog_id));
+	$steps[] = array("selector" => 'input[name="dato1"]',
+		"content" => findtekst('8781|Bilagets dato. En ny linje får datoen fra linjen over eller dags dato, så ret den til bilagets dato.', $sprog_id));
+	$steps[] = array("selector" => 'input[name="debe1"]',
+		"content" => findtekst('8782|Beløbet går fra kontoen i Kredit til kontoen i Debet. Et køb betalt med kort: udgiften i Debet og banken i Kredit.', $sprog_id) . " "
+			. findtekst('8764|Når du klikker i feltet, viser Saldi en liste, du kan vælge fra.', $sprog_id));
+	$steps[] = array("selector" => 'select[name="dvat1"]',
+		"content" => findtekst('8783|Momskoden hentes fra kontoen. Saldi beregner momsen, når kladden bogføres.', $sprog_id));
+	$steps[] = array("selector" => 'input[name="fakt1"]',
+		"content" => findtekst('8765|Skriv fakturanummeret. Når du klikker i feltet, viser Saldi de åbne poster.', $sprog_id));
+	$steps[] = array("selector" => 'input[name="belo1"]',
+		"content" => findtekst('8784|Skriv beløbet, som det står på bilaget. Med en almindelig momskode er det med moms, og Saldi trækker momsen ud.', $sprog_id));
+	$steps[] = array("selector" => 'form#kassekladde td.clip-cell.clip-no-doc', "first" => true,
+		"content" => findtekst('8785|Klik på clipsen for at sætte bilaget på linjen. Dokumentpuljen åbner, og har du ændringer, gemmer Saldi dem først.', $sprog_id));
+	$steps[] = array("selector" => "#kk-balance-status",
+		"content" => findtekst('8778|Differencen mellem debet og kredit på de gemte linjer.', $sprog_id) . " "
+			. findtekst('8766|Den opdateres, når du gemmer.', $sprog_id));
+	$steps[] = array("selector" => 'input[name="save"]',
+		"content" => findtekst('8786|Gem gemmer linjerne i kladden. Intet står på kontiene endnu.', $sprog_id));
+	$steps[] = array("selector" => 'input[name="doPost"]',
+		"content" => findtekst('8767|Bogfør viser først en oversigt. Der bogføres ikke noget, før du klikker Bogfør igen.', $sprog_id));
+	$steps[] = array("selector" => 'a.kk-card-link', "first" => true,
+		"content" => findtekst('8787|Klik på et kontonummer for at åbne kontoen. En finanskonto viser posteringerne, en kunde eller leverandør viser kortet.', $sprog_id));
+	$steps[] = array("selector" => 'a[href*="ompost="]', "first" => true,
+		"content" => findtekst('2601|Klik her for at tilbageføre denne postering som en ompostering i en åben kassekladde', $sprog_id) . ".");
+	$steps[] = array("selector" => "#kopier-button",
+		"content" => findtekst('8768|Laver en ny, åben kladde med de samme linjer. Sæt flueben i Vend fortegn (tilbagefør) for at vende hele kladden.', $sprog_id));
 	include(__DIR__ . "/../includes/tutorial.php");
 	create_tutorial("kasseklad", $steps);
 

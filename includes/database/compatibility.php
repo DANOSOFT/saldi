@@ -1,5 +1,5 @@
 <?php
-// --- includes/database/compatibility.php --- ver 5.1.1 --- 2026-11-24 ---
+// --- includes/database/compatibility.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE: GNU GPL v2 or later; see admin/vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261116 CL/ASR New. The operator panel's SQL differences between PostgreSQL and MySQL/MariaDB in one place (review #785).
@@ -9,6 +9,7 @@
 //                 db_connect_database() selects the ledger's database after db_connect(), which selects none on MySQL/MariaDB (db_select_database()).
 //                 db_table_exists() and db_column_exists() let the panel skip what an install does not have, e.g. license_features or brugere.email on a fresh install.
 // 20261124 CDX/NTR Move shared dialect helpers to includes/database/compatibility.php and rename op_ functions to db_ functions.
+// 20261130 CDX/NTR Share scoped database exceptions and preserve metadata encoding and default semantics.
 
 if (!function_exists('db_is_mysql')) {
 	include_once(__DIR__ . '/../opdat_func/databaseDialect.php');
@@ -22,6 +23,58 @@ if (!function_exists('db_is_mysql')) {
 	/** @return bool true using MySQL/MariaDB (db_type mysql or mysqli) */
 	function db_is_mysql() {
 		return opdat_is_mysql(db_type());
+	}
+
+	/**
+	 * Run database work with catchable failures, including queries issued by callbacks.
+	 * @param callable $operation Work using the existing query helpers; nested scopes are supported.
+	 * @return mixed The operation's result.
+	 * @throws RuntimeException On a failed database query.
+	 */
+	function db_with_exceptions(callable $operation) {
+		$previous = $GLOBALS['db_throw_errors'] ?? false;
+		$GLOBALS['db_throw_errors'] = true;
+		try {
+			return $operation();
+		} catch (mysqli_sql_exception $error) {
+			throw new RuntimeException('Database operation failed.', 0, $error);
+		} finally {
+			$GLOBALS['db_throw_errors'] = $previous;
+		}
+	}
+
+	/**
+	 * Quote a database-returned value without changing its connection encoding.
+	 * @param string $value Bytes already encoded for the active connection, such as schema metadata.
+	 * @return string A complete SQL string literal, including quotes.
+	 */
+	function db_quote_literal(string $value): string {
+		return "'" . db_escape_string($value, false) . "'";
+	}
+
+	/**
+	 * Reconstruct a MySQL/MariaDB default without turning literals into expressions.
+	 * @param array{column_name: string, column_default: ?string, extra: string} $column INFORMATION_SCHEMA metadata.
+	 * @param bool $mariaDb Whether defaults are already returned as SQL, including literal quotes.
+	 * @param bool $textColumn MySQL requires expression syntax for a TEXT/BLOB default.
+	 * @return string A complete DEFAULT clause, or an empty string when no default exists.
+	 */
+	function db_mysql_default_clause(array $column, bool $mariaDb, bool $textColumn): string {
+		$default = $column['column_default'];
+		if ($default === null) {
+			return '';
+		}
+		if ($mariaDb) {
+			return " DEFAULT ($default)";
+		}
+		$expression = strtolower($column['extra']) === 'default_generated';
+		if ($expression && str_contains($default, '\\')) {
+			throw new RuntimeException('Expression default for ' . $column['column_name'] . ' needs an explicit migration.');
+		}
+		if (!$expression) {
+			$default = db_quote_literal($default);
+		}
+		return ' DEFAULT ' . ($expression || $textColumn ? "($default)" : $default);
 	}
 
 	/**
