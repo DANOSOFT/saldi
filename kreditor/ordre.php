@@ -126,6 +126,7 @@
 //                Saving the header escapes postnr, bynavn, lev_postnr, lev_bynavn, cvrnr and kundeordnr, so an apostrophe in them no longer breaks update ordrer or insert into ordrer.
 //                postnr and bynavn are escaped where the SQL is built, so the account lookup still gets them unescaped; filling them from the supplier card no longer escapes bynavn early.
 //                Filling the header from the supplier card escapes cvrnr.
+// 20261126 CL/SZ MB-136 ansatopslag(): the sort is one of the four column links, and a contact without a name prints without a deprecation.
 @session_start();
 $s_id=session_id();
 
@@ -173,7 +174,6 @@ include("../includes/std_func.php");
 require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
 require_once __DIR__ . '/../includes/stdFunc/orderLinePositions.php';
 // 20260923 SZ SST-755 (CodeRabbit): one random per-render token, reused by both sidehoved()'s
-// 20261126 CL/SZ MB-136 ansatopslag(): the sort is one of the four column links, and a contact without a name prints without a deprecation.
 // exit link and the unload beacon further down (see refresh_lock_token() in unlockRecord.php).
 $sessionLockToken = bin2hex(random_bytes(16));
 
