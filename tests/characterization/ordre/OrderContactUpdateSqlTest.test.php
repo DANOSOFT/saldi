@@ -8,6 +8,8 @@
 // query on an ordrer table in a private schema on the shared SQL fixture database.
 // Codex review: a malformed id changes no order at all, the debtor e-mail follows the same rules, and each page
 // checks the order id from the link before it opens the database.
+// 20261210 LH MB-177 The connect check accepts the __DIR__ include form from #1199 and reads PHP tokens, not text.
+//             The block runs with the page's $sag_workflow_case_id set to 0, as outside a case, so it adds no warning.
 namespace OrderContactUpdateSqlFixture {
 
     final class Rec
@@ -132,6 +134,8 @@ namespace Saldi\Tests\OrderContactUpdateSql {
             // The pages have read these from $_GET by the time the block runs.
             $id = $get['id'] ?? null;
             $kontakt = $get['kontakt'] ?? null;
+            // debitor/ordre.php has set this to an int before the block; 0 means the page was not opened through a case.
+            $sag_workflow_case_id = 0;
             eval($block);
         }
 
@@ -208,14 +212,49 @@ namespace Saldi\Tests\OrderContactUpdateSql {
         #[DataProvider('pages')]
         public function testThePageChecksTheOrderIdBeforeItConnects(string $page): void
         {
-            $src = (string)file_get_contents(__DIR__ . '/../../../' . $page);
-            $check = strpos($src, 'if (!order_ids_from_link_are_whole_numbers($_GET, array(');
-            $connect = strpos($src, 'include("../includes/connect.php")');
-            self::assertNotFalse($check, $page . ' does not check the order id from the link');
-            self::assertNotFalse($connect);
-            self::assertLessThan($connect, $check, $page . ' checks the order id after it connects');
-            $keys = $page === 'debitor/ordre.php' ? "array('id', 'ordre_id')" : "array('id', 'tjek')";
-            self::assertStringContainsString('order_ids_from_link_are_whole_numbers($_GET, ' . $keys . ')', $src);
+            [$guard, $connect, $call] = self::guardAndConnect((string)file_get_contents(__DIR__ . '/../../../' . $page));
+            self::assertNotNull($guard, $page . ' does not check the order id from the link');
+            self::assertNotNull($connect, $page . ' does not include connect.php');
+            self::assertLessThan($connect, $guard, $page . ' checks the order id after it connects');
+            $keys = $page === 'debitor/ordre.php' ? "array('id','ordre_id')" : "array('id','tjek')";
+            self::assertStringStartsWith('order_ids_from_link_are_whole_numbers($_GET,' . $keys . ')', $call);
+        }
+
+        /**
+         * Finds the guard and the connect include as PHP tokens, so comments, strings and spacing cannot stand in for them.
+         * @return array{0: ?int, 1: ?int, 2: string} token index of the guard's "if", of the first include or require of
+         *         includes/connect.php, and the guard's call from its function name to the "{", without spaces
+         */
+        private static function guardAndConnect(string $src): array
+        {
+            $tokens = array();
+            foreach (token_get_all($src) as $token) {
+                $token = is_array($token) ? array($token[0], $token[1]) : array(null, $token);
+                if (!in_array($token[0], array(T_COMMENT, T_DOC_COMMENT, T_WHITESPACE), true)) {
+                    $tokens[] = $token;
+                }
+            }
+            $guard = null;
+            $connect = null;
+            $call = '';
+            $includes = array(T_INCLUDE, T_INCLUDE_ONCE, T_REQUIRE, T_REQUIRE_ONCE);
+            foreach ($tokens as $i => [$type, $text]) {
+                if ($guard === null && $type === T_IF && ($tokens[$i + 1][1] ?? '') === '(' && ($tokens[$i + 2][1] ?? '') === '!'
+                    && ($tokens[$i + 3][0] ?? null) === T_STRING && $tokens[$i + 3][1] === 'order_ids_from_link_are_whole_numbers') {
+                    $guard = $i;
+                    for ($j = $i + 3; isset($tokens[$j]) && $tokens[$j][1] !== '{'; $j++) {
+                        $call .= $tokens[$j][1];
+                    }
+                }
+                if ($connect === null && in_array($type, $includes, true)) {
+                    for ($j = $i + 1; isset($tokens[$j]) && $tokens[$j][1] !== ';'; $j++) {
+                        if ($tokens[$j][0] === T_CONSTANT_ENCAPSED_STRING && preg_match('~\.\./includes/connect\.php["\']$~', $tokens[$j][1])) {
+                            $connect = $i;
+                        }
+                    }
+                }
+            }
+            return array($guard, $connect, $call);
         }
 
         /** kontakt[]= in the link sends an array; the page must not write it. */
