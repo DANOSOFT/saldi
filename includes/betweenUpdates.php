@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.02
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -61,6 +61,7 @@
 //                 Hand-made ranges, other charts and years with a VAT code booking to 6780..7679 are left alone.
 // 20261113 CL/ASR The item groups' EU and non-EU accounts seeded as 1220, 1105 and 1250 (not in the standard chart) and box11 1050 (the EU sales account as the EU purchase account) become the standard chart's 1050, 1150, 1200 and 1630 once, per fiscal year (includes/opdat_func/fixStdItemGroupAccounts.php).
 //                 Only where the replacement is the standard chart's own account in that year; companies that have 1220, 1105 or 1250 themselves, other charts and hand-made groups are left alone.
+// 20261113 CL/MMR SST-898 Forms say "Mobilnr.: $egen_mobile" instead of "Fax: $egen_fax" (formularFaxToMobile()), and the stored old defaults of texts 378, 50 and 5230 are deleted so the new "Mobilnr." is used.
 // 20261113 CDX/NTR Keep pending roles and settings migrations after the released 5.1.1 backfill continuation.
 // 20261113 CDX/NTR Use shared update dialect helpers for schema filters, column definitions, index lookups and integer conversions.
 // 20261113 CDX/NTR Name the built-in role flag is_built_in and rename existing system columns before role seeding.
@@ -72,6 +73,7 @@
 // 20261114 CL/ASR Varegrupper's EU and non-EU purchase accounts (6494-6497) no longer say "(lagerværdi)": they are ordinary purchase accounts.
 //                 Lagerstatus Q1 step 2 no longer tells about calculated stock lines in the account specification, which shows only what is posted now. The cached old wording is removed.
 // 20261117 CL/ASR kassekladde gets ompost_id (addJournalReversalColumn()), the posted line a line written by Tilbagefør reverses, so posting can convert the reversal at the rate that line was posted at.
+// 20261118 CL/MMR SST-898 (review 4) The form and text step skips an account without the formularer or tekster table instead of failing, and writes nothing when nothing is left to change (formularFaxToMobileTekster()).
 // 20261119 CL/ASR The help's Rapporter Q5 explains how Resultat and Balance are split instead of the removed Sideskift alert; the cached old wording is removed.
 // 20261119 CL/ASR The settings help's steps for Omgående bogføring (sales and purchase orders) no longer say it can be changed back, as it cannot be switched off once on; the cached old wording is removed.
 // 20261119 CL/ASR The help's Momsrubrikker texts (about, RP15 step 2, MR2 steps 3 and 4) say that postings without an order on the accounts the report lists at Konti uden ordre are counted, what box A counts, and what is still added by hand (trade posted without an order on other accounts, other box C sales such as an order with domestic reverse charge), and SAF-T step 2 that the balances include the primo; the cached old wording is removed.
@@ -83,6 +85,9 @@
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261130 CL/MMR SST-898 Merge of master: the SST-898 form/text step stays after migrateTillAccounts(), and the SD-731 operator-panel block stays last in the file.
+// 20261208 CL/MMR SST-898 Merge of master: the SST-898 form/text step stays right after migrateTillAccounts(), before the SD-731 operator-panel block and the SST-841 rentalperiod block, which stays last.
+// 20261210 CL/MMR SST-898 Merge of master: master's new steps after migrateTillAccounts() (order-line backfill, CRM schema, help texts, VAT range, item-group accounts, payment open post, journal reversal) run first; the SST-898 form/text step follows them, before the SD-731 operator-panel block and the SST-841 rentalperiod block, which stays last.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1002,6 +1007,18 @@ deleteStaleTekst('help.kord.about.ikke_bogfoert', array(
 	'The invoice is not in the accounts yet, because **Immediate posting of purchase orders** is turned off in the settings.',
 	'Fakturaen står ikke i regnskapet ennå, fordi **Umiddelbar postering av innkjøpsordrer** er slått av i innstillingene.',
 ));
+
+// SST-898: SD-532 made the fax field the mobile field (adresser.mobile). The forms still printed "Fax: <mobile number>",
+// and accounts that had texts 378 (Stamdata, kreditor card, jobkort), 50 (form field list) or 5230 (debitor card) stored
+// kept an old default. The field is now "Mobilnr." in Danish and Norwegian (Morten 2026-11-13), so the old defaults
+// "Telefax"/"Fax"/"Faks", the interim "Mobile", the previous "Mobil" and "Mobilnummer" (5230, SD-525) are deleted and
+// findtekst() reads the new default from importfiler/tekster.csv. English keeps "Mobile" / "Mobile number"; only its
+// old "Fax" goes. Both steps only touch what is still old, so they write nothing at a login with nothing left to change;
+// a text a customer has edited (e.g. "Mobiltlf.") is kept. An account without the formularer or tekster table skips
+// that step, and a later login runs it once the table exists.
+require_once __DIR__ . '/opdat_func/formularFaxToMobile.php';
+formularFaxToMobile();
+formularFaxToMobileTekster();
 
 // 20261111 CL/ASR SD-731 operator panel: its tables live in the master database. operator_panel_schema() uses the master
 // connection ($global = true) and runs once per master (settings flag 'operator_panel_schema'); later logins only read the flag.

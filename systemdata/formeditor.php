@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/formeditor.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- systemdata/formeditor.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,7 @@
 //                 The editor keeps its own font; its canvas and side panel are 76 px shorter, so they end inside the window.
 // 20261103 CL/ASR QA round 2: the page needs Dokumenter & e-mail (settings.documents) instead of the general settings fallback, and Gem & aktivér shows a refusal as its message instead of Netværksfejl.
 // 20261112 CL/MMR SD-821: The own bank fields are named "Egen bank reg.nr." and "Egen bank kontonr." so they sit together in the field list.
+// 20261113 CL/MMR SST-898: The own mobile field is called "Egen mobilnr." (Morten 2026-11-13: «Bare "Mobilnr."»), and an English caption shows "Mobilnr." as "Mobile".
 // 20261114 ASR Formularer opens this editor (formularkort.php sends ?valg=formularer here), so Tilbage goes to the settings front page and a Klassisk editor button opens formularkort.php?klassisk=1.
 //              The preview shows the company's own name, address, CVR, phone, e-mail and bank details (adresser art S) instead of Testfirma ApS; an empty field keeps its sample.
 //              The customer, seller and lines stay samples.
@@ -53,6 +54,7 @@
 //                 The JSON endpoints answer POST only, as the page's write permission assumes; beskrivelse NULL no longer gives PHP 8 deprecation notices.
 // 20261207 CL/LH Gem & aktivér refuses a language the ledger does not already have in formularer, before it writes anything (Saul on PR #1199).
 //                The save inserted rows with any posted sprog, so it could make the LOGO row whose language became part of a logo file name.
+// 20261210 CL/MMR SST-898 Merge of master: the own company's field list (20261114) names the mobile field "Mobilnr." too, as the other field names do since SST-898.
 //
 // New visual (drag & drop) form editor - phase 1, increment 1.
 //
@@ -534,7 +536,7 @@ function fe_var_map() {
 			'eget_land'       => array('Eget land', 'Own country'),
 			'eget_cvrnr'      => array('Eget CVR-nr.', 'Own VAT no.'),
 			'egen_tlf'        => array('Eget tlf.', 'Own phone'),
-			'egen_mobile'     => array('Egen mobil', 'Own mobile'),
+			'egen_mobile'     => array('Egen mobilnr.', 'Own mobile'),
 			'egen_bank_navn'  => array('Eget banknavn', 'Own bank name'),
 			'egen_bank_reg'   => array('Egen bank reg.nr.', 'Own bank reg. no.'),
 			'egen_bank_konto' => array('Egen bank kontonr.', 'Own bank account no.'),
@@ -1385,7 +1387,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
                 'eget_land'       => $T('Land','Country'),
                 'eget_cvrnr'      => $T('CVR-nr.','VAT no.'),
                 'egen_tlf'        => $T('Tlf.','Phone'),
-                'egen_mobile'     => $T('Mobil','Mobile'),
+                'egen_mobile'     => $T('Mobilnr.','Mobile'),
                 'egen_email'      => $T('E-mail','E-mail'),
                 'egen_web'        => $T('Hjemmeside','Website'),
                 'egen_bank_navn'  => $T('Bank: navn','Bank: name'),
@@ -3258,7 +3260,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
     ['Bankoverførsel','Bank transfer'], ['Bankkonto','Bank account'], ['Kontonummer','Account number'],
     ['Kontonr','Account no.'], ['Konto','Account'], ['Reg. nr','Reg. no.'], ['Reg.nr','Reg. no.'],
     ['CVR-nr','VAT no.'], ['CVR nr','VAT no'], ['Cvr.nr:','VAT no:'], ['CVR nr:','VAT no:'], ['Cvr.:','VAT:'],
-    ['Telefon:','Phone:'], ['Telefon','Phone'], ['Tlf:','Phone:'], ['Tlf','Phone'], ['Mobil','Mobile'],
+    ['Telefon:','Phone:'], ['Telefon','Phone'], ['Tlf:','Phone:'], ['Tlf','Phone'], ['Mobilnr.','Mobile'], ['Mobil','Mobile'],
     ['Fax:','Fax:'], ['E-mail','Email'], ['Hjemmeside','Website'], ['Adresse','Address'], ['Postnr','Postcode'],
     ['By','City'], ['Land','Country'], ['Danmark','Denmark'],
     ['Leveret','Delivered'], ['Leveres','To be delivered'], ['Levering','Delivery'], ['Restordre','Back order'],
