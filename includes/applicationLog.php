@@ -1,11 +1,12 @@
 <?php
-// --- includes/applicationLog.php --- 2026-11-27 ---
+// --- includes/applicationLog.php --- 2026-12-10 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261127 CDX/NTR Route application logs to private storage without changing source-tree permissions.
 // 20261127 CDX/NTR Reject web-tree aliases and create missing log directories without changing existing modes.
 // 20261127 CDX/NTR Resolve logs inside this installation's temp/database folder and check location only.
 // 20261127 CDX/NTR Keep path resolution free of filesystem changes and reject temp aliases outside this installation.
+// 20261210 CDX/NTR Keep the first log entry when a writable destination cannot be assigned shared permissions.
 
 require_once __DIR__ . '/sharedFile.php';
 
@@ -88,8 +89,13 @@ function applicationLogCreateDirectory(string $directory): bool
     } finally {
         restore_error_handler();
     }
-    $group = sharedFileGroup();
-    return $created && $group !== false && sharedFileApplyPermissions($directory, $group);
+    if ($created) {
+        $group = sharedFileGroup();
+        if ($group !== false) {
+            sharedFileApplyPermissions($directory, $group);
+        }
+    }
+    return $created;
 }
 
 /**
@@ -108,11 +114,10 @@ function applicationLogOpen(string $path, string $mode = 'a')
         $created = sharedFilePlainOpen($path, 'x');
         if ($created !== false) {
             $group = sharedFileGroup();
-            $ready = $group !== false && sharedFileApplyPermissions($path, $group);
-            fclose($created);
-            if (!$ready) {
-                return false;
+            if ($group !== false) {
+                sharedFileApplyPermissions($path, $group);
             }
+            fclose($created);
         }
     }
     return applicationLogPathAllowed($path) ? sharedFilePlainOpen($path, $mode) : false;

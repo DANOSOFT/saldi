@@ -4,6 +4,7 @@
 // 20261127 CDX/NTR Cover installation/database routing independently of URL depth and working directory.
 // 20261127 CDX/NTR Cover first-use online events, temp aliases and checkout roots without web-server variables.
 // 20261210 CDX/NTR Check the active login writers and preserve the retired login redirect.
+// 20261210 CDX/NTR Cover tenant runtime directory creation and first log writes when shared permissions are unavailable.
 
 declare(strict_types=1);
 
@@ -122,16 +123,58 @@ final class ApplicationLogTest extends TestCase
 
     public function testFirstDatabaseDirectoryCreationStillWritesItsOnlineEvent(): void
     {
+        ($this->logger . '\\applicationLogDirectory')('fixture');
+        self::assertFalse(is_dir($this->directory . '/ntr/temp/fixture'), 'Resolving injecttjek log paths must not create the directory');
+        $this->runFirstDatabaseDirectoryCreation();
+        self::assertStringContainsString('fixture-session', file_get_contents($this->directory . '/ntr/temp/fixture/.ht_online.log'));
+    }
+
+    public function testFirstQueryCreatesRuntimeDirectoryEvenWhenTempIsOutsideTheInstallation(): void
+    {
+        $outside = $this->directory . '/outside';
+        mkdir($outside, 0700);
+        rmdir($this->directory . '/ntr/temp');
+        symlink($outside, $this->directory . '/ntr/temp');
+
+        $this->runFirstDatabaseDirectoryCreation();
+
+        self::assertDirectoryExists($outside . '/fixture');
+        self::assertSame(7, file_put_contents($this->directory . '/ntr/temp/fixture/hmlog.log', 'posting'));
+        self::assertFileDoesNotExist($outside . '/fixture/.ht_online.log');
+    }
+
+    public function testFirstLogEntryIsWrittenEvenWhenSharedGroupIsUnavailable(): void
+    {
+        putenv('SALDI_SHARED_FILE_GROUP=saldi-test-' . bin2hex(random_bytes(6)));
+        $tenantDirectory = $this->directory . '/ntr/temp/fixture';
+        mkdir($tenantDirectory, 0700);
+        $write = $this->logger . '\\applicationLogPutContents';
+
+        self::assertSame(5, $write('.ht_fixture.log', 'first', true, 'fixture'));
+        self::assertSame('first', file_get_contents($tenantDirectory . '/.ht_fixture.log'));
+        self::assertStringContainsString('is unavailable', file_get_contents($this->directory . '/diagnostics.log'));
+    }
+
+    public function testFirstLogEntryIsWrittenWhenItsDirectoryIsAlsoNew(): void
+    {
+        putenv('SALDI_SHARED_FILE_GROUP=saldi-test-' . bin2hex(random_bytes(6)));
+        $write = $this->logger . '\\applicationLogPutContents';
+
+        self::assertSame(5, $write('.ht_fixture.log', 'first', true, 'fixture'));
+        self::assertSame('first', file_get_contents($this->directory . '/ntr/temp/fixture/.ht_fixture.log'));
+    }
+
+    /** Run db_select's runtime initialization in the isolated installation fixture. */
+    private function runFirstDatabaseDirectoryCreation(): void
+    {
         $db = $brugernavn = 'fixture';
         $s_id = 'fixture-session';
         $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
-        ($this->logger . '\\applicationLogDirectory')($db);
-        self::assertFalse(is_dir($this->directory . '/ntr/temp/fixture'), 'Resolving injecttjek log paths must not create the directory');
         $source = file_get_contents(__DIR__ . '/../../../includes/db_query.php');
         $start = strpos($source, '$runtimeTemp = ', strpos($source, 'function db_select('));
         $end = strpos($source, 'if ($db_type', $start);
-        eval('namespace ' . $this->logger . ';' . substr($source, $start, $end - $start));
-        self::assertStringContainsString('fixture-session', file_get_contents($this->directory . '/ntr/temp/fixture/.ht_online.log'));
+        $source = str_replace('__DIR__', var_export($this->directory . '/ntr/includes', true), substr($source, $start, $end - $start));
+        eval('namespace ' . $this->logger . ';' . $source);
     }
 
     public function testLoggingChecksLocationWithoutChangingExistingPermissions(): void
