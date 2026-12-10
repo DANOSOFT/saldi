@@ -78,12 +78,12 @@
 // 20261120 CL/ASR The help for Omgående bogføring (the creditor order's KO21, the purchase and sales settings' about texts, the purchase settings' Q1 and the steps of KB1 and OF3) no longer says to switch it on and contact support about invoices that were not posted, as the settings page refuses to switch it on while they wait for Hent and says to fetch them first; it says to fetch them with Hent and post the journal first, and the cached old wording is removed.
 // 20261120 CL/ASR The help's Momsrubrikker MR2 step 3 says plainly that in older journals without VAT codes a domestic purchase can count as an EU purchase with the same VAT in its voucher; the cached wording of 19 Nov is removed.
 // 20261120 CL/ASR The help's about texts for a sales and a purchase invoice that is not posted (dord and kord ikke_bogfoert) no longer say immediate posting is off, as an invoice whose journal lines were deleted after both settings were switched on waits too and the cash journal shows Hent for it; the cached old wording is removed.
-// 20261030 CL/MJ SST-882 New table einvoice_events: every e-invoice status and message per invoice.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261130 CL/MMR SST-841 (master merge): the rentalperiod payment-column block stays the last entry, after the SD-731 operator-panel block.
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261030 CL/MJ SST-882 New table einvoice_events: every e-invoice status and message per invoice.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1012,11 +1012,6 @@ if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	include_once(__DIR__ . '/structure/operatorPanelSchema.php');
 	operator_panel_schema();
 }
-// 20261030 CL/MJ SST-882 einvoice_events keeps every status EasyUBL reports for an e-invoice and every failed
-// send, with the message. Before this the message went only to temp/, so a rejected invoice could not say why.
-include_once(__DIR__ . '/stdFunc/ensureTableAndColumns.php');
-include_once(__DIR__ . '/stdFunc/einvoiceEvents.php');
-ensureTableAndColumns($db, 'einvoice_events', einvoice_events_columns());
 
 // 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url hold the Vibrant payment the server created for
 // a booking, so only that payment can approve it. Only accounts that use the rental module (the table exists) get
@@ -1067,5 +1062,11 @@ if (isset($db) && is_string($db) && $db !== '') {
 		}
 	}
 }
+
+// 20261030 CL/MJ SST-882 einvoice_events keeps every status EasyUBL reports for an e-invoice and every failed
+// send, with the message. Before this the message went only to temp/, so a rejected invoice could not say why.
+include_once(__DIR__ . '/stdFunc/ensureTableAndColumns.php');
+include_once(__DIR__ . '/stdFunc/einvoiceEvents.php');
+ensureTableAndColumns($db, 'einvoice_events', einvoice_events_columns());
 
 ?>
