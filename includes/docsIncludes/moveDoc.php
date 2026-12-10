@@ -1,5 +1,5 @@
 <?php
-// --- includes/docsIncludes/moveDoc.php -----ver 5.1.1 ----2026-11-10---
+// --- includes/docsIncludes/moveDoc.php --- ver 5.1.1 --- 2026-11-30 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,8 @@
 // 20230724 LOE made some modifications to include alert also
 // 20240305 PHR Varioous corrections
 // 20261110 CDX/ASR Require an exact tenant/source/document match before touching files.
+// 20261130 CL/LH A document moved back to the pool is read by AI scan on the server (poolAutoScan.php) like any other arrival.
+//                The reading here had been switched off ($extractResult = null), so it stayed unread until "Opdatér alle"; that dead code is removed.
 
 
 
@@ -129,90 +131,8 @@ if ($moveDoc) {
 		}
 	}
 	
-	// Call the extraction API to get invoice data
-	$extractionSuccess = false;
-	$puljePath = dirname($new);
-	$extractFilePath = $new;
-	
-	if (file_exists($extractFilePath) && strtolower(pathinfo($fileName, PATHINFO_EXTENSION)) === 'pdf') {
-		// Include the extraction API
-		include_once(__DIR__ . '/invoiceExtractionApi.php');
-		
-		if (function_exists('extractInvoiceData')) {
-			$invoiceId = 'move-' . pathinfo($fileName, PATHINFO_FILENAME) . '-' . time();
-			// API extraction disabled by user preference
-			$extractResult = null;
-			
-			if ($extractResult !== null) {
-				// Update pool_files with extracted data
-				$updateFields = [];
-				if (!empty($extractResult['amount'])) {
-					$updateFields[] = "amount = '". db_escape_string($extractResult['amount']) ."'";
-				}
-				if (!empty($extractResult['date'])) {
-					// Normalize date format (handles Danish months like "17.oktober.2025")
-					$dateStr = $extractResult['date'];
-					$danishMonths = [
-						'januar' => '01', 'jan' => '01',
-						'februar' => '02', 'feb' => '02',
-						'marts' => '03', 'mar' => '03',
-						'april' => '04', 'apr' => '04',
-						'maj' => '05',
-						'juni' => '06', 'jun' => '06',
-						'juli' => '07', 'jul' => '07',
-						'august' => '08', 'aug' => '08',
-						'september' => '09', 'sep' => '09', 'sept' => '09',
-						'oktober' => '10', 'okt' => '10', 'oct' => '10',
-						'november' => '11', 'nov' => '11',
-						'december' => '12', 'dec' => '12'
-					];
-					$lowerDate = strtolower($dateStr);
-					$foundMonth = false;
-					foreach ($danishMonths as $monthName => $monthNum) {
-						if (stripos($lowerDate, $monthName) !== false) {
-							if (preg_match('/(\d{1,2})[.\s\-]+' . preg_quote($monthName, '/') . '[.\s\-]+(\d{4}|\d{2})/i', $dateStr, $matches)) {
-								$day = str_pad($matches[1], 2, '0', STR_PAD_LEFT);
-								$year = $matches[2];
-								if (strlen($year) == 2) {
-									$year = ($year > 50 ? '19' : '20') . $year;
-								}
-								$dateStr = $year . '-' . $monthNum . '-' . $day;
-								$foundMonth = true;
-								break;
-							}
-						}
-					}
-					if (!$foundMonth) {
-						// Try dd.mm.yyyy format
-						if (preg_match('/^(\d{1,2})[.\-\/](\d{1,2})[.\-\/](\d{4})$/', $dateStr, $matches)) {
-							$dateStr = $matches[3] . '-' . str_pad($matches[2], 2, '0', STR_PAD_LEFT) . '-' . str_pad($matches[1], 2, '0', STR_PAD_LEFT);
-						} else {
-							$timestamp = strtotime($dateStr);
-							if ($timestamp !== false && $timestamp > 0) {
-								$dateStr = date('Y-m-d', $timestamp);
-							}
-						}
-					}
-					$updateFields[] = "file_date = '". db_escape_string($dateStr) ."'";
-				}
-				if (!empty($extractResult['vendor'])) {
-					$updateFields[] = "subject = '". db_escape_string($extractResult['vendor']) ."'";
-				}
-				if (!empty($extractResult['invoiceNumber'])) {
-					$updateFields[] = "invoice_number = '". db_escape_string($extractResult['invoiceNumber']) ."'";
-				}
-				if (!empty($extractResult['description'])) {
-					$updateFields[] = "description = '". db_escape_string($extractResult['description']) ."'";
-				}
-				
-				if (!empty($updateFields)) {
-					$qtxt = "UPDATE pool_files SET ". implode(", ", $updateFields) .", updated = CURRENT_TIMESTAMP WHERE filename = '". db_escape_string($fileName) ."'";
-					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-					$extractionSuccess = true;
-				}
-			}
-		}
-	}
+	// The row is queued for AI scan by the database (pool_files.scan_queued, poolAutoScan.php): the pool page this
+	// redirects to, or the next kassekladde, reads it on the server after its answer, so this request doesn't wait for the service.
 	
 	// Delete from documents database
 	$qtxt = "delete from documents where id = '$documentId'";

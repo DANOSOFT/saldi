@@ -83,6 +83,7 @@
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261130 CL/LH The automatic AI scan's columns on pool_files (includes/structure/poolScanSchema.php), last in the file.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1061,5 +1062,9 @@ if (isset($db) && is_string($db) && $db !== '') {
 		}
 	}
 }
+// 20261130 CL/LH A document that lands in the pool is read by AI scan on the server (includes/docsIncludes/poolAutoScan.php).
+// The columns that queue it and count its tries are added once; the documents already in the pool are not queued.
+include_once(__DIR__ . '/structure/poolScanSchema.php');
+pool_scan_schema();
 
 ?>
