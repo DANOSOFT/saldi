@@ -1,6 +1,30 @@
 <?php
+//                ___   _   _   ___  _     ___  _ _
+//               / __| / \ | | |   \| |   |   \| / /
+//               \__ \/ _ \| |_| |) | | _ | |) |  <
+//               |___/_/ \_|___|___/|_||_||___/|_\_\
+//
+// --- sager/loenIncludes/loenAccess.php --- ver 5.1.1 --- 2026-12-10 ---
+// LICENSE
+//
+// This program is free software. You can redistribute it and / or
+// modify it under the terms of the GNU General Public License (GPL)
+// which is published by The Free Software Foundation; either in version 2
+// of this license or later version of your choice.
+// However, respect the following:
+//
+// It is forbidden to use this program in competition with Saldi.DK ApS
+// or other proprietor of the program without prior written agreement.
+//
+// The program is published with the hope that it will be beneficial,
+// but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
+// See GNU General Public License for more details.
+//
+// Copyright (c) 2003-2026 Danosoft ApS
+// ----------------------------------------------------------------------
 // 20261110 CDX/NTR SST-980 Validate wage-slip identifiers and authorize stored ownership and state.
 // 20261125 CDX/NTR Copy piecework lines only when rejecting a stored piecework slip.
+// 20261210 CDX/NTR Trim the typed case number before validating it as an identifier.
 
 /**
  * Read an identifier without accepting SQL, signs, fractions, arrays or an overflowing integer.
@@ -46,6 +70,9 @@ function loenRequest(array $get, array &$post): array {
 		throw new InvalidArgumentException('Ambiguous wage-slip action');
 	}
 	$action = $actions[0] ?? 'view';
+	if (isset($post['sag_nr']) && is_string($post['sag_nr'])) {
+		$post['sag_nr'] = trim($post['sag_nr']);
+	}
 	foreach (array('id', 'sag_id', 'sag_nr', 'opg_id', 'gl_opg_id', 'opg_nr', 'loen_nr', 'listevalg', 'listevalg_ny', 'tr_id', 'telt_id') as $key) {
 		if (array_key_exists($key, $post)) {
 			$post[$key] = loenRequestId($post[$key]);

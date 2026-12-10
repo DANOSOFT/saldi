@@ -1,5 +1,6 @@
 <?php
 // 20261110 CDX/NTR SST-980 Run the real wage-slip controller with recorded database operations.
+// 20261210 CDX/NTR Supply employee rows and translated text in the tenant encoding.
 
 final class WageSlipRenderReached extends RuntimeException {}
 
@@ -18,6 +19,9 @@ final class WageSlipHarness {
 		}
 		if (str_starts_with($sql, 'select * from loen where id=')) {
 			return new ArrayIterator(self::$slip ? array(self::$slip) : array());
+		}
+		if (str_starts_with($sql, 'select id,trainee,startdate from ansatte')) {
+			return new ArrayIterator(array(array('id' => 11, 'trainee' => false)));
 		}
 		if (str_starts_with($sql, 'select max(id) as id')) {
 			return new ArrayIterator(array(array('id' => 100)));
@@ -58,5 +62,8 @@ function db_escape_string($value) {
 }
 
 function findtekst($text, $language = 1) {
-	return explode('|', (string)$text, 2)[1] ?? (string)$text;
+	$translation = explode('|', (string)$text, 2)[1] ?? (string)$text;
+	return ($GLOBALS['db_encode'] ?? 'UTF8') === 'LATIN9'
+		? mb_convert_encoding($translation, 'ISO-8859-1', 'UTF-8')
+		: $translation;
 }

@@ -1,6 +1,7 @@
 <?php
 // 20261110 CDX/NTR SST-980 Exercise malformed targets, stored authorization, lifecycle and safe controller writes.
 // 20261125 CDX/NTR Rejection copies piecework lines only for stored piecework slip types.
+// 20261210 CDX/NTR Cover saved hour types, case and task form values, and LATIN9 refusals.
 
 declare(strict_types=1);
 
@@ -158,6 +159,39 @@ final class WageSlipAccessTest extends TestCase {
 			self::assertStringEndsWith("where id='52'", WageSlipHarness::$writes[0]);
 			self::assertStringNotContainsString("id='53'", WageSlipHarness::$writes[0]);
 		}
+	}
+
+	public function testHourlySaveKeepsTheSelectedRatesInRowOrder(): void {
+		$this->boot();
+		WageSlipHarness::$stopBeforeRender = true;
+		$form = array_replace($this->saveForm(), array(
+			'sag_nr' => ' 123 ', 'opg_id' => '0',
+			'medarb_nr' => array('11', '11', '11'), 'medarb_navn' => array('', '', ''),
+			'loen_date' => array('10-11-2026', '10-11-2026', '10-11-2026'),
+			'hourType' => array('hourTypes0', '', 'hourTypes1')
+		));
+		foreach (array('skur1', 'skur2', 'loen_timer', 'loen_50pct', 'loen_100pct', 'loen_km', 'loen_mentor') as $field) {
+			$form[$field] = array_fill(0, 3, '0');
+		}
+		try {
+			$this->request($form);
+			self::fail('The draft did not reach rendering');
+		} catch (WageSlipRenderReached $render) {
+			self::assertStringContainsString("hourType='hourTypes0\t\thourTypes1'", WageSlipHarness::$writes[0]);
+			self::assertStringContainsString("opg_id='0'", WageSlipHarness::$writes[0]);
+			self::assertContains("select id,ref from SAGER where sagsnr='123'", WageSlipHarness::$queries);
+		}
+	}
+
+	public function testLatin9RefusalsDisplayTheirMessages(): void {
+		$this->boot(array('oprettet_af' => 'another'));
+		$GLOBALS['db_encode'] = 'LATIN9';
+		$malformed = $this->request(array('id' => 'invalid', 'gem' => 'Gem'));
+		self::assertSame(400, http_response_code());
+		self::assertSame('Ugyldig lønseddel eller handling', $malformed);
+		$denied = $this->request(array('id' => '52', 'gem' => 'Gem'));
+		self::assertSame(403, http_response_code());
+		self::assertSame('Du må ikke ændre denne lønseddel', $denied);
 	}
 
 	public function testPieceworkWritesRemainBoundToTheAuthorizedSlipWithQuotedText(): void {

@@ -1,8 +1,9 @@
 <?php
-// --- includes/structure/loenEnhederSchema.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- includes/structure/loenEnhederSchema.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE: GNU GPL v2 or later. Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261125 CDX/NTR Restore missing piecework percentage and height-surcharge columns on existing tenants.
+// 20261210 CDX/NTR Alias the information-schema column name for consistent MySQL and PostgreSQL result keys.
 
 require_once __DIR__ . '/../database/compatibility.php';
 
@@ -16,7 +17,7 @@ require_once __DIR__ . '/../database/compatibility.php';
 function loen_enheder_schema(): void {
 	$required = array('procent', 'op_30', 'ned_30', 'op_70', 'ned_70', 'op_100', 'ned_100', 'op_160', 'ned_160');
 	$existing = array();
-	$result = db_select("SELECT column_name FROM information_schema.columns WHERE table_name = 'loen_enheder'" . opdat_schema_filter(db_type()), __FILE__ . ' linje ' . __LINE__);
+	$result = db_select("SELECT column_name AS column_name FROM information_schema.columns WHERE table_name = 'loen_enheder'" . opdat_schema_filter(db_type()), __FILE__ . ' linje ' . __LINE__);
 	while ($row = db_fetch_array($result)) {
 		$existing[] = $row['column_name'];
 	}

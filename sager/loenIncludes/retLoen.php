@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -53,7 +53,8 @@
 //                Before, the select showed the first type and Gem overwrote loen.art with it.
 // 20261113 CL/LH The wage slip type options escape their value, so a stored loen.art cannot add markup to the page.
 //                The kept type's label is escaped in the page charset, so a LATIN9 type is not shown blank.
-
+// 20261210 CDX/NTR Preserve selected hourly rates and render wage-slip refusals in the page encoding.
+//                  Submit zero when clearing the task selection.
 
 require_once(__DIR__ . '/loenAccess.php');
 
@@ -95,7 +96,7 @@ function ret_loen() {
 		$request = loenRequest($_GET, $_POST);
 	} catch (InvalidArgumentException $error) {
 		http_response_code(400);
-		print htmlspecialchars(findtekst('salary.invalid_request|Ugyldig lønseddel eller handling', $sprog_id), ENT_QUOTES, 'UTF-8');
+		print htmlspecialchars(findtekst_utf8('salary.invalid_request|Ugyldig lønseddel eller handling', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 		return;
 	}
 	$id = $request['id'];
@@ -111,7 +112,7 @@ function ret_loen() {
 	if (!$allowed) {
 		transaktion('rollback');
 		http_response_code(403);
-		print htmlspecialchars(findtekst('salary.access_denied|Du må ikke ændre denne lønseddel', $sprog_id), ENT_QUOTES, 'UTF-8');
+		print htmlspecialchars(findtekst_utf8('salary.access_denied|Du må ikke ændre denne lønseddel', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 		return;
 	}
 	// Ownership and lifecycle fields belong to the stored slip, even when the form submits hidden copies.
@@ -239,7 +240,7 @@ function ret_loen() {
 		$a_pct          = ifset($_POST, 'a_pct', array());
 		$feriefra       = db_escape_string((string)ifset($_POST, 'feriefra', '')); // indsat 20140627
 		$ferietil       = db_escape_string((string)ifset($_POST, 'ferietil', '')); // indsat 20140627
-		$hourType       = ifset($_POST, 'hourType');
+		$hourType       = ifset($_POST, 'hourType', array());
 		if ($opg_id && !$opg_nr) {
 			$r=db_fetch_array(db_select("select nr from opgaver where id = '$opg_id'",__FILE__ . " linje " . __LINE__));
 			$opg_nr=(int)$r['nr'];
@@ -330,6 +331,11 @@ function ret_loen() {
 					else $loen_fordeling[$x]=tjek_fordeling($ansat_id[$x],$r['startdate'],$loendate);
 				}	else $loen_fordeling[$x]=100;
 				if ($ansat_id[$x]) {
+					$selectedHourType = ifset($hourType, $x, '');
+					// Tabs delimit employee rows in loen.hourType.
+					$selectedHourType = is_string($selectedHourType) && !str_contains($selectedHourType, chr(9))
+						? db_escape_string($selectedHourType)
+						: '';
 					if($ansatte){
 						$ansatte  .= chr(9).$ansat_id[$x];
 						$loen     .= chr(9).$loen_loen[$x];
@@ -342,7 +348,7 @@ function ret_loen() {
 						$mentor   .= chr(9).$loen_mentor[$x];
 						$korsel   .= chr(9).$loen_km[$x];
 						$datoer   .= chr(9).$loen_datoer[$x];
-						$timeArt  .= chr(9).(int)ifset($hourType, $x, 0);
+						$timeArt  .= chr(9).$selectedHourType;
 					} else {
 						$ansatte   = $ansat_id[$x];
 						$loen      = $loen_loen[$x];
@@ -355,7 +361,7 @@ function ret_loen() {
 						$mentor    = $loen_mentor[$x];
 						$korsel    = $loen_km[$x];
 						$datoer    = $loen_datoer[$x];
-						$timeArt   = (int)ifset($hourType, $x, 0);
+						$timeArt   = $selectedHourType;
 					}
 				}
 			}
@@ -1185,7 +1191,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 								for ($x=0;$x<count($opgave_id);$x++) {
 									if ($opg_id!=$opgave_id[$x]) print "<option value=\"$opgave_id[$x]\">$opgave_nr[$x]: $opgave_beskrivelse[$x]</option>";
 								}
-								if ($opg_id) print "<option opg_id=\"0\">&nbsp;</option>";
+								if ($opg_id) print "<option value=\"0\">&nbsp;</option>";
 								print "</select></div>
 								<div class=\"rightNoWidth\"><p>$opgnr_errortxt</p></div>
 								<!--<div class=\"rightMedium\"><p id=\"message\">Ingen resultat fundet</p></div>-->
