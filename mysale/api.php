@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/api.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- mysale/api.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -58,6 +58,7 @@
 // 20261208 CL/LH Merge of master into #1199: updateBooking approves, invoices and deletes through master's update_booking_payment() (SST-841).
 //                Only a booking of this session is asked about (403 otherwise), and an invoiced order is not rejected (409).
 //                A rejection that deletes the order also deletes its lines; an approval of a booking that is gone answers 409, a failed invoice 500.
+// 20261210 CL/MMR SST-998: getAllDates sends the time zone the booking days are checked in (header X-Booking-Timezone), so the booking calendar reads the reservations' days the same way.
 
 $header = "nix";
 $bg = "nix";
@@ -179,6 +180,8 @@ if(isset($_GET["getAllDates"])){
         $results[] = $row;
     }
     
+    // SST-998: the time zone this file reads and checks the booking days in (rental_period_taken()), so the calendar reads rt_from and rt_to as days the same way
+    header("X-Booking-Timezone: " . date_default_timezone_get());
     echo json_encode($results);
 }
 

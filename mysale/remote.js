@@ -13,15 +13,25 @@
 // 20261210 CL/MMR SST-998 (Codex r4): a unit counts as booked by calendar days (the reservation's in Danish time, as api.php checks them), so a browser in another time zone no longer offers a unit whose rental starts on the last day.
 //                 The calendar checks each start day for the period the page books (days for the unit «dag», weeks otherwise), not always weeks of 7 days.
 //                 calendarView is indented consistently (whitespace only).
+//                 The days are read in the time zone api.php sends with getAllDates (X-Booking-Timezone), and a start day without a free unit is refused with a message instead of an error.
 
 // SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
 const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
-// SST-998: a unix time from api.php as its day YYYY-MM-DD in the booking calendar (Danish time, where api.php reads and checks
-// the days), so a browser in another time zone sees the same days; no time (null) gives 1970-01-01, as (int) does in api.php.
-const bookingDayParts = new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/Copenhagen", year: "numeric", month: "2-digit", day: "2-digit"})
-const bookingDay = t => {
+// SST-998: the days of the booking calendar are those of the time zone api.php reads and checks them in, which getAllDates sends
+// as X-Booking-Timezone; Europe/Copenhagen (Saldi's default) when the header is missing or names no time zone.
+const bookingDayFormat = timeZone => {
+    const options = {year: "numeric", month: "2-digit", day: "2-digit"}
+    try {
+        return new Intl.DateTimeFormat("en-CA", Object.assign({timeZone: timeZone || "Europe/Copenhagen"}, options))
+    } catch (e) {
+        return new Intl.DateTimeFormat("en-CA", Object.assign({timeZone: "Europe/Copenhagen"}, options))
+    }
+}
+// SST-998: a unix time from api.php as its day YYYY-MM-DD in the booking calendar (format from bookingDayFormat), so a browser in
+// another time zone sees the same days; no time (null) gives 1970-01-01, as (int) does in api.php.
+const bookingDay = (t, format) => {
     const parts = {}
-    bookingDayParts.formatToParts(new Date(Number(t) * 1000)).forEach(part => {
+    format.formatToParts(new Date(Number(t) * 1000)).forEach(part => {
         parts[part.type] = part.value
     })
     return parts.year + "-" + parts.month + "-" + parts.day
@@ -174,14 +184,15 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
         return end
     }
 
-    const bookings = await fetch(`api.php?getAllDates=${product.product_id}&db=${db}`,{
+    const bookingsResponse = await fetch(`api.php?getAllDates=${product.product_id}&db=${db}`,{
         method: "GET",
         headers: {
             "Content-Type": "application/json"
         }
-    }).then(response => {
-        return response.json()
     })
+    const bookings = await bookingsResponse.json()
+    // SST-998: the reservations' days in api.php's time zone, as createBooking checks them
+    const bookingDays = bookingDayFormat(bookingsResponse.headers.get("X-Booking-Timezone"))
     const terms = await fetch(`api.php?getTerms&db=${db}`,{
         method: "GET",
         headers: {
@@ -266,7 +277,7 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
                     
                     // SST-998: compare calendar days, as api.php does (rental_period_taken()): the cell's days as shown,
                     // the reservation's days in the booking calendar, whatever the browser's time zone
-                    return bookingDay(res.rt_from) <= localDay(endDate) && bookingDay(res.rt_to) >= localDay(date)
+                    return bookingDay(res.rt_from, bookingDays) <= localDay(endDate) && bookingDay(res.rt_to, bookingDays) >= localDay(date)
                 })
                 // Add this available date to our tracking array
                 if (!isItemReserved) {
@@ -355,7 +366,14 @@ const calendarView = async (main, product, weeks, price, db, userID) => {
         }
         // get id from availableDatesById based on startDate
         const shuffledArray = shuffleArray(availableDatesById);
-        const id = shuffledArray.find(([id, date]) => date === startDate)[0]
+        const available = shuffledArray.find(([id, date]) => date === startDate)
+        // SST-998: no free unit from that day (the day is shown as unavailable): book nothing, say so, and let the customer pick again
+        if (!available) {
+            rental.disabled = false
+            alert("Der er ingen ledig stand i den valgte periode. Vælg en anden dato.")
+            return
+        }
+        const id = available[0]
             
         data = {
             "product_id": product.id,
