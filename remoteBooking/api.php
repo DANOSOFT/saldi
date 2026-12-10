@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -57,6 +57,7 @@
 // 20261208 CL/LH Merge of master into #1199: updateBooking approves, invoices and deletes through master's update_booking_payment() (SST-841).
 //                Only a booking of this session is asked about (403 otherwise), and an invoiced order is not rejected (409).
 //                A rejection that deletes the order also deletes its lines; an approval of a booking that is gone answers 409, a failed invoice 500.
+// 20261210 CL/MMR SD-831 Review round 26: what the kommission item run prints (a refused write's warning with display_errors on) is kept out of the signup's JSON answer.
 //
 
 
@@ -337,7 +338,17 @@ if(isset($_GET["createCust"])){
 function bookingEnsureCommissionItems($accountNos) {
     include_once(__DIR__ . "/../includes/commissionItemSeries.php");
     $accountNos = (array)$accountNos;
-    commissionItemSeriesEnsureForAccounts($accountNos);
+    // A refused item write prints a PHP or database warning when display_errors is on; this API answers JSON only, so
+    // what the run prints is thrown away (the PHP error log and the line below still record the failure)
+    $bufferLevel = ob_get_level();
+    ob_start();
+    try {
+        commissionItemSeriesEnsureForAccounts($accountNos);
+    } finally {
+        while (ob_get_level() > $bufferLevel) {
+            ob_end_clean();
+        }
+    }
     if (!empty($GLOBALS['commissionItemSeriesFailed'])) {
         error_log('SD-831 remoteBooking: kommission items for account(s) ' . implode(', ', array_map('intval', $accountNos)) . ' not made now; a later run makes them');
     }
