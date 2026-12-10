@@ -1,6 +1,7 @@
 <?php
 // 20261113 CDX/NTR Dispatch invoice posting and receivable preparation by effective order type (SD-599).
 // 20261113 CDX/NTR Document posting parameters and required supplier/debtor receivable context shapes.
+// 20261210 CDX/NTR Preserve the stored invoice number encoding when settling a linked credit note.
 
 /**
  * Invoice ledger posting, after delivery and invoice-number assignment.
@@ -96,7 +97,7 @@ final class SaldiCreditNotePosting extends SaldiSalesInvoicePosting
         $customerId = (int)$context['customerId'];
         $oppositeAmount = -(float)$context['total'];
         $reference = db_fetch_array(db_select("select fakturanr,fakturadate from ordrer where id='$referenceOrderId'", __FILE__ . ' linje ' . __LINE__));
-        $invoiceNumber = db_escape_string($reference['fakturanr']);
+        $invoiceNumber = db_escape_string($reference['fakturanr'], false);
         $invoiceDate = db_escape_string($reference['fakturadate']);
         $match = db_fetch_array(db_select("select * from openpost where konto_id='$customerId' and amount='$oppositeAmount' and faktnr='$invoiceNumber' and transdate='$invoiceDate' and udlignet != '1'", __FILE__ . ' linje ' . __LINE__));
         if ($match) {
