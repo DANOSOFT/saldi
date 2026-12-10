@@ -1,8 +1,8 @@
 <?php
 // tests/characterization/debitor/support/einvoice_rejection_view.php
-// 20261210 CL/MJ SST-882 Runs einvoiceRejectionView() for an invoice with a stored rejection, with stub db and text
-//                functions, once without a database encoding ($db_encode not set) and once with LATIN9.
-//                Prints {"<case>": {"html": ..., "error": ...}} as JSON.
+// 20261210 CL/MJ SST-882 Runs einvoiceRejectionView() for an invoice with a stored rejection, with stub db and text functions.
+//                It runs once without a database encoding ($db_encode not set) and once with LATIN9.
+//                It prints {"<case>": {"html": ..., "error": ...}} as JSON.
 
 $GLOBALS['db'] = 'saldi_test';
 
