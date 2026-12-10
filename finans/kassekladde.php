@@ -3135,7 +3135,7 @@ window.addEventListener('beforeprint', function () {
 			}
 			return field.type !== 'hidden' && field.value !== field.defaultValue;
 		});
-		balance.classList.toggle('kk-print-stale', edited || (typeof docChange !== 'undefined' && !!docChange));
+		balance.classList.toggle('kk-print-stale', edited || balance.hasAttribute('data-rejected') || (typeof docChange !== 'undefined' && !!docChange));
 	}
 });
 </script>";
@@ -5548,8 +5548,8 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		print "<style>@media print{#kk-balance-status{display:none;}}</style>";
 		# Paa papir staar status som en almindelig linje under kladden
 		// A rejected amount shown as typed counts as 0 above, so the status would not match the form on paper
-		$balanceStale = !empty(array_filter(isset($belobRaw) ? (array)$belobRaw : array(), 'strlen')) ? ' kk-print-stale' : '';
-		print "<div class='kk-print-balance$balanceStale' style='display:none;'>$balance_txt</div>";
+		$balanceStale = !empty(array_filter(isset($belobRaw) ? (array)$belobRaw : array(), 'strlen'));
+		print "<div class='kk-print-balance" . ($balanceStale ? " kk-print-stale' data-rejected='1'" : "'") . " style='display:none;'>$balance_txt</div>";
 		print "<script>var kkBalEl=document.getElementById('kk-balance-status');if(kkBalEl){kkBalEl.innerHTML=" . json_encode($balance_pill) . ";}</script>";
 	}
 	print "<script language=\"javascript\">";
