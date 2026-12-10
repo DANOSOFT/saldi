@@ -65,7 +65,6 @@
 // 20261113 CDX/NTR Keep pending roles and settings migrations after the released 5.1.1 backfill continuation.
 // 20261113 CDX/NTR Use shared update dialect helpers for schema filters, column definitions, index lookups and integer conversions.
 // 20261113 CDX/NTR Name the built-in role flag is_built_in and rename existing system columns before role seeding.
-// 20261118 CL/MMR SST-898 (review 4) The form and text step skips an account without the formularer or tekster table instead of failing, and writes nothing when nothing is left to change (formularFaxToMobileTekster()).
 // 20261118 CL/MMR SST-841 (master merge): the rentalperiod payment-column block is the last entry again, after the roles/settings migrations master's 5.1.1 work placed after the backfill continuation.
 // 20261118 CL/MMR SST-841 Codex round 22: the MySQL lock result of the rentalperiod block is read through ifset().
 // 20261114 CL/ASR The help texts that named Varegrupper's Lagertilgang and Lagertræk (vg5 step 2, vg10 step 3, Lagerstatus Q1 step 2) are reworded now that the columns are gone; the cached old wording is removed.
@@ -74,6 +73,7 @@
 // 20261114 CL/ASR Varegrupper's EU and non-EU purchase accounts (6494-6497) no longer say "(lagerværdi)": they are ordinary purchase accounts.
 //                 Lagerstatus Q1 step 2 no longer tells about calculated stock lines in the account specification, which shows only what is posted now. The cached old wording is removed.
 // 20261117 CL/ASR kassekladde gets ompost_id (addJournalReversalColumn()), the posted line a line written by Tilbagefør reverses, so posting can convert the reversal at the rate that line was posted at.
+// 20261118 CL/MMR SST-898 (review 4) The form and text step skips an account without the formularer or tekster table instead of failing, and writes nothing when nothing is left to change (formularFaxToMobileTekster()).
 // 20261119 CL/ASR The help's Rapporter Q5 explains how Resultat and Balance are split instead of the removed Sideskift alert; the cached old wording is removed.
 // 20261119 CL/ASR The settings help's steps for Omgående bogføring (sales and purchase orders) no longer say it can be changed back, as it cannot be switched off once on; the cached old wording is removed.
 // 20261119 CL/ASR The help's Momsrubrikker texts (about, RP15 step 2, MR2 steps 3 and 4) say that postings without an order on the accounts the report lists at Konti uden ordre are counted, what box A counts, and what is still added by hand (trade posted without an order on other accounts, other box C sales such as an order with domestic reverse charge), and SAF-T step 2 that the balances include the primo; the cached old wording is removed.
@@ -81,11 +81,11 @@
 // 20261120 CL/ASR The help's Momsrubrikker MR2 step 3 says plainly that in older journals without VAT codes a domestic purchase can count as an EU purchase with the same VAT in its voucher; the cached wording of 19 Nov is removed.
 // 20261120 CL/ASR The help's about texts for a sales and a purchase invoice that is not posted (dord and kord ikke_bogfoert) no longer say immediate posting is off, as an invoice whose journal lines were deleted after both settings were switched on waits too and the cash journal shows Hent for it; the cached old wording is removed.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
-// 20261130 CL/MMR SST-898 Merge of master: the SST-898 form/text step stays after migrateTillAccounts(), and the SD-731 operator-panel block stays last in the file.
 // 20261130 CL/MMR SST-841 (master merge): the rentalperiod payment-column block stays the last entry, after the SD-731 operator-panel block.
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261130 CL/MMR SST-898 Merge of master: the SST-898 form/text step stays after migrateTillAccounts(), and the SD-731 operator-panel block stays last in the file.
 // 20261208 CL/MMR SST-898 Merge of master: the SST-898 form/text step stays right after migrateTillAccounts(), before the SD-731 operator-panel block and the SST-841 rentalperiod block, which stays last.
 // 20261210 CL/MMR SST-898 Merge of master: master's new steps after migrateTillAccounts() (order-line backfill, CRM schema, help texts, VAT range, item-group accounts, payment open post, journal reversal) run first; the SST-898 form/text step follows them, before the SD-731 operator-panel block and the SST-841 rentalperiod block, which stays last.
 
