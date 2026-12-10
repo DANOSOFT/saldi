@@ -33,6 +33,7 @@
 // 20261210 CL/MMR SST-1097 Codex round 10: without a pool_files table (or when that lookup fails) the move stops before the file moves.
 // 20261210 CL/MMR SST-1097 Codex round 11: on PostgreSQL the read-back runs inside the locked transaction, before the COMMIT, so a lock queued behind it cannot hold the move up; the cleanup after a failed rename has its own lock_timeout.
 //                 Every refusal after the pool lock is taken releases it before the message.
+// 20261210 CL/MMR SST-1097 Codex round 12: on PostgreSQL the row is read once more after the COMMIT (a deferred trigger can remove it there), in its own transaction with lock_timeout.
 
 
 
@@ -181,8 +182,23 @@ if ($moveDoc) {
 			exit;
 		}
 		if (!$moveMysql) {
-			// After the COMMIT this request does not touch pool_files again before the file moves.
 			db_modify("COMMIT", __FILE__ . " linje " . __LINE__);
+			// SST-1097: read once more after the COMMIT, as something running at COMMIT (a deferred trigger) can still
+			// remove the row; in its own transaction with lock_timeout, so a lock queued behind the move cannot hold it
+			// for long. A timeout or a missing row stops before the file moves; a row this attempt committed is found and
+			// used by a retry (or removed by the folder sync, as its file never arrived).
+			db_modify("BEGIN", __FILE__ . " linje " . __LINE__);
+			db_modify("SET LOCAL lock_timeout = '15s'", __FILE__ . " linje " . __LINE__);
+			$moveRowCommitted = db_fetch_array(db_select("SELECT id FROM pool_files WHERE filename = '" . db_escape_string($fileName) . "'", __FILE__ . " linje " . __LINE__));
+			db_modify("COMMIT", __FILE__ . " linje " . __LINE__);
+			if (!$moveRowCommitted) {
+				fclose($movePoolLock);
+				echo '<script type="text/javascript">';
+				echo "alert('Kunne ikke flytte filen til pulje.');";
+				echo "window.history.back();";
+				echo '</script>';
+				exit;
+			}
 		}
 	} else {
 		// SST-1097: without a pool_files table (or when the lookup failed) the pool could neither register nor list the
