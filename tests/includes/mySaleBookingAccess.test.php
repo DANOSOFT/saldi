@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 //                 customer comes from a stand-in for rental_booking_cust_id().
 //                 tests/characterization/rental/PublicBookingLinkMailTest.test.php drives the pages themselves.
 
+require_once __DIR__ . '/../../includes/std_func.php'; // ifset() for mySaleBookingAccess()
 require_once __DIR__ . '/../../mysale/shopLookup.php';
 
 final class mySaleBookingAccess extends TestCase

@@ -185,7 +185,7 @@ function mySaleBookingAccess(array $session, $sessionId, $bookingId, $db, callab
 	}
 	$customer = (int)$bookingCustomer((int)$bookingId);
 	if ($customer <= 0) {
-		$customer = (int)($session['mySaleAcId'] ?? 0);
+		$customer = (int)ifset($session, 'mySaleAcId', 0);
 	}
 	return mySaleSignedInAs($session, $sessionId, $customer, $db) ? 'ok' : 'signed_out';
 }

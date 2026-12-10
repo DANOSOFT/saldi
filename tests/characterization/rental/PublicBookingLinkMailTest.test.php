@@ -27,6 +27,7 @@
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
+require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
 require_once __DIR__ . '/../../../includes/stdFunc/rentalBookingCustomer.php';
 require_once __DIR__ . '/../../../mysale/shopLookup.php';
 
@@ -132,7 +133,7 @@ final class PublicBookingLinkMailTest extends CharacterizationTestCase
             'unit' => 'stk',
         ]);
         $res = $this->runChildJson('run_public_booking_api.php', ["$page/api.php", 'createBooking&' . $param . '=' . rawurlencode(self::$booking), $body, $visitor['sid'], json_encode($visitor['session'])]);
-        $hold = (int) (json_decode(trim($res['body']), true)['id'] ?? 0);
+        $hold = (int) ifset(json_decode(trim($res['body']), true), 'id', 0);
         $this->assertGreaterThan(0, $hold, "$page/api.php made no booking; it said: " . $res['body']);
         $this->assertIsArray($res['session'], 'the visitor keeps the session');
         return ['hold' => $hold, 'visitor' => ['sid' => $visitor['sid'], 'session' => $res['session']]];
@@ -220,7 +221,7 @@ final class PublicBookingLinkMailTest extends CharacterizationTestCase
         $this->assertSame(403, $res['status'], $res['body']);
         $this->assertSame($before, self::bookingRow($made['hold']), 'the booking is left as it was');
         if ($script === 'sendMail.php') {
-            $this->assertFalse(json_decode($res['body'], true)['sent'] ?? null, 'no mail');
+            $this->assertFalse(ifset(json_decode($res['body'], true), 'sent'), 'no mail');
         }
     }
 
