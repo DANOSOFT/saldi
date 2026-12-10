@@ -8,6 +8,7 @@
 // 20261102 CL/MJ SD-761: created.
 // 20261103 CL/MJ SD-761 review: one shop per legacy slot; a display lager belongs to a sellable lager.
 // 20261123 CL/MJ SD-865: the lager-to-location mapping.
+// 20261123 CL/MJ SD-865: the shipping-rate, payment and brand maps.
 
 use PHPUnit\Framework\TestCase;
 
@@ -160,5 +161,44 @@ final class AdminValidationTest extends TestCase
         $errors = shopify_admin_validate_locations([1 => 'gid://shopify/Location/999', 2 => '<script>'], [], [self::LOC_A]);
         $this->assertSame([1, 2], array_keys($errors));
         $this->assertStringStartsWith('shopify.admin.mapping.error.unknown|', $errors[1]);
+    }
+
+    /** @return array{rate_name: string, varenr: string, vare_id: int|null, pickup_lager: string, slet: bool} */
+    private function rate(string $name, ?int $vareId = 7, string $lager = '', bool $slet = false, string $varenr = 'FRAGT'): array
+    {
+        return ['rate_name' => $name, 'varenr' => $varenr, 'vare_id' => $vareId, 'pickup_lager' => $lager, 'slet' => $slet];
+    }
+
+    public function testAShippingRateNeedsItsNameAndAnExistingFreightItem(): void
+    {
+        $this->assertSame([], shopify_admin_validate_shipping(['5' => $this->rate('GLS'), 'new' => $this->rate('Afhentning', 7, '2')], [1, 2]));
+        $errors = shopify_admin_validate_shipping(['5' => $this->rate('', null, '', false, ''), 'new' => $this->rate('PostNord', null, '9', false, 'NOPE')], [1, 2]);
+        $this->assertSame(['5.rate_name', '5.varenr', 'new.varenr', 'new.pickup_lager'], array_keys($errors));
+        $this->assertStringStartsWith('shopify.admin.mapping.error.vare|', $errors['5.varenr'], 'no item typed');
+        $this->assertStringStartsWith('shopify.admin.error.freight|', $errors['new.varenr'], 'an item number that does not exist');
+    }
+
+    public function testABlankNewRateAndADeletedRateAreSkippedAndARateNameIsListedOnce(): void
+    {
+        $blank = $this->rate('', null, '', false, '');
+        $this->assertSame([], shopify_admin_validate_shipping(['new' => $blank, '5' => $this->rate('', null, '', true, '')], [1]));
+        $twice = shopify_admin_validate_shipping(['5' => $this->rate('GLS'), 'new' => $this->rate('GLS')], [1]);
+        $this->assertSame(['new.rate_name'], array_keys($twice));
+    }
+
+    public function testAPaymentNeedsGatewayAndTypeAndOneRowPerGatewayAndCard(): void
+    {
+        $row = fn(string $g, string $c, string $t, bool $slet = false): array => ['gateway' => $g, 'card_brand' => $c, 'betalingstype' => $t, 'slet' => $slet];
+        $this->assertSame([], shopify_admin_validate_payment(['1' => $row('shopify_payments', '', 'Kort'), '2' => $row('shopify_payments', 'visa', 'Visa'), 'new' => $row('', '', '')]));
+        $errors = shopify_admin_validate_payment(['1' => $row('shopify_payments', '', 'Kort'), '2' => $row('shopify_payments', '', 'Kort'), 'new' => $row('', 'visa', '')]);
+        $this->assertSame(['2.gateway', 'new.gateway', 'new.betalingstype'], array_keys($errors));
+        $this->assertSame([], shopify_admin_validate_payment(['2' => $row('', '', '', true)]), 'a deleted row needs nothing');
+    }
+
+    public function testABrandBelongsToOneShop(): void
+    {
+        $owners = ['havemoebelland' => 1, 'dansk' => 2];
+        $this->assertSame([], shopify_admin_validate_brands(['Havemoebelland', 'English'], $owners, 1), 'its own brand, compared lower-cased, and a free one');
+        $this->assertSame(['Dansk'], shopify_admin_validate_brands(['Dansk', 'English'], $owners, 1));
     }
 }

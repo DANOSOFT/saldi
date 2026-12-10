@@ -25,6 +25,7 @@
 // 20261102 CL/MJ SD-761: created.
 // 20261103 CL/MJ SD-761 review: one shop per legacy slot; a display lager belongs to a sellable lager.
 // 20261123 CL/MJ SD-865: the lager-to-location mapping of a shop.
+// 20261123 CL/MJ SD-865: the shipping-rate, payment and brand maps of a shop.
 
 /**
  * Problems with a posted shop, keyed by form field; empty when it can be saved.
@@ -135,4 +136,85 @@ function shopify_admin_validate_locations(array $chosen, array $mapped, array $f
 		}
 	}
 	return $errors;
+}
+
+/**
+ * Problems with the posted shipping-rate map of one shop (K24), keyed '<row>.<field>'. A row needs
+ * the rate's name as Shopify shows it and a freight item: without one the intake uses the shop's
+ * default item and raises an alarm, so a row without an item would do nothing. The pickup lager is
+ * optional. A blank new row and a row marked for deletion are skipped.
+ *
+ * @param array<string, array{rate_name: string, varenr: string, vare_id: int|null, pickup_lager: string, slet: bool}> $rows
+ * @param list<int> $lagre the tenant's lager numbers
+ * @return array<string, string> '<row>.<field>' => findtekst token
+ */
+function shopify_admin_validate_shipping(array $rows, array $lagre): array {
+	$errors = array();
+	$names = array();
+	foreach ($rows as $key => $row) {
+		if ($row['slet'] || ($key === 'new' && $row['rate_name'] === '' && $row['varenr'] === '' && $row['pickup_lager'] === '')) {
+			continue;
+		}
+		if ($row['rate_name'] === '') {
+			$errors["$key.rate_name"] = 'shopify.admin.mapping.error.rate_name|Skriv fragtmetodens navn, som det står i Shopify.';
+		} elseif (isset($names[$row['rate_name']])) {
+			$errors["$key.rate_name"] = 'shopify.admin.mapping.error.rate_taken|Fragtmetoden står der allerede.';
+		}
+		$names[$row['rate_name']] = true;
+		if ($row['vare_id'] === null) {
+			$errors["$key.varenr"] = $row['varenr'] === '' ? 'shopify.admin.mapping.error.vare|Vælg fragtvaren.' : 'shopify.admin.error.freight|Varenummeret findes ikke.';
+		}
+		if ($row['pickup_lager'] !== '' && !in_array((int)$row['pickup_lager'], $lagre, true)) {
+			$errors["$key.pickup_lager"] = 'shopify.admin.mapping.error.lager|Vælg et lager.';
+		}
+	}
+	return $errors;
+}
+
+/**
+ * Problems with the posted payment map of one shop, keyed '<row>.<field>'. A row needs the gateway and
+ * the Saldi payment type; the card brand may be empty (it then covers every card of that gateway).
+ * One row per gateway and card brand. A blank new row and a row marked for deletion are skipped.
+ *
+ * @param array<string, array{gateway: string, card_brand: string, betalingstype: string, slet: bool}> $rows
+ * @return array<string, string> '<row>.<field>' => findtekst token
+ */
+function shopify_admin_validate_payment(array $rows): array {
+	$errors = array();
+	$pairs = array();
+	foreach ($rows as $key => $row) {
+		if ($row['slet'] || ($key === 'new' && $row['gateway'] === '' && $row['card_brand'] === '' && $row['betalingstype'] === '')) {
+			continue;
+		}
+		$pair = $row['gateway'] . "" . $row['card_brand'];
+		if ($row['gateway'] === '') {
+			$errors["$key.gateway"] = 'shopify.admin.mapping.error.gateway|Skriv betalingsudbyderen fra Shopify.';
+		} elseif (isset($pairs[$pair])) {
+			$errors["$key.gateway"] = 'shopify.admin.mapping.error.payment_taken|Udbyder og korttype står der allerede.';
+		}
+		$pairs[$pair] = true;
+		if ($row['betalingstype'] === '') {
+			$errors["$key.betalingstype"] = 'shopify.admin.mapping.error.betalingstype|Vælg betalingstypen i Saldi.';
+		}
+	}
+	return $errors;
+}
+
+/**
+ * The brands chosen for one shop that another shop already sells; a brand (ordrer.sprog, compared
+ * lower-cased as shopify_brand_shop() does) belongs to one shop only.
+ *
+ * @param list<string> $chosen the brands ticked for this shop
+ * @param array<string, int> $owners lower-cased brand => the shop that has it
+ * @return list<string> the chosen brands another shop has
+ */
+function shopify_admin_validate_brands(array $chosen, array $owners, int $shopId): array {
+	$taken = array();
+	foreach ($chosen as $brand) {
+		$owner = $owners[strtolower($brand)] ?? null;
+		if ($owner !== null && $owner !== $shopId) {
+			$taken[] = $brand;
+		}
+	}
+	return $taken;
 }
