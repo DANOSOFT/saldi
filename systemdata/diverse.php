@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/diverse.php -----ver 5.1.1 ----2026-11-14------------
+// --- systemdata/diverse.php -----ver 5.1.1 ----2026-11-16------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -129,6 +129,7 @@
 //                With the hosted module these posts are ignored here, so the password of the G1.4 danger zone stays the only way there.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR kontoindstillinger no longer saves a reset (owner, 14 Nov 2026): a ledger is reset only from the admin panel (admin/admin_panel.php). The new name and the delete are saved as before.
+// 20261116 CL/LH Bankforbindelse (Enable Banking) replaces the Aiia settings section; its POST is handled before any output.
 @session_start();
 $s_id = session_id();
 
@@ -168,6 +169,10 @@ if (is_file(__DIR__ . '/../bank_integration/includes/enabled.php')) {
 include("sys_div_func.php"); # 20150424a
 include("skriv_formtabel.inc.php"); # 20150424c
 include_once(__DIR__ . '/diverseIncludes/webshopInvoiceOrderDate.php');
+if (($_GET['sektion'] ?? '') == 'bank_integration' && $_SERVER['REQUEST_METHOD'] == 'POST' && function_exists('bankIntegrationAvailable')) {
+	include_once(__DIR__ . '/diverseIncludes/bank_integration.php');
+	bankIntegrationSave(); # Redirects back to the section.
+}
 
 $defaultProvision = $sqlstreng = NULL;
 if (!isset($_SESSION['UserName']) && isset($brugernavn)) {
@@ -724,7 +729,10 @@ if ($sektion == "pricelists") {
 	pricelists();
 }
 if ($sektion == "div_valg") div_valg(); # Kalder sys_div_valg.php
-if ($sektion == "bank_integration") include('diverseIncludes/bank_integration.php');
+if ($sektion == "bank_integration" && function_exists('bankIntegrationAvailable')) {
+	include_once(__DIR__ . '/diverseIncludes/bank_integration.php');
+	bankIntegrationSettings();
+}
 //if ($sektion=="barcodescan") barcodescan();
 if ($sektion == "massefakt") massefakt();
 

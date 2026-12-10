@@ -1,5 +1,5 @@
 <?php
-// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.11.16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 //                 Import & eksport also holds importer_debitor, exporter_debitor, importer_kreditor and exporter_kreditor; the import pages are named as the section links them.
 // 20261110 CDX/ASR Include the current CRM page in the shared breadcrumb map.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261116 CL/LH Removed the routes of the deleted Aiia pages (aiia_import.php, get_accounts.php).
 return array(
 	'modules' => array(
 		'finans'     => array('l' => '600|Finans', 'href' => ''),
@@ -71,10 +72,6 @@ return array(
 		'finans/regnskabbasis.php'             => array('m' => 'finans', 'l' => '2326|Regnskab Basis', 'p' => '/finans/rapport.php'),
 		'finans/saft.php'                      => array('m' => 'finans', 'l' => '2320|SAF-T', 'p' => '/finans/rapport.php'),
 		'finans/bankReconcile.php'             => array('m' => 'finans', 'l' => '2213|Bankafstemning', 'p' => '/finans/rapport.php'),
-
-		// bank_integration/
-		'bank_integration/aiia_import.php'     => array('m' => 'finans', 'l' => '1391|Bankimport', 'p' => '/finans/kassekladde.php'),
-		'bank_integration/get_accounts.php'    => array('m' => 'finans', 'l' => '|Vælg bankkonto', 'p' => '/finans/kassekladde.php'),
 
 		// admin/
 		'admin/backup.php'                     => array('m' => 'settings', 'l' => '614|Backup', 'p' => '/systemdata/settingsSection.php?s=import_export.backup'),

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-12-08 ---
+// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -78,6 +78,7 @@
 //                net to zero, and writes the payment row once instead of once per settled invoice.
 // 20261102 CL/ASR The old "+1000 postings for kr. 30,-" offer is not shown to accounts with a package from the self-service signup.
 // 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
+// 20261116 CL/LH bogfor() locks the journal header (SELECT ... FOR UPDATE) before it reads the lines and refuses a journal that is posted by then, so an Enable Banking import (ebImportIntoJournal(), same lock) cannot add lines to a journal while it is posted or simulated.
 // 20261117 CL/ASR bogfor() locks the journal row (select ... for update) in the posting transaction and refuses when bogfort is already 'V'.
 //                 Two concurrent Bogfør requests from different sessions posted the same journal twice.
 // 20261117 CL/ASR The preview converts currency lines with journalLineInBaseCurrency() (bogfor_includes/postingRules.php), as bogfor() does: a reversal written by Tilbagefør at the rate its original was posted at.
@@ -87,6 +88,7 @@
 // 20261120 CL/ASR A posted journal keeps the opening-balance carry's lock until the page has recalculated the year after the commit and again where it shows the posted journal, so a POS day close waiting for the lock no longer starts in between and fails on its posting into that year with the database error box and a mail (p1-pos-close-N1).
 //                 A voucher with an invoice moved from Hent ordrer that does not balance in DKK on its own is refused by Simulér and Bogfør with movedInvoiceRateMessage(), and its preview leaves out the button, also when another such voucher makes up for it in the journal's total (p1-journal-J3h).
 // 20261208 CL/LH Bogfør prints a refusal through jsString() in a script block instead of addslashes() inside onLoad, so a Fakturanr such as &#39;);alert(1);// on a refused moved invoice is no longer run as script (review on PR #1199).
+// 20261210 CL/LH Merge of master into #1140: bogfor() takes the journal row lock once (master's, 20261117), which a bank import also waits for; the branch's second lock and its shorter refusal are gone; a journal row that is gone is refused as before.
 
 
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
@@ -810,13 +812,13 @@ function bogfor($kladde_id,$kladdenote,$simuler) {
 	if (!isset ($momsart)) $momsart = NULL;
 
 	($simuler)?$tabel='simulering':$tabel='transaktioner';
-	
 	// The callers run bogfor() inside transaktion('begin'). The journal row stays locked until that transaction
 	// ends, so a second request for the same journal waits here until the first has committed or rolled back.
 	// It then reads the committed bogfort and posts nothing when the journal has been posted meanwhile.
+	// A bank import (ebImportIntoJournal()) takes the same lock before it adds lines.
 	$qtxt="select bogfort from kladdeliste where id = ".(int)$kladde_id." for update";
 	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-	if ($r && trim((string)$r['bogfort'])=='V') {
+	if (!$r || trim((string)$r['bogfort'])=='V') {
 		return("Kladde ".(int)$kladde_id." er allerede bogført. Ingen posteringer er gemt.");
 	}
 	$r=db_fetch_array(db_select("select max(id) as id from transaktioner where kladde_id = $kladde_id",__FILE__ . " linje " . __LINE__));

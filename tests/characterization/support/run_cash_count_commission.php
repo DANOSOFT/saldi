@@ -10,6 +10,7 @@
 // 20261120 CL/ASR The two journal-period checks settle a fixed day, 15-12-2026, instead of today: on 20-11-2026 today was the day of order 10, which this runner leaves unsettled on purpose, so the checks failed on that date.
 // 20261120 CL/SZ MB-175 The last two checks settle a fixed day instead of today.
 //                On 2026-11-20 today matched the unsettled order 10, so the settlement stopped and the test failed.
+// 20261120 CDX/NTR Isolate today's date-parsing cases from earlier dated sales and journal settlements.
 
 error_reporting(E_ALL);
 set_error_handler(function($severity, $message, $file, $line) {
@@ -264,6 +265,9 @@ try {
 		&& $journal[1]['varenr'] === 'kb1001002' && $journal[1]['pris'] == 40 && $journal[1]['kostpris'] == 0
 		&& $journal[2]['varenr'] === 'kb1001004' && $journal[2]['kostpris'] == 15,
 		'The journal settlement leaves out only the lines settled at the cash count');
+
+	// Start with fresh sales and journal posts so earlier dated fixtures cannot overlap.
+	pg_query($connection, 'TRUNCATE ordrer, ordrelinjer, pos_betalinger, openpost');
 
 	// A fixed day after every fixture order and journal period above; today's date could match one of them.
 	$day = '2026-12-15';

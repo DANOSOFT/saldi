@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.02
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -81,8 +81,11 @@
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261130 CL/MMR SST-841 (master merge): the rentalperiod payment-column block stays the last entry, after the SD-731 operator-panel block.
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
+// 20261116 CL/LH Install the tenant Enable Banking schema (includes/opdat_func/ebSchemaInstall.php) idempotently.
+// 20261116 CL/LH Delete the removed Aiia integration's OAuth Client ID and Client Secret rows from the master database's settings table (from #877).
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261210 CL/LH (master merge): the rentalperiod payment-column block stays the last entry, after the Enable Banking schema and the Aiia cleanup.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1010,6 +1013,27 @@ if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	// guardrails-allow migrations until 2026-12-31 by NTR: relocate the existing schema include without changing migration order
 	include_once(__DIR__ . '/structure/operatorPanelSchema.php');
 	operator_panel_schema();
+}
+
+// 20261116 CL/LH Enable Banking bank feed tables (bank_connections, bank_accounts, bank_transactions, ...).
+require_once __DIR__ . '/opdat_func/ebSchemaInstall.php';
+if (!ebSchemaReady()) {
+	ebEnsureSchema();
+}
+
+// 20261116 CL/LH The Aiia bank integration is removed (Enable Banking replaces it, #877), so nothing reads its OAuth client
+// credentials any more. They are the 'Client ID' and 'Client Secret' rows with var_grp 'OAuth' in the master database's
+// settings table (the Aiia code read them with db_select(..., true)), so they are deleted there. Only those two rows: the
+// per-user 'oauth_data' rows and the 'bank_integration' preference rows are left alone. The column check keeps a master
+// database whose settings table has no var_grp from failing the login, and looking for the rows first means later logins only read.
+$aiiaCredentialsMysql = in_array($db_type, ['mysql', 'mysqli'], true);
+$qtxt = "SELECT 1 FROM information_schema.columns WHERE table_name = 'settings' AND column_name = 'var_grp'";
+$qtxt.= $aiiaCredentialsMysql ? " AND table_schema = DATABASE()" : " AND table_schema = current_schema()";
+if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__, true))) {
+	$aiiaCredentialsWhere = "var_grp = 'OAuth' AND var_name IN ('Client ID', 'Client Secret')";
+	if (db_fetch_array(db_select("SELECT id FROM settings WHERE $aiiaCredentialsWhere", __FILE__ . " linje " . __LINE__, true))) {
+		db_modify("DELETE FROM settings WHERE $aiiaCredentialsWhere", __FILE__ . " linje " . __LINE__, true);
+	}
 }
 
 // 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url hold the Vibrant payment the server created for
