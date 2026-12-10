@@ -26,6 +26,8 @@
 // 20261210 CL/MMR SST-1097 The move back to the pool holds the pool ingestion lock (poolUploadLock()) and writes the pool_files row before the file moves, idempotent on the filename.
 //                 A folder sync between the move and the INSERT made the INSERT fail on the unique filename key and left the journal row pointing at a moved file.
 // 20261210 CL/MMR SST-1097 Codex round 6: on PostgreSQL the INSERT names ON CONFLICT (filename) only when a key can serve it, so a session that logged in before the login repair moves the document as before.
+// 20261210 CL/MMR SST-1097 Codex round 7: on PostgreSQL the check and the INSERT run under LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE instead, so neither another writer nor the login repair's key can come in between.
+//                 The pool_files table is looked for in the regnskab's own schema (DATABASE() on MySQL/MariaDB, where 'public' never matched and the move added no pool row).
 
 
 
@@ -113,39 +115,40 @@ if ($moveDoc) {
 	// Insert into pool_files database table, before the file moves: if the INSERT fails, db_modify() stops here with
 	// the file and the journal row untouched; if the move fails, the row this request added is removed again.
 	$movePoolRowAdded = false;
-	$qtxt = "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'pool_files'";
+	// SST-1097: the table is looked for in this regnskab's own schema (MySQL/MariaDB: the database, not 'public'), so a
+	// MySQL regnskab gets its pool row too.
+	$moveMysql = in_array($db_type, array('mysql', 'mysqli'), true);
+	$moveSchema = $moveMysql ? 'DATABASE()' : 'current_schema()';
+	$qtxt = "SELECT table_name FROM information_schema.tables WHERE table_schema = $moveSchema AND table_name = 'pool_files'";
 	if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		$baseName = pathinfo($fileName, PATHINFO_FILENAME);
 		$fileDate = date("Y-m-d H:i:s");
+		// MB-42: the hash is stored here too, so no writer leaves content_sha256 NULL and the
+		// pool can recognise this bilag if the same file arrives again under another name.
+		// SST-1097: hashed at its current place, as the row is written before the move (same content), and before
+		// the table lock below, so the lock is held only for the two statements.
+		$moveHashSource = file_exists($moveDoc) ? $moveDoc : $new;
+		$moveContentHash = poolContentHashColumnExists() ? poolContentHashForFile($moveHashSource) : '';
+		$moveContentHashColumn = ($moveContentHash) ? ', content_sha256' : '';
+		$moveContentHashSql = ($moveContentHash) ? ", '" . db_escape_string($moveContentHash) . "'" : '';
+		if ($moveMysql) {
+			// A row another writer added meanwhile is kept, as in poolUploadRegisterFile(); the clause needs no key.
+			$moveConflict = ' ON DUPLICATE KEY UPDATE id = id';
+		} else {
+			// SST-1097: PostgreSQL checks and inserts under SHARE ROW EXCLUSIVE: no other session can add a row (also
+			// writers outside the pool lock, e.g. poolCapture.php) and the login repair cannot add the unique filename
+			// key in between, so the plain INSERT never meets a row or a key it did not see. Works with or without the key
+			// (a session that logged in before the repair). None of the pool lock holders waits for this table inside a
+			// transaction; lock_timeout bounds the wait for one that is writing, and a timeout stops before anything moved.
+			$moveConflict = '';
+			transaktion('begin');
+			db_modify("SET LOCAL lock_timeout = '15s'", __FILE__ . " linje " . __LINE__);
+			db_modify("LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE", __FILE__ . " linje " . __LINE__);
+		}
 		
 		// Check if entry already exists
 		$qtxt = "SELECT id FROM pool_files WHERE filename = '". db_escape_string($fileName) ."'";
 		if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-			// MB-42: the hash is stored here too, so no writer leaves content_sha256 NULL and the
-			// pool can recognise this bilag if the same file arrives again under another name.
-			// SST-1097: hashed at its current place, as the row is written before the move (same content).
-			$moveHashSource = file_exists($moveDoc) ? $moveDoc : $new;
-			$moveContentHash = poolContentHashColumnExists() ? poolContentHashForFile($moveHashSource) : '';
-			$moveContentHashColumn = ($moveContentHash) ? ', content_sha256' : '';
-			$moveContentHashSql = ($moveContentHash) ? ", '" . db_escape_string($moveContentHash) . "'" : '';
-			// SST-1097: a row another writer outside the lock (e.g. poolCapture.php) added meanwhile is kept, as in
-			// poolUploadRegisterFile(). PostgreSQL only names (filename) when a key can serve it (the rules of
-			// ensurePoolFilesSchema()'s check: valid, whole, one-column unique index on filename, and no deferrable
-			// constraint on filename, which ON CONFLICT would pick and refuse); a session that logged in before the
-			// login repair added the key inserts as before, still under the lock. MySQL's clause needs no key.
-			if (in_array($db_type, array('mysql', 'mysqli'), true)) {
-				$moveConflict = ' ON DUPLICATE KEY UPDATE id = id';
-			} else {
-				$moveFilenameAttnum = "(SELECT attnum FROM pg_attribute WHERE attrelid = t.oid AND attname = 'filename' AND NOT attisdropped)";
-				$qtxt = "SELECT 1 AS usable FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace
-					WHERE t.relname = 'pool_files' AND n.nspname = current_schema()
-					AND EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = t.oid AND i.indisunique AND i.indisvalid AND i.indnkeyatts = 1
-						AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indkey[0] = $moveFilenameAttnum
-						AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.condeferrable))
-					AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = t.oid AND c.contype IN ('u', 'x') AND c.condeferrable
-						AND array_length(c.conkey, 1) = 1 AND c.conkey[1] = $moveFilenameAttnum)";
-				$moveConflict = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)) ? ' ON CONFLICT (filename) DO NOTHING' : '';
-			}
 			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, file_date, invoice_number, description" . $moveContentHashColumn . ") VALUES (
 				'". db_escape_string($fileName) ."',
 				'". db_escape_string($baseName) ."',
@@ -156,6 +159,9 @@ if ($moveDoc) {
 				''" . $moveContentHashSql . "
 			)" . $moveConflict;
 			$movePoolRowAdded = ((int)db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true) > 0);
+		}
+		if (!$moveMysql) {
+			transaktion('commit');
 		}
 	}
 
