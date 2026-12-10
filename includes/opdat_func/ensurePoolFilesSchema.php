@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opdat_func/ensurePoolFilesSchema.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- includes/opdat_func/ensurePoolFilesSchema.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -75,6 +75,8 @@
 //                 MySQL/MariaDB: a TEMPORARY pool_files or settings of the session (it shadows the table of the same name) stops the run before any change, as SHOW CREATE TABLE shows.
 // 20261118 CL/MMR SD-815 Codex round 47: MySQL/MariaDB: a settings (or pool_files) VIEW is the regnskab's own (SHOW CREATE TABLE answers Create View) and the flag goes through it; the temporary-settings check is part of every flag read, so a temporary settings holding the flag stops the run with a log line instead of passing for done.
 // 20261118 CL/MMR SD-815 Codex round 48: without SHOW VIEW, SHOW CREATE TABLE on the settings view is refused (1142); a temporary table never is (its own session needs no privilege), so a refusal on what information_schema lists as a VIEW of this database counts as that view and the flag goes through it.
+// 20261210 CL/MMR SST-1097 Codex round 5: the norm_amount index is recognised by its key (a valid, whole btree index of pool_files led by norm_amount), not by its name.
+//                 When none exists it is created under a free name (ensurePoolFilesNormAmountIndexName()), so an index named idx_pool_files_norm_amount on another column is kept and no longer stands in for it.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -227,6 +229,43 @@ if (!function_exists('ensurePoolFilesPostgresIndexName')) {
 			$taken[strtolower((string)$r['relname'])] = true;
 		}
 		return ensurePoolFilesFreeIndexName($taken);
+	}
+}
+
+if (!function_exists('ensurePoolFilesNormAmountIndexName')) {
+	/**
+	 * A name for the new norm_amount index that is not taken: idx_pool_files_norm_amount, then _2 … _99, then
+	 * idx_pool_files_norm_amount_<random hex>. PostgreSQL: no relation in the current schema has it (index names share
+	 * the namespace with tables); MySQL/MariaDB: no index of pool_files has it.
+	 *
+	 * @param bool $mysql MySQL/MariaDB.
+	 * @return string
+	 * @throws EnsurePoolFilesSchemaUnknown When the names cannot be read.
+	 */
+	function ensurePoolFilesNormAmountIndexName(bool $mysql): string {
+		$taken = array();
+		if ($mysql) {
+			$taken = ensurePoolFilesMysqlIndexState()['taken'];
+		} else {
+			$q = ensurePoolFilesSelect("SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema()
+				AND c.relname LIKE 'idx\\_pool\\_files\\_norm\\_amount%'", __LINE__);
+			while ($r = db_fetch_array($q)) {
+				$taken[strtolower((string)$r['relname'])] = true;
+			}
+		}
+		$names = array('idx_pool_files_norm_amount');
+		for ($i = 2; $i <= 99; $i++) {
+			$names[] = 'idx_pool_files_norm_amount_' . $i;
+		}
+		foreach ($names as $name) {
+			if (!isset($taken[$name])) {
+				return $name;
+			}
+		}
+		do {
+			$name = 'idx_pool_files_norm_amount_' . bin2hex(random_bytes(6));
+		} while (isset($taken[$name]));
+		return $name;
 	}
 }
 
@@ -958,7 +997,13 @@ if (!function_exists('ensurePoolFilesSchemaState')) {
 				AND NOT EXISTS ($columnDependency AND d.refobjsubid <> $filenameAttnum)
 				AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = i.indexrelid
 					AND NOT (d.refclassid = 'pg_class'::regclass AND d.refobjid = t.oid))";
-			$normIndex = "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'pool_files' AND indexname = 'idx_pool_files_norm_amount'";
+			// SST-1097: an index counts by what it is, not by its name: a valid, whole btree index of pool_files whose first
+			// key is norm_amount (an index named idx_pool_files_norm_amount on another column does not).
+			$normIndex = "SELECT ci.relname AS indexname FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_class ci ON ci.oid = i.indexrelid
+				JOIN pg_namespace n ON n.oid = t.relnamespace
+				WHERE t.relname = 'pool_files' AND n.nspname = current_schema() AND i.indisvalid AND i.indpred IS NULL
+				AND ci.relam = (SELECT oid FROM pg_am WHERE amname = 'btree')
+				AND i.indkey[0] = (SELECT attnum FROM pg_attribute WHERE attrelid = t.oid AND attname = 'norm_amount' AND NOT attisdropped)";
 		}
 		$deferrableNames = array();
 		if (!$mysql) {
@@ -1151,8 +1196,10 @@ if (!function_exists('ensurePoolFilesSchemaRun')) {
 				$done[] = 'unique_filename';
 			}
 			if (!$state['normAmountIndex']) {
+				// SST-1097: under a free name, so an index of that name on another column (kept) cannot stand in for it.
 				$ifNotExists = $mysql ? '' : 'IF NOT EXISTS ';
-				db_modify("CREATE INDEX {$ifNotExists}idx_pool_files_norm_amount ON pool_files (norm_amount)", __FILE__ . " linje " . __LINE__);
+				$normIndexName = ensurePoolFilesNormAmountIndexName($mysql);
+				db_modify("CREATE INDEX {$ifNotExists}{$normIndexName} ON pool_files (norm_amount)", __FILE__ . " linje " . __LINE__);
 				if (!ensurePoolFilesSchemaState($db_type)['normAmountIndex']) {
 					throw new EnsurePoolFilesSchemaUnknown('pool_files norm_amount index not created');
 				}

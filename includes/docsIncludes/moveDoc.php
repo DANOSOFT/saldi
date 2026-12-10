@@ -1,5 +1,5 @@
 <?php
-// --- includes/docsIncludes/moveDoc.php -----ver 5.1.1 ----2026-11-10---
+// --- includes/docsIncludes/moveDoc.php -----ver 5.1.1 ----2026-12-10---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,8 @@
 // 20230724 LOE made some modifications to include alert also
 // 20240305 PHR Varioous corrections
 // 20261110 CDX/ASR Require an exact tenant/source/document match before touching files.
+// 20261210 CL/MMR SST-1097 The move back to the pool holds the pool ingestion lock (poolUploadLock()) and writes the pool_files row before the file moves, idempotent on the filename.
+//                 A folder sync between the move and the INSERT made the INSERT fail on the unique filename key and left the journal row pointing at a moved file.
 
 
 
@@ -83,17 +85,22 @@ if ($moveDoc) {
 	}
 	$new = $poolRoot . '/' . basename($fileName);
 
-	// Move the actual file to pulje
-	if (file_exists($moveDoc) && !file_exists($new)) {
-		$moveResult = rename($moveDoc, $new);
-		if (!$moveResult) {
-			echo '<script type="text/javascript">';
-			echo "alert('Kunne ikke flytte filen til pulje.');";
-			echo "window.history.back();";
-			echo '</script>';
-			exit;
-		}
-	} elseif (file_exists($new)) {
+	// SST-1097: the move and the pool_files row happen under the pool ingestion lock that upload, folder sync and the
+	// REST attachment take (poolUploadLock()), so a folder sync can no longer register the moved file between the
+	// rename and the INSERT; with the unique filename key that INSERT stopped the page and left the journal row behind.
+	// The lock is released when this request ends (every exit below ends it).
+	require_once __DIR__ . '/poolUpload.php';
+	try {
+		$movePoolLock = poolUploadLock($poolRoot);
+	} catch (RuntimeException $e) {
+		echo '<script type="text/javascript">';
+		echo "alert('Kunne ikke flytte filen til pulje.');";
+		echo "window.history.back();";
+		echo '</script>';
+		exit;
+	}
+
+	if (file_exists($new)) {
 		// File already exists in pulje
 		echo '<script type="text/javascript">';
 		echo "alert('Filen findes allerede i pulje.');";
@@ -101,8 +108,10 @@ if ($moveDoc) {
 		echo '</script>';
 		exit;
 	}
-	
-	// Insert into pool_files database table
+
+	// Insert into pool_files database table, before the file moves: if the INSERT fails, db_modify() stops here with
+	// the file and the journal row untouched; if the move fails, the row this request added is removed again.
+	$movePoolRowAdded = false;
 	$qtxt = "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'pool_files'";
 	if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		$baseName = pathinfo($fileName, PATHINFO_FILENAME);
@@ -113,9 +122,15 @@ if ($moveDoc) {
 		if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 			// MB-42: the hash is stored here too, so no writer leaves content_sha256 NULL and the
 			// pool can recognise this bilag if the same file arrives again under another name.
-			$moveContentHash = poolContentHashColumnExists() ? poolContentHashForFile($new) : '';
+			// SST-1097: hashed at its current place, as the row is written before the move (same content).
+			$moveHashSource = file_exists($moveDoc) ? $moveDoc : $new;
+			$moveContentHash = poolContentHashColumnExists() ? poolContentHashForFile($moveHashSource) : '';
 			$moveContentHashColumn = ($moveContentHash) ? ', content_sha256' : '';
 			$moveContentHashSql = ($moveContentHash) ? ", '" . db_escape_string($moveContentHash) . "'" : '';
+			// SST-1097: a row another writer outside the lock (e.g. poolCapture.php) added meanwhile is kept, as in
+			// poolUploadRegisterFile().
+			$moveConflict = in_array($db_type, array('mysql', 'mysqli'), true)
+				? ' ON DUPLICATE KEY UPDATE id = id' : ' ON CONFLICT (filename) DO NOTHING';
 			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, file_date, invoice_number, description" . $moveContentHashColumn . ") VALUES (
 				'". db_escape_string($fileName) ."',
 				'". db_escape_string($baseName) ."',
@@ -124,11 +139,27 @@ if ($moveDoc) {
 				'". db_escape_string($fileDate) ."',
 				'',
 				''" . $moveContentHashSql . "
-			)";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			)" . $moveConflict;
+			$movePoolRowAdded = ((int)db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true) > 0);
 		}
 	}
-	
+
+	// Move the actual file to pulje
+	if (file_exists($moveDoc)) {
+		$moveResult = rename($moveDoc, $new);
+		if (!$moveResult) {
+			if ($movePoolRowAdded) {
+				db_modify("DELETE FROM pool_files WHERE filename = '" . db_escape_string($fileName) . "'", __FILE__ . " linje " . __LINE__);
+			}
+			echo '<script type="text/javascript">';
+			echo "alert('Kunne ikke flytte filen til pulje.');";
+			echo "window.history.back();";
+			echo '</script>';
+			exit;
+		}
+	}
+	fclose($movePoolLock);
+
 	// Call the extraction API to get invoice data
 	$extractionSuccess = false;
 	$puljePath = dirname($new);
