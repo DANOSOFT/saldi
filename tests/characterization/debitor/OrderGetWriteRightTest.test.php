@@ -27,7 +27,7 @@
 //                 After online.php the page takes konto_id from $_GET again; std_func.php is included once at the top level.
 // 20261210 CL/MMR MB-178 Merge with master's #1199: an order link with a numeric konto_id asks for write with or without fokus, and the expectations say so.
 //                 The check still decides for a konto_id that is not a number.
-//                 Review (Greptile): the text lookup stops the page only for an id that (int) reads as other than 0, in the helper and at the permission lines.
+// 20261210 CL/MMR MB-178 Review (Greptile): the text lookup stops the page only for an id that (int) reads as other than 0, in the helper and at the permission lines.
 
 declare(strict_types=1);
 

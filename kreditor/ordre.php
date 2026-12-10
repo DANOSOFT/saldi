@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-04 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -128,6 +128,7 @@
 // 20261203 CL/MMR MB-178 Codex round 28: the serienummer()/batch() scripts and confirmclose.js are printed after online.php, so a refused item pick answers 403 also when PHP does not buffer output.
 // 20261204 CL/MMR MB-178 Codex round 30: connect.php and online.php are included with __DIR__ in the edited block before the page output.
 //                 The returside read right after the moved script block uses ifset() instead of if_isset(), same value.
+// 20261210 CL/MMR MB-178 Merge with master: the startup block moved above the scripts takes master's $bogfor initialisation and its include of includes/stdFunc/orderLinePositions.php.
 @session_start();
 $s_id=session_id();
 

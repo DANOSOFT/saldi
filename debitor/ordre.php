@@ -279,7 +279,7 @@
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
 // 20261210 CL/MMR MB-178 Merge with master's #1199: an order link with a numeric konto_id asks for write with or without fokus, as on master; the check after online.php still decides for any other konto_id value.
 //                 The block after online.php keeps master's output buffer, its CRM deal check and its lead-account guard.
-//                 Review (Greptile): the text lookup exemption at the permission lines reads the id with (int), as the page does.
+// 20261210 CL/MMR MB-178 Review (Greptile): the text lookup exemption at the permission lines reads the id with (int), as the page does.
 
 /**
  * Injected by ../includes/online.php, included below:
