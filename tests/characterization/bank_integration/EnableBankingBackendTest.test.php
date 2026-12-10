@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tests/characterization/bank_integration/EnableBankingBackendTest.test.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- tests/characterization/bank_integration/EnableBankingBackendTest.test.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,6 +48,7 @@
 // 20261118 CL/LH CodeRabbit: a manual fetch reports its own new_count and the cooldown reason (not for a held lease); action required reads "forny adgang" and the link opens the most urgent account.
 // 20261119 CL/LH Marian's Nordea test: the payee name shows once in the text, and each day is listed and picked in the bank's own order from its balances.
 //                Switching the company on says "henter igen" only with an account in use, and survives a failing lookup; disconnect also clears last_error.
+// 20261210 CL/LH Posting without a journal note passes the note as run_bogfor_page.php's 6th argument (master's 4th is the session save path).
 
 use PHPUnit\Framework\TestCase;
 
@@ -2700,7 +2701,7 @@ final class EnableBankingBackendTest extends TestCase
         pg_query($import, 'SELECT id FROM kladdeliste WHERE id=' . $journal . ' FOR UPDATE');
         pg_query($import, "INSERT INTO kassekladde (bilag, transdate, beskrivelse, d_type, debet, k_type, kredit, faktura, amount, kladde_id, momsfri, afd, projekt, ansat, valuta, pos)
             VALUES (99, '" . ebToday() . "', 'Bankimport i gang', 'F', " . $this->ledger . ", 'F', " . $this->otherLedger . ", '', 10, " . $journal . ", '', 0, '', '0', 0, 99)");
-        $posting = $this->startChild(__DIR__ . '/../support/run_bogfor_page.php', ['bogfor', $journal, CharacterizationEnv::sessionId(), '']);
+        $posting = $this->startChild(__DIR__ . '/../support/run_bogfor_page.php', ['bogfor', $journal, CharacterizationEnv::sessionId(), '', '', '']);
         // Commit only once posting is blocked on a row lock: with the header lock that is before it reads the lines.
         try {
             $this->waitForLockWaiter($import, $posting);
