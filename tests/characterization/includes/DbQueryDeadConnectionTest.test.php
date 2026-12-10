@@ -94,16 +94,15 @@ final class DbQueryDeadConnectionTest extends TestCase
     }
 
     #[DataProvider('drivers')]
-    public function testAnUpdateWriteWithoutAConnectionIsNotAccepted(string $dbType): void
+    public function testAnUpdateWriteWithoutAConnectionStopsTheUpdate(string $dbType): void
     {
-        // includes/opdat writes report a failed statement and go on; without a connection the update must not go on
-        // and record its version as if its statements had run.
+        // includes/opdat writes report a failed statement and go on; without a connection the update must stop, also in
+        // webservice mode (index/globalSearch.php), and not record its version as if its statements had run.
         $this->deadConnection($dbType);
         $GLOBALS['webservice'] = true;
-        ob_start();
-        $status = db_modify("alter table varer add column x text", "includes/opdat_5.1.php linje 1");
-        ob_end_clean();
-        self::assertStringStartsWith('1' . chr(9), $status);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('no database connection');
+        db_modify("alter table varer add column x text", "includes/opdat_5.1.php linje 1");
     }
 
     #[DataProvider('drivers')]
