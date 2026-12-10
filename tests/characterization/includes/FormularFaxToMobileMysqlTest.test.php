@@ -17,6 +17,8 @@ require_once __DIR__ . '/../../../includes/std_func.php';
 // 20261118 CL/MMR SST-898 (review 12) A valid name with a trailing newline is refused by the runner's own check.
 // 20261118 CL/MMR SST-898 (CI) admin() asks socket() first, so the test skips instead of failing on a PHP without mysqli; its four tests
 //                 are on the tools/ci/check-skips.php allowlist because the CI container has no MySQL/MariaDB server.
+// 20261210 CL/MMR SST-898 Codex round 23: with character_set_results binary only plain-ASCII forms are rewritten, so a Spanish "Móvil" is not stored
+//                 as UTF-8 bytes in a latin1 column; the other forms wait for a login with a known encoding. A Spanish form in plain ASCII is seeded too.
 final class FormularFaxToMobileMysqlTest extends TestCase
 {
     /** @return array<string, array{string, string, string}> column charset, connection charset, db_type */
@@ -41,7 +43,7 @@ final class FormularFaxToMobileMysqlTest extends TestCase
         self::assertArrayNotHasKey('error', $json, (string)ifset($json, 'error', ''));
         self::assertFalse($this->databaseExists($database), 'the runner removes its database');
 
-        self::assertSame([5, 3], $json['first'], 'five forms; the old texts of 378/1, 50/2 and 5230/3');
+        self::assertSame([6, 3], $json['first'], 'six forms; the old texts of 378/1, 50/2 and 5230/3');
         self::assertSame([0, 0], $json['second']);
         self::assertSame([1, 0, 0], $json['exact'], 'exact text matches; other case and a trailing space do not');
         self::assertSame([
@@ -50,8 +52,45 @@ final class FormularFaxToMobileMysqlTest extends TestCase
             'Móvil: $egen_mobile; Señor',
             'Mobile: $egen_mobile; Customers like this',
             'Mobilnr.: $egen_mobile * Åbent',
+            'Móvil: $egen_mobile',
         ], $json['forms']);
         // only exact old defaults go: "telefax" (other case) and "Mobilnummer " (trailing space) stay
+        self::assertSame([['378', '1', 'telefax'], ['378', '1', 'Mobiltlf.'], ['50', '2', 'Mobile'], ['5230', '1', 'Mobilnummer ']], $json['texts']);
+    }
+
+    /** @return array<string, array{string, string}> column charset, db_type */
+    public static function binaryResults(): array
+    {
+        $out = [];
+        foreach (['latin1', 'utf8mb4'] as $column) {
+            foreach (['mysqli', 'mysql'] as $dbType) {
+                $out["$column column, binary results, $dbType"] = [$column, $dbType];
+            }
+        }
+        return $out;
+    }
+
+    #[DataProvider('binaryResults')]
+    public function testBinaryResultsRewriteOnlyPlainAsciiForms(string $columnCharset, string $dbType): void
+    {
+        // The connection's encoding is unknown with character_set_results binary: the fetched bytes are the column's,
+        // so a non-ASCII text or result (Spanish "Móvil") could be stored in the wrong encoding. Those rows wait.
+        $database = 'sst898_' . bin2hex(random_bytes(4));
+        $json = $this->runStep($database, $columnCharset, 'utf8mb4', $dbType, 'binary');
+        self::assertArrayNotHasKey('error', $json, (string)ifset($json, 'error', ''));
+        self::assertFalse($this->databaseExists($database), 'the runner removes its database');
+
+        self::assertSame([2, 3], $json['first'], 'the two plain-ASCII forms; the old texts as on any connection');
+        self::assertSame([0, 0], $json['second'], 'a second login changes nothing');
+        // read back over utf8mb4: the rewritten rows are right, the others are as they were
+        self::assertSame([
+            'Fax: $egen_fax; Ærø',
+            'Mobilnr.: $egen_mobile',
+            'Fax: $egen_fax; Señor',
+            'Mobile: $egen_mobile; Customers like this',
+            'Telefax: $egen_fax * Åbent',
+            'Fax: $egen_fax',
+        ], $json['forms']);
         self::assertSame([['378', '1', 'telefax'], ['378', '1', 'Mobiltlf.'], ['50', '2', 'Mobile'], ['5230', '1', 'Mobilnummer ']], $json['texts']);
     }
 
@@ -89,9 +128,13 @@ final class FormularFaxToMobileMysqlTest extends TestCase
     }
 
     /** @return array<string, mixed> the runner's JSON line */
-    private function runStep(string $database, string $columnCharset, string $connectionCharset, string $dbType): array
+    private function runStep(string $database, string $columnCharset, string $connectionCharset, string $dbType, string $resultsCharset = ''): array
     {
-        $res = CharacterizationEnv::runChild(__DIR__ . '/support/run_formular_fax_to_mobile_mysql.php', [$this->socket(), $database, $columnCharset, $connectionCharset, $dbType]);
+        $args = [$this->socket(), $database, $columnCharset, $connectionCharset, $dbType];
+        if ($resultsCharset !== '') {
+            $args[] = $resultsCharset;
+        }
+        $res = CharacterizationEnv::runChild(__DIR__ . '/support/run_formular_fax_to_mobile_mysql.php', $args);
         $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
         $json = $lines !== [] ? json_decode(end($lines), true) : null;
         self::assertIsArray($json, "runner must emit JSON (stdout: {$res['stdout']} stderr: {$res['stderr']})");

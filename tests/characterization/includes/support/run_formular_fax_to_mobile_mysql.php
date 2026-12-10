@@ -4,12 +4,12 @@
 // Child-process runner for FormularFaxToMobileMysqlTest: one SST-898 login on MySQL/MariaDB with the real
 // includes/db_query.php and std_func.php wrappers, run from a temporary directory with temp/<db>.
 //
-// Usage: php run_formular_fax_to_mobile_mysql.php <socket> <database> <column charset> <connection charset> <db_type>
+// Usage: php run_formular_fax_to_mobile_mysql.php <socket> <database> <column charset> <connection charset> <db_type> [<results charset>]
 // <database> must be a fresh name of the form sst898_<8 hex digits>. The runner creates it (and stops if it exists
 // already), and drops it at the end, also after an error, only when this run created it.
 // Creates formularer and tekster in <column charset> (seeded over utf8mb4), switches the connection to
-// <connection charset>, runs formularFaxToMobile() and formularFaxToMobileTekster() twice, checks the exact
-// compare, and reads everything back over utf8mb4.
+// <connection charset> (and character_set_results to <results charset> when given, e.g. binary), runs formularFaxToMobile() and formularFaxToMobileTekster() twice, checks the exact
+// compare (not with a results charset: the connection's encoding is unknown then), and reads everything back over utf8mb4.
 // Prints a single JSON object on the last line of stdout: {"first": [..], "second": [..], "exact": [..], "forms": [..],
 // "texts": [..]} or {"error": "..."}.
 //
@@ -17,12 +17,14 @@
 // 20261118 CL/MMR SST-898 (review 10) Created.
 // 20261118 CL/MMR SST-898 (review 11) Only a database this run created is dropped, also after an error; an existing one is never touched.
 // 20261118 CL/MMR SST-898 (review 12) The name check uses \A and \z, so a trailing newline is refused before connecting.
+// 20261210 CL/MMR SST-898 Codex round 23: an optional sixth argument sets character_set_results (binary), and a Spanish form in plain ASCII is seeded.
 
 if ($argc < 6) {
     fwrite(STDERR, "usage: php run_formular_fax_to_mobile_mysql.php <socket> <database> <column charset> <connection charset> <db_type>\n");
     exit(2);
 }
 list(, $socket, $database, $columnCharset, $connectionCharset, $db_type) = $argv;
+$resultsCharset = preg_replace('/[^a-z0-9_]/', '', (string)($argv[6] ?? ''));
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {
     throw new ErrorException($message, 0, $severity, $file, $line);
@@ -63,6 +65,7 @@ try {
         [3, 'Spansk', 'Fax: $egen_fax; Señor'],
         [4, 'English', 'Fax: $egen_fax; Customers like this'],
         [5, null, 'Telefax: $egen_fax * Åbent'],
+        [6, 'Spansk', 'Fax: $egen_fax'],
     ] as $row) {
         mysqli_execute_query($connection, 'INSERT INTO formularer VALUES (?, ?, ?)', $row);
     }
@@ -70,12 +73,15 @@ try {
         mysqli_execute_query($connection, 'INSERT INTO tekster (tekst_id, sprog_id, tekst) VALUES (?, ?, ?)', $row);
     }
     mysqli_set_charset($connection, $connectionCharset);
+    if ($resultsCharset !== '') {
+        mysqli_query($connection, "SET character_set_results = $resultsCharset");
+    }
     $out['first'] = [formularFaxToMobile(), formularFaxToMobileTekster()];
     $out['second'] = [formularFaxToMobile(), formularFaxToMobileTekster()];
     // the compare is exact: case and a trailing space do not match
     $info = formular_fax_to_mobile_connection();
     $out['exact'] = [];
-    foreach (['Mobilnr.: $egen_mobile; Ærø', 'mobilnr.: $egen_mobile; ærø', 'Mobilnr.: $egen_mobile; Ærø '] as $value) {
+    foreach ($info['encoding'] === null ? [] : ['Mobilnr.: $egen_mobile; Ærø', 'mobilnr.: $egen_mobile; ærø', 'Mobilnr.: $egen_mobile; Ærø '] as $value) {
         $value = $info['encoding'] === 'UTF-8' ? $value : mb_convert_encoding($value, (string)$info['encoding'], 'UTF-8');
         $count = db_fetch_array(db_select("SELECT COUNT(*) AS n FROM formularer WHERE " . formular_fax_to_mobile_same('beskrivelse', $value, $info['mysql_charset']), __FILE__ . " linje " . __LINE__));
         $out['exact'][] = (int)$count['n'];

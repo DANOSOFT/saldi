@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opdat_func/formularFaxToMobile.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- includes/opdat_func/formularFaxToMobile.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -34,6 +34,8 @@
 //                 On MySQL/MariaDB the text compare uses the connection's _bin collation and CHAR_LENGTH(), so it is exact also when the column has another character set.
 // 20261118 CL/MMR SST-898 (review 10) All texts are sent hex-encoded on MySQL/MariaDB too, so db_escape_string() is not used; the compare converts both sides to utf8mb4_bin.
 //                 The old default texts are deleted with the same exact compare instead of deleteStaleTekst().
+// 20261210 CL/MMR SST-898 Codex round 23: on a connection whose encoding is unknown (MySQL/MariaDB with character_set_results binary) a form is only rewritten when
+//                 its text, its language and the new text are plain ASCII; a Spanish "Móvil" was stored as UTF-8 bytes in a latin1 column there.
 
 if (!function_exists('formular_fax_to_mobile_text')) {
 	/**
@@ -252,9 +254,11 @@ if (!function_exists('formular_fax_to_mobile_recode')) {
 	/**
 	 * One stored form text, as read from the connection, rewritten by formular_fax_to_mobile_text() and returned in
 	 * the connection's encoding again: the text is converted to UTF-8 for the rewrite and back afterwards. Nothing
-	 * is returned when the text does not change, when its encoding is unknown and it is not UTF-8, or when a
-	 * conversion is not exact (the result read back as UTF-8 must be the rewritten text), so such a row is never
-	 * written.
+	 * is returned when the text does not change, when a conversion is not exact (the result read back as UTF-8 must
+	 * be the rewritten text), or when the encoding is unknown (null, e.g. MySQL/MariaDB with character_set_results
+	 * binary) and the old or the new text is not plain ASCII, so such a row is never written. Plain ASCII is the same
+	 * bytes in every encoding a connection can have, so only such a rewrite is safe without knowing it; a Spanish
+	 * "Móvil" or a text with "Æ" waits for a connection with a known encoding (it still prints the mobile number).
 	 *
 	 * @param string|null $text    formularer.beskrivelse as fetched.
 	 * @param string|null $sprog   formularer.sprog as fetched.
@@ -264,7 +268,14 @@ if (!function_exists('formular_fax_to_mobile_recode')) {
 	function formular_fax_to_mobile_recode($text, $sprog, $charset) {
 		$text = (string)$text;
 		$sprog = (string)$sprog;
-		if ($charset === null || $charset === 'UTF-8') {
+		if ($charset === null) {
+			if (!mb_check_encoding($text, 'ASCII') || !mb_check_encoding($sprog, 'ASCII')) {
+				return null;
+			}
+			$new = formular_fax_to_mobile_text($text, $sprog);
+			return ($new !== $text && mb_check_encoding($new, 'ASCII')) ? $new : null;
+		}
+		if ($charset === 'UTF-8') {
 			$utf8 = $text;
 			$utf8Sprog = $sprog;
 		} else {
@@ -281,8 +292,8 @@ if (!function_exists('formular_fax_to_mobile_recode')) {
 		if ($newUtf8 === $utf8) {
 			return null;
 		}
-		$new = ($charset === null || $charset === 'UTF-8') ? $newUtf8 : mb_convert_encoding($newUtf8, $charset, 'UTF-8');
-		if (!is_string($new) || $new === '' || (($charset !== null && $charset !== 'UTF-8') && mb_convert_encoding($new, 'UTF-8', $charset) !== $newUtf8)) {
+		$new = ($charset === 'UTF-8') ? $newUtf8 : mb_convert_encoding($newUtf8, $charset, 'UTF-8');
+		if (!is_string($new) || $new === '' || ($charset !== 'UTF-8' && mb_convert_encoding($new, 'UTF-8', $charset) !== $newUtf8)) {
 			return null;
 		}
 		return $new;
