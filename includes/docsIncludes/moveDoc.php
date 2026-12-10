@@ -29,6 +29,7 @@
 // 20261210 CL/MMR SST-1097 Codex round 7: on PostgreSQL the check and the INSERT run under LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE instead, so neither another writer nor the login repair's key can come in between.
 //                 The pool_files table is looked for in the regnskab's own schema (DATABASE() on MySQL/MariaDB, where 'public' never matched and the move added no pool row).
 // 20261210 CL/MMR SST-1097 Codex round 8: BEGIN and COMMIT go through db_modify(), so a refused COMMIT stops before the file moves; the added row is read back before the move.
+// 20261210 CL/MMR SST-1097 Codex round 9: the pool row is read back whenever the table exists, also when the INSERT reported no row, and the move stops without it.
 
 
 
@@ -166,8 +167,9 @@ if ($moveDoc) {
 		if (!$moveMysql) {
 			db_modify("COMMIT", __FILE__ . " linje " . __LINE__);
 		}
-		// SST-1097: the row this request added must be there before the file moves and the journal row goes.
-		if ($movePoolRowAdded && !db_fetch_array(db_select("SELECT id FROM pool_files WHERE filename = '" . db_escape_string($fileName) . "'", __FILE__ . " linje " . __LINE__))) {
+		// SST-1097: a pool row for the file (this request's or another writer's) must be there before the file moves and
+		// the journal row goes, also when the INSERT was accepted without writing a row.
+		if (!db_fetch_array(db_select("SELECT id FROM pool_files WHERE filename = '" . db_escape_string($fileName) . "'", __FILE__ . " linje " . __LINE__))) {
 			echo '<script type="text/javascript">';
 			echo "alert('Kunne ikke flytte filen til pulje.');";
 			echo "window.history.back();";
