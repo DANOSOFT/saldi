@@ -1,5 +1,5 @@
 <?php
-// ----------finans/ordre.php---------ver 5.1.1------2026-12-09-------
+// ----------finans/ordre.php---------ver 5.1.1------2026-12-10-------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -44,6 +44,7 @@
 //                The shared contact lookup now sends a full name like Bo O'Neill, which would otherwise crash the page here.
 // 20261209 CL/SZ MB-136 Gem escapes kontakt with db_escape_string() instead of addslashes(), since \' doesn't escape a quote on PostgreSQL.
 //                A full name like Bo O'Neill from the lookup now saves; before, the next Gem stopped with "Noget gik galt".
+// 20261210 CL/SZ MB-136 The Att. (kontakt) field and its locked-order copies escape the value, so a contact with a " is no longer cut short on the next Gem.
 
 @session_start();
 $s_id=session_id();
@@ -1000,7 +1001,7 @@ function ordreside($id,$regnskab)
 		print "<input type=hidden name=postnr value=\"$postnr\">";
 		print "<input type=hidden name=bynavn value=\"$bynavn\">";
 		print "<input type=hidden name=land value=\"$land\">";
-		print "<input type=hidden name=kontakt value=\"$kontakt\">";
+		print "<input type=hidden name=kontakt value=\"" . htmlspecialchars((string)($kontakt ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, $db_encode == "UTF8" ? "UTF-8" : "ISO-8859-1") . "\">";
 		print "<input type=hidden name=kundeordnr value=\"$kundeordnr\">";
 		print "<input type=hidden name=lev_navn value=\"$lev_navn\">";
 		print "<input type=hidden name=lev_addr1 value=\"$lev_addr1\">";
@@ -1048,7 +1049,7 @@ function ordreside($id,$regnskab)
 		print "<tr><td></td><td>$addr2</td></tr>\n";
 		print "<tr><td><b>Postnr &amp; by</td><td>$postnr $bynavn</td></tr>\n";
 		print "<tr><td><b>Land</td><td>$land</td></tr>\n";
-		print "<tr><td><b>Att.:</td><td>$kontakt</td></tr>\n";
+		print "<tr><td><b>Att.:</td><td>" . htmlspecialchars((string)($kontakt ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, $db_encode == "UTF8" ? "UTF-8" : "ISO-8859-1") . "</td></tr>\n";
 		print "<tr><td><b>Ordrenr.</td><td>$kundeordnr</td></tr>\n";
 		print "<tr><td><b>CVR-nr.</td><td>$cvrnr</td></tr>\n";
 		print "<tr><td><b>EAN-nr.</td><td>$ean</td></tr>\n";
@@ -1334,7 +1335,7 @@ function ordreside($id,$regnskab)
 		print "<tr><td>Postnr. &amp; by</td><td><input class=\"inputbox\" type=text size=4 name=postnr onfocus=\"document.forms[0].fokus.value=this.name;\"  value=\"$postnr\" onchange=\"javascript:docChange = true;\"></td>";
 		print "<td><input class=\"inputbox\" type=text size=19 name=bynavn onfocus=\"document.forms[0].fokus.value=this.name;\" value=\"$bynavn\" onchange=\"javascript:docChange = true;\"></td></tr>\n";
 		print "<tr><td>Land</td><td colspan=2><input class=\"inputbox\" type=text size=25 name=land onfocus=\"document.forms[0].fokus.value=this.name;\"  value=\"$land\" onchange=\"javascript:docChange = true;\"></td></tr>\n";
-		print "<tr><td>Att.:</td><td colspan=2><input class=\"inputbox\" type=text size=25 name=kontakt onfocus=\"document.forms[0].fokus.value=this.name;\" value=\"$kontakt\" onchange=\"javascript:docChange = true;\"></td></tr>\n";
+		print "<tr><td>Att.:</td><td colspan=2><input class=\"inputbox\" type=text size=25 name=kontakt onfocus=\"document.forms[0].fokus.value=this.name;\" value=\"" . htmlspecialchars((string)($kontakt ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, $db_encode == "UTF8" ? "UTF-8" : "ISO-8859-1") . "\" onchange=\"javascript:docChange = true;\"></td></tr>\n";
 		print "<tr><td>Kunde_ordnr</td><td colspan=2><input class=\"inputbox\" type=text size=25 name=kundeordnr onfocus=\"document.forms[0].fokus.value=this.name;\" value=\"$kundeordnr\" onchange=\"javascript:docChange = true;\"></td></tr>\n";
 		print "</tbody></table></td>";
 		print "<td width=38%><table cellpadding=0 cellspacing=0 border=0 width=250>";
