@@ -1,46 +1,72 @@
 <?php
 // tests/characterization/support/run_kassekladde_page.php
 //
-// Child-process runner that renders finans/kassekladde.php the way a browser GET does.
+// Child-process runner for the cash journal page, finans/kassekladde.php.
 //
-// The page is a legacy page script: it starts a session, includes connect/online/std_func at top level and
-// may exit(). It cannot be included inside the PHPUnit process. This runner fabricates the session (seeded in
-// the `online` table by the test database helper), sets $_GET and includes the page. The page's HTML goes to
-// stdout as it is printed.
+// The page starts a session and includes connect/online/std_func at top
+// level, so it runs as a child process with a fabricated session that
+// CharacterizationEnv seeded in `online`, like run_hentordrer_page.php. The
+// query string is parsed with parse_str(), the same way PHP builds $_GET:
+// "kladde_id=K" is the request that opens journal K.
 //
-// argv: 1 = kladde_id (kladdeliste.id, fixture created by the test)
+// argv: 1 = query string, e.g. "kladde_id=12"
 //       2 = session id (must match the seeded online row)
-//       3 = optional extra query string, e.g. "udskriv=1"
+//       3 = file the page's HTML is written to
+//       4 = optional form fields as a query string, e.g. "copy2new=1&kladde_id=12";
+//           when given, the request is a POST with these fields in $_POST
+//
+// The HTML goes to a file, not stdout: the page's own JavaScript contains the
+// text "Fatal error", which CharacterizationTestCase::runChild() reads as a
+// crash. Prints CHARTEST_PAGE_DONE on stdout when the page ran to its end; a
+// fatal error is repeated on stderr, so runChild() fails the test with it.
 //
 // History:
-// 20261130 CL/LH Created for the cash journal print checks.
+// 20261105 CL/LH Created for KassekladdeHentButtonTest.
+// 20261117 CL/ASR Optional 4th argument: POST fields, for "Kopier til ny" in JournalReversalTest.
 
-if ($argc < 3) {
-    fwrite(STDERR, "usage: php run_kassekladde_page.php <kladde_id> <session_id> [query]\n");
+if ($argc < 4) {
+    fwrite(STDERR, "usage: php run_kassekladde_page.php <query string> <session_id> <html file> [post fields]\n");
     exit(2);
 }
-$kladdeId = (int)$argv[1];
-$sessionId = $argv[2];
-$query = $argv[3] ?? '';
+$chartestQuery = $argv[1];
+$chartestSessionId = $argv[2];
+$chartestHtmlFile = $argv[3];
 
 error_reporting(E_ERROR | E_PARSE); // the legacy page is warning-noisy; keep child output usable
 
-$_GET['kladde_id'] = (string)$kladdeId;
-parse_str($query, $extra);
-foreach ($extra as $key => $value) {
-    $_GET[$key] = $value;
-}
-$_SERVER['REQUEST_METHOD'] = 'GET';
-$_SERVER['QUERY_STRING'] = http_build_query($_GET);
-$_SERVER['REQUEST_URI'] = '/saldi/finans/kassekladde.php?' . $_SERVER['QUERY_STRING'];
+$_SERVER['REQUEST_METHOD'] = isset($argv[4]) ? 'POST' : 'GET';
+$_SERVER['REQUEST_URI'] = '/saldi/finans/kassekladde.php?' . $chartestQuery;
 $_SERVER['PHP_SELF'] = '/saldi/finans/kassekladde.php';
 $_SERVER['SCRIPT_NAME'] = '/saldi/finans/kassekladde.php';
+$_SERVER['HTTP_HOST'] = 'localhost';
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 $_SERVER['HTTP_USER_AGENT'] = 'chartest';
+parse_str($chartestQuery, $_GET);
+$_POST = array();
+if (isset($argv[4])) {
+    parse_str($argv[4], $_POST);
+}
+$_REQUEST = array_merge($_GET, $_POST);
 
 ini_set('session.save_path', sys_get_temp_dir());
-session_id($sessionId); // the page's @session_start() picks this id up -> online row matches
+session_id($chartestSessionId); // the page's @session_start() picks this id up -> online row matches
 
 chdir(dirname(__DIR__, 3) . '/finans'); // the page uses ../includes/... relative includes
 
-include 'kassekladde.php';
+// The page buffers its own output (ob_start()) and may end in exit, so the HTML is collected from a shutdown function.
+register_shutdown_function(static function () use ($chartestHtmlFile): void {
+    $output = '';
+    while (ob_get_level() > 0) {
+        $output = ob_get_clean() . $output;
+    }
+    file_put_contents($chartestHtmlFile, $output);
+    $error = error_get_last();
+    if ($error !== null && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        fwrite(STDERR, "Fatal error: {$error['message']} in {$error['file']}:{$error['line']}\n");
+        return;
+    }
+    fwrite(STDOUT, "CHARTEST_PAGE_DONE\n");
+});
+
+ob_start();
+include __DIR__ . '/../../../finans/kassekladde.php';

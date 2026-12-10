@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261130 CL/LH Pin what a printed cash journal contains (customer report "Udskrift af kassekladder").
+// 20261210 CL/LH Uses master's run_kassekladde_page.php (query string, HTML file) instead of its own copy of the runner.
 //
 // CHARACTERIZATION suite for the print output of finans/kassekladde.php, rendered by a child process the way a
 // browser GET renders it:
@@ -56,19 +57,29 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
         return $kladdeId;
     }
 
+    /** The page's HTML for journal $kladdeId, with $query added to its URL; the runner writes it to a file. */
+    private function html(int $kladdeId, string $query = ''): string
+    {
+        $htmlFile = (string)tempnam(sys_get_temp_dir(), 'chartest-kassekladde-');
+        try {
+            $res = CharacterizationEnv::runChild(
+                dirname(__DIR__) . '/support/run_kassekladde_page.php',
+                ["kladde_id=$kladdeId" . ($query !== '' ? "&$query" : ''), CharacterizationEnv::sessionId(), $htmlFile]
+            );
+            $html = (string)file_get_contents($htmlFile);
+        } finally {
+            @unlink($htmlFile);
+        }
+        $this->assertStringContainsString('CHARTEST_PAGE_DONE', $res['stdout'], "the page ran to its end.\nstderr: {$res['stderr']}");
+        $this->assertStringContainsString("kladde_id", $html, "the page must render.\nstderr: {$res['stderr']}");
+        return $html;
+    }
+
     private function page(int $kladdeId, string $query = ''): \DOMXPath
     {
-        // Not runChild(): the page's own JavaScript contains the words "Fatal error", which runChild() reads as a crash.
-        $res = CharacterizationEnv::runChild(
-            dirname(__DIR__) . '/support/run_kassekladde_page.php',
-            [$kladdeId, CharacterizationEnv::sessionId(), $query]
-        );
-        $this->assertNotSame(255, $res['exit'], "the page crashed.\nstderr: {$res['stderr']}");
-        $this->assertStringNotContainsString('Fatal error', $res['stderr'], 'the page crashed');
-        $this->assertStringContainsString("kladde_id", $res['stdout'], "the page must render.\nstderr: {$res['stderr']}");
         $dom = new \DOMDocument();
         $previous = libxml_use_internal_errors(true);
-        $dom->loadHTML('<?xml encoding="UTF-8">' . $res['stdout']);
+        $dom->loadHTML('<?xml encoding="UTF-8">' . $this->html($kladdeId, $query));
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
         return new \DOMXPath($dom);
@@ -251,7 +262,7 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
         }
 
         // tjek is the lock-taking parameter of the journal's own URL; the print view must ignore it too
-        $html = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId(), "udskriv=1&tjek=$kladdeId"])['stdout'];
+        $html = $this->html($kladdeId, "udskriv=1&tjek=$kladdeId");
         $this->assertStringContainsString('kassekladde-print-header', $html, 'the print view rendered');
         $this->assertStringNotContainsString('unlockKassekladdeBeacon', $html, 'closing the print tab must not release the lock');
         $row = self::one('SELECT hvem, tidspkt' . ($column !== null ? ', lock_token' : '') . ' FROM kladdeliste WHERE id = $1', [$kladdeId]);
@@ -261,7 +272,7 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
             $this->assertSame('tab-one', $row['lock_token'], 'the print view does not take over the lock token');
         }
 
-        $screen = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId()])['stdout'];
+        $screen = $this->html($kladdeId);
         $this->assertStringContainsString('unlockKassekladdeBeacon', $screen, 'the journal tab itself still releases its lock');
     }
 
