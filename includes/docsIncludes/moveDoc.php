@@ -25,6 +25,7 @@
 // 20261110 CDX/ASR Require an exact tenant/source/document match before touching files.
 // 20261210 CL/MMR SST-1097 The move back to the pool holds the pool ingestion lock (poolUploadLock()) and writes the pool_files row before the file moves, idempotent on the filename.
 //                 A folder sync between the move and the INSERT made the INSERT fail on the unique filename key and left the journal row pointing at a moved file.
+// 20261210 CL/MMR SST-1097 Codex round 6: on PostgreSQL the INSERT names ON CONFLICT (filename) only when a key can serve it, so a session that logged in before the login repair moves the document as before.
 
 
 
@@ -128,9 +129,23 @@ if ($moveDoc) {
 			$moveContentHashColumn = ($moveContentHash) ? ', content_sha256' : '';
 			$moveContentHashSql = ($moveContentHash) ? ", '" . db_escape_string($moveContentHash) . "'" : '';
 			// SST-1097: a row another writer outside the lock (e.g. poolCapture.php) added meanwhile is kept, as in
-			// poolUploadRegisterFile().
-			$moveConflict = in_array($db_type, array('mysql', 'mysqli'), true)
-				? ' ON DUPLICATE KEY UPDATE id = id' : ' ON CONFLICT (filename) DO NOTHING';
+			// poolUploadRegisterFile(). PostgreSQL only names (filename) when a key can serve it (the rules of
+			// ensurePoolFilesSchema()'s check: valid, whole, one-column unique index on filename, and no deferrable
+			// constraint on filename, which ON CONFLICT would pick and refuse); a session that logged in before the
+			// login repair added the key inserts as before, still under the lock. MySQL's clause needs no key.
+			if (in_array($db_type, array('mysql', 'mysqli'), true)) {
+				$moveConflict = ' ON DUPLICATE KEY UPDATE id = id';
+			} else {
+				$moveFilenameAttnum = "(SELECT attnum FROM pg_attribute WHERE attrelid = t.oid AND attname = 'filename' AND NOT attisdropped)";
+				$qtxt = "SELECT 1 AS usable FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace
+					WHERE t.relname = 'pool_files' AND n.nspname = current_schema()
+					AND EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = t.oid AND i.indisunique AND i.indisvalid AND i.indnkeyatts = 1
+						AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indkey[0] = $moveFilenameAttnum
+						AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.condeferrable))
+					AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = t.oid AND c.contype IN ('u', 'x') AND c.condeferrable
+						AND array_length(c.conkey, 1) = 1 AND c.conkey[1] = $moveFilenameAttnum)";
+				$moveConflict = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)) ? ' ON CONFLICT (filename) DO NOTHING' : '';
+			}
 			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, file_date, invoice_number, description" . $moveContentHashColumn . ") VALUES (
 				'". db_escape_string($fileName) ."',
 				'". db_escape_string($baseName) ."',
