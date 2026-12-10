@@ -11,8 +11,8 @@
 //                 An approval that api.php refuses or cannot invoice shows that the booking was not confirmed, with its number, and sends no confirmation mail; a refused rejection says so.
 //                 The payment status is asked for one request at a time, so the booking is approved or rejected once.
 //                 updateBooking counts as done only an answer in JSON with the status it asked for (approved, or deleted for a rejection or a timeout), so a page PHP printed with HTTP 200 instead (an alert from the invoicing) is not taken for a confirmed booking.
-// 20261210 CL/MMR SST-998 (Codex r4): a unit counts as booked by calendar days, the reservation's in Danish time, as api.php checks them,
-//                 so a browser in another time zone (Athens) no longer offers a unit whose rental starts on the last day.
+// 20261210 CL/MMR SST-998 (Codex r4): a unit counts as booked by calendar days (the reservation's in Danish time, as api.php checks them), so a browser in another time zone no longer offers a unit whose rental starts on the last day.
+//                 The calendar checks each start day for the period the page books (days for the unit «dag», weeks otherwise), not always weeks of 7 days.
 
 // SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
 const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
@@ -158,6 +158,13 @@ const priceView = async (main, product, price) => {
 }
 
 const calendarView = async (main, product, weeks, price, db) => {
+    // SST-998: the last day of a rental from start, as the page books it: weeks days for the unit «dag», weeks of 7 days otherwise
+    const periodEnd = start => {
+        const end = new Date(start)
+        end.setDate(start.getDate() + (product.unit.toLowerCase() === "dag" ? parseInt(weeks) : weeks*7))
+        return end
+    }
+
   const bookings = await fetch(`api.php?getAllDates=${product.product_id}&id=${encodeURIComponent(db)}`,{
     method: "GET",
     headers: {
@@ -257,8 +264,7 @@ const calendarView = async (main, product, weeks, price, db) => {
         disable: closedDates,
         onDayCreate: (dObj, dStr, fp, dayElem) => {
             const date = dayElem.dateObj
-            const endDate = new Date(date)
-            endDate.setDate(date.getDate() + (weeks*7)) // Corrected to always add weeks*7 days
+            const endDate = periodEnd(date) // SST-998: the period the page books, so a free «dag» rental is not refused
         
             const allItemIds = [...new Set(bookings.map(b => b.id))] // Get unique item IDs
             console.log(allItemIds)
@@ -292,13 +298,7 @@ const calendarView = async (main, product, weeks, price, db) => {
                 endDate = selectedDates[1]
             } else if (selectedDates.length === 1) {
                 startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                
-                if(product.unit.toLowerCase() === "dag"){
-                    endDate.setDate(startDate.getDate() + parseInt(weeks))
-                }else{
-                    endDate.setDate(startDate.getDate() + weeks*7)
-                }
+                endDate = periodEnd(startDate)
 
                 // SST-995: an end date on a closed day is not allowed. flatpickr drops a disabled date from
                 // setDate, which calls onChange again with one date and loops, so stop here instead.
@@ -332,8 +332,7 @@ const calendarView = async (main, product, weeks, price, db) => {
                 endDate = selectedDates[1]
             } else if (selectedDates.length === 1) {
                 startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                endDate.setDate(startDate.getDate() + weeks*7)
+                endDate = periodEnd(startDate)
             }else{
                 console.error("No dates selected")
                 alert("Du skal vælge en dato")
@@ -376,8 +375,7 @@ const calendarView = async (main, product, weeks, price, db) => {
             } else if (selectedDates.length === 1) {
                 button.disabled = true
                 startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                endDate.setDate(startDate.getDate() + weeks*7)
+                endDate = periodEnd(startDate)
             }else{
                 console.error("No dates selected")
                 alert("Du skal vælge en dato")
