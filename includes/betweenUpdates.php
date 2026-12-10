@@ -1063,6 +1063,7 @@ if (isset($db) && is_string($db) && $db !== '') {
 		}
 	}
 }
+// End SST-841 rentalperiod payment-column block.
 
 require_once __DIR__ . '/structure/loenEnhederSchema.php';
 loen_enheder_schema();
