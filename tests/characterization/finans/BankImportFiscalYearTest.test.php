@@ -18,6 +18,7 @@
 //                Codex round 2: a splitter changed on «Importér», a Sparebanken Vest «Betaling», no grey text in a red row, the lines of a closed year.
 //                Codex round 1: header and zero lines, stored amounts, the reopened preview, «Vend» on import, a long list, a fiscal year from April (bank import) and April-February (posting) at both ends, and the refusal texts.
 // 20261210 CL/LH Posting reads the refusal from run_bogfor_page.php's HTML file (argv 5), as master's runner writes it.
+// 20261210 CL/LH Codex round 3 on PR #1246: after a refused «Importér» (rejected account, line outside the year) forged column names and bank texts show as text and never reach the settings SQL.
 
 use PHPUnit\Framework\TestCase;
 
@@ -379,6 +380,66 @@ final class BankImportFiscalYearTest extends TestCase
             $this->assertSame([], $this->lines($kladdeId), $typed);
             $this->assertStringContainsString("Kontonummer $typed findes ikke i kontoplanen", $out['import']);
         }
+    }
+
+    /** The page after «Importér» with forged column names; $show first runs «Vis» with the usual columns. */
+    private function importForged(string $content, string $account, bool $show): string
+    {
+        // the import settings row the page updates (grupper KASKL kode 3, one per user; the test session's user is -1)
+        CharacterizationEnv::rows(
+            self::$tenant,
+            "INSERT INTO grupper (beskrivelse, art, kode, kodenr, box1) SELECT 'Bankimport', 'KASKL', '3', n, 'before'
+             FROM generate_series(-1, 20) n
+             WHERE NOT EXISTS (SELECT 1 FROM grupper g WHERE g.art = 'KASKL' AND g.kode = '3' AND g.kodenr = n)"
+        );
+        $kladdeId = $this->kladde();
+        $file = $this->file($content);
+        $columns = json_encode(['dato', 'beskrivelse', 'belob', "x', box1='pwned", '<b id=forged>']);
+        $runs = $show ? ['show' => '', 'import' => $columns] : ['import' => $columns];
+        foreach ($runs as $mode => $feltnavn) {
+            $run = CharacterizationEnv::runChild(self::RUNNER, [
+                CharacterizationEnv::sessionId(), $mode, $kladdeId, $file, $account, '', '', $feltnavn,
+            ]);
+            $this->assertSame(0, $run['exit'], $run['stderr'] . $run['stdout']);
+            $this->assertStringContainsString('CHARTEST_PAGE_DONE', $run['stdout'], $run['stderr']);
+        }
+        $this->assertSame([], $this->lines($kladdeId), 'the refused import wrote nothing');
+        return $run['stdout'];
+    }
+
+    private function assertRefusalPreviewIsSafe(string $html): void
+    {
+        $this->assertSame(
+            [],
+            CharacterizationEnv::rows(self::$tenant, "SELECT id FROM grupper WHERE art = 'KASKL' AND kode = '3' AND box1 = 'pwned'"),
+            'a forged column name does not reach the settings SQL'
+        );
+        $this->assertStringNotContainsString('<img src=x', $html, 'a bank text is shown as text');
+        $this->assertStringContainsString('&lt;img src=x onerror=alert(1)&gt;', $html);
+        $this->assertStringNotContainsString('<b id=forged>', $html, 'a forged column name is not printed');
+    }
+
+    public function test_a_rejected_account_preview_shows_forged_columns_and_bank_text_safely(): void
+    {
+        $y = self::$year;
+        $missing = 987653;
+        CharacterizationEnv::rows(self::$tenant, 'DELETE FROM kontoplan WHERE kontonr = $1', [$missing]);
+        $html = $this->importForged("02-01-$y;<img src=x onerror=alert(1)>;100,00;a;b\n", (string)$missing, false);
+        $this->assertStringContainsString("Kontonummer $missing findes ikke i kontoplanen", $html);
+        $this->assertRefusalPreviewIsSafe($html);
+    }
+
+    public function test_an_outside_year_refusal_preview_shows_forged_columns_and_bank_text_safely(): void
+    {
+        $y = self::$year;
+        $prev = $y - 1;
+        $html = $this->importForged(
+            "02-01-$y;<img src=x onerror=alert(1)>;100,00;a;b\n15-12-$prev;Sidste år;200,00;c;d\n",
+            (string)self::$bankAccount,
+            true
+        );
+        $this->assertStringStartsWith('Intet er importeret.', self::warning($html));
+        $this->assertRefusalPreviewIsSafe($html);
     }
 
     /** @return array{posted: int, bogfort: string, output: string} */
