@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() answers the status string, or null for anything else, without output.
  * 20261204 CL/MMR SST-913 Codex round 45: both payment-link pages read the posted fields only through ifset() or ??.
  * 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): a direct read followed by ?? is allowed, as the test says; the booking id must pass the whole-number check.
+ * 20261210 CL/MMR SST-913 Codex round 50: both link pages run over HTTP on a recording fixture: an id that is not one reads no booking and asks no provider; "5" and 5 read booking 5.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -236,6 +237,94 @@ PHP);
             $this->assertSame(0, preg_match('/\$customerData\s*\[[^\]]*\](?!\s*\?\?)/', $source), "$page reads a posted field directly");
             // a list or a float would cast to another booking's id: only a whole number or digits pass
             $this->assertStringContainsString('(is_int($requestedId) || (is_string($requestedId) && ctype_digit($requestedId))) ? (int)$requestedId : 0', $source, $page);
+        }
+    }
+
+    /** @return array<string, array{mixed, bool}> the posted id and whether booking 5 is read */
+    public static function postedIds(): array
+    {
+        return [
+            'a list' => [[5], false],
+            'a float' => [5.0, false],
+            'digits with letters' => ['5abc', false],
+            'zero' => [0, false],
+            'no id' => [null, false],
+            'digits as text' => ['5', true],
+            'a whole number' => [5, true],
+        ];
+    }
+
+    #[DataProvider('postedIds')]
+    public function testOnlyABookingIdIsLookedUp($id, bool $readsBooking5): void
+    {
+        // Codex round 50: an id that is not one must be answered before any booking is read. Each page runs under php -S in a
+        // copy of its tree whose includes/connect.php records every query (booking_query_quiet() and db_select() doubles).
+        $root = $this->dir . '/site';
+        foreach (['mysale', 'remoteBooking'] as $page) {
+            exec('rm -rf ' . escapeshellarg($root));
+            mkdir($root . '/includes', 0700, true);
+            mkdir($root . '/' . $page, 0700);
+            copy(__DIR__ . "/../../$page/vibrantPaymentLink.php", "$root/$page/vibrantPaymentLink.php");
+            foreach (['std_func.php', 'publicTenantDb.php', 'vibrantPayment.php'] as $file) {
+                symlink(realpath(__DIR__ . '/../../includes/' . $file), "$root/includes/$file");
+            }
+            file_put_contents("$root/includes/ordrefunc.php", "<?php\n");
+            file_put_contents("$root/includes/connect.php", <<<'PHP'
+<?php
+$sqhost = $squser = $sqpass = '';
+$db_type = 'postgresql';
+function db_connect(...$args) { return true; }
+function booking_query_quiet($sql) {
+    file_put_contents(__DIR__ . '/../queries.log', $sql . "\n", FILE_APPEND);
+    return $sql === 'SELECT * FROM rentalperiod WHERE id = 5'
+        ? ['order_id' => 1, 'payment_id' => 'pi_bound5', 'payment_url' => 'https://pay.example/bound5']
+        : true;
+}
+function db_select($sql, ...$args) {
+    file_put_contents(__DIR__ . '/../queries.log', $sql . "\n", FILE_APPEND);
+    return stripos($sql, 'information_schema') !== false ? ['n' => 3] : false;
+}
+function db_fetch_array($result) { return is_array($result) ? $result : false; }
+PHP);
+            $socket = stream_socket_server('tcp://127.0.0.1:0');
+            $port = (int)substr(strrchr(stream_socket_get_name($socket, false), ':'), 1);
+            fclose($socket);
+            $site = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root], [0 => ['pipe', 'r'], 1 => ['file', "$root/site.out", 'w'], 2 => ['file', "$root/site.out", 'a']], $pipes);
+            $body = false;
+            try {
+                for ($i = 0; $i < 50 && $body === false; $i++) {
+                    $request = curl_init("http://127.0.0.1:$port/$page/vibrantPaymentLink.php");
+                    curl_setopt($request, CURLOPT_RETURNTRANSFER, 1);
+                    curl_setopt($request, CURLOPT_POST, 1);
+                    $posted = ['db' => 'fixture_1'];
+                    if ($id !== null) {
+                        $posted['id'] = $id;
+                    }
+                    curl_setopt($request, CURLOPT_POSTFIELDS, json_encode($posted, JSON_PRESERVE_ZERO_FRACTION));
+                    curl_setopt($request, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                    $body = curl_exec($request);
+                    curl_close($request);
+                    if ($body === false) {
+                        usleep(100000);
+                    }
+                }
+            } finally {
+                proc_terminate($site);
+                proc_close($site);
+            }
+            $this->assertIsString($body, "$page answered: " . (string)@file_get_contents("$root/site.out"));
+            $answer = json_decode($body, true);
+            $this->assertIsArray($answer, "$page answers one JSON document: $body");
+            $queries = file_exists("$root/queries.log") ? file("$root/queries.log", FILE_IGNORE_NEW_LINES) : [];
+            $bookingReads = array_values(array_filter($queries, static fn ($q) => strpos($q, 'FROM rentalperiod WHERE id') !== false));
+            if ($readsBooking5) {
+                $this->assertSame(['SELECT * FROM rentalperiod WHERE id = 5'], $bookingReads, $page);
+                $this->assertSame(['url' => 'https://pay.example/bound5', 'id' => 'pi_bound5'], $answer, $page);
+            } else {
+                $this->assertSame([], $bookingReads, "$page reads no booking for an id that is not one");
+                $this->assertSame('No order id found', ifset($answer, 'error'), $page);
+            }
+            $this->assertSame([], $this->requests(), "$page asks the provider nothing");
         }
     }
 }
