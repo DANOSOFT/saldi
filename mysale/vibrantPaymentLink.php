@@ -31,6 +31,7 @@
 // 20261204 CL/MMR SST-913 Codex round 46: no link when the order date is in a closed VAT period (booking_invoice_preview()'s period_error), as invoicing would then be refused.
 // 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): the booking id is a whole number or digits only; a list or a float no longer casts to another booking's id.
 // 20261210 CL/MMR SST-913 Codex round 50: an id that is not one (or 0) is answered "No order id found" before any booking is read.
+// 20261210 CL/MMR SST-913 Codex round 51: that answer gives the id as posted (null when there is none), as before.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
@@ -52,7 +53,7 @@ $requestedId = ifset($customerData, "id", 0);
 $bookingId = (is_int($requestedId) || (is_string($requestedId) && ctype_digit($requestedId))) ? (int)$requestedId : 0;
 if ($bookingId <= 0) {
     // not a booking id: nothing to read
-    echo json_encode(["error" => "No order id found", "id" => $requestedId]);
+    echo json_encode(["error" => "No order id found", "id" => ifset($customerData, "id")]); // as posted, null when absent
     exit;
 }
 // The reads on this page are quiet (booking_query_quiet(): logged, false on failure), so a failed read is answered in

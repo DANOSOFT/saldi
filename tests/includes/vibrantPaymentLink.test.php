@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR SST-913 Codex round 45: both payment-link pages read the posted fields only through ifset() or ??.
  * 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): a direct read followed by ?? is allowed, as the test says; the booking id must pass the whole-number check.
  * 20261210 CL/MMR SST-913 Codex round 50: both link pages run over HTTP on a recording fixture: an id that is not one reads no booking and asks no provider; "5" and 5 read booking 5.
+ * 20261210 CL/MMR SST-913 Codex round 51: the refusal gives the id as posted, null when there is none.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -323,6 +324,9 @@ PHP);
             } else {
                 $this->assertSame([], $bookingReads, "$page reads no booking for an id that is not one");
                 $this->assertSame('No order id found', ifset($answer, 'error'), $page);
+                $this->assertTrue(array_key_exists('id', $answer), "$page answers with the id");
+                // as posted, after the page's json_encode() (which writes the float 5.0 as 5, as it always did)
+                $this->assertSame(json_decode(json_encode($id), true), $answer['id'], "$page gives the id as posted, null when there is none");
             }
             $this->assertSame([], $this->requests(), "$page asks the provider nothing");
         }
