@@ -92,7 +92,7 @@ if (!function_exists('einvoiceRejectionView')) {
 	 * @param string     $art      ordrer.art.
 	 * @param int|string $status   ordrer.status.
 	 * @param int|string $sprogId  $sprog_id.
-	 * @param string     $dbEncode $db_encode; unknown names default to UTF-8.
+	 * @param string     $dbEncode $db_encode; anything but 'UTF8' (or none) is LATIN9, as in db_connect() and online.php.
 	 * @return void
 	 */
 	function einvoiceRejectionView($ordreId, $art, $status, $sprogId, $dbEncode) {

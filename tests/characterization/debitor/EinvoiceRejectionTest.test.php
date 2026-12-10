@@ -190,12 +190,13 @@ final class EinvoiceRejectionTest extends TestCase
     public function testWithoutADatabaseEncodingTheNoticeIsStillShown(): void
     {
         $r = self::runChild('einvoice_rejection_view.php');
+        // a LATIN9 page prints the stored LATIN9 bytes as they are
         foreach (['no_encoding', 'latin9'] as $case) {
             self::assertNull($r[$case]['error'], $case);
-            self::assertStringContainsString('Bel&#248;b mangler', $r[$case]['html'], $case);
+            self::assertStringContainsString("Bel\xf8b mangler", base64_decode($r[$case]['html']), $case);
         }
         self::assertNull($r['utf8']['error']);
-        self::assertStringContainsString('Beløb mangler', $r['utf8']['html']);
+        self::assertStringContainsString('Beløb mangler', base64_decode($r['utf8']['html']));
     }
 
     /** A message that is not valid UTF-8 keeps its text; the /u pattern alone gave null, and the message came out empty. */

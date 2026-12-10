@@ -3,7 +3,7 @@
 // 20261210 CL/MJ SST-882 Runs einvoiceRejectionView() for an invoice with a stored rejection, with stub db and text functions.
 //                It runs once without a database encoding ($db_encode not set), once with LATIN9 and once with UTF8.
 //                The stored message comes back in the connection's encoding: LATIN9 bytes unless the install is UTF8.
-//                It prints {"<case>": {"html": ..., "error": ...}} as JSON.
+//                It prints {"<case>": {"html": <base64>, "error": ...}} as JSON; the HTML is base64, as LATIN9 bytes aren't valid JSON.
 
 $GLOBALS['db'] = 'saldi_test';
 
@@ -15,7 +15,7 @@ function db_select($sql, $where = '') {
 		return array('table_name' => 'einvoice_events');
 	}
 	if (strpos($sql, 'FROM einvoice_events') !== false) {
-		return array('status' => 'Error', 'message' => $GLOBALS['stubUtf8'] ? 'Beløb mangler' : "Beløb mangler", 'class' => 'unknown', 'created' => '2026-12-10 09:15:00');
+		return array('status' => 'Error', 'message' => $GLOBALS['stubUtf8'] ? 'Beløb mangler' : "Bel\xf8b mangler", 'class' => 'unknown', 'created' => '2026-12-10 09:15:00');
 	}
 	return false;
 }
@@ -42,7 +42,7 @@ foreach (array('no_encoding' => null, 'latin9' => 'LATIN9', 'utf8' => 'UTF8') as
 	} catch (Throwable $e) {
 		$error = get_class($e) . ': ' . $e->getMessage();
 	}
-	$out[$case] = array('html' => ob_get_clean(), 'error' => $error);
+	$out[$case] = array('html' => base64_encode(ob_get_clean()), 'error' => $error);
 }
 
 echo json_encode($out);
