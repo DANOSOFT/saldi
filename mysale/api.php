@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/api.php --- ver 5.1.1 --- 2026-12-04 ---
+// --- mysale/api.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,17 +23,38 @@
 //
 // Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-// 20261029 CL/MMR SST-840: The account name from the request is validated, and every request value is cast or escaped before it reaches SQL.
-//                 The includes in the entry block now use __DIR__.
-// 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
-// 20261030 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
-//                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
 //
 // 20261016 SS Review (PR #803): a discount row from the old page (DG/VG) still applies when the pair has no matrix row (NR).
-// 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261029 CL/MMR SST-840: The account name from the request is validated, and every request value is cast or escaped before it reaches SQL.
+//                 The includes in the entry block now use __DIR__.
 // 20261029 CL/MMR SST-841: updateBooking approves and invoices only a payment the server confirms with Vibrant.
 //                 It deletes only a pending booking whose payment never started, failed or was cancelled.
 //                 The action is the named handler update_booking_payment() in includes/vibrantPayment.php.
+// 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
+// 20261030 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
+//                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
+// 20261105 CL/LH getClosedDates answers an empty list when no day is closed, instead of a message object the booking calendar cannot map over.
+// 20261105 CL/LH createBooking refuses a period that is not one, a stand that does not exist, and a stand that is booked or blocked on any calendar day of the period (rental_period_taken()), with the stand locked from that check until its hold is committed (rental_begin_stand_lock()).
+// 20261105 CL/LH updateBooking deletes a rejected hold's order lines (ordrelinjer) with its order, instead of leaving them behind.
+// 20261105 CL/LH getOrder and getUser are removed: nothing called them, and they answered anyone with the full order or customer row for an id.
+//                getAllBookingsByUser answers only the customer the Mit salg session signed in at this regnskab (mySaleSignedInAs()), and 403 with an empty list otherwise.
+// 20261105 CL/LH CreateOrder gives opret_ordrelinje() the order's VAT rate (global $momssats), so the item line gets the item's rate (25%) instead of 0% and approving the booking invoices its order, which fakturer_ordre() refused while the lines had no VAT.
+//                When no fiscal year covers today, the script takes the newest one for every request, the highest number also where grupper.kodenr is text, so CreateOrder finds the item's rate there, opening the order in debitor/ordre.php no longer drops its VAT, and approving the booking posts its invoice there instead of stopping at an empty fiscal year.
+//                CreateOrder looks the item group and the VAT code up by a quoted number, which Postgres compares with a text kodenr too.
+//                opret_ordrelinje() comes from includes/ordrefunc.php, as in remoteBooking/api.php, instead of an old copy here, because fakturer_ordre() needs levering() and bogfor() from there and stopped with a fatal error once the order's VAT matched its lines.
+// 20261105 CL/LH fakturer_ordre() casts the paid amount (felt_2) to a number, so a Kreditkort order whose felt_2 is '' is invoiced instead of stopping with a TypeError (float - ''), as api/rest_api.php did with HTTP 500.
+//                It casts the order id and escapes the stored tidspkt in its SQL.
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261116 CL/ASR createBooking books only for the customer Mit salg signed in at this regnskab in the visitor's session (mySaleSignedInAs()), and answers 403 otherwise before it holds the stand.
+//                 It records the booking in the session (rental_booking_note_in_session()), and updateBooking acts only on a booking the session made while Mit salg still has its customer signed in; any other is answered 403 with nothing written.
+//                 Mit salg keeps its bookings in the session apart from the booking page's (rental_booking_mysale_notes()): a booking made through remoteBooking/api.php is answered 403 here, and one made here is answered 403 there.
+//                 A rejection never deletes an invoiced order (status 3 or more, or a fakturanr): it is answered 409 and the hold, the order and its lines stay.
+//                 An approval of an invoiced order answers approved and writes nothing more; when fakturer_ordre() refuses the order, the answer is an error (500) and the hold keeps its expiry.
+//                 $regnaar starts at 0, so a request logs no undefined-variable warning.
+//                 updateBooking asks about the id as the request sent it and casts it for SQL only after that, so a list, a float, true or text such as '41abc' is answered 403.
+//                 It answers 403 to a signed-out session also when the booking is gone: it then asks for the customer the session is signed in as.
+//                 An approval of an invoiced order also ends its hold's expiry (expiry_time NULL), as an approval that invoices does, so rental/rental.php no longer removes the hold of an order staff invoiced while it waited.
+// 20261124 CL/ASR Comments state the current rule; no code change.
 // 20261130 CL/MMR SST-913: A booking's item line keeps the booking's own discount, also none, so the account's group discount no longer makes the paid header and the line differ.
 // 20261130 CL/MMR SST-913: CreateOrder() rounds the header like momsupdat(): VAT on the net to whole øre, then the net to øre.
 //                 The amount sent to Vibrant is then the invoiced amount.
@@ -54,21 +75,27 @@
 // 20261204 CL/MMR SST-913 Codex round 37: CreateOrder() reads the item's quantity-discount steps and discounts once through ifset() for the guard and the block.
 // 20261204 CL/MMR SST-913 Codex round 42: fakturer_ordre() opens rest_api.log in the installation's temp/<db> (sharedFileOpen(), memory when it cannot be opened).
 // 20261204 CL/MMR SST-913: CreateOrder() writes whatever the shared opret_ordrelinje() prints to the server log, so createBooking answers JSON only.
+// 20261208 CL/LH Merge of master into #1199: updateBooking approves, invoices and deletes through master's update_booking_payment() (SST-841).
+//                Only a booking of this session is asked about (403 otherwise), and an invoiced order is not rejected (409).
+//                A rejection that deletes the order also deletes its lines; an approval of a booking that is gone answers 409, a failed invoice 500.
 
 $header = "nix";
 $bg = "nix";
 include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
+include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
+include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
+include_once(__DIR__ . "/shopLookup.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $db = public_tenant_db(ifset($_GET, "db", ""));
-include(__DIR__ . "/../includes/ordrefunc.php");
+include(__DIR__ . "/../includes/ordrefunc.php"); // opret_ordrelinje(), and levering() and bogfor() for fakturer_ordre()
 
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
 $query = db_select("SELECT box1, box2, box3, box4, kodenr FROM grupper WHERE art = 'RA'", __FILE__ . " linje " . __LINE__);
 $currentYear = date('Y');
 $currentMonth = date('m');
-$regnaar;
+$regnaar = 0;
 while($row = db_fetch_array($query)){
     $box1 = $row['box1']; // Starting month
     $box2 = $row['box2']; // Starting year
@@ -82,6 +109,10 @@ while($row = db_fetch_array($query)){
         // The current year and month fall within the range
         $regnaar = $kodenr;
     }
+}
+if (!$regnaar) { // no fiscal year covers today: the newest, where a booking's order finds the item's VAT rate (CreateOrder, opret_ordrelinje()) and its approval posts the invoice (fakturer_ordre())
+    $r_ra = db_fetch_array(db_select("SELECT max(" . db_cast("kodenr", "integer") . ") AS kodenr FROM grupper WHERE art = 'RA'", __FILE__ . " linje " . __LINE__)); // a number also where kodenr is text, so 10 is newer than 9
+    $regnaar = $r_ra ? (int)$r_ra["kodenr"] : 0;
 }
 
 $baseCurrency = get_settings_value("baseCurrency", "globals", "");
@@ -183,8 +214,23 @@ if(isset($_GET["createBooking"])){
         exit;
     }
     // make timestamp to unix timestamp
-    $from = strtotime($data["start_date"]);
-    $to = strtotime($data["end_date"]);
+    $from = strtotime((string)ifset($data, "start_date", ""));
+    $to = strtotime((string)ifset($data, "end_date", ""));
+    if ($from === false || $to === false || $to < $from) {
+        http_response_code(400);
+        echo json_encode(["error" => "Invalid booking"]);
+        exit;
+    }
+    // Only for the customer Mit salg signed in at this regnskab (mySaleSignIn() in mysale.php): remote.js sends the
+    // customer of the page's Mit salg link (getDB.php). The session is only read here.
+    if (session_status() === PHP_SESSION_NONE && isset($_COOKIE[session_name()])) {
+        @session_start(['read_and_close' => true]);
+    }
+    if (!mySaleSignedInAs($_SESSION ?? array(), session_id(), $data["cust_id"], $db)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Not signed in"]); // remote.js sends the visitor to mysale.php to sign in
+        exit;
+    }
     $expiryTime = time() + 240;
     $expiryTime = date('Y-m-d H:i:s', $expiryTime);
     // if there is closed dates between the selected dates extend the end date by the number of days closed
@@ -194,9 +240,31 @@ if(isset($_GET["createBooking"])){
             $to = strtotime("+1 day", $to);
         }
     }
+    // The calendar only offers free days, but the request can name any stand and period: check the period as extended above.
+    // The stand stays locked from the check until its hold is committed, so a second request for it waits and then finds the hold.
+    if (!rental_begin_stand_lock($data["item_id"])) {
+        http_response_code(400);
+        echo json_encode(["error" => "Invalid booking"]);
+        exit;
+    }
+    if (rental_period_taken($data["item_id"], $from, $to)) {
+        transaktion('rollback');
+        http_response_code(409);
+        echo json_encode(["error" => "The stand is not free in that period"]);
+        exit;
+    }
     db_modify("INSERT INTO rentalperiod (item_id, cust_id, rt_from, rt_to, order_id, expiry_time) VALUES ($data[item_id], $data[cust_id], $from, $to, 0, TO_TIMESTAMP('$expiryTime', 'YYYY-MM-DD HH24:MI:SS'))", __FILE__ . " linje " . __LINE__);
     $query = db_select("SELECT id FROM rentalperiod WHERE item_id = $data[item_id] AND cust_id = $data[cust_id] AND rt_from = $from AND rt_to = $to", __FILE__ . " linje " . __LINE__);
     $data["booking_id"] = db_fetch_array($query)["id"];
+    // updateBooking approves or rejects only a booking this session made: without the record in the session there is no hold.
+    // Mit salg keeps it apart from the booking page's (remoteBooking/api.php), so only this page acts on it.
+    if (!rental_booking_note_in_session(rental_booking_mysale_notes($db), $data["booking_id"])) {
+        transaktion('rollback');
+        http_response_code(400);
+        echo json_encode(["error" => "Invalid booking"]);
+        exit;
+    }
+    transaktion('commit');
     if($data["unit"] == "Dag"){
         $data["days"] = $data["weeks"];
     }else{
@@ -210,35 +278,92 @@ if(isset($_GET["createBooking"])){
 
 if(isset($_GET["updateBooking"])){
     $data = json_decode(file_get_contents("php://input"), true);
-    echo json_encode(update_booking_payment($db, is_array($data) ? $data : array(), function ($orderId) {
-        return fakturer_ordre($orderId, "email", 0);
-    }));
-    exit;
-}
-
-if(isset($_GET["getOrder"])){
-    $id = (int)$_GET["getOrder"];
-    $query = db_select("SELECT * FROM rentalperiod WHERE id = $id", __FILE__ . " linje " . __LINE__);
-    $res = db_fetch_array($query);
-    $orderId = $res ? (int)$res["order_id"] : 0;
-    $query = db_select("SELECT * FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__);
-    $order = db_fetch_array($query);
-    $query = db_select("SELECT * FROM ordrelinjer WHERE ordre_id = $orderId", __FILE__ . " linje " . __LINE__);
-    $orderLines = [];
-    while($row = db_fetch_array($query)){
-        $orderLines[] = $row;
+    if (!is_array($data)) $data = array();
+    $rawStatus = ifset($data, "status", "");
+    $status = is_scalar($rawStatus) ? (string)$rawStatus : ""; // read as update_booking_payment() reads it, so true is not "approved"
+    // Only a booking this visitor's session made through Mit salg (createBooking recorded it there). The session stays
+    // open until the answer, so a second request of the session about the booking waits for this one and finds what it did.
+    // The id is asked about as the request sent it and cast only after that, so a list, a float or text such as '41abc'
+    // is answered 403.
+    if (!rental_booking_noted_in_session(rental_booking_mysale_notes($db), ifset($data, "id", 0))) {
+        http_response_code(403);
+        echo json_encode(["error" => "Unknown booking"]);
+        exit;
     }
-    $order["orderLines"] = $orderLines;
-    echo json_encode($order);
+    $bookingId = (int)$data["id"];
+    $res = db_fetch_array(db_select("SELECT cust_id FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
+    // and only while Mit salg has the booking's customer signed in at this regnskab in the session. A booking that is gone
+    // (its hold expired and was removed) has no customer to ask about: then the customer the session is signed in as.
+    if (!mySaleSignedInAs($_SESSION, session_id(), $res ? $res["cust_id"] : ($_SESSION["mySaleAcId"] ?? 0), $db)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Not signed in"]);
+        exit;
+    }
+    // SST-841: whether the booking is approved, invoiced or deleted is decided by update_booking_payment() on the payment
+    // the server confirms with Vibrant, never on the browser's word alone.
+    $reject = ($status !== "approved");
+    if ($reject) {
+        // An invoiced order is never deleted: the rejection is answered 409 and the hold, the order and its lines stay.
+        // The hold and its order are locked before they are read and stay locked until update_booking_payment() has
+        // deleted them (its delete commits this transaction), so an invoicing of the order at the same time is either
+        // seen here or waits until the order is gone.
+        transaktion('begin');
+    }
+    $res = db_fetch_array(db_select("SELECT order_id FROM rentalperiod WHERE id = $bookingId" . ($reject ? " FOR UPDATE" : ""), __FILE__ . " linje " . __LINE__));
+    $orderId = $res ? (int)$res["order_id"] : 0;
+    if (!$reject && $orderId <= 0) { // no hold, or a hold whose order was not made: nothing to invoice
+        http_response_code(409);
+        echo json_encode(["error" => "The booking has no order"]);
+        exit;
+    }
+    if ($reject && $orderId > 0) {
+        $order = db_fetch_array(db_select("SELECT status, fakturanr FROM ordrer WHERE id = $orderId FOR UPDATE", __FILE__ . " linje " . __LINE__));
+        if ($order && ((int)$order["status"] >= 3 || trim((string)$order["fakturanr"]) !== "")) {
+            transaktion('rollback');
+            http_response_code(409);
+            echo json_encode(["error" => "The booking is invoiced"]);
+            exit;
+        }
+    }
+    $locked = $reject;
+    $answer = update_booking_payment($db, $data, function ($orderId) use (&$locked) {
+        // An approval (a payment Vibrant confirmed after all, or one approved before) is not part of the rejection: its claim
+        // is committed and the lock released first, so the invoice runs as it does without the lock.
+        if ($locked) {
+            transaktion('commit');
+            $locked = false;
+        }
+        return fakturer_ordre($orderId, "email", 0);
+    });
+    $answered = (string)($answer["status"] ?? "");
+    if ($reject) {
+        // Ends the lock's transaction, and one a failed invoice left open: kept when the hold was deleted or approved, else undone.
+        transaktion(in_array($answered, array("deleted", "approved"), true) ? 'commit' : 'rollback');
+    }
+    if ($reject && $answered === "not_found") {
+        $answer = ["status" => "deleted"]; // the hold is gone already (expired and removed): nothing left to delete
+        $answered = "deleted";
+    }
+    if ($answered === "deleted") {
+        if ($orderId > 0) { // the order's lines go with it; only once the order is gone, so a kept order keeps its lines
+            db_modify("DELETE FROM ordrelinjer WHERE ordre_id = $orderId AND NOT EXISTS (SELECT 1 FROM ordrer WHERE id = $orderId)", __FILE__ . " linje " . __LINE__);
+        }
+        rental_booking_unnote($_SESSION, rental_booking_mysale_notes($db), $bookingId); // saved with the session when the request ends
+    } elseif (!$reject && $answered === "not_found") { // removed while Vibrant was asked: not approved, nothing invoiced
+        http_response_code(409);
+        $answer = ["error" => "The booking has no order"];
+    } elseif ($answered === "invoice_failed") {
+        http_response_code(500);
+        $answer = ["error" => "The booking could not be invoiced"];
+    }
+    echo json_encode($answer);
+    exit;
 }
 
 if(isset($_GET["getClosedDates"])){
     $query = db_select("SELECT * FROM rentalclosed", __FILE__ . " linje " . __LINE__);
     $i = 0;
-    if(db_num_rows($query) <= 0){
-        echo json_encode(["msg" => "Der er ingen lukkede dage", "success" => false]);
-        exit();
-    }
+    $closedDays = []; // a list even when no day is closed: remote.js maps over it to build the calendar
     while($res = db_fetch_array($query)){
         $closedDays[$i]["id"] = $res["id"];
         $closedDays[$i]["date"] = $res["day"];
@@ -247,15 +372,19 @@ if(isset($_GET["getClosedDates"])){
     echo json_encode($closedDays);
 }
 
-if(isset($_GET["getUser"])){
-    $id = (int)$_GET["getUser"];
-    $query = db_select("SELECT * FROM adresser WHERE id = $id", __FILE__ . " linje " . __LINE__);
-    $res = db_fetch_array($query);
-    echo json_encode($res);
-}
-
 if(isset($_GET["getAllBookingsByUser"])){
     $id = (int)$_GET["getAllBookingsByUser"];
+    // Only for the customer Mit salg signed in at this regnskab (mySaleSignIn() in mysale.php, once it has accepted the
+    // customer's link, and the password when the customer has one): the same id at another shop is another customer.
+    // The session is only read.
+    if (session_status() === PHP_SESSION_NONE && isset($_COOKIE[session_name()])) {
+        @session_start(['read_and_close' => true]);
+    }
+    if (!mySaleSignedInAs($_SESSION ?? array(), session_id(), $id, $db)) {
+        http_response_code(403);
+        echo json_encode([]); // a list all the same: mybooking.js sends the visitor to mysale.php to sign in
+        exit;
+    }
     // make a join for rentalitem on item_id from rentalperiod to id in rentalitems
     $query = db_select("SELECT rp.id, rp.rt_from, rp.rt_to, ri.item_name FROM rentalperiod rp LEFT JOIN rentalitems ri ON rp.item_id = ri.id WHERE rp.cust_id = $id", __FILE__ . " linje " . __LINE__);
     $bookings = [];
@@ -282,7 +411,7 @@ function CreateOrder($data){
     $query = db_select("SELECT varer.gruppe FROM rentalitems JOIN varer ON varer.id = rentalitems.product_id WHERE rentalitems.id = " . (int)ifset($data, "item_id", 0), __FILE__ . " linje " . __LINE__);
     $gruppe = ifset(db_fetch_array($query), "gruppe", 0);
 
-    $q_vg = db_select("SELECT beskrivelse, kodenr, box4, box7 FROM grupper WHERE fiscal_year = " . (int)$regnaar . " AND art = 'VG' AND kodenr = " . (int)$gruppe, __FILE__ . " linje " . __LINE__);
+    $q_vg = db_select("SELECT beskrivelse, kodenr, box4, box7 FROM grupper WHERE fiscal_year = " . (int)$regnaar . " AND art = 'VG' AND kodenr = '" . (int)$gruppe . "'", __FILE__ . " linje " . __LINE__);
     $r_vg = db_fetch_array($q_vg);
 
     if ($r_vg && is_array($r_vg)) {
@@ -294,7 +423,7 @@ function CreateOrder($data){
 
             if ($momstype) {
                 $momstype = trim($momstype, 'S');
-                $q_moms = db_select("SELECT box2 FROM grupper WHERE fiscal_year = " . (int)$regnaar . " AND kode = 'S' AND kodenr = " . (int)$momstype . " AND art = 'SM'", __FILE__ . " linje " . __LINE__);
+                $q_moms = db_select("SELECT box2 FROM grupper WHERE fiscal_year = " . (int)$regnaar . " AND kode = 'S' AND kodenr = '" . (int)$momstype . "' AND art = 'SM'", __FILE__ . " linje " . __LINE__);
                 $moms_result = db_fetch_array($q_moms);
                 $momssats = $moms_result ? $moms_result["box2"] : 0;
             } else {
@@ -473,6 +602,7 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 	global $webservice; #20260729 SZ was a local shadow, so db_modify() never saw webservice mode as active on write failure and exited hard instead of returning an error (SD-595)
 	$brugernavn = "Booking";
 	$webservice = 1;
+	$saldi_id = (int)$saldi_id; // the order id goes into every query below
 	
 	
 	// the installation's temp/<db>, whatever the caller's working directory; memory when the log cannot be opened
@@ -516,7 +646,7 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 	$svar=levering($saldi_id,'on',NULL,'on');
 	fwrite($log,__line__." Betalingsbet: $betalingsbet\n");
 	if ($betalingsbet!='Forud' && $betalingsbet!='Lb. Md' && $betalingsbet!='Netto') {
-		$betalingsdiff=abs($ordresum+$ordremoms-$betalingsum);
+		$betalingsdiff=abs($ordresum+$ordremoms-(float)$betalingsum); // felt_2 is text, '' on an order that has no payment
 		if ($pos_betaling && $betalingsdiff >= 0.01) {
 			fwrite($log,__line__." Ordresum : $ordresum\n");
 			fwrite($log,__line__." Ordremoms : $ordremoms\n");
@@ -540,7 +670,7 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 */		
 		$svar=bogfor($saldi_id,'on');
 		if ($tidspkt) {	
-			$qtxt="update ordrer set tidspkt='$tidspkt' where id='$saldi_id'";
+			$qtxt="update ordrer set tidspkt='" . db_escape_string((string)$tidspkt) . "' where id='$saldi_id'";
 			fwrite($log,__line__." $qtxt\n");
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);	
 		}
