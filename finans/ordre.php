@@ -1,5 +1,5 @@
 <?php
-// ----------finans/ordre.php---------ver 5.1.1------2026-11-05-------
+// ----------finans/ordre.php---------ver 5.1.1------2026-11-24-------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -40,6 +40,8 @@
 // 20261105 CL/LH Two users adding lines to one order no longer give lines the same posnr (testlab concurrent-posting DEVY-1, same code as debitor/ordre.php).
 //                The form carries the ids of the lines it was drawn with (order_lines_drawn), and its save puts a new line after the lines it did not show and keeps those off the positions it writes (includes/stdFunc/orderLinePositions.php).
 //                The save locks the order row first, so a second save reads the lines the first one wrote.
+// 20261124 CL/LH MB-177 The contact picked in the contact list (GET kontakt) is escaped and written only on the order whose id is a whole number, and needs write permission.
+//                A link whose order id (id, tjek) is not a whole number is refused before any query, and the posted order id is read as an integer.
 
 @session_start();
 $s_id=session_id();
@@ -68,6 +70,16 @@ $reserveret=NULL;$sletslut=0;$sletstart=0;
 <script LANGUAGE="JavaScript" SRC="../javascript/overlib.js"></script>
 <?php
 $modulnr=5;
+// MB-177 A contact picked in the contact list (kontakt with an order id) is written on the order by GET, so it needs write.
+if (!empty($_GET['kontakt'])) {
+	$permission_level = 'write';
+}
+// MB-177 The order id in the link goes into SQL on this page, so a link whose id is not a whole number is refused.
+require_once __DIR__ . '/../includes/stdFunc/orderIdFromLink.php';
+if (!order_ids_from_link_are_whole_numbers($_GET, array('id', 'tjek'))) {
+	print "<meta http-equiv=\"refresh\" content=\"0;URL=../debitor/ordreliste.php\">";
+	exit;
+}
 $title="Kundeordre";
 $css="../css/standard.css";
 	
@@ -141,7 +153,11 @@ if (isset($_GET['vis_lev_addr']) && $id) {
 		
 }
 
-if (($kontakt=if_isset($_GET['kontakt']))&&($id)) db_modify("update ordrer set kontakt='$kontakt' where id=$id",__FILE__ . " linje " . __LINE__);
+// MB-177 kontakt and id come from the link: the name is escaped and only an id that is a whole number is used.
+$kontakt = if_isset($_GET, NULL, 'kontakt');
+if ($kontakt && is_scalar($kontakt) && is_scalar($id) && ctype_digit(trim((string) $id)) && (int) $id) {
+	db_modify("update ordrer set kontakt='" . db_escape_string($kontakt) . "' where id='" . (int) $id . "'", __FILE__ . " linje " . __LINE__);
+}
 
 if (isset($_GET['konto_id']) && is_numeric($_GET['konto_id'])) { # <- 2008.05.11
 	$konto_id=$_GET['konto_id'];
@@ -249,7 +265,7 @@ if (isset($_POST['submit'])) {
 	if (strstr($submit,"Faktur")) $submit="Fakturer";
 	if (strstr($submit,"Del ordre")) $submit="del_ordre";
 #	if ($submit=='Kredit&eacute;r') $sumbit='Fakturer';
-	$id = $_POST['id'];
+	$id = (int) if_isset($_POST, 0, 'id'); // MB-177 the posted order id reaches the contact lookup's query
 	$ordrenr = $_POST['ordrenr'];
 	$kred_ord_id = $_POST['kred_ord_id'];
 	$art = $_POST['art'];

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-08 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -212,6 +212,9 @@
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
 // 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
+// 20261124 CL/LH MB-177 ansatopslag() sends the contact name URL-encoded, so a name with & or ' arrives whole.
+//                It sorts only by its four headings (the link's sort went into ORDER BY as it came) and reads the order id and konto_id as integers.
+// 20261210 CL/LH MB-177 Master merge: orderIdFromLink.php is loaded with the other includes and the sort is read with ??, so ansatopslag() runs on its own (EmployeeLookupSortTest).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -219,6 +222,7 @@ require_once __DIR__ . '/orderFuncIncludes/commissionSettlement.php';
 require_once __DIR__ . '/orderFuncIncludes/cardPayment.php';
 require_once __DIR__ . '/orderFuncIncludes/glsLabel.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
+require_once __DIR__ . '/stdFunc/orderIdFromLink.php';
 
 /**
  * Check whether a delivery date invalidly precedes its order date.
@@ -3992,7 +3996,7 @@ function ansatopslag($sort, $fokus, $id)
 
 	if (!$id)
 		$id = '0';
-	$query = db_select("select konto_id from ordrer where id = $id", __FILE__ . " linje " . __LINE__);
+	$query = db_select("select konto_id from ordrer where id = " . (int) $id, __FILE__ . " linje " . __LINE__);
 	$row = db_fetch_array($query);
 	$konto_id = $row['konto_id'];
 
@@ -4008,15 +4012,13 @@ function ansatopslag($sort, $fokus, $id)
 	print " </tr>\n";
 
 
-	$sort = $_GET['sort'];
-	if (!$sort) {
-		$sort = 'navn';
-	}
+	// MB-177 The sort comes from the link: only one of the four headings is used, navn by default.
+	$sort = contact_lookup_sort_column($_GET['sort'] ?? NULL);
 
 	if (!$id) {
 		exit;
 	}
-	$query = db_select("select * from ansatte where konto_id = $konto_id order by $sort", __FILE__ . " linje " . __LINE__);
+	$query = db_select("select * from ansatte where konto_id = " . (int) $konto_id . " order by $sort", __FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($query)) {
 		if ($linjebg != $bgcolor) {
 			$linjebg = $bgcolor;
@@ -4026,7 +4028,7 @@ function ansatopslag($sort, $fokus, $id)
 			$color = '#000000';
 		}
 		print "<tr bgcolor=\"$linjebg\">";
-		print "<td><a href='ordre.php?fokus=$fokus&id=$id&kontakt=$row[navn]'>$row[navn]</a></td>";
+		print "<td><a href='ordre.php?fokus=$fokus&id=$id&kontakt=" . urlencode($row['navn']) . "'>$row[navn]</a></td>";
 		print "<td> $row[tlf]</td>";
 		print "<td> $row[mobil]</td>";
 		print "<td> $row[email]</td>";

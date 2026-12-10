@@ -1,5 +1,6 @@
 <?php
 // 20261130 CDX/NTR Exercise the employee lookup's default sort without its page header and footer.
+// 20261210 CL/LH MB-177 Load contact_lookup_sort_column(), which ansatopslag() now sorts through.
 
 namespace EmployeeLookupSortFixture;
 
@@ -23,6 +24,7 @@ final class EmployeeLookupSortTest extends TestCase
         $source = file_get_contents(dirname(__DIR__, 4) . '/includes/ordrefunc.php');
         // Execute the actual function, replacing only page and database boundaries.
         self::assertSame(1, preg_match('/^function ansatopslag\(.*?^}/ms', $source, $match));
+        require_once dirname(__DIR__, 4) . '/includes/stdFunc/orderIdFromLink.php';
         eval('namespace ' . __NAMESPACE__ . ';' . $match[0]);
     }
 
