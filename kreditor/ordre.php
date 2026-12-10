@@ -1999,11 +1999,11 @@ function find_vare_id ($varenr) {
  * (leveres = antal), so «Modtag» shows the quantity and the next «Gem» keeps it. A draft (status 0) keeps NULL,
  * because approval fills it in later.
  *
- * @param int|string $status the order status after any «Godkend» promotion in this save
- * @param int|float|string $antal the line quantity from newLineQuantity(), so negative on a credit note
  * It returns SQL text because both insert paths (the typed line and the «Opslag» pick) put it straight into the
  * INSERT's values list. $antal is cast to float, so only a number in quotes or NULL can come out.
  *
+ * @param int|string $status the order status after any «Godkend» promotion in this save
+ * @param int|float|string $antal the line quantity from newLineQuantity(), so negative on a credit note
  * @return string "'<antal>'" or "NULL"
  */
 function newLineReceiveQuantity($status, $antal) {
