@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,7 @@
 //                It casts the order id and escapes the stored tidspkt in its SQL.
 // 20261111 CL/MMR SST-993 createCust no longer fails when an account number is not a number.
 //                 The next free number comes from bookingNextFreeKontonr(), which only reads four-digit numeric kontonr.
+// 20261116 CL/MMR SD-831 A customer created here with the account number of the last kommission item or higher gets the next block of kommission items (includes/commissionItemSeries.php).
 // 20261116 CL/ASR updateBooking acts only on a booking the visitor's own session made: createBooking records it in the session (rental_booking_note_in_session()), and any other id is answered 403 with nothing written.
 //                 A booking made through Mit salg (mysale/api.php) is not one of them: Mit salg keeps its bookings apart (rental_booking_mysale_notes()).
 //                 A rejection never deletes an invoiced order (status 3 or more, or a fakturanr): it is answered 409 and the hold, the order and its lines stay.
@@ -50,9 +51,13 @@
 //                 updateBooking asks about the id as the request sent it and casts it for SQL only after that, so a list, a float, true or text such as '41abc' is answered 403.
 //                 An approval of an invoiced order also ends its hold's expiry (expiry_time NULL), as an approval that invoices does, so rental/rental.php no longer removes the hold of an order staff invoiced while it waited.
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261130 CL/MMR SD-831 Review round 18: the kommission items are made after the Mit salg callback, so a failure there cannot stop the signup, and a signup again with the same email makes them when they are still missing.
+// 20261201 CL/MMR SD-831 Review round 19: a signup again only makes kommission items for saved debitors with that email, never from a creditor's account number.
+// 20261201 CL/MMR SD-831 Review round 20: all saved debitors with the email are taken together in one series run (commissionItemSeriesEnsureForAccounts()), so the result does not depend on their order and one signup makes at most one run.
 // 20261208 CL/LH Merge of master into #1199: updateBooking approves, invoices and deletes through master's update_booking_payment() (SST-841).
 //                Only a booking of this session is asked about (403 otherwise), and an invoiced order is not rejected (409).
 //                A rejection that deletes the order also deletes its lines; an approval of a booking that is gone answers 409, a failed invoice 500.
+// 20261210 CL/MMR SD-831 Review round 26: what the kommission item run prints (a refused write's warning with display_errors on) is kept out of the signup's JSON answer.
 //
 
 
@@ -280,6 +285,14 @@ if(isset($_GET["createCust"])){
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         $response = curl_exec($ch);
         curl_close($ch);
+        // SD-831: makes the kommission items an earlier signup could not make, for the saved debitors with this email
+        // (a creditor's account number never counts), all in one run: nothing when the items exist
+        $accountNos = array();
+        $debitors = db_select("SELECT kontonr FROM adresser WHERE art = 'D' AND email = '" . db_escape_string($data['email']) . "'", __FILE__ . " linje " . __LINE__);
+        while ($debitor = db_fetch_array($debitors)) {
+            $accountNos[] = $debitor["kontonr"];
+        }
+        bookingEnsureCommissionItems($accountNos);
         echo json_encode(["id" => rental_booking_customer_handle($db, $id)]); // not the id: the e-mail is no claim to the customer
         return;
     }
@@ -309,7 +322,36 @@ if(isset($_GET["createCust"])){
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     $response = curl_exec($ch);
     curl_close($ch);
+    // SD-831: after the signup is complete, so a failure here only leaves the items for a later run
+    bookingEnsureCommissionItems($data["cust_nr"]);
     echo json_encode(["id" => rental_booking_customer_handle($db, $id)]);
+}
+
+/**
+ * SD-831: the next block of kommission items when one of these saved debitors' account numbers has reached the
+ * series' last item, in one run (commissionItemSeriesEnsureForAccounts()). A failure never stops the signup: it is
+ * logged, and the next debitor card load or a signup again with the same email makes the items.
+ *
+ * @param array<int|string|null>|int|string $accountNos The debitors' account numbers (adresser.kontonr).
+ * @return void
+ */
+function bookingEnsureCommissionItems($accountNos) {
+    include_once(__DIR__ . "/../includes/commissionItemSeries.php");
+    $accountNos = (array)$accountNos;
+    // A refused item write prints a PHP or database warning when display_errors is on; this API answers JSON only, so
+    // what the run prints is thrown away (the PHP error log and the line below still record the failure)
+    $bufferLevel = ob_get_level();
+    ob_start();
+    try {
+        commissionItemSeriesEnsureForAccounts($accountNos);
+    } finally {
+        while (ob_get_level() > $bufferLevel) {
+            ob_end_clean();
+        }
+    }
+    if (!empty($GLOBALS['commissionItemSeriesFailed'])) {
+        error_log('SD-831 remoteBooking: kommission items for account(s) ' . implode(', ', array_map('intval', $accountNos)) . ' not made now; a later run makes them');
+    }
 }
 
 /**

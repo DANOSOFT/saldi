@@ -102,6 +102,7 @@
 // 20261130 CDX/NTR Route the remaining legacy mysql helpers through MySQLi and preserve scalar field metadata.
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
 // 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
+// 20261201 CL/MMR SD-831 tbl_exists(): on PostgreSQL a missing table returns 0 without reading a field of the empty result (it printed a warning, e.g. into a JSON answer).
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
 require_once __DIR__ . '/sharedFile.php';
 
@@ -903,7 +904,7 @@ if (!function_exists('tbl_exists')) {
 		} else {
 			$qtxt="SELECT tablename FROM pg_tables where tablename='$table'";
 			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			($r['tablename'])?$tbl_exists=1:$tbl_exists=0;
+			($r && $r['tablename'])?$tbl_exists=1:$tbl_exists=0;
 		}
 		return($tbl_exists);
 	}
