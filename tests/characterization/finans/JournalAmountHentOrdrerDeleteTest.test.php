@@ -16,6 +16,7 @@
 //
 // History:
 // 20261210 CL/MMR MB-86 (Codex round 11) created.
+// 20261210 CL/MMR MB-86 (Codex round 12) renderedForm() restores the caller's libxml error mode after the parse, also when it fails.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -87,9 +88,15 @@ final class JournalAmountHentOrdrerDeleteTest extends CharacterizationTestCase
         $form = $end === false ? substr($html, $start) : substr($html, $start, $end - $start);
 
         $doc = new DOMDocument();
-        libxml_use_internal_errors(true);
-        $doc->loadHTML('<?xml encoding="UTF-8"><html><body>' . $form . '</body></html>');
-        libxml_clear_errors();
+        // the legacy page is not valid HTML: its parse warnings are collected and dropped for this parse only, and
+        // the caller's libxml error mode is restored, so later tests still see their own XML warnings
+        $libxmlMode = libxml_use_internal_errors(true);
+        try {
+            $doc->loadHTML('<?xml encoding="UTF-8"><html><body>' . $form . '</body></html>');
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($libxmlMode);
+        }
         $fields = [];
         foreach ($doc->getElementsByTagName('input') as $input) {
             $name = $input->getAttribute('name');
@@ -127,6 +134,7 @@ final class JournalAmountHentOrdrerDeleteTest extends CharacterizationTestCase
             }
         }
         $this->assertArrayHasKey('antal_ny', $fields, 'the journal form has its line count');
+        $this->assertSame($libxmlMode, libxml_use_internal_errors(), 'the libxml error mode is as the caller left it');
         return $fields;
     }
 
