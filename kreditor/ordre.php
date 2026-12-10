@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-20 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -99,10 +99,30 @@
 //                  supplier's price per component for the same reason.
 // 20261030 CL/MJ SST-872 A supplier row whose price is 0 ("0.000" from the database) falls back to the item's cost price, on the typed line and in samlevare().
 // 20261103 CL/ASR QA round 2: opening the page with konto_id and no order id creates an order, so it needs write.
+// 20261105 CL/LH Ny, an item picked on the blank order and the first Gem no longer raise PHP warnings (testlab DEVY-7).
+//                ordreside() gives a new order afd, email, kundeordnr, udskriv_til, projekt and attachId, as an opened order has them.
+//                $bogfor starts as NULL, and an item picked before a supplier no longer reads the order that was not created.
+//                A supplier typed in Kontonr. takes its currency from its creditor group's row ($row['box3'], not $r['box3']).
+//                The save looks up the exchange rate after the supplier, so the header stores the rate of the currency it stores.
+//                A currency without a rate stores 0, as a rate of 0 does, instead of breaking the header update.
+//                An opened order reads $_GET['kontonr'] only when it is there.
+// 20261105 CL/LH Two users adding lines to one purchase order no longer give lines the same posnr (testlab concurrent-posting DEVY-1, same code as debitor/ordre.php).
+//                The form carries the ids of the lines it was drawn with (order_lines_drawn), and its save puts a new line after the lines it did not show and keeps those off the positions it writes (includes/stdFunc/orderLinePositions.php).
+//                A line moved in from another order keeps its id, and counts as one the form did not show.
 // 20261105 CL/MMR SST-951 Saving the order header stores the chosen language (sprog) when that language has forms, and a restordre keeps the order's language.
 //                 ordreside() reads ordrer.sprog, so the language select and the mail texts on the order show it.
 //                 In the edited POST block the three-argument if_isset() lookups are now ifset() with the same keys and defaults, and ordreside() includes its order parts with __DIR__.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261119 CL/MMR SST-1041 On a new order without a supplier, an item picked in the search list gets the item's supplier no. 1, as item number + Enter does.
+//                 A pick from the Lev. varenr. search takes that supplier row, with its number and price. An item with no supplier shows a message on both paths.
+//                 Review (CodeRabbit): the pick sends the supplier row id (vare_lev.id), and a vare_id without an order id needs write permission.
+//                 Codex review round: the write check reads the order id as an integer like the vare_id branch.
+//                 An item pick with an id that is not a whole number (or not a string) is refused before the contact update and the item branch.
+//                 Review (Saul): a picked supplier row with price 0 gives 0 on the line, like the supplier lookup on the other paths.
+// 20261120 CL/SZ MB-139 ordreside() takes $charset as a global, so openOrderData.php can escape the header fields in the install's charset.
+//                Saving the header escapes postnr, bynavn, lev_postnr, lev_bynavn, cvrnr and kundeordnr, so an apostrophe in them no longer breaks update ordrer or insert into ordrer.
+//                postnr and bynavn are escaped where the SQL is built, so the account lookup still gets them unescaped; filling them from the supplier card no longer escapes bynavn early.
+//                Filling the header from the supplier card escapes cvrnr.
 @session_start();
 $s_id=session_id();
 
@@ -132,12 +152,15 @@ $title="Kreditorordre";
 $css="../css/standard.css";
 $modulnr=7;
 // A konto_id without an order id creates a purchase order from a GET link, so it needs write.
-if ((empty($_GET['id']) || $_GET['id'] === 'null') && !empty($_GET['konto_id'])) {
+// SST-1041 So does a vare_id without an order id: the item's supplier is looked up and the order created.
+// The order id is read as an integer, as the vare_id branch below reads it, so the check and the creation agree.
+$requestedOrderId = (isset($_GET['id']) && is_scalar($_GET['id'])) ? (int) $_GET['id'] : 0;
+if (!$requestedOrderId && (!empty($_GET['konto_id']) || !empty($_GET['vare_id']))) {
 	$permission_level = 'write';
 }
 
 $id=$konto_id=$debitor_id=$projekt=0;
-$hurtigfakt=$krediteret=$labelprint=$lev_adr=$momssum=$negativt_lager=$sort=$submit=NULL;
+$bogfor=$hurtigfakt=$krediteret=$labelprint=$lev_adr=$momssum=$negativt_lager=$sort=$submit=NULL;
 $antal[0]=$beskrivelse[0]=$enhed[0]=$lev_varenr[0]=$pris[0]=$rabat[0]=NULL;
 $batch=array();
 $valg=NULL;
@@ -145,6 +168,7 @@ include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php");
 require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
+require_once __DIR__ . '/../includes/stdFunc/orderLinePositions.php';
 // 20260923 SZ SST-755 (CodeRabbit): one random per-render token, reused by both sidehoved()'s
 // exit link and the unload beacon further down (see refresh_lock_token() in unlockRecord.php).
 $sessionLockToken = bin2hex(random_bytes(16));
@@ -199,6 +223,15 @@ $sort = if_isset($_GET, NULL, 'sort');
 $fokus = if_isset($_GET, NULL, 'fokus');
 $submit = if_isset($_GET, NULL, 'funktion');
 $kontakt = if_isset($_GET, NULL, 'kontakt');
+// SST-1041 An item pick (vare_id) with an order id that is not a whole number (or '' / 'null' for a new order) is
+// refused here, before the contact update and the item branch below write anything.
+if (!empty($_GET['vare_id'])) {
+	$rawOrderId = ($id === NULL || is_scalar($id)) ? trim((string) $id) : NULL;
+	if ($rawOrderId === NULL || ($rawOrderId !== '' && $rawOrderId !== 'null' && !ctype_digit($rawOrderId))) {
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=ordreliste.php\">";
+		exit;
+	}
+}
 
 
 if (if_isset($_POST, NULL, 'copy'))        $submit = 'copy';
@@ -314,7 +347,37 @@ if(isset($_GET['vare_id']) && $_GET['vare_id']) { #20210716
 		if (!$pris[0])        $pris[0]        = $row['kostpris'];
 		if (!$rabat)         $rabat           = $row['rabat'];
 	}
-	if ((!$pris[0] || !$lev_varenr[0]) && $vare_id[0] && $konto_id) {
+	if (!$id && !$konto_id) {
+		// SST-1041 An item picked in the search list on a new order without a supplier gets the item's supplier no. 1,
+		// as typing the item number and pressing Enter does. A pick from the Lev. varenr. search sends the supplier row
+		// (vare_lev.id) that was picked; it is used, with its number and price, when it belongs to this item.
+		$pickedLevRowId = (int) ifset($_GET, 'vare_lev_id', 0);
+		$qtxt = "select vare_lev.id, vare_lev.lev_id, vare_lev.lev_varenr, vare_lev.kostpris from vare_lev, adresser";
+		$qtxt.= " where vare_lev.vare_id = '" . (int) $vare_id[0] . "' and adresser.id = vare_lev.lev_id order by vare_lev.posnr";
+		$supplierRows = db_select($qtxt,__FILE__ . " linje " . __LINE__);
+		$firstSupplier = $pickedSupplier = null;
+		while ($supplierRow = db_fetch_array($supplierRows)) {
+			if ($firstSupplier === null) $firstSupplier = $supplierRow;
+			if ($pickedLevRowId && (int) $supplierRow['id'] === $pickedLevRowId) {
+				$pickedSupplier = $supplierRow;
+				break;
+			}
+		}
+		if ($pickedSupplier) {
+			$konto_id = (int) $pickedSupplier['lev_id'];
+			$lev_varenr[0] = trim((string) $pickedSupplier['lev_varenr']);
+			$pris[0] = $pickedSupplier['kostpris']; // as the supplier lookup below does, a price of 0 included
+			$pickedLevRow = true;
+		} elseif ($firstSupplier) {
+			$konto_id = (int) $firstSupplier['lev_id'];
+		} else {
+			transaktion("rollback");
+			noSupplierForItemAlert($varenr[0] ?? '');
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php\">";
+			exit;
+		}
+	}
+	if ((!$pris[0] || !$lev_varenr[0]) && $vare_id[0] && $konto_id && empty($pickedLevRow)) {
 		$qtxt = "select * from vare_lev where vare_id = '$vare_id[0]' and lev_id = '$konto_id'";
 		$query = db_select($qtxt,__FILE__ . " linje " . __LINE__);
 		if ($row = db_fetch_array($query)) {
@@ -331,9 +394,10 @@ if(isset($_GET['vare_id']) && $_GET['vare_id']) { #20210716
 	if (!$rabat) $rabat=0;
 
 	$r=db_fetch_array(db_select("select momssats,valuta,ordredate from ordrer where id='$id'",__FILE__ . " linje " . __LINE__));
-	$momssats=$r['momssats']; #20141107
-	$valuta=$r['valuta'];
-	$ordredate=$r['ordredate'];
+	# false when no order exists: an item picked on a blank order has no supplier, so insertAccount() created none
+	$momssats=$r['momssats'] ?? NULL; #20141107
+	$valuta=$r['valuta'] ?? NULL;
+	$ordredate=$r['ordredate'] ?? NULL;
 	if ($valuta && $valuta!='DKK') {
 		if ($r= db_fetch_array(db_select("select valuta.kurs from valuta, grupper where grupper.art='VK' and grupper.box1='$valuta' and valuta.gruppe=grupper.kodenr::INT and valuta.valdate <= '$ordredate' order by valuta.valdate desc",__FILE__ . " linje " . __LINE__))) {
 			$pris[0]=$pris[0]*100/$r['kurs'];
@@ -445,11 +509,13 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 		$lev_postnr = ifset($_POST, 'lev_postnr');
 		$lev_bynavn = trim(ifset($_POST, 'lev_bynavn'));
 		if ($lev_postnr && !$lev_bynavn) $lev_bynavn = bynavn($lev_postnr);
+		$lev_postnr = db_escape_string($lev_postnr ?? '');
+		$lev_bynavn = db_escape_string($lev_bynavn ?? '');
 		$lev_kontakt = db_escape_string(trim(ifset($_POST, 'lev_kontakt')));
-		$kundeordnr = ifset($_POST, 'kundeordnr');
+		$kundeordnr = db_escape_string(ifset($_POST, 'kundeordnr', ''));
 		$ordredate = usdate(ifset($_POST, 'ordredato'));
 		$levdate = usdate(trim(ifset($_POST, 'levdato')));
-		$cvrnr = trim(ifset($_POST, 'cvrnr'));
+		$cvrnr = db_escape_string(trim(ifset($_POST, 'cvrnr')));
 		$betalingsbet = ifset($_POST, 'betalingsbet');
 		// $betalingsdage = if_isset($_POST, NULL, 'betalingsdage');
 		$betalingsdage = ifset($_POST, 'betalingsdage');
@@ -462,6 +528,7 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 		$sum = ifset($_POST, 'sum');
 		$linjeantal = ifset($_POST, 'linjeantal');
 		$linje_id = ifset($_POST, 'linje_id');
+		$linesDrawn = $_POST['order_lines_drawn'] ?? null; // the ids of the order's lines when the form was drawn
 		$kred_linje_id = ifset($_POST, 'kred_linje_id');
 		$vare_id = ifset($_POST, 'vare_id');
 		$posnr = ifset($_POST, 'posnr');
@@ -507,20 +574,6 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 			$r=db_fetch_array(db_select("select ordrenr from ordrer where id = '$kred_ord_id'",__FILE__ . " linje " . __LINE__));
 				$kred_ord_nr=$r['ordrenr'];
 			}
-		if ($valuta && $valuta!='DKK') {
-			$qtxt = "select kodenr from grupper where art = 'VK' and box1 = '$valuta'";
-			$r= db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			$valutakode = $r['kodenr'];
-			$ordredato = dkdato($ordredate);
-			$qtxt = "select kurs from valuta where valdate <= '$ordredate' and gruppe = '$valutakode' ";
-			$qtxt.= "order by valuta.valdate limit 1";
-			if ($r= db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-				$valutakurs=$r['kurs']*1; #20120814 *1 + naeste linje tilfojet.
-				if (!$valutakurs) print "<BODY onLoad=\"javascript:alert('Der er ikke nogen valutakurs for $valuta den $ordredato')\">";
-			} else {
-				print "<BODY onLoad=\"javascript:alert('Der er ikke nogen valutakurs for $valuta den $ordredato')\">";
-			}
-		} else $valutakurs=100;
 		if ($momssats > 0 && $konto_id) {
 			$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'",__FILE__ . " linje " . __LINE__));
 			$gruppe=$r['gruppe']*1;
@@ -668,12 +721,12 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 				$addr1=db_escape_string($row['addr1']);
 				$addr2=db_escape_string($row['addr2']);
 				$postnr=$row['postnr'];
-				$bynavn=db_escape_string($row['bynavn']);
+				$bynavn=$row['bynavn'];
 				$land=db_escape_string($row['land']);
 			 	$kontakt=db_escape_string($row['kontakt']);
 				$betalingsdage=$row['betalingsdage'];
 				$betalingsbet=$row['betalingsbet'];
-				$cvrnr=$row['cvrnr'];
+				$cvrnr=db_escape_string($row['cvrnr'] ?? '');
 				$amail=db_escape_string($row['email']);
 				$notes=db_escape_string($row['notes']);
 				$gruppe=$row['gruppe'];
@@ -684,8 +737,8 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 				$row = db_fetch_array($query);
 				$omlev=$row['box9'];
 				if (substr($row['box1'],0,1)=='K') {
-	 				$tmp= substr($row['box1'],1,1)*1;
-					$valuta=$r['box3'];
+					$tmp= substr($row['box1'],1,1)*1;
+					$valuta=$row['box3'];
 					$qtxt = "select box2 from grupper where art='KM' and kodenr = '$tmp' and fiscal_year = '$regnaar'";
 					$query = db_select($qtxt,__FILE__ . " linje " . __LINE__);
 					$row = db_fetch_array($query);
@@ -711,22 +764,44 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 			$varenr[0]=strtoupper($varenr[0]);
 			$qtxt = "SELECT variant_type,vare_id FROM variant_varer WHERE upper(variant_stregkode) = '$varenr[0]'";
 			if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-			$vare_id[0]=$r['vare_id'];
-			$variant_type[0]=$r['variant_type'];
-		} else $variant_type[0]='';
-		if ($variant_type[0] && $vare_id[0]) $string="select varer.id as vare_id, vare_lev.lev_id as konto_id, adresser.firmanavn as firmanavn from vare_lev,varer,adresser where varer.id = '$vare_id[0]' and vare_lev.vare_id = '$vare_id[0]' and adresser.id = vare_lev.lev_id order by vare_lev.posnr";
-		else $string="select varer.id as vare_id, vare_lev.lev_id as konto_id, adresser.firmanavn as firmanavn from vare_lev,varer,adresser where (upper(varer.varenr) = '$varenr[0]' or upper(varer.stregkode) = '$varenr[0]') and vare_lev.vare_id = varer.id and adresser.id = vare_lev.lev_id order by vare_lev.posnr";
-
+				$vare_id[0]=$r['vare_id'];
+				$variant_type[0]=$r['variant_type'];
+			} else $variant_type[0]='';
+			if ($variant_type[0] && $vare_id[0]) $string="select varer.id as vare_id, vare_lev.lev_id as konto_id, adresser.firmanavn as firmanavn from vare_lev,varer,adresser where varer.id = '$vare_id[0]' and vare_lev.vare_id = '$vare_id[0]' and adresser.id = vare_lev.lev_id order by vare_lev.posnr";
+			else $string="select varer.id as vare_id, vare_lev.lev_id as konto_id, adresser.firmanavn as firmanavn from vare_lev,varer,adresser where (upper(varer.varenr) = '$varenr[0]' or upper(varer.stregkode) = '$varenr[0]') and vare_lev.vare_id = varer.id and adresser.id = vare_lev.lev_id order by vare_lev.posnr";
 			$r=db_fetch_array(db_select($string,__FILE__ . " linje " . __LINE__));
-			$konto_id=$r['konto_id'];
-			$firmanavn=$r['firmanavn'];
+			$konto_id  = ifset($r, 'konto_id', 0);
+			$firmanavn = ifset($r, 'firmanavn', '');
+			// SST-1041 $varenr[0] is escaped for SQL here, so the message shows the number as it was typed.
+			if (!$konto_id) noSupplierForItemAlert(strtoupper(trim((string) ifset($_POST, 'vare0', ''))));
 			include_once(__DIR__ . '/orderIncludes/insertAccount.php');
 			$id = insertAccount($id, $konto_id, false);
 		}
+		# The rate is looked up after the supplier lookup and insertAccount() above, which can give the order its
+		# creditor group's currency, so the header update below stores the rate of the currency it stores.
+		# This runs inside the save's transaction, where a failing query would abort the save: a currency without
+		# a VK group looks up group 0, and without a rate the order stores 0, as it does for a rate of 0.
+		if ($valuta && $valuta!='DKK') {
+			$qtxt = "select kodenr from grupper where art = 'VK' and box1 = '" . db_escape_string($valuta) . "'";
+			$r= db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			$valutakode = $r ? (int)$r['kodenr'] : 0;
+			$ordredato = dkdato($ordredate);
+			$qtxt = "select kurs from valuta where valdate <= '$ordredate' and gruppe = '$valutakode' ";
+			$qtxt.= "order by valuta.valdate limit 1";
+			if ($r= db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+				$valutakurs=$r['kurs']*1; #20120814 *1 + naeste linje tilfojet.
+				if (!$valutakurs) print "<BODY onLoad=\"javascript:alert('Der er ikke nogen valutakurs for $valuta den $ordredato')\">";
+			} else {
+				$valutakurs=0;
+				print "<BODY onLoad=\"javascript:alert('Der er ikke nogen valutakurs for $valuta den $ordredato')\">";
+			}
+		} else $valutakurs=100;
 		if ( !$id && $konto_id && $firmanavn) {
 			include_once(__DIR__ . '/orderIncludes/insertAccount.php');
 			$id = insertAccount($id, $konto_id, false);
 		}	elseif(($konto_id)&&($firmanavn)) {
+			// Lines this form did not show (added by a colleague, or moved in). The order is locked, so a save that ran meanwhile has committed its lines.
+			$linesAddedSinceForm = order_lines_added_since($id, $linesDrawn, $linje_id);
 			$sum=0;
 			for($x=1; $x<=$linjeantal; $x++) {
 				if (!($antal[$x])) $antal[$x] = 0;
@@ -954,6 +1029,8 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 #					if ((strpos($posnr_ny[$x], '+'))&&($id)) indsaet_linjer($id, $linje_id[$x], $posnr_ny[$x]);
 				}
 			}
+			// A new line put after every line the form showed also goes after the lines added since.
+			$posnr_ny[0] = order_line_new_position($id, $linesAddedSinceForm, $posnr_ny[0]);
 			if ( $posnr_ny[0] > 0 && $submit != 'lookup' ) {
 				if (!$varenr[0] && $lev_varenr[0] && $konto_id) {
 					$qtxt = "select varer.varenr from varer, vare_lev where vare_lev.lev_varenr = '$lev_varenr[0]' and vare_lev.lev_id = '$konto_id' and vare_lev.vare_id = varer.id";
@@ -1080,11 +1157,13 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 					if ($status==2) $status=1;
 				}
 			}
+			// The positions this form wrote may be those of lines it never showed.
+			order_lines_keep_added_apart($id, $linesAddedSinceForm);
 			if($submit != 'lookup' && $submit != 'split'){
 				$query = db_select("select tidspkt from ordrer where id=$id and (hvem='$brugernavn' or hvem='' or hvem is null)",__FILE__ . " linje " . __LINE__);
 				if ($row = db_fetch_array($query)) {
-					$qtxt="update ordrer set firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',";
-					$qtxt.="bynavn='$bynavn',land='$land',kontakt='$kontakt',lev_navn='$lev_navn',";
+					$qtxt="update ordrer set firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='" . db_escape_string($postnr ?? '') . "',";
+					$qtxt.="bynavn='" . db_escape_string($bynavn ?? '') . "',land='$land',kontakt='$kontakt',lev_navn='$lev_navn',";
 					$qtxt.="lev_addr1='$lev_addr1',	lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',";
 					$qtxt.="lev_kontakt='$lev_kontakt',betalingsdage='$betalingsdage',betalingsbet='$betalingsbet',";
 					$qtxt.="cvrnr='$cvrnr',momssats='$momssats',notes='$notes',art='$art',ordredate='$ordredate',";
@@ -1124,7 +1203,7 @@ if(isset($_POST['status'])) $status=$_POST['status'];
 				$qtxt.= "(ordrenr, konto_id, kontonr, firmanavn, addr1, addr2, postnr, bynavn, land, kontakt, ";
 				$qtxt.= "lev_navn,	lev_addr1, lev_addr2, lev_postnr, lev_bynavn, lev_kontakt, betalingsdage, ";
 				$qtxt.= "betalingsbet, cvrnr, notes, art, ordredate, momssats, status, ref, sum, lev_adr, valuta, afd, sprog) values ";
-				$qtxt.= "($ordrenr, $konto_id, '$kontonr', '$firmanavn', '$addr1', '$addr2', '$postnr', '$bynavn', '$land', '$kontakt', ";
+				$qtxt.= "($ordrenr, $konto_id, '$kontonr', '$firmanavn', '$addr1', '$addr2', '" . db_escape_string($postnr ?? '') . "', '" . db_escape_string($bynavn ?? '') . "', '$land', '$kontakt', ";
 				$qtxt.= "'$lev_navn',	'$lev_addr1',	'$lev_addr2',	'$lev_postnr',	'$lev_bynavn', '$lev_kontakt', '$betalingsdage', ";
 				$qtxt.= "'$betalingsbet', '$cvrnr', '$notes', '$art', '$ordredate', '$momssats', 1, '$ref', '$sum', '$lev_adr', '$valuta', '$afd', '$restSprog')";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -1294,7 +1373,7 @@ print "<meta http-equiv=\"refresh\" content=\"0;URL=$ps_fil?id=$id&formular=$for
 function ordreside($id) {
 
 	global $art;
-	global $bogfor,$brugernavn;
+	global $bogfor,$brugernavn,$charset;
 	global $db,$fokus;
 	global $krediteret;
 	global $labelprint;
@@ -1306,6 +1385,11 @@ function ordreside($id) {
 	$addr1 = $addr2 = $betalingsbet = $bynavn = $cvrnr = $firmanavn = $kontakt = $kontonr = $land = '';
 	$lev_navn = $lev_addr1 = $lev_addr2 = $lev_bynavn = $lev_kontakt = $lev_postnr = $levdato = '';
 	$momssats = $omlev = $ordredato = $postnr = $ref = $valuta = $vis_projekt = '';
+	# Also read by orderIncludes/openOrder.php and openOrderData.php; only an opened order (if ($id) below) sets them.
+	$afd = $email = $kundeordnr = '';
+	$udskriv_til = 'PDF';
+	$projekt = array('');
+	$attachId = array();
 	$formularsprog = '';
 	
 	$antal = $posnr = $salgspris = array();
@@ -1317,6 +1401,8 @@ function ordreside($id) {
 	if (!$id) $fokus='kontonr';
 
 	print "<form name='ordre' action='ordre.php' method='post'>";
+	// Read before the lines are drawn, and printed before the fields each line repeats (max_input_vars).
+	if ($id) print "<input type='hidden' name='order_lines_drawn' value='" . order_lines_drawn($id) . "'>";
 	print "<script language=\"javascript\" type=\"text/javascript\" src=\"../javascript/confirmclose.js\"></script>";
 
 	if ($id) {
@@ -1376,7 +1462,7 @@ function ordreside($id) {
 		$lev_adr       = $r['lev_adr'];
 		$ordrenr       = $r['ordrenr'];
 		$kred_ord_id   = $r['kred_ord_id'];
-		$searchedAccountNr = $_GET['kontonr'];
+		$searchedAccountNr = $_GET['kontonr'] ?? NULL;
 		if($searchedAccountNr) $kontonr = $searchedAccountNr;
 		
 		if($r['ordredate']) $ordredato=dkdato($r['ordredate']);
@@ -1889,6 +1975,19 @@ function find_vare_id ($varenr) {
 	}	else return (0);
 }
 ######################################################################################################################################
+/**
+ * Tell the user that a new order without a supplier cannot take this item, because no supplier was found for it.
+ *
+ * @param string $itemNo The item number the user typed or picked.
+ * @return void Prints a script that shows the message.
+ */
+function noSupplierForItemAlert($itemNo) {
+	global $sprog_id;
+	$txt = findtekst('creditor.order.no_supplier_for_item|Der blev ikke fundet en leverandør til varenummer %s. Vælg leverandøren under Kontonr. først.', $sprog_id);
+	$msg = json_encode(sprintf($txt, $itemNo), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
+	print "<script type=\"text/javascript\">alert($msg);</script>";
+}
+######################################################################################################################################
 function samlevare($id,$art,$v_id,$leveres) {
 	global $lager;
 	if ($art=='KO') {
@@ -1964,7 +2063,7 @@ if ($menu=='T') {
 
 <?php if (get_settings_value("ordreAutocomplete", "ordre", "on", $bruger_id) === "on") { ?>
 <link rel="stylesheet" type="text/css" href="../css/ordreAutocomplete.css">
-<script src="../javascript/kreditorOrdreAutocomplete.js"></script>
+<script src="../javascript/kreditorOrdreAutocomplete.js?v=<?php print @filemtime(__DIR__ . '/../javascript/kreditorOrdreAutocomplete.js') ?: time(); ?>"></script>
 <?php } ?>
 
 <style>
