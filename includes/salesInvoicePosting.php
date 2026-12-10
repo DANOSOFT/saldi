@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,7 @@
 // -------------------------------------------------------------------------
 // 20261113 CDX/NTR Extract debtor invoice ledger posting from ordrefunc.php (SD-599).
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
+// 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
@@ -176,13 +177,14 @@ function post_sales_invoice($id, $kilde) {
 			}
 		}
 		if ($art == 'PO') { #20150505
-			// 20260305 To make sure that cash sale is not acconted on account sale account.
-			if ($felt_1 != 'Konto' && $felt_3 != 'Konto') $konto_id	= 0;
-			// -----
+			$orderAccountPart = 0;
 			$qtxt = "select * from pos_betalinger where ordre_id='$ordre_id' order by betalingstype";
 			$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 			$orderPaid = array();
 			while ($r2 = db_fetch_array($q2)) {
+				if (strtolower((string)$r2['betalingstype']) == 'konto') {
+					$orderAccountPart += (float)$r2['amount'];
+				}
 				if (in_array($r2['betalingstype'], $betaling)) {
 					for ($c = 0; $c < count($betaling); $c++) {
 						if ($betaling[$c] == $r2['betalingstype']) {
@@ -203,6 +205,12 @@ function post_sales_invoice($id, $kilde) {
 					$zeroTotalPayments[] = array($b, $paid);
 				}
 			}
+			// 20260305 To make sure that cash sale is not acconted on account sale account.
+			// 20261117 A Konto part keeps the customer also when another tender was paid last (felt_1).
+			if ($felt_1 != 'Konto' && $felt_3 != 'Konto' && !afrund($orderAccountPart, 2)) {
+				$konto_id = 0;
+			}
+			// -----
 			$kasse = (int)$r['felt_5'];
 			if ($betalingsbet == 'Kontant') {
 				$konto_id = 0;
@@ -226,10 +234,10 @@ function post_sales_invoice($id, $kilde) {
 		else
 			$bilag = trim($fakturanr);
 		$udlign = 0;
-		$qtxt = "select pris,vat_price,antal,rabat,momssats,momsfri,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
+		$qtxt = "select pris,vat_price,antal,rabat,momssats,momsfri,omvbet,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
 		$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r2 = db_fetch_array($q2)) {
-			if ($r2['momssats'] && !$r2['momsfri']) {
+			if ($r2['momssats'] && !$r2['momsfri'] && !($r2['omvbet'] && $art != 'PO')) { # 20261119 no VAT on a reverse-charge line of an invoice
 				if (!$r2['vat_account'])
 					$r2['vat_account'] = $vatAccount[0]; # kan fjernes fra ver 3.7.6
 				$lineTotal = afrund($r2['pris'] * $r2['antal'] - $r2['pris'] * $r2['antal'] * $r2['rabat'] / 100, 2);
@@ -327,8 +335,26 @@ function post_sales_invoice($id, $kilde) {
 	if (is_numeric($id))
 		$id *= 1;
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
+	# 20261117 A POS sale paid partly on Konto and partly with another tender: only the Konto part is the
+	# customer's receivable (open post and debtor account, or the DIV box10 account for Kreditkort terms).
+	# The cards and the till get the rest further down.
+	$accountPart = NULL;
+	if ($art == 'PO' && $kontonr && $konto_id && is_integer($id)) {
+		$accountAmount = 0;
+		$otherTender = false;
+		for ($b = 0; $b < count($betaling); $b++) {
+			if (strtolower((string)$betaling[$b]) == 'konto') {
+				$accountAmount += (float)$modtaget[$b];
+			} elseif ($betaling[$b] != '!' && afrund($modtaget[$b], 2)) {
+				$otherTender = true;
+			}
+		}
+		if ($otherTender && afrund($accountAmount, 2)) {
+			$accountPart = afrund($accountAmount, 2);
+		}
+	}
 	if ($kontonr && $konto_id && $openpost && is_integer($id)) { #20161211
-		$tmp = $sum;
+		$tmp = ($accountPart !== NULL) ? $accountPart : $sum;
 		$qtxt = "select id from openpost where konto_id='$konto_id' and konto_nr='$kontonr' and faktnr='$fakturanr' and amount='$tmp' ";
 		$qtxt .= "and beskrivelse='$beskrivelse' and udlignet='$udlign' and transdate='$transdate' and kladde_id='$udlign' and refnr='$id' ";
 		$qtxt .= "and valuta='$valuta' and valutakurs='$valutakurs' and forfaldsdate='$forfaldsdate'";
@@ -411,6 +437,10 @@ function post_sales_invoice($id, $kilde) {
 			$tmparray = explode(chr(9), $r['box2']);
 			$kassekto = $tmparray[$kasse - 1];
 			$kontonr = $kassekto;
+		} elseif ($accountPart !== NULL) { # 20261117 the till takes the cash of a sale paid partly on Konto
+			$tmparray = explode(chr(9), $r['box2']);
+			$kassekto = $tmparray[$kasse - 1];
+			$debtorAccount = $kontonr; # the card loop below overwrites $kontonr
 		} #else
 		$tmparray = explode(chr(9), $r['box3']);
 		#		if (!$afd) $afd=$tmparray[$kasse-1]*1; # udkommenteret 20181128
@@ -516,6 +546,41 @@ function post_sales_invoice($id, $kilde) {
 		}
 		if (!$konto_id) {
 			$kontonr = $kassekto; #20150518 (Ellers fortsætter den med at bogføre på samme kontonr) #20150521
+		} elseif ($accountPart !== NULL) {
+			# 20261117 Sale paid partly on Konto: what is left after the cards and the Konto part is till cash
+			# (net of change), as findBoxSale() expects it in the count. The debtor account below gets the Konto part only.
+			$cashPart = afrund($sum - $accountPart, 3);
+			$sum = $accountPart;
+			$kontonr = $debtorAccount;
+			if ($cashPart) {
+				if (!$kassekto) {
+					return ("Kassekonto mangler for kasse $kasse");
+				}
+				if ($cashPart > 0) {
+					$debet = $cashPart;
+					$kredit = 0;
+				} else {
+					$debet = 0;
+					$kredit = $cashPart * -1;
+				}
+				if ($valutakurs) {
+					$kredit = afrund($kredit * $valutakurs / 100, 3);
+					$debet = afrund($debet * $valutakurs / 100, 3);
+				}
+				$d_kontrol = $d_kontrol + $debet;
+				$k_kontrol = $k_kontrol + $kredit;
+				$debet = afrund($debet, 2);
+				$kredit = afrund($kredit, 2);
+				$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,";
+				$qtxt .= "projekt,ansat,ordre_id,kasse_nr) values ";
+				$qtxt .= "('0','$transdate','$beskrivelse','$kassekto','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime',";
+				$qtxt .= "'$projekt[0]','$ansat','$id','$kasse')";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+				$postedRows++;   // master MB-49: every row this posting writes is counted
+				$tmp = $debet - $kredit;
+				$qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$kassekto' and regnskabsaar='$regnaar'";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			}
 		}
 	}
 	$sum = afrund($sum, 3);
@@ -617,7 +682,8 @@ function post_sales_invoice($id, $kilde) {
 						else
 							$pris[$y] = afrund($pris[$y], 3); #Afrunding tilfoejet 20090126 grundet diff i ordre 98 i saldi_104 -- 20110207 ændret til 2 decimaler ordre_id 1325 saldi_329
 					}
-					($r['momssats'] && !$r['momsfri']) ? $linjemoms[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $linjemoms[$y] = 0; #20191127
+					# 20261119 A reverse-charge (omvbet) line of an invoice is posted without VAT; a POS sale posts as before.
+					($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO')) ? $linjemoms[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $linjemoms[$y] = 0; #20191127
 
 				} else {
 					for ($a = 1; $a <= $y; $a++) {
@@ -632,8 +698,9 @@ function post_sales_invoice($id, $kilde) {
 								$pris[$a] = afrund($pris[$a], 3);
 							else
 								$pris[$a] = afrund($pris[$a], 3); #Afrunding tilfoejet 20090126 grundet diff i ordre 98 i saldi_104 -- 20110207 ændret til 2 decimaler ordre_id 1325 saldi_329
-							if ($r['momssats'] && !$r['momsfri'])
+							if ($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO')) {
 								$linjemoms[$a] += afrund($linjesum / 100 * $r['momssats'], 3);
+							}
 						}
 					}
 				}
@@ -1207,7 +1274,8 @@ function sales_invoice_balance_difference($id, $headerTotal, $valuta, $valutakur
 						($r['procent'] || $r['procent'] != '') ? $net[$y] = $linjesum * $r['procent'] / 100 : $net[$y] = $linjesum;
 						$net[$y] = afrund($net[$y], 3);
 					}
-					($r['momssats'] && !$r['momsfri']) ? $vat[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $vat[$y] = 0;
+					# 20261119 A reverse-charge (omvbet) line carries no VAT, as bogfor_nu() posts it.
+					($r['momssats'] && !$r['momsfri'] && !$r['omvbet']) ? $vat[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $vat[$y] = 0;
 				} else {
 					for ($a = 1; $a <= $y; $a++) {
 						if ($konto[$a] == $r['bogf_konto'] && $vatkonto[$a] == $r['vat_account']) {
@@ -1217,8 +1285,9 @@ function sales_invoice_balance_difference($id, $headerTotal, $valuta, $valutakur
 								$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
 							($r['procent'] || $r['procent'] != '') ? $net[$a] += $linjesum * $r['procent'] / 100 : $net[$a] += $linjesum;
 							$net[$a] = afrund($net[$a], 3);
-							if ($r['momssats'] && !$r['momsfri'])
+							if ($r['momssats'] && !$r['momsfri'] && !$r['omvbet']) {
 								$vat[$a] += afrund($linjesum / 100 * $r['momssats'], 3);
+							}
 						}
 					}
 				}
