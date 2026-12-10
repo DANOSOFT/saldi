@@ -58,8 +58,6 @@ testshop.php
 converter/exitsound_5.sql
 
 # Temp / generated data
-/rental/uploads/*
-!/rental/uploads/.gitkeep
 temp/
 /temp/
 *temp/*
