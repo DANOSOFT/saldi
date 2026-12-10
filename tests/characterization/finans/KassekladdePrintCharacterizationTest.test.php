@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261130 CL/LH Pin what a printed cash journal contains (customer report "Udskrift af kassekladder").
+// 20261208 CL/LH Release merge into live: the page runs through support/run_kassekladde_print_page.php (#1199 has its own run_kassekladde_page.php).
 //
 // CHARACTERIZATION suite for the print output of finans/kassekladde.php, rendered by a child process the way a
 // browser GET renders it:
@@ -60,7 +61,7 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
     {
         // Not runChild(): the page's own JavaScript contains the words "Fatal error", which runChild() reads as a crash.
         $res = CharacterizationEnv::runChild(
-            dirname(__DIR__) . '/support/run_kassekladde_page.php',
+            dirname(__DIR__) . '/support/run_kassekladde_print_page.php',
             [$kladdeId, CharacterizationEnv::sessionId(), $query]
         );
         $this->assertNotSame(255, $res['exit'], "the page crashed.\nstderr: {$res['stderr']}");
@@ -254,7 +255,7 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
         }
 
         // tjek is the lock-taking parameter of the journal's own URL; the print view must ignore it too
-        $html = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId(), "udskriv=1&tjek=$kladdeId"])['stdout'];
+        $html = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_print_page.php', [$kladdeId, CharacterizationEnv::sessionId(), "udskriv=1&tjek=$kladdeId"])['stdout'];
         $this->assertStringContainsString('kassekladde-print-header', $html, 'the print view rendered');
         $this->assertStringNotContainsString('unlockKassekladdeBeacon', $html, 'closing the print tab must not release the lock');
         $row = self::one('SELECT hvem, tidspkt' . ($column !== null ? ', lock_token' : '') . ' FROM kladdeliste WHERE id = $1', [$kladdeId]);
@@ -264,7 +265,7 @@ final class KassekladdePrintCharacterizationTest extends CharacterizationTestCas
             $this->assertSame('tab-one', $row['lock_token'], 'the print view does not take over the lock token');
         }
 
-        $screen = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_page.php', [$kladdeId, CharacterizationEnv::sessionId()])['stdout'];
+        $screen = CharacterizationEnv::runChild(dirname(__DIR__) . '/support/run_kassekladde_print_page.php', [$kladdeId, CharacterizationEnv::sessionId()])['stdout'];
         $this->assertStringContainsString('unlockKassekladdeBeacon', $screen, 'the journal tab itself still releases its lock');
     }
 

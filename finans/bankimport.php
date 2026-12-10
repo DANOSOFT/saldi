@@ -45,6 +45,7 @@
 // 20251106 PHR Corrected date error
 // 20260311 PHR Corrected decimal error
 // 20260320 PHR	Removed 'This didn't work'
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261006 CL/LH SST-838: Decode each bank file line byte by byte (valid UTF-8 kept, other bytes read as Windows-1252)
 //                instead of guessing one charset for the whole file, which turned æøå into '?'.
 // 20261106 CL/MMR SST-962 The column choices are remembered for every column and per number of columns, not only for the first 8 columns.
@@ -59,7 +60,6 @@
 //                The refusal names the lines by date, text and amount and shows the preview again.
 //                The preview marks the lines red and lists them, using that same first reading of the prepared file (flyt_data() with $scanOnly).
 //                The posting account must be digits or a shortcut; it is looked up in the active fiscal year only, and that account's number is the one imported.
-
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -69,6 +69,7 @@ $bankName = NULL;
 
 $title="Bankimport";
 include("../includes/connect.php");
+$permission_key = 'finans.kassekladde';
 include("../includes/online.php");
 include("../includes/settings.php");
 include("../includes/std_func.php");

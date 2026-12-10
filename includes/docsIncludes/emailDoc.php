@@ -1,5 +1,5 @@
 <?php
-// --- includes/docsIncludes/emailDoc.php -----patch 4.0.8 ----2023-08-01------
+// --- includes/docsIncludes/emailDoc.php -----ver 5.1.1 ----2026-11-30------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -16,11 +16,15 @@
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2003-2023 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 //20230727 LOE file created from bilag.php //refer to uploadDoc.php
 //20230911 LOE Delete code modified
-
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3)
+// 20261018 SS Review 2 (PR #803): the documents' own module decides access (source), not 'any'; uploading needs write.
+// 20261104 CL/ASR A document folder that cannot be made shows the error box (includes/errorReport.php) instead of the text with the phone number; it comes again on the page the refresh leads to.
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 upload_bilag(), own FTP: the file is sent and checked with ncftpRun() (no shell); files are moved in PHP.
 @session_start();
 $s_id=session_id();
 $css="../../css/standard.css";
@@ -29,6 +33,9 @@ $title="emailDoc";
 
 
 include("../includes/connect.php");
+// The key follows the source the page acts on: the posted one only together with a posted sourceId (as below).
+$docSource = (!empty($_POST['sourceId']) && isset($_POST['source'])) ? (string) $_POST['source'] : (isset($_GET['source']) ? (string) $_GET['source'] : '');
+$permission_key = ($docSource === 'kassekladde') ? 'finans.kassekladde' : (($docSource === 'debitorOrdrer') ? 'debitor.ordre' : (($docSource === 'creditorOrder') ? 'kreditor.ordre' : 'debitor.konti|kreditor.konti'));
 include("../includes/online.php");
 include("../includes/std_func.php");
 
@@ -471,7 +478,7 @@ $relativeP1 = "../../".$docFolder;
 			if(!file_exists($path1)){
 				mkdir ($path1 ,0777);
 				if (!file_exists($path1)) {
-					print tekstboks("Det er sket en fejl, bilag ikke gemt\nRing venligst på 46902208 så problemet kan blive løst");
+					if (!function_exists('saldi_error_box') || saldi_error_box(__FILE__ . " linje " . __LINE__, "bilag ikke gemt: mappen $path1 kunne ikke oprettes", '', false, 'app') === 'nosession') print tekstboks("Det er sket en fejl, bilag ikke gemt\nRing venligst på 46902208 så problemet kan blive løst"); #20261104 the error box
 					print "<meta http-equiv=\"refresh\" content=\"0;URL=$tmp\">\n";
 					exit;
 			   }
@@ -641,28 +648,18 @@ $relativeP1 = "../../".$docFolder;
 					$undermappe="debitor_$kladde_id";
 					$bilagfilnavn="doc_".$bilag_id;
 				}
-				$fp=fopen("../temp/$db/ftpscript1.$bruger_id","w");
-				if ($fp) {
-					fwrite ($fp, "mkdir $mappe\ncd $mappe\nmkdir $undermappe\ncd $undermappe\nput $bilagfilnavn\nbye\n");
+				require_once(__DIR__ . '/../ncftpFunc.php');
+				// Uploaded and checked by downloading it again (ncftpPutVerified()); the uploaded file is only removed
+				// after that, otherwise it stays under its own name for a new try.
+				$verified = ncftpPutVerified($box1, $box2, $box3, array("mkdir $mappe", "cd $mappe", "mkdir $undermappe", "cd $undermappe"), array("cd $mappe", "cd $undermappe"), "../temp/$db", $filnavn, $bilagfilnavn, "ftplog");
+				if ($verified && $filnavn !== $bilagfilnavn) {
+					unlink("../temp/$db/$filnavn");
 				}
-				fclose($fp);
-				$fp=fopen("../temp/$db/ftplog","w");
-				fwrite ($fp, "cd ../temp/$db\n\rmv \"$filnavn\" \"$bilagfilnavn\"\n\r$exec_path/ncftp ftp://$box2:$box3@$box1\n\rrm $bilagfilnavn\n\r");
-				fclose($fp);
-				$kommando="cd ../temp/$db\nmv \"$filnavn\" \"$bilagfilnavn\"\n$exec_path/ncftp ftp://".$box2.":'".$box3."'@".$box1." < ftpscript1.$bruger_id >> ftplog\nrm $bilagfilnavn\n";#rm ftpscript.$bruger_id";
-				system ($kommando);
-				$fp=fopen("../temp/$db/ftpscript2.$bruger_id","w");
-				if ($fp) {
-					fwrite ($fp, "cd $mappe\ncd $undermappe\nget $bilagfilnavn\nbye\n");
-				}
-				fclose($fp);
-				$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":'".$box3."'@".$box1." < ftpscript2.$bruger_id >> ftplog\n";
-				system ($kommando);
 				$langt_filnavn="../temp/$db/".$bilagfilnavn;
-				if (file_exists($langt_filnavn)) {
+				if ($verified) {
 					db_modify("update $source set dokument='".db_escape_string($filnavn)."' where id='$bilag_id'",__FILE__ . " linje " . __LINE__);
 				}
-				if (file_exists($langt_filnavn)) { #20141105
+				if ($verified) { #20141105
 					print "<BODY onLoad=\"javascript:alert('$filnavn er indl&aelig;st')\">\n";
 				} else {
 					alert("Indlæsning af $filnavn fejlet");

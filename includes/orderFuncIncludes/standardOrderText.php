@@ -4,7 +4,8 @@
 // 20261118 CDX/NTR Bind saved text and preserve comparisons and LATIN9 glyphs in the lookup.
 // 20261118 CDX/NTR Reject lossy text saves and preserve incomplete markup as lookup text.
 // 20261118 CDX/NTR Report missing templates separately and accept unchanged MySQL saves.
-// 20261126 CDX/NTR Live port: carry the page's POST/CSRF check here, as live has no includes/permissions.php yet.
+// 20261126 CDX/NTR Live port: carried the page's POST/CSRF check here, as live had no includes/permissions.php yet.
+// 20261208 CL/LH Release merge into live: master's version; orderTextRequirePostCsrf() is gone (perm_require_post_csrf()).
 
 /**
  * Escape database text for the UTF-8 order-text editor.
@@ -98,22 +99,4 @@ REGEX;
         }
     }
     return $dbEncoding === 'UTF8' ? $html : mb_encode_numericentity($html, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8');
-}
-
-/**
- * Accept only a POST carrying the session's CSRF token (field csrf_token or header X-CSRF-Token); otherwise answer 403.
- * Same check as perm_require_post_csrf(false) on master, without its audit log (live has no audit_log yet).
- */
-function orderTextRequirePostCsrf(): void
-{
-    $isPost = (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST');
-    $sent = isset($_SERVER['HTTP_X_CSRF_TOKEN']) ? (string) $_SERVER['HTTP_X_CSRF_TOKEN'] : (isset($_POST['csrf_token']) ? (string) $_POST['csrf_token'] : '');
-    if ($isPost && $sent !== '' && isset($_SESSION['csrf_token']) && hash_equals((string) $_SESSION['csrf_token'], $sent)) {
-        return;
-    }
-    if (!headers_sent()) {
-        http_response_code(403);
-    }
-    print '<p>403</p>';
-    exit;
 }

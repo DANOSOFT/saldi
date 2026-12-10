@@ -54,15 +54,18 @@
 //                The header named the wrong file (kassekladde.php); corrected.
 // 20261012 CL/SZ SD-730 Each match carries its pool row's version (poolMetadataVersion()): since SST-777 docPool.php refuses an
 //                   attach without it, so "Match valgte" attached nothing.
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261130 CL/LH The version sent with a match is made from the pool row as the query scored it, not read again afterwards.
 //                A document the server reads in between (poolAutoScan.php) then makes the attach ask for a reload instead of attaching on values the user did not see.
 //
     // Start buffering
+    // 20261113 CDX/NTR Align the file header with the release version and history conventions.
     ob_start();
 
     @session_start();
     $s_id=session_id();
     include("../../includes/connect.php");
+    $permission_key = 'finans.kassekladde';
     include("../../includes/online.php");
     require_once __DIR__ . "/../../includes/docsIncludes/poolArchive.php";
     require_once __DIR__ . "/../../includes/docsIncludes/poolMetadata.php";

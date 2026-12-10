@@ -2,6 +2,7 @@
 // 20260914 CDX/LH Exercise document corrections against PostgreSQL temporary tables.
 // Run with SALDI_TEST_PG_DSN (or libpq PG* environment variables plus SALDI_TEST_PG=1).
 // 20261027 CL/LH Account 0 is not set; a stored suggestion the journal can't use is left out on attach instead of 422.
+// 20261110 CL/SZ SST-949 An unusable stored account no longer refuses a manual save; a typed one still does.
 // 20261124 CL/LH The row editor's exact save for bilag 784 (ssl3 /master): the stored app account 9310 is not in the kontoplan.
 if (!getenv('SALDI_TEST_PG_DSN') && !getenv('SALDI_TEST_PG')) {
 	fwrite(STDOUT, "SKIP: configure a PostgreSQL test connection\n");
@@ -78,6 +79,25 @@ foreach (['0','9999','3000','4000','5000','unknown'] as $account) {
 }
 poolMetadataSave('invoice.pdf', ['account'=>'0'], true, poolMetadataVersion(metadataRow()), 9);
 check(metadataRow()['account']==='', 'Account 0 is saved as not set');
+// An app's account suggestion that isn't in kontoplan doesn't stop a correction of the other fields
+db_modify("UPDATE pool_files SET account='9999', manually_edited=false WHERE filename='invoice.pdf'");
+poolMetadataSave('invoice.pdf', ['file_date'=>'22.10.2026'], true, poolMetadataVersion(metadataRow()), 9);
+$row = metadataRow();
+check($row['file_date']==='2026-10-22' && $row['account']==='9999' && poolMetadataIsManual($row), 'Unusable stored account kept when the account is left out');
+poolMetadataSave('invoice.pdf', ['account'=>' 9999 ','amount'=>'60,80','subject'=>'Netto','invoice_number'=>'A-17'], true, poolMetadataVersion(metadataRow()), 9);
+$row = metadataRow();
+check($row['account']==='9999' && $row['norm_amount']==='60.8' && $row['subject']==='Netto' && $row['invoice_number']==='A-17', 'Unusable stored account sent back unchanged is kept');
+foreach (['8888','3000','unknown'] as $account) {
+	rejected(fn()=>poolMetadataSave('invoice.pdf', ['account'=>$account,'file_date'=>'23.10.2026'], true, poolMetadataVersion(metadataRow()), 9), 422, "Typed account $account over an unusable stored one");
+}
+try {
+	poolMetadataSave('invoice.pdf', ['account'=>'8888'], true, poolMetadataVersion(metadataRow()), 9);
+	check(false, 'A typed account is refused as the account');
+} catch (InvalidArgumentException $error) {
+	check($error->getMessage()==='Invalid account', 'A typed account is refused as the account');
+}
+poolMetadataSave('invoice.pdf', ['account'=>'1000'], true, poolMetadataVersion(metadataRow()), 9);
+check(metadataRow()['account']==='1000', 'A usable typed account replaces the unusable one');
 db_modify("INSERT INTO pool_files (filename,subject,account,amount,file_date,invoice_number,description,currency) VALUES ('voucher-1795.pdf','jem & fix','9310','212.6','2021-11-26','762-421','','DKK')");
 $voucher = fn() => db_fetch_array(db_select("SELECT * FROM pool_files WHERE filename='voucher-1795.pdf'"));
 poolMetadataSave('voucher-1795.pdf', ['subject'=>'jem & fix','account'=>'9310','amount'=>'212.60','file_date'=>'2026-11-21','invoice_number'=>'762-421','description'=>'Første stop'], true, poolMetadataVersion($voucher()), 9);

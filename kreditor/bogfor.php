@@ -1,12 +1,10 @@
 <?php
-@session_start();
-$s_id=session_id();
 //                ___   _   _   ___  _     ___  _ _
 //               / __| / \ | | |   \| |   |   \| / /
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/bogfor.php --- lap 5.0.0 --- 2026-03-22 ---
+// --- kreditor/bogfor.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,7 +21,7 @@ $s_id=session_id();
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2003-2026 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // -------------------------------------------------------------------------
 //
 // 2013.11.08 Fejl v. fifo og varetilgang på varekøb.Søg #20131108
@@ -44,10 +42,22 @@ $s_id=session_id();
 // 20260304 PHR Costprice is from now only updated on positive qty og price.
 // 20260604 CL/PHR reads baseCountry from settings, passes to cvrnr_land/cvrnr_omr
 // 20260908 CDX/LH Lock creditor orders before posting and update split purchase batches once (SST-765).
+// 20260916 Sawaneh Declared $permission_key (roles & permissions, phase 3)
+// 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261113 CDX/NTR Delegate supplier ledger posting to its dedicated module (SD-599).
+// 20261119 CDX/NTR Merge master while retaining supplier posting initialization and permission checks.
+// 20261204 CL/MMR SST-1087 Sets are recalculated from their parts once per item after all lines are posted, also for parts without delvare.
 
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
+@session_start();
+$s_id=session_id();
+require_once __DIR__ . '/../includes/purchaseInvoicePosting.php';
+
+include(__DIR__ . '/../includes/connect.php');
+$permission_key = 'kreditor.ordre';
+$permission_level = 'write';
+include(__DIR__ . '/../includes/online.php');
+include(__DIR__ . '/../includes/std_func.php');
 
 echo "<br>";
 
@@ -168,6 +178,10 @@ if (!$row['levdate']){
 			}
 		}
 		$linjeantal=$x;
+		$setsUpdated = array();
+		// Lock the items on the invoice and every set above them in one id order before anything is written
+		include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+		if ($linjeantal) lockSetsAbove($vare_id, true);
 		for ($x=1; $x<=$linjeantal; $x++) {
 			$totQtyPos[$x]=0;
 			$totPricePos[$x]=0;
@@ -258,14 +272,8 @@ if (!$row['levdate']){
 							if ($ny_kostpris!=$gl_kostpris[$x] && $art=="KO") {
 								include_once("../lager/productsIncludes/updateProductPrice.php");
 								updateProductPrice($vare_id[$x],$ny_kostpris,$levdate);
-								if ($delvare[$x] == 'on') {
-									$costDiff = $ny_kostpris - $gl_kostpris[$x];
-									$query = db_select("select retail_price from varer where id='$vare_id[$x]'", __FILE__ . " linje " . __LINE__);
-									$row = db_fetch_array($query);
-									$retailDiff = $row['retail_price'] - $gl_retail_price[$x];
-									include_once('../lager/productCardIncludes/updateParentPrice.php');
-									updateParentPrice($vare_id[$x], $costDiff, $retailDiff);
-								}
+								// Sets are updated once per item after all lines are posted (see below)
+								if (!isset($setsUpdated[$vare_id[$x]])) $setsUpdated[$vare_id[$x]] = (float) $gl_retail_price[$x];
 							}
 						}	
 						$qtxt = "update vare_lev set kostpris='$avPricePos[$x]' where vare_id='$vare_id[$x]' and lev_id='$konto_id'";
@@ -285,6 +293,18 @@ if (!$row['levdate']){
 					} # endif & else ($antal[$x]>0)
 				}
 			}
+		}
+		// Sets follow the parts' final cost price, once per item, also when the item is on several lines
+		if ($setsUpdated) {
+			include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+			// Read every item's own retail change first, so a set on the invoice does not pass on a change it inherited from a part
+			lockSetsAbove(array_keys($setsUpdated)); // all sets of all items, in one fixed order
+			$retailDiffs = array();
+			foreach ($setsUpdated as $itemId => $oldRetail) {
+				$row = db_fetch_array(db_select("select retail_price from varer where id='" . (int) $itemId . "'", __FILE__ . " linje " . __LINE__));
+				$retailDiffs[$itemId] = (float) $row['retail_price'] - $oldRetail;
+			}
+			foreach ($retailDiffs as $itemId => $retailDiff) updateParentPrice($itemId, 0, $retailDiff);
 		}
 		$modtagelse=1;
 		$query = db_select("select modtagelse from ordrer order by modtagelse",__FILE__ . " linje " . __LINE__);
@@ -308,256 +328,9 @@ if (!$row['levdate']){
 }
 print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 
+/** @see post_purchase_invoice() */
 function bogfor($id) {
-	
-	global $difkto;
-	global $regnaar;
-	global $sprog_id;
-	global $valuta, $valutakurs;
-	
-	$afd=$ansat=$d_kontrol=$k_kontrol=$linjesum=$fakturasum=$momssum=$smoms=0;
-	
-	$logdate=date("Y-m-d");
-	$logtime=date("H:i");
-	$q = db_select("select box1, box2, box4, box5 from grupper where art='RB'",__FILE__ . " linje " . __LINE__);
-	if ($r = db_fetch_array($q)) {
-		if (trim($r['box4'])=="on") $modtbill=1; 
-		else $modtbill=0;
-		if (trim($r['box5'])=="on") {
-			$no_faktbill=1;
-			$faktbill=0;
-		}	 
-		else $no_faktbill=0;
-	}
-	
-	$x=0;
-	$q = db_select("select * from ordrer where id='$id'",__FILE__ . " linje " . __LINE__);
-	if ($r = db_fetch_array($q)) {
-		$art=$r['art'];
-		$konto_id=$r['konto_id'];
-		$lev_kontonr=str_replace(" ","",$r['kontonr']);
-		$firmanavn=addslashes(trim($r['firmanavn']));
-		$modtagelse=$r['modtagelse'];
-		$transdate=($r['fakturadate']);
-		$fakturanr=addslashes($r['fakturanr']);
-		$ordrenr=$r['ordrenr'];
-		$projekt[0]=$r['projekt'];
-		$valuta=$r['valuta'];
-		$valutakurs=$r['valutakurs']*1;
-		$moms = $r['moms']*1;
-		$momssats=$r['momssats']*1;
-		$sum=$r['sum'];
-		$omlev=$r['omvbet'];
-		$ordreantal=$x;
-		$qtxt = "select id,afd from ansatte where navn = '$r[ref]'";
-		if ($r= db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-			$afd=$r['afd'];
-			$ansat=$r['id'];
-		}
-		if (!$afd) $afd=0; #sikkerhed for at 'afd' har en vaerdi 
-		if (!$ansat) $$ansat=0;
-		if ($no_faktbill==1) $bilag='0';
-		else $bilag=trim($fakturanr);
-		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'",__FILE__ . " linje " . __LINE__));
-		$qtxt = "select box1,box2 from grupper where art = 'KG' and kodenr='$r[gruppe]' and fiscal_year = '$regnaar'";
-		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		$kontonr=$r['box2'];
-		$box1=substr(trim($r['box1']),0,1);
-		if ($box1 && ($box1!='E' || $box1!='Y')) $sum=$sum+$moms;	#moms tillaegges summen der ikke er eu moms.
-########### OPENPOST	-> 	
-		if (substr($art,1,1)=='K') $beskrivelse ="Lev. kn.nr: ".$fakturanr.", modt. nr ".$modtagelse;
-		else $beskrivelse ="Lev. fakt.nr:".$fakturanr.", modt.nr: ".$modtagelse;
-		db_modify("insert into openpost (konto_id, konto_nr, faktnr, amount, beskrivelse, udlignet, transdate, kladde_id, refnr, valuta, valutakurs,projekt) values ('$konto_id', '$lev_kontonr', '$fakturanr', $sum*-1, '$beskrivelse', '0', '$transdate', '0', '$id', '$valuta', '$valutakurs','$projekt[0]')",__FILE__ . " linje " . __LINE__);
-		$r = db_fetch_array(db_select("select max(id) as id from openpost where konto_id = '$konto_id' and faktnr = '$fakturanr' and refnr='$id'",__FILE__ . " linje " . __LINE__));
-		$openpost_id=$r['id'];
-########### <- OPENPOST	
-		$tekst=findtekst(157,$sprog_id);
-		if ($kontonr) {
-			$r = db_fetch_array(db_select("select id from kontoplan where kontonr='$kontonr' and regnskabsaar = '$regnaar' and lukket!='on'",__FILE__ . " linje " . __LINE__));
-			if (!$r['id']) {
-				print "<BODY onLoad=\"javascript:alert('$tekst')\">";
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
-				transaktion("rollback");
-				exit;
-			}
-		} else {
-			print "<BODY onLoad=\"javascript:alert('$tekst')\">";
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
-			transaktion("rollback");
-			exit;
-		}
-		if ($sum>0) {$kredit=$sum; $debet='0';}
-		else {$kredit='0'; $debet=$sum*-1;}
-		if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKK.		
-		$debet=afrund($debet,2);
-		$kredit=afrund($kredit,2);
-		$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-		$fakturasum+=$debet-$kredit;	
-		if ($modtbill) $bilag=$modtagelse*1;
-		else $bilag='0';
-		if ($sum) {
-			db_modify("insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id) values ('$bilag','$transdate','$beskrivelse','$kontonr','$fakturanr','$debet','$kredit','0',$afd,'$logdate','$logtime','$projekt[0]','$ansat','$id')",__FILE__ . " linje " . __LINE__);
-		}
-		if ($valutakurs) $maxdif=2; #Der tillades 2 oeres afrundingsdiff 
-		$p=0;
-		$projektliste='';
-		$q = db_select("select distinct(projekt) from ordrelinjer where ordre_id=$id and vare_id >	'0'",__FILE__ . " linje " . __LINE__);
-		while ($r = db_fetch_array($q)) {
-			$p++;
-			$projekt[$p]=$r['projekt'];
-			($projektliste)?$projektliste.="<br>".$projekt[$p]:$projektliste=$projekt[$p];
-		}
-		$projektantal=$p;
-		if ($projektantal) db_modify("update openpost set projekt='$projektliste' where id='$openpost_id'",__FILE__ . " linje " . __LINE__);
-		
-		for ($t=1;$t<=2;$t++)	{	
-			for ($p=1;$p<=$projektantal;$p++) {	
-				$y=0;
-				$bogf_konto = array();
-				if ($t==1) {
-					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr>=0 and projekt='$projekt[$p]'",__FILE__ . " linje " . __LINE__);
-				} else {
-					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr<0 and projekt='$projekt[$p]'",__FILE__ . " linje " . __LINE__);
-				}
-				while ($r = db_fetch_array($q)) {
-					if ($valutakurs) $maxdif=$maxdif+2; #Og yderligere 2 pr ordrelinje.
-					if (!in_array($r['bogf_konto'],$bogf_konto)) {
-						$y++;
-						$bogf_konto[$y]=$r['bogf_konto'];
-						$pos[$y]=$r['posnr'];						
-						$pris[$y]=afrund($r['pris']*$r['antal']-$r['pris']*$r['antal']*$r['rabat']/100,2); #20110124 afrund dec aendret fra 3 til 2 saldi_205 ordre_id 997
-					}
-					else {
-						for ($a=1; $a<=$y; $a++) {
-							if ($bogf_konto[$a]==$r['bogf_konto']) {
-								$tmp= afrund($r['pris']*$r['antal']-$r['pris']*$r['antal']*$r['rabat']/100,2);  #20110124 afrund dec aendret fra 3 til 2 saldi_205 ordre_id 997
-								$pris[$a]+=$tmp;
-						}
-						}		 
-					}
-				}
-				if ($projekt[0] && !$projekt[$p]) $projekt[$p]=$projekt[0];
-				$ordrelinjer=$y;
-				for ($y=1;$y<=$ordrelinjer;$y++) {
-					if ($bogf_konto[$y]) {
-						if ($pris[$y]>0) {$debet=$pris[$y];$kredit=0;}
-						else {$debet=0; $kredit=$pris[$y]*-1;}	
-						$tmp1=$kredit*$valutakurs/100;$tmp2=$debet*$valutakurs/100;					
-						if ($t==1 && $valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKK.		
-						$debet=afrund($debet,2);
-						$kredit=afrund($kredit,2);
-						$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-						$linjesum+=$debet-$kredit;
-						$qtxt = "insert into transaktioner "; 
-						$qtxt.= "(bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,";
-						$qtxt.= "afd,logdate,logtime,projekt,ansat,ordre_id) values ";
-						$qtxt.= "('$bilag','$transdate','$beskrivelse','$bogf_konto[$y]','$fakturanr','$debet','$kredit','0',";
-						$qtxt.= "'$afd','$logdate','$logtime','$projekt[$p]','$ansat','$id')";
-						if ($pris[$y]) db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-					}
-				}
-			}
-		}
-		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'",__FILE__ . " linje " . __LINE__));
-		$qtxt = "select box1,box6 from grupper where art='KG' and kodenr='$r[gruppe]' and fiscal_year = '$regnaar'";
-		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		$box1=(int)substr(trim($r['box1']),1,1);
-		$smomsnr=substr(trim($r['box6']),1,1);
-		if (!$box1)$moms=0;
-
-#################### EU varekoeb moms ################
-		if (substr(trim($r['box1']),0,1)=='E') {
-		$qtxt = "select box1,box2,box3 from grupper where art='EM' and kodenr='$box1' and fiscal_year = '$regnaar'";
-		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			$kmomskto=trim($r['box3']); # Ser lidt forvirrende ud,men den er go nok - fordi koebsmomsen ligger i box 3 v. udenlandsmoms.
-			$emomskto=$r['box1'];
-			$moms=$sum/100*$r['box2']; #moms af varekoeb i udland beregnes
-			if ($moms > 0) {$kredit=$moms; $debet='0';}
-			else {$kredit='0'; $debet=$moms*-1;} 
-			if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKK.		
-			$momssum+=$debet-$kredit;
-			$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-			if ($moms) {
-				db_modify("insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id) values ('$bilag','$transdate','$beskrivelse','$emomskto','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime','$projekt[$p]','$ansat','$id')",__FILE__ . " linje " . __LINE__);
-			}
-
-#################### EU ydelseskoeb moms ################
-		} elseif (substr(trim($r['box1']),0,1)=='Y') {
-			$qtxt = "select box1,box2,box3 from grupper where art='YM' and kodenr='$box1' and fiscal_year = '$regnaar'";
-			$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			$kmomskto=trim($r['box3']); # Ser lidt forvirrende ud,men den er go nok - fordi koebsmomsen ligger i box 3 v. udenlandsmoms.
-			$emomskto=$r['box1'];
-			$moms=$sum/100*$r['box2']; #moms af varekoeb i udland beregnes
-			if ($moms > 0) {$kredit=$moms; $debet='0';}
-			else {$kredit='0'; $debet=$moms*-1;} 
-			if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKK.		
-			$momssum+=$debet-$kredit;
-			$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-			if ($moms) {
-				db_modify("insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id) values ('$bilag','$transdate','$beskrivelse','$emomskto','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime','$projekt[$p]','$ansat','$id')",__FILE__ . " linje " . __LINE__);
-			}
-####################
-		} else {
-			if ($omlev && $smomsnr) {
-			$qtxt = "select box1,box2,box3 from grupper where art='SM' and kodenr='$smomsnr' and fiscal_year = '$regnaar'";
-			$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				$smomskto=$r['box1'];
-				$smoms=0;
-				$q=db_select("select * from ordrelinjer where ordre_id='$id' and omvbet='on' and momsfri!='on'",__FILE__ . " linje " . __LINE__);
-				while($r=db_fetch_array($q)) {
-					$linjesum=afrund($r['pris']*$r['antal']-$r['pris']*$r['antal']*$r['rabat']/100,2);
-					$smoms+=afrund($linjesum*$momssats/100,2);
-				}
-			}
-			$moms+=$smoms;
-			if ($smoms > 0) {$kredit=$smoms; $debet='0';}
-			else {$kredit='0'; $debet=$smoms*-1;} 
-			if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKK.		
-			$kredit=afrund($kredit,3);$debet=afrund($debet,3);
-			$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-			if ($smoms) {
-			$tmp=$beskrivelse." (Omvendt betaling)";	
-				db_modify("insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id) values ('$bilag','$transdate','$tmp','$smomskto','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime','$projekt[0]','$ansat','$id')",__FILE__ . " linje " . __LINE__);
-			}
-			$qtxt = "select box1 from grupper where art='KM' and kodenr='$box1' and fiscal_year = '$regnaar'";
-			$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			$kmomskto=trim($r['box1']);
-		}			
-		if ($moms > 0) {$debet=$moms; $kredit='0';}
-		else {$debet='0'; $kredit=$moms*-1;} 
-		if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKK.		
-		$kredit=afrund($kredit,3);$debet=afrund($debet,3);
-		$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-		$momssum+=$debet-$kredit;
-		$moms=afrund($moms,2);
-		if ($moms) {
-			db_modify("insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id) values ('$bilag','$transdate','$beskrivelse','$kmomskto','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime','$projekt[0]','$ansat','$id')",__FILE__ . " linje " . __LINE__);
-		}
-	
-		db_modify("update ordrer set status=4,valutakurs=$valutakurs where id=$id",__FILE__ . " linje " . __LINE__);
-		db_modify("delete from ordrelinjer where ordre_id=$id and posnr < 0",__FILE__ . " linje " . __LINE__);
-	}
-	$d_kontrol=afrund($d_kontrol,2);
-	$k_kontrol=afrund($k_kontrol,2);
-	if ($diff=afrund($d_kontrol-$k_kontrol,2)) {
-		if ($valuta!='DKK' && abs($diff)<=$maxdif) { #Der maa max vaere en afvigelse paa 1 oere pr ordrelinje m fremmed valuta;
-			$debet=0; $kredit=0;
-			if ($diff<0) $debet=$diff*-1;
-			else $kredit=$diff;
-			$debet=afrund($debet,2);
-			$kredit=afrund($kredit,2);
-			db_modify("insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id) values ('$bilag','$transdate','$beskrivelse','$difkto','$fakturanr','$debet','$kredit','0','$afd','$logdate','$logtime','$projekt[0]','$ansat','$id')",__FILE__ . " linje " . __LINE__);
-
-		} else {
-			print "<BODY onLoad=\"javascript:alert('Der er konstateret en uoverensstemmelse i posteringssummen, kontakt DANOSOFT p&aring; telefon 4690 2208')\">";
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
-			transaktion("rollback");
-			exit;
-		}
-	} 
-#print "<BODY onLoad=\"javascript:alert('xxxxxxxxxxxxxxxxxxxx')\">";
-#xit;
-#	genberegn($regnaar);
+	post_purchase_invoice($id);
 }
 
 ?>

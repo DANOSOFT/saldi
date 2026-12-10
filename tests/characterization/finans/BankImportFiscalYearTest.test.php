@@ -17,6 +17,7 @@
 //                Codex round 3: one reading for preview and import (flyt_data() checks every line before it writes), so the preview after a refusal is a new «Vis»; an unmapped column in a red row; no marks without a date column.
 //                Codex round 2: a splitter changed on «Importér», a Sparebanken Vest «Betaling», no grey text in a red row, the lines of a closed year.
 //                Codex round 1: header and zero lines, stored amounts, the reopened preview, «Vend» on import, a long list, a fiscal year from April (bank import) and April-February (posting) at both ends, and the refusal texts.
+// 20261208 CL/LH Release merge into live: run_bogfor_page.php's 4th argument is the session save path (#1199), so post() passes '' there; the journal note stays 'chartest' (the runner's default).
 
 use PHPUnit\Framework\TestCase;
 
@@ -392,7 +393,7 @@ final class BankImportFiscalYearTest extends TestCase
         );
         $run = CharacterizationEnv::runChild(
             __DIR__ . '/../support/run_bogfor_page.php',
-            ['bogfor', $kladdeId, CharacterizationEnv::sessionId(), 'chartest', 'print']
+            ['bogfor', $kladdeId, CharacterizationEnv::sessionId(), '', 'print']
         );
         $this->assertSame(0, $run['exit'], $run['stderr'] . $run['stdout']);
         $posted = CharacterizationEnv::one(self::$tenant, 'SELECT count(*) AS n FROM transaktioner WHERE kladde_id = $1', [$kladdeId]);
