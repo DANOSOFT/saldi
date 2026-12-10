@@ -2,6 +2,7 @@
 // 20261027 CL/LH An invoice pick's "Fortryd" puts back the momskode of the side it puts back (PR #848 review).
 // 20261027 CL/LH (CodeRabbit, #890) A failed earlier VAT lookup must not clear the code a newer lookup of the same account set.
 // 20261103 CL/LH SD-796 An invoice in another currency than the line fills Beløb and Valuta; one in the line's currency still offers them.
+// 20261207 CL/MMR SST-1022 A pick in the lookup moves the cursor past Moms (tabindex -1), a hidden column and a disabled field, as Tab does.
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -83,6 +84,60 @@ test('ordinary supplier lookup retains the selected account type', async ({ page
     await expect(field).toHaveValue('990003');
     await expect(page.locator('[name=k_ty1]')).toHaveValue('K');
 });
+
+// A journal line as kassekladde.php prints it: each Moms select has tabindex="-1", so Tab goes from Debet to the
+// Kredit type field and from Kredit to Fakturanr. options.hideTypes hides the type fields' column (as the gear can
+// hide a column), and options.disableInvoice disables Fakturanr.
+async function openJournalLine(page, options = {}) {
+    await page.route('http://saldi.test/**', route => {
+        if (route.request().url().includes('accountSearch.php')) {
+            return route.fulfill({ json: { results: [{ kontonr: '1000', beskrivelse: 'Lookup account', moms: 'K1', accountType: 'F' }] } });
+        }
+        const typeCell = options.hideTypes ? ' style="display:none"' : '';
+        const invoiceState = options.disableInvoice ? ' disabled' : '';
+        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><body>
+            <form id="kassekladde"><table><tr>
+            <td><input name="besk1"></td>
+            <td${typeCell}><input name="d_ty1"></td><td><input name="debe1"></td>
+            <td><select name="dvat1" tabindex="-1"><option value=""></option><option value="K1">K1</option></select></td>
+            <td${typeCell}><input name="k_ty1"></td><td><input name="kred1"></td>
+            <td><select name="kvat1" tabindex="-1"><option value=""></option><option value="K1">K1</option></select></td>
+            <td><input type="hidden" name="fakt_id1"><input name="fakt1"${invoiceState}></td><td><input name="belo1"></td>
+            </tr></table></form></body></html>` });
+    });
+    await page.goto('http://saldi.test/finans/kassekladde.php');
+    await page.evaluate(() => { window.saldiAutocompleteOptions = { showLastPostings: false, showAccountLookup: true }; });
+    await page.addScriptTag({ path: script });
+}
+
+// Where the cursor lands after a pick, for each side, by mouse and by arrow down + Enter
+const tabTargets = [
+    { name: 'the next field', options: {}, debet: 'k_ty1', kredit: 'fakt1' },
+    { name: 'past a hidden column and a disabled field', options: { hideTypes: true, disableInvoice: true }, debet: 'kred1', kredit: 'belo1' },
+];
+for (const target of tabTargets) {
+    for (const side of ['debet', 'kredit']) {
+        for (const how of ['click', 'Enter']) {
+            test(`${side} lookup pick by ${how} skips Moms and moves to ${target.name}`, async ({ page }) => {
+                await openJournalLine(page, target.options);
+                const field = page.locator(`[name=${side === 'debet' ? 'debe1' : 'kred1'}]`);
+                await field.click();
+                await field.fill('1000');
+                const item = page.locator('.account-autocomplete-item[data-kontonr="1000"]:visible');
+                await expect(item).toHaveCount(1);
+                if (how === 'click') {
+                    await item.click();
+                } else {
+                    await field.press('ArrowDown');
+                    await expect(page.locator('.account-autocomplete-item.selected:visible')).toHaveAttribute('data-kontonr', '1000');
+                    await field.press('Enter');
+                }
+                await expect(field).toHaveValue('1000');
+                await expect(page.locator(`[name=${target[side]}]`)).toBeFocused();
+            });
+        }
+    }
+}
 
 test('a failed earlier VAT lookup does not clear the code a newer lookup of the same account set', async ({ page }) => {
     await openForm(page, 'kredit', 'F', []);

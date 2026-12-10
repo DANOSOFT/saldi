@@ -176,6 +176,7 @@
 // 20261112 LOE SST-967 The text-selection view escapes what it prints and keeps only b and i.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261113 CDX/NTR SD-599: Extract GLS labels into their dedicated module.
+// 20261113 CDX/NTR SD-599 Load card payment registration from its dedicated module.
 // 20261116 CL/SS MB-49 bogfor_nu(): the nothing-posted check counts the rows this posting wrote on the till.
 //                Day-end posting writes several sales' rows with ordre_id 0, and it is no longer refused.
 // 20261117 CL/SS MB-49 bogfor_nu(): the nothing-posted check counts the rows this call inserted, not rows read back from transaktioner.
@@ -203,9 +204,11 @@
 // 20261123 CL/MMR SST-1008 A sale against a purchase reservation keeps the sale line's project on the cost lines, so they are posted (Codex).
 // 20261123 CL/MMR SST-1008 The reservation's purchase line id is cast in that lookup (Codex).
 // 20261124 LOE SST-967 The library rows keep master's orderTextLookupHtml(); this branch's refusal for an admitted page stays in front of it.
+// 20261124 CDX/NTR Resolve the master merge by loading both extracted card payment and GLS modules.
 // 20261125 CL/SS MB-49 bogfor_nu(): which payment is a card comes from pos_payment_is_card(), so cash under its Swiss name ('Cash', 'Cash on amount') and a pending terminal row ('!') are not refused.
 // 20261125 CL/ASR Integration: bogfor_nu() counts the cash part of a sale with a Konto part (this line's posting of such a sale on its own) in MB-49's rows posted, as every other row it writes.
 // 20261126 CL/SZ MB-136 ansatopslag(): the sort is one of the four column links, the account id is cast, and a contact without a name prints without a deprecation.
+// 20261130 CDX/NTR Quote the default employee lookup sort column to avoid an undefined constant on PHP 8.
 // 20261201 CL/MMR SST-1008 batchSalgCostTransferLines(): the cost-transfer lines copy the invoice line's project inside the database (review).
 //                 On a LATIN9 install db_escape_string() re-encoded a project with æøå, so bogfor_nu() did not post the cost lines.
 // 20261201 CL/MMR SST-1008 The missing-purchase-account alert writes «ø» as a JavaScript escape, so a LATIN9 (ISO-8859-1) page shows it (review).
@@ -218,6 +221,7 @@
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
 require_once __DIR__ . '/orderFuncIncludes/commissionSettlement.php';
+require_once __DIR__ . '/orderFuncIncludes/cardPayment.php';
 require_once __DIR__ . '/orderFuncIncludes/glsLabel.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
 
@@ -3124,28 +3128,6 @@ function bogfor_nu($id, $kilde) {
 		$kortkonti = explode(chr(9), $r['box6']);
 		$kortnavn = NULL;
 
-		/*
-					  if ($div_kort_kto) { #20140129
-						  $i=count($korttyper); #20231210
-						  $qtxt = "select distinct(betalingstype) as paymenttype from pos_betalinger, ordrer ";
-						  $qtxt.= "where betalingstype != 'Kontant' and betalingstype != 'Konto' and betalingstype != '!' ";
-						  $qtxt.= "and pos_betalinger.amount != 0 ";
-						  $qtxt.= "and ordre_id = pos_betalinger.ordre_id and ordrer.status = 3";
-						  $q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
-						  while ($r = db_fetch_array($q)) {
-							  if (!in_array(strtolower($r['paymenttype']),$l_cartTypes)) {
-								  if ($div_kort_kto) {
-									  $korttyper[$i] = $r['paymenttype'];
-									  $kortkonti[$i] = $div_kort_kto;
-									  $i++;
-								  } else {
-									  alert("Konto for $r[paymenttype] mangler");
-									  return "Konto for $r[paymenttype] mangler";		
-								  }
-							  }
-						  }
-					  }
-			  */
 		if ($div_kort_kto) { #20140129
 			for ($b = 0; $b < count($betaling); $b++) {
 				if (
@@ -3516,85 +3498,6 @@ function bogfor_nu($id, $kilde) {
 		exit;
 	}
 
-	#xit;
-#				$exVatAmount[$v]+=$lineTotal;
-#				$vatAmount[$v]+=$lineVat;
-#				$lineVatTotal+=$lineVat;
-/*
-		for ($v=0;$v<count($vatAccount);$v++) {
-			if ($vatAmount[$v] > 0) {$kredit=$vatAmount[$v]; $debet='0';}
-			else {$kredit='0'; $debet=$vatAmount[$v]*-1;}
-			if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKR.
-			$kredit=afrund($kredit,3);$debet=afrund($debet,3);
-			$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-			$diff=afrund($d_kontrol-$k_kontrol,3);
-			$absdiff=abs($diff);
-			if ($vatAmount[$v] && $valutakurs && $valutakurs!=100 && $absdiff>=0.01 && $absdiff<=0.05) {
-				if ($debet > 0) {
-					$debet=$debet+$diff;
-					$d_kontrol=$d_kontrol+$diff;
-				} elseif ($kredit > 0) {
-					$kredit=$kredit+$diff;
-					$k_kontrol=$k_kontrol+$diff;
-				}
-			}
-			if ($debet || $kredit) { # 20190220
-				if (is_numeric($id)) {
-					$qtxt ="insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr)";
-					$qtxt.=" values ";
-					$qtxt.="('0', '$transdate', '$beskrivelse', '$vatAccount[$v]', '$fakturanr', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '$id','$kasse')";
-				} else {
-					$qtxt ="insert into transaktioner (bilag, transdate, beskrivelse, kontonr, faktura, debet, kredit, kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr)";
-					$qtxt.=" values ";
-					$qtxt.="('0', '$transdate', '$beskrivelse', '$vatAccount[$v]', '0', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '0','$kasse')";
-				}
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				$postedRows++;
-				$tmp=$debet-$kredit;
-				$qtxt="update kontoplan set saldo=saldo+'$tmp' where kontonr='$vatAccount[$v]' and regnskabsaar='$regnaar'";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			}
-		}
-*/
-	/*
-						if ($momskode) {
-							$query = db_select("select box1 from grupper where art='SM' and kodenr='$momskode'",__FILE__ . " linje " . __LINE__);
-							$row = db_fetch_array($query);
-							if ($box1=trim($row['box1'])) {# 20150522 
-								if ($moms > 0) {$kredit=$moms; $debet='0';}
-								else {$kredit='0'; $debet=$moms*-1;}
-								if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKR.
-								$kredit=afrund($kredit,3);$debet=afrund($debet,3);
-								$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-								$diff=afrund($d_kontrol-$k_kontrol,3);
-								$absdiff=abs($diff);
-								if ($moms && $valutakurs && $valutakurs!=100 && $absdiff>=0.01 && $absdiff<=0.05) {
-									if ($debet > 0) {
-										$debet=$debet+$diff;
-										$d_kontrol=$d_kontrol+$diff;
-									} elseif ($kredit > 0) {
-										$kredit=$kredit+$diff;
-										$k_kontrol=$k_kontrol+$diff;
-									}
-								}
-								$moms=afrund($moms,2);
-								if ($moms) {
-									if (is_numeric($id)) {
-										$qtxt="insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '$fakturanr', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '$id','$kasse')";
-									} else {
-										$qtxt="insert into transaktioner (bilag, transdate, beskrivelse, kontonr, faktura, debet, kredit, kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '0', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '0','$kasse')";
-									}
-									db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-									$postedRows++;
-									$tmp=$debet-$kredit;
-									$qtxt="update kontoplan set saldo=saldo+'$tmp' where kontonr='$box1' and regnskabsaar='$regnaar'";
-									db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-								}
-								$valutakurs=$valutakurs*1;
-							} elseif ($moms) return ("Fejl i momsopsætning");
-				 
-						}
-				*/
 	if ($art == 'PO') {
 		foreach ($zeroTotalPayments as list($b, $paid)) {
 			if (afrund($paid, 2) && empty($cardPosted[$b]) && pos_payment_is_card($betaling[$b])) {
@@ -3661,99 +3564,7 @@ function bogfor_nu($id, $kilde) {
 			$kredit = $diff;
 		$debet = afrund($debet, 2);
 		$kredit = afrund($kredit, 2);
-		/*if ($brugernavn == 'saldi') {
-				  echo __LINE__ . " Valuta $valuta - Diff $diff - D $debet K $kredit<br>";
-				  #	exit;
-			  }
-			  if ($art == 'PO') { #20140628
-				  $r = db_fetch_array(db_select("select box9 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__)); #20170826 +4 linjer
-				  $diffkonti = explode(chr(9), $r['box9']);
-				  $difkto = $diffkonti[$kasse - 1];
-				  $maxdiff = 0.5;
-				  /* 20170826
-								   $r= db_fetch_array(db_select("select box1,box2 from grupper where grupper.art='OreDif'",__FILE__ . " linje " . __LINE__));
-								   $difkto=$r['box2']*1;
-								   $maxdif=$r['box1']*100;
-						   *//*
-				  if (!db_fetch_array(db_select("select id from kontoplan where kontonr='$difkto' and regnskabsaar='$regnaar'", __FILE__ . " linje " . __LINE__))) {
-					  return ("Kontonr $difkto (Øredifferencer) eksisterer ikke");
-				  }
-				  $diff = 0;
-
-				  $q = db_select("select debet,kredit from transaktioner where beskrivelse='$beskrivelse' and logdate='$logdate' and logtime='$logtime' and kasse_nr='$kasse'", __FILE__ . " linje " . __LINE__);
-				  while ($r = db_fetch_array($q)) {
-					  $d = afrund($r['debet'], 2);
-					  $k = afrund($r['kredit'], 2);
-					  $diff += $d - $k;
-				  }
-				  if ($diff) {
-					  if ($diff < 0)
-						  $debet = $diff * -1;
-					  else
-						  $kredit = $diff;
-					  $debet = afrund($debet, 2);
-					  $kredit = afrund($kredit, 2);
-					  $qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
-					  $qtxt .= "kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr,report_number) values ";
-					  if (is_numeric($id)) {
-						  $qtxt .= "('0','$transdate','$beskrivelse','$difkto','$fakturanr','$debet','$kredit',";
-						  $qtxt .= "'0','$afd','$logdate','$logtime','$projekt[0]','$ansat','$id','$kasse','$reportNumber')";
-					  } else {
-						  $qtxt .= "('0','$transdate','$beskrivelse','$difkto','0','$debet','$kredit',";
-						  $qtxt .= "'0','$afd','$logdate','$logtime','$projekt[0]','$ansat','0','$kasse','$reportNumber')";
-					  }
-					  $moms = afrund($moms, 2);
-					  if ($moms) {
-						  if (is_numeric($id)) {
-							  $qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '$fakturanr', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '$id','$kasse')";
-						  } else {
-							  $qtxt = "insert into transaktioner (bilag, transdate, beskrivelse, kontonr, faktura, debet, kredit, kladde_id, afd, logdate, logtime, projekt, ansat, ordre_id,kasse_nr) values ('0', '$transdate', '$beskrivelse', '$box1', '0', '$debet', '$kredit', '0', '$afd', '$logdate', '$logtime', '$projekt[0]', '$ansat', '0','$kasse')";
-						  }
-						  db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-						  $tmp = $debet - $kredit;
-						  $qtxt = "update kontoplan set saldo=saldo+'$tmp' where kontonr='$box1' and regnskabsaar='$regnaar'";
-						  db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-					  }
-					  $valutakurs = $valutakurs * 1;
-				  } elseif ($moms)
-					  return ("Fejl i momsopsætning");
-
-			  }
-			  if (is_numeric($id)) {
-				  $tmp = "id = '" . $id . "'";
-			  } else {
-				  $idliste = explode(",", $id);
-				  $antal = count($idliste);
-				  $tmp = "(id = '" . $idliste[0] . "'";
-				  for ($x = 1; $x < $antal; $x++)
-					  $tmp .= " or id = '" . $idliste[$x] . "'";
-				  $tmp .= ")";
-			  }
-			  $tidspkt = date("H:i");
-			  $qtxt = "update ordrer set status='4',report_number='$reportNumber',valutakurs='$valutakurs' where $tmp";
-			  db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-			  if (is_numeric($id))
-				  $tmp = "ordre_id = '" . $id . "'";
-			  else {
-				  $idliste = explode(",", $id);
-				  $antal = count($idliste);
-				  $tmp = "(ordre_id = '" . $idliste[0] . "'";
-				  for ($x = 1; $x < $antal; $x++)
-					  $tmp .= " or ordre_id = '" . $idliste[$x] . "'";
-				  $tmp .= ")";
-			  }
-			  db_modify("delete from ordrelinjer where $tmp and posnr < 0", __FILE__ . " linje " . __LINE__);
-			  $d_kontrol = afrund($d_kontrol, 2);
-			  $k_kontrol = afrund($k_kontrol, 2);
-			  if ($diff = afrund($d_kontrol - $k_kontrol, 2)) {
-				  $debet = 0;
-				  $kredit = 0;
-				  if ($diff < 0)
-					  $debet = $diff * -1;
-				  else
-					  $kredit = $diff;
-				  $debet = afrund($debet, 2);
-				  $kredit = afrund($kredit, 2);*/
+		
 		if ($art == 'PO') { #20140628
 			$r = db_fetch_array(db_select("select box9 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__)); #20170826 +4 linjer
 			$diffkonti = explode(chr(9), $r['box9']);
@@ -3970,11 +3781,6 @@ function stamkunder($art, $sort, $fokus, $id, $kontonr, $firmanavn, $addr1, $add
 			print "</tr><tr>";
 			$linje++;
 			if ($linje == $linjer) {
-				#			print "<td>";
-#			$style=$stil."yellow\"";
-#			$tmp=0; #$x-($linjer*2);
-#			print "<input type=\"button\" $style onclick=\"window.location.href='$href?fokus=$fokus&id=$id&stamkunder=$tmp'\" value=\"Forrige side\">";
-#			print "</td>";
 				break 1;
 			}
 			$y = 0;
@@ -3992,11 +3798,6 @@ function stamkunder($art, $sort, $fokus, $id, $kontonr, $firmanavn, $addr1, $add
 				print "</tr><tr>";
 				$linje++;
 				if ($linje == $linjer) {
-					#				if ($stamkunder) {
-#					$style=$stil."yellow\"";
-#					$tmp=0;
-#					print "</td>";
-#				}
 					break 1;
 				}
 				$y = 0;
@@ -6382,168 +6183,6 @@ if (!function_exists('find_nextfakt')) {
 	}
 }# endfunc find_nextfakt							
 
-if (!function_exists('registrer_betaling')) {
-	function registrer_betaling($betalings_id, $ordre_id, $betalingstype, $amount, $valuta, $valutakurs, $terminal_ip)
-	{
-		global $db, $db_skriv_id, $regnaar, $sprog_id;
-
-		$godkendt = NULL;
-
-		if ($betalingstype == '!') {
-			$termfile = "../temp/$db/$ordre_id-$betalings_id.txt";
-
-			if (file_exists($termfile)) {
-				$tf = fopen($termfile, 'r');
-				list($korttype, $betalt) = explode(chr(9), trim(fgets($tf)));
-				if ($betalt == $amount)
-					$godkendt = 'OK';
-			}
-			$gf = fopen("../temp/$db/godkendt.txt", "a"); #20180816
-			if ($godkendt) {
-				$txt = "pos_ordre.php?id=$ordre_id&modtaget=$amount&korttype=$korttype&betaling=$korttype&godkendt=OK";
-				fwrite($gf, "\n" . __FILE__ . " " . __LINE__ . " " . date("H:i:s") . " $txt\n");
-				fclose($gf);
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=$txt\">\n";
-				exit;
-			} else {
-				$qtxt = "select box5 from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				$korttyper = explode(chr(9), $r['box5']);
-				$qtxt = "select box5 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				$betalingskort = explode(chr(9), $r['box5']);
-				$indbetaling = 0;
-				$qtxt = "select konto_id from ordrer where id = '$ordre_id'";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				if ($r['konto_id']) {
-					$qtxt = "select count(id) as tmp from ordrelinjer where ordre_id = '$ordre_id'";
-					$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-					if (!$r['tmp'])
-						$indbetaling = $amount;
-				}
-				print "<table align='center'><tbody>";
-				fwrite($gf, "\n" . __FILE__ . " " . __LINE__ . " " . date("H:i:s"));
-				fwrite($gf, " Fejlet betaling: ID $ordre_id  kr. " . dkdecimal($amount, 2) . " \n");
-				$txt = "" . findtekst(1114, $sprog_id) . " " . dkdecimal($amount, 2) . ", hvor";
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1114, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1113, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1112, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1111, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1109, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = "";
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				$txt = findtekst(1108, $sprog_id);
-				#fwrite($gf,"$txt\n");
-				print "<tr><td>$txt</td></tr>";
-				print "<tr><td><br></td></tr>";
-				fclose($gf);
-				$txt = findtekst(1108, $sprog_id);
-				for ($x = 0; $x < count($korttyper); $x++) {
-					if ($betal_type != $korttyper[$x] && $betalingskort[$x]) {
-						print "<tr><td align='center'><a href='pos_ordre.php?id=$ordre_id&modtaget=$amount&korttype=$korttyper[$x]&betaling=$korttyper[$x]&indbetaling=$indbetaling&godkendt=OK' onclick=\"return confirm('$txt')\"><button style=\"height:100px;width:300px;\">$korttyper[$x]</button></a></td></tr>";
-					}
-				}
-				$txt = findtekst(1107, $sprog_id);
-				print "<tr><td align='center'><br></td></tr>";
-				print "<tr><td align='center'><a href='pos_ordre.php?id=$ordre_id&godkendt=afvist'onclick=\"return confirm('$txt')\"><button style=\"height:100px;width:300px;\">" . findtekst(1106, $sprog_id) . "</button></a></td></tr>";
-				print "</tbody></table>";
-			}
-		}
-		$gf = fopen("../temp/$db/godkendt.txt", "a"); #20180816
-		if ($godkendt) {
-			$txt = "pos_ordre.php?id=$ordre_id&modtaget=$amount&korttype=$korttype&betaling=$korttype&godkendt=OK";
-			fwrite($gf, "\n" . __FILE__ . " " . __LINE__ . " " . date("H:i:s") . " $txt\n");
-			fclose($gf);
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=$txt\">\n";
-			exit;
-		} else {
-			$qtxt = "select box5 from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
-			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			$korttyper = explode(chr(9), $r['box5']);
-			$qtxt = "select box5 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'";
-			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			$betalingskort = explode(chr(9), $r['box5']);
-			$indbetaling = 0;
-			$qtxt = "select konto_id from ordrer where id = '$ordre_id'";
-			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			if ($r['konto_id']) {
-				$qtxt = "select count(id) as tmp from ordrelinjer where ordre_id = '$ordre_id'";
-				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				if (!$r['tmp'])
-					$indbetaling = $amount;
-			}
-			print "<table align='center'><tbody>";
-			fwrite($gf, "\n" . __FILE__ . " " . __LINE__ . " " . date("H:i:s"));
-			fwrite($gf, " Fejlet betaling: ID $ordre_id  kr. " . dkdecimal($amount, 2) . " \n");
-			$txt = "" . findtekst(1114, $sprog_id) . " " . dkdecimal($amount, 2) . ", hvor";
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1114, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1113, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1112, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1111, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1109, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = "";
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			$txt = findtekst(1108, $sprog_id);
-			#fwrite($gf,"$txt\n");
-			print "<tr><td>$txt</td></tr>";
-			print "<tr><td><br></td></tr>";
-			fclose($gf);
-			$txt = findtekst(1108, $sprog_id);
-			for ($x = 0; $x < count($korttyper); $x++) {
-				if ($betal_type != $korttyper[$x] && $betalingskort[$x]) {
-					print "<tr><td align='center'><a href='pos_ordre.php?id=$ordre_id&modtaget=$amount&korttype=$korttyper[$x]&betaling=$korttyper[$x]&indbetaling=$indbetaling&godkendt=OK' onclick=\"return confirm('$txt')\"><button style=\"height:100px;width:300px;\">$korttyper[$x]</button></a></td></tr>";
-				}
-			}
-			$txt = findtekst(1107, $sprog_id);
-			print "<tr><td align='center'><br></td></tr>";
-			print "<tr><td align='center'><a href='pos_ordre.php?id=$ordre_id&godkendt=afvist'onclick=\"return confirm('$txt')\"><button style=\"height:100px;width:300px;\">" . findtekst(1106, $sprog_id) . "</button></a></td></tr>";
-			/*
-									print "<tr><td align='center'><hr style=\"width:250px;\"></td></tr>";
-									print "<tr><td align='center'>B<a href='pos_ordre.php?id=$ordre_id&godkendt=afvist'><button style=\"width:250px;\">".findtekst(1105,$sprog_id)."</button></a></td></tr>";
-									print "<tr><td align='center'><hr style=\"width:250px;\"></td></tr>";
-									print "<tr><td align='center'>C<a href='pos_ordre.php?id=$ordre_id&godkendt=afvist'><button style=\"width:250px;\">".findtekst(1104,$sprog_id)."</button></a></td></tr>";
-									if ($_SERVER['HTTPS']) $url='https://';
-									else $url='http://';
-									$url.=$_SERVER['SERVER_NAME'].$_SERVER['PHP_SELF'];
-									if (isset($_COOKIE['salditerm']) && $_COOKIE['salditerm']) $terminal_ip=$_COOKIE['salditerm'];
-									if ($terminal_ip=='box' || $terminal_ip=='saldibox') {
-										$filnavn="http://saldi.dk/kasse/".$_SERVER['REMOTE_ADDR'].".ip";
-										if ($fp=fopen($filnavn,'r')) {
-											$terminal_ip=trim(fgets($fp));
-											fclose ($fp);
-										}
-									} # else $terminal_ip=$printserver;
-									print "<tr><td align='center'><hr style=\"width:250px;\"></td></tr>";
-									print "<tr><td align='center'>D<a href='http://$terminal_ip/pointd/point.php?url=$url&id=$ordre_id'><button style=\"width:250px;\">".findtekst(1103,$sprog_id)."</button></td></tr>";
-						*/
-			print "</tbody></table>";
-		}
-	}
-}
 /*  // if uri contains rental
 if (strpos($_SERVER['REQUEST_URI'], 'rental') !== false || strpos($_SERVER['REQUEST_URI'], 'mysale' !== false)) {
 	// do nothing
