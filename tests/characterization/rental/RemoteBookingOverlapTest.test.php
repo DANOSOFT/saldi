@@ -49,6 +49,7 @@
 // 20261115 CL/ASR Integration: The regnskab is a copy of a fresh installation (PublicBookingDatabase), as master's test environment (2bd490c6) has no template to clone; the session is CharacterizationEnv::sessionId(), master's replacement for SESSION_ID.
 // 20261116 CL/ASR mysale/api.php is asked for a booking from a session Mit salg signed in as the customer (mySaleSignIn()), as mysale/api.php?createBooking now books only for that customer.
 // 20261210 CL/MMR SST-999 Closed days in the period move the end one day on per day before the stand is checked: a moved end on a held or blocked day is refused (409), a free one is booked to the moved end.
+//                 Days are compared, not times: a booking from noon on a closed day counts that day too (Codex round 13).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -544,6 +545,7 @@ final class RemoteBookingOverlapTest extends CharacterizationTestCase
         return self::onEveryEndpoint([
             'a closed day moves the end onto the first day of the hold' => ['stand', '2026-11-21', '2026-11-27', '2026-11-24'],
             'two closed days move the end onto the first day of the block' => ['stand', '2026-12-11', '2026-12-18', '2026-12-12,2026-12-13'],
+            'from noon on a closed first day, the end moves onto the hold' => ['stand', '2026-11-21 12:00', '2026-11-27 12:00', '2026-11-21'],
         ]);
     }
 
@@ -559,25 +561,35 @@ final class RemoteBookingOverlapTest extends CharacterizationTestCase
         $this->assertSame($before, self::counts(), 'no hold and no order for a moved end on a taken day');
     }
 
-    #[DataProvider('endpoints')]
-    public function test_a_closed_day_in_the_period_moves_the_end_of_the_booking_and_its_order(string $script, string $param): void
+    /** @return array<string, list<string>> the period asked for, the closed day in it and the end the booking gets */
+    public static function periodsMovedOntoFreeDays(): array
     {
-        self::closeDays('2026-12-15');
+        return self::onEveryEndpoint([
+            'a closed day inside the period'        => ['2026-12-11', '2026-12-18', '2026-12-15', '2026-12-19'],
+            'from noon on a closed first day'       => ['2026-12-11 12:00', '2026-12-18 12:00', '2026-12-11', '2026-12-19 12:00'],
+        ]);
+    }
 
-        $res = $this->book($script, $param, self::$fixture['stand'], '2026-12-11', '2026-12-18');
+    #[DataProvider('periodsMovedOntoFreeDays')]
+    public function test_a_closed_day_in_the_period_moves_the_end_of_the_booking_and_its_order(string $script, string $param, string $from, string $to, string $closed, string $end): void
+    {
+        self::closeDays($closed);
+
+        $res = $this->book($script, $param, self::$fixture['stand'], $from, $to);
 
         $this->assertNotContains($res['status'], [400, 409], "$script answered: " . $res['body']);
         $answer = json_decode(trim($res['body']), true);
         $this->assertIsArray($answer, "$script answers JSON; it said: " . $res['body']);
-        $this->assertSame([self::day('2026-12-11'), self::day('2026-12-19')], self::period((int) ($answer['id'] ?? 0)), 'the end moved one day on for the closed day');
+        $this->assertSame([self::day($from), self::day($end)], self::period((int) ($answer['id'] ?? 0)), 'the end moved one day on for the closed day');
+        $line = 'Udlejning: Fra ' . substr($from, 0, 10) . ' til ' . substr($end, 0, 10);
         $conn = CharacterizationEnv::connect(self::$booking);
         try {
-            $line = CharacterizationEnv::one($conn, "SELECT o.nextfakt FROM ordrelinjer l JOIN ordrer o ON o.id = l.ordre_id WHERE l.beskrivelse = 'Udlejning: Fra 2026-12-11 til 2026-12-19'");
+            $order = CharacterizationEnv::one($conn, 'SELECT o.nextfakt FROM ordrelinjer l JOIN ordrer o ON o.id = l.ordre_id WHERE l.beskrivelse = $1 ORDER BY o.id DESC LIMIT 1', [$line]);
         } finally {
             pg_close($conn);
         }
-        $this->assertNotNull($line, 'the order line names the moved end');
-        $this->assertSame('2026-12-19', substr((string) $line['nextfakt'], 0, 10));
+        $this->assertNotNull($order, "an order line «{$line}»");
+        $this->assertSame(substr($end, 0, 10), substr((string) $order['nextfakt'], 0, 10));
     }
 
     #[DataProvider('endpoints')]

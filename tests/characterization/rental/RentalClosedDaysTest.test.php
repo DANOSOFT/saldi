@@ -10,6 +10,7 @@ require_once __DIR__ . '/../../../includes/stdFunc/rentalClosedDays.php';
 // 20261111 CL/MMR SST-999 Pins how the public booking page and mysale move the end of a booking for closed days.
 //                 rentalclosed.day holds the unix time of the day at local midnight. The bookings used strtotime() on it,
 //                 which gave false, so no closed day was counted. The last test checks that both createBooking use the helper.
+// 20261210 CL/MMR SST-999 A booking that starts later on a closed first day counts that day (Codex round 13).
 final class RentalClosedDaysTest extends TestCase
 {
     private static string $tz;
@@ -54,6 +55,19 @@ final class RentalClosedDaysTest extends TestCase
         $end = rental_extend_for_closed_days(self::day($from), self::day($to), $days);
         self::assertSame(self::day($expected), $end);
         self::assertSame($expected, date('Y-m-d', $end));
+    }
+
+    public function testAClosedFirstDayCountsWhenTheBookingStartsLaterThatDay(): void
+    {
+        // A request may carry a time of day; the closed day still counts, and the end keeps its time.
+        $end = rental_extend_for_closed_days(self::day('2026-12-20', 12), self::day('2026-12-27', 12), [self::day('2026-12-20')]);
+        self::assertSame(self::day('2026-12-28', 12), $end);
+    }
+
+    public function testAClosedDayAfterTheEndDateDoesNotCountForAnEndAtNoon(): void
+    {
+        $end = rental_extend_for_closed_days(self::day('2026-12-20', 12), self::day('2026-12-27', 12), [self::day('2026-12-28')]);
+        self::assertSame(self::day('2026-12-27', 12), $end);
     }
 
     public function testDayValuesAsTheDatabaseReturnsThem(): void
