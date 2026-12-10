@@ -1,5 +1,5 @@
 <?php
-// ----------finans/importer.php---- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/vis_bilag.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,7 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261018 SS Review 2 (PR #803): key by the attachment's module instead of 'any'; the ledger comes from the session, not ?db=. kilde limited to kassekladde/ordrer/historik (a table name in the queries), ids cast, file name basename.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261210 CL/MMR SST-1080 The attachment list encodes each file name in its open and Delete links and escapes the shown name, so a name with " or other special characters opens the file; header names this file.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -188,10 +189,13 @@ if (count($filnavn_array) > 0 && $filnavn_array[0] != '') {
     foreach ($filnavn_array as $filnavn) {
         $filnavn = trim($filnavn);
         if ($filnavn != '') {
+            // The name is one path segment in the open link and a query value in the Delete link.
+            $openUrl = "../temp/" . rawurlencode($db) . "/" . rawurlencode($filnavn);
+            $deleteUrl = "vis_bilag.php?slet=ok&kilde=$kilde&kilde_id=$kilde_id&bilag_id=$bilag_id&db=" . rawurlencode($db) . "&filnavn=" . rawurlencode($filnavn);
             print "<tr>";
-            print "<td><a href=\"../temp/$db/$filnavn\" target=\"_blank\">$filnavn</a></td>";
+            print "<td><a href=\"" . htmlspecialchars($openUrl, ENT_QUOTES) . "\" target=\"_blank\">" . htmlspecialchars($filnavn, ENT_QUOTES) . "</a></td>";
             print "<td><a onclick=\"return confirm('Delete this file?');\" ";
-            print "href=\"vis_bilag.php?slet=ok&kilde=$kilde&kilde_id=$kilde_id&bilag_id=$bilag_id&db=$db&filnavn=$filnavn\">";
+            print "href=\"" . htmlspecialchars($deleteUrl, ENT_QUOTES) . "\">";
             print "Delete</a></td>";
             print "</tr>";
         }
