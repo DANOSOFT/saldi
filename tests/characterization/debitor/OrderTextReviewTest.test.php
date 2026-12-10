@@ -4,6 +4,8 @@
 // 20261118 CDX/NTR Exercise shared LIKE normalization in both query entry points.
 // 20261118 CDX/NTR Cover response status, lossless validation, SQL continuations and fresh driver captures.
 // 20261118 CDX/NTR Cover account binding, malformed submissions, deleted templates and leading blank lines.
+// 20261124 CL/ASR Integration: the fixture answers db_modify()'s activity-log hook (includes/dataAudit.php) with no audit, as the hook is not what these tests check.
+// 20261126 CDX/NTR Exercise bound reads through the production query wrapper on PostgreSQL and both MySQL driver names.
 
 namespace OrderTextReviewFixture {
     final class Saved extends \RuntimeException {}
@@ -42,6 +44,7 @@ namespace OrderTextReviewFixture {
     function function_exists($name) { return \function_exists(__NAMESPACE__ . '\\' . $name) || \function_exists($name); }
     function alert($message) { throw new \RuntimeException($message); }
     function db_log_append($path, $lines) { return true; }
+    function db_normalize_like_operators($sql, $standardStrings = true) { return \db_normalize_like_operators($sql, $standardStrings); }
     function pg_parameter_status($connection, $name) { return $GLOBALS['orderTextReviewStandardStrings'] ?? 'on'; }
     function pg_last_error($connection) { return ''; }
     function mysqli_error($connection) { return ''; }
@@ -56,6 +59,10 @@ namespace OrderTextReviewFixture {
     function injecttjek($sql) { return $sql; }
     function db_query_connection($global) { return null; }
     function audit_log($action, $details) {}
+    // db_modify() asks includes/dataAudit.php for a look at the rows before and after a write (the activity log). In this
+    // namespace its include path would be the test's own folder, and the activity log is not what these tests check.
+    function data_audit_before($qtext, $global = false, $connection = null) { return null; }
+    function data_audit_after($context, $result) {}
     function captureQuery($driverFunction, $sql, $params = null) {
         $GLOBALS['orderTextReviewDriverFunction'] = $driverFunction;
         $GLOBALS['orderTextReviewSql'] = $sql;
@@ -102,9 +109,14 @@ namespace {
             $select = preg_replace('/}\s*$/', '', substr($source, $start, $end - $start));
             $select = str_replace('function db_select(', 'function selectQuery(', $select);
             eval('namespace OrderTextReviewFixture;' . $select);
+            $permissions = file_get_contents(__DIR__ . '/../../../includes/permissions.php');
+            $start = strpos($permissions, 'function perm_require_post_csrf(');
+            $end = strpos($permissions, "\n/**", $start);
+            $csrf = str_replace('exit;', 'throw new \\OrderTextReviewFixture\\Denied();', substr($permissions, $start, $end - $start));
+            eval('namespace OrderTextReviewFixture;' . $csrf);
             $helper = __DIR__ . '/../../../includes/orderFuncIncludes/standardOrderText.php';
             if (is_file($helper)) {
-                eval('namespace OrderTextReviewFixture;' . str_replace('exit;', 'throw new \\OrderTextReviewFixture\\Denied();', substr(file_get_contents($helper), 5)));
+                eval('namespace OrderTextReviewFixture;' . substr(file_get_contents($helper), 5));
             }
         }
 
@@ -208,6 +220,17 @@ namespace {
             self::assertSame('OrderTextReviewFixture\\' . ($driver === 'postgres' ? 'pg_query_params' : 'mysqli_execute_query'), $GLOBALS['orderTextReviewDriverFunction']);
             self::assertSame(200, $GLOBALS['orderTextReviewHttpStatus']);
             self::assertStringContainsString('URL=ordre.php?id=7&amp;ret_tekst=7', $html);
+        }
+
+        #[DataProvider('saveCases')]
+        public function testBoundReadPreservesConnectionEncodedValues(string $driver, string $encoding, string $stored): void
+        {
+            $GLOBALS['db_type'] = $driver;
+            $sql = $driver === 'postgres' ? 'select id from varer where varenr = $1' : 'select id from varer where varenr = ?';
+            \OrderTextReviewFixture\selectQuery($sql, __FILE__, false, [$stored]);
+            self::assertSame([$stored], $GLOBALS['orderTextReviewParams'] ?? null);
+            self::assertSame($sql, $GLOBALS['orderTextReviewSql']);
+            self::assertSame('OrderTextReviewFixture\\' . ($driver === 'postgres' ? 'pg_query_params' : 'mysqli_execute_query'), $GLOBALS['orderTextReviewDriverFunction']);
         }
 
         public function testEditorGeneratesAndRendersSessionToken(): void
@@ -377,6 +400,73 @@ namespace {
             $count = \OrderTextReviewFixture\db_modify("update ordretekster set tekst = 'text'", __FILE__, false, null, true);
             self::assertSame(3, $count);
             self::assertSame('OrderTextReviewFixture\\' . ($driver === 'postgres' ? 'pg_affected_rows' : 'mysqli_affected_rows'), $GLOBALS['orderTextReviewCountDriver']);
+        }
+
+        /** @return array<string, array{0: string, 1: string, 2?: bool}> */
+        public static function sqlNormalizationCases(): array
+        {
+            return [
+                'stored text' => [
+                    "update ordretekster set tekst='I like this' where tekst like '%like%'",
+                    "update ordretekster set tekst='I like this' where tekst ilike '%like%'",
+                ],
+                'select literal' => ["select 'I like this' as tekst where 'a' like 'A'", "select 'I like this' as tekst where 'a' ilike 'A'"],
+                'doubled quotes' => ["select 'It''s like this' like '%like%'", "select 'It''s like this' ilike '%like%'"],
+                'escape string' => ["select E'It\\'s like this' like '%like%'", "select E'It\\'s like this' ilike '%like%'"],
+                'LIKE function' => ["select like ('a'::text, 'A'::text)", "select like ('a'::text, 'A'::text)"],
+                'LIKE function in WHERE' => ["select 1 where like ('a', 'A')", "select 1 where like ('a', 'A')"],
+                'LIKE function after AND' => ["select 1 where true and like ('a', 'A')", "select 1 where true and like ('a', 'A')"],
+                'LIKE function in assignment' => ["update t set b = like ('a', 'A')", "update t set b = like ('a', 'A')"],
+                'LIKE function as argument' => ["select coalesce( like ('a', 'A'), false)", "select coalesce( like ('a', 'A'), false)"],
+                'LIKE function after NOT' => ["select not like ('a', 'A')", "select not like ('a', 'A')"],
+                'qualified LIKE function' => ["select pg_catalog. like ('a', 'A')", "select pg_catalog. like ('a', 'A')"],
+                'infix LIKE with parentheses' => ["select 'a' like ('A')", "select 'a' ilike ('A')"],
+                'infix NOT LIKE with parentheses' => ["select 'a' not like ('A')", "select 'a' not ilike ('A')"],
+                'escape string continuation' => ["select E'Prefix '\n'It\\'s like this' like 'prefix%'", "select E'Prefix '\n'It\\'s like this' ilike 'prefix%'"],
+                'escape string continuation with comment' => ["select E'Prefix ' -- like comment\r\n'It\\'s like this' like 'prefix%'", "select E'Prefix ' -- like comment\r\n'It\\'s like this' ilike 'prefix%'"],
+                'qualified AS column' => ['select t.as like \'A\' from (select \'a\'::text as "as") t', 'select t.as ilike \'A\' from (select \'a\'::text as "as") t'],
+                'qualified AS column with comments' => ['select t. /* comment */ as like \'A\' from t', 'select t. /* comment */ as ilike \'A\' from t'],
+                'standard backslash' => ["select 'path\\' like 'path%'", "select 'path\\' ilike 'path%'"],
+                'legacy backslash escape' => ["select 'It\\'s like this' like '%like%'", "select 'It\\'s like this' ilike '%like%'", false],
+                'legacy escaped backslash' => ["select 'path\\\\' like 'path%'", "select 'path\\\\' ilike 'path%'", false],
+                'quoted identifiers' => ['select "a like b", "a"" like b" from t where "a like b" like \'x\'', 'select "a like b", "a"" like b" from t where "a like b" ilike \'x\''],
+                'dollar string' => ['select $$I like this$$ like \'x\'', 'select $$I like this$$ ilike \'x\''],
+                'tagged string' => ['select $body$I like $$ this$body$ like \'x\'', 'select $body$I like $$ this$body$ ilike \'x\''],
+                'case sensitive dollar tag' => ['select $tag$I like $TAG$ this$tag$ like \'x\'', 'select $tag$I like $TAG$ this$tag$ ilike \'x\''],
+                'line comments' => ["select a -- like this\r\nfrom t where a like 'x' -- like that", "select a -- like this\r\nfrom t where a ilike 'x' -- like that"],
+                'nested comments' => ["select /* outer like /* inner like */ still like */ a like 'x'", "select /* outer like /* inner like */ still like */ a ilike 'x'"],
+                'existing case and whitespace behavior' => ["select a\tLIKE\n'x', b LiKe('y'), c not like 'z'", "select a\tLIKE\n'x', b LiKe('y'), c not ilike 'z'"],
+                'identifier boundaries' => ['select alike, like_suffix, x$like from t where alike like \'x\'', 'select alike, like_suffix, x$like from t where alike ilike \'x\''],
+                'table definition copy' => ['create table copy (like original including all, note text)', 'create table copy (like original including all, note text)'],
+                'table definition copy after column' => ['create table copy (note text, like original including all)', 'create table copy (note text, like original including all)'],
+                'qualified identifier and alias' => ['select t. like as like from t where t.name like \'x\'', 'select t. like as like from t where t.name ilike \'x\''],
+                'UTF8 bytes' => ["select 'Æble øl å € I like this' like '%ø%'", "select 'Æble øl å € I like this' ilike '%ø%'"],
+                'LATIN9 bytes' => ["select '\xC6ble \xF8l \xE5 \xA4 I like this' like '%\xF8%'", "select '\xC6ble \xF8l \xE5 \xA4 I like this' ilike '%\xF8%'"],
+                'already normalized' => ["select a ilike 'x'", "select a ilike 'x'"],
+                'unfinished literal' => ["select 'I like this", "select 'I like this"],
+                'unfinished comment' => ['select 1 /* like /* like */ like', 'select 1 /* like /* like */ like'],
+                'unfinished dollar string' => ['select $body$I like this', 'select $body$I like this'],
+            ];
+        }
+
+        #[DataProvider('sqlNormalizationCases')]
+        public function testQueryPathsNormalizeOnlySqlTokens(string $sql, string $expected, bool $standardStrings = true): void
+        {
+            $GLOBALS['orderTextReviewStandardStrings'] = $standardStrings ? 'on' : 'off';
+            foreach (['postgres', 'mysqli', 'mysql'] as $driver) {
+                $GLOBALS['db_type'] = $driver;
+                foreach (['db_modify', 'selectQuery'] as $function) {
+                    unset($GLOBALS['orderTextReviewSql'], $GLOBALS['orderTextReviewDriverFunction']);
+                    if ($function === 'db_modify') {
+                        \OrderTextReviewFixture\db_modify($sql, __FILE__);
+                    } else {
+                        \OrderTextReviewFixture\selectQuery($sql, __FILE__);
+                    }
+                    self::assertArrayHasKey('orderTextReviewSql', $GLOBALS, $driver . ' ' . $function);
+                    self::assertSame('OrderTextReviewFixture\\' . ($driver === 'postgres' ? 'pg_query' : 'mysqli_query'), $GLOBALS['orderTextReviewDriverFunction'], $driver . ' ' . $function);
+                    self::assertSame($driver === 'postgres' ? $expected : $sql, $GLOBALS['orderTextReviewSql'], $driver . ' ' . $function);
+                }
+            }
         }
 
         private function lookup(string $text, string $encoding = 'UTF8'): string

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/rest_api.php --- ver 5.1.0 --- 2026-11-10 ---
+// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -101,12 +101,23 @@
 // 20261030 CL/MMR SST-904 insert_shop_orderline() takes an order id of digits only, so 22.9, 2e1 or -5 no longer reach another order through the cast.
 //                 It writes no shop_varer mapping for a variant that is not an id, as (int)'777abc' would claim variant 777.
 //                 A vare_id that is not an id (an item number) again reaches the varenr fallback, only without the shop_varer query (review on PR #919).
+// 20261105 CL/LH fakturer_ordre() checks the paid amount (felt_2, cast to a number) before it writes anything, so a card order the shop sent without a payment is refused with "Error in amount ... vs. paid amount" instead of an HTTP 500 TypeError (float - '').
+//                The check ran after the fakturadate update had committed in its own transaction, so a refused invoice still left its fakturadate behind.
+//                It refuses a saldi_ordre_id that is not digits only and a fakturadate that is not a YYYY-MM-DD date before any query, as both went into its SQL as sent: fakturadate "2026-11-08', status=3 WHERE id='4711' -- " marked order 4711 invoiced without posting it.
+//                A time after the date is dropped, as the date column did, and the stored tidspkt is escaped.
 // 20261110 CL/MMR SST-989 insert_shop_order() refuses a DO when the shop order id is already on any order, and a DK when it is already on a DK or on a DO with a negative sum (shop_order_taken()).
 //                 The check was per art only, so a shop credit note sent once as DK and once as DO (an old integration script) was created and invoiced twice.
 //                 Also corrected the indentation of the new-debtor block in insert_shop_order() (no behaviour change).
+// 20261111 CL/MMR SST-986 insert_shop_order() runs one call at a time per shop order id (shop_order_lock()), so a shop order sent twice at once is created once and the second call gets the duplicate answer.
+//                 (review) A shop order id the lock can't be taken for is refused with an error, nothing is created; MySQL/MariaDB wait at most 60 seconds (MariaDB takes no lock with a negative timeout).
+//                 (review 2) Every id the creation body accepts is locked, negative ids included (the body refuses only 0 and non-numbers).
+//                 The order number is taken and the order inserted in one transaction, and the new order's id is read inside it, so two orders no longer share a number or an id.
+//                 Before, both calls passed the duplicate check, got the same ordrenr and the same id, the lines were added twice to one order, and the race check could delete the order that had the lines.
+// 20261113 CDX/NTR Normalize the file header for guardrail checks.
+// 20261209 CL/LH MB-107 insert_shop_orderline(): an item identity (varenr, vare_id, stregkode, variant) that matched no item creates no line; it answers "Unknown item identity (...); no line created" and appends a Danish note to ordrer.notes.
+//                It used to write two blank 0-kr lines and answer their id, so the order stayed a 0.00 kr offer the user took for junk (pos_52, 2026-12-09); a client may ignore the answer, hence the note.
+//                A line without an identity (description only) is a text line as before. The "eksisterer ikke" log line names what the shop sent.
 
-
-// ----------------------------------------------------------------------
 
 date_default_timezone_set('Europe/Copenhagen');
 
@@ -251,7 +262,72 @@ function shop_order_taken($shopOrderId, $art) {
 	return $r ? (int)$r['saldi_id'] : 0;
 }
 
+if (!defined('SHOP_ORDER_LOCK_SECONDS')) define('SHOP_ORDER_LOCK_SECONDS', 60);
+
+/**
+ * Wait until no other request is creating an order for this shop order id, then hold the lock until
+ * shop_order_unlock() or the end of the request (a session-level advisory lock: a request that dies
+ * releases it with its connection). Same shape as kkJournalLock() in finans/kassekladde_includes/journalSaveLock.php.
+ * PostgreSQL waits until the lock is free. MySQL/MariaDB wait at most SHOP_ORDER_LOCK_SECONDS: MariaDB takes
+ * no lock at all with a negative timeout (it answers NULL), so the MySQL "wait forever" value -1 is not used.
+ *
+ * @param int|string $shopOrderId The shop's order id; any non-zero integer is locked (insert_shop_order_unlocked() accepts negative ids too).
+ * @return bool True when the lock is held; false for id 0 or when the lock could not be taken.
+ */
+function shop_order_lock($shopOrderId) {
+	global $db_type;
+	if ((int)$shopOrderId === 0) return false;
+	$key = db_escape_string((string)(int)$shopOrderId);
+	if ($db_type == 'mysql' || $db_type == 'mysqli') {
+		$q = db_select("SELECT GET_LOCK(CONCAT('saldi:shop_order:', MD5(DATABASE()), ':', '$key'), " . SHOP_ORDER_LOCK_SECONDS . ") AS locked", __FILE__ . " linje " . __LINE__);
+		$r = $q ? db_fetch_array($q) : null;
+		return ($r && isset($r['locked']) && (string)$r['locked'] === '1');
+	}
+	$q = db_select("SELECT pg_advisory_lock(hashtext('shop_order'), hashtext('$key')) AS locked", __FILE__ . " linje " . __LINE__);
+	return ($q && db_fetch_array($q) !== false);
+}
+
+/**
+ * Release the lock taken by shop_order_lock().
+ *
+ * @param int|string $shopOrderId The shop's order id.
+ * @return void
+ */
+function shop_order_unlock($shopOrderId) {
+	global $db_type;
+	$key = db_escape_string((string)(int)$shopOrderId);
+	if ((int)$shopOrderId === 0) return;
+	if ($db_type == 'mysql' || $db_type == 'mysqli') {
+		db_select("SELECT RELEASE_LOCK(CONCAT('saldi:shop_order:', MD5(DATABASE()), ':', '$key'))", __FILE__ . " linje " . __LINE__);
+	} else {
+		db_select("SELECT pg_advisory_unlock(hashtext('shop_order'), hashtext('$key'))", __FILE__ . " linje " . __LINE__);
+	}
+}
+
+/**
+ * Create a Saldi order for a shop order (REST action insert_shop_order). One call at a time per shop order id:
+ * a second call for the same id waits for the first and then gets the duplicate answer from
+ * insert_shop_order_unlocked() instead of creating the order again (SST-986). Every id the creation body accepts
+ * (a non-zero integer, negative ones included) is locked; when the lock can't be taken, nothing is created and the
+ * shop gets an error it can retry on. 0 and non-numbers are not locked; insert_shop_order_unlocked() refuses them.
+ *
+ * @return int|string The new order's id, or an error text (see insert_shop_order_unlocked()).
+ */
 function insert_shop_order($brugernavn,$shopOrderId,$shop_fakturanr,$shop_addr_id,$saldi_kontonr,$firmanavn,$addr1,$addr2,$postnr,$bynavn,$land,$cvrnr,$ean,$institution,$tlf,$email,$udskriv_til,$ref,$kontakt,$lev_firmanavn,$lev_addr1,$lev_addr2,$lev_postnr,$lev_bynavn,$lev_land,$lev_tlf,$lev_email,$lev_kontakt,$betalingsbet,$betalingsdage,$betalings_id,$ordredate,$lev_date,$momssats,$valuta,$valutakurs,$gruppe,$afd,$projekt,$ekstra1,$ekstra2,$ekstra3,$ekstra4,$ekstra5,$nettosum,$momssum,$lager,$shop_status,$notes,$sprog,$art='DO') {
+	// the same ids insert_shop_order_unlocked() accepts: numeric, and not 0 after the (int) cast
+	$needsLock = is_numeric($shopOrderId) && (int)$shopOrderId !== 0;
+	$locked = $needsLock && shop_order_lock($shopOrderId);
+	if ($needsLock && !$locked) {
+		return "Error: shop order $shopOrderId could not be locked for creation, try again";
+	}
+	try {
+		return insert_shop_order_unlocked(...func_get_args());
+	} finally {
+		if ($locked) shop_order_unlock($shopOrderId);
+	}
+}
+
+function insert_shop_order_unlocked($brugernavn,$shopOrderId,$shop_fakturanr,$shop_addr_id,$saldi_kontonr,$firmanavn,$addr1,$addr2,$postnr,$bynavn,$land,$cvrnr,$ean,$institution,$tlf,$email,$udskriv_til,$ref,$kontakt,$lev_firmanavn,$lev_addr1,$lev_addr2,$lev_postnr,$lev_bynavn,$lev_land,$lev_tlf,$lev_email,$lev_kontakt,$betalingsbet,$betalingsdage,$betalings_id,$ordredate,$lev_date,$momssats,$valuta,$valutakurs,$gruppe,$afd,$projekt,$ekstra1,$ekstra2,$ekstra3,$ekstra4,$ekstra5,$nettosum,$momssum,$lager,$shop_status,$notes,$sprog,$art='DO') {
 
 	global $db,$db_skriv_id;
 	global $brugernavn;
@@ -478,7 +554,6 @@ function insert_shop_order($brugernavn,$shopOrderId,$shop_fakturanr,$shop_addr_i
 	}
 	list($cvrnr, $ean) = shop_order_cvr_ean_from_card($saldi_addr_id, $cvrnr, $ean); # SST-884
 	fwrite($log,__line__." cvrnr '$cvrnr' ean '$ean'\n");
-	$ordrenr = get_next_order_number("DO");
 	$projektnr=0;
 	if (!$gruppe && $saldi_addr_id) {
 		$qtxt = "select gruppe from adresser where id = '".(int)$saldi_addr_id."'";
@@ -514,6 +589,10 @@ function insert_shop_order($brugernavn,$shopOrderId,$shop_fakturanr,$shop_addr_i
 	}
 	if (strtolower($betalingsbet) == 'kreditkort') $betalingsbet = 'Kreditkort';
 	fwrite($log,__line__." afd $afd\n");
+	// SST-986: the number is taken, the order inserted and its id read in one transaction, so the table lock
+	// get_next_order_number() takes holds until the order exists and no other order can get the same number
+	transaktion('begin');
+	$ordrenr = get_next_order_number("DO", false);
 	$qtxt = "insert into ordrer ";
 	$qtxt.= "(ordrenr,konto_id,kontonr,firmanavn,addr1,";
 	$qtxt.= "addr2,postnr,bynavn,land,";
@@ -537,10 +616,11 @@ function insert_shop_order($brugernavn,$shopOrderId,$shop_fakturanr,$shop_addr_i
 	$qtxt.= "'".db_escape_string((string)$shopOrderId)."','".db_escape_string($notes)."','".db_escape_string((string)$sprog)."')";
 	fwrite($log,__line__." $qtxt\n");
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-	$qtxt="select id from ordrer where ordrenr='".db_escape_string((string)$ordrenr)."' and kontonr='".db_escape_string((string)$kontonr)."'";
+	$qtxt="select id from ordrer where ordrenr='".db_escape_string((string)$ordrenr)."' and kontonr='".db_escape_string((string)$kontonr)."' order by id desc limit 1";
 	fwrite($log,__line__." $qtxt\n");
 	$r=db_fetch_array(db_select("$qtxt",__FILE__ . " linje " . __LINE__));
 	$saldi_ordre_id=$r['id'];
+	transaktion('commit');
 	fwrite($log,__line__."saldi_ordre_id: $saldi_ordre_id\n");
 	
 	// Enhanced shop_ordrer insertion with duplicate prevention
@@ -730,7 +810,7 @@ function insert_shop_orderline($brugernavn,$ordre_id,$shop_vare_id,$shop_varenr,
 */
 		fwrite($log,__line__." Vare_id $vare_id - Shop_vare_id $shop_vare_id - Shop_varenr $shop_varenr - Beskr. $beskrivelse\n");
 		if (!$vare_id && ($shop_vare_id || $shop_varenr) && $beskrivelse) {
-			fwrite($log,__line__." Vare $varenr eksisterer ikke\n");
+			fwrite($log,__line__." Vare eksisterer ikke: varenr >$shop_varenr< vare_id >$shop_vare_id< stregkode >$stregkode< variant >$shop_variant<\n"); #MB-107 $varenr is empty here
 /* #20220615
 			if (!$varegruppe) $varegruppe=1;
 			($shop_varenr)?$varenr=$shop_varenr:$varenr=$shop_vare_id;
@@ -805,6 +885,27 @@ function insert_shop_orderline($brugernavn,$ordre_id,$shop_vare_id,$shop_varenr,
 		if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) $linje_id = $r['id'];
 		else $linje_id = 0;
 	}else{
+		// MB-107: an item identity the shop sent ('' and '0' are none) that matched no item gets no line. It used to become the
+		// two blank 0-kr lines below, answered as a success, so the order stayed a 0.00 kr offer. A client may ignore the
+		// answer, so the order gets a note too. Shop text there loses markup and backslash (the note can be printed as HTML).
+		$plain = function ($value) {
+			return mb_substr(trim(str_replace(array('<', '>', '\\'), '', shop_input_text($value))), 0, 100);
+		};
+		$sent = array();
+		foreach (array('varenr' => $shop_varenr, 'vare_id' => $shop_vare_id, 'stregkode' => $stregkode, 'variant' => $shop_variant) as $field => $value) {
+			$raw = trim(shop_input_text($value));
+			if ($raw !== '' && $raw !== '0') $sent[] = "$field " . $plain($value);
+		}
+		if ($sent) {
+			$sent = implode(', ', $sent);
+			$noteSql = db_escape_string("Webshop: $sent findes ikke i Saldi - linjen blev ikke oprettet (" . $plain($beskrivelse) . ", antal " . $plain($antal) . ", pris " . $plain($pris) . "). Ordren er ikke komplet.");
+			$qtxt = "update ordrer set notes = CASE WHEN notes IS NULL OR CHAR_LENGTH(notes) = 0 THEN '$noteSql' ELSE CONCAT(notes, '\n', '$noteSql') END where id = '$ordre_id'";
+			fwrite($log,__line__." $qtxt\n");
+			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+			fwrite($log,__line__." Unknown item identity ($sent); no line created\n");
+			fclose($log);
+			return "Unknown item identity ($sent); no line created";
+		}
 		$qtxt="insert into ordrelinjer(ordre_id,beskrivelse,posnr,vare_id,antal,pris,rabat,lager,momsfri)";
 		$qtxt.=" values ";
 		$qtxt.="('$ordre_id','','" . (int)$posnr . "','0','0','0','0','0','')";
@@ -838,6 +939,26 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling,$fakturadate = null
 	
 	$log=fopen("../temp/$db/rest_api.log","a");
 	fwrite($log,__line__." ".date("Y-m-d H:i:s")."\n");
+
+	// saldi_ordre_id and fakturadate come from the request and go into the SQL below, so both are checked before any query:
+	// the order id is digits only (22.9, 2e1 or 4711abc would reach another order through a cast), the date is YYYY-MM-DD
+	$saldi_id = trim((string)$saldi_id);
+	if (!ctype_digit($saldi_id) || (int)$saldi_id < 1) {
+		$svar = "Invalid saldi_ordre_id ($saldi_id)";
+		fwrite($log,__line__." Svar : $svar\n");
+		fclose($log);
+		return($svar);
+	}
+	if ($fakturadate) {
+		// a time after the date (the shop's ordredate format) is dropped, as the date column did
+		if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T]|$)/', (string)$fakturadate, $dato) || !checkdate((int)$dato[2], (int)$dato[3], (int)$dato[1])) {
+			$svar = "Invalid fakturadate ($fakturadate)";
+			fwrite($log,__line__." Svar : $svar\n");
+			fclose($log);
+			return($svar);
+		}
+		$fakturadate = "$dato[1]-$dato[2]-$dato[3]";
+	}
 
 	$qtxt = "select var_value from settings where var_name = 'baseCurrency'";
 	if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
@@ -887,6 +1008,20 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling,$fakturadate = null
 		return($svar);
 		exit;
 	}
+	// The paid amount is checked before anything is written: the fakturadate update below commits on its own
+	fwrite($log,__line__." Betalingsbet: $betalingsbet\n");
+	if ($betalingsbet!='Forud' && $betalingsbet!='Lb. Md' && $betalingsbet!='Netto') {
+		$betalingsdiff=abs($ordresum+$ordremoms-(float)$betalingsum); // felt_2 is text, '' when the shop sent no payment
+		if ($pos_betaling && $betalingsdiff >= 0.01) {
+			fwrite($log,__line__." Ordresum : $ordresum\n");
+			fwrite($log,__line__." Ordremoms : $ordremoms\n");
+			fwrite($log,__line__." Betalingssum : $betalingsum\n");
+			$svar='Error in amount ('.$ordresum.'+'.$ordremoms.') vs. paid amount ('.$betalingsum.') : diff '.$betalingsdiff;
+			fwrite($log,__line__." Svar : $svar\n");
+			fclose($log);
+			return($svar);
+		}
+	}
 	transaktion('begin');
 	if ($fakturadate) {
 		$qtxt="update ordrer set fakturadate='$fakturadate' where id='$saldi_id'";
@@ -916,16 +1051,6 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling,$fakturadate = null
 	fwrite($log,__line__." $qtxt\n");
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);	
 	$svar=levering($saldi_id,'on',NULL,'on');
-	fwrite($log,__line__." Betalingsbet: $betalingsbet\n");
-	if ($betalingsbet!='Forud' && $betalingsbet!='Lb. Md' && $betalingsbet!='Netto') {
-		$betalingsdiff=abs($ordresum+$ordremoms-$betalingsum);
-		if ($pos_betaling && $betalingsdiff >= 0.01) {
-			fwrite($log,__line__." Ordresum : $ordresum\n");
-			fwrite($log,__line__." Ordremoms : $ordremoms\n");
-			fwrite($log,__line__." Betalingssum : $betalingsum\n");
-			$svar='Error in amount ('.$ordresum.'+'.$ordremoms.') vs. paid amount ('.$betalingsum.') : diff '.$betalingsdiff;
-		}
-	}
 	if ($svar=='OK') {
 /*
 		if ($pos_betaling) { #20190123
@@ -937,7 +1062,7 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling,$fakturadate = null
 */		
 		$svar=bogfor($saldi_id,'on');
 		if ($tidspkt) {	
-			$qtxt="update ordrer set tidspkt='$tidspkt' where id='$saldi_id'";
+			$qtxt="update ordrer set tidspkt='" . db_escape_string((string)$tidspkt) . "' where id='$saldi_id'";
 			fwrite($log,__line__." $qtxt\n");
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);	
 		}

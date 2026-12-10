@@ -1,11 +1,10 @@
 <?php
-ob_start();
 //                ___   _   _   ___  _     ___  _ _
 //               / __| / \ | | |   \| |   |   \| / /
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/admin_panel.php --- 2026-11-17 ---
+// --- admin/admin_panel.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -19,8 +18,17 @@ ob_start();
 // feature licenses, usage stats, and account settings.
 //
 // 20261102 CL/ASR Reopening an account whose closing date (lukkes) has passed also clears that date, so the auto-close does not close it again at once.
+// 20261109 CL/ASR Staff go to the operator panel only when it is ready (operator_panel_ready(): PostgreSQL master, panel tables created); otherwise they keep this page (review #785).
+//                 The lukkes_kommentar column check looks in the current schema (DATABASE() on MySQL/MariaDB), so there it no longer adds the column again and fails on every load after the first.
+// 20261113 CDX/NTR Use the shared last-activity formatter for legacy registry date strings in both account views.
+// 20261114 CL/ASR Nulstil regnskab on the single ledger's page (action reset_ledger): the reset left the ledger's own settings, so only Saldi's staff can run it.
+//                 It needs the ledger's name typed and the session's CSRF token, and is written to the ledger's audit log.
 // 20261117 CL/SZ MB-163 The page and its actions need a master user with admin rights; every POST carries the session token.
 // 20261117 CDX/NTR Use the shared master-admin lookup for the page and its actions.
+// 20261119 CL/ASR Merged master (MB-163): only a master user with the admin flag gets past the page's own check, so the operator panel redirect no longer looks the flag up again.
+// 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261124 CL/ASR Nulstil regnskab selects the ledger's database after db_connect(), which selects none on MySQL/MariaDB.
+// 20261208 CL/LH Nulstil regnskab ends a successful reset with a 303 redirect to this page (message in the session), so reloading the page no longer sends the reset again.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -39,6 +47,9 @@ $title = "Admin Panel";
 include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php");
+require_once __DIR__ . '/../includes/stdFunc/lastActivityDate.php';
+// The master database's pages do not get permissions.php from online.php.
+include_once __DIR__ . '/../includes/permissions.php';
 require_once __DIR__ . '/../includes/stdFunc/masterAdminRight.php';
 
 $isAjaxRequest = isset($_GET['ajax_license_toggle']) || isset($_GET['ajax_invoice_id']) || isset($_GET['ajax_users']);
@@ -74,20 +85,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         while (ob_get_level()) { ob_end_clean(); }
         ob_start();
     }
-    // Inline copy of perm_require_post_csrf() (includes/permissions.php, not in this release).
-    $sentToken = isset($_SERVER['HTTP_X_CSRF_TOKEN']) ? (string) $_SERVER['HTTP_X_CSRF_TOKEN'] : (isset($_POST['csrf_token']) ? (string) $_POST['csrf_token'] : '');
-    if ($sentToken === '' || !hash_equals((string) $_SESSION['csrf_token'], $sentToken)) {
-        http_response_code(403);
-        if ($isAjaxRequest) {
-            header('Content-Type: application/json; charset=utf-8');
-        }
-        print $isAjaxRequest ? json_encode(array('ok' => false, 'succes' => false, 'message' => 'csrf')) : '<p>403</p>';
-        exit;
-    }
+    perm_require_post_csrf($isAjaxRequest);
+}
+
+// 20261012 CL/ASR Saldi staff use the new operator panel (operator_panel.php) once it is ready. Ajax calls are left alone.
+//                  The check above has already let only master users with the admin flag through, which is the operator panel's own rule (vr_require_operator()).
+if ($_SERVER['REQUEST_METHOD'] == 'GET' && !isset($_GET['klassisk']) && !preg_grep('/^ajax/', array_keys($_GET))) {
+	include_once(__DIR__ . "/../includes/structure/operatorPanelSchema.php"); # operator_panel_ready(): PostgreSQL only, after the schema step (20261109 CL/ASR)
+	if (operator_panel_ready()) { print "<meta http-equiv=\"refresh\" content=\"0;URL=operator_panel.php".(isset($_GET['regnskab_id']) ? '?regnskab_id='.(int)$_GET['regnskab_id'] : '')."\">\n"; exit; }
 }
 
 // ---- Ensure lukkes_kommentar column exists on regnskab ----
-$_col_check = db_fetch_array(db_select("SELECT column_name FROM information_schema.columns WHERE table_name='regnskab' AND column_name='lukkes_kommentar' AND table_schema='public'", __FILE__ . " linje " . __LINE__));
+$_col_check = db_fetch_array(db_select("SELECT column_name FROM information_schema.columns WHERE table_name='regnskab' AND column_name='lukkes_kommentar' AND table_schema=".(($db_type == 'mysql' || $db_type == 'mysqli') ? "DATABASE()" : "current_schema()"), __FILE__ . " linje " . __LINE__));
 if (!$_col_check) {
     db_modify("ALTER TABLE regnskab ADD COLUMN lukkes_kommentar text", __FILE__ . " linje " . __LINE__);
 }
@@ -228,6 +237,24 @@ function fetch_customer_invoices($search_term) {
     return ['invoices' => $invoices];
 }
 
+/**
+ * Where a successful Nulstil regnskab sends the browser (Post/Redirect/Get): this page for the same ledger, so a reload
+ * is a GET and does not reset again. The message waits in the session for admin_panel_take_flash(). klassisk=1 keeps
+ * staff on this page, where the message is shown, instead of the operator panel redirect for GET.
+ */
+function admin_panel_reset_redirect_url($regnskab_id, $message, $message_type) {
+    $_SESSION['admin_panel_flash'] = array((string)$message, (string)$message_type);
+    return 'admin_panel.php?' . http_build_query(array('regnskab_id' => (int)$regnskab_id, 'klassisk' => 1));
+}
+
+/** The message a redirect left in the session, once: array(message, type), or null. */
+function admin_panel_take_flash() {
+    if (empty($_SESSION['admin_panel_flash']) || !is_array($_SESSION['admin_panel_flash'])) return null;
+    $flash = array_values($_SESSION['admin_panel_flash']);
+    unset($_SESSION['admin_panel_flash']);
+    return array((string)$flash[0], (string)($flash[1] ?? 'success'));
+}
+
 // Available features for license management
 $available_features = array(
     'booking' => 'Booking / Udlejning',
@@ -237,6 +264,9 @@ $available_features = array(
 
 $message = '';
 $message_type = 'success';
+if ($flash = admin_panel_take_flash()) {
+    list($message, $message_type) = $flash;
+}
 
 // Handle form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -289,6 +319,76 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 
         $message = "Indstillinger opdateret!";
+    }
+
+    // --- Reset a ledger (systemdata/resetAccount.php). The ledger's own users can no longer do this. ---
+    if ($action === 'reset_ledger') {
+        if (function_exists('perm_require_post_csrf')) {
+            perm_require_post_csrf(false);
+        }
+        $regnskab_id = (int)if_isset($_POST['regnskab_id'], 0);
+        $reset_row = db_fetch_array(db_select("SELECT regnskab, db FROM regnskab WHERE id = $regnskab_id", __FILE__ . " linje " . __LINE__));
+        $reset_db = $reset_row ? trim((string)$reset_row['db']) : '';
+        $reset_name = $reset_row ? trim((string)$reset_row['regnskab']) : '';
+        $typed_name = trim((string)if_isset($_POST['confirm_name'], ''));
+        $keep_accounts = !empty($_POST['keep_accounts']);
+        $keep_items = !empty($_POST['keep_items']);
+        $message_type = 'error';
+        if ($reset_db === '' || $reset_db === $sqdb) {
+            $message = "Regnskab ikke fundet. Intet er nulstillet.";
+        } elseif ($typed_name === '' || $typed_name !== $reset_name) {
+            $message = "Navnet passer ikke med regnskabets navn. Intet er nulstillet.";
+        } else {
+            require_once(__DIR__ . '/../systemdata/resetAccount.php');
+            $admin_db = $db;
+            $admin_user = function_exists('audit_user_name') ? audit_user_name() : (string)$brugernavn;
+            $admin_ip = isset($_SERVER['REMOTE_ADDR']) ? substr((string)$_SERVER['REMOTE_ADDR'], 0, 45) : '';
+            $client_conn = @db_connect($sqhost, $squser, $sqpass, $reset_db, __FILE__ . " linje " . __LINE__);
+            if (!$client_conn || !db_select_database($client_conn, $reset_db)) { # db_connect() selects no database on MySQL/MariaDB
+                $message = "Kunne ikke forbinde til regnskabets database. Intet er nulstillet.";
+            } else {
+                // While $db names the ledger, resetAccount()'s update of the sessions reaches the master database
+                // (db_query_connection()) and the statements land in the ledger's own modify log.
+                $db = $reset_db;
+                try {
+                    $count_row = db_fetch_array(db_select("SELECT count(*) AS n FROM transaktioner", __FILE__ . " linje " . __LINE__));
+                    $deleted_postings = $count_row ? (int)$count_row['n'] : 0;
+                    resetAccount($keep_accounts, $keep_items, (string)$db_type, $reset_db);
+                    // The ledger's own audit log says who reset it. Written here and not with audit_log(), which
+                    // remembers the master database's table layout for the whole request.
+                    if (tbl_exists('audit_log')) {
+                        $log_details = db_escape_string(json_encode(array(
+                            'reset_by' => $admin_user, 'from' => 'admin panel', 'postings_deleted' => $deleted_postings,
+                            'keep_accounts' => $keep_accounts, 'keep_items' => $keep_items,
+                        ), JSON_UNESCAPED_UNICODE));
+                        $log_columns = array();
+                        $log_q = db_select("SELECT column_name FROM information_schema.columns WHERE table_name = 'audit_log'" . (function_exists('saldi_schema_filter') ? saldi_schema_filter() : ''), __FILE__ . " linje " . __LINE__);
+                        while ($log_r = db_fetch_array($log_q)) {
+                            $log_columns[] = $log_r['column_name'];
+                        }
+                        $log_sql = "INSERT INTO audit_log (bruger_id, brugernavn, handling, detaljer, ip";
+                        $log_values = "0, 'system', 'setting.action', '$log_details', '" . db_escape_string($admin_ip) . "'";
+                        if (in_array('objekt_type', $log_columns, true) && in_array('objekt_id', $log_columns, true) && in_array('kilde', $log_columns, true)) {
+                            $log_sql .= ", objekt_type, objekt_id, kilde";
+                            $log_values .= ", 'indstilling', 'company.account.reset', 'admin'";
+                        }
+                        db_modify("$log_sql) VALUES ($log_values)", __FILE__ . " linje " . __LINE__);
+                    }
+                    $message = "Regnskabet $reset_name er nulstillet ($deleted_postings posteringer slettet).";
+                    $message_type = 'success';
+                } catch (Throwable $reset_error) {
+                    $message = "Regnskabet blev ikke nulstillet: " . $reset_error->getMessage();
+                }
+                $db = $admin_db;
+            }
+            // Reconnect master
+            include("../includes/connect.php");
+            $db = $admin_db;
+        }
+        if ($message_type === 'success') {
+            header('Location: ' . admin_panel_reset_redirect_url($regnskab_id, $message, $message_type), true, 303);
+            exit;
+        }
     }
 }
 
@@ -1261,7 +1361,7 @@ $filter_regnskab = (int)if_isset($_GET['regnskab_id'], 0);
         $max_brugere = $reg['brugerantal'] * 1;
         $max_posteringer = $reg['posteringer'] * 1;
         $posteret = $reg['posteret'] * 1;
-        $sidst = $reg['sidst'] ? date("d-m-Y", $reg['sidst']) : '-';
+        $sidst = lastActivityDate($reg['sidst']);
         $is_closed = ($reg['lukket'] == 'on');
         $betalt_til_raw = if_isset($reg, '', 'betalt_til');
         $betalt_til_display = $betalt_til_raw ? date("d-m-Y", strtotime($betalt_til_raw)) : '-'; 
@@ -1591,6 +1691,41 @@ $filter_regnskab = (int)if_isset($_GET['regnskab_id'], 0);
             </div>
         </div>
         
+        <!-- Nulstil regnskab -->
+        <?php
+        if (session_status() === PHP_SESSION_ACTIVE && empty($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        }
+        $reset_token = isset($_SESSION['csrf_token']) ? (string)$_SESSION['csrf_token'] : '';
+        $reset_ledger_name = trim((string)$reg['regnskab']);
+        ?>
+        <div class="card card-full">
+            <div class="card-header">🗑️ Nulstil regnskab</div>
+            <div class="card-body">
+                <p style="margin: 0 0 12px 0;">Sletter alle ordrer, fakturaer, posteringer, kassekladder og bilag i <b><?php echo htmlspecialchars($reset_ledger_name); ?></b>, og regnskabet starter forfra i ét regnskabsår. Brugerne og deres personlige indstillinger beholdes. Kan ikke fortrydes, så tag en sikkerhedskopi først, hvis regnskabet har været i brug.</p>
+                <form method="post" action="admin_panel.php?regnskab_id=<?php echo $filter_regnskab; ?>" onsubmit="return confirm('Nulstil regnskabet? Det kan ikke fortrydes.');">
+                    <input type="hidden" name="action" value="reset_ledger">
+                    <input type="hidden" name="regnskab_id" value="<?php echo $filter_regnskab; ?>">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($reset_token); ?>">
+                    <div class="checkbox-group">
+                        <input type="checkbox" name="keep_accounts" id="reset_keep_accounts" value="1">
+                        <label for="reset_keep_accounts">Behold debitorer &amp; kreditorer</label>
+                    </div>
+                    <div class="checkbox-group">
+                        <input type="checkbox" name="keep_items" id="reset_keep_items" value="1">
+                        <label for="reset_keep_items">Behold varer (beholdningen sættes til 0)</label>
+                    </div>
+                    <div class="form-group" style="margin-top: 12px;">
+                        <label for="reset_confirm_name">Skriv regnskabets navn for at bekræfte</label>
+                        <input type="text" name="confirm_name" id="reset_confirm_name" autocomplete="off" required placeholder="<?php echo htmlspecialchars($reset_ledger_name); ?>">
+                    </div>
+                    <div style="margin-top: 16px; text-align: right;">
+                        <button type="submit" class="btn btn-danger">Nulstil regnskab</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <!-- Brugere (Users) -->
         <div class="card card-full collapsed" id="usersCard">
             <div class="card-header card-header-toggle" onclick="toggleUsersCard()">
@@ -1708,7 +1843,7 @@ $filter_regnskab = (int)if_isset($_GET['regnskab_id'], 0);
                 $reg_id = $reg['id'];
                 $row_count++;
                 $is_closed = ($reg['lukket'] == 'on');
-                $sidst_val = $reg['sidst'] ? date("d-m-Y", $reg['sidst']) : '-';
+                $sidst_val = lastActivityDate($reg['sidst']);
                 
                 // License status
                 $reg_licenses = isset($all_licenses[$reg_id]) ? $all_licenses[$reg_id] : array();

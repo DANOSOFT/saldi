@@ -20,6 +20,7 @@
 //
 // Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261127 CDX/NTR Write SOAP login audit entries to private application log storage.
 // 20261127 CDX/NTR Scope SOAP login logging to this installation's database folder.
 ini_set("soap.wsdl_cache_enabled", "1");
@@ -39,6 +40,7 @@ function logon($string) {
 			$connection = db_connect ($sqhost,$squser,$sqpass,$sqdb);
 			if ($connection) {
 				db_modify("insert into online (session_id, brugernavn, db, dbuser) values ('$s_id', '$brugernavn', '$db', '$squser')",__FILE__ . " linje " . __LINE__);
+				$permission_key = 'any';
 				include __DIR__ . '/../includes/online.php';
 				if ($r = db_fetch_array(db_select("select * from brugere where brugernavn = '$brugernavn' and kode='$password'",__FILE__ . " linje " . __LINE__))) {
 					$rettigheder=trim($r['rettigheder']);

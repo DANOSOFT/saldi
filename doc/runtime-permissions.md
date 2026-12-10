@@ -54,7 +54,7 @@ unchanged; only newly created database directories and logs receive the shared
 runtime modes. Generic non-log runtime helpers retain their permission checks.
 There is no separate `/var/log/saldi` root or `SALDI_LOG_DIR` override.
 
-Database query logs, error markers, and all main/legacy/SOAP login log writers
+Database query logs, error markers, and the main and SOAP login log writers
 use the same database-scoped location. Attachments and other temporary files
 keep their existing locations. Existing historical logs are not moved or
 deleted automatically during a request. Do not loosen filesystem permissions

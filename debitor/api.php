@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/api.php --- ver 5.1.0 --- 2026-11-04 ---
+// --- debitor/api.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,7 +24,7 @@
 //
 // Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-
+//
 // 20260518 NTR - Changed address fetch logic, such that multiple spaces doesn't result in a incorrect address
 // &&           - Changed the total logic, such that values above a thousand doesn't cut it to the thousands. aka. 27,010.40 became 27 due to the ,
 // 20260609 CL/PHR - Null-check på EasyUBL-svar: tomt svar (HTTP 500) ved kreditnotaer giver nu dansk fejlbesked i stedet for "null"
@@ -41,19 +41,13 @@
 // 20260825 CL/NTR - Added 0184 (Danish CVR) to the Peppol scheme map so an "0184:xxxxxxxx" EAN gets the DK prefix and correct country code instead of falling through unprefixed.
 // &&       Also added "0088" as a swedish prefix.
 // 20260914 Sawaneh    JOB-141: getInvoicesOrder() classifies EasyUBL's reply with
-// 20261008 CDX/PHR Route locator requests to the PostgreSQL service on ssl3.
 //                     easyubl_interpret_response() (includes/stdFunc/easyUblResponse.php) - the
 //                     error branch looked for errorMessage/error, which EasyUBL never sends
 //                     (it returns errNo/message), so real API errors showed as "Uventet svar".
 //                     Every failure now logs one fakture-error file, sets ordrer.digital_status
 //                     to SendFailed so the order shows it and a resend asks first, and reports
 //                     through findtekst(); an HTTP 500 with a document is no longer a success.
-// 20261019 CL/MJ SST-870 sendInvoice() reads the country code off the invoice's own land field
-//                  (countryCodeIso2()), and only falls back to the prefix in the CVR field and
-//                  then DK. A foreign customer without a prefixed CVR was sent as DK whatever
-//                  the address said - 33 of MEDSHOP's invoices in a year, all Swedish or
-//                  Norwegian. lev_land gives the delivery address its own code when it is
-//                  filled. Greenland and the Faroe Islands are still sent as DK.
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3).
 // 20261007 MJ SST-860 sendInvoice() no longer sends an empty accountingCustomerParty
 //                  companyId. A customer registered with an EAN/GLN and no CVR took the
 //                  GLN branch, which leaves $cvrnr_with_prefix empty, and the payload
@@ -62,6 +56,11 @@
 //                  PartyLegalEntity/CompanyID under schemeID 0088 instead of a CVR under
 //                  0184. The key is omitted when no CVR is known; routing on the GLN and
 //                  the GLN exemptions in both missing-CVR guards are unchanged.
+// 20261008 CDX/PHR Route locator requests to the PostgreSQL service on ssl3.
+// 20261019 CL/MJ SST-870 sendInvoice() reads the country code off the invoice's own land field (countryCodeIso2()), and only falls back to the prefix in the CVR field and then DK.
+//                A foreign customer without a prefixed CVR was sent as DK whatever the address said - 33 of MEDSHOP's invoices in a year, all Swedish or Norwegian.
+//                lev_land gives the delivery address its own code when it is filled.
+//                Greenland and the Faroe Islands are still sent as DK.
 // 20261023 CL/MMR SST-884 sendInvoice() falls back to the customer card's CVR when the order has none, like EAN.
 // 20261023 CL/MMR SD-774 sendInvoice() stops before sending when a Danish receiver is reached on a GLN and neither the order nor the debitor card has a CVR, and the popup window says why (easyUblCvrMissing()).
 //                 Receivers reject such invoices (DK-R-017 / E-APS24003); EasyUBL requires the CVR since 2026-10-22.
@@ -83,7 +82,18 @@
 //                 A credit note's lines get their quantity negated instead of abs() on quantity and price, so its discount line is no longer credited as a charge.
 //                 In sendInvoice() "global $db;" is indented like the other statements, and the order id is cast in both queries.
 // 20261104 CL/MMR SST-746 Review (PR #998): the SST-746 history line no longer names a customer's item number.
-
+// 20261110 CL/MJ SST-865 getInvoicesOrder() sends the invoice when EasyUBL refuses the company update, instead of stopping with die().
+//                updateCompany() saves EasyUBL's answer to temp/<db>/Update-company-error-*.json when it answers hasEndpointPeppol false.
+// 20261111 CL/MJ SST-865 That file leaves out the contact and bank details (defaultContact, payment), as temp/ is under the web root (CodeRabbit).
+// 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261118 CL/MMR SST-1003 The other error logs of updateCompany() and the NemHandel creation leave out the contact and bank details too.
+// 20261118 CL/MMR SST-1007 updateCompany() counts an answer that is not 2xx as a failure, so updatedCompany is not set on a 401 or 5xx.
+// 20261118 CL/MMR SST-1003 easyUblLogSafe() removes the contact and bank details at any depth and masks them in texts (Codex).
+// 20261118 CL/MMR SST-1003 easyUblLogAnswer() writes no text from EasyUBL's answer: known fields with checkable values, the rest by kind and size or counted (Codex).
+// 20261118 CL/MMR SST-1003 A code is compared as a number with the private values that are numbers (phone, reg. no., account, not digits in an e-mail address), so «0042» sent is not kept as 42 (Codex).
+// 20261118 CL/MMR SST-1038 The success log of the company update is written through easyUblLogAnswer() too, so no contact or bank details from EasyUBL's answer.
+// 20261203 CL/MMR SST-1003 The log masking converts a LATIN9 regnskab's texts to UTF-8 first, so they are no longer logged empty with PHP warnings (CodeRabbit, PR #1163).
+//                 The NemHandel refusal log keeps the HTTP status code, like the company update logs (CodeRabbit, PR #1163).
     @session_start();
     $s_id=session_id();
     include("../includes/connect.php");
@@ -95,6 +105,7 @@
     $apiKey = $res["var_value"];
     //echo $apiKey . "<br>";
 
+    $permission_key = 'debitor.ordre';
     include("../includes/online.php");
     include("../includes/forfaldsdag.php");
     include_once(__DIR__ . "/../includes/stdFunc/easyUblResponse.php");
@@ -196,6 +207,190 @@
 
     }
 
+    /**
+     * The contact and bank values in what is sent to EasyUBL (e-mail, phone, bank and account numbers,
+     * see easyUblIsPrivateKey()), so they can be masked where EasyUBL echoes them as text.
+     *
+     * @param mixed $data What is sent to EasyUBL (createCompany()).
+     * @return list<string>
+     */
+    function easyUblPrivateValues($data) {
+        $values = array();
+        $walk = function ($value) use (&$walk, &$values) {
+            if (!is_array($value)) {
+                return;
+            }
+            foreach ($value as $key => $item) {
+                // Only the contact and bank fields themselves: the blocks also hold the company name.
+                $field = is_string($key) && easyUblIsPrivateKey($key) && !in_array(strtolower($key), array('defaultcontact', 'payment', 'contact', 'contacts'), true);
+                if ($field && (is_string($item) || is_int($item) || is_float($item)) && trim((string)$item) !== '') {
+                    $values[] = easyUblUtf8(trim((string)$item));
+                } else {
+                    $walk($item);
+                }
+            }
+        };
+        $walk($data);
+        return array_values(array_unique($values));
+    }
+
+    /**
+     * Whether a key in EasyUBL data holds contact or bank details (the whole defaultContact and
+     * payment blocks, and those fields wherever they turn up).
+     *
+     * @param string $key
+     * @return bool
+     */
+    function easyUblIsPrivateKey($key) {
+        return in_array(strtolower($key), array('defaultcontact', 'payment', 'contact', 'contacts', 'email', 'sms', 'phone',
+            'mobile', 'telephone', 'bankname', 'bankregno', 'bankaccount', 'iban', 'bic', 'creditoridentifier'), true);
+    }
+
+    /**
+     * A text as UTF-8 for the log masking: a LATIN9 regnskab's database texts arrive as ISO-8859-15 bytes, which
+     * the /u patterns in easyUblMaskValue() refuse (preg_replace() returns null). Valid UTF-8 is kept as it is.
+     *
+     * @param string $text
+     * @return string
+     */
+    function easyUblUtf8($text) {
+        $text = (string)$text;
+        return mb_check_encoding($text, 'UTF-8') ? $text : mb_convert_encoding($text, 'UTF-8', 'ISO-8859-15');
+    }
+
+    /**
+     * A text or number for a log file with the contact and bank values masked: a value that is one of them
+     * becomes «[removed]», and in a text each of them (3 characters or more) is masked where it stands as a
+     * word of its own, as is anything that looks like an e-mail address.
+     *
+     * @param mixed $value
+     * @param list<string> $privateValues From easyUblPrivateValues().
+     * @return mixed
+     */
+    function easyUblMaskValue($value, array $privateValues) {
+        if (!is_string($value) && !is_int($value) && !is_float($value)) {
+            return $value;
+        }
+        if (is_string($value)) {
+            $value = easyUblUtf8($value);
+        }
+        $privateValues = array_map('easyUblUtf8', $privateValues);
+        if (in_array(trim((string)$value), $privateValues, true)) {
+            return '[removed]';
+        }
+        if (!is_string($value)) {
+            return $value;
+        }
+        // Should a pattern still fail (preg_replace() returns null), the text is not written at all, never unmasked.
+        $failed = '[text, ' . mb_strlen($value) . ' characters]';
+        foreach ($privateValues as $private) {
+            if (strlen($private) >= 3) {
+                $value = preg_replace('/(?<![\p{L}\p{N}])' . preg_quote($private, '/') . '(?![\p{L}\p{N}])/u', '[removed]', $value);
+                if ($value === null) {
+                    return $failed;
+                }
+            }
+        }
+        $value = preg_replace('/[^\s@"\'<>(),;:]+@[^\s@"\'<>(),;:]+\.[a-z]{2,}/i', '[e-mail removed]', $value);
+        return $value === null ? $failed : $value;
+    }
+
+    /**
+     * What Saldi sent to EasyUBL, made safe for a log file in temp/<db>/, which is under the web root
+     * (SST-1003): the contact and bank fields are left out at any depth, and the other values are masked.
+     *
+     * @param mixed $value What was sent (createCompany()), or a part of it.
+     * @param list<string> $privateValues From easyUblPrivateValues() on what was sent.
+     * @return mixed The same structure without the contact and bank details.
+     */
+    function easyUblLogSafe($value, array $privateValues = array()) {
+        if (!is_array($value)) {
+            return easyUblMaskValue($value, $privateValues);
+        }
+        $safe = array();
+        foreach ($value as $key => $item) {
+            if (is_string($key) && easyUblIsPrivateKey($key)) {
+                continue;
+            }
+            $safe[$key] = easyUblLogSafe($item, $privateValues);
+        }
+        return $safe;
+    }
+
+    /**
+     * EasyUBL's answer for a log file in temp/<db>/ (SST-1003). The answer can echo what was sent in any
+     * form, so no text from it is written: only known field names, and of those only values whose meaning
+     * can be checked (the refusal flag as a boolean, numeric error codes 0-99999, ids in GUID form). Other
+     * known fields are logged by their kind and size, unknown fields only counted, and a bare text answer
+     * by its length.
+     *
+     * @param mixed $response The decoded answer.
+     * @param list<string> $privateValues From easyUblPrivateValues() on what was sent.
+     * @return array<string, mixed>|string
+     */
+    function easyUblLogAnswer($response, array $privateValues = array()) {
+        if (!is_array($response)) {
+            return easyUblAnswerSummary($response);
+        }
+        // Only these field names are written; any other key is counted, never written, as a key can carry data too.
+        $known = array('hasEndpointPeppol', 'errorNumber', 'status', 'code', 'companyID', 'id', 'error', 'errors',
+            'errorMessage', 'message', 'title', 'detail', 'type', 'traceId');
+        $kept = array();
+        $unknown = 0;
+        // The private values that are numbers (phone, reg. no., account: digits with spaces, +, -, ., /, parentheses)
+        // also as plain numbers without leading zeros, so «0042» sent is not kept as code 42. Text such as an
+        // e-mail address is not a number, so digits in it do not count.
+        $privateNumbers = array();
+        foreach ($privateValues as $private) {
+            if (!preg_match('/^[0-9\s+\-().\/]*[0-9][0-9\s+\-().\/]*$/', (string)$private)) {
+                continue;
+            }
+            $digits = ltrim(preg_replace('/[^0-9]/', '', (string)$private), '0');
+            $privateNumbers[] = $digits === '' ? '0' : $digits;
+        }
+        foreach ($response as $field => $value) {
+            if (!in_array($field, $known, true)) {
+                $unknown++;
+                continue;
+            }
+            $number = is_int($value) ? $value : ((is_string($value) && preg_match('/^[0-9]{1,5}$/', $value)) ? (int)$value : null);
+            if ($field === 'hasEndpointPeppol' && is_bool($value)) {
+                $kept[$field] = $value;
+            } elseif (in_array($field, array('errorNumber', 'status', 'code'), true) && $number !== null && $number >= 0 && $number <= 99999
+                && !in_array((string)$number, $privateNumbers, true)) {
+                $kept[$field] = $number;
+            } elseif (in_array($field, array('companyID', 'id'), true) && is_string($value)
+                && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $value)) {
+                $kept[$field] = $value;
+            } else {
+                $kept[$field] = easyUblAnswerSummary($value);
+            }
+        }
+        if ($unknown > 0) {
+            $kept['otherFields'] = $unknown;
+        }
+        return $kept;
+    }
+
+    /**
+     * A value from EasyUBL's answer described without its content: «[text, 42 characters]», «[3 entries]», «[number]».
+     *
+     * @param mixed $value
+     * @return string|bool|null
+     */
+    function easyUblAnswerSummary($value) {
+        if ($value === null || is_bool($value)) {
+            return $value;
+        }
+        if (is_array($value)) {
+            return '[' . count($value) . ' entries]';
+        }
+        if (is_int($value) || is_float($value)) {
+            return '[number]';
+        }
+        return '[text, ' . mb_strlen((string)$value) . ' characters]';
+    }
+
     // Update company data at EasyUBL with new data from database
     function updateCompany() {
         global $apiKey, $db;
@@ -230,30 +425,45 @@
         curl_close($ch);
 
         $timestamp = date("Y-m-d-H-i-s");
+        // The error logs below are written to temp/, which is under the web root, so they leave out the
+        // contact and bank details, from what was sent and from EasyUBL's answer (SST-1003).
+        $privateValues = easyUblPrivateValues($data);
 
         if ($response === false || isset($response["error"]) || isset($response["errorNumber"]) || $response === null || $response === "") {
             // An error occurred
             $errorNumber = curl_errno($ch);
             $errorMessage = curl_error($ch);
-            $error = ['error' => $errorNumber, 'message' => $errorMessage, 'response' => $response, 'status code' => $httpCode];
+            $error = ['error' => $errorNumber, 'message' => $errorMessage, 'response' => easyUblLogAnswer($response, $privateValues), 'status code' => $httpCode];
 
             // Save error response in temp folder
-            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", json_encode($error, JSON_UNESCAPED_UNICODE)."\n".json_encode($data, JSON_UNESCAPED_UNICODE));
+            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", json_encode($error, JSON_UNESCAPED_UNICODE)."\n".json_encode(easyUblLogSafe($data, $privateValues), JSON_UNESCAPED_UNICODE));
 
             return ['success' => false, 'message' => 'Error updating company: ' . (is_string($errorMessage) ? $errorMessage : json_encode($errorMessage))];
         } else if (isset($response["hasEndpointPeppol"]) && (false === $response["hasEndpointPeppol"])) {
             $errorNumber = curl_errno($ch);
             $errorMessage = curl_error($ch);
+            // The update registers the company as a recipient; EasyUBL refuses that when the CVR is a
+            // Peppol endpoint elsewhere. Keep its answer, as the other error branches do, but not the
+            // contact and bank details: temp/ is under the web root.
+            $logged = json_encode(['response' => easyUblLogAnswer($response, $privateValues), 'status code' => $httpCode], JSON_UNESCAPED_UNICODE);
+            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", $logged . "\n" . json_encode(easyUblLogSafe($data, $privateValues), JSON_UNESCAPED_UNICODE));
             return ['success' => false,
                 'message' => 'CVR is already registered in Semantics elsewhere, you have to cancel that first.',
                 'easyUBL_message' => 'Error updating company: ' . json_encode($errorMessage, JSON_PRETTY_PRINT),
                 'response' => $response,
                 'status code' => $httpCode
             ];
+        } else if ($httpCode < 200 || $httpCode >= 300) {
+            // A 401 or 5xx without error fields in the body is a failure too, so updatedCompany is not set
+            // and the update is tried again on the next send.
+            $logged = json_encode(['response' => easyUblLogAnswer($response, $privateValues), 'status code' => $httpCode], JSON_UNESCAPED_UNICODE);
+            file_put_contents("../temp/$db/Update-company-error-$timestamp.json", $logged . "\n" . json_encode(easyUblLogSafe($data, $privateValues), JSON_UNESCAPED_UNICODE));
+            return ['success' => false, 'message' => "Error updating company: EasyUBL answered HTTP $httpCode", 'response' => $response, 'status code' => $httpCode];
         }
 
-        // Save successful response in temp folder for debugging
-        file_put_contents("../temp/$db/Update-company-success-$timestamp.json", json_encode($response, JSON_UNESCAPED_UNICODE));
+        // Save successful response in temp folder for debugging: like the error logs, only what easyUblLogAnswer()
+        // keeps (e.g. id and hasEndpointPeppol), as an echo of the contact and bank details would sit under the web root.
+        file_put_contents("../temp/$db/Update-company-success-$timestamp.json", json_encode(easyUblLogAnswer($response, $privateValues), JSON_UNESCAPED_UNICODE));
 
         return ['success' => true, 'companyId' => $companyId, 'response' => $response];
     }
@@ -286,6 +496,8 @@
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             curl_close($ch);
             $timestamp = date("Y-m-d-H-i-s");
+            // temp/ is under the web root: the error logs leave out the contact and bank details (SST-1003).
+            $privateValues = easyUblPrivateValues($data);
             if ($response === false || isset($response["error"]) || isset($response["errorNumber"]) || $response === null || $response === ""){
 				// An error occurred
 				$errorNumber = curl_errno($ch);
@@ -293,7 +505,7 @@
 				$error = ['error' => $errorNumber, 'message' => $errorMessage, 'statusCode' => $httpCode];
 
 				// save response in file in temp folder
-				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", json_encode($error)."\n".json_encode($data, JSON_UNESCAPED_UNICODE));
+				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", json_encode($error, JSON_UNESCAPED_UNICODE)."\n".json_encode(easyUblLogSafe($data, $privateValues), JSON_UNESCAPED_UNICODE));
 				?>
 				<script>
 					alert("Der opstod en fejl under oprettelsen (Nemhandel). Prøv igen senere eller kontakt support.");
@@ -301,7 +513,9 @@
 				<?php
 				exit;
 			} elseif(isset($response["companyID"]) && $response["companyID"] === "00000000-0000-0000-0000-000000000000" || $httpCode >= 400) {
-				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", json_encode($response)."\n".json_encode($data, JSON_UNESCAPED_UNICODE));
+				// The locally observed status code tells a 503 from a 400 refusal, as in updateCompany()'s logs.
+				$logged = json_encode(['response' => easyUblLogAnswer($response, $privateValues), 'status code' => $httpCode], JSON_UNESCAPED_UNICODE);
+				file_put_contents("../temp/$db/Create-in-nemhandel-error-$timestamp.json", $logged."\n".json_encode(easyUblLogSafe($data, $privateValues), JSON_UNESCAPED_UNICODE));
 				?>
 				<script>
 					alert("Der opstod en fejl under oprettelsen (Nemhandel). Prøv igen senere eller kontakt support");
@@ -350,12 +564,12 @@
             $query = db_select("SELECT var_value FROM settings WHERE var_name = 'companyID' AND var_grp = 'easyUBL'", __FILE__ . " linje " . __LINE__);
             if(db_num_rows($query) > 0){
                 $update_return_object = updateCompany();
+                // Sending an invoice does not need the sender registered as a recipient, so a refused
+                // update does not stop it: the answer is in temp/<db>/, and updatedCompany stays unset,
+                // so the update is tried again on the next send.
                 if($update_return_object['success']) {
-                    $companyID = $update_return_object['companyId'];
-                } else {
-                    die($update_return_object['message']);
+                    $query = db_modify("INSERT INTO settings (var_name, var_grp, var_value) VALUES ('updatedCompany', 'easyUBL', 'true')", __FILE__ . " linje " . __LINE__);
                 }
-                $query = db_modify("INSERT INTO settings (var_name, var_grp, var_value) VALUES ('updatedCompany', 'easyUBL', 'true')", __FILE__ . " linje " . __LINE__);
             }
         }
         $companyID = getCompanyID();

@@ -49,10 +49,12 @@
 //             so box9-only items already relied on this validation (MB-36).
 // 20260917 SZ Guard the box9 lookup above against a missing grupper row (CodeRabbit,
 //             PR #608) - degrades to "not tracked" instead of a PHP warning.
+// 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261016 CL/MJ SST-876 A webshop that will not take the stock update is now named on screen and in the log instead of passing unnoticed. Havemoebelland received supplier orders for days while DirekteImport.dk and havemoebelland.dk kept the old figures and Saldi reported nothing. The receipt itself is correct either way, so this warns after the commit and never rolls back.
 //                Also removed the dead second branch of the four warehouse lookups below.
 // 20261022 CL/MJ SST-876 The receipt marks its lines and tells the webshops once, after the goods are committed, rather than syncing inside the line loop.
 // 20261028 CDX/MJ SST-876 Preserve receipt price and SKU adapter calls alongside batched stock updates.
+// 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
 // 20261112 CL/MMR SST-1010 The stock log user name is cut to the 10 characters stocklog.username holds, since a longer name stopped the receipt.
 //                 The log line is only written when the confirmStockChange setting is on, as on the item card.
 //                 The name is taken unescaped from the session's online row and escaped once after cutting, so an apostrophe is stored as typed.
@@ -64,13 +66,14 @@
  * absent on older code, where the stock log reads the name from the online row instead):
  * @var string|null $brugernavn_raw
  */
-
 @session_start();
 $s_id=session_id();
 
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
+include(__DIR__ . '/../includes/connect.php');
+$permission_key = 'kreditor.ordre';
+$permission_level = 'write';
+include(__DIR__ . '/../includes/online.php');
+include(__DIR__ . '/../includes/std_func.php');
 
 $id = (int)($_GET['id'] ?? 0);
 if ($id <= 0) {

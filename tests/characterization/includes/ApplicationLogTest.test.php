@@ -3,6 +3,7 @@
 // 20261127 CDX/NTR Cover login entry points, canonical web-tree boundaries and creation under trusted parents.
 // 20261127 CDX/NTR Cover installation/database routing independently of URL depth and working directory.
 // 20261127 CDX/NTR Cover first-use online events, temp aliases and checkout roots without web-server variables.
+// 20261210 CDX/NTR Check the active login writers and preserve the retired login redirect.
 
 declare(strict_types=1);
 
@@ -228,12 +229,12 @@ final class ApplicationLogTest extends TestCase
         self::assertFalse(file_exists($this->directory . '/external'));
     }
 
-    public function testAllLoginEntryPointsWriteToTheirDatabaseFolder(): void
+    public function testActiveLoginEntryPointsWriteToTheirDatabaseFolder(): void
     {
         $db = $regnskab = $brugernavn = $spor = 'fixture';
         $s_id = 'fixture-session';
         $loginLogName = '.ht_fixture.log';
-        foreach (['index/login.php', 'includes/login.php', 'soapserver/logon.php'] as $file) {
+        foreach (['index/login.php', 'soapserver/logon.php'] as $file) {
             $source = file_get_contents(__DIR__ . '/../../../' . $file);
             preg_match_all('/\bapplicationLogPutContents\(.*?\);/s', $source, $calls);
             self::assertCount($file === 'soapserver/logon.php' ? 1 : 2, $calls[0]);
@@ -241,9 +242,16 @@ final class ApplicationLogTest extends TestCase
                 eval('namespace ' . $this->logger . ';' . $call);
             }
         }
-        foreach (['.ht_fixture.log', '.ht_online.log', 'online.log'] as $filename) {
+        foreach (['.ht_fixture.log', '.ht_online.log'] as $filename) {
             self::assertStringContainsString('fixture', file_get_contents($this->directory . '/ntr/temp/fixture/' . $filename));
         }
+    }
+
+    public function testLegacyLoginRedirectsWithoutWritingLoginLogs(): void
+    {
+        $source = file_get_contents(__DIR__ . '/../../../includes/login.php');
+        self::assertStringContainsString("header('Location: ../index/index.php');", $source);
+        self::assertStringNotContainsString('applicationLogPutContents(', $source);
     }
 
     public function testVatDiagnosticUsesTheSameDatabaseLocationPolicy(): void

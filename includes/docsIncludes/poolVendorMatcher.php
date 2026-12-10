@@ -15,7 +15,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2026 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260922 CL/LAH Leverandørforslag fra AI-scan (kravspec "Bilagsflow"): normalisering af
 //                  CVR/IBAN/navn og match af den scannede leverandør mod kreditorer i adresser
@@ -27,6 +27,7 @@
 // 20260922 CL/LAH Windows-1252 bytes in adresser rows are converted to UTF-8 in the index.
 // 20261005 CL/SZ SD-721 The name match skips a kreditor whose CVR number differs from the document's. A supplier with an unknown
 //                CVR number was matched to a kreditor with a similar name, so "Opret kreditor" was never offered for it.
+// 20261130 CL/LH poolVendorMatchScanned() moved here from extractInvoiceHandler.php, so the server's own reading of new documents (poolAutoScan.php) matches the kreditor the same way.
 
 if (!function_exists('normalizePoolVendorCvr')) {
 	/**
@@ -538,5 +539,30 @@ if (!function_exists('poolVendorUpdateSql')) {
 			$parts[] = "$col = $value";
 		}
 		return implode(', ', $parts);
+	}
+}
+
+if (!function_exists('poolVendorMatchScanned')) {
+	/**
+	 * Match the vendor identity of a scanned invoice against the tenant's kreditorer.
+	 * Two database reads (adresser art='K' and the tenant's own CVR from art='S'), no API calls.
+	 * The match is a bonus on top of the scan: an error is logged and gives null, never a failed scan.
+	 *
+	 * @param array{name?:string|null,cvr?:string|null,iban?:string|null,bank_reg?:string|null,bank_konto?:string|null,customerCvr?:string|null} $identity
+	 * @return array|null See poolVendorMatch().
+	 */
+	function poolVendorMatchScanned(array $identity) {
+		try {
+			$ownCvr = poolVendorLoadOwnCvr();
+			// The buyer's CVR on the invoice is a second way to know which number is not the seller's.
+			$customerCvr = normalizePoolVendorCvr($identity['customerCvr'] ?? null);
+			if ($customerCvr !== null && $ownCvr === null) $ownCvr = $customerCvr;
+			$vendorCvr = normalizePoolVendorCvr($identity['cvr'] ?? null);
+			if ($vendorCvr !== null && $customerCvr !== null && $vendorCvr === $customerCvr) $identity['cvr'] = null;
+			return poolVendorMatch($identity, poolVendorLoadIndex(), array('ownCvr' => $ownCvr, 'nameScan' => 'full'));
+		} catch (Throwable $e) {
+			error_log("pool vendor match failed: " . $e->getMessage() . " in " . $e->getFile() . ":" . $e->getLine());
+			return null;
+		}
 	}
 }

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.0 --- 2026-10-30 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -223,12 +223,27 @@
 //                It saved only the first row and left the unsaved split rows out without a word. "Gem og næste" is unchanged.
 // 20261029 CL/LH "Opdatér alle" scans only the documents not read yet (poolListData() unscanned=1), not the whole pool again.
 // 20261030 CDX/NTR Stop bulk extraction when the unscanned list cannot be loaded, so captured documents are never retried from cached rows.
+// 20261110 CDX/ASR Confine viewed pool files to the pool and bind XML previews to their session-authorized originals.
+// 20261110 CL/SZ SST-949 A row or card edit refused by the save shows the server's reason (<pool-save-problem>) instead of only "Status: 422".
+//                A refused account says which account (pool.account_not_usable); an unchanged stored one no longer refuses the save (poolMetadataSave()).
+// 20261113 CL/LH SST-949 The refused save's message is read with findtekst_utf8(), so æøå survive json_encode() on a LATIN9 regnskab.
+// 20261130 CL/LH The folder sync keeps what a .info file says about a document, its date too.
+//                The files were deleted before the insert read them, and the file's mtime overwrote the date as well.
+//                The amount, norm_amount and file_date of the sync's inserts and of the row editor's save come from poolRowAmountDate().
+//                The row editor's save without a rename stored the amount but not norm_amount, so Bilagsmatch could not match the corrected amount.
+//                "Opdatér alle" sends auto=1, and a document the server read meanwhile (poolAutoScan.php) counts as read instead of being read again.
+//                The fast folder check (checkIfAllPoolFilesAreInDatabase()) keeps a .info file's data as the full sync does (poolInfoValues()).
+//                A .info file is used only for the one document with its name (poolInfoBaseCount()): with X.pdf and X.xml both there, neither gets it.
+// 20261202 CL/LH poolFolderSync() runs pool_scan_schema() first: a company without pool_files.norm_amount/manually_edited (opretfunc.php, 5.1) no longer fails on the folder check's INSERT.
+// 20261207 CL/LH An XML file in the pool reads the EasyUBL key from the master database (db_select()'s $global), where includes/opdat_5.0.php stores it, so it is shown readable again.
+//                The integration had removed the include of connect.php that switched to the master database for this query.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
 require_once __DIR__ . "/poolUpload.php";
 require_once __DIR__ . "/poolMetadata.php";
 include_once(__DIR__ . "/docFileFunc.php");
+require_once __DIR__ . '/documentAccess.php';
 include_once(__DIR__ . "/poolVendorSuggestion.php");
 include_once(__DIR__ . "/../kreditorFromCvr.php");
 include_once(__DIR__ . "/poolCapture.php");
@@ -540,11 +555,14 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 		return;
 	}
 	// Always clean up .info files if directory exists (do this before any early returns)
+	// What one says is kept for the document's row below: the date it gives is the document's date, not the file's (Rotary)
+	$infoLines = array();
 	if (is_dir($puljePath)) {
 		$infoFiles = glob("$puljePath/*.info");
 		if ($infoFiles) {
 			foreach ($infoFiles as $infoFile) {
 				if (is_file($infoFile)) {
+					$infoLines[pathinfo($infoFile, PATHINFO_FILENAME)] = file($infoFile, FILE_IGNORE_NEW_LINES) ?: array();
 					unlink($infoFile);
 					docPoolLog("syncPuljeFilesToDatabase: Deleted info file: $infoFile");
 				}
@@ -725,33 +743,21 @@ function syncPuljeFilesToDatabaseUnlocked($docFolder, $db) {
 				}
 			}
 			
-			// Check for .info file for additional data
-			$infoFile      = "$puljePath/$baseName.info";
-			$subject       = $baseName;
-			$account       = '';
-			$amount        = '';
-			$invoiceNumber = '';
-			$description   = '';
-			
-			if (file_exists($infoFile)) {
-				$lines   = file($infoFile, FILE_IGNORE_NEW_LINES);
-				$subject = (isset($lines[0]) && trim($lines[0]) !== '') ? trim($lines[0]) : $baseName;
-				$account = isset($lines[1]) ? trim($lines[1]) : '';
-				$amount  = isset($lines[2]) ? trim($lines[2]) : '';
-				if (isset($lines[3]) && trim($lines[3]) !== '') {
-					$fileDate = trim($lines[3]);
-				}
-				$invoiceNumber = isset($lines[4]) ? trim($lines[4]) : '';
-				$description   = isset($lines[5]) ? trim($lines[5]) : '';
-			}
-			// get date from file
-			$fileDate = date("Y-m-d H:i:s", filemtime("$puljePath/$file"));
+			// The .info file's data, read before the cleanup above deleted it; its date normalised, the file's own date only when it gives none.
+			// Only for the one document with its name: with X.pdf and X.xml both there, it can't tell which of them it describes.
+			$syncInfo      = (isset($infoLines[$baseName]) && poolInfoBaseCount($pdfFiles, $baseName) === 1) ? $infoLines[$baseName] : array();
+			$syncValues    = poolInfoValues($syncInfo, $baseName, filemtime($fullPath));
+			$subject       = $syncValues['subject'];
+			$account       = $syncValues['account'];
+			$amount        = $syncValues['amount'];
+			$invoiceNumber = $syncValues['invoice_number'];
+			$description   = $syncValues['description'];
+			$fileDate      = $syncValues['file_date'];
 
 			// Insert into database. 
 			// ON CONFLICT is PostgreSQL-only syntax; 
 			// MySQL's basically equivalent no-op-on-duplicate-key is DUPLICATE KEY UPDATE id = id.
-			$syncNormAmount = normalizePoolAmount($amount);
-			$syncNormAmountSql = ($syncNormAmount === null) ? 'NULL' : db_escape_string((string) $syncNormAmount);
+			$syncNormAmountSql = $syncValues['norm_amount_sql'];
 			$insertVerb =  'INSERT';
 			$onConflictClause = ($db_type == 'mysql' || $db_type == 'mysqli') 
 					? ' ON DUPLICATE KEY UPDATE id = id' 
@@ -883,8 +889,6 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		if (isset($dbFiles[$file])) {
 			continue;
 		}
-		// get date from file
-		$fileDate = date("Y-m-d H:i:s", filemtime("$puljePath/$file"));
 		// Same content check as syncPuljeFilesToDatabase(): a second copy of a bilag already in the
 		// pool is dropped rather than inserted (MB-42).
 		$contentHash = poolContentHashColumnExists() ? poolContentHashForFile("$puljePath/$file") : '';
@@ -904,11 +908,61 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
 		}
 		$contentHashColumn = ($contentHash) ? ', content_sha256' : '';
 		$contentHashSql = ($contentHash) ? ", '" . db_escape_string($contentHash) . "'" : '';
-		$query = "INSERT INTO pool_files (filename, file_date" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '" . db_escape_string($fileDate) . "'" . $contentHashSql . ")";
+		// A .info file beside it gives its data, as in the full sync; the full sync deletes the file later
+		// (only for the one document with its name, as there)
+		$infoPath = "$puljePath/" . pathinfo($file, PATHINFO_FILENAME) . ".info";
+		$infoOwn = is_file($infoPath) && poolInfoBaseCount($files, pathinfo($file, PATHINFO_FILENAME)) === 1;
+		$info = poolInfoValues($infoOwn ? (file($infoPath, FILE_IGNORE_NEW_LINES) ?: array()) : array(), pathinfo($file, PATHINFO_FILENAME), filemtime("$puljePath/$file"));
+		$query = "INSERT INTO pool_files (filename, subject, account, amount, norm_amount, file_date, invoice_number, description" . $contentHashColumn . ") VALUES ('" . db_escape_string($file) . "', '"
+			. db_escape_string($info['subject']) . "', '" . db_escape_string($info['account']) . "', '" . db_escape_string($info['amount']) . "', " . $info['norm_amount_sql'] . ", '"
+			. db_escape_string($info['file_date']) . "', '" . db_escape_string($info['invoice_number']) . "', '" . db_escape_string($info['description']) . "'" . $contentHashSql . ")";
 		db_modify($query, __FILE__ . " line " . __LINE__);
 	}
 	// Only now is the folder as seen: every file listed has its row
 	poolFolderChanged($puljePath, true, $observedMtime, $scanStart);
+}
+
+/**
+ * How many of the folder's documents have this name without their extension. A .info file (X.info) belongs to a document
+ * only when that is one: with X.pdf and X.xml both there it is not known which of them it describes, and neither gets it.
+ *
+ * @param string[] $files    The documents in the pool folder.
+ * @param string   $baseName The name without extension.
+ * @return int
+ */
+function poolInfoBaseCount(array $files, $baseName) {
+	$count = 0;
+	foreach ($files as $file) {
+		if (pathinfo((string)$file, PATHINFO_FILENAME) === (string)$baseName) {
+			$count++;
+		}
+	}
+	return $count;
+}
+
+/**
+ * A pool document's row values from the lines of its .info file (subject, account, amount, date, fakturanr., description),
+ * with norm_amount and a normalised date from poolRowAmountDate(). Without a .info file: the file's name and its time.
+ *
+ * @param string[] $lines        The .info file's lines, or none.
+ * @param string   $baseName     The document's name without extension.
+ * @param int      $fallbackTime The file's mtime, for a missing date.
+ * @return array{subject: string, account: string, amount: string, norm_amount_sql: string, file_date: string, invoice_number: string, description: string}
+ */
+function poolInfoValues(array $lines, $baseName, $fallbackTime) {
+	$line = function ($i) use ($lines) {
+		return isset($lines[$i]) ? trim((string)$lines[$i]) : '';
+	};
+	$values = poolRowAmountDate($line(2), $line(3), $fallbackTime);
+	return array(
+		'subject' => $line(0) !== '' ? $line(0) : (string)$baseName,
+		'account' => $line(1),
+		'amount' => $values['amount'],
+		'norm_amount_sql' => $values['norm_amount_sql'],
+		'file_date' => $values['file_date'],
+		'invoice_number' => $line(4),
+		'description' => $line(5),
+	);
 }
 
 /**
@@ -920,6 +974,10 @@ function checkIfAllPoolFilesAreInDatabaseUnlocked() {
  * @return bool True when rows were added or removed, so the list should be fetched again.
  */
 function poolFolderSync($docFolder, $db) {
+	// A company whose session began before the login added the scan columns, or made by opretfunc.php or at 5.1 without
+	// norm_amount and manually_edited: the folder check's INSERT and the scan need them, so they are added here too
+	include_once(__DIR__ . '/../structure/poolScanSchema.php');
+	pool_scan_schema();
 	$before = poolFilesSignature();
 	$restoredBefore = $GLOBALS['poolArchiveRestoredOnArrival'] ?? 0;
 	// No table yet: the full sync creates it, so it runs now instead of waiting for the 10-minute window to end
@@ -949,6 +1007,20 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 
 	global $bruger_id,$db,$exec_path,$buttonStyle, $topStyle;
 	global $params,$regnaar,$sprog_id,$userId,$bgcolor, $bgcolor5, $buttonColor, $buttonTxtColor;
+
+	$poolTenantRoot = docFileTenantRoot($docFolder, $db);
+	foreach ((array)$poolFile as $requestedPoolFile) {
+		if ($requestedPoolFile === '') {
+			continue;
+		}
+		if (!is_string($requestedPoolFile) || poolFileName($requestedPoolFile) !== $requestedPoolFile || str_contains($requestedPoolFile, "\0")) {
+			docAccessDeny();
+		}
+		$requestedPoolPath = "$poolTenantRoot/pulje/$requestedPoolFile";
+		if (file_exists($requestedPoolPath) && docAccessCanonicalPath("$poolTenantRoot/pulje", $requestedPoolPath) === null) {
+			docAccessDeny();
+		}
+	}
 	
 	$afd = $beskrivelse = $debet = $dato = $fakturanr = $kredit = $projekt = $readOnly = $sag = $sum = NULL;
 	$debetvat = $kreditvat = NULL;
@@ -1046,10 +1118,18 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 		} catch (RuntimeException | InvalidArgumentException $error) {
 			$status = $error->getCode() === 409 ? 409 : 422;
 			http_response_code($status);
-			$message = $status === 409
-				? findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id)
-				: findtekst('5254|Kontrollér konto, beløb og dato. Ingen ændringer er gemt.', $sprog_id);
-			print htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+			// The texts are converted from the database encoding; the account is UTF-8 already, as fetch() posts FormData as UTF-8
+			if ($status === 409) {
+				$message = findtekst_utf8('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id);
+			} elseif ($error->getMessage() === 'Invalid account') {
+				$account = is_scalar($input['account'] ?? null) ? trim((string)$input['account']) : '';
+				$message = trim(findtekst_utf8('592|Konto', $sprog_id)) . " $account "
+					. findtekst_utf8('pool.account_not_usable|kan ikke bruges i årets kontoplan. Ingen ændringer er gemt.', $sprog_id);
+			} else {
+				$message = findtekst_utf8('5254|Kontrollér konto, beløb og dato. Ingen ændringer er gemt.', $sprog_id);
+			}
+			// documents.php has printed its page head by now, so the editor finds the message by this mark
+			print '<pool-save-problem>' . json_encode($message, JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) . '</pool-save-problem>';
 		}
 		return;
 	}
@@ -1195,6 +1275,10 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 		if (!empty($poolFiles)) {
 			// A document saved from another tab (or removed) is no longer in the pool: nothing is created for it
 			foreach ($poolFiles as $checkPoolFile) {
+				if (!is_string($checkPoolFile) || poolFileName($checkPoolFile) !== $checkPoolFile || str_contains($checkPoolFile, "\0")
+					|| (is_file("$poolTenantRoot/pulje/$checkPoolFile") && docAccessCanonicalPath("$poolTenantRoot/pulje", "$poolTenantRoot/pulje/$checkPoolFile") === null)) {
+					docAccessDeny();
+				}
 				if (!is_file("$docFolder/$db/pulje/" . basename((string)$checkPoolFile))) {
 					http_response_code(409);
 					print htmlspecialchars(findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id), ENT_QUOTES, 'UTF-8');
@@ -1772,8 +1856,9 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			$qtxt = "UPDATE pool_files SET updated = CURRENT_TIMESTAMP, manually_edited = true";
 			if ($newSubject) $qtxt .= ", subject = '" . db_escape_string($newSubject) . "'";
 			if ($newAccount) $qtxt .= ", account = '" . db_escape_string($newAccount) . "'";
-			if ($newAmount) $qtxt .= ", amount = '" . db_escape_string($newAmount) . "'";
-			if ($newDate) $qtxt .= ", file_date = '" . db_escape_string($newDate) . "'";
+			$editValues = poolRowAmountDate($newAmount, $newDate);
+			if ($newAmount) $qtxt .= ", amount = '" . db_escape_string($editValues['amount']) . "', norm_amount = " . $editValues['norm_amount_sql'];
+			if ($newDate) $qtxt .= ", file_date = '" . db_escape_string($editValues['file_date']) . "'";
 			if ($newInvoiceNumber) $qtxt .= ", invoice_number = '" . db_escape_string($newInvoiceNumber) . "'";
 			if ($newInvoiceDescription) $qtxt .= ", description = '" . db_escape_string($newInvoiceDescription) . "'";
 
@@ -1786,12 +1871,14 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			$baseName = pathinfo($poolFile, PATHINFO_FILENAME);
 			$subject = $newSubject ?: $baseName;
 
-			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, file_date, invoice_number, description, manually_edited) VALUES (
+			$insertValues = poolRowAmountDate($newAmount, $newDate);
+			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, norm_amount, file_date, invoice_number, description, manually_edited) VALUES (
 				'" . db_escape_string($poolFile) . "',
 				'" . db_escape_string($subject) . "',
 				'" . db_escape_string($newAccount ?: '') . "',
-				'" . db_escape_string($newAmount ?: '') . "',
-				'" . db_escape_string($newDate ?: '') . "',
+				'" . db_escape_string($insertValues['amount']) . "',
+				" . $insertValues['norm_amount_sql'] . ",
+				'" . db_escape_string($insertValues['file_date']) . "',
 				'" . db_escape_string($newInvoiceNumber ?: '') . "',
 				'" . db_escape_string($newInvoiceDescription ?: '') . "',
 				true
@@ -4078,7 +4165,7 @@ print <<<JS
 				// Refresh the file list
 				fetchFiles();
 			} else {
-				alert('{$txt71}');
+				return response.text().then(text => alert(poolAccountProblemText(text, 'pool-save-problem') || '{$txt71}'));
 			}
 		})
 		.catch(error => {
@@ -4424,11 +4511,14 @@ print <<<JS
 		});
 	};
 	
-	// The message insertDoc.php marks when it refuses an account (<pool-account-problem>"…"</pool-account-problem>), or ''
-	function poolAccountProblemText(text) {
-		const match = /<pool-account-problem>([\s\S]*?)<\/pool-account-problem>/.exec(text || '');
-		if (!match) return '';
-		try { return JSON.parse(match[1]); } catch (e) { return ''; }
+	// The message insertDoc.php marks when it refuses an account (<pool-account-problem>"…"</pool-account-problem>), or ''.
+	// The row and card editors' save marks its message with <pool-save-problem> instead.
+	function poolAccountProblemText(text, mark = 'pool-account-problem') {
+		text = text || '';
+		const start = text.indexOf('<' + mark + '>');
+		const end = start < 0 ? -1 : text.indexOf('</' + mark + '>', start);
+		if (end < 0) return '';
+		try { return JSON.parse(text.slice(start + mark.length + 2, end)); } catch (e) { return ''; }
 	}
 
 	// Save checkbox state to sessionStorage
@@ -4788,6 +4878,8 @@ window.extractAllPoolFiles = async function() {
 				extractFormData.append('action', 'extract');
 				extractFormData.append('poolFile', poolFile);
 				extractFormData.append('db', db);
+				// Only unread documents: one the server read meanwhile is answered alreadyRead and not read again (poolAutoScan.php)
+				extractFormData.append('auto', '1');
 
 				const extractResponse = await fetch('docsIncludes/extractInvoiceHandler.php', {
 					method: 'POST',
@@ -4796,7 +4888,10 @@ window.extractAllPoolFiles = async function() {
 
 				const extractResult = await extractResponse.json();
 
-				if (extractResult.success && extractResult.data) {
+				if (extractResult.success && extractResult.alreadyRead) {
+					// Read by the server meanwhile: counted as read, the page reloads after the batch
+					successful++;
+				} else if (extractResult.success && extractResult.data) {
 					const extracted = extractResult.data;
 					
 					// Only save if we got some data. amount uses a null/undefined check (not
@@ -5112,7 +5207,7 @@ window.saveRowData = function(input) {
 			// Try to get error message from response
 			response.text().then(text => {
 				console.error('Save failed. Response:', response.status, text);
-				alert(response.status === 409 ? '{$poolStaleText}' : '{$txt31} (Status: ' + response.status + '). {$txt32}.');
+				alert(response.status === 409 ? '{$poolStaleText}' : (poolAccountProblemText(text, 'pool-save-problem') || '{$txt31} (Status: ' + response.status + '). {$txt32}.'));
 			}).catch(() => {
 				alert('{$txt71}');
 			});
@@ -5509,8 +5604,14 @@ JS;
 	print "<div id='documentViewer' style='flex: 1; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;'>";
 	$docWindowUrl = ''; // docFile.php URL of the shown document, for "Åbn i nyt vindue"
 	$corrected = 0;
+	if ($poolFile && (!is_string($poolFile) || poolFileName($poolFile) !== $poolFile || str_contains($poolFile, "\0"))) {
+		docAccessDeny();
+	}
 	$ext = pathinfo($poolFile, PATHINFO_EXTENSION);
 	$fullName = "$docFolder/$db/pulje/$poolFile";
+	if ($poolFile && is_file($fullName) && docAccessCanonicalPath("$poolTenantRoot/pulje", $fullName) === null) {
+		docAccessDeny();
+	}
 	
 	// Skip processing if poolFile is empty or points to a directory
 	if (empty($poolFile) || is_dir($fullName)) {
@@ -5647,7 +5748,16 @@ JS;
 	if ($corrected == '1') {
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/documents.php?$params&openPool=1&poolFile=$poolFile\">";
 	}
-			if ($poolFile) {
+	if ($poolFile) {
+		$poolPreviewSource = docAccessCanonicalPath("$poolTenantRoot/pulje", $fullName);
+		if ($poolPreviewSource === null) {
+			print docFileMissingBox(basename($fullName), $sprog_id);
+			$poolFile = '';
+		} else {
+			perm_enforce_request(docFilePermissionKey('doc', 'pulje/' . $poolFile), 'read', true, null);
+		}
+	}
+	if ($poolFile) {
 		$poolFileExt = strtolower(pathinfo($poolFile, PATHINFO_EXTENSION));
 		
 		if ($poolFileExt === 'xml') {
@@ -5655,19 +5765,17 @@ JS;
 			$xmlContent = file_get_contents($fullName);
 			if ($xmlContent !== false) {
 				$base64Xml = base64_encode($xmlContent);
-				include "connect.php";
 				// Get the API key from settings
-				$apiKeyQuery = db_select("SELECT var_value FROM settings WHERE var_name = 'apiKey' AND var_grp = 'easyUBL'", __FILE__ . " linje " . __LINE__);
+				$apiKeyQuery = db_select("SELECT var_value FROM settings WHERE var_name = 'apiKey' AND var_grp = 'easyUBL'", __FILE__ . " linje " . __LINE__, true);
 				$apiKeyRow = db_fetch_array($apiKeyQuery);
 				$easyUblApiKey = $apiKeyRow ? $apiKeyRow['var_value'] : '';
-				session_start();
-				$s_id=session_id();
-				include "online.php";
-
 				// SD-718: rendered once and reused, as showDoc.php already does; a newer XML file is rendered again
-				$htmlTempFile = "../temp/$db/xml_preview_" . md5($poolFile) . ".html";
+				$htmlTempFile = "../temp/$db/xml_preview_" . md5($poolPreviewSource) . ".html";
+				if (is_link($htmlTempFile)) {
+					docAccessDeny();
+				}
 				$xmlCached = is_file($htmlTempFile) && filesize($htmlTempFile) > 0 && filemtime($htmlTempFile) >= filemtime($fullName);
-				if ($xmlCached) {
+				if ($xmlCached && docFileRegisterPreview($db, $poolTenantRoot, $poolPreviewSource, $htmlTempFile)) {
 					$docWindowUrl = docFileUrl($htmlTempFile, $docFolder, $db);
 					$htmlTempUrl = htmlspecialchars($docWindowUrl, ENT_QUOTES);
 					print "<iframe style=\"width:100%;height:100%;border:none;overflow:hidden;\" src=\"$htmlTempUrl\" frameborder=\"0\">";
@@ -5693,6 +5801,9 @@ JS;
 					if ($htmlResult && !$curlError) {
 						// Save the HTML to a temp file for display in iframe
 						file_put_contents($htmlTempFile, $htmlResult);
+						if (!docFileRegisterPreview($db, $poolTenantRoot, $poolPreviewSource, $htmlTempFile)) {
+							docAccessDeny();
+						}
 						$docWindowUrl = docFileUrl($htmlTempFile, $docFolder, $db);
 						$htmlTempUrl = htmlspecialchars($docWindowUrl, ENT_QUOTES);
 						print "<iframe style=\"width:100%;height:100%;border:none;overflow:hidden;\" src=\"$htmlTempUrl\" frameborder=\"0\">";
