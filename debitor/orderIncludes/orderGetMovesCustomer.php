@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/orderIncludes/orderGetMovesCustomer.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- debitor/orderIncludes/orderGetMovesCustomer.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -34,6 +34,7 @@
 // 20261204 CL/MMR MB-178 PR review: orderGetCreatesOrder() tells whether the link leaves the page without an order, so the page creates one for konto_id.
 //                 orderGetLinkRawOrderId() gives the page's id before it is read as a whole number.
 // 20261208 CL/MMR MB-178 Merge with SST-967: the page now reads its id with (int) (in its sag_id block only without a sag_id), so orderGetLinkRawOrderId() does the same and returns an int.
+// 20261210 CL/MMR MB-178 Review (Greptile): the text lookup counts as stopping the page only when the id reads as a whole number other than 0 with (int), as the page reads it (orderGetTextLookupExits()).
 
 /**
  * An order or customer id from a request or the database as a whole number, read the way PostgreSQL reads it for an integer
@@ -56,6 +57,20 @@ function orderGetPositiveInt($value): int
 	}
 	$number = (int) ifset($m, 1, 0);
 	return $number <= 2147483647 ? $number : 0;
+}
+
+/**
+ * True when debitor/ordre.php shows the text lookup for this GET link and stops there (tekstopslag() exits): ret_tekst is set
+ * and the id reads as a whole number other than 0 with (int), as the page reads it. An id such as '0.0' or 'abc' is 0 for the
+ * page, which then skips the lookup and goes on.
+ *
+ * @param array<string, mixed> $get The request's query values ($_GET).
+ * @return bool True when the page stops at the text lookup.
+ */
+function orderGetTextLookupExits(array $get): bool
+{
+	$id = ifset($get, 'id');
+	return ifset($get, 'ret_tekst') && is_scalar($id) && (int) $id !== 0;
 }
 
 /**
@@ -124,8 +139,8 @@ function orderGetMovesCustomer(array $get): bool
 	if (!$kontoId) {
 		return false;
 	}
-	// A text lookup link (ret_tekst with an id) shows the lookup and stops (tekstopslag() exits) before the move.
-	if (ifset($get, 'ret_tekst') && ifset($get, 'id')) {
+	// A text lookup link (ret_tekst with an id other than 0) shows the lookup and stops (tekstopslag() exits) before the move.
+	if (orderGetTextLookupExits($get)) {
 		return false;
 	}
 	$orderId = orderGetLinkOrderId($get);
@@ -152,7 +167,7 @@ function orderGetMovesCustomer(array $get): bool
 function orderGetFillsInCustomer(array $get): bool
 {
 	$kontoId = orderGetPositiveInt(ifset($get, 'konto_id'));
-	if (!$kontoId || (ifset($get, 'ret_tekst') && ifset($get, 'id'))) {
+	if (!$kontoId || orderGetTextLookupExits($get)) {
 		return false;
 	}
 	$orderId = orderGetLinkOrderId($get);
@@ -176,7 +191,7 @@ function orderGetFillsInCustomer(array $get): bool
  * True when a GET link to debitor/ordre.php with konto_id and an order id, but no fokus, leaves the page without an order:
  * a kundeordnr that matches no order replaces the id with none, and with no ordre_id to fall back on the page then creates
  * a new order for konto_id (the insert after the customer block). That needs write, as a link without an order id does.
- * The text lookup (ret_tekst with an id) stops before that.
+ * The text lookup (ret_tekst with an id other than 0, orderGetTextLookupExits()) stops before that.
  *
  * Called from online.php through the page's $permission_level_check, like orderGetMovesCustomer().
  *
@@ -185,7 +200,7 @@ function orderGetFillsInCustomer(array $get): bool
  */
 function orderGetCreatesOrder(array $get): bool
 {
-	if (!orderGetPositiveInt(ifset($get, 'konto_id')) || (ifset($get, 'ret_tekst') && ifset($get, 'id'))) {
+	if (!orderGetPositiveInt(ifset($get, 'konto_id')) || orderGetTextLookupExits($get)) {
 		return false;
 	}
 	return !orderGetLinkRawOrderId($get);

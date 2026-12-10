@@ -27,6 +27,7 @@
 //                 After online.php the page takes konto_id from $_GET again; std_func.php is included once at the top level.
 // 20261210 CL/MMR MB-178 Merge with master's #1199: an order link with a numeric konto_id asks for write with or without fokus, and the expectations say so.
 //                 The check still decides for a konto_id that is not a number.
+//                 Review (Greptile): the text lookup stops the page only for an id that (int) reads as other than 0, in the helper and at the permission lines.
 
 declare(strict_types=1);
 
@@ -294,6 +295,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 'standard text deleted'         => array(array('id' => '7001', 'tekst_id' => '1', 'slet_tekst' => '1')),
                 'text line, empty ret_tekst'    => array(array('id' => '7001', 'ret_tekst' => '', 'tekst_id' => '1')),
                 'text line, ordre_id lookup'    => array(array('ordre_id' => '7001', 'ret_tekst' => '7001', 'tekst_id' => '1')),
+                'text line, lookup id reads 0'  => array(array('id' => '0.0', 'ret_tekst' => '1', 'tekst_id' => '1')),
                 'case scope text line'          => array(array('id' => '7001', 'tekst_sag_id' => '3')),
                 'cost recalculated'             => array(array('id' => '7001', 'updateOrderCost' => '1')),
                 'card payment approved'         => array(array('id' => '7001', 'godkendt' => 'OK', 'modtaget' => '125')),
@@ -365,6 +367,29 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             }
             self::assertSame(array('level' => null, 'check' => false), self::declared(array('id' => '7001', 'konto_id' => '')), 'an empty konto_id');
             self::assertSame(array('level' => null, 'check' => false), self::declared(array('id' => '7001', 'konto_id' => array('3'))), 'a list value');
+        }
+
+        /**
+         * Review (Greptile): the page shows the text lookup and stops only when ret_tekst is set and (int) of the id is not 0
+         * (its tekstopslag() line). The helper's orderGetTextLookupExits() and the permission lines' $orderTextLookup are
+         * compared with outcomes written down by hand.
+         */
+        public function testTheTextLookupStopsThePageOnlyForAnIdOtherThanZero(): void
+        {
+            self::assertStringContainsString("if ((\$ret_tekst = if_isset(\$_GET, NULL, 'ret_tekst')) && (\$id = (int) if_isset(\$_GET, NULL, 'id'))) tekstopslag(\$sort, \$id);",
+                self::source(self::ORDRE), 'the page still reads the lookup id with (int)');
+            self::loadHelper();
+            $stops = array('7001' => true, ' 7001' => true, '+7001' => true, '7001abc' => true, '1e3' => true, '-7001' => true,
+                '0' => false, '0.0' => false, '00' => false, 'abc' => false, '' => false);
+            foreach ($stops as $id => $expected) {
+                $get = array('id' => (string) $id, 'ret_tekst' => '1');
+                self::assertSame($expected, \OrderGetWriteRightFixture\orderGetTextLookupExits($get), 'helper: ' . json_encode($get));
+                $block = self::permissionBlock($get + array('tekst_id' => '1'));
+                self::assertSame($expected ? null : 'write', $block['level'], 'permission lines: ' . json_encode($get));
+            }
+            self::assertFalse(\OrderGetWriteRightFixture\orderGetTextLookupExits(array('id' => '7001')), 'no ret_tekst');
+            self::assertFalse(\OrderGetWriteRightFixture\orderGetTextLookupExits(array('id' => '7001', 'ret_tekst' => '0')), "ret_tekst '0'");
+            self::assertFalse(\OrderGetWriteRightFixture\orderGetTextLookupExits(array('id' => array('7001'), 'ret_tekst' => '1')), 'a list value');
         }
 
         /** Loads debitor/orderIncludes/orderGetMovesCustomer.php into the fixture namespace, so its queries reach the stubs. */
@@ -746,6 +771,11 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => 'abc')), 'the page only creates for a whole-number konto_id');
             self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'konto_id' => '0')));
             self::assertFalse($creates(array('id' => '7001', 'kundeordnr' => 'none', 'ret_tekst' => '7001', 'konto_id' => '3')), 'the text lookup stops first');
+            // Review (Greptile): the page reads the lookup's id with (int), so '0.0' is no lookup and the page creates an order.
+            self::assertTrue($creates(array('id' => '0.0', 'ret_tekst' => '1', 'konto_id' => '3')), "'0.0' is no text lookup: a new order");
+            self::assertSame(0, self::pageRawOrderId(array('id' => '0.0', 'ret_tekst' => '1', 'konto_id' => '3'), null), 'the page agrees: no order');
+            self::assertSame('write', self::declared(array('id' => '0.0', 'ret_tekst' => '1', 'konto_id' => '3'))['level']);
+            self::assertTrue((self::permissionBlock(array('id' => '0.0', 'ret_tekst' => '1', 'konto_id' => '3abc', 'kundeordnr' => 'none'))['check']));
             // SST-967: the page reads its id with (int), so an id that is not a number leaves it without an order.
             self::assertTrue($creates(array('id' => 'abc', 'konto_id' => '3')), "'abc' is no order on the page: a new order");
             self::assertFalse($creates(array('id' => 'abc', 'ordre_id' => '7002', 'konto_id' => '3')), 'without a sag_id the ordre_id fallback applies');

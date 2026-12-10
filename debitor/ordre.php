@@ -279,6 +279,7 @@
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
 // 20261210 CL/MMR MB-178 Merge with master's #1199: an order link with a numeric konto_id asks for write with or without fokus, as on master; the check after online.php still decides for any other konto_id value.
 //                 The block after online.php keeps master's output buffer, its CRM deal check and its lead-account guard.
+//                 Review (Greptile): the text lookup exemption at the permission lines reads the id with (int), as the page does.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -350,8 +351,9 @@ if ($ordreGetId && $getKontoId && !$getFokus) {
 	};
 }
 // MB-178 A text lookup link (ret_tekst with an id) shows the lookup and stops (tekstopslag() exits) before the text lines are
-// added, so tekst_id and tekst_sag_id ask for write only without it, as orderGetMovesCustomer() does for konto_id.
-$orderTextLookup = ifset($orderLinkRequest, 'ret_tekst') && ifset($orderLinkRequest, 'id');
+// added, so tekst_id and tekst_sag_id ask for write only without it, as orderGetMovesCustomer() does for konto_id. The page
+// reads that id with (int), so an id that reads as 0 ('0.0', 'abc') is no lookup.
+$orderTextLookup = ifset($orderLinkRequest, 'ret_tekst') && (int) ifset($orderLinkRequest, 'id') !== 0;
 // vis_lev_addr and vare_id count when they are present at all (also '0'), the others when they are not empty.
 if ((!$ordreGetId && ($getKontoId || in_array(ifset($orderLinkRequest, 'funktion'), array('opret_ordre', 'opret_ordre_kopi'), true)))
 	|| ($ordreGetId && $getKontoId !== null && is_numeric($getKontoId))
