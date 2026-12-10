@@ -27,7 +27,7 @@
 //                It is escaped as UTF-8 and every character outside ASCII becomes an HTML entity, so a € no longer turns into ?.
 //                The message comes from einvoice_events, and a short explanation per kind of rejection says what to do.
 // 20261130 CDX/NTR Resolve database encoding names through the shared mapping.
-// 20261210 CL/MJ SST-882 The database encoding is cast to a string, so an install without $db_encode shows the message as UTF-8 instead of a TypeError (review).
+// 20261210 CL/MJ SST-882 An install without $db_encode shows the notice in LATIN9, as db_connect() and online.php treat every encoding but UTF8, instead of a TypeError (review).
 
 include_once(__DIR__ . '/../../includes/stdFunc/einvoiceEvents.php');
 require_once(__DIR__ . '/../../includes/stdFunc/encoding.php');
@@ -101,7 +101,7 @@ if (!function_exists('einvoiceRejectionView')) {
 		}
 		$rejection = einvoice_latest_rejection($ordreId);
 		if ($rejection) {
-			print einvoiceRejectionHtml($rejection, einvoiceRejectionTexts($sprogId), dbEncodingToPhp((string) $dbEncode));
+			print einvoiceRejectionHtml($rejection, einvoiceRejectionTexts($sprogId), dbEncodingToPhp($dbEncode == 'UTF8' ? 'UTF8' : 'LATIN9'));
 		}
 	}
 }

@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
 // 20261106 CL/MJ SST-882 The production files are loaded with require_once instead of cut out by marker (CodeRabbit on PR #985).
 // 20261113 CL/MJ SST-882 A longer E-APS code is not read as E-APS24003 or E-APS24007 (CodeRabbit on PR #985).
 // 20261130 CDX/NTR Check rejection text with the mapped Latin-9 encoding as well as the legacy page charset.
-// 20261210 CL/MJ SST-882 The notice is shown without a database encoding, and a message that is not valid UTF-8 keeps its text (review).
+// 20261210 CL/MJ SST-882 The notice is shown in LATIN9 without a database encoding, and a message that is not valid UTF-8 keeps its text (review).
 final class EinvoiceRejectionTest extends TestCase
 {
     public static function setUpBeforeClass(): void
@@ -186,14 +186,16 @@ final class EinvoiceRejectionTest extends TestCase
         self::assertStringContainsString("'receiver_rejected'", $insert);
     }
 
-    /** An install without $db_encode shows the notice as UTF-8; before the cast, null reached dbEncodingToPhp(string) and threw. */
+    /** An install without $db_encode is served as LATIN9, so the notice is too; before, null reached dbEncodingToPhp(string) and threw. */
     public function testWithoutADatabaseEncodingTheNoticeIsStillShown(): void
     {
         $r = self::runChild('einvoice_rejection_view.php');
-        self::assertNull($r['no_encoding']['error']);
-        self::assertStringContainsString('Beløb mangler', $r['no_encoding']['html']);
-        self::assertNull($r['latin9']['error']);
-        self::assertStringContainsString('Bel&#248;b mangler', $r['latin9']['html']);
+        foreach (['no_encoding', 'latin9'] as $case) {
+            self::assertNull($r[$case]['error'], $case);
+            self::assertStringContainsString('Bel&#248;b mangler', $r[$case]['html'], $case);
+        }
+        self::assertNull($r['utf8']['error']);
+        self::assertStringContainsString('Beløb mangler', $r['utf8']['html']);
     }
 
     /** A message that is not valid UTF-8 keeps its text; the /u pattern alone gave null, and the message came out empty. */

@@ -1,7 +1,8 @@
 <?php
 // tests/characterization/debitor/support/einvoice_rejection_view.php
 // 20261210 CL/MJ SST-882 Runs einvoiceRejectionView() for an invoice with a stored rejection, with stub db and text functions.
-//                It runs once without a database encoding ($db_encode not set) and once with LATIN9.
+//                It runs once without a database encoding ($db_encode not set), once with LATIN9 and once with UTF8.
+//                The stored message comes back in the connection's encoding: LATIN9 bytes unless the install is UTF8.
 //                It prints {"<case>": {"html": ..., "error": ...}} as JSON.
 
 $GLOBALS['db'] = 'saldi_test';
@@ -14,7 +15,7 @@ function db_select($sql, $where = '') {
 		return array('table_name' => 'einvoice_events');
 	}
 	if (strpos($sql, 'FROM einvoice_events') !== false) {
-		return array('status' => 'Error', 'message' => 'Beløb mangler', 'class' => 'unknown', 'created' => '2026-12-10 09:15:00');
+		return array('status' => 'Error', 'message' => $GLOBALS['stubUtf8'] ? 'Beløb mangler' : "Beløb mangler", 'class' => 'unknown', 'created' => '2026-12-10 09:15:00');
 	}
 	return false;
 }
@@ -32,7 +33,8 @@ function findtekst($key, $sprogId) {
 require dirname(__DIR__, 4) . '/debitor/orderIncludes/einvoiceRejection.php';
 
 $out = array();
-foreach (array('no_encoding' => null, 'latin9' => 'LATIN9') as $case => $dbEncode) {
+foreach (array('no_encoding' => null, 'latin9' => 'LATIN9', 'utf8' => 'UTF8') as $case => $dbEncode) {
+	$GLOBALS['stubUtf8'] = ($dbEncode === 'UTF8');
 	ob_start();
 	$error = null;
 	try {
