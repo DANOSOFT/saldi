@@ -18,15 +18,55 @@
 // 20261027 CL/LH Created.
 // 20261102 CDX/NTR Allow initial-schema DDL in includes/opretfunc.php for new regnskaber.
 // 20261102 CDX/NTR Document admin/opret.php alongside includes/opretfunc.php in the creation exception.
+// 20261124 CDX/NTR Allow structure builders in includes/structure alongside the existing update helpers.
+// 20261125 CDX/NTR Permit the shared ensureTable implementation and check its callers as schema writes.
+// 20261130 CDX/NTR Match multiline schema calls against file contents with changed-line attribution.
+// 20261201 CDX/NTR Tokenize PHP comments and match complete schema calls, including changed arguments.
 
+import { execFileSync } from "node:child_process";
 import { splitLines } from "../lib/changeset.mjs";
+import { phpCommand } from "./php-syntax.mjs";
 
 const UPDATES = "includes/betweenUpdates.php";
 const PROTECTED = /^includes\/(opdat_[^/]+|betweenUpdates2)\.php$/;
-const SCHEMA_FILES = /^(includes\/(betweenUpdates|opdater|opretfunc|opdat_[^/]+)\.php|includes\/opdat_func\/|index\/install\.php|admin\/opret\.php|tests\/|tools\/)/;
-const DDL = /\b(ALTER\s+TABLE|CREATE\s+(UNIQUE\s+)?INDEX|CREATE\s+TABLE|DROP\s+(TABLE|INDEX|COLUMN)|ADD\s+COLUMN|RENAME\s+COLUMN)\b|\bensureTableAndColumns\s*\(/i;
+const SCHEMA_FILES = /^(includes\/(betweenUpdates|opdater|opretfunc|opdat_[^/]+)\.php|includes\/database\/ensureTable\.php$|includes\/(opdat_func|structure)\/|index\/install\.php|admin\/opret\.php|tests\/|tools\/)/;
+const DDL = /\b(ALTER\s+TABLE|CREATE\s+(UNIQUE\s+)?INDEX|CREATE\s+TABLE|DROP\s+(TABLE|INDEX|COLUMN)|ADD\s+COLUMN|RENAME\s+COLUMN)\b|\b(ensureTableAndColumns|db_ensure_table)\s*\(|\bDB_ENSURE\s*::\s*ensure\s*\(/i;
 const TEMPORARY = /CREATE\s+(TEMP|TEMPORARY)\s+TABLE/i;
-const COMMENT = /^\s*(\/\/|#|\*|\/\*)/;
+const PHP_TOKENS = `
+$tokens = [];
+foreach (token_get_all(stream_get_contents(STDIN)) as $token) {
+    $tokens[] = is_array($token) ? [token_name($token[0]), $token[1]] : ['', $token];
+}
+echo json_encode($tokens);
+`;
+
+/** Preserve offsets while masking PHP comments; keep SQL strings for DDL and executable syntax for call bounds. */
+function phpSource(source, php) {
+  const output = execFileSync(
+    php[0],
+    [...php.slice(1), "-r", PHP_TOKENS],
+    { input: source, encoding: "utf8", maxBuffer: 1 << 26 },
+  );
+  const tokens = JSON.parse(output);
+  const mask = (text) => text.replace(/[^\r\n]/g, " ");
+  const comments = new Set(["T_COMMENT", "T_DOC_COMMENT", "T_INLINE_HTML"]);
+  const strings = new Set(["T_CONSTANT_ENCAPSED_STRING", "T_ENCAPSED_AND_WHITESPACE", "T_START_HEREDOC", "T_END_HEREDOC"]);
+  return {
+    source: tokens.map(([kind, text]) => comments.has(kind) ? mask(text) : text).join(""),
+    code: tokens.map(([kind, text]) => comments.has(kind) || strings.has(kind) || text === '"' || text === "`" ? mask(text) : text).join(""),
+  };
+}
+
+/** Offset after the closing parenthesis of a helper call; strings and comments are already masked. */
+function callEnd(code, opening) {
+  let depth = 1;
+  let end = opening + 1;
+  for (; end < code.length && depth; end++) {
+    if (code[end] === "(") depth++;
+    if (code[end] === ")") depth--;
+  }
+  return end;
+}
 
 /** Index (1-based) of the first line after the header comment block, and of the first footer line. */
 function bodyBounds(lines) {
@@ -42,6 +82,7 @@ export default {
   summary: "DDL only in update/install paths (including new-regnskab creation), released opdat files untouched, betweenUpdates.php appended at the end",
   run(ctx) {
     const findings = [];
+    let php = null;
     for (const file of ctx.files) {
       if (!file.path.endsWith(".php") || ctx.isVendored(file.path)) continue;
 
@@ -58,8 +99,22 @@ export default {
       }
 
       if (!SCHEMA_FILES.test(file.path)) {
-        for (const [line, text] of file.added) {
-          if (COMMENT.test(text) || !DDL.test(text) || TEMPORARY.test(text)) continue;
+        php ??= phpCommand();
+        const views = phpSource(ctx.readHead(file.path) ?? "", php);
+        const lines = views.source.split("\n").map((text) => TEMPORARY.test(text) ? " ".repeat(text.length) : text);
+        const source = lines.join("\n");
+        const reported = new Set();
+        for (const match of source.matchAll(new RegExp(DDL.source, "gi"))) {
+          let end = match.index + match[0].length;
+          if (match[0].endsWith("(")) {
+            if (views.code[end - 1] !== "(") continue;
+            end = callEnd(views.code, end - 1);
+          }
+          const first = source.slice(0, match.index).split("\n").length;
+          const last = source.slice(0, end).split("\n").length;
+          const line = [...file.added.keys()].find((changed) => changed >= first && changed <= last && lines[changed - 1].trim() !== "");
+          if (line === undefined || reported.has(line)) continue;
+          reported.add(line);
           findings.push({
             path: file.path,
             line,
