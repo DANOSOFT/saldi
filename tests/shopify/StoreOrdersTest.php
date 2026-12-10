@@ -338,22 +338,24 @@ final class StoreOrdersTest extends TestCase
 
 	public function testPhoneOnlyUserErrorsAreRecognisedAndOtherErrorsAreNot(): void
 	{
-		$this->assertTrue(function_exists('shopify_store_orders_phone_only_error'), 'shopify_store_orders_phone_only_error() must exist');
-		$this->assertTrue(shopify_store_orders_phone_only_error([['field' => ['order', 'phone'], 'message' => 'Phone is invalid']]));
-		$this->assertTrue(shopify_store_orders_phone_only_error([['field' => ['phone'], 'message' => 'Phone is invalid']]));
-		$this->assertTrue(shopify_store_orders_phone_only_error([['field' => ['order', 'shippingAddress', 'phone'], 'message' => 'Phone is invalid']]));
-		$this->assertTrue(shopify_store_orders_phone_only_error([['field' => ['shippingAddress', 'phone'], 'message' => 'Phone is invalid']]));
-		$this->assertTrue(shopify_store_orders_phone_only_error([
+		$vars = self::payload(self::snap(['lev_type' => 'levering', 'lev_valg' => 'Levering', 'shopify_vaerdi' => 'EasyRoutes']));
+		$parts = fn(array $errors): array => shopify_store_orders_refused_parts($errors, $vars);
+		$this->assertSame(['phone'], $parts([['field' => ['order', 'phone'], 'message' => 'Phone is invalid']]));
+		$this->assertSame(['phone'], $parts([['field' => ['phone'], 'message' => 'Phone is invalid']]));
+		$this->assertSame(['phone'], $parts([['field' => ['order', 'shippingAddress', 'phone'], 'message' => 'Phone is invalid']]));
+		$this->assertSame(['phone'], $parts([['field' => ['shippingAddress', 'phone'], 'message' => 'Phone is invalid']]));
+		$this->assertSame(['phone'], $parts([
 			['field' => ['order', 'phone'], 'message' => 'Phone is invalid'],
 			['field' => ['order', 'shippingAddress', 'phone'], 'message' => 'Phone is invalid'],
 		]));
-		$this->assertFalse(shopify_store_orders_phone_only_error([
+		$this->assertSame([], $parts([
 			['field' => ['order', 'phone'], 'message' => 'Phone is invalid'],
 			['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist'],
 		]));
-		$this->assertFalse(shopify_store_orders_phone_only_error([['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist']]));
-		$this->assertFalse(shopify_store_orders_phone_only_error([['field' => null, 'message' => 'Something went wrong']]));
-		$this->assertFalse(shopify_store_orders_phone_only_error([]));
+		$this->assertSame([], $parts([['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist']]));
+		$this->assertSame([], $parts([['field' => null, 'message' => 'Something went wrong']]));
+		$this->assertSame([], $parts([]));
+		$this->assertSame([], $parts([['field' => ['order', 'fulfillment', 'locationId'], 'message' => 'Location does not exist']]), 'a delivery carries no fulfillment location to drop');
 	}
 
 	public function testDroppingPhoneRemovesItFromBothOrderAndShippingAddress(): void
@@ -373,6 +375,38 @@ final class StoreOrdersTest extends TestCase
 		$this->assertArrayNotHasKey('phone', $droppedDelivery['order']);
 		$this->assertArrayNotHasKey('phone', $droppedDelivery['order']['shippingAddress']);
 		$this->assertSame('Havevej 1', $droppedDelivery['order']['shippingAddress']['address1']);
+	}
+
+	public function testTheRefusedPartsAreThePhoneAndTheLocationTheInputStillCarriesAndNothingElse(): void
+	{
+		$this->assertTrue(function_exists('shopify_store_orders_refused_parts'), 'shopify_store_orders_refused_parts() must exist');
+		$phone = ['field' => ['order', 'phone'], 'message' => 'Phone is invalid'];
+		$location = ['field' => ['order', 'fulfillment', 'locationId'], 'message' => 'Location does not exist'];
+		$variant = ['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist'];
+		$both = self::payload(self::snap());
+		$both['order']['fulfillment'] = ['locationId' => 'gid://shopify/Location/4'];
+		$this->assertSame(['phone'], shopify_store_orders_refused_parts([$phone], $both));
+		$this->assertSame(['location'], shopify_store_orders_refused_parts([$location], $both));
+		$this->assertSame(['location'], shopify_store_orders_refused_parts([['field' => ['fulfillment', 'locationId'], 'message' => 'x']], $both));
+		$this->assertSame(['phone', 'location'], shopify_store_orders_refused_parts([$location, $phone], $both), 'one resend drops both');
+		$this->assertSame([], shopify_store_orders_refused_parts([$location, $variant], $both), 'anything else refuses the sale');
+		$this->assertSame([], shopify_store_orders_refused_parts([$phone, $variant], $both));
+		$this->assertSame([], shopify_store_orders_refused_parts([['field' => null, 'message' => 'Something went wrong']], $both));
+		$this->assertSame([], shopify_store_orders_refused_parts([], $both));
+		$this->assertSame([], shopify_store_orders_refused_parts([$location], shopify_store_orders_drop_location($both)), 'a location already dropped is not dropped again');
+		$this->assertSame([], shopify_store_orders_refused_parts([$phone, $location], shopify_store_orders_drop_location($both)));
+		$this->assertSame([], shopify_store_orders_refused_parts([$phone], shopify_store_orders_drop_phone($both)), 'a phone already dropped is not dropped again');
+	}
+
+	public function testDroppingTheLocationKeepsTheOrderFulfilledAtShopifysDefault(): void
+	{
+		$vars = self::payload(self::snap());
+		$vars['order']['fulfillment'] = ['locationId' => 'gid://shopify/Location/4'];
+		$dropped = shopify_store_orders_drop_location($vars);
+		$this->assertArrayNotHasKey('fulfillment', $dropped['order']);
+		$this->assertSame('FULFILLED', $dropped['order']['fulfillmentStatus']);
+		$this->assertSame($vars['order']['phone'], $dropped['order']['phone']);
+		$this->assertSame($vars['options'], $dropped['options']);
 	}
 
 	public function testFulfillmentLocationUsesSingleMappedLagerAndWarnsOtherwise(): void

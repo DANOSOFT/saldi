@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/storeOrders.php --- ver 5.1.1 --- 2026.12.06
+// --- includes/shopify/services/storeOrders.php --- ver 5.1.1 --- 2026.12.10
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,7 @@
 // 20261127 CDX/NTR SD-804: reuse the web-order metafield builder without ownerId for orderCreate.
 // 20261204 CL/LH SD-732: the delivery attribute names and Leveringstype's values DTAILS reads are in partners.php.
 // 20261206 CL/LH SD-745: retry a store order once without its phone when Shopify refuses only the phone; fulfil a taken-along order at the single mapped lager posting drew from (batch_salg).
+// 20261210 CL/LH SD-745 review: a refused fulfillment location is dropped like a refused phone (each at most once, together or one after the other), so the sale is fulfilled at Shopify's default location.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
@@ -418,24 +419,35 @@ function shopify_store_orders_fulfillment_location(array $snap, array $locations
 	return array('location_gid' => (string)$gid, 'warning' => null);
 }
 
-/** True when every userError from orderCreate is on the order's or shipping address's phone. */
-function shopify_store_orders_phone_only_error(array $userErrors): bool {
-	if ($userErrors === array()) {
-		return false;
-	}
-	$phoneFields = array(
-		array('order', 'phone'),
-		array('phone'),
-		array('order', 'shippingAddress', 'phone'),
-		array('shippingAddress', 'phone'),
+/**
+ * The parts of the orderCreate input Shopify refused that the sale can go without (pure): 'phone' (the
+ * order's or shipping address's phone) and 'location' (the fulfillment location). Empty when any
+ * userError is on something else, or on a part the input no longer carries, so each part is dropped
+ * at most once and the sale is refused.
+ *
+ * @return list<'phone'|'location'>
+ */
+function shopify_store_orders_refused_parts(array $userErrors, array $vars): array {
+	$fields = array(
+		'phone' => array(array('order', 'phone'), array('phone'), array('order', 'shippingAddress', 'phone'), array('shippingAddress', 'phone')),
+		'location' => array(array('order', 'fulfillment', 'locationId'), array('fulfillment', 'locationId')),
 	);
+	$carried = array('phone' => shopify_store_orders_has_phone($vars), 'location' => isset($vars['order']['fulfillment']));
+	$parts = array();
 	foreach ($userErrors as $e) {
 		$field = array_values(array_map('strval', (array)($e['field'] ?? array())));
-		if (!in_array($field, $phoneFields, true)) {
-			return false;
+		$part = null;
+		foreach ($fields as $name => $paths) {
+			if (in_array($field, $paths, true)) {
+				$part = $name;
+			}
 		}
+		if ($part === null || !$carried[$part]) {
+			return array();
+		}
+		$parts[$part] = true;
 	}
-	return true;
+	return array_values(array_filter(array('phone', 'location'), fn(string $p): bool => isset($parts[$p])));
 }
 
 /** True when the orderCreate variables carry a phone on the order or its shipping address. */
@@ -451,6 +463,12 @@ function shopify_store_orders_drop_phone(array $vars): array {
 			unset($vars['order']['shippingAddress']['phone']);
 		}
 	}
+	return $vars;
+}
+
+/** Returns the orderCreate variables without the fulfillment location: a taken-along order stays fulfilled, at Shopify's default location. */
+function shopify_store_orders_drop_location(array $vars): array {
+	unset($vars['order']['fulfillment']);
 	return $vars;
 }
 
@@ -656,7 +674,14 @@ function shopify_store_orders_run(array $job, float $deadline, callable $heartbe
 	return shopify_store_orders_send($rt, $shop, $link, $stored);
 }
 
-/** Sends the frozen input once: a send that may have reached Shopify is looked up first, and waits for the search to catch up. */
+/**
+ * Sends the frozen input once: a send that may have reached Shopify is looked up first, and waits for the
+ * search to catch up. When Shopify refuses only the phone and/or the fulfillment location, those are
+ * dropped and the input is sent again; each part is dropped at most once (so at most three sends). The
+ * reduced input is kept before every resend, so a lost answer is adopted by the lookup instead of creating
+ * a second order. A dropped phone opens its info row then; a dropped location goes into the frozen input's
+ * location_warning, which adopt() opens as store.location once an order exists (it alarms, so not sooner).
+ */
 function shopify_store_orders_send(array $rt, array $shop, array $link, array $stored): array {
 	$ordreId = (int)$link['ordre_id'];
 	$db = (string)shopify_db_rows('SELECT current_database() AS db')[0]['db'];
@@ -681,14 +706,25 @@ function shopify_store_orders_send(array $rt, array $shop, array $link, array $s
 	$send = fn(array $vars): array => shopify_graphql($shop, 'orderCreate', SHOPIFY_STORE_ORDER_CREATE, $vars, ($rt['graphql'] ?? array()) + array('deadline' => (float)$rt['deadline'],
 		'retry_mode' => 'reconcile', 'reconcile' => $reconcile, 'correlation' => array('ref' => shopify_store_orders_tag($db, $ordreId), 'ordre_id' => $ordreId)));
 	$res = $send($stored['vars']);
-	if (!$res['ok'] && $res['error'] === 'user_errors' && shopify_store_orders_phone_only_error($res['user_errors']) && shopify_store_orders_has_phone($stored['vars'])) {
-		$phone = (string)($stored['vars']['order']['phone'] ?? $stored['vars']['order']['shippingAddress']['phone'] ?? '');
+	while (!$res['ok'] && $res['error'] === 'user_errors' && ($parts = shopify_store_orders_refused_parts($res['user_errors'], $stored['vars'])) !== array()) {
 		$refused = implode('; ', array_column($res['user_errors'], 'message'));
-		$stored['vars'] = shopify_store_orders_drop_phone($stored['vars']);
-		// before the resend: keep the phone-less frozen input and the info row in case the resend's answer is lost
-		shopify_db_transaction(function () use ($mark, $shop, $ordreId, $phone, $refused): void {
+		$phoneNote = null;
+		if (in_array('phone', $parts, true)) {
+			$phone = (string)($stored['vars']['order']['phone'] ?? $stored['vars']['order']['shippingAddress']['phone'] ?? '');
+			$stored['vars'] = shopify_store_orders_drop_phone($stored['vars']);
+			$phoneNote = "sale $ordreId goes to Shopify without its phone $phone, which Shopify refused ($refused)";
+		}
+		if (in_array('location', $parts, true)) {
+			$location = (string)($stored['vars']['order']['fulfillment']['locationId'] ?? '');
+			$stored['vars'] = shopify_store_orders_drop_location($stored['vars']);
+			$stored['location_warning'] = "sale $ordreId was refused at Shopify location $location ($refused); fulfilled at Shopify's default location";
+		}
+		// before the resend: keep the reduced frozen input (and the phone's info row) in case the resend's answer is lost
+		shopify_db_transaction(function () use ($mark, $shop, $ordreId, $phoneNote): void {
 			$mark(time());
-			shopify_error_open((int)$shop['id'], 'store.phone', "ordre:$ordreId", "sale $ordreId goes to Shopify without its phone $phone, which Shopify refused ($refused)", 'info', array('ordre_id' => $ordreId));
+			if ($phoneNote !== null) {
+				shopify_error_open((int)$shop['id'], 'store.phone', "ordre:$ordreId", $phoneNote, 'info', array('ordre_id' => $ordreId));
+			}
 		});
 		$res = $send($stored['vars']);
 	}

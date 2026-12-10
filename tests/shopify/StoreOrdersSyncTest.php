@@ -700,4 +700,195 @@ final class StoreOrdersSyncTest extends TestCase
         $this->assertSame([['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info']],
             $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL'));
     }
+
+    private const GONE_LOCATION = 'gid://shopify/Location/999999';
+    private const PHONE_ERROR = ['field' => ['order', 'phone'], 'message' => 'Phone is invalid'];
+    private const LOCATION_ERROR = ['field' => ['order', 'fulfillment', 'locationId'], 'message' => 'Location does not exist'];
+
+    /** A taken-along sale with a phone that drew only from lager 4, which is mapped to a location Shopify no longer has. */
+    private function saleAtAGoneLocation(string $kontonr): array
+    {
+        $setup = $this->steps(['locations', 'hml'], ['remote_customer', 'hml', ['firstName' => 'Morten', 'email' => "$kontonr@example.dk", 'tags' => ['x']]]);
+        $this->mapLocation(4, self::GONE_LOCATION);
+        $debtor = $this->debtor($kontonr, "$kontonr@example.dk");
+        $this->sql("INSERT INTO shopify_customer_links (shop_id, customer_gid, adresser_id) SELECT id, $1, $2 FROM shopify_shops WHERE shop_key = 'hml'", [$setup['results'][1], $debtor]);
+        return [$this->sale($debtor, '2026-11-12', '10:30', null, '11223344', 4), $setup['results'][0][0]];
+    }
+
+    private function storeFlags(int $id): array
+    {
+        return json_decode((string)$this->sql("SELECT flags FROM shopify_order_links WHERE ordre_id = $1 AND direction = 'store'", [$id])[0]['flags'], true)['store'];
+    }
+
+    private function openErrors(): array
+    {
+        return $this->sql('SELECT kind, ref, severity FROM shopify_errors WHERE resolved_at IS NULL ORDER BY kind');
+    }
+
+    public function testAMappedLocationShopifyNoLongerHasIsDroppedAndTheSaleIsFulfilledAtTheDefaultLocation(): void
+    {
+        [$id, $defaultLoc] = $this->saleAtAGoneLocation('SD804L1');
+
+        $r = $this->steps(['job_with_errors', 'hml', $id, []]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertCount(2, $r['order_creates'], 'sent once at the mapped location, then once without it');
+        $this->assertSame(['locationId' => self::GONE_LOCATION], $r['order_creates'][0]['order']['fulfillment'] ?? null);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][1]['order']);
+        $this->assertSame('FULFILLED', $r['order_creates'][1]['order']['fulfillmentStatus']);
+        $this->assertSame('+4511223344', $r['order_creates'][1]['order']['phone'], 'only the location is dropped');
+        $this->assertCount(1, $r['orders']['hml']);
+        $this->assertSame([$defaultLoc], $r['orders']['hml'][0]['fulfillment_locations'], "fulfilled at Shopify's default location");
+        $before = $r['frozen_at_send'][1];
+        $this->assertArrayNotHasKey('fulfillment', $before['vars']['order'], 'the location-less input is kept before the resend leaves');
+        $this->assertNotNull($before['sent_at']);
+        $this->assertStringContainsString(self::GONE_LOCATION, $before['location_warning']);
+        $this->assertStringContainsString('Location does not exist', $before['location_warning']);
+        $this->assertArrayNotHasKey('fulfillment', $this->storeFlags($id)['vars']['order']);
+        $this->assertSame([['kind' => 'store.location', 'ref' => "ordre:$id", 'severity' => 'warning']], $this->openErrors());
+        $warning = $this->sql("SELECT message, occurrences FROM shopify_errors WHERE kind = 'store.location' AND resolved_at IS NULL")[0];
+        $this->assertSame(1, (int)$warning['occurrences']);
+        $this->assertStringContainsString('Location does not exist', $warning['message'], 'opened with the refusal');
+    }
+
+    public function testALocationLessResendWhoseAnswerIsLostIsAdoptedWithoutASecondOrder(): void
+    {
+        [$id] = $this->saleAtAGoneLocation('SD804L2');
+
+        // run 1: the fake store refuses the gone location; the location-less create is APPLIED, its answer lost, and the searches fail
+        $r1 = $this->steps(['job_with_errors', 'hml', $id, [0 => null, 1 => ['lose_after_apply' => true, 'search_fails' => 20]]]);
+
+        $this->assertSame('yield', $r1['results'][0]['outcome']);
+        $this->assertSame('create_started', $this->link($id)['state']);
+        $this->assertCount(2, $r1['order_creates']);
+        $this->assertArrayNotHasKey('fulfillment', $r1['order_creates'][1]['order']);
+        $this->assertCount(1, $r1['orders']['hml'], 'the location-less create was applied in Shopify');
+        $this->assertArrayNotHasKey('fulfillment', $r1['frozen_at_send'][1]['vars']['order'], 'the location-less input is kept before the resend leaves');
+        $this->assertNotNull($r1['frozen_at_send'][1]['sent_at']);
+        $this->assertStringContainsString('Location does not exist', $r1['frozen_at_send'][1]['location_warning']);
+        $this->assertSame([], $this->openErrors(), 'the warning alarms, so it waits until an order exists');
+
+        // run 2: finds the order by tag/sourceIdentifier and adopts it without a third orderCreate
+        $r2 = $this->steps(['job', 'hml', $id]);
+
+        $this->assertSame(['outcome' => 'done'], $r2['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertSame($r1['orders']['hml'][0]['gid'], $this->link($id)['order_gid']);
+        $this->assertCount(0, $r2['order_creates'], 'no third orderCreate');
+        $this->assertCount(1, $r2['orders']['hml']);
+        $this->assertSame([['kind' => 'store.location', 'ref' => "ordre:$id", 'severity' => 'warning']], $this->openErrors());
+        $this->assertSame(1, (int)$this->sql("SELECT occurrences FROM shopify_errors WHERE kind = 'store.location' AND resolved_at IS NULL")[0]['occurrences']);
+    }
+
+    public function testAPhoneAndALocationRefusedTogetherAreDroppedInOneResend(): void
+    {
+        [$id, $defaultLoc] = $this->saleAtAGoneLocation('SD804L3');
+
+        $r = $this->steps(['job_with_errors', 'hml', $id, [0 => ['user_errors' => [self::PHONE_ERROR, self::LOCATION_ERROR]]]]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertCount(2, $r['order_creates']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][1]['order']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][1]['order']);
+        $this->assertEquals($r['order_creates'][1], $r['frozen_at_send'][1]['vars'], 'the resend leaves only after its input is committed');
+        $this->assertNull($r['orders']['hml'][0]['phone']);
+        $this->assertSame([$defaultLoc], $r['orders']['hml'][0]['fulfillment_locations']);
+        $this->assertSame([
+            ['kind' => 'store.location', 'ref' => "ordre:$id", 'severity' => 'warning'],
+            ['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info'],
+        ], $this->openErrors());
+    }
+
+    public function testAPhoneRefusalFollowedByALocationRefusalDropsEachOnceAndTheSaleGoes(): void
+    {
+        [$id, $defaultLoc] = $this->saleAtAGoneLocation('SD804L4');
+
+        // send 1: the phone is refused; send 2 (phone-less) reaches the fake store, which refuses the gone location
+        $r = $this->steps(['job_with_errors', 'hml', $id, [0 => ['user_errors' => [self::PHONE_ERROR]]]]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertCount(3, $r['order_creates']);
+        $this->assertSame('+4511223344', $r['order_creates'][0]['order']['phone']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][1]['order']);
+        $this->assertSame(['locationId' => self::GONE_LOCATION], $r['order_creates'][1]['order']['fulfillment'] ?? null);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][2]['order']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][2]['order']);
+        $this->assertCount(1, $r['orders']['hml']);
+        $this->assertSame([$defaultLoc], $r['orders']['hml'][0]['fulfillment_locations']);
+        $this->assertEquals($r['order_creates'][1], $r['frozen_at_send'][1]['vars'], 'each resend leaves only after its input is kept');
+        $this->assertEquals($r['order_creates'][2], $r['frozen_at_send'][2]['vars']);
+        $this->assertArrayNotHasKey('location_warning', $r['frozen_at_send'][1]);
+        $this->assertArrayHasKey('location_warning', $r['frozen_at_send'][2]);
+        $this->assertSame([
+            ['kind' => 'store.location', 'ref' => "ordre:$id", 'severity' => 'warning'],
+            ['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info'],
+        ], $this->openErrors());
+    }
+
+    public function testALocationRefusalFollowedByAPhoneRefusalDropsEachOnceAndTheSaleGoes(): void
+    {
+        [$id, $defaultLoc] = $this->saleAtAGoneLocation('SD804L7');
+
+        // send 1: the fake store refuses the gone location; send 2 (location-less) has its phone refused; send 3 goes through
+        $r = $this->steps(['job_with_errors', 'hml', $id, [1 => ['user_errors' => [self::PHONE_ERROR]]]]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('created', $this->link($id)['state']);
+        $this->assertCount(3, $r['order_creates']);
+        $this->assertSame(['locationId' => self::GONE_LOCATION], $r['order_creates'][0]['order']['fulfillment'] ?? null);
+        $this->assertSame('+4511223344', $r['order_creates'][0]['order']['phone']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][1]['order']);
+        $this->assertSame('+4511223344', $r['order_creates'][1]['order']['phone']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][2]['order']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][2]['order']);
+        $this->assertEquals($r['order_creates'][1], $r['frozen_at_send'][1]['vars']);
+        $this->assertEquals($r['order_creates'][2], $r['frozen_at_send'][2]['vars']);
+        $this->assertCount(1, $r['orders']['hml']);
+        $this->assertNull($r['orders']['hml'][0]['phone']);
+        $this->assertSame([$defaultLoc], $r['orders']['hml'][0]['fulfillment_locations']);
+        $this->assertStringContainsString('Location does not exist', $this->storeFlags($id)['location_warning'], 'the location refusal survives the phone resend');
+        $this->assertSame([
+            ['kind' => 'store.location', 'ref' => "ordre:$id", 'severity' => 'warning'],
+            ['kind' => 'store.phone', 'ref' => "ordre:$id", 'severity' => 'info'],
+        ], $this->openErrors());
+    }
+
+    public function testALocationThenPhoneThenOtherRefusalRefusesTheSaleAndResolvesBothNotes(): void
+    {
+        [$id] = $this->saleAtAGoneLocation('SD804L5');
+
+        $r = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [self::LOCATION_ERROR]],
+            1 => ['user_errors' => [self::PHONE_ERROR]],
+            2 => ['user_errors' => [['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist']]],
+        ]]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('refused', $this->link($id)['state']);
+        $this->assertCount(3, $r['order_creates']);
+        $this->assertArrayNotHasKey('fulfillment', $r['order_creates'][2]['order']);
+        $this->assertArrayNotHasKey('phone', $r['order_creates'][2]['order']);
+        $this->assertCount(0, $r['orders']['hml'] ?? []);
+        $this->assertSame([['kind' => 'store.export', 'ref' => "ordre:$id", 'severity' => 'error']], $this->openErrors(),
+            'no order went without its phone or at the default location');
+        $this->assertSame([], $this->sql("SELECT kind FROM shopify_errors WHERE kind = 'store.location'"), 'no location warning, so no alarm, for a sale that never went');
+    }
+
+    public function testTheSameLocationRefusedAgainAfterItWasDroppedRefusesWithoutALoop(): void
+    {
+        [$id] = $this->saleAtAGoneLocation('SD804L6');
+
+        $r = $this->steps(['job_with_errors', 'hml', $id, [
+            0 => ['user_errors' => [self::LOCATION_ERROR]],
+            1 => ['user_errors' => [self::LOCATION_ERROR]],
+        ]]);
+
+        $this->assertSame(['outcome' => 'done'], $r['results'][0]);
+        $this->assertSame('refused', $this->link($id)['state']);
+        $this->assertCount(2, $r['order_creates'], 'a part already dropped is not dropped again');
+        $this->assertSame([['kind' => 'store.export', 'ref' => "ordre:$id", 'severity' => 'error']], $this->openErrors());
+    }
 }

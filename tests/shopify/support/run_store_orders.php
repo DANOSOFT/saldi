@@ -56,6 +56,7 @@ $shopId = function (string $key) use ($domain): int {
 $job = fn(string $type, string $key, array $payload): array => ['id' => 0, 'type' => $type, 'shop_id' => $shopId($key), 'payload' => $payload];
 $results = [];
 $orderCreates = [];
+$frozenAtSend = [];
 try {
     shopify_bootstrap($testDb);
     shopify_store_orders_require();
@@ -95,7 +96,10 @@ try {
                     $attempt = 0;
                     $searchFails = 0;
                     $rules = (array)($step[3] ?? []);
-                    $opts = $store->opts(['transport' => function (string $url, array $headers, string $body, float $connect, float $timeout) use ($store, $rules, &$attempt, &$searchFails, &$orderCreates): array {
+                    $ordreId = (int)$step[2];
+                    // a connection of its own sees only what the worker has committed
+                    $observer = ShopifyEnv::connect($testDb);
+                    $opts = $store->opts(['transport' => function (string $url, array $headers, string $body, float $connect, float $timeout) use ($store, $rules, $ordreId, $observer, &$attempt, &$searchFails, &$orderCreates, &$frozenAtSend): array {
                         if (str_contains($body, 'orders(') && $searchFails > 0) {
                             $searchFails--;
                             return FakeShopify::json(['errors' => 'Internal error'], 500);
@@ -103,6 +107,9 @@ try {
                         if (str_contains($body, 'orderCreate(')) {
                             $decoded = json_decode($body, true);
                             $orderCreates[] = $decoded['variables'] ?? [];
+                            // what the link holds, committed, as each send leaves: a resend's reduced input must already be kept
+                            $frozenAtSend[] = json_decode((string)(ShopifyEnv::rows($observer, "SELECT flags FROM shopify_order_links WHERE ordre_id = $1 AND direction = 'store'",
+                                [$ordreId])[0]['flags'] ?? 'null'), true)['store'] ?? null;
                             $rule = $rules[$attempt++] ?? null;
                             if (is_array($rule)) {
                                 if (!empty($rule['timeout'])) {
@@ -193,4 +200,4 @@ foreach ($state['shops'] as $s) {
 }
 $calls = array_map(fn(array $c): array => ['shop' => substr($c['shop'], 0, strpos($c['shop'], '-')), 'operation' => $c['operation'], 'status' => $c['status']],
     array_slice($store->calls, $sent));
-echo json_encode(['results' => $results, 'calls' => $calls, 'order_creates' => $orderCreates, 'orders' => $orders, 'receipts' => $receipts], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+echo json_encode(['results' => $results, 'calls' => $calls, 'order_creates' => $orderCreates, 'frozen_at_send' => $frozenAtSend, 'orders' => $orders, 'receipts' => $receipts], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
