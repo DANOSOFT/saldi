@@ -6,6 +6,7 @@ namespace Sst876DeliveryFixture;
 // 20261116 CL/MMR SD-827 Stubs order_lines_on_removed_warehouse(), which levering.php now calls first.
 //                 No line is on a removed warehouse here, so the transaction order under test is unchanged.
 //                 The bootstrap includes are also left out in their __DIR__ form.
+// 20261115 CL/ASR Integration: strip the page's __DIR__-anchored includes as well as the relative ones (the owner's include-paths form).
 require_once dirname(__DIR__, 5) . '/includes/std_func.php';
 $events = array();
 $depth = 0;
