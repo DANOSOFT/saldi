@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/udskriv.php --- ver 5.1.1 --- 2026-12-01---
+// --- includes/udskriv.php --- ver 5.1.1 --- 2026-12-10---
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -65,6 +65,7 @@
 // 20261127 CDX/NTR Return single POS delivery-note PDFs to the same checkout sale in both menu layouts.
 // 20261130 CL/MMR SST-1052 historik(): the document is uploaded and checked with ncftpRun() (no shell); files are moved in PHP and ps2pdf gets a quoted file name.
 // 20261201 CDX/NTR Use the checkout's explicit return URL for delivery notes.
+// 20261210 CL/SZ MB-137 historik() escapes the order's contact and reference without encoding conversion (db_escape_string(..., false)), so a LATIN9 database keeps their bytes (CodeRabbit).
 
 @session_start();
 $s_id=session_id();
@@ -509,8 +510,8 @@ global $exec_path;
 	$r=db_fetch_array(db_select("select * from ordrer where id='$id'",__FILE__ . " linje " . __LINE__));
 	$kundeordnr=$r['kundeordnr'];
 	$konto_id=$r['konto_id'];
-	$kontakt=db_escape_string($r['kontakt'] ?? '');
-	$ref=db_escape_string($r['ref'] ?? '');
+	$kontakt=db_escape_string($r['kontakt'] ?? '', false);
+	$ref=db_escape_string($r['ref'] ?? '', false);
 	$status=$r['status'];
 	$art=$r['art'];
 

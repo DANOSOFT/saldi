@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-08 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -216,6 +216,7 @@
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
 // 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
+// 20261210 CL/SZ MB-137 The values read from sager, ansatte and ordrer are escaped without encoding conversion (db_escape_string(..., false)), so a LATIN9 database keeps their bytes (CodeRabbit).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -5304,13 +5305,13 @@ function opret_ordre($sag_id, $konto_id)
 	if ($kontoansvarlig) {
 		$query = db_select("select navn from ansatte where id='$kontoansvarlig'", __FILE__ . " linje " . __LINE__);
 		$row = db_fetch_array($query);
-		$ref = db_escape_string($row['navn'] ?? '');
+		$ref = db_escape_string($row['navn'] ?? '', false);
 	} else {
 		$row = db_fetch_array(db_select("select ansat_id from brugere where brugernavn = '$brugernavn'", __FILE__ . " linje " . __LINE__));
 		if ($row['ansat_id']) {
 			$row = db_fetch_array(db_select("select navn from ansatte where id = $row[ansat_id]", __FILE__ . " linje " . __LINE__));
 			if ($row['navn']) {
-				$ref = db_escape_string($row['navn'] ?? '');
+				$ref = db_escape_string($row['navn'] ?? '', false);
 			}
 		}
 	}
@@ -5334,10 +5335,10 @@ function opret_ordre($sag_id, $konto_id)
 		$tilbudsnummer = $r['tilbudnr'];
 		$ny_tilbudnr = explode("-", $tilbudsnummer); // Her fjerner jeg '-', og laver '$ny_tilbudnr' til et array
 		$ny_tilbudnr[1] = sprintf("%02s", ($ny_tilbudnr[1] + 1)); // Her lægges 1 til det sidste nummer. Bruger 'sprintf()' for at sikre et to cifret tal
-		$tilbudnr = db_escape_string(implode("-", $ny_tilbudnr)); // Her sætter jeg begge numre sammen igen med bindestreg
+		$tilbudnr = db_escape_string(implode("-", $ny_tilbudnr), false); // Her sætter jeg begge numre sammen igen med bindestreg
 	} else {
 		$r = db_fetch_array(db_select("select sagsnr from sager where id = $sag_id", __FILE__ . " linje " . __LINE__));
-		$tilbudnr = db_escape_string($r['sagsnr'] . '-01'); // bindestreg foran tilbudsnr. database skal ændres fra integer til text
+		$tilbudnr = db_escape_string($r['sagsnr'] . '-01', false); // bindestreg foran tilbudsnr. database skal ændres fra integer til text
 	}
 	// Her laves nr. Nr bliver brugt til visning af tilbuds-liste i sager.php
 	if ($r = db_fetch_array(db_select("select * from ordrer where sag_id='$sag_id'", __FILE__ . " linje " . __LINE__))) {
@@ -5348,7 +5349,7 @@ function opret_ordre($sag_id, $konto_id)
 	}
 	// Her hentes oplysninger fra sager
 	$r = db_fetch_array(db_select("select * from sager where id='$sag_id'", __FILE__ . " linje " . __LINE__));
-	$sagsnr = db_escape_string($r['sagsnr'] ?? '');
+	$sagsnr = db_escape_string($r['sagsnr'] ?? '', false);
 	$konto_id = $r['konto_id'];
 	//$firmanavn=htmlspecialchars($r['firmanavn']);
 	//$addr1=htmlspecialchars($r['addr1']);
@@ -5357,16 +5358,16 @@ function opret_ordre($sag_id, $konto_id)
 	//$bynavn=htmlspecialchars($r['bynavn']);
 	//$beskrivelse=htmlspecialchars($r['beskrivelse']);
 	//$omfang=htmlspecialchars($r['omfang']);
-	$udf_firmanavn = db_escape_string($r['udf_firmanavn'] ?? '');
-	$udf_addr1 = db_escape_string($r['udf_addr1'] ?? '');
-	$udf_addr2 = db_escape_string($r['udf_addr2'] ?? '');
-	$udf_postnr = db_escape_string($r['udf_postnr'] ?? '');
-	$udf_bynavn = db_escape_string($r['udf_bynavn'] ?? '');
-	$kundeordnr = db_escape_string($r['kunde_ref_nr'] ?? ''); #20170223
+	$udf_firmanavn = db_escape_string($r['udf_firmanavn'] ?? '', false);
+	$udf_addr1 = db_escape_string($r['udf_addr1'] ?? '', false);
+	$udf_addr2 = db_escape_string($r['udf_addr2'] ?? '', false);
+	$udf_postnr = db_escape_string($r['udf_postnr'] ?? '', false);
+	$udf_bynavn = db_escape_string($r['udf_bynavn'] ?? '', false);
+	$kundeordnr = db_escape_string($r['kunde_ref_nr'] ?? '', false); #20170223
 	if ($sag_id) {
-		$kontakt = db_escape_string($r['kontakt'] ?? ''); # 20140821-1
+		$kontakt = db_escape_string($r['kontakt'] ?? '', false); # 20140821-1
 		$r = db_fetch_array(db_select("select * from ansatte where navn='$kontakt' and konto_id='$konto_id'", __FILE__ . " linje " . __LINE__));
-		$kontakt_tlf = db_escape_string($r['mobil'] ?? ''); #20160127
+		$kontakt_tlf = db_escape_string($r['mobil'] ?? '', false); #20160127
 	}
 	//$ref=htmlspecialchars($r['ref']);
 	//$oprettet_af=htmlspecialchars($r['oprettet_af']);
@@ -5498,13 +5499,13 @@ function opret_ordre_kopi($sag_id, $konto_id)
 	if ($kontoansvarlig) {
 		$query = db_select("select navn from ansatte where id='$kontoansvarlig'", __FILE__ . " linje " . __LINE__);
 		$row = db_fetch_array($query);
-		$ref = db_escape_string($row['navn'] ?? '');
+		$ref = db_escape_string($row['navn'] ?? '', false);
 	} else {
 		$row = db_fetch_array(db_select("select ansat_id from brugere where brugernavn = '$brugernavn'", __FILE__ . " linje " . __LINE__));
 		if ($row['ansat_id']) {
 			$row = db_fetch_array(db_select("select navn from ansatte where id = $row[ansat_id]", __FILE__ . " linje " . __LINE__));
 			if ($row['navn']) {
-				$ref = db_escape_string($row['navn'] ?? '');
+				$ref = db_escape_string($row['navn'] ?? '', false);
 			}
 		}
 	}
@@ -5528,10 +5529,10 @@ function opret_ordre_kopi($sag_id, $konto_id)
 		$tilbudsnummer = $r['tilbudnr'];
 		$ny_tilbudnr = explode("-", $tilbudsnummer); // Her fjerner jeg '-', og laver '$ny_tilbudnr' til et array
 		$ny_tilbudnr[1] = sprintf("%02s", ($ny_tilbudnr[1] + 1)); // Her lægges 1 til det sidste nummer. Bruger 'sprintf()' for at sikre et to cifret tal
-		$tilbudnr = db_escape_string(implode("-", $ny_tilbudnr)); // Her sætter jeg begge numre sammen igen med bindestreg
+		$tilbudnr = db_escape_string(implode("-", $ny_tilbudnr), false); // Her sætter jeg begge numre sammen igen med bindestreg
 	} else {
 		$r = db_fetch_array(db_select("select sagsnr from sager where id = $sag_id", __FILE__ . " linje " . __LINE__));
-		$tilbudnr = db_escape_string($r['sagsnr'] . '-01'); // bindestreg foran tilbudsnr. database skal ændres fra integer til text
+		$tilbudnr = db_escape_string($r['sagsnr'] . '-01', false); // bindestreg foran tilbudsnr. database skal ændres fra integer til text
 	}
 	// Her laves nr. Nr bliver brugt til visning af tilbuds-liste i sager.php
 	if ($r = db_fetch_array(db_select("select * from ordrer where sag_id='$sag_id'", __FILE__ . " linje " . __LINE__))) {
@@ -5542,7 +5543,7 @@ function opret_ordre_kopi($sag_id, $konto_id)
 	}
 	// Her hentes oplysninger fra sager
 	$r = db_fetch_array(db_select("select * from sager where id='$sag_id'", __FILE__ . " linje " . __LINE__));
-	$sagsnr = db_escape_string($r['sagsnr'] ?? '');
+	$sagsnr = db_escape_string($r['sagsnr'] ?? '', false);
 	//$konto_id=$r['konto_id'];
 	//$firmanavn=htmlspecialchars($r['firmanavn']);
 	//$addr1=htmlspecialchars($r['addr1']);
@@ -5551,19 +5552,19 @@ function opret_ordre_kopi($sag_id, $konto_id)
 	//$bynavn=htmlspecialchars($r['bynavn']);
 	//$beskrivelse=htmlspecialchars($r['beskrivelse']);
 	//$omfang=htmlspecialchars($r['omfang']);
-	$udf_firmanavn = db_escape_string($r['udf_firmanavn'] ?? '');
-	$udf_addr1 = db_escape_string($r['udf_addr1'] ?? '');
-	$udf_addr2 = db_escape_string($r['udf_addr2'] ?? '');
-	$udf_postnr = db_escape_string($r['udf_postnr'] ?? '');
-	$udf_bynavn = db_escape_string($r['udf_bynavn'] ?? '');
-	$sag_kontakt = db_escape_string($r['kontakt'] ?? '');
+	$udf_firmanavn = db_escape_string($r['udf_firmanavn'] ?? '', false);
+	$udf_addr1 = db_escape_string($r['udf_addr1'] ?? '', false);
+	$udf_addr2 = db_escape_string($r['udf_addr2'] ?? '', false);
+	$udf_postnr = db_escape_string($r['udf_postnr'] ?? '', false);
+	$udf_bynavn = db_escape_string($r['udf_bynavn'] ?? '', false);
+	$sag_kontakt = db_escape_string($r['kontakt'] ?? '', false);
 	if ($sag_kontakt) { #20160201
 		$kontakt = $sag_kontakt;
 		$r = db_fetch_array(db_select("select * from ansatte where navn='$kontakt' and konto_id='$konto_id'", __FILE__ . " linje " . __LINE__));
-		$kontakt_tlf = db_escape_string($r['mobil'] ?? '');
+		$kontakt_tlf = db_escape_string($r['mobil'] ?? '', false);
 	} elseif ($kontakt && !$sag_kontakt) {
 		$r = db_fetch_array(db_select("select * from ansatte where navn='$kontakt' and konto_id='$konto_id'", __FILE__ . " linje " . __LINE__));
-		$kontakt_tlf = db_escape_string($r['mobil'] ?? '');
+		$kontakt_tlf = db_escape_string($r['mobil'] ?? '', false);
 	}
 	//$ref=htmlspecialchars($r['ref']);
 	//$oprettet_af=htmlspecialchars($r['oprettet_af']);
