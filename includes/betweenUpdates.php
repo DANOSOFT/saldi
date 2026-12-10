@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.04
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.03
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -85,7 +85,6 @@
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261203 CL/MMR SST-913: rentalperiod.payment_amount (the amount the bound payment link charges), as the last entry.
 // 20261203 CL/MMR SST-913 Codex round 17: the payment_amount entry reads the column names through ifset().
-// 20261204 CL/MMR SST-913 Codex round 34: the rentalperiod payment-column entry reads column names and types through ifset().
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1036,13 +1035,12 @@ if (isset($db) && is_string($db) && $db !== '') {
 		$rentalColumns = array();
 		$q = db_select($rentalColumnsQuery, __FILE__ . " linje " . __LINE__);
 		while ($q && $r = db_fetch_array($q)) {
-			$rentalColumns[] = ifset($r, 'column_name');
+			$rentalColumns[] = $r['column_name'];
 		}
 		$rentalMissing = array_diff(array_keys($rentalWanted), $rentalColumns);
 		if ($rentalMissing && !$rentalMysql) {
 			foreach ($rentalMissing as $column) {
-				$columnType = ifset($rentalWanted, $column);
-				db_modify("ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS $column $columnType", __FILE__ . " linje " . __LINE__);
+				db_modify("ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS $column $rentalWanted[$column]", __FILE__ . " linje " . __LINE__);
 			}
 		} elseif ($rentalMissing) {
 			$rentalLock = "CONCAT('saldi:rental_payment:', MD5(DATABASE()))";
@@ -1053,11 +1051,10 @@ if (isset($db) && is_string($db) && $db !== '') {
 					$rentalColumns = array();
 					$q = db_select($rentalColumnsQuery, __FILE__ . " linje " . __LINE__);
 					while ($q && $r = db_fetch_array($q)) {
-						$rentalColumns[] = ifset($r, 'column_name');
+						$rentalColumns[] = $r['column_name'];
 					}
 					foreach (array_diff(array_keys($rentalWanted), $rentalColumns) as $column) {
-						$columnType = ifset($rentalWanted, $column);
-						db_modify("ALTER TABLE rentalperiod ADD COLUMN $column $columnType", __FILE__ . " linje " . __LINE__);
+						db_modify("ALTER TABLE rentalperiod ADD COLUMN $column $rentalWanted[$column]", __FILE__ . " linje " . __LINE__);
 					}
 				} finally {
 					db_select("SELECT RELEASE_LOCK($rentalLock)", __FILE__ . " linje " . __LINE__);
