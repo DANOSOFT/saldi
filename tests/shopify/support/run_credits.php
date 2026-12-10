@@ -6,7 +6,7 @@
 // between runs and the shop keeps its orders.
 //   php run_credits.php <test_db> <state file> '<steps json>'
 // Steps: ["order"] (an order in the shop, its GID is the result),
-//        ["scan"] (job credit.scan for the shop hml),
+//        ["scan", seconds?, after?] (job credit.scan for the shop hml, with that much time left (50) and the checkpoint of a yielded scan),
 //        ["pass"] (one worker pass with the credit handlers, as tools/shopify_worker.php wires them),
 //        ["reconcile", order_gid] (shopify_reconcile_refunds() for the shop hml),
 //        ["untag", order_gid, tag] (staff remove a tag in Shopify).
@@ -14,6 +14,7 @@
 //
 // History:
 // 20261125 CL/SS SD-834: created.
+// 20261209 CL/SS SD-834 review: the scan step takes the time left and a yielded scan's checkpoint.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_credits.php <test_db> <state file> '<steps json>'\n");
@@ -74,7 +75,9 @@ try {
                     $results[] = json_decode($store->request($domain, RUN_CREDITS_ORDER, $vars)['body'], true)['data']['orderCreate']['order']['id'];
                     break;
                 case 'scan':
-                    $results[] = shopify_credit_scan(['id' => 0, 'type' => 'credit.scan', 'shop_id' => $shopId, 'payload' => []], microtime(true) + 50, fn(): bool => true);
+                    $checkpoint = isset($step[2]) ? ['after' => (string)$step[2]] : [];
+                    $results[] = shopify_credit_scan(['id' => 0, 'type' => 'credit.scan', 'shop_id' => $shopId, 'payload' => [], 'checkpoint' => $checkpoint],
+                        microtime(true) + (float)($step[1] ?? 50), fn(): bool => true);
                     break;
                 case 'pass':
                     $registry = [];

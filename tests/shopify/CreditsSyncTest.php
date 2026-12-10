@@ -8,6 +8,7 @@
 // History:
 // 20261125 CL/SS SD-834: created.
 // 20261204 CL/SS SD-834 review: a scan leaves a failing credit.publish in its backoff.
+// 20261209 CL/SS SD-834 review: an older credit note's retry keeps the newest link; waiting credit notes don't block newer ones; a refund scan out of time yields.
 
 use PHPUnit\Framework\TestCase;
 
@@ -274,5 +275,59 @@ final class CreditsSyncTest extends TestCase
         $this->assertSame(0, $run['results'][0]['queued']);
         $this->assertSame($backoff, $this->sql("SELECT id, next_run_at FROM shopify_jobs WHERE type = 'credit.publish'"),
             'finding the same credit note again is not a change, so the job keeps its backoff');
+    }
+
+    public function testAnOlderCreditNotesRetryLeavesTheNewestCreditNotesLinkOnTheOrder(): void
+    {
+        $gid = $this->steps(['order'])['results'][0];
+        $orig = $this->webOrder($gid);
+        $older = $this->credit($orig, '1043', '-100.00', '-25.00');
+        $newer = $this->credit($orig, '1044', '-40.00', '-10.00');
+        $this->steps(['scan']);
+        // the older credit note's publish failed and waits out its backoff while the newer one publishes
+        $this->sql("UPDATE shopify_jobs SET next_run_at = next_run_at + interval '1 hour' WHERE type = 'credit.publish' AND ordre_id = $1", [$older]);
+        $first = $this->steps(['pass']);
+        $this->assertSame([['credit.publish', 'done']], $first['results'][0], json_encode($first));
+        $link = $first['orders'][$gid]['metafields']['saldi.kreditnota_url'];
+
+        $this->sql("UPDATE shopify_jobs SET next_run_at = next_run_at - interval '1 hour' WHERE type = 'credit.publish' AND ordre_id = $1", [$older]);
+        $retry = $this->steps(['pass']);
+        $this->assertSame([['credit.publish', 'done']], $retry['results'][0], json_encode($retry));
+        $this->assertSame($link, $retry['orders'][$gid]['metafields']['saldi.kreditnota_url'], 'the link stays the newest credit note\'s');
+        parse_str((string)parse_url($link, PHP_URL_QUERY), $query);
+        $this->assertSame([['ordre_id' => (string)$newer]], $this->sql('SELECT ordre_id FROM dokument_links WHERE token_hash = $1', [hash('sha256', $query['t'])]));
+        $this->assertTrue($this->link($gid)['credits_v1'][(string)$older]['published'], 'the older credit note is published all the same');
+    }
+
+    public function testCreditNotesWaitingForTheirPublishJobDoNotKeepANewerOneOutOfTheScan(): void
+    {
+        $gid = $this->steps(['order'])['results'][0];
+        $orig = $this->webOrder($gid);
+        // one scan's worth (SHOPIFY_CREDIT_SCAN_LIMIT) of credit notes whose jobs are still waiting
+        $this->sql("INSERT INTO ordrer (ordrenr, fakturanr, art, status, firmanavn, sum, moms, valuta, kred_ord_id)
+            SELECT 4712, (2000 + n)::text, 'DK', 4, 'SD834', -100, -25, 'DKK', $1 FROM generate_series(1, 200) n", [$orig]);
+        $this->assertSame(200, $this->steps(['scan'])['results'][0]['queued']);
+        $newest = $this->credit($orig, '3000', '-100.00', '-25.00');
+
+        $run = $this->steps(['scan']);
+        $this->assertSame(1, $run['results'][0]['queued'], json_encode($run['results']));
+        $this->assertSame('1', $this->sql("SELECT count(*) AS n FROM shopify_jobs WHERE type = 'credit.publish' AND ordre_id = $1", [$newest])[0]['n']);
+    }
+
+    public function testARefundScanOutOfTimeYieldsAndGoesOnAfterTheLastOrderItMatched(): void
+    {
+        $gids = ['gid://shopify/Order/9101', 'gid://shopify/Order/9102'];
+        foreach ($gids as $i => $gid) {
+            $orig = $this->webOrder($gid);
+            $this->credit($orig, '105' . $i, '-100.00', '-25.00');
+            $this->refund($gid, $orig, "gid://shopify/Refund/910$i", '125.000');
+        }
+
+        $first = $this->steps(['scan', 0])['results'][0];
+        $this->assertSame(['outcome' => 'yield', 'checkpoint' => ['after' => $gids[0]], 'queued' => 2, 'matched' => 1], $first);
+        $rest = $this->steps(['scan', 50, $gids[0]])['results'][0];
+        $this->assertSame(['outcome' => 'done', 'queued' => 0, 'matched' => 1], $rest);
+        $this->assertSame([['refund_gid' => 'gid://shopify/Refund/9100', 'state' => 'matched'], ['refund_gid' => 'gid://shopify/Refund/9101', 'state' => 'matched']],
+            $this->sql('SELECT refund_gid, state FROM shopify_refunds ORDER BY refund_gid'));
     }
 }

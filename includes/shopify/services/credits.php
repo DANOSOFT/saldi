@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/credits.php --- ver 5.1.1 --- 2026.12.04
+// --- includes/shopify/services/credits.php --- ver 5.1.1 --- 2026.12.09
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,10 +32,12 @@
 //
 // 20261125 CL/SS SD-834: created (WP14-2).
 // 20261204 CL/SS SD-834 review: the scan queues credit.publish without bringing a waiting job forward, so a failing credit note keeps its retry backoff.
+// 20261209 CL/SS SD-834 review: the link is always the newest credit note's, so an older note's retry can't put its own back; the scan skips credit notes whose job is waiting, and the refund matching yields with a cursor when time runs out.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
 require_once __DIR__ . '/../queue.php';
+require_once __DIR__ . '/../worker.php';
 
 /** shopify_order_links.flags namespace of the web order: one entry per published credit note. */
 const SHOPIFY_CREDIT_NAMESPACE = 'credits_v1';
@@ -144,8 +146,9 @@ function shopify_credit_note_op_key(int $creditId): string {
 /**
  * Job credit.publish (prio 25): the note line, the tag and the link of one posted credit note on its
  * web order. The note carries a marker, so a replay appends nothing; the tag is sent once (tagsAdd
- * would put back a tag HML removed); metafieldsSet is safe to repeat. Each step is checkpointed on
- * the link, so a retry carries on where the last attempt stopped.
+ * would put back a tag HML removed); metafieldsSet is safe to repeat and always sets the link of the
+ * order's newest credit note, so an older note's late retry doesn't replace it. Each step is
+ * checkpointed on the link, so a retry carries on where the last attempt stopped.
  */
 function shopify_publish_credit(array $job, float $deadline, callable $heartbeat, array $rt = array()): array {
 	shopify_credits_require();
@@ -179,7 +182,7 @@ function shopify_publish_credit(array $job, float $deadline, callable $heartbeat
 		$checkpoint['tag'] = true;
 		$save();
 	}
-	$url = dokument_link($creditId, 'credit');
+	$url = dokument_link(shopify_credit_newest($creditId), 'credit');
 	$metafields = array(array('ownerId' => shopify_gid((string)$credit['order_gid'], 'Order'), 'namespace' => SHOPIFY_METAFIELD_NAMESPACE,
 		'key' => SHOPIFY_CREDIT_METAFIELD_KEY, 'type' => 'url', 'value' => $url));
 	$set = shopify_set_metafields(shopify_writeback_shop($shopId), $metafields, $rt);
@@ -191,9 +194,18 @@ function shopify_publish_credit(array $job, float $deadline, callable $heartbeat
 	return array('outcome' => 'done');
 }
 
+/** The newest posted credit note of the web order that credit note $creditId credits. */
+function shopify_credit_newest(int $creditId): int {
+	$rows = shopify_db_rows("SELECT max(n.id) AS id FROM ordrer c
+		JOIN ordrer n ON n.kred_ord_id = c.kred_ord_id AND n.art = 'DK' AND n.status >= 3 AND btrim(coalesce(n.fakturanr, '')) <> ''
+		WHERE c.id = $1", array($creditId));
+	return (int)($rows[0]['id'] ?? 0) ?: $creditId;
+}
+
 /**
  * Job credit.scan (every five minutes per shop with orders): queues the shop's posted credit notes
- * that are not published, then matches the shop's refunds that are not matched yet.
+ * that are not published and have no job waiting, then matches the shop's refunds that are not
+ * matched yet, order by order. Out of time, it yields with the last order done as its cursor.
  */
 function shopify_credit_scan(array $job, float $deadline, callable $heartbeat, array $rt = array()): array {
 	shopify_credits_require();
@@ -202,13 +214,17 @@ function shopify_credit_scan(array $job, float $deadline, callable $heartbeat, a
 		JOIN shopify_order_links l ON l.ordre_id = c.kred_ord_id AND l.direction = 'web' AND l.order_gid IS NOT NULL AND l.shop_id = $1
 		WHERE c.art = 'DK' AND c.status >= 3 AND btrim(coalesce(c.fakturanr, '')) <> ''
 		AND NOT coalesce((l.flags->'" . SHOPIFY_CREDIT_NAMESPACE . "'->(c.id::text)->>'published')::boolean, false)
+		AND NOT EXISTS (SELECT 1 FROM shopify_jobs j WHERE j.ordre_id = c.id AND j.type = 'credit.publish' AND j.state IN ('queued', 'running'))
 		ORDER BY c.id LIMIT $2", array($shopId, SHOPIFY_CREDIT_SCAN_LIMIT)), 'id');
 	$queued = shopify_credit_posted(array_map('intval', $ids));
-	$orders = array_column(shopify_db_rows('SELECT DISTINCT order_gid FROM shopify_refunds WHERE shop_id = $1 AND state IN ($2, $3) ORDER BY 1',
-		array($shopId, 'received', SHOPIFY_REFUND_UNMATCHED)), 'order_gid');
+	$orders = array_column(shopify_db_rows('SELECT DISTINCT order_gid FROM shopify_refunds WHERE shop_id = $1 AND state IN ($2, $3) AND order_gid > $4 ORDER BY 1',
+		array($shopId, 'received', SHOPIFY_REFUND_UNMATCHED, (string)($job['checkpoint']['after'] ?? ''))), 'order_gid');
 	$matched = 0;
-	foreach ($orders as $gid) {
+	foreach ($orders as $i => $gid) {
 		$matched += count(shopify_reconcile_refunds($shopId, (string)$gid)['matched']);
+		if ($i < count($orders) - 1 && (!$heartbeat() || $deadline - microtime(true) < SHOPIFY_WORKER_MIN_SLICE)) {
+			return array('outcome' => 'yield', 'checkpoint' => array('after' => (string)$gid), 'queued' => $queued, 'matched' => $matched);
+		}
 	}
 	return array('outcome' => 'done', 'queued' => $queued, 'matched' => $matched);
 }
