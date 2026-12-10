@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 // 20261113 CL/MMR SST-898 The visual form editor names the own mobile field "Egen mobilnr." (Morten 2026-11-13: «Bare "Mobilnr."»), like the classic form card (text 50).
 //                 fe_var_map() and fe_var_label() are lifted from systemdata/formeditor.php (the page itself needs a login and a database) and evaluated in their own
 //                 namespace; the field list, the chips and the JavaScript VAR_MAP all read fe_var_map(), which the source tests below pin.
+// 20261210 CL/MMR SST-898 Merge of master: the own company's group in the field list has its own short names since 20261114; its mobile field is "Mobilnr." too.
 final class FormeditorMobileLabelTest extends TestCase
 {
     private const EDITOR = __DIR__ . '/../../../systemdata/formeditor.php';
@@ -51,6 +52,14 @@ final class FormeditorMobileLabelTest extends TestCase
         self::assertStringContainsString('foreach (fe_var_map() as $tok => $pair) {', $code, 'the field list');
         self::assertStringContainsString('var VAR_MAP  = <?php echo json_encode(fe_var_map()); ?> || {};', $code, 'the chips in the browser');
         self::assertStringNotContainsString("'Egen mobil'", $code);
+    }
+
+    public function testTheOwnCompanyGroupCallsItMobilnr(): void
+    {
+        // the field list's own company group (letterhead order, without the Egen prefix) has its own names, not fe_var_map()'s
+        $code = self::code();
+        self::assertMatchesRegularExpression("/'egen_mobile'\\s*=>\\s*\\\$T\\('Mobilnr\\.','Mobile'\\),/", $code);
+        self::assertStringNotContainsString("\$T('Mobil','Mobile')", $code);
     }
 
     public function testAnEnglishCaptionTranslatesMobilnr(): void
