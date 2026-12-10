@@ -30,6 +30,7 @@
 //                 The pool_files table is looked for in the regnskab's own schema (DATABASE() on MySQL/MariaDB, where 'public' never matched and the move added no pool row).
 // 20261210 CL/MMR SST-1097 Codex round 8: BEGIN and COMMIT go through db_modify(), so a refused COMMIT stops before the file moves; the added row is read back before the move.
 // 20261210 CL/MMR SST-1097 Codex round 9: the pool row is read back whenever the table exists, also when the INSERT reported no row, and the move stops without it.
+// 20261210 CL/MMR SST-1097 Codex round 10: without a pool_files table (or when that lookup fails) the move stops before the file moves.
 
 
 
@@ -176,6 +177,14 @@ if ($moveDoc) {
 			echo '</script>';
 			exit;
 		}
+	} else {
+		// SST-1097: without a pool_files table (or when the lookup failed) the pool could neither register nor list the
+		// file, so the move stops here with the file and the journal row untouched.
+		echo '<script type="text/javascript">';
+		echo "alert('Kunne ikke flytte filen til pulje.');";
+		echo "window.history.back();";
+		echo '</script>';
+		exit;
 	}
 
 	// Move the actual file to pulje
