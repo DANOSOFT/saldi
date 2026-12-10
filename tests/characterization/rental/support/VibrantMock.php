@@ -10,6 +10,7 @@
 //
 // History:
 // 20261208 CL/LH Created for the merge of master into #1199: the approvals of BookingOrderVatTest and RemoteBookingRejectTest pay through it.
+// 20261210 CL/MMR SST-913: bindPayment() also stores the amount the link charges (rentalperiod.payment_amount, the order's sum + moms in øre), as vibrantPaymentLink.php does; a booking is invoiced only for exactly that amount.
 
 final class VibrantMock
 {
@@ -86,15 +87,20 @@ PHP);
     }
 
     /**
-     * Binds a payment to a hold, as the booking page's vibrantPaymentLink.php does before it polls, and gives the
-     * account a Vibrant key when it has none.
+     * Binds a payment to a hold, as the booking page's vibrantPaymentLink.php does before it polls, with the amount the
+     * link charges (the order's sum + moms in øre, booking_payment_amount()), and gives the account a Vibrant key when it
+     * has none.
      */
     public static function bindPayment(string $db, int $booking): void
     {
         $conn = CharacterizationEnv::connect($db);
         try {
             CharacterizationEnv::rows($conn, "INSERT INTO rentalpayment (id, apikey) VALUES (1, 'chartest') ON CONFLICT (id) DO NOTHING");
-            CharacterizationEnv::rows($conn, 'UPDATE rentalperiod SET payment_id = $1, payment_url = $2 WHERE id = $3', ['pi_chartest_' . $booking, 'https://pay.example/pi_chartest_' . $booking, $booking]);
+            CharacterizationEnv::rows(
+                $conn,
+                'UPDATE rentalperiod SET payment_id = $1, payment_url = $2, payment_amount = (SELECT CAST(ROUND((ordrer.sum + ordrer.moms) * 100) AS integer) FROM ordrer WHERE ordrer.id = rentalperiod.order_id) WHERE id = $3',
+                ['pi_chartest_' . $booking, 'https://pay.example/pi_chartest_' . $booking, $booking]
+            );
         } finally {
             pg_close($conn);
         }

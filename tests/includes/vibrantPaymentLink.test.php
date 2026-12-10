@@ -16,6 +16,11 @@ use PHPUnit\Framework\TestCase;
  * 20261202 CL/MMR Codex round 31: keyed reads in the mock and the test go through ifset() (real std_func.php).
  * 20261202 CL/MMR Codex round 32: no @ suppression; the mock's readiness is checked with curl and a failed start fails with its output.
  * 20261202 CL/MMR Codex round 34: the column limits: a 100-byte id and a 500-byte link are bound, one byte more gives no link.
+ * 20261204 CL/MMR SST-913 Codex round 35: vibrant_payment_state() answers the status string, or null for anything else, without output.
+ * 20261204 CL/MMR SST-913 Codex round 45: both payment-link pages read the posted fields only through ifset() or ??.
+ * 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): a direct read followed by ?? is allowed, as the test says; the booking id must pass the whole-number check.
+ * 20261210 CL/MMR SST-913 Codex round 50: both link pages run over HTTP on a recording fixture: an id that is not one reads no booking and asks no provider; "5" and 5 read booking 5.
+ * 20261210 CL/MMR SST-913 Codex round 51: the refusal gives the id as posted, null when there is none.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -58,6 +63,9 @@ $answers = [
     'id-101' => [200, json_encode(['paymentIntentId' => str_repeat('i', 101), 'vibrantUrl' => 'https://pay.example/ok'])],
     'url-500' => [200, json_encode(['paymentIntentId' => 'pi_url', 'vibrantUrl' => 'https://pay.example/' . str_repeat('u', 480)])],
     'url-501' => [200, json_encode(['paymentIntentId' => 'pi_url', 'vibrantUrl' => 'https://pay.example/' . str_repeat('u', 481)])],
+    // payment intent states for vibrant_payment_state()
+    'state-succeeded' => [200, '{"id":"pi_1","status":"succeeded"}'],
+    'state-number' => [200, '{"id":"pi_1","status":42}'],
 ];
 [$code, $body] = ifset($answers, $key, [404, '{}']);
 http_response_code($code);
@@ -193,5 +201,134 @@ PHP);
         $this->assertSame('', ob_get_clean());
         $this->assertNull($link);
         $this->assertStringContainsString('vibrant_create_payment_link: the Vibrant request failed', (string)file_get_contents($this->dir . '/php.log'));
+    }
+
+    /** @return array<string, array{string, string|null}> */
+    public static function paymentStates(): array
+    {
+        return [
+            'a status' => ['state-succeeded', 'succeeded'],
+            'a status that is not a string' => ['state-number', null],
+            'no status (an unknown payment)' => ['no-id', null],
+            'a list' => ['list', null],
+            'not JSON' => ['not-json', null],
+            'a 4xx answer' => ['unauthorized', null],
+        ];
+    }
+
+    #[DataProvider('paymentStates')]
+    public function testThePaymentStateIsVibrantsStatusStringOrNull(string $key, ?string $expected): void
+    {
+        // SST-913 Codex round 35: the answer is decoded as an array and its status read through ifset()
+        ob_start();
+        $state = vibrant_payment_state($key, 'pi_1');
+        $this->assertSame('', ob_get_clean(), 'nothing printed');
+        $this->assertSame($expected, $state);
+        $this->assertSame([['GET', '/pos/v1/payment_intents/pi_1', $key]], $this->requests(), 'one request, no retry');
+    }
+
+    public function testThePaymentLinkPagesReadThePostedFieldsSafely(): void
+    {
+        // SST-913 Codex round 45: a request without "id" got a PHP warning in front of the JSON answer from a direct
+        // $customerData["id"] read; every posted field must be read through ifset() (or ??), so the answer stays JSON only
+        foreach (['mysale', 'remoteBooking'] as $page) {
+            $source = (string)file_get_contents(__DIR__ . "/../../$page/vibrantPaymentLink.php");
+            $this->assertStringContainsString('json_decode(file_get_contents("php://input"), true)', $source, $page);
+            // a direct read is allowed only with ?? right after it
+            $this->assertSame(0, preg_match('/\$customerData\s*\[[^\]]*\](?!\s*\?\?)/', $source), "$page reads a posted field directly");
+            // a list or a float would cast to another booking's id: only a whole number or digits pass
+            $this->assertStringContainsString('(is_int($requestedId) || (is_string($requestedId) && ctype_digit($requestedId))) ? (int)$requestedId : 0', $source, $page);
+        }
+    }
+
+    /** @return array<string, array{mixed, bool}> the posted id and whether booking 5 is read */
+    public static function postedIds(): array
+    {
+        return [
+            'a list' => [[5], false],
+            'a float' => [5.0, false],
+            'digits with letters' => ['5abc', false],
+            'zero' => [0, false],
+            'no id' => [null, false],
+            'digits as text' => ['5', true],
+            'a whole number' => [5, true],
+        ];
+    }
+
+    #[DataProvider('postedIds')]
+    public function testOnlyABookingIdIsLookedUp($id, bool $readsBooking5): void
+    {
+        // Codex round 50: an id that is not one must be answered before any booking is read. Each page runs under php -S in a
+        // copy of its tree whose includes/connect.php records every query (booking_query_quiet() and db_select() doubles).
+        $root = $this->dir . '/site';
+        foreach (['mysale', 'remoteBooking'] as $page) {
+            exec('rm -rf ' . escapeshellarg($root));
+            mkdir($root . '/includes', 0700, true);
+            mkdir($root . '/' . $page, 0700);
+            copy(__DIR__ . "/../../$page/vibrantPaymentLink.php", "$root/$page/vibrantPaymentLink.php");
+            foreach (['std_func.php', 'publicTenantDb.php', 'vibrantPayment.php'] as $file) {
+                symlink(realpath(__DIR__ . '/../../includes/' . $file), "$root/includes/$file");
+            }
+            file_put_contents("$root/includes/ordrefunc.php", "<?php\n");
+            file_put_contents("$root/includes/connect.php", <<<'PHP'
+<?php
+$sqhost = $squser = $sqpass = '';
+$db_type = 'postgresql';
+function db_connect(...$args) { return true; }
+function booking_query_quiet($sql) {
+    file_put_contents(__DIR__ . '/../queries.log', $sql . "\n", FILE_APPEND);
+    return $sql === 'SELECT * FROM rentalperiod WHERE id = 5'
+        ? ['order_id' => 1, 'payment_id' => 'pi_bound5', 'payment_url' => 'https://pay.example/bound5']
+        : true;
+}
+function db_select($sql, ...$args) {
+    file_put_contents(__DIR__ . '/../queries.log', $sql . "\n", FILE_APPEND);
+    return stripos($sql, 'information_schema') !== false ? ['n' => 3] : false;
+}
+function db_fetch_array($result) { return is_array($result) ? $result : false; }
+PHP);
+            $socket = stream_socket_server('tcp://127.0.0.1:0');
+            $port = (int)substr(strrchr(stream_socket_get_name($socket, false), ':'), 1);
+            fclose($socket);
+            $site = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root], [0 => ['pipe', 'r'], 1 => ['file', "$root/site.out", 'w'], 2 => ['file', "$root/site.out", 'a']], $pipes);
+            $body = false;
+            try {
+                for ($i = 0; $i < 50 && $body === false; $i++) {
+                    $request = curl_init("http://127.0.0.1:$port/$page/vibrantPaymentLink.php");
+                    curl_setopt($request, CURLOPT_RETURNTRANSFER, 1);
+                    curl_setopt($request, CURLOPT_POST, 1);
+                    $posted = ['db' => 'fixture_1'];
+                    if ($id !== null) {
+                        $posted['id'] = $id;
+                    }
+                    curl_setopt($request, CURLOPT_POSTFIELDS, json_encode($posted, JSON_PRESERVE_ZERO_FRACTION));
+                    curl_setopt($request, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                    $body = curl_exec($request);
+                    curl_close($request);
+                    if ($body === false) {
+                        usleep(100000);
+                    }
+                }
+            } finally {
+                proc_terminate($site);
+                proc_close($site);
+            }
+            $this->assertIsString($body, "$page answered: " . (string)@file_get_contents("$root/site.out"));
+            $answer = json_decode($body, true);
+            $this->assertIsArray($answer, "$page answers one JSON document: $body");
+            $queries = file_exists("$root/queries.log") ? file("$root/queries.log", FILE_IGNORE_NEW_LINES) : [];
+            $bookingReads = array_values(array_filter($queries, static fn ($q) => strpos($q, 'FROM rentalperiod WHERE id') !== false));
+            if ($readsBooking5) {
+                $this->assertSame(['SELECT * FROM rentalperiod WHERE id = 5'], $bookingReads, $page);
+                $this->assertSame(['url' => 'https://pay.example/bound5', 'id' => 'pi_bound5'], $answer, $page);
+            } else {
+                $this->assertSame([], $bookingReads, "$page reads no booking for an id that is not one");
+                $this->assertSame('No order id found', ifset($answer, 'error'), $page);
+                $this->assertTrue(array_key_exists('id', $answer), "$page answers with the id");
+                // as posted, after the page's json_encode() (which writes the float 5.0 as 5, as it always did)
+                $this->assertSame(json_decode(json_encode($id), true), $answer['id'], "$page gives the id as posted, null when there is none");
+            }
+            $this->assertSame([], $this->requests(), "$page asks the provider nothing");
+        }
     }
 }

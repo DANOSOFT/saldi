@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
  * 20261104 CL/MMR CodeRabbit (PR #969): deleting the booking and its order is one transaction; transaktion() is recorded too.
  * 20261111 CL/MMR Codex round 19 (PR #969): a list or object as status or id gives no PHP warning.
  * 20261118 CL/MMR Codex round 22 (PR #969): loads the real std_func.php, as update_booking_payment() now uses ifset().
+ * 20261203 CL/MMR SST-913: rental_payment_ready() counts three columns (payment_amount).
  */
 #[RunTestsInSeparateProcesses]
 final class updateBookingPayment extends TestCase
@@ -50,7 +51,7 @@ final class updateBookingPayment extends TestCase
             function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
             function db_fetch_array($q) {
                 if (strpos($q, "DELETE FROM rentalperiod") === 0) return ["order_id" => $GLOBALS["__booking"]["order_id"]];
-                if (strpos($q, "information_schema.columns") !== false) return ["n" => 2];
+                if (strpos($q, "information_schema.columns") !== false) return ["n" => 3];
                 if (strpos($q, "SELECT order_id, expiry_time, payment_id FROM rentalperiod") === 0) return $GLOBALS["__booking"];
                 if (strpos($q, "SELECT apikey FROM rentalpayment") === 0) return ["apikey" => "testkey"];
                 if (strpos($q, "UPDATE rentalperiod SET expiry_time = NULL") === 0) return $GLOBALS["__claimed"];
