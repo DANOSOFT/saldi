@@ -14,6 +14,8 @@
 //   includes/permissions.php);
 // - the ordinary use still works: the upload form, an upload and a save of a voucher's description and category.
 // - an auditor (revisor) session, for which includes/online.php sets no $ansat_id, uploads without a PHP diagnostic.
+// - SST-1134 in the handlers: a file type not on the list stores nothing (also not the allowed files of the same post);
+//   two uploads at the same time each keep their own file, named after their own row's id.
 //
 // Same as master, not part of SST-1076 (SST-941): the plain "Nyt bilag" view of sager/bilag_ansatmappe.php calls
 // upload(), the function that draws the upload form, with too few arguments, so that page stops with an
@@ -36,6 +38,8 @@
 //                 Page diagnostics go to that log too, and any not in KNOWN_PAGE_DIAGNOSTICS (master's own code) fails the test.
 //                 Review: the known upload() error is accepted only on the employee page without files; uploader without employee.
 // 20261211 CL/MMR SST-1076 Review: an auditor (revisor) session uploads on all three pages without a PHP diagnostic.
+// 20261211 CL/MMR SST-1076 Merged with SST-1134: a type not on the list stores nothing; two uploads at once keep their own files.
+//                 Uploads with real files run through php -S (the runner), so the files are really stored.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
@@ -527,6 +531,74 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		}
 		$this->assertSame('chartest', ifset(self::one("SELECT hvem FROM $table WHERE beskrivelse = 'Som revisor' ORDER BY id DESC LIMIT 1"), 'hvem'),
 			'the auditor\'s login name is stored as the uploader');
+	}
+
+	#[DataProvider('pages')]
+	public function test_a_file_type_not_on_the_list_stores_nothing(string $page, string $idField, string $root, string $table): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$fields = ['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'fase' => '0'];
+		$pdf = tempnam(sys_get_temp_dir(), 'sst1076');
+		$php = tempnam(sys_get_temp_dir(), 'sst1076');
+		$this->assertNotFalse($pdf);
+		$this->assertNotFalse($php);
+		file_put_contents($pdf, "%PDF-1.4 a\n");
+		file_put_contents($php, "<?php echo 'x';\n");
+		try {
+			$alone = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'Forbudt type'], [['name' => 'skript.php', 'tmp_name' => $php]]);
+			$mixed = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'Blandet post'],
+				[['name' => 'a.pdf', 'tmp_name' => $pdf], ['name' => 'side.PHTML', 'tmp_name' => $php]]);
+		} finally {
+			self::removeFile($pdf);
+			self::removeFile($php);
+		}
+		$this->assertStringContainsString('Filtypen er ikke tilladt: skript.php', ifset($alone, 'html'), 'the form names the refused file');
+		$this->assertStringContainsString('Filtypen er ikke tilladt: side.PHTML', ifset($mixed, 'html'));
+		$this->assertNull(self::one("SELECT id FROM $table WHERE beskrivelse IN ('Forbudt type', 'Blandet post')"), 'no row, also not for the allowed file of the same post');
+		$this->assertSame([], self::tree("$root/" . CharacterizationEnv::testDb()), 'and no file or folder is stored');
+	}
+
+	#[DataProvider('pages')]
+	public function test_two_uploads_at_the_same_time_each_keep_their_own_file(string $page, string $idField, string $root, string $table): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$tmp = [];
+		$runs = [];
+		try {
+			// Two posts started together, as two users saving in the same second: each must store its own file.
+			foreach (['Samtidig A', 'Samtidig B'] as $n => $beskrivelse) {
+				$tmp[$n] = tempnam(sys_get_temp_dir(), 'sst1076');
+				$this->assertNotFalse($tmp[$n]);
+				file_put_contents($tmp[$n], "%PDF-1.4 $beskrivelse\n");
+				$runs[$n] = proc_open([PHP_BINARY, __DIR__ . '/../support/run_sager_bilag_page.php', $page, http_build_query([$idField => $id]),
+					http_build_query(['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'beskrivelse' => $beskrivelse, 'fase' => '0']),
+					CharacterizationEnv::sessionId(), json_encode([['name' => 'kvittering.pdf', 'tmp_name' => $tmp[$n]]])],
+					[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', self::$childLog, 'a']], $pipes[$n]);
+				$this->assertIsResource($runs[$n]);
+				fclose($pipes[$n][0]);
+			}
+			foreach ($runs as $n => $run) {
+				$out = json_decode(trim((string)stream_get_contents($pipes[$n][1])), true);
+				fclose($pipes[$n][1]);
+				$this->assertSame(0, proc_close($run), 'the upload run ends cleanly');
+				$this->assertIsArray($out);
+				$this->assertSame([], self::unexpectedPageDiagnostics(if_array($out, 'warnings')), 'no PHP diagnostic');
+			}
+		} finally {
+			foreach ($tmp as $path) {
+				self::removeFile($path);
+			}
+		}
+		$rows = self::rows("SELECT id, beskrivelse FROM $table WHERE beskrivelse IN ('Samtidig A', 'Samtidig B') ORDER BY beskrivelse");
+		$this->assertCount(2, $rows, 'one row per upload');
+		$folder = CharacterizationEnv::repoRoot() . '/' . self::uploadParent($page, $root) . "/$id";
+		foreach ($rows as $row) {
+			$file = "$folder/" . ifset($row, 'id') . '.pdf';
+			$this->assertFileExists($file, 'each row has its own file, named after its own id');
+			$this->assertSame('%PDF-1.4 ' . ifset($row, 'beskrivelse') . "\n", file_get_contents($file), 'with its own content');
+		}
 	}
 
 	public function test_a_category_with_an_apostrophe_is_saved(): void

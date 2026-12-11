@@ -41,6 +41,13 @@
 //                 Array defaults use if_array().
 //                 The uploader's name is escaped once also for a user without an employee ($brugernavn_raw).
 // 20261211 CL/MMR SST-1076 Review: $ansat_id is read once as $ansatId; an auditor (revisor) session has none (includes/online.php).
+// 20261211 CL/MMR SST-1134 The upload accepts only the file types in sagerIncludes/bilagUpload.php (others are refused with a message, nothing stored).
+//                 The file is named after the id its own insert returns (db_insert_id()), not max(id) for the same second; a row whose file could not be stored is deleted.
+//                 The insert casts the id and escapes the category and the uploader's name (sagerBilagUploader()).
+//                 The id comes from sagerBilagIndsaet(); when the insert fails (id 0) no file is stored and no row is deleted.
+//                 The upload error redraws the form with the description too (upload() takes nine arguments; eight stopped the page).
+// 20261211 CL/MMR SST-1076 Merged with SST-1134: the upload handler takes the file type list, the insert's own id and
+//                 the uploader's name from sagerIncludes/bilagUpload.php; a refused type stores nothing and shows the message.
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -60,6 +67,7 @@ ob_start();
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/bilagRequest.php');
+include_once(__DIR__ . '/sagerIncludes/bilagUpload.php');
 include_once(__DIR__ . '/sagerIncludes/sagerTxt.php');
 
 // Request values, read once here as numbers or texts (sagerIncludes/bilagRequest.php); the code below gets them as
@@ -103,8 +111,8 @@ if ($gemBilag && $gemTekster && $bilag_id > 0 && $kilde_id > 0) {
 $ansatId = isset($ansat_id) ? (int) $ansat_id : 0;
 
 // Who uploads: the employee's name, else the user name unescaped (online.php sets $ansat_navn to the already escaped
-// $brugernavn for a user without an employee); the upload handler escapes it once.
-$uploaderNavn = ($ansatId > 0) ? (string) $ansat_navn : (string) $brugernavn_raw;
+// $brugernavn for a user without an employee; sagerBilagUploader()); the upload handler escapes it once.
+$uploaderNavn = sagerBilagUploader($ansatId, isset($ansat_navn) ? $ansat_navn : '', $brugernavn_raw);
 
 // Her gemmes de valgte filer (upload): before anything is drawn, then back to the case (Post/Redirect/Get). A missing
 // file or description, or a file that could not be stored, comes back as a message on the form below.
@@ -198,6 +206,7 @@ function retBilagGem($bilagId, $beskrivelse, $fase, $kategori, array $skemaer) {
 /**
  * Stores the files posted with the upload form "Vedhæft bilag" on a case: one bilag row per file (a number in front
  * of the name when there are several) and the file under bilag/<db>/<case>/<id>.<type>. Every text is escaped for SQL.
+ * Only the file types of sagerBilagTilladteFiltyper() are taken; <id> is the id the row's own insert returns.
  *
  * @param int $kildeId The case's id.
  * @param array<string, mixed> $uploadFiler The files PHP received for uploadedfile[] (name, tmp_name, ... as lists).
@@ -209,8 +218,8 @@ function retBilagGem($bilagId, $beskrivelse, $fase, $kategori, array $skemaer) {
  * @param string $db The regnskab's database name (names the folder).
  * @param string $charset The page's charset.
  * @param int $sprogId The user's language.
- * @return string '' when every file is stored, else the message for the form (no file, no description, or a file
- *                that could not be stored).
+ * @return string '' when every file is stored, else the message for the form (no file, no description, a file type
+ *                that is not allowed (nothing stored), or a file that could not be stored).
  */
 function bilagGemUpload($kildeId, array $uploadFiler, $beskrivelse, $kategori, $fase, $bilagFase, $hvem, $db, $charset, $sprogId) {
 	$navne = if_array($uploadFiler, 'name');
@@ -222,36 +231,34 @@ function bilagGemUpload($kildeId, array $uploadFiler, $beskrivelse, $kategori, $
 	if (!$harFil && $beskrivelse) return findtekst('3146|Vælg én eller flere filer der skal uploades', $sprogId);
 	if (!$beskrivelse && $harFil) return findtekst('3147|Beskrivelse er ikke udfyldt', $sprogId);
 	if (!$harFil && !$beskrivelse) return findtekst('3148|Der mangler både beskrivelse og filer', $sprogId) . "!";
+	// Only the file types on the list in sagerIncludes/bilagUpload.php: a post with any other type stores nothing.
+	$postedeNavne = array();
+	for ($x = 0; $x < count($navne); $x++) $postedeNavne[] = bilagRequestText($navne, $x);
+	$afviste = sagerBilagAfvisteFiler($postedeNavne);
+	if ($afviste) return sagerBilagAfvistBesked($afviste, $charset, $sprogId);
 	$kildeId = (int) $kildeId;
 	$fase = (int) $fase;
 	$besked = '';
 	$count = count($navne);
 	for ($x = 0; $x < $count; $x++) {
 		$filnavn = htmlentities(basename(bilagRequestText($navne, $x)), ENT_COMPAT, $charset);
-		$i = strlen($filnavn);
-		$t = "";
-		$filtype = "";
-		while ($i > 0 && $t != '.') {
-			$filtype = $t . $filtype;
-			$t = substr($filnavn, $i, 1);
-			$i--;
-		}
+		$filtype = sagerBilagFiltype($filnavn); // only a type on the list, in lower case
+		if ($filtype === '') continue; // an empty file field
 		// Hvis der er flere end 1 fil får filerne et nr foran navnet
 		$nyfilnavn = ($count > 1) ? ($x + 1) . "_" . $filnavn : $filnavn;
 		$datotid = date('U');
 		$qtxt = "insert into bilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,kategori,fase,hvem,bilag_fase) values ";
 		$qtxt.= "('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string((string) $beskrivelse)."',";
 		$qtxt.= "'$datotid','sager','$kildeId','".db_escape_string((string) $kategori)."','$fase','".db_escape_string((string) $hvem)."','".db_escape_string((string) $bilagFase)."')";
-		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-		$r = db_fetch_array(db_select("select max(id) as id from bilag where assign_to = 'sager' and datotid='$datotid'",__FILE__ . " linje " . __LINE__));
-		$ny_id = (int) ifset($r, 'id', 0); // lægger 1 til ved hver gang den kører
+		$ny_id = sagerBilagIndsaet($qtxt, __FILE__ . " linje " . __LINE__); // the row's own id names the file, 0 when the insert failed
 		if (!file_exists("../bilag/".$db."/".$kildeId)) {
 			if (!file_exists("../bilag")) mkdir("../bilag",0777);
 			if (!file_exists("../bilag/".$db)) mkdir("../bilag/".$db,0777);
 			if (!file_exists("../bilag/".$db."/".$kildeId)) mkdir("../bilag/".$db."/".$kildeId);
 		}
 		$tmp = "../bilag/".$db."/".$kildeId."/".$ny_id.".".$filtype;
-		if (!move_uploaded_file(bilagRequestText($tmpNavne, $x), $tmp)) {
+		if ($ny_id <= 0 || !move_uploaded_file(bilagRequestText($tmpNavne, $x), $tmp)) { // nothing is stored without its own row
+			if ($ny_id > 0) db_modify("delete from bilag where id = '$ny_id'", __FILE__ . " linje " . __LINE__); // no row without its file
 			$besked = findtekst('3152|Der er sket en fejl under upload, prøv venligst igen', $sprogId);
 		}
 	}
