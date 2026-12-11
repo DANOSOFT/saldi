@@ -87,6 +87,7 @@
 //                 MySQL/MariaDB run the finishing transaction at REPEATABLE READ (for that transaction only), so the locking read also keeps out new rows when the session is READ COMMITTED.
 // 20261211 CL/MMR SD-815 Codex round 57: inside a caller's PostgreSQL transaction that is not READ COMMITTED nothing is done at all (ensurePoolFilesReadCommitted()), not only the flag.
 //                 Its snapshot may predate a trigger, reference or constraint another session committed, so the duplicate collapse could miss its guard. A later login does it.
+// 20261211 CL/MMR SD-815 Codex round 58: ensurePoolFilesReadCommitted() reads the level through ensurePoolFilesSelect() (no suppressed warning) and ifset(); a failed read is logged and nothing is done.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -201,18 +202,18 @@ if (!function_exists('ensurePoolFilesInTransaction')) {
 if (!function_exists('ensurePoolFilesReadCommitted')) {
 	/**
 	 * Whether the caller's PostgreSQL transaction is READ COMMITTED, so each statement reads with a fresh snapshot.
-	 * False also when the level cannot be read (then nothing is done, which is safe).
+	 * False also when the level cannot be read (logged; then nothing is done, which is safe).
 	 *
 	 * @return bool
 	 */
 	function ensurePoolFilesReadCommitted(): bool {
-		$connection = $GLOBALS['connection'] ?? null;
-		if (!($connection instanceof \PgSql\Connection)) {
+		try {
+			$row = db_fetch_array(ensurePoolFilesSelect("SELECT current_setting('transaction_isolation') AS level", __LINE__));
+		} catch (EnsurePoolFilesSchemaUnknown $e) {
+			error_log('ensurePoolFilesSchema: nothing done, the transaction isolation level could not be read: ' . $e->getMessage());
 			return false;
 		}
-		$result = @pg_query($connection, "SELECT current_setting('transaction_isolation') AS level");
-		$row = $result === false ? false : pg_fetch_assoc($result);
-		return is_array($row) && strtolower((string)($row['level'] ?? '')) === 'read committed';
+		return strtolower((string)ifset($row, 'level', '')) === 'read committed';
 	}
 }
 

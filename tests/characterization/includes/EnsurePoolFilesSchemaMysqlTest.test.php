@@ -29,6 +29,7 @@
 // 20261118 CL/MMR SD-815 tearDown() calls no mysqli function where the extension is missing (the CI container), and every test is on the tools/ci/check-skips.php allowlist.
 // 20261211 CL/MMR SD-815 Codex round 55: a save between the backfill's last check and its flag waits for the lock (hook ensurePoolFilesBeforeFlag in the db_modify double).
 // 20261211 CL/MMR SD-815 Codex round 56: at READ COMMITTED a row inserted into an empty pool_files between the last check and the flag waits for the lock too, and the session keeps its isolation level.
+// 20261211 CL/MMR SD-815 Codex round 58: setUp loads includes/std_func.php; the flag hook reads its global through ifset().
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -75,7 +76,7 @@ final class EnsurePoolFilesSchemaMysqlTest extends TestCase
                 return $result === false || $result === true ? false : (mysqli_fetch_assoc($result) ?? false);
             }
             function db_modify($sql, $location = '') {
-                $beforeFlag = $GLOBALS['ensurePoolFilesBeforeFlag'] ?? null;
+                $beforeFlag = ifset($GLOBALS, 'ensurePoolFilesBeforeFlag');
                 if ($beforeFlag !== null && str_starts_with($sql, 'INSERT INTO') && str_contains($sql, 'pool_files_norm_amount_backfilled')) {
                     unset($GLOBALS['ensurePoolFilesBeforeFlag']); // what another session tries right before the flag is written
                     $beforeFlag();
@@ -134,6 +135,7 @@ final class EnsurePoolFilesSchemaMysqlTest extends TestCase
                 return 'pool_files_uidx_probe_rival';
             }
         }
+        require_once __DIR__ . '/../../../includes/std_func.php'; // ifset(), as betweenUpdates.php has it
         require_once __DIR__ . '/../../../includes/opdat_func/ensurePoolFilesSchema.php';
         $this->sql('CREATE TABLE settings (id INT AUTO_INCREMENT NOT NULL, var_name text, var_grp text, var_value text, var_description text, user_id integer, group_id integer, pos_id integer, PRIMARY KEY (id))');
         // includes/opretfunc.php's pool_files for a new regnskab before SD-815, MySQL flavour.

@@ -35,6 +35,7 @@
 // 20261211 CL/MMR SD-815 Codex round 55: an amount saved just before the backfill's flag lock is found and left to the next run, and a save between the last check and the flag waits for the lock (hook ensurePoolFilesBeforeFlag).
 // 20261211 CL/MMR SD-815 Codex round 56: inside a caller's REPEATABLE READ transaction whose snapshot predates a save, no flag is written; a later login fills the row and writes it.
 // 20261211 CL/MMR SD-815 Codex round 57: inside a caller's REPEATABLE READ snapshot nothing is done, so a DELETE trigger committed since cannot be missed; a fresh run finds it and deletes nothing.
+// 20261211 CL/MMR SD-815 Codex round 58: setUp loads includes/std_func.php, so the helper's ifset() is the real one, and the test hooks read their globals through ifset(); an isolation level that cannot be read (hook ensurePoolFilesFailRead) is logged and nothing is done.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -75,6 +76,11 @@ final class EnsurePoolFilesSchemaTest extends TestCase
                 // As includes/db_query.php on PostgreSQL: ' like ' becomes ' ilike ', and an error is logged and returns false.
                 $sql = str_replace(' like ', ' ilike ', $sql);
                 $connection = $GLOBALS['ensurePoolFilesConnection'];
+                $failRead = ifset($GLOBALS, 'ensurePoolFilesFailRead');
+                if ($failRead !== null && str_contains($sql, $failRead)) {
+                    $GLOBALS['ensurePoolFilesErrors'][] = 'forced read failure'; // as db_select() answers a failed read: false
+                    return false;
+                }
                 $inTransaction = pg_transaction_status($connection) === PGSQL_TRANSACTION_INTRANS && empty($GLOBALS['ensurePoolFilesRaw']);
                 if ($inTransaction) {
                     pg_query($connection, 'SAVEPOINT db_select');
@@ -104,13 +110,13 @@ final class EnsurePoolFilesSchemaTest extends TestCase
                     }
                     return '0' . chr(9) . 'query accepted';
                 }
-                $beforeLock = $GLOBALS['ensurePoolFilesBeforeLock'] ?? null;
+                $beforeLock = ifset($GLOBALS, 'ensurePoolFilesBeforeLock');
                 if ($beforeLock !== null && str_starts_with($sql, 'LOCK TABLE pool_files')) {
                     // What another session committed just before the repair's table lock (the test's own change).
                     unset($GLOBALS['ensurePoolFilesBeforeLock']);
                     $beforeLock();
                 }
-                $beforeFlag = $GLOBALS['ensurePoolFilesBeforeFlag'] ?? null;
+                $beforeFlag = ifset($GLOBALS, 'ensurePoolFilesBeforeFlag');
                 if ($beforeFlag !== null && str_starts_with($sql, 'INSERT INTO') && str_contains($sql, 'pool_files_norm_amount_backfilled')) {
                     unset($GLOBALS['ensurePoolFilesBeforeFlag']);
                     $beforeFlag();
@@ -147,6 +153,7 @@ final class EnsurePoolFilesSchemaTest extends TestCase
                 return pg_escape_string($GLOBALS['ensurePoolFilesConnection'], (string) $value);
             }
         }
+        require_once __DIR__ . '/../../../includes/std_func.php'; // ifset(), as betweenUpdates.php has it
         require_once __DIR__ . '/../../../includes/opdat_func/ensurePoolFilesSchema.php';
         $this->sql('BEGIN');
         $schema = 'pool_schema_' . bin2hex(random_bytes(8));
@@ -173,7 +180,7 @@ final class EnsurePoolFilesSchemaTest extends TestCase
             }
             pg_close($this->connection);
         }
-        unset($GLOBALS['ensurePoolFilesWhileBlocked'], $GLOBALS['ensurePoolFilesBlockedRows'], $GLOBALS['ensurePoolFilesBeforeLock'], $GLOBALS['ensurePoolFilesBeforeFlag']);
+        unset($GLOBALS['ensurePoolFilesWhileBlocked'], $GLOBALS['ensurePoolFilesBlockedRows'], $GLOBALS['ensurePoolFilesBeforeLock'], $GLOBALS['ensurePoolFilesBeforeFlag'], $GLOBALS['ensurePoolFilesFailRead']);
         if ($this->log !== '' && is_file($this->log)) {
             unlink($this->log);
         }
@@ -558,6 +565,19 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertStringContainsString('trigger pool_delete_audit', (string) file_get_contents($this->log));
         self::assertSame(['1', '2'], pg_fetch_all_columns($this->sql('SELECT id FROM pool_files ORDER BY id')));
         self::assertSame('0', pg_fetch_result($this->sql('SELECT count(*) FROM pool_delete_audit'), 0, 0));
+    }
+
+    public function testAnUnreadableIsolationLevelInACallersTransactionIsLoggedAndNothingIsDone(): void
+    {
+        $this->sql(self::OLD_OPRET_POOL_FILES); // inside the test's own (caller's) transaction
+        $GLOBALS['ensurePoolFilesFailRead'] = "current_setting('transaction_isolation')";
+
+        self::assertSame([], ensurePoolFilesSchema('postgresql'));
+
+        self::assertStringContainsString('the transaction isolation level could not be read', (string) file_get_contents($this->log));
+        self::assertNotContains('norm_amount', $this->columns(), 'nothing was changed');
+        unset($GLOBALS['ensurePoolFilesFailRead']);
+        self::assertContains('norm_amount', ensurePoolFilesSchema('postgresql'), 'a run that can read it does the work');
     }
 
     public function testACallersRepeatableReadSnapshotLeavesTheFlagToALaterRun(): void
