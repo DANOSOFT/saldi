@@ -31,6 +31,7 @@
 // 20261207 CL/MMR SST-1097 The new-regnskab test sets $db_type = 'postgresql', which opretfunc.php now reads before it makes the unique filename key (PostgreSQL only).
 // 20261210 CL/MMR SST-1097 Codex round 5: an index named idx_pool_files_norm_amount on amount does not count (a real one is made as idx_pool_files_norm_amount_2, the other kept), and a norm_amount index under another name counts.
 // 20261211 CL/MMR SD-815 Codex round 53: on a table without duplicate filenames the repair issues no DELETE, so a statement-level DELETE trigger does not run; the key, the row and the flag are as before.
+// 20261211 CL/MMR SD-815 Codex round 54: a deferrable filename constraint replaced just before the repair's table lock by an unrelated CHECK of the same name is kept, and one added in that moment is dropped so the repair finishes (hook ensurePoolFilesBeforeLock).
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -100,6 +101,12 @@ final class EnsurePoolFilesSchemaTest extends TestCase
                     }
                     return '0' . chr(9) . 'query accepted';
                 }
+                $beforeLock = $GLOBALS['ensurePoolFilesBeforeLock'] ?? null;
+                if ($beforeLock !== null && str_starts_with($sql, 'LOCK TABLE pool_files')) {
+                    // What another session committed just before the repair's table lock (the test's own change).
+                    unset($GLOBALS['ensurePoolFilesBeforeLock']);
+                    $beforeLock();
+                }
                 $GLOBALS['ensurePoolFilesWrites'][] = $sql;
                 $inTransaction = pg_transaction_status($connection) === PGSQL_TRANSACTION_INTRANS && empty($GLOBALS['ensurePoolFilesRaw']);
                 if ($inTransaction) {
@@ -158,7 +165,7 @@ final class EnsurePoolFilesSchemaTest extends TestCase
             }
             pg_close($this->connection);
         }
-        unset($GLOBALS['ensurePoolFilesWhileBlocked'], $GLOBALS['ensurePoolFilesBlockedRows']);
+        unset($GLOBALS['ensurePoolFilesWhileBlocked'], $GLOBALS['ensurePoolFilesBlockedRows'], $GLOBALS['ensurePoolFilesBeforeLock']);
         if ($this->log !== '' && is_file($this->log)) {
             unlink($this->log);
         }
@@ -352,6 +359,43 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         $this->poolInsert('semantic-invoice.xml', '125,00', str_repeat('e', 64));
         self::assertSame('1', pg_fetch_result($this->sql("SELECT count(*) FROM pool_files WHERE filename = 'semantic-invoice.xml'"), 0, 0));
         self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);
+    }
+
+    public function testAConstraintReplacedBeforeTheLockByAnUnrelatedOneIsKept(): void
+    {
+        $this->sql(self::OLD_OPRET_POOL_FILES);
+        $this->sql('ALTER TABLE pool_files ADD CONSTRAINT filename_policy UNIQUE (filename) DEFERRABLE INITIALLY IMMEDIATE');
+        $GLOBALS['ensurePoolFilesBeforeLock'] = function (): void {
+            $this->sql('ALTER TABLE pool_files DROP CONSTRAINT filename_policy');
+            $this->sql("ALTER TABLE pool_files ADD CONSTRAINT filename_policy CHECK (amount IS NULL OR amount <> 'bad')");
+        };
+
+        self::assertContains('unique_filename', ensurePoolFilesSchema('postgresql'));
+
+        self::assertArrayNotHasKey('ensurePoolFilesBeforeLock', $GLOBALS, 'the change ran just before the lock');
+        self::assertSame(['c'], pg_fetch_all_columns($this->sql("SELECT c.contype FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace WHERE t.relname = 'pool_files' AND n.nspname = current_schema() AND c.conname = 'filename_policy'")),
+            'the CHECK that took the name is kept');
+        self::assertFalse(@pg_query($this->connection, "SAVEPOINT bad_amount; INSERT INTO pool_files (filename, amount) VALUES ('bad.pdf', 'bad')"), 'and still refuses');
+        $this->sql('ROLLBACK TO SAVEPOINT bad_amount');
+        $this->poolInsert('semantic-invoice.xml', '125,00', str_repeat('f', 64));
+        $this->poolInsert('semantic-invoice.xml', '125,00', str_repeat('f', 64));
+        self::assertSame('1', pg_fetch_result($this->sql("SELECT count(*) FROM pool_files WHERE filename = 'semantic-invoice.xml'"), 0, 0));
+        self::assertSame([], ensurePoolFilesSchema('postgresql'));
+    }
+
+    public function testADeferrableConstraintAddedBeforeTheLockIsDroppedAndTheRepairFinishes(): void
+    {
+        $this->sql(self::OLD_OPRET_POOL_FILES);
+        $GLOBALS['ensurePoolFilesBeforeLock'] = function (): void {
+            $this->sql('ALTER TABLE pool_files ADD CONSTRAINT pool_files_late_key UNIQUE (filename) DEFERRABLE INITIALLY IMMEDIATE');
+        };
+
+        self::assertContains('unique_filename', ensurePoolFilesSchema('postgresql'));
+
+        self::assertArrayNotHasKey('ensurePoolFilesBeforeLock', $GLOBALS, 'the change ran just before the lock');
+        self::assertSame([], $this->deferrableConstraints());
+        self::assertSame([], ensurePoolFilesSchema('postgresql'), 'the next login finds the schema complete');
     }
 
     public function testAFailedUpdateLeavesTheBackfillOpenUntilALaterRunFillsTheRow(): void

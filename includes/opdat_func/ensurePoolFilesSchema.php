@@ -79,6 +79,8 @@
 //                 When none exists it is created under a free name (ensurePoolFilesNormAmountIndexName()), so an index named idx_pool_files_norm_amount on another column is kept and no longer stands in for it.
 // 20261211 CL/MMR SD-815 Codex round 53 (CodeRabbit on PR #1290): the duplicate collapse's DELETE runs only when there are duplicate filenames (ensurePoolFilesGuardInboundReferences() returns whether there are).
 //                 PostgreSQL fires a statement-level DELETE trigger even for a DELETE that removes no row, so an audit trigger recorded a deletion at login that never happened.
+// 20261211 CL/MMR SD-815 Codex round 54 (CodeRabbit on PR #1290): the deferrable filename constraints the PostgreSQL repair drops are read under its table lock, not before it.
+//                 A constraint another session replaced in between by an unrelated one of the same name (a CHECK, say) is no longer dropped, and one added in between is dropped too, so the repair still finishes.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -565,13 +567,15 @@ if (!function_exists('ensurePoolFilesUniqueRepairPostgres')) {
 	 * (a savepoint when the caller is in one), which is kept only when ensurePoolFilesSchemaState() reads the index
 	 * back. A failed statement (db_modify() only logs it for an update file) aborts the transaction, so the read-back
 	 * fails too and everything is rolled back: no row is deleted and nothing is reported.
+	 * The deferrable filename constraints to drop are read under the table lock (no ALTER TABLE of another session can
+	 * run while it is held), not taken from a read before it: another session may have replaced one by an unrelated
+	 * constraint of the same name, or added one, in between.
 	 *
-	 * @param string       $db_type
-	 * @param list<string> $deferrable ensurePoolFilesSchemaState()['deferrableFilename'].
+	 * @param string $db_type
 	 * @return void
 	 * @throws EnsurePoolFilesSchemaUnknown When the repair was rolled back.
 	 */
-	function ensurePoolFilesUniqueRepairPostgres(string $db_type, array $deferrable): void {
+	function ensurePoolFilesUniqueRepairPostgres(string $db_type): void {
 		$nested = ensurePoolFilesInTransaction();
 		db_modify($nested ? 'SAVEPOINT pool_files_unique' : 'BEGIN', __FILE__ . " linje " . __LINE__);
 		$ok = false;
@@ -580,7 +584,11 @@ if (!function_exists('ensurePoolFilesUniqueRepairPostgres')) {
 			db_modify("LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE", __FILE__ . " linje " . __LINE__);
 			ensurePoolFilesGuardPostgresRelation();
 			$duplicates = ensurePoolFilesGuardInboundReferences($db_type);
-			foreach ($deferrable as $constraint) {
+			$locked = ensurePoolFilesSchemaState($db_type);
+			if ($locked === null) {
+				throw new EnsurePoolFilesSchemaUnknown('pool_files constraints could not be read under the table lock');
+			}
+			foreach ($locked['deferrableFilename'] as $constraint) {
 				db_modify('ALTER TABLE pool_files DROP CONSTRAINT "' . str_replace('"', '""', $constraint) . '"', __FILE__ . " linje " . __LINE__);
 			}
 			// Only when there are duplicates: a statement-level DELETE trigger fires even for a DELETE that removes no row.
@@ -1198,7 +1206,7 @@ if (!function_exists('ensurePoolFilesSchemaRun')) {
 					if ($state['otherFilenameExpressions']) {
 						error_log('ensurePoolFilesSchema: kept unique expression indexes on filename for review (they may refuse names the full index allows): ' . implode(', ', $state['otherFilenameExpressions']));
 					}
-					ensurePoolFilesUniqueRepairPostgres($db_type, $state['deferrableFilename']);
+					ensurePoolFilesUniqueRepairPostgres($db_type);
 				}
 				$done[] = 'unique_filename';
 			}
