@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/statusIn.php --- ver 5.1.1 --- 2026.12.04
+// --- includes/shopify/services/statusIn.php --- ver 5.1.1 --- 2026.12.11
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -50,6 +50,10 @@
 // 20261123 CL/LH SD-804 follow-up: a pickup store order's Delivery Date is the cashier's wish and is not stored as the EasyRoutes date.
 // 20261204 CL/LH SD-744: the EasyRoutes date is the route's date in Tildelt dato (DTAILS 25/11); Delivery Date stays the wished date.
 // 20261204 CL/LH SD-732: the EasyRoutes and DTAILS attribute names and values are in partners.php.
+// 20261124 CL/LH HML: an imported order whose card authorization is voided or expired asks for the credit note once (order.authorization).
+//                Only while that is the newest status, and not for a cancelled order, whose cancellation asks for it.
+// 20261208 CL/LH HML review: an order the import refused (link in state refused) is recorded as cancelled, as one with no link is.
+// 20261211 CL/LH HML review: a cancellation after a lost authorization (order.authorization, open or resolved) asks for no second credit note.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
@@ -61,6 +65,13 @@ require_once __DIR__ . '/../partners.php';
 /** How long an event waits for its Saldi order, from when it was received, and how often it looks. */
 const SHOPIFY_STATUS_DEFER_HOURS = 48;
 const SHOPIFY_STATUS_DEFER_SECONDS = 300;
+
+/**
+ * ORDERS_UPDATED financial statuses (REST, lower case) of an order whose authorization will never
+ * be captured. Saldi invoiced it as paid on the card when Shopify authorized it (HML captures at
+ * fulfilment), so a person makes the credit note; nothing is posted here.
+ */
+const SHOPIFY_STATUS_LOST_AUTHORIZATION = array('voided', 'expired');
 
 /** The event's order has no Saldi order yet: the job yields and tries again (not a failed attempt). */
 final class ShopifyOrderLinkPending extends RuntimeException
@@ -378,7 +389,10 @@ function shopify_handle_fulfillment(array $event): void {
  * Applies an ORDERS_UPDATED event: the order's financial and fulfillment status and the delivery
  * date EasyRoutes wrote on it, with its updated_at, in the link's flags (namespace status) and the
  * date also in easyroutes_levdato, unless the stored status is newer. The fulfillments themselves
- * come with their own events.
+ * come with their own events. When the newest stored financial status is one of
+ * SHOPIFY_STATUS_LOST_AUTHORIZATION, it opens 'lav kreditnota' (order.authorization) once per
+ * order: a later update, a replay or a row the person has resolved does not open it again. An
+ * update of a cancelled order (cancelled_at in its body) leaves that to the cancellation.
  *
  * @param array{shop_id: int, event_row_id: int, topic: string} $event
  * @throws ShopifyOrderLinkPending while the order has no Saldi order
@@ -407,6 +421,11 @@ function shopify_handle_order_updated(array $event): void {
 			array((int)$link['id'], shopify_link_json(array('status' => $status)), $status['easyroutes_levdato']));
 		return $status;
 	});
+	$financial = strtolower((string)($stored['financial_status'] ?? ''));
+	// the newest status, so a void that arrives after the order was paid again lists nothing; a cancellation asks for its credit note itself
+	if (in_array($financial, SHOPIFY_STATUS_LOST_AUTHORIZATION, true) && shopify_status_text($loaded['body']['cancelled_at'] ?? null) === null) {
+		shopify_status_lost_authorization($event, $link, $financial, $loaded['body']);
+	}
 	// a listed status no newer than the stored one is replaced by it
 	shopify_status_unlist($event, 'order.status:' . $loaded['order_gid'], function (int $listed) use ($stored): bool {
 		$rows = shopify_db_rows('SELECT payload_b64 FROM shopify_events WHERE id = $1', array($listed));
@@ -415,6 +434,35 @@ function shopify_handle_order_updated(array $event): void {
 			return false;
 		}
 		return !shopify_status_order_newer(shopify_status_of($body), $stored);
+	});
+}
+
+/**
+ * Lists an imported order whose card authorization was voided or expired, once per order (open or
+ * resolved): Saldi invoiced it as paid on the card, and that money will not come.
+ */
+function shopify_status_lost_authorization(array $event, array $link, string $financial, array $body): void {
+	$shopId = (int)$event['shop_id'];
+	$gid = (string)$link['order_gid'];
+	shopify_db_transaction(function () use ($event, $link, $financial, $body, $shopId, $gid) {
+		$key = shopify_error_key($shopId, 'order.authorization', $gid);
+		shopify_db_rows('SELECT pg_advisory_xact_lock(hashtext($1))', array("shopify_error:$key"));
+		if (shopify_db_rows('SELECT 1 FROM shopify_errors WHERE error_key = $1', array($key)) !== array()) {
+			return;
+		}
+		// cancelled meanwhile (the cancellation asks for the credit note itself), whatever this older body says
+		$now = shopify_db_rows('SELECT cancelled_at FROM shopify_order_links WHERE id = $1 FOR UPDATE', array((int)$link['id']))[0] ?? null;
+		if ($now === null || $now['cancelled_at'] !== null
+			|| shopify_db_rows('SELECT 1 FROM shopify_errors WHERE error_key = $1', array(shopify_error_key($shopId, 'status.credit_note', $gid))) !== array()) {
+			return;
+		}
+		$name = shopify_status_text($body['name'] ?? null) ?? (string)($link['order_name'] ?? $gid);
+		$ordrenr = shopify_db_rows('SELECT ordrenr FROM ordrer WHERE id = $1', array((int)$link['ordre_id']))[0]['ordrenr'] ?? $link['ordre_id'];
+		$invoiced = shopify_status_invoiced($link) ? 'was invoiced' : 'is being invoiced (its import resumes)';
+		shopify_error_open($shopId, 'order.authorization', $gid, "Shopify order $name: the card payment is $financial and will not be captured."
+			. " Saldi order $ordrenr $invoiced as paid on the card when it was authorized: lav kreditnota (make a credit note for it in Saldi)"
+			. ' and collect the payment another way, or cancel the order', 'error',
+			array('event_row_id' => (int)$event['event_row_id'], 'order_gid' => $gid, 'ordre_id' => (int)$link['ordre_id']));
 	});
 }
 
@@ -486,7 +534,8 @@ function shopify_status_invoiced(array $link): bool {
  * the order; listed as info, or as a warning to look for the order when the legacy intake may
  * have imported it (shopify_status_legacy_may_have()). An imported order is waited for until it
  * has its Saldi order (as shopify_require_order_link() waits). Then cancelled_at is set, and an
- * invoiced order opens 'lav kreditnota' (status.credit_note) on the error list. An order not
+ * invoiced order opens 'lav kreditnota' (status.credit_note) on the error list, unless a lost
+ * authorization already asked for it (order.authorization, open or resolved). An order not
  * invoiced yet opens a warning at once not to ship or invoice it (status.cancelled), and the
  * cancellation waits up to 48 hours for an invoice, which turns the warning into 'lav kreditnota'.
  * With the orders flow off it is not applied and is listed as a warning (ref <order gid>:flow_off),
@@ -508,11 +557,11 @@ function shopify_handle_order_cancelled(array $event): void {
 	}
 	$at = shopify_event_time(shopify_status_text($loaded['body']['cancelled_at'] ?? null)) ?? new DateTimeImmutable('now');
 	$correlation = array('event_row_id' => (int)$event['event_row_id'], 'order_gid' => $gid);
-	if (shopify_order_link($shopId, $gid) === null) {
+	if (in_array(shopify_order_link($shopId, $gid)['state'] ?? null, array(null, 'refused'), true)) {
 		$slot = shopify_status_legacy_may_have($shopId, shopify_event_time(shopify_status_text($loaded['body']['created_at'] ?? null)));
 		shopify_db_transaction(function () use ($shopId, $gid, $name, $at, $correlation, $slot) {
 			$reserved = shopify_reserve_order_link($shopId, $gid, 'web', array('order_name' => $name, 'state' => 'cancelled'));
-			if ($reserved['created']) { // else the import reserved it first, and it is waited for below
+			if ($reserved['created'] || $reserved['state'] === 'refused') { // else the import reserved it first, and it is waited for below
 				shopify_advance_order_link($reserved['id'], 'cancelled', array('cancelled_at' => $at));
 				$message = "Shopify order $name was cancelled before the Shopify import created it; it is recorded as cancelled and is not imported";
 				if ($slot !== null) {
@@ -546,7 +595,10 @@ function shopify_handle_order_cancelled(array $event): void {
 			}
 			return false;
 		}
-		if (shopify_db_rows('SELECT 1 FROM shopify_errors WHERE error_key = $1', array(shopify_error_key($shopId, 'status.credit_note', $gid))) === array()) {
+		// a lost authorization (order.authorization, open or resolved) already asked for this invoice's credit note; it checks
+		// cancelled_at under the same link lock, so one of the two asks
+		if (shopify_db_rows('SELECT 1 FROM shopify_errors WHERE error_key IN ($1, $2)', array(shopify_error_key($shopId, 'status.credit_note', $gid),
+				shopify_error_key($shopId, 'order.authorization', $gid))) === array()) {
 			shopify_error_open($shopId, 'status.credit_note', $gid, "Shopify order $name was cancelled on $when"
 				. "; Saldi order $ordrenr is invoiced: lav kreditnota (make a credit note for it in Saldi)", 'error', $correlation);
 		}

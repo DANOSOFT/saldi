@@ -21,6 +21,9 @@
 // 20261118 CL/SS SD-804: the EasyRoutes date is read from the Delivery Date note attribute.
 // 20261204 CL/LH SD-866: the panel shows a web order's payment method, transaction id and customer note (K21).
 // 20261204 CL/LH SD-744: the EasyRoutes date is read from Tildelt dato; Delivery Date is the wished date and is not stored as it.
+// 20261124 CL/LH HML: an order imported on its authorization: the capture posts nothing, a void or an expiry asks for the credit note once.
+// 20261208 CL/LH HML review: a cancellation of an order the import refused records it as cancelled, as for an order without a link.
+// 20261211 CL/LH HML review: a cancellation after a lost authorization, open or resolved, asks for no second credit note.
 
 use PHPUnit\Framework\TestCase;
 
@@ -304,6 +307,99 @@ final class StatusInSyncTest extends TestCase
         $this->assertSame($ordreId, (int)$this->sql('SELECT ordre_id FROM shopify_order_links')[0]['ordre_id']);
     }
 
+    public function testACaptureOfAnOrderImportedOnItsAuthorizationPostsNothingAndQueuesNoImport(): void
+    {
+        $this->importOrder();
+        $before = $this->counts();
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => 'authorized', 'updated_at' => '2026-11-02T09:13:00+01:00']));
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => 'paid']));
+        $this->pass();
+
+        $this->assertSame([], $this->errors());
+        $this->assertSame($before, $this->counts(), 'the capture is the money the invoice was posted on: nothing more is posted');
+        $this->assertSame('paid', json_decode($this->sql("SELECT flags->'status' AS s FROM shopify_order_links")[0]['s'], true)['financial_status']);
+        $this->assertSame([], $this->sql("SELECT dedupe_key FROM shopify_jobs WHERE type = 'order.import'"), 'an imported order is not imported again');
+    }
+
+    public function testAVoidOlderThanTheStoredStatusOrOfACancelledOrderAsksForNoAuthorizationCreditNote(): void
+    {
+        $this->importOrder();
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => 'paid']));
+        $this->pass();
+        // a void of the first authorization, delivered late, after the order was authorized again and captured
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => 'voided', 'updated_at' => '2026-11-02T09:13:00+01:00']));
+        $this->pass();
+        $this->assertSame([], $this->errors(), 'the newest status is paid');
+
+        // cancelling an authorized order voids it: the cancellation asks for the credit note, once
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => 'voided', 'cancelled_at' => '2026-11-03T09:00:00+01:00',
+            'updated_at' => '2026-11-03T09:00:01+01:00']));
+        $this->deliver('ORDERS_CANCELLED', self::body('orders_cancelled.json'));
+        $this->pass();
+        $this->assertSame(['status.credit_note'], array_column($this->errors(), 'kind'));
+        // a delayed update from before the cancellation: the stored status is voided, but the link is cancelled
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => 'voided', 'updated_at' => '2026-11-02T09:14:00+01:00']));
+        $this->pass();
+        $this->assertSame(['status.credit_note'], array_column($this->errors(), 'kind'), 'one credit note for the order');
+    }
+
+    /** @return array<string, array{string}> */
+    public static function lostAuthorizations(): array
+    {
+        return ['voided' => ['voided'], 'expired' => ['expired'], 'upper case' => ['VOIDED']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('lostAuthorizations')]
+    public function testAnAuthorizationVoidedOrExpiredAfterTheImportAsksForTheCreditNoteOnce(string $status): void
+    {
+        $ordreId = $this->importOrder();
+        $before = $this->counts();
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => $status]));
+        $this->pass();
+
+        $errors = $this->errors();
+        $this->assertSame([['order.authorization', self::ORDER_GID, 'error', '1']],
+            array_map(fn(array $e): array => [$e['kind'], $e['ref'], $e['severity'], $e['occurrences']], $errors));
+        $this->assertStringContainsString('Saldi order 80101 was invoiced as paid on the card', $errors[0]['message']);
+        $this->assertStringContainsString('lav kreditnota', $errors[0]['message']);
+        $this->assertSame(array_diff_key($before, ['mail_jobs' => 0]), array_diff_key($this->counts(), ['mail_jobs' => 0]), 'nothing is posted or re-posted; the credit note is made by a person');
+
+        $this->sql("UPDATE shopify_events SET state = 'received', processed_at = NULL");
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => $status, 'updated_at' => '2026-11-03T09:13:00+01:00']));
+        $this->pass();
+        $this->assertSame('1', $this->errors()[0]['occurrences'], 'a replay or a later update does not list it again');
+        $this->assertSame($ordreId, (int)$this->sql('SELECT ordre_id FROM shopify_order_links')[0]['ordre_id']);
+
+        $this->sql("UPDATE shopify_errors SET resolved_at = now()");
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => $status, 'updated_at' => '2026-11-04T09:13:00+01:00']));
+        $this->pass();
+        $this->assertSame([], $this->errors(), 'once the person has handled it, it stays handled');
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function authorizationRowStates(): array
+    {
+        return ['still open' => [false], 'already resolved' => [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('authorizationRowStates')]
+    public function testACancellationAfterALostAuthorizationAsksForNoSecondCreditNote(bool $resolved): void
+    {
+        $this->importOrder();
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => 'expired']));
+        $this->pass();
+        $this->assertSame(['order.authorization'], array_column($this->errors(), 'kind'));
+        if ($resolved) {
+            $this->sql('UPDATE shopify_errors SET resolved_at = now()');
+        }
+
+        $this->deliver('ORDERS_CANCELLED', self::body('orders_cancelled.json'));
+        $this->pass();
+        $this->assertSame([], $this->sql("SELECT 1 FROM shopify_errors WHERE kind = 'status.credit_note'"), 'the authorization row already asks for the credit note of this invoice');
+        $this->assertSame($resolved ? [] : ['order.authorization'], array_column($this->errors(), 'kind'));
+        $this->assertNotNull($this->sql('SELECT cancelled_at FROM shopify_order_links')[0]['cancelled_at']);
+    }
+
     public function testACancellationNotInvoicedYetIsListedAtOnceAndAsksForTheCreditNoteOnceInvoiced(): void
     {
         $ordreId = $this->importOrder(2, 'created');
@@ -339,6 +435,18 @@ final class StatusInSyncTest extends TestCase
         $run = $this->pass();
         $this->assertSame([1, 0], [$run['done'], $run['yielded']], 'a replay of the recorded cancellation is done at once');
         $this->assertSame(['1'], array_column($this->errors(), 'occurrences'));
+    }
+
+    public function testACancellationOfAnOrderTheImportRefusedRecordsItAsCancelled(): void
+    {
+        $this->sql("INSERT INTO shopify_order_links (shop_id, order_gid, order_name, direction, state) SELECT id, $1, '#1042', 'web', 'refused' FROM shopify_shops WHERE shop_key = 'hml'", [self::ORDER_GID]);
+        $this->deliver('ORDERS_CANCELLED', self::body('orders_cancelled.json'));
+        $run = $this->pass();
+
+        $this->assertSame([1, 0], [$run['done'], $run['yielded']], 'not waited for: a refused import is never resumed');
+        $this->assertSame([['cancelled', null, 't']], array_map('array_values', $this->sql('SELECT state, ordre_id, cancelled_at IS NOT NULL FROM shopify_order_links')),
+            'a deliberate replay deletes only a refused link, so the cancelled order is never imported');
+        $this->assertSame([['status.cancelled', 'info']], array_map(fn(array $e): array => [$e['kind'], $e['severity']], $this->errors()));
     }
 
     public function testARefundIsStoredForWp14AndAMatchedOneIsNeverRewritten(): void
