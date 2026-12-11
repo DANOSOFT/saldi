@@ -115,9 +115,11 @@ function partner_layer_ready() {
 //                  a saldi.dk subdomain or the host in the master setting admin/public_host. Otherwise that setting is used,
 //                  and without it saldi.dk. A self-hosted installation sets admin/public_host to its own host name.
 function partner_mail_host() {
-	static $h = null; if ($h !== null) return $h;
+	static $h = null;
+	if ($h !== null) return $h;
 	$r = db_fetch_array(db_select("select var_value from settings where var_grp = 'admin' and var_name = 'public_host'", __FILE__ . " linje " . __LINE__, true)); # the master's settings
-	$conf = strtolower(trim((string)($r ? $r['var_value'] : ''))); $ok = '/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/';
+	$conf = strtolower(trim((string)($r ? $r['var_value'] : '')));
+	$ok = '/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/';
 	if (!preg_match($ok, $conf)) $conf = '';
 	$sn = strtolower((string)($_SERVER['SERVER_NAME'] ?? ''));
 	return $h = (preg_match($ok, $sn) && ($sn === $conf || $sn === 'saldi.dk' || substr($sn, -9) === '.saldi.dk')) ? $sn : ($conf !== '' ? $conf : 'saldi.dk');

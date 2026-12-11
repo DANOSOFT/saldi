@@ -1,7 +1,7 @@
 <?php
 @session_start();
 $s_id=session_id();
-// --- admin/bogholder_vejledning.php --- ver 5.1.1 --- 2026.12.05 ---
+// --- admin/bogholder_vejledning.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261013 CL/ASR New.
@@ -16,6 +16,7 @@ $s_id=session_id();
 // 20261203 CL/ASR Review #960 (CodeRabbit): the missing-right notice names the right in the user's language.
 // 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 // 20261205 ASR CodeRabbit's review of 4b583650 on #960: the guide says when work figures are read, the invitations link needs Manage users or Create customers like the tab it opens, and a contents link clears the search first.
+// 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
@@ -26,11 +27,16 @@ include(__DIR__."/../includes/topline_settings.php");
 include(__DIR__."/../includes/partnerScope.php");
 include(__DIR__."/../includes/entitlements.php");
 include(__DIR__."/../includes/partnerPanel.php");
-include("vr_ui.php");
-include("bogholder_ui.php");
-if ($db != $sqdb) { print "<meta http-equiv=\"refresh\" content=\"0;URL=../index/logud.php\">"; exit; }
+include(__DIR__ . '/vr_ui.php');
+include(__DIR__ . '/bogholder_ui.php');
+if ($db != $sqdb) {
+	print "<meta http-equiv=\"refresh\" content=\"0;URL=../index/logud.php\">";
+	exit;
+}
 $me = bp_require_partner();
-$cw = bp_cust_word(); $cw1 = bp_cust_word(false); $grp = bp_is_group(); # 20261029 CL/ASR group texts where the bookkeeper wording does not fit
+$cw = bp_cust_word();
+$cw1 = bp_cust_word(false);
+$grp = bp_is_group(); # 20261029 CL/ASR group texts where the bookkeeper wording does not fit
 
 // [key, group, title, intro, steps[], link [text, href] | null, right | null]
 $G = array(
@@ -129,7 +135,14 @@ $rights = partner_rights_all();
 
 bp_open(array(bp_crumb_root(), bp_t('Vejledning','Guide')), bp_t('Vejledning','Guide'), ($grp ? bp_t('Sådan bruger I koncernpanelet. Hvert afsnit har et link direkte til stedet.','How to use the group panel. Each section links straight to the place.') : bp_t('Sådan bruger I bogholderpanelet. Hvert afsnit har et link direkte til stedet.','How to use the accountant panel. Each section links straight to the place.')));
 print "<div class=\"bp-guide\"><nav class=\"bp-toc\" aria-label=\"".bp_t('Indhold','Contents')."\">";
-$last = ''; foreach ($G as $g) { if ($g[1] != $last) { print "<b>".bp_h($g[1])."</b>"; $last = $g[1]; } print "<a href=\"#".$g[0]."\">".bp_h($g[2])."</a>"; }
+$last = '';
+foreach ($G as $g) {
+	if ($g[1] != $last) {
+		print "<b>".bp_h($g[1])."</b>";
+		$last = $g[1];
+	}
+	print "<a href=\"#".$g[0]."\">".bp_h($g[2])."</a>";
+}
 print "<b>".bp_t('Spørgsmål','Questions')."</b><a href=\"#faq\">".bp_t('Ofte stillede spørgsmål','Frequently asked questions')."</a></nav>";
 print "<div class=\"bp-guide-body\"><label class=\"vr-search bp-gsearch\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-3.5-3.5\"/></svg><input type=\"search\" id=\"bpGq\" placeholder=\"".bp_t('Søg i vejledningen, fx invitation eller opsig','Search the guide, e.g. invitation or cancel')."\" autocomplete=\"off\"></label>";
 foreach ($G as $g) {

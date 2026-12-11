@@ -1,5 +1,5 @@
 <?php
-// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.11.17 ---
+// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,6 +54,7 @@
 // 20261113 CL/ASR Ids, the posting limit, hints and closed rows use --text-2 instead of --text-3, so they are readable in the light theme.
 //                 The off switch and the closed-status dot use --text-3 instead of --text-4. The design-system token values are unchanged.
 // 20261117 CDX/NTR Show the Admin Panel link only to master users with admin rights.
+// 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -72,9 +73,13 @@ include("../includes/std_func.php");
 require_once __DIR__ . '/../includes/stdFunc/lastActivityDate.php';
 require_once __DIR__ . '/../includes/stdFunc/masterAdminRight.php';
 // 20261012 CL/ASR Users who belong to a bookkeeper, auditor or group (partner_users) have their own customer list in the accountant panel; everyone else keeps this page unchanged.
-include("../includes/partnerScope.php"); partner_tables_ensure();
+include(__DIR__ . '/../includes/partnerScope.php');
+partner_tables_ensure();
 include_once(__DIR__ . "/../includes/structure/partnerPanelSchema.php"); # partner_panel_ready() (20261109 CL/ASR)
-if (partner_current_user()['partner'] && partner_panel_ready()) { print "<meta http-equiv=\"refresh\" content=\"0;URL=../admin/bogholder_panel.php\">"; exit; }
+if (partner_current_user()['partner'] && partner_panel_ready()) {
+	print "<meta http-equiv=\"refresh\" content=\"0;URL=../admin/bogholder_panel.php\">";
+	exit;
+}
 include("../includes/topline_settings.php");
 
 $saldiregnskab = NULL; # Lukkes / Betalt til / Logintekst are kept out of this page (see Admin Panel)

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/aaben_regnskab.php --- ver 5.1.1 --- 2026-12-05 ---
+// --- admin/aaben_regnskab.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,8 @@
 // 20261205 ASR Only a plain numeric db_id is accepted, so the partner check, which compares the id as an integer, and the queries below see the same account (review #960).
 //              An array in ?goto[]= no longer throws a TypeError.
 // 20261205 ASR A closed account is not opened through the accountant panel (CodeRabbit on #960).
+// 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
+
 @session_start();
 $s_id=session_id();
 
@@ -73,15 +75,41 @@ if (!is_string($tmp_db_id) || !ctype_digit($tmp_db_id)) $tmp_db_id = ''; # 20261
 //                  nothing else can be opened by typing an id in the address.
 $r = db_fetch_array(db_select("select rettigheder from brugere where brugernavn = '".db_escape_string($brugernavn)."'", __FILE__ . " linje " . __LINE__));
 list($admin, , , $tmp) = array_pad(explode(",", (string)($r ? $r['rettigheder'] : ''), 4), 4, '');
-include("../includes/partnerScope.php"); partner_tables_ensure(); $vr_pu = partner_current_user(); $vr_readonly = false;
+include(__DIR__ . '/../includes/partnerScope.php');
+partner_tables_ensure();
+$vr_pu = partner_current_user();
+$vr_readonly = false;
 include_once(__DIR__ . "/../includes/structure/partnerPanelSchema.php"); # partner_panel_ready() (20261109 CL/ASR)
 $adgang_til = explode(",", $tmp);
 // 20261111 CL/ASR '*' in the list means every account (help text 334 in the user dialog, partner_ledgers()); such a user may
 //                  open any account by its numeric id, as before this check existed, but nothing that is not a plain id.
 $alle_regnskaber = in_array('*', array_map('trim', $adgang_til), true) && is_string($tmp_db_id) && ctype_digit($tmp_db_id);
-if ($vr_pu['partner'] && partner_panel_ready()) { $vr_ok = partner_can($tmp_db_id, 'open') && partner_user_can('work'); if ($vr_ok) { $vr_lk = partner_link($tmp_db_id); $vr_readonly = ($vr_lk && $vr_lk['access'] == 'readonly'); if ($vr_readonly) $vr_ok = false; } }
-else $vr_ok = ($admin || $alle_regnskaber || in_array($tmp_db_id, $adgang_til));
-if ($vr_ok && $vr_pu['partner'] && partner_panel_ready() && ($vr_lu = db_fetch_array(db_select("select lukket from regnskab where id = '".(int)$tmp_db_id."'", __FILE__ . " linje " . __LINE__))) && $vr_lu['lukket'] == 'on') $vr_ok = false; # 20261205 ASR a closed account is not opened through the panel (CodeRabbit on #960)
+if ($vr_pu['partner'] && partner_panel_ready()) {
+	$vr_ok = partner_can($tmp_db_id, 'open') && partner_user_can('work');
+	if ($vr_ok) {
+		$vr_lk = partner_link($tmp_db_id);
+		$vr_readonly = ($vr_lk && $vr_lk['access'] == 'readonly');
+		if ($vr_readonly) {
+			$vr_ok = false;
+		}
+	}
+} else {
+	$vr_ok = ($admin || $alle_regnskaber || in_array($tmp_db_id, $adgang_til));
+}
+
+// 20261205 ASR A closed account is not opened through the panel (CodeRabbit on #960).
+if (
+	$vr_ok
+	&& $vr_pu['partner']
+	&& partner_panel_ready()
+	&& ($vr_lu = db_fetch_array(db_select(
+		"select lukket from regnskab where id = '".(int)$tmp_db_id."'",
+		__FILE__ . " linje " . __LINE__
+	)))
+	&& $vr_lu['lukket'] == 'on'
+) {
+	$vr_ok = false;
+}
 if (!$vr_ok || $tmp_db_id === '') {
 	print "<center><br><br>".findtekst('1905|Hmm du har vist ikke noget at gøre her! Dit IP nummer, brugernavn og regnskab er registreret!', $sprog_id)."<br><br>";
 	print "<a href='vis_regnskaber.php'>".findtekst('2692|Tilbage til oversigt', $sprog_id)."</a></center>";

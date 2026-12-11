@@ -7,7 +7,7 @@ ob_start();
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/operator_panel.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- admin/operator_panel.php --- ver 5.1.1 --- 2026-12-11 ---
 // 20261012 CL/ASR Operator copy of admin/admin_panel.php for Saldi staff only (vr_require_operator). The original page is
 //                  unchanged for bookkeepers and everyone else; this copy carries the operator panel's changes.
 // LICENSE
@@ -52,6 +52,7 @@ ob_start();
 // 20261116 CL/ASR MySQL/MariaDB masters are supported too (review #785, SirRolin). The numeric sort columns cast through CAST(… AS SIGNED) there, the search uses like (ilike on PostgreSQL through db_select()), and boolean columns are read through db_bool().
 //                 The Brugere tab writes twofactor as true/false, which MySQL/MariaDB accepts for its tinyint column, and the ledger's database is selected after db_connect() (db_connect_database()).
 //                 The legacy licence flags are only read and written where the install has a license_features table.
+// 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
 
 @session_start();
 $s_id = session_id();
@@ -65,7 +66,7 @@ include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/topline_settings.php");
 include("../includes/partnerScope.php");
-include("../includes/partnerPanel.php"); # 20261109 CL/ASR requests from the accountant panel (bp_saldi_requests(), bp_request_settle())
+include(__DIR__ . '/../includes/partnerPanel.php'); # 20261109 CL/ASR requests from the accountant panel (bp_saldi_requests(), bp_request_settle())
 include("../includes/entitlements.php");
 include("vr_ui.php");
 include("inc_abonnement.php");
@@ -385,7 +386,8 @@ if ($filter_regnskab) {
 			$l = db_fetch_array(db_select("select rp.*, p.name from regnskab_partners rp join partners p on p.id = rp.partner_id where rp.id = '$lid' and rp.regnskab_id = '$rid' and rp.until is null", __FILE__ . " linje " . __LINE__));
 			if ($l) { db_modify("update regnskab_partners set until = now() where id = '$lid'", __FILE__ . " linje " . __LINE__); partner_log('partner.link_removed', $rid, (int)$l['partner_id'], $l['name']); $kept = partner_revoke_legacy((int)$l['partner_id'], array($rid)); $notes[] = $l['name'].' '.vr_t('har ikke længere adgang','no longer has access').partner_kept_note($kept); }
 		} elseif ($_POST['vr_action'] == 'req_settle' && bp_ready()) { # 20261109 CL/ASR a request from the accountant panel is closed here (review #960)
-			$done = (if_isset($_POST, '', 'decision') == 'done'); $e = bp_request_settle((int)if_isset($_POST, 0, 'request_id'), $rid, $done, trim((string)if_isset($_POST, '', 'note')), 'Saldi ('.$vr_me['brugernavn'].')');
+			$done = (if_isset($_POST, '', 'decision') == 'done');
+			$e = bp_request_settle((int)if_isset($_POST, 0, 'request_id'), $rid, $done, trim((string)if_isset($_POST, '', 'note')), 'Saldi ('.$vr_me['brugernavn'].')');
 			$notes[] = $e ?: ($done ? vr_t('Anmodningen er markeret som håndteret. Firmaet kan se det i sin log.','The request is marked as handled. The firm can see it in its log.') : vr_t('Anmodningen er afvist. Firmaet kan se det i sin log.','The request is rejected. The firm can see it in its log.'));
 		}
 	}
