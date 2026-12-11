@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.07
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -84,6 +84,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261207 CL/MMR SST-1097 pool_files gets the columns and the unique filename index the pool writers need, where a regnskab created at 5.1 or later lacks them (includes/opdat_func/ensurePoolFilesSchema.php); same code as SD-815 (PR #1110), run on PostgreSQL only.
+// 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1074,6 +1075,19 @@ if (isset($db) && is_string($db) && $db !== '') {
 if (!in_array($db_type, array('mysql', 'mysqli'), true)) {
 	require_once __DIR__ . '/opdat_func/ensurePoolFilesSchema.php';
 	ensurePoolFilesSchema($db_type);
+}
+
+// 20261210 CL/MMR A company the migration left without an Administrator (nobody held every old right) gets one once: the active
+// users whose role may manage users and roles (perm_ensure_an_administrator(), which also writes the permissions/admin_fallback
+// marker, under the role lock). Also repairs companies migrated before this. A failure rolls back, is logged and is tried again at the next login.
+// Last in the file, so it runs after perm_migrate_users() above.
+$qtxt = "select id from settings where var_grp = 'permissions' and var_name = 'admin_fallback'";
+if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+	try {
+		perm_ensure_an_administrator();
+	} catch (Throwable $e) {
+		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
+	}
 }
 
 ?>
