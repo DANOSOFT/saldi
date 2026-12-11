@@ -15,6 +15,7 @@
 //
 // History:
 // 20261210 CL/MMR Created.
+// 20261211 CL/MMR An unreadable bank state (the read fails) keeps the item and its read mark and gives no PHP warning.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -232,6 +233,29 @@ final class NotificationBankExpiredTest extends TestCase
         pg_close($rival);
         $marks = pg_fetch_all_columns(pg_query($this->connection, 'SELECT notification_id FROM notification_read ORDER BY notification_id'));
         self::assertSame([(string) $otherItem], $marks, 'The click marked the item the other request was removing, so its read mark outlived it');
+    }
+
+    public function testAnUnreadableBankStateKeepsTheItemAndItsReadMarkWithoutAWarning(): void
+    {
+        // The feed is on, but the connection read fails (here a column is missing), as during a half-run schema update.
+        pg_query($this->connection, 'ALTER TABLE bank_connections DROP COLUMN last_error');
+        $bankItem = $this->staleItem();
+        pg_query($this->connection, "INSERT INTO notification_read (notification_id, user_id) VALUES ($bankItem, " . self::USER . ")");
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+            return true;
+        });
+        try {
+            notif_source_bank(self::USER, 1);
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame([], $warnings, 'The failing bank read reached the bell poll as a PHP warning');
+        self::assertSame([self::USER . ' Bankintegration: forbindelsen er udløbet /finans/kladdeliste.php'], $this->items(), 'An unreadable bank state must leave the item as it is');
+        $marks = pg_fetch_all_columns(pg_query($this->connection, 'SELECT notification_id FROM notification_read'));
+        self::assertSame([(string) $bankItem], $marks, 'An unreadable bank state must leave the read mark as it is');
     }
 
     private function connectionWith(string $status, string $validUntil): void
