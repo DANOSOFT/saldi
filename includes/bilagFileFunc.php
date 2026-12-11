@@ -36,6 +36,7 @@
 //                 A name taken by a link, also a dangling one, counts as taken (bilagPoolEntryExists()).
 // 20261211 CL/MMR SST-1080 A pool request names the cash journal as its kilde, or bilagPoolRefused() turns it away (bilagPoolRequest(), bilagRequestKilde()); the pool's cash-journal key no longer covers another kilde.
 //                 bilagPoolTempCopy() also removes links in temp/<db>/pulje, dangling ones included, as rm * did.
+//                 bilagPoolTempCopy() clears every entry there, hidden names included, and copies only when the copy's own name is then free (no link, folder or file left) and the folder is not a link.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -394,6 +395,10 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 /**
  * The copy of the shown pool file in temp/<db>/pulje, which holds that one file only (as `rm *; cp` did).
  *
+ * Every file and link there goes first, hidden names and dangling links included. The copy is written only when its
+ * own name is free afterwards (nothing left there: no link, folder or file that could not be removed) and the folder
+ * itself is not a link, so it never writes through a link or outside the folder.
+ *
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
  * @param string $tempDir The temp folder, e.g. "../temp/<db>/pulje".
  * @param string $name The shown file's name.
@@ -402,10 +407,15 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
 function bilagPoolTempCopy($poolDir, $tempDir, $name) {
 	$source = bilagFileInFolder($poolDir, $name);
 	if ($source === '') return false;
+	if (is_link($tempDir)) return false;
 	if (!is_dir($tempDir) && !mkdir($tempDir)) return false;
-	foreach (glob("$tempDir/*") ?: array() as $old) {
-		// A link goes too, also a dangling one (is_file() is false for it), so the copy below never writes through it.
-		if (is_file($old) || is_link($old)) unlink($old);
+	foreach (scandir($tempDir) ?: array() as $entry) {
+		if ($entry === '.' || $entry === '..') continue;
+		$old = "$tempDir/$entry";
+		// A link goes too, also a dangling one (is_file() is false for it); folders stay, as rm * left them.
+		if (is_link($old) || is_file($old)) unlink($old);
 	}
-	return copy($source, "$tempDir/" . basename($source));
+	$target = "$tempDir/" . basename($source);
+	if (is_link($target) || file_exists($target)) return false;
+	return copy($source, $target);
 }

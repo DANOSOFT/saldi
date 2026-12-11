@@ -129,6 +129,7 @@ namespace {
 	 *                 An image is not converted onto an existing pdf or a name taken by a link (SST-1080).
 	 * 20261210 CL/MMR vis_bilag keeps a name with ", $ or ` for the copy, also from external FTP (stub ncftpRun()); __DIR__ in the loaded functions is includes/ (SST-1080).
 	 * 20261211 CL/MMR A pool request for another kilde is refused (bilagPoolRefused()) before any action; the temp copy removes a dangling link (SST-1080).
+	 *                 The temp copy also clears hidden names and is not written when its name cannot be cleared or the folder is a link (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -797,6 +798,51 @@ namespace {
 			$this->assertSame('%PDF-1.4 pool', file_get_contents("$temp/faktura_1.pdf"));
 			$this->assertFalse(is_link("$temp/old.pdf"));
 			$this->assertSame(array('faktura_1.pdf'), array_values(array_diff(scandir($temp), array('.', '..'))));
+		}
+
+		public function testTempCopyClearsHiddenNamesToo(): void
+		{
+			file_put_contents($this->pool('.skjult.pdf'), '%PDF-1.4 hidden pool');
+			$temp = $this->root . '/temp/' . self::DB . '/pulje';
+			mkdir($temp, 0777, true);
+			symlink($this->root . '/outside/written-through.pdf', "$temp/.skjult.pdf");
+			file_put_contents("$temp/.old", 'old copy');
+			$this->assertTrue(bilagPoolTempCopy($this->pool(), $temp, '.skjult.pdf'));
+			$this->assertFileDoesNotExist($this->root . '/outside/written-through.pdf');
+			$this->assertFalse(is_link("$temp/.skjult.pdf"));
+			$this->assertSame('%PDF-1.4 hidden pool', file_get_contents("$temp/.skjult.pdf"));
+			$this->assertSame(array('.skjult.pdf'), array_values(array_diff(scandir($temp), array('.', '..'))));
+		}
+
+		public function testTempCopyIsNotWrittenWhenItsNameCannotBeCleared(): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4 pool');
+			$temp = $this->root . '/temp/' . self::DB . '/pulje';
+			// A folder with the copy's name stays (as rm * left folders): no copy, the folder and its file unchanged.
+			mkdir("$temp/faktura_1.pdf", 0777, true);
+			file_put_contents("$temp/faktura_1.pdf/inside.txt", 'keep');
+			$this->assertFalse(bilagPoolTempCopy($this->pool(), $temp, 'faktura_1.pdf'));
+			$this->assertSame('keep', file_get_contents("$temp/faktura_1.pdf/inside.txt"));
+			$this->assertSame(array('inside.txt'), array_values(array_diff(scandir("$temp/faktura_1.pdf"), array('.', '..'))));
+			unlink("$temp/faktura_1.pdf/inside.txt");
+			rmdir("$temp/faktura_1.pdf");
+			// A link that cannot be removed (the folder is read-only): no copy, nothing written through it.
+			symlink($this->root . '/outside/written-through.pdf', "$temp/faktura_1.pdf");
+			chmod($temp, 0555);
+			try {
+				$this->assertFalse(@bilagPoolTempCopy($this->pool(), $temp, 'faktura_1.pdf'));
+				$this->assertTrue(is_link("$temp/faktura_1.pdf"));
+				$this->assertFileDoesNotExist($this->root . '/outside/written-through.pdf');
+			} finally {
+				chmod($temp, 0777);
+			}
+			// The temp folder itself is a link: no copy, nothing written where it points.
+			unlink("$temp/faktura_1.pdf");
+			rmdir($temp);
+			mkdir($this->root . '/outside/elsewhere');
+			symlink($this->root . '/outside/elsewhere', $temp);
+			$this->assertFalse(bilagPoolTempCopy($this->pool(), $temp, 'faktura_1.pdf'));
+			$this->assertSame(array(), array_values(array_diff(scandir($this->root . '/outside/elsewhere'), array('.', '..'))));
 		}
 
 		/** @return array<string, array{mixed, string}> */
