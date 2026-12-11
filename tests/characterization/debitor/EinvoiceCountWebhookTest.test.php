@@ -24,6 +24,7 @@ use PHPUnit\Framework\TestCase;
 //                 Teardown cleans up after a setUp() that stopped half-way.
 //                 The quoted-name case must run without a warning or a failure flag.
 // 20261210 CDX/NTR Load the database logger from an isolated installation and run the webhook from a separate working directory.
+// 20261210 CL/LH db_modify() reports a connection that could not be opened as "No database connection" through its own error handling, instead of a TypeError.
 
 #[RunTestsInSeparateProcesses]
 final class EinvoiceCountWebhookTest extends TestCase
@@ -237,7 +238,7 @@ final class EinvoiceCountWebhookTest extends TestCase
     public function testAMasterConnectionThatCannotBeOpenedDoesNotStopTheWebhook(): void
     {
         // No cached master connection, and the master server refuses the connection: db_connect() returns false
-        // and db_modify() throws an Error (pg_parameter_status() on false) before its own error handling.
+        // and db_modify() reports it through its own error handling (webservice mode: logged and returned, no exit).
         unset($GLOBALS['global_connection']);
         $GLOBALS['sqhost'] = '127.0.0.1 port=1';
         $GLOBALS['squser'] = 'nobody';
@@ -250,7 +251,7 @@ final class EinvoiceCountWebhookTest extends TestCase
             $this->assertStringNotContainsString('<script>alert(', $out, 'no alert, so no exit');
             // sqdb 'develop' prints the report that would otherwise be mailed.
             $this->assertStringContainsString('tenant_1 | UPDATE regnskab SET invoices', $out, 'the failure is reported');
-            $this->assertStringContainsString('pg_parameter_status()', $out, 'the report names the error');
+            $this->assertStringContainsString('No database connection', $out, 'the report names the error');
             $this->assertSame($mode, $GLOBALS['webservice'] ?? null, 'the mode from before the count is back');
             $this->assertSame('1', pg_fetch_result(pg_query($GLOBALS['connection'], 'SELECT count(*) FROM adresser'), 0, 0), 'the tenant connection still works');
             $this->assertNotEmpty($GLOBALS['__warnings'], 'the refused connection warned');
@@ -258,7 +259,7 @@ final class EinvoiceCountWebhookTest extends TestCase
         }
         $log = (string)file_get_contents($this->work . '/temp/tenant_1/.ht_modify.log');
         $this->assertSame(3, substr_count($log, '-- Fejl!! UPDATE regnskab SET invoices'), 'each failure is logged');
-        $this->assertSame(3, substr_count((string)file_get_contents($this->work . '/php-error.log'), 'E-invoice counter update failed for tenant_1'));
+        $this->assertSame(3, substr_count((string)file_get_contents($this->work . '/php-error.log'), 'db_modify: no database connection'));
 
         // A report already sent in this second is not repeated. Retried if the clock passes a second boundary mid-check.
         for ($try = 0; $try < 3; $try++) {

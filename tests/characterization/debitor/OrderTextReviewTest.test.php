@@ -6,6 +6,7 @@
 // 20261118 CDX/NTR Cover account binding, malformed submissions, deleted templates and leading blank lines.
 // 20261124 CL/ASR Integration: the fixture answers db_modify()'s activity-log hook (includes/dataAudit.php) with no audit, as the hook is not what these tests check.
 // 20261126 CDX/NTR Exercise bound reads through the production query wrapper on PostgreSQL and both MySQL driver names.
+// 20261210 CL/LH The fixture's query connection is a stand-in object: db_select() and db_modify() now report a missing (false or null) connection as an error.
 
 namespace OrderTextReviewFixture {
     final class Saved extends \RuntimeException {}
@@ -57,7 +58,7 @@ namespace OrderTextReviewFixture {
         return $GLOBALS['orderTextReviewAffectedRows'];
     }
     function injecttjek($sql) { return $sql; }
-    function db_query_connection($global) { return null; }
+    function db_query_connection($global) { return new \stdClass(); }   // a stand-in: the driver functions above ignore it
     function audit_log($action, $details) {}
     // db_modify() asks includes/dataAudit.php for a look at the rows before and after a write (the activity log). In this
     // namespace its include path would be the test's own folder, and the activity log is not what these tests check.
