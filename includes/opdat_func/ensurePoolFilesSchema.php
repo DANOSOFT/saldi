@@ -81,6 +81,8 @@
 //                 PostgreSQL fires a statement-level DELETE trigger even for a DELETE that removes no row, so an audit trigger recorded a deletion at login that never happened.
 // 20261211 CL/MMR SD-815 Codex round 54 (CodeRabbit on PR #1290): the deferrable filename constraints the PostgreSQL repair drops are read under its table lock, not before it.
 //                 A constraint another session replaced in between by an unrelated one of the same name (a CHECK, say) is no longer dropped, and one added in between is dropped too, so the repair still finishes.
+// 20261211 CL/MMR SD-815 Codex round 55 (CodeRabbit on PR #1290): the backfill's last check and its flag run in one transaction under a lock that keeps writes to pool_files out (ensurePoolFilesBackfillFinish()).
+//                 An amount saved between the last check and the flag left its row without norm_amount for good; now it is found under the lock and the next login fills it.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -1065,6 +1067,68 @@ if (!function_exists('ensurePoolFilesSchemaState')) {
 	}
 }
 
+if (!function_exists('ensurePoolFilesBackfillFinish')) {
+	/**
+	 * The backfill's last check and its flag, so that no amount a row got before the flag goes unfilled: in one
+	 * transaction (a savepoint inside a caller's PostgreSQL transaction) under a lock that waits for every write to
+	 * pool_files in progress and keeps new ones out until the flag is committed. PostgreSQL: LOCK TABLE pool_files IN
+	 * SHARE MODE. MySQL/MariaDB: a locking read of every row (amount is in no index, so it reads the table itself), which
+	 * holds a shared lock on each row and, at REPEATABLE READ, the gaps between them. The pending rows are then read
+	 * again; when there are any, nothing is written and the next login fills them. Returns whether the flag was written.
+	 * An amount saved after the flag is the writer's to normalize (the pool writers write norm_amount with it).
+	 *
+	 * @param string $db_type
+	 * @return bool
+	 * @throws EnsurePoolFilesSchemaUnknown When a read failed or the flag could not be written; the work is rolled back.
+	 */
+	function ensurePoolFilesBackfillFinish(string $db_type): bool {
+		$mysql = in_array($db_type, array('mysql', 'mysqli'), true);
+		$nested = !$mysql && ensurePoolFilesInTransaction();
+		if ($mysql) {
+			if (!ensurePoolFilesMysqlExec('START TRANSACTION')) {
+				throw new EnsurePoolFilesSchemaUnknown('pool_files backfill: transaction not started');
+			}
+		} else {
+			db_modify($nested ? 'SAVEPOINT pool_files_backfill' : 'BEGIN', __FILE__ . " linje " . __LINE__);
+		}
+		$ok = false;
+		try {
+			if ($mysql) {
+				if (ensurePoolFilesMysqlRows('SELECT COUNT(amount) AS n FROM pool_files LOCK IN SHARE MODE') === null) {
+					throw new EnsurePoolFilesSchemaUnknown('pool_files could not be locked for the backfill flag');
+				}
+			} else {
+				db_modify("LOCK TABLE pool_files IN SHARE MODE", __FILE__ . " linje " . __LINE__);
+			}
+			// Read under the lock: on PostgreSQL a failed LOCK aborted the transaction, so this read fails and throws.
+			if (ensurePoolFilesBackfillPending()) {
+				return false;
+			}
+			db_modify("INSERT INTO " . ensurePoolFilesSettingsTable($db_type) . " (var_name, var_grp, var_value, var_description, user_id) VALUES ('pool_files_norm_amount_backfilled', 'system', 'yes', 'One-time backfill of pool_files.norm_amount from the legacy amount text column', 0)", __FILE__ . " linje " . __LINE__);
+			// Read back: db_modify() can report a failed INSERT as accepted. On PostgreSQL a failed INSERT also aborts
+			// the transaction, so this read fails and everything is rolled back.
+			if (!db_fetch_array(ensurePoolFilesSelect(ensurePoolFilesBackfillFlagQuery($db_type), __LINE__))) {
+				throw new EnsurePoolFilesSchemaUnknown('pool_files norm_amount backfill flag not written');
+			}
+			$ok = true;
+			return true;
+		} finally {
+			if ($mysql) {
+				if (!ensurePoolFilesMysqlExec($ok ? 'COMMIT' : 'ROLLBACK') && $ok) {
+					throw new EnsurePoolFilesSchemaUnknown('pool_files norm_amount backfill flag not committed');
+				}
+			} elseif ($ok) {
+				db_modify($nested ? 'RELEASE SAVEPOINT pool_files_backfill' : 'COMMIT', __FILE__ . " linje " . __LINE__);
+			} else {
+				db_modify($nested ? 'ROLLBACK TO SAVEPOINT pool_files_backfill' : 'ROLLBACK', __FILE__ . " linje " . __LINE__);
+				if ($nested) {
+					db_modify('RELEASE SAVEPOINT pool_files_backfill', __FILE__ . " linje " . __LINE__);
+				}
+			}
+		}
+	}
+}
+
 if (!function_exists('ensurePoolFilesSchema')) {
 	/**
 	 * Adds what pool_files is missing (see ensurePoolFilesSchemaState()). Cheap when nothing is missing: one column
@@ -1233,12 +1297,10 @@ if (!function_exists('ensurePoolFilesSchemaRun')) {
 				if (ensurePoolFilesBackfillPending()) {
 					return $done;
 				}
-				// (A failed pending read throws EnsurePoolFilesSchemaUnknown, so reaching here means: really nothing left.)
-				db_modify("INSERT INTO " . ensurePoolFilesSettingsTable($db_type) . " (var_name, var_grp, var_value, var_description, user_id) VALUES ('pool_files_norm_amount_backfilled', 'system', 'yes', 'One-time backfill of pool_files.norm_amount from the legacy amount text column', 0)", __FILE__ . " linje " . __LINE__);
-				// Read back: db_modify() can report a failed INSERT as accepted. On PostgreSQL a failed INSERT also aborts
-				// the transaction, so this read fails and the caller's savepoint is rolled back (ensurePoolFilesSchema()).
-				if (!db_fetch_array(ensurePoolFilesSelect(ensurePoolFilesBackfillFlagQuery($db_type), __LINE__))) {
-					throw new EnsurePoolFilesSchemaUnknown('pool_files norm_amount backfill flag not written');
+				// The last check and the flag together, under a lock that keeps every write to pool_files out until the
+				// flag is in (ensurePoolFilesBackfillFinish()); an amount saved in between is found and left to the next run.
+				if (!ensurePoolFilesBackfillFinish($db_type)) {
+					return $done;
 				}
 				$done[] = 'norm_amount_backfill';
 			}

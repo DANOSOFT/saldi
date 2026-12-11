@@ -27,6 +27,7 @@
 // 20261118 CL/MMR SD-815 Codex round 47: an updatable settings view takes the flag (a base-table control next to it); a temporary settings holding the flag stops every run on that connection with a log line, and the run after DROP completes (both mysqli modes).
 // 20261118 CL/MMR SD-815 Codex round 48: an account with SELECT, INSERT, UPDATE but no SHOW VIEW fills pool_files and writes the flag through the settings view (control with SHOW VIEW); for such an account a temporary settings holding the flag still stops the run and stays untouched (both mysqli modes).
 // 20261118 CL/MMR SD-815 tearDown() calls no mysqli function where the extension is missing (the CI container), and every test is on the tools/ci/check-skips.php allowlist.
+// 20261211 CL/MMR SD-815 Codex round 55: a save between the backfill's last check and its flag waits for the lock (hook ensurePoolFilesBeforeFlag in the db_modify double).
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -73,6 +74,11 @@ final class EnsurePoolFilesSchemaMysqlTest extends TestCase
                 return $result === false || $result === true ? false : (mysqli_fetch_assoc($result) ?? false);
             }
             function db_modify($sql, $location = '') {
+                $beforeFlag = $GLOBALS['ensurePoolFilesBeforeFlag'] ?? null;
+                if ($beforeFlag !== null && str_starts_with($sql, 'INSERT INTO') && str_contains($sql, 'pool_files_norm_amount_backfilled')) {
+                    unset($GLOBALS['ensurePoolFilesBeforeFlag']); // what another session tries right before the flag is written
+                    $beforeFlag();
+                }
                 mysqli_query($GLOBALS['ensurePoolFilesMysql'], $sql);
                 return '0' . chr(9) . 'query accepted';
             }
@@ -218,6 +224,33 @@ final class EnsurePoolFilesSchemaMysqlTest extends TestCase
     {
         $row = mysqli_fetch_row($this->sql($sql));
         return $row === null ? null : ($row[0] === null ? null : (string) $row[0]);
+    }
+
+    public function testNoAmountIsSavedBetweenTheLastCheckAndTheFlag(): void
+    {
+        $this->sql("INSERT INTO pool_files (filename, amount) VALUES ('old.pdf', '')");
+        self::assertContains('norm_amount_backfill', ensurePoolFilesSchema('mysqli'));
+        $this->sql("DELETE FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'"); // back to «backfill not done», nothing to fill
+        $this->other = $this->connect();
+        mysqli_select_db($this->other, $this->database);
+        $other = $this->other;
+        $blocked = null;
+        $GLOBALS['ensurePoolFilesBeforeFlag'] = static function () use ($other, &$blocked): void {
+            mysqli_query($other, 'SET SESSION innodb_lock_wait_timeout = 1');
+            try {
+                mysqli_query($other, "UPDATE pool_files SET amount = '125,00' WHERE filename = 'old.pdf'");
+                $blocked = false;
+            } catch (\mysqli_sql_exception $e) {
+                $blocked = str_contains($e->getMessage(), 'Lock wait timeout');
+            }
+        };
+
+        self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('mysqli'));
+
+        self::assertTrue($blocked, 'the save waited for the lock instead of slipping in before the flag');
+        self::assertSame('1', $this->one("SELECT count(*) FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'"));
+        self::assertSame('', $this->one("SELECT amount FROM pool_files WHERE filename = 'old.pdf'"));
+        self::assertNull($this->one("SELECT norm_amount FROM pool_files WHERE filename = 'old.pdf'"));
     }
 
     public function testTheSchemaIsFixedAndATimedOutReadEndsTheRunQuietly(): void

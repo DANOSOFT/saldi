@@ -32,6 +32,7 @@
 // 20261210 CL/MMR SST-1097 Codex round 5: an index named idx_pool_files_norm_amount on amount does not count (a real one is made as idx_pool_files_norm_amount_2, the other kept), and a norm_amount index under another name counts.
 // 20261211 CL/MMR SD-815 Codex round 53: on a table without duplicate filenames the repair issues no DELETE, so a statement-level DELETE trigger does not run; the key, the row and the flag are as before.
 // 20261211 CL/MMR SD-815 Codex round 54: a deferrable filename constraint replaced just before the repair's table lock by an unrelated CHECK of the same name is kept, and one added in that moment is dropped so the repair finishes (hook ensurePoolFilesBeforeLock).
+// 20261211 CL/MMR SD-815 Codex round 55: an amount saved just before the backfill's flag lock is found and left to the next run, and a save between the last check and the flag waits for the lock (hook ensurePoolFilesBeforeFlag).
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -107,6 +108,11 @@ final class EnsurePoolFilesSchemaTest extends TestCase
                     unset($GLOBALS['ensurePoolFilesBeforeLock']);
                     $beforeLock();
                 }
+                $beforeFlag = $GLOBALS['ensurePoolFilesBeforeFlag'] ?? null;
+                if ($beforeFlag !== null && str_starts_with($sql, 'INSERT INTO') && str_contains($sql, 'pool_files_norm_amount_backfilled')) {
+                    unset($GLOBALS['ensurePoolFilesBeforeFlag']);
+                    $beforeFlag();
+                }
                 $GLOBALS['ensurePoolFilesWrites'][] = $sql;
                 $inTransaction = pg_transaction_status($connection) === PGSQL_TRANSACTION_INTRANS && empty($GLOBALS['ensurePoolFilesRaw']);
                 if ($inTransaction) {
@@ -165,7 +171,7 @@ final class EnsurePoolFilesSchemaTest extends TestCase
             }
             pg_close($this->connection);
         }
-        unset($GLOBALS['ensurePoolFilesWhileBlocked'], $GLOBALS['ensurePoolFilesBlockedRows'], $GLOBALS['ensurePoolFilesBeforeLock']);
+        unset($GLOBALS['ensurePoolFilesWhileBlocked'], $GLOBALS['ensurePoolFilesBlockedRows'], $GLOBALS['ensurePoolFilesBeforeLock'], $GLOBALS['ensurePoolFilesBeforeFlag']);
         if ($this->log !== '' && is_file($this->log)) {
             unlink($this->log);
         }
@@ -499,6 +505,47 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertSame(0, $GLOBALS['ensurePoolFilesBlockedRows'], 'the waiting update re-checked the row and wrote nothing');
         self::assertSame(['amount' => '125,00', 'norm_amount' => '125.000'], $this->oldRow(), 'the save is kept');
         self::assertSame(1, $this->backfillFlags(), 'nothing is left to fill');
+        self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);
+    }
+
+    public function testAnAmountSavedJustBeforeTheFlagLockIsLeftForTheNextRun(): void
+    {
+        $this->committedPoolWithPendingRow();
+        $this->sql("UPDATE pool_files SET amount = '' WHERE filename = 'old.pdf'"); // nothing to fill: the run goes on to the flag
+        $other = $this->other;
+        $GLOBALS['ensurePoolFilesBeforeLock'] = static function () use ($other): void {
+            pg_query($other, "UPDATE pool_files SET amount = '125,00' WHERE filename = 'old.pdf'"); // an amount-only save, committed
+        };
+
+        self::assertSame([], ensurePoolFilesSchema('postgresql'), 'the save is found under the lock: no flag');
+
+        self::assertArrayNotHasKey('ensurePoolFilesBeforeLock', $GLOBALS, 'the save ran just before the lock');
+        self::assertSame(0, $this->backfillFlags());
+        self::assertSame(['amount' => '125,00', 'norm_amount' => null], $this->oldRow());
+        self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('postgresql'), 'the next login fills it');
+        self::assertSame(['amount' => '125,00', 'norm_amount' => '125.000'], $this->oldRow());
+        self::assertSame(1, $this->backfillFlags());
+        self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);
+    }
+
+    public function testNoAmountIsSavedBetweenTheLastCheckAndTheFlag(): void
+    {
+        $this->committedPoolWithPendingRow();
+        $this->sql("UPDATE pool_files SET amount = '' WHERE filename = 'old.pdf'");
+        $other = $this->other;
+        $blocked = null;
+        $GLOBALS['ensurePoolFilesBeforeFlag'] = static function () use ($other, &$blocked): void {
+            pg_query($other, "SET lock_timeout = '300ms'");
+            $blocked = @pg_query($other, "UPDATE pool_files SET amount = '125,00' WHERE filename = 'old.pdf'") === false
+                && str_contains(pg_last_error($other), 'lock timeout');
+            pg_query($other, 'RESET lock_timeout');
+        };
+
+        self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('postgresql'));
+
+        self::assertTrue($blocked, 'the save waited for the lock instead of slipping in before the flag');
+        self::assertSame(1, $this->backfillFlags());
+        self::assertSame(['amount' => '', 'norm_amount' => null], $this->oldRow());
         self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);
     }
 
