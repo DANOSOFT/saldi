@@ -37,6 +37,7 @@
 // 20261211 CL/MMR SST-1080 A pool request names the cash journal as its kilde, or bilagPoolRefused() turns it away (bilagPoolRequest(), bilagRequestKilde()); the pool's cash-journal key no longer covers another kilde.
 //                 bilagPoolTempCopy() also removes links in temp/<db>/pulje, dangling ones included, as rm * did.
 //                 bilagPoolTempCopy() clears every entry there, hidden names included, and copies only when the copy's own name is then free (no link, folder or file left) and the folder is not a link.
+//                 A temp folder that cannot be written is left as it is and gets no copy (no unlink warning).
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -397,7 +398,8 @@ function bilagPoolPrepare($poolDir, $name, $execPath) {
  *
  * Every file and link there goes first, hidden names and dangling links included. The copy is written only when its
  * own name is free afterwards (nothing left there: no link, folder or file that could not be removed) and the folder
- * itself is not a link, so it never writes through a link or outside the folder.
+ * itself is not a link, so it never writes through a link or outside the folder. A folder that cannot be written is
+ * left as it is and gets no copy.
  *
  * @param string $poolDir The pool folder, e.g. "../documents/<db>/pulje".
  * @param string $tempDir The temp folder, e.g. "../temp/<db>/pulje".
@@ -409,6 +411,8 @@ function bilagPoolTempCopy($poolDir, $tempDir, $name) {
 	if ($source === '') return false;
 	if (is_link($tempDir)) return false;
 	if (!is_dir($tempDir) && !mkdir($tempDir)) return false;
+	// Nothing in a folder that cannot be written can be removed or replaced: no clean-up, no copy.
+	if (!is_writable($tempDir)) return false;
 	foreach (scandir($tempDir) ?: array() as $entry) {
 		if ($entry === '.' || $entry === '..') continue;
 		$old = "$tempDir/$entry";
