@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/queue.php --- ver 5.1.1 --- 2026.12.04
+// --- includes/shopify/queue.php --- ver 5.1.1 --- 2026.12.11
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -41,6 +41,7 @@
 // 20261201 CL/SS SD-869: a shop's queued jobs can be parked (next_run_at infinity) while the app is uninstalled; hasten never wakes one.
 //                The alarm.digest job type.
 // 20261204 CL/LH SD-732: stock.reconcile (every 15 minutes now) after stock.activate and stock.baseline, so it never holds up go-live.
+// 20261211 CL/SS SD-869 review: parking leaves the shop's queued alarm mails, which need no Shopify token.
 
 require_once __DIR__ . '/db.php';
 
@@ -165,12 +166,13 @@ function shopify_queue_hasten(int $id, ?DateTimeImmutable $runAt = null): bool {
 
 /**
  * Parks a shop's queued jobs: they wait without limit instead of failing for want of a token and
- * alarming until they are dead. A running job finishes as it would. The number parked.
+ * alarming until they are dead. A running job finishes as it would, and alarm mails, which need
+ * no token, still go out. The number parked.
  */
 function shopify_queue_park_shop(int $shopId, string $reason): int {
 	return count(shopify_db_rows(
 		"UPDATE shopify_jobs SET next_run_at = 'infinity', last_error = $2, updated_at = now()
-		 WHERE shop_id = $1 AND state = 'queued' RETURNING id",
+		 WHERE shop_id = $1 AND state = 'queued' AND type <> 'mail.alert' RETURNING id",
 		array($shopId, shopify_queue_error_text($reason))
 	));
 }

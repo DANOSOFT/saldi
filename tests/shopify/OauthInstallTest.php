@@ -12,6 +12,7 @@
 // 20261103 CL/MJ SD-790 review: a stale callback leaves the newer install's state.
 // 20261106 CL/MJ SD-790 review: a reinstall started before the uninstall job runs completes and resolves the uninstalled error.
 // 20261201 CL/SS SD-869: an uninstall parks the shop's queued jobs, a producer can't wake them, and a reinstall runs them again.
+// 20261211 CL/SS SD-869 review: the shop's queued alarm mail is not parked.
 
 use PHPUnit\Framework\TestCase;
 
@@ -263,14 +264,14 @@ final class OauthInstallTest extends TestCase
         $hml = $this->shopId();
         $parked = [$this->queueJob('stock.push', $hml, 'hml:stock'), $this->queueJob('order.processed', $hml, 'hml:order:1')];
         $running = $this->queueJob('catalogue.upsert', $hml, 'hml:cat', 'running');
-        $kept = [$this->queueJob('stock.push', $other, 'other:stock'), $this->queueJob('monitor.overview', null, 'tenant:overview')];
+        $kept = [$this->queueJob('stock.push', $other, 'other:stock'), $this->queueJob('monitor.overview', null, 'tenant:overview'), $this->queueJob('mail.alert', $hml, 'tenant:alert:1:1')];
 
         $done = $this->run_('uninstall', ['job' => ['id' => 1, 'shop_id' => $hml, 'payload' => ['event_row_id' => $event]]]);
 
         $this->assertSame(['outcome' => 'done'], $done['result']);
         $this->assertSame(array_fill(0, 2, ['state' => 'queued', 'parked' => 't', 'last_error' => 'parked: the Saldi app was uninstalled from the shop']), $this->jobState($parked));
         $this->assertSame([['state' => 'running', 'parked' => 'f', 'last_error' => null]], $this->jobState([$running]), 'a running job finishes as it would');
-        $this->assertSame(array_fill(0, 2, ['state' => 'queued', 'parked' => 'f', 'last_error' => null]), $this->jobState($kept), "another shop's and the tenant's jobs run");
+        $this->assertSame(array_fill(0, 3, ['state' => 'queued', 'parked' => 'f', 'last_error' => null]), $this->jobState($kept), "another shop's jobs, the tenant's jobs and the shop's alarm mail run");
         $this->assertSame(['id' => $kept[0], 'type' => 'stock.push'], $this->run_('claim', ['types' => ['stock.push', 'order.processed']])['result'], 'the parked jobs are passed over');
     }
 
