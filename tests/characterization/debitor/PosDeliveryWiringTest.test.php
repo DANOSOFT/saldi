@@ -5,6 +5,7 @@
 // 20261124 CL/LH K33 Codex review: the endpoint checks pos.kasse and the token, a refusal clears the tender, a table move takes the delivery along, the settings page always redirects.
 // 20261126 CDX/NTR Keep endpoint guards before the shared response handler.
 // 20261126 CL/MJ SD-844 K61 A table emptied by a move also clears the email and phone.
+// 20261207 CL/MJ SD-878 A split that empties the sale hands its delivery on inside the split's transaction.
 
 namespace Saldi\Tests\PosDeliveryWiring;
 
@@ -48,6 +49,18 @@ final class PosDeliveryWiringTest extends TestCase
         $move = strpos($page, "pos_move_sale_delivery((int) \$id, (int) \$r['id']);");
         self::assertNotFalse($move);
         self::assertLessThan(strpos($page, '$tom_reset = '), $move);
+    }
+
+    public function testASplitThatEmptiesTheSaleTakesTheDeliveryAlongInsideItsTransaction(): void
+    {
+        $page = self::source('debitor/pos_ordre.php');
+        $split = strpos($page, 'pos_split_sale_delivery((int) $id, (int) $ny_id);');
+        self::assertNotFalse($split, 'the split (delflyt) hands the delivery on once the sale is emptied');
+        $commit = strpos($page, "transaktion('commit');", $split);
+        self::assertNotFalse($commit);
+        // After the lines are deleted from the split sale, before the split commits.
+        self::assertLessThan($split, strpos($page, "\$qtxt = \"delete from ordrelinjer where id='\$df_linje_id[\$x]'\";"));
+        self::assertSame(0, substr_count(substr($page, $split, $commit - $split), 'transaktion('));
     }
 
     public function testTheSaleHeaderShowsTheFields(): void

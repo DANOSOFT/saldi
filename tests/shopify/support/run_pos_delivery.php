@@ -26,6 +26,7 @@
 //   ["menu", "T"]                             sets $menu, as the user's top-menu layout does
 //   ["datestyle", "SQL, DMY"]                 sets the connection's DateStyle
 //   ["move_delivery", fromId, toId]           pos_move_sale_delivery()
+//   ["split_delivery", fromId, toId]          pos_split_sale_delivery()
 //   ["ensure_schema"]                         ensure_shopify_schema() on the owned fixture
 //   ["sale_response", {post}]                  pos_sale_delivery_response()
 //
@@ -33,6 +34,7 @@
 // 20261120 CL/LH K33/K34: created.
 // 20261124 CL/LH K33: steps datestyle and move_delivery.
 // 20261126 CDX/NTR Verify the parent fixture's active UUID before running delivery operations.
+// 20261207 CL/MJ SD-878 Step split_delivery.
 
 if ($argc < 6) {
     fwrite(STDERR, "usage: php run_pos_delivery.php <test_db> <uuid> <UTF8|LATIN9> <postgresql|mysqli> '<steps json>'\n");
@@ -172,6 +174,10 @@ foreach ($steps as $step) {
             break;
         case 'move_delivery':
             pos_move_sale_delivery((int)$step[0], (int)$step[1]);
+            $r = null;
+            break;
+        case 'split_delivery':
+            pos_split_sale_delivery((int)$step[0], (int)$step[1]);
             $r = null;
             break;
         default:

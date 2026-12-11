@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.11.26 ---
+// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -163,6 +163,7 @@
 // 20261125 CL/ASR function posbogfor: the close's own refusals and warnings (fiscal years, carry, till accounts) go through posTextUtf8() and posTextHtml(), so on a LATIN9 ledger a fiscal year name with æøå no longer blanks the alert.
 // 20261126 CL/MJ SD-844 K61: a table's sale emptied by a move and reused clears the email and phone too, so the previous customer's contact can't satisfy the contact rule.
 // 20261126 CDX/NTR Return a contact-refused payment to the editable sale, preserving its customer, items and delivery choice (#1183).
+// 20261207 CL/MJ SD-878 Splitting every line of a sale to another table takes its delivery choice and wished date along, and the emptied sale starts again as "taget med" without the previous customer's email and phone.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -528,6 +529,7 @@ if (isset($_GET['flyt_til']) && $id) { #20140508
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 			}
 		}
+		pos_split_sale_delivery((int) $id, (int) $ny_id); # 20261207 CL/MJ SD-878 a split that empties the sale takes the delivery along and clears the contact, as a table move does
 		transaktion('commit');
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=pos_ordre.php?{$posNavigationQuery}id=$ny_id\">\n";
 	} else {
