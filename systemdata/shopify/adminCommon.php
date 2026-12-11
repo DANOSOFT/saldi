@@ -24,6 +24,7 @@
 //
 // 20261102 CL/MJ SD-761: created.
 // 20261123 CL/MJ SD-865: the Mapping tab.
+// 20261123 CL/MJ SD-865: the Fejlliste and Spor tabs.
 
 /** 'write', 'read' or 'none', from the Systemdata right at offset 1. */
 function shopify_admin_access(string $rettigheder): string {
@@ -83,6 +84,8 @@ function shopify_admin_header(string $titleToken, string $active): void {
 		'shops.php' => 'shopify.admin.tab.shops|Shops',
 		'lagre.php' => 'shopify.admin.tab.lagre|Lagre',
 		'mapping.php' => 'shopify.admin.tab.mapping|Mapping',
+		'fejlliste.php' => 'shopify.admin.tab.errors|Fejlliste',
+		'spor.php' => 'shopify.admin.tab.trace|Spor',
 	);
 	print "<table width='100%' cellpadding='4' cellspacing='0'><tr>";
 	print "<td width='170px'><a href='../diverse.php'><button type='button' style='width:100%'>" . shopify_admin_t('30|Tilbage') . "</button></a></td>";
