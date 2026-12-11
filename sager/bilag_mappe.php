@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_mappe.php------------ver 5.1.1-----2026.11.30-----------
+// ----------sager/bilag_mappe.php------------ver 5.1.1-----2026.12.11-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -22,6 +22,8 @@
 // ----------------------------------------------------------------------
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261130 CL/MMR SST-1052 vis_bilag() fetches the file with ncftpRun() (no shell) and renames it in PHP.
+// 20261211 CL/MMR SST-1134 The upload accepts only the file types in sagerIncludes/bilagUpload.php (others are refused with a message, nothing stored).
+//                 The file is named after the id its own insert returns (db_insert_id()), not max(id) for the same second; a row whose file could not be stored is deleted.
 
 @session_start();
 $s_id=session_id();
@@ -32,6 +34,7 @@ include("../includes/connect.php");
 $permission_key = 'any';
 include("../includes/online.php");
 include("../includes/std_func.php");
+include_once(__DIR__ . '/sagerIncludes/bilagUpload.php');
 
 //$sag_id=if_isset($_GET['sag_id']);
 //$sag_id=if_isset($_POST['sag_id']);
@@ -126,6 +129,7 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 			//echo "file:$test[0]".count($_FILES['uploadedfile']['name']);
 			//echo "beskrivelse: $beskrivelse";
 			//exit;
+			$afvisteFiler = sagerBilagAfvisteFiler(ifset($_FILES, array('uploadedfile', 'name'), array()));
 			if ((empty($_FILES['uploadedfile']['name'][0])) && $beskrivelse){
 				$messages = findtekst('3146|Vælg én eller flere filer der skal uploades', $sprog_id);
 				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
@@ -135,21 +139,17 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 			} elseif ((empty($_FILES['uploadedfile']['name'][0])) && (empty($beskrivelse))) {
 				$messages = findtekst('3148|Der mangler både beskrivelse og filer', $sprog_id)."!";
 				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
+			} elseif ($afvisteFiler) {
+				$messages = sagerBilagAfvistBesked($afvisteFiler, $charset, $sprog_id);
+				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
 			} else {
 			$count = count($_FILES['uploadedfile']['name']);
 			
 			for($x =0; $x< $count;$x++){
 				$filnavn = basename($_FILES['uploadedfile']['name'][$x]);
 				$filnavn = htmlentities($filnavn,ENT_COMPAT,$charset);
-				$i       = strlen($filnavn);
-			
-				$t = "";
-				$filtype = "";
-				while ($i>0 && $t!='.'){
-					$filtype = $t.$filtype;
-					$t       = substr($filnavn,$i,1);
-					$i--;
-				}
+				$filtype = sagerBilagFiltype($filnavn); // only a type on the list, in lower case
+				if ($filtype === '') continue; // an empty file field
 				// Hvis der er flere end 1 fil for filerne et nr foran navnet
 				if ($count > 1) {
 				 $nyfilnavn = ($x+1)."_".$filnavn;
@@ -158,9 +158,7 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 				}
 				
 				$datotid=date('U');
-				db_modify("insert into mappebilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,hvem) values('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."','$datotid','sager','$kilde_id','$ansat_navn')",__FILE__ . " linje " . __LINE__);
-				$r     = db_fetch_array(db_select("select max(id) as id from mappebilag where assign_to = 'sager' and datotid='$datotid'",__FILE__ . " linje " . __LINE__));
-				$ny_id = $r['id']; // lægger 1 til ved hver gang den kører
+				$ny_id = db_insert_id("insert into mappebilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,hvem) values('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."','$datotid','sager','$kilde_id','$ansat_navn')",__FILE__ . " linje " . __LINE__); // the row's own id names the file
 				if (!file_exists("../mappe/".$db."/".$kilde_id)) {
 					if (!file_exists("../mappe")) mkdir("../mappe",0777); 
 					if (!file_exists("../mappe/".$db)) mkdir("../mappe/".$db,0777);
@@ -200,6 +198,7 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 					print "<meta http-equiv=\"refresh\" content=\"1;URL=medarbejdermappe.php?funktion=vis_mappe&amp;mappe_id=$kilde_id\">";
 					//$messages[] = $filnavn.' Uploaded."<br>"';
 				}	else {
+					db_modify("delete from mappebilag where id = '".(int)$ny_id."'",__FILE__ . " linje " . __LINE__); // no row without its file
 					$messages = findtekst('3152|Der er sket en fejl under upload, prøv venligst igen', $sprog_id);
 					upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
 				}
