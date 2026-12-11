@@ -46,6 +46,7 @@
 //              An array in ?goto[]= no longer throws a TypeError.
 // 20261205 ASR A closed account is not opened through the accountant panel (CodeRabbit on #960).
 // 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
+// 20261211 CDX/NTR Allow signed account row IDs, including the negative IDs reserved for test accounts.
 
 @session_start();
 $s_id=session_id();
@@ -67,8 +68,18 @@ if ($db != $sqdb) {
 	exit;
 }
 
-$tmp_db_id=if_isset($_GET,NULL,'db_id');
-if (!is_string($tmp_db_id) || !ctype_digit($tmp_db_id)) $tmp_db_id = ''; # 20261205 ASR anything but a plain id is refused below (review #960)
+$requestedId = ifset($_GET, 'db_id', '');
+$tmp_db_id = '';
+if (is_string($requestedId) && preg_match('/\A(-?)0*([0-9]+)\z/', $requestedId, $idParts)) {
+	$validatedId = filter_var(
+		$idParts[1] . $idParts[2],
+		FILTER_VALIDATE_INT,
+		array('options' => array('min_range' => -2147483648, 'max_range' => 2147483647))
+	);
+	if ($validatedId !== false) {
+		$tmp_db_id = (string)$validatedId;
+	}
+}
 
 // 20261012 CL/ASR Access check (none existed): the same rule as the account list in vis_regnskaber.php – the admin flag
 //                  or the account in the user's access list – so everything the list shows can still be opened, and
@@ -83,7 +94,7 @@ include_once(__DIR__ . "/../includes/structure/partnerPanelSchema.php"); # partn
 $adgang_til = explode(",", $tmp);
 // 20261111 CL/ASR '*' in the list means every account (help text 334 in the user dialog, partner_ledgers()); such a user may
 //                  open any account by its numeric id, as before this check existed, but nothing that is not a plain id.
-$alle_regnskaber = in_array('*', array_map('trim', $adgang_til), true) && is_string($tmp_db_id) && ctype_digit($tmp_db_id);
+$alle_regnskaber = $tmp_db_id !== '' && in_array('*', array_map('trim', $adgang_til), true);
 if ($vr_pu['partner'] && partner_panel_ready()) {
 	$vr_ok = partner_can($tmp_db_id, 'open') && partner_user_can('work');
 	if ($vr_ok) {
