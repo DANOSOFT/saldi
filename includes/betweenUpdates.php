@@ -85,6 +85,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CDX/NTR Merge master and run the piecework schema update after the existing updates.
+// 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1067,5 +1068,18 @@ if (isset($db) && is_string($db) && $db !== '') {
 
 require_once __DIR__ . '/structure/loenEnhederSchema.php';
 loen_enheder_schema();
+
+// 20261210 CL/MMR A company the migration left without an Administrator (nobody held every old right) gets one once: the active
+// users whose role may manage users and roles (perm_ensure_an_administrator(), which also writes the permissions/admin_fallback
+// marker, under the role lock). Also repairs companies migrated before this. A failure rolls back, is logged and is tried again at the next login.
+// Last in the file, so it runs after perm_migrate_users() above.
+$qtxt = "select id from settings where var_grp = 'permissions' and var_name = 'admin_fallback'";
+if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+	try {
+		perm_ensure_an_administrator();
+	} catch (Throwable $e) {
+		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
+	}
+}
 
 ?>
