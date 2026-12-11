@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/monitor.php --- ver 5.1.1 --- 2026.12.04
+// --- includes/shopify/services/monitor.php --- ver 5.1.1 --- 2026.12.07
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -39,7 +39,15 @@
 // from the third scan in a row that fails, which also drops the page cursor so the pass is read from
 // its first page again. A scan writes its state only while it is still the one stored.
 //
+// An order support has handled outside the import (e.g. intake refused it and staff entered it by
+// hand) is marked with shopify_monitor_mark_handled() (command counterpart-handled): the rows that
+// kept it out of Saldi are resolved, the scan opens none for it again and the 07:00 overview leaves
+// them out until the mark is undone; the undo reopens what the mark resolved, unless the order was
+// cancelled or has since been invoiced.
+//
 // 20261204 CL/LH SD-768: created (WP15-1).
+// 20261206 CL/LH SD-768 review: an order can be marked handled outside the import, so it stops alarming.
+// 20261207 CL/LH SD-768 review: a mark resolves only the rows that kept the order out of Saldi (config.* refusals included) and its undo reopens only those, one per key, not for an order the scan saw cancelled; an order intake refused before the scan saw it can be marked by GID; the overview leaves the marked rows out.
 
 require_once __DIR__ . '/../worker.php';
 require_once __DIR__ . '/../links.php';
@@ -62,6 +70,17 @@ const SHOPIFY_MONITOR_SCAN_KIND = 'monitor.counterpart';
 const SHOPIFY_MONITOR_OVERVIEW_TIME = '07:00';
 const SHOPIFY_MONITOR_OVERVIEW_STATE = 'monitor.overview';
 const SHOPIFY_MONITOR_OVERVIEW_LINES = 200;
+/** The state key prefix of an order marked handled outside the import. */
+const SHOPIFY_MONITOR_HANDLED = 'monitor.handled';
+/**
+ * The rows that keep a web order out of Saldi: its counterpart row, the import's refusal and intake's
+ * refusals (the errors of shopify_validate_paid_order(), config.* included: all keyed by the order GID). A mark resolves their rows that are not
+ * warnings (order.freight and order.payment are intake warnings too); the order's other rows
+ * (order.shortage, status.credit_note, ...) are not about bringing it into Saldi and stay.
+ */
+const SHOPIFY_MONITOR_HANDLED_KINDS = array(SHOPIFY_MONITOR_KIND, 'order.create', 'order.customer', 'order.period', 'order.currency', 'order.taxes',
+	'order.country', 'order.sku', 'order.quantity', 'order.edited', 'order.variant', 'order.serial', 'order.account', 'order.component',
+	'order.freight', 'order.total', 'order.payment', 'order.allocation', 'config.kreditkort', 'config.pos');
 
 const SHOPIFY_MONITOR_SCAN = 'query counterpartScan($query: String!, $after: String) {
 	orders(first: 100, after: $after, sortKey: UPDATED_AT, query: $query) {
@@ -217,6 +236,12 @@ function shopify_monitor_check_order(array $shop, array $node, ?int $goLive, int
 	$echo = array('source_name' => $node['sourceName'] ?? '', 'source_identifier' => $node['sourceIdentifier'] ?? '', 'tags' => $node['tags'] ?? array());
 	if (($node['cancelledAt'] ?? null) !== null || shopify_is_echo($echo, (string)($GLOBALS['db'] ?? ''))) {
 		shopify_error_resolve_key((int)$shop['id'], SHOPIFY_MONITOR_KIND, $gid);
+		$markKey = shopify_monitor_handled_key((int)$shop['id'], $gid);
+		$mark = ($node['cancelledAt'] ?? null) !== null ? shopify_queue_state_get($markKey) : array();
+		if ($mark !== array()) {
+			// a cancelled order needs no alarm when the mark is undone, though its cancellation made no link
+			shopify_queue_state_set($markKey, array('cancelled_at' => (string)$node['cancelledAt']) + $mark);
+		}
 		return false;
 	}
 	if ($goLive !== null && (new DateTimeImmutable((string)$node['createdAt']))->getTimestamp() < $goLive) {
@@ -237,12 +262,18 @@ function shopify_monitor_open(int $shopId, string $gid, string $name): bool {
 		return false;
 	}
 	shopify_error_open($shopId, SHOPIFY_MONITOR_KIND, $gid,
-		"paid web order $name has no posted Saldi invoice " . (SHOPIFY_MONITOR_GRACE / 60) . " minutes after it was paid: $why", 'info', array('order_gid' => $gid));
+		"paid web order $name has no posted Saldi invoice " . (SHOPIFY_MONITOR_GRACE / 60) . " minutes after it was paid: $why", 'info', array('order_gid' => $gid, 'order_name' => $name));
 	return true;
 }
 
-/** Why the web order has no counterpart, or null when its link is invoiced at status 4 or it was cancelled. */
+/**
+ * Why the web order has no counterpart, or null when its link is invoiced at status 4, it was
+ * cancelled, or it is marked handled outside the import.
+ */
 function shopify_monitor_missing(int $shopId, string $gid): ?string {
+	if (shopify_queue_state_get(shopify_monitor_handled_key($shopId, $gid)) !== array()) {
+		return null;
+	}
 	$link = shopify_db_rows("SELECT l.state, l.cancelled_at, o.status FROM shopify_order_links l LEFT JOIN ordrer o ON o.id = l.ordre_id
 		WHERE l.shop_id = $1 AND l.order_gid = $2 AND l.direction = 'web'", array($shopId, $gid))[0] ?? null;
 	if ($link === null) {
@@ -277,6 +308,106 @@ function shopify_monitor_summary(array $shop): int {
 	shopify_error_open($shopId, SHOPIFY_MONITOR_KIND, SHOPIFY_MONITOR_SUMMARY_REF,
 		count($open) . " paid web orders of shop {$shop['shop_key']} have no posted Saldi invoice:\n" . implode("\n", array_slice($open, 0, 50)));
 	return count($open);
+}
+
+/** The state key of an order's handled mark. */
+function shopify_monitor_handled_key(int $shopId, string $gid): string {
+	return SHOPIFY_MONITOR_HANDLED . ":$shopId:$gid";
+}
+
+/** The handled kinds as a PostgreSQL text[] literal. */
+function shopify_monitor_handled_kinds(): string {
+	return '{' . implode(',', SHOPIFY_MONITOR_HANDLED_KINDS) . '}';
+}
+
+/**
+ * Marks a web order as handled outside the import, or with $undo removes the mark. The mark is
+ * kept per order in the scan's own state (settings group shopify_state): a handled order has no
+ * order link to flag, and its error rows are opened afresh each time. Marking resolves the order's
+ * open rows of SHOPIFY_MONITOR_HANDLED_KINDS (they are keyed by the order GID) and keeps their ids;
+ * undoing the mark reopens those rows while the order is still missing and the scan never saw it
+ * cancelled (on its mark, or by resolving its counterpart row); either way the summary follows at once. $order is the order's GID or its name
+ * (#HML1042); only an order the scan has reported, or one intake or the import refused (by GID),
+ * can be marked.
+ *
+ * @return array{shop: string, order: string, name: string, handled: bool, by?: string, note?: string, at?: string}
+ * @throws InvalidArgumentException an order neither the scan nor intake reported
+ */
+function shopify_monitor_mark_handled(array $shop, string $order, string $by, string $note = '', bool $undo = false, ?DateTimeImmutable $now = null): array {
+	$shopId = (int)$shop['id'];
+	// a fully refunded order is refused by intake and never read by the scan (paid orders only): its refusal is found by GID
+	$found = shopify_db_rows("SELECT ref, correlation->>'order_name' AS name, message FROM shopify_errors
+		WHERE shop_id = $1 AND ref <> $3 AND (kind = $2 AND (ref = $4 OR correlation->>'order_name' = $4 OR left(message, length($5::text)) = $5::text)
+			OR kind = ANY($6::text[]) AND severity = 'error' AND ref = $4)
+		ORDER BY id",
+		array($shopId, SHOPIFY_MONITOR_KIND, SHOPIFY_MONITOR_SUMMARY_REF, $order, "paid web order $order has no ", shopify_monitor_handled_kinds()));
+	if (count(array_unique(array_column($found, 'ref'))) !== 1) {
+		throw new InvalidArgumentException("order $order is unknown to the counterpart scan of shop {$shop['shop_key']}: only an order it reported (kind "
+			. SHOPIFY_MONITOR_KIND . ') or one intake refused (by its GID) can be marked');
+	}
+	$gid = (string)$found[0]['ref'];
+	$name = $gid;
+	foreach ($found as $row) {
+		// a row from before order_name was kept, and intake's, have the name only in the message ("paid web order #HML1042 has ...", "order #HML1042: ...")
+		if ((string)$row['name'] !== '' || preg_match('/^(?:paid web )?order (\S+?):? /', (string)$row['message'], $m)) {
+			$name = (string)$row['name'] !== '' ? (string)$row['name'] : $m[1];
+			break;
+		}
+	}
+	$out = array('shop' => (string)$shop['shop_key'], 'order' => $gid, 'name' => $name, 'handled' => !$undo);
+	$key = shopify_monitor_handled_key($shopId, $gid);
+	return shopify_db_transaction(function () use ($shop, $shopId, $gid, $key, $by, $note, $undo, $now, $out): array {
+		// the scan's lock: a scan's summary never runs between the mark and this one
+		shopify_db_rows('SELECT pg_advisory_xact_lock(hashtext($1))', array('shopify_state:' . shopify_monitor_state_key((string)$shop['shop_key'])));
+		if ($undo) {
+			// only a mark that was there brings back what it resolved
+			$mark = shopify_db_rows("DELETE FROM settings WHERE var_grp = 'shopify_state' AND var_name = $1 RETURNING var_value", array($key));
+			$mark = $mark !== array() ? (array)json_decode((string)$mark[0]['var_value'], true) : array();
+			$out['name'] = (string)($mark['name'] ?? $out['name']);
+			$ids = array_map('intval', (array)($mark['resolved'] ?? array()));
+			// the order's last counterpart row resolved by something else than the mark: the scan saw it cancelled (or an echo)
+			$last = shopify_db_rows('SELECT id, resolved_at FROM shopify_errors WHERE shop_id = $1 AND kind = $2 AND ref = $3 ORDER BY id DESC LIMIT 1',
+				array($shopId, SHOPIFY_MONITOR_KIND, $gid))[0] ?? null;
+			$cleared = $last !== null && $last['resolved_at'] !== null && !in_array((int)$last['id'], $ids, true);
+			if ($ids !== array() && empty($mark['cancelled_at']) && !$cleared && shopify_monitor_missing($shopId, $gid) !== null) {
+				// one row per key, the latest (re-marked after intake ran again); a row of the key opened since stays the open one
+				shopify_db_rows('UPDATE shopify_errors e SET resolved_at = NULL
+					WHERE e.id IN (SELECT DISTINCT ON (error_key) id FROM shopify_errors WHERE id = ANY($1::bigint[]) ORDER BY error_key, id DESC)
+						AND e.resolved_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM shopify_errors o WHERE o.error_key = e.error_key AND o.resolved_at IS NULL)',
+					array('{' . implode(',', $ids) . '}'));
+			}
+		} else {
+			$out += array('by' => $by, 'note' => $note, 'at' => shopify_monitor_utc(($now ?? new DateTimeImmutable('now'))->getTimestamp()));
+			$resolved = shopify_db_rows("UPDATE shopify_errors SET resolved_at = now() WHERE shop_id = $1 AND ref = $2 AND kind = ANY($3::text[]) AND severity <> 'warning'
+				AND resolved_at IS NULL RETURNING id", array($shopId, $gid, shopify_monitor_handled_kinds()));
+			// marked again: what the first mark resolved and the cancellation the scan saw are kept
+			$before = shopify_queue_state_get($key);
+			shopify_queue_state_set($key, array_diff_key($out, array('shop' => 1, 'handled' => 1))
+				+ array('resolved' => array_merge($before['resolved'] ?? array(), array_map('intval', array_column($resolved, 'id'))))
+				+ array_intersect_key($before, array('cancelled_at' => 1)));
+		}
+		if (shopify_monitor_summary($shop) === 0 && !$undo) {
+			// the summary this mark resolved alarmed only orders now handled: the overview leaves it out too
+			shopify_db_rows("UPDATE shopify_errors SET correlation = correlation || '{\"handled\": true}' WHERE error_key = $1 AND resolved_at = now()",
+				array(shopify_error_key($shopId, SHOPIFY_MONITOR_KIND, SHOPIFY_MONITOR_SUMMARY_REF)));
+		}
+		return $out;
+	});
+}
+
+/**
+ * The shop's orders marked handled outside the import.
+ *
+ * @return array<string, array{order: string, name: string, by: string, note: string, at: string, resolved: list<int>, cancelled_at?: string}> by order GID
+ */
+function shopify_monitor_handled(int $shopId): array {
+	$prefix = shopify_monitor_handled_key($shopId, '');
+	$out = array();
+	foreach (shopify_db_rows("SELECT var_name, var_value FROM settings WHERE var_grp = 'shopify_state' AND left(var_name, length($1::text)) = $1::text ORDER BY id",
+		array($prefix)) as $row) {
+		$out[substr((string)$row['var_name'], strlen($prefix))] = json_decode((string)$row['var_value'], true);
+	}
+	return $out;
 }
 
 /**
@@ -340,7 +471,8 @@ function shopify_monitor_overview_email(): string {
 
 /**
  * The 07:00 overview of $date: the errors (not info rows) opened before 07:00 that were open at 07:00
- * or seen since 07:00 the day before, mailed through the queued mail path to overview_email when
+ * or seen since 07:00 the day before, leaving out what a mark of the order handled outside the import
+ * resolved (shopify_monitor_mark_handled()), the summary row it resolved included, mailed through the queued mail path to overview_email when
  * there are any. Once per date, by the mail job's key; what it did is kept as the last overview
  * (state monitor.overview).
  *
@@ -358,8 +490,11 @@ function shopify_monitor_overview(array $ctx, string $date): array {
 		}
 		$rows = shopify_db_rows("SELECT s.shop_key, e.kind, e.ref, e.message, e.occurrences, e.resolved_at FROM shopify_errors e LEFT JOIN shopify_shops s ON s.id = e.shop_id
 			WHERE e.severity <> 'info' AND e.first_at < $2::timestamptz AND (e.resolved_at IS NULL OR e.resolved_at >= $2::timestamptz OR e.last_at >= $1::timestamptz)
+				AND NOT (e.kind = ANY($3::text[]) AND e.severity <> 'warning' AND EXISTS (SELECT 1 FROM settings m
+					WHERE m.var_grp = 'shopify_state' AND m.var_name = $4::text || e.shop_id || ':' || e.ref))
+				AND (e.resolved_at IS NULL OR e.correlation->>'handled' IS DISTINCT FROM 'true')
 			ORDER BY e.resolved_at IS NOT NULL, e.last_at DESC, e.id DESC",
-			array($start->format(DATE_ATOM), $end->format(DATE_ATOM)));
+			array($start->format(DATE_ATOM), $end->format(DATE_ATOM), shopify_monitor_handled_kinds(), SHOPIFY_MONITOR_HANDLED . ':'));
 		$state = array('date' => $date, 'errors' => count($rows), 'mailed' => false, 'at' => shopify_monitor_utc($now->getTimestamp()));
 		if ($rows !== array()) {
 			$lines = array();

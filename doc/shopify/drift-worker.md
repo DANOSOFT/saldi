@@ -36,6 +36,8 @@ Production: the systemd templates in `doc/shopify/systemd/`, one timer per tenan
 
 ## Before go-live: stock every item at its locations
 
+The whole switch of a shop, activation included, is `golive` (doc/shopify/golive-runbook.md).
+
 Once a shop's products exist and are linked, and before its stock baseline, stock every item
 at the shop's mapped locations in one bulk run (SD-822), so the baseline only sets quantities:
 
@@ -85,7 +87,24 @@ recipients), only when there are any.
 
     php tools/shopify_worker.php status --db=<tenant>
 
-prints each shop's scan cursor and the last overview.
+prints each shop's scan cursor, its orders marked handled outside the import, and the last overview.
+
+### An order handled outside the import
+
+When an order will never get its link, e.g. intake refused it (edited or refunded before intake) and
+staff entered it by hand in Saldi, mark it once the Saldi side is done. Marking resolves its
+counterpart row and intake's or the import's refusal of it, takes it out of the summary and the
+07:00 overview at once, and the scan opens no row for it again, even when a later Shopify update (a
+fulfilment, a tag) reads it in another pass. Intake's warnings about the order (e.g. `order.shortage`)
+and its credit-note rows stay open. Resolving the rows in SQL does not stick; use the command.
+
+    php tools/shopify_worker.php counterpart-handled --db=<tenant> --shop=<shop_key> --order='#HML1042' --by=<who> --note='entered by hand as order 1234'
+
+`--order` takes the order's name as the alarm shows it or its GID. Only an order the scan has reported,
+or one intake refused, can be marked; any other is refused. An order refunded in full before intake is
+never read by the scan, so mark it by the GID on its `order.edited` row. `--undo` (with the same
+`--order` and `--by`) removes the mark and reopens the rows the mark resolved, unless the order has since
+been invoiced or was cancelled in Shopify. `status` lists the marks.
 
 ## Open facts for ssl3 (December)
 

@@ -41,6 +41,7 @@
 // 20261204 CL/LH SD-732: failure mode access_denied (an app without the scope); limitBulkOnce() can refuse a bulk query.
 // 20261124 CL/LH HML: an order created on an authorization is AUTHORIZED (B41); captureOrder() and voidOrder() capture or void it (B42, B43).
 //                Transactions show their parent and the authorization's expiry.
+// 20261206 CL/LH SD-745: orderCreate honours fulfillment.locationId on fulfilled orders.
 
 require_once __DIR__ . '/FakeShopify.php';
 require_once __DIR__ . '/GraphqlDocument.php';
@@ -2041,6 +2042,13 @@ final class FakeShopifyStore
 				[$customer, $newCustomer] = [$made['gid'], true];
 			}
 		}
+		$fulfillLocation = null;
+		if (isset($in['fulfillment'])) {
+			$fulfillLocation = (string)($in['fulfillment']['locationId'] ?? '');
+			if ($fulfillLocation === '' || !isset($s['locations'][$fulfillLocation]) || !$s['locations'][$fulfillLocation]['active']) {
+				return self::payload(['order' => null], [self::userError(['order', 'fulfillment', 'locationId'], 'Location does not exist', 'INVALID')]);
+			}
+		}
 		$gid = $this->gid('Order');
 		$paid = 0.0;
 		$transactions = [];
@@ -2077,7 +2085,7 @@ final class FakeShopifyStore
 		foreach ($in['metafields'] ?? [] as $mf) {
 			$this->writeMetafield($domain, $gid, $mf);
 		}
-		$this->route($domain, $gid);
+		$this->route($domain, $gid, $fulfillLocation);
 		if (!empty($options['sendReceipt'])) {
 			$s['receipts'][] = ['order' => $gid, 'kind' => 'order'];
 		}
@@ -2085,7 +2093,7 @@ final class FakeShopifyStore
 			$this->uses('B15');
 			$this->fire($domain, 'customers/create', $this->restCustomer($domain, $customer));
 		}
-		if (($in['fulfillmentStatus'] ?? null) === 'FULFILLED') {
+		if (($in['fulfillmentStatus'] ?? null) === 'FULFILLED' || $fulfillLocation !== null) {
 			$this->fulfil($domain, $gid, array_map(fn(string $fo): array => ['fulfillmentOrderId' => $fo], $s['orders'][$gid]['fulfillment_orders']), null, false);
 		}
 		$this->uses('B15');
@@ -2116,21 +2124,23 @@ final class FakeShopifyStore
 	}
 
 	/** B18: fulfillment orders per assigned location; B01: decrement behaviours commit stock there. */
-	private function route(string $domain, string $order): void
+	private function route(string $domain, string $order, ?string $forcedLocation = null): void
 	{
 		$this->uses('B18');
 		$s = &$this->shop($domain);
 		$o = &$s['orders'][$order];
 		$byLocation = [];
 		foreach ($o['lines'] as $l) {
-			$location = array_key_first($s['locations']);
+			$location = $forcedLocation ?? array_key_first($s['locations']);
 			$committed = 0;
 			if ($l['variant'] !== null) {
 				$item = $s['variants'][$l['variant']]['item'];
-				foreach ($s['locations'] as $loc => $row) {
-					if ($row['active'] && ($s['levels'][$item][$loc]['available'] ?? 0) >= $l['quantity']) {
-						$location = $loc;
-						break;
+				if ($forcedLocation === null) {
+					foreach ($s['locations'] as $loc => $row) {
+						if ($row['active'] && ($s['levels'][$item][$loc]['available'] ?? 0) >= $l['quantity']) {
+							$location = $loc;
+							break;
+						}
 					}
 				}
 				if ($o['inventory_behaviour'] !== 'BYPASS' && isset($s['levels'][$item][$location])) {

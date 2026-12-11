@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.04
+// --- tools/shopify_worker.php --- ver 5.1.1 --- 2026.12.08
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,9 @@
 //        php tools/shopify_worker.php remap --db=<tenant> --shop=<shop_key> --lager=<kodenr> [--location=gid://shopify/Location/...]
 //        php tools/shopify_worker.php set-app --db=<tenant> --shop=<shop_key> --client-id=<id> < client-secret
 //        php tools/shopify_worker.php status --db=<tenant>
+//        php tools/shopify_worker.php counterpart-handled --db=<tenant> --shop=<shop_key> --order=<gid or #name> --by=<who> [--note=<text>] [--undo]
+//        php tools/shopify_worker.php golive --db=<tenant> --shop=<shop_key> [--dry-run] [--confirm=<step>[,<step>]] [--manifest=<ids>] [--evidence=<file>]
+//        php tools/shopify_worker.php virtual-lager --db=<tenant>
 //
 // 20261026 Sawaneh SD-737: created (WP02-2).
 // 20261028 Sawaneh SD-738: the alarm mail (mail.alert) and the call-log purge (runtime.purge) are wired in.
@@ -60,8 +63,12 @@
 // 20261112 CL/SS SD-804: the store.export and store.recover handlers (a posted POS sale becomes a Shopify order).
 // 20261113 CL/MJ SD-760: the order.move and barrier.sweep handlers.
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
+// 20261201 CL/SS SD-869: the alarm.digest handler (the hour's alarms past the tenant cap, as one mail).
 // 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
 // 20261204 CL/LH SD-768: the monitor.counterpart and monitor.overview handlers; the command status shows the scan cursors and the last overview.
+// 20261206 CL/LH SD-768 review: the command counterpart-handled marks an order handled outside the import; status lists the marked orders; an option value may span lines.
+// 20261206 CL/LH SD-769: the commands golive (the resumable go-live run of a shop) and virtual-lager (K60); golive boots with the fiscal year, and its dry run takes no lock.
+// 20261208 CL/LH SD-769 review (r3): set-app refuses a client secret with a backslash or a space (a literal \n from printf).
 
 if (php_sapi_name() !== 'cli') {
 	header('HTTP/1.1 403 Forbidden');
@@ -70,7 +77,7 @@ if (php_sapi_name() !== 'cli') {
 }
 
 /** Options that may be given alone (--dry-run means --dry-run=1); every other one needs =value. */
-const SHOPIFY_WORKER_SWITCHES = array('--dry-run');
+const SHOPIFY_WORKER_SWITCHES = array('--dry-run', '--undo');
 
 /** @return array<string, callable(array<string, string>): int> */
 function shopify_worker_commands(): array {
@@ -85,6 +92,9 @@ function shopify_worker_commands(): array {
 		'remap' => 'shopify_worker_cmd_remap',
 		'set-app' => 'shopify_worker_cmd_set_app',
 		'status' => 'shopify_worker_cmd_status',
+		'counterpart-handled' => 'shopify_worker_cmd_counterpart_handled',
+		'golive' => 'shopify_worker_cmd_golive',
+		'virtual-lager' => 'shopify_worker_cmd_virtual_lager',
 	);
 }
 
@@ -123,6 +133,7 @@ function shopify_worker_wiring(): array {
 		},
 	);
 	shopify_worker_register($registry, 'mail.alert', 'shopify_mail_alert_job');
+	shopify_worker_register($registry, 'alarm.digest', 'shopify_alarm_digest_job');
 	shopify_worker_register($registry, 'runtime.purge', 'shopify_runtime_purge_job');
 	// SD-741: items to the primary shop as drafts, links in the others, and the seed.
 	shopify_worker_register($registry, 'catalogue.upsert', 'shopify_catalogue_upsert_job');
@@ -230,7 +241,7 @@ function shopify_worker_lock_file(string $db) {
  *
  * @param array<string, string> $opts
  */
-function shopify_worker_boot(array $opts, string $usage): bool {
+function shopify_worker_boot(array $opts, string $usage, bool $fiscalYear = false): bool {
 	global $db_type, $sqhost, $squser, $sqpass, $sqdb, $db_encode, $connection;
 	$db = $opts['db'] ?? '';
 	if (!preg_match('/^[a-z0-9_]{1,40}$/', $db)) {
@@ -242,7 +253,7 @@ function shopify_worker_boot(array $opts, string $usage): bool {
 	require_once __DIR__ . '/../includes/shopify/bootstrap.php';
 	require_once __DIR__ . '/../includes/shopify/events.php';
 	try {
-		shopify_bootstrap($db, false); // the commands post nothing, so no fiscal year is needed
+		shopify_bootstrap($db, $fiscalYear); // the commands post nothing; golive reads the webshop groups of the fiscal year
 	} catch (ShopifyBootstrapError $e) {
 		fwrite(STDERR, "shopify worker: $db can't be used: " . $e->getMessage() . "\n");
 		return false;
@@ -446,6 +457,11 @@ function shopify_worker_cmd_set_app(array $opts): int {
 	}
 	require_once __DIR__ . '/../includes/shopify/oauth.php';
 	$secret = trim((string)fgets(STDIN));
+	if (preg_match('/[\s\\\\]/', $secret)) {
+		// a backslash or a space is no part of a Shopify client secret: most likely printf '%s\\n', which stores a literal \n
+		fwrite(STDERR, "set-app: the client secret has a backslash or a space in it, so every webhook signature would fail; pipe it with printf '%s' \"\$SECRET\" | ...\n");
+		return 2;
+	}
 	shopify_db_transaction(function () use ($opts, $secret) {
 		shopify_save_secret($opts['shop'], SHOPIFY_OAUTH_CLIENT_ID, $opts['client-id']);
 		if ($secret !== '') {
@@ -544,7 +560,8 @@ function shopify_worker_cmd_remap(array $opts): int {
 }
 
 /**
- * Prints each shop's counterpart scan cursor and the last 07:00 overview (SD-768) as one JSON line.
+ * Prints each shop's counterpart scan cursor, its orders marked handled outside the import and the
+ * last 07:00 overview (SD-768) as one JSON line.
  *
  * @param array<string, string> $opts
  */
@@ -554,11 +571,99 @@ function shopify_worker_cmd_status(array $opts): int {
 	}
 	require_once __DIR__ . '/../includes/shopify/services/monitor.php';
 	$scan = array();
+	$handled = array();
 	foreach (shopify_shops() as $shop) {
 		$scan[$shop['shop_key']] = shopify_queue_state_get(shopify_monitor_state_key((string)$shop['shop_key']));
+		$handled[$shop['shop_key']] = shopify_monitor_handled((int)$shop['id']);
 	}
-	echo json_encode(array('counterpart' => $scan, 'overview' => shopify_queue_state_get(SHOPIFY_MONITOR_OVERVIEW_STATE)), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+	echo json_encode(array('counterpart' => $scan, 'handled' => $handled, 'overview' => shopify_queue_state_get(SHOPIFY_MONITOR_OVERVIEW_STATE)),
+		JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
 	return 0;
+}
+
+/**
+ * Marks a web order of --shop as handled outside the import (shopify_monitor_mark_handled()), so the
+ * counterpart scan stops alarming it; --undo removes the mark. Prints the mark as one JSON line.
+ *
+ * @param array<string, string> $opts
+ */
+function shopify_worker_cmd_counterpart_handled(array $opts): int {
+	$usage = 'counterpart-handled --db=<tenant> --shop=<shop_key> --order=<gid or #name> --by=<who> [--note=<text>] [--undo]';
+	if (trim($opts['order'] ?? '') === '' || trim($opts['by'] ?? '') === '' || !in_array($opts['undo'] ?? '0', array('0', '1'), true)) {
+		fwrite(STDERR, "usage: php tools/shopify_worker.php $usage\n");
+		return 2;
+	}
+	$shop = shopify_worker_stock_shop($opts, $usage);
+	if ($shop === null) {
+		return 2;
+	}
+	require_once __DIR__ . '/../includes/shopify/services/monitor.php';
+	try {
+		$mark = shopify_monitor_mark_handled($shop, trim($opts['order']), trim($opts['by']), trim($opts['note'] ?? ''), ($opts['undo'] ?? '0') === '1');
+	} catch (InvalidArgumentException $e) {
+		fwrite(STDERR, 'counterpart-handled: ' . $e->getMessage() . "\n");
+		return 2;
+	}
+	echo json_encode($mark, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+	return 0;
+}
+
+/**
+ * Runs the go-live of --shop (shopify_golive()) as far as it can and prints the result as one JSON line:
+ * the step it stopped at, why, and every step done so far with its time. Holds the worker lock, so no
+ * pass runs meanwhile (a dry run takes no lock and writes nothing, not even --evidence); the jobs it queues run on the next passes, and running it again goes on.
+ * Exits 0 when the shop is live or the run waits (for a job or a --confirm), 1 when a step stopped.
+ *
+ * @param array<string, string> $opts
+ */
+function shopify_worker_cmd_golive(array $opts): int {
+	$usage = 'golive --db=<tenant> --shop=<shop_key> [--dry-run] [--confirm=<step>[,<step>]] [--manifest=<ids>] [--evidence=<file>]';
+	if (($opts['shop'] ?? '') === '' || !in_array($opts['dry-run'] ?? '0', array('0', '1'), true)) {
+		fwrite(STDERR, "usage: php tools/shopify_worker.php $usage\n");
+		return 2;
+	}
+	if (!shopify_worker_boot($opts, $usage, true)) {
+		return 2;
+	}
+	require_once __DIR__ . '/../includes/shopify/services/goLive.php';
+	$dryRun = ($opts['dry-run'] ?? '0') === '1';
+	// a dry run reads only, so it takes no lock and creates no lock file
+	$lock = $dryRun ? null : shopify_worker_lock_file($opts['db']);
+	if ($lock === false) {
+		return 3;
+	}
+	if ($lock !== null) {
+		flock($lock, LOCK_EX);
+	}
+	try {
+		$args = array('dry_run' => ($opts['dry-run'] ?? '0') === '1', 'confirm' => (string)($opts['confirm'] ?? ''), 'evidence' => (string)($opts['evidence'] ?? ''));
+		if (array_key_exists('manifest', $opts)) {
+			$args['manifest'] = $opts['manifest'];
+		}
+		$result = shopify_golive(array('db' => $opts['db']), $opts['shop'], $args);
+		echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+		return $result['status'] === 'stop' ? 1 : 0;
+	} finally {
+		if ($lock !== null) {
+			flock($lock, LOCK_UN);
+			fclose($lock);
+		}
+	}
+}
+
+/**
+ * Prints the virtual lager's status (K60, shopify_virtual_lager_status()) as one JSON line; exits 1 unless it passes.
+ *
+ * @param array<string, string> $opts
+ */
+function shopify_worker_cmd_virtual_lager(array $opts): int {
+	if (!shopify_worker_boot($opts, 'virtual-lager --db=<tenant>')) {
+		return 2;
+	}
+	require_once __DIR__ . '/../includes/shopify/services/goLive.php';
+	$status = shopify_virtual_lager_status(array('db' => $opts['db']));
+	echo json_encode($status, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+	return $status['passed'] ? 0 : 1;
 }
 
 /**
@@ -569,7 +674,7 @@ function shopify_worker_parse(array $argv): array {
 	$command = $argv[1] ?? '';
 	$opts = array();
 	foreach (array_slice($argv, 2) as $arg) {
-		if (preg_match('/^--([a-z-]+)=(.*)$/', $arg, $m)) {
+		if (preg_match('/^--([a-z-]+)=(.*)$/s', $arg, $m)) {
 			$opts[$m[1]] = $m[2];
 		} elseif (in_array($arg, SHOPIFY_WORKER_SWITCHES, true)) {
 			// a switch alone means on; any other option without a value is dropped, so the command asks for it
