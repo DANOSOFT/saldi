@@ -15,6 +15,7 @@
 // 20261105 CL/SZ SD-756: K18 waits on WP13 only; the BYPASS fulfil check is done.
 // 20261105 CL/SZ SD-757: K09, K13, K19 and K55.
 // 20261204 CL/LH SD-768: NF3; a script's result line may name any scenario id, not only a K.
+// 20261206 CL/LH SD-769: K06 and K60; K19 gets its empty args, which the script runner reads.
 
 require_once __DIR__ . '/../ShopifyEnv.php';
 require_once __DIR__ . '/../FakeShopifyStore.php';
@@ -55,8 +56,25 @@ function shopify_sandbox_scenarios(): array
 			'title' => 'a stock baseline is set per shop, with every pair acknowledged',
 			'targets' => ['sandbox'],
 			'script' => 'K19.php',
+			'args' => [],
 			'owner' => 'DTAILS',
 			'elsewhere' => ['status' => 'SKIP', 'detail' => 'runs on the server that hosts the sandbox tenant; on the fake it is StockSetsBaselineTest'],
+		],
+		'K06' => [
+			'title' => 'a go-live checklist per shop with the time the old integration closed and the stock baseline; the old and new intake never run at once',
+			'targets' => ['sandbox'],
+			'script' => 'K06.php',
+			'args' => [],
+			'owner' => 'Lui',
+			'elsewhere' => ['status' => 'SKIP', 'detail' => 'runs on the server that hosts the sandbox tenant, after golive; on the fake it is GoLiveSyncTest'],
+		],
+		'K60' => [
+			'title' => 'the virtual lager stands at zero, with the role ingen and no location, after the last old shop closed',
+			'targets' => ['sandbox'],
+			'script' => 'K60.php',
+			'args' => [],
+			'owner' => 'Lui',
+			'elsewhere' => ['status' => 'SKIP', 'detail' => 'runs on the server that hosts the sandbox tenant; on the fake it is GoLiveSyncTest'],
 		],
 		'K55' => [
 			'title' => 'a set shows complete sets per lager and the cross-location ones on the split-set lager, never more than the lagre can assemble',
