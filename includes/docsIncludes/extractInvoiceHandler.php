@@ -47,6 +47,7 @@
 //                "Opdatér alle" and the reading of new arrivals send auto=1: a document read meanwhile is answered alreadyRead and not read again.
 //                An automatic save marks the document done (scan_queued = 0).
 //                The kreditor match is poolVendorMatchScanned() (poolVendorMatcher.php), shared with the server's reading.
+// 20261124 CL/LH A refused save answers with the field it was refused for (poolMetadataErrorText()), not the general text.
 //
 // Set JSON response header FIRST
 header('Content-Type: application/json');
@@ -382,12 +383,9 @@ if ($action === 'save') {
 		$result['vendor'] = $vendorMatch;
 		echo json_encode($result, JSON_INVALID_UTF8_SUBSTITUTE);
 	} catch (RuntimeException | InvalidArgumentException $error) {
-		$status = $error->getCode() === 409 ? 409 : 422;
-		http_response_code($status);
-		$message = $status === 409
-			? findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id)
-			: findtekst('5254|Kontrollér konto, beløb og dato. Ingen ændringer er gemt.', $sprog_id);
-		echo json_encode(['success' => false, 'error' => $message]);
+		http_response_code($error->getCode() === 409 ? 409 : 422);
+		// jsString() turns a legacy (ISO-8859) database's text into JSON, where json_encode() gives false
+		echo '{"success":false,"error":' . jsString([poolMetadataErrorText($error, $sprog_id)]) . '}';
 	}
 	exit;
 }
