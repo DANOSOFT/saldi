@@ -88,6 +88,8 @@
 // 20261211 CL/MMR SD-815 Codex round 57: inside a caller's PostgreSQL transaction that is not READ COMMITTED nothing is done at all (ensurePoolFilesReadCommitted()), not only the flag.
 //                 Its snapshot may predate a trigger, reference or constraint another session committed, so the duplicate collapse could miss its guard. A later login does it.
 // 20261211 CL/MMR SD-815 Codex round 58: ensurePoolFilesReadCommitted() reads the level through ensurePoolFilesSelect() (no suppressed warning) and ifset(); a failed read is logged and nothing is done.
+// 20261211 CL/MMR SD-815 Codex round 59: the level is read inside the savepoint pool_files_schema, so a read PostgreSQL refuses is rolled back and the caller's transaction stays usable; any exception from it is caught.
+//                 ensurePoolFilesBackfillFinish() no longer reads the level again: a transaction's level cannot change once it has run a statement.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -202,14 +204,15 @@ if (!function_exists('ensurePoolFilesInTransaction')) {
 if (!function_exists('ensurePoolFilesReadCommitted')) {
 	/**
 	 * Whether the caller's PostgreSQL transaction is READ COMMITTED, so each statement reads with a fresh snapshot.
-	 * False also when the level cannot be read (logged; then nothing is done, which is safe).
+	 * False also when the level cannot be read (logged; then nothing is done, which is safe). Called inside
+	 * ensurePoolFilesSchema()'s savepoint, which is rolled back after a failed read.
 	 *
 	 * @return bool
 	 */
 	function ensurePoolFilesReadCommitted(): bool {
 		try {
 			$row = db_fetch_array(ensurePoolFilesSelect("SELECT current_setting('transaction_isolation') AS level", __LINE__));
-		} catch (EnsurePoolFilesSchemaUnknown $e) {
+		} catch (Throwable $e) { // EnsurePoolFilesSchemaUnknown, or db_select()'s own exception when db_throw_errors is set
 			error_log('ensurePoolFilesSchema: nothing done, the transaction isolation level could not be read: ' . $e->getMessage());
 			return false;
 		}
@@ -1100,8 +1103,8 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 	 * again; when there are any, nothing is written and the next login fills them. Returns whether the flag was written.
 	 * An amount saved after the flag is the writer's to normalize (the pool writers write norm_amount with it).
 	 * The read under the lock must see every committed save: PostgreSQL's own transaction is READ COMMITTED (a new
-	 * snapshot per statement); inside a caller's transaction that is not READ COMMITTED (its snapshot may predate a save)
-	 * nothing is written and a later login finishes. MySQL/MariaDB run that one transaction at REPEATABLE READ (SET
+	 * snapshot per statement); a caller's transaction is READ COMMITTED here, as ensurePoolFilesSchema() does nothing in
+	 * one at another level (a transaction's level cannot change once it has run a statement). MySQL/MariaDB run that one transaction at REPEATABLE READ (SET
 	 * TRANSACTION without SESSION: the session's own level is unchanged afterwards), where the locking read also locks
 	 * the gaps, so no row can be inserted either, also in an empty pool_files.
 	 *
@@ -1112,9 +1115,6 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 	function ensurePoolFilesBackfillFinish(string $db_type): bool {
 		$mysql = in_array($db_type, array('mysql', 'mysqli'), true);
 		$nested = !$mysql && ensurePoolFilesInTransaction();
-		if ($nested && !ensurePoolFilesReadCommitted()) {
-			return false; // the caller's snapshot may not show a save committed since: no flag, a later login finishes
-		}
 		if ($mysql) {
 			if (!ensurePoolFilesMysqlExec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') || !ensurePoolFilesMysqlExec('START TRANSACTION')) {
 				throw new EnsurePoolFilesSchemaUnknown('pool_files backfill: transaction not started');
@@ -1180,17 +1180,18 @@ if (!function_exists('ensurePoolFilesSchema')) {
 		// gets a savepoint of its own and rolls back to it on any failure (the caller can go on), and it takes a
 		// transaction-level advisory lock, which ends with the caller's transaction and never outlives it.
 		$nested = !in_array($db_type, array('mysql', 'mysqli'), true) && ensurePoolFilesInTransaction();
-		// Every step decides from fresh reads (triggers, references, constraints, pending rows). A caller's transaction at
-		// REPEATABLE READ or SERIALIZABLE keeps a snapshot that may predate another session's committed change, so nothing
-		// is done there (not even a read that could fail); a later login in a fresh transaction does it.
-		if ($nested && !ensurePoolFilesReadCommitted()) {
-			return array();
-		}
 		if ($nested) {
 			db_modify('SAVEPOINT pool_files_schema', __FILE__ . " linje " . __LINE__);
 		}
 		$completed = false;
 		try {
+			// Every step decides from fresh reads (triggers, references, constraints, pending rows). A caller's transaction
+			// at REPEATABLE READ or SERIALIZABLE keeps a snapshot that may predate another session's committed change, so
+			// nothing is done there; a later login in a fresh transaction does it. The level is read inside the savepoint:
+			// a failed read is rolled back below and leaves the caller's transaction usable.
+			if ($nested && !ensurePoolFilesReadCommitted()) {
+				return array();
+			}
 			$result = ensurePoolFilesSchemaRun($db_type, $done, $nested);
 			$completed = true;
 			return $result;

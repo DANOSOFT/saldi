@@ -36,7 +36,9 @@
 // 20261211 CL/MMR SD-815 Codex round 56: inside a caller's REPEATABLE READ transaction whose snapshot predates a save, no flag is written; a later login fills the row and writes it.
 // 20261211 CL/MMR SD-815 Codex round 57: inside a caller's REPEATABLE READ snapshot nothing is done, so a DELETE trigger committed since cannot be missed; a fresh run finds it and deletes nothing.
 // 20261211 CL/MMR SD-815 Codex round 58: setUp loads includes/std_func.php, so the helper's ifset() is the real one, and the test hooks read their globals through ifset(); an isolation level that cannot be read (hook ensurePoolFilesFailRead) is logged and nothing is done.
+// 20261211 CL/MMR SD-815 Codex round 59: the forced read really fails in PostgreSQL (no savepoint of the double's own), in both db_select() modes; the caller's transaction stays usable and keeps its earlier work.
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -78,7 +80,14 @@ final class EnsurePoolFilesSchemaTest extends TestCase
                 $connection = $GLOBALS['ensurePoolFilesConnection'];
                 $failRead = ifset($GLOBALS, 'ensurePoolFilesFailRead');
                 if ($failRead !== null && str_contains($sql, $failRead)) {
-                    $GLOBALS['ensurePoolFilesErrors'][] = 'forced read failure'; // as db_select() answers a failed read: false
+                    // As includes/db_query.php's db_select(): the statement really fails in the open transaction, with no
+                    // savepoint of its own, so PostgreSQL marks the transaction failed; then false, or its exception when
+                    // db_throw_errors is set.
+                    @pg_query($connection, "SELECT current_setting('transaction_isolation')::int");
+                    $GLOBALS['ensurePoolFilesErrors'][] = pg_last_error($connection);
+                    if (ifset($GLOBALS, 'ensurePoolFilesFailReadThrows', false)) {
+                        throw new RuntimeException('Database query failed.');
+                    }
                     return false;
                 }
                 $inTransaction = pg_transaction_status($connection) === PGSQL_TRANSACTION_INTRANS && empty($GLOBALS['ensurePoolFilesRaw']);
@@ -180,7 +189,7 @@ final class EnsurePoolFilesSchemaTest extends TestCase
             }
             pg_close($this->connection);
         }
-        unset($GLOBALS['ensurePoolFilesWhileBlocked'], $GLOBALS['ensurePoolFilesBlockedRows'], $GLOBALS['ensurePoolFilesBeforeLock'], $GLOBALS['ensurePoolFilesBeforeFlag'], $GLOBALS['ensurePoolFilesFailRead']);
+        unset($GLOBALS['ensurePoolFilesWhileBlocked'], $GLOBALS['ensurePoolFilesBlockedRows'], $GLOBALS['ensurePoolFilesBeforeLock'], $GLOBALS['ensurePoolFilesBeforeFlag'], $GLOBALS['ensurePoolFilesFailRead'], $GLOBALS['ensurePoolFilesFailReadThrows']);
         if ($this->log !== '' && is_file($this->log)) {
             unlink($this->log);
         }
@@ -567,16 +576,30 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertSame('0', pg_fetch_result($this->sql('SELECT count(*) FROM pool_delete_audit'), 0, 0));
     }
 
-    public function testAnUnreadableIsolationLevelInACallersTransactionIsLoggedAndNothingIsDone(): void
+    /** @return array<string, array{0: bool}> */
+    public static function failedReadModes(): array
     {
-        $this->sql(self::OLD_OPRET_POOL_FILES); // inside the test's own (caller's) transaction
+        return ['db_select() answers false' => [false], 'db_select() throws (db_throw_errors)' => [true]];
+    }
+
+    #[DataProvider('failedReadModes')]
+    public function testARefusedIsolationReadLeavesTheCallersTransactionUsable(bool $throws): void
+    {
+        // The test's own transaction is the caller's: its work so far must survive the helper.
+        $this->sql(self::OLD_OPRET_POOL_FILES);
+        $this->sql('CREATE TABLE caller_work (v integer)');
+        $this->sql('INSERT INTO caller_work VALUES (1)');
         $GLOBALS['ensurePoolFilesFailRead'] = "current_setting('transaction_isolation')";
+        $GLOBALS['ensurePoolFilesFailReadThrows'] = $throws;
 
         self::assertSame([], ensurePoolFilesSchema('postgresql'));
 
+        self::assertNotSame([], $GLOBALS['ensurePoolFilesErrors'], 'the read really failed in PostgreSQL');
         self::assertStringContainsString('the transaction isolation level could not be read', (string) file_get_contents($this->log));
+        self::assertSame(PGSQL_TRANSACTION_INTRANS, pg_transaction_status($this->connection), 'the caller\'s transaction is not in a failed state');
+        self::assertSame('1', pg_fetch_result($this->sql('SELECT count(*) FROM caller_work'), 0, 0), 'the caller\'s earlier work is still there');
         self::assertNotContains('norm_amount', $this->columns(), 'nothing was changed');
-        unset($GLOBALS['ensurePoolFilesFailRead']);
+        unset($GLOBALS['ensurePoolFilesFailRead'], $GLOBALS['ensurePoolFilesFailReadThrows']);
         self::assertContains('norm_amount', ensurePoolFilesSchema('postgresql'), 'a run that can read it does the work');
     }
 
