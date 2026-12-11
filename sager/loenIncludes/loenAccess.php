@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loenIncludes/loenAccess.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- sager/loenIncludes/loenAccess.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 // 20261210 CDX/NTR Trim the typed case number before validating it as an identifier.
 // 20261210 CDX/NTR Clear approval when reopening unpaid slips linked to a rejected settlement.
 // 20261210 CDX/NTR Allow 15-digit case numbers and report the case rows locked for a save.
+// 20261211 CDX/NTR Keep wage slips readable after their case is deleted.
 
 /**
  * Read an identifier without accepting SQL, signs, fractions, arrays or an overflowing integer.
@@ -131,15 +132,17 @@ function loenMayChange($slip, bool $owner, bool $approver, string $action): bool
  * @param int $id Validated wage-slip identifier.
  * @param int $targetCaseNumber Validated destination case number during a save or transfer.
  * @param list<int>|null $lockedCases Receives the case IDs locked before the slip.
- * @return array<string, mixed>|false The locked stored row, or false if it does not exist.
+ * @return array<string, mixed>|false The stored row, or false if the slip is missing or moved to an unlocked case.
  */
 function loenLockSlip(int $id, int $targetCaseNumber = 0, ?array &$lockedCases = null) {
 	$lockedCases = array();
 	$cases = array();
+	$originalCase = 0;
 	if ($id) {
 		$row = db_fetch_array(db_select("select sag_id from loen where id='$id'", __FILE__ . ' linje ' . __LINE__));
-		if ($row && (int)$row['sag_id']) {
-			$cases[] = (int)$row['sag_id'];
+		$originalCase = (int)($row['sag_id'] ?? 0);
+		if ($originalCase) {
+			$cases[] = $originalCase;
 		}
 	}
 	if ($targetCaseNumber) {
@@ -159,10 +162,21 @@ function loenLockSlip(int $id, int $targetCaseNumber = 0, ?array &$lockedCases =
 		return false;
 	}
 	$slip = db_fetch_array(db_select("select * from loen where id='$id' for update", __FILE__ . ' linje ' . __LINE__));
-	if ($slip && (int)$slip['sag_id'] && !in_array((int)$slip['sag_id'], $lockedCases, true)) {
+	if ($slip && (int)$slip['sag_id'] !== $originalCase && !loenSlipCaseLocked($slip, $lockedCases)) {
 		return false; // A concurrent case move requires a fresh request with the correct lock order.
 	}
 	return $slip;
+}
+
+/**
+ * Check whether the slip is case-free or its case was locked before the slip.
+ *
+ * @param array<string, mixed> $slip The locked wage slip.
+ * @param list<int> $lockedCases Case IDs locked before the slip.
+ */
+function loenSlipCaseLocked(array $slip, array $lockedCases): bool {
+	$caseId = (int)$slip['sag_id'];
+	return !$caseId || in_array($caseId, $lockedCases, true);
 }
 
 /**

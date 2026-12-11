@@ -2,6 +2,7 @@
 // 20261110 CDX/NTR SST-980 Run the real wage-slip controller with recorded database operations.
 // 20261210 CDX/NTR Supply employee rows and translated text in the tenant encoding.
 // 20261210 CDX/NTR Model case locks and a destination that appears after the slip is locked.
+// 20261211 CDX/NTR Model a wage slip whose case was deleted.
 
 final class WageSlipRenderReached extends RuntimeException {}
 
@@ -11,6 +12,7 @@ final class WageSlipHarness {
 	public static array $writes = array();
 	public static array $transactions = array();
 	public static ?int $initialCase = null;
+	public static ?int $deletedCase = null;
 	public static ?int $lateDestination = null;
 	public static bool $stopBeforeRender = false;
 
@@ -20,7 +22,7 @@ final class WageSlipHarness {
 			return new ArrayIterator(array(array('sag_id' => self::$initialCase ?? self::$slip['sag_id'])));
 		}
 		if (preg_match("/^select id from sager where id='([0-9]+)' for update$/", $sql, $case)) {
-			return new ArrayIterator(array(array('id' => $case[1])));
+			return new ArrayIterator((int)$case[1] === self::$deletedCase ? array() : array(array('id' => $case[1])));
 		}
 		if (self::$lateDestination && str_starts_with($sql, 'select id,ref from SAGER where sagsnr=')) {
 			return new ArrayIterator(array(array('id' => self::$lateDestination, 'ref' => 'Destination')));

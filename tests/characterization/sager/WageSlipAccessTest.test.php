@@ -3,6 +3,7 @@
 // 20261125 CDX/NTR Rejection copies piecework lines only for stored piecework slip types.
 // 20261210 CDX/NTR Cover saved hour types, case and task form values, and LATIN9 refusals.
 // 20261210 CDX/NTR Cover large case numbers and refuse destinations that resolve after locking the slip.
+// 20261211 CDX/NTR Cover read access after case deletion and blank-case saves.
 
 declare(strict_types=1);
 
@@ -134,6 +135,37 @@ final class WageSlipAccessTest extends TestCase {
 		self::assertSame(403, http_response_code());
 		self::assertSame(array(), WageSlipHarness::$writes);
 		self::assertStringContainsString("sager where id='7' for update", WageSlipHarness::$queries[1]);
+	}
+
+	public function testSlipWithDeletedCaseCanBeViewedButCannotBeChanged(): void {
+		$this->boot();
+		WageSlipHarness::$deletedCase = 7;
+
+		$this->request($this->saveForm());
+		self::assertSame(403, http_response_code());
+		self::assertSame(array(), WageSlipHarness::$writes);
+		self::assertSame(array('begin', 'rollback'), WageSlipHarness::$transactions);
+
+		WageSlipHarness::$transactions = array();
+		WageSlipHarness::$stopBeforeRender = true;
+		$this->expectException(WageSlipRenderReached::class);
+		$this->request(array());
+	}
+
+	public function testBlankCaseDoesNotResolveToAnExistingCaseNumberedZero(): void {
+		$this->boot(array('sag_id' => 0));
+		WageSlipHarness::$lateDestination = 9;
+		WageSlipHarness::$stopBeforeRender = true;
+		$form = $this->saveForm();
+		$form['sag_nr'] = '';
+		try {
+			$this->request($form);
+			self::fail('The draft did not reach rendering');
+		} catch (WageSlipRenderReached $render) {
+			self::assertCount(1, WageSlipHarness::$writes);
+			self::assertStringContainsString("sag_id='0'", WageSlipHarness::$writes[0]);
+			self::assertNotContains("select id,ref from SAGER where sagsnr='0'", WageSlipHarness::$queries);
+		}
 	}
 
 	public function testCaseNumbersUseTheCaseFieldRange(): void {

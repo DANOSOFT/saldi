@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -58,6 +58,8 @@
 // 20261210 CDX/NTR Persist the recalculated total in the same transaction as the authorized transfer.
 // 20261210 CDX/NTR Verify the destination case lock and commit recalculated transfers before rendering.
 //                  Use the numeric date when PHP intl is unavailable.
+// 20261211 CDX/NTR Show orphaned slips read-only and treat a blank case as no case.
+//                  Set refusal status codes while response headers are writable.
 
 require_once(__DIR__ . '/loenAccess.php');
 
@@ -98,7 +100,9 @@ function ret_loen() {
 	try {
 		$request = loenRequest($_GET, $_POST);
 	} catch (InvalidArgumentException $error) {
-		http_response_code(400);
+		if (!headers_sent()) {
+			http_response_code(400);
+		}
 		print htmlspecialchars(findtekst_utf8('salary.invalid_request|Ugyldig lønseddel eller handling', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 		return;
 	}
@@ -110,12 +114,16 @@ function ret_loen() {
 	transaktion('begin');
 	$storedSlip = loenLockSlip($id, $request['action'] === 'view' ? 0 : ($_POST['sag_nr'] ?? 0), $lockedCases);
 	$owner = $storedSlip && db_escape_string((string)$storedSlip['oprettet_af']) === $brugernavn;
+	$canWriteSlip = $storedSlip && loenSlipCaseLocked($storedSlip, $lockedCases)
+		&& loenMayChange($storedSlip, $owner, $approver, $request['action']);
 	$allowed = $id
-		? ($storedSlip && ($request['action'] === 'view' || loenMayChange($storedSlip, $owner, $approver, $request['action'])))
+		? ($storedSlip && ($request['action'] === 'view' || $canWriteSlip))
 		: in_array($request['action'], array('view', 'gem', 'afslut'), true);
 	if (!$allowed) {
 		transaktion('rollback');
-		http_response_code(403);
+		if (!headers_sent()) {
+			http_response_code(403);
+		}
 		print htmlspecialchars(findtekst_utf8('salary.access_denied|Du må ikke ændre denne lønseddel', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 		return;
 	}
@@ -134,7 +142,9 @@ function ret_loen() {
 		$afvist_pga = $_POST['afvist_pga'] ?? '';
 		if (!is_string($afvist_pga)) {
 			transaktion('rollback');
-			http_response_code(400);
+			if (!headers_sent()) {
+				http_response_code(400);
+			}
 			return;
 		}
 		if (trim($afvist_pga) !== '') {
@@ -382,11 +392,13 @@ function ret_loen() {
 		$skur=$skur_1."|".$skur_2;
 		$korsel.="|$km_sats|$km_fra";
 		$qtxt = "select id,ref from SAGER where sagsnr='$sag_nr'";
-		if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+		if ($sag_nr && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)))) {
 			$sag_id = (int)$r['id'];
 			if (!in_array($sag_id, $lockedCases, true)) {
 				transaktion('rollback');
-				http_response_code(409);
+				if (!headers_sent()) {
+					http_response_code(409);
+				}
 				print htmlspecialchars(findtekst_utf8('salary.invalid_request|Ugyldig lønseddel eller handling', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 				return;
 			}
@@ -673,12 +685,14 @@ function ret_loen() {
 	}
 #xit;
 	$canEditSlip = false;
+	$renderCaseLocked = $transferSaved;
 	if (!$transferSaved) {
 		transaktion('commit');
 		transaktion('begin');
-		$renderSlip = loenLockSlip((int)$id);
+		$renderSlip = loenLockSlip((int)$id, 0, $renderLockedCases);
+		$renderCaseLocked = $renderSlip && loenSlipCaseLocked($renderSlip, $renderLockedCases);
 		$renderOwner = $renderSlip && db_escape_string((string)$renderSlip['oprettet_af']) === $brugernavn;
-		$canEditSlip = loenMayChange($renderSlip, $renderOwner, $approver, 'gem');
+		$canEditSlip = $renderCaseLocked && loenMayChange($renderSlip, $renderOwner, $approver, 'gem');
 	}
 	$allowRenderWrites = !$datoMangler && $canEditSlip;
 	$id       = (int)$id;
@@ -1751,11 +1765,11 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 								print "<SCRIPT LANGUAGE=\"JavaScript\">document.forms[0].submit();</SCRIPT>";
 							} elseif(isset($_POST['fejltxt']) && $_POST['fejltxt']) print tekstboks($_POST['fejltxt']);
 						}
-						if (substr($sag_rettigheder,6,1) && $afsluttet && !$godkendt && !$afvist) {
+						if ($renderCaseLocked && $approver && $afsluttet && !$godkendt && !$afvist) {
 							print "<input name=\"godkend\" type=\"submit\" class=\"button gray medium textSpaceLarge\" value=\"".findtekst('555|Godkend', $sprog_id)."\" onclick=\"return confirm('".findtekst('3013|Bekræft godkendelse', $sprog_id)."')\">";
 							print "<input name=\"afvis\" type=\"submit\" class=\"button gray medium textSpaceLarge\" value=\"".findtekst('3010|Afvis', $sprog_id)."\" onclick=\"return confirm('".findtekst('3014|Bekræft afvisning', $sprog_id)."')\">";
 						}
-						if (substr($sag_rettigheder,6,1) && $godkendt && !$afregnet && !$afvist) { #20170524 Tilføjet '&& !$afvist'
+						if ($renderCaseLocked && $approver && $godkendt && !$afregnet && !$afvist) { #20170524 Tilføjet '&& !$afvist'
 							print "<input name=\"afvis\" type=\"submit\" class=\"button gray medium textSpaceLarge\" value=\"".findtekst('3010|Afvis', $sprog_id)."\" onclick=\"return confirm('".findtekst('3015|Vil du afvise denne godkendte seddel?', $sprog_id)."')\">";
 #							print "<input name=\"tilbagefoer\" type=\"submit\" class=\"button gray medium textSpaceLarge\" value=\"Tilbagef&oslash;r\" onclick=\"return confirm('Vil du tilbageføre denne seddel?')\">";
 						}
