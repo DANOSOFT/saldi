@@ -54,9 +54,12 @@
 //                 Approval from another session, a second approval and a failed invoicing are not answered as an approval and invoice nothing.
 //                 A failed invoicing is answered 500 and keeps the hold's expiry, an approval clears it, a hold with no order is answered 409, and Mit salg refuses the approval once signed out.
 //                 An approval of an order invoiced elsewhere clears the hold's expiry too, and rental/rental.php keeps an expired hold whose order is invoiced (status 3, or status 2 with an invoice number) and removes the other expired ones.
+// 20261208 CL/LH Merge of master into #1199: approvals pay through a loopback Vibrant (support/VibrantMock.php), as updateBooking approves only a payment Vibrant confirms (SST-841).
+//                A refused invoice leaves the paid booking approved (no expiry), as master's update_booking_payment() retries it later.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
+require_once __DIR__ . '/support/VibrantMock.php';
 require_once __DIR__ . '/../../../includes/stdFunc/rentalBookingCustomer.php';
 require_once __DIR__ . '/../../../mysale/shopLookup.php';
 
@@ -76,6 +79,7 @@ final class BookingOrderVatTest extends CharacterizationTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
+        VibrantMock::start(); // SST-841: an approval needs a payment Vibrant confirms
         $log = self::orderLogFile();
         self::$orderLog = is_file($log) ? (string) file_get_contents($log) : null;
         $booking = PublicBookingDatabase::name('_vat_1');
@@ -124,6 +128,7 @@ final class BookingOrderVatTest extends CharacterizationTestCase
         } else {
             file_put_contents($log, self::$orderLog);
         }
+        VibrantMock::stop();
         parent::tearDownAfterClass();
     }
 
@@ -369,6 +374,7 @@ final class BookingOrderVatTest extends CharacterizationTestCase
             $this->assertGreaterThan(0, $booking, "$script made no hold; it said: " . $res['body']);
             $this->assertIsArray($res['session'], 'the visitor keeps the session');
             $visitor['session'] = $res['session'];
+            VibrantMock::bindPayment(self::$booking, $booking); // as vibrantPaymentLink.php binds the payment before the page polls it
         }
         $conn = CharacterizationEnv::connect(self::$booking);
         try {
@@ -723,9 +729,14 @@ final class BookingOrderVatTest extends CharacterizationTestCase
         $this->assertIsArray($res['answer']);
         $this->assertArrayHasKey('error', $res['answer'], 'an error the page can show');
         $this->assertSame(500, $res['status'], 'updateBooking answered: ' . json_encode($res['answer']));
-        $this->assertSame($before, self::written($made), 'nothing is written');
-        $this->assertNotInvoiced(self::written($made), 'the invoicing was refused');
-        $this->assertSame($before['hold']['expiry_time'], self::written($made)['hold']['expiry_time'], 'the hold keeps the expiry it had');
+        // SST-841 (master): the payment Vibrant confirmed approves the booking before it is invoiced, so the hold no longer
+        // expires and a later call retries the invoice; nothing else is written.
+        $after = self::written($made);
+        $this->assertNull($after['hold']['expiry_time'], 'the paid booking stays approved, so a later call invoices it');
+        $before['hold']['expiry_time'] = null;
+        $this->assertSame($before, $after, 'nothing else is written');
+        $this->assertLessThan(3, (int) $after['order']['status'], 'the order is not invoiced');
+        $this->assertSame('', trim((string) $after['order']['fakturanr']), 'the order has no invoice number');
     }
 
     #[DataProvider('publicScripts')]

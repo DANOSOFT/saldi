@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-11-24 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,9 @@
 // ----------------------------------------------------------------------
 // 20261029 CL/MMR SST-840: The account name from the request is validated, and every request value is cast or escaped before it reaches SQL.
 //                 The includes in the entry block now use __DIR__.
+// 20261029 CL/MMR SST-841: updateBooking approves and invoices only a payment the server confirms with Vibrant.
+//                 It deletes only a pending booking whose payment never started, failed or was cancelled.
+//                 The action is the named handler update_booking_payment() in includes/vibrantPayment.php.
 // 20261030 CL/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
 // 20261105 CL/LH getClosedDates answers an empty list when no day is closed, instead of a message object the booking calendar cannot map over.
 // 20261105 CL/LH createBooking refuses a period that is not one, a stand that does not exist, and a stand that is booked or blocked on any calendar day of the period (rental_period_taken()), with the stand locked from that check until its hold is committed (rental_begin_stand_lock()).
@@ -47,6 +50,11 @@
 //                 updateBooking asks about the id as the request sent it and casts it for SQL only after that, so a list, a float, true or text such as '41abc' is answered 403.
 //                 An approval of an invoiced order also ends its hold's expiry (expiry_time NULL), as an approval that invoices does, so rental/rental.php no longer removes the hold of an order staff invoiced while it waited.
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261208 CL/LH Merge of master into #1199: updateBooking approves, invoices and deletes through master's update_booking_payment() (SST-841).
+//                Only a booking of this session is asked about (403 otherwise), and an invoiced order is not rejected (409).
+//                A rejection that deletes the order also deletes its lines; an approval of a booking that is gone answers 409, a failed invoice 500.
+// 20261210 CL/MMR SST-999 createBooking moves the end one day on for every closed day in the period (rental_extend_for_closed_days()), before the stand is checked.
+//                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted.
 //
 
 
@@ -56,7 +64,9 @@ include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
+include_once(__DIR__ . "/../includes/stdFunc/rentalClosedDays.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
+include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $db = public_tenant_db(ifset($_GET, "id", ""));
 include(__DIR__ . "/../includes/ordrefunc.php");
 
@@ -197,14 +207,8 @@ if(isset($_GET["createBooking"])){
     }
     $expiryTime = time() + 360;
     $expiryTime = date('Y-m-d H:i:s', $expiryTime);
-    $query = db_select("SELECT * FROM rentalclosed", __FILE__ . " linje " . __LINE__);
-    // if there is closed dates between the selected dates extend the end date by the number of days closed
-    while($row = db_fetch_array($query)){
-        $closedDate = strtotime($row["day"]);
-        if($closedDate >= $from && $closedDate <= $to){
-            $to = strtotime("+1 day", $to);
-        }
-    }
+    // Extend the end date by one day for every closed day in the period (closed days are not rental days).
+    $to = rental_extend_for_closed_days($from, $to, rental_closed_days());
     // The calendar only offers free days, but the request can name any stand and period: check the period as extended above.
     // The stand stays locked from the check until its hold is committed, so a second request for it waits and then finds the hold.
     if (!rental_begin_stand_lock($data["item_id"])) {
@@ -433,7 +437,8 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
 if(isset($_GET["updateBooking"])){
     $data = json_decode(file_get_contents("php://input"), true);
     if (!is_array($data)) $data = array();
-    $status = ifset($data, "status", "");
+    $rawStatus = ifset($data, "status", "");
+    $status = is_scalar($rawStatus) ? (string)$rawStatus : ""; // read as update_booking_payment() reads it, so true is not "approved"
     // Only a booking this visitor's session made through this page (createBooking recorded it there; Mit salg keeps its
     // own apart, rental_booking_mysale_notes()). The session stays open until the answer, so a second request of the
     // session about the booking waits for this one and finds what it did. The id is asked about as the request sent it
@@ -444,52 +449,65 @@ if(isset($_GET["updateBooking"])){
         exit;
     }
     $bookingId = (int)$data["id"];
-    $query = db_select("SELECT * FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
-    $res = db_fetch_array($query);
-    $orderId = $res ? (int)$res["order_id"] : 0;
-    if($status != "approved"){
-        // An invoiced order is never deleted. Its row is locked before it is read, so an invoicing of the order at the
-        // same time is either seen here or waits until the order is gone.
+    // SST-841: whether the booking is approved, invoiced or deleted is decided by update_booking_payment() on the payment
+    // the server confirms with Vibrant, never on the browser's word alone.
+    $reject = ($status !== "approved");
+    if ($reject) {
+        // An invoiced order is never deleted: the rejection is answered 409 and the hold, the order and its lines stay.
+        // The hold and its order are locked before they are read and stay locked until update_booking_payment() has
+        // deleted them (its delete commits this transaction), so an invoicing of the order at the same time is either
+        // seen here or waits until the order is gone.
         transaktion('begin');
-        $order = $orderId > 0 ? db_fetch_array(db_select("SELECT status, fakturanr FROM ordrer WHERE id = $orderId FOR UPDATE", __FILE__ . " linje " . __LINE__)) : false;
+    }
+    $res = db_fetch_array(db_select("SELECT order_id FROM rentalperiod WHERE id = $bookingId" . ($reject ? " FOR UPDATE" : ""), __FILE__ . " linje " . __LINE__));
+    $orderId = $res ? (int)$res["order_id"] : 0;
+    if (!$reject && $orderId <= 0) { // no hold, or a hold whose order was not made: nothing to invoice
+        http_response_code(409);
+        echo json_encode(["error" => "The booking has no order"]);
+        exit;
+    }
+    if ($reject && $orderId > 0) {
+        $order = db_fetch_array(db_select("SELECT status, fakturanr FROM ordrer WHERE id = $orderId FOR UPDATE", __FILE__ . " linje " . __LINE__));
         if ($order && ((int)$order["status"] >= 3 || trim((string)$order["fakturanr"]) !== "")) {
             transaktion('rollback');
             http_response_code(409);
             echo json_encode(["error" => "The booking is invoiced"]);
             exit;
         }
-        if ($orderId > 0) { // order_id is 0 for a hold whose order was not made: it has no lines to delete
-            db_modify("DELETE FROM ordrelinjer WHERE ordre_id = $orderId", __FILE__ . " linje " . __LINE__);
-        }
-        db_modify("DELETE FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__);
-        db_modify("DELETE FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
-        transaktion('commit');
-        rental_booking_unnote($_SESSION, $db, $bookingId); // saved with the session when the request ends
-        echo json_encode(["status" => "deleted"]);
-        exit;
-    }else{
-        $order = $orderId > 0 ? db_fetch_array(db_select("SELECT status, fakturanr FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__)) : false;
-        if (!$order) { // no hold, or a hold whose order was not made: nothing to invoice
-            http_response_code(409);
-            echo json_encode(["error" => "The booking has no order"]);
-            exit;
-        }
-        if ((int)$order["status"] >= 3 || trim((string)$order["fakturanr"]) !== "") {
-            // Invoiced already, by an earlier approval or by staff while the hold waited: nothing more to invoice. The
-            // hold is a booking now and no longer expires, so rental/rental.php does not remove it.
-            db_modify("UPDATE rentalperiod SET expiry_time = NULL WHERE id = $bookingId AND expiry_time IS NOT NULL", __FILE__ . " linje " . __LINE__);
-            echo json_encode(["status" => "approved"]);
-            exit;
-        }
-        // fakturer_ordre() answers the order id when it invoiced the order, and otherwise what stopped it.
-        if (fakturer_ordre($orderId, "email", 0) !== $orderId) {
-            http_response_code(500);
-            echo json_encode(["error" => "The booking could not be invoiced"]);
-            exit;
-        }
-        db_modify("UPDATE rentalperiod SET expiry_time = NULL WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
-        echo json_encode(["status" => "approved"]);
     }
+    $locked = $reject;
+    $answer = update_booking_payment($db, $data, function ($orderId) use (&$locked) {
+        // An approval (a payment Vibrant confirmed after all, or one approved before) is not part of the rejection: its claim
+        // is committed and the lock released first, so the invoice runs as it does without the lock.
+        if ($locked) {
+            transaktion('commit');
+            $locked = false;
+        }
+        return fakturer_ordre($orderId, "email", 0);
+    });
+    $answered = (string)($answer["status"] ?? "");
+    if ($reject) {
+        // Ends the lock's transaction, and one a failed invoice left open: kept when the hold was deleted or approved, else undone.
+        transaktion(in_array($answered, array("deleted", "approved"), true) ? 'commit' : 'rollback');
+    }
+    if ($reject && $answered === "not_found") {
+        $answer = ["status" => "deleted"]; // the hold is gone already (expired and removed): nothing left to delete
+        $answered = "deleted";
+    }
+    if ($answered === "deleted") {
+        if ($orderId > 0) { // the order's lines go with it; only once the order is gone, so a kept order keeps its lines
+            db_modify("DELETE FROM ordrelinjer WHERE ordre_id = $orderId AND NOT EXISTS (SELECT 1 FROM ordrer WHERE id = $orderId)", __FILE__ . " linje " . __LINE__);
+        }
+        rental_booking_unnote($_SESSION, $db, $bookingId); // saved with the session when the request ends
+    } elseif (!$reject && $answered === "not_found") { // removed while Vibrant was asked: not approved, nothing invoiced
+        http_response_code(409);
+        $answer = ["error" => "The booking has no order"];
+    } elseif ($answered === "invoice_failed") {
+        http_response_code(500);
+        $answer = ["error" => "The booking could not be invoiced"];
+    }
+    echo json_encode($answer);
+    exit;
 }
 
 if(isset($_GET["getClosedDates"])){

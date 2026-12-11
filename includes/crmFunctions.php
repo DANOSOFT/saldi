@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/crmFunctions.php --- ver 5.1.1 --- 2026.11.24 ---
+// --- includes/crmFunctions.php --- ver 5.1.1 --- 2026.12.07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2026 Danosoft ApS
+// Copyright (c) 2026-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261020 ASR CRM redesign (prototype_crm.html v1.1): schema, the data behind debitor/crm.php and the actions of debitor/crmApi.php.
 // 20261028 ASR The UI calls deals "sager" (tab Sager, Ny sag); code and tables keep the name deal.
@@ -31,6 +31,11 @@
 // 20261110 CDX/ASR Enforce CRM actions and live notification/feed rights independently of debtor access; run migrations only in the updater.
 // 20261124 CL/ASR Meeting invitations choose their mail server and sender with stamdata_smtp(), as user_send_mail() has since 20261105.
 //                 They logged in to Saldi's own mail server with a login left in felt_2, and sent from kan_ikke_besvares@saldi.dk through the company's own server.
+// 20261207 CL/LH save_meeting: a meeting whose contact person changes sends the old contact a cancellation when that contact was invited, and the new contact is invited only when ticked (review #1199, ZaynSaul).
+//                restore_entry: Fortryd gives the restored history entry its old id again when it is free, so its attachment, stored under that id, is found (review #1199, ZaynSaul).
+//                It restores the copy delete_entry kept in the session, once, and takes only the id from the browser; a legacy follow-up comes back open or done as it was.
+//                A restored meeting keeps the SEQUENCE its cancellation had, as it keeps its calendar UID, so the invitation sent again replaces the cancellation.
+//                send_invites reads the meeting under its row locks and sends only the invitations it has; with none left it sends nothing.
 //
 // Data model (existing unless marked new):
 //   historik     konto_id (customer), ansat_id (our employee = owner), kontakt_id (customer's contact person, ansatte),
@@ -2060,15 +2065,23 @@ function crm_action(string $action, array $in): array
 
 		case 'delete_entry':
 			$hid = (int) $in['id'];
-			$r = db_fetch_array(db_select("select * from historik where id = $hid", __FILE__ . " linje " . __LINE__));
+			// for update: of two deletes at once only one finds the row, so only one keeps a copy for Fortryd
+			$r = db_fetch_array(db_select("select * from historik where id = $hid for update", __FILE__ . " linje " . __LINE__));
 			if (!$r) return array('error' => 'gone');
+			// A legacy follow-up (completed NULL) is open only while it is the customer's newest dated row; Fortryd gives the
+			// row its id back, so it keeps whether it was open as it was, not as the rule reads it then.
+			if (($r['completed'] === null || $r['completed'] === '') && $r['kontaktes']) {
+				$r['completed'] = db_fetch_array(db_select("select 1 as o from historik h where h.id = $hid and " . crm_open_sql('h'), __FILE__ . " linje " . __LINE__)) ? 'f' : 't';
+			}
 			$mt = crm_meetings_for(array($hid));
 			$mrow = null;
 			if (isset($mt[$hid])) {
 				$m = $mt[$hid];
 				// a cancellation only when the user ticked it in the confirmation (pre-ticked when invitations went out)
 				$cancelled = !empty($in['cancel']) && $m['inv'] ? crm_queue_invites($hid, 'CANCEL', (bool) ($m['inv'] & 1), (bool) ($m['inv'] & 2)) : 0;
-				$mrow = array('tm' => $m['tm'], 'dur' => $m['dur'], 'with' => $m['with'], 'inv' => $m['inv'], 'cancelled' => $cancelled);
+				// seq after the cancellation: a restored meeting keeps its calendar UID (its id), so its next invitation must come after it
+				$sq = db_fetch_array(db_select("select seq from crm_meetings where historik_id = $hid", __FILE__ . " linje " . __LINE__));
+				$mrow = array('tm' => $m['tm'], 'dur' => $m['dur'], 'with' => $m['with'], 'inv' => $m['inv'], 'cancelled' => $cancelled, 'seq' => $sq ? (int) $sq['seq'] : 0);
 				db_modify("delete from crm_participants where kind = 'h' and ref_id = $hid", __FILE__ . " linje " . __LINE__);
 				db_modify("delete from crm_meetings where historik_id = $hid", __FILE__ . " linje " . __LINE__);
 				crm_notif_drop('crm:mt:' . $hid . ':%');
@@ -2076,14 +2089,32 @@ function crm_action(string $action, array $in): array
 			db_modify("delete from historik where id = $hid", __FILE__ . " linje " . __LINE__);
 			crm_sync_customer((int) $r['konto_id']);
 			crm_notif_drop('crm:fu:' . $hid);
-			return array('row' => array('mt' => $mrow, 'cid' => (int) $r['konto_id'], 'type' => (string) $r['type'], 'by' => (int) $r['ansat_id'], 'au' => (int) $r['author_id'], 'to' => (int) $r['kontakt_id'],
+			$undo = array('id' => $hid, 'mt' => $mrow, 'cid' => (int) $r['konto_id'], 'type' => (string) $r['type'], 'by' => (int) $r['ansat_id'], 'au' => (int) $r['author_id'], 'to' => (int) $r['kontakt_id'],
 				'note' => crm_out($r['notat']), 'due' => $r['kontaktes'], 'done' => ($r['completed'] === null || $r['completed'] === '') ? null : crm_bool($r['completed']),
-				'date' => (string) $r['kontaktet'], 'file' => crm_out($r['dokument'])));
+				'date' => (string) $r['kontaktet'], 'file' => crm_out($r['dokument']));
+			// Fortryd (restore_entry) restores this copy, kept in the session for this ledger, once; the 20 latest are kept.
+			$ledger = (string) ($GLOBALS['db'] ?? '');
+			$kept = isset($_SESSION['crm_deleted_entries'][$ledger]) && is_array($_SESSION['crm_deleted_entries'][$ledger]) ? $_SESSION['crm_deleted_entries'][$ledger] : array();
+			$kept[$hid] = $undo;
+			$_SESSION['crm_deleted_entries'][$ledger] = array_slice($kept, -20, null, true);
+			return array('row' => $undo);
 
 		case 'restore_entry':
-			$row = (array) $in['row'];
+			// The copy delete_entry kept in this session, once: not a second click, and nothing the browser sends but its id.
+			$oldId = (int) (((array) ($in['row'] ?? array()))['id'] ?? 0);
+			$ledger = (string) ($GLOBALS['db'] ?? '');
+			$row = $_SESSION['crm_deleted_entries'][$ledger][$oldId] ?? null;
+			if (!is_array($row)) return array('error' => 'gone');
+			unset($_SESSION['crm_deleted_entries'][$ledger][$oldId]);
 			$cid = (int) $row['cid'];
 			$id = crm_insert_entry($cid, (string) $row['type'], (int) $row['by'], (int) $row['to'], (string) $row['note'], crm_date($row['due'] ?? ''), !empty($row['done']), (string) $row['date'], (int) ($row['au'] ?? 0));
+			// The old id again when no row has it: an attachment is stored under the entry's id (dokumenter/debitor_<cid>/doc_<id>,
+			// includes/bilag.php), so under a new id the restored entry's link found no file. Only an id below the one just given:
+			// the sequence has passed it, so no later insert is given it again.
+			if ($id && $oldId > 0 && $oldId < $id && !db_fetch_array(db_select("select id from historik where id = $oldId", __FILE__ . " linje " . __LINE__))) {
+				db_modify("update historik set id = $oldId where id = $id", __FILE__ . " linje " . __LINE__);
+				$id = $oldId;
+			}
 			if ($id) {
 				// the restored row keeps its attachment and its original open/done state (NULL = legacy, review R24)
 				$file = crm_in($row['file'] ?? '');
@@ -2093,7 +2124,7 @@ function crm_action(string $action, array $in): array
 				if ($m && crm_time($m['tm'] ?? '') && crm_date($row['due'] ?? '')) {
 					$inv = (int) ($m['inv'] ?? 0);
 					db_modify("insert into crm_meetings (historik_id, start_time, duration, seq, invite_team, invite_contact) values ($id, '" . crm_time($m['tm']) . "', "
-						. max(5, min(720, (int) ($m['dur'] ?? 60))) . ", 0, " . ($inv & 1 ? 1 : 0) . ", " . ($inv & 2 ? 1 : 0) . ")", __FILE__ . " linje " . __LINE__);
+						. max(5, min(720, (int) ($m['dur'] ?? 60))) . ", " . max(0, (int) ($m['seq'] ?? 0)) . ", " . ($inv & 1 ? 1 : 0) . ", " . ($inv & 2 ? 1 : 0) . ")", __FILE__ . " linje " . __LINE__);
 					crm_set_participants('h', $id, crm_emp_ids($m['with'] ?? array(), (int) $row['by']));
 				}
 			}
@@ -2224,10 +2255,18 @@ function crm_action(string $action, array $in): array
 			$team = !empty($in['invite']);
 			$contact = !empty($in['inviteContact']) && $to > 0;
 			if ($hid) {
-				$old = db_fetch_array(db_select("select h.konto_id, h.ansat_id, h.kontaktes, m.start_time, m.duration from historik h join crm_meetings m on m.historik_id = h.id where h.id = $hid", __FILE__ . " linje " . __LINE__));
+				// for update: the meeting's rows stay locked until the commit, so two edits at once do not both cancel for the old contact
+				$old = db_fetch_array(db_select("select h.konto_id, h.ansat_id, h.kontakt_id, h.kontaktes, m.start_time, m.duration, m.invite_contact from historik h join crm_meetings m on m.historik_id = h.id where h.id = $hid for update", __FILE__ . " linje " . __LINE__));
 				if (!$old) return array('error' => 'gone');
 				$cid = (int) $old['konto_id'];
 				$before = crm_meeting_people($hid);
+				$mails = 0;
+				if ((int) $old['kontakt_id'] !== $to) {
+					// Another contact person: the one invited before gets a cancellation of the meeting as it stood, before the row
+					// names the new one, and the new one has no invitation until it is sent.
+					if ((int) $old['invite_contact']) $mails += crm_queue_invites($hid, 'CANCEL', false, true);
+					db_modify("update crm_meetings set invite_contact = 0 where historik_id = $hid", __FILE__ . " linje " . __LINE__);
+				}
 				db_modify("update historik set notat = '" . crm_in($note) . "', kontaktes = '$date', ansat_id = $owner, kontakt_id = $to, type = 'moede' where id = $hid", __FILE__ . " linje " . __LINE__);
 				db_modify("update crm_meetings set start_time = '$start', duration = $dur where historik_id = $hid", __FILE__ . " linje " . __LINE__);
 				crm_set_participants('h', $hid, $with);
@@ -2239,7 +2278,6 @@ function crm_action(string $action, array $in): array
 				}
 				$gone = array_values(array_diff($before, $now));
 				foreach ($gone as $p) crm_notif_drop("crm:mt:$hid:$p");
-				$mails = 0;
 				if ($team && $gone) $mails += crm_queue_invites($hid, 'CANCEL', true, false, $gone);
 				if ($team || $contact) $mails += crm_queue_invites($hid, 'REQUEST', $team, $contact);
 				crm_sync_customer($cid);
@@ -2258,9 +2296,13 @@ function crm_action(string $action, array $in): array
 		case 'send_invites':
 			// the invitations again after a move (offered in the page's message, never sent by the move itself)
 			$hid = (int) ($in['id'] ?? 0);
+			// the meeting's rows locked as save_meeting locks them, so flags, contact and sequence are read as one
+			db_select("select h.id from historik h join crm_meetings m on m.historik_id = h.id where h.id = $hid for update", __FILE__ . " linje " . __LINE__);
 			$mt = crm_meetings_for(array($hid));
 			if (!isset($mt[$hid])) return array('error' => 'gone');
-			$inv = $mt[$hid]['inv'] ?: 1;
+			// only the invitations the meeting has: none left (a contact change cancelled the only one) sends nothing
+			$inv = $mt[$hid]['inv'];
+			if (!$inv) return array('id' => $hid, 'mails' => 0);
 			return array('id' => $hid, 'mails' => crm_queue_invites($hid, 'REQUEST', (bool) ($inv & 1), (bool) ($inv & 2)));
 
 		case 'customer':

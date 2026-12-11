@@ -33,6 +33,7 @@
 //                Those are on the currency's accounts of every fiscal year, not only of the open one.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261116 CL/MMR SST-1005 «Sæt aktivt» and «Sæt alle» on a fiscal year also update the opening balances of that year and every later year, as Gem/opdatér does (as the old year list did).
+// 20261118 CL/MMR SST-1016 «Sæt aktivt for alle» no longer gives the customer sessions from Mit salg, Mine labels, labelprint and booking a fiscal year, so they still do not count as users at login.
 // 20261119 CL/ASR A new fiscal year carries the opening in place mode, so on a chart without a Sideskift (X) account it opens balanced with last year's result on 6940 (owner's decision 19 Nov 2026).
 // 20261119 CL/ASR A new fiscal year no longer copies last year's warehouse rows (grupper art 'LG'), as the year card has not since SST-829, so a warehouse no longer gets a second row per year (p1-yearend-F2).
 //                 Its carry runs under the opening-balance carry's lock, taken before the transaction, so a carry in another session is waited for (p1-pos-close-R1).
@@ -150,7 +151,10 @@ function settings_fy_switch_year(int $year, bool $everybody): void
 	global $bruger_id, $revisor, $s_id, $db, $db_id, $brugernavn;
 	if ($everybody) {
 		db_modify("update brugere set regnskabsaar = '$year'", __FILE__ . " linje " . __LINE__);
-		db_modify("update online set regnskabsaar = '$year' where db = '" . db_escape_string((string) $db) . "'", __FILE__ . " linje " . __LINE__, true);
+		// SST-1016: the customer sessions from Mit salg, Mine labels, labelprint and booking (rettigheder '0', regnskabsaar 0)
+		// keep year 0, so the login's max users screen still leaves them out.
+		db_modify("update online set regnskabsaar = '$year' where db = '" . db_escape_string((string) $db) . "'"
+			. " and not (COALESCE(rettigheder, '') = '0' and COALESCE(regnskabsaar, -1) = 0)", __FILE__ . " linje " . __LINE__, true);
 		return;
 	}
 	if (empty($revisor) && (int) $bruger_id > 0) {

@@ -1,6 +1,7 @@
 // 20261110 CDX/ASR Live permission matrix, real navigation, CRM isolation and immediate revocation.
 // Opt in with SALDI_ROLE_MATRIX_FILE: private credentials for disposable profiles in an isolated deny-mode tenant.
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261207 CL/LH The retired counter endpoint debitor/increaseInvoiceNumber.php is removed, as on master (#1055): it answers 404 (review #1199, sawaneh1).
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -239,7 +240,7 @@ test.describe('reports and documents under enforcement', () => {
     expect((await sales.page.request.get(endpoint + 'debitor/orders/roles-read-fixture.png')).status()).toBe(200);
     expect((await sales.page.request.get(endpoint + 'debitor/../finance/roles-read-fixture.png')).status()).toBe(403);
     expect((await sales.page.request.get(`${base}/debitor/historikkort.php?id=1`)).status()).toBe(403);
-    expect((await sales.page.request.get(`${base}/debitor/increaseInvoiceNumber.php?db=roles_test_20261110_552`)).status()).toBe(410);
+    expect((await sales.page.request.get(`${base}/debitor/increaseInvoiceNumber.php?db=roles_test_20261110_552`)).status()).toBe(404);
   });
 
   test('supplier lookups cannot be opened through the customer endpoint without supplier access', async () => {

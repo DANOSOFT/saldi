@@ -1,4 +1,4 @@
-// ---- javascript/saldi-dialog.js --- ver 5.1.1 --- 2026.11.19 ---
+// ---- javascript/saldi-dialog.js --- ver 5.1.1 --- 2026.12.07 ---
 // Copyright (c) 2026 Danosoft ApS. Licensed under the GNU General Public License, version 2 or later.
 //
 // Saldi's own message box in place of the browser's alert() and confirm() boxes, in the look of the error box
@@ -30,6 +30,9 @@
 // 20261116 CL/ASR OK on a question gives the action done again the answers prompt() got before the question in the same action, each only to the same question in the same order and only in the event OK sends again, so the serial number's new name is not asked twice.
 // 20261117 CL/ASR prompt() converts its text and default value once, as the browser does, and gives the browser's box the converted values (a Symbol gets the browser's own error); a question is told by both as a pair, so no other text and default value match it, and the event OK sends is the one the box makes (a click, a change) or the trusted submit of the form from its button while OK sends it, so an event a listener of the page sends first does not get the answers, and a window listener the page added before the box gets its own answer back in that submit too.
 // 20261119 CL/ASR A form OK sends again by its button's click (no requestSubmit(), or requestSubmit() refuses the button) gets no saved prompt() answers and the browser's box asks again, since its submit cannot be told from one a click the page sends at the same button starts, which took the answer.
+// 20261207 CL/LH OK answers yes for its question only while the action is done again; the same question asked later is asked again (review #1199, ZaynSaul: for 5 seconds every question with the same text was answered yes).
+//                A question the action asks while it is done again keeps the answers before it, so OK on the second of two questions does the action with both.
+//                Each OK answers one asking in the event OK sends: another action that event starts is asked its own questions.
 
 (function (w, d) {
 	'use strict';
@@ -42,7 +45,8 @@
 	var nativeAlert = w.alert, nativeConfirm = w.confirm, nativePrompt = w.prompt, nativeClose = w.close;
 	var CARRY = 'saldi_dialog_carry';
 	var queue = [], current = null, closeWanted = false;
-	var approved = {};          // question text -> time OK was pressed (the replayed action asks again and gets true)
+	var approved = Object.create(null);   // question text -> how many times the action OK does again may still be told yes
+	var approvedChain = null;   // the questions answered OK for the action being done again, in order
 	var replaying = false;      // the replayed event is not trusted; questions inside it may still use the box
 	var heldAlerts = null;      // alerts raised right after a question answered false provisionally
 	var prompted = null;        // [{ ev, asked, answer }]: what prompt() answered in the events of this task, until it ends
@@ -294,11 +298,25 @@
 				body: JSON.stringify({ key: key, hide: true }) });
 		} catch (e) {}
 	}
+	// Whether ev is the event OK sends to do the action again (promptEvent; for a submit requestSubmit() sends, the trusted
+	// submit at that form from that button, as prompt() finds it). null when it cannot be told: a form sent by its button's
+	// click (requestSubmit() missing or refusing the button), where every question while OK does it again is answered yes.
+	function replayEvent(ev) {
+		if (ev && !promptEvent && submitForm && ev.type === 'submit' && ev.isTrusted && ev.target === submitForm
+			&& (!('submitter' in ev) || ev.submitter === submitBy)) promptEvent = ev;
+		if (!promptEvent && !submitForm) return null;
+		return !!ev && ev === promptEvent;
+	}
 	w.confirm = function (msg) {
 		var m = plain(msg);
-		var at = approved[m];
-		if (at && Date.now() - at < 5000) return true;
 		var ev = w.event;
+		// each OK answers one asking, only in the event OK sends (promptEvent, as for prompt()'s answers): a second asking of the
+		// text, or the same question in another action that event starts, is asked
+		if (replaying && approved[m] > 0) {
+			var own = replayEvent(ev);
+			if (own === null) return true;
+			if (own) { approved[m]--; return true; }
+		}
 		var key = keyOf(ev);
 		if (key && hidden[key]) return true;
 		var replay = replayOf(ev);
@@ -308,16 +326,23 @@
 		// the answers prompt() gave earlier in this event go with the question, for the action done again after OK
 		var answers = [];
 		if (prompted) prompted.forEach(function (p) { if (p.ev === ev) answers.push({ asked: p.asked, answer: p.answer }); });
+		// asked while an action OK said yes to is done again: OK here does that action with every answer so far
+		var chain = (replaying && approvedChain && replayEvent(ev) !== false) ? approvedChain.slice() : [];
 		show({ kind: 'confirm', msg: m, key: key, done: function (yes, dont) {
 			var replies = answers;
 			answers = [];
 			if (!yes) { held.forEach(function (a) { show({ kind: 'alert', msg: a }); }); return; }
 			if (dont && key) remember(key);
-			approved[m] = Date.now();
-			setTimeout(function () { if (approved[m] && Date.now() - approved[m] >= 5000) delete approved[m]; }, 5100);
+			chain.push(m);
+			approved = Object.create(null);
+			chain.forEach(function (q) { approved[q] = (approved[q] || 0) + 1; });
+			approvedChain = chain;
 			replaying = true;
 			promptReplies = replies;
-			try { replay(); } finally { replaying = false; promptReplies = null; promptEvent = null; }
+			try { replay(); } finally {
+				approved = Object.create(null);
+				approvedChain = null; replaying = false; promptReplies = null; promptEvent = null;
+			}
 		} });
 		return false;
 	};

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/loginThrottle.php --- ver 5.1.1 --- 2026-11-24 ---
+// --- includes/loginThrottle.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,11 +20,12 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2026 Danosoft ApS
+// Copyright (c) 2026-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261114 CL/ASR Created. Failed logins are counted per user and per IP address.
 // 20261114 CL/ASR login_throttle_message() has the text for a user with two-factor login and nowhere to send the code ('tfa_nocontact').
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261207 CL/LH login_throttle_fail() counts under a named lock on the master database (db_lock()), so failures at the same moment are each counted and a key gets one row (review #1199, ZaynSaul).
 //
 // The first LOGIN_THROTTLE_TRIES wrong attempts for a user are answered at once. Then that user's login pauses for
 // 5 minutes, 15 minutes the next time and 1 hour after that. A temporary password from "Glemt adgangskode" still
@@ -35,6 +36,13 @@
 // var_name is 'u:' or 'i:' plus a sha1, var_value is "count|level|pausedUntil" and var_description the time of the
 // last failure. No row names a user or an address in clear text. Every function reads and writes with $global = true,
 // so it works whether the request is connected to the master database or to a ledger.
+//
+// login_throttle_fail() reads a count, adds one and writes it back. Two failures at the same moment would both read the
+// same count, and two first failures would both insert a row, so it holds the named lock 'login_throttle' on the master
+// connection (pg_advisory_lock() on PostgreSQL, GET_LOCK() on MySQL/MariaDB) from the read to the write. One lock for every
+// key keeps it simple; it is held for a few statements of a failed login only.
+
+include_once(__DIR__ . '/database/compatibility.php');
 
 if (!defined('LOGIN_THROTTLE_TRIES')) {
 	define('LOGIN_THROTTLE_TRIES', 5);
@@ -128,6 +136,23 @@ if (!function_exists('login_throttle_pauses')) {
 		$result = array('until' => 0, 'remaining' => -1);
 		// Rows nobody has touched for a day are of no use any more.
 		db_modify("delete from settings where var_grp = 'login_throttle' and var_description < '" . ($now - 86400) . "'", __FILE__ . " linje " . __LINE__, true);
+		// Without the lock (30 seconds of waiting on MySQL/MariaDB) the failure is still counted: a lost count is better than none.
+		$locked = db_lock('login_throttle', 30, true);
+		try {
+			$result = login_throttle_count($regnskab, $brugernavn, $ip, $now, $result);
+		} finally {
+			if ($locked) db_unlock('login_throttle', true);
+		}
+		return $result;
+	}
+
+	/**
+	 * The read, the count and the write of login_throttle_fail(), which holds the lock around it.
+	 *
+	 * @return array{until: int, remaining: int}
+	 */
+	function login_throttle_count($regnskab, $brugernavn, $ip, int $now, array $result): array
+	{
 		if ((string) $brugernavn !== '') {
 			$key = login_throttle_user_key($regnskab, $brugernavn);
 			$state = login_throttle_read($key);

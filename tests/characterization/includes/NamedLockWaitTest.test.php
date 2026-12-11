@@ -21,6 +21,7 @@
 // History:
 // 20261119 CL/ASR Created (p1-yearend-F3, MB-81).
 // 20261120 CL/ASR The lock outlives a new connection to the company database and is released on its own (p1-pos-close-N1).
+// 20261207 CL/LH The runner runs without php.ini (php -n), so it stands in for mysqli also where the image loads mysqli (master #1054); there it skipped and CI failed on the skips (review #1199, ZaynSaul).
 
 use PHPUnit\Framework\TestCase;
 
@@ -219,7 +220,8 @@ final class NamedLockWaitTest extends TestCase
     {
         $errors = tmpfile();
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/support/named_lock_runner.php', $engine, $what, json_encode($answers)],
+            // -n: no php.ini, so no mysqli from the image's conf.d, and the runner's mysqli stand-ins are used.
+            [PHP_BINARY, '-n', __DIR__ . '/support/named_lock_runner.php', $engine, $what, json_encode($answers)],
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => $errors],
             $pipes
         );

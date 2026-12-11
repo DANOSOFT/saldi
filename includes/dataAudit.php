@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/dataAudit.php --- ver 5.1.1 --- 2026.11.25 ---
+// ---- includes/dataAudit.php --- ver 5.1.1 --- 2026.12.07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,8 @@
 //                 A count made inside a transaction is written at the end of the request only when that transaction committed (txid_status()).
 //                 Its WHERE is found in the tokens db_normalize_like_operators() reads (comments, strings, E'' strings, quoted names, dollar strings, whole words), and each count's status is asked of any open connection, so one closed before the end of the request loses no line.
 //                 A statement whose look at the rows cannot run is counted instead of left out.
+// 20261207 CL/LH A secret column is logged by name with *** for its values, never the values (Saul on PR #1199): the company's own row (adresser art S) keeps the SMTP password in felt_3 (documents.email.smtp_password in systemdata/settingsDefinitions.php).
+//                The other secret settings are kept in settings and grupper, which the activity log does not watch.
 
 if (!defined('DATA_AUDIT_MAX')) define('DATA_AUDIT_MAX', 100);
 
@@ -76,6 +78,7 @@ function data_audit_tables(): array
 			'name'   => array('kontonr', 'firmanavn'),
 			'skip'   => array('modtime', 'saldo', 'invoiced', 'long', 'lat'),
 			'manual' => array(),
+			'secret' => array('felt_3' => array('arts' => array('S'), 'label' => 'SMTP-adgangskode')),   // column => the arts whose rows keep a secret in it
 			'labels' => array(
 				'kontonr' => 'Kontonr.', 'firmanavn' => 'Navn', 'fornavn' => 'Fornavn', 'efternavn' => 'Efternavn', 'addr1' => 'Adresse', 'addr2' => 'Adresse 2',
 				'postnr' => 'Postnr.', 'bynavn' => 'By', 'land' => 'Land', 'kontakt' => 'Kontakt', 'tlf' => 'Tlf.', 'mobile' => 'Mobil', 'email' => 'E-mail',
@@ -331,6 +334,10 @@ function data_audit_after(array $ctx, $result = null): void
 				if ($table === 'varer' && strpos($col, 'special_') === 0 && $col !== 'special_price' && (float) ($after[$id]['special_price'] ?? 0) == 0) continue;
 				$old = array_key_exists($col, $row) ? $row[$col] : null;
 				if (data_audit_same($old, $new)) continue;
+				if (data_audit_secret($def, $col, $row) || data_audit_secret($def, $col, $after[$id])) {
+					$changes[] = $def['secret'][$col]['label'] . ': *** → ***';   // that it changed, never the values
+					continue;
+				}
 				$changes[] = data_audit_label($def, $col) . ': ' . data_audit_value($old) . ' → ' . data_audit_value($new);
 			}
 			if ($changes) data_audit_entry($table, 'data.updated', $after[$id], implode(' · ', $changes));
@@ -348,6 +355,13 @@ function data_audit_same($a, $b): bool
 	$a = trim((string) $a); $b = trim((string) $b);
 	if ($a === $b) return true;
 	return is_numeric($a) && is_numeric($b) && (float) $a == (float) $b;   // 5 and 5.000
+}
+
+/** Whether $col of $row keeps a secret (a password) whose value is never logged; see 'secret' in data_audit_tables(). */
+function data_audit_secret(array $def, string $col, array $row): bool
+{
+	if (!isset($def['secret'][$col])) return false;
+	return in_array(strtoupper(trim((string) ($row['art'] ?? ''))), $def['secret'][$col]['arts'], true);
 }
 
 function data_audit_value($v): string
@@ -422,7 +436,7 @@ function data_audit_snapshot(array $row, array $def): string
 		if (!array_key_exists($col, $row) || in_array($col, $def['name'], true)) continue;
 		$v = trim((string) $row[$col]);
 		if ($v === '' || $v === '0' || $v === 'f' || $v === 'off' || (is_numeric($v) && (float) $v == 0)) continue;
-		$out[] = $label . ': ' . data_audit_value($v);
+		$out[] = $label . ': ' . (data_audit_secret($def, $col, $row) ? '***' : data_audit_value($v));
 		if (count($out) >= 8) break;
 	}
 	return implode(' · ', $out);
