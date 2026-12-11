@@ -128,6 +128,7 @@ namespace {
 	 *                 Indsæt and its own .desc; the new-line lookup must match the insert; the CSRF check is read from code only (SST-1080).
 	 *                 An image is not converted onto an existing pdf or a name taken by a link (SST-1080).
 	 * 20261210 CL/MMR vis_bilag keeps a name with ", $ or ` for the copy, also from external FTP (stub ncftpRun()); __DIR__ in the loaded functions is includes/ (SST-1080).
+	 * 20261211 CL/MMR A pool request for another kilde is refused (bilagPoolRefused()) before any action; the temp copy removes a dangling link (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -727,6 +728,75 @@ namespace {
 		{
 			$this->assertTrue(function_exists('bilagPermissionKey'), 'includes/bilagFileFunc.php defines bilagPermissionKey()');
 			$this->assertSame($key, bilagPermissionKey($get, $post));
+		}
+
+		/** @return array<string, array{array<string, mixed>, array<string, mixed>, bool}> */
+		public static function poolKildeRequests(): array
+		{
+			return array(
+				'Indsæt from the pool onto an order' => array(array(), array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'a.pdf', 'kilde' => 'ordrer', 'kilde_id' => '7', 'bilag_id' => '12'), true),
+				'Indsæt from the pool onto Historik' => array(array(), array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'a.pdf', 'kilde' => 'historik', 'kilde_id' => '5'), true),
+				'pool button for an order' => array(array('kilde' => 'ordrer'), array('pulje' => 'Gennemse', 'kilde' => 'ordrer', 'kilde_id' => '7'), true),
+				'Slet for Historik' => array(array(), array('unlink' => 'Slet', 'kilde' => 'historik', 'kilde_id' => '5'), true),
+				'Ret filnavn for an order' => array(array(), array('rename' => 'Ret filnavn', 'kilde' => 'ordrer', 'kilde_id' => '7'), true),
+				'Gennemse via the address for Historik' => array(array('funktion' => 'gennemse', 'kilde' => 'historik', 'kilde_id' => '5'), array(), true),
+				'Gennemse without a kilde' => array(array('funktion' => 'gennemse'), array(), true),
+				'posted kilde as a list' => array(array(), array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'a.pdf', 'kilde' => array('kassekladde'), 'kilde_id' => '9'), true),
+				'address says kassekladde, form says ordrer' => array(array('kilde' => 'kassekladde', 'kilde_id' => '9'), array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'a.pdf', 'kilde' => 'ordrer', 'kilde_id' => '7'), true),
+				'Indsæt from the pool onto a cash journal line' => array(array(), array('indsaet_bilag' => 'Indsæt', 'puljefil' => 'a.pdf', 'kilde' => 'kassekladde', 'kilde_id' => '9', 'bilag_id' => '3'), false),
+				'pool button from the cash journal' => array(array('kilde' => 'kassekladde'), array('pulje' => 'Gennemse', 'kilde' => 'kassekladde', 'kilde_id' => '9'), false),
+				'Gennemse via the address for the cash journal' => array(array('funktion' => 'gennemse', 'kilde' => 'kassekladde', 'kilde_id' => '9'), array(), false),
+				'Slet in the cash journal pool' => array(array(), array('unlink' => 'Slet', 'puljefil' => 'a.pdf', 'kilde' => 'kassekladde', 'kilde_id' => '9'), false),
+				'not the pool: view an order voucher' => array(array('kilde' => 'ordrer', 'kilde_id' => '7', 'filnavn' => 'a.pdf'), array(), false),
+				'not the pool: attach to Historik' => array(array(), array('kilde' => 'historik', 'kilde_id' => '5'), false),
+				'not the pool: Indsæt an upload onto an order' => array(array(), array('indsaet_bilag' => 'Indsæt', 'puljefil' => '', 'kilde' => 'ordrer', 'kilde_id' => '7'), false),
+			);
+		}
+
+		/**
+		 * @param array<string, mixed> $get
+		 * @param array<string, mixed> $post
+		 */
+		#[DataProvider('poolKildeRequests')]
+		public function testPoolRequestForAnotherKildeIsRefused(array $get, array $post, bool $refused): void
+		{
+			$this->assertTrue(function_exists('bilagPoolRefused'), 'includes/bilagFileFunc.php defines bilagPoolRefused()');
+			$this->assertSame($refused, bilagPoolRefused($get, $post));
+		}
+
+		public function testPageRefusesAPoolRequestForAnotherKildeBeforeAnyAction(): void
+		{
+			// Code only: comments are left out, so a commented-out check does not count.
+			$source = '';
+			foreach (token_get_all((string) file_get_contents(__DIR__ . '/../../includes/bilag.php')) as $token) {
+				if (is_array($token) && in_array($token[0], array(T_COMMENT, T_DOC_COMMENT), true)) continue;
+				$source .= is_array($token) ? $token[1] : $token;
+			}
+			$check = strpos($source, 'if (bilagPoolRefused($_GET, $_POST)) {');
+			$this->assertNotFalse($check, 'the page refuses a pool request for another kilde');
+			$this->assertNotFalse(strpos($source, 'perm_refuse(', (int) $check), 'the refusal answers 403');
+			$this->assertLessThan((int) strpos($source, 'perm_refuse(', (int) $check), $check);
+			foreach (array("isset(\$_POST['indsaet_bilag'])", "\$funktion=='gennemse'", 'move_uploaded_file(') as $action) {
+				$at = strpos($source, $action);
+				$this->assertNotFalse($at, $action);
+				$this->assertLessThan($at, $check, $action . ' comes after the check');
+			}
+		}
+
+		public function testTempCopyRemovesADanglingLinkInsteadOfWritingThroughIt(): void
+		{
+			file_put_contents($this->pool('faktura_1.pdf'), '%PDF-1.4 pool');
+			$temp = $this->root . '/temp/' . self::DB . '/pulje';
+			mkdir($temp, 0777, true);
+			// A dangling link with the shown file's name, and one with another name.
+			symlink($this->root . '/outside/written-through.pdf', "$temp/faktura_1.pdf");
+			symlink($this->root . '/outside/other-missing.pdf', "$temp/old.pdf");
+			$this->assertTrue(bilagPoolTempCopy($this->pool(), $temp, 'faktura_1.pdf'));
+			$this->assertFileDoesNotExist($this->root . '/outside/written-through.pdf');
+			$this->assertFalse(is_link("$temp/faktura_1.pdf"));
+			$this->assertSame('%PDF-1.4 pool', file_get_contents("$temp/faktura_1.pdf"));
+			$this->assertFalse(is_link("$temp/old.pdf"));
+			$this->assertSame(array('faktura_1.pdf'), array_values(array_diff(scandir($temp), array('.', '..'))));
 		}
 
 		/** @return array<string, array{mixed, string}> */

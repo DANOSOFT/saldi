@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/bilagFileFunc.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- includes/bilagFileFunc.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -34,6 +34,8 @@
 //                 bilagPoolOwnDesc() finds a pool file's own .desc for Slet and Indsæt.
 //                 An image is not converted when its pdf name is already taken, so names the shell used to stop (O'Brien.jpg) never replace an existing pdf.
 //                 A name taken by a link, also a dangling one, counts as taken (bilagPoolEntryExists()).
+// 20261211 CL/MMR SST-1080 A pool request names the cash journal as its kilde, or bilagPoolRefused() turns it away (bilagPoolRequest(), bilagRequestKilde()); the pool's cash-journal key no longer covers another kilde.
+//                 bilagPoolTempCopy() also removes links in temp/<db>/pulje, dangling ones included, as rm * did.
 
 /**
  * A voucher file name as a folder holds it: a bare name, never a path.
@@ -141,21 +143,60 @@ function bilagPostedFields(array $post) {
 }
 
 /**
+ * True when a request to includes/bilag.php uses the voucher pool (Gennemse, Ret filnavn, Slet, Indsæt from the pool).
+ * Runs before includes/std_func.php is loaded, so it reads the arrays itself.
+ *
+ * @param array<string, mixed> $get The query values.
+ * @param array<string, mixed> $post The posted values.
+ * @return bool
+ */
+function bilagPoolRequest(array $get, array $post) {
+	return (isset($get['funktion']) && $get['funktion'] === 'gennemse')
+		|| isset($post['pulje']) || isset($post['unlink']) || isset($post['rename'])
+		|| (isset($post['puljefil']) && $post['puljefil'] !== '');
+}
+
+/**
+ * The kilde the page acts on, read as the page reads it: the posted one when kilde_id is posted, else the one in the
+ * address when kilde_id is there, else none.
+ *
+ * @param array<string, mixed> $get The query values.
+ * @param array<string, mixed> $post The posted values.
+ * @return string The kilde, '' when there is none.
+ */
+function bilagRequestKilde(array $get, array $post) {
+	if (!empty($post['kilde_id'])) return (isset($post['kilde']) && is_string($post['kilde'])) ? $post['kilde'] : '';
+	if (isset($get['kilde_id'])) return (isset($get['kilde']) && is_string($get['kilde'])) ? $get['kilde'] : '';
+	return '';
+}
+
+/**
+ * True when a pool request acts on another kilde than the cash journal. The page offers the pool only from a cash
+ * journal line, and the pool is keyed to the cash-journal right, so a pool request for an order or a Historik entry
+ * (or without a kilde) is turned away before anything changes.
+ *
+ * @param array<string, mixed> $get The query values.
+ * @param array<string, mixed> $post The posted values.
+ * @return bool
+ */
+function bilagPoolRefused(array $get, array $post) {
+	return bilagPoolRequest($get, $post) && bilagRequestKilde($get, $post) !== 'kassekladde';
+}
+
+/**
  * The permission key for a request to includes/bilag.php.
  *
  * Viewing and attaching follow the kilde the page acts on (the posted one only together with a posted
- * kilde_id). The voucher pool (Gennemse, Ret filnavn, Indsæt from the pool, Slet) belongs to the cash journal
- * whatever kilde the request names. Runs before includes/std_func.php is loaded, so it reads the arrays itself.
+ * kilde_id). The voucher pool (Gennemse, Ret filnavn, Indsæt from the pool, Slet) belongs to the cash journal; a pool
+ * request for another kilde is refused on its own (bilagPoolRefused()). Runs before includes/std_func.php is loaded,
+ * so it reads the arrays itself.
  *
  * @param array<string, mixed> $get The query values.
  * @param array<string, mixed> $post The posted values.
  * @return string The key for $permission_key.
  */
 function bilagPermissionKey(array $get, array $post) {
-	$pool = (isset($get['funktion']) && $get['funktion'] === 'gennemse')
-		|| isset($post['pulje']) || isset($post['unlink']) || isset($post['rename'])
-		|| (isset($post['puljefil']) && $post['puljefil'] !== '');
-	if ($pool) return 'finans.kassekladde';
+	if (bilagPoolRequest($get, $post)) return 'finans.kassekladde';
 	if (!empty($post['kilde_id'])) $kilde = isset($post['kilde']) ? (string) $post['kilde'] : '';
 	else $kilde = isset($get['kilde']) ? (string) $get['kilde'] : '';
 	if ($kilde === 'kassekladde') return 'finans.kassekladde';
@@ -363,7 +404,8 @@ function bilagPoolTempCopy($poolDir, $tempDir, $name) {
 	if ($source === '') return false;
 	if (!is_dir($tempDir) && !mkdir($tempDir)) return false;
 	foreach (glob("$tempDir/*") ?: array() as $old) {
-		if (is_file($old)) unlink($old);
+		// A link goes too, also a dangling one (is_file() is false for it), so the copy below never writes through it.
+		if (is_file($old) || is_link($old)) unlink($old);
 	}
 	return copy($source, "$tempDir/" . basename($source));
 }

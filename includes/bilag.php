@@ -1,5 +1,5 @@
 <?php
-// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/bilag.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -51,6 +51,7 @@
 //                 Ret filnavn for a file that is not in the pool changes nothing and shows only a link back to the pool; that link and the pool list's links encode their values.
 //                 Indsæt removes only the inserted file's own .desc (bilagPoolOwnDesc()), not another .desc whose name starts the same way.
 // 20261210 CL/MMR SST-1080 vis_bilag keeps the voucher's own name for the copy in temp (also with ", $ or `), now that external FTP is fetched without a shell (SST-1052); the name in the frame's address is URL-encoded.
+// 20261211 CL/MMR SST-1080 A pool request for another kilde than the cash journal is refused (bilagPoolRefused(), 403) before anything changes; the pool's cash-journal key no longer reaches orders or Historik.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -66,6 +67,10 @@ include(__DIR__ . "/topline_settings.php");
 // Every form on this page posts back here and carries the session's token.
 if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
 	perm_require_post_csrf(false);
+}
+// The voucher pool is keyed to the cash journal, so a pool request for another kilde is refused before anything changes.
+if (bilagPoolRefused($_GET, $_POST)) {
+	perm_refuse('bilag.pool kilde', 'includes/bilag.php');
 }
 print "<div align=\"center\">";
 $filnavn = NULL;
