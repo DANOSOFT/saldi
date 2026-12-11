@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-11-13-----------
+// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-12-11-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -26,6 +26,12 @@
 // 20261103 CL/MMR SD-799 The task names of the forms ("Opgave N") follow the user's language.
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 vis_bilag() fetches the file with ncftpRun() (no shell) and renames it in PHP.
+// 20261211 CL/MMR SST-1134 The upload accepts only the file types in sagerIncludes/bilagUpload.php (others are refused with a message, nothing stored).
+//                 The file is named after the id its own insert returns (db_insert_id()), not max(id) for the same second; a row whose file could not be stored is deleted.
+//                 The insert casts the id and escapes the category and the uploader's name (sagerBilagUploader()).
+//                 The id comes from sagerBilagIndsaet(); when the insert fails (id 0) no file is stored and no row is deleted.
+//                 The upload error redraws the form with the description too (upload() takes nine arguments; eight stopped the page).
 @session_start();
 $s_id = session_id();
 
@@ -34,6 +40,7 @@ $permission_key = 'any';
 include("../includes/online.php");
 include("../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/sagerTxt.php');
+include_once(__DIR__ . '/sagerIncludes/bilagUpload.php');
 
 $sag_id   = if_isset($_GET['sag_id']);
 //$sag_id = if_isset($_POST['sag_id']);
@@ -118,6 +125,9 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 			//echo "file:$test[0]".count($_FILES['uploadedfile']['name']);
 			//echo "beskrivelse: $beskrivelse";
 			//exit;
+			$afvisteFiler = sagerBilagAfvisteFiler(ifset($_FILES, array('uploadedfile', 'name'), array()));
+			$kilde_id = (int)$kilde_id; // one id for the voucher row and its folder
+			$uploaderNavn = sagerBilagUploader(isset($ansat_id) ? $ansat_id : 0, isset($ansat_navn) ? $ansat_navn : '', isset($brugernavn_raw) ? $brugernavn_raw : '');
 			if ((empty($_FILES['uploadedfile']['name'][0])) && $beskrivelse){
 				$messages = findtekst('3146|Vælg én eller flere filer der skal uploades', $sprog_id);
 				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
@@ -127,21 +137,17 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 			} elseif ((empty($_FILES['uploadedfile']['name'][0])) && (empty($beskrivelse))) {
 				$messages = findtekst('3148|Der mangler både beskrivelse og filer', $sprog_id)."!";
 				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
+			} elseif ($afvisteFiler) {
+				$messages = sagerBilagAfvistBesked($afvisteFiler, $charset, $sprog_id);
+				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
 			} else {
 			$count = count($_FILES['uploadedfile']['name']);
 			
 			for($x =0; $x< $count;$x++){
 				$filnavn=basename($_FILES['uploadedfile']['name'][$x]);
 				$filnavn=htmlentities($filnavn,ENT_COMPAT,$charset);
-				$i=strlen($filnavn);
-			
-				$t="";
-				$filtype="";
-				while ($i>0 && $t!='.'){
-				$filtype=$t.$filtype;
-					$t=substr($filnavn,$i,1);
-					$i--;
-				}
+				$filtype=sagerBilagFiltype($filnavn); // only a type on the list, in lower case
+				if ($filtype === '') continue; // an empty file field
 				// Hvis der er flere end 1 fil får filerne et nr foran navnet
 				if ($count > 1) {
 				 $nyfilnavn = ($x+1)."_".$filnavn;
@@ -153,11 +159,8 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 				$qtxt = "insert into bilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,kategori,fase,hvem,bilag_fase) "; 
 				$qtxt.= "values ";
 				$qtxt.= "('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."',";
-				$qtxt.= "'$datotid','sager','$kilde_id','$kategori','$fase','$ansat_navn','".db_escape_string($bilag_fase)."')";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				$qtxt = "select max(id) as id from bilag where assign_to = 'sager' and datotid='$datotid'";
-				$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				$ny_id=$r['id']; // lægger 1 til ved hver gang den kører
+				$qtxt.= "'$datotid','sager','$kilde_id','".db_escape_string($kategori)."','$fase','".db_escape_string($uploaderNavn)."','".db_escape_string($bilag_fase)."')";
+				$ny_id=sagerBilagIndsaet($qtxt,__FILE__ . " linje " . __LINE__); // the row's own id names the file, 0 when the insert failed
 				if (!file_exists("../bilag/".$db."/".$kilde_id)) {
 					if (!file_exists("../bilag")) mkdir("../bilag",0777); 
 					if (!file_exists("../bilag/".$db)) mkdir("../bilag/".$db,0777);
@@ -192,13 +195,14 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
         {
 					$messages[] = $filnavn.' No file uploaded."<br>"';
         }*/
-				if(move_uploaded_file($_FILES['uploadedfile']['tmp_name'][$x],"$tmp")) {
+				if($ny_id > 0 && move_uploaded_file($_FILES['uploadedfile']['tmp_name'][$x],"$tmp")) { // nothing is stored without its own row
 				
 					print "<meta http-equiv=\"refresh\" content=\"1;URL=sager.php?sag_id=$kilde_id&funktion=vis_sag\">";
 					//$messages[] = $filnavn.' Uploaded."<br>"';
 				}	else {
+					if ($ny_id > 0) db_modify("delete from bilag where id = '".(int)$ny_id."'",__FILE__ . " linje " . __LINE__); // no row without its file
 					$messages = findtekst('3152|Der er sket en fejl under upload, prøv venligst igen', $sprog_id);
-					upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages);
+					upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
 				}
 			}// her slutter løkke til opload 
 		}
@@ -413,13 +417,11 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn){
 		$ftpfilnavn="doc_".$bilag_id;
 	}
 	
-	$fp=fopen("../temp/$db/ftpscript.$bruger_id","w");
-	if ($fp) {
-		fwrite ($fp, "cd $mappe\ncd $undermappe\nget $ftpfilnavn\nbye\n");
+	require_once(__DIR__ . '/../includes/ncftpFunc.php');
+	ncftpRun($box1, $box2, $box3, array("cd $mappe", "cd $undermappe", "get $ftpfilnavn", "bye"), "../temp/$db", "ftplog");
+	if (file_exists("../temp/$db/$ftpfilnavn")) {
+		rename("../temp/$db/$ftpfilnavn", "../temp/$db/$filnavn");
 	}
-	fclose($fp);
-	$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":".$box3."@".$box1." < ftpscript.$bruger_id > ftplog\nmv \"$ftpfilnavn\" \"$filnavn\"\n";
-	system ($kommando);
 	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=$filnavn&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>";
 }
 
