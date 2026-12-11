@@ -1,5 +1,6 @@
 <?php
 // 20261211 CDX/ASR Show per-ledger rollout status and operator controls within the existing subscription tab.
+// 20261211 CDX/ASR Explain that new ledgers already have package-specific menus during observation.
 
 /** @return string Operator-facing rollout label shared by the account list and subscription card. */
 function ent_rollout_label(string $mode): string
@@ -35,7 +36,7 @@ function ent_rollout_render(array $ent): void
 	if ($mode === EntitlementMode::LEGACY) {
 		print vr_t('Regnskabet beholder sin hidtidige adgang. Pakke, tilkøb og fakturering kan fortsat administreres her uden at aktivere nye begrænsninger. Nye regnskaber oprettet via hjemmesiden følger deres egne pakkeregler, også for samme kunde.', 'This ledger retains its existing access. Its plan, add-ons and billing can still be managed here without activating new restrictions. New website ledgers have their own package enforcement, including ledgers for the same customer.');
 	} else {
-		print vr_t('Regnskabet er omfattet af de nye pakkeregler. Logtilstand registrerer overskridelser uden at begrænse adgangen. Aktivering gælder de allerede implementerede kontroller; blandt andet vareantal og handlinger i fælles ordreskærme afventer færdiggørelse.', 'This ledger is covered by the new package rules. Observation logs violations without restricting access. Activation applies to the implemented checks; item counts and actions in shared order screens still await completion.');
+		print vr_t('Regnskabets menuer følger pakken og de købte tilkøb. I logtilstand registreres forsøg på at bruge funktioner uden for pakken, men de afvises endnu ikke. Aktivering gælder de allerede implementerede kontroller; blandt andet vareantal og handlinger i fælles ordreskærme afventer færdiggørelse.', 'The ledger’s menus follow its package and purchased add-ons. Observation records attempts to use features outside the package, but does not yet refuse them. Activation applies to the implemented checks; item counts and actions in shared order screens still await completion.');
 	}
 	print '</p></div>';
 	if ($mode !== EntitlementMode::LEGACY && ent_runtime_ready()) {

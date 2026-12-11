@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/listView.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/settings/listView.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,7 @@
 // 20261103 CL/ASR QA: the history hides the values of masked settings (SettingsService::historyMasked(): CPR, bank, salary as well as secrets) and offers no Gendan for them: their audit rows keep no values.
 // 20261110 CDX/ASR Offer persistent compact settings navigation and expandable role-workspace groups.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261211 CDX/ASR Render only included integration cards and drawers for new ledgers, keeping shared API and bank access.
 include_once(__DIR__ . '/integrations.php');
 
 if (!function_exists('settings_menu_html')):
@@ -197,6 +198,7 @@ function settings_list_render(array $c): void
 	$state = $c['state'];
 	$canWrite = $c['canWrite'];
 	$sectionId = $c['sectionId'];
+	$section['items'] = array_filter($section['items'], static fn($id) => ent_settings_item_visible($sectionId, (string) $id), ARRAY_FILTER_USE_KEY);
 	$sprogId = $c['sprogId'];
 	$charset = $c['charset'];
 	$openItem = $c['item'];
@@ -226,6 +228,10 @@ function settings_list_render(array $c): void
 			$byItem[$def['item']][$key] = $def;
 			$fieldItem[$key] = $def['item'];
 		}
+	}
+	if ($sectionId === 'integrations.connections' && ent_applies()) {
+		$shownSubs = array_column($section['items'], 'sub');
+		$subs = array_intersect_key($subs, array_fill_keys($shownSubs, true));
 	}
 	$setAt = SettingsService::lastChanged($sectionId);
 	$status = array();

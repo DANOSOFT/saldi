@@ -21,6 +21,7 @@
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261125 CDX/ASR Resolve catalogue-backed package policy on the master and keep numeric limits editable as data.
 // 20261211 CDX/ASR Only newly assigned website ledgers enter observation; plan and billing changes preserve rollout state.
+// 20261211 CDX/ASR Expose package presentation separately from request enforcement.
 
 if (!function_exists('ent_tables_ensure')) {
 include_once(__DIR__ . '/database/compatibility.php');
@@ -28,6 +29,7 @@ include_once(__DIR__ . '/database/compatibility.php');
 include_once(__DIR__ . '/entitlementPolicy.php');
 include_once(__DIR__ . '/entitlementRuntime.php');
 include_once(__DIR__ . '/entitlementRoutes.php');
+include_once(__DIR__ . '/entitlementPresentation.php');
 include_once(__DIR__ . '/entitlementAdministration.php');
 
 /** @return array<string, array> Seed plans; never use these values to decide a customer's access. */
