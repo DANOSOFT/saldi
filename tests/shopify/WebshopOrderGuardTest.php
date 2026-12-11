@@ -13,6 +13,7 @@
 // History:
 // 20261202 CL/SZ SD-892: created.
 // 20261202 CL/SZ SD-892 review: the credit note of a Shopify web order.
+// 20261205 CL/SZ SD-901: orderIsShopifyWebOrder(), the web-link check the order page and includes/formfunk.php share.
 
 use PHPUnit\Framework\TestCase;
 
@@ -52,12 +53,12 @@ final class WebshopOrderGuardTest extends TestCase
     }
 
     /** @return mixed the runner's decoded JSON answer */
-    private static function runner(TestDatabase $fixture, string $arg)
+    private static function runner(TestDatabase $fixture, string $arg, string $mode = '')
     {
         $output = tmpfile();
         $errors = tmpfile();
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/support/run_webshop_order.php', $fixture->name(), $fixture->uuid(), $arg],
+            array_merge([PHP_BINARY, __DIR__ . '/support/run_webshop_order.php', $fixture->name(), $fixture->uuid(), $arg], $mode === '' ? [] : [$mode]),
             [0 => ['file', '/dev/null', 'r'], 1 => $output, 2 => $errors],
             $pipes
         );
@@ -77,6 +78,12 @@ final class WebshopOrderGuardTest extends TestCase
     private static function answers(TestDatabase $fixture, array $orderIds): array
     {
         return self::runner($fixture, json_encode(array_values($orderIds)));
+    }
+
+    /** @return list<bool> orderIsShopifyWebOrder() for each id */
+    private static function webAnswers(TestDatabase $fixture, array $orderIds): array
+    {
+        return self::runner($fixture, json_encode(array_values($orderIds)), 'web');
     }
 
     /** An open order (DO) with empty delivery fields, as the Shopify intake or a user leaves it. */
@@ -160,6 +167,40 @@ final class WebshopOrderGuardTest extends TestCase
             pg_close($conn);
 
             self::assertSame([false, true], self::answers($plainTenant, [$plain, $shop]));
+        } finally {
+            $plainTenant->release();
+        }
+    }
+
+    public function testTheSharedWebLinkCheckCountsOnlyShopifyWebOrdersAndTheirCreditNotes(): void
+    {
+        $conn = TestDatabase::connect(self::$fixture->name());
+        $web = self::order($conn, null, 'shopify');
+        self::link($conn, $web, 'web');
+        $store = self::order($conn);
+        self::link($conn, $store, 'store');
+        $plain = self::order($conn);
+        $shop = self::order($conn, 892003);
+        $credit = self::order($conn);
+        TestDatabase::query($conn, "UPDATE ordrer SET art = 'DK', kred_ord_id = $1 WHERE id = $2", [$web, $credit]);
+        pg_close($conn);
+
+        // Printing keeps split rows by this answer, so an order with only a shop_id is not a Shopify web order here
+        self::assertSame([true, true, false, false, false, false], self::webAnswers(self::$fixture, [$web, $credit, $store, $plain, $shop, 0]));
+    }
+
+    public function testTheSharedWebLinkCheckAnswersNoWithoutTheShopifyTables(): void
+    {
+        $plainTenant = TestDatabase::create(self::class . '_noshopify_web');
+        try {
+            $conn = TestDatabase::connect($plainTenant->name());
+            TestDatabase::query($conn, 'DROP TABLE IF EXISTS shopify_order_links');
+            $missing = pg_fetch_assoc(TestDatabase::query($conn, "SELECT to_regclass('shopify_order_links') IS NULL AS missing"));
+            self::assertSame('t', $missing['missing'], 'the tenant must not have the Shopify tables');
+            $plain = self::order($conn);
+            pg_close($conn);
+
+            self::assertSame([false], self::webAnswers($plainTenant, [$plain]));
         } finally {
             $plainTenant->release();
         }
