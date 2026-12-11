@@ -123,6 +123,26 @@ shopify.admin.error.save	Ændringen kunne ikke gemmes. Prøv igen.	The change co
 shopify.admin.error.shop_key	Kortnavnet skal være 1-40 tegn: a-z, 0-9, _ eller -.	The short name must be 1-40 characters: a-z, 0-9, _ or -.	Kortnavnet må være 1-40 tegn: a-z, 0-9, _ eller -.
 shopify.admin.error.shop_key_taken	En anden shop har allerede dette kortnavn.	Another shop already has this short name.	En annen nettbutikk har allerede dette kortnavnet.
 shopify.admin.error.udstilling_af	Vælg det salgbare lager, udstillingen hører til.	Choose the sellable warehouse the display belongs to.	Velg det salgbare lageret utstillingen hører til.
+shopify.admin.errors.all	Alle	All	Alle
+shopify.admin.errors.count	Antal	Count	Antall
+shopify.admin.errors.kind	Type	Kind	Type
+shopify.admin.errors.last	Senest	Latest	Sist
+shopify.admin.errors.message	Besked	Message	Melding
+shopify.admin.errors.none	Ingen fejl.	No errors.	Ingen feil.
+shopify.admin.errors.open	Åbne	Open	Åpne
+shopify.admin.errors.ref	Hvad	What	Hva
+shopify.admin.errors.rerun	Kør igen	Run again	Kjør igjen
+shopify.admin.errors.rerun_none	Fejlen peger ikke på et job, der kan køres igen.	The error does not point to a job that can be run again.	Feilen peker ikke på en jobb som kan kjøres igjen.
+shopify.admin.errors.rerun_queued	Jobbet køres igen om lidt.	The job will run again shortly.	Jobben kjøres igjen om litt.
+shopify.admin.errors.rerun_running	Jobbet kører allerede.	The job is already running.	Jobben kjører allerede.
+shopify.admin.errors.resolve	Markér som løst	Mark as resolved	Merk som løst
+shopify.admin.errors.resolved	Fejlen er markeret som løst.	The error is marked as resolved.	Feilen er merket som løst.
+shopify.admin.errors.resolved_at	Løst	Resolved	Løst
+shopify.admin.errors.resolved_filter	Løste	Resolved	Løste
+shopify.admin.errors.shop	Shop	Shop	Nettbutikk
+shopify.admin.errors.show	Vis	Show	Vis
+shopify.admin.errors.title	Shopify-fejlliste	Shopify error list	Shopify-feilliste
+shopify.admin.errors.trace	Spor	Trace	Spor
 shopify.admin.flow.customers	Kunder	Customers	Kunder
 shopify.admin.flow.orders	Ordrer	Orders	Ordrer
 shopify.admin.flow.prices	Priser	Prices	Priser
@@ -202,9 +222,21 @@ shopify.admin.shop.primary	Primær	Primary	Primær
 shopify.admin.shop.web_kasse	Webkasse	Web register	Webkasse
 shopify.admin.shop.webhook_secret	Webhook-hemmelighed	Webhook secret	Webhook-hemmelighet
 shopify.admin.shops.title	Shopify-shops	Shopify shops	Shopify-nettbutikker
+shopify.admin.tab.errors	Fejlliste	Error list	Feilliste
 shopify.admin.tab.lagre	Lagre	Warehouses	Lagre
 shopify.admin.tab.mapping	Mapping	Mapping	Mapping
 shopify.admin.tab.shops	Shops	Shops	Nettbutikker
+shopify.admin.tab.trace	Spor	Trace	Spor
+shopify.admin.trace.at	Tid	Time	Tid
+shopify.admin.trace.body	Indhold	Content	Innhold
+shopify.admin.trace.detail	Detaljer	Details	Detaljer
+shopify.admin.trace.gid	Shopify-ordre (GID eller nummer)	Shopify order (GID or number)	Shopify-ordre (GID eller nummer)
+shopify.admin.trace.invalid	Skriv et Shopify-ordre-GID, et ordrenummer fra Shopify eller et Saldi-ordre-id.	Enter a Shopify order GID, an order number from Shopify or a Saldi order id.	Skriv en Shopify-ordre-GID, et ordrenummer fra Shopify eller en Saldi-ordre-id.
+shopify.admin.trace.none	Intet registreret for ordren.	Nothing recorded for the order.	Ingenting registrert for ordren.
+shopify.admin.trace.ordre	eller Saldi-ordre-id	or Saldi order id	eller Saldi-ordre-id
+shopify.admin.trace.source	Kilde	Source	Kilde
+shopify.admin.trace.title	Shopify-spor	Shopify trace	Shopify-spor
+shopify.admin.trace.what	Hvad	What	Hva
 shopify.movelist.all	Alle	All	Alle
 shopify.movelist.bad_date	Ugyldig dato.	Invalid date.	Ugyldig dato.
 shopify.movelist.day	Dato	Date	Dato
