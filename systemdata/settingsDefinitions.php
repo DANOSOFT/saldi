@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsDefinitions.php --- Settings registry v2 --- 2026-11-19 ----
+// ----------------systemdata/settingsDefinitions.php --- Settings registry v2 --- 2026-11-30 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -94,6 +94,7 @@
 // 20261116 CL/ASR Integration: Momsperioder's old menu path is a flat list of text ids, as for every field; the nested form made every settings search log Array to string conversion (testlab R1).
 // 20261119 CL/ASR Omgående bogføring of sales and of purchase orders (DIV/3 box5) can be switched on but no longer off (owner, 19 Nov 2026): 'locked_if' 'stays_on' with a lock text, and a Læs mere that says so and asks for the invoices waiting for Hent first.
 // 20261119 CL/ASR Omgående bogføring of sales or of purchase orders is not switched on while invoices of that kind wait at status 3 for Hent ordrer ('validate' 'hent_first'), with a message to fetch them into a cash journal first. The rule names the other setting, so the last one that is off is not switched on while invoices of the other kind wait either.
+// 20261130 CL/MMR SST-1052 Finans › Bilagsopbevaring: FTP server, user, password and folders are refused with a line break or other control character (folders also with ";").
 //
 // Storage encodings mirror the current writer (risk review R23):
 //   onEmpty  'on' / ''        onOff  'on' / 'off'        oneZero  '1' / '0'        raw  as typed
@@ -1402,23 +1403,23 @@ if (!function_exists('getSettingsSections')) {
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('internFTP')),
 				'keywords' => array('bilag mail', 'scan to mail', 'bilag_')),
 			'finance.document_storage.ftp_server' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1346, 'help' => 6215, 'ensure_suffix' => '/',
-				'storage' => array('grupper', 'bilag', 1, 'box1', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box1', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('no_control_chars'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp server', 'ftp-server', 'host')),
 			'finance.document_storage.ftp_user' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1347,
-				'storage' => array('grupper', 'bilag', 1, 'box2', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box2', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('no_control_chars'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'brugernavn', 'username')),
 			'finance.document_storage.ftp_password' => array('sub' => 'ftp', 'type' => 'secret', 'label' => 1348,
-				'storage' => array('grupper', 'bilag', 1, 'box3', 'urlencode', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box3', 'urlencode', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('no_control_chars'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'adgangskode', 'password')),
 			'finance.document_storage.ftp_folder_vouchers' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1350, 'help' => 6218, 'default' => 'bilag',
-				'storage' => array('grupper', 'bilag', 1, 'box4', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box4', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('ftp_folder'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'mappe', 'folder', 'bilag')),
 			'finance.document_storage.ftp_folder_documents' => array('sub' => 'ftp', 'type' => 'text', 'label' => 1351, 'help' => 6218, 'default' => 'dokumenter',
-				'storage' => array('grupper', 'bilag', 1, 'box5', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag,
+				'storage' => array('grupper', 'bilag', 1, 'box5', 'raw', 'row_name' => 'Bilag og dokumenter'), 'legacy' => $bilag, 'validate' => array('ftp_folder'),
 				'visible_if' => array('setting_in', 'finance.document_storage.type', array('externFTP')),
 				'keywords' => array('ftp', 'mappe', 'folder', 'dokumenter')),
 			'finance.document_storage.ftp_test' => array('sub' => 'ftp', 'type' => 'action', 'label' => 6208, 'help' => 6209,

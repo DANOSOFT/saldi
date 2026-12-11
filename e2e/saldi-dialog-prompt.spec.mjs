@@ -11,6 +11,9 @@
 //                 sends the form. A fieldset disabled while the question is open gets its click, as el.click() gives it.
 // 20261119 CL/ASR A form OK sends by its button's click (requestSubmit() missing or refusing the button) gets no saved answers: its prompt() asks the browser again.
 //                 A click a listener of the page sends at that button meanwhile starts a submit whose prompt() asks the browser too, and neither submit takes the other's answer.
+// 20261207 CL/LH OK answers yes only for the action it does again: the same question from another button right after is asked again (review #1199, ZaynSaul).
+//                OK on both of two questions one action asks does the action once (Gem & aktivér in the form editor asks two).
+//                Another action the replay starts that asks the same question is asked.
 // Self-contained: the rename and delete handlers are cut from serialnumber.php and run on a stub page with the real
 // saldi-dialog.js, and every request is answered by page.route, so it needs neither the docker stack nor the seeded
 // login, and it runs with the rest of e2e/ in CI. Every browser box is recorded as type:message, and its answer comes
@@ -103,6 +106,11 @@ window.addEventListener('click', function (e) {
 <a href="javascript:log('js-link')" id="jsLink" onclick="return confirm('Kør linket?')">jsLink</a>
 <input type="checkbox" id="labelled"><label for="labelled" id="label" onclick="return confirm('Etiketten?')">label</label>
 <button type="button" id="goesOff" onclick="if (confirm('Slås fra?')) log('goesOff')">goesOff</button>
+<button type="button" id="leaveA" onclick="if (confirm('Forlad uden at gemme?')) log('leaveA')">leaveA</button>
+<button type="button" id="leaveB" onclick="if (confirm('Forlad uden at gemme?')) log('leaveB')">leaveB</button>
+<button type="button" id="outerConfirm" onclick="if (window.innerFirst) document.getElementById('innerConfirm').click(); if (!confirm('Gem?')) return; log('outer'); if (!window.innerFirst) document.getElementById('innerConfirm').click();">outerConfirm</button>
+<button type="button" id="innerConfirm" onclick="if (confirm('Gem?') && confirm('Gem?')) log('inner')">innerConfirm</button>
+<button type="button" id="twoQuestions" onclick="if (!confirm('Tomme felter?')) return; if (!confirm('Flyt logoet?')) return; log('saved')">twoQuestions</button>
 <fieldset id="group" style="min-height: 40px" onclick="if (event.target === this && confirm('Feltgruppen?')) log('group')"></fieldset>
 <script>document.getElementById('inner').addEventListener('ask', function () { window.innerAnswer = prompt('Indre?'); });
 document.getElementById('inner').addEventListener('askSame', function () { window.innerAnswer = prompt('Navn?'); });</script>
@@ -169,6 +177,72 @@ test.describe('prompt() under Saldi\'s message box', () => {
             expect(box.asked).toEqual([RENAME, 'prompt:Andet spørgsmål?']);
         });
     }
+
+    test('OK answers yes for the action it does again only: the same question right after is asked again', async ({ page }) => {
+        // crm.js asks one text for every lead it leaves; a yes for one lead was taken for the next for 5 seconds.
+        const box = await openPage(page, []);
+        await page.locator('#leaveA').click();
+        await expect(question(page)).toHaveText('Forlad uden at gemme?');
+        await ok(page);
+        await expect.poll(() => log(page)).toBe('leaveA');
+        await page.locator('#leaveB').click();
+        await expect(question(page)).toHaveText('Forlad uden at gemme?');
+        expect(await log(page), 'leaveB was answered yes without asking').toBe('leaveA');
+        await cancel(page);
+        await expect(question(page)).toHaveCount(0);
+        expect(await log(page)).toBe('leaveA');
+        expect(box.asked).toEqual([]);
+        expect(box.errors).toEqual([]);
+    });
+
+    test('OK on both of two questions one action asks does the action once', async ({ page }) => {
+        const box = await openPage(page, []);
+        await page.locator('#twoQuestions').click();
+        await expect(question(page)).toHaveText('Tomme felter?');
+        await ok(page);
+        await expect(question(page)).toHaveText('Flyt logoet?');
+        await ok(page);
+        await expect.poll(() => log(page)).toBe('saved');
+        await expect(question(page)).toHaveCount(0);
+        // and the next time both are asked again
+        await page.locator('#twoQuestions').click();
+        await expect(question(page)).toHaveText('Tomme felter?');
+        await cancel(page);
+        expect(await log(page)).toBe('saved');
+        expect(box.errors).toEqual([]);
+    });
+
+    test('another action the replay starts that asks the same question is asked', async ({ page }) => {
+        const box = await openPage(page, []);
+        await page.locator('#outerConfirm').click();
+        await expect(question(page)).toHaveText('Gem?');
+        await ok(page);
+        await expect.poll(() => log(page)).toBe('outer');
+        await expect(question(page)).toHaveText('Gem?');
+        expect(await log(page), 'the inner action was answered yes without asking').toBe('outer');
+        // The inner action asks twice: OK on its first question does not answer its second.
+        await ok(page);
+        await expect(question(page)).toHaveText('Gem?');
+        expect(await log(page), 'one OK answered both of the inner questions').toBe('outer');
+        await ok(page);
+        await expect.poll(() => log(page)).toBe('outer | inner');
+        expect(box.errors).toEqual([]);
+    });
+
+    test('another action the replay starts before the question does not take its answer', async ({ page }) => {
+        const box = await openPage(page, []);
+        await page.evaluate(() => { window.innerFirst = true; });
+        await page.locator('#outerConfirm').click();
+        // the inner click the page sends first is not the user's: the browser asks it (and is answered no); then the box
+        await expect(question(page)).toHaveText('Gem?');
+        expect(box.asked).toEqual(['confirm:Gem?']);
+        await ok(page);
+        // done again: the inner click comes first again and is asked, the outer action gets its yes
+        await expect.poll(() => log(page)).toBe('outer');
+        await expect(question(page)).toHaveText('Gem?');
+        expect(await log(page), 'the nested action took the outer action\'s answer').toBe('outer');
+        expect(box.errors).toEqual([]);
+    });
 
     test('serial number delete asks no prompt: OK posts once', async ({ page }) => {
         const box = await openPage(page, []);

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/sys_div_func.php --- ver 5.1.1 -- 2026.11.25 ---
+// --- systemdata/sys_div_func.php --- ver 5.1.1 -- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -166,6 +166,10 @@
 // 20261114 CL/ASR Without the hosted module kontoindstillinger() keeps the name and Slet regnskab, but not Nulstil regnskab (owner, 14 Nov 2026): a ledger is reset only from the admin panel (admin/admin_panel.php).
 // 20261119 CL/ASR ordre_valg(): an Omgående bogføring box that is on cannot be unticked (owner, 19 Nov 2026), as saveOrderOptions() keeps it on; the page itself is no longer reached (diverse.php redirects it).
 // 20261125 CDX/ASR Display package limits and lock controlled options only in enforcement mode.
+// 20261204 CL/MMR SST-1075 Kontoindstillinger shows the postings of the last 12 months again when the hosted module is off.
+//                 The link to Abonnement & konto is only shown when that section can be opened.
+// 20261208 CL/LH Merged master (SST-1075): without the hosted module the postings count keeps its place between the name and Slet regnskab and is counted by settings_ledger_activity_count(); with it the page links to Abonnement & konto as before.
+// 20261211 CDX/ASR Keep the restored posting counter alongside package-controlled settings.
 include_once("../includes/connect.php"); 
 include_once(__DIR__ . "/../includes/labelTemplates.php");
 
@@ -223,6 +227,7 @@ function kontoindstillinger($regnskab, $skiftnavn)
 		}
 	</script>\n";
 
+	include_once(__DIR__ . '/settingsRegistry.php'); // settings_has_module() (SST-1075)
 	print "<tr><td colspan='6'><hr></td></tr>\n";
 	if (settings_has_module('hosted')) {
 		// 20261005 Sawaneh G1.3/G1.4: name, reset and delete moved to Indstillinger » Virksomhed » Abonnement & konto, the
@@ -252,8 +257,9 @@ function kontoindstillinger($regnskab, $skiftnavn)
 	print "<tr><td colspan='6'>" . findtekst('1237|Dit regnskab hedder', $sprog_id) . " <span style='font-weight:bold'>$name</span>. ";
 	print "$klik[0] <a href='diverse.php?sektion=kontoindstillinger&amp;skiftnavn=ja'>" . findtekst('2157|her', $sprog_id) . "</a> " . findtekst('1238|for at ændre navnet.', $sprog_id) . "</td></tr>\n";
 	print "<tr><td colspan='6'><hr></td></tr>\n";
-	$r = db_fetch_array(db_select("select count(id) as transantal from transaktioner where logdate >= '" . date('Y-m-d', time() - 60 * 60 * 24 * 365) . "'", __FILE__ . " linje " . __LINE__));
-	print "<tr><td>" . findtekst('1233|Der er foretaget', $sprog_id) . " " . (int) $r['transantal'] . " " . findtekst('1234|posteringer de sidste 12 mdr.', $sprog_id) . "</td></tr>";
+	// SST-1075: counted like Aktivitet on Abonnement & konto (logdate from one year back).
+	include_once(__DIR__ . '/../includes/settings/integrations.php');
+	print "<tr><td>" . findtekst('1233|Der er foretaget', $sprog_id) . " " . settings_ledger_activity_count() . " " . findtekst('1234|posteringer de sidste 12 mdr.', $sprog_id) . "</td></tr>";
 	print "<tr><td colspan='6'><hr></td></tr>\n";
 	print "<tr><td colspan='6'><br></td></tr>\n";
 	print "<form name='slet_regnskab' action='diverse.php?sektion=kontoindstillinger' method='post'>$thisDb\n"; #20170731 ->

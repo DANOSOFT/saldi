@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/permissions.php --- ver 5.1.1 --- 2026.11.25 ---
+// ---- includes/permissions.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -51,6 +51,9 @@
 //                 Text that is not UTF-8 is converted first, as db_escape_string() converts it (audit_log_cut()), so the cut counts the characters that are stored.
 //                 On a LATIN9 connection, which stores each byte as a character, the cut counts bytes.
 // 20261125 CDX/ASR Apply the package ceiling independently of the role enforcement mode.
+// 20261210 CL/MMR perm_ensure_an_administrator(): a company the migration left without any active Administrator (no user held every legacy right) gives Administrator once to the active users whose role may manage users and roles.
+//                 One transaction under the role lock with its settings marker permissions/admin_fallback.
+// 20261211 CDX/ASR Preserve the administrator fallback and independent package ceiling.
 
 include_once(__DIR__ . '/permissionRegistry.php');
 include_once(__DIR__ . '/roleTransactions.php');
@@ -1134,6 +1137,80 @@ function perm_custom_role_for(string $string, int $sprog): int
 	}
 	transaktion('commit');
 	return $roleId;
+}
+
+/**
+ * The migration only makes a user Administrator when the old rights string held every right, so a company where nobody
+ * did is left without an Administrator, and nobody can give the role: it is above everyone's own rights (escalation) and
+ * nobody may change their own role. Such a company gives Administrator to every active user whose role may manage users
+ * and roles (decided 2026-12-10). For the migrated users those two rights come from the old Indstillinger right, which let
+ * the user give anyone, themselves included, every right. The rule deliberately also covers users given both rights by
+ * someone else after the migration; what each user held before the roles is not checked.
+ *
+ * Runs once per company: the decision is stored in settings permissions/admin_fallback ("Ymd;count"), also when an active
+ * Administrator exists or nobody qualifies. A company without the built-in Administrator role is left for a later login.
+ * The check, the promotions, their audit rows and the marker are one transaction under the role lock (perm_atomic(),
+ * perm_lock_roles()), so two logins at once cannot both promote, and a failed write leaves nothing behind.
+ *
+ * @return int The number of users given Administrator.
+ */
+function perm_ensure_an_administrator(): int
+{
+	if (!perm_tables_ready()) {
+		return 0;
+	}
+	return perm_atomic(function () {
+		$roles = perm_lock_roles();
+		$marker = "select id from settings where var_grp = 'permissions' and var_name = 'admin_fallback'";
+		if (db_fetch_array(db_select($marker, __FILE__ . " linje " . __LINE__))) {
+			return 0;
+		}
+		$adminId = 0;
+		foreach ($roles as $id => $role) {
+			if ((string) $role['role_key'] === 'administrator') {
+				$adminId = (int) $id;
+			}
+		}
+		if ($adminId <= 0) {
+			return 0;
+		}
+		$users = array();
+		$hasAdmin = false;
+		$q = db_select("select * from brugere where role_id > 0 order by id", __FILE__ . " linje " . __LINE__);
+		while ($r = db_fetch_array($q)) {
+			if (array_key_exists('status', $r) && in_array($r['status'], array('f', false, '0', 0), true)) {
+				continue; // closed
+			}
+			if ((int) $r['role_id'] === $adminId) {
+				$hasAdmin = true;
+			}
+			$users[] = $r;
+		}
+		$promote = array();
+		if (!$hasAdmin) {
+			$levelsOf = array();
+			foreach ($users as $r) {
+				$roleId = (int) $r['role_id'];
+				if (!isset($levelsOf[$roleId])) {
+					$levelsOf[$roleId] = perm_levels_from_role($roleId);
+				}
+				$levels = $levelsOf[$roleId];
+				if (($levels['settings.users.manage'] ?? 'none') === 'write' && ($levels['settings.roles.manage'] ?? 'none') === 'write') {
+					$promote[] = $r;
+				}
+			}
+		}
+		$label = perm_role_label_plain($adminId);
+		foreach ($promote as $r) {
+			$id = (int) $r['id'];
+			perm_write("update brugere set role_id = $adminId where id = $id");
+			perm_sync_user($id);
+			perm_write("delete from settings where var_grp = 'permissions' and var_name = 'review' and user_id = $id");
+			audit_log('user.role_changed', (string) $r['brugernavn'] . ': ' . perm_role_label_plain((int) $r['role_id']) . ' -> ' . $label, 'bruger', (string) $id, 'migrering', true);
+		}
+		perm_write("insert into settings (var_grp, var_name, var_value, var_description, user_id) values ('permissions', 'admin_fallback', '" . date('Ymd') . ';' . count($promote) . "', 'Administrator given once to the users managing users and roles when the company had none', 0)");
+		return count($promote);
+	});
 }
 
 function perm_role_label_plain(int $roleId): string

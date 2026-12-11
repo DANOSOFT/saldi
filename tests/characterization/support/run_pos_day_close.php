@@ -47,6 +47,8 @@
 //                 carry no longer catches OpeningCarryConflict, as finans/bogfor.php does not; SALDI_PG_SET sets deadlock_timeout or lock_timeout for a session.
 //                 plainAlerts: std_func.php's alert('...'), the database error box's text without a session.
 // 20261119 CL/ASR carry's description says it takes the carry's lock only in the carry, the fallback a caller without the lock before its transaction gets, since finans/bogfor.php now takes it before its transaction (p1-yearend-F4).
+// 20261204 CL/LH Merge of master into #1199: carry calls the merged updateFollowingOpeningBalances() and reports its stop through openingCarryStopReason().
+//                genberegn holds inside recalculateLedgerYear() (includes/ledgerYearRecalculation.php), which genberegn() calls since SST-1005.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_pos_day_close.php <tenant_db> <post|count|close> [args]\n");
@@ -171,8 +173,9 @@ if ($mode === 'post') {
     }
     $out['exit'] = true; // cleared below when the carry returns instead of exiting
     // As finans/bogfor.php: no handler for OpeningCarryConflict, so a conflict ends here with the carry's own alert.
-    $out['updated'] = updateFollowingOpeningBalances((int)$argv[3], OPENING_CARRY_DELTA, $stop);
-    $out['stop'] = $stop;
+    $carryStop = $deferredYear = null;
+    $out['updated'] = updateFollowingOpeningBalances((int)$argv[3], $carryStop, $deferredYear);
+    $out['stop'] = openingCarryStopReason($carryStop);
     if ($hold) {
         run_pos_day_close_hold();
     }
@@ -202,16 +205,17 @@ if ($mode === 'post') {
     $out['create'] = run_pos_day_close_fiscal_year_create($sug['start_month'], $sug['start_year'], $sug['end_month'], $sug['end_year'], '', true);
     $out['exit'] = false;
 } elseif ($mode === 'genberegn') {
-    $src = (string)file_get_contents(dirname(__DIR__, 3) . '/includes/genberegn.php');
+    // genberegn() is recalculateLedgerYear() in includes/ledgerYearRecalculation.php since SST-1005 (master #1109).
+    $src = (string)file_get_contents(dirname(__DIR__, 3) . '/includes/ledgerYearRecalculation.php');
     $raRow = "\$qtxt=\"update grupper set box6 = '\$r[transantal]' where art = 'RA' and kodenr = '\$regnskabsaar'\";";
     if (substr_count($src, $raRow) !== 1) {
-        fwrite(STDERR, "genberegn() no longer updates the year's RA row at exactly one place to hold\n");
+        fwrite(STDERR, "recalculateLedgerYear() no longer updates the year's RA row at exactly one place to hold\n");
         exit(2);
     }
     if ($hold) {
         $src = str_replace($raRow, 'run_pos_day_close_hold(); ' . $raRow, $src);
     }
-    eval(preg_replace('/^<\?php/', '', str_replace(array("function_exists('genberegn')", 'function genberegn(', '__DIR__'),
+    eval(preg_replace('/^<\?php/', '', str_replace(array("function_exists('recalculateLedgerYear')", 'function recalculateLedgerYear(', '__DIR__'),
         array("function_exists('run_pos_day_close_genberegn')", 'function run_pos_day_close_genberegn(', var_export(dirname(__DIR__, 3) . '/includes', true)), $src)));
     $out['exit'] = true; // cleared below when genberegn() returns instead of exiting
     transaktion('begin');

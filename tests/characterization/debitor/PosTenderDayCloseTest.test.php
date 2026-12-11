@@ -61,6 +61,8 @@
 //                 A journal into the active year that commits while a close carries a sale from last year: the close asks the clerk to approve again, without the database error box or a mail (review round 3).
 //                 The two-session children write a mail to a file of their own instead of the mail program.
 // 20261120 CL/ASR A close waiting for the real journal page into last year gets the lock only after the page's recalculations of that year (p1-pos-close-N1).
+// 20261204 CL/LH Merge of master into #1199: the status account that stops the count has a balance, as a zero balance needs no account in the next year since SST-1005.
+//                A journal's carry next to an invoice's recalculation is no longer seen waiting on its rows: the carry tries the year without waiting (SST-1005).
 
 declare(strict_types=1);
 
@@ -783,12 +785,13 @@ final class PosTenderDayCloseTest extends TestCase
 
     public function testAStatusAccountThatCannotBeCarriedToTheActiveYearStopsTheCount(): void
     {
-        // Last year has a status account that the active year lacks, so updateFollowingOpeningBalances() carries
-        // nothing. The sale is posted first and the whole close is then rolled back.
+        // Last year has a status account with a balance that the active year lacks, so updateFollowingOpeningBalances()
+        // carries nothing (a zero balance needs no account, SST-1005). The sale is posted first and the whole close is then
+        // rolled back.
         $lastYear = (date('Y') - 1) . '-12-31';
         $y = self::$openYear;
         CharacterizationEnv::rows(self::$tenant, "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, moms, regnskabsaar, primo, saldo)
-            VALUES (58131, 'Kun sidste år', 'S', '', $y, 0, 0)");
+            VALUES (58131, 'Kun sidste år', 'S', '', $y, 50, 50)");
         try {
             $old = $this->sale(9, 100, [['Kontant', 125]], false, $lastYear);
             $oldKonto = $this->sale(9, 80, [['Konto', 100]], true, $lastYear);
@@ -1916,10 +1919,21 @@ final class PosTenderDayCloseTest extends TestCase
         $recalculated = $this->finish($invoice);
         $carried = $this->finish($journal);
 
-        self::assertNotNull($waiting, 'the journal\'s carry waited for the invoice');
-        self::assertStringContainsString('update kontoplan', strtolower((string)$waiting), 'on the active year\'s kontoplan rows');
+        // Since SST-1005 (master #1109) the carry does not wait on the invoice's rows: it tries the year without waiting
+        // for a few seconds (followingOpeningBalanceTryLockYear()) and gets it once the invoice has committed.
+        unset($waiting);
         self::assertFalse($recalculated['exit'], 'the invoice\'s genberegn() goes through: ' . json_encode($recalculated));
         self::assertFalse($carried['exit'], 'the journal goes through: ' . json_encode($carried));
+        if ($carried['updated'] === []) {
+            // The invoice held the active year past the carry's tries: the journal commits, and last year is left waiting for
+            // the next page check in a later year (openingBalancePending), which carries it (SST-1005).
+            self::assertNull($carried['stop'], json_encode($carried));
+            $pending = CharacterizationEnv::rows(self::$tenant, "SELECT var_value FROM settings WHERE var_name = 'openingBalancePending' ORDER BY id LIMIT 1");
+            self::assertSame((string)self::$openYear, (string)($pending[0]['var_value'] ?? ''), 'last year waits for the next check');
+            self::assertSame($primo, $this->activePrimo(), 'nothing is carried before that check');
+            CharacterizationEnv::rows(self::$tenant, "UPDATE settings SET var_value = '0' WHERE var_name = 'openingBalancePending'");
+            return;
+        }
         self::assertSame([self::$year], $carried['updated'], json_encode($carried));
         self::assertSame(self::primoPlus($primo, [self::SAFE => 70.0, self::RETAINED => -70.0]), $this->activePrimo());
     }

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/rapport_includes/regnskab.php--ver 5.1.1 ----2026-11-19--------------
+// --- finans/rapport_includes/regnskab.php--ver 5.1.1 ----2026-12-08--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,6 +46,11 @@
 // 20261119 CL/ASR Without a Sideskift account Resultat, Budget and Sidste år show the result side and Balance the balance side of the chart, split by account type in regnskab_kontoside(), while every amount is computed as before.
 //                 A sum over both sides goes with the first account it adds up when its range starts at that account, else with most of them (one over the whole chart by its place), and a heading over both sides with the sum that closes its group.
 // 20261119 CL/ASR The entry above keeps each sentence on one line (header only, no behaviour change).
+// 20261203 CL/MMR SD-838 Resultat/budget has a «Budget» button to the budget page (Finans → Regnskab → Budget).
+// 20261204 CL/MMR SD-838 The Budget column of Resultat/budget sums the right fiscal months for every fiscal year.
+//                 Before, months were left out unless the fiscal year lay within one calendar year or ran July-June (April-March counted six).
+// 20261208 CL/MMR SST-899 A sum account (Z) that totals 0 is shown when an account in its range has postings, budget or stock relation.
+//                 A sum account with a currency divides by its own rate, and by none when the rate is missing (no division by zero).
 
 function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_fra, $dato_til, $konto_fra, $konto_til, $rapportart, $ansat_fra, $ansat_til, $afd, $projekt_fra, $projekt_til, $simulering, $lagerbev) {
 	print "<!--Function regnskab start-->\n";
@@ -164,22 +169,11 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 	$regnaarstart = $startaar . "-" . $startmaaned . "-" . '01';
 
 	if ($rapportart == 'budget') {
-		if ($startaar == $slutaar) {
-			$startmd = $maaned_fra - $startmaaned + 1;
-			$slutmd = $maaned_til - $startmaaned + 1;
-		} elseif ($aar_fra == $aar_til && $aar_til == $startaar) {
-			$startmd  = $maaned_fra - $startmaaned + 1;
-			$slutmd = $maaned_til - $startmaaned +1;
-		}	elseif ($aar_fra == $aar_til && $aar_til == $slutaar) {
-			$startmd  = $startmaaned + $maaned_fra -1;
-			$slutmd = $slutmaaned + $maaned_til;
-		} elseif ($aar_fra != $aar_til && $aar_fra == $startaar) {
-			$startmd  = $maaned_fra - $startmaaned + 1;
-			$slutmd = $slutmaaned + $maaned_til;
-		} elseif ($aar_fra != $aar_til && $aar_fra == $slutaar) {
-			$startmd  = $startmaaned + $maaned_fra -1;
-			$slutmd = $maaned_til - $startmaaned +1;
-		}
+		// budget.md numbers the months of the fiscal year 1..N from its first month (finans/budget.php), so a month's
+		// number is its distance in months from the start of the fiscal year, plus one. This replaces a chain of five
+		// cases that was only right for fiscal years within one calendar year and for July-June (SD-838, found by Loe4g).
+		$startmd = ((int)$aar_fra - $startaar) * 12 + (int)$maaned_fra - $startmaaned + 1;
+		$slutmd = ((int)$aar_til - $startaar) * 12 + (int)$maaned_til - $startmaaned + 1;
 	}
 
 	if (strlen($startmaaned) == 1) {
@@ -282,6 +276,8 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 
 	// load topline settings menu
 	include(__DIR__ . '/../../includes/topline_settings.php');
+	// SD-838: Resultat/budget gets a button to the budget page, whose «Resultat/budget» button leads back here.
+	$budgetLabel = ($rapportart == 'budget') ? findtekst('1067|Budget', $sprog_id) : '';
 	if ($menu == 'T') {
 		$title = "Rapport • $rapportart";
 
@@ -291,6 +287,9 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 		$backUrl = "rapport.php?rapportart=$rapportart&regnaar=$regnaar&dato_fra=$startdato&maaned_fra=$mf&aar_fra=$aar_fra&dato_til=$slutdato&maaned_til=$mt&aar_til=$aar_til&konto_fra=$konto_fra&konto_til=$konto_til&ansat_fra=$ansat_fra&ansat_til=$ansat_til&afd=$afd&projekt_fra=$projekt_fra&projekt_til=$projekt_til&simulering=$simulering&lagerbev=$lagerbev";
 		$leftbutton = "<a title=\"" . findtekst('30|Tilbage', $sprog_id) . "\" href=\"$backUrl\" accesskey='L' style='text-decoration: none;'><i class='fa fa-close fa-lg'></i> " . findtekst('30|Tilbage', $sprog_id) . "</a>";
 		$rightbutton = "<a href='$csvfile' download title='CSV' style='color:#ffffff; text-decoration: none;'><i class='fa fa-download fa-lg'></i> CSV</a>";
+		if ($budgetLabel) {
+			$rightbutton = "<a id='report-budget-link' href='budget.php' style='color:#ffffff; text-decoration: none;'><i class='fa fa-money fa-lg'></i> $budgetLabel</a> &nbsp; $rightbutton";
+		}
 		
 		print "<div id=\"header\">";
 		print "<div class=\"headerbtnLft headLink\">$leftbutton</div>";
@@ -315,6 +314,12 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 		print "$tilbage_icon " . findtekst('30|Tilbage', $sprog_id) . "</button></a></td>";
 		
 		print "<td width='75%' align='center' style='$topStyle'>" . findtekst('895|Finansrapport', $sprog_id) . "</td>";
+		if ($budgetLabel) {
+			$budget_icon = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" fill="#ffffff"><path d="M560-440q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85t-85 35ZM280-320q-33 0-56.5-23.5T200-400v-320q0-33 23.5-56.5T280-800h560q33 0 56.5 23.5T920-720v320q0 33-23.5 56.5T840-320H280Zm80-80h400q0-33 23.5-56.5T840-480v-160q-33 0-56.5-23.5T760-720H360q0 33-23.5 56.5T280-640v160q33 0 56.5 23.5T360-400Zm440 240H120q-33 0-56.5-23.5T40-240v-440h80v440h680v80ZM280-400v-320 320Z"/></svg>';
+			// One link styled as the buttons next to it, no <button> inside the <a>: one control and one focus stop.
+			print "<td width='5%'><a id='report-budget-link' class='headerbtn' href='budget.php' style='$buttonStyle; width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 5px; padding: 1px 6px; font-size: 13.33px; white-space: nowrap; text-decoration: none;'>";
+			print "$budget_icon $budgetLabel</a></td>";
+		}
 		print "<td width='5%' align='center' style='$topStyle'><a href='$csvfile' download style='color:#ffffff; text-decoration: none;'>csv</a></td>";
 		
 		print "</tbody></table>";
@@ -327,7 +332,7 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 		print "<table width=\"100%\" align=\"center\" border=\"0\" cellspacing=\"3\" cellpadding=\"0\"><tbody>"; #B
 		print "<td width=\"10%\" $top_bund>&nbsp;</td>";
 		print "<td width=\"80%\" $top_bund>" . findtekst(895, $sprog_id) . "</td>";
-		print "<td width=\"10%\" $top_bund>&nbsp;</td>";
+		print "<td width=\"10%\" $top_bund>" . ($budgetLabel ? "<a id='report-budget-link' href='budget.php'>$budgetLabel</a>" : "&nbsp;") . "</td>";
 		print "</tbody></table>"; #B slut
 		print "</td></tr>";
 	}
@@ -626,6 +631,10 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				if (($fra_kto[$x] <= $ktonr[$y]) && ($kontonr[$x] >= $ktonr[$y]) && ($kontonr[$x] != $ktonr[$y])) {
 					$aarsum[$x] = $aarsum[$x] + $kto_aar[$y];
 					$periodesum[$x] = $periodesum[$x] + $kto_periode[$y];
+					// 20261208 SST-899 Show the sum line when an account in its range is shown, even if the sum is 0.
+					if ($y <= $kontoantal && !empty($vis_kto[$y]) && ($kontotype[$y] == 'D' || $kontotype[$y] == 'S')) {
+						$vis_kto[$x] = 1;
+					}
 				}
 			}
 		}
@@ -693,14 +702,9 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				}
 				print "<td $tmp colspan=\"$cols3\"><b> $kontobeskrivelse[$x] </b></td>";
 				fwrite($csv, "\"\";\"$kontobeskrivelse[$x]\";");
-				if ($kontovaluta[$x]) {
-					for ($y = 0; $y <= count($valkode); $y++) {
-						if ($valkode[$y] == $kontovaluta[$x] && $valdate[$y] <= $slutdate) {
-							$transkurs[$x] = $valkurs[$y];
-							break 1;
-						}
-					}
-					$tmp = $periodesum[$x] * 100 / $kontokurs[$y];
+				// 20261208 SST-899 The sum line uses its own rate, and a missing or zero rate (also "0.0000" from the database) shows the DKK amount instead of dividing by zero.
+				if ($kontovaluta[$x] && (float) $kontokurs[$x] != 0) {
+					$tmp = $periodesum[$x] * 100 / $kontokurs[$x];
 					$title = "DKK " . dkdecimal($periodesum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 				} else {
 					$tmp = $periodesum[$x];
@@ -708,7 +712,7 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				}
 				print "<td align=\"right\" title=\"$title\"><b>" . dkdecimal($tmp, 2) . "</b></td>";
 				fwrite($csv, "\"" . dkdecimal($tmp, 2) . "\";");
-				if ($kontovaluta[$x]) {
+				if ($kontovaluta[$x] && (float) $kontokurs[$x] != 0) {
 					$tmp = $aarsum[$x] * 100 / $kontokurs[$x];
 					$title = "DKK " . dkdecimal($aarsum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 				} else {
@@ -722,7 +726,7 @@ function regnskab($regnaar, $maaned_fra, $maaned_til, $aar_fra, $aar_til, $dato_
 				print "<td align=\"right\" title=\"$title\"><b>" . dkdecimal($tmp, 2) . "</b></td>";
 				fwrite($csv, "\"" . dkdecimal($tmp, 2) . "\";");
 				if ($rapportart == 'budget') {
-					if ($kontovaluta[$x]) {
+					if ($kontovaluta[$x] && (float) $kontokurs[$x] != 0) {
 						$tmp = $aarsum[$x] * 100 / $kontokurs[$x];
 						$title = "DKK " . dkdecimal($aarsum[$x], 2) . " Kurs: " . dkdecimal($kontokurs[$x], 2);
 					} else {

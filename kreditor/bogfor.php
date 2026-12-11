@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/bogfor.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- kreditor/bogfor.php --- ver 5.1.1 --- 2026-12-04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,11 +46,15 @@
 // 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261113 CDX/NTR Delegate supplier ledger posting to its dedicated module (SD-599).
+// 20261113 CDX/NTR Select the supplier posting adapter at the ledger hand-off.
 // 20261119 CDX/NTR Merge master while retaining supplier posting initialization and permission checks.
+// 20261119 CDX/NTR Merge the refreshed supplier posting base while preserving the adapter hand-off.
+// 20261201 CDX/NTR Validate the locked supplier order type before finalizing and posting (SD-599).
+// 20261204 CL/MMR SST-1087 Sets are recalculated from their parts once per item after all lines are posted, also for parts without delvare.
 
 @session_start();
 $s_id=session_id();
-require_once __DIR__ . '/../includes/purchaseInvoicePosting.php';
+require_once __DIR__ . '/../includes/invoicePosting.php';
 
 include(__DIR__ . '/../includes/connect.php');
 $permission_key = 'kreditor.ordre';
@@ -70,15 +74,16 @@ if ($id <= 0) {
 }
 // Serialize eligibility with order saves and receipts before reading dependent data.
 transaktion("begin");
-$qtxt = "select levdate, status from ordrer where id = '$id' for update";
+$qtxt = "select art, status from ordrer where id = '$id' for update";
 $r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-if (!$r || $r['status'] > 2) {
+if (!$r || $r['status'] > 2 || !in_array($r['art'], ['KO', 'KK'], true)) {
 	print "Hmmm - har du brugt browserens opdater eller tilbageknap???";
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 	transaktion("rollback");
 	exit;
 }
 $status = $r['status'];
+$art = $r['art'];
 
 $query = db_select("select box1, box2, box3, box4 from grupper where art='RA' and kodenr='$regnaar'",__FILE__ . " linje " . __LINE__);
 if ($row = db_fetch_array($query)){
@@ -96,7 +101,6 @@ $kostmetode=$r['box6'];
 
 $query = db_select("select * from ordrer where id = '$id'",__FILE__ . " linje " . __LINE__);
 $row = db_fetch_array($query);
-$art=$row['art'];
 $konto_id=$row['konto_id'];
 $kred_ord_id=$row['kred_ord_id'];
 $levdate=$row['levdate'];
@@ -177,6 +181,10 @@ if (!$row['levdate']){
 			}
 		}
 		$linjeantal=$x;
+		$setsUpdated = array();
+		// Lock the items on the invoice and every set above them in one id order before anything is written
+		include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+		if ($linjeantal) lockSetsAbove($vare_id, true);
 		for ($x=1; $x<=$linjeantal; $x++) {
 			$totQtyPos[$x]=0;
 			$totPricePos[$x]=0;
@@ -267,14 +275,8 @@ if (!$row['levdate']){
 							if ($ny_kostpris!=$gl_kostpris[$x] && $art=="KO") {
 								include_once("../lager/productsIncludes/updateProductPrice.php");
 								updateProductPrice($vare_id[$x],$ny_kostpris,$levdate);
-								if ($delvare[$x] == 'on') {
-									$costDiff = $ny_kostpris - $gl_kostpris[$x];
-									$query = db_select("select retail_price from varer where id='$vare_id[$x]'", __FILE__ . " linje " . __LINE__);
-									$row = db_fetch_array($query);
-									$retailDiff = $row['retail_price'] - $gl_retail_price[$x];
-									include_once('../lager/productCardIncludes/updateParentPrice.php');
-									updateParentPrice($vare_id[$x], $costDiff, $retailDiff);
-								}
+								// Sets are updated once per item after all lines are posted (see below)
+								if (!isset($setsUpdated[$vare_id[$x]])) $setsUpdated[$vare_id[$x]] = (float) $gl_retail_price[$x];
 							}
 						}	
 						$qtxt = "update vare_lev set kostpris='$avPricePos[$x]' where vare_id='$vare_id[$x]' and lev_id='$konto_id'";
@@ -295,6 +297,18 @@ if (!$row['levdate']){
 				}
 			}
 		}
+		// Sets follow the parts' final cost price, once per item, also when the item is on several lines
+		if ($setsUpdated) {
+			include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+			// Read every item's own retail change first, so a set on the invoice does not pass on a change it inherited from a part
+			lockSetsAbove(array_keys($setsUpdated)); // all sets of all items, in one fixed order
+			$retailDiffs = array();
+			foreach ($setsUpdated as $itemId => $oldRetail) {
+				$row = db_fetch_array(db_select("select retail_price from varer where id='" . (int) $itemId . "'", __FILE__ . " linje " . __LINE__));
+				$retailDiffs[$itemId] = (float) $row['retail_price'] - $oldRetail;
+			}
+			foreach ($retailDiffs as $itemId => $retailDiff) updateParentPrice($itemId, 0, $retailDiff);
+		}
 		$modtagelse=1;
 		$query = db_select("select modtagelse from ordrer order by modtagelse",__FILE__ . " linje " . __LINE__);
 		while ($row = db_fetch_array($query)) {	
@@ -311,16 +325,13 @@ if (!$row['levdate']){
 		$r = db_fetch_array(db_select("select box5 from grupper where art='DIV' and kodenr='3'",__FILE__ . " linje " . __LINE__));
 	if (strstr($r['box5'],';')) list($tmp,$straksbogfor)=explode(';',$r['box5']); # 20170404
 		else $straksbogfor=$r['box5'];
-		if ($straksbogfor) bogfor($id);
+		if ($straksbogfor) {
+			invoice_posting_for_type($art)->post($id, 'supplier');
+		}
 		transaktion("commit");
 	}
 }
 print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
-
-/** @see post_purchase_invoice() */
-function bogfor($id) {
-	post_purchase_invoice($id);
-}
 
 ?>
 </tbody></table>

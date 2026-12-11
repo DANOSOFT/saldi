@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- lager/varekort.php --- ver 5.1.1 --- 2026-11-16 ---
+// --- lager/varekort.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -137,6 +137,7 @@
 //
 // 20261027 CDX/MJ SST-876 Retain master read-only protections while merging SST-876 stock-sync warnings.
 // 20261029 CDX/MJ SST-876 Align the header version with this branch's behavior changes.
+// 20261204 CL/MMR SST-1087 Sets follow their parts after the part's new prices are saved (also parts not marked delvare); a set with an empty vejl. pris gets the sum of its parts' vejl. pris.
 // 20261030 LOE MB-62 A read-only user is offered only the buttons that read, not the ones that write.
 //              The Ny control in either header layout is not offered either: it opens the blank card the page refuses.
 //              Nor are the happy-hour and varenr-alias links, which lead to pages that now refuse the same user.
@@ -146,6 +147,7 @@
 // 20261114 CL/ASR In menu S the POS menuer button only shows when the card was opened from the POS menu editor (posmenuer.php), also after saves.
 // 20261116 CL/ASR Annuller on the Salgspris, Kostpris and Beskrivelse questions only puts the old value back (Kostpris also saved the card, before the answer with Saldi's message box), and the submit an Enter in the field or Gem's accesskey starts waits for the answer, also while Saldi's question is open.
 // 20261116 CL/ASR OK on the Salgspris, Kostpris and Beskrivelse questions clicks Gem only when it is on the card, so a user who may only read items gets no script error.
+// 20261207 CL/LH A variant's stock per warehouse is read from the rows lagerreguler() books (stock_rows_condition()), so a Gem that changes nothing books no stock out of a row saved with warehouse 0 or NULL (review #1199, Loe4g).
 ob_start(); //Starts output buffering
 
 @session_start();
@@ -600,6 +602,10 @@ if ($saveItem || $submit = trim($submit)) {
         $api_fil = trim($r['box4']);
     transaktion('begin');
     $begin = 1;
+    if ($id > 0) { // lock the item and every set above it in one id order before anything is written (SST-1087)
+        include_once(__DIR__ . '/productCardIncludes/updateParentPrice.php');
+        lockSetsAbove(array($id), true);
+    }
     if ($ny_kategori && $ny_kategori != $tmp) {
         $x = 0;
         $qtxt = "select id,box2 from grupper where art='V_CAT' and box1='" . db_escape_string($ny_kategori) . "' and box2='$master'";
@@ -940,12 +946,6 @@ if ($saveItem || $submit = trim($submit)) {
     if (isset($be_af_ant[0]) && strlen(trim($be_af_ant[0])) > 1) {
         list($x) = explode(':', $be_af_ant[0]);
     }
-    if ($delvare == 'on' && ($gl_kostpris - $kostpris[0] != 0 || $oldRetailPrice - $retail_price != 0)) {
-        $costDiff = $kostpris[0] - $gl_kostpris;
-        $retailDiff = $retail_price - $oldRetailPrice;
-        include_once('productCardIncludes/updateParentPrice.php');
-        updateParentPrice($id, $costDiff, $retailDiff);
-    }
     if (!$fejl) {
         if (($samlevare != 'on') && ($ant_be_af > 0)) {
             print "Du skal s&aelig;tte antal til 0 p&aring; samtlige varer som denne vare best&aring;r af, f&oslash;r du fjerner fluebenet i \"samlevare\"!<br>";
@@ -990,6 +990,10 @@ if ($saveItem || $submit = trim($submit)) {
             } else
                 print "<BODY onLoad=\"javascript:alert('Skriv et varenummer i feltet og pr&oslash;v igen!')\">";
         } elseif ($id > 0) {
+            // The saved vejl. pris before this save (locked), so the sets get the real change once, also when an old form is saved again
+            $r = db_fetch_array(db_select("select kostpris, retail_price from varer where id = '$id' for update", __FILE__ . " linje " . __LINE__));
+            $costBeforeSave = (float) $r['kostpris'];
+            $retailBeforeSave = (float) $r['retail_price'];
             if (!$leverandor)
                 $leverandor = '0';
             if ($stregkode) {
@@ -1238,8 +1242,28 @@ if ($saveItem || $submit = trim($submit)) {
                     }
                 }
                 $kostpris[0] = (float) stykliste($id, 0, '');
-              db_modify("update varer set kostpris = '$kostpris[0]' where id = '$id'", __FILE__ . " linje " . __LINE__);
-
+                db_modify("update varer set kostpris = '$kostpris[0]' where id = '$id'", __FILE__ . " linje " . __LINE__);
+                // A set without a vejl. pris gets the sum of its parts' vejl. pris. A price typed by the user is kept.
+                if ((float) $retail_price == 0) {
+                    $qtxt = "select coalesce(sum(v.retail_price * s.antal), 0) as retail from styklister s ";
+                    $qtxt .= "join varer v on v.id = s.vare_id where s.indgaar_i = '$id'";
+                    $r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+                    $setRetail = round((float) $r['retail'], 3);
+                    if ($setRetail > 0) {
+                        $retail_price = $setRetail;
+                        db_modify("update varer set retail_price = '$setRetail' where id = '$id'", __FILE__ . " linje " . __LINE__);
+                    }
+                }
+            }
+            // Sets this item is part of follow its new prices: cost is recalculated from the parts,
+            // vejl. pris gets the change. Runs after the item's own prices are saved.
+            if ($id) {
+                $r = db_fetch_array(db_select("select kostpris, retail_price from varer where id = '$id'", __FILE__ . " linje " . __LINE__));
+                $retailDiff = (float) $r['retail_price'] - $retailBeforeSave;
+                if ((float) $r['kostpris'] != $costBeforeSave || $retailDiff != 0) { // a save without a price change leaves the sets alone
+                    include_once(__DIR__ . '/productCardIncludes/updateParentPrice.php');
+                    updateParentPrice($id, 0, $retailDiff);
+                }
             }
             /*
                         if ($delvare=='on') {
@@ -1588,8 +1612,7 @@ if ($id > 0) {
         $var_beh[$x] = 0;
         foreach ($warehouseNames as $l => $warehouseName) {
             $variantVarerQty[$x][$l] = 0;
-            $qtxt = "select beholdning from lagerstatus ";
-            $qtxt .= "where vare_id='$id' and lager='$l' and variant_id='$variantVarerId[$x]'";
+            $qtxt = "select sum(beholdning) as beholdning from lagerstatus where " . stock_rows_condition($id, $l, $variantVarerId[$x]) . " having count(*) > 0";
             if ($r2 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
                 $variantVarerQty[$x][$l] = $r2['beholdning'];
                 $var_beh[$x] += $variantVarerQty[$x][$l];

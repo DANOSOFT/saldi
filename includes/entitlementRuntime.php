@@ -1,7 +1,8 @@
 <?php
-// --- includes/entitlementRuntime.php --- ver 5.1.1 --- 2026.11.25 ---
+// --- includes/entitlementRuntime.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later. Copyright (c) 2026 Danosoft ApS
 // 20261125 CDX/ASR Observe package access independently of role enforcement; no package keeps legacy access.
+// 20261211 CDX/ASR Preserve master's customer-session exclusion and ignore temporary two-factor rows in the package count.
 
 /** @return bool The update chain has completed the catalogue migration on this master. */
 function ent_runtime_ready(): bool
@@ -43,14 +44,16 @@ function ent_login_lock(): ?string
 	return $name;
 }
 
-/** @return int Distinct active logins on the master, excluding auditors and an optional reconnecting user. */
+/** @return int Distinct active staff logins, excluding customers, pending two-factor rows, auditors and the reconnecting user. */
 function ent_concurrent_users(string $database, string $exclude = ''): int
 {
 	$db = db_escape_string($database);
 	$user = db_escape_string($exclude);
 	$since = time() - 14400; // Same four-hour activity window as the existing login flow.
 	$auditor = db_is_mysql() ? '(revisor IS NULL OR revisor = 0)' : 'revisor IS NOT true';
-	$row = db_fetch_array(db_select("SELECT count(DISTINCT lower(brugernavn)) AS n FROM online WHERE db = '$db' AND $auditor AND logtime >= '$since' AND lower(brugernavn) <> lower('$user')", __FILE__ . ' linje ' . __LINE__, true));
+	// Same customer marker as maxUsersUserSessionCondition() in index/login.php (SST-1016).
+	$staff = "NOT (COALESCE(rettigheder, '') = '0' AND COALESCE(regnskabsaar, -1) = 0)";
+	$row = db_fetch_array(db_select("SELECT count(DISTINCT lower(brugernavn)) AS n FROM online WHERE db = '$db' AND $auditor AND $staff AND COALESCE(session_id, '') NOT LIKE '2fa:%' AND logtime >= '$since' AND lower(brugernavn) <> lower('$user')", __FILE__ . ' linje ' . __LINE__, true));
 	return (int) ($row['n'] ?? 0);
 }
 

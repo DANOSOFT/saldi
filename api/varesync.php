@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/varesync.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- api/varesync.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,8 @@
 // 20261105 CL/LH $sProductNo, $svSaldiId and $variantVareId start as empty arrays, so in_array() no longer ends the import with a TypeError when the regnskab has no items or shop mappings yet, or the shop's variant file has no variants.
 //                The last of these stopped every catalog import without variants after its items were written, before the last stock pass and the notices.
 // 20261125 CDX/ASR Check the webshop add-on before importing or updating shop items.
+// 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
+// 20261211 CDX/ASR Preserve package checks alongside master's item cost-price updates.
 
 
 function varesync($valg) {
@@ -276,6 +278,10 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 file_put_contents("../temp/$db/varesync.log","$qtxt\n",FILE_APPEND);
 #if ($brugernavn=='phr') echo __line__." $qtxt<br>";
 							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+							if ($kostpris[$y] > 0 && $kostpris[$y] != $sProductCost[$i]) { # 20261204 sets follow the new cost price
+								include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+								updateParentPrice($sProductId[$i], 0, 0);
+							}
 						}
 						if ($tilbud[$y]) {
 							$qtxt = "update varer set special_price='$tilbud[$y]',special_from_date='2018-01-01',";

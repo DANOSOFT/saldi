@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
  * 20261119 CL/ASR Created.
  *                 23 checks: the script also checks that a repeated carry writes only an opening that changes.
  * 20261124 CL/ASR The test gets its database from TestDatabase (sqlFixture), so CI runs it without SALDI_CHAR_PG_DSN.
+ * 20261204 CL/LH Merge of master into #1199: 24 checks, with master's check that a zero balance needs no account (SST-1005).
  */
 final class FiscalYearSideskiftCarryScriptTest extends TestCase
 {
@@ -41,7 +42,7 @@ final class FiscalYearSideskiftCarryScriptTest extends TestCase
         fclose($pipes[1]);
         fclose($pipes[2]);
         self::assertSame(0, proc_close($process), $out . $err);
-        self::assertSame(23, substr_count($out, 'PASS: '), $out . $err);
+        self::assertSame(24, substr_count($out, 'PASS: '), $out . $err);
         self::assertStringNotContainsString('FAIL', $out . $err);
     }
 

@@ -73,6 +73,9 @@
 //                 hentordrerPage() also fails on db_select()'s error alert in the page.
 //                 A purchase and a sales invoice whose groups have another fiscal year's row read first, and a moved EUR invoice whose rate is corrected before Bogfør (the voucher alone, and after another voucher). The Simulér and Bogfør previews of such invoices, one alone and two in one journal.
 // 20261120 CL/ASR A moved EUR invoice and its credit note in one journal whose rate is corrected: refused although the journal's total is 0, and posted once each voucher balances (p1-journal-J3h).
+// 20261207 CL/LH An invoice whose stock lines the move deleted (stock sales in a fiscal year before 2015) is not put back for Hent ordrer when its journal lines are deleted; one from 2015 on still is.
+//                Also when its batch rows were deleted since (Codex on PR #1199).
+// 20261208 CL/LH Bogfør prints the refusal through json_encode() in a script block: a Fakturanr with an HTML entity or a script tag on a refused moved invoice reaches the page escaped (review on PR #1199).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -548,6 +551,63 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
         $again = $this->moveToJournal($invoice['id']);
         $this->assertCount(3, $this->journalLines($again, $invoice['id']), 'Flyt til kladde moves it again');
         $this->assertSame('4', (string)self::one('SELECT status FROM ordrer WHERE id = $1', [$invoice['id']])['status'], 'and marks it moved');
+    }
+
+    /** @return array<string, array{0:bool, 1:bool}> */
+    public static function stockLineYears(): array
+    {
+        return [
+            'fiscal year before 2015 (stock lines written)' => [true, true],
+            'fiscal year before 2015, batch rows deleted since (a stocktaking)' => [true, false],
+            'fiscal year from 2015 (stock value kept automatically)' => [false, true],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('stockLineYears')]
+    public function test_deleting_the_moved_lines_of_an_invoice_whose_stock_lines_the_move_deleted_leaves_it_moved(bool $before2015, bool $batchRow): void
+    {
+        $invoice = $this->salesInvoice([['antal' => 2, 'pris' => 125.00]], false);
+        // A stock sale, and the stock lines batch_salg() writes for it in a fiscal year that starts before 2015: the cost
+        // moved from the stock account to cost of sales, at posnr -1.
+        $line = self::one('SELECT id, vare_id FROM ordrelinjer WHERE ordre_id = $1 AND posnr = 1', [$invoice['id']]);
+        if ($batchRow) {
+            self::rows('INSERT INTO batch_salg (ordre_id, vare_id, linje_id, antal) VALUES ($1, $2, $3, 2)', [$invoice['id'], $line['vare_id'], $line['id']]);
+        }
+        $accounts = array_column(self::rows("SELECT kontonr FROM kontoplan WHERE regnskabsaar = $1 AND kontotype = 'S' AND (moms IS NULL OR moms = '') ORDER BY kontonr LIMIT 2", [self::$regnaar]), 'kontonr');
+        $this->assertCount(2, $accounts, 'two status accounts without VAT for the stock lines');
+        if ($before2015) {
+            self::rows("INSERT INTO ordrelinjer (ordre_id, posnr, antal, pris, rabat, bogf_konto, projekt) VALUES ($1, -1, 2, 40, 0, $2, ''), ($1, -1, 2, -40, 0, $3, '')",
+                [$invoice['id'], $accounts[0], $accounts[1]]);
+        }
+        $kladdeId = $this->moveToJournal($invoice['id']);
+        self::rows("UPDATE kladdeliste SET bogfort = '-' WHERE id = $1", [$kladdeId]);
+        $this->assertSame('4', (string)self::one('SELECT status FROM ordrer WHERE id = $1', [$invoice['id']])['status'], 'moved: status 4');
+        $this->assertSame([], self::rows('SELECT id FROM ordrelinjer WHERE ordre_id = $1 AND posnr < 0', [$invoice['id']]), 'the move deleted the stock lines from the order');
+        $lineIds = array_map('intval', array_column(self::rows('SELECT id FROM kassekladde WHERE kladde_id = $1 AND ordre_id = $2 ORDER BY id', [$kladdeId, $invoice['id']]), 'id'));
+        $this->assertCount($before2015 ? 5 : 3, $lineIds, $before2015 ? 'debtor, revenue, VAT and the two stock lines' : 'debtor, revenue and VAT line');
+
+        $years = self::rows("SELECT id, box2 FROM grupper WHERE art = 'RA' AND kodenr = $1", [self::$regnaar]);
+        try {
+            if ($before2015) {
+                self::rows("UPDATE grupper SET box2 = '2014' WHERE art = 'RA' AND kodenr = $1", [self::$regnaar]);
+            }
+            $html = $this->deleteJournalLines($kladdeId, $lineIds);
+        } finally {
+            foreach ($years as $year) {
+                self::rows('UPDATE grupper SET box2 = $1 WHERE id = $2', [$year['box2'], $year['id']]);
+            }
+        }
+
+        $this->assertSame([], self::rows('SELECT id FROM kassekladde WHERE ordre_id = $1', [$invoice['id']]), 'no journal line of the invoice is left');
+        $this->assertSame([], self::rows('SELECT id FROM transaktioner WHERE ordre_id = $1', [$invoice['id']]), 'nothing of it was posted');
+        if ($before2015) {
+            $this->assertSame('4', (string)self::one('SELECT status FROM ordrer WHERE id = $1', [$invoice['id']])['status'], 'it stays moved: a second move would post it without its stock lines');
+            $this->assertStringContainsString('har lagerposteringer, som Hent ordrer ikke kan danne igen', $html, 'the user is told why and what to do');
+            $this->assertStringContainsString('indtast dens posteringer, også lagerposteringerne, i kassekladden', $html);
+        } else {
+            $this->assertSame('3', (string)self::one('SELECT status FROM ordrer WHERE id = $1', [$invoice['id']])['status'], 'back to status 3: nothing was lost, Hent ordrer lists it again');
+            $this->assertStringNotContainsString('lagerposteringer', $html);
+        }
     }
 
     public function test_flyt_alle_leaves_a_pos_bon_for_the_register_close(): void
@@ -1576,7 +1636,7 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
                 . $invoice['fakturanr'] . ' blev flyttet til kladden fra Hent ordrer (bilag ' . $voucher['bilag'] . '), så bilaget ikke længere balancerer i DKK'
                 . ' (difference 0,03). Slet bilagets linjer i kladden, så kommer fakturaen tilbage i Hent ordrer, og flyt den til kladden igen. Ingen posteringer er gemt.';
             $this->assertStringContainsString(json_encode($expected), $this->refusedPosting('simuler', $kladdeId), 'Simulér names the voucher and the rates and says what to do');
-            $this->assertStringContainsString($expected, $this->refusedPosting('bogfor', $kladdeId), 'so does Bogfør');
+            $this->assertStringContainsString(json_encode($expected), $this->refusedPosting('bogfor', $kladdeId), 'so does Bogfør');
             $this->assertCount(3, $this->journalLines($kladdeId, $invoice['id']), 'the voucher\'s lines are kept');
 
             // As the message says: deleting the voucher's lines puts the invoice back in Hent ordrer, and moved again it is
@@ -1592,6 +1652,36 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
                 $this->ledger($invoice['id']),
                 'moved again, the invoice posts at the corrected rate'
             );
+        } finally {
+            if ($invoice) {
+                self::rows('UPDATE ordrer SET status = 2 WHERE id = $1 AND status = 3', [$invoice['id']]); // not for the Flyt alle tests
+            }
+            $this->removeOreAccount();
+            $this->removeEuro($euro);
+        }
+    }
+
+    public function test_bogfor_prints_a_fakturanr_in_the_refusal_escaped_for_the_script(): void
+    {
+        // The journal line's Fakturanr is free text anyone who edits the journal can set. Bogfør printed the refusal inside
+        // onLoad="javascript:alert('...')" with addslashes() only, so &#39; became a quote in the attribute and ran the
+        // rest as script (Saul on PR #1199, finans/bogfor.php:1485). It is now a JSON string in a script block.
+        [$oreAccount, $diffAccount] = self::$fx->plainAccounts(2);
+        $this->setOreAccount($oreAccount);
+        $euro = $this->euro($diffAccount);
+        $invoice = null;
+        try {
+            $invoice = $this->salesInvoice([['antal' => 2, 'pris' => 100.00]], false, ['valuta' => 'EUR', 'valutakurs' => '746']);
+            $kladdeId = $this->moveToJournal($invoice['id']);
+            $payload = "&#39;);alert(1);//</script><script>alert(2)</script>";
+            self::rows('UPDATE kassekladde SET faktura = $1 WHERE kladde_id = $2 AND ordre_id = $3', [$payload, $kladdeId, $invoice['id']]);
+            $this->correctRate($euro, '746.01');
+
+            $html = $this->refusedPosting('bogfor', $kladdeId);
+            $this->assertStringContainsString(substr(json_encode($payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), 1, -1), $html, 'the refusal still names the Fakturanr, escaped');
+            $this->assertStringNotContainsString('&#39;);alert(1)', $html, 'no HTML entity that turns into a quote reaches the page');
+            $this->assertStringNotContainsString('<script>alert(2)', $html, 'no script tag from the Fakturanr reaches the page');
+            $this->assertStringNotContainsString('onLoad="javascript:alert(', $html, 'the refusal is not printed inside an onLoad attribute');
         } finally {
             if ($invoice) {
                 self::rows('UPDATE ordrer SET status = 2 WHERE id = $1 AND status = 3', [$invoice['id']]); // not for the Flyt alle tests
@@ -1637,7 +1727,7 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
             $expected = 'Bilag 900 med faktura ' . $invoice['fakturanr'] . ' er flyttet til kladden fra Hent ordrer og balancerer ikke længere i DKK med kursen 746,02 for EUR den '
                 . date('d-m-Y', strtotime($transdate)) . ' (difference 0,02): kursen for den dato eller bilagets linjer er ændret, efter at fakturaen blev flyttet.'
                 . ' Slet bilagets linjer i kladden, så kommer fakturaen tilbage i Hent ordrer, og flyt den til kladden igen. Ingen posteringer er gemt.';
-            $this->assertStringContainsString($expected, $this->refusedPosting('bogfor', $kladdeId), 'Bogfør names the voucher and the rate now and says what to do, instead of an unbalanced journal');
+            $this->assertStringContainsString(json_encode($expected), $this->refusedPosting('bogfor', $kladdeId), 'Bogfør names the voucher and the rate now and says what to do, instead of an unbalanced journal');
         } finally {
             if ($invoice) {
                 self::rows('UPDATE ordrer SET status = 2 WHERE id = $1 AND status = 3', [$invoice['id']]); // not for the Flyt alle tests
@@ -1759,7 +1849,7 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
                 $this->assertDoesNotMatchRegularExpression('/name="?(simuler|bogfor)"?/', $html, "$funktion preview: no button that posts, although the journal's total is 0");
             }
             $this->assertStringContainsString(json_encode($expected . ' Ingen posteringer er gemt.'), $this->refusedPosting('simuler', $kladdeId), 'Simulér refuses with the message');
-            $this->assertStringContainsString($expected . ' Ingen posteringer er gemt.', $this->refusedPosting('bogfor', $kladdeId), 'so does Bogfør: no voucher is posted 0.03 off');
+            $this->assertStringContainsString(json_encode($expected . ' Ingen posteringer er gemt.'), $this->refusedPosting('bogfor', $kladdeId), 'so does Bogfør: no voucher is posted 0.03 off');
             $this->assertSame([3, 3], [count($this->journalLines($kladdeId, $invoice['id'])), count($this->journalLines($kladdeId, $creditNote['id']))], 'the lines are kept');
             $this->assertSame(['4', '4'], array_column(self::rows('SELECT status FROM ordrer WHERE id IN ($1, $2) ORDER BY id', [$invoice['id'], $creditNote['id']]), 'status'), 'both stay moved');
 
@@ -1911,7 +2001,8 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
     }
 
     /** Kassekladde > Gem with "-" in the Bilag field of the given lines, which deletes them (kontroller() in kassekladde.php). */
-    private function deleteJournalLines(int $kladdeId, array $lineIds): void
+    /** Deletes the journal lines as Gem does with "-" in their voucher field; returns the page's HTML. */
+    private function deleteJournalLines(int $kladdeId, array $lineIds): string
     {
         $body = ['save' => 'Gem', 'kladde_id' => $kladdeId, 'antal_ny' => count($lineIds), 'id' => []];
         foreach (array_values($lineIds) as $i => $lineId) {
@@ -1922,6 +2013,7 @@ final class HentOrdrerFlytTest extends CharacterizationTestCase
         try {
             $res = self::runChild('run_kassekladde_save_page.php', [http_build_query($body), CharacterizationEnv::sessionId(), $htmlFile]);
             $this->assertStringContainsString('CHARTEST_PAGE_DONE', $res['stdout'], "the journal page ran to its end.\nstderr: {$res['stderr']}");
+            return (string)file_get_contents($htmlFile);
         } finally {
             @unlink($htmlFile);
         }

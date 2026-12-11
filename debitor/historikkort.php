@@ -1,5 +1,5 @@
 <?php
-// --- debitor/historikkort.php --- ver 5.1.1 --- 2026.11.10 ---
+// --- debitor/historikkort.php --- ver 5.1.1 --- 2026-11-24 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,8 @@
 // 20251121 LOE - Modified icons to SVG format and buttons to fit the new design
 // 20260904 Sawaneh WP-1.3c: luk.php returside now set on the popup=1 request flag, not the popup preference
 // 20261101 CL/SZ MB-129 Saving a note no longer fails when a contact has an apostrophe in the name: the posted names are escaped before the lookup.
+// 20261112 LOE SST-967 The history opens on the craft right for a customer with a case, and every id and row it uses is read as a number and scoped to that customer.
+// 20261124 LOE SST-967 The customer the gate checks and the page opens is normalised once, so an empty konto_id falls back to id.
 // 20261110 CDX/ASR Enforce CRM read/write on legacy history and CRM routes, including GET mutations.
 // 20261110 CDX/ASR Route old CRM bookmarks to the current CRM and refuse retired mutations.
 

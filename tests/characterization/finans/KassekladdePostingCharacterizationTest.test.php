@@ -20,6 +20,7 @@
 // 20261117 CL/ASR Two concurrent Bogfør requests for one journal post it once (bookkeeping F1).
 // 20261124 CL/ASR The concurrent test starts the second request once the first waits for the journal row.
 //                 Started together, the second request did not reach the posting in 1 of about 10 runs, and a miss now reports each request's exit code and output.
+// 20261208 CL/LH Bogfør prints the refusal as a JavaScript string (jsString()), so the test looks for it JSON-encoded.
 
 use PHPUnit\Framework\TestCase;
 
@@ -399,7 +400,7 @@ final class KassekladdePostingCharacterizationTest extends TestCase
         $kladde = CharacterizationEnv::one(self::$tenant, 'SELECT bogfort FROM kladdeliste WHERE id = $1', [$kladdeId]);
         $this->assertSame('V', trim((string)$kladde['bogfort']), 'kladde is marked posted');
 
-        $refused = array_filter($results, fn($result) => str_contains($result['output'], "Kladde $kladdeId er allerede bogført. Ingen posteringer er gemt."));
+        $refused = array_filter($results, fn($result) => str_contains($result['output'], json_encode("Kladde $kladdeId er allerede bogført. Ingen posteringer er gemt.", JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)));
         $this->assertCount(1, $refused, 'exactly one request tells the user the journal is already posted');
     }
 

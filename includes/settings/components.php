@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/settings/components.php --- ver 5.1.1 --- 2026.11.20 ---
+// ---- includes/settings/components.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -56,6 +56,7 @@
 // 20261119 CL/ASR st_locked() has the rule 'stays_on' (owner, 19 Nov 2026): a bool that is stored on cannot be switched off again, while switching it on stays possible; its locked_text may be a text key.
 // 20261119 CL/ASR st_posted_to_raw() has the rule 'hent_first' (validate): Omgående bogføring of sales or purchase orders is not switched on while invoices of that kind wait at status 3 for Hent ordrer (orders_waiting_for_hent()), and the error, a text key, says to fetch them into a cash journal first. The rule is st_hent_first_error(): when the other setting is on, invoices of the other kind keep it off too, as the cash journal has no Hent for any kind once both are on, and the error names the kind that waits; settings_section_save() asks it again under the row lock.
 // 20261120 CL/ASR Comment of st_hent_first_error(): the cash journal keeps Hent for an invoice left waiting after both settings are on (owner, 20 Nov 2026), so the rule no longer gives that as its reason.
+// 20261130 CL/MMR SST-1052 New checks 'no_control_chars' and 'ftp_folder' (st_refuses_control_chars()): a field whose submitted text has a line break or other control character (folders also ";") is refused (text 5211), also at the start or end.
 include_once(__DIR__ . '/SettingsService.php');
 include_once(__DIR__ . '/../stdFunc/ordersWaitingForHent.php');
 // The matrix check and the discount transfer run on a POST before any virtual value is read, so load them up front.
@@ -308,6 +309,29 @@ function st_hent_first_error(array $def, string $value): ?string
 }
 
 /**
+ * True when the field's rule refuses the submitted text: 'no_control_chars' refuses a control character
+ * (line break, tab, NUL ...), 'ftp_folder' also refuses ";". Used for the FTP fields: ncftp reads its commands
+ * line by line and ends a command at ";" (SST-1052).
+ *
+ * @param array<string, mixed> $def
+ * @param string $value the submitted text, before trim()
+ * @return bool
+ */
+function st_refuses_control_chars(array $def, string $value): bool
+{
+	if (!is_array($def['validate'])) {
+		return false;
+	}
+	if ($def['validate'][0] === 'no_control_chars') {
+		return preg_match('/[\x00-\x1F\x7F]/', $value) === 1;
+	}
+	if ($def['validate'][0] === 'ftp_folder') {
+		return preg_match('/[\x00-\x1F\x7F;]/', $value) === 1;
+	}
+	return false;
+}
+
+/**
  * The stored string for a posted value, or an error text id (a text key for 'hent_first') when the value is not valid.
  *
  * @param array<string, string> $posted every posted field of the form, for 'requires' rules
@@ -315,6 +339,7 @@ function st_hent_first_error(array $def, string $value): ?string
  */
 function st_posted_to_raw(array $def, string $value, array $posted): array
 {
+	$submitted = $value;
 	$value = trim($value);
 	$error = null;
 	$raw = $value;
@@ -432,6 +457,10 @@ function st_posted_to_raw(array $def, string $value, array $posted): array
 	}
 	if ($error === null && is_array($def['validate']) && $def['validate'][0] === 'required' && $value === '') {
 		$error = 6252;
+	}
+	if ($error === null && st_refuses_control_chars($def, $submitted)) {
+		// Checked before trim(), so a leading or trailing line break is refused too, not dropped silently.
+		$error = 5211;
 	}
 	if ($error === null && is_array($def['validate']) && $def['validate'][0] === 'csv_url' && $value !== '') {
 		$path = (string) parse_url($value, PHP_URL_PATH);

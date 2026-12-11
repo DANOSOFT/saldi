@@ -1,5 +1,6 @@
 <?php
-// --------------includes/login.php----------ver 5.1.1------2026-11-24------
+ob_start(); //Starter output buffering
+// --------------includes/login.php----------ver 5.1.1------2026-11-27------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -32,5 +33,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR This old copy of the login page is not linked from anywhere. It now sends the visitor to index/login.php.
 // 20261124 CL/ASR Wording of the history line above; no code change.
+// 20261127 CL/LH The page no longer logs in: it wrote the session before checking the password and had no two-factor step.
+//                It sends the browser to the login page in index/.
 header('Location: ../index/index.php');
 exit;

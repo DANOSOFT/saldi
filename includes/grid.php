@@ -42,7 +42,15 @@ Regards:) 20260220 LOE
 // 20261113 CL/LH SST-990 review: the kolonner editor's own header and description inputs use grid_html_exact(), so a saved text round-trips unchanged.
 //                Only displayed texts are decoded, including the placeholders of a column added since the setup.
 // 20261124 CL/ASR Header only: the two blank lines at the top of the editing notice are now // lines; no code change.
+// 20261125 CDX/NTR Escape all text and dropdown cell values with the shared grid text helper before rendering.
+// 20261126 CDX/NTR Pass the database encoding when preparing text and search highlighting.
+// 20261130 CL/LH create_datagrid() takes 'printAll' in $grid_data, so a print view lists every row on one page.
+//                The print view ignores the saved search and renders no form, search row, sorting or pager (render_print_datagrid()).
+//                The user's saved search, page size, offset and sorting stay as they are.
+//                A print view also ignores clear_grid, menu and search requests and saves or resets no scroll position.
 ######################### >>>>>>>EndNotice<<<<<<<<<<<<##############################
+include_once(__DIR__ . '/grid/text.php');
+
 /**
  * Extracts values from a specific column in a multi-dimensional array.
  *
@@ -295,6 +303,7 @@ $defaultValues = [
  *
  * @param string $id The unique identifier for the data grid.
  * @param array $grid_data Configuration data for the grid, including columns, filters, and styling.
+ *                         'printAll' => true renders every row on one page for a print view, without search or controls.
  * @return array The fetched rows from the database for display.
  */
 function create_datagrid($id, $grid_data) {
@@ -302,8 +311,12 @@ function create_datagrid($id, $grid_data) {
     global $bruger_id;
     global $db;
 
+    // A print view ('printAll') lists every row on one page, with no search and no controls. The search, page size,
+    // offset and sorting the user keeps for the screen are neither applied nor stored.
+    $printAll = !empty($grid_data['printAll']);
+
     // If clear_grid is requested for this grid, delete the user's datatable entry to reset everything
-    if (isset($_GET['clear_grid']) && $_GET['clear_grid'] === $id) {
+    if (!$printAll && isset($_GET['clear_grid']) && $_GET['clear_grid'] === $id) {
         db_modify("DELETE FROM datatables WHERE user_id = $bruger_id AND tabel_id='$id'", __FILE__ . " line " . __LINE__);
         // Redirect to the base URL without the clear_grid parameter
         $url = strtok($_SERVER['REQUEST_URI'], '?');
@@ -327,7 +340,7 @@ function create_datagrid($id, $grid_data) {
     list($columns_setup, $search_setup, $filter_setup) = fetch_grid_setup(
         $id,
         $columns_filtered,
-        if_isset($searchId2, array()),
+        $printAll ? array() : if_isset($searchId2, array()),
         $filters
     );
     $stored_column_setup = $columns_setup;
@@ -346,7 +359,7 @@ function create_datagrid($id, $grid_data) {
     $search_setup = decode_grid_json_array($search_setup, array());
     $s3 = if_isset($_GET, NULL,"search"); // prevent excessive error logs
     $s4 = if_isset($s3, NULL, $id);
-    $searchTerms = if_isset($s4, $search_setup);
+    $searchTerms = $printAll ? array() : if_isset($s4, $search_setup);
     $search_json  = db_escape_string(json_encode($searchTerms));
     // Log the value of $s3
 
@@ -372,6 +385,9 @@ function create_datagrid($id, $grid_data) {
      #$selectedrowcount = if_isset($_GET["rowcount"][$id], if_isset($r["rowcount"], 100));
     $defaultRowCount = if_isset($grid_data, 100, 'defaultRowCount');
     $selectedrowcount = if_isset($rowCId, if_isset($rowCdb, $defaultRowCount));
+    if ($printAll) {
+        $selectedrowcount = 999999999;
+    }
   
     // Check if search has actually changed (not just submitted)
     // Decode stored search for proper comparison
@@ -386,7 +402,7 @@ function create_datagrid($id, $grid_data) {
     
     // Compare arrays - search changed if any value is different
     $search_actually_changed = false;
-    if (isset($_GET["search"][$id])) {
+    if (isset($_GET["search"][$id]) && !$printAll) { // a print view has no search, so it changes nothing (not even the scroll position)
         // Check if any search term is different from stored
         foreach ($current_search_array as $field => $value) {
             $stored_value = isset($stored_search_array[$field]) ? $stored_search_array[$field] : '';
@@ -409,7 +425,7 @@ function create_datagrid($id, $grid_data) {
     
     // Use isset to avoid zero triggering if
     // Reset offset to 0 only when search actually changed, otherwise respect pagination
-    if ($search_actually_changed) {
+    if ($search_actually_changed || $printAll) {
         $offset = 0;
     } else {
         $offset = isset($_GET["offset"][$id]) ? $_GET["offset"][$id] : (
@@ -428,7 +444,7 @@ function create_datagrid($id, $grid_data) {
     }
 
     // Update search configuration in the database
-    if (isset($_GET["search"][$id])) {
+    if (isset($_GET["search"][$id]) && !$printAll) {
         $qtxt = "UPDATE datatables SET search_setup='".($search_json)."', rowcount=$selectedrowcount, \"offset\"=$offset, \"sort\"='".str_replace("'", "''", $sort)."' WHERE user_id = $bruger_id AND tabel_id='$id'";
         db_modify($qtxt, __FILE__ . " line " . __LINE__);
     }
@@ -443,7 +459,7 @@ function create_datagrid($id, $grid_data) {
     $metaColumnHeaders = if_isset($grid_data, NULL,'metaColumnHeaders');
     $totalWidth = calculate_total_width($columns_updated);
     $menuData = if_isset($_GET, [], 'menu');
-    $menu = if_isset($menuData, "main", $id);// ['main', 'kolonner', 'filtre']
+    $menu = $printAll ? "main" : if_isset($menuData, "main", $id);// ['main', 'kolonner', 'filtre']; a print view only lists rows
 
     $rows = array();
     $query = "";
@@ -484,14 +500,17 @@ function create_datagrid($id, $grid_data) {
             $totalItems,
             $totalRows,
             $offset,
-            $menu
+            $menu,
+            $printAll
         );
 
         // Render additional styles and scripts
         render_search_style();
         render_dropdown_style();
-        render_pagination_script($id);
-        render_sort_script($id);
+        if (!$printAll) {
+            render_pagination_script($id);
+            render_sort_script($id);
+        }
 
     } else if ($menu == "kolonner") {
         if ($_SERVER["REQUEST_METHOD"] == "POST") {
@@ -539,8 +558,10 @@ function create_datagrid($id, $grid_data) {
         render_move_script();
     }
  
-    // Render dropdown script for interactions
-    render_dropdown_script($id, $query);
+    // Render dropdown script for interactions; a print view has none, and must not save its scroll position
+    if (!$printAll) {
+        render_dropdown_script($id, $query);
+    }
 
     return $rows;
 }
@@ -1292,10 +1313,15 @@ function calculate_total_width($columns) {
  * @param int $rowCount The number of rows to display per page.
  * @param int $offset The current page offset, which determines which set of rows to display.
  * @param string $menu The current menu option selected in the data grid, used to handle different menu actions.
+ * @param bool $printAll Render for a print view with render_print_datagrid() instead.
  *
  * @return void Outputs the full HTML structure of the datagrid, including a table and necessary form fields for interaction.
  */
-function render_datagrid($id, $columns, $rows, $totalWidth, $searchTerms, $rowStyleFn, $metaColumnFn, $metaColumnHeaders, $query, $sort, $selectedrowcount, $totalItems, $rowCount, $offset, $menu) {
+function render_datagrid($id, $columns, $rows, $totalWidth, $searchTerms, $rowStyleFn, $metaColumnFn, $metaColumnHeaders, $query, $sort, $selectedrowcount, $totalItems, $rowCount, $offset, $menu, $printAll = false) {
+    if ($printAll) {
+        render_print_datagrid($id, $columns, $rows, $totalWidth, $rowStyleFn, $metaColumnFn, $metaColumnHeaders);
+        return;
+    }
     // Start table wrapper and form
     // $sort and $menu are read from $_GET['sort'][$id] / $_GET['menu'][$id] and go straight into
     // single-quoted attributes below; a heredoc cannot call functions, so escape them here.
@@ -1366,6 +1392,37 @@ HTML;
 }
 
 /**
+ * Renders a grid for a print view: the header and every row, without a form, search row, sorting or pager,
+ * so nothing in the printed page can submit and change the user's saved grid settings.
+ *
+ * @param string $id The unique identifier for the table.
+ * @param array $columns The columns to render.
+ * @param array $rows The rows to render.
+ * @param int|float $totalWidth The sum of the column widths.
+ * @param callable|null $rowStyleFn Returns a style string for a row.
+ * @param callable|null $metaColumnFn Returns extra cells for a row.
+ * @param array|null $metaColumnHeaders Header texts of the extra cells.
+ * @return void Outputs the table.
+ */
+function render_print_datagrid($id, $columns, $rows, $totalWidth, $rowStyleFn, $metaColumnFn, $metaColumnHeaders) {
+    foreach ($columns as $key => $column) {
+        $columns[$key]['sortable'] = false;
+    }
+    echo "<div class=\"datatable-wrapper\" id=\"datatable-wrapper-$id\">";
+    echo "<table class=\"datatable\" id=\"datatable-$id\" style=\"width: 100%;\"><thead>";
+    render_table_headers($columns, array(), $totalWidth, $id, $metaColumnHeaders, true);
+    echo "</thead><tbody>";
+    foreach ($rows as $row) {
+        $rowStyle = $rowStyleFn ? $rowStyleFn($row) : '';
+        $metaColumn = $metaColumnFn ? $metaColumnFn($row) : '';
+        echo "<tr style='{$rowStyle}'>";
+        render_table_row($columns, $row, array());
+        echo "$metaColumn</tr>";
+    }
+    echo "</tbody></table></div>";
+}
+
+/**
  * Renders the header row and search row for a datagrid table.
  *
  * This function generates the table header with dynamic columns, sortable headers, and optional 
@@ -1387,9 +1444,10 @@ HTML;
  * @param string $id The unique identifier for the table. Used to generate dynamic IDs and actions related to sorting and interactions.
  *
  * @param array|null $metaColumnHeaders An array of header names for meta columns.
+ * @param bool $headerOnly Stop after the header row: no search row and no action menu (print view).
  * @return void Outputs the full HTML structure for the table header and the search row, including sorting functionality and search inputs.
  */
-function render_table_headers($columns, $searchTerms, $totalWidth, $id, $metaColumnHeaders = null) {
+function render_table_headers($columns, $searchTerms, $totalWidth, $id, $metaColumnHeaders = null, $headerOnly = false) {
     print "<tr>";
     foreach ($columns as $column) {
         $width = ($column['width'] / $totalWidth) * 100;
@@ -1424,6 +1482,9 @@ function render_table_headers($columns, $searchTerms, $totalWidth, $id, $metaCol
     }
     print "<th class='filler-row'></th>";
     print "</tr>";
+    if ($headerOnly) {
+        return; // a print view has no search row and no action menu
+    }
     $bgColorSafe = isset($bgColor) ? $bgColor : '';
     print "<tr style='background-color: $bgColorSafe !important;'>";
     foreach ($columns as $column) {
@@ -1733,8 +1794,10 @@ function render_table_row($columns, $row, $searchTerms) {
             ? $column['valueGetter']($rawValue, $row, $column)
             : $rawValue;
 
-        // Optimize text search and highlighting - also highlight number fields with partial matching
-        if (($column["type"] == "text" || $column["type"] == "number") && $term !== '' && mb_stripos((string)$value, $term, 0, 'UTF-8') !== false) {
+        $textColumn = in_array($column['type'] ?? 'text', array('text', 'dropdown'), true);
+        if ($textColumn) {
+            $value = is_string($value) ? grid_text_html($value, $term, $GLOBALS['db_encode'] ?? 'UTF8') : $value;
+        } elseif ($column["type"] == "number" && $term !== '' && mb_stripos((string)$value, $term, 0, 'UTF-8') !== false) {
             $value = preg_replace_callback(
                 '/' . preg_quote($term, '/') . '/iu',
                 function ($match) {
@@ -1747,7 +1810,7 @@ function render_table_row($columns, $row, $searchTerms) {
         // Render the final data
         $data = isset($column['render']) && is_callable($column['render'])
             ? $column['render']($value, $row, $column)
-            : htmlspecialchars($value);
+            : ($textColumn ? $value : htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
 
         echo $data;
     }

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/std_func.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- includes/std_func.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -138,10 +138,19 @@
 //                lager/optalling.php puts a counted stock on the oldest of these rows.
 // 20261105 CL/MMR SD-807 tekstboks(), bokshjoerne() and infoboks() show the close button and tooltips in the user's language.
 //                 The texts are escaped in the page charset (findtekst() + $charset), so æøå also show correctly on a non-UTF8 database.
+// 20261109 CL/SZ SST-966 Added boks_charset() for tekstboks(), bokshjoerne() and infoboks().
+//                If $charset is not set it follows $db_encode, so a text with æøå on a LATIN9 install no longer comes back empty from htmlspecialchars().
 // 20261113 CL/ASR cvrnr_omr(): Bulgaria (bg) and Croatia (hr) are EU countries, so their customers and suppliers are on the EU sales list and book to the item group's EU accounts, not as export.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR send_email() sends the mail once (it went out twice) and prints nothing: its one caller, the two-factor step, shows its own message.
 // 20261125 CDX/ASR Check webshop entitlements before import or stock transport, without stopping core posting.
+// 20261130 CL/MMR SST-1052 ftptest() runs ncftp through ncftpRun() (no shell).
+// 20261207 CL/LH send_sms() no longer includes connect.php and online.php: it reads the master SMS key and counter through the master connection.
+//                With permission enforcement on 'deny', online.php's page gate refused the login's SMS step, which declares no permission.
+// 20261207 CL/LH lagerreguler() books the lagerstatus rows stock_rows_condition() finds, as its batches and the readers do (review #1199, Loe4g).
+//                An item whose only row had warehouse 0 or NULL or variant NULL got a second row, and the readers counted both.
+//                As set_warehouse_stock() in lager/optalling.php, the stock is what those rows hold together, the first gets the new stock and the warehouse and variant set, and the others 0.
+// 20261211 CDX/ASR Keep master's stock and SMS fixes alongside webshop entitlement checks.
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
@@ -1176,6 +1185,28 @@ if (!function_exists('str2up')) {
 	}
 }
 
+if (!function_exists('boks_charset')) {
+	/**
+	 * Returns the charset tekstboks(), bokshjoerne() and infoboks() escape their texts in.
+	 *
+	 * Without a charset htmlspecialchars() assumes UTF-8 and returns an empty string for an
+	 * ISO-8859-1 text with æøå. includes/settings.php normally sets $charset; when it has not run,
+	 * the same choice is made from $db_encode, which is also how findtekst() picks its encoding.
+	 *
+	 * @return string The value of $charset, or else 'UTF-8' or 'ISO-8859-1' from $db_encode.
+	 */
+	function boks_charset()
+	{
+		global $charset;
+		global $db_encode;
+
+		if ($charset) {
+			return $charset;
+		}
+		return ($db_encode == 'UTF8') ? 'UTF-8' : 'ISO-8859-1';
+	}
+}
+
 # Tekstvinduer i CSS i stedet for JavaScript Alert - 20141031 - 20141121 - 20141212
 # boksflytbar=span giver kun div, boksflytbar=td giver en tabel i en div boksflybar=0 giver ingen mulighed for at flytte. 
 if (!function_exists('tekstboks')) {
@@ -1195,7 +1226,6 @@ if (!function_exists('tekstboks')) {
 	function tekstboks($bokstekst, $bokstype = 'advarsel', $boksid = 'boks1', $boksflytbar = 'span', $boksplacering = 'mm')
 	{
 		global $sprog_id;
-		global $charset;
 
 		$boksindhold = "\n<!-- Tekstboks " . $boksid . " - start -->\n";
 
@@ -1265,7 +1295,7 @@ if (!function_exists('tekstboks')) {
 		$boksindhold .= "<p style='font-size: 12pt; text-align:center'>\n";
 		$boksindhold .= "<button type='button' style='width:100px; height:30px'";
 		$boksindhold .= " onClick=\"document.getElementById('" . $boksid . "').style.display = 'none';\">";
-		$boksindhold .= htmlspecialchars(findtekst('2172|Luk', $sprog_id), ENT_QUOTES, $charset) . "</button>\n";
+		$boksindhold .= htmlspecialchars(findtekst('2172|Luk', $sprog_id), ENT_QUOTES, boks_charset()) . "</button>\n";
 		if ($boksflytbar === 'span') {
 			$boksindhold .= "<br />";
 			$boksindhold .= bokshjoerne($boksid, 'tv', 'span');
@@ -1323,7 +1353,6 @@ if (!function_exists('bokshjoerne')) {
 		 * @note The `onClick` event changes the position of the box with the specified ID to the selected corner when clicked.
 		 */
 		global $sprog_id;
-		global $charset;
 
 		if (!$visning) {
 			return "";
@@ -1351,7 +1380,7 @@ if (!function_exists('bokshjoerne')) {
 			$popopbesked = findtekst('8444|Ned til højre', $sprog_id);
 		}
 
-		$bokshjoerne = "<" . $visning . " title='" . htmlspecialchars($popopbesked, ENT_QUOTES, $charset) . "'";
+		$bokshjoerne = "<" . $visning . " title='" . htmlspecialchars($popopbesked, ENT_QUOTES, boks_charset()) . "'";
 		$bokshjoerne .= " onClick=\"document.getElementById('" . $boksid . "').style.top = '" . $vertikal_kant . "';";
 		$bokshjoerne .= " document.getElementById('" . $boksid . "').style.left = '" . $horisontal_kant . "'; \">";
 		$bokshjoerne .= $tv_tegn . "</" . $visning . ">\n";
@@ -1450,7 +1479,6 @@ if (!function_exists('infoboks')) {
 		 *                  The symbol's tooltip is in the user's language ($sprog_id, set by includes/online.php).
 		 */
 		global $sprog_id;
-		global $charset;
 
 		$infoboks = "";
 		$infoboks .= tekstboks($infotekst, $infotype, $boksid);
@@ -1459,7 +1487,7 @@ if (!function_exists('infoboks')) {
 		}
 
 		$hjaelpTitel = findtekst('8445|Hjælpetekst til siden', $sprog_id);
-		$infoboks .= "<" . $visning . " title='" . htmlspecialchars($hjaelpTitel, ENT_QUOTES, $charset) . "'";
+		$infoboks .= "<" . $visning . " title='" . htmlspecialchars($hjaelpTitel, ENT_QUOTES, boks_charset()) . "'";
 		$infoboks .= " onClick=\"document.getElementById('" . $boksid . "').style.display = 'block'; \">";
 		$infoboks .= $infosymbol . "</" . $visning . ">\n";
 		return $infoboks;
@@ -1630,7 +1658,7 @@ if (!function_exists('ftptest')) {
 		 *
 		 * This function performs a basic test of an FTP connection by:
 		 * 1. Creating a temporary test file on the server.
-		 * 2. Uploading the test file to the FTP server using the `ncftp` command-line tool.
+		 * 2. Uploading the test file to the FTP server with ncftp (ncftpRun(), no shell).
 		 * 3. Attempting to download the test file back from the FTP server.
 		 * If the file is successfully downloaded, it confirms that the FTP connection works.
 		 * If there is an issue with the connection, it will alert with an error message.
@@ -1643,26 +1671,18 @@ if (!function_exists('ftptest')) {
 		 */
 
 		global $db;
-		global $exec_path;
+		require_once(__DIR__ . '/ncftpFunc.php');
 		$fp = fopen("../temp/$db/test.txt", "w");
 		fwrite($fp, "Hej der\n");
 		fclose($fp);
-		$fp = fopen("../temp/$db/ftpscript1", "w");
-		fwrite($fp, "set confirm-close no\nput test.txt\nbye\n");
-		fclose($fp);
-		$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://" . $bruger . ":" . $kode . "@" . $server . " < ftpscript1 > ftp1.log ";
-		system($kommando);
+		ncftpRun($server, $bruger, $kode, array('set confirm-close no', 'put test.txt', 'bye'), "../temp/$db", 'ftp1.log');
 		unlink("../temp/$db/test.txt");
-		$fp = fopen("../temp/$db/ftpscript2", "w");
-		fwrite($fp, "set confirm-close no\nget test.txt\nbye\n");
-		fclose($fp);
-		$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://" . $bruger . ":" . $kode . "@" . $server . " < ftpscript2 > ftp2.log ";
-		system($kommando);
+		ncftpRun($server, $bruger, $kode, array('set confirm-close no', 'get test.txt', 'bye'), "../temp/$db", 'ftp2.log');
 		(file_exists("../temp/$db/test.txt")) ? $txt = "FTP tjek OK" : $txt = "Fejl i FTP oplysninger";
 		print "<BODY onLoad=\"JavaScript:alert('$txt')\">";
-		unlink("../temp/$db/test.txt");
-		unlink("../temp/$db/ftpscript1");
-		unlink("../temp/$db/ftpscript2");
+		if (file_exists("../temp/$db/test.txt")) {
+			unlink("../temp/$db/test.txt");
+		}
 	}
 }
 if (!function_exists('valutaopslag')) {
@@ -1805,18 +1825,29 @@ if (!function_exists('lagerreguler')) {
 		$qtxt = "update lagerstatus set lager='1' where  vare_id='$vare_id' and lager = '0' or lager is NULL";
 		#	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		# If the item already exsits in lagerstatus, update it, else change it
-		$qtxt = "select id,beholdning from lagerstatus where vare_id='$vare_id' and lager='$lager' and variant_id='$variant_id' order by id limit 1";
-		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r['id']) {
-			# $qtxt = "delete from lagerstatus where vare_id='$vare_id' and lager='$lager' and variant_id='$variant_id' and id !='$r[id]'";
-			#		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			$existingStock = $r['beholdning'];
+		# The row of the warehouse and variant as stock_rows_condition() finds it, as the batches below and the readers
+		# (lager/optalling.php, the REST API) do: warehouse 1 also takes a row saved with 0 or NULL, variant 0 one with NULL.
+		# The readers count every such row, so the stock is what they hold together; the first (as set_warehouse_stock() in
+		# lager/optalling.php) gets the new stock and the warehouse and variant set here, the others 0.
+		# The row already on this warehouse and variant first, so the rows that read it exactly (includes/ordrefunc.php) keep it.
+		$qtxt = "select id,beholdning,lager,variant_id from lagerstatus where " . stock_rows_condition($vare_id, $lager, $variant_id)
+			. " order by case when lager='$lager' and variant_id='$variant_id' then 0 else 1 end, id";
+		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+		$r = db_fetch_array($q);
+		if ($r && $r['id']) {
+			$existingStock = (float) $r['beholdning'];
+			$others = array();
+			while ($o = db_fetch_array($q)) {
+				$existingStock += (float) $o['beholdning'];
+				if ((float) $o['beholdning']) $others[] = (int) $o['id'];
+			}
 			$diff = round($ny_beholdning - $existingStock, 3);
-			if ($diff) {
-#				echo "Updating";
-#						echo $ny_beholdning;
-				$qtxt = "update lagerstatus set beholdning='$ny_beholdning' where id='$r[id]'";
+			if (round((float) $r['beholdning'], 3) != $ny_beholdning || $r['variant_id'] === null || (int) $r['lager'] != $lager) {
+				$qtxt = "update lagerstatus set beholdning='$ny_beholdning', lager='$lager', variant_id='$variant_id' where id='$r[id]'";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			}
+			if ($others) {
+				db_modify("update lagerstatus set beholdning='0' where id in (" . implode(',', $others) . ")", __FILE__ . " linje " . __LINE__);
 			}
 		} else {
 			$qtxt = "insert into lagerstatus(vare_id,variant_id,beholdning,lager) values ('$vare_id','$variant_id','$ny_beholdning','$lager')";
@@ -3793,10 +3824,10 @@ if (!function_exists('send_sms')) {
 			throw new InvalidArgumentException("Invalid 'from' parameter. Must be numeric (max 15 chars) or alphanumeric (max 11 chars).");
 		}
 
-		# Access global db
-		include (get_relative().'includes/connect.php');
+		// The key is a master setting and the counter is in the master table regnskab: both are read through the master
+		// connection (the $global flag), so the ledger's connection stays as it is. includes/online.php is not included
+		// here: in this function it has none of the page's permission declarations, and the login page calls this.
 		$apikey = get_settings_value("apikey", "cpsms", NULL, NULL, NULL, true);
-		include (get_relative().'includes/online.php');
 
 		# Alert the user if it is unable to send if misconfigured
 		if ($apikey == NULL) {
@@ -3830,10 +3861,9 @@ if (!function_exists('send_sms')) {
 			// Extract the cost
 			if (isset($responseData['success'][0]['cost'])) {
 				$cost = $responseData['success'][0]['cost'];
-				$regnskab = $db;
+				$regnskab = db_escape_string((string) $GLOBALS['db']);
 
 				# Update the value for the client of how manu sms they send
-				include (get_relative().'includes/connect.php');
 				$r=db_fetch_array(db_select("select coalesce(sms, 0) as sms from regnskab where db='$regnskab'",__FILE__ . " linje " . __LINE__, true));
 				if ($r["sms"] == 0) {
 					echo "<script>alert('Dette er den første SMS der afsendes fra Saldi i dit regnskab. Bemærk venligst at såfremt du overstiger en grænse på 10 afstente sms'ser, vil du modregnes 0,89 kr. pr. sms på din næste faktura.');</script>";
@@ -3841,7 +3871,6 @@ if (!function_exists('send_sms')) {
 				$sms = $r["sms"] + $cost;
 
 				db_modify("update regnskab set sms = $sms where db='$regnskab'",__FILE__ . " linje " . __LINE__, true);
-				include (get_relative().'includes/online.php');
 				return true;
 			} else {
 				return false;

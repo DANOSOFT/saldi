@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/admin_panel.php --- ver 5.1.1 --- 2026-11-24 ---
+// --- admin/admin_panel.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,7 @@
 // 20261119 CL/ASR Merged master (MB-163): only a master user with the admin flag gets past the page's own check, so the operator panel redirect no longer looks the flag up again.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261124 CL/ASR Nulstil regnskab selects the ledger's database after db_connect(), which selects none on MySQL/MariaDB.
+// 20261208 CL/LH Nulstil regnskab ends a successful reset with a 303 redirect to this page (message in the session), so reloading the page no longer sends the reset again.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -236,6 +237,24 @@ function fetch_customer_invoices($search_term) {
     return ['invoices' => $invoices];
 }
 
+/**
+ * Where a successful Nulstil regnskab sends the browser (Post/Redirect/Get): this page for the same ledger, so a reload
+ * is a GET and does not reset again. The message waits in the session for admin_panel_take_flash(). klassisk=1 keeps
+ * staff on this page, where the message is shown, instead of the operator panel redirect for GET.
+ */
+function admin_panel_reset_redirect_url($regnskab_id, $message, $message_type) {
+    $_SESSION['admin_panel_flash'] = array((string)$message, (string)$message_type);
+    return 'admin_panel.php?' . http_build_query(array('regnskab_id' => (int)$regnskab_id, 'klassisk' => 1));
+}
+
+/** The message a redirect left in the session, once: array(message, type), or null. */
+function admin_panel_take_flash() {
+    if (empty($_SESSION['admin_panel_flash']) || !is_array($_SESSION['admin_panel_flash'])) return null;
+    $flash = array_values($_SESSION['admin_panel_flash']);
+    unset($_SESSION['admin_panel_flash']);
+    return array((string)$flash[0], (string)($flash[1] ?? 'success'));
+}
+
 // Available features for license management
 $available_features = array(
     'booking' => 'Booking / Udlejning',
@@ -245,6 +264,9 @@ $available_features = array(
 
 $message = '';
 $message_type = 'success';
+if ($flash = admin_panel_take_flash()) {
+    list($message, $message_type) = $flash;
+}
 
 // Handle form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -362,6 +384,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Reconnect master
             include("../includes/connect.php");
             $db = $admin_db;
+        }
+        if ($message_type === 'success') {
+            header('Location: ' . admin_panel_reset_redirect_url($regnskab_id, $message, $message_type), true, 303);
+            exit;
         }
     }
 }

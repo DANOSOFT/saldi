@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/boxCountMethods/posSaleFiscalYear.php --- ver 5.1.1 --- 2026.11.25 ---
+// --- debitor/pos_ordre_includes/boxCountMethods/posSaleFiscalYear.php --- ver 5.1.1 --- 2026.12.04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,8 @@
 //                 The refusal for a status account without an account in the next year names that account and the two years where the carry stopped.
 //                 posTillCarryWarnings(): a till account of an earlier year that the carry does not take onto the till's account in the active year is a warning for the bookkeeper (p1-pos-close-F4).
 //                 posCarryOpeningBalances() also asks the clerk to approve again when a row of the active year that the carry writes was changed by another session after the close's snapshot, or in a deadlock, which was the database error box and its mail.
+// 20261204 CL/LH Merge of master into #1199: posCarryOpeningBalances() calls the merged carry (master's SST-1005 engine) and reads its stop through openingCarryStopReason().
+//                A carry that another session's write of a following year leaves for later asks the clerk to approve the count again, as a conflict does.
 
 /**
  * The fiscal years (grupper art 'RA') by number.
@@ -195,13 +197,19 @@ function posAccountsOutsideChart($kasse, $firstTransId, $years, $fiscalYears) {
 function posCarryOpeningBalances($fromYear, $activeYear, $fiscalYears) {
 	include_once(__DIR__ . '/../../../includes/genberegn.php');
 	include_once(__DIR__ . '/../../../includes/updateFollowingOpeningBalances.php');
-	$stop = null;
+	$carryStop = $deferredYear = null;
 	try {
-		$updated = updateFollowingOpeningBalances($fromYear, OPENING_CARRY_DELTA, $stop, true);
+		$updated = updateFollowingOpeningBalances($fromYear, $carryStop, $deferredYear, OPENING_CARRY_DELTA, true);
 	} catch (OpeningCarryConflict $e) {
 		error_log('Saldi POS day close: ' . $e->getMessage());
 		return array('refusal' => '', 'warning' => '', 'retry' => posOpeningCarryConflictText());
 	}
+	if ($deferredYear) {
+		// Another session was writing a following year, so the carry left it for later (SST-1005): roll the close back and
+		// let the clerk approve again, as on a conflict.
+		return array('refusal' => '', 'warning' => '', 'retry' => posOpeningCarryConflictText());
+	}
+	$stop = openingCarryStopReason($carryStop);
 	if (in_array($activeYear, $updated)) {
 		return array('refusal' => '', 'warning' => '', 'retry' => '');
 	}

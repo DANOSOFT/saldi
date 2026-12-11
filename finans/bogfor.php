@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-11-20 ---
+// ---------------finans/bogfor.php---------- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -86,6 +86,11 @@
 // 20261119 CL/ASR A journal refused because a foreign-currency invoice moved from Hent ordrer no longer balances in DKK (its date's rate was changed after the move) now names the voucher, the invoice and the rates and says to delete the voucher's lines and move the invoice again (movedInvoiceRateMessage()), instead of "Manglende konto til valutadiffencer!" or an unbalanced journal. The Simulér and Bogfør preview shows the same message under the vouchers with differences, where such a journal stops.
 // 20261120 CL/ASR A posted journal keeps the opening-balance carry's lock until the page has recalculated the year after the commit and again where it shows the posted journal, so a POS day close waiting for the lock no longer starts in between and fails on its posting into that year with the database error box and a mail (p1-pos-close-N1).
 //                 A voucher with an invoice moved from Hent ordrer that does not balance in DKK on its own is refused by Simulér and Bogfør with movedInvoiceRateMessage(), and its preview leaves out the button, also when another such voucher makes up for it in the journal's total (p1-journal-J3h).
+// 20261130 CL/LH bogfor() refuses a journal with a line it would post dated outside the active fiscal year (first to last day), naming the voucher (postingFiscalYearBounds(), outsideFiscalYearMessage()).
+//                Saving a line in the journal already refuses such a date; a bank import let it through.
+//                The posting and simulation refusal alerts go through jsString(), so a text from a non-UTF8 database is not lost.
+// 20261208 CL/LH Bogfør prints a refusal through jsString() in a script block instead of addslashes() inside onLoad, so a Fakturanr such as &#39;);alert(1);// on a refused moved invoice is no longer run as script (review on PR #1199).
+// 20261210 CL/LH Simulér and Bogfør print a refusal through postingRefusalJs(): a UTF-8 message stays readable on a LATIN9 database and a LATIN9 one is not lost (Codex on the PR #1246 merge).
 
 
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
@@ -303,7 +308,7 @@ if ($_POST['bogfor'] || $_POST['simuler']) {
 				transaktion('rollback');
 				openingCarryUnlock();
 				$bogfor = false;
-				print "<BODY onLoad=\"javascript:alert('" . addslashes($postingError ?: "Bogfoering fejlede - databasen afviste transaktionen. Ingen posteringer er gemt.") . "')\">";
+				print "<script>alert(" . postingRefusalJs($postingError ?: "Bogfoering fejlede - databasen afviste transaktionen. Ingen posteringer er gemt.") . ");</script>";
 			} else {
 				transaktion('commit');
 				// p1-pos-close-N1: the carry's lock stays held through the recalculations of the year: genberegn() here and
@@ -322,7 +327,7 @@ if ($_POST['bogfor'] || $_POST['simuler']) {
 		if ($postingError || $db_modify_fejl) {
 			transaktion('rollback');
 			$simuler = false;
-			print "<script>alert(" . json_encode($postingError ?: 'Simulering fejlede. Ingen posteringer er gemt.') . ");</script>";
+			print "<script>alert(" . postingRefusalJs($postingError ?: 'Simulering fejlede. Ingen posteringer er gemt.') . ");</script>";
 		} else {
 			transaktion('commit');
 			if ($popup) {
@@ -831,6 +836,7 @@ function bogfor($kladde_id,$kladdenote,$simuler) {
 	// its date was changed after the move) is refused, also when another such voucher makes up for it in the journal's
 	// total, which is all the checks below look at. Any other journal is checked as before.
 	if ($rateMessage = movedInvoiceRateMessage($kladde_id, true, true)) return $rateMessage;
+	$yearBounds = postingFiscalYearBounds($regnaar); // checked on every row posted below; the caller rolls back on a refusal
 
 	$d_momsart=array(); $k_momsart=array();
 	if ($kladdenote) db_modify("update kladdeliste set kladdenote = '$kladdenote' where id = '$kladde_id'",__FILE__ . " linje " . __LINE__);
@@ -867,6 +873,9 @@ function bogfor($kladde_id,$kladdenote,$simuler) {
 			// (reversedLineRate() in bogfor_includes/postingRules.php), also next to a line posted at another rate.
 			if (!$simuler) recordPostedLineRate($row, $valutakurs[$y]);
 			$transdate[$y]=$row['transdate'];
+			if ($yearBounds && $transdate[$y] && ($transdate[$y] < $yearBounds[0] || $transdate[$y] > $yearBounds[1])) {
+				return outsideFiscalYearMessage($bilag[$y], $transdate[$y], $yearBounds);
+			}
 			$forfaldsdate[$y]=$row['forfaldsdate'];
 			$betal_id[$y]=$row['betal_id'];
 			if (!isset ($bilag[$y-1])) $bilag[$y-1] = NULL;
@@ -1367,8 +1376,7 @@ function unfinishedJournalVouchers($kladde_id) {
 /**
  * Message refusing simulation/posting because of unfinished rows, in the database encoding like findtekst().
  * Inside a <script> block print it through jsString(), which also converts it from a non-UTF8 database.
- * bogfor() returns it as well and the posting branch prints that inside onLoad="...", so it holds no
- * double quotes or line breaks.
+ * bogfor() returns it as well and the posting branch prints that through jsString() too.
  *
  * @param int[] $vouchers Voucher numbers from unfinishedJournalVouchers().
  * @return string
@@ -1408,7 +1416,7 @@ function unfinishedJournalMessage($vouchers) {
  * note are after the same rate correction, which was posted with each voucher off by its difference (p1-journal-J3h). A voucher
  * whose other lines make up for the order's difference is posted as before, and so is every journal without such a
  * voucher; where bogfor() refuses a journal for another reason, the message names every such order. The message holds
- * no double quotes or line breaks (the posting branch prints it inside onLoad). The preview shows it as text where it
+ * no double quotes or line breaks; Simulér and Bogfør print it as a JavaScript string. The preview shows it as text where it
  * lists vouchers with a difference, since Kassekladde's Simulér and Bogfør open the preview, and leaves out the button
  * that posts where bogfor() would refuse.
  *
@@ -1498,6 +1506,54 @@ function movedInvoiceRateMessage($kladde_id, $refused = true, $unbalancedVoucher
 	else $txt[] = "Slet bilagenes linjer i kladden, så kommer fakturaerne tilbage i Hent ordrer, og flyt dem til kladden igen.";
 	if ($refused) $txt[] = "Ingen posteringer er gemt.";
 	return implode(' ', $txt);
+}
+######################################################################################################################################
+/**
+ * A refusal from bogfor() as a JavaScript string literal for alert(). The text can be UTF-8 (the messages
+ * written in this file) or the tenant's encoding (findtekst() and journal data on a LATIN9 database), so it is
+ * converted from ISO-8859-15 only when it is not valid UTF-8; jsString() would convert a UTF-8 message too, and
+ * json_encode() alone returns false for a LATIN9 one.
+ *
+ * @param string $text
+ * @return string
+ */
+function postingRefusalJs($text) {
+	$text = (string)$text;
+	if (!mb_check_encoding($text, 'UTF-8')) $text = mb_convert_encoding($text, 'UTF-8', 'ISO-8859-15');
+	return json_encode($text, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+}
+######################################################################################################################################
+/**
+ * First and last day of a fiscal year (grupper art RA), as Y-m-d.
+ *
+ * @param int|string $regnaar grupper.kodenr of the year.
+ * @return array{0: string, 1: string}|null null when the year is missing or its months/years are not set.
+ */
+function postingFiscalYearBounds($regnaar) {
+	$r = db_fetch_array(db_select("select box1, box2, box3, box4 from grupper where art = 'RA' and kodenr = '" . (int)$regnaar . "'", __FILE__ . " linje " . __LINE__));
+	if (!$r) return null;
+	$startMonth = (int)$r['box1'];
+	$startYear = (int)$r['box2'];
+	$endMonth = (int)$r['box3'];
+	$endYear = (int)$r['box4'];
+	if ($startMonth < 1 || $startMonth > 12 || $endMonth < 1 || $endMonth > 12 || !$startYear || !$endYear) return null;
+	return array(sprintf('%04d-%02d-01', $startYear, $startMonth), date('Y-m-t', mktime(0, 0, 0, $endMonth, 1, $endYear)));
+}
+/**
+ * Message refusing a posting with a row outside the active fiscal year. Print it through jsString().
+ *
+ * @param int|string $bilag Voucher number of the row.
+ * @param string $transdate The row's date, Y-m-d.
+ * @param array{0: string, 1: string} $bounds From postingFiscalYearBounds().
+ * @return string
+ */
+function outsideFiscalYearMessage($bilag, $transdate, $bounds) {
+	global $sprog_id;
+
+	return sprintf(
+		findtekst('journal.post.outside_fiscal_year|Kladden er ikke bogført. Bilag %s har datoen %s, som ligger uden for det aktive regnskabsår (%s - %s).', $sprog_id),
+		(int)$bilag, dkdato($transdate), dkdato($bounds[0]), dkdato($bounds[1])
+	);
 }
 ######################################################################################################################################
 

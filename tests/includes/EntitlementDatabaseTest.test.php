@@ -1,5 +1,6 @@
 <?php
 // 20261125 CDX/ASR Verify idempotent catalogue migration, database edits, allocation expiry and master isolation on PostgreSQL.
+// 20261211 CDX/ASR Exclude customer and pending two-factor sessions when counting package users after merging master.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -34,7 +35,7 @@ final class EntitlementDatabaseTest extends TestCase
 			require_once __DIR__ . '/../../includes/entitlements.php';
 			$master->exec('CREATE TABLE settings (id serial PRIMARY KEY, var_grp text, var_name text, var_value text, var_description text)');
 			$master->exec('CREATE TABLE regnskab (id serial PRIMARY KEY, pakke text, db text)');
-			$master->exec('CREATE TABLE online (db text, brugernavn text, logtime varchar(30), revisor boolean)');
+			$master->exec('CREATE TABLE online (db text, brugernavn text, logtime varchar(30), revisor boolean, rettigheder text, regnskabsaar integer, session_id text)');
 			$master->exec("INSERT INTO regnskab (pakke, db) VALUES ('finans', 'legacy_signup'), (NULL, 'legacy_manual')");
 			self::assertTrue(operator_panel_schema());
 			self::assertTrue(entitlement_schema());
@@ -42,9 +43,12 @@ final class EntitlementDatabaseTest extends TestCase
 			self::assertGreaterThan(0, (int) $master->query('SELECT count(*) FROM posting_tiers')->fetchColumn());
 			$now = time();
 			$expired = $now - 14401;
-			$master->exec("INSERT INTO online VALUES ('ledger', 'Anne', $now, NULL), ('ledger', 'anne', $now, false), ('ledger', 'Bo', $now, false), ('ledger', 'Auditor', $now, true), ('ledger', 'Old', $expired, false), ('other', 'Else', $now, false)");
+			$master->exec("INSERT INTO online (db, brugernavn, logtime, revisor) VALUES ('ledger', 'Anne', $now, NULL), ('ledger', 'anne', $now, false), ('ledger', 'Bo', $now, false), ('ledger', 'Auditor', $now, true), ('ledger', 'Old', $expired, false), ('other', 'Else', $now, false)");
 			self::assertSame(2, ent_concurrent_users('ledger'));
 			self::assertSame(1, ent_concurrent_users('ledger', 'ANNE'));
+			$master->exec("INSERT INTO online VALUES ('ledger', 'booking', '$now', false, '0', 0, 'customer'), ('ledger', 'Waiting', '$now', false, '111', 1, '2fa:pending'), ('ledger', 'Restricted', '$now', false, '0', NULL, 'staff')");
+			self::assertSame(3, ent_concurrent_users('ledger'), 'Customer and pending two-factor rows do not consume staff slots; a restricted staff login still does.');
+			self::assertSame(2, ent_concurrent_users('ledger', 'RESTRICTED'));
 			self::assertSame('observe', $master->query('SELECT enforcement FROM regnskab_entitlements WHERE regnskab_id = 1')->fetchColumn());
 			self::assertSame(0, (int) $master->query('SELECT count(*) FROM regnskab_entitlements WHERE regnskab_id = 2')->fetchColumn());
 			self::assertSame(0, (int) $tenant->query('SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()')->fetchColumn());

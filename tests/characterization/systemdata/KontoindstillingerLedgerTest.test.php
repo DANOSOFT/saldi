@@ -49,6 +49,7 @@
 // 20261114 CL/ASR Nulstil regnskab left the page (owner, 14 Nov 2026, reset only from the admin panel): the tests pin rename and delete, and that a posted nulstil changes nothing.
 // 20261115 CL/ASR Integration: master's test environment (2bd490c6) has no SESSION_ID and no template; the session comes from sessionId() and each regnskab is a fresh TestDatabase installation copied under a <master>_<n> name, as online.php's thisDb check needs.
 // 20261124 CL/ASR Integration: TestDatabase names its installations <master>_<n> itself since master's MB-154, so each regnskab is used as installed, renamed in the registry, and no longer copied.
+// 20261204 CL/LH Merge of master into #1199: the legacy floor names the strpos() statement of includes/online.php as master's SD-706 wrote it.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -72,7 +73,7 @@ final class KontoindstillingerLedgerTest extends CharacterizationTestCase
         ['systemdata/diverse.php', '$skiftnavn  = if_isset($_GET[\'skiftnavn\']);', 'Undefined array key "skiftnavn"'],
         ['systemdata/diverse.php', '$valg    = if_isset($_GET[\'valg\']);', 'Undefined array key "valg"'],
         ['systemdata/top.php', 'if ($popup) $returside="../includes/luk.php";', 'Undefined variable $popup'],
-        ['includes/online.php', 'if (!strpos($css, \'mysale\') && $bruger_id) {', 'strpos(): Passing null to parameter #1 ($haystack) of type string is deprecated'],
+        ['includes/online.php', 'if (!strpos($css, \'mysale\') && $bruger_id && empty($skipPageInit)) {', 'strpos(): Passing null to parameter #1 ($haystack) of type string is deprecated'],
         // Slet includes online.php again once the regnskab's sessions are gone, as the page did before the redesign
         ['includes/online.php', 'if ($r[\'var_value\']) {', 'Trying to access array offset on false'],
         ['includes/online.php', 'if ($r[\'id\']) $qtxt = "update settings set var_value=\'$timezone\' where id=\'$r[id]\'";', 'Trying to access array offset on false'],

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- systemdata/settingsSection.php --- ver 5.1.1 --- 2026.11.25 ---
+// ---- systemdata/settingsSection.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -69,9 +69,13 @@
 // 20261113 CL/ASR css/saldi-kit.css ?v=20261113 (side margin 16 px, the same as the top).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR The action ledger_reset is gone from the list of actions that write their own audit entry: the reset moved to the admin panel.
+// 20261116 CL/MMR SST-1005 Regnskabsår shows, above the list, why a later year's opening balances could not be updated automatically, until a later update gets past it.
 // 20261119 CL/ASR A save reads composite settings (two settings in one stored value, such as Omgående bogføring of sales and purchase orders in DIV/3 box5) again under a row lock inside its transaction and applies the lock rules to what is stored then, so a save of the other setting at the same time can no longer switch one that stays on off again (p1-settings-posting-F1). A refused Gendan shows its own message, also when it is a text key, and no longer says Gendannet. Under the row lock it also asks st_hent_first_error() again, so the last Omgående bogføring setting is not switched on when the other was switched on in between and invoices of its kind wait; then nothing is written and the field shows the message.
 // 20261120 CL/ASR A stored value without a row is created under a named lock that is taken before the save's transaction and held until it has committed (SettingsService::lockCreationBeforeSave(), lockForSave(), releaseLocks()), so two first saves at the same time keep both parts, also under repeatable read, and a save whose locked read or named lock failed rolls back, writes nothing and says to try again (settings.save.lock_failed) (p1-settings-posting-F1r3). The same lock covers a setting of its own in a grupper row the page found missing, such as Hurtigfakturering (DIV/3 box4) saved at the same moment as Omgående bogføring, so the two saves end in one DIV/3 row (fix round 7, review round 1).
 // 20261125 CDX/ASR Check the package before opening dedicated paid-feature settings.
+// 20261130 CL/MMR SST-1052 settings_section_save(): an FTP field with a control character shows text 5211, also when it is only that character (secret) or otherwise equals the stored value.
+//                 The FTP test reports a stored folder the voucher transfers refuse (ftp=folder, text 5211 with the folder labels).
+// 20261211 CDX/ASR Preserve FTP validation alongside the dedicated-feature package checks.
 /**
  * Injected by ../includes/connect.php and ../includes/online.php, included below:
  * @var int    $sprog_id
@@ -468,14 +472,16 @@ function settings_section_save(string $sectionId, array $defs, array $post, bool
 		if (in_array($def['type'], array('action', 'info', 'link', 'mini'), true) || !isset($posted[$key]) || st_locked($def, null, trim((string) $posted[$key])) || !st_visible($def, $posted) || st_field_access($def) !== 'write') {
 			continue;
 		}
-		if ($def['type'] === 'secret' && trim($posted[$key]) === '') {
+		// An empty secret keeps the stored one; a control character alone is refused below (SST-1052).
+		if ($def['type'] === 'secret' && trim($posted[$key]) === '' && !st_refuses_control_chars($def, $posted[$key])) {
 			continue;
 		}
 		$res = st_posted_to_raw($def, $posted[$key], $posted);
 		$unchanged = (st_current_form_value($def) === trim($posted[$key]));
 		if ($res['error'] !== null) {
 			// A value that was already stored and is left untouched is not this user's error.
-			if (!$unchanged || (is_array($def['validate']) && $def['validate'][0] === 'requires')) {
+			// A control character is, even when the rest matches the stored value (SST-1052).
+			if (!$unchanged || (is_array($def['validate']) && $def['validate'][0] === 'requires') || st_refuses_control_chars($def, $posted[$key])) {
 				$errors[$key] = $res['error'];
 			}
 			continue;
@@ -616,7 +622,14 @@ function settings_section_view(string $sectionId, array $section, array $defs, a
 		unset($_SESSION['settings_newkey']);
 	}
 	if (isset($_GET['ftp'])) {
-		$flash[] = ($_GET['ftp'] === 'ok') ? array('ok', st_txt(6212)) : array('err', st_txt(6213));
+		if ($_GET['ftp'] === 'ok') {
+			$flash[] = array('ok', st_txt(6212));
+		} elseif ($_GET['ftp'] === 'folder') {
+			// SST-1052: a stored folder holds a character the voucher transfers refuse; named by the two folder labels.
+			$flash[] = array('err', st_txt(5211) . ': ' . st_txt(1350) . ' / ' . st_txt(1351));
+		} else {
+			$flash[] = array('err', st_txt(6213));
+		}
 	}
 	if (isset($_GET['qr'])) {
 		$flash[] = array('ok', sprintf(st_txt(6133), (int) $_GET['qr']));
@@ -631,6 +644,14 @@ function settings_section_view(string $sectionId, array $section, array $defs, a
 	if (!empty($_SESSION['settings_error'])) {
 		$flash[] = array('err', (string) $_SESSION['settings_error']);
 		unset($_SESSION['settings_error']);
+	}
+	if ($sectionId === 'company.fiscal_years') {
+		// SST-1005: a transfer into a later year's opening balances that could not be made (the old year list's red line).
+		include_once(__DIR__ . '/../includes/updateFollowingOpeningBalances.php');
+		$openingStop = followingOpeningBalanceStop();
+		if ($openingStop) {
+			$flash[] = array('err', html_entity_decode(followingOpeningBalanceStopText($openingStop, $sprogId), ENT_QUOTES | ENT_HTML5, $charset));
+		}
 	}
 	if (!$canWrite) {
 		$flash[] = array('info', st_txt(5755));
