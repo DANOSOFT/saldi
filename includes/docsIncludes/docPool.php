@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-09 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -242,6 +242,7 @@
 //                 A later read that saves, finds no data or finds the document archived takes it off that list, and an archived document is not counted as processed.
 //                 Every automatic extract passes poolReadClaim(), which refuses a document being read, saved, or found empty or archived on this page (poolReadSettled).
 //                 A click on "Opdatér alle" opens again the listed documents found empty or archived before the click, so a restored unread document is read.
+// 20261211 CL/MMR SST-930 (review) poolFolderSyncAdded() lets the database match each row to its noted name (CASE ... THEN its index), so a name outside US-ASCII such as faktura_ø.pdf is found on a LATIN9 connection too, where db_escape_string() sends it as Windows-1252 (MB-135).
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -1049,7 +1050,9 @@ function poolFolderSyncAddedNames($filename = null, $reset = false) {
 
 /**
  * The noted file names whose rows are unread: no snapshot, no amount, not corrected by hand (SST-930).
- * Names that are not valid UTF-8 are left out.
+ * Names that are not valid UTF-8 are left out. The database matches each row to its noted name (CASE ... THEN its index),
+ * so the comparison is made in the connection's own encoding: on a LATIN9 connection db_escape_string() sends a UTF-8
+ * name as Windows-1252 (MB-135) and the row comes back in those bytes, while the answer keeps the folder's name.
  *
  * @return string[]|null File names; null when the lookup failed.
  */
@@ -1060,12 +1063,17 @@ function poolFolderSyncAdded() {
 	if (!$names) {
 		return array();
 	}
-	$inClause = implode(',', array_map(function ($name) { return "'" . db_escape_string($name) . "'"; }, $names));
+	$literals = array_map(function ($name) { return "'" . db_escape_string($name) . "'"; }, $names);
+	$inClause = implode(',', $literals);
+	$indexCase = '';
+	foreach ($literals as $index => $literal) {
+		$indexCase .= " WHEN $literal THEN " . (int)$index;
+	}
 	$captureSelect = poolCaptureReady() ? ", captured" : "";
 	$unread = array();
 	// A failed lookup, also a mysqli_sql_exception, returns null (addedFailed)
 	try {
-		$result = db_select("SELECT filename, amount, manually_edited$captureSelect FROM pool_files WHERE filename IN ($inClause)", __FILE__ . " line " . __LINE__);
+		$result = db_select("SELECT CASE filename$indexCase END AS noted_index, amount, manually_edited$captureSelect FROM pool_files WHERE filename IN ($inClause)", __FILE__ . " line " . __LINE__);
 	} catch (\mysqli_sql_exception $e) {
 		$result = false;
 		error_log("poolFolderSyncAdded failed: " . $e->getMessage());
@@ -1075,13 +1083,14 @@ function poolFolderSyncAdded() {
 		return null;
 	}
 	while ($row = db_fetch_array($result)) {
-		if (empty(ifset($row, 'captured')) && trim((string)ifset($row, 'amount', '')) === '' && !poolMetadataIsManual($row)) {
-			$unread[(string)ifset($row, 'filename', '')] = true;
+		$index = ifset($row, 'noted_index');
+		if ($index !== null && $index !== '' && empty(ifset($row, 'captured')) && trim((string)ifset($row, 'amount', '')) === '' && !poolMetadataIsManual($row)) {
+			$unread[(int)$index] = true;
 		}
 	}
-	return array_values(array_filter($names, function ($name) use ($unread) {
-		return ifset($unread, $name, false);
-	}));
+	return array_values(array_filter($names, function ($index) use ($unread) {
+		return isset($unread[$index]);
+	}, ARRAY_FILTER_USE_KEY));
 }
 
 /**

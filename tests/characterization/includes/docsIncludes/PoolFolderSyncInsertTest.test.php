@@ -1,7 +1,9 @@
 <?php
 // 20261209 CL/MMR SST-930 (review) poolFolderSyncInsert() on PostgreSQL: added, conflict and a failed insert, also the same failure again within the minute.
 //                 db_select() stops the request on that repeat; inside db_with_exceptions() it returns null, so poolFolderSync.php still answers with JSON.
+// 20261211 CL/MMR SST-930 (review) poolFolderSyncAdded() on a UTF8 and a LATIN9 connection: a name outside US-ASCII inserted the way the sync inserts it (db_escape_string(), Windows-1252 on LATIN9, MB-135) is answered with the folder's UTF-8 name.
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -11,6 +13,8 @@ use PHPUnit\Framework\TestCase;
 final class PoolFolderSyncInsertTest extends TestCase
 {
     private const POOL = __DIR__ . '/../../../../includes/docsIncludes/docPool.php';
+    private const STD_FUNC = __DIR__ . '/../../../../includes/std_func.php';
+    private const METADATA = __DIR__ . '/../../../../includes/docsIncludes/poolMetadata.php';
 
     private ?\PgSql\Connection $connection = null;
     private ?string $schema = null;
@@ -55,7 +59,7 @@ final class PoolFolderSyncInsertTest extends TestCase
     }
 
     /** Open a private schema with a pool_files table in the owned SQL fixture, and load the production query helpers. */
-    private function postgres(): void
+    private function postgres(string $clientEncoding = 'UTF8'): void
     {
         require_once __DIR__ . '/../../support/database/TestDatabase.php';
         $reason = TestDatabase::unavailableReason();
@@ -64,9 +68,11 @@ final class PoolFolderSyncInsertTest extends TestCase
         }
         $database = TestDatabase::sqlFixture(static::class)->name();
         $this->connection = TestDatabase::connect($database);
+        // A LATIN9 company: the connection's client encoding, as db_connect() sets it from $db_encode
+        pg_set_client_encoding($this->connection, $clientEncoding);
         $GLOBALS['connection'] = $this->connection;
         $GLOBALS['db_type'] = 'postgresql';
-        $GLOBALS['db_encode'] = 'UTF8';
+        $GLOBALS['db_encode'] = $clientEncoding;
         $GLOBALS['db'] = $database;
         $GLOBALS['sqdb'] = $database;
         $GLOBALS['db_skriv_id'] = 1;
@@ -81,8 +87,17 @@ final class PoolFolderSyncInsertTest extends TestCase
         $this->schema = 'poolsync_' . bin2hex(random_bytes(8));
         $this->sql("CREATE SCHEMA {$this->schema}");
         $this->sql("SET search_path TO {$this->schema}");
-        $this->sql('CREATE TABLE pool_files (id serial PRIMARY KEY, filename varchar(255) NOT NULL UNIQUE, file_date varchar(30))');
+        $this->sql('CREATE TABLE pool_files (id serial PRIMARY KEY, filename varchar(255) NOT NULL UNIQUE, file_date varchar(30), amount varchar(30), manually_edited boolean NOT NULL DEFAULT false, captured timestamp NULL)');
         $this->liftFunctions(array('poolFolderSyncInsert', 'poolFolderSyncIsMysql'));
+    }
+
+    /** The lookup's own helpers: the noted names, ifset() from std_func.php and poolMetadataIsManual(); capture columns are there, the pool log is not needed. */
+    private function liftLookup(): void
+    {
+        $this->liftFunctions(array('poolFolderSyncAdded', 'poolFolderSyncAddedNames', 'poolFolderSyncNoteAdded'));
+        $this->liftFunctions(array('ifset'), self::STD_FUNC);
+        $this->liftFunctions(array('poolMetadataIsManual'), self::METADATA);
+        eval('function poolCaptureReady() { return true; } function docPoolLog($message) {}');
     }
 
     /** @return \PgSql\Result Result of fixture SQL, with errors left visible. */
@@ -97,9 +112,9 @@ final class PoolFolderSyncInsertTest extends TestCase
      * docPool.php runs code and includes half the page on load, so the named functions are lifted out of it by their braces.
      * @param string[] $names Function names in docPool.php.
      */
-    private function liftFunctions(array $names): void
+    private function liftFunctions(array $names, string $file = self::POOL): void
     {
-        $tokens = token_get_all((string)file_get_contents(self::POOL));
+        $tokens = token_get_all((string)file_get_contents($file));
         foreach ($names as $name) {
             $code = '';
             $depth = 0;
@@ -131,7 +146,7 @@ final class PoolFolderSyncInsertTest extends TestCase
                     }
                 }
             }
-            self::assertTrue($started, "$name() is gone from docPool.php");
+            self::assertTrue($started, "$name() is gone from " . basename($file));
             eval($code);
         }
     }
@@ -191,5 +206,40 @@ final class PoolFolderSyncInsertTest extends TestCase
             array('first.pdf', 'second.pdf'),
             pg_fetch_all_columns($this->sql('SELECT filename FROM pool_files ORDER BY filename'))
         );
+    }
+
+    /** @return array<string, array{string}> The company's connection encoding. */
+    public static function clientEncodings(): array
+    {
+        return array('UTF8' => array('UTF8'), 'LATIN9' => array('LATIN9'));
+    }
+
+    #[DataProvider('clientEncodings')]
+    public function testANameOutsideAsciiIsAnsweredWithTheFoldersNameOnEveryConnection(string $clientEncoding): void
+    {
+        $this->postgres($clientEncoding);
+        $this->liftLookup();
+        $tenant = $GLOBALS['db'];
+        $nonAscii = "faktura_\u{00F8}.pdf";
+        $insert = static function (string $filename): string {
+            return "INSERT INTO pool_files (filename, file_date) VALUES ('" . db_escape_string($filename) . "', '2026-12-11 10:00:00') ON CONFLICT (filename) DO NOTHING";
+        };
+        // As the sync: insert through poolFolderSyncInsert() with the folder's UTF-8 name, and note it when the row was added
+        foreach (array($nonAscii, 'plain.pdf', "l\u{00E6}st.pdf") as $name) {
+            self::assertTrue(poolFolderSyncInsert($insert($name), $tenant));
+            poolFolderSyncNoteAdded($name);
+        }
+        // One of them is read already (an amount), so it is not answered
+        $this->sql("UPDATE pool_files SET amount = '10.00' WHERE filename LIKE 'l%st.pdf'");
+        // On LATIN9 the row holds the Windows-1252 bytes db_escape_string() sent (MB-135); on UTF8 the UTF-8 bytes
+        $stored = pg_fetch_result($this->sql("SELECT filename FROM pool_files WHERE filename LIKE 'faktura%'"), 0, 0);
+        self::assertSame($clientEncoding === 'LATIN9' ? "faktura_\xF8.pdf" : $nonAscii, $stored);
+
+        ob_start();
+        $added = poolFolderSyncAdded();
+        $output = ob_get_clean();
+
+        self::assertSame(array($nonAscii, 'plain.pdf'), $added);
+        self::assertSame('', $output);
     }
 }
