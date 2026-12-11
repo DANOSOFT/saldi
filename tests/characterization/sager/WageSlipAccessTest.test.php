@@ -4,6 +4,7 @@
 // 20261210 CDX/NTR Cover saved hour types, case and task form values, and LATIN9 refusals.
 // 20261210 CDX/NTR Cover large case numbers and refuse destinations that resolve after locking the slip.
 // 20261211 CDX/NTR Cover read access after case deletion and blank-case saves.
+//                  Cover signed case numbers, explicit zero, full-width slip numbers and failed rejection copies.
 
 declare(strict_types=1);
 
@@ -114,6 +115,8 @@ final class WageSlipAccessTest extends TestCase {
 		self::assertStringContainsString("Wrong person''s hours", WageSlipHarness::$writes[0]);
 		self::assertStringContainsString("from loen where id='52'", WageSlipHarness::$writes[1]);
 		self::assertStringContainsString("from loen_enheder where loen_id='52'", WageSlipHarness::$writes[2]);
+		self::assertStringContainsString("select '99',", WageSlipHarness::$writes[2]);
+		self::assertStringEndsWith(' RETURNING id', WageSlipHarness::$writes[1]);
 		self::assertStringNotContainsString("where id='53'", implode('\n', WageSlipHarness::$writes));
 	}
 
@@ -126,6 +129,17 @@ final class WageSlipAccessTest extends TestCase {
 		self::assertStringNotContainsString('loen_enheder', implode('\n', WageSlipHarness::$writes));
 		self::assertSame(array('begin', 'commit'), WageSlipHarness::$transactions);
 		self::assertStringContainsString('loen.php?funktion=loenliste', $output);
+	}
+
+	public function testRejectionRollsBackWhenThereIsNoReplacementId(): void {
+		$this->boot(array('art' => 'akkord', 'afsluttet' => '123'));
+		$GLOBALS['sag_rettigheder'] = '0000001';
+		WageSlipHarness::$insertedSlipId = null;
+		$output = $this->request(array('id' => '52', 'afvis' => 'Afvis', 'afvist_pga' => 'Wrong hours'));
+		self::assertSame(500, http_response_code());
+		self::assertCount(2, WageSlipHarness::$writes);
+		self::assertSame(array('begin', 'rollback'), WageSlipHarness::$transactions);
+		self::assertStringNotContainsString('http-equiv="refresh"', $output);
 	}
 
 	public function testAConcurrentCaseMoveIsRefusedBeforeAnyWrite(): void {
@@ -168,14 +182,34 @@ final class WageSlipAccessTest extends TestCase {
 		}
 	}
 
+	public function testExplicitCaseZeroIsLockedAndSavedWithAFullWidthSlipNumber(): void {
+		$this->boot(array('sag_id' => 0));
+		WageSlipHarness::$caseZero = 9;
+		WageSlipHarness::$stopBeforeRender = true;
+		$form = $this->saveForm();
+		$form['sag_nr'] = '0';
+		$form['loen_nr'] = '2147483648';
+		try {
+			$this->request($form);
+			self::fail('The draft did not reach rendering');
+		} catch (WageSlipRenderReached $render) {
+			self::assertSame("select id from sager where id='9' for update", WageSlipHarness::$queries[2]);
+			self::assertSame("select * from loen where id='52' for update", WageSlipHarness::$queries[3]);
+			self::assertStringContainsString("nummer='2147483648',sag_id='9'", WageSlipHarness::$writes[0]);
+		}
+	}
+
 	public function testCaseNumbersUseTheCaseFieldRange(): void {
 		$this->boot();
 		$post = array('sag_nr' => ' 2147483648 ');
 		loenRequest(array('id' => '52'), $post);
 		self::assertSame(2147483648, $post['sag_nr']);
+		$post = array('sag_nr' => ' -17 ');
+		loenRequest(array('id' => '52'), $post);
+		self::assertSame(-17, $post['sag_nr']);
 		$post = array('sag_nr' => ' ');
 		loenRequest(array('id' => '52'), $post);
-		self::assertSame(0, $post['sag_nr']);
+		self::assertNull($post['sag_nr']);
 		$post = array('sag_nr' => '1000000000000000');
 		$this->expectException(InvalidArgumentException::class);
 		loenRequest(array('id' => '52'), $post);

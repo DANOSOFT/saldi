@@ -28,6 +28,9 @@
 // 20261210 CDX/NTR Clear approval when reopening unpaid slips linked to a rejected settlement.
 // 20261210 CDX/NTR Allow 15-digit case numbers and report the case rows locked for a save.
 // 20261211 CDX/NTR Keep wage slips readable after their case is deleted.
+// 20261211 CDX/NTR Accept signed case numbers and full-width slip numbers, and copy rejected lines to the inserted row.
+
+require_once __DIR__ . '/../../includes/database/compatibility.php';
 
 /**
  * Read an identifier without accepting SQL, signs, fractions, arrays or an overflowing integer.
@@ -76,9 +79,21 @@ function loenRequest(array $get, array &$post): array {
 	$action = $actions[0] ?? 'view';
 	if (array_key_exists('sag_nr', $post)) {
 		$caseNumber = $post['sag_nr'];
-		$post['sag_nr'] = loenRequestId(is_string($caseNumber) ? trim($caseNumber) : $caseNumber, '999999999999999');
+		if (is_int($caseNumber) || is_string($caseNumber)) {
+			$caseNumber = trim((string)$caseNumber);
+		}
+		if ($caseNumber === '' || $caseNumber === null) {
+			$post['sag_nr'] = null;
+		} elseif (is_string($caseNumber) && preg_match('/\A-[0-9]+\z/', $caseNumber)) {
+			$post['sag_nr'] = -loenRequestId(substr($caseNumber, 1), '99999999999999');
+		} else {
+			$post['sag_nr'] = loenRequestId($caseNumber, '999999999999999');
+		}
 	}
-	foreach (array('id', 'sag_id', 'opg_id', 'gl_opg_id', 'opg_nr', 'loen_nr', 'listevalg', 'listevalg_ny', 'tr_id', 'telt_id') as $key) {
+	if (array_key_exists('loen_nr', $post)) {
+		$post['loen_nr'] = loenRequestId($post['loen_nr'], '999999999999999');
+	}
+	foreach (array('id', 'sag_id', 'opg_id', 'gl_opg_id', 'opg_nr', 'listevalg', 'listevalg_ny', 'tr_id', 'telt_id') as $key) {
 		if (array_key_exists($key, $post)) {
 			$post[$key] = loenRequestId($post[$key]);
 		}
@@ -130,11 +145,11 @@ function loenMayChange($slip, bool $owner, bool $approver, string $action): bool
  * Lock a slip after its case, preserving the case -> settlement -> Dyrtid lock order of SST-961.
  *
  * @param int $id Validated wage-slip identifier.
- * @param int $targetCaseNumber Validated destination case number during a save or transfer.
+ * @param int|null $targetCaseNumber Destination case number, or null when no case was entered.
  * @param list<int>|null $lockedCases Receives the case IDs locked before the slip.
  * @return array<string, mixed>|false The stored row, or false if the slip is missing or moved to an unlocked case.
  */
-function loenLockSlip(int $id, int $targetCaseNumber = 0, ?array &$lockedCases = null) {
+function loenLockSlip(int $id, ?int $targetCaseNumber = null, ?array &$lockedCases = null) {
 	$lockedCases = array();
 	$cases = array();
 	$originalCase = 0;
@@ -145,7 +160,7 @@ function loenLockSlip(int $id, int $targetCaseNumber = 0, ?array &$lockedCases =
 			$cases[] = $originalCase;
 		}
 	}
-	if ($targetCaseNumber) {
+	if ($targetCaseNumber !== null) {
 		$row = db_fetch_array(db_select("select id from sager where sagsnr='$targetCaseNumber'", __FILE__ . ' linje ' . __LINE__));
 		if ($row) {
 			$cases[] = (int)$row['id'];
@@ -186,22 +201,23 @@ function loenSlipCaseLocked(array $slip, array $lockedCases): bool {
  * @param array<string, mixed> $slip The stored row already authorized and locked by ret_loen().
  * @param string $reason The submitted explanation.
  * @param string $reviewer The SQL-escaped authenticated username supplied by online.php.
- * @return void
+ * @return bool Whether a replacement was inserted and the related rows were updated.
  */
-function loenRejectSlip(array $slip, string $reason, string $reviewer): void {
+function loenRejectSlip(array $slip, string $reason, string $reviewer): bool {
 	$id = (int)$slip['id'];
-	$number = (int)$slip['nummer'];
 	$reason = db_escape_string($reason);
 	$stamp = time();
 	db_modify("update loen set afvist='$stamp',afvist_af='$reviewer',afvist_pga='$reason',godkendt='' where id='$id'", __FILE__ . ' linje ' . __LINE__);
 	$columns = 'art,kategori,nummer,hvem,sag_nr,sag_id,oprettet,oprettet_af,ansatte,datoer,fordeling,loen,timer,t50pct,t100pct,mentor,mentor_rate,skur,sum,loendate,tekst,korsel,opg_id,opg_nr,sag_ref,feriefra,ferietil,hourtype';
 	$reset = 'afsluttet,afsluttet_af,godkendt,godkendt_af,afregnet,afregnet_af,afvist,afvist_af,afvist_pga,master_id';
-	db_modify("insert into loen ($columns,$reset) select $columns,'','','','','','','','','$reason',0 from loen where id='$id'", __FILE__ . ' linje ' . __LINE__);
-	$row = db_fetch_array(db_select("select max(id) as id from loen where nummer='$number' and id!='$id' and coalesce(afvist,'')=''", __FILE__ . ' linje ' . __LINE__));
-	$newId = (int)$row['id'];
+	$newId = db_insert_id("insert into loen ($columns,$reset) select $columns,'','','','','','','','','$reason',0 from loen where id='$id'", __FILE__ . ' linje ' . __LINE__);
+	if (!$newId) {
+		return false;
+	}
 	if (in_array($slip['art'], array('akk_afr', 'akkord'), true)) {
 		$lines = 'vare_id,op,ned,op_25,ned_25,op_30,ned_30,op_40,ned_40,op_60,ned_60,op_70,ned_70,op_100,ned_100,op_160,ned_160,op_30m,ned_30m,pris_op,pris_ned,tekst,procent,varenr';
 		db_modify("insert into loen_enheder (loen_id,$lines) select '$newId',$lines from loen_enheder where loen_id='$id'", __FILE__ . ' linje ' . __LINE__);
 	}
 	db_modify("update loen set afsluttet='',afsluttet_af='',godkendt='',godkendt_af='',master_id='0' where master_id='$id' and coalesce(afregnet,'')=''", __FILE__ . ' linje ' . __LINE__);
+	return true;
 }

@@ -2,6 +2,7 @@
 // 20261125 CDX/NTR Exercise piecework rejection on a fresh tenant and repeatable repair of the old tenant schema.
 // 20261210 CDX/NTR Cover reopening approved Dyrtid and saving a recalculated total before transfer commits.
 // 20261210 CDX/NTR Exercise the transferred piecework list with no stored items.
+// 20261211 CDX/NTR Check that a previous rejection reason is displayed separately from the fresh form.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -133,6 +134,21 @@ final class WageSlipSchemaTest extends TestCase {
 		self::assertNotEmpty($commits[0]['afsluttet']);
 		self::assertSame(250.0, (float)$commits[0]['sum']);
 		self::assertCount(1, $commits);
+
+		db_modify("UPDATE loen SET afvist_pga='Earlier correction' WHERE id=52");
+		$GLOBALS['sag_rettigheder'] = '0000001';
+		$_POST = array('id' => '52', 'afvis' => 'Afvis', 'afvist_pga' => '');
+		ob_start();
+		try {
+			ret_loen();
+			$html = ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+		self::assertStringContainsString('name="afvist_pga" cols="78" rows="3"></textarea>', $html);
+		self::assertStringContainsString('Earlier correction</i>', $html);
+		self::assertStringContainsString('Skriv årsag til afvisning og klik afvis igen', $html);
+		self::assertSame('', db_fetch_array(db_select("SELECT afvist FROM loen WHERE id=52"))['afvist']);
 	}
 
 	public function testTransferredPieceworkListWithNoStoredItemsRenders(): void {

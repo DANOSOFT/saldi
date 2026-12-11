@@ -60,6 +60,7 @@
 //                  Use the numeric date when PHP intl is unavailable.
 // 20261211 CDX/NTR Show orphaned slips read-only and treat a blank case as no case.
 //                  Set refusal status codes while response headers are writable.
+// 20261211 CDX/NTR Preserve explicit case zero, require a fresh rejection reason, and redirect after committing a settlement.
 
 require_once(__DIR__ . '/loenAccess.php');
 
@@ -110,9 +111,11 @@ function ret_loen() {
 	$approver = (bool)substr((string)$sag_rettigheder, 6, 1);
 	$gem = NULL;
 	$transferSaved = false;
+	$redirectAfterTransfer = false;
 	$datoMangler = loenDatoMangler($_POST); # 20261104 SST-943
 	transaktion('begin');
-	$storedSlip = loenLockSlip($id, $request['action'] === 'view' ? 0 : ($_POST['sag_nr'] ?? 0), $lockedCases);
+	$targetCaseNumber = in_array($request['action'], array('gem', 'afslut'), true) ? ($_POST['sag_nr'] ?? null) : null;
+	$storedSlip = loenLockSlip($id, $targetCaseNumber, $lockedCases);
 	$owner = $storedSlip && db_escape_string((string)$storedSlip['oprettet_af']) === $brugernavn;
 	$canWriteSlip = $storedSlip && loenSlipCaseLocked($storedSlip, $lockedCases)
 		&& loenMayChange($storedSlip, $owner, $approver, $request['action']);
@@ -139,16 +142,28 @@ function ret_loen() {
 
 	if ($request['action'] === 'afvis') {
 		$afvis = true;
-		$afvist_pga = $_POST['afvist_pga'] ?? '';
-		if (!is_string($afvist_pga)) {
+		$rejectionReason = $_POST['afvist_pga'] ?? '';
+		if (!is_string($rejectionReason)) {
 			transaktion('rollback');
 			if (!headers_sent()) {
 				http_response_code(400);
 			}
 			return;
 		}
-		if (trim($afvist_pga) !== '') {
-			loenRejectSlip($storedSlip, $afvist_pga, $brugernavn);
+		if (trim($rejectionReason) !== '') {
+			try {
+				$rejected = db_with_exceptions(fn() => loenRejectSlip($storedSlip, $rejectionReason, $brugernavn));
+			} catch (RuntimeException $error) {
+				$rejected = false;
+			}
+			if (!$rejected) {
+				transaktion('rollback');
+				if (!headers_sent()) {
+					http_response_code(500);
+				}
+				print '<p>' . htmlspecialchars(findtekst_utf8('salary.rejection_failed|Lønsedlen kunne ikke afvises', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>';
+				return;
+			}
 			transaktion('commit');
 			print '<meta http-equiv="refresh" content="0;URL=loen.php?funktion=loenliste">';
 			return;
@@ -223,7 +238,7 @@ function ret_loen() {
 		$loen_mentor    = ifset($_POST, 'loen_mentor', array());
 		$mentorRate     = (float)str_replace(',', '.', (string)ifset($_POST, 'mentorRate', 0));
 		$hvem           = db_escape_string(ifset($_POST, 'hvem'));
-		$sag_nr         =(int)ifset($_POST, 'sag_nr');
+		$sag_nr         = $targetCaseNumber ?? 0;
 		$sag_id         =(int)ifset($_POST, 'sag_id');
 		$sag_ref        = db_escape_string((string)ifset($_POST, 'sag_ref', ''));
 		$opg_nr         = ifset($_POST, 'opg_nr', 0);
@@ -260,18 +275,19 @@ function ret_loen() {
 			$opg_nr=(int)$r['nr'];
 		}
 
-		if (($loen_art=='akk_afr' || $loen_art=='akkord') && $sag_nr) {
+		if (($loen_art=='akk_afr' || $loen_art=='akkord') && $targetCaseNumber !== null) {
 				$qtxt =  "select id,nummer from loen where (art='akk_afr' or art='akkord') ";
 				$qtxt.=  "and sag_nr = '$sag_nr' and opg_nr = '$opg_nr' and afsluttet = '' and afvist = '' and id != '$id'";
 				if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__)) && $r['id']) {
 								$fejltxt = findtekst('3038|Der eksisterer allerede en uafsluttet akkordseddel', $sprog_id)." (".lcfirst(findtekst('2248|Nr.', $sprog_id))." $r[nummer]) ";
 								$fejltxt.= findtekst('3039|for den', $sprog_id)." ".$loendate." ".findtekst('3040|på sag nr.', $sprog_id)." $sag_nr, ".findtekst('3041|opgave nr.', $sprog_id)." $opg_nr!";
-								$sag_nr='0';
+								$sag_nr = 0;
+								$targetCaseNumber = null;
 #				$sag_id=0;
 								$opg_nr=0;
 				}
 		}
-		if ($loen_art=='akktimer' && $sag_nr) {
+		if ($loen_art=='akktimer' && $targetCaseNumber !== null) {
 #cho "select id from loen where (art='akktimer' or art='akkord') and loendate='".usdate($loendato)."' and sag_nr = '$sag_nr' and opg_nr = '$opg_nr' and afsluttet = '' and (master_id='$id' or master_id='0' or master_id=NULL) and id != '$id'<br>";
 			$r=db_fetch_array(db_select("select id,nummer from loen where (art='akktimer' or art='akkord') and loendate='".usdate($loendato)."' and sag_nr = '$sag_nr' and opg_nr = '$opg_nr' and afsluttet = '' and afvist = '' and (master_id='$id' or master_id='0' or master_id=NULL) and id != '$id'",__FILE__ . " linje " . __LINE__));
 			if ($r['id']) {
@@ -392,7 +408,7 @@ function ret_loen() {
 		$skur=$skur_1."|".$skur_2;
 		$korsel.="|$km_sats|$km_fra";
 		$qtxt = "select id,ref from SAGER where sagsnr='$sag_nr'";
-		if ($sag_nr && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)))) {
+		if ($targetCaseNumber !== null && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)))) {
 			$sag_id = (int)$r['id'];
 			if (!in_array($sag_id, $lockedCases, true)) {
 				transaktion('rollback');
@@ -435,7 +451,7 @@ function ret_loen() {
 			$datotext_errortxt = NULL;
 			$datotext_error    = NULL;
 		}
-		if (strstr($loen_art,'akk') && !$sag_nr) { // Er ikke sikker på at det er nødvendigt at have 'aconto,regulering,timer' med???
+		if (strstr($loen_art,'akk') && $targetCaseNumber === null) { // Er ikke sikker på at det er nødvendigt at have 'aconto,regulering,timer' med???
 			$sagsnr_errortxt = "<span style=\"color: red;\">".findtekst('3020|Sagsnr. ikke valgt', $sprog_id)."</span>";
 			$sagsnr_error    = "style=\"border: 1px solid red;-webkit-padding-before: 1px;-webkit-padding-after: 1px;-webkit-padding-start: 1px;-webkit-padding-end: 1px;\"";
 			//print "<BODY onLoad=\"javascript:alert('Sagsnr ikke valgt')\">"; // laves om til css-validering???
@@ -517,7 +533,7 @@ function ret_loen() {
 					}
 				}
 #xit;
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=loen.php?funktion=loenliste\">";
+				$redirectAfterTransfer = true;
 			}
 		}
 		if (!$id) {
@@ -689,7 +705,7 @@ function ret_loen() {
 	if (!$transferSaved) {
 		transaktion('commit');
 		transaktion('begin');
-		$renderSlip = loenLockSlip((int)$id, 0, $renderLockedCases);
+		$renderSlip = loenLockSlip((int)$id, null, $renderLockedCases);
 		$renderCaseLocked = $renderSlip && loenSlipCaseLocked($renderSlip, $renderLockedCases);
 		$renderOwner = $renderSlip && db_escape_string((string)$renderSlip['oprettet_af']) === $brugernavn;
 		$canEditSlip = $renderCaseLocked && loenMayChange($renderSlip, $renderOwner, $approver, 'gem');
@@ -944,7 +960,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 		$sag_nr=$r['sagsnr'];
 		$sag_addr=$r['udf_addr1'];
 	} else {
-		$sag_nr   = 0;
+		$sag_nr   = null;
 		$sag_addr = NULL;
 	}
 
@@ -1128,6 +1144,9 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 	}
 	if ($transferSaved) {
 		transaktion('commit');
+		if ($redirectAfterTransfer) {
+			print '<meta http-equiv="refresh" content="0;URL=loen.php?funktion=loenliste">';
+		}
 	}
 
 	$datotext_error = $datotext_errortxt = NULL;
@@ -1171,7 +1190,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 		}
 	}
 	/* Validering når lønseddel indlæses */ #20150623-1
-	if (strstr($loen_art,'akk') && !$sag_nr) {
+	if (strstr($loen_art,'akk') && $sag_nr === null) {
 		$sagsnr_errortxt = "<span style=\"color: red;\">".findtekst('3020|Sagsnr. ikke valgt', $sprog_id)."</span>";
 		$sagsnr_error    = "style=\"border: 1px solid red;-webkit-padding-before: 1px;-webkit-padding-after: 1px;-webkit-padding-start: 1px;-webkit-padding-end: 1px;\"";
 	} else {
@@ -1331,7 +1350,6 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 						print "<input type=\"hidden\" name=\"listevalg\" value=\"$listevalg\">";
 #					print "</div>";
 					if ($loen_art!='sygdom' && $loen_art!='barn_syg' &&  $loen_art!='skole' &&  $loen_art!='plads' && $loen_art!='ferie') { #20140627
-					if (!$sag_nr) $sag_nr = NULL;
 					print "<div class=\"row\">
 							<div class=\"leftSmall\">".findtekst('2792|Sag', $sprog_id).":</div>
 							<div class=\"rightSmall\"><input type=\"text\" $readonly placeholder=\"".findtekst('2819|Sagsnr.', $sprog_id)."\" class=\"textMedium sagsnr printBorderNone printBg\" $sagsnr_error name=\"sag_nr\" value=\"$sag_nr\"></div>
@@ -1371,7 +1389,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					if ($afvis) {
 						print "<div class=\"row\">
 							<div class=\"leftSmall\">".findtekst('3029|Årsag til afvisning', $sprog_id).":</div>";
-							print "<div class=\"right\"><textarea class=\"printTextArea textAreaLoen autosize\" name=\"afvist_pga\" cols=\"78\" rows=\"3\">$afvist_pga</textarea></div>
+							print "<div class=\"right\"><textarea class=\"printTextArea textAreaLoen autosize\" name=\"afvist_pga\" cols=\"78\" rows=\"3\"></textarea></div>
 							<div class=\"clear\"></div>
 						</div>";
 					} else { #20140627
@@ -1776,7 +1794,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 						print "</div></div>
 					</form>";
 				if ($datoMangler && !$readonly) loenGenindsaet($_POST); # 20261104 SST-943
-				if ($afvis && !$afvist_pga) {
+				if ($afvis) {
 					$txt = findtekst('3018|Skriv årsag til afvisning og klik afvis igen', $sprog_id)."!";
 					print "<BODY onLoad=\"javascript:alert('$txt')\">";
 				}

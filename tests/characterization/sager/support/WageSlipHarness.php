@@ -3,6 +3,7 @@
 // 20261210 CDX/NTR Supply employee rows and translated text in the tenant encoding.
 // 20261210 CDX/NTR Model case locks and a destination that appears after the slip is locked.
 // 20261211 CDX/NTR Model a wage slip whose case was deleted.
+//                  Return the inserted slip ID and resolve a case numbered zero.
 
 final class WageSlipRenderReached extends RuntimeException {}
 
@@ -14,6 +15,8 @@ final class WageSlipHarness {
 	public static ?int $initialCase = null;
 	public static ?int $deletedCase = null;
 	public static ?int $lateDestination = null;
+	public static ?int $caseZero = null;
+	public static ?int $insertedSlipId = 99;
 	public static bool $stopBeforeRender = false;
 
 	public static function select(string $sql): ArrayIterator {
@@ -23,6 +26,16 @@ final class WageSlipHarness {
 		}
 		if (preg_match("/^select id from sager where id='([0-9]+)' for update$/", $sql, $case)) {
 			return new ArrayIterator((int)$case[1] === self::$deletedCase ? array() : array(array('id' => $case[1])));
+		}
+		if (self::$caseZero && $sql === "select id from sager where sagsnr='0'") {
+			return new ArrayIterator(array(array('id' => self::$caseZero)));
+		}
+		if (self::$caseZero && $sql === "select id,ref from SAGER where sagsnr='0'") {
+			return new ArrayIterator(array(array('id' => self::$caseZero, 'ref' => 'Zero')));
+		}
+		if (str_starts_with($sql, 'insert into loen ') && str_ends_with($sql, ' RETURNING id')) {
+			self::$writes[] = $sql;
+			return new ArrayIterator(self::$insertedSlipId ? array(array('id' => self::$insertedSlipId)) : array());
 		}
 		if (self::$lateDestination && str_starts_with($sql, 'select id,ref from SAGER where sagsnr=')) {
 			return new ArrayIterator(array(array('id' => self::$lateDestination, 'ref' => 'Destination')));
