@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-12-01--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-10--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -99,12 +99,20 @@
 //                db_connect() opens a mysqli connection for it, and PHP 7 removed mysql_real_escape_string().
 // 20261126 CDX/NTR Allow bound SELECT parameters on the existing read path, preserving connection-encoded bytes.
 // 20261126 CDX/NTR db_modify(): optional bound parameters and affected-row count; legacy calls unchanged.
+// 20261127 CDX/NTR Move database logs and error markers to private application log storage.
+// 20261127 CDX/NTR Anchor log paths to this installation and use the database-scoped location-only opener.
+// 20261127 CDX/NTR Preserve the initial online event when a database runtime directory is first created.
 // 20261130 CDX/NTR Use MySQLi for database creation and existence checks with the legacy mysql driver setting.
 // 20261130 CDX/NTR Route the remaining legacy mysql helpers through MySQLi and preserve scalar field metadata.
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
 // 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
+// 20261210 CDX/NTR Keep live database error handling and route query logs and markers through the scoped logger.
+// 20261210 CDX/NTR Create tenant runtime directories independently of the application log location check.
+// 20261210 CDX/NTR Use shared runtime directory creation as a fallback for external temp storage.
+
 require_once __DIR__ . '/sharedFile.php';
+require_once __DIR__ . '/applicationLog.php';
 
 if (!function_exists('get_relative')) {
     /**
@@ -134,10 +142,11 @@ if (!function_exists('db_log_append')) {
      * @param string $path Local log path.
      * @param string|string[] $lines Log text or lines to write.
      * @param string $mode Writable fopen mode.
+     * @param callable|null $open Optional opener for the application log location policy.
      * @return bool Whether all lines were written successfully.
      */
-    function db_log_append($path, $lines, $mode = 'a') {
-        $fp = sharedFileOpen($path, $mode);
+    function db_log_append($path, $lines, $mode = 'a', $open = null) {
+        $fp = $open !== null ? $open($path, $mode) : sharedFileOpen($path, $mode);
         if ($fp === false) {
             return false;
         }
@@ -429,7 +438,7 @@ if (!function_exists('db_modify')) {
 		global $sqdb,$sqhost,$squser,$sqpass;
 		global $webservice;
 
-		$temp = get_relative() . 'temp/' . $db;
+		$temp = applicationLogDirectory((string)$db);
 
 		$qtext=injecttjek($qtext);
 
@@ -473,7 +482,7 @@ if (!function_exists('db_modify')) {
 		
 		(isset($db)) ? $db=trim($db) : $db='';
 		if ($db_skriv_id>1 && $db != $sqdb) {
-			db_log_append("$temp/.ht_modify.log", [
+			applicationLogAppend("$temp/.ht_modify.log", [
 				"-- ".$brugernavn." ".date("Y-m-d H:i:s").": ".$spor.": ".$db_skriv_id."\n",
 				$qtext.";\n",
 			]);
@@ -482,7 +491,7 @@ if (!function_exists('db_modify')) {
 			#if ($db_type=="mysql")       $errtxt = mysql_error($connection);
 			if ($db_type=="mysqli") $errtxt = mysqli_error($use_connection); #20190704
 			else $errtxt=pg_last_error($use_connection);
-			db_log_append("$temp/.ht_modify.log", [
+			applicationLogAppend("$temp/.ht_modify.log", [
 				"-- ".$brugernavn." ".date("Y-m-d H:i:s").": ".$spor."\n",
 				"-- Fejl!! ".$qtext." | $errtxt;\n",
 			]);
@@ -491,7 +500,7 @@ if (!function_exists('db_modify')) {
 				throw new RuntimeException('Database write failed.');
 			}
 			if (strstr($spor,"includes/opdat")) {
-				if (file_exists("$temp/opdatfejl.txt")) {
+				if (applicationLogPathAllowed("$temp/opdatfejl.txt") && file_exists("$temp/opdatfejl.txt")) {
 					$ff=fopen("$temp/opdatfejl.txt","r");
 					$lastmail=trim(fgets($ff));
 					fclose($ff);
@@ -502,12 +511,12 @@ if (!function_exists('db_modify')) {
 						$headers = 'From: fejl@saldi.dk'."\r\n".'Reply-To: fejl@saldi.dk'."\r\n".'X-Mailer: PHP/' . phpversion();
 						mail('fejl@saldi.dk', 'SALDI Opdat fejl', $message, $headers);
 					}
-					db_log_append("$temp/opdatfejl.txt", date("U")."\n", 'w');
+					applicationLogAppend("$temp/opdatfejl.txt", date("U")."\n", 'w');
 				} 
 			} else {
 				if (!function_exists('saldi_error_box')) include_once(__DIR__ . '/errorReport.php');
 				$message .= " | ".saldi_error_ref(); #20261104 the error box's reference, so a customer's report can be matched to this mail
-				if (file_exists("$temp/modifyfejl.txt")) {
+				if (applicationLogPathAllowed("$temp/modifyfejl.txt") && file_exists("$temp/modifyfejl.txt")) {
 					$ff=fopen("$temp/modifyfejl.txt","r");
 					$lastmail=trim(fgets($ff));
 					fclose($ff);
@@ -518,7 +527,7 @@ if (!function_exists('db_modify')) {
 						$headers = 'From: fejl@saldi.dk'."\r\n".'Reply-To: fejl@saldi.dk'."\r\n".'X-Mailer: PHP/' . phpversion();
 						mail('fejl@saldi.dk', 'SALDI Fejl - modify', $message, $headers);
 					}
-					db_log_append("$temp/modifyfejl.txt", date("U")."\n", 'w');
+					applicationLogAppend("$temp/modifyfejl.txt", date("U")."\n", 'w');
 				} 
 				// if ($db_type=="mysql") {
 				// 	mysql_query("ROLLBACK");
@@ -571,13 +580,16 @@ if (!function_exists('db_select')) {
 		// When $global=true, run the query against the global database instead of the user's database.
 		$use_connection = db_query_connection($global);
 
-		$temp = get_relative() . 'temp/' . $db;
+		$runtimeTemp = dirname(__DIR__) . '/temp/' . $db;
+		$temp = applicationLogDirectory((string)$db);
 
-		if (!file_exists($temp)) {
-			sharedDirectory($temp);
-			$onlineLog = get_relative() . 'temp/.ht_online.log';
-			$onlineTxt = date("Y-m-d")." ".date("H:i:s")." ".$_SERVER['REMOTE_ADDR']." ".$s_id." ".$db." ".$brugernavn."\n";
-			sharedFilePutContents($onlineLog, $onlineTxt, true);
+		if ($runtimeTemp === $temp && !file_exists($runtimeTemp)) {
+			// Posting still needs the runtime directory when temp is symlinked outside the installation.
+			if (!applicationLogCreateDirectory($runtimeTemp) && is_link(dirname($runtimeTemp))) {
+				sharedDirectory($runtimeTemp);
+			}
+			$onlineTxt = date("Y-m-d")." ".date("H:i:s")." ".($_SERVER['REMOTE_ADDR'] ?? '')." ".$s_id." ".$db." ".$brugernavn."\n";
+			applicationLogPutContents('.ht_online.log', $onlineTxt, true, (string)$db);
 		}
 		if ($db_type == "mysql" || $db_type == "mysqli") {
 			// Use mysqli for MySQL as mysql_query() is deprecated
@@ -603,12 +615,12 @@ if (!function_exists('db_select')) {
 
 		if ($errtxt)	{		
 			if (!empty($GLOBALS['db_throw_errors'])) {
-				db_log_append("$temp/.ht_select.log", "-- Fejl!! $qtext | $errtxt;\n");
+				applicationLogAppend("$temp/.ht_select.log", "-- Fejl!! $qtext | $errtxt;\n");
 				throw new RuntimeException('Database query failed.');
 			}
 			$db=trim($db);
 			$linje="";
-			if (file_exists("$temp/lasterror.txt")) {
+			if (applicationLogPathAllowed("$temp/lasterror.txt") && file_exists("$temp/lasterror.txt")) {
 				$fp=fopen("$temp/lasterror.txt","r");
 				$linje=trim(fgets($fp));
 				fclose($fp);
@@ -621,14 +633,14 @@ if (!function_exists('db_select')) {
 
 			$tmp.="_".date("h:i");
 			if ($linje != $tmp) {
-				db_log_append("$temp/lasterror.txt", "$tmp");
-				db_log_append("$temp/lasterror.txt", [
+				applicationLogAppend("$temp/lasterror.txt", "$tmp");
+				applicationLogAppend("$temp/lasterror.txt", [
 					"-- ".$brugernavn." ".date("Y-m-d H:i:s").": ".$spor."\n",
 					"-- Fejl!! ".$qtext." | $errtxt;\n",
 				]);
 				// if (!strpos($errtxt,'current transaction is aborted, commands ignored until end of transaction block')) {
 				if (!function_exists('saldi_error_box')) include_once(__DIR__ . '/errorReport.php');
-				if (file_exists("$temp/selectfejl.txt")) {
+				if (applicationLogPathAllowed("$temp/selectfejl.txt") && file_exists("$temp/selectfejl.txt")) {
 					$ff=fopen("$temp/selectfejl.txt","r");
 					$lastmail=trim(fgets($ff));
 					fclose($ff);
@@ -640,7 +652,7 @@ if (!function_exists('db_select')) {
 						$headers = 'From: fejl@saldi.dk'."\r\n".'Reply-To: fejl@saldi.dk'."\r\n".'X-Mailer: PHP/' . phpversion();
 						mail('fejl@saldi.dk', 'SALDI Fejl - select', $message, $headers);
 					}
-					db_log_append("$temp/selectfejl.txt", date("U")."\n", 'w');
+					applicationLogAppend("$temp/selectfejl.txt", date("U")."\n", 'w');
 				} 
 				(isset($customAlertText))?$alerttekst=$customAlertText:$alerttekst="Uforudset hændelse, kontakt salditeamet på telefon 4690 2208";
 				if (strpos($spor,'sqlquery_io')) echo "$errtxt<br>";
@@ -656,7 +668,7 @@ if (!function_exists('db_select')) {
 				exit;
 			}
 		} else {
-			db_log_append("$temp/.ht_select.log", [
+			applicationLogAppend("$temp/.ht_select.log", [
 				"-- ".$brugernavn." ".date("Y-m-d H:i:s").": ".$spor."\n",
 				$qtext.";\n",
 			]);
@@ -782,8 +794,8 @@ if (!function_exists('transaktion')) {
 		global $db_modify_fejl; #20260729 SZ (SD-595)
 		global $db_transaktion_depth; #20260804 SZ track nesting so an inner begin() (e.g. bogfor() calling transaktion('begin') again inside an already-open outer transaction) doesn't wipe out an earlier failure recorded by the outer transaction (SD-595)
 
-		$temp = get_relative() . 'temp/' . $db;
-		db_log_append("$temp/.ht_modify.log", [
+		$temp = applicationLogDirectory((string)$db);
+		applicationLogAppend("$temp/.ht_modify.log", [
 			"-- ".$brugernavn." ".date("Y-m-d H:i:s").": ".$qtext."\n",
 			$qtext.";\n",
 		]);
@@ -951,7 +963,7 @@ if (!function_exists('db_create')) {
 if (!function_exists('injecttjek')) {
 	function injecttjek($qtext) {
 		global $brugernavn,$db;
-		$temp = get_relative() . 'temp/' . $db;
+		$temp = applicationLogDirectory((string)$db);
 		if (strpos($qtext,';')) {
 			$tjek=1;
 			for ($x=0;$x<strlen($qtext);$x++) {
@@ -961,7 +973,7 @@ if (!function_exists('injecttjek')) {
 					$s_id=session_id();
 					$txt="SQL injection registreret!!! - Handling logget & afbrudt";
 					alert("$txt");
-					db_log_append("$temp/.ht_modify.log", [
+					applicationLogAppend("$temp/.ht_modify.log", [
 						"-- ".$brugernavn." ".date("Y-m-d H:i:s")."\n",
 						"-- SQL injection fra ".$_SERVER["REMOTE_ADDR"]." | " .$qtext.";\n",
 					]);

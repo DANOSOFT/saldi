@@ -35,5 +35,7 @@ ob_start(); //Starter output buffering
 // 20261124 CL/ASR Wording of the history line above; no code change.
 // 20261127 CL/LH The page no longer logs in: it wrote the session before checking the password and had no two-factor step.
 //                It sends the browser to the login page in index/.
+// 20261127 CDX/NTR Write login logs to private application storage, preserving temporary-file locations.
+// 20261127 CDX/NTR Keep login logs in this installation's temp/database folder with a location-only check.
 header('Location: ../index/index.php');
 exit;

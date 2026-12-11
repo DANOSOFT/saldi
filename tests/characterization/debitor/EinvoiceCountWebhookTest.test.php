@@ -23,6 +23,7 @@ use PHPUnit\Framework\TestCase;
 // 20261130 CL/MMR SST-984 (CodeRabbit on PR #1055): a master connection that cannot be opened makes db_modify() throw, and the counter catches it, logs and reports it, and the webhook goes on.
 //                 Teardown cleans up after a setUp() that stopped half-way.
 //                 The quoted-name case must run without a warning or a failure flag.
+// 20261210 CDX/NTR Load the database logger from an isolated installation and run the webhook from a separate working directory.
 
 #[RunTestsInSeparateProcesses]
 final class EinvoiceCountWebhookTest extends TestCase
@@ -72,17 +73,22 @@ final class EinvoiceCountWebhookTest extends TestCase
         $_SERVER['REQUEST_URI'] = '/debitor/easyUBL.php';
         $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 
-        // db_modify() writes its log under temp/<db> relative to the page; for /debitor/easyUBL.php that is ./temp.
+        // Load the real logger from a fixture installation so its logs stay inside the test directory.
         // The shared log helpers use this process' own group, as in SharedFileTest (doc/runtime-permissions.md).
         putenv('SALDI_SHARED_FILE_GROUP=' . posix_getgrgid(posix_getegid())['name']);
         $this->work = sys_get_temp_dir() . '/' . $this->tenant;
         mkdir($this->work . '/temp/tenant_1', 0700, true);
-        chdir($this->work);
+        mkdir($this->work . '/includes');
+        mkdir($this->work . '/request');
+        foreach (['db_query.php', 'applicationLog.php', 'sharedFile.php', 'errorReport.php'] as $file) {
+            self::assertTrue(copy(__DIR__ . '/../../../includes/' . $file, $this->work . '/includes/' . $file));
+        }
+        chdir($this->work . '/request');
         // PHP's own error log goes to a file here, so the counter's error_log() line can be checked.
         ini_set('error_log', $this->work . '/php-error.log');
         // The real alert() prints a script element; the same output here shows when the alert path is taken.
         eval('function alert($msg) { echo "<script>alert(\'$msg\');</script>"; }');
-        require_once __DIR__ . '/../../../includes/db_query.php';
+        require_once $this->work . '/includes/db_query.php';
         eval(self::committedCode('function'));
     }
 
