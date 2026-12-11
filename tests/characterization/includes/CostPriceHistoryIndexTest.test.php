@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
  *
  * History:
  * 20261211 CL/MMR Created (SST-1088, review on PR #1275).
+ * 20261211 CL/MMR Codex round 14: pg_query() without @, so a failing query shows its warning as well as the exception.
  */
 #[RunTestsInSeparateProcesses]
 final class CostPriceHistoryIndexTest extends TestCase
@@ -44,7 +45,7 @@ final class CostPriceHistoryIndexTest extends TestCase
 		$GLOBALS['__cphi_conn'] = $conn;
 		eval('
 			function db_select($q, $where = "", $global = false) {
-				$r = @pg_query($GLOBALS["__cphi_conn"], $q);
+				$r = pg_query($GLOBALS["__cphi_conn"], $q);
 				if ($r === false) {
 					throw new \RuntimeException(pg_last_error($GLOBALS["__cphi_conn"]) . " in: " . $q);
 				}
@@ -64,7 +65,7 @@ final class CostPriceHistoryIndexTest extends TestCase
 
 	private static function exec(string $sql): void
 	{
-		if (@pg_query(self::$conn, $sql) === false) {
+		if (pg_query(self::$conn, $sql) === false) {
 			throw new \RuntimeException(pg_last_error(self::$conn) . ' in: ' . $sql);
 		}
 	}
