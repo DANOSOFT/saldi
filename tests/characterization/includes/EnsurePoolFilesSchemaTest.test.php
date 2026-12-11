@@ -28,6 +28,8 @@
 // 20261118 CL/MMR SD-815 Codex round 44: in autocommit and in a caller's transaction, a temporary pool_files shadowing an indexed one changes nothing and writes no flag (the next run without it fills the permanent row), and a partly migrated table with an inheriting one keeps both tables' columns as they were.
 // 20261118 CL/MMR SD-815 Codex round 45: a partly migrated UNLOGGED pool_files with duplicates in current_schema() is repaired and backfilled like a logged one and stays unlogged (autocommit and a caller's transaction).
 // 20261118 CL/MMR SD-815 Codex round 46: a temporary settings (empty, or holding the flag) neither receives nor hides the backfill flag: the permanent row is filled and the flag is written to current_schema()'s settings, the temporary one untouched (autocommit and a caller's transaction).
+// 20261207 CL/MMR SST-1097 The new-regnskab test sets $db_type = 'postgresql', which opretfunc.php now reads before it makes the unique filename key (PostgreSQL only).
+// 20261210 CL/MMR SST-1097 Codex round 5: an index named idx_pool_files_norm_amount on amount does not count (a real one is made as idx_pool_files_norm_amount_2, the other kept), and a norm_amount index under another name counts.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -246,6 +248,7 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertNotFalse($end);
         $end = strpos($source, "\n", $end);
         $id_column = 'id SERIAL NOT NULL';
+        $db_type = 'postgresql'; // opret_build_tenant()'s global; the unique filename key is made on PostgreSQL only (SST-1097)
         eval(substr($source, $start, $end - $start));
 
         self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('postgresql'), 'a new regnskab has the schema; only the (empty) backfill is recorded once');
@@ -954,6 +957,51 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertSame('1', pg_fetch_result($this->sql("SELECT count(*) FROM pool_files WHERE filename = 'old.pdf'"), 0, 0), 'ON CONFLICT (filename) works');
         self::assertSame('99.000', pg_fetch_result($this->sql("SELECT norm_amount FROM pool_files WHERE filename = 'old.pdf'"), 0, 0));
         self::assertSame(1, $this->backfillFlags());
+    }
+
+    /** pool_files with every later column and the unique filename key, as a regnskab has after an earlier repair. */
+    private function repairedPoolFilesWithoutTheAmountIndex(): void
+    {
+        $this->sql(self::OLD_OPRET_POOL_FILES);
+        $this->sql('ALTER TABLE pool_files ADD COLUMN norm_amount numeric(15,3), ADD COLUMN manually_edited boolean NOT NULL DEFAULT false,
+            ADD COLUMN source_sha256 char(64), ADD COLUMN vendor_name text, ADD COLUMN vendor_cvr varchar(20), ADD COLUMN vendor_iban varchar(40),
+            ADD COLUMN vendor_konto_id integer, ADD COLUMN vendor_score numeric(4,3), ADD COLUMN vendor_match varchar(10)');
+        $this->sql('CREATE UNIQUE INDEX pool_files_filename_uidx ON pool_files (filename)');
+        $this->sql("INSERT INTO pool_files (filename, amount) VALUES ('old.pdf', '99,00')");
+    }
+
+    /** @return list<string> Names of the indexes of pool_files whose first key is norm_amount. */
+    private function normAmountIndexes(): array
+    {
+        return pg_fetch_all_columns($this->sql("SELECT ci.relname FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_class ci ON ci.oid = i.indexrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
+            WHERE t.relname = 'pool_files' AND n.nspname = current_schema() AND a.attname = 'norm_amount' ORDER BY 1"));
+    }
+
+    public function testAnIndexNamedLikeTheAmountIndexOnAnotherColumnDoesNotCount(): void
+    {
+        $this->repairedPoolFilesWithoutTheAmountIndex();
+        $this->sql('CREATE INDEX idx_pool_files_norm_amount ON pool_files (amount)');
+
+        self::assertSame(['norm_amount_index', 'norm_amount_backfill'], ensurePoolFilesSchema('postgresql'));
+
+        self::assertSame(['idx_pool_files_norm_amount_2'], $this->normAmountIndexes(), 'a real norm_amount index under a free name');
+        self::assertSame(1, pg_num_rows($this->sql("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pool_files_norm_amount' AND indexdef LIKE '%USING btree (amount)'")),
+            'the index of that name on amount is kept as it was');
+        self::assertSame('99.000', pg_fetch_result($this->sql("SELECT norm_amount FROM pool_files WHERE filename = 'old.pdf'"), 0, 0));
+        $GLOBALS['ensurePoolFilesWrites'] = [];
+        self::assertSame([], ensurePoolFilesSchema('postgresql'), 'the next run finds the index by its key');
+        self::assertSame([], $GLOBALS['ensurePoolFilesWrites']);
+    }
+
+    public function testANormAmountIndexUnderAnotherNameCounts(): void
+    {
+        $this->repairedPoolFilesWithoutTheAmountIndex();
+        $this->sql('CREATE INDEX pool_amount_lookup ON pool_files (norm_amount, id)');
+
+        self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('postgresql'));
+
+        self::assertSame(['pool_amount_lookup'], $this->normAmountIndexes(), 'no second norm_amount index');
     }
 
     public function testDuplicatesReferencedByACascadingForeignKeyAreNotDeleted(): void

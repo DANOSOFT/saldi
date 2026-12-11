@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,6 +48,8 @@
 // 20261117 CL/ASR kassekladde gets ompost_id, the posted line a line written by Tilbagefør reverses, as includes/betweenUpdates.php adds it on existing accounts.
 // 20261118 CL/MMR SD-815 A new regnskab's pool_files gets the current schema (as poolUploadEnsureSchema()): norm_amount, manually_edited, source_sha256, the vendor_* columns, a unique filename and the norm_amount index.
 //                 Without them every write into the Bilagspulje (poolUploadRegisterFile(): norm_amount, ON CONFLICT (filename)) failed in a regnskab created at 5.1, where opdat_5.0.php never runs (Codex SD-815 round 6).
+// 20261211 CL/MMR SD-815 As in SST-1097 (PR #1290): a new regnskab gets the unique filename key on PostgreSQL only, as a utf8mb4 varchar(255) key on MySQL/MariaDB can exceed ROW_FORMAT=COMPACT's 767 bytes and stop the new regnskab.
+//                 There the first login adds the key through ensurePoolFilesSchema() (includes/betweenUpdates.php), which tries it on an empty copy first and logs instead of failing.
 
 /**
  * Create a new regnskab: a master `regnskab` row plus a full dedicated tenant
@@ -634,7 +636,11 @@ if ($db_type=="mysql" or $db_type=="mysqli") {
 	$qtxt.= "content_sha256 char(64), source_sha256 char(64), vendor_name text, vendor_cvr varchar(20), vendor_iban varchar(40), ";
 	$qtxt.= "vendor_konto_id integer, vendor_score numeric(4,3), vendor_match varchar(10), PRIMARY KEY (id))";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	db_modify("CREATE UNIQUE INDEX pool_files_filename_uidx ON pool_files (filename)", __FILE__ . " linje " . __LINE__);
+	// SST-1097: PostgreSQL only, where ON CONFLICT (filename) needs it. On MySQL/MariaDB a full utf8mb4 varchar(255) key
+	// can exceed the 767-byte limit of ROW_FORMAT=COMPACT and stop the new regnskab; ON DUPLICATE KEY works without it.
+	if ($db_type != "mysql" && $db_type != "mysqli") {
+		db_modify("CREATE UNIQUE INDEX pool_files_filename_uidx ON pool_files (filename)", __FILE__ . " linje " . __LINE__);
+	}
 	db_modify("CREATE INDEX idx_pool_files_norm_amount ON pool_files (norm_amount)", __FILE__ . " linje " . __LINE__);
 
 	db_modify("CREATE TABLE kontakt_emails ($id_column, konto_id integer NOT NULL, email varchar(255) NOT NULL, email_type varchar(50) DEFAULT '', PRIMARY KEY (id))", __FILE__ . " linje " . __LINE__);
