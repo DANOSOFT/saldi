@@ -31,6 +31,7 @@
 // 2015.03.05 Betalinger indsættes nu i POS_betalinger hvis betingelser er opfyldt - søg pos_betalinger
 // 20260706 CX/PHR Rollback transaction before alert/redirect when bogfor() returns an error
 // 20261028 CDX/MJ SST-876 Drain deferred webshop updates only after the caller commits successfully.
+// 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
 // 20261112 CL/MMR SD-815 A regnskab that sends e-invoices through Semantic opens the e-invoice page directly after posting with Digitalt; the first send asks with provider-neutral wording instead of the NemHandel question.
 //                 Every other regnskab keeps today's question and behaviour.
 
@@ -38,16 +39,18 @@
 $s_id=session_id();
 
 $id=NULL;
-if (isset($_GET['id'])) $id=($_GET['id']);
+if (isset($_GET['id'])) $id = (int)$_GET['id'];
 
 if ($id && $id>0) {
 	$modulnr=5;
-	include("../includes/connect.php");
-	include("../includes/online.php");
-	include("../includes/std_func.php");
-	include("../includes/ordrefunc.php");
-	include("pbsfakt.php");
-	include_once(__DIR__ . "/../includes/einvoice/einvoiceStatusView.php");
+	include(__DIR__ . '/../includes/connect.php');
+	$permission_key = 'debitor.ordre';
+	$permission_level = 'write';
+	include(__DIR__ . '/../includes/online.php');
+	include(__DIR__ . '/../includes/std_func.php');
+	include(__DIR__ . '/../includes/ordrefunc.php');
+	include(__DIR__ . '/pbsfakt.php');
+	include_once(__DIR__ . '/../includes/einvoice/einvoiceStatusView.php');
 
 	$genfakt=if_isset($_GET['genfakt']);
 	$pbs=if_isset($_GET['pbs']);
