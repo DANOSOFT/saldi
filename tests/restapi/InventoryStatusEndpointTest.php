@@ -11,6 +11,7 @@
 // 20261105 CL/LH Created: create, adjust_quantity, set_quantity and PUT go through lagerreguler().
 //                Also covers batch remainders, concurrent requests, rows set before the fix, identity changes and variants.
 //                Also covers batches without a warehouse or variant, a second row for one warehouse, and a fourth decimal.
+// 20261210 LH A write that fails inside the booking is answered 400 and keeps the stock (follow-up Saul raised on the db_modify_fejl check).
 
 require_once __DIR__ . '/support/RestApiTestCase.php';
 
@@ -367,5 +368,31 @@ final class InventoryStatusEndpointTest extends RestApiTestCase
         $set = self::api('PATCH', self::STATUS . "?id=$id", ['action' => 'set_quantity', 'quantity' => 4.0005]);
         $this->assertEquals(4.001, $this->assertSuccessEnvelope($set, 'set_quantity')['quantity']);
         $this->assertSame(['lagerstatus' => [1 => 4.001], 'total' => 4.001, 'batches' => [1 => 4.001]], $this->stock($product));
+    }
+
+    public function test_a_write_that_fails_inside_the_booking_is_answered_as_failed_and_keeps_the_stock(): void
+    {
+        $product = $this->createProduct();
+        $id = $this->createRow($product, 1, 3);
+
+        // A trigger refuses the bought batch lagerreguler() inserts. The request ended with the database error alert and
+        // status 200, or, in webservice mode without the check, committed the aborted transaction and answered the old 3 as saved.
+        self::rows("CREATE FUNCTION apitest_refuse_batch_kob() RETURNS trigger LANGUAGE plpgsql AS \$\$
+            BEGIN RAISE EXCEPTION 'apitest: batch_kob insert refused'; END \$\$");
+        self::rows("CREATE TRIGGER apitest_refuse_batch_kob BEFORE INSERT ON batch_kob FOR EACH ROW
+            WHEN (NEW.vare_id = $product) EXECUTE FUNCTION apitest_refuse_batch_kob()");
+        try {
+            $set = self::api('PATCH', self::STATUS . "?id=$id", ['action' => 'set_quantity', 'quantity' => 7]);
+            $put = self::api('PUT', self::STATUS . "?id=$id", ['quantity' => 7]);
+        } finally {
+            self::rows('DROP TRIGGER apitest_refuse_batch_kob ON batch_kob');
+            self::rows('DROP FUNCTION apitest_refuse_batch_kob()');
+        }
+
+        foreach (['set_quantity' => $set, 'PUT' => $put] as $what => $res) {
+            $this->assertSame(400, $res['status'], "$what: " . $res['body']);
+            $this->assertFalse($res['json']['success'] ?? null, $what);
+        }
+        $this->assertSame(['lagerstatus' => [1 => 3.0], 'total' => 3.0, 'batches' => [1 => 3.0]], $this->stock($product), 'nothing of the failed change is kept');
     }
 }

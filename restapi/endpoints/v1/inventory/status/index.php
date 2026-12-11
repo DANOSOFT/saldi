@@ -3,6 +3,10 @@
 require_once '../../../../models/lager/LagerStatusModel.php';
 require_once '../../../../core/BaseEndpoint.php';
 
+// 20261210 LH A failed write returns to LagerStatusModel::store(), which rolls back and answers false (a 400), instead of
+//             ending the request with the database error alert and status 200 (includes/db_query.php db_modify()).
+$webservice = true;
+
 class InventoryStatusEndpoint extends BaseEndpoint
 {
     public function __construct()
