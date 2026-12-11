@@ -40,6 +40,7 @@
 // 20261211 CL/MMR SST-1076 Review: an auditor (revisor) session uploads on all three pages without a PHP diagnostic.
 // 20261211 CL/MMR SST-1076 Merged with SST-1134: a type not on the list stores nothing; two uploads at once keep their own files.
 //                 Uploads with real files run through php -S (the runner), so the files are really stored.
+//                 Review: the two uploads use two sessions (one session serialises them) and a test-only trigger proves the overlap.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
@@ -564,36 +565,66 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 	{
 		self::asSagerUser();
 		$id = self::idFor($page);
+		// Two users saving in the same second. Each post has its own session: one session would make PHP's session lock
+		// run them one after the other. A test-only trigger holds each insert for a moment and records when it started
+		// and ended, so the test can prove that the two inserts overlapped.
+		$session = CharacterizationEnv::sessionId();
+		$secondSession = substr($session, 0, -6) . bin2hex(random_bytes(3));
+		$master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+		CharacterizationEnv::rows($master,
+			'INSERT INTO online (session_id,brugernavn,db,dbuser,rettigheder,regnskabsaar,logtime,revisor,language_id)
+			 SELECT $1,brugernavn,db,dbuser,rettigheder,regnskabsaar,logtime,revisor,language_id FROM online WHERE session_id = $2 AND db = $3',
+			[$secondSession, $session, CharacterizationEnv::testDb()]);
+		self::rows('CREATE TABLE sst1076_overlap (beskrivelse text PRIMARY KEY, started timestamptz, ended timestamptz)');
+		self::rows("CREATE FUNCTION sst1076_overlap_trg() RETURNS trigger LANGUAGE plpgsql AS \$\$
+			BEGIN
+				INSERT INTO sst1076_overlap VALUES (NEW.beskrivelse, clock_timestamp(), NULL);
+				PERFORM pg_sleep(1.5);
+				UPDATE sst1076_overlap SET ended = clock_timestamp() WHERE beskrivelse = NEW.beskrivelse;
+				RETURN NEW;
+			END \$\$");
+		self::rows("CREATE TRIGGER sst1076_overlap BEFORE INSERT ON $table FOR EACH ROW WHEN (NEW.beskrivelse LIKE 'Samtidig %') EXECUTE FUNCTION sst1076_overlap_trg()");
+		// The folder exists already: creating it the first time is master's check-then-create (not part of this test).
+		$folder = CharacterizationEnv::repoRoot() . '/' . self::uploadParent($page, $root) . "/$id";
+		$this->assertTrue(mkdir($folder, 0777, true), "cannot create $folder");
 		$tmp = [];
 		$runs = [];
+		$pipes = [];
 		try {
-			// Two posts started together, as two users saving in the same second: each must store its own file.
-			foreach (['Samtidig A', 'Samtidig B'] as $n => $beskrivelse) {
-				$tmp[$n] = tempnam(sys_get_temp_dir(), 'sst1076');
-				$this->assertNotFalse($tmp[$n]);
-				file_put_contents($tmp[$n], "%PDF-1.4 $beskrivelse\n");
-				$runs[$n] = proc_open([PHP_BINARY, __DIR__ . '/../support/run_sager_bilag_page.php', $page, http_build_query([$idField => $id]),
+			foreach (['Samtidig A' => $session, 'Samtidig B' => $secondSession] as $beskrivelse => $sid) {
+				$tmp[$beskrivelse] = tempnam(sys_get_temp_dir(), 'sst1076');
+				$this->assertNotFalse($tmp[$beskrivelse]);
+				file_put_contents($tmp[$beskrivelse], "%PDF-1.4 $beskrivelse\n");
+				$runs[$beskrivelse] = proc_open([PHP_BINARY, __DIR__ . '/../support/run_sager_bilag_page.php', $page, http_build_query([$idField => $id]),
 					http_build_query(['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'beskrivelse' => $beskrivelse, 'fase' => '0']),
-					CharacterizationEnv::sessionId(), json_encode([['name' => 'kvittering.pdf', 'tmp_name' => $tmp[$n]]])],
-					[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', self::$childLog, 'a']], $pipes[$n]);
-				$this->assertIsResource($runs[$n]);
-				fclose($pipes[$n][0]);
+					$sid, json_encode([['name' => 'kvittering.pdf', 'tmp_name' => $tmp[$beskrivelse]]])],
+					[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', self::$childLog, 'a']], $pipes[$beskrivelse]);
+				$this->assertIsResource($runs[$beskrivelse]);
+				fclose($pipes[$beskrivelse][0]);
 			}
-			foreach ($runs as $n => $run) {
-				$out = json_decode(trim((string)stream_get_contents($pipes[$n][1])), true);
-				fclose($pipes[$n][1]);
+			foreach ($runs as $beskrivelse => $run) {
+				$out = json_decode(trim((string)stream_get_contents($pipes[$beskrivelse][1])), true);
+				fclose($pipes[$beskrivelse][1]);
 				$this->assertSame(0, proc_close($run), 'the upload run ends cleanly');
 				$this->assertIsArray($out);
 				$this->assertSame([], self::unexpectedPageDiagnostics(if_array($out, 'warnings')), 'no PHP diagnostic');
 			}
+			$times = self::one('SELECT count(*) AS n, max(started) < min(ended) AS overlap FROM sst1076_overlap');
+			$this->assertSame(['2', 't'], [(string)ifset($times, 'n'), (string)ifset($times, 'overlap')], 'the two inserts ran at the same time');
 		} finally {
 			foreach ($tmp as $path) {
 				self::removeFile($path);
 			}
+			self::removeFile(sys_get_temp_dir() . "/sess_$secondSession");
+			CharacterizationEnv::rows($master, 'DELETE FROM online WHERE session_id = $1 AND db = $2', [$secondSession, CharacterizationEnv::testDb()]);
+			pg_close($master);
+			self::rows("DROP TRIGGER IF EXISTS sst1076_overlap ON $table");
+			self::rows('DROP FUNCTION IF EXISTS sst1076_overlap_trg()');
+			self::rows('DROP TABLE IF EXISTS sst1076_overlap');
 		}
 		$rows = self::rows("SELECT id, beskrivelse FROM $table WHERE beskrivelse IN ('Samtidig A', 'Samtidig B') ORDER BY beskrivelse");
 		$this->assertCount(2, $rows, 'one row per upload');
-		$folder = CharacterizationEnv::repoRoot() . '/' . self::uploadParent($page, $root) . "/$id";
+		$this->assertNotSame(ifset($rows, [0, 'id']), ifset($rows, [1, 'id']));
 		foreach ($rows as $row) {
 			$file = "$folder/" . ifset($row, 'id') . '.pdf';
 			$this->assertFileExists($file, 'each row has its own file, named after its own id');

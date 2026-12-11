@@ -42,6 +42,7 @@
 //                 A stand-in that cannot be written or made executable ends the run (exit 2).
 // 20261211 CL/MMR SST-1076 Uploads with real files go through php -S (move_uploaded_file() works only there, SST-1134
 //                 deletes a row whose file was not stored); diagnostics in sagerIncludes/bilagUpload.php are recorded too.
+//                 The readiness probe's empty connection is not reported as server stderr.
 
 $chartestServer = (PHP_SAPI === 'cli-server');
 $chartestErr = $chartestServer ? fopen('php://stderr', 'w') : STDERR; // STDERR/STDOUT exist only in the CLI
@@ -142,8 +143,8 @@ function chartestPostUpload(string $page, string $query, string $fields, string 
 	proc_close($server);
 	rewind($errFile);
 	foreach (explode("\n", (string) stream_get_contents($errFile)) as $line) {
-		// the server's own lines: start-up and one access line per connection
-		if ($line === '' || preg_match('/^\[[^\]]+\] (PHP [\d.]+ Development Server|127\.0\.0\.1:\d+ (Accepted|Closing|\[\d+\]:))/', $line)) continue;
+		// the server's own lines: start-up, one access line per connection, and the readiness probe's empty connection
+		if ($line === '' || preg_match('/^\[[^\]]+\] (PHP [\d.]+ Development Server|127\.0\.0\.1:\d+ (Accepted|Closing|Closed without sending a request|\[\d+\]:))/', $line)) continue;
 		fwrite(STDERR, preg_replace('/^\[[^\]]+\] /', '', $line) . "\n");
 	}
 	fclose($errFile);
