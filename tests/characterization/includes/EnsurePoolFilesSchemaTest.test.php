@@ -30,6 +30,7 @@
 // 20261118 CL/MMR SD-815 Codex round 46: a temporary settings (empty, or holding the flag) neither receives nor hides the backfill flag: the permanent row is filled and the flag is written to current_schema()'s settings, the temporary one untouched (autocommit and a caller's transaction).
 // 20261207 CL/MMR SST-1097 The new-regnskab test sets $db_type = 'postgresql', which opretfunc.php now reads before it makes the unique filename key (PostgreSQL only).
 // 20261210 CL/MMR SST-1097 Codex round 5: an index named idx_pool_files_norm_amount on amount does not count (a real one is made as idx_pool_files_norm_amount_2, the other kept), and a norm_amount index under another name counts.
+// 20261211 CL/MMR SD-815 Codex round 53: on a table without duplicate filenames the repair issues no DELETE, so a statement-level DELETE trigger does not run; the key, the row and the flag are as before.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -1078,6 +1079,22 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertContains('unique_filename', ensurePoolFilesSchema('postgresql'));
         self::assertSame('99,00', pg_fetch_result($this->sql("SELECT amount FROM pool_files WHERE filename = 'a.pdf'"), 0, 0));
         self::assertSame(['10', '11'], pg_fetch_all_columns($this->sql('SELECT id FROM pool_linked_document ORDER BY id')), 'nothing else touched');
+    }
+
+    public function testAStatementDeleteTriggerDoesNotFireWithoutDuplicates(): void
+    {
+        $this->sql(self::OLD_OPRET_POOL_FILES);
+        $this->sql("INSERT INTO pool_files (filename, amount) VALUES ('unique.pdf', '99,00')");
+        $this->sql('CREATE TABLE pool_delete_audit (id SERIAL PRIMARY KEY, noted timestamp DEFAULT now())');
+        $this->sql("CREATE FUNCTION pool_delete_audit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO pool_delete_audit DEFAULT VALUES; RETURN NULL; END'");
+        $this->sql('CREATE TRIGGER pool_delete_audit AFTER DELETE ON pool_files FOR EACH STATEMENT EXECUTE FUNCTION pool_delete_audit()');
+
+        self::assertContains('unique_filename', ensurePoolFilesSchema('postgresql'));
+        self::assertSame([], ensurePoolFilesSchema('postgresql'), 'the second login changes nothing');
+
+        self::assertSame('0', pg_fetch_result($this->sql('SELECT count(*) FROM pool_delete_audit'), 0, 0), 'no DELETE was issued, so the statement trigger never ran');
+        self::assertSame(['unique.pdf|99,00|99.000'], pg_fetch_all_columns($this->sql("SELECT filename || '|' || amount || '|' || norm_amount FROM pool_files")));
+        self::assertSame(1, $this->backfillFlags());
     }
 
     private function anInheritingTableWithADeleteTrigger(bool $autocommit): void

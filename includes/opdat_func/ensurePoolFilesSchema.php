@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opdat_func/ensurePoolFilesSchema.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/opdat_func/ensurePoolFilesSchema.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -77,6 +77,8 @@
 // 20261118 CL/MMR SD-815 Codex round 48: without SHOW VIEW, SHOW CREATE TABLE on the settings view is refused (1142); a temporary table never is (its own session needs no privilege), so a refusal on what information_schema lists as a VIEW of this database counts as that view and the flag goes through it.
 // 20261210 CL/MMR SST-1097 Codex round 5: the norm_amount index is recognised by its key (a valid, whole btree index of pool_files led by norm_amount), not by its name.
 //                 When none exists it is created under a free name (ensurePoolFilesNormAmountIndexName()), so an index named idx_pool_files_norm_amount on another column is kept and no longer stands in for it.
+// 20261211 CL/MMR SD-815 Codex round 53 (CodeRabbit on PR #1290): the duplicate collapse's DELETE runs only when there are duplicate filenames (ensurePoolFilesGuardInboundReferences() returns whether there are).
+//                 PostgreSQL fires a statement-level DELETE trigger even for a DELETE that removes no row, so an audit trigger recorded a deletion at login that never happened.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -444,15 +446,17 @@ if (!function_exists('ensurePoolFilesGuardInboundReferences')) {
 	 * PostgreSQL: pg_constraint (all schemas). MySQL/MariaDB: InnoDB's own foreign-key list, which also shows tables in
 	 * other databases (information_schema.referential_constraints only shows what this user may see); it needs the
 	 * PROCESS privilege, and when it cannot be read the collapse waits.
+	 * The caller runs the collapse's DELETE only when this returns true: without duplicates no DELETE is issued, so a
+	 * statement-level DELETE trigger (PostgreSQL fires it even when no row qualifies) does not run for nothing.
 	 *
 	 * @param string $db_type
-	 * @return void
+	 * @return bool True when there are duplicates to delete and nothing stops it; false when there are none.
 	 * @throws EnsurePoolFilesSchemaUnknown When duplicates exist and references exist or cannot be ruled out; logged.
 	 */
-	function ensurePoolFilesGuardInboundReferences(string $db_type): void {
+	function ensurePoolFilesGuardInboundReferences(string $db_type): bool {
 		// The same rows the collapse deletes: equal, non-NULL filenames (two NULLs are never equal there, nor in the index).
 		if (!db_fetch_array(ensurePoolFilesSelect("SELECT filename FROM pool_files WHERE filename IS NOT NULL GROUP BY filename HAVING COUNT(*) > 1 LIMIT 1", __LINE__))) {
-			return; // nothing to delete, nothing can cascade
+			return false; // nothing to delete, nothing can cascade
 		}
 		// A DELETE trigger (or rule) on pool_files would run for every deleted duplicate and could change other tables.
 		ensurePoolFilesGuardDeleteTriggers($db_type);
@@ -503,7 +507,7 @@ if (!function_exists('ensurePoolFilesGuardInboundReferences')) {
 			}
 		}
 		if (!$names) {
-			return;
+			return true;
 		}
 		error_log('ensurePoolFilesSchema: nothing deleted, pool_files has duplicate filenames and other tables refer to it (' . implode(', ', $names)
 			. '); merge the duplicates by hand, then the next login adds the unique filename index');
@@ -575,11 +579,14 @@ if (!function_exists('ensurePoolFilesUniqueRepairPostgres')) {
 			// No new reference or write while this decides and deletes; held until the transaction ends.
 			db_modify("LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE", __FILE__ . " linje " . __LINE__);
 			ensurePoolFilesGuardPostgresRelation();
-			ensurePoolFilesGuardInboundReferences($db_type);
+			$duplicates = ensurePoolFilesGuardInboundReferences($db_type);
 			foreach ($deferrable as $constraint) {
 				db_modify('ALTER TABLE pool_files DROP CONSTRAINT "' . str_replace('"', '""', $constraint) . '"', __FILE__ . " linje " . __LINE__);
 			}
-			db_modify("DELETE FROM pool_files a USING pool_files b WHERE a.filename = b.filename AND a.id < b.id", __FILE__ . " linje " . __LINE__);
+			// Only when there are duplicates: a statement-level DELETE trigger fires even for a DELETE that removes no row.
+			if ($duplicates) {
+				db_modify("DELETE FROM pool_files a USING pool_files b WHERE a.filename = b.filename AND a.id < b.id", __FILE__ . " linje " . __LINE__);
+			}
 			// An immediate one may already exist next to a dropped deferrable one; then nothing more is needed. The usual
 			// name may belong to an index that does not count (a partial one); then use another.
 			if (!ensurePoolFilesSchemaState($db_type)['fullFilename']) {
@@ -870,10 +877,10 @@ if (!function_exists('ensurePoolFilesUniqueRepairMysql')) {
 				error_log('ensurePoolFilesSchema: nothing deleted, pool_files changed between the trial and the table lock');
 				throw new EnsurePoolFilesSchemaUnknown('pool_files definition changed after the trial');
 			}
-			ensurePoolFilesGuardInboundReferences($db_type);
+			$duplicates = ensurePoolFilesGuardInboundReferences($db_type);
 			$before = ensurePoolFilesMysqlIndexState();
 			$name = ensurePoolFilesFreeIndexName($before['taken']);
-			if (!ensurePoolFilesMysqlExec("DELETE a FROM pool_files a JOIN pool_files b ON a.filename = b.filename AND a.id < b.id")) {
+			if ($duplicates && !ensurePoolFilesMysqlExec("DELETE a FROM pool_files a JOIN pool_files b ON a.filename = b.filename AND a.id < b.id")) {
 				throw new EnsurePoolFilesSchemaUnknown('pool_files duplicate collapse failed');
 			}
 			if (!$before['full'] && !ensurePoolFilesMysqlExec("CREATE UNIQUE INDEX $name ON pool_files (filename)")) {
