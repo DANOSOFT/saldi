@@ -28,6 +28,7 @@
 // 20261118 CL/MMR SD-815 Codex round 48: an account with SELECT, INSERT, UPDATE but no SHOW VIEW fills pool_files and writes the flag through the settings view (control with SHOW VIEW); for such an account a temporary settings holding the flag still stops the run and stays untouched (both mysqli modes).
 // 20261118 CL/MMR SD-815 tearDown() calls no mysqli function where the extension is missing (the CI container), and every test is on the tools/ci/check-skips.php allowlist.
 // 20261211 CL/MMR SD-815 Codex round 55: a save between the backfill's last check and its flag waits for the lock (hook ensurePoolFilesBeforeFlag in the db_modify double).
+// 20261211 CL/MMR SD-815 Codex round 56: at READ COMMITTED a row inserted into an empty pool_files between the last check and the flag waits for the lock too, and the session keeps its isolation level.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -251,6 +252,38 @@ final class EnsurePoolFilesSchemaMysqlTest extends TestCase
         self::assertSame('1', $this->one("SELECT count(*) FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'"));
         self::assertSame('', $this->one("SELECT amount FROM pool_files WHERE filename = 'old.pdf'"));
         self::assertNull($this->one("SELECT norm_amount FROM pool_files WHERE filename = 'old.pdf'"));
+    }
+
+    public function testNoRowIsInsertedBeforeTheFlagAtReadCommitted(): void
+    {
+        self::assertContains('norm_amount_backfill', ensurePoolFilesSchema('mysqli')); // an empty pool_files
+        $this->sql("DELETE FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'");
+        $this->sql('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        $this->other = $this->connect();
+        mysqli_select_db($this->other, $this->database);
+        $other = $this->other;
+        $blocked = null;
+        $GLOBALS['ensurePoolFilesBeforeFlag'] = static function () use ($other, &$blocked): void {
+            mysqli_query($other, 'SET SESSION innodb_lock_wait_timeout = 1');
+            try {
+                mysqli_query($other, "INSERT INTO pool_files (filename, amount) VALUES ('late.pdf', '125,00')");
+                $blocked = false;
+            } catch (\mysqli_sql_exception $e) {
+                $blocked = str_contains($e->getMessage(), 'Lock wait timeout');
+            }
+        };
+
+        self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('mysqli'));
+
+        self::assertTrue($blocked, 'the insert waited for the lock instead of slipping in before the flag');
+        self::assertSame('1', $this->one("SELECT count(*) FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'"));
+        self::assertSame('0', $this->one("SELECT count(*) FROM pool_files WHERE filename = 'late.pdf'"));
+        try {
+            $level = $this->one('SELECT @@SESSION.transaction_isolation');
+        } catch (\mysqli_sql_exception $e) {
+            $level = $this->one('SELECT @@SESSION.tx_isolation'); // MariaDB before 11.1
+        }
+        self::assertSame('READ-COMMITTED', $level, 'the session keeps its own isolation level');
     }
 
     public function testTheSchemaIsFixedAndATimedOutReadEndsTheRunQuietly(): void

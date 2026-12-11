@@ -33,6 +33,7 @@
 // 20261211 CL/MMR SD-815 Codex round 53: on a table without duplicate filenames the repair issues no DELETE, so a statement-level DELETE trigger does not run; the key, the row and the flag are as before.
 // 20261211 CL/MMR SD-815 Codex round 54: a deferrable filename constraint replaced just before the repair's table lock by an unrelated CHECK of the same name is kept, and one added in that moment is dropped so the repair finishes (hook ensurePoolFilesBeforeLock).
 // 20261211 CL/MMR SD-815 Codex round 55: an amount saved just before the backfill's flag lock is found and left to the next run, and a save between the last check and the flag waits for the lock (hook ensurePoolFilesBeforeFlag).
+// 20261211 CL/MMR SD-815 Codex round 56: inside a caller's REPEATABLE READ transaction whose snapshot predates a save, no flag is written; a later login fills the row and writes it.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -523,6 +524,25 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertSame(0, $this->backfillFlags());
         self::assertSame(['amount' => '125,00', 'norm_amount' => null], $this->oldRow());
         self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('postgresql'), 'the next login fills it');
+        self::assertSame(['amount' => '125,00', 'norm_amount' => '125.000'], $this->oldRow());
+        self::assertSame(1, $this->backfillFlags());
+        self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);
+    }
+
+    public function testACallersRepeatableReadSnapshotLeavesTheFlagToALaterRun(): void
+    {
+        $this->committedPoolWithPendingRow();
+        $this->sql("UPDATE pool_files SET amount = '' WHERE filename = 'old.pdf'");
+        $this->sql('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        $this->sql('SELECT count(*) FROM pool_files'); // the caller's snapshot, taken before the save below
+        pg_query($this->other, "UPDATE pool_files SET amount = '125,00' WHERE filename = 'old.pdf'");
+
+        self::assertSame([], ensurePoolFilesSchema('postgresql'), 'inside that snapshot the save cannot be seen: no flag');
+
+        $this->sql('COMMIT');
+        self::assertSame(0, $this->backfillFlags());
+        self::assertSame(['amount' => '125,00', 'norm_amount' => null], $this->oldRow());
+        self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('postgresql'), 'a later login in a fresh transaction finishes');
         self::assertSame(['amount' => '125,00', 'norm_amount' => '125.000'], $this->oldRow());
         self::assertSame(1, $this->backfillFlags());
         self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);

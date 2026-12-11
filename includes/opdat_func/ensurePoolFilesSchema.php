@@ -83,6 +83,8 @@
 //                 A constraint another session replaced in between by an unrelated one of the same name (a CHECK, say) is no longer dropped, and one added in between is dropped too, so the repair still finishes.
 // 20261211 CL/MMR SD-815 Codex round 55 (CodeRabbit on PR #1290): the backfill's last check and its flag run in one transaction under a lock that keeps writes to pool_files out (ensurePoolFilesBackfillFinish()).
 //                 An amount saved between the last check and the flag left its row without norm_amount for good; now it is found under the lock and the next login fills it.
+// 20261211 CL/MMR SD-815 Codex round 56: PostgreSQL's own finishing transaction is READ COMMITTED, and inside a caller's transaction at another level the flag waits for a later login (its snapshot may predate a save).
+//                 MySQL/MariaDB run the finishing transaction at REPEATABLE READ (for that transaction only), so the locking read also keeps out new rows when the session is READ COMMITTED.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -1076,6 +1078,11 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 	 * holds a shared lock on each row and, at REPEATABLE READ, the gaps between them. The pending rows are then read
 	 * again; when there are any, nothing is written and the next login fills them. Returns whether the flag was written.
 	 * An amount saved after the flag is the writer's to normalize (the pool writers write norm_amount with it).
+	 * The read under the lock must see every committed save: PostgreSQL's own transaction is READ COMMITTED (a new
+	 * snapshot per statement); inside a caller's transaction that is not READ COMMITTED (its snapshot may predate a save)
+	 * nothing is written and a later login finishes. MySQL/MariaDB run that one transaction at REPEATABLE READ (SET
+	 * TRANSACTION without SESSION: the session's own level is unchanged afterwards), where the locking read also locks
+	 * the gaps, so no row can be inserted either, also in an empty pool_files.
 	 *
 	 * @param string $db_type
 	 * @return bool
@@ -1084,12 +1091,18 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 	function ensurePoolFilesBackfillFinish(string $db_type): bool {
 		$mysql = in_array($db_type, array('mysql', 'mysqli'), true);
 		$nested = !$mysql && ensurePoolFilesInTransaction();
+		if ($nested) {
+			$isolation = db_fetch_array(ensurePoolFilesSelect("SELECT current_setting('transaction_isolation') AS level", __LINE__));
+			if (strtolower((string)($isolation['level'] ?? '')) !== 'read committed') {
+				return false; // the caller's snapshot may not show a save committed since: no flag, a later login finishes
+			}
+		}
 		if ($mysql) {
-			if (!ensurePoolFilesMysqlExec('START TRANSACTION')) {
+			if (!ensurePoolFilesMysqlExec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') || !ensurePoolFilesMysqlExec('START TRANSACTION')) {
 				throw new EnsurePoolFilesSchemaUnknown('pool_files backfill: transaction not started');
 			}
 		} else {
-			db_modify($nested ? 'SAVEPOINT pool_files_backfill' : 'BEGIN', __FILE__ . " linje " . __LINE__);
+			db_modify($nested ? 'SAVEPOINT pool_files_backfill' : 'BEGIN ISOLATION LEVEL READ COMMITTED', __FILE__ . " linje " . __LINE__);
 		}
 		$ok = false;
 		try {
