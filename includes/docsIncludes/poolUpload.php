@@ -1,5 +1,5 @@
 <?php
-// --- includes/docsIncludes/poolUpload.php --- ver 5.0.0 --- 2026-10-06 ---
+// --- includes/docsIncludes/poolUpload.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,12 +27,14 @@
 //                 inside the pool, so the REST attachment listing can neither show nor delete it.
 // 20261005 CL/SZ SD-727 A duplicate that matches an archived row brings that row back to the list
 //                 (poolUploadRestoreIfArchived(), poolArchiveRestoreOnArrival(), kilde 'upload').
+// 20261130 CL/LH An upload whose extraction read no date stores its arrival time (with the time of day), not the upload day as a plain date that "Overfør data" took for the document's date (poolArrivalTime(), poolTransfer.php).
 
 require_once __DIR__ . '/../std_func.php';
 require_once __DIR__ . '/FileReservation.php';
 require_once __DIR__ . '/poolContentHash.php';
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
+require_once __DIR__ . '/poolTransfer.php';
 
 /**
  * Prepare the pool table and both hash columns for browser/API entry points.
@@ -204,7 +206,11 @@ function poolUploadRegisterFile($path, $sourceHash = '', $extracted = null) {
 	$amount = (string) poolUploadExtractedValue($data, 'amount', '');
 	$normAmount = normalizePoolAmount($amount);
 	$normSql = $normAmount === null ? 'NULL' : db_escape_string((string)$normAmount);
-	$date = normalizeDateFormat((string) poolUploadExtractedValue($data, 'date', date('Y-m-d', filemtime($path))));
+	// Nothing read: file_date is the arrival time, which keeps its time of day so it is never taken for the
+	// document's date (poolDocumentDate()). It used to be the upload day as a plain date, which Dato then received.
+	// A read value that is not a real day ("N/A", "2026-02-30") is no date either.
+	$date = poolDocumentDate(normalizeDateFormat((string) poolUploadExtractedValue($data, 'date', '')));
+	if ($date === '') $date = poolArrivalTime(filemtime($path));
 	$currency = normalizePoolCurrency(poolUploadExtractedValue($data, 'currency', ''));
 	$values = array($filename, (string) poolUploadExtractedValue($data, 'vendor', pathinfo($filename, PATHINFO_FILENAME)), '', $amount,
 		$date, (string) poolUploadExtractedValue($data, 'invoiceNumber', ''), (string) poolUploadExtractedValue($data, 'description', ''),

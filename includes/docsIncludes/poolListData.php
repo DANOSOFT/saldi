@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/poolListData.php --- ver 5.0.0 --- 2026-10-29 ---
+// --- includes/docsIncludes/poolListData.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,8 @@
 // 20261007 CL/SZ SD-727 An archived document carries the date it will be deleted (deletes), as _docPoolData.php sent it.
 // 20261029 CL/LH filesOnly with unscanned=1 lists only the files "Opdatér alle" still has to scan: never read by the extraction
 //                (no captured snapshot), no amount and not corrected by hand. It used to scan every file in the pool again.
+// 20261130 CL/LH Each row carries transfer (poolTransferValues()): what "Overfør data" and "Indsæt" may hand the kassekladde line.
+//                Beskrivelse comes only from the read description and Dato only from a document date, never the arrival time or the file name.
 
 require_once __DIR__ . '/poolVendorMatcher.php';
 require_once __DIR__ . '/poolDuplicateMarker.php';
@@ -35,6 +37,7 @@ require_once __DIR__ . '/poolMetadata.php';
 require_once __DIR__ . '/poolArchive.php';
 require_once __DIR__ . '/poolListQuery.php';
 require_once __DIR__ . '/poolCapture.php';
+require_once __DIR__ . '/poolTransfer.php';
 
 if (!function_exists('poolListData')) {
 /**
@@ -71,7 +74,8 @@ function poolListData(array $q) {
         $archiveOrder = "";
     }
     // captured is set by the first extraction (SD-722); rows read before that column existed are told apart by their amount
-    $captureSelect = poolCaptureReady() ? ", captured" : "";
+    // capture_values: poolTransferDate() checks whether the extraction read a date (rows from before 20261130)
+    $captureSelect = poolCaptureReady() ? ", captured, capture_values" : "";
     $unscanned = array();
     $qtxt = "SELECT id, filename, subject, account, amount, file_date, invoice_number, description, currency, updated, manually_edited$vendorSelect$archiveSelect$captureSelect
              FROM pool_files $archiveWhere ORDER BY {$archiveOrder}file_date DESC, updated DESC";
@@ -125,7 +129,7 @@ function poolListData(array $q) {
         }
 
         $fil_nr++;
-        if (empty($row['captured']) && trim((string) $amount) === '' && !poolMetadataIsManual($row)) {
+        if (poolRowUnread($row)) {
             $unscanned[] = $file;
         }
 
@@ -143,6 +147,8 @@ function poolListData(array $q) {
             'href' => $hreftxt,
             'invoiceNumber' => $invoiceNumber,
             'description' => $description,
+            // What "Overfør data" and "Indsæt" may hand the kassekladde line: only values read on the document
+            'transfer' => poolTransferValues($row),
             'currency' => $currency,
             'vendor' => $vendor,
             'fil_nr' => $fil_nr,
