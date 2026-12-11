@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/notifications.php --- ver 5.1.1 --- 2026.12.10 ---
+// ---- includes/notifications.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,7 +46,7 @@
 // 20261210 CL/MMR The bank notice reads the Enable Banking connections (access expired or revoked) instead of the removed Aiia login, as in #1140 on master. The live port of #1140 (20 Nov) left this file out, and the release of 9 Dec (#1301) brought the Aiia check to live, so every user of a company with the bank feed on saw "forbindelsen er udløbet". It links to the bank feed.
 //                 Unlike #1140, removing the item also removes the user's read mark on it (notif_bank_clear()), so no orphan notification_read row is left.
 //                 notif_mark_read() no longer marks an item that is gone (a click in a tab opened before the item was removed); it marks, and notif_bank_clear() clears, under the notifications lock (notif_lock()).
-//                 The two bank reads run through notif_bank_rows(): a failing read (e.g. a column missing) ends in the existing catch, which leaves the item as it is, without a PHP warning from pg_query() in the bell poll.
+// 20261211 CL/MMR The two bank reads run through notif_bank_rows(): a failing read (e.g. a column missing) ends in the existing catch, which leaves the item as it is, without a PHP warning from pg_query() in the bell poll.
 /**
  * @return array<string, string> type -> label text id
  */
