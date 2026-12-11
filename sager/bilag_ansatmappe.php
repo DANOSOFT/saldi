@@ -26,6 +26,7 @@
 // 20261130 CL/MMR SST-1052 vis_bilag() fetches the file with ncftpRun() (no shell) and renames it in PHP.
 // 20261211 CL/MMR SST-1134 The upload accepts only the file types in sagerIncludes/bilagUpload.php (others are refused with a message, nothing stored).
 //                 The file is named after the id its own insert returns (db_insert_id()), not max(id) for the same second; a row whose file could not be stored is deleted.
+//                 The insert casts the id and escapes the category and the uploader's name (sagerBilagUploader()).
 @session_start();
 $s_id=session_id();
 
@@ -141,6 +142,8 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 			//echo "beskrivelse: $beskrivelse";
 			//exit;
 			$afvisteFiler = sagerBilagAfvisteFiler(ifset($_FILES, array('uploadedfile', 'name'), array()));
+			$kilde_id = (int)$kilde_id; // one id for the voucher row and its folder
+			$uploaderNavn = sagerBilagUploader(isset($ansat_id) ? $ansat_id : 0, isset($ansat_navn) ? $ansat_navn : '', isset($brugernavn_raw) ? $brugernavn_raw : '');
 			if ((empty($_FILES['uploadedfile']['name'][0])) && $beskrivelse){
 				$messages = findtekst('3146|Vælg én eller flere filer der skal uploades', $sprog_id);
 				upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
@@ -169,7 +172,7 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 				}
 				
 				$datotid=date('U');
-				$ny_id=db_insert_id("insert into ansatmappebilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,hvem) values('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."','$datotid','sager','$kilde_id','$ansat_navn')",__FILE__ . " linje " . __LINE__); // the row's own id names the file
+				$ny_id=db_insert_id("insert into ansatmappebilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,hvem) values('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."','$datotid','sager','$kilde_id','".db_escape_string($uploaderNavn)."')",__FILE__ . " linje " . __LINE__); // the row's own id names the file
 				if (!file_exists("../ansatmappe/".$db."/".$ans_id."/".$kilde_id)) { // husk at få ans_id med (mellem db og kilde_id)
 					if (!file_exists("../ansatmappe")) mkdir("../ansatmappe",0777); 
 					if (!file_exists("../ansatmappe/".$db)) mkdir("../ansatmappe/".$db,0777);

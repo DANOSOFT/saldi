@@ -25,6 +25,7 @@
 // 20261211 CL/MMR SST-1134 Created.
 //                 The upload on the voucher pages under Sager (bilag_sager.php, bilag_mappe.php, bilag_ansatmappe.php) accept only the file types on one list.
 //                 The pages read the new row's id from db_insert_id(), which this file loads.
+//                 sagerBilagUploader() gives the uploader's name unescaped, so the pages escape it once in the insert.
 
 include_once(__DIR__ . '/../../includes/database/compatibility.php');
 
@@ -84,5 +85,19 @@ if (!function_exists('sagerBilagFiltype')) {
 	function sagerBilagAfvistBesked(array $afviste, $charset, $sprogId) {
 		$navne = htmlspecialchars(implode(', ', $afviste), ENT_QUOTES, $charset);
 		return sprintf(findtekst('9503|Filtypen er ikke tilladt: %s. Tilladte filtyper: %s.', $sprogId), $navne, implode(', ', sagerBilagTilladteFiltyper()));
+	}
+
+	/**
+	 * Who uploads, unescaped, for the voucher row's hvem: the employee's name when the user has an employee, else the
+	 * user name. includes/online.php sets $ansat_navn to the already escaped $brugernavn for a user without an employee,
+	 * so that one is not used here; for an auditor (revisor) session it sets neither $ansat_id nor $ansat_navn.
+	 *
+	 * @param int|null $ansatId The user's employee ($ansat_id), 0 or null for none.
+	 * @param string|null $ansatNavn The employee's name ($ansat_navn).
+	 * @param string|null $brugernavnRaw The user name, unescaped ($brugernavn_raw).
+	 * @return string The name to escape into the insert.
+	 */
+	function sagerBilagUploader($ansatId, $ansatNavn, $brugernavnRaw) {
+		return ((int)$ansatId > 0) ? (string)$ansatNavn : (string)$brugernavnRaw;
 	}
 }

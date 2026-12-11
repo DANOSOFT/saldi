@@ -12,10 +12,12 @@ use PHPUnit\Framework\TestCase;
  *
  * Pins: a type on the list is stored in lower case, whatever the case of the name; a name with a type outside the
  * list, with two extensions ending in one outside the list, or without an extension gives ''; the refused names
- * of a multi-file post are listed (empty fields skipped) and escaped in the message on the form.
+ * of a multi-file post are listed (empty fields skipped) and escaped in the message on the form; the uploader's name
+ * is the employee's name, else the unescaped user name.
  *
  * History:
  * 20261211 CL/MMR SST-1134 Created.
+ * 20261211 CL/MMR SST-1134 The uploader's name (sagerBilagUploader()).
  */
 #[RunTestsInSeparateProcesses]
 final class SagerBilagUploadTest extends TestCase
@@ -62,6 +64,13 @@ final class SagerBilagUploadTest extends TestCase
     public function testStoredFileTypeComesFromTheList(string $name, string $expected): void
     {
         self::assertSame($expected, sagerBilagFiltype($name));
+    }
+
+    public function testUploaderIsTheEmployeeElseTheUnescapedUserName(): void
+    {
+        self::assertSame("Test O'Brien", sagerBilagUploader(7, "Test O'Brien", 'kursus'));
+        self::assertSame("ann'e", sagerBilagUploader(0, "ann\\'e", "ann'e"), 'no employee: the raw user name, not the escaped $ansat_navn');
+        self::assertSame('revisor', sagerBilagUploader(null, null, 'revisor'), 'auditor session: no employee');
     }
 
     public function testRefusedNamesSkipEmptyFieldsAndPaths(): void
