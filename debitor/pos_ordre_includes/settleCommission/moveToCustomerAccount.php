@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -- debitor/pos_ordre_includes/settleCommission/moveToCustomerAccount.php --- ver 5.1.1 -- 2026-11-14 --
+// -- debitor/pos_ordre_includes/settleCommission/moveToCustomerAccount.php --- ver 5.1.1 -- 2026-12-11 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,7 @@
 // 20261114 CL/ASR SST-919's settlement keeps the testlab's link from a payment to the open post it pays.
 //                 Each payment Dan betalingsliste makes stores the id of the customer's Afr open post in openpost_id and ordre_id 0, as debitor/betalinger.php's «Fra liste» reads it.
 //                 The open post's refnr stays one of the customer's settled orders.
+// 20261211 CDX/NTR SST-1116 Defer customer commission for prior-year sales that are still awaiting posting.
 
 /**
  * Injected from the local scope of posbogfor() in ../../pos_ordre.php,
@@ -52,6 +53,7 @@
  * @var int    $kasse
  * @var int    $reportNumber
  * @var string $regnaar
+ * @var string $regnstart SQL-escaped start date used by the close for pending sales.
  * @var string $dd
  * @var string $logtime
  * @var int    $ansat_id
@@ -104,6 +106,8 @@ if ($commissionAccountUsed && $customerCommissionAccountUsed) {
 
 $orderScope = "(ordrer.art like 'D%' or ordrer.art = 'PO') and ordrer.status >= '3' and ordrer.felt_5 = '$kasse' ";
 $orderScope.= "and ordrer.fakturadate >= '$commissionFromDate' and ordrer.fakturadate <= '$commissionToDate' ";
+// Already posted sales can still be settled for the requested period.
+$orderScope.= "and (ordrer.status > '3' or ordrer.fakturadate >= '$regnstart') ";
 $orderScope.= "and (ordrer.settletime = '0' or ordrer.settletime is null) ";
 $orderScope.= "and exists (select 1 from pos_betalinger where pos_betalinger.ordre_id = ordrer.id) ";
 

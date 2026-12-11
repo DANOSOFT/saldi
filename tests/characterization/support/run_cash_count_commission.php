@@ -10,6 +10,7 @@
 // 20261120 CL/ASR The two journal-period checks settle a fixed day, 15-12-2026, instead of today: on 20-11-2026 today was the day of order 10, which this runner leaves unsettled on purpose, so the checks failed on that date.
 // 20261120 CL/SZ MB-175 The last two checks settle a fixed day instead of today.
 //                On 2026-11-20 today matched the unsettled order 10, so the settlement stopped and the test failed.
+// 20261211 CDX/NTR SST-1116 Exercise settlement across the start of the active fiscal year.
 
 error_reporting(E_ALL);
 set_error_handler(function($severity, $message, $file, $line) {
@@ -71,6 +72,7 @@ function settle($from, $to, $settleCommission, $createPayList, $pairs = array('k
 	$kasse = 1;
 	$reportNumber = ++$report;
 	$regnaar = 9;
+	$regnstart = '2026-01-01';
 	$dd = '2026-11-09';
 	$logtime = '12:00:00';
 	$ansat_id = 0;
@@ -287,6 +289,19 @@ try {
 	settle($dayDk, $dayDk, 'on', '');
 	check(count($alerts) === 1 && strpos($alerts[0], $dayDk) !== false && value('SELECT settletime FROM ordrer WHERE id = 14') === '0',
 		'A journal settlement with spaces in its dates still blocks its period');
+
+	$alerts = array();
+	pg_query($connection, "INSERT INTO ordrer VALUES
+		(15,'PO',3,'1','2025-12-31',0), (16,'PO',4,'1','2025-12-31',0), (17,'PO',3,'1','2026-01-01',0)");
+	pg_query($connection, "INSERT INTO pos_betalinger VALUES (15,'Kontant'),(16,'Kontant'),(17,'Kontant')");
+	pg_query($connection, "INSERT INTO ordrelinjer (ordre_id,vare_id,varenr,antal,pris,kostpris) VALUES
+		(15,1,'kb1001001',1,100,60),(16,1,'kb1001001',1,100,30),(17,1,'kb1001001',1,100,12)");
+	settle('31-12-2025', '01-01-2026', '', 'on');
+	check(!$alerts && value('SELECT settletime FROM ordrer WHERE id = 15') === '0'
+		&& value('SELECT count(*) FROM ordrer WHERE id IN (16,17) AND settletime > 0') === '2'
+		&& value("SELECT amount FROM openpost WHERE refnr = 17 AND kladde_id = 0") == -42
+		&& value("SELECT belob FROM betalinger WHERE openpost_id = (SELECT id FROM openpost WHERE refnr = 17 AND kladde_id = 0)") == '42,00',
+		'The payment list excludes prior-year pending sales and includes posted sales and sales at the cutoff');
 } finally {
 	pg_query($connection, "DROP SCHEMA IF EXISTS $schema CASCADE");
 	pg_close($connection);
