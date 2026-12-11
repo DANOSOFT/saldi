@@ -46,6 +46,7 @@
 // 20261210 CL/MMR The bank notice reads the Enable Banking connections (access expired or revoked) instead of the removed Aiia login, as in #1140 on master. The live port of #1140 (20 Nov) left this file out, and the release of 9 Dec (#1301) brought the Aiia check to live, so every user of a company with the bank feed on saw "forbindelsen er udløbet". It links to the bank feed.
 //                 Unlike #1140, removing the item also removes the user's read mark on it (notif_bank_clear()), so no orphan notification_read row is left.
 //                 notif_mark_read() no longer marks an item that is gone (a click in a tab opened before the item was removed); it marks, and notif_bank_clear() clears, under the notifications lock (notif_lock()).
+//                 The two bank reads run through notif_bank_rows(): a failing read (e.g. a column missing) ends in the existing catch, which leaves the item as it is, without a PHP warning from pg_query() in the bell poll.
 /**
  * @return array<string, string> type -> label text id
  */
@@ -373,6 +374,26 @@ function notif_bank_clear(int $brugerId): void
 }
 
 /**
+ * Runs one Enable Banking read for the bank notice. pg_query() warns before ebRows() can throw EbDbException;
+ * here that warning becomes the exception, so notif_source_bank()'s catch handles the unreadable state alone.
+ * Scoped to the read, as the heartbeat write in bank_integration/worker.php.
+ *
+ * @param callable(): array $read
+ * @return array The rows.
+ */
+function notif_bank_rows(callable $read): array
+{
+	set_error_handler(static function (int $severity, string $message): never {
+		throw new ErrorException($message, 0, $severity);
+	}, E_WARNING);
+	try {
+		return $read();
+	} finally {
+		restore_error_handler();
+	}
+}
+
+/**
  * Bank feed (Enable Banking): a notice while the bank access of a fetching account has expired or been revoked,
  * the same rule as the status icon (ebNormalizeStatus()). Company-wide, so every user gets it.
  */
@@ -389,8 +410,8 @@ function notif_source_bank(int $brugerId, int $sprogId): void
 	}
 	$expired = false;
 	try {
-		$connections = ebIndexById(ebListConnections());
-		foreach (ebListAccounts() as $account) {
+		$connections = ebIndexById(notif_bank_rows('ebListConnections'));
+		foreach (notif_bank_rows('ebListAccounts') as $account) {
 			if (!in_array((string) $account['state'], array('new', 'active', 'paused'), true) || empty($account['connection_id'])) {
 				continue;
 			}
