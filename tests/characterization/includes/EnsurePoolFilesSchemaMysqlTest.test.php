@@ -30,8 +30,10 @@
 // 20261211 CL/MMR SD-815 Codex round 55: a save between the backfill's last check and its flag waits for the lock (hook ensurePoolFilesBeforeFlag in the db_modify double).
 // 20261211 CL/MMR SD-815 Codex round 56: at READ COMMITTED a row inserted into an empty pool_files between the last check and the flag waits for the lock too, and the session keeps its isolation level.
 // 20261211 CL/MMR SD-815 Codex round 58: setUp loads includes/std_func.php; the flag hook reads its global through ifset().
+// 20261211 CL/MMR SD-815 Codex round 60: on a MyISAM pool_files (empty or with a row) an insert between the last check and the flag waits for the table lock, and the lock is gone afterwards.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 
@@ -286,6 +288,45 @@ final class EnsurePoolFilesSchemaMysqlTest extends TestCase
             $level = $this->one('SELECT @@SESSION.tx_isolation'); // MariaDB before 11.1
         }
         self::assertSame('READ-COMMITTED', $level, 'the session keeps its own isolation level');
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function myisamPools(): array
+    {
+        return ['empty pool_files' => [false], 'pool_files with a row' => [true]];
+    }
+
+    #[DataProvider('myisamPools')]
+    public function testOnAMyisamPoolNoRowIsInsertedBeforeTheFlag(bool $seeded): void
+    {
+        $this->sql('ALTER TABLE pool_files ENGINE=MyISAM'); // an engine without row locks, as a MyISAM default_storage_engine gives
+        if ($seeded) {
+            $this->sql("INSERT INTO pool_files (filename, amount) VALUES ('old.pdf', '')");
+        }
+        self::assertContains('norm_amount_backfill', ensurePoolFilesSchema('mysqli'));
+        self::assertSame('MyISAM', $this->one("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pool_files'"));
+        $this->sql("DELETE FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'");
+        $this->other = $this->connect();
+        mysqli_select_db($this->other, $this->database);
+        $other = $this->other;
+        $blocked = null;
+        $GLOBALS['ensurePoolFilesBeforeFlag'] = static function () use ($other, &$blocked): void {
+            mysqli_query($other, 'SET SESSION lock_wait_timeout = 1');
+            try {
+                mysqli_query($other, "INSERT INTO pool_files (filename, amount) VALUES ('late.pdf', '125,00')");
+                $blocked = false;
+            } catch (\mysqli_sql_exception $e) {
+                $blocked = str_contains($e->getMessage(), 'Lock wait timeout');
+            }
+        };
+
+        self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('mysqli'));
+
+        self::assertTrue($blocked, 'the insert waited for the table lock instead of slipping in before the flag');
+        self::assertSame('1', $this->one("SELECT count(*) FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'"));
+        self::assertSame('0', $this->one("SELECT count(*) FROM pool_files WHERE filename = 'late.pdf'"));
+        $this->sql("INSERT INTO pool_files (filename, amount) VALUES ('after.pdf', '1,00')"); // the table lock is gone again
+        self::assertSame('1', $this->one("SELECT count(*) FROM pool_files WHERE filename = 'after.pdf'"));
     }
 
     public function testTheSchemaIsFixedAndATimedOutReadEndsTheRunQuietly(): void

@@ -90,6 +90,7 @@
 // 20261211 CL/MMR SD-815 Codex round 58: ensurePoolFilesReadCommitted() reads the level through ensurePoolFilesSelect() (no suppressed warning) and ifset(); a failed read is logged and nothing is done.
 // 20261211 CL/MMR SD-815 Codex round 59: the level is read inside the savepoint pool_files_schema, so a read PostgreSQL refuses is rolled back and the caller's transaction stays usable; any exception from it is caught.
 //                 ensurePoolFilesBackfillFinish() no longer reads the level again: a transaction's level cannot change once it has run a statement.
+// 20261211 CL/MMR SD-815 Codex round 60: on MySQL/MariaDB the finishing step reads pool_files' storage engine; row locks are used only on InnoDB, another engine (MyISAM) gets LOCK TABLES pool_files READ, settings WRITE until the flag is written.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -1098,8 +1099,9 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 	 * The backfill's last check and its flag, so that no amount a row got before the flag goes unfilled: in one
 	 * transaction (a savepoint inside a caller's PostgreSQL transaction) under a lock that waits for every write to
 	 * pool_files in progress and keeps new ones out until the flag is committed. PostgreSQL: LOCK TABLE pool_files IN
-	 * SHARE MODE. MySQL/MariaDB: a locking read of every row (amount is in no index, so it reads the table itself), which
-	 * holds a shared lock on each row and, at REPEATABLE READ, the gaps between them. The pending rows are then read
+	 * SHARE MODE. MySQL/MariaDB with InnoDB: a locking read of every row (amount is in no index, so it reads the table
+	 * itself), which holds a shared lock on each row and, at REPEATABLE READ, the gaps between them. Another engine:
+	 * LOCK TABLES pool_files READ, settings WRITE until the flag is written. The pending rows are then read
 	 * again; when there are any, nothing is written and the next login fills them. Returns whether the flag was written.
 	 * An amount saved after the flag is the writer's to normalize (the pool writers write norm_amount with it).
 	 * The read under the lock must see every committed save: PostgreSQL's own transaction is READ COMMITTED (a new
@@ -1115,20 +1117,33 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 	function ensurePoolFilesBackfillFinish(string $db_type): bool {
 		$mysql = in_array($db_type, array('mysql', 'mysqli'), true);
 		$nested = !$mysql && ensurePoolFilesInTransaction();
+		$innodb = false;
 		if ($mysql) {
-			if (!ensurePoolFilesMysqlExec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') || !ensurePoolFilesMysqlExec('START TRANSACTION')) {
-				throw new EnsurePoolFilesSchemaUnknown('pool_files backfill: transaction not started');
+			// Row locks hold writers out only on InnoDB. Another engine (MyISAM, say: opretfunc.php names none, so the
+			// server's default_storage_engine decides) gets LOCK TABLES instead, which also covers the settings table the
+			// flag goes into, as a session under LOCK TABLES may use no other table.
+			$engine = ensurePoolFilesMysqlRows("SELECT ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pool_files'");
+			if ($engine === null) {
+				throw new EnsurePoolFilesSchemaUnknown('pool_files storage engine could not be read');
+			}
+			$innodb = strtolower((string)ifset($engine, array(0, 'engine'), '')) === 'innodb';
+			if ($innodb) {
+				if (!ensurePoolFilesMysqlExec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') || !ensurePoolFilesMysqlExec('START TRANSACTION')) {
+					throw new EnsurePoolFilesSchemaUnknown('pool_files backfill: transaction not started');
+				}
+			} elseif (!ensurePoolFilesMysqlExec('LOCK TABLES pool_files READ, settings WRITE')) {
+				throw new EnsurePoolFilesSchemaUnknown('pool_files could not be locked for the backfill flag');
 			}
 		} else {
 			db_modify($nested ? 'SAVEPOINT pool_files_backfill' : 'BEGIN ISOLATION LEVEL READ COMMITTED', __FILE__ . " linje " . __LINE__);
 		}
 		$ok = false;
 		try {
-			if ($mysql) {
+			if ($innodb) {
 				if (ensurePoolFilesMysqlRows('SELECT COUNT(amount) AS n FROM pool_files LOCK IN SHARE MODE') === null) {
 					throw new EnsurePoolFilesSchemaUnknown('pool_files could not be locked for the backfill flag');
 				}
-			} else {
+			} elseif (!$mysql) {
 				db_modify("LOCK TABLE pool_files IN SHARE MODE", __FILE__ . " linje " . __LINE__);
 			}
 			// Read under the lock: on PostgreSQL a failed LOCK aborted the transaction, so this read fails and throws.
@@ -1144,7 +1159,9 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 			$ok = true;
 			return true;
 		} finally {
-			if ($mysql) {
+			if ($mysql && !$innodb) {
+				ensurePoolFilesMysqlExec('UNLOCK TABLES'); // the flag is already written (autocommit); a failure is logged
+			} elseif ($mysql) {
 				if (!ensurePoolFilesMysqlExec($ok ? 'COMMIT' : 'ROLLBACK') && $ok) {
 					throw new EnsurePoolFilesSchemaUnknown('pool_files norm_amount backfill flag not committed');
 				}
