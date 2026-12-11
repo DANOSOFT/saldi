@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.0 --- 2026-10-30 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -223,12 +223,23 @@
 //                It saved only the first row and left the unsaved split rows out without a word. "Gem og næste" is unchanged.
 // 20261029 CL/LH "Opdatér alle" scans only the documents not read yet (poolListData() unscanned=1), not the whole pool again.
 // 20261030 CDX/NTR Stop bulk extraction when the unscanned list cannot be loaded, so captured documents are never retried from cached rows.
+// 20261110 CDX/ASR Confine viewed pool files to the pool and bind XML previews to their session-authorized originals.
+// 20261110 CL/SZ SST-949 A row or card edit refused by the save shows the server's reason (<pool-save-problem>) instead of only "Status: 422".
+//                A refused account says which account (pool.account_not_usable); an unchanged stored one no longer refuses the save (poolMetadataSave()).
+// 20261113 CL/LH SST-949 The refused save's message is read with findtekst_utf8(), so æøå survive json_encode() on a LATIN9 regnskab.
+// 20261207 CL/LH An XML file in the pool reads the EasyUBL key from the master database (db_select()'s $global), where includes/opdat_5.0.php stores it, so it is shown readable again.
+//                The integration had removed the include of connect.php that switched to the master database for this query.
+// 20261124 CL/LH The row and card editors' save no longer refuses an edit for the stored account the user left alone (poolMetadataEditedAccount()).
+//                A refused save says why (<pool-save-problem>, poolMetadataErrorText()) instead of "Fejl ved gemning (Status: 422)".
+//                The edit button passes its values as JavaScript strings (poolOnclickArg()), and the date input escapes its value, so a " or ' in a subject or a stored date no longer breaks out.
+// 20261128 LH Escape all row and card inline onclick arguments via poolOnclickArg(), and escape the saved row's date cell.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
 require_once __DIR__ . "/poolUpload.php";
 require_once __DIR__ . "/poolMetadata.php";
 include_once(__DIR__ . "/docFileFunc.php");
+require_once __DIR__ . '/documentAccess.php';
 include_once(__DIR__ . "/poolVendorSuggestion.php");
 include_once(__DIR__ . "/../kreditorFromCvr.php");
 include_once(__DIR__ . "/poolCapture.php");
@@ -949,6 +960,20 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 
 	global $bruger_id,$db,$exec_path,$buttonStyle, $topStyle;
 	global $params,$regnaar,$sprog_id,$userId,$bgcolor, $bgcolor5, $buttonColor, $buttonTxtColor;
+
+	$poolTenantRoot = docFileTenantRoot($docFolder, $db);
+	foreach ((array)$poolFile as $requestedPoolFile) {
+		if ($requestedPoolFile === '') {
+			continue;
+		}
+		if (!is_string($requestedPoolFile) || poolFileName($requestedPoolFile) !== $requestedPoolFile || str_contains($requestedPoolFile, "\0")) {
+			docAccessDeny();
+		}
+		$requestedPoolPath = "$poolTenantRoot/pulje/$requestedPoolFile";
+		if (file_exists($requestedPoolPath) && docAccessCanonicalPath("$poolTenantRoot/pulje", $requestedPoolPath) === null) {
+			docAccessDeny();
+		}
+	}
 	
 	$afd = $beskrivelse = $debet = $dato = $fakturanr = $kredit = $projekt = $readOnly = $sag = $sum = NULL;
 	$debetvat = $kreditvat = NULL;
@@ -1046,10 +1071,18 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 		} catch (RuntimeException | InvalidArgumentException $error) {
 			$status = $error->getCode() === 409 ? 409 : 422;
 			http_response_code($status);
-			$message = $status === 409
-				? findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id)
-				: findtekst('5254|Kontrollér konto, beløb og dato. Ingen ændringer er gemt.', $sprog_id);
-			print htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+			// documents.php has printed its page head by now, so the reason is marked for the editor to find
+			if ($status !== 409 && $error->getMessage() === 'Invalid account') {
+				// A refused account is named (SST-949). The texts are converted from the database encoding; the account is
+				// UTF-8 already, as fetch() posts FormData as UTF-8
+				$account = is_scalar($input['account'] ?? null) ? trim((string)$input['account']) : '';
+				$message = trim(findtekst_utf8('592|Konto', $sprog_id)) . " $account "
+					. findtekst_utf8('pool.account_not_usable|kan ikke bruges i årets kontoplan. Ingen ændringer er gemt.', $sprog_id);
+				print '<pool-save-problem>' . json_encode($message, JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) . '</pool-save-problem>';
+			} else {
+				// Any other refusal says which field it was refused for (poolMetadataErrorText())
+				print '<pool-save-problem>' . jsString([poolMetadataErrorText($error, $sprog_id)]) . '</pool-save-problem>';
+			}
 		}
 		return;
 	}
@@ -1195,6 +1228,10 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 		if (!empty($poolFiles)) {
 			// A document saved from another tab (or removed) is no longer in the pool: nothing is created for it
 			foreach ($poolFiles as $checkPoolFile) {
+				if (!is_string($checkPoolFile) || poolFileName($checkPoolFile) !== $checkPoolFile || str_contains($checkPoolFile, "\0")
+					|| (is_file("$poolTenantRoot/pulje/$checkPoolFile") && docAccessCanonicalPath("$poolTenantRoot/pulje", "$poolTenantRoot/pulje/$checkPoolFile") === null)) {
+					docAccessDeny();
+				}
 				if (!is_file("$docFolder/$db/pulje/" . basename((string)$checkPoolFile))) {
 					http_response_code(409);
 					print htmlspecialchars(findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id), ENT_QUOTES, 'UTF-8');
@@ -1526,7 +1563,7 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 			if (!$currentRow || $submittedVersion === null || !hash_equals(poolMetadataVersion($currentRow), $submittedVersion)) {
 				throw new RuntimeException('Document changed', 409);
 			}
-			$newAccount = poolMetadataAccount($newAccount, (int)$regnaar);
+			$newAccount = poolMetadataEditedAccount($newAccount, $currentRow['account'] ?? '', (int)$regnaar);
 			if ($newAmount !== '' && $newAmount !== null && normalizePoolAmount($newAmount) === null) {
 				throw new InvalidArgumentException('Invalid amount', 422);
 			}
@@ -1534,12 +1571,8 @@ function docPool($sourceId,$source,$kladde_id,$bilag,$fokus,$poolFile,$docFolder
 				throw new InvalidArgumentException('Invalid date', 422);
 			}
 		} catch (RuntimeException | InvalidArgumentException $error) {
-			$status = $error->getCode() === 409 ? 409 : 422;
-			http_response_code($status);
-			$message = $status === 409
-				? findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id)
-				: findtekst('5254|Kontrollér konto, beløb og dato. Ingen ændringer er gemt.', $sprog_id);
-			print htmlspecialchars($message, ENT_QUOTES, 'UTF-8');
+			http_response_code($error->getCode() === 409 ? 409 : 422);
+			print '<pool-save-problem>' . jsString([poolMetadataErrorText($error, $sprog_id)]) . '</pool-save-problem>';
 			return;
 		}
 
@@ -3575,10 +3608,10 @@ print <<<JS
 			const deleteUrl = row.href.replace(/poolFile=[^&]*/, '') + (row.href.includes('?') ? '&' : '?') + 'unlink=1&unlinkFile=' + encodeURIComponent(poolFileFromHref);
 			
 			const actionsCell = "<div style='display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap;'>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, \"" + escapeHTML(poolFileFromHref) + "\", \"" + escapeHTML(row.subject) + "\", \"" + escapeHTML(row.account) + "\", \"" + escapeHTML(row.amount) + "\", \"" + dateFormatted + "\", \"" + escapeHTML(row.invoiceNumber || '') + "\", \"" + escapeHTML(row.description || '') + "\"); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(\"" + escapeHTML(poolFileFromHref) + "\", " + JSON.stringify(row.subject) + ", \"" + deleteUrl + "\"); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, " + [poolFileFromHref, row.subject, row.account, row.amount, row.date.split(' ')[0], row.invoiceNumber, row.description].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(" + [poolFileFromHref, row.subject, deleteUrl].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
 				(window.poolArchive ? window.poolArchive.button(poolFileFromHref, 'row') : '') +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(\"" + escapeHTML(poolFileFromHref) + "\"); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(" + poolOnclickArg(poolFileFromHref) + "); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
 				"</div>";
 
 			// Check if this checkbox should be checked (restore from sessionStorage)
@@ -3596,7 +3629,7 @@ print <<<JS
 				(isAmountMatch && !isPerfectMatch ? "data-amount-match='true' " : "") + 
 				(isDateMatch && !isAmountMatch ? "data-date-match='true' " : "") +
 				(isCombinationMatch ? "data-combination-match='true' " : "");
-				const rowHTML = "<tr " + dataAttrs + "style='" + rowStyle + " cursor: pointer;' onclick=\"if(!event.target.closest('button') && !event.target.closest('input') && !this.hasAttribute('data-editing')) { saveCheckboxState(); savePoolListView(); openPoolFile('" + row.href + "'); }\">" +
+				const rowHTML = "<tr " + dataAttrs + "style='" + rowStyle + " cursor: pointer;' onclick=\"if(!event.target.closest('button') && !event.target.closest('input') && !this.hasAttribute('data-editing')) { saveCheckboxState(); savePoolListView(); openPoolFile(" + poolOnclickArg(row.href) + "); }\">" +
 					"<td style='padding:6px; border:1px solid #ddd; text-align:center; width: 40px;' onclick='event.stopPropagation();'><input type='checkbox' class='file-checkbox' value='" + escapeHTML(poolFileFromHref) + "'" + checkedAttr + " onchange='saveCheckboxState(); updateBulkButton();' onclick='event.stopPropagation();' style='cursor: pointer; width: 18px; height: 18px;'></td>" +
 					"<td style='padding:6px; border:1px solid #ddd; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;' title='" + escapeHTML(row.subject) + "'>" + subjectCell + "</td>" +
 					"<td style='padding:6px; border:1px solid #ddd; max-width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;' title='" + escapeHTML(formattedAmount) + "'>" + amountCell + "</td>" +
@@ -3949,10 +3982,10 @@ print <<<JS
 			
 			// Actions
 			html += '<div class="card-actions" style="flex-shrink: 0; display: flex; gap: 4px;" onclick="event.stopPropagation();">';
-			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); enableCardEdit(\\'' + escapeHTML(filename) + '\\', \\'' + escapeHTML(subject) + '\\', \\'' + escapeHTML(account) + '\\', \\'' + escapeHTML(amount) + '\\', \\'' + escapeHTML(dateFormatted) + '\\'); return false;" style="padding: 6px 10px; background: ' + buttonColor + '; color: ' + buttonTxtColor + '; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt13}">' + svgIcons.pencil + '</button>';
-			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); deletePoolFile(\\'' + escapeHTML(filename) + '\\', ' + JSON.stringify(subject) + ', \\'' + escapeHTML(deleteUrl) + '\\'); return false;" style="padding: 6px 10px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt12}">' + svgIcons.trash + '</button>';
+			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); enableCardEdit(' + [filename, subject, account, amount, dateFormatted].map(poolOnclickArg).join(', ') + '); return false;" style="padding: 6px 10px; background: ' + buttonColor + '; color: ' + buttonTxtColor + '; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt13}">' + svgIcons.pencil + '</button>';
+			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); deletePoolFile(' + [filename, subject, deleteUrl].map(poolOnclickArg).join(', ') + '); return false;" style="padding: 6px 10px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt12}">' + svgIcons.trash + '</button>';
 			if (window.poolArchive) html += window.poolArchive.button(filename, 'card');
-			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); extractPoolFile(\\'' + escapeHTML(filename) + '\\'); return false;" style="padding: 6px 10px; background: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt25}">' + svgIcons.scan + '</button>';
+			html += '<button type="button" onclick="event.preventDefault(); event.stopPropagation(); extractPoolFile(' + poolOnclickArg(filename) + '); return false;" style="padding: 6px 10px; background: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;" title="{$txt25}">' + svgIcons.scan + '</button>';
 			html += '</div>';
 			
 			html += '</div>';
@@ -4078,7 +4111,7 @@ print <<<JS
 				// Refresh the file list
 				fetchFiles();
 			} else {
-				alert('{$txt71}');
+				return response.text().then(text => alert(poolAccountProblemText(text, 'pool-save-problem') || '{$txt71}'));
 			}
 		})
 		.catch(error => {
@@ -4100,6 +4133,12 @@ print <<<JS
 		});
 	}
 
+
+    // A value as a JavaScript string argument inside an onclick='...' attribute: the browser decodes the HTML entities
+    // before the script runs, so a " or ' in a subject or a stored date must arrive escaped for JavaScript too.
+    function poolOnclickArg(value) {
+        return escapeHTML(JSON.stringify(value == null ? '' : String(value)));
+    }
 
     function escapeHTML(str) {
         if (typeof str !== 'string') return str;
@@ -4424,11 +4463,14 @@ print <<<JS
 		});
 	};
 	
-	// The message insertDoc.php marks when it refuses an account (<pool-account-problem>"…"</pool-account-problem>), or ''
-	function poolAccountProblemText(text) {
-		const match = /<pool-account-problem>([\s\S]*?)<\/pool-account-problem>/.exec(text || '');
-		if (!match) return '';
-		try { return JSON.parse(match[1]); } catch (e) { return ''; }
+	// The message insertDoc.php marks when it refuses an account (<pool-account-problem>"…"</pool-account-problem>), or ''.
+	// The row and card editors' save marks its message with <pool-save-problem> instead.
+	function poolAccountProblemText(text, mark = 'pool-account-problem') {
+		text = text || '';
+		const start = text.indexOf('<' + mark + '>');
+		const end = start < 0 ? -1 : text.indexOf('</' + mark + '>', start);
+		if (end < 0) return '';
+		try { return JSON.parse(text.slice(start + mark.length + 2, end)); } catch (e) { return ''; }
 	}
 
 	// Save checkbox state to sessionStorage
@@ -4568,7 +4610,7 @@ window.enableRowEdit = function(button, poolFile, subject, account, amount, date
         cells[1].innerHTML += "<label>{$txt9}<input type='text' class='edit-input' value='" + escapeHTML(description || '') + "' data-field='description' " + inputEvents + "></label>";
         cells[2].innerHTML = "<input type='text' class='edit-input' value='" + escapeHTML(displayAmount) + "' data-field='amount' onkeydown='handleEnterKey(event, this)' " + inputEvents + ">";
         cells[3].innerHTML = "<input type='text' class='edit-input' value='" + escapeHTML(invoiceNumber || '') + "' data-field='invoiceNumber' onkeydown='handleEnterKey(event, this)' " + inputEvents + ">";
-        cells[4].innerHTML = "<input type='date' class='edit-input' value='" + dateFormatted + "' data-field='date' onkeydown='handleEnterKey(event, this)' " + inputEvents + ">";
+        cells[4].innerHTML = "<input type='date' class='edit-input' value='" + escapeHTML(dateFormatted) + "' data-field='date' onkeydown='handleEnterKey(event, this)' " + inputEvents + ">";
         
         // Update actions column
         cells[5].innerHTML = "<div style='display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap;'>" +
@@ -5068,7 +5110,7 @@ window.saveRowData = function(input) {
 			row.querySelector('td:nth-child(2)').innerHTML = "<span class='cell-content'>" + escapeHTML(data.newSubject) + "</span>";
 			row.querySelector('td:nth-child(3)').innerHTML = "<span class='cell-content'>" + escapeHTML(data.newAmount) + "</span>";
 			row.querySelector('td:nth-child(4)').innerHTML = "<span class='cell-content'>" + escapeHTML(data.newInvoiceNumber || '') + "</span>";
-			row.querySelector('td:nth-child(5)').innerHTML = "<span class='cell-content'>" + dateFormatted + "</span>";
+			row.querySelector('td:nth-child(5)').innerHTML = "<span class='cell-content'>" + escapeHTML(dateFormatted) + "</span>";
 			
 			// Restore actions column with updated values
 			const poolFileFromRow = row.getAttribute('data-pool-file');
@@ -5076,10 +5118,10 @@ window.saveRowData = function(input) {
 			const deleteUrl = currentUrl.replace(/poolFile=[^&]*/, '') + (currentUrl.includes('?') ? '&' : '?') + 'unlink=1&unlinkFile=' + encodeURIComponent(poolFileFromRow);
 			
 			const actionsCell = "<div style='display: flex; gap: 4px; justify-content: center; align-items: center; flex-wrap: wrap;'>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, \"" + escapeHTML(poolFileFromRow) + "\", \"" + escapeHTML(data.newSubject) + "\", \"" + escapeHTML(data.newAccount) + "\", \"" + escapeHTML(data.newAmount) + "\", \"" + dateFormatted + "\", \"" + escapeHTML(data.newInvoiceNumber || '') + "\", \"" + escapeHTML(data.newInvoiceDescription || '') + "\"); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(\"" + escapeHTML(poolFileFromRow) + "\", " + JSON.stringify(data.newSubject) + ", \"" + deleteUrl + "\"); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); enableRowEdit(this, " + [poolFileFromRow, data.newSubject, data.newAccount, data.newAmount, dateFormatted, data.newInvoiceNumber, data.newInvoiceDescription].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: " + buttonColor + "; color: " + buttonTxtColor + "; border: 1px solid " + buttonColor + "; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.opacity=\"0.9\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.opacity=\"1\"; this.style.transform=\"scale(1)\"' title='{$txt13}'>" + svgIcons.pencil + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); deletePoolFile(" + [poolFileFromRow, data.newSubject, deleteUrl].map(poolOnclickArg).join(', ') + "); return false;' style='padding: 4px 8px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#c82333\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#dc3545\"; this.style.transform=\"scale(1)\"' title='{$txt12}'>" + svgIcons.trash + "</button>" +
 				(window.poolArchive ? window.poolArchive.button(poolFileFromRow, 'row') : '') +
-				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(\"" + escapeHTML(poolFileFromRow) + "\"); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
+				"<button type='button' onclick='event.preventDefault(); event.stopPropagation(); extractPoolFile(" + poolOnclickArg(poolFileFromRow) + "); return false;' style='padding: 4px 8px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s;' onmouseover='this.style.backgroundColor=\"#138496\"; this.style.transform=\"scale(1.05)\"' onmouseout='this.style.backgroundColor=\"#17a2b8\"; this.style.transform=\"scale(1)\"' title='{$txt25}'>" + svgIcons.scan + "</button>" +
 				"</div>";
 			
 			row.querySelector('td:nth-child(6)').innerHTML = actionsCell;
@@ -5112,7 +5154,7 @@ window.saveRowData = function(input) {
 			// Try to get error message from response
 			response.text().then(text => {
 				console.error('Save failed. Response:', response.status, text);
-				alert(response.status === 409 ? '{$poolStaleText}' : '{$txt31} (Status: ' + response.status + '). {$txt32}.');
+				alert(response.status === 409 ? '{$poolStaleText}' : (poolAccountProblemText(text, 'pool-save-problem') || '{$txt31} (Status: ' + response.status + '). {$txt32}.'));
 			}).catch(() => {
 				alert('{$txt71}');
 			});
@@ -5509,8 +5551,14 @@ JS;
 	print "<div id='documentViewer' style='flex: 1; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;'>";
 	$docWindowUrl = ''; // docFile.php URL of the shown document, for "Åbn i nyt vindue"
 	$corrected = 0;
+	if ($poolFile && (!is_string($poolFile) || poolFileName($poolFile) !== $poolFile || str_contains($poolFile, "\0"))) {
+		docAccessDeny();
+	}
 	$ext = pathinfo($poolFile, PATHINFO_EXTENSION);
 	$fullName = "$docFolder/$db/pulje/$poolFile";
+	if ($poolFile && is_file($fullName) && docAccessCanonicalPath("$poolTenantRoot/pulje", $fullName) === null) {
+		docAccessDeny();
+	}
 	
 	// Skip processing if poolFile is empty or points to a directory
 	if (empty($poolFile) || is_dir($fullName)) {
@@ -5647,7 +5695,16 @@ JS;
 	if ($corrected == '1') {
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/documents.php?$params&openPool=1&poolFile=$poolFile\">";
 	}
-			if ($poolFile) {
+	if ($poolFile) {
+		$poolPreviewSource = docAccessCanonicalPath("$poolTenantRoot/pulje", $fullName);
+		if ($poolPreviewSource === null) {
+			print docFileMissingBox(basename($fullName), $sprog_id);
+			$poolFile = '';
+		} else {
+			perm_enforce_request(docFilePermissionKey('doc', 'pulje/' . $poolFile), 'read', true, null);
+		}
+	}
+	if ($poolFile) {
 		$poolFileExt = strtolower(pathinfo($poolFile, PATHINFO_EXTENSION));
 		
 		if ($poolFileExt === 'xml') {
@@ -5655,19 +5712,17 @@ JS;
 			$xmlContent = file_get_contents($fullName);
 			if ($xmlContent !== false) {
 				$base64Xml = base64_encode($xmlContent);
-				include "connect.php";
 				// Get the API key from settings
-				$apiKeyQuery = db_select("SELECT var_value FROM settings WHERE var_name = 'apiKey' AND var_grp = 'easyUBL'", __FILE__ . " linje " . __LINE__);
+				$apiKeyQuery = db_select("SELECT var_value FROM settings WHERE var_name = 'apiKey' AND var_grp = 'easyUBL'", __FILE__ . " linje " . __LINE__, true);
 				$apiKeyRow = db_fetch_array($apiKeyQuery);
 				$easyUblApiKey = $apiKeyRow ? $apiKeyRow['var_value'] : '';
-				session_start();
-				$s_id=session_id();
-				include "online.php";
-
 				// SD-718: rendered once and reused, as showDoc.php already does; a newer XML file is rendered again
-				$htmlTempFile = "../temp/$db/xml_preview_" . md5($poolFile) . ".html";
+				$htmlTempFile = "../temp/$db/xml_preview_" . md5($poolPreviewSource) . ".html";
+				if (is_link($htmlTempFile)) {
+					docAccessDeny();
+				}
 				$xmlCached = is_file($htmlTempFile) && filesize($htmlTempFile) > 0 && filemtime($htmlTempFile) >= filemtime($fullName);
-				if ($xmlCached) {
+				if ($xmlCached && docFileRegisterPreview($db, $poolTenantRoot, $poolPreviewSource, $htmlTempFile)) {
 					$docWindowUrl = docFileUrl($htmlTempFile, $docFolder, $db);
 					$htmlTempUrl = htmlspecialchars($docWindowUrl, ENT_QUOTES);
 					print "<iframe style=\"width:100%;height:100%;border:none;overflow:hidden;\" src=\"$htmlTempUrl\" frameborder=\"0\">";
@@ -5693,6 +5748,9 @@ JS;
 					if ($htmlResult && !$curlError) {
 						// Save the HTML to a temp file for display in iframe
 						file_put_contents($htmlTempFile, $htmlResult);
+						if (!docFileRegisterPreview($db, $poolTenantRoot, $poolPreviewSource, $htmlTempFile)) {
+							docAccessDeny();
+						}
 						$docWindowUrl = docFileUrl($htmlTempFile, $docFolder, $db);
 						$htmlTempUrl = htmlspecialchars($docWindowUrl, ENT_QUOTES);
 						print "<iframe style=\"width:100%;height:100%;border:none;overflow:hidden;\" src=\"$htmlTempUrl\" frameborder=\"0\">";
