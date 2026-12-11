@@ -1,5 +1,5 @@
 <?php
-// --- admin/bogholder_godkend.php --- ver 5.1.1 --- 2026.12.05 ---
+// --- admin/bogholder_godkend.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New.
@@ -25,6 +25,7 @@
 // 20261205 ASR A login whose insert returned no id is reported as an error and the invitation is given back, for employees and customer users alike (review #960).
 // 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 // 20261205 ASR CodeRabbit's review of 4b583650 on #960: a customer invitation for a closed account is refused, a replacing login also clears the former user's temporary code, and the access page shows and submits one snapshot of the terms.
+// 20261211 CDX/NTR Confirm the invitation update and bind approval terms to the paying firm.
 include(__DIR__."/../includes/connect.php");
 if (!function_exists('db_select')) include(__DIR__."/../includes/db_query.php");
 include(__DIR__."/../includes/std_func.php");
@@ -47,13 +48,16 @@ if (strlen($t) == 48) {
 }
 $msg = '';
 $done = '';
-if ($kind == 'invite' && $row['status'] == 'sent' && $row['expires_at'] < date('Y-m-d')) {
-	db_modify("update partner_invites set status = 'expired' where id = '".(int)$row['id']."' and status = 'sent' and expires_at < current_date", __FILE__ . " linje " . __LINE__);
-	$row['status'] = 'expired';
-} # 20261203 CL/ASR only a still-expired invitation, never one the firm has just resent (review #960)
-if ($kind == 'access' && $row['status'] == 'open' && $row['expires_at'] < date('Y-m-d')) {
-	db_modify("update partner_access_requests set status = 'expired', decided_at = now() where id = '".(int)$row['id']."' and status = 'open' and expires_at < current_date", __FILE__ . " linje " . __LINE__);
-	$row['status'] = 'expired';
+$expirable = array('invite' => array('partner_invites', 'sent'), 'access' => array('partner_access_requests', 'open'));
+if (isset($expirable[$kind]) && $row['status'] === $expirable[$kind][1] && $row['expires_at'] < date('Y-m-d')) {
+	list($table, $status) = $expirable[$kind];
+	$id = (int)$row['id'];
+	$decidedAt = $kind === 'access' ? ', decided_at = now()' : '';
+	$current = db_fetch_array(db_select("update $table set status = 'expired'$decidedAt where id = '$id' and status = '$status' and expires_at < current_date returning status, expires_at", __FILE__ . " linje " . __LINE__));
+	if (!$current) {
+		$current = db_fetch_array(db_select("select status, expires_at from $table where id = '$id'", __FILE__ . " linje " . __LINE__));
+	}
+	$row = $current ? array_replace($row, $current) : null;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $row) {
@@ -120,8 +124,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $row) {
 						$uc = array();
 						$q = db_select("select column_name from information_schema.columns where table_schema = current_schema() and table_name = 'brugere' and column_name in ('twofactor', 'tlf', 'tmp_kode')", __FILE__ . " linje " . __LINE__);
 						while ($c = db_fetch_array($q)) $uc[] = $c['column_name'];
-						db_modify("update brugere set brugernavn = '".db_escape_string($un)."', kode = '".db_escape_string(saldikrypt($rep, $pw))."', rettigheder = '$rights', email = '".db_escape_string($row['email'])."'".(in_array('twofactor', $uc) ? ", twofactor = false" : "").(in_array('tlf', $uc) ? ", tlf = ''" : "").(in_array('tmp_kode', $uc) ? ", tmp_kode = ''" : "")." where id = '$rep'", __FILE__ . " linje " . __LINE__);
-						$nid = $rep;
+						$updated = db_modify("update brugere set brugernavn = '".db_escape_string($un)."', kode = '".db_escape_string(saldikrypt($rep, $pw))."', rettigheder = '$rights', email = '".db_escape_string($row['email'])."'".(in_array('twofactor', $uc) ? ", twofactor = false" : "").(in_array('tlf', $uc) ? ", tlf = ''" : "").(in_array('tmp_kode', $uc) ? ", tmp_kode = ''" : "")." where id = '$rep'", __FILE__ . " linje " . __LINE__, false, null, true);
+						$nid = $updated === 1 ? $rep : 0;
 					} else {
 						$ry = db_fetch_array(db_select("select max(kodenr) as k from grupper where art = 'RA'", __FILE__ . " linje " . __LINE__));
 						$aar = ($ry && $ry['k']) ? (int)$ry['k'] : 1;
@@ -183,9 +187,8 @@ elseif ($kind == 'invite') {
 	elseif ($row['status'] == 'cancelled') print "<h1>Anmodningen er trukket tilbage</h1><p>".$f($row['pname'])." har annulleret anmodningen.</p>";
 	else {
 		$who = $f($row['pname']).($row['pcvr'] ? " (CVR ".$f($row['pcvr']).")" : "");
-		$op = bp_other_payer((int)$row['regnskab_id'], (int)$row['partner_id']);
-		$terms = ($grp && bp_group_takes_owner((int)$row['regnskab_id'], (int)$row['partner_id'])) ? ($op ? 'owner' : 'owner+payer') : 'access'; # 20261205 ASR one snapshot for the text and the hidden field (bp_access_terms()'s rule) (CodeRabbit on #960)
-		if ($terms != 'access') print "<h1>".$f($row['pname'])." vil tilknytte ".$f($row['regnskab'])." til koncernen</h1><p>$who vil optage regnskabet som et selskab i koncernen. Giver I adgang, sker følgende:</p><ul><li>Koncernen bliver ejer af regnskabet i Saldi. Koncernens medarbejdere kan åbne og bogføre i regnskabet og styre brugere.</li>".($terms == 'owner' ? "<li>".$f($op['name'])." betaler i dag for regnskabet, og det ændres ikke.</li>" : "<li>Regnskabet kommer på hovedselskabets samlede faktura fra næste periode, og Saldi flytter faktureringen.</li>")."<li>Koncernen kan derefter skifte pakke uden at spørge jer.</li><li>Andre bogholderes adgang ændres ikke.</li></ul><p>".($op ? "Koncernen kan senere udskille selskabet fra koncernen igen." : "Koncernen kan senere lade selskabet betale selv eller udskille det fra koncernen igen.")."</p>"; # 20261109 CL/ASR another firm that pays keeps paying (bp_other_payer(), review #960)
+		$terms = bp_access_terms((int)$row['regnskab_id'], (int)$row['partner_id'], $op);
+		if ($terms != 'access') print "<h1>".$f($row['pname'])." vil tilknytte ".$f($row['regnskab'])." til koncernen</h1><p>$who vil optage regnskabet som et selskab i koncernen. Giver I adgang, sker følgende:</p><ul><li>Koncernen bliver ejer af regnskabet i Saldi. Koncernens medarbejdere kan åbne og bogføre i regnskabet og styre brugere.</li>".($op ? "<li>".$f($op['name'])." betaler i dag for regnskabet, og det ændres ikke.</li>" : "<li>Regnskabet kommer på hovedselskabets samlede faktura fra næste periode, og Saldi flytter faktureringen.</li>")."<li>Koncernen kan derefter skifte pakke uden at spørge jer.</li><li>Andre bogholderes adgang ændres ikke.</li></ul><p>".($op ? "Koncernen kan senere udskille selskabet fra koncernen igen." : "Koncernen kan senere lade selskabet betale selv eller udskille det fra koncernen igen.")."</p>"; # 20261109 CL/ASR another firm that pays keeps paying (bp_other_payer(), review #960)
 		elseif ($grp) print "<h1>".$f($row['pname'])." vil tilknytte ".$f($row['regnskab'])." til koncernen</h1><p>$who vil gerne arbejde i jeres regnskab. Regnskabet har allerede en ejer i Saldi, så koncernen bliver ikke ejer: giver I adgang, kan koncernens medarbejdere åbne og bogføre i regnskabet. Jeres pakke, betaling og andre bogholderes adgang ændres ikke, og adgangen kan altid fjernes igen.</p>";
 		else print "<h1>".$f($row['pname'])." beder om adgang til ".$f($row['regnskab'])."</h1><p>$who vil gerne arbejde i jeres regnskab. Giver I adgang, kan deres medarbejdere åbne og bogføre i regnskabet. Jeres pakke, betaling og andre bogholderes adgang ændres ikke, og adgangen kan altid fjernes igen.</p>";
 		print ($row['message'] ? "<p><i>".$f($row['message'])."</i></p>" : "").($msg ? "<p class=\"err\">".$f($msg)."</p>" : "");

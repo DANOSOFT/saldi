@@ -1,5 +1,5 @@
 <?php
-// --- includes/entitlements.php --- ver 5.1.1 --- 2026.11.24 ---
+// --- includes/entitlements.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later; see admin/vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261010 CL/ASR New. Catalogue + entitlement layer in the master database, tables as in Requirements_packages_entitlements_billing_EN.md §4.1/§5.1 with three additions needed for the operator's subscription card: prices on plans/addons (price_ore, billing_interval, extra_user_price_ore), valid_from on regnskab_entitlements, and regnskab_plan_changes for changes with a future effective date.
@@ -19,6 +19,7 @@
 //                 The usage count reads column names and the type of brugere.status from information_schema on MySQL/MariaDB, and months come from DATE_FORMAT() there instead of to_char().
 //                 ent_usage_history() picks the last snapshot per month in PHP instead of DISTINCT ON, and the column key is quoted on MySQL/MariaDB (db_key_column()).
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261211 CDX/NTR Write the optional actor suffix when inserting an entitlement override.
 
 if (!function_exists('ent_tables_ensure')) {
 include_once(__DIR__ . '/database/compatibility.php');
@@ -305,10 +306,10 @@ function ent_override_error($kind, $reason, $expires) {
 	if (!$hasEx && !($kind == 'plan' && (stripos($reason, 'grandfather') !== false || stripos($reason, 'overgangsordning') !== false))) return 'Udløbsdato er påkrævet (undtagen overgangsordning)';
 	return '';
 }
-function ent_add_override($rid, $kind, $key, $value, $reason, $expires) {
+function ent_add_override($rid, $kind, $key, $value, $reason, $expires, $actorSuffix = '') {
 	if ($e = ent_override_error($kind, $reason, $expires)) return $e;
 	$ex = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$expires) ? "'$expires'" : 'NULL';
-	db_modify("insert into regnskab_overrides (regnskab_id, kind, ".db_key_column().", value, reason, expires_at, created_by) values ('".(int)$rid."', '$kind', '".db_escape_string($key)."', '".db_escape_string($value)."', '".db_escape_string($reason)."', $ex, '".db_escape_string(ent_actor())."')", __FILE__ . " linje " . __LINE__);
+	db_modify("insert into regnskab_overrides (regnskab_id, kind, ".db_key_column().", value, reason, expires_at, created_by) values ('".(int)$rid."', '$kind', '".db_escape_string($key)."', '".db_escape_string($value)."', '".db_escape_string($reason)."', $ex, '".db_escape_string(ent_actor().$actorSuffix)."')", __FILE__ . " linje " . __LINE__);
 	ent_log('entitlement.override_added', (int)$rid, "$kind $key = $value".($ex != 'NULL' ? " indtil $expires" : '').' – '.$reason);
 	return '';
 }

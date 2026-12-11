@@ -47,6 +47,7 @@
 // 20261205 ASR A closed account is not opened through the accountant panel (CodeRabbit on #960).
 // 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
 // 20261211 CDX/NTR Allow signed account row IDs, including the negative IDs reserved for test accounts.
+// 20261211 CDX/NTR Use the shared signed account ID parser.
 
 @session_start();
 $s_id=session_id();
@@ -68,25 +69,14 @@ if ($db != $sqdb) {
 	exit;
 }
 
-$requestedId = ifset($_GET, 'db_id', '');
-$tmp_db_id = '';
-if (is_string($requestedId) && preg_match('/\A(-?)0*([0-9]+)\z/', $requestedId, $idParts)) {
-	$validatedId = filter_var(
-		$idParts[1] . $idParts[2],
-		FILTER_VALIDATE_INT,
-		array('options' => array('min_range' => -2147483648, 'max_range' => 2147483647))
-	);
-	if ($validatedId !== false) {
-		$tmp_db_id = (string)$validatedId;
-	}
-}
+include(__DIR__ . '/../includes/partnerScope.php');
+$tmp_db_id = (string)partner_regnskab_id(ifset($_GET, 'db_id', ''));
 
 // 20261012 CL/ASR Access check (none existed): the same rule as the account list in vis_regnskaber.php – the admin flag
 //                  or the account in the user's access list – so everything the list shows can still be opened, and
 //                  nothing else can be opened by typing an id in the address.
 $r = db_fetch_array(db_select("select rettigheder from brugere where brugernavn = '".db_escape_string($brugernavn)."'", __FILE__ . " linje " . __LINE__));
 list($admin, , , $tmp) = array_pad(explode(",", (string)($r ? $r['rettigheder'] : ''), 4), 4, '');
-include(__DIR__ . '/../includes/partnerScope.php');
 partner_tables_ensure();
 $vr_pu = partner_current_user();
 $vr_readonly = false;

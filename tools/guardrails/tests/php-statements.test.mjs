@@ -53,3 +53,12 @@ test("leaves existing and only re-indented lines alone", () => {
     "$new = 1; $bad = 2;",
   ], { added: [3, 4], removed: ["$moved = 1; $legacy = 3;"] }), [4]);
 });
+
+test("one removal exempts only one identical addition", () => {
+  const compressed = "$a = 1; $b = 2;";
+  assert.deepEqual(flagged([
+    "<?php",
+    "  " + compressed,
+    "    " + compressed,
+  ], { added: [2, 3], removed: [compressed] }), [3]);
+});

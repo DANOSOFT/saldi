@@ -24,6 +24,7 @@ $s_id=session_id();
 // 20261205 ASR Includes use __DIR__ and request lookups use ifset() (doc/ai/convention_include_paths.md, convention_ifset.md).
 // 20261205 ASR CodeRabbit's review of 4b583650 on #960: the confirmation of an access request names the account by number, and a customer invitation from the create page reconnects to the master and reports an error when the placeholder user cannot be read.
 // 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
+// 20261211 CDX/NTR Mark customer-paid Finans accounts exempt from trial tracking.
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
@@ -119,17 +120,13 @@ if (isset($_POST['bp_action'])) {
 		$db_id = (int)$res['db_id'];
 		$newdb = $res['db'];
 		db_modify("update regnskab set lukket = '' where id = '$db_id' and lukket is null", __FILE__ . " linje " . __LINE__);
-		// plan, payer, trial follow-up
-		if ($grp) {
-			ent_write_plan($db_id, $f['plan'], date('Y-m-d'), 'manual');
-			db_modify("insert into regnskab_trial (regnskab_id, started, ends, source, resolved, resolved_at, updated_by) values ('$db_id', current_date, current_date, 'opret', 'exempt', now(), '".db_escape_string(ent_actor())."')", __FILE__ . " linje " . __LINE__);
-		} # a group company has no trial
-		elseif ($f['model'] == 'partner') {
-			ent_write_plan($db_id, 'finans', date('Y-m-d'), 'manual');
+		// Group companies and Finans accounts start without a trial.
+		$initialPlan = !$grp && $f['model'] == 'partner' ? 'finans' : $f['plan'];
+		if ($grp || $initialPlan == 'finans') {
+			ent_write_plan($db_id, $initialPlan, date('Y-m-d'), 'manual');
 			db_modify("insert into regnskab_trial (regnskab_id, started, ends, source, resolved, resolved_at, updated_by) values ('$db_id', current_date, current_date, 'opret', 'exempt', now(), '".db_escape_string(ent_actor())."')", __FILE__ . " linje " . __LINE__);
 		} else {
-			if ($f['plan'] == 'finans') ent_write_plan($db_id, 'finans', date('Y-m-d'), 'manual');
-			else ent_start_trial($db_id, $f['plan'], 30);
+			ent_start_trial($db_id, $initialPlan, 30);
 			tr_register($db_id);
 		}
 		db_modify("insert into regnskab_partners (regnskab_id, partner_id, access, created_by, note, payer, responsible_bruger_id) values ('$db_id', '$pid', '".($grp ? 'owner' : 'full')."', '".(int)$me['id']."', '".($grp ? 'oprettet af koncernen' : 'oprettet af bogholder')."', '".($f['model'] == 'partner' ? 'partner' : 'customer')."', ".($resp ?: 'NULL').")", __FILE__ . " linje " . __LINE__);

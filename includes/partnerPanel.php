@@ -1,5 +1,5 @@
 <?php
-// --- includes/partnerPanel.php --- ver 5.1.1 --- 2026.12.05 ---
+// --- includes/partnerPanel.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later; see admin/vis_regnskaber.php for the full notice.
 // Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
@@ -62,6 +62,7 @@
 //              A customer user's login and password are written in one transaction, and a username longer than the login page accepts is refused.
 //              The work cache is written with one upsert, within each column's width, and a failed read in a customer database keeps the earlier figures.
 //              The first company details are cut to the same widths as an update, a group's plan change stops when the company's usage cannot be read, and the firm's history shows an account's name only for accounts it has had access to.
+// 20261211 CDX/NTR Validate panel fields and serialize access requests and employee creation.
 
 if (!function_exists('bp_tables_ensure')) {
 
@@ -537,7 +538,12 @@ function bp_invite_create($kind, $rid, $name, $email, $opt = array()) {
 	bp_tables_ensure();
 	$email = trim((string)$email);
 	$name = trim((string)$name);
-	if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return array(0, bp_t('Skriv en gyldig e-mail','Enter a valid e-mail'));
+	if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 120) {
+		return array(0, bp_t('Skriv en gyldig e-mail på højst 120 tegn','Enter a valid e-mail of at most 120 characters'));
+	}
+	if (mb_strlen($name) > 120) {
+		return array(0, bp_t('Navnet må højst være 120 tegn','The name may be at most 120 characters'));
+	}
 	if (!in_array($kind, array('employee', 'customer_user'), true)) return array(0, 'Ukendt type');
 	if ($kind == 'customer_user' && !partner_can((int)$rid, 'open')) return array(0, bp_t('Regnskabet er ikke tilknyttet','The account is not linked'));
 	if ($kind == 'customer_user' && !(bp_can('users') && bp_can('work'))) return array(0, bp_t('Kundebrugere med alle rettigheder kræver rettighederne Administrere brugere og Arbejde i regnskaber','Customer users with all rights require the rights Manage users and Work in accounts')); # 20261109 CL/ASR for every caller, as on the card (review #960)
@@ -550,7 +556,10 @@ function bp_invite_create($kind, $rid, $name, $email, $opt = array()) {
 	$tok = bp_token();
 	$exp = date('Y-m-d', strtotime('+'.BP_INVITE_DAYS.' days'));
 	$r = db_fetch_array(db_select("insert into partner_invites (partner_id, kind, regnskab_id, name, email, partner_role, rights, scope, role, message, token, created_by, sent_at, expires_at, replaces_user_id) values ('".bp_pid()."', '$kind', ".($rid ? "'".(int)$rid."'" : 'NULL').", '".db_escape_string($name)."', '".db_escape_string($email)."', '".db_escape_string((string)($opt['partner_role'] ?? 'employee'))."', '".db_escape_string((string)($opt['rights'] ?? 'work'))."', '".db_escape_string((string)($opt['scope'] ?? 'all'))."', '".db_escape_string((string)($opt['role'] ?? 'all'))."', '".db_escape_string((string)($opt['message'] ?? ''))."', '$tok', '".(int)bp_me()['id']."', now(), '$exp', ".(!empty($opt['replaces']) ? "'".(int)$opt['replaces']."'" : 'NULL').") returning id", __FILE__ . " linje " . __LINE__));
-	$id = (int)$r['id'];
+	$id = (int)($r['id'] ?? 0);
+	if (!$id) {
+		return array(0, bp_t('Invitationen kunne ikke gemmes','The invitation could not be saved'));
+	}
 	$sent = bp_invite_mail($id);
 	bp_log('partner.invite_sent', $rid ?: null, "$kind: $name <$email>".(!empty($opt['replaces']) ? ' (udskifter bruger '.(int)$opt['replaces'].')' : ''));
 	return array($id, $sent ? '' : bp_mail_failed_msg(bp_t('Invitationen','The invitation'), $email)); # 20261203 CL/ASR saved but not sent: say so and point to Send igen (review #960)
@@ -672,14 +681,30 @@ function bp_access_request_create($rid, $message) {
 	bp_tables_ensure();
 	$rid = (int)$rid;
 	$pid = bp_pid();
-	$reg = db_fetch_array(db_select("select id, regnskab, email from regnskab where id = '$rid' and ".bp_findable_where(), __FILE__ . " linje " . __LINE__));
-	if (!$reg) return array(0, bp_t('Regnskabet findes ikke','Account not found')); # 20261109 CL/ASR the same accounts as the search (review #960)
-	if (partner_link($rid)) return array(0, bp_t('I har allerede adgang til regnskabet','You already have access to the account'));
-	if (db_fetch_array(db_select("select 1 from partner_access_requests where partner_id = '$pid' and regnskab_id = '$rid' and status = 'open'", __FILE__ . " linje " . __LINE__))) return array(0, bp_t('Der er allerede en åben anmodning','There is already an open request'));
+	// Serialize request creation on the same ledger row used for access decisions.
+	transaktion('begin');
+	$reg = db_fetch_array(db_select("select id, regnskab, email from regnskab where id = '$rid' and ".bp_findable_where()." for update", __FILE__ . " linje " . __LINE__));
+	if (!$reg) {
+		transaktion('rollback');
+		return array(0, bp_t('Regnskabet findes ikke','Account not found')); # 20261109 CL/ASR the same accounts as the search (review #960)
+	}
+	if (partner_link($rid)) {
+		transaktion('rollback');
+		return array(0, bp_t('I har allerede adgang til regnskabet','You already have access to the account'));
+	}
+	if (db_fetch_array(db_select("select 1 from partner_access_requests where partner_id = '$pid' and regnskab_id = '$rid' and status = 'open'", __FILE__ . " linje " . __LINE__))) {
+		transaktion('rollback');
+		return array(0, bp_t('Der er allerede en åben anmodning','There is already an open request'));
+	}
 	$to = filter_var((string)$reg['email'], FILTER_VALIDATE_EMAIL) ? $reg['email'] : bp_saldi_mail();
 	$tok = bp_token();
 	$exp = date('Y-m-d', strtotime('+'.BP_INVITE_DAYS.' days'));
 	$r = db_fetch_array(db_select("insert into partner_access_requests (partner_id, regnskab_id, requested_by, message, token, sent_to, sent_at, expires_at) values ('$pid', '$rid', '".(int)bp_me()['id']."', '".db_escape_string($message)."', '$tok', '".db_escape_string($to)."', now(), '$exp') returning id", __FILE__ . " linje " . __LINE__));
+	if (empty($r['id'])) {
+		transaktion('rollback');
+		return array(0, bp_t('Anmodningen kunne ikke gemmes','The request could not be saved'));
+	}
+	transaktion('commit');
 	$sent = bp_access_request_mail((int)$r['id']);
 	bp_log('partner.access_requested', $rid, 'regnskab nr. '.$rid.' → '.($to == $reg['email'] ? bp_mask_email($to) : 'Saldi').($message ? ' – '.$message : ''));
 	if (!$sent) return array((int)$r['id'], bp_mail_failed_msg(bp_t('Anmodningen','The request'), $to == $reg['email'] ? bp_mask_email($to) : 'Saldi')); # 20261203 CL/ASR saved but not sent (review #960)
@@ -730,12 +755,13 @@ function bp_access_request_cancel($id) {
 function bp_group_takes_owner($rid, $pid) {
 	return !db_fetch_array(db_select("select 1 from regnskab_partners where regnskab_id = '".(int)$rid."' and access = 'owner' and until is null and partner_id <> '".(int)$pid."'", __FILE__ . " linje " . __LINE__));
 }
-// 20261203 CL/ASR What approving gives the firm, as the approval page and the mail describe it: 'access', 'owner' or 'owner+payer'.
-//                  The page sends the terms it showed, and bp_access_request_decide() refuses an approval whose terms have changed since (review #960).
-function bp_access_terms($rid, $pid) {
+// The terms bind approval to the existing paying firm when ownership and payment are separate.
+function bp_access_terms($rid, $pid, ?array &$payer = null): string {
+	$payer = null;
 	$k = db_fetch_array(db_select("select kind from partners where id = '".(int)$pid."'", __FILE__ . " linje " . __LINE__));
 	if (!$k || $k['kind'] != 'koncern' || !bp_group_takes_owner($rid, $pid)) return 'access';
-	return bp_other_payer($rid, $pid) ? 'owner' : 'owner+payer';
+	$payer = bp_other_payer($rid, $pid);
+	return $payer ? 'owner:'.(int)$payer['id'] : 'owner+payer';
 }
 // Customer (or Saldi) decides via the token page. $by = text for the log. $terms = the terms the page showed (bp_access_terms()), null when not known.
 function bp_access_request_decide($token, $accept, $by, $terms = null) {
@@ -1051,10 +1077,13 @@ function bp_ledger_user_set($reg, $uid, $mode) {
 }
 function bp_ledger_company_save($reg, $f) {
 	global $sqhost, $squser, $sqpass;
+	if (isset($f['email']) && mb_strlen(trim((string)$f['email'])) > 60) {
+		return bp_t('E-mail må højst være 60 tegn','E-mail may be at most 60 characters');
+	}
 	if (!bp_tenant_connect($reg['db'])) return bp_t('Kunne ikke forbinde til regnskabet','Could not connect to the account');
 	$set = array();
 	$ins = array();
-	foreach (array('firmanavn' => 60, 'addr1' => 60, 'postnr' => 10, 'bynavn' => 60, 'kontakt' => 60, 'tlf' => 20, 'email' => 120, 'cvrnr' => 20) as $k => $len) {
+	foreach (array('firmanavn' => 60, 'addr1' => 60, 'postnr' => 10, 'bynavn' => 60, 'kontakt' => 60, 'tlf' => 20, 'email' => 60, 'cvrnr' => 20) as $k => $len) {
 		if (isset($f[$k])) {
 			$ins[$k] = db_escape_string(mb_substr(trim((string)$f[$k]), 0, $len));
 			$set[] = "$k = '".$ins[$k]."'";
@@ -1201,7 +1230,7 @@ function bp_employee_remove($bid) {
 	$u = db_fetch_array(db_select("select rettigheder from brugere where id = '$bid'", __FILE__ . " linje " . __LINE__));
 	list($ua, $uo, $us, $ut) = array_pad(explode(",", (string)($u ? $u['rettigheder'] : ''), 4), 4, '');
 	$ul = array_values(array_filter(array_map('trim', explode(",", $ut)), 'strlen'));
-	$uleft = array_values(array_filter($ul, fn($x) => !(ctype_digit($x) && in_array((int)$x, $frids, true))));
+	$uleft = array_values(array_filter($ul, fn($x) => !in_array(partner_regnskab_id($x), $frids, true)));
 	if ($u && count($uleft) != count($ul)) {
 		db_modify("update brugere set rettigheder = '".db_escape_string("$ua,$uo,$us,".implode(",", $uleft))."' where id = '$bid'", __FILE__ . " linje " . __LINE__);
 		partner_log('partner.legacy_access_removed', null, bp_pid(), $e['brugernavn'].': '.implode(',', array_diff($ul, $uleft)).' (adgang_til før: '.$ut.')');
@@ -1222,16 +1251,33 @@ function bp_employee_create($username, $password, $name, $email, $role, $rights,
 	if (!bp_login_name_ok($username)) return array(0, bp_login_name_msg());
 	if (strlen($password) < 8) return array(0, bp_t('Adgangskoden skal være mindst 8 tegn','The password must be at least 8 characters'));
 	if (!partner_login_free($username)) return array(0, bp_t('Brugernavnet er optaget – vælg et andet','The username is taken – choose another'));
-	$r = db_fetch_array(db_select("insert into brugere (brugernavn, rettigheder, status, email) values ('".db_escape_string($username)."', ',,,', true, '".db_escape_string(trim((string)$email))."') returning id", __FILE__ . " linje " . __LINE__));
-	$bid = (int)$r['id'];
-	db_modify("update brugere set kode = '".db_escape_string(saldikrypt($bid, $password))."' where id = '$bid'", __FILE__ . " linje " . __LINE__);
 	$rights = array_values(array_intersect(array_keys(partner_rights_all()), (array)$rights));
-	db_modify("insert into partner_users (bruger_id, partner_id, partner_role, rights, scope, name) values ('$bid', '".bp_pid()."', '".($role == 'owner' ? 'owner' : 'employee')."', '".(implode(',', $rights) ?: '-')."', '".($scope == 'selected' ? 'selected' : 'all')."', '".db_escape_string(mb_substr(trim((string)$name), 0, 120))."')", __FILE__ . " linje " . __LINE__);
-	if ($scope == 'selected') {
-		foreach (array_map('intval', (array)$ids) as $rid) {
-			if ($rid) db_modify("insert into partner_user_access (bruger_id, regnskab_id) values ('$bid', '$rid')", __FILE__ . " linje " . __LINE__);
-		}
+	$ids = array_unique(array_map('intval', (array)$ids));
+	transaktion('begin');
+	try {
+		$bid = db_with_exceptions(function () use ($username, $password, $name, $email, $role, $rights, $scope, $ids) {
+			$r = db_fetch_array(db_select("insert into brugere (brugernavn, rettigheder, status, email) values ('".db_escape_string($username)."', ',,,', true, '".db_escape_string(trim((string)$email))."') returning id", __FILE__ . " linje " . __LINE__));
+			$bid = (int)($r['id'] ?? 0);
+			if (!$bid) {
+				return 0;
+			}
+			db_modify("update brugere set kode = '".db_escape_string(saldikrypt($bid, $password))."' where id = '$bid'", __FILE__ . " linje " . __LINE__);
+			db_modify("insert into partner_users (bruger_id, partner_id, partner_role, rights, scope, name) values ('$bid', '".bp_pid()."', '".($role == 'owner' ? 'owner' : 'employee')."', '".(implode(',', $rights) ?: '-')."', '".($scope == 'selected' ? 'selected' : 'all')."', '".db_escape_string(mb_substr(trim((string)$name), 0, 120))."')", __FILE__ . " linje " . __LINE__);
+			if ($scope == 'selected') {
+				foreach ($ids as $rid) {
+					if ($rid) db_modify("insert into partner_user_access (bruger_id, regnskab_id) values ('$bid', '$rid')", __FILE__ . " linje " . __LINE__);
+				}
+			}
+			return $bid;
+		});
+	} catch (RuntimeException $error) {
+		$bid = 0;
 	}
+	if (!$bid) {
+		transaktion('rollback');
+		return array(0, bp_t('Medarbejderen kunne ikke oprettes','The employee could not be created'));
+	}
+	transaktion('commit');
 	bp_log('partner.employee_added', null, "$username ($role; ".implode(',', $rights)."; ".($scope == 'selected' ? count((array)$ids).' udvalgte' : 'alle').")".($viaInvite ? " via invitation $viaInvite" : ''));
 	bp_group_notify(bp_pid(), 'Ny medarbejder', $username);
 	return array($bid, '');

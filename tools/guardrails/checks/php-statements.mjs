@@ -53,9 +53,22 @@ export default {
 
     return files.flatMap((file, index) => {
       const lines = splitLines(sources[index]);
-      const removed = new Set(file.hunks.flatMap((hunk) => hunk.removed.map((line) => line.trim())));
+      const removed = new Map();
+      for (const hunk of file.hunks) {
+        for (const line of hunk.removed) {
+          const key = line.trim();
+          removed.set(key, (removed.get(key) ?? 0) + 1);
+        }
+      }
       return compressedLines[index]
-        .filter((line) => file.added.has(line) && !removed.has(lines[line - 1].trim()))
+        .filter((line) => {
+          if (!file.added.has(line)) return false;
+          const key = lines[line - 1].trim();
+          const remaining = removed.get(key) ?? 0;
+          if (!remaining) return true;
+          removed.set(key, remaining - 1);
+          return false;
+        })
         .map((line) => ({
           path: file.path,
           line,

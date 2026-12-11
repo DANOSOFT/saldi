@@ -33,6 +33,7 @@ $s_id=session_id();
 // 20261205 ASR CodeRabbit's review of 4b583650 on #960: ending the firm's access also removes its users' access in the same transaction, so a request that stops halfway leaves no access behind.
 //              The firm's feature switch is marked with the firm, so it stays the firm's own when the employee who made it leaves, and the upgrade preview's texts are converted to UTF-8 before json_encode().
 // 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
+// 20261211 CDX/NTR Replace feature overrides atomically and reuse the account user limit.
 
 $css="../css/standard.css";
 $title="Bogholderpanel";
@@ -132,18 +133,33 @@ if (isset($_POST['bp_action'])) {
 				# 20261205 ASR the firm changes only its own switch: an override Saldi (or another firm) set stays, and the switch is refused while it is active (review #960)
 				$ovw = "regnskab_id = '$arid' and kind = 'feature' and key = '".db_escape_string($fk)."' and (expires_at is null or expires_at >= current_date)";
 				$own = "(created_by like '% · bp:".(int)$pid."' or created_by in (select b.brugernavn from brugere b join partner_users pu on pu.bruger_id = b.id where pu.partner_id = '".(int)$pid."'))"; # 20261205 ASR marked with the firm, so the switch stays the firm's own after the employee leaves (CodeRabbit on #960)
-				if (db_fetch_array(db_select("select 1 from regnskab_overrides where $ovw and not ($own)", __FILE__ . " linje " . __LINE__))) $notes[] = bp_t('Saldi har en særlig aftale om funktionen for kunden, så den kan ikke ændres herfra. Kontakt Saldi.','Saldi has a separate arrangement for this feature for the customer, so it cannot be changed from here. Contact Saldi.');
-				else {
-					db_modify("update regnskab_overrides set expires_at = current_date - 1 where $ovw and $own", __FILE__ . " linje " . __LINE__);
-					if ($to == 'off') {
-						$e = ent_add_override($arid, 'feature', $fk, 'off', bp_t('Slået fra af','Switched off by').' '.bp_display_name().' ('.bp_partner()['name'].')', date('Y-m-d', strtotime('+10 years')));
-						if (!$e) db_modify("update regnskab_overrides set created_by = created_by || ' · bp:".(int)$pid."' where id = (select max(id) from regnskab_overrides where regnskab_id = '$arid' and kind = 'feature' and key = '".db_escape_string($fk)."')", __FILE__ . " linje " . __LINE__);
-						$notes[] = $e ?: bp_t('Funktionen er slået fra for kunden','The feature is switched off for the customer');
-					} else {
+				transaktion('begin');
+				try {
+					$e = db_with_exceptions(function () use ($arid, $fk, $to, $ovw, $own, $pid) {
+						db_fetch_array(db_select("select id from regnskab where id = '$arid' for update", __FILE__ . " linje " . __LINE__));
+						if (db_fetch_array(db_select("select 1 from regnskab_overrides where $ovw and not ($own)", __FILE__ . " linje " . __LINE__))) {
+							return bp_t('Saldi har en særlig aftale om funktionen for kunden, så den kan ikke ændres herfra. Kontakt Saldi.','Saldi has a separate arrangement for this feature for the customer, so it cannot be changed from here. Contact Saldi.');
+						}
+						db_modify("update regnskab_overrides set expires_at = current_date - 1 where $ovw and $own", __FILE__ . " linje " . __LINE__);
+						if ($to == 'off') {
+							return ent_add_override(
+								$arid,
+								'feature',
+								$fk,
+								'off',
+								bp_t('Slået fra af','Switched off by').' '.bp_display_name().' ('.bp_partner()['name'].')',
+								date('Y-m-d', strtotime('+10 years')),
+								' · bp:'.(int)$pid
+							);
+						}
 						ent_log('entitlement.override_expired', $arid, "feature $fk – slået til igen af ".bp_display_name());
-						$notes[] = bp_t('Funktionen er slået til igen','The feature is switched on again');
-					}
+						return '';
+					});
+				} catch (RuntimeException $error) {
+					$e = bp_t('Funktionen kunne ikke ændres','The feature could not be changed');
 				}
+				transaktion($e ? 'rollback' : 'commit');
+				$notes[] = $e ?: ($to == 'off' ? bp_t('Funktionen er slået fra for kunden','The feature is switched off for the customer') : bp_t('Funktionen er slået til igen','The feature is switched on again'));
 			}
 		} elseif ($a == 'propose' && bp_can('subscription')) {
 			$key = (string)ifset($_POST, 'plan_key', '');
@@ -245,7 +261,7 @@ if ($rid) {
 		print "</div></div></section>";
 		print "<div class=\"vr-grid2\" style=\"margin-top:22px\"><section class=\"vr-sect\"><h2>".bp_t('Virksomhedsoplysninger','Company details')." <small>".bp_t('fra regnskabets stamdata','from the account\'s master data')."</small></h2><div class=\"vr-card\">";
 		if (!$readonly && !$c['closed']) {
-			print "<form method=\"post\" class=\"vr-form bp-wide\"><input type=\"hidden\" name=\"bp_action\" value=\"company\"><input type=\"hidden\" name=\"regnskab_id\" value=\"$rid\">".implode('', array_map(fn($k, $ck) => "<input type=\"hidden\" name=\"orig_$k\" value=\"".bp_h($cc[$ck] ?? '')."\">", array('firmanavn','cvrnr','addr1','postnr','bynavn','kontakt','tlf','email'), array('firma','cvr','addr1','postnr','bynavn','kontakt','tlf','email')))."<div class=\"bp-cols\"><label>".bp_t('Firmanavn','Company name')."<input class=\"vr-inp\" name=\"firmanavn\" value=\"".bp_h($cc['firma'] ?? '')."\" maxlength=\"60\"></label><label>CVR<input class=\"vr-inp\" name=\"cvrnr\" value=\"".bp_h($cc['cvr'] ?? '')."\" maxlength=\"20\"></label><label>".bp_t('Adresse','Address')."<input class=\"vr-inp\" name=\"addr1\" value=\"".bp_h($cc['addr1'] ?? '')."\" maxlength=\"60\"></label><label>".bp_t('Postnr. og by','Zip and city')."<span class=\"vr-inline\" style=\"flex-wrap:nowrap\"><input class=\"vr-inp\" name=\"postnr\" value=\"".bp_h($cc['postnr'] ?? '')."\" style=\"width:90px\" maxlength=\"10\"><input class=\"vr-inp\" name=\"bynavn\" value=\"".bp_h($cc['bynavn'] ?? '')."\" maxlength=\"60\"></span></label><label>".bp_t('Kontaktperson','Contact person')."<input class=\"vr-inp\" name=\"kontakt\" value=\"".bp_h($cc['kontakt'] ?? '')."\" maxlength=\"60\"></label><label>".bp_t('Telefon','Phone')."<input class=\"vr-inp\" name=\"tlf\" value=\"".bp_h($cc['tlf'] ?? '')."\" maxlength=\"20\"></label><label style=\"grid-column:1/-1\">E-mail<input class=\"vr-inp\" type=\"email\" name=\"email\" value=\"".bp_h($cc['email'] ?? '')."\" maxlength=\"120\"></label></div><div><button type=\"submit\" class=\"vr-btn\">".findtekst('3|Gem', $sprog_id)."</button> <span class=\"bp-note-inline\">".bp_t('Gemmes i kundens regnskab og logges.','Saved in the customer account and logged.')."</span></div></form>";
+			print "<form method=\"post\" class=\"vr-form bp-wide\"><input type=\"hidden\" name=\"bp_action\" value=\"company\"><input type=\"hidden\" name=\"regnskab_id\" value=\"$rid\">".implode('', array_map(fn($k, $ck) => "<input type=\"hidden\" name=\"orig_$k\" value=\"".bp_h($cc[$ck] ?? '')."\">", array('firmanavn','cvrnr','addr1','postnr','bynavn','kontakt','tlf','email'), array('firma','cvr','addr1','postnr','bynavn','kontakt','tlf','email')))."<div class=\"bp-cols\"><label>".bp_t('Firmanavn','Company name')."<input class=\"vr-inp\" name=\"firmanavn\" value=\"".bp_h($cc['firma'] ?? '')."\" maxlength=\"60\"></label><label>CVR<input class=\"vr-inp\" name=\"cvrnr\" value=\"".bp_h($cc['cvr'] ?? '')."\" maxlength=\"20\"></label><label>".bp_t('Adresse','Address')."<input class=\"vr-inp\" name=\"addr1\" value=\"".bp_h($cc['addr1'] ?? '')."\" maxlength=\"60\"></label><label>".bp_t('Postnr. og by','Zip and city')."<span class=\"vr-inline\" style=\"flex-wrap:nowrap\"><input class=\"vr-inp\" name=\"postnr\" value=\"".bp_h($cc['postnr'] ?? '')."\" style=\"width:90px\" maxlength=\"10\"><input class=\"vr-inp\" name=\"bynavn\" value=\"".bp_h($cc['bynavn'] ?? '')."\" maxlength=\"60\"></span></label><label>".bp_t('Kontaktperson','Contact person')."<input class=\"vr-inp\" name=\"kontakt\" value=\"".bp_h($cc['kontakt'] ?? '')."\" maxlength=\"60\"></label><label>".bp_t('Telefon','Phone')."<input class=\"vr-inp\" name=\"tlf\" value=\"".bp_h($cc['tlf'] ?? '')."\" maxlength=\"20\"></label><label style=\"grid-column:1/-1\">E-mail<input class=\"vr-inp\" type=\"email\" name=\"email\" value=\"".bp_h($cc['email'] ?? '')."\" maxlength=\"60\"></label></div><div><button type=\"submit\" class=\"vr-btn\">".findtekst('3|Gem', $sprog_id)."</button> <span class=\"bp-note-inline\">".bp_t('Gemmes i kundens regnskab og logges.','Saved in the customer account and logged.')."</span></div></form>";
 		}
 		if ($readonly || $c['closed']) {
 			print "<div class=\"vr-kv\">";
@@ -277,7 +293,7 @@ if ($rid) {
 		$lu = bp_ledger_users($reg);
 		$users = array_filter($lu['users'], fn($u) => !$u['revisor']);
 		$revs = array_filter($lu['users'], fn($u) => $u['revisor']);
-		$maxU = $ent['plan'] ? $ent['limits']['max_users'] : (int)$reg['brugerantal'];
+		$maxU = bp_ledger_max_users($reg);
 		$schemeFinans = ($c['payer'] == 'partner' && ($c['plan_key'] == 'finans' || !$c['plan_key']));
 		$lvl = array('all' => bp_t('Alle rettigheder','All rights'), 'readonly' => bp_t('Kun læsning','Read only'), 'limited' => bp_t('Begrænset','Limited'), 'locked' => bp_t('Lukket','Locked'));
 		print "<section class=\"vr-sect\"><h2>".(bp_is_group() ? bp_t('Selskabets brugere','The company\'s users') : bp_t('Kundens brugere','Customer users'))." <small>".count($users).' '.bp_t('af','of').' '.($maxU === null ? bp_t('ubegrænset','unlimited') : $maxU).($schemeFinans && !bp_is_group() ? ' · '.bp_t('én kundebruger er med i bogholderbetalt Finans','one customer user is included in firm-paid Finans') : '')."</small></h2><div class=\"vr-card\"><table class=\"vr-t\"><thead><tr><th>".bp_t('Brugernavn','Username')."</th><th>E-mail</th><th>".bp_t('Telefon','Phone')."</th><th>2FA</th><th>".bp_t('Rettigheder','Rights')."</th><th></th></tr></thead><tbody>";
