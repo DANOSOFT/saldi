@@ -2,8 +2,10 @@
 // tests/characterization/support/run_public_booking_api.php
 //
 // Child-process runner for the login-free booking APIs, remoteBooking/api.php
-// and mysale/api.php, and for the booking page that calls the first,
-// remoteBooking/index.php.
+// and mysale/api.php, for the booking page that calls the first,
+// remoteBooking/index.php, and for the payment link and confirmation mail
+// scripts both pages call (vibrantPaymentLink.php and sendMail.php in
+// remoteBooking/ and mysale/).
 //
 // The regnskab comes from the query string (?id= for remoteBooking/api.php,
 // ?db= for mysale/api.php and the page). Several branches end with exit(), so
@@ -14,8 +16,9 @@
 // booking the session's createBooking recorded in it, so a request can carry
 // a session cookie.
 //
-// argv: 1 = the script, remoteBooking/api.php, mysale/api.php or
-//           remoteBooking/index.php
+// argv: 1 = the script, remoteBooking/api.php, mysale/api.php,
+//           remoteBooking/index.php, or vibrantPaymentLink.php or
+//           sendMail.php in remoteBooking/ or mysale/
 //       2 = query string, e.g. "getClosedDates&id=saldi_7"
 //       3 = optional request body, e.g. the JSON createBooking reads; sent as
 //           a POST and read by the script from php://input ('' for none)
@@ -45,9 +48,14 @@
 // 20261105 CL/LH The output has what the session held after the script (RemoteBookingCustomerTest: createCust, then createBooking).
 // 20261105 CL/LH The booking page remoteBooking/index.php runs too, a visitor's sessions can live on between requests in a directory ("store:"), and the output has the session cookie the browser keeps (RemoteBookingCustomerTest: a browser without a cookie).
 // 20261116 CL/ASR Documents that updateBooking and Mit salg's createBooking read the session too (RemoteBookingRejectTest, BookingOrderVatTest).
+// 20261210 CL/MMR SST-1045 The payment link and confirmation mail scripts of both pages run too (PublicBookingLinkMailTest).
 
-if ($argc < 3 || !in_array($argv[1], ['remoteBooking/api.php', 'mysale/api.php', 'remoteBooking/index.php'], true)) {
-    fwrite(STDERR, "usage: php run_public_booking_api.php <remoteBooking/api.php|mysale/api.php|remoteBooking/index.php> <query string> [request body] [session id] [session JSON|store:<directory>]\n");
+$chartestScripts = [
+    'remoteBooking/api.php', 'mysale/api.php', 'remoteBooking/index.php',
+    'remoteBooking/vibrantPaymentLink.php', 'mysale/vibrantPaymentLink.php', 'remoteBooking/sendMail.php', 'mysale/sendMail.php',
+];
+if ($argc < 3 || !in_array($argv[1], $chartestScripts, true)) {
+    fwrite(STDERR, "usage: php run_public_booking_api.php <" . implode('|', $chartestScripts) . "> <query string> [request body] [session id] [session JSON|store:<directory>]\n");
     exit(2);
 }
 $chartestScript = $argv[1];
