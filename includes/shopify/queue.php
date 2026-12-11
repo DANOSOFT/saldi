@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/queue.php --- ver 5.1.1 --- 2026.12.04
+// --- includes/shopify/queue.php --- ver 5.1.1 --- 2026.12.11
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,7 +38,10 @@
 // 20261112 CL/SS SD-804: store.recover, the hourly scan for posted sales that were never sent.
 // 20261113 CL/MJ SD-760: barrier.sweep, next to order.move.
 // 20261123 CL/MJ SD-865: locations.fetch, the shop's locations for the lager mapping.
+// 20261201 CL/SS SD-869: a shop's queued jobs can be parked (next_run_at infinity) while the app is uninstalled; hasten never wakes one.
+//                The alarm.digest job type.
 // 20261204 CL/LH SD-732: stock.reconcile (every 15 minutes now) after stock.activate and stock.baseline, so it never holds up go-live.
+// 20261211 CL/SS SD-869 review: parking leaves the shop's queued alarm mails, which need no Shopify token.
 
 require_once __DIR__ . '/db.php';
 
@@ -48,7 +51,7 @@ final class ShopifyQueueError extends RuntimeException
 
 /** Priorities of the plan's table (P:72); lower is claimed first. */
 const SHOPIFY_QUEUE_PRIORITY = array(
-	'mail.alert' => 5,
+	'mail.alert' => 5, 'alarm.digest' => 5,
 	'shop.uninstalled' => 8,
 	'order.import' => 10, 'order.tags' => 10,
 	'order.move' => 15, 'barrier.sweep' => 15,
@@ -156,9 +159,31 @@ function shopify_queue_enqueue_coalesced(string $type, ?int $shopId, string $ded
 function shopify_queue_hasten(int $id, ?DateTimeImmutable $runAt = null): bool {
 	return shopify_db_rows(
 		"UPDATE shopify_jobs SET next_run_at = least(next_run_at, coalesce($2::timestamp, now()))
-		 WHERE id = $1 AND state = 'queued' RETURNING id",
+		 WHERE id = $1 AND state = 'queued' AND next_run_at <> 'infinity' RETURNING id",
 		array($id, $runAt)
 	) !== array();
+}
+
+/**
+ * Parks a shop's queued jobs: they wait without limit instead of failing for want of a token and
+ * alarming until they are dead. A running job finishes as it would, and alarm mails, which need
+ * no token, still go out. The number parked.
+ */
+function shopify_queue_park_shop(int $shopId, string $reason): int {
+	return count(shopify_db_rows(
+		"UPDATE shopify_jobs SET next_run_at = 'infinity', last_error = $2, updated_at = now()
+		 WHERE shop_id = $1 AND state = 'queued' AND type <> 'mail.alert' RETURNING id",
+		array($shopId, shopify_queue_error_text($reason))
+	));
+}
+
+/** Runs a shop's parked jobs again, now. The number woken. */
+function shopify_queue_unpark_shop(int $shopId): int {
+	return count(shopify_db_rows(
+		"UPDATE shopify_jobs SET next_run_at = now(), last_error = NULL, updated_at = now()
+		 WHERE shop_id = $1 AND state = 'queued' AND next_run_at = 'infinity' RETURNING id",
+		array($shopId)
+	));
 }
 
 /**

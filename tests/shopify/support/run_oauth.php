@@ -7,11 +7,14 @@
 //              stand-in transport that answers spec.answer ({status, body}) and records each call
 //   uninstall  the shop.uninstalled handler for spec.job
 //   promote    shopify_promote_events() (no spec)
+//   enqueue    shopify_queue_enqueue_coalesced() for spec.type, spec.shop_id and spec.dedupe_key, as a producer does
+//   claim      shopify_queue_claim() for spec.types
 // Prints JSON on stdout: the results, or the error that ended the run. Log lines go to stderr,
 // where the test checks that no secret is in them.
 //
 // History:
 // 20261103 CL/MJ SD-790: created.
+// 20261201 CL/SS SD-869: modes enqueue and claim, for the jobs an uninstall parks.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_oauth.php <request|uninstall|promote> <test_db> [spec.json]\n");
@@ -74,6 +77,13 @@ try {
             // no break: out() exits
         case 'promote':
             out(['result' => shopify_promote_events()]);
+            // no break: out() exits
+        case 'enqueue':
+            out(['result' => shopify_queue_enqueue_coalesced((string)$spec['type'], $spec['shop_id'], (string)$spec['dedupe_key'], [], SHOPIFY_QUEUE_PRIORITY[$spec['type']])]);
+            // no break: out() exits
+        case 'claim':
+            $job = shopify_queue_claim($spec['types']);
+            out(['result' => $job === null ? null : ['id' => $job['id'], 'type' => $job['type']]]);
             // no break: out() exits
         default:
             fwrite(STDERR, "unknown mode $mode\n");

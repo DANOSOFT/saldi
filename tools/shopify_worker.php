@@ -61,6 +61,7 @@
 // 20261112 CL/SS SD-804: the store.export and store.recover handlers (a posted POS sale becomes a Shopify order).
 // 20261113 CL/MJ SD-760: the order.move and barrier.sweep handlers.
 // 20261123 CL/MJ SD-865: the locations.fetch handler (the shop's locations for the lager mapping).
+// 20261201 CL/SS SD-869: the alarm.digest handler (the hour's alarms past the tenant cap, as one mail).
 // 20261204 CL/LH SD-732: the stock check runs every 15 minutes; reconcile returns the shop's check already queued or running instead of adding one.
 // 20261204 CL/LH SD-768: the monitor.counterpart and monitor.overview handlers; the command status shows the scan cursors and the last overview.
 // 20261206 CL/LH SD-768 review: the command counterpart-handled marks an order handled outside the import; status lists the marked orders; an option value may span lines.
@@ -126,6 +127,7 @@ function shopify_worker_wiring(): array {
 		},
 	);
 	shopify_worker_register($registry, 'mail.alert', 'shopify_mail_alert_job');
+	shopify_worker_register($registry, 'alarm.digest', 'shopify_alarm_digest_job');
 	shopify_worker_register($registry, 'runtime.purge', 'shopify_runtime_purge_job');
 	// SD-741: items to the primary shop as drafts, links in the others, and the seed.
 	shopify_worker_register($registry, 'catalogue.upsert', 'shopify_catalogue_upsert_job');
