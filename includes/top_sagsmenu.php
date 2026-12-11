@@ -1,50 +1,13 @@
 <?php 
 	global $sprog_id; // includes/ordrefunc.php includes this file inside a function
-	print "<div id=\"menubarholder\">
-		<div id=\"menubar\">
-			<ul class=\"navbar\">
-				<li>";
-					if (substr($sag_rettigheder,2,1)) print "<a $menu_sager href=\"../sager/sager.php\">".findtekst('2774|Sager', $sprog_id)."</a>";
-					else print "<a $menu_sager href=\"\">------</a>";
-				print "</li><li>";
-					if (substr($sag_rettigheder,2,1)) print "<a $menu_planlaeg href=\"../sager/planlaeg.php\">".findtekst('2775|Planlægning', $sprog_id)."</a>";
-					else print "<a $menu_planlaeg href=\"#\">------</a>";
-				print "</li><li>";
-					if (substr($sag_rettigheder,5,1)) print "<a $menu_dagbog href=\"../sager/notat.php\">".findtekst('2776|Dagbog', $sprog_id)."</a>";
-					else print "<a $menu_dagbog href=\"\">------</a>";
-				print "</li><li>";
-					if (substr($sag_rettigheder,4,1)) print "<a $menu_kunder href=\"../sager/kunder.php\">".findtekst('991|Kunder', $sprog_id)."</a>";
-					else print "<a $menu_kunder href=\"\">------</a>";
-				print "</li><li>";
-					if($menu_loen) print "<a $menu_loen href=\"../sager/loen.php\">".findtekst('2784|Løn', $sprog_id)."</a>";
-					else print "<a $menu_ansatte href=\"../sager/loen.php\">".findtekst('2784|Løn', $sprog_id)."</a>";
-				print "</li><li>";
-					#if (substr($sag_rettigheder,3,1)) print "<a $menu_ansatte href=\"ansatte.php\">Ansatte</a>";
-					#else print "<a $menu_ansatte href=\"\">------</a>";
-					if(substr($sag_rettigheder,2,1)) print "<a $menu_certificering href=\"../sager/certificering.php\">".findtekst('2777|Certificering', $sprog_id)."</a>";
-					else print "<a $menu_certificering href=\"\">------</a>";
-				print "</li><li>";
-					if (substr($sag_rettigheder,3,1)) print "<a href=\"../index/menu.php\">".findtekst('2778|Regnskab', $sprog_id)."</a>";
-					else print "<a href=\"\">------</a>";
-				print "</li>
-				<!--<li class=\"search\">
-					<form action=\"\" method=\"post\">
-						<input type=\"text\" name=\"countries\" id=\"countries\"/>
-					</form>
-				</li>-->
-			</ul>
-			<!-- ny søgebar-->
-			<!--<div class=\"navbarsearch\">
-				<form action=\"\" method=\"post\">
-					<input class=\"clearable\" type=\"text\" name=\"countries\" id=\"countries\"/>
-				</form> 
-			</div>-->  
-		</div><!-- end of menubar -->
-	</div><!-- end of menubarholder -->
-	
-	<div id=\"headerHolder\">
-	<div id=\"header\">
-		<!--<img src=\"\" alt=\"\" height=\"45\"/>-->";
+	include_once(__DIR__ . '/stilladsAppbar.php');
+	stillads_appbar($sag_rettigheder ?? null, $sprog_id, $ansat_navn ?? '', stillads_active_tab([
+		'sager' => $menu_sager ?? null, 'planlaeg' => $menu_planlaeg ?? null, 'dagbog' => $menu_dagbog ?? null,
+		'kunder' => $menu_kunder ?? null, 'loen' => $menu_loen ?? null, 'ansatte' => $menu_ansatte ?? null,
+		'medarbejdermappe' => $menu_medarbejdermappe ?? null, 'certificering' => $menu_certificering ?? null,
+	]));
+	# The page's own buttons; stillads.js moves them into the breadcrumb row.
+	print "	<div class=\"st-pageactions\">";
 		if ($menu_planlaeg && $planlaeg_sager) {
 			if (if_isset($_SESSION['nysager'])) $vis=$_SESSION['nysager'];
 			if (if_isset($_SESSION['ASC'])) $sort=$_SESSION['ASC'];
@@ -98,10 +61,5 @@
 				</div>";
 			}
 		}
-		print "
-		<div class=\"headerRght\"><p>".findtekst('2780|Du er logget ind som', $sprog_id)." <b>$ansat_navn</b></p>
-			<a href=\"../index/logud.php\" class=\"button rosy small headerbtn\">".findtekst('93|Log ud', $sprog_id)."</a>
-		</div>
-	</div><!-- end of header -->
-	</div><!-- end of headerHolder -->";
+		print "</div>";
 ?>

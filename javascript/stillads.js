@@ -1,0 +1,373 @@
+/* Stillads pages – small helpers for the stilladssystem.dk look (loaded by includes/stilladsAppbar.php).
+ * 20261211 CL/ASR First version:
+ *  - the page's own buttons from the menu (Medarbejdermappe, planning sort/view) move into the breadcrumb row;
+ *  - list rows built from fixed-width spans share the full width in the same proportions;
+ *  - the left menu marks "Opret ..." items and the item for the current view;
+ *  - case statuses get a data-st key so the stylesheet can draw a coloured dot;
+ *  - on the case page each section title gets its count and buttons, and long lists show their first 6 rows;
+ *  - the user menu closes on a click outside it or on Escape;
+ *  - the Løn list keeps its column header and filters right above the rows, and a slip's state is a dot;
+ *  - on the menu pages (Planlægning, Certificering, Medarbejdermappe) a whole row opens its choice;
+ *  - on a phone (body.st-m) the wage slip's tables show one labelled card per line.
+ */
+(function () {
+	'use strict';
+
+	function px(el) {
+		var w = el && el.style ? parseFloat(el.style.width) : NaN;
+		return isNaN(w) ? 0 : w;
+	}
+
+	// The width a cell stands for: its own inline width, or the sum of its children's.
+	function cellWidth(el) {
+		var w = px(el);
+		if (w) return w;
+		var sum = 0;
+		for (var i = 0; i < el.children.length; i++) sum += cellWidth(el.children[i]);
+		return sum;
+	}
+
+	// Lay a row out as flex, each cell taking its old pixel width as a percentage of the row, so a header row and
+	// its data rows (which nest their cells differently) line up exactly.
+	function fluid(row) {
+		var cells = row.children, total = 0, i, widths = [];
+		for (i = 0; i < cells.length; i++) { widths[i] = cellWidth(cells[i]); total += widths[i]; }
+		if (!total) return false;
+		for (i = 0; i < cells.length; i++) {
+			var c = cells[i];
+			if (!widths[i]) continue;
+			var nested = !px(c) && c.children.length;
+			c.style.flex = '0 0 ' + (widths[i] / total * 100) + '%';
+			c.style.width = 'auto';
+			c.style.minWidth = '0';
+			c.style.boxSizing = 'border-box';
+			if (nested) fluid(c);
+		}
+		return true;
+	}
+
+	function slug(text) {
+		return (text || '').toLowerCase().trim()
+			.replace(/æ/g, 'ae').replace(/ø/g, 'oe').replace(/å/g, 'aa')
+			.replace(/[^a-z0-9]+/g, '');
+	}
+
+	function lists() {
+		var heads = document.querySelectorAll('.contentkundehead ul > li, .contentkundesearch ul > li');
+		for (var i = 0; i < heads.length; i++) fluid(heads[i]);
+		var rows = document.querySelectorAll('.contentkunde ul > li, .contentkundesager ul > li');
+		for (var j = 0; j < rows.length; j++) {
+			var li = rows[j];
+			if (li.children.length > 1) {
+				if (fluid(li)) li.classList.add('st-row');
+			} else if (li.firstElementChild) {
+				fluid(li.firstElementChild);
+			}
+		}
+	}
+
+	// Lists with a column filter row inside a form above the pager (Løn): put the column header and the filters
+	// right above the rows, so "Slet sortering" and the pager no longer stand between them. The filters stay in
+	// their form through the form attribute; the page's own scripts find them by id.
+	function joinListHead() {
+		var search = document.querySelector('.maincontent form .contentkundesearch');
+		var pager = document.getElementById('paging_container');
+		var head = document.querySelector('.maincontent > .contentkundehead');
+		var list = pager ? pager.querySelector(':scope > .contentkunde') : null;
+		var form = search ? search.closest('form') : null;
+		if (!search || !head || !list || !form) return;
+		if (!form.id) form.id = 'st-listform';
+		var fields = search.querySelectorAll('input, select, textarea, button');
+		for (var i = 0; i < fields.length; i++) fields[i].setAttribute('form', form.id);
+		pager.insertBefore(head, list);
+		pager.insertBefore(search, list);
+	}
+
+	// Give filter and data cells the header cell's proportion when they share its feltNN class, so the columns
+	// line up even where the rows' own pixel widths differ from the header's. A right-aligned data column gets
+	// a right-aligned header.
+	function alignToHead() {
+		var head = document.querySelector('.contentkundehead ul > li');
+		if (!head) return;
+		var basis = {}, align = {}, k;
+		for (k = 0; k < head.children.length; k++) {
+			var m = /\bfelt\d+\b/.exec(head.children[k].className);
+			if (m && head.children[k].style.flex) basis[m[0]] = head.children[k];
+		}
+		var rows = document.querySelectorAll('.contentkundesearch ul > li, .contentkunde ul > li > a');
+		for (var r = 0; r < rows.length; r++) {
+			var cells = rows[r].children, ok = cells.length > 1;
+			for (k = 0; k < cells.length && ok; k++) {
+				var c = /\bfelt\d+\b/.exec(cells[k].className);
+				ok = !!(c && basis[c[0]]);
+			}
+			if (!ok) continue;
+			for (k = 0; k < cells.length; k++) {
+				var key = /\bfelt\d+\b/.exec(cells[k].className)[0];
+				cells[k].style.flex = basis[key].style.flex;
+				if (cells[k].tagName === 'SPAN' && cells[k].style.textAlign === 'right') align[key] = true;
+			}
+		}
+		for (k in align) basis[k].style.textAlign = 'right';
+	}
+
+	// Løn list: the slip's state was the colour of the whole line (red = rejected, green = approved). Now a dot
+	// before the number and the colour on the Godk./Afv. date only.
+	function loenRows() {
+		var spans = document.querySelectorAll('#things > li > a > span.felt01');
+		for (var i = 0; i < spans.length; i++) {
+			var colour = spans[i].style.color;
+			if (!colour) continue; // only the Løn list colours its lines
+			var state = colour === 'red' ? 'afvist' : colour === 'green' ? 'godkendt' : 'aaben';
+			spans[i].parentNode.parentNode.setAttribute('data-loen', state);
+		}
+	}
+
+	// Menu pages (Planlægning, Certificering, Medarbejdermappe): a row with one "Vælg" link opens on a click
+	// anywhere in the row.
+	function menuRows() {
+		var rows = document.querySelectorAll('table.kontrolskema_liste .dataTableZebra tr');
+		for (var i = 0; i < rows.length; i++) {
+			var links = rows[i].querySelectorAll('a[href]');
+			if (links.length !== 1) continue;
+			rows[i].classList.add('st-link');
+			rows[i].addEventListener('click', function (e) {
+				if (e.target.closest('a, button, input, select, textarea')) return;
+				this.querySelector('a[href]').click();
+			});
+		}
+	}
+
+	// The column labels of a table head with two rows (rowspan / colspan): "30%" over "Op" gives "30% Op".
+	function headLabels(table) {
+		var head = table.tHead, grid = [], labels = [], r, c, k;
+		if (!head) return labels;
+		for (r = 0; r < head.rows.length; r++) {
+			grid[r] = grid[r] || [];
+			for (c = 0, k = 0; c < head.rows[r].cells.length; c++) {
+				var th = head.rows[r].cells[c];
+				while (grid[r][k] !== undefined) k++;
+				for (var rs = 0; rs < th.rowSpan; rs++) {
+					grid[r + rs] = grid[r + rs] || [];
+					for (var cs = 0; cs < th.colSpan; cs++) grid[r + rs][k + cs] = cellText(th);
+				}
+				k += th.colSpan;
+			}
+		}
+		var parts = [];
+		for (r = 0; r < grid.length; r++) {
+			for (k = 0; k < grid[r].length; k++) {
+				var t = grid[r][k] || '';
+				parts[k] = parts[k] || [];
+				if (t && parts[k].indexOf(t) < 0) parts[k].push(t);
+			}
+		}
+		for (k = 0; k < parts.length; k++) labels[k] = parts[k].join(' ');
+		return labels;
+	}
+
+	// Phone (body.st-m): the wage slip's tables (the employees, Andet, the akkord list) show one card per line,
+	// each field under its column's label. A total row starts with its title.
+	function cardTables() {
+		if (!document.body.classList.contains('st-m')) return;
+		// the slip's notes (e.g. "Dyrtidssedler uden dato") stand above the buttons, which stay at the bottom of the screen
+		var bar = document.querySelector('form[name=loen] .content.printDisplayNone');
+		var notes = bar ? bar.querySelectorAll('.contentA > p') : [];
+		if (notes.length) {
+			var box = document.createElement('div');
+			box.className = 'content st-notes';
+			for (var n = 0; n < notes.length; n++) box.appendChild(notes[n]);
+			bar.parentNode.insertBefore(box, bar);
+		}
+		var tables = document.querySelectorAll('table.akkordTable, table.akkordTableListe');
+		for (var t = 0; t < tables.length; t++) {
+			var labels = headLabels(tables[t]);
+			tables[t].classList.add('st-cards');
+			// a column of words (a name, a description) takes the card's full width and comes first
+			var textCols = {};
+			for (var tb = 0; tb < tables[t].tBodies.length; tb++) {
+				for (var tr = 0; tr < tables[t].tBodies[tb].rows.length; tr++) {
+					var cells = tables[t].tBodies[tb].rows[tr].cells;
+					if (cells.length < 3) continue;
+					for (var tc = 0, at = 0; tc < cells.length; at += cells[tc].colSpan, tc++) {
+						var words = cellText(cells[tc]);
+						if (!cells[tc].querySelector('input, select, textarea') && /[A-Za-zÆØÅæøå]{3}/.test(words)) textCols[at] = true;
+					}
+				}
+			}
+			for (var b = 0; b < tables[t].tBodies.length; b++) {
+				var body = tables[t].tBodies[b];
+				var fields = !!body.querySelector('input[type=text], input[type=checkbox], select');
+				for (var r = 0; r < body.rows.length; r++) {
+					var row = body.rows[r], valued = [];
+					if (!fields) row.classList.add('st-total');
+					for (var c = 0, col = 0; c < row.cells.length; col += row.cells[c].colSpan, c++) {
+						var cell = row.cells[c], text = cellText(cell);
+						var field = cell.querySelector('input[type=text], input[type=checkbox], select, textarea');
+						if (!field && !text) { cell.classList.add('st-blank'); continue; }
+						if (row.cells.length === 1 || (!fields && c === 0)) { cell.classList.add('st-title'); continue; }
+						var label = labels[col + cell.colSpan - 1];
+						if (label) { cell.setAttribute('data-label', label); valued.push(cell); }
+						var w = field ? px(field) : 0;
+						if (fields && !field && textCols[col]) cell.classList.add('st-wide', 'st-name');
+						else if (w > 120) cell.classList.add('st-wide');
+						else if (w >= 50) cell.classList.add('st-half');
+					}
+					// a total with one amount ("Andet ialt: 0,00") needs no column label
+					if (!fields && valued.length === 1) valued[0].removeAttribute('data-label');
+				}
+			}
+		}
+	}
+
+	var STATUSES = ['beregning', 'tilbud', 'ordrebekraeftelse', 'montage', 'godkendt', 'afmeldt', 'drivgods', 'afsluttet'];
+	function statuses() {
+		var els = document.querySelectorAll('.contentkundestatussager span, .st-status');
+		for (var i = 0; i < els.length; i++) {
+			var key = slug(els[i].getAttribute('title') || els[i].textContent);
+			els[i].setAttribute('data-st', STATUSES.indexOf(key) >= 0 ? key : 'tom');
+		}
+	}
+
+	function cellText(el) { return (el.textContent || '').replace(/\u00a0/g, ' ').trim(); }
+
+	// Case page: section titles get their buttons and a count, long lists show the first rows, status cells get a dot.
+	function caseTables() {
+		var bar = document.getElementById('st-appbar');
+		var showAll = bar ? bar.getAttribute('data-show-all') : 'Vis alle %s linjer';
+		var showFewer = bar ? bar.getAttribute('data-show-fewer') : 'Vis færre';
+		var tables = document.querySelectorAll('table.tableSager');
+		for (var t = 0; t < tables.length; t++) {
+			var bodies = tables[t].tBodies, statusCol = -1;
+			// the case head (customer, contact, status) gets more air between its rows
+			var costs = tables[t].querySelector('tr.sagensomkostninger');
+			if (costs && costs.parentNode.tagName === 'TBODY') costs.parentNode.classList.add('st-casehead');
+			for (var b = 0; b < bodies.length; b++) {
+				var body = bodies[b];
+				// a title row: one cell spanning the table with <p><b>Title:</b></p>
+				for (var r = 0; r < body.rows.length; r++) {
+					var row = body.rows[r];
+					if (row.cells.length === 1 && row.cells[0].colSpan >= 8 && row.cells[0].querySelector(':scope > p > b')) {
+						row.classList.add('st-sec-title');
+						row.setAttribute('data-sec', b);
+					}
+					if (row.classList.contains('tableSagerHead')) {
+						statusCol = -1;
+						for (var c = 0, col = 0; c < row.cells.length; col += row.cells[c].colSpan, c++) {
+							if (/^status\.?$/i.test(cellText(row.cells[c]))) statusCol = col;
+						}
+					}
+				}
+				if (!body.classList.contains('tableSagerZebra')) continue;
+				// status dots in the status column
+				if (statusCol >= 0) {
+					for (var z = 0; z < body.rows.length; z++) {
+						for (var k = 0, at = 0; k < body.rows[z].cells.length; at += body.rows[z].cells[k].colSpan, k++) {
+							if (at === statusCol) {
+								var p = body.rows[z].cells[k].querySelector('p') || body.rows[z].cells[k];
+								var key = slug(cellText(p));
+								if (STATUSES.indexOf(key) >= 0) p.setAttribute('data-st', key);
+							}
+						}
+					}
+				}
+				// the title row before this list: count + the buttons from the row after the list
+				var title = null;
+				for (var bb = b; bb >= 0 && !title; bb--) title = bodies[bb].querySelector('tr.st-sec-title');
+				var actions = bodies[b + 1] ? bodies[b + 1].querySelectorAll('td.tableSagerBorder > a.button') : [];
+				if (title && !title.querySelector('.st-sec-count')) {
+					var n = document.createElement('span');
+					n.className = 'st-sec-count';
+					n.textContent = body.rows.length;
+					title.cells[0].appendChild(n);
+					if (actions.length) {
+						var box = document.createElement('span');
+						box.className = 'st-sec-actions';
+						for (var a = 0; a < actions.length; a++) box.appendChild(actions[a]);
+						title.cells[0].appendChild(box);
+						var emptyRow = bodies[b + 1].querySelector('td.tableSagerBorder');
+						if (emptyRow && !emptyRow.textContent.trim()) emptyRow.parentNode.style.display = 'none';
+					}
+				}
+				// long lists: show 6 rows and a toggle
+				if (body.rows.length > 8) {
+					var total = body.rows.length;
+					for (var h = 6; h < total; h++) body.rows[h].classList.add('st-hidden');
+					var more = body.insertRow(-1);
+					more.className = 'st-more';
+					var cell = more.insertCell(0);
+					cell.colSpan = 9;
+					var btn = document.createElement('button');
+					btn.type = 'button';
+					btn.className = 'button';
+					btn.textContent = showAll.replace('%s', total);
+					btn.setAttribute('aria-expanded', 'false');
+					btn.addEventListener('click', (function (tb, bt, count) {
+						return function () {
+							var open = bt.getAttribute('aria-expanded') !== 'true';
+							for (var q = 6; q < tb.rows.length; q++) if (!tb.rows[q].classList.contains('st-more')) tb.rows[q].classList.toggle('st-hidden', !open);
+							bt.setAttribute('aria-expanded', open ? 'true' : 'false');
+							bt.textContent = open ? showFewer : showAll.replace('%s', count);
+						};
+					})(body, btn, total));
+					cell.appendChild(btn);
+				}
+			}
+			// "Status.:" in the case head
+			var tds = tables[t].querySelectorAll('td');
+			for (var d = 0; d < tds.length; d++) {
+				if (/^status\.?:$/i.test(cellText(tds[d])) && tds[d].nextElementSibling) {
+					var v = tds[d].nextElementSibling.querySelector('p') || tds[d].nextElementSibling;
+					var k2 = slug(cellText(v));
+					if (STATUSES.indexOf(k2) >= 0) v.setAttribute('data-st', k2);
+				}
+			}
+		}
+	}
+
+	function leftmenu() {
+		var here = location.pathname.split('/').pop() + location.search;
+		var links = document.querySelectorAll('.leftmenu li a');
+		for (var i = 0; i < links.length; i++) {
+			var a = links[i], href = a.getAttribute('href') || '';
+			if (/^(Opret|Ny|Nyt) /.test(a.textContent.trim())) a.classList.add('st-create');
+			if (href && href === here) a.classList.add('st-on');
+		}
+	}
+
+	function pageactions() {
+		var src = document.querySelector('.st-pageactions');
+		var crumbs = document.getElementById('breadcrumb');
+		if (!src || !crumbs || !src.children.length) {
+			if (src && !src.children.length) src.parentNode.removeChild(src);
+			return;
+		}
+		var li = document.createElement('li');
+		li.className = 'st-pa';
+		while (src.firstChild) li.appendChild(src.firstChild);
+		crumbs.insertBefore(li, crumbs.firstElementChild ? crumbs.firstElementChild.nextSibling : null);
+		src.parentNode.removeChild(src);
+	}
+
+	function usermenu() {
+		var d = document.querySelector('.st-user');
+		if (!d) return;
+		document.addEventListener('click', function (e) { if (d.open && !d.contains(e.target)) d.open = false; });
+		document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && d.open) { d.open = false; d.querySelector('summary').focus(); } });
+	}
+
+	function run() {
+		pageactions();
+		joinListHead();
+		lists();
+		alignToHead();
+		loenRows();
+		statuses();
+		caseTables();
+		leftmenu();
+		menuRows();
+		cardTables();
+		usermenu();
+	}
+	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
+})();

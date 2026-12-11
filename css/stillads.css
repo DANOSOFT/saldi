@@ -1,0 +1,424 @@
+/* Stillads pages – the stilladssystem.dk look.
+ * Loaded by includes/stilladsAppbar.php after the page's own main.css / main_tilbud.css.
+ * Everything is scoped under body.st (set by the top bar), so pages outside the stillads module are not touched.
+ * 20261211 CL/ASR First version: top bar, breadcrumb row, left menu, panels, lists, search rows, buttons, inputs, pager,
+ *                 the case page, the Løn list, control forms, the menu pages and the wage slip. Only the Løn list and
+ *                 the wage slip have a phone layout (body.st-m); the other pages are made for a computer.
+ */
+@font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
+
+:root{
+	--st-red:#c52120; --st-red-dark:#9f1918; --st-red-soft:#fbeaea;
+	--st-yellow:#fbc21a; --st-yellow-soft:#fff6d9;
+	--st-steel:#15191e; --st-steel-2:#232931; --st-steel-3:#2e3640;
+	--st-ink:#15191e; --st-ink-2:#4d545e; --st-ink-3:#6c737d; --st-ink-4:#9aa1aa;
+	--st-ground:#eef0f2; --st-panel:#ffffff; --st-panel-2:#f6f7f8;
+	--st-line:#dde1e5; --st-line-2:#eaedf0; --st-hover:#f8f9fa;
+	--st-green:#1f8a4c; --st-amber:#e0a100; --st-blue:#2f6db5; --st-purple:#7a4fc0; --st-brown:#8a5a2b;
+	--st-font:"Outfit",system-ui,-apple-system,"Segoe UI",sans-serif;
+	--st-font-sign:"Oswald","Arial Narrow",sans-serif;
+	--st-r:10px; --st-r-sm:7px;
+	--st-shadow:0 1px 2px rgba(21,25,30,.05),0 2px 8px -2px rgba(21,25,30,.06);
+	--st-focus:0 0 0 3px rgba(251,194,26,.6);
+	--st-bar-h:59px;
+}
+
+/* ---------- top bar ---------- */
+.st-appbar{position:sticky;top:0;z-index:900;background:var(--st-steel);color:#fff;border-bottom:3px solid var(--st-yellow);font:14px/1.4 var(--st-font);-webkit-font-smoothing:antialiased}
+.st-appbar-in{display:flex;align-items:center;gap:20px;height:56px;padding:0 20px;max-width:1480px;margin:0 auto;box-sizing:border-box}
+.st-brand{display:flex;align-items:center;flex:none;outline:none;border-radius:4px}
+.st-brand img{height:24px;width:auto;display:block}
+.st-tabs{display:flex;align-self:stretch;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
+.st-tabs::-webkit-scrollbar{display:none}
+.st-tab{position:relative;display:flex;align-items:center;padding:0 14px;color:rgba(255,255,255,.72) !important;text-decoration:none !important;font-weight:500;font-size:14.5px;white-space:nowrap;outline:none}
+.st-tab:hover{color:#fff !important;background:rgba(255,255,255,.05)}
+.st-tab[aria-current=page]{color:#fff !important}
+.st-tab[aria-current=page]::after{content:"";position:absolute;left:10px;right:10px;bottom:-3px;height:3px;background:var(--st-red)}
+.st-tab-regnskab::after{content:"";display:inline-block;width:11px;height:11px;margin-left:6px;opacity:.6;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 5h5v5M19 5l-8 8M17 14v5H5V7h5'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 5h5v5M19 5l-8 8M17 14v5H5V7h5'/%3E%3C/svg%3E") center/contain no-repeat}
+.st-tab:focus-visible,.st-brand:focus-visible,.st-user summary:focus-visible{box-shadow:inset 0 0 0 2px var(--st-yellow)}
+.st-user{position:relative;flex:none}
+.st-user summary{display:flex;align-items:center;gap:8px;list-style:none;cursor:pointer;padding:4px 6px;border-radius:8px;outline:none;color:#fff}
+.st-user summary::-webkit-details-marker{display:none}
+.st-user summary:hover{background:rgba(255,255,255,.07)}
+.st-avatar{width:30px;height:30px;border-radius:50%;background:var(--st-yellow);color:var(--st-steel);display:grid;place-items:center;font-weight:600;font-size:12.5px}
+.st-user-name{font-size:13.5px;color:rgba(255,255,255,.88);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-user-menu{position:absolute;right:0;top:44px;min-width:230px;background:#fff;color:var(--st-ink);border:1px solid var(--st-line);border-radius:10px;box-shadow:0 12px 32px -10px rgba(21,25,30,.3);padding:6px}
+.st-user-who{padding:8px 10px 10px;border-bottom:1px solid var(--st-line-2);margin-bottom:4px;font-size:13px;color:var(--st-ink-3)}
+.st-user-who b{display:block;color:var(--st-ink);font-weight:600;font-size:14px}
+.st-logout{display:block;padding:8px 10px;border-radius:6px;text-decoration:none !important;color:var(--st-red) !important;font-weight:500}
+.st-logout:hover{background:var(--st-panel-2)}
+
+/* ---------- page ---------- */
+html{height:auto}
+/* a field that gets focus (the order screen scrolls to its last line) is not hidden behind the sticky bar */
+html:has(> body.st){scroll-padding-top:72px}
+
+/* pages without a doctype run in quirks mode, where tables do not inherit the font */
+.st table,.st th,.st td{font-family:var(--st-font)}
+body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color:var(--st-ink);height:auto;-webkit-font-smoothing:antialiased}
+.st p{font-size:inherit;line-height:inherit}
+.st #wrapper{width:auto;max-width:1480px;margin:0 auto;padding:0 20px 40px;background:transparent;height:auto;box-sizing:border-box;display:flow-root}
+.st #menubarholder,.st #headerHolder,.st #header{display:none}
+.st a{color:inherit}
+.st .link a{color:var(--st-ink)}
+
+/* page buttons from the menu (Medarbejdermappe, planning sort/view) */
+.st .st-pageactions{display:flex;justify-content:flex-end;gap:8px;padding:12px 0 0}
+.st .st-pageactions .headerLft{float:none}
+.st .st-pageactions .headerLft p{display:none}
+.st #breadcrumb li.st-pa{float:right;display:flex;gap:8px;align-items:center;padding:0 0 0 8px}
+.st #breadcrumb li.st-pa .headerLft{float:none;display:inline-flex}
+.st #breadcrumb li.st-pa .headerLft p{display:none}
+.st #breadcrumb li.st-pa .headerMM,.st #breadcrumb li.st-pa .button{margin:0;float:none}
+.st #breadcrumb li.st-pa a.button{display:inline-flex;padding:0 12px;line-height:1;color:var(--st-ink) !important;text-decoration:none}
+.st #breadcrumb li.st-pa a.button:hover{text-decoration:none}
+
+/* breadcrumb row */
+.st #breadcrumbbar{margin:0;padding:12px 0 10px}
+.st #breadcrumb{font:13px/34px var(--st-font);height:auto;min-height:34px;color:var(--st-ink-3);overflow:visible;display:flow-root}
+.st #breadcrumb li{padding-left:0;line-height:34px}
+.st #breadcrumb li + li{padding-left:8px}
+.st #breadcrumb a{background-image:none;padding-right:0;color:var(--st-ink-2);text-decoration:none}
+.st #breadcrumb a:hover{color:var(--st-ink);text-decoration:underline}
+.st #breadcrumb li:not([style*="float"]):not(.st-pa) > a::after{content:"/";display:inline-block;margin-left:8px;color:var(--st-ink-4);text-decoration:none}
+.st #breadcrumb li:not([style*="float"]):not(.st-pa):last-child,.st #breadcrumb li:not([style*="float"]):not(.st-pa):not(:has(a)){color:var(--st-ink);font-weight:500}
+.st #breadcrumb img.home{margin:0;width:16px;height:16px;vertical-align:-3px;opacity:.75}
+.st #breadcrumb li[style*="float"]{font-size:13px !important;color:var(--st-ink-2) !important;padding-left:8px}
+.st #breadcrumb img{vertical-align:middle}
+
+/* Ret status switch */
+.st .onoffswitch{width:34px;margin:7px 0 0 0}
+.st .onoffswitch-label{border:0;border-radius:20px;height:20px;background:#c9ced4;transition:background .15s}
+.st .onoffswitch-inner{display:none}
+.st .onoffswitch-switch{width:16px;height:16px;top:2px;bottom:auto;right:auto;left:2px;border:0;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}
+.st .onoffswitch-checkbox:checked + .onoffswitch-label{background:var(--st-steel)}
+.st .onoffswitch-checkbox:checked + .onoffswitch-label .onoffswitch-switch{left:16px;right:auto}
+
+/* left menu */
+.st #leftmenuholder{width:212px;margin-right:16px;float:left;position:sticky;top:calc(var(--st-bar-h) + 12px)}
+.st .leftmenu{width:auto;float:none;font-size:13.5px;line-height:1.3;padding:6px;margin:0 0 12px;border:1px solid var(--st-line);border-radius:var(--st-r);background:var(--st-panel);box-shadow:var(--st-shadow);box-sizing:border-box}
+.st .leftmenuhead{text-align:left;font-weight:600;font-size:12.5px;color:var(--st-ink-3);background:transparent;padding:6px 10px;margin:0}
+.st .leftmenuhead a{color:var(--st-ink-3);text-decoration:none}
+.st .leftmenu ul{margin:0;padding:0}
+.st .leftmenu li a{padding:7px 10px;border-radius:6px;color:var(--st-ink-2)}
+.st .leftmenu li a:hover,.st .leftmenu li a:active{color:var(--st-ink);background:var(--st-panel-2)}
+.st .leftmenu li a.st-create{color:var(--st-red);font-weight:500}
+.st .leftmenu li a.st-create::before{content:"+";display:inline-block;width:14px;margin-right:4px;font-weight:600;font-size:16px;line-height:1}
+.st .leftmenu li a.st-on{background:var(--st-ground);color:var(--st-ink);font-weight:600;box-shadow:inset 3px 0 0 var(--st-red)}
+.st .leftmenu hr{background:var(--st-line-2);color:var(--st-line-2);margin:6px 8px}
+.st .leftmenu li hr{margin:6px 2px}
+
+/* main panel */
+.st .maincontent{float:none;width:auto;display:flow-root;background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding-bottom:6px;margin-bottom:16px}
+.st .content{width:auto;padding:12px 16px;box-sizing:border-box}
+.st .maincontent hr{background:var(--st-line-2);color:var(--st-line-2)}
+.st .content hr{background:var(--st-line);color:var(--st-line);margin:10px 0}
+
+/* buttons */
+.st .button,.st input.button,.st a.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;min-height:30px;padding:0 12px;box-sizing:border-box;border-radius:var(--st-r-sm);border:1px solid var(--st-line);background:#fff;background-image:none;color:var(--st-ink) !important;font:500 13px/1 var(--st-font);text-shadow:none;box-shadow:none;text-decoration:none !important;cursor:pointer;white-space:nowrap;filter:none;vertical-align:middle}
+.st .button:hover{border-color:#c4cad0;background:var(--st-panel-2);background-image:none;color:var(--st-ink) !important}
+.st .button:active{position:static;top:auto;background:var(--st-ground)}
+.st .button:focus-visible{outline:none;box-shadow:var(--st-focus);border-color:var(--st-steel)}
+.st .button.green{background:var(--st-steel);border-color:var(--st-steel);color:#fff !important}
+.st .button.green:hover{background:var(--st-steel-3);border-color:var(--st-steel-3);color:#fff !important}
+.st .button.rosy,.st .button.red{color:var(--st-red) !important}
+
+/* inputs */
+.st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]),.st:not(:where(.st-ext)) select,.st:not(:where(.st-ext)) textarea{font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);border:1px solid var(--st-line);border-radius:6px;background-color:#fff}
+/* content-box and little padding: many fields have a fixed pixel width meant for their content (hours, postcodes) */
+.st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]){box-sizing:content-box;min-height:28px;padding:0 5px}
+.st:not(:where(.st-ext)) select{box-sizing:border-box;min-height:30px;padding:0 4px}
+.st:not(:where(.st-ext)) textarea{padding:6px 8px}
+.st input:focus,.st select:focus,.st textarea:focus{outline:none;border-color:var(--st-steel);box-shadow:var(--st-focus)}
+.st input[type=checkbox],.st input[type=radio]{accent-color:var(--st-steel)}
+
+/* search rows above the lists */
+.st .contentsoeg,.st .contentsoegh{width:auto;padding:12px 16px 4px;box-sizing:border-box}
+.st .contentsoeg table,.st .contentsoegh table{width:100% !important;border:0;border-collapse:separate;border-spacing:8px 0;margin:0 -8px;background:transparent}
+.st .contentsoeg table th,.st .contentsoegh table th{background:transparent !important;border:0 !important;border-radius:0 !important;text-align:left;font-weight:600;font-size:12.5px;color:var(--st-ink-2);padding:0 0 4px}
+.st .contentsoeg table td,.st .contentsoegh table td{background:transparent !important;border:0 !important;border-radius:0 !important;padding:0 0 8px}
+.st .contentsoeg table td input.textinput,.st .contentsoegh table td input.textinput{width:100%;box-sizing:border-box;min-height:30px;padding:0 8px}
+.st .contentsoeg th.link a{font-weight:500;text-decoration:none;color:var(--st-ink-2)}
+.st .contentsoeg th.link a:hover{text-decoration:underline}
+
+/* pager (jquery.pajinate) */
+.st #paging_container{position:relative}
+.st .info_text{color:var(--st-ink-3);font-size:13px}
+.st .page_navigation{display:flex;align-items:center;gap:2px}
+.st .page_navigation a{min-width:30px;height:30px;box-sizing:border-box;padding:0 6px;border:1px solid transparent;border-radius:6px;background:transparent !important;color:var(--st-ink-2) !important;font-size:13px;display:inline-flex !important;align-items:center;justify-content:center;text-decoration:none;margin:0;float:none}
+.st .page_navigation a[style*="none"]{display:none !important}
+.st .page_navigation a:hover{background:var(--st-panel-2) !important}
+.st .page_navigation a.active_page{background:var(--st-steel) !important;color:#fff !important}
+.st .page_navigation a.no_more{opacity:.35;cursor:default}
+.st .page_navigation .ellipse{color:var(--st-ink-4)}
+
+/* list header and rows (lists built from <ul><li> with fixed-width spans; stillads.js turns the widths into proportions) */
+.st .contentkundehead,.st .contentkundesearch,.st .contentkunde,.st .contentkundesager{width:auto}
+.st .contentkundehead{background:var(--st-panel-2);border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line)}
+.st .contentkundehead ul,.st .contentkunde ul,.st .contentkundesager ul{margin:0;padding:0}
+.st .contentkundehead ul li{padding:0 16px;display:flex;align-items:center;min-height:36px}
+.st .contentkundehead a,.st .contentkundehead span{background-image:none !important;border:0 !important;padding:0 8px 0 0 !important;margin:0 !important;font-weight:600;font-size:12.5px;color:var(--st-ink-2);text-decoration:none !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+.st .contentkundehead a:hover{color:var(--st-ink)}
+.st .contentkundehead a.asc,.st .contentkundehead a.desc{color:var(--st-ink)}
+.st .contentkundehead a.asc::after{content:" ▲";color:var(--st-red);font-size:9px}
+.st .contentkundehead a.desc::after{content:" ▼";color:var(--st-red);font-size:9px}
+.st .contentkunde ul li,.st .contentkundesager ul li{padding:0 16px;background:#fff !important;border-bottom:1px solid var(--st-line-2);font-size:13.5px}
+.st .contentkunde ul li:last-child,.st .contentkundesager ul li:last-child{border-bottom:0}
+.st .contentkunde ul li:hover,.st .contentkundesager ul li:hover{background:var(--st-hover) !important;color:inherit}
+.st .contentkunde a,.st .contentkundesager a{float:none;display:flex;align-items:center;min-height:40px;padding:0;margin:0;color:var(--st-ink);background:transparent !important}
+.st .contentkunde a:hover,.st .contentkundesager a:hover{color:var(--st-ink);background:transparent !important}
+.st .contentkunde ul li span,.st .contentkundesager ul li span{display:block;float:none;border:0 !important;padding:0 8px 0 0 !important;margin:0 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+.st .contentkunde ul li span.felt01,.st .contentkundesager ul li span.felt01{font-weight:600;font-variant-numeric:tabular-nums}
+.st li.st-row{display:flex !important;align-items:center}
+.st li.st-row[style*="none"]{display:none !important}
+.st li.st-row > a{min-width:0}
+.st .contentkundestatussager{display:flex;align-items:center;min-width:0}
+
+/* control forms: the OK / Fejl / Kritisk counts as small pills instead of 16 px squares (an empty count is hidden) */
+.st .contentkunde ul li span.felt08:has(> span.contentkundestatus){display:flex;align-items:center;gap:4px}
+.st .contentkunde ul li span.contentkundestatus{float:none;display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:24px;height:20px;margin:0 !important;padding:0 7px !important;border-radius:10px;box-sizing:border-box;font-size:12px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;overflow:visible}
+.st .contentkunde ul li span.contentkundestatus:not([style*="background"]){display:none}
+.st .contentkunde ul li span.contentkundestatus[style*="green"]{background:#e2f2e8 !important;color:var(--st-green) !important}
+.st .contentkunde ul li span.contentkundestatus[style*="yellow"]{background:#fdf1cc !important;color:#7a5a00 !important}
+.st .contentkunde ul li span.contentkundestatus[style*="red"]{background:#fbe3e3 !important;color:var(--st-red) !important}
+
+/* status as a dot + text (stillads.js sets data-st from the status text) */
+.st [data-st]{color:var(--st-ink) !important}
+.st [data-st]::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px;background:var(--st-ink-4)}
+.st [data-st=tilbud]::before{background:var(--st-blue)}
+.st [data-st=ordrebekraeftelse]::before{background:var(--st-purple)}
+.st [data-st=montage]::before{background:var(--st-red)}
+.st [data-st=godkendt]::before{background:var(--st-green)}
+.st [data-st=afmeldt]::before{background:var(--st-amber)}
+.st [data-st=drivgods]::before{background:var(--st-brown)}
+.st [data-st=afsluttet]::before{background:var(--st-steel)}
+.st [data-st=tom]::before{display:none}
+
+/* ---------- pager row and list toolbar ---------- */
+.st #paging_container .info_text{float:left;padding:0 16px;line-height:46px}
+.st #paging_container .page_navigation{float:right;padding:8px 16px;background:transparent !important}
+.st #paging_container > .contentkundehead,.st #paging_container > .contentkundesearch,.st #paging_container > .contentkunde{clear:both}
+.st .maincontent > form > div[style*="height:25px"]{height:auto !important;padding:12px 16px 4px !important;background:transparent !important;display:flex;align-items:center;gap:10px}
+.st .maincontent > form > div[style*="height:25px"] > span{width:auto !important;float:none !important}
+.st .maincontent > form > div[style*="height:25px"] > div{float:none !important;margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--st-ink-3);font-size:13px}
+.st .maincontent > form > div[style*="height:25px"] > div p{float:none !important;margin:0}
+
+/* column filter row under the list header (Løn) */
+.st .contentkundesearch{background:#fff !important;border-bottom:1px solid var(--st-line) !important}
+.st .contentkundesearch ul{margin:0;padding:0}
+.st .contentkundesearch ul li{display:flex;align-items:center;padding:6px 16px}
+.st .contentkundesearch ul li div{border:0 !important;margin:0 !important;padding:0 8px 0 0 !important;display:flex;align-items:center;gap:6px}
+.st .contentkundesearch ul li div > div{float:none !important;margin:0 !important;padding:0 !important}
+.st .contentkundesearch input.textinputloen,.st .contentkundesearch select{width:100% !important;min-width:0;height:30px;box-sizing:border-box}
+.st .contentkundesearch input.button{width:auto !important;flex:none}
+
+/* Løn rows: the state as a dot, the date in Godk./Afv. in the state's colour */
+.st #things > li[data-loen] span{color:var(--st-ink) !important}
+.st #things > li[data-loen]{position:relative}
+.st #things > li[data-loen]::before{content:"";position:absolute;left:5px;top:50%;width:8px;height:8px;margin-top:-4px;border-radius:50%;box-sizing:border-box;border:1.5px solid var(--st-ink-4)}
+.st #things > li[data-loen=godkendt]::before{background:var(--st-green);border-color:var(--st-green)}
+.st #things > li[data-loen=afvist]::before{background:var(--st-red);border-color:var(--st-red)}
+.st #things > li[data-loen=godkendt] span.felt05{color:var(--st-green) !important;font-weight:500}
+.st #things > li[data-loen=afvist] span.felt05{color:var(--st-red) !important;font-weight:500}
+.st .contentsoeg form > div[style*="height:25px"]{height:auto !important;padding:4px 0 8px !important;display:flex;align-items:center;gap:10px}
+.st .contentsoeg form > div[style*="height:25px"] > span{width:auto !important;float:none !important}
+.st .contentsoeg form > div[style*="height:25px"] > div{float:none !important;margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--st-ink-3);font-size:13px}
+.st .contentsoeg form > div[style*="height:25px"] p{float:none !important;margin:0}
+
+/* ---------- case page (sager.php?funktion=vis_sag and other tableSager pages) ---------- */
+.st .vissaghoved{background:transparent;border:0;padding:2px 0 14px;margin:0 0 4px;border-bottom:1px solid var(--st-line-2);height:auto}
+.st .vissaghoved a{color:var(--st-ink);text-decoration:none;background:transparent;padding:0;border:0;margin:0}
+.st .vissaghoved a:hover{color:var(--st-ink);text-decoration:none}
+.st .vissaghoved a:hover span{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+.st .vissaghoved span.tableSagerEllipsis{display:block;width:auto !important;max-width:none !important;font:500 24px/1.2 var(--st-font-sign);letter-spacing:.005em;white-space:normal}
+.st table.tableSager{width:100% !important;max-width:100%;border-collapse:collapse}
+.st table.tableSager td{font-size:13.5px;vertical-align:middle}
+.st table.tableSager td p{margin:0;font-size:13.5px;line-height:1.4}
+.st table.tableSager td p b{font-weight:600}
+.st table.tableSager > tbody > tr > td > p > b:only-child{font-weight:600}
+.st table.tableSager h4{font-size:15px;font-weight:600;margin:0;color:var(--st-ink) !important}
+.st table.tableSager tr[style*="f2f2f2"]{background:var(--st-panel-2) !important}
+.st .tableSagerHead td{background:var(--st-panel-2);height:34px;border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line)}
+.st .tableSagerHead td p{font-size:12.5px !important;font-weight:600;color:var(--st-ink-2)}
+.st .tableSagerHead td:first-child,.st .tableSagerZebra td:first-child{padding-left:10px}
+.st .tableSagerZebra tr td,.st .tableSagerZebra tr:nth-child(even) td{background:transparent;height:38px;border-bottom:1px solid var(--st-line-2)}
+.st .tableSagerZebra tr:hover td{background:var(--st-hover)}
+.st .tableSagerZebra td a{color:var(--st-ink);font-weight:500;text-decoration:none}
+.st .tableSagerZebra td a:hover{text-decoration:underline}
+.st .tableSagerEllipsis{max-width:none !important}
+.st td > .tableSagerEllipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st table.tableSager td hr{background:transparent;color:transparent;margin:6px 0;height:0}
+.st table.tableSager td.tableSagerBorder,.st .tableSagerBorder{border-top:0;padding:10px 0 4px}
+.st tr.st-sec-title td{padding-top:18px;padding-bottom:8px}
+.st tr.st-sec-title td > p > b{font-size:15px;font-weight:600;color:var(--st-ink)}
+.st tr.st-sec-title td > p{display:inline}
+.st .st-sec-actions{float:right;display:inline-flex;gap:8px}
+.st .st-sec-count{display:inline-block;margin-left:8px;font-size:12px;color:var(--st-ink-3);background:var(--st-panel-2);border:1px solid var(--st-line-2);border-radius:20px;padding:0 8px;font-weight:500;vertical-align:1px}
+.st tr.st-hidden{display:none}
+.st tr.st-more td{padding:8px 0 4px 2px;border-bottom:0 !important;background:transparent !important}
+.st tr.st-more .button{border-color:transparent;color:var(--st-ink-2) !important}
+.st tr.st-more .button:hover{background:var(--st-panel-2)}
+
+/* the case head: more air between rows; "Sagens omkostninger" as a section title instead of a grey bar */
+.st tbody.st-casehead > tr > td{padding-top:4px;padding-bottom:4px}
+.st tbody.st-casehead > tr[style*="f2f2f2"]{background:transparent !important}
+.st tbody.st-casehead > tr[style*="f2f2f2"] > td{border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line-2)}
+.st .sagensomkostninger td{padding-top:20px !important}
+.st .sagensomkostninger td a{display:inline;background:transparent;color:var(--st-ink);font-size:15px;font-weight:600;text-decoration:none;padding:0;pointer-events:none;cursor:default}
+
+/* economy block on the case */
+.st .tableOmkostninger{border:1px solid var(--st-line-2) !important;border-radius:8px;border-collapse:separate !important;border-spacing:0;overflow:hidden;margin:8px 0 0}
+.st .tableOmkostninger > tbody > tr > td{border-right:1px solid var(--st-line-2) !important;padding:0}
+.st .tableOmkostninger > tbody > tr > td:last-child{border-right:0 !important}
+.st .tableOmkostninger02{font-size:13px}
+.st .tableOmkostninger02 th{text-align:left;font-size:12.5px;font-weight:600;color:var(--st-ink-3);padding:10px 14px 6px;border-bottom:0}
+.st .tableOmkostninger02 td{padding:3px 14px;color:var(--st-ink-2)}
+.st .tableOmkostninger02 tr:last-child td{padding-bottom:10px}
+.st .tableOmkostninger02 td span{font-weight:600;font-size:14px;font-variant-numeric:tabular-nums}
+.st .tableOmkostningerBorder{border-top:1px solid var(--st-line-2) !important}
+.st .tableOmkostninger03{border-top:0;font-size:13.5px;margin:6px 0 0}
+.st .tableOmkostninger03 td{padding:8px 14px;color:var(--st-ink-2)}
+.st .tableOmkostninger03 td span{font-weight:600;font-size:15px;font-variant-numeric:tabular-nums}
+
+/* attachment row icons: edit (was a green +) and delete (was a red ×) */
+.st a.cross,.st a.xmark{display:inline-block;width:28px;height:28px;border-radius:6px;background:transparent !important;background-image:none !important;position:relative;opacity:.35;transition:opacity .12s}
+.st tr:hover a.cross,.st tr:hover a.xmark,.st a.cross:focus-visible,.st a.xmark:focus-visible{opacity:1}
+.st a.cross:hover,.st a.xmark:hover{background:var(--st-panel-2) !important}
+.st a.cross::before,.st a.xmark::before{content:"";position:absolute;inset:6px;background:var(--st-ink-2)}
+.st a.xmark::before{background:var(--st-red)}
+.st a.cross::before{-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h4L19 9l-4-4L4 16v4Z'/%3E%3Cpath d='m13.5 6.5 4 4'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h4L19 9l-4-4L4 16v4Z'/%3E%3Cpath d='m13.5 6.5 4 4'/%3E%3C/svg%3E") center/contain no-repeat}
+.st a.xmark::before{-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7'/%3E%3C/svg%3E") center/contain no-repeat}
+
+/* ---------- pages on main_tilbud.css: the menus (Planlægning, Certificering, Medarbejdermappe), folders, planning ---------- */
+.st #wrapper2{width:auto;max-width:1480px;margin:0 auto;padding:0 20px 40px;background:transparent;height:auto;box-sizing:border-box;display:flow-root}
+.st #wrapper2 p,.st .maincontentLarge p{font-size:13.5px;line-height:1.45}
+.st table.dataTable{float:none;font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);border-collapse:separate;border-spacing:0;margin:0 0 16px}
+.st table.dataTable thead th{background:var(--st-panel-2);background-image:none;font-size:12.5px;font-weight:600;color:var(--st-ink-2);border-bottom:1px solid var(--st-line);text-align:left}
+.st table.dataTable thead th a{color:var(--st-ink-2);text-decoration:none}
+.st #wrapper2 > table.dataTable > tbody > tr > td{padding:20px 16px 24px}
+.st .maincontentLargeHolder{padding:0 0 16px}
+.st .maincontentLarge{float:none;display:flow-root;background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding:16px}
+.st .maincontentLarge h3{font:500 22px/1.2 var(--st-font-sign);color:var(--st-ink);margin:4px 0 0}
+
+/* a menu page: the title and one row per choice, the whole row clickable (stillads.js) */
+.st #wrapper2 .dataTable > tbody > tr > td > table[width="500"]{width:min(560px,100%) !important;margin:0 auto}
+.st table.kontrolskema_liste{border:0 !important;padding:0;border-collapse:collapse}
+.st table.kontrolskema_liste h4{font:500 22px/1.2 var(--st-font-sign);color:var(--st-ink);margin:0;text-align:left}
+.st table.kontrolskema_liste > tbody:first-child td{text-align:left;padding:0 0 12px}
+.st table.kontrolskema_liste > tbody:first-child tr:has(> td > br:only-child){display:none}
+.st table.kontrolskema_liste .dataTableZebra tr,.st table.kontrolskema_liste .dataTableZebra tr:nth-child(even){background:transparent}
+.st table.kontrolskema_liste .dataTableZebra td{padding:9px 10px;border-top:1px solid var(--st-line-2) !important;font-size:14px;font-weight:500;color:var(--st-ink)}
+.st table.kontrolskema_liste .dataTableZebra tr:last-child td{border-bottom:1px solid var(--st-line-2)}
+.st table.kontrolskema_liste .dataTableZebra tr.st-link{cursor:pointer}
+.st table.kontrolskema_liste .dataTableZebra tr.st-link:hover td{background:var(--st-hover)}
+.st #wrapper2 .dataTable .contentsoeg{max-width:560px;margin:0 auto 8px;padding:0}
+.st #wrapper2 .dataTable .contentsoeg table{margin:0 -8px}
+
+/* ---------- the wage slip ---------- */
+.st .akkordTable input[type=text],.st .akkordTableListe input[type=text]{font-size:12.5px;padding:0 3px;font-variant-numeric:tabular-nums}
+.st .content.link h3{margin:10px 0}
+.st .content.link h3 a#aTag{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:1px solid var(--st-line);border-radius:var(--st-r-sm);background:#fff;font-size:13.5px;font-weight:500;color:var(--st-ink);text-decoration:none}
+.st .content.link h3 a#aTag:hover{background:var(--st-panel-2)}
+
+/* the slip's save button is the main action */
+.st form[name=loen] input.button[name=gem]{background:var(--st-steel);border-color:var(--st-steel);color:#fff !important}
+.st form[name=loen] input.button[name=gem]:hover{background:var(--st-steel-3);border-color:var(--st-steel-3)}
+
+/* ---------- phone: only a page with a device-width viewport gets .st-m (the Løn list and the wage slip) ---------- */
+@media (max-width:900px){
+	/* the bar: brand and user on the first line, the tabs scroll on the second */
+	.st-m .st-appbar-in{flex-wrap:wrap;height:auto;gap:0 12px;padding:0 12px}
+	.st-m .st-brand{height:46px}
+	.st-m .st-brand img{height:20px}
+	.st-m .st-user{margin-left:auto}
+	.st-m .st-user-name{display:none}
+	.st-m .st-tabs{order:3;flex:0 0 calc(100% + 24px);box-sizing:border-box;margin:0 -12px;padding:0 4px;height:42px;border-top:1px solid rgba(255,255,255,.08)}
+	.st-m .st-tab{padding:0 12px;font-size:14px}
+	/* a worker with only Løn has one tab: no row for it (the brand opens the list) */
+	.st-m .st-tabs:has(> .st-tab:only-child){display:none}
+	.st-m input[type=text],.st-m input:not([type]),.st-m select,.st-m textarea{font-size:16px}
+
+	.st-m #wrapper{padding:0 12px 24px}
+	.st-m #breadcrumbbar{padding:8px 0 6px}
+	.st-m #breadcrumb li.st-pa a.button{height:34px}
+
+	/* the left menu as a row of chips */
+	.st-m #leftmenuholder{float:none;width:auto;position:static;margin:0 -12px 10px}
+	.st-m .leftmenu{background:transparent;border:0;box-shadow:none;padding:0;margin:0}
+	.st-m .leftmenuhead{display:none}
+	.st-m .leftmenu ul{display:flex;gap:6px;overflow-x:auto;padding:2px 12px;scrollbar-width:none}
+	.st-m .leftmenu ul::-webkit-scrollbar{display:none}
+	.st-m .leftmenu li:has(> hr){display:none}
+	.st-m .leftmenu li a{white-space:nowrap;border:1px solid var(--st-line);background:#fff;border-radius:18px;padding:8px 13px;font-size:14px}
+	.st-m .leftmenu li a.st-create{background:var(--st-red);border-color:var(--st-red);color:#fff !important}
+	.st-m .leftmenu li a.st-on{box-shadow:none;background:var(--st-steel);border-color:var(--st-steel);color:#fff}
+	.st-m .maincontent{margin:0}
+	.st-m .content{padding:12px}
+
+	/* the list: one card per slip; the column header, the filters and the sort row are left out */
+	.st-m #paging_container > .contentkundehead,.st-m #paging_container > .contentkundesearch,.st-m .maincontent > form > div[style*="height:25px"]{display:none}
+	.st-m #paging_container .info_text{float:none;line-height:20px;padding:12px 14px 0}
+	.st-m #paging_container .page_navigation{float:none;flex-wrap:wrap;padding:6px 10px}
+	.st-m #things > li[data-loen]{padding:12px 14px 12px 26px}
+	.st-m #things > li[data-loen]::before{left:11px;top:19px;margin-top:0}
+	.st-m #things > li[data-loen] > a{display:grid !important;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 10px;min-height:0}
+	.st-m #things > li[data-loen] > a > span{flex:none !important;width:auto !important;text-align:left !important;padding:0 !important}
+	.st-m #things > li[data-loen] span.felt01{grid-area:1 / 1}
+	.st-m #things > li[data-loen] span.felt02{grid-area:1 / 2;color:var(--st-ink-3) !important}
+	.st-m #things > li[data-loen] span.felt11{grid-area:1 / 3;font-weight:600;text-align:right !important}
+	.st-m #things > li[data-loen] span.felt07{grid-area:2 / 1 / 3 / 4}
+	.st-m #things > li[data-loen] span.felt08{grid-area:3 / 1 / 4 / 3;color:var(--st-ink-3) !important;font-size:13px}
+	.st-m #things > li[data-loen] span.felt05{grid-area:3 / 3;font-size:13px;text-align:right !important}
+	.st-m #things > li[data-loen] span:is(.felt03,.felt04,.felt06,.felt09,.felt10){display:none}
+
+	/* the slip: one field per line, full width */
+	.st-m .contentA{width:auto !important;padding:0}
+	.st-m .contentA .row{display:flex;flex-wrap:wrap;gap:6px 8px;margin:0 0 12px;min-height:0}
+	.st-m .contentA .row > .clear{display:none}
+	.st-m .contentA .leftSmall{flex:0 0 100%;width:auto;float:none;padding:0;font-size:13px;font-weight:600;color:var(--st-ink-2)}
+	.st-m .contentA .row > [class^=right]{float:none;width:auto;flex:1 1 110px;min-width:0;padding:0}
+	.st-m .contentA .row > .rightNoWidth:not(:has(select, input, textarea)){flex:0 0 100%;color:var(--st-ink-3);font-size:13px}
+	.st-m .contentA .row > .rightNoWidth:has(> p:empty){display:none}
+	.st-m .contentA .row > .rightNoWidth p{margin:0}
+	.st-m .contentA input[type=text],.st-m .contentA select,.st-m .contentA textarea{width:100% !important;box-sizing:border-box;min-height:42px}
+	.st-m .content > table[width="780"]{width:100% !important;margin:4px 0 0}
+	.st-m .content > table[width="780"] tr{display:block}
+	.st-m .content > table[width="780"] td{display:inline-block;padding:1px 10px 1px 0}
+
+	/* the slip's tables: one card per line (stillads.js labels the cells) */
+	.st-m table.st-cards:not([style*="none"]){display:block !important;width:100% !important}
+	.st-m table.st-cards thead{display:none}
+	.st-m table.st-cards tbody{display:block}
+	.st-m table.st-cards tbody tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px;padding:12px;margin:0 0 10px;border:1px solid var(--st-line) !important;border-radius:10px;background:#fff !important}
+	.st-m table.st-cards td{display:block;padding:0 !important;border:0 !important;text-align:left !important;min-width:0;width:auto !important}
+	.st-m table.st-cards td[data-label]::before{content:attr(data-label);display:block;font-size:11.5px;font-weight:600;color:var(--st-ink-3);margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+	.st-m table.st-cards td.st-wide,.st-m table.st-cards td.st-title{grid-column:1 / -1}
+	.st-m table.st-cards td.st-title{font-size:15px;font-weight:600}
+	.st-m table.st-cards td.st-name{order:-1;font-size:15px;font-weight:600}
+	.st-m table.st-cards td.st-name::before{display:none !important}
+	.st-m table.akkordTableListe.st-cards tbody tr{gap:6px 8px;padding:10px 12px}
+	.st-m table.akkordTableListe.st-cards input[type=text]{height:36px}
+	.st-m .st-notes p{margin:0;font-size:13.5px}
+	.st-m table.st-cards td.st-half{grid-column:span 2}
+	.st-m table.st-cards td.st-blank{display:none}
+	.st-m table.st-cards tbody tr.st-total{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding:9px 2px;margin:0;border:0 !important;border-bottom:1px solid var(--st-line-2) !important;border-radius:0;background:transparent !important;font-variant-numeric:tabular-nums}
+	.st-m table.st-cards tr.st-total td.st-title{flex:1 1 auto;font-size:14px}
+	.st-m table.st-cards tr.st-total td[data-label]::before{display:inline;margin:0 5px 0 0;font-weight:500}
+	.st-m table.st-cards input[type=text]{width:100% !important;box-sizing:border-box;height:42px;font-size:16px !important;padding:0 8px}
+	.st-m table.st-cards input[type=checkbox]{width:22px;height:22px;margin:8px 0}
+	.st-m .content.link h3 a#aTag{height:42px;font-size:15px}
+
+	/* the slip's buttons stay at the bottom of the screen */
+	.st-m form[name=loen] .content.printDisplayNone{position:sticky;bottom:0;z-index:5;background:#fff;border-top:1px solid var(--st-line);margin:0 -1px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-radius:0 0 var(--st-r) var(--st-r)}
+	.st-m form[name=loen] .content.printDisplayNone hr{display:none}
+	.st-m form[name=loen] .content.printDisplayNone .contentA{display:flex;flex-wrap:wrap;gap:8px}
+	.st-m form[name=loen] .content.printDisplayNone .contentA p{flex:0 0 100%;margin:0;font-size:13px}
+	.st-m form[name=loen] .content.printDisplayNone .button{flex:1 1 0;height:44px;font-size:16px;margin:0 !important}
+}
+
+@media print{
+	.st-appbar,.st .st-pageactions,.st #leftmenuholder{display:none !important}
+	body.st{background:#fff}
+	.st .maincontent{border:0;box-shadow:none}
+}
