@@ -24,7 +24,8 @@
 // 20261130 CL/MMR SST-1052 vis_bilag() fetches the file with ncftpRun() (no shell) and renames it in PHP.
 // 20261211 CL/MMR SST-1134 The upload accepts only the file types in sagerIncludes/bilagUpload.php (others are refused with a message, nothing stored).
 //                 The file is named after the id its own insert returns (db_insert_id()), not max(id) for the same second; a row whose file could not be stored is deleted.
-//                 The insert casts the id and escapes the category and the uploader's name (sagerBilagUploader()).
+//                 The insert casts the id and escapes the uploader's name (sagerBilagUploader()).
+//                 The id comes from sagerBilagIndsaet(); when the insert fails (id 0) no file is stored and no row is deleted.
 
 @session_start();
 $s_id=session_id();
@@ -161,7 +162,7 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 				}
 				
 				$datotid=date('U');
-				$ny_id = db_insert_id("insert into mappebilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,hvem) values('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."','$datotid','sager','$kilde_id','".db_escape_string($uploaderNavn)."')",__FILE__ . " linje " . __LINE__); // the row's own id names the file
+				$ny_id = sagerBilagIndsaet("insert into mappebilag(navn,filtype,beskrivelse,datotid,assign_to,assign_id,hvem) values('".db_escape_string($nyfilnavn)."','".db_escape_string($filtype)."','".db_escape_string($beskrivelse)."','$datotid','sager','$kilde_id','".db_escape_string($uploaderNavn)."')",__FILE__ . " linje " . __LINE__); // the row's own id names the file, 0 when the insert failed
 				if (!file_exists("../mappe/".$db."/".$kilde_id)) {
 					if (!file_exists("../mappe")) mkdir("../mappe",0777); 
 					if (!file_exists("../mappe/".$db)) mkdir("../mappe/".$db,0777);
@@ -196,12 +197,12 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
         {
 					$messages[] = $filnavn.' No file uploaded."<br>"';
         }*/
-				if(move_uploaded_file($_FILES['uploadedfile']['tmp_name'][$x],"$tmp")) {
+				if($ny_id > 0 && move_uploaded_file($_FILES['uploadedfile']['tmp_name'][$x],"$tmp")) { // nothing is stored without its own row
 				
 					print "<meta http-equiv=\"refresh\" content=\"1;URL=medarbejdermappe.php?funktion=vis_mappe&amp;mappe_id=$kilde_id\">";
 					//$messages[] = $filnavn.' Uploaded."<br>"';
 				}	else {
-					db_modify("delete from mappebilag where id = '".(int)$ny_id."'",__FILE__ . " linje " . __LINE__); // no row without its file
+					if ($ny_id > 0) db_modify("delete from mappebilag where id = '".(int)$ny_id."'",__FILE__ . " linje " . __LINE__); // no row without its file
 					$messages = findtekst('3152|Der er sket en fejl under upload, prøv venligst igen', $sprog_id);
 					upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
 				}

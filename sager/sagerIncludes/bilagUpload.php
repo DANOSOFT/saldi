@@ -26,6 +26,7 @@
 //                 The upload on the voucher pages under Sager (bilag_sager.php, bilag_mappe.php, bilag_ansatmappe.php) accept only the file types on one list.
 //                 The pages read the new row's id from db_insert_id(), which this file loads.
 //                 sagerBilagUploader() gives the uploader's name unescaped, so the pages escape it once in the insert.
+//                 sagerBilagIndsaet() returns the id of the page's own insert, or 0 when the insert failed (db_with_exceptions()).
 
 include_once(__DIR__ . '/../../includes/database/compatibility.php');
 
@@ -99,5 +100,25 @@ if (!function_exists('sagerBilagFiltype')) {
 	 */
 	function sagerBilagUploader($ansatId, $ansatNavn, $brugernavnRaw) {
 		return ((int)$ansatId > 0) ? (string)$ansatNavn : (string)$brugernavnRaw;
+	}
+
+	/**
+	 * Inserts one voucher row and returns the id this insert created. The insert runs inside db_with_exceptions(), so a
+	 * failed insert throws before any id is read (on MySQL/MariaDB no LAST_INSERT_ID() of an earlier insert) and is
+	 * logged in temp/<db>/.ht_modify.log or .ht_select.log by the database layer.
+	 *
+	 * @param string $qtxt The INSERT, without RETURNING.
+	 * @param string $spor The caller's trace (__FILE__ . " linje " . __LINE__).
+	 * @return int The new row's id, 0 when the insert failed or returned no id (then nothing may be stored).
+	 */
+	function sagerBilagIndsaet($qtxt, $spor) {
+		try {
+			$id = (int)db_with_exceptions(function () use ($qtxt, $spor) {
+				return db_insert_id($qtxt, $spor);
+			});
+		} catch (RuntimeException $fejl) {
+			return 0;
+		}
+		return ($id > 0) ? $id : 0;
 	}
 }
