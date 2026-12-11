@@ -28,6 +28,7 @@ $allowed = [
 	'EnsurePoolFilesSchemaMysqlTest::testNoAmountIsSavedBetweenTheLastCheckAndTheFlag',
 	'EnsurePoolFilesSchemaMysqlTest::testNoRowIsInsertedBeforeTheFlagAtReadCommitted',
 	'EnsurePoolFilesSchemaMysqlTest::testOnAMyisamPoolNoRowIsInsertedBeforeTheFlag',
+	'EnsurePoolFilesSchemaMysqlTest::testAnEngineChangeBeforeTheFlagLockLeavesTheFlagToTheNextRun',
 	'EnsurePoolFilesSchemaMysqlTest::testABlockedIndexRepairDeletesNothing',
 	'EnsurePoolFilesSchemaMysqlTest::testNothingRunsInsideACallersTransaction',
 	'EnsurePoolFilesSchemaMysqlTest::testAnExistingNonUniqueIndexWithTheUsualNameIsNoObstacle',

@@ -91,6 +91,7 @@
 // 20261211 CL/MMR SD-815 Codex round 59: the level is read inside the savepoint pool_files_schema, so a read PostgreSQL refuses is rolled back and the caller's transaction stays usable; any exception from it is caught.
 //                 ensurePoolFilesBackfillFinish() no longer reads the level again: a transaction's level cannot change once it has run a statement.
 // 20261211 CL/MMR SD-815 Codex round 60: on MySQL/MariaDB the finishing step reads pool_files' storage engine; row locks are used only on InnoDB, another engine (MyISAM) gets LOCK TABLES pool_files READ, settings WRITE until the flag is written.
+// 20261211 CL/MMR SD-815 Codex round 61: on InnoDB the engine is read again after the locking read (whose metadata lock keeps ALTER TABLE out until COMMIT); a table converted in between gets no flag this time, and the next login picks LOCK TABLES.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -1094,6 +1095,22 @@ if (!function_exists('ensurePoolFilesSchemaState')) {
 	}
 }
 
+if (!function_exists('ensurePoolFilesMysqlEngineIsInnodb')) {
+	/**
+	 * Whether pool_files is an InnoDB table (information_schema.TABLES.ENGINE), on MySQL/MariaDB.
+	 *
+	 * @return bool
+	 * @throws EnsurePoolFilesSchemaUnknown When the engine cannot be read.
+	 */
+	function ensurePoolFilesMysqlEngineIsInnodb(): bool {
+		$engine = ensurePoolFilesMysqlRows("SELECT ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pool_files'");
+		if ($engine === null) {
+			throw new EnsurePoolFilesSchemaUnknown('pool_files storage engine could not be read');
+		}
+		return strtolower((string)ifset($engine, array(0, 'engine'), '')) === 'innodb';
+	}
+}
+
 if (!function_exists('ensurePoolFilesBackfillFinish')) {
 	/**
 	 * The backfill's last check and its flag, so that no amount a row got before the flag goes unfilled: in one
@@ -1122,11 +1139,7 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 			// Row locks hold writers out only on InnoDB. Another engine (MyISAM, say: opretfunc.php names none, so the
 			// server's default_storage_engine decides) gets LOCK TABLES instead, which also covers the settings table the
 			// flag goes into, as a session under LOCK TABLES may use no other table.
-			$engine = ensurePoolFilesMysqlRows("SELECT ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pool_files'");
-			if ($engine === null) {
-				throw new EnsurePoolFilesSchemaUnknown('pool_files storage engine could not be read');
-			}
-			$innodb = strtolower((string)ifset($engine, array(0, 'engine'), '')) === 'innodb';
+			$innodb = ensurePoolFilesMysqlEngineIsInnodb();
 			if ($innodb) {
 				if (!ensurePoolFilesMysqlExec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') || !ensurePoolFilesMysqlExec('START TRANSACTION')) {
 					throw new EnsurePoolFilesSchemaUnknown('pool_files backfill: transaction not started');
@@ -1142,6 +1155,13 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 			if ($innodb) {
 				if (ensurePoolFilesMysqlRows('SELECT COUNT(amount) AS n FROM pool_files LOCK IN SHARE MODE') === null) {
 					throw new EnsurePoolFilesSchemaUnknown('pool_files could not be locked for the backfill flag');
+				}
+				// That read holds pool_files' metadata lock until COMMIT, so no ALTER TABLE can change the engine from here
+				// on; one committed since the engine was read above is seen now. Not InnoDB any more: the row locks do not
+				// hold writers out, so no flag this time; the next login picks LOCK TABLES.
+				if (!ensurePoolFilesMysqlEngineIsInnodb()) {
+					error_log('ensurePoolFilesSchema: pool_files changed storage engine during the backfill check; the next login sets the flag');
+					return false;
 				}
 			} elseif (!$mysql) {
 				db_modify("LOCK TABLE pool_files IN SHARE MODE", __FILE__ . " linje " . __LINE__);

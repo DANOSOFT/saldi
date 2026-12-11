@@ -31,6 +31,7 @@
 // 20261211 CL/MMR SD-815 Codex round 56: at READ COMMITTED a row inserted into an empty pool_files between the last check and the flag waits for the lock too, and the session keeps its isolation level.
 // 20261211 CL/MMR SD-815 Codex round 58: setUp loads includes/std_func.php; the flag hook reads its global through ifset().
 // 20261211 CL/MMR SD-815 Codex round 60: on a MyISAM pool_files (empty or with a row) an insert between the last check and the flag waits for the table lock, and the lock is gone afterwards.
+// 20261211 CL/MMR SD-815 Codex round 61: a conversion to MyISAM by another session after the engine check and before the transaction gives no flag; the next login fills a row saved since and sets it (hook ensurePoolFilesBeforeTransaction).
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -91,12 +92,18 @@ final class EnsurePoolFilesSchemaMysqlTest extends TestCase
             }
         }
         if ((str_starts_with($this->name(), 'testARowFormatChangeBeforeTheLock') || str_starts_with($this->name(), 'testTheLastKeySlotTakenBeforeTheLock')
-            || str_starts_with($this->name(), 'testPartitioningBeforeTheLock')) && !function_exists('ensurePoolFilesMysqlExec')) {
+            || str_starts_with($this->name(), 'testPartitioningBeforeTheLock') || str_starts_with($this->name(), 'testAnEngineChangeBeforeTheFlagLock'))
+            && !function_exists('ensurePoolFilesMysqlExec')) {
             // The production statement runner, unchanged, with one addition for this test: a hook right before LOCK TABLES.
             function ensurePoolFilesMysqlExec(string $sql): ?bool {
                 if (str_starts_with($sql, 'LOCK TABLES') && isset($GLOBALS['ensurePoolFilesBeforeLock'])) {
                     $hook = $GLOBALS['ensurePoolFilesBeforeLock'];
                     unset($GLOBALS['ensurePoolFilesBeforeLock']);
+                    $hook();
+                }
+                if ($sql === 'START TRANSACTION' && isset($GLOBALS['ensurePoolFilesBeforeTransaction'])) {
+                    $hook = $GLOBALS['ensurePoolFilesBeforeTransaction'];
+                    unset($GLOBALS['ensurePoolFilesBeforeTransaction']);
                     $hook();
                 }
                 $GLOBALS['ensurePoolFilesMysqlLastError'] = null;
@@ -327,6 +334,35 @@ final class EnsurePoolFilesSchemaMysqlTest extends TestCase
         self::assertSame('0', $this->one("SELECT count(*) FROM pool_files WHERE filename = 'late.pdf'"));
         $this->sql("INSERT INTO pool_files (filename, amount) VALUES ('after.pdf', '1,00')"); // the table lock is gone again
         self::assertSame('1', $this->one("SELECT count(*) FROM pool_files WHERE filename = 'after.pdf'"));
+    }
+
+    public function testAnEngineChangeBeforeTheFlagLockLeavesTheFlagToTheNextRun(): void
+    {
+        $this->sql("INSERT INTO pool_files (filename, amount) VALUES ('old.pdf', '')");
+        self::assertContains('norm_amount_backfill', ensurePoolFilesSchema('mysqli')); // InnoDB, nothing to fill
+        $this->sql("DELETE FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'");
+        $this->other = $this->connect();
+        mysqli_select_db($this->other, $this->database);
+        $other = $this->other;
+        // After the helper has read InnoDB and before its transaction: another session converts the table.
+        $GLOBALS['ensurePoolFilesBeforeTransaction'] = static function () use ($other): void {
+            mysqli_query($other, 'ALTER TABLE pool_files ENGINE=MyISAM');
+        };
+        $GLOBALS['ensurePoolFilesBeforeFlag'] = static function (): void {
+            throw new RuntimeException('the flag must not be written after the engine changed');
+        };
+
+        self::assertSame([], ensurePoolFilesSchema('mysqli'), 'no flag this time');
+
+        self::assertArrayNotHasKey('ensurePoolFilesBeforeTransaction', $GLOBALS, 'the conversion ran in that window');
+        self::assertSame('MyISAM', $this->one("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pool_files'"));
+        self::assertSame('0', $this->one("SELECT count(*) FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'"));
+        self::assertStringContainsString('changed storage engine during the backfill check', (string) file_get_contents($this->log));
+        unset($GLOBALS['ensurePoolFilesBeforeFlag']);
+        mysqli_query($other, "INSERT INTO pool_files (filename, amount) VALUES ('late.pdf', '125,00')"); // saved before the next login
+        self::assertSame(['norm_amount_backfill'], ensurePoolFilesSchema('mysqli'), 'the next login uses LOCK TABLES and finishes');
+        self::assertSame('125.000', $this->one("SELECT norm_amount FROM pool_files WHERE filename = 'late.pdf'"));
+        self::assertSame('1', $this->one("SELECT count(*) FROM settings WHERE var_name = 'pool_files_norm_amount_backfilled'"));
     }
 
     public function testTheSchemaIsFixedAndATimedOutReadEndsTheRunQuietly(): void
