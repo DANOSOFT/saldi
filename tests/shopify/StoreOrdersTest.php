@@ -23,7 +23,7 @@ final class StoreOrdersTest extends TestCase
 	}
 
 	/** One Stol at 100 + 25 VAT, paid 125 by card, by debtor 5, taken along. */
-	private static function snap(array $order = [], ?array $lines = null, ?array $payments = null): array
+	private static function snap(array $order = [], ?array $lines = null, ?array $payments = null, ?array $drawnLagre = null): array
 	{
 		return [
 			'order' => $order + ['id' => 77, 'db' => 'tenant_1', 'art' => 'PO', 'status' => 3, 'ordrenr' => '4711', 'fakturanr' => '5001', 'fakturadate' => '2026-11-12', 'tidspkt' => '10:30',
@@ -33,6 +33,7 @@ final class StoreOrdersTest extends TestCase
 				'lev_navn' => '', 'lev_kontakt' => '', 'lev_addr1' => '', 'lev_addr2' => '', 'lev_postnr' => '', 'lev_bynavn' => '', 'lev_land' => '',
 				'lev_type' => null, 'lev_valg' => null, 'shopify_vaerdi' => null, 'leveringsmaade' => '', 'oensket_levdato' => null, 'levdato_ymd' => null],
 			'lines' => $lines ?? [self::line()],
+			'drawn_lagre' => $drawnLagre ?? [1],
 			'payments' => $payments ?? [['betalingstype' => 'Dankort', 'amount' => 125, 'valutakurs' => 100]],
 			'links' => self::LINKS,
 			'shop_id' => 1,
@@ -333,5 +334,175 @@ final class StoreOrdersTest extends TestCase
 	public function testOnlyPostedSalesFromGoLiveWithADebtorOrADeliveryGo(array $order, array $shop, bool $ok): void
 	{
 		$this->assertSame($ok, shopify_store_orders_eligibility(self::snap($order), self::shop($shop), new DateTimeImmutable('2026-11-12 12:00'))['ok']);
+	}
+
+	public function testPhoneOnlyUserErrorsAreRecognisedAndOtherErrorsAreNot(): void
+	{
+		$vars = self::payload(self::snap(['lev_type' => 'levering', 'lev_valg' => 'Levering', 'shopify_vaerdi' => 'EasyRoutes']));
+		$parts = fn(array $errors): array => shopify_store_orders_refused_parts($errors, $vars);
+		$this->assertSame(['phone'], $parts([['field' => ['order', 'phone'], 'message' => 'Phone is invalid']]));
+		$this->assertSame(['phone'], $parts([['field' => ['phone'], 'message' => 'Phone is invalid']]));
+		$this->assertSame(['phone'], $parts([['field' => ['order', 'shippingAddress', 'phone'], 'message' => 'Phone is invalid']]));
+		$this->assertSame(['phone'], $parts([['field' => ['shippingAddress', 'phone'], 'message' => 'Phone is invalid']]));
+		$this->assertSame(['phone'], $parts([
+			['field' => ['order', 'phone'], 'message' => 'Phone is invalid'],
+			['field' => ['order', 'shippingAddress', 'phone'], 'message' => 'Phone is invalid'],
+		]));
+		$this->assertSame([], $parts([
+			['field' => ['order', 'phone'], 'message' => 'Phone is invalid'],
+			['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist'],
+		]));
+		$this->assertSame([], $parts([['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist']]));
+		$this->assertSame([], $parts([['field' => null, 'message' => 'Something went wrong']]));
+		$this->assertSame([], $parts([]));
+		$this->assertSame([], $parts([['field' => ['order', 'fulfillment', 'locationId'], 'message' => 'Location does not exist']]), 'a delivery carries no fulfillment location to drop');
+	}
+
+	public function testDroppingPhoneRemovesItFromBothOrderAndShippingAddress(): void
+	{
+		$this->assertTrue(function_exists('shopify_store_orders_drop_phone'), 'shopify_store_orders_drop_phone() must exist');
+		$taken = self::payload(self::snap());
+		$this->assertSame('+4512345678', $taken['order']['phone']);
+		$droppedTaken = shopify_store_orders_drop_phone($taken);
+		$this->assertArrayNotHasKey('phone', $droppedTaken['order']);
+		$this->assertArrayNotHasKey('shippingAddress', $droppedTaken['order']);
+		$this->assertSame($taken['options'], $droppedTaken['options']);
+
+		$delivery = self::payload(self::snap(['lev_type' => 'levering', 'lev_valg' => 'Levering', 'shopify_vaerdi' => 'EasyRoutes']));
+		$this->assertSame('+4512345678', $delivery['order']['phone']);
+		$this->assertSame('+4512345678', $delivery['order']['shippingAddress']['phone']);
+		$droppedDelivery = shopify_store_orders_drop_phone($delivery);
+		$this->assertArrayNotHasKey('phone', $droppedDelivery['order']);
+		$this->assertArrayNotHasKey('phone', $droppedDelivery['order']['shippingAddress']);
+		$this->assertSame('Havevej 1', $droppedDelivery['order']['shippingAddress']['address1']);
+	}
+
+	public function testTheRefusedPartsAreThePhoneAndTheLocationTheInputStillCarriesAndNothingElse(): void
+	{
+		$this->assertTrue(function_exists('shopify_store_orders_refused_parts'), 'shopify_store_orders_refused_parts() must exist');
+		$phone = ['field' => ['order', 'phone'], 'message' => 'Phone is invalid'];
+		$location = ['field' => ['order', 'fulfillment', 'locationId'], 'message' => 'Location does not exist'];
+		$variant = ['field' => ['order', 'lineItems', '0', 'variantId'], 'message' => 'Variant does not exist'];
+		$both = self::payload(self::snap());
+		$both['order']['fulfillment'] = ['locationId' => 'gid://shopify/Location/4'];
+		$this->assertSame(['phone'], shopify_store_orders_refused_parts([$phone], $both));
+		$this->assertSame(['location'], shopify_store_orders_refused_parts([$location], $both));
+		$this->assertSame(['location'], shopify_store_orders_refused_parts([['field' => ['fulfillment', 'locationId'], 'message' => 'x']], $both));
+		$this->assertSame(['phone', 'location'], shopify_store_orders_refused_parts([$location, $phone], $both), 'one resend drops both');
+		$this->assertSame([], shopify_store_orders_refused_parts([$location, $variant], $both), 'anything else refuses the sale');
+		$this->assertSame([], shopify_store_orders_refused_parts([$phone, $variant], $both));
+		$this->assertSame([], shopify_store_orders_refused_parts([['field' => null, 'message' => 'Something went wrong']], $both));
+		$this->assertSame([], shopify_store_orders_refused_parts([], $both));
+		$this->assertSame([], shopify_store_orders_refused_parts([$location], shopify_store_orders_drop_location($both)), 'a location already dropped is not dropped again');
+		$this->assertSame([], shopify_store_orders_refused_parts([$phone, $location], shopify_store_orders_drop_location($both)));
+		$this->assertSame([], shopify_store_orders_refused_parts([$phone], shopify_store_orders_drop_phone($both)), 'a phone already dropped is not dropped again');
+	}
+
+	public function testDroppingTheLocationKeepsTheOrderFulfilledAtShopifysDefault(): void
+	{
+		$vars = self::payload(self::snap());
+		$vars['order']['fulfillment'] = ['locationId' => 'gid://shopify/Location/4'];
+		$dropped = shopify_store_orders_drop_location($vars);
+		$this->assertArrayNotHasKey('fulfillment', $dropped['order']);
+		$this->assertSame('FULFILLED', $dropped['order']['fulfillmentStatus']);
+		$this->assertSame($vars['order']['phone'], $dropped['order']['phone']);
+		$this->assertSame($vars['options'], $dropped['options']);
+	}
+
+	public function testFulfillmentLocationUsesSingleMappedLagerAndWarnsOtherwise(): void
+	{
+		$this->assertTrue(function_exists('shopify_store_orders_fulfillment_location'), 'shopify_store_orders_fulfillment_location() must exist');
+		$map = [1 => 'gid://shopify/Location/10', 4 => 'gid://shopify/Location/40', 6 => 'gid://shopify/Location/60'];
+
+		$single = self::snap([], [self::line(['lager' => 4, 'lager_navn' => 'M'])], null, [4]);
+		$res = shopify_store_orders_fulfillment_location($single, $map, 'hml');
+		$this->assertSame(['location_gid' => 'gid://shopify/Location/40', 'warning' => null], $res);
+
+		$built = shopify_store_orders_build_payload(
+			$single,
+			['gid' => 'gid://shopify/Customer/9', 'contact' => true],
+			shopify_store_orders_project_lines($single, self::LINKS),
+			shopify_store_orders_project_payments($single),
+			null,
+			$res['location_gid']
+		);
+		$this->assertSame('FULFILLED', $built['order']['fulfillmentStatus']);
+		$this->assertSame(['locationId' => 'gid://shopify/Location/40'], $built['order']['fulfillment']);
+
+		$multi = self::snap([], null, null, [4, 6]);
+		$multiRes = shopify_store_orders_fulfillment_location($multi, $map, 'hml');
+		$this->assertNull($multiRes['location_gid']);
+		$this->assertStringContainsString('several lagre (4, 6)', (string)$multiRes['warning']);
+
+		$unmapped = self::snap([], null, null, [9]);
+		$unmappedRes = shopify_store_orders_fulfillment_location($unmapped, $map, 'hml');
+		$this->assertNull($unmappedRes['location_gid']);
+		$this->assertStringContainsString('lager 9', (string)$unmappedRes['warning']);
+		$this->assertStringContainsString('not mapped', (string)$unmappedRes['warning']);
+
+		$fallbackPayload = self::payload($unmapped);
+		$this->assertSame('FULFILLED', $fallbackPayload['order']['fulfillmentStatus']);
+		$this->assertArrayNotHasKey('fulfillment', $fallbackPayload['order']);
+
+		$pickup = self::snap(['lev_type' => 'afhentning', 'lev_valg' => 'Afhentning'], null, null, [9]);
+		$this->assertSame(['location_gid' => null, 'warning' => null], shopify_store_orders_fulfillment_location($pickup, $map, 'hml'));
+		$delivery = self::snap(['lev_type' => 'levering', 'lev_valg' => 'Levering'], null, null, [4, 6]);
+		$this->assertSame(['location_gid' => null, 'warning' => null], shopify_store_orders_fulfillment_location($delivery, $map, 'hml'));
+	}
+
+	public function testFulfillmentLocationUsesBatchSalgDrawnLagreNotOrderLineLagre(): void
+	{
+		$map = [1 => 'gid://shopify/Location/10', 4 => 'gid://shopify/Location/40', 6 => 'gid://shopify/Location/60'];
+
+		// batch_salg says lager 1 while the order line says 0 -> fulfils at lager 1's location
+		$lineZeroBatchOne = self::snap([], [self::line(['lager' => 0, 'lager_navn' => null])], null, [1]);
+		$this->assertSame(['location_gid' => 'gid://shopify/Location/10', 'warning' => null],
+			shopify_store_orders_fulfillment_location($lineZeroBatchOne, $map, 'hml'));
+
+		// two lines both marked lager 4, but batch_salg drew from 4 and 6 -> no locationId + several-lagre warning
+		$linesFourBatchMixed = self::snap([], [
+			self::line(['id' => 1, 'lager' => 4, 'lager_navn' => 'M']),
+			self::line(['id' => 2, 'vare_id' => 20, 'lager' => 4, 'lager_navn' => 'M']),
+		], null, [4, 6]);
+		$mixedRes = shopify_store_orders_fulfillment_location($linesFourBatchMixed, $map, 'hml');
+		$this->assertNull($mixedRes['location_gid']);
+		$this->assertStringContainsString('several lagre (4, 6)', (string)$mixedRes['warning']);
+
+		// stocked line on lager 4 + service line on lager 6 with no batch_salg row -> only lager 4 is in drawn_lagre
+		$serviceIgnored = self::snap([], [
+			self::line(['id' => 1, 'lager' => 4, 'lager_navn' => 'M']),
+			self::line(['id' => 2, 'vare_id' => 99, 'varenr' => 'SVC', 'lager' => 6, 'lager_navn' => 'L']),
+		], null, [4]);
+		$this->assertSame(['location_gid' => 'gid://shopify/Location/40', 'warning' => null],
+			shopify_store_orders_fulfillment_location($serviceIgnored, $map, 'hml'));
+	}
+
+	public function testFulfillmentLocationWarnsOnNullEmptyOrNegativeUnmappedBatchSalgLager(): void
+	{
+		$map = [1 => 'gid://shopify/Location/10', 4 => 'gid://shopify/Location/40'];
+
+		// NULL lager in batch_salg (alone or alongside a mapped lager) -> no locationId + warning
+		$nullOnly = self::snap([], [self::line(['lager' => 4])], null, [null]);
+		$nullOnlyRes = shopify_store_orders_fulfillment_location($nullOnly, $map, 'hml');
+		$this->assertNull($nullOnlyRes['location_gid']);
+		$this->assertStringContainsString('without a lager', (string)$nullOnlyRes['warning']);
+
+		$mixedNull = self::snap([], [self::line(['lager' => 4])], null, [4, null]);
+		$mixedNullRes = shopify_store_orders_fulfillment_location($mixedNull, $map, 'hml');
+		$this->assertNull($mixedNullRes['location_gid']);
+		$this->assertStringContainsString('without a lager', (string)$mixedNullRes['warning']);
+
+		// no batch_salg rows at all -> no locationId + warning
+		$noRows = self::snap([], [self::line(['lager' => 4])], null, []);
+		$noRowsRes = shopify_store_orders_fulfillment_location($noRows, $map, 'hml');
+		$this->assertNull($noRowsRes['location_gid']);
+		$this->assertStringContainsString('no batch_salg drawing rows', (string)$noRowsRes['warning']);
+
+		// lager -1 in batch_salg is NOT remapped to lager 1: stays unmapped lager -1 + warning
+		$negLager = self::snap([], [self::line(['lager' => -1])], null, [-1]);
+		$negRes = shopify_store_orders_fulfillment_location($negLager, $map, 'hml');
+		$this->assertNull($negRes['location_gid']);
+		$this->assertStringContainsString('lager -1', (string)$negRes['warning']);
+		$this->assertStringContainsString('not mapped', (string)$negRes['warning']);
 	}
 }

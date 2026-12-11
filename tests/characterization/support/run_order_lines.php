@@ -2,15 +2,15 @@
 // tests/characterization/support/run_order_lines.php
 //
 // Child-process runner for the order-line and set functions (SD-789): opret_ordrelinje() in its
-// three copies, opret_saet() and gendan_saet().
+// two copies, opret_saet() and gendan_saet().
 //
-// includes/ordrefunc.php is loaded with bootstrap_ordrefunc.php. The copies of opret_ordrelinje()
-// in mysale/api.php and rental/rental.php sit in page scripts that cannot be included, so each is
-// lifted from the shipped file and defined as opret_ordrelinje_mysale() / opret_ordrelinje_rental().
+// includes/ordrefunc.php is loaded with bootstrap_ordrefunc.php. The copy of opret_ordrelinje()
+// in rental/rental.php sits in a page script that cannot be included, so it is lifted from the
+// shipped file and defined as opret_ordrelinje_rental().
 //
 //   php run_order_lines.php <spec json file> <tenant_db>
 // Spec: {"regnaar": int, "globals": {name: value}, "steps": [...]}
-// Steps: ["line", copy, <the arguments>]   copy: ordrefunc | mysale | rental
+// Steps: ["line", copy, <the arguments>]   copy: ordrefunc | rental
 //        ["saet", <the arguments of opret_saet()>]
 //        ["gendan", ordre_id]
 //        ["validate", bom, plan, qty]   validate_saet_lager_plan()
@@ -19,6 +19,7 @@
 //
 // History:
 // 20261102 CL/SS SD-789: created.
+// 20261210 CL/SS Sync master into hml/shopify: mysale/api.php now uses the shared opret_ordrelinje() in includes/ordrefunc.php (master), so only the rental copy is lifted.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_order_lines.php <spec json file> <tenant_db>\n");
@@ -34,7 +35,7 @@ require_once dirname(__DIR__, 3) . '/includes/shopify/services/orderLines.php';
 @mkdir("../temp/$db", 0777, true); // opret_ordrelinje() appends to ../temp/<db>/momslog.log
 
 $repo = dirname(__DIR__, 3);
-foreach (['mysale' => 'mysale/api.php', 'rental' => 'rental/rental.php'] as $copy => $file) {
+foreach (['rental' => 'rental/rental.php'] as $copy => $file) {
     $code = pos_lift("$repo/$file", ['opret_ordrelinje']);
     $code = preg_replace('/function\s+opret_ordrelinje\s*\(/', "function opret_ordrelinje_$copy(", $code, 1, $renamed);
     if ($renamed !== 1) {
