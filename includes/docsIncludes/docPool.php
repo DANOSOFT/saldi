@@ -1089,7 +1089,7 @@ function poolFolderSyncAdded() {
 		}
 	}
 	return array_values(array_filter($names, function ($index) use ($unread) {
-		return isset($unread[$index]);
+		return ifset($unread, $index, false);
 	}, ARRAY_FILTER_USE_KEY));
 }
 
