@@ -59,6 +59,7 @@
 // 20261204 CL/LH Merge of master into #1199: the status account that stops the count has a balance, as a zero balance needs no account in the next year since SST-1005.
 //                A journal's carry next to an invoice's recalculation is no longer seen waiting on its rows: the carry tries the year without waiting (SST-1005).
 // 20261209 CL/MMR SST-1116: A sale from before the active fiscal year is neither counted nor posted; the two POS-F10 cases that posted or refused it now assert that, the no-year case no longer expects a warning, and the carry cases are skipped.
+// 20261211 CDX/NTR SST-1116 Verify the active-year close commits while another session holds the carry lock.
 
 declare(strict_types=1);
 
@@ -1634,6 +1635,37 @@ final class PosTenderDayCloseTest extends TestCase
         // The journal's carry waited at the carry's lock, before it read anything.
         self::assertNotNull($waiting, 'the journal\'s carry waited for the day close');
         self::assertStringContainsString('pg_advisory_xact_lock', (string)$waiting);
+    }
+
+    public function testADayCloseWithOlderPendingSalesCommitsWhileTheCarryLockIsHeld(): void
+    {
+        require_once __DIR__ . '/../../../includes/updateFollowingOpeningBalances.php';
+
+        $t = self::$tenant;
+        $lastYear = (date('Y') - 1) . '-12-31';
+        $box9 = $this->setBox('POS', 1, 'box9', 'on', self::$year);
+        $old = $this->sale(25, 100, [['Konto', 125]], true, $lastYear);
+        $current = $this->sale(25, 16, [['Konto', 20]], true);
+        $primo = $this->activePrimo();
+        $lockKey = openingCarryLockKey();
+
+        CharacterizationEnv::rows($t, "SELECT pg_advisory_lock($lockKey)");
+        try {
+            $close = $this->startRunner(['close', '25', $this->regnstart(), '0'], false, ['lock_timeout' => '2s']);
+            $result = $this->finish($close, 20.0);
+
+            self::assertFalse($result['exit'], json_encode($result));
+            self::assertTrue($result['posbogfor'], json_encode($result));
+            self::assertSame(4, $this->orderStatus($current));
+            self::assertPostings([self::$debtorAccount => 20.0, self::SALES => -16.0, self::$vatAccount => -4.0],
+                $this->postings($current));
+            self::assertSame(3, $this->orderStatus($old));
+            self::assertSame([], $this->postings($old));
+            self::assertSame($primo, $this->activePrimo());
+        } finally {
+            CharacterizationEnv::rows($t, "SELECT pg_advisory_unlock($lockKey)");
+            $this->setBox('POS', 1, 'box9', $box9, self::$year);
+        }
     }
 
     public function testADayCloseStartedWhileAJournalIntoLastYearCommitsWaitsForItAndPostsOnTopOfIt(): void
