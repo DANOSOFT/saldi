@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/errors.php --- ver 5.1.0 --- 2026.10.30
+// --- includes/shopify/errors.php --- ver 5.1.1 --- 2026.12.11
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //
 // 20261028 Sawaneh SD-738: created (WP02-3).
 // 20261029 CL/SS SD-741: shopify_error_resolve_key() resolves an open error by kind and ref.
+// 20261211 CL/MJ SD-865: a rerun from the error list resolves its job.failed error when it succeeds.
 
 require_once __DIR__ . '/logging.php';
 require_once __DIR__ . '/queue.php';
@@ -105,9 +106,12 @@ function shopify_error_job_failed(array $job, string $result, string $err): void
 		$job['type'] === 'mail.alert' ? 'info' : 'error', $trace + (array)($job['correlation'] ?? array()));
 }
 
-/** Resolves a job's open job.failed error once it succeeds; only a job with earlier failures can have one. */
+/**
+ * Resolves a job's open job.failed error once it succeeds; only a job with earlier failures can have
+ * one, or a rerun from the error list (correlation rerun), which starts its attempts again.
+ */
 function shopify_error_job_done(array $job): void {
-	if ((int)$job['attempts'] <= SHOPIFY_ALARM_AFTER_ATTEMPTS) {
+	if ((int)$job['attempts'] <= SHOPIFY_ALARM_AFTER_ATTEMPTS && empty($job['correlation']['rerun'])) {
 		return;
 	}
 	shopify_error_resolve_key(isset($job['shop_id']) ? (int)$job['shop_id'] : null, 'job.failed', "{$job['type']}:{$job['dedupe_key']}");

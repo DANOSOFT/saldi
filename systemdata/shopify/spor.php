@@ -1,5 +1,5 @@
 <?php
-// --- systemdata/shopify/spor.php --- ver 5.1.1 --- 2026-11-23 ---
+// --- systemdata/shopify/spor.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,7 @@
 // without '#') or its Saldi order id. An order number two shops share lists both orders to choose from.
 //
 // 20261123 CL/MJ SD-865: created.
+// 20261211 CL/MJ SD-865 review: a Shopify order and a Saldi order id given together trace the Shopify order only.
 
 $title = 'Shopify spor';
 require __DIR__ . '/adminBootstrap.php';
@@ -39,6 +40,9 @@ if ($gid !== '' && !preg_match('#^gid://shopify/Order/[0-9]{1,19}$#', $gid) && s
 	} elseif (!$named && preg_match('/^[0-9]{1,19}$/', $gid)) {
 		$gid = "gid://shopify/Order/$gid";
 	}
+}
+if ($gid !== '') {
+	$ordre = ''; // one order per trace: the Shopify order's link gives its Saldi order
 }
 $gidValid = $gid === '' || count($named) > 1 || preg_match('#^gid://shopify/Order/[0-9]{1,19}$#', $gid);
 $ordreValid = $ordre === '' || preg_match('/^[0-9]{1,9}$/', $ordre);

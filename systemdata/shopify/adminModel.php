@@ -280,7 +280,8 @@ function shopify_admin_error_kinds(): array {
  * fixed). A queued job is moved to now; a finished or dead one is queued again with its type, key and
  * payload, which every job handler is built to take more than once (the queue delivers at least once;
  * order.import resumes an order where it stopped). A job that is running is left alone. The error stays
- * on the list until it is resolved, by the job's success or by "Markér som løst".
+ * on the list until it is resolved, by the job's success or by "Markér som løst"; the new job carries
+ * correlation rerun, so its success resolves the job.failed error though its attempts started over.
  *
  * @return string a findtekst token saying what happened
  */
@@ -301,7 +302,7 @@ function shopify_admin_rerun(int $errorId): string {
 	$correlation = json_decode((string)$job['correlation'], true);
 	$trace = array_filter(array('event_row_id' => $job['event_row_id'], 'ordre_id' => $job['ordre_id'], 'order_gid' => $job['order_gid']), fn($v) => $v !== null);
 	$again = shopify_queue_enqueue((string)$job['type'], $job['shop_id'] === null ? null : (int)$job['shop_id'], (string)$job['dedupe_key'],
-		(array)json_decode((string)$job['payload'], true), (int)$job['priority'], null, (is_array($correlation) ? $correlation : array()) + $trace);
+		(array)json_decode((string)$job['payload'], true), (int)$job['priority'], null, array('rerun' => true) + (is_array($correlation) ? $correlation : array()) + $trace);
 	// an equal job already waiting (perhaps in a retry backoff) is the rerun: bring it forward
 	if (!$again['created'] && $again['state'] === 'running') {
 		return 'shopify.admin.errors.rerun_running|Jobbet kører allerede.';
