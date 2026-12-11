@@ -1,5 +1,5 @@
 <?php
-// --- systemdata/shopify/adminModel.php --- ver 5.1.1 --- 2026-11-23 ---
+// --- systemdata/shopify/adminModel.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,6 +26,8 @@
 // 20261123 CL/MJ SD-865: the lager-to-location mapping of a shop.
 // 20261123 CL/MJ SD-865: the shipping-rate, payment and brand maps of a shop, and the POS payment types.
 // 20261123 CL/MJ SD-865: the error list, "Kør igen" and the order trace (by GID, order number or ordre_id).
+// 20261211 CL/MJ SD-865 review: a brand another shop took after validation rolls the brand save back.
+// 20261211 CL/MJ SD-865 review: a rerun from the error list is marked, so its success resolves the error.
 
 /**
  * Whether the Systemdata menus show the Shopify entry: only on a PostgreSQL tenant that has a
@@ -212,9 +214,11 @@ function shopify_admin_save_payment(int $shopId, array $rows): void {
 
 /**
  * Makes the shop sell exactly the chosen brands: its other brands are removed, the new ones added.
- * Call inside shopify_db_transaction(); the unique key on the brand refuses one another shop took.
+ * Call inside shopify_db_transaction(). A brand another shop took after the form was validated throws,
+ * so the whole save rolls back instead of skipping it.
  *
  * @param list<string> $chosen
+ * @throws ShopifyDbError when another shop sells a chosen brand
  */
 function shopify_admin_save_brands(int $shopId, array $chosen): void {
 	$keep = array_map('strtolower', $chosen);
@@ -225,8 +229,11 @@ function shopify_admin_save_brands(int $shopId, array $chosen): void {
 	}
 	$owners = shopify_admin_brand_owners();
 	foreach ($chosen as $brand) {
-		if (!isset($owners[strtolower($brand)])) {
+		$owner = $owners[strtolower($brand)] ?? null;
+		if ($owner === null) {
 			shopify_db_rows('INSERT INTO shopify_brands (sprog, shop_id) VALUES ($1, $2)', array($brand, $shopId));
+		} elseif ((int)$owner !== $shopId) {
+			throw new ShopifyDbError('brand already sold by another shop');
 		}
 	}
 }

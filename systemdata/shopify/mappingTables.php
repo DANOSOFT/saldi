@@ -1,5 +1,5 @@
 <?php
-// --- systemdata/shopify/mappingTables.php --- ver 5.1.1 --- 2026-11-23 ---
+// --- systemdata/shopify/mappingTables.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,7 @@
 // a form variant) -> the shop that sells it. Each table is its own form, saved in one transaction.
 //
 // 20261123 CL/MJ SD-865: created.
+// 20261211 CL/MJ SD-865 review: a brand variant trimmed to another's name is saved once.
 
 require_once __DIR__ . '/../diverseIncludes/posSaleSettings.php'; # pos_sale_brand_variants(): the form variants a brand can be, the list the POS offers
 
@@ -64,7 +65,7 @@ function shopify_admin_mapping_tables_post(string $form, int $shopId, string $se
 		$save = fn() => shopify_admin_save_payment($shopId, $rows);
 	} elseif ($form === 'brands') {
 		$variants = pos_sale_brand_variants();
-		$chosen = array_values(array_intersect($variants, is_array($_POST['brand'] ?? null) ? array_map('strval', $_POST['brand']) : array()));
+		$chosen = array_values(array_unique(array_intersect($variants,is_array($_POST['brand'] ?? null) ? array_map('strval', $_POST['brand']) : array()))); // a variant trimmed to another's name is listed once
 		$problems = array();
 		foreach (shopify_admin_validate_brands($chosen, shopify_admin_brand_owners(), $shopId) as $brand) {
 			$problems["brands.$brand"] = 'shopify.admin.mapping.error.brand_taken|Brandet sælges allerede af en anden shop.';
