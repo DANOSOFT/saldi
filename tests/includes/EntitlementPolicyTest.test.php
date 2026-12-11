@@ -1,5 +1,6 @@
 <?php
 // 20261125 CDX/ASR Exercise package ceilings, observe mode, quotas, add-ons and immutable core access.
+// 20261211 CDX/ASR Existing assigned ledgers bypass package controls without changing their catalogue or legacy settings.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -92,6 +93,21 @@ final class EntitlementPolicyTest extends TestCase
 		$log = file_get_contents($this->log);
 		self::assertSame(1, substr_count($log, '"key":"finans.budget"'));
 		self::assertStringContainsString('entitlement.would_deny', $log);
+	}
+
+	public function testExistingAssignedLedgerKeepsAccessAndSettingsWithoutPackageLogs(): void
+	{
+		$this->account('finans', EntitlementMode::LEGACY);
+		self::assertFalse(ent_applies());
+		self::assertFalse(ent_enforcing());
+		self::assertFalse(ent_allows('finans.budget'), 'The catalogue still describes the commercial package.');
+		self::assertTrue(ent_check('finans.budget'));
+		self::assertTrue(ent_permission_allowed('lager.varer', 'write'));
+		self::assertTrue(ent_check_limit('max_items', 12000));
+		self::assertTrue(ent_check_limit('max_users', 20));
+		self::assertSame('', ent_quick_invoice(''));
+		self::assertTrue(ent_setting_change_allowed('max_users', 100));
+		self::assertSame('', file_get_contents($this->log));
 	}
 
 	public function testEnforcementRefusesPaidFeaturesAndForcesQuickInvoicing(): void
@@ -212,7 +228,7 @@ final class EntitlementPolicyTest extends TestCase
 
 	public function testActualRequestGateStopsBeforeMutationAndObservesWithoutStopping(): void
 	{
-		foreach (array('enforce', 'budget', 'shop-import', 'observe', 'legacy', 'read', 'protected') as $scenario) {
+		foreach (array('enforce', 'budget', 'shop-import', 'observe', 'legacy', 'legacy-assigned', 'read', 'protected') as $scenario) {
 			$process = proc_open(array(PHP_BINARY, __DIR__ . '/support/entitlementRequest.php', $scenario), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
 			self::assertIsResource($process);
 			$output = stream_get_contents($pipes[1]);

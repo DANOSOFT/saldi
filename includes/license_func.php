@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/license_func.php --- 2026-11-25 ---
+// --- includes/license_func.php --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -21,6 +21,7 @@
 //
 // Global cache for license data - loaded once when this file is included
 // 20261125 CDX/ASR Use assigned package entitlements before legacy feature licences.
+// 20261211 CDX/ASR Preserve legacy feature licences for ledgers excluded from the new package rollout.
 $GLOBALS['_license_cache'] = array();
 $GLOBALS['_license_cache_loaded'] = false;
 
@@ -83,7 +84,7 @@ _load_license_cache();
  */
 function is_feature_licensed($feature_key) {
     global $db_id;
-    if (function_exists('ent_has_plan') && ent_has_plan()) {
+    if (function_exists('ent_applies') && ent_applies()) {
         return ent_check((string) $feature_key);
     }
     

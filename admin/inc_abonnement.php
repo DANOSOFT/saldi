@@ -1,5 +1,5 @@
 <?php
-// --- admin/inc_abonnement.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/inc_abonnement.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261010 CL/ASR New. The subscription tab (area 1 "Pakker og abonnementer") as two functions shared by the operator's customer card (operator_panel.php) and, for now, regnskab.php.
@@ -14,6 +14,9 @@
 //                 A plan that comes from the billing ledger is changed on the order there, so "Skift pakke" explains that instead of offering a change the next fetch would undo.
 //                 Only while the last fetch confirmed the stored plan: when the orders no longer name it (removed, or several plans), the form is back (Hugin's pre-check on #1227).
 // 20261203 CL/ASR The recurring order's number and next invoice date are shown only while the last fetch names the stored plan; with several plans the first plan order's number stood next to the "several plans" pill (review #1227).
+// 20261211 CDX/ASR Integrate per-ledger rollout status and audited operator controls in the existing subscription tab.
+
+include_once(__DIR__ . '/inc_pakkeregler.php');
 
 if (!function_exists('ent_tab_actions')) {
 	function ent_live_usage_quick($reg) { # users/items/postings from the customer db for the downgrade guard; ent_usage_collect() reconnects to the master itself
@@ -22,6 +25,18 @@ if (!function_exists('ent_tab_actions')) {
 	function ent_tab_actions($rid, $reg, &$notes) {
 		if (!isset($_POST['ent_action'])) return;
 		$ea = $_POST['ent_action']; $err = '';
+		if ($ea === 'set_enforcement') {
+			$request = $_POST;
+			foreach (array('enforcement', 'expected_mode', 'reason', 'reviewed') as $field) {
+				if (isset($request[$field]) && !is_string($request[$field])) {
+					$notes[] = ent_rollout_feedback('invalid_mode');
+					return;
+				}
+			}
+			$error = ent_set_enforcement((int) $rid, (string) ifset($request, 'enforcement', ''), (string) ifset($request, 'expected_mode', ''), (string) ifset($request, 'reason', ''), ifset($request, 'reviewed', '') === '1');
+			$notes[] = ent_rollout_feedback($error);
+			return;
+		}
 		if ($ea == 'billing_sync') { # 20261126 CL/ASR fetch the plan from the recurring orders now
 			if (!function_exists('bill_plan_refresh')) return;
 			$r = bill_plan_refresh($reg);
@@ -57,6 +72,7 @@ if (!function_exists('ent_tab_actions')) {
 		// 20261012 CL/ASR Layout: plan + change side by side, then what the plan includes, then add-ons and individual
 		//                  terms; empty states explain what to do instead of showing "–".
 		$P = $ent['plan']; $today = date('Y-m-d');
+		ent_rollout_render($ent);
 		$bp = function_exists('bill_products') ? bill_products($rid) : null; # what the last fetch from the billing ledger found
 		$fromBilling = $P && isset($ent['row']['source']) && $ent['row']['source'] == 'billing';
 		$billingConfirms = $fromBilling && $bp && isset($bp['plan']) && $bp['plan'] === (string)$ent['row']['plan_key']; # the last fetch still names the stored plan
@@ -76,7 +92,7 @@ if (!function_exists('ent_tab_actions')) {
 				array(vr_t('Kilde','Source'), isset($src[$ent['row']['source']]) ? $src[$ent['row']['source']] : vr_h($ent['row']['source'])),
 				// 20261012 CL/ASR Payment model B1: the truth for the plan is the recurring invoicing order in the billing ledger; the coupling is the billing customer number.
 				array(vr_t('Fakturering','Billing'), (($bk = function_exists('bill_get') ? (string)bill_get($rid)['billing_kontonr'] : '') !== '' ? vr_t('kundenr.','customer no.').' '.vr_h($bk).' <span class="vr-mut2">· '.vr_t('i faktureringsregnskabet','in the billing ledger').'</span>' : '<span class="vr-mut2">'.vr_t('ikke koblet – gem kundenr. under Betalinger','not linked – save the customer no. under Betalinger').'</span>').($ent['row']['subscription_status'] == 'canceled' ? ' <span class="vr-pill">'.vr_t('opsagt','cancelled').'</span>' : '')),
-				array(vr_t('Håndhævelse','Enforcement'), $ent['row']['enforcement'] == 'enforce' ? vr_t('Håndhæves','Enforced') : '<span class="vr-mut2">'.vr_t('Observerer – begrænser ikke endnu','Observe – no gating yet').'</span>'),
+				array(vr_t('Pakkeregler','Package enforcement'), vr_h(ent_rollout_label(ent_rollout_mode($ent['row'])))),
 			) as $row) print "<div><span>$row[0]</span><b>$row[1]</b></div>";
 			if ($billingConfirms && !empty($bp['order'])) print "<div><span>".vr_t('Genfaktureringsordre','Recurring order')."</span><b>#".vr_h($bp['order']['orderNo'])." <span class=\"vr-mut2\">· ".vr_t('næste faktura','next invoice')." ".date('d-m-Y', strtotime($bp['order']['nextInvoiceDate']))."</span></b></div>";
 			if ($fromBilling && $bp && ($bpl = bill_products_label($bp)) !== '') print "<div><span>".vr_t('Faktureringsregnskabet nu','Billing ledger now')."</span><b><span class=\"vr-pill\">".vr_h($bpl)."</span></b></div>";
@@ -113,7 +129,7 @@ if (!function_exists('ent_tab_actions')) {
 			$ovKeys = array(); foreach ($ent['overrides'] as $o) if ($o['kind'] == 'limit') $ovKeys[$o['key']] = $o;
 			$tile = function($label, $val, $sub, $key) use ($ovKeys) { return "<div class=\"vr-stat\"><span>$label</span><b>$val</b><small>".$sub.(isset($ovKeys[$key]) ? ' <span class="vr-pill">'.vr_t('individuel','individual').'</span>' : '')."</small></div>"; };
 			print "<section class=\"vr-sect\" style=\"margin-top:22px\"><h2>".vr_t('Inkluderet i pakken','Included in the plan')."</h2><div class=\"vr-card\"><div class=\"vr-stats\">";
-			print $tile(vr_t('Brugere','Users'), $lim($ent['limits']['max_users']), $ent['limits']['included_users'].' '.vr_t('inkluderet','included').($ent['extra_user_price_ore'] ? ' · '.vr_t('ekstra','extra').' '.ent_kr($ent['extra_user_price_ore']).'/md.' : ''), 'max_users');
+			print $tile(vr_t('Loft for samtidige brugere','Concurrent-user ceiling'), $lim($ent['limits']['max_users']), $ent['limits']['included_users'].' '.vr_t('inkluderet','included').($ent['extra_user_price_ore'] ? ' · '.vr_t('ekstra','extra').' '.ent_kr($ent['extra_user_price_ore']).'/md.' : ''), 'max_users');
 			print $tile(vr_t('Posteringer','Entries'), $lim($ent['limits']['included_postings']), vr_t('rullende 12 mdr.','rolling 12 m'), 'included_postings');
 			print $tile(vr_t('Varer','Items'), $lim($ent['limits']['max_items']), vr_t('i varekartoteket','in the item register'), 'max_items');
 			print $tile(vr_t('Webshops','Webshops'), $lim($ent['limits']['max_webshops']), vr_t('tilkoblede shops','connected shops'), 'max_webshops');

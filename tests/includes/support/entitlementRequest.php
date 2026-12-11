@@ -1,5 +1,6 @@
 <?php
 // 20261125 CDX/ASR Run the real request gate in a child process so refusal must stop the following action.
+// 20261211 CDX/ASR Exercise existing ledgers with a stored package but no participation in the rollout.
 
 require_once __DIR__ . '/../../../includes/permissions.php';
 $scenario = $argv[1];
@@ -7,7 +8,7 @@ $GLOBALS['bruger_id'] = 1;
 $GLOBALS['rettigheder'] = str_repeat('1', 16);
 $GLOBALS['ent_runtime_id'] = 17;
 $GLOBALS['ent_runtime_state'] = $scenario === 'legacy' ? array() : array(
-	'plan_key' => 'finans', 'features' => array(), 'row' => array('enforcement' => $scenario === 'observe' ? 'observe' : 'enforce'),
+	'plan_key' => 'finans', 'features' => array(), 'row' => array('plan_key' => 'finans', 'enforcement' => $scenario === 'legacy-assigned' ? 'legacy' : ($scenario === 'observe' ? 'observe' : 'enforce')),
 );
 $_SERVER['SCRIPT_NAME'] = $scenario === 'protected' ? '/app/kreditor/bogfor.php' : '/app/lager/varekort.php';
 $_SERVER['REQUEST_METHOD'] = $scenario === 'read' ? 'GET' : 'POST';

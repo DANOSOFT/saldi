@@ -1,5 +1,5 @@
 <?php
-// --- includes/entitlements.php --- ver 5.1.1 --- 2026.11.25 ---
+// --- includes/entitlements.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later; see admin/vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261010 CL/ASR New. Catalogue + entitlement layer in the master database, tables as in Requirements_packages_entitlements_billing_EN.md §4.1/§5.1 with three additions needed for the operator's subscription card: prices on plans/addons (price_ore, billing_interval, extra_user_price_ore), valid_from on regnskab_entitlements, and regnskab_plan_changes for changes with a future effective date.
@@ -20,6 +20,7 @@
 //                 ent_usage_history() picks the last snapshot per month in PHP instead of DISTINCT ON, and the column key is quoted on MySQL/MariaDB (db_key_column()).
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261125 CDX/ASR Resolve catalogue-backed package policy on the master and keep numeric limits editable as data.
+// 20261211 CDX/ASR Only newly assigned website ledgers enter observation; plan and billing changes preserve rollout state.
 
 if (!function_exists('ent_tables_ensure')) {
 include_once(__DIR__ . '/database/compatibility.php');
@@ -27,6 +28,7 @@ include_once(__DIR__ . '/database/compatibility.php');
 include_once(__DIR__ . '/entitlementPolicy.php');
 include_once(__DIR__ . '/entitlementRuntime.php');
 include_once(__DIR__ . '/entitlementRoutes.php');
+include_once(__DIR__ . '/entitlementAdministration.php');
 
 /** @return array<string, array> Seed plans; never use these values to decide a customer's access. */
 function ent_plan_defs() { return ent_policy()['plans']; }
@@ -126,7 +128,8 @@ function ent_write_plan($rid, $plan_key, $valid_from, $source = 'manual') {
 	if (db_fetch_array(db_select("select 1 from regnskab_entitlements where regnskab_id = $rid", __FILE__ . " linje " . __LINE__, true))) {
 		db_modify("update regnskab_entitlements set plan_key = '$pk', catalog_version_id = $cv, source = '$src', valid_from = '$vf', updated_at = now() where regnskab_id = $rid", __FILE__ . " linje " . __LINE__, true);
 	} else {
-		db_modify("insert into regnskab_entitlements (regnskab_id, catalog_version_id, plan_key, source, valid_from, subscription_status, enforcement) values ($rid, $cv, '$pk', '$src', '$vf', 'none', 'observe')", __FILE__ . " linje " . __LINE__, true);
+		$mode = $source === 'signup' ? EntitlementMode::OBSERVE : EntitlementMode::LEGACY;
+		db_modify("insert into regnskab_entitlements (regnskab_id, catalog_version_id, plan_key, source, valid_from, subscription_status, enforcement) values ($rid, $cv, '$pk', '$src', '$vf', 'none', '$mode')", __FILE__ . " linje " . __LINE__, true);
 	}
 }
 

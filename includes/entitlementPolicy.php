@@ -1,7 +1,18 @@
 <?php
-// --- includes/entitlementPolicy.php --- ver 5.1.1 --- 2026.11.25 ---
+// --- includes/entitlementPolicy.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later. Copyright (c) 2026 Danosoft ApS
 // 20261125 CDX/ASR Resolve package policy from catalogue data, add-ons and explicit overrides.
+// 20261211 CDX/ASR Distinguish existing access from website ledgers in observation or enforcement.
+
+include_once(__DIR__ . '/constants/EntitlementMode.php');
+
+/** @return string Rollout state of one ledger assignment; absent or unknown states preserve existing access. */
+function ent_rollout_mode(?array $assignment): string
+{
+	$mode = $assignment['enforcement'] ?? EntitlementMode::LEGACY;
+	return !empty($assignment['plan_key']) && in_array($mode, array(EntitlementMode::OBSERVE, EntitlementMode::ENFORCE), true)
+		? $mode : EntitlementMode::LEGACY;
+}
 
 /** @return array<string, mixed> Versioned seed data; runtime allowances come from the master catalogue. */
 function ent_policy(): array

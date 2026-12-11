@@ -1,6 +1,7 @@
 <?php
 // 20261125 CDX/ASR Verify idempotent catalogue migration, database edits, allocation expiry and master isolation on PostgreSQL.
 // 20261211 CDX/ASR Exclude customer and pending two-factor sessions when counting package users after merging master.
+// 20261211 CDX/ASR Verify website-only enrollment, preserved billing state, operator authorization and atomic rollout auditing.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -39,6 +40,19 @@ final class EntitlementDatabaseTest extends TestCase
 			$master->exec("INSERT INTO regnskab (pakke, db) VALUES ('finans', 'legacy_signup'), (NULL, 'legacy_manual')");
 			self::assertTrue(operator_panel_schema());
 			self::assertTrue(entitlement_schema());
+			self::assertFalse(ent_runtime_ready());
+			$master->exec("UPDATE regnskab_entitlements SET enforcement = 'enforce' WHERE regnskab_id = 1");
+			$master->exec("ALTER TABLE settings ADD CONSTRAINT reject_rollout_marker CHECK (var_name <> 'entitlement_rollout')");
+			try {
+				entitlement_rollout_schema();
+				self::fail('The readiness marker must fail with the test constraint.');
+			} catch (PDOException $expected) {
+				self::assertSame('enforce', $master->query('SELECT enforcement FROM regnskab_entitlements WHERE regnskab_id = 1')->fetchColumn(), 'A failed rollout rolls back its data changes.');
+				self::assertSame(0, (int) $master->query("SELECT count(*) FROM settings WHERE var_name = 'entitlement_rollout'")->fetchColumn());
+				self::assertFalse(ent_runtime_ready());
+			}
+			$master->exec('ALTER TABLE settings DROP CONSTRAINT reject_rollout_marker');
+			self::assertTrue(entitlement_rollout_schema());
 			self::assertTrue(ent_runtime_ready());
 			self::assertGreaterThan(0, (int) $master->query('SELECT count(*) FROM posting_tiers')->fetchColumn());
 			$now = time();
@@ -49,7 +63,7 @@ final class EntitlementDatabaseTest extends TestCase
 			$master->exec("INSERT INTO online VALUES ('ledger', 'booking', '$now', false, '0', 0, 'customer'), ('ledger', 'Waiting', '$now', false, '111', 1, '2fa:pending'), ('ledger', 'Restricted', '$now', false, '0', NULL, 'staff')");
 			self::assertSame(3, ent_concurrent_users('ledger'), 'Customer and pending two-factor rows do not consume staff slots; a restricted staff login still does.');
 			self::assertSame(2, ent_concurrent_users('ledger', 'RESTRICTED'));
-			self::assertSame('observe', $master->query('SELECT enforcement FROM regnskab_entitlements WHERE regnskab_id = 1')->fetchColumn());
+			self::assertSame('legacy', $master->query('SELECT enforcement FROM regnskab_entitlements WHERE regnskab_id = 1')->fetchColumn());
 			self::assertSame(0, (int) $master->query('SELECT count(*) FROM regnskab_entitlements WHERE regnskab_id = 2')->fetchColumn());
 			self::assertSame(0, (int) $tenant->query('SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()')->fetchColumn());
 			ent_load(1);
@@ -57,6 +71,9 @@ final class EntitlementDatabaseTest extends TestCase
 			self::assertTrue(ent_allows('moms.eu_reverse'));
 			self::assertSame(1, ent_limit('max_users'));
 			self::assertSame(0, ent_limit('max_items'));
+			self::assertTrue(ent_check('finans.budget'), 'Existing website customers keep access even with a stored Finans package.');
+			ent_write_plan(1, 'finans', date('Y-m-d'), 'billing');
+			self::assertSame('legacy', ent_resolve(1)['row']['enforcement'], 'Billing refresh cannot enroll an existing ledger.');
 			self::assertNull(ent_login_lock(), 'Observe mode does not serialize or refuse logins.');
 			$master->exec("UPDATE regnskab_entitlements SET enforcement = 'enforce' WHERE regnskab_id = 1");
 			ent_resolve_flush(1);
@@ -94,6 +111,42 @@ final class EntitlementDatabaseTest extends TestCase
 			ent_write_plan(4, 'professionel', date('Y-m-d'), 'signup');
 			$master->rollBack();
 			self::assertSame(0, (int) $master->query('SELECT count(*) FROM regnskab_entitlements WHERE regnskab_id = 4')->fetchColumn(), 'Package assignment shares the signup reservation transaction.');
+			ent_write_plan(4, 'professionel', date('Y-m-d'), 'signup');
+			self::assertSame('observe', ent_resolve(4)['row']['enforcement'], 'Every new website ledger starts in observation, irrespective of its owner.');
+			ent_write_plan(4, 'business', date('Y-m-d'), 'billing');
+			self::assertSame('observe', ent_resolve(4)['row']['enforcement'], 'Commercial source changes preserve enrollment.');
+			self::assertSame('legacy', ent_resolve(2)['row']['enforcement'], 'Manual assignment does not enroll an existing ledger.');
+			$GLOBALS['db'] = $GLOBALS['sqdb'];
+			self::assertSame('operator_required', ent_set_enforcement(4, 'enforce', 'observe', 'Reviewed', true));
+			$GLOBALS['ent_test_operator'] = true;
+			self::assertSame('legacy_account', ent_set_enforcement(2, 'enforce', 'legacy', 'Reviewed', true));
+			self::assertSame('review_required', ent_set_enforcement(4, 'enforce', 'observe', 'Reviewed', false));
+			self::assertSame('reason_required', ent_set_enforcement(4, 'enforce', 'observe', '', true));
+			self::assertSame('invalid_mode', ent_set_enforcement(4, 'legacy', 'observe', 'Reviewed', true));
+			self::assertNull(ent_set_enforcement(4, 'enforce', 'observe', "Reviewed customer's agreement", true));
+			self::assertSame('enforce', ent_resolve(4)['row']['enforcement']);
+			self::assertStringContainsString("Reviewed customer's agreement", $master->query("SELECT details FROM partner_log WHERE action = 'entitlement.enforcement_changed'")->fetchColumn());
+			self::assertSame(19, (int) $master->query("SELECT actor_bruger_id FROM partner_log WHERE action = 'entitlement.enforcement_changed'")->fetchColumn());
+			self::assertSame('stale_mode', ent_set_enforcement(4, 'observe', 'observe', 'Stale form', false));
+			self::assertSame('enforce', ent_resolve(4)['row']['enforcement']);
+			self::assertTrue(entitlement_rollout_schema());
+			self::assertSame('enforce', ent_resolve(4)['row']['enforcement'], 'Repeated migration preserves reviewed operator choices.');
+			$master->exec("ALTER TABLE partner_log ADD CONSTRAINT reject_rollout_audit CHECK (action <> 'entitlement.enforcement_changed') NOT VALID");
+			$auditFailureLog = tempnam(sys_get_temp_dir(), 'ent-audit-failure-');
+			$previousErrorLog = ini_set('error_log', $auditFailureLog);
+			try {
+				self::assertSame('save_failed', ent_set_enforcement(4, 'observe', 'enforce', 'Audit failure', false));
+				self::assertStringContainsString('Entitlement rollout change failed for ledger 4', file_get_contents($auditFailureLog));
+			} finally {
+				ini_set('error_log', $previousErrorLog);
+				unlink($auditFailureLog);
+			}
+			self::assertSame('enforce', $master->query('SELECT enforcement FROM regnskab_entitlements WHERE regnskab_id = 4')->fetchColumn(), 'Audit failure rolls back the mode change.');
+			$master->exec('ALTER TABLE partner_log DROP CONSTRAINT reject_rollout_audit');
+			self::assertNull(ent_set_enforcement(4, 'observe', 'enforce', 'Resume observation', false));
+			self::assertSame('observe', ent_rollout_modes_by_ledger()[4]);
+			$GLOBALS['db'] = $prefix . '_tenant';
+			self::assertSame('operator_required', ent_set_enforcement(4, 'enforce', 'observe', 'Tenant context', true));
 			$master->exec("INSERT INTO regnskab_plan_changes (regnskab_id, plan_key, effective_from, created_by) VALUES (2, 'professionel', current_date, 'test')");
 			ent_resolve_flush(2);
 			ent_load(2);

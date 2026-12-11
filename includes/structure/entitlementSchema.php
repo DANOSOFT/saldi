@@ -1,7 +1,8 @@
 <?php
-// --- includes/structure/entitlementSchema.php --- ver 5.1.1 --- 2026.11.25 ---
+// --- includes/structure/entitlementSchema.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later. Copyright (c) 2026 Danosoft ApS
 // 20261125 CDX/ASR Install the package policy and generic limits once, on the master, in observe mode.
+// 20261211 CDX/ASR Preserve existing access once before the website rollout; catalogue refreshes preserve rollout choices.
 
 include_once(__DIR__ . '/../database/compatibility.php');
 include_once(__DIR__ . '/../entitlementPolicy.php');
@@ -9,7 +10,8 @@ include_once(__DIR__ . '/../entitlementPolicy.php');
 /** @return void Execute a checked master statement; a partial seed must never set the readiness flag. */
 function ent_schema_write(string $sql): void
 {
-	if (db_modify($sql, __FILE__ . ' linje ' . __LINE__, true) === false || !empty($GLOBALS['db_modify_fejl'])) {
+	$result = db_with_exceptions(static fn() => db_modify($sql, __FILE__ . ' linje ' . __LINE__, true));
+	if ($result === false || !empty($GLOBALS['db_modify_fejl'])) {
 		throw new RuntimeException('Entitlement migration statement failed');
 	}
 }
@@ -35,8 +37,6 @@ function entitlement_schema(): bool
 		ent_schema_write('BEGIN');
 		try {
 			ent_schema_seed();
-			// All existing package assignments begin with observation. Never enable enforcement in a migration.
-			ent_schema_write("UPDATE regnskab_entitlements SET enforcement = 'observe'");
 			ent_schema_write("DELETE FROM settings WHERE var_grp = 'system' AND var_name = 'entitlement_policy'");
 			ent_schema_write("INSERT INTO settings (var_grp, var_name, var_value) VALUES ('system', 'entitlement_policy', '" . db_escape_string($revision) . "')");
 			ent_schema_write('COMMIT');
@@ -115,6 +115,37 @@ function ent_schema_seed(): void
 	// The old signup selection is only an input to this one-time migration, never a runtime fallback.
 	$hasPackage = db_fetch_array(db_select("SELECT 1 FROM information_schema.columns WHERE table_name = 'regnskab' AND column_name = 'pakke'" . opdat_schema_filter(db_type()), __FILE__ . ' linje ' . __LINE__, true));
 	if ($hasPackage) {
-		ent_schema_write("INSERT INTO regnskab_entitlements (regnskab_id, catalog_version_id, plan_key, source, enforcement, subscription_status) SELECT r.id, p.catalog_version_id, p.plan_key, 'signup_migration', 'observe', 'none' FROM regnskab r JOIN plans p ON p.plan_key = r.pakke AND p.catalog_version_id = $cid WHERE NOT EXISTS (SELECT 1 FROM regnskab_entitlements e WHERE e.regnskab_id = r.id)");
+		ent_schema_write("INSERT INTO regnskab_entitlements (regnskab_id, catalog_version_id, plan_key, source, enforcement, subscription_status) SELECT r.id, p.catalog_version_id, p.plan_key, 'signup_migration', 'legacy', 'none' FROM regnskab r JOIN plans p ON p.plan_key = r.pakke AND p.catalog_version_id = $cid WHERE NOT EXISTS (SELECT 1 FROM regnskab_entitlements e WHERE e.regnskab_id = r.id)");
+	}
+}
+
+/** @return bool Preserve all existing ledgers once; subsequent website reservations choose observation in their own transaction. */
+function entitlement_rollout_schema(): bool
+{
+	$flagQuery = "SELECT var_value FROM settings WHERE var_grp = 'system' AND var_name = 'entitlement_rollout'";
+	$flag = db_fetch_array(db_select($flagQuery, __FILE__ . ' linje ' . __LINE__, true));
+	if ($flag && $flag['var_value'] === EntitlementMode::ROLLOUT_REVISION) return true;
+	if (!db_lock('entitlement_rollout', 0, true)) return false;
+	try {
+		$flag = db_fetch_array(db_select($flagQuery, __FILE__ . ' linje ' . __LINE__, true));
+		if ($flag && $flag['var_value'] === EntitlementMode::ROLLOUT_REVISION) return true;
+		$legacy = EntitlementMode::LEGACY;
+		// DDL precedes the transaction because MySQL commits DDL implicitly.
+		ent_schema_write("ALTER TABLE regnskab_entitlements ALTER COLUMN enforcement SET DEFAULT '$legacy'");
+		ent_schema_write('BEGIN');
+		try {
+			ent_schema_write("UPDATE regnskab_entitlements SET enforcement = '$legacy'");
+			$revision = EntitlementMode::ROLLOUT_REVISION;
+			ent_schema_write("DELETE FROM settings WHERE var_grp = 'system' AND var_name = 'entitlement_rollout'");
+			ent_schema_write("INSERT INTO settings (var_grp, var_name, var_value) VALUES ('system', 'entitlement_rollout', '$revision')");
+			ent_schema_write('COMMIT');
+		} catch (Throwable $error) {
+			db_modify('ROLLBACK', __FILE__ . ' linje ' . __LINE__, true);
+			throw $error;
+		}
+		unset($GLOBALS['ent_ready'], $GLOBALS['ent_resolve_cache'], $GLOBALS['ent_runtime_state']);
+		return true;
+	} finally {
+		db_unlock('entitlement_rollout', true);
 	}
 }

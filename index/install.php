@@ -55,6 +55,7 @@
 // 20261125 CDX/ASR Seed the entitlement policy after creating the operator schema.
 // 20261130 CL/MMR SST-984 The invoices column uses DEFAULT 0 instead of DEFAULT(0), which older MySQL and MariaDB versions do not accept.
 // 20261211 CDX/ASR Retain portable invoice defaults and seed the entitlement catalogue.
+// 20261211 CDX/ASR Initialise the new-website-ledger rollout alongside the entitlement catalogue.
 
 session_start();
 ob_start(); //Starter output buffering
@@ -345,7 +346,9 @@ if (isset($_POST['opret'])){
 	include_once(__DIR__ . "/../includes/structure/operatorPanelSchema.php"); # the operator panel's master tables (SD-731)
 	operator_panel_schema();
 	include_once(__DIR__ . '/../includes/structure/entitlementSchema.php');
-	entitlement_schema();
+	if (entitlement_schema()) {
+		entitlement_rollout_schema();
+	}
 	$qtxt = "insert into settings(var_name,var_grp,var_value,var_description,user_id) values ";
 	$qtxt.= "('timezone','globals','Europe/Copenhagen','Global Timezone','0')";
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);

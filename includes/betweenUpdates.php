@@ -86,6 +86,7 @@
 // 20261125 CDX/ASR Install the package catalogue policy on the master in observe mode.
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 // 20261211 CDX/ASR Append the observe-mode package migration after master's latest migrations.
+// 20261211 CDX/ASR Preserve existing access before enrolling subsequent website ledgers in the package rollout.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1082,6 +1083,11 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	include_once(__DIR__ . '/structure/entitlementSchema.php');
 	entitlement_schema();
+}
+
+// 20261211 CDX/ASR Existing ledgers retain their access; only subsequent website reservations enter the package rollout.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb']) && entitlement_schema()) {
+	entitlement_rollout_schema();
 }
 
 ?>

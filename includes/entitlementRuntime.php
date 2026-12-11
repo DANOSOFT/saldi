@@ -3,14 +3,17 @@
 // LICENSE: GNU GPL v2 or later. Copyright (c) 2026 Danosoft ApS
 // 20261125 CDX/ASR Observe package access independently of role enforcement; no package keeps legacy access.
 // 20261211 CDX/ASR Preserve master's customer-session exclusion and ignore temporary two-factor rows in the package count.
+// 20261211 CDX/ASR Leave existing ledgers outside package checks while new website ledgers start in observation.
 
-/** @return bool The update chain has completed the catalogue migration on this master. */
+/** @return bool The update chain has completed the catalogue and rollout migrations on this master. */
 function ent_runtime_ready(): bool
 {
 	$master = (string) ($GLOBALS['sqdb'] ?? '');
 	if (isset($GLOBALS['ent_ready'][$master])) return $GLOBALS['ent_ready'][$master];
 	$row = db_fetch_array(db_select("SELECT var_value FROM settings WHERE var_grp = 'system' AND var_name = 'entitlement_policy'", __FILE__ . ' linje ' . __LINE__, true));
-	return $GLOBALS['ent_ready'][$master] = ($row && $row['var_value'] === ent_policy()['revision']);
+	$rollout = db_fetch_array(db_select("SELECT var_value FROM settings WHERE var_grp = 'system' AND var_name = 'entitlement_rollout'", __FILE__ . ' linje ' . __LINE__, true));
+	return $GLOBALS['ent_ready'][$master] = ($row && $row['var_value'] === ent_policy()['revision']
+		&& $rollout && $rollout['var_value'] === EntitlementMode::ROLLOUT_REVISION);
 }
 
 /** @return void Load using the authenticated account id, while leaving the active tenant connection alone. */
@@ -80,10 +83,16 @@ function ent_limit(string $name): ?int
 	return (int) $state['limits'][$name];
 }
 
+/** @return bool This ledger participates in the package rollout; existing assigned packages remain visible to the operator. */
+function ent_applies(): bool
+{
+	return ent_has_plan() && ent_rollout_mode(ent_current()['row'] ?? null) !== EntitlementMode::LEGACY;
+}
+
 /** @return bool Package mode is independent of permissions/enforce in the customer database. */
 function ent_enforcing(): bool
 {
-	return ent_has_plan() && (ent_current()['row']['enforcement'] ?? 'observe') === 'enforce';
+	return ent_has_plan() && ent_rollout_mode(ent_current()['row'] ?? null) === EntitlementMode::ENFORCE;
 }
 
 /**
@@ -110,7 +119,7 @@ function ent_observe(string $event, string $key, array $details = array()): void
 /** @return bool True in observe mode; otherwise the actual package allowance. */
 function ent_check(string $feature, array $details = array()): bool
 {
-	if (ent_allows($feature)) return true;
+	if (!ent_applies() || ent_allows($feature)) return true;
 	$enforce = ent_enforcing();
 	ent_observe($enforce ? 'entitlement.denied' : 'entitlement.would_deny', ent_feature_key($feature), $details);
 	return !$enforce;
@@ -124,6 +133,7 @@ function ent_check(string $feature, array $details = array()): bool
  */
 function ent_check_limit(string $name, int $current, int $adding = 1): bool
 {
+	if (!ent_applies()) return true;
 	$limit = ent_limit($name);
 	$total = $name === 'included_postings' ? $current : $current + $adding;
 	if ($limit === null || $adding <= 0 || $total <= $limit) return true;
@@ -136,7 +146,7 @@ function ent_check_limit(string $name, int $current, int $adding = 1): bool
 /** @return string Effective DIV/3 box4 value, without rewriting a customer's stored setting during observation. */
 function ent_quick_invoice(string $stored): string
 {
-	if (!ent_has_plan() || !ent_allows('sales.quick_invoice_required') || $stored === 'on') return $stored;
+	if (!ent_applies() || !ent_allows('sales.quick_invoice_required') || $stored === 'on') return $stored;
 	ent_observe(ent_enforcing() ? 'entitlement.forced' : 'entitlement.would_force', 'sales.quick_invoice_required');
 	return ent_enforcing() ? 'on' : $stored;
 }
@@ -144,7 +154,7 @@ function ent_quick_invoice(string $stored): string
 /** @return bool Whether a customer may change an entitlement-controlled setting (legacy accounts keep their behavior). */
 function ent_setting_change_allowed(string $key, $value): bool
 {
-	if (!ent_has_plan()) return true;
+	if (!ent_applies()) return true;
 	$feature = null;
 	if (strpos($key, 'integrations.webshop.') === 0) $feature = 'shop.integration';
 	if (strpos($key, 'sales.discounts.') === 0 || $key === 'items.item_groups.price_groups') $feature = 'salg.prisgrupper';
