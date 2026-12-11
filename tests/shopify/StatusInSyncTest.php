@@ -23,6 +23,7 @@
 // 20261204 CL/LH SD-744: the EasyRoutes date is read from Tildelt dato; Delivery Date is the wished date and is not stored as it.
 // 20261124 CL/LH HML: an order imported on its authorization: the capture posts nothing, a void or an expiry asks for the credit note once.
 // 20261208 CL/LH HML review: a cancellation of an order the import refused records it as cancelled, as for an order without a link.
+// 20261211 CL/LH HML review: a cancellation after a lost authorization, open or resolved, asks for no second credit note.
 
 use PHPUnit\Framework\TestCase;
 
@@ -373,6 +374,30 @@ final class StatusInSyncTest extends TestCase
         $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => $status, 'updated_at' => '2026-11-04T09:13:00+01:00']));
         $this->pass();
         $this->assertSame([], $this->errors(), 'once the person has handled it, it stays handled');
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function authorizationRowStates(): array
+    {
+        return ['still open' => [false], 'already resolved' => [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('authorizationRowStates')]
+    public function testACancellationAfterALostAuthorizationAsksForNoSecondCreditNote(bool $resolved): void
+    {
+        $this->importOrder();
+        $this->deliver('ORDERS_UPDATED', self::body('orders_updated.json', ['financial_status' => 'expired']));
+        $this->pass();
+        $this->assertSame(['order.authorization'], array_column($this->errors(), 'kind'));
+        if ($resolved) {
+            $this->sql('UPDATE shopify_errors SET resolved_at = now()');
+        }
+
+        $this->deliver('ORDERS_CANCELLED', self::body('orders_cancelled.json'));
+        $this->pass();
+        $this->assertSame([], $this->sql("SELECT 1 FROM shopify_errors WHERE kind = 'status.credit_note'"), 'the authorization row already asks for the credit note of this invoice');
+        $this->assertSame($resolved ? [] : ['order.authorization'], array_column($this->errors(), 'kind'));
+        $this->assertNotNull($this->sql('SELECT cancelled_at FROM shopify_order_links')[0]['cancelled_at']);
     }
 
     public function testACancellationNotInvoicedYetIsListedAtOnceAndAsksForTheCreditNoteOnceInvoiced(): void

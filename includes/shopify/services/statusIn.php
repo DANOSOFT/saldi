@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/statusIn.php --- ver 5.1.1 --- 2026.12.08
+// --- includes/shopify/services/statusIn.php --- ver 5.1.1 --- 2026.12.11
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -53,6 +53,7 @@
 // 20261124 CL/LH HML: an imported order whose card authorization is voided or expired asks for the credit note once (order.authorization).
 //                Only while that is the newest status, and not for a cancelled order, whose cancellation asks for it.
 // 20261208 CL/LH HML review: an order the import refused (link in state refused) is recorded as cancelled, as one with no link is.
+// 20261211 CL/LH HML review: a cancellation after a lost authorization (order.authorization, open or resolved) asks for no second credit note.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
@@ -533,7 +534,8 @@ function shopify_status_invoiced(array $link): bool {
  * the order; listed as info, or as a warning to look for the order when the legacy intake may
  * have imported it (shopify_status_legacy_may_have()). An imported order is waited for until it
  * has its Saldi order (as shopify_require_order_link() waits). Then cancelled_at is set, and an
- * invoiced order opens 'lav kreditnota' (status.credit_note) on the error list. An order not
+ * invoiced order opens 'lav kreditnota' (status.credit_note) on the error list, unless a lost
+ * authorization already asked for it (order.authorization, open or resolved). An order not
  * invoiced yet opens a warning at once not to ship or invoice it (status.cancelled), and the
  * cancellation waits up to 48 hours for an invoice, which turns the warning into 'lav kreditnota'.
  * With the orders flow off it is not applied and is listed as a warning (ref <order gid>:flow_off),
@@ -593,7 +595,10 @@ function shopify_handle_order_cancelled(array $event): void {
 			}
 			return false;
 		}
-		if (shopify_db_rows('SELECT 1 FROM shopify_errors WHERE error_key = $1', array(shopify_error_key($shopId, 'status.credit_note', $gid))) === array()) {
+		// a lost authorization (order.authorization, open or resolved) already asked for this invoice's credit note; it checks
+		// cancelled_at under the same link lock, so one of the two asks
+		if (shopify_db_rows('SELECT 1 FROM shopify_errors WHERE error_key IN ($1, $2)', array(shopify_error_key($shopId, 'status.credit_note', $gid),
+				shopify_error_key($shopId, 'order.authorization', $gid))) === array()) {
 			shopify_error_open($shopId, 'status.credit_note', $gid, "Shopify order $name was cancelled on $when"
 				. "; Saldi order $ordrenr is invoiced: lav kreditnota (make a credit note for it in Saldi)", 'error', $correlation);
 		}
