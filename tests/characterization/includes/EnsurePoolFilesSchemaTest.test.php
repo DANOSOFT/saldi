@@ -34,6 +34,7 @@
 // 20261211 CL/MMR SD-815 Codex round 54: a deferrable filename constraint replaced just before the repair's table lock by an unrelated CHECK of the same name is kept, and one added in that moment is dropped so the repair finishes (hook ensurePoolFilesBeforeLock).
 // 20261211 CL/MMR SD-815 Codex round 55: an amount saved just before the backfill's flag lock is found and left to the next run, and a save between the last check and the flag waits for the lock (hook ensurePoolFilesBeforeFlag).
 // 20261211 CL/MMR SD-815 Codex round 56: inside a caller's REPEATABLE READ transaction whose snapshot predates a save, no flag is written; a later login fills the row and writes it.
+// 20261211 CL/MMR SD-815 Codex round 57: inside a caller's REPEATABLE READ snapshot nothing is done, so a DELETE trigger committed since cannot be missed; a fresh run finds it and deletes nothing.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -527,6 +528,36 @@ final class EnsurePoolFilesSchemaTest extends TestCase
         self::assertSame(['amount' => '125,00', 'norm_amount' => '125.000'], $this->oldRow());
         self::assertSame(1, $this->backfillFlags());
         self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);
+    }
+
+    public function testInACallersRepeatableReadSnapshotATriggerAddedSinceStillStopsTheCollapse(): void
+    {
+        $this->sql('ROLLBACK');
+        $this->committedSchema = 'pool_rr_' . bin2hex(random_bytes(8));
+        $this->sql("CREATE SCHEMA {$this->committedSchema}");
+        $this->sql("SET search_path TO {$this->committedSchema}");
+        $this->sql('CREATE TABLE settings (id serial PRIMARY KEY, var_name text, var_grp text, var_value text, var_description text, user_id integer, group_id integer, pos_id integer)');
+        $this->sql(self::OLD_OPRET_POOL_FILES);
+        $this->sql("INSERT INTO pool_files (filename, amount) VALUES ('a.pdf', '1,00'), ('a.pdf', '2,00')");
+        $this->sql('CREATE TABLE pool_delete_audit (pool_id integer)');
+        $this->other = TestDatabase::connect($this->database);
+        pg_query($this->other, "SET search_path TO {$this->committedSchema}");
+
+        $this->sql('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        $this->sql('SELECT count(*) FROM pool_files'); // the caller's snapshot, taken before the trigger exists
+        pg_query($this->other, "CREATE FUNCTION pool_delete_audit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO pool_delete_audit VALUES (OLD.id); RETURN OLD; END'");
+        pg_query($this->other, 'CREATE TRIGGER pool_delete_audit AFTER DELETE ON pool_files FOR EACH ROW EXECUTE FUNCTION pool_delete_audit()');
+
+        self::assertSame([], ensurePoolFilesSchema('postgresql'), 'nothing is done inside that snapshot');
+        self::assertSame('2', pg_fetch_result($this->sql('SELECT count(*) FROM pool_files'), 0, 0), 'the caller\'s transaction is still usable');
+        $this->sql('COMMIT');
+
+        self::assertSame(['1', '2'], pg_fetch_all_columns($this->sql('SELECT id FROM pool_files ORDER BY id')), 'both rows kept');
+        self::assertSame('0', pg_fetch_result($this->sql('SELECT count(*) FROM pool_delete_audit'), 0, 0));
+        self::assertNotContains('unique_filename', ensurePoolFilesSchema('postgresql'), 'a fresh run finds the trigger');
+        self::assertStringContainsString('trigger pool_delete_audit', (string) file_get_contents($this->log));
+        self::assertSame(['1', '2'], pg_fetch_all_columns($this->sql('SELECT id FROM pool_files ORDER BY id')));
+        self::assertSame('0', pg_fetch_result($this->sql('SELECT count(*) FROM pool_delete_audit'), 0, 0));
     }
 
     public function testACallersRepeatableReadSnapshotLeavesTheFlagToALaterRun(): void

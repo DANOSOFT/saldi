@@ -85,6 +85,8 @@
 //                 An amount saved between the last check and the flag left its row without norm_amount for good; now it is found under the lock and the next login fills it.
 // 20261211 CL/MMR SD-815 Codex round 56: PostgreSQL's own finishing transaction is READ COMMITTED, and inside a caller's transaction at another level the flag waits for a later login (its snapshot may predate a save).
 //                 MySQL/MariaDB run the finishing transaction at REPEATABLE READ (for that transaction only), so the locking read also keeps out new rows when the session is READ COMMITTED.
+// 20261211 CL/MMR SD-815 Codex round 57: inside a caller's PostgreSQL transaction that is not READ COMMITTED nothing is done at all (ensurePoolFilesReadCommitted()), not only the flag.
+//                 Its snapshot may predate a trigger, reference or constraint another session committed, so the duplicate collapse could miss its guard. A later login does it.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -193,6 +195,24 @@ if (!function_exists('ensurePoolFilesInTransaction')) {
 	function ensurePoolFilesInTransaction(): bool {
 		$connection = $GLOBALS['connection'] ?? null;
 		return $connection instanceof \PgSql\Connection && pg_transaction_status($connection) !== PGSQL_TRANSACTION_IDLE;
+	}
+}
+
+if (!function_exists('ensurePoolFilesReadCommitted')) {
+	/**
+	 * Whether the caller's PostgreSQL transaction is READ COMMITTED, so each statement reads with a fresh snapshot.
+	 * False also when the level cannot be read (then nothing is done, which is safe).
+	 *
+	 * @return bool
+	 */
+	function ensurePoolFilesReadCommitted(): bool {
+		$connection = $GLOBALS['connection'] ?? null;
+		if (!($connection instanceof \PgSql\Connection)) {
+			return false;
+		}
+		$result = @pg_query($connection, "SELECT current_setting('transaction_isolation') AS level");
+		$row = $result === false ? false : pg_fetch_assoc($result);
+		return is_array($row) && strtolower((string)($row['level'] ?? '')) === 'read committed';
 	}
 }
 
@@ -1091,11 +1111,8 @@ if (!function_exists('ensurePoolFilesBackfillFinish')) {
 	function ensurePoolFilesBackfillFinish(string $db_type): bool {
 		$mysql = in_array($db_type, array('mysql', 'mysqli'), true);
 		$nested = !$mysql && ensurePoolFilesInTransaction();
-		if ($nested) {
-			$isolation = db_fetch_array(ensurePoolFilesSelect("SELECT current_setting('transaction_isolation') AS level", __LINE__));
-			if (strtolower((string)($isolation['level'] ?? '')) !== 'read committed') {
-				return false; // the caller's snapshot may not show a save committed since: no flag, a later login finishes
-			}
+		if ($nested && !ensurePoolFilesReadCommitted()) {
+			return false; // the caller's snapshot may not show a save committed since: no flag, a later login finishes
 		}
 		if ($mysql) {
 			if (!ensurePoolFilesMysqlExec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') || !ensurePoolFilesMysqlExec('START TRANSACTION')) {
@@ -1162,6 +1179,12 @@ if (!function_exists('ensurePoolFilesSchema')) {
 		// gets a savepoint of its own and rolls back to it on any failure (the caller can go on), and it takes a
 		// transaction-level advisory lock, which ends with the caller's transaction and never outlives it.
 		$nested = !in_array($db_type, array('mysql', 'mysqli'), true) && ensurePoolFilesInTransaction();
+		// Every step decides from fresh reads (triggers, references, constraints, pending rows). A caller's transaction at
+		// REPEATABLE READ or SERIALIZABLE keeps a snapshot that may predate another session's committed change, so nothing
+		// is done there (not even a read that could fail); a later login in a fresh transaction does it.
+		if ($nested && !ensurePoolFilesReadCommitted()) {
+			return array();
+		}
 		if ($nested) {
 			db_modify('SAVEPOINT pool_files_schema', __FILE__ . " linje " . __LINE__);
 		}
