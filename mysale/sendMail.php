@@ -1,9 +1,12 @@
 <?php
+// 20261210 CL/MMR SST-1045: The confirmation goes out only for a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at this regnskab, as updateBooking in api.php asks; any other id is answered 403 before the booking is read.
+//                 It goes to the booking's customer, not to a customer the request names.
     $header = "nix";
     $bg = "nix";
     include(__DIR__ . "/../includes/connect.php");
     include(__DIR__ . "/../includes/std_func.php");
     include_once(__DIR__ . "/../includes/publicTenantDb.php");
+    include_once(__DIR__ . "/shopLookup.php"); // mySaleBookingAccess(); it loads includes/stdFunc/rentalBookingCustomer.php
 
     $data = json_decode(file_get_contents('php://input'), true);
     $startDate = $data['start_date'];
@@ -11,22 +14,35 @@
     $price = $data['price'];
     $db = public_tenant_db($data['db'] ?? '');
     $bookingId = (int)($data['booking_id'] ?? 0);
-    $user = (int)($data['user'] ?? 0);
 
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
+    // Only a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at
+    // this regnskab, as updateBooking in api.php asks (mySaleBookingAccess()).
+    $access = mySaleBookingAccess(rental_booking_session_read(), session_id(), ifset($data, "booking_id", 0), $db, 'rental_booking_cust_id');
+    if ($access !== 'ok') {
+        http_response_code(403);
+        echo json_encode(["sent" => false, "error" => $access === 'unknown' ? "Unknown booking" : "Not signed in"]);
+        exit;
+    }
 
     $query = db_select("SELECT * FROM adresser WHERE art = 'S'", __FILE__ . " linje " . __LINE__);
     $row = db_fetch_array($query);
 
     $query = db_select("SELECT * FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__);
     $periodRow = db_fetch_array($query);
+    // The confirmation goes to the booking's customer; a booking gone since the check above has none, and nothing is sent.
+    $custId = $periodRow ? (int)$periodRow['cust_id'] : 0;
+    if ($custId <= 0) {
+        echo json_encode(["sent" => false, "error" => "Unknown booking"]);
+        exit;
+    }
     $itemId = $periodRow ? (int)$periodRow['item_id'] : 0;
     $orderId = $periodRow ? (int)$periodRow['order_id'] : 0;
     $query = db_select("SELECT * FROM rentalitems WHERE id = $itemId", __FILE__ . " linje " . __LINE__);
     $itemRow = db_fetch_array($query);
     $query = db_select("SELECT * FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__);
     $orderRow = db_fetch_array($query);
-    $query = db_select("SELECT * FROM adresser WHERE id = $user", __FILE__ . " linje " . __LINE__);
+    $query = db_select("SELECT * FROM adresser WHERE id = $custId", __FILE__ . " linje " . __LINE__);
     $userRow = db_fetch_array($query);
     $userEmail = $userRow["email"];
     $query = db_select("SELECT * FROM ordrelinjer WHERE ordre_id = $orderId", __FILE__ . " linje " . __LINE__);
