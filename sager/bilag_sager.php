@@ -31,6 +31,7 @@
 //                 The file is named after the id its own insert returns (db_insert_id()), not max(id) for the same second; a row whose file could not be stored is deleted.
 //                 The insert casts the id and escapes the category and the uploader's name (sagerBilagUploader()).
 //                 The id comes from sagerBilagIndsaet(); when the insert fails (id 0) no file is stored and no row is deleted.
+//                 The upload error redraws the form with the description too (upload() takes nine arguments; eight stopped the page).
 @session_start();
 $s_id = session_id();
 
@@ -201,7 +202,7 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 				}	else {
 					if ($ny_id > 0) db_modify("delete from bilag where id = '".(int)$ny_id."'",__FILE__ . " linje " . __LINE__); // no row without its file
 					$messages = findtekst('3152|Der er sket en fejl under upload, prøv venligst igen', $sprog_id);
-					upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages);
+					upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse);
 				}
 			}// her slutter løkke til opload 
 		}
