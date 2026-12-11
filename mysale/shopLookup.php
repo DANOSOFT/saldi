@@ -4,6 +4,10 @@
 // 20260917 CL/LH Ignore customer rows (rettigheder='0') when resolving the staff session.
 // 20261105 CL/LH A Mit salg sign-in is for one customer of one regnskab: mySaleSignIn() records both and mySaleSignedInAs() asks for both.
 //                Logout also clears the regnskab.
+// 20261210 CL/MMR SST-1045: mySaleBookingAccess() says whether Mit salg's payment link and confirmation mail may act on a booking for the session.
+//                 rental_booking_noted() and rental_booking_mysale_notes() come from includes/stdFunc/rentalBookingCustomer.php, loaded here.
+
+require_once __DIR__ . '/../includes/stdFunc/rentalBookingCustomer.php';
 
 /**
  * @return bool Whether a valid customer logout was requested.
@@ -159,4 +163,29 @@ function mySaleShopLookupForm($customerNumber, array $lookup) {
 	<?php } ?>
 </main></body></html>
 	<?php
+}
+
+/**
+ * Whether Mit salg's payment link and confirmation mail (vibrantPaymentLink.php, sendMail.php) may act on this booking
+ * for the session, as updateBooking in mysale/api.php asks: only a booking this session made through Mit salg
+ * (rental_booking_noted() under rental_booking_mysale_notes()), and only while Mit salg has the booking's customer
+ * signed in at this regnskab. The booking's customer is asked for only once the booking is known to be the session's.
+ * A booking that is gone has no customer: then the customer the session is signed in as is asked about.
+ *
+ * @param array<string, mixed> $session         the visitor's session (rental_booking_session_read())
+ * @param string               $sessionId       session_id() of this request
+ * @param mixed                $bookingId       the booking id as the request sent it; anything but a whole number or its digits is unknown
+ * @param string               $db              the regnskab's database
+ * @param callable             $bookingCustomer the booking's adresser.id from its id, 0 when it is gone (rental_booking_cust_id())
+ * @return string 'ok', 'unknown' (not a booking this session made through Mit salg) or 'signed_out'
+ */
+function mySaleBookingAccess(array $session, $sessionId, $bookingId, $db, callable $bookingCustomer) {
+	if (!rental_booking_noted($session, $bookingId, rental_booking_mysale_notes($db))) {
+		return 'unknown';
+	}
+	$customer = (int)$bookingCustomer((int)$bookingId);
+	if ($customer <= 0) {
+		$customer = (int)ifset($session, 'mySaleAcId', 0);
+	}
+	return mySaleSignedInAs($session, $sessionId, $customer, $db) ? 'ok' : 'signed_out';
 }
