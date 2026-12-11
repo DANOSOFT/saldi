@@ -80,8 +80,11 @@ print "</tr>\n";
 foreach ($errors as $error) {
 	print '<tr><td>' . shopify_admin_h(date('d-m-Y H:i', (int)strtotime((string)$error['last_at']))) . '</td><td>' . shopify_admin_h($error['shop_key']) . '</td>';
 	print '<td>' . shopify_admin_h($error['kind']) . '</td><td>' . shopify_admin_h($error['ref']);
-	if ($error['order_gid'] !== null || $error['ordre_id'] !== null) {
-		print "<br><a href='spor.php?" . shopify_admin_h(http_build_query(array('order_gid' => $error['order_gid'], 'ordre_id' => $error['ordre_id']))) . "'>" . shopify_admin_t('shopify.admin.errors.trace|Spor') . '</a>';
+	// an order error may name its order only in ref: a Shopify order GID, or ordre:<id> for a Saldi order
+	$orderGid = $error['order_gid'] ?? (preg_match('#^gid://shopify/Order/[0-9]+$#', (string)$error['ref']) ? $error['ref'] : null);
+	$ordreId = $error['ordre_id'] ?? (preg_match('/^ordre:([0-9]+)$/', (string)$error['ref'], $m) ? $m[1] : null);
+	if ($orderGid !== null || $ordreId !== null) {
+		print "<br><a href='spor.php?" . shopify_admin_h(http_build_query(array('order_gid' => $orderGid, 'ordre_id' => $ordreId))) . "'>" . shopify_admin_t('shopify.admin.errors.trace|Spor') . '</a>';
 	}
 	print '</td><td>' . shopify_admin_h($error['message']) . '</td><td>' . (int)$error['occurrences'] . '</td><td>';
 	if ($error['resolved_at'] !== null) {

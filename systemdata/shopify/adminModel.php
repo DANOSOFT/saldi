@@ -337,7 +337,7 @@ function shopify_admin_trace(?string $orderGid, ?int $ordreId): array {
 	}
 	$errors = shopify_db_rows(
 		"SELECT id, kind, message, first_at, resolved_at FROM shopify_errors
-		  WHERE ref = $1 OR correlation->>'order_gid' = $1 OR correlation->>'ordre_id' = $2 OR correlation->>'job_id' = ANY($3::text[])",
+		  WHERE ref = $1 OR ref = 'ordre:' || $2 OR correlation->>'order_gid' = $1 OR correlation->>'ordre_id' = $2 OR correlation->>'job_id' = ANY($3::text[])",
 		array($orderGid, $ordre, $jobArray));
 	foreach ($errors as $e) {
 		$state = $e['resolved_at'] !== null ? 'løst' : 'åben';

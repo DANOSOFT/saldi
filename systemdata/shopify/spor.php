@@ -62,7 +62,7 @@ foreach ($trace['entries'] as $entry) {
 	print '<td>' . shopify_admin_h($entry['what']) . '</td><td>' . shopify_admin_h($entry['detail']);
 	if ($entry['body'] !== '') {
 		print '<details><summary>' . shopify_admin_t('shopify.admin.trace.body|Indhold') . '</summary><pre style="white-space:pre-wrap;max-width:900px">'
-			. shopify_admin_h(mb_substr($entry['body'], 0, 4000)) . '</pre></details>';
+			. shopify_admin_h($entry['body']) . '</pre></details>';
 	}
 	print "</td></tr>\n";
 }
