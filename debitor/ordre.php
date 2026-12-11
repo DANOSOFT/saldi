@@ -177,6 +177,7 @@
 // 20261020 ASR ordrestatus=1 on a new order (from the CRM's Opret ordre) starts it as an order instead of an offer.
 // 20261020 ASR An order created from the CRM stores its crm.php returside, so Back still finds the customer after a save.
 // 20261020 ASR crm_deal=<id> on a new order links it to that CRM deal (crm_deals.ordre_id).
+// 20261030 CL/MJ SST-882 An invoice whose e-invoice was rejected shows EasyUBL's message and what to do, under the title bar (orderIncludes/einvoiceRejection.php).
 // 20261104 CL/MMR SST-918 The product note (note_on_orderline) is looked up by the matched item's id, so a variant picked in the quick search or typed as its barcode gets its parent's note (CodeRabbit on PR #979).
 // 20261105 CL/LH ordreside() keeps the order's VAT rate in the global $momssats, which ordrelinjer() compares each line's rate with.
 //                Only a save set that global, so opening an order without saving counted every line as mixed VAT and stored the lines' VAT (5 x 125,01: 156,27) instead of the VAT of the net that Gem and the invoice give (156,26).
@@ -461,6 +462,7 @@ function sag_workflow_refuse() {
 include_once(__DIR__ . '/orderIncludes/defaultInvoiceDate.php');
 include_once(__DIR__ . '/orderIncludes/orderLineReplay.php');
 include_once(__DIR__ . '/orderIncludes/einvoiceCvr.php');
+include_once(__DIR__ . '/orderIncludes/einvoiceRejection.php');
 include_once(__DIR__ . '/../includes/stdFunc/orderLinePositions.php');
 
 // AJAX endpoint: clear persisted delivery address fields for an order (ntr variant)
@@ -4373,6 +4375,8 @@ function ordreside($id, $regnskab)
 		if ($returside == "ordreliste.php") sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
 		else sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
 	}
+	// SST-882: why the e-invoice was rejected, when it was (orderIncludes/einvoiceRejection.php).
+	einvoiceRejectionView($id, $art, $status, $sprog_id, $db_encode);
 	// -- Stock-warning banner: sits between the title bar (rendered by sidehoved()) and the order form.
 	if ($id && function_exists('is_stock_warning_enabled') && is_stock_warning_enabled()) {
 		// Count active vs. deleted approvals. Deleted-line approvals stay in the

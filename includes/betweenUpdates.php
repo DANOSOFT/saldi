@@ -84,6 +84,8 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261030 CL/MJ SST-882 New table einvoice_events: every e-invoice status and message per invoice.
+// 20261210 CL/MJ SST-882 One login at a time creates einvoice_events, under a per-database lock, and its ordre_id is indexed (review).
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1073,6 +1075,48 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 		perm_ensure_an_administrator();
 	} catch (Throwable $e) {
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
+	}
+}
+
+// 20261030 CL/MJ SST-882 einvoice_events keeps every status EasyUBL reports for an e-invoice and every failed
+// send, with the message. Before this the message went only to temp/, so a rejected invoice could not say why.
+// One login at a time creates the table: two first logins at the same moment could both find it missing. The
+// lock is per database (PostgreSQL advisory lock, MySQL GET_LOCK), and the table is looked for again under it.
+// The order page reads the newest event of an invoice, so ordre_id is indexed (einvoice_events_ordre_idx).
+include_once(__DIR__ . '/stdFunc/ensureTableAndColumns.php');
+include_once(__DIR__ . '/stdFunc/einvoiceEvents.php');
+if (isset($db) && is_string($db) && $db !== '') {
+	$einvoiceMysql = in_array($db_type, ['mysql', 'mysqli'], true);
+	$einvoiceSchema = $einvoiceMysql ? "table_schema = DATABASE()" : "table_schema = current_schema()";
+	$einvoiceTableQuery = "SELECT table_name FROM information_schema.tables WHERE $einvoiceSchema AND table_name = 'einvoice_events'";
+	$einvoiceIndexQuery = $einvoiceMysql
+		? "SHOW INDEX FROM einvoice_events WHERE Key_name = 'einvoice_events_ordre_idx'"
+		: "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'einvoice_events' AND indexname = 'einvoice_events_ordre_idx'";
+	$einvoiceTable = db_fetch_array(db_select($einvoiceTableQuery, __FILE__ . " linje " . __LINE__));
+	if (!$einvoiceTable || !db_fetch_array(db_select($einvoiceIndexQuery, __FILE__ . " linje " . __LINE__))) {
+		$einvoiceLock = $einvoiceMysql
+			? "SELECT GET_LOCK(CONCAT('saldi:einvoice_events:', MD5(DATABASE())), 30) AS acquired"
+			: "SELECT pg_advisory_lock(hashtext('saldi:einvoice_events:' || current_schema())) IS NOT NULL AS acquired";
+		$einvoiceLocked = db_fetch_array(db_select($einvoiceLock, __FILE__ . " linje " . __LINE__));
+		if (in_array((string)ifset($einvoiceLocked, 'acquired', ''), array('1', 't', 'true'), true)) {
+			try {
+				// another login may have made them while this one waited for the lock
+				if (!db_fetch_array(db_select($einvoiceTableQuery, __FILE__ . " linje " . __LINE__))) {
+					ensureTableAndColumns($db, 'einvoice_events', einvoice_events_columns());
+				}
+				if (!db_fetch_array(db_select($einvoiceIndexQuery, __FILE__ . " linje " . __LINE__))) {
+					db_modify("CREATE INDEX einvoice_events_ordre_idx ON einvoice_events (ordre_id, id)", __FILE__ . " linje " . __LINE__);
+				}
+			} finally {
+				$einvoiceUnlock = $einvoiceMysql
+					? "SELECT RELEASE_LOCK(CONCAT('saldi:einvoice_events:', MD5(DATABASE())))"
+					: "SELECT pg_advisory_unlock(hashtext('saldi:einvoice_events:' || current_schema()))";
+				db_select($einvoiceUnlock, __FILE__ . " linje " . __LINE__);
+			}
+		}
+	} else {
+		// a column einvoice_events_columns() gains later is added here
+		ensureTableAndColumns($db, 'einvoice_events', einvoice_events_columns());
 	}
 }
 

@@ -21,6 +21,14 @@ $canApprove = (bool) substr((string) $sag_rettigheder, SagerPermission::APPROVE_
 the Sager permissions string. [SagerPermission.php](SagerPermission.php) documents
 all eight positions, their Danish and English labels, and where they are configured.
 
+[DatabaseEncoding.php](DatabaseEncoding.php) maps database names to PHP encoding
+names. Use `dbEncodingToPhp('LATIN9')` (`ISO-8859-15`) and
+`phpEncodingToDb('ISO-8859-15')` (`LATIN9`) from `includes/stdFunc/encoding.php`,
+also loaded by `std_func.php`. Missing, empty or unsupported names default to
+`UTF-8` for PHP and `UTF8` for the database. Add a unique pair to
+`DatabaseEncoding::PHP_NAMES` to support another encoding in both
+directions. Legacy HTML page charsets remain a separate concern.
+
 ## Adding definitions
 
 Follow the [database constants convention](../../doc/ai/convention_database_constants.md)
