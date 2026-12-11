@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-12-08-----------
+// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-12-11-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -40,6 +40,7 @@
 //                 Nothing is read from the request before the includes; the includes' output is held until the controller has run.
 //                 Array defaults use if_array().
 //                 The uploader's name is escaped once also for a user without an employee ($brugernavn_raw).
+// 20261211 CL/MMR SST-1076 Review: $ansat_id is read once as $ansatId; an auditor (revisor) session has none (includes/online.php).
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -47,7 +48,7 @@
  * @var string $ansat_navn
  * @var string $charset
  * @var string $brugernavn_raw
- * @var int|null $ansat_id
+ * @var int|null $ansat_id The user's employee; not set for an auditor (revisor) session, so it is read once as $ansatId
  */
 @session_start();
 $s_id = session_id();
@@ -98,9 +99,12 @@ if ($gemBilag && $gemTekster && $bilag_id > 0 && $kilde_id > 0) {
 	exit;
 }
 
+// online.php sets $ansat_id only for a user who is not an auditor (revisor); 0 is no employee.
+$ansatId = isset($ansat_id) ? (int) $ansat_id : 0;
+
 // Who uploads: the employee's name, else the user name unescaped (online.php sets $ansat_navn to the already escaped
 // $brugernavn for a user without an employee); the upload handler escapes it once.
-$uploaderNavn = ((int) $ansat_id > 0) ? (string) $ansat_navn : (string) $brugernavn_raw;
+$uploaderNavn = ($ansatId > 0) ? (string) $ansat_navn : (string) $brugernavn_raw;
 
 // Her gemmes de valgte filer (upload): before anything is drawn, then back to the case (Post/Redirect/Get). A missing
 // file or description, or a file that could not be stored, comes back as a message on the form below.

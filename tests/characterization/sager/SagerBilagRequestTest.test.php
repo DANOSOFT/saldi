@@ -13,6 +13,7 @@
 // - with enforcement 'deny', the pages follow the Sager rights like the rest of Sager (master only: live has no
 //   includes/permissions.php);
 // - the ordinary use still works: the upload form, an upload and a save of a voucher's description and category.
+// - an auditor (revisor) session, for which includes/online.php sets no $ansat_id, uploads without a PHP diagnostic.
 //
 // Same as master, not part of SST-1076 (SST-941): the plain "Nyt bilag" view of sager/bilag_ansatmappe.php calls
 // upload(), the function that draws the upload form, with too few arguments, so that page stops with an
@@ -34,6 +35,7 @@
 //                 Keys are read with ifset(); a page run's stderr is kept in a log that the class reports at its end.
 //                 Page diagnostics go to that log too, and any not in KNOWN_PAGE_DIAGNOSTICS (master's own code) fails the test.
 //                 Review: the known upload() error is accepted only on the employee page without files; uploader without employee.
+// 20261211 CL/MMR SST-1076 Review: an auditor (revisor) session uploads on all three pages without a PHP diagnostic.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
@@ -500,6 +502,31 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		}
 		$this->assertSame("chart'est", ifset(self::one("SELECT hvem FROM $table WHERE beskrivelse = 'Uden medarbejder' ORDER BY id DESC LIMIT 1"), 'hvem'),
 			'the login name is stored as it is, not escaped twice');
+	}
+
+	#[DataProvider('pages')]
+	public function test_an_auditor_session_uploads_without_a_diagnostic(string $page, string $idField, string $root, string $table): void
+	{
+		// An auditor (revisor) session: includes/online.php sets no $ansat_id and no $ansat_navn for it.
+		// request() fails on any page diagnostic that is not in KNOWN_PAGE_DIAGNOSTICS, such as «Undefined variable $ansat_id».
+		$master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+		$session = [CharacterizationEnv::sessionId(), CharacterizationEnv::testDb()];
+		CharacterizationEnv::rows($master, 'UPDATE online SET revisor = TRUE WHERE session_id = $1 AND db = $2', $session);
+		$id = self::idFor($page);
+		$tmp = tempnam(sys_get_temp_dir(), 'sst1076');
+		$this->assertNotFalse($tmp);
+		file_put_contents($tmp, "%PDF-1.4 test\n");
+		try {
+			$this->request($page, [$idField => $id],
+				['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'beskrivelse' => 'Som revisor', 'fase' => '0'],
+				[['name' => 'kvittering.pdf', 'tmp_name' => $tmp]]);
+		} finally {
+			self::removeFile($tmp);
+			CharacterizationEnv::rows($master, 'UPDATE online SET revisor = NULL WHERE session_id = $1 AND db = $2', $session);
+			pg_close($master);
+		}
+		$this->assertSame('chartest', ifset(self::one("SELECT hvem FROM $table WHERE beskrivelse = 'Som revisor' ORDER BY id DESC LIMIT 1"), 'hvem'),
+			'the auditor\'s login name is stored as the uploader');
 	}
 
 	public function test_a_category_with_an_apostrophe_is_saved(): void
