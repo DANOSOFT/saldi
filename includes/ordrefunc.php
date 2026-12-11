@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-10 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -226,6 +226,7 @@
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
 // 20261209 CL/SZ MB-136 ansatopslag(): the contact name in the link text keeps its readable part when it holds an invalid byte (ENT_SUBSTITUTE, as in the contact field).
 // 20261210 CDX/NTR Merge master while retaining the invoice posting adapters and reverse-charge handling.
+// 20261211 CL/SZ MB-136 ansatopslag() casts the order id, which finans/ordre.php passes on from the address, before the query and the title use it (review).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2936,6 +2937,7 @@ function ansatopslag($sort, $fokus, $id)
 
 	}
 
+	$id = (int)$id; // from the address on a lookup (finans/ordre.php)
 	if (!$id)
 		$id = '0';
 	$query = db_select("select konto_id from ordrer where id = $id", __FILE__ . " linje " . __LINE__);

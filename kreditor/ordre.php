@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -127,6 +127,7 @@
 //                postnr and bynavn are escaped where the SQL is built, so the account lookup still gets them unescaped; filling them from the supplier card no longer escapes bynavn early.
 //                Filling the header from the supplier card escapes cvrnr.
 // 20261126 CL/SZ MB-136 ansatopslag(): the sort is one of the four column links, and a contact without a name prints without a deprecation.
+// 20261211 CL/SZ MB-136 ansatopslag() casts the order id, which the lookup takes from the address, before the query, the title and the sort links use it (CodeRabbit).
 @session_start();
 $s_id=session_id();
 
@@ -1588,6 +1589,8 @@ function ansatopslag($sort, $fokus, $id){
 	global $charset;
 	global $memu;
 	global $sprog_id;
+
+	$id = (int)$id; // from the address on a lookup; it goes into the query, the title and the sort links
 
 	if ($menu=='T') {
 		include_once '../includes/top_header.php';
