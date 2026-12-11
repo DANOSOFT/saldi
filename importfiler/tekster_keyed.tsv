@@ -229,6 +229,7 @@ shopify.admin.tab.shops	Shops	Shops	Nettbutikker
 shopify.admin.tab.trace	Spor	Trace	Spor
 shopify.admin.trace.at	Tid	Time	Tid
 shopify.admin.trace.body	Indhold	Content	Innhold
+shopify.admin.trace.choose	Flere ordrer har det nummer. Vælg ordren:	Several orders have that number. Choose the order:	Flere ordrer har det nummeret. Velg ordren:
 shopify.admin.trace.detail	Detaljer	Details	Detaljer
 shopify.admin.trace.gid	Shopify-ordre (GID eller nummer)	Shopify order (GID or number)	Shopify-ordre (GID eller nummer)
 shopify.admin.trace.invalid	Skriv et Shopify-ordre-GID, et ordrenummer fra Shopify eller et Saldi-ordre-id.	Enter a Shopify order GID, an order number from Shopify or a Saldi order id.	Skriv en Shopify-ordre-GID, et ordrenummer fra Shopify eller en Saldi-ordre-id.

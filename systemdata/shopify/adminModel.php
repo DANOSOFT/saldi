@@ -25,7 +25,7 @@
 // 20261102 CL/MJ SD-761: created.
 // 20261123 CL/MJ SD-865: the lager-to-location mapping of a shop.
 // 20261123 CL/MJ SD-865: the shipping-rate, payment and brand maps of a shop, and the POS payment types.
-// 20261123 CL/MJ SD-865: the error list, "Kør igen" and the order trace.
+// 20261123 CL/MJ SD-865: the error list, "Kør igen" and the order trace (by GID, order number or ordre_id).
 
 /**
  * Whether the Systemdata menus show the Shopify entry: only on a PostgreSQL tenant that has a
@@ -293,9 +293,29 @@ function shopify_admin_rerun(int $errorId): string {
 	}
 	$correlation = json_decode((string)$job['correlation'], true);
 	$trace = array_filter(array('event_row_id' => $job['event_row_id'], 'ordre_id' => $job['ordre_id'], 'order_gid' => $job['order_gid']), fn($v) => $v !== null);
-	shopify_queue_enqueue((string)$job['type'], $job['shop_id'] === null ? null : (int)$job['shop_id'], (string)$job['dedupe_key'],
+	$again = shopify_queue_enqueue((string)$job['type'], $job['shop_id'] === null ? null : (int)$job['shop_id'], (string)$job['dedupe_key'],
 		(array)json_decode((string)$job['payload'], true), (int)$job['priority'], null, (is_array($correlation) ? $correlation : array()) + $trace);
+	// an equal job already waiting (perhaps in a retry backoff) is the rerun: bring it forward
+	if (!$again['created'] && $again['state'] === 'running') {
+		return 'shopify.admin.errors.rerun_running|Jobbet kører allerede.';
+	}
+	if (!$again['created']) {
+		shopify_queue_hasten($again['id']);
+	}
 	return 'shopify.admin.errors.rerun_queued|Jobbet køres igen om lidt.';
+}
+
+/**
+ * The orders a Shopify order number (order_name, typed with or without '#') belongs to, one per shop
+ * that has it.
+ *
+ * @return list<array{order_gid: string|null, ordre_id: string|null, order_name: string, shop_key: string|null}>
+ */
+function shopify_admin_orders_by_name(string $name): array {
+	$name = ltrim($name, '#');
+	return shopify_db_rows(
+		"SELECT l.order_gid, l.ordre_id, l.order_name, s.shop_key FROM shopify_order_links l LEFT JOIN shopify_shops s ON s.id = l.shop_id
+		  WHERE l.order_name IN ($1, '#' || $1) ORDER BY l.id", array($name));
 }
 
 /**

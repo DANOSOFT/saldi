@@ -19,7 +19,8 @@
 // ----------------------------------------------------------------------
 // The trace of one order (WP04, NF-4): read only, oldest first, across shopify_events, shopify_jobs,
 // shopify_call_log (bodies as logged, which shopify_redact() has already cleaned) and shopify_errors.
-// The order is looked up by its Shopify GID or its Saldi order id.
+// The order is looked up by its Shopify GID, its Shopify order number (the link's order_name, with or
+// without '#') or its Saldi order id. An order number two shops share lists both orders to choose from.
 //
 // 20261123 CL/MJ SD-865: created.
 
@@ -28,10 +29,18 @@ require __DIR__ . '/adminBootstrap.php';
 
 $gid = trim((string)($_GET['order_gid'] ?? ''));
 $ordre = trim((string)($_GET['ordre_id'] ?? ''));
-if ($gid !== '' && preg_match('/^[0-9]{1,19}$/', $gid)) {
-	$gid = "gid://shopify/Order/$gid";
+$named = array();
+if ($gid !== '' && !preg_match('#^gid://shopify/Order/[0-9]{1,19}$#', $gid) && strlen($gid) <= 60) {
+	// an order number first; a bare number no order carries is taken as the order's numeric id
+	$named = shopify_admin_orders_by_name($gid);
+	if (count($named) === 1) {
+		$ordre = $named[0]['order_gid'] === null ? (string)$named[0]['ordre_id'] : $ordre;
+		$gid = (string)$named[0]['order_gid'];
+	} elseif (!$named && preg_match('/^[0-9]{1,19}$/', $gid)) {
+		$gid = "gid://shopify/Order/$gid";
+	}
 }
-$gidValid = $gid === '' || preg_match('#^gid://shopify/Order/[0-9]{1,19}$#', $gid);
+$gidValid = $gid === '' || count($named) > 1 || preg_match('#^gid://shopify/Order/[0-9]{1,19}$#', $gid);
 $ordreValid = $ordre === '' || preg_match('/^[0-9]{1,9}$/', $ordre);
 
 shopify_admin_header('shopify.admin.trace.title|Shopify-spor', 'spor.php');
@@ -41,6 +50,15 @@ print shopify_admin_t('shopify.admin.trace.ordre|eller Saldi-ordre-id') . " <inp
 print "<input type='submit' value='" . shopify_admin_t('shopify.admin.errors.show|Vis') . "'></form>\n";
 if (!$gidValid || !$ordreValid) {
 	print "<p style='margin:8px'>" . shopify_admin_error('shopify.admin.trace.invalid|Skriv et Shopify-ordre-GID, et ordrenummer fra Shopify eller et Saldi-ordre-id.') . "</p>\n";
+	exit;
+}
+if (count($named) > 1) {
+	print "<p style='margin:8px'>" . shopify_admin_t('shopify.admin.trace.choose|Flere ordrer har det nummer. Vælg ordren:') . "</p>\n<ul>";
+	foreach ($named as $row) {
+		$query = $row['order_gid'] !== null ? 'order_gid=' . rawurlencode((string)$row['order_gid']) : 'ordre_id=' . (int)$row['ordre_id'];
+		print "<li><a href='spor.php?$query'>" . shopify_admin_h($row['order_name'] . ' · ' . $row['shop_key']) . "</a></li>\n";
+	}
+	print "</ul>\n";
 	exit;
 }
 if ($gid === '' && $ordre === '') {
