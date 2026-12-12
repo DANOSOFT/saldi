@@ -1,10 +1,12 @@
 <?php
-// --- tests/test_cash_report_payments.php --- patch 5.0.0 --- 2026.09.07 ---
+// --- tests/test_cash_report_payments.php --- ver 5.1.1 --- 2026.12.06 ---
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260907 CDX/PHR Regression test for report payment amounts and order assignment.
 // 20260908 CDX/LH Exercise report payments with all PHP warnings visible.
 // 20260909 CL/NTR Use the real if_isset from std_func instead of a two-argument stub.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function($severity, $message, $file, $line) {
 	throw new ErrorException($message, 0, $severity, $file, $line);

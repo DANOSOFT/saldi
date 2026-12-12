@@ -18,8 +18,8 @@ New history entries are appended at the **bottom** of the existing history block
 ```
 
 - `<Tag>` is just initials (e.g. `PHR`) when no AI helper was involved.
-- `<Tag>` is `<AIHelper>/<Initials>` (e.g. `CL/PHR`, `CDX/PHR`) when an AI helper assisted with the change.
-- Fixed AI helper vocabulary: `CL` = Claude, `CDX` = Codex. Do not invent other abbreviations without updating this file.
+- `<Tag>` is `<AIHelper>/<Initials>` (e.g. `CL/PHR`, `CDX/PHR`, `GEM/PHR`) when an AI helper assisted with the change.
+- Fixed AI helper vocabulary: `CL` = Claude, `CDX` = Codex, `GEM` = Gemini. Do not invent other abbreviations without updating this file.
 
 Continuation lines start with `//` followed by spaces padding out to the column where the description text starts on the first line, so wrapped text visually aligns. Do not wrap based on line length — a continuation line is only used to start a new sentence (i.e. break after sentence-ending punctuation `.`, `!`, `?`), not because a line runs long:
 

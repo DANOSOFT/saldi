@@ -1,10 +1,12 @@
 <?php
-// --- tests/test_cash_count_history.php --- 2026-09-17 ---
+// --- tests/test_cash_count_history.php --- 2026-12-06 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20260917 CDX/PHR Exercise historical decimal repair and ambiguous/unsupported reports.
 // 20260917 CDX/PHR Check receipts omit repair annotations.
 // 20260917 CL/LH Cover surviving warnings and the latin9 receipt charset.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../debitor/cashCountHistoryData.php';
 function historyCheck($condition, $message)
 {

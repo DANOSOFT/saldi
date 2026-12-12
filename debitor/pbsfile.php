@@ -23,7 +23,7 @@
 //
 // Copyright (c) 2003-2026 Danosoft.ApS
 // ----------------------------------------------------------------------
-
+//
 // 23.08.2012 Tilretning til Leverandørservice
 // 25.08.2012 Tilfojet mulighed for at slette fakturaer fra listen.
 // 24.10.2012 Tilføjet afmelding af leverandservice kunder. (funktion l_stop_aftale)
@@ -534,67 +534,6 @@ function l_inset_ordrer($antal_ordrer,$leverance_id,$dkdd,$ordre_id,$cvrnr,$bank
 		}
 		$fx++;
 	}
-
-/*
-	for ($x=1;$x<=$antal_ordrer;$x++) {
-		$r=db_fetch_array(db_select("select * from ordrer where id='$ordre_id[$x]'",__FILE__ . " linje " . __LINE__));
-		$fakturanr=$r['fakturanr'];
-		$kontonr=$r['kontonr'];
-		$firmanavn=$r['firmanavn'];
-		$adresse=$r['addr1'];
-		if ($r['addr2']) $adresse=$adresse.", ".$r['addr2'];
-		$postnr=$r['postnr'];
-		$ean=$r['ean'];
-		$institution=$r['institution'];
-		$sum=$r['sum'];
-		$moms=$r['moms'];
-		$belob=round(($r['sum']+$r['moms'])*100,0);
-		$fakturadate=$r['fakturadate'];
-		$betalingsbet=$r['betalingsbet'];
-		$betalingsdage=$r['betalingsdage'];
-
-		$udskriv_til=$r['udskriv_til']; # tilfoejet 20.03.2011
-		if ($lev_pbs=='B') {
-			$firmanavn='';$adresse='';$postnr='';$ean='';$institution='';
-		}
-		if ($charset=="UTF-8") {
-			$firmanavn=mb_convert_encoding($firmanavn, 'ISO-8859-1', 'UTF-8');
-			$adresse=mb_convert_encoding($adresse, 'ISO-8859-1', 'UTF-8');
-			$institution=mb_convert_encoding($institution, 'ISO-8859-1', 'UTF-8');
-		}
-		while(strlen($belob)<11) $belob="0".$belob;
-		while(strlen($kontonr)<15) $kontonr="0".$kontonr;
-		list($dd,$mm,$yy)=explode("-",forfaldsdag($fakturadate, $betalingsbet, $betalingsdage));
-		$yy=substr($yy,-2,2);
-		$forfaldsdag=$yy.$mm.$dd;
-		while ($forfaldsdag<=$usdd) {
-			$betalingsdage++;
-			list($dd,$mm,$yy)=explode("-",forfaldsdag($fakturadate, $betalingsbet, $betalingsdage));
-			$yy=substr($yy,-2,2);
-			$forfaldsdag=$yy.$mm.$dd;
-		}
-		$lnr++;
-		$linje[$lnr]="001".$pbs_nr[0].filler(15,"0").$forfaldsdag.filler(14,"0").filler(37," ")."\n";
-		if ($afslut) {
-			if ($charset=="UTF-8") $linje[$lnr]=mb_convert_encoding($linje[$lnr], 'UTF-8', 'ISO-8859-1');
-			db_modify("insert into pbs_linjer (liste_id,linje) values ('$id','$linje[$lnr]')",__FILE__ . " linje " . __LINE__);
-		}
-		$lnr++;
-		if ($belob>0) $linje[$lnr]="580".$pbs_nr[0].$kontonr.filler(22,"0").$belob.filler(24," ")."\n";
-		else $linje[$lnr]="585".$pbs_nr[0].$kontonr.filler(22,"0").$belob.filler(24," ")."\n";
-		if ($afslut) {
-			if ($charset=="UTF-8") $linje[$lnr]=mb_convert_encoding($linje[$lnr], 'UTF-8', 'ISO-8859-1');
-			db_modify("insert into pbs_linjer (liste_id,linje) values ('$id','$linje[$lnr]')",__FILE__ . " linje " . __LINE__);
-		}
-		$lnr++;
-		if ($belob>0) $linje[$lnr]="999".$pbs_nr[0].filler(15,"9")."000000100".$belob.filler(13,"0").filler(24," ")."\n";
-		else $linje[$lnr]="999".$pbs_nr[0].filler(15,"9")."000000100".filler(13,"0").$belob.filler(13,"0").filler(24," ")."\n";
-		if ($afslut) {
-			if ($charset=="UTF-8") $linje[$lnr]=mb_convert_encoding($linje[$lnr], 'UTF-8', 'ISO-8859-1');
-			db_modify("insert into pbs_linjer (liste_id,linje) values ('$id','$linje[$lnr]')",__FILE__ . " linje " . __LINE__);
-		}
-	}
-*/
 }
 
 function inset_ordrer($antal_ordrer,$leverance_id,$dkdd,$ordre_id,$cvrnr,$bank_reg,$bank_konto,$pbs_nr,$ny_pbs_aftale,$kontonr) {

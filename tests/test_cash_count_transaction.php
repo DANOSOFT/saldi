@@ -15,8 +15,10 @@
 // 20261118 CL/ASR Both schemas merged: the orders table has its payment columns, transaktioner its id, log and till columns, and pos_betalinger exists from the start.
 //                 Three checks: euro cash on a box9 account sale, euro cash on a sale from before the fiscal year, and no count for a sale dated in a deleted fiscal year or in none.
 // 20261119 CL/ASR Header only: the 20261117 POS-F2 entry's continuation is split into whole sentences.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run with SALDI_CHAR_PGHOST / PGPORT / PGUSER / PGPASS / PGDATABASE (all prefixed SALDI_CHAR_).
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function($severity, $message, $file, $line) {
 	throw new ErrorException($message, 0, $severity, $file, $line);

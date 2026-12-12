@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Danosoft ApS
 // 20261026 CL/LH Cover the legacy fetch_from_table() parser ported from live: fixed integration
 //                shapes, the read grammar, the table allowlist and rejected SQL fragments.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 if (!function_exists('db_escape_string')) {
     function db_escape_string($value)
     {

@@ -115,50 +115,5 @@ function upload_foto($id,$filnavn,$fotonavn){
 	db_modify("update varer set fotonavn='".db_escape_string($fotonavn)."' where id='$id'",__FILE__ . " linje " . __LINE__);
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=varefoto.php?id=$id\">";
 }
-/*
-} else { #Egen FTP'
-			$box1=$r['box1'];
-			$box2=$r['box2'];
-			$box3=$r['box3'];
-			if ($kilde=="kassekladde" || $kilde=="ordrer") {
-				$mappe=$r['box4'];
-				($kilde=="kassekladde")?$undermappe="kladde_$kilde_id":$undermappe="ordrer";
-				$bilagfilnavn="bilag_".$bilag_id;
-			} else {
-				$mappe=$r['box5'];
-				$undermappe="debitor_$kilde_id";
-				$bilagfilnavn="doc_".$bilag_id;
-			}
-			$fp=fopen("../temp/$db/ftpscript1.$bruger_id","w");
-			if ($fp) {
-				fwrite ($fp, "mkdir $mappe\ncd $mappe\nmkdir $undermappe\ncd $undermappe\nput $bilagfilnavn\nbye\n");
-			}
-			fclose($fp);
-			$fp=fopen("../temp/$db/ftplog","w");
-			fwrite ($fp, "cd ../temp/$db\n\rmv \"$filnavn\" \"$bilagfilnavn\"\n\r$exec_path/ncftp ftp://$box2:$box3@$box1\n\rrm $bilagfilnavn\n\r");
-			fclose($fp);
-			$kommando="cd ../temp/$db\nmv \"$filnavn\" \"$bilagfilnavn\"\n$exec_path/ncftp ftp://".$box2.":'".$box3."'@".$box1." < ftpscript1.$bruger_id >> ftplog\nrm $bilagfilnavn\n";#rm ftpscript.$bruger_id";
-			system ($kommando);
-			$fp=fopen("../temp/$db/ftpscript2.$bruger_id","w");
-			if ($fp) {
-				fwrite ($fp, "cd $mappe\ncd $undermappe\nget $bilagfilnavn\nbye\n");
-			}
-			fclose($fp);
-			$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":'".$box3."'@".$box1." < ftpscript2.$bruger_id >> ftplog\n";
-			system ($kommando);
-			$langt_filnavn="../temp/$db/".$bilagfilnavn;
-			if (file_exists($langt_filnavn)) {
-				db_modify("update $kilde set dokument='".db_escape_string($filnavn)."' where id='$bilag_id'",__FILE__ . " linje " . __LINE__);
-			}
-			if (file_exists($langt_filnavn)) { #20141105
-				print "<BODY onLoad=\"javascript:alert('$filnavn er indl&aelig;st')\">";
-			} else {
-				print "<BODY onLoad=\"javascript:alert('A indl&aelig;sning af $filnavn fejlet')\">";
-			}
-		}
-	} #print "<BODY onLoad=\"javascript:alert('B indl&aelig;sning af $filnavn fejlet')\">";
-	print "<meta http-equiv=\"refresh\" content=\"0;URL=$tmp\">";
-}
-*/
 
 ?>

@@ -1,5 +1,7 @@
 <?php
 // 20260916 CDX/LH Reproduce decimal parsing, skipped-line alignment and unmatched ledger rendering.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) { throw new ErrorException($message, 0, $severity, $file, $line); });
 require_once __DIR__ . '/../includes/stdFunc/bankImportEncoding.php'; // bankReconcileFileLines() decodes through it (SST-838)

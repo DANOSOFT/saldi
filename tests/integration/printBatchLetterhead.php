@@ -1,6 +1,8 @@
 <?php
 // 20261020 CDX/PHR Verify that optional missing letterheads are omitted from batch manifests.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run: php tests/integration/printBatchLetterhead.php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {
     throw new ErrorException($message, 0, $severity, $file, $line);

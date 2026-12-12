@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -------------------finans/hentordrer.php-------ver 5.1.1----2026-11-19-----------
+// -------------------finans/hentordrer.php-------ver 5.1.1----2026-12-06-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -46,6 +46,7 @@
 //                 A foreign-currency sales invoice's revenue, VAT and rounding lines are in DKK, converted before rounding, with the difference on the currency's difference account, as bogfor_nu() posts them.
 //                 flytordre() locks the order row and moves the order only at status 3, so a second move of the same order at the same time shows a message and writes nothing.
 //                 The list and flytordre() read the creditor, customer and VAT groups (KG, DG, EM, YM, KM, SM) of the fiscal year the invoice is posted in ($regnaar), as immediate posting and the journal's posting read them, so a group set up for several years no longer takes another year's rate or accounts (YM 1 at 25 % in another year and 20 % in this one wrote 25.00 instead of 20.00 VAT on a 100.00 purchase).
+// 20261206 GEM/LH Removed unused broken POS VAT helper function (DEADCODE-15).
 
 @session_start();
 $s_id=session_id();
@@ -817,28 +818,5 @@ function til_dagsafslutning($r) {
 # øre of the currency, several øre in DKK, onto the revenue (2.01 EUR less 50 % at 746: 7.53 instead of 7.50 and 0.03).
 function flyt_dkk($belob, $kurs) {
 	return afrund(afrund($belob*$kurs/100,3),2);
-}
-function pos_moms($momskode) {
-	$query = db_select("select box1 from grupper where art='SM' and kodenr='$momskode'",__FILE__ . " linje " . __LINE__);
-	$row = db_fetch_array($query);
-	$box1=trim($row['box1']);
-	if ($moms > 0) {$kredit=$moms; $debet='0';}
-	else {$kredit='0'; $debet=$moms*-1;}
-	if ($valutakurs) {$kredit=afrund($kredit*$valutakurs/100,3);$debet=afrund($debet*$valutakurs/100,3);} # Omregning til DKR.
-	$kredit=afrund($kredit,3);$debet=afrund($debet,3);
-	$d_kontrol=$d_kontrol+$debet; $k_kontrol=$k_kontrol+$kredit;
-	$diff=afrund($d_kontrol-$k_kontrol,3);
-	$absdiff=abs($diff);
-	if ($moms && $valutakurs && $valutakurs!=100 && $absdiff>=0.01 && $absdiff<=0.05) {
-		if ($debet > 0) {
-			$debet=$debet+$diff;
-			$d_kontrol=$d_kontrol+$diff;
-		} elseif ($kredit > 0) {
-			$kredit=$kredit+$diff;
-			$k_kontrol=$k_kontrol+$diff;
-		}
-	}
-	$moms=afrund($moms,2);
-	return($moms);
 }
 ######################################################################################################################################

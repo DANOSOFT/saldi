@@ -336,7 +336,7 @@ function phpLintFindings(repoDir, files) {
 }
 
 function buildReviewPrompt(diffText) {
-  return `You are reviewing a legacy PHP 5-era codebase now running on PHP 8.3.
+  return `You are reviewing a legacy PHP 5-era codebase now running on PHP 8.2.
 
 Review ONLY the PHP diff below for:
 - undefined variables

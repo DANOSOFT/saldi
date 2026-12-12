@@ -1536,36 +1536,6 @@ HTML;
 
 
 /**
- * Renders a row of the data table without highlighting search terms.
- *
- * This function iterates over the columns of the table, retrieves the appropriate value for each column from the data row, 
- * and applies a value getter and rendering function if defined. This version does not perform any search term highlighting.
- *
- * @param array $columns An array of column definitions. Each column typically includes properties such as `field`, `valueGetter` 
- *                       (a callback for custom value extraction), and `render` (a callback for custom rendering).
- * @param array $row The data row, which is an associative array where keys are column field names and values are the cell data.
- * @param array $searchTerms An associative array of search terms for each column, where the key is the column field and the value is the search term.
- *
- * @return void Outputs the HTML for each column's cell without any search term highlighting.
- */
-/*
-function render_table_row($columns, $row, $searchTerms) {
-    foreach ($columns as $column) {
-        $value = $column['valueGetter'](
-            if_isset($row[$column['field']], ''), 
-            $row,
-            $column
-        );
-        $data = $column['render'](
-            $value,
-            $row, 
-            $column
-        );
-        echo $data;
-    }
-}*/
-
-/**
  * Renders a column setup form for a data table.
  *
  * This function generates an HTML form that allows users to configure which columns

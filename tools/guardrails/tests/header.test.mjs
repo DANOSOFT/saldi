@@ -6,6 +6,7 @@
 // 20261124 CDX/NTR Exempt comment edits from maintenance while retaining history continuation validation.
 // 20261126 CDX/NTR Pin lossy LATIN9 token comparisons.
 // 20261126 CDX/NTR Pin comment-only path/version retention.
+// 20261206 CL/LH Pin GEM (Gemini) as an accepted AI helper tag.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -306,4 +307,14 @@ test("whitespace inside returned strings is behavior", () => {
 });
 test("a current version satisfies a behavior change", () => {
   assert.deepEqual(version.run(context(old,old.replace('lap 2.0.9','ver 5.1.0').replace('a // b','changed'))),[]);
+});
+test("a case-only <?php to <?PHP open-tag change does not require a version bump", () => {
+  assert.deepEqual(version.run(context(old, old.replace('<?php', '<?PHP'))), []);
+});
+
+test("a GEM/<initials> history tag is part of the vocabulary", () => {
+  const before = head + 'function example() {}';
+  const after = head.replace('// 20261028 CDX/MJ Existing behavior.\n', '// 20261028 CDX/MJ Existing behavior.\n// 20261029 GEM/LH Changed behavior.\n') + 'function example() { return 1; }';
+  const findings = history.run(context(before, after, [5, 6]));
+  assert(!findings.some(f => /vocabulary|well-formed|malformed|tag/i.test(f.message)), JSON.stringify(findings));
 });

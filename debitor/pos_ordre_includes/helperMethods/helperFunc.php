@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/helperMethods/helperFunc.php --- ver 5.0.0 --- 2026.10.27 ---
+// --- debitor/pos_ordre_includes/helperMethods/helperFunc.php --- ver 5.1.1 --- 2026.12.06 ---
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -31,6 +31,7 @@
 // 20261027 CL/MMR SST-897 proformaCount() adds to the register's proforma counter in the database instead of writing back a total it read before.
 //                 A Z-report that took the counter's numbers off meanwhile is no longer undone.
 //                 ensureProformaRow() creates the register's zero counter row, so a Z-report can lock it before the first proforma print.
+// 20261206 GEM/LH Removed unused onCash() and kitchenTxt().
 
 function printWarningMessage($textType) { #LN Print warning message
     if($textType == "proforma") {
@@ -99,26 +100,6 @@ function onAmount()
         return "on amount";
     } else {
         return "på beløb";
-    }
-}
-
-function onCash()
-{
-    $country = getCountry();
-    if ($country == "Switzerland") {
-        return "Cash";
-    } else {
-        return "Kontant";
-    }
-}
-
-function kitchenTxt()
-{
-    $country = getCountry();
-    if ($country == "Switzerland") {
-        return "Send to kitchen";
-    } else {
-        return "Send til køkken";
     }
 }
 

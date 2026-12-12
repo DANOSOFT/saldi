@@ -1,5 +1,6 @@
 <?php
 // 20261006 CL/LH SST-837: HTML form text style must disable ligatures in both layouts.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 
 /**
  * Run with: php tests/test_html_form_style.php
@@ -10,6 +11,7 @@
  * version and font, and must keep the existing typography declarations.
  */
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require __DIR__ . '/../includes/formFuncIncludes/htmlStyle.php';
 
 $failed = 0;

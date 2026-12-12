@@ -1,6 +1,8 @@
 <?php
 // 20261019 CL/LH MB-74: Check the order-line replay fingerprint, its per-render token and tenant/user/order boundaries.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run: php tests/integration/orderLineReplay.php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../../debitor/orderIncludes/orderLineReplay.php';
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {

@@ -712,37 +712,6 @@ $tmp="../temp/$db/pulje/".$puljefil;
 		elseif (substr($puljefil,-4,1)==".") $descfil=substr($puljefil,0,strlen($puljefil)-4); 
 		else $descfil=NULL;
 	}
-	/*
-	if ($descfil) {
-		$tmp="../../".$dir."/".$descfil.".desc";
-		system("cd ../temp/$db/pulje\ncp $tmp .\n");
-		$fp=fopen("../temp/$db/pulje/$descfil.desc","r");
-		while($linje=trim(fgets($fp))) {
-			if (strtolower(substr($linje,0,6))=='bilag:') $bilag=trim(substr($linje,6));
-			if (strtolower(substr($linje,0,5))=='dato:') $dato=trim(substr($linje,5));
-			if (strtolower(substr($linje,0,12))=='beskrivelse:') $beskrivelse=trim(substr($linje,12));
-			if (strtolower(substr($linje,0,6))=='debet:') $debet=trim(substr($linje,6));
-			if (strtolower(substr($linje,0,7))=='kredit:') $kredit=trim(substr($linje,7));
-			if (strtolower(substr($linje,0,10))=='fakturanr:') $fakturanr=trim(substr($linje,10));
-			if (strtolower(substr($linje,0,4))=='sum:') $sum=trim(substr($linje,4));
-			if (strtolower(substr($linje,0,4))=='sag:') $sag=trim(substr($linje,4));
-			if (strtolower(substr($linje,0,4))=='afd:') $afd=trim(substr($linje,4));
-			if (strtolower(substr($linje,0,8))==='projekt:') $projekt=trim(substr($linje,8));
-		}
-	}
-
-	if (!$dato) $dato=date("d-m-Y");
-	print "<tr><td>Bilag</td><td><input type=\"text\" style=\"width:150px\" name=\"bilag\" value=\"$bilag\"</td></tr>";	
-	print "<tr><td>Dato</td><td><input type=\"text\" style=\"width:150px\" name=\"dato\" value=\"$dato\"</td></tr>";	
-	print "<tr><td>beskrivelse</td><td><input type=\"text\" style=\"width:150px\" name=\"beskrivelse\" value=\"$beskrivelse\"</td></tr>";	
-	print "<tr><td>Debet</td><td><input type=\"text\" style=\"width:150px\" name=\"debet\" value=\"$debet\"</td></tr>";	
-	print "<tr><td>Kredit</td><td><input type=\"text\" style=\"width:150px\" name=\"kredit\" value=\"$kredit\"</td></tr>";	
-	print "<tr><td>Fakturanr</td><td><input type=\"text\" style=\"width:150px\" name=\"fakturanr\" value=\"$fakturanr\"</td></tr>";	
-	print "<tr><td>Sum</td><td><input type=\"text\" style=\"width:150px\" name=\"sum\" value=\"$sum\"</td></tr>";	
-	print "<tr><td>Sag</td><td><input type=\"text\" style=\"width:150px\" name=\"sag\" value=\"$sag\"</td></tr>";	
-	print "<tr><td>Afd</td><td><input type=\"text\" style=\"width:150px\" name=\"afd\" value=\"$afd\"</td></tr>";	
-	print "<tr><td>Projekt</td><td><input type=\"text\" style=\"width:150px\" name=\"projekt\" value=\"$projekt\"</td></tr>";	
-	*/
 	print "<tr><td colspan=\"2\"><input style=\"width:100%;height:50px;\" type=\"submit\" name=\"indsaet\" value=\"Inds&aelig;t\"</tr>";	
 	print "<tr><td colspan=\"2\"><input style=\"width:100%;height:50px;\" type=\"submit\" name=\"slet_bilag\" value=\"Slet\"</tr>";	
 	print "</tbody></table></td></tr>";

@@ -11,7 +11,7 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 	$kundeordre = findtekst(1092, $sprog_id);  #20240416
 
 	if ($menu == 'T') {
-		include_once '../includes/top_menu.php';
+		include_once(__DIR__ . '/../top_menu.php');
 	} else {
 
 	}
