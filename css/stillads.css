@@ -10,6 +10,9 @@
  *                 A list's head is its search box or toolbar, pager, column header and filter row.
  *                 List rows are lower (26 px instead of 41 px), so more of them fit on the screen.
  *                 The header row of Overtid og løn pr. sag gets the data cells' padding, so its titles no longer touch.
+ *                 Lists and the case page's tables have zebra rows again, as in Saldi, and a light blue row under the mouse.
+ *                 Modules, fields and lists follow the new Saldi design (asr_bf): 6 px module corners with a frame and soft shadow, 4 px fields and buttons, a header band with dark column names, the filter row in that band and figures of one width.
+ *                 The current page in the pager is marked with a red line, like the open tab, instead of a filled square.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -20,12 +23,13 @@
 	--st-steel:#15191e; --st-steel-2:#232931; --st-steel-3:#2e3640;
 	--st-ink:#15191e; --st-ink-2:#4d545e; --st-ink-3:#6c737d; --st-ink-4:#9aa1aa;
 	--st-ground:#eef0f2; --st-panel:#ffffff; --st-panel-2:#f6f7f8;
-	--st-line:#dde1e5; --st-line-2:#eaedf0; --st-hover:#f8f9fa;
+	--st-line:#dde1e5; --st-line-2:#eaedf0; --st-hover:#e6eef7;
+	--st-edge:#cdd2d8; --st-edge-head:#d9dee4; --st-field:#c4cad2; --st-zebra:#f1f3f6;
 	--st-green:#1f8a4c; --st-amber:#e0a100; --st-blue:#2f6db5; --st-purple:#7a4fc0; --st-brown:#8a5a2b;
 	--st-font:"Outfit",system-ui,-apple-system,"Segoe UI",sans-serif;
 	--st-font-sign:"Oswald","Arial Narrow",sans-serif;
-	--st-r:10px; --st-r-sm:7px;
-	--st-shadow:0 1px 2px rgba(21,25,30,.05),0 2px 8px -2px rgba(21,25,30,.06);
+	--st-r:6px; --st-r-sm:4px;
+	--st-shadow:0 1px 2px rgba(21,25,30,.08),0 4px 12px rgba(21,25,30,.06);
 	--st-focus:0 0 0 3px rgba(251,194,26,.6);
 	--st-bar-h:59px;
 }
@@ -104,7 +108,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 
 /* left menu */
 .st #leftmenuholder{width:212px;margin-right:16px;float:left;position:sticky;top:calc(var(--st-bar-h) + 12px)}
-.st .leftmenu{width:auto;float:none;font-size:13.5px;line-height:1.3;padding:6px;margin:0 0 12px;border:1px solid var(--st-line);border-radius:var(--st-r);background:var(--st-panel);box-shadow:var(--st-shadow);box-sizing:border-box}
+.st .leftmenu{width:auto;float:none;font-size:13.5px;line-height:1.3;padding:6px;margin:0 0 12px;border:1px solid var(--st-edge);border-radius:var(--st-r);background:var(--st-panel);box-shadow:var(--st-shadow);box-sizing:border-box}
 .st .leftmenuhead{text-align:left;font-weight:600;font-size:12.5px;color:var(--st-ink-3);background:transparent;padding:6px 10px;margin:0}
 .st .leftmenuhead a{color:var(--st-ink-3);text-decoration:none}
 .st .leftmenu ul{margin:0;padding:0}
@@ -117,14 +121,14 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .leftmenu li hr{margin:6px 2px}
 
 /* main panel */
-.st .maincontent{float:none;width:auto;display:flow-root;background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding-bottom:6px;margin-bottom:16px}
+.st .maincontent{float:none;width:auto;display:flow-root;background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding-bottom:6px;margin-bottom:16px}
 .st .content{width:auto;padding:12px 16px;box-sizing:border-box}
 .st .maincontent hr{background:var(--st-line-2);color:var(--st-line-2)}
 .st .content hr{background:var(--st-line);color:var(--st-line);margin:10px 0}
 
 /* buttons */
-.st .button,.st input.button,.st a.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;min-height:30px;padding:0 12px;box-sizing:border-box;border-radius:var(--st-r-sm);border:1px solid var(--st-line);background:#fff;background-image:none;color:var(--st-ink) !important;font:500 13px/1 var(--st-font);text-shadow:none;box-shadow:none;text-decoration:none !important;cursor:pointer;white-space:nowrap;filter:none;vertical-align:middle}
-.st .button:hover{border-color:#c4cad0;background:var(--st-panel-2);background-image:none;color:var(--st-ink) !important}
+.st .button,.st input.button,.st a.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;min-height:30px;padding:0 12px;box-sizing:border-box;border-radius:var(--st-r-sm);border:1px solid var(--st-field);background:#fff;background-image:none;color:var(--st-ink) !important;font:500 13px/1 var(--st-font);text-shadow:none;box-shadow:none;text-decoration:none !important;cursor:pointer;white-space:nowrap;filter:none;vertical-align:middle}
+.st .button:hover{border-color:var(--st-ink-4);background:var(--st-panel-2);background-image:none;color:var(--st-ink) !important}
 .st .button:active{position:static;top:auto;background:var(--st-ground)}
 .st .button:focus-visible{outline:none;box-shadow:var(--st-focus);border-color:var(--st-steel)}
 .st .button.green{background:var(--st-steel);border-color:var(--st-steel);color:#fff !important}
@@ -132,7 +136,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .button.rosy,.st .button.red{color:var(--st-red) !important}
 
 /* inputs */
-.st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]),.st:not(:where(.st-ext)) select,.st:not(:where(.st-ext)) textarea{font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);border:1px solid var(--st-line);border-radius:6px;background-color:#fff}
+.st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]),.st:not(:where(.st-ext)) select,.st:not(:where(.st-ext)) textarea{font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);border:1px solid var(--st-field);border-radius:var(--st-r-sm);background-color:#fff}
 /* content-box and little padding: many fields have a fixed pixel width meant for their content (hours, postcodes) */
 .st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]){box-sizing:content-box;min-height:28px;padding:0 5px}
 .st:not(:where(.st-ext)) select{box-sizing:border-box;min-height:30px;padding:0 4px}
@@ -156,21 +160,25 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .page_navigation a{min-width:30px;height:30px;box-sizing:border-box;padding:0 6px;border:1px solid transparent;border-radius:6px;background:transparent !important;color:var(--st-ink-2) !important;font-size:13px;display:inline-flex !important;align-items:center;justify-content:center;text-decoration:none;margin:0;float:none}
 .st .page_navigation a[style*="none"]{display:none !important}
 .st .page_navigation a:hover{background:var(--st-panel-2) !important}
-.st .page_navigation a.active_page{background:var(--st-steel) !important;color:#fff !important}
+.st .page_navigation a.active_page{background:transparent !important;color:var(--st-ink) !important;font-weight:700;border-radius:0;box-shadow:inset 0 -2px 0 var(--st-red)}
 .st .page_navigation a.no_more{opacity:.35;cursor:default}
 .st .page_navigation .ellipse{color:var(--st-ink-4)}
 
 /* list header and rows (lists built from <ul><li> with fixed-width spans; stillads.js turns the widths into proportions) */
 .st .contentkundehead,.st .contentkundesearch,.st .contentkunde,.st .contentkundesager{width:auto}
-.st .contentkundehead{background:var(--st-panel-2);border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line)}
+.st .contentkundehead{background:var(--st-panel-2);border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-edge-head)}
+/* the filter row sits in the same grey band as the column names, with one line under both */
+.st .contentkundehead:has(+ .contentkundesearch){border-bottom:0}
 .st .contentkundehead ul,.st .contentkunde ul,.st .contentkundesager ul{margin:0;padding:0}
 .st .contentkundehead ul li{padding:0 16px;display:flex;align-items:center;min-height:30px}
-.st .contentkundehead a,.st .contentkundehead span{background-image:none !important;border:0 !important;padding:0 8px 0 0 !important;margin:0 !important;font-weight:600;font-size:12.5px;color:var(--st-ink-2);text-decoration:none !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+.st .contentkundehead a,.st .contentkundehead span{background-image:none !important;border:0 !important;padding:0 8px 0 0 !important;margin:0 !important;font-weight:700;font-size:12.5px;color:var(--st-ink);text-decoration:none !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
 .st .contentkundehead a:hover{color:var(--st-ink)}
 .st .contentkundehead a.asc,.st .contentkundehead a.desc{color:var(--st-ink)}
 .st .contentkundehead a.asc::after{content:" ▲";color:var(--st-red);font-size:9px}
 .st .contentkundehead a.desc::after{content:" ▼";color:var(--st-red);font-size:9px}
-.st .contentkunde ul li,.st .contentkundesager ul li{padding:0 16px;background:#fff !important;border-bottom:1px solid var(--st-line-2);font-size:13.5px}
+.st .contentkunde ul li,.st .contentkundesager ul li{padding:0 16px;background:#fff !important;border-bottom:1px solid var(--st-line-2);font-size:13px;font-variant-numeric:tabular-nums}
+/* zebra as in Saldi: every other row a light grey, the first row white */
+.st .contentkunde ul li:nth-child(even),.st .contentkundesager ul li:nth-child(even){background:var(--st-zebra) !important}
 .st .contentkunde ul li:last-child,.st .contentkundesager ul li:last-child{border-bottom:0}
 .st .contentkunde ul li:hover,.st .contentkundesager ul li:hover{background:var(--st-hover) !important;color:inherit}
 .st .contentkunde a,.st .contentkundesager a{float:none;display:flex;align-items:center;min-height:25px;padding:0;margin:0;color:var(--st-ink);background:transparent !important}
@@ -212,13 +220,13 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .maincontent > form > div[style*="height:25px"] > div p{float:none !important;margin:0}
 
 /* column filter row under the list header (Løn) */
-.st .contentkundesearch{background:#fff !important;border-bottom:1px solid var(--st-line) !important}
+.st .contentkundesearch{background:var(--st-panel-2) !important;border-bottom:1px solid var(--st-edge-head) !important}
 .st .contentkundesearch ul{margin:0;padding:0}
 .st .contentkundesearch ul li{display:flex;align-items:center;padding:3px 16px}
 .st .contentkundesearch ul li div{border:0 !important;margin:0 !important;padding:0 8px 0 0 !important;display:flex;align-items:center;gap:6px}
 .st .contentkundesearch ul li div > div{float:none !important;margin:0 !important;padding:0 !important}
-.st .contentkundesearch input.textinputloen,.st .contentkundesearch select{width:100% !important;min-width:0;height:26px;min-height:26px;box-sizing:border-box}
-.st .contentkundesearch input.button{width:auto !important;flex:none;height:26px;min-height:26px}
+.st .contentkundesearch input.textinputloen,.st .contentkundesearch select{width:100% !important;min-width:0;height:24px;min-height:24px;box-sizing:border-box;font-size:12.5px}
+.st .contentkundesearch input.button{width:auto !important;flex:none;height:24px;min-height:24px}
 
 /* Løn rows: the state as a dot, the date in Godk./Afv. in the state's colour */
 .st #things > li[data-loen] span{color:var(--st-ink) !important}
@@ -246,10 +254,11 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st table.tableSager > tbody > tr > td > p > b:only-child{font-weight:600}
 .st table.tableSager h4{font-size:15px;font-weight:600;margin:0;color:var(--st-ink) !important}
 .st table.tableSager tr[style*="f2f2f2"]{background:var(--st-panel-2) !important}
-.st .tableSagerHead td{background:var(--st-panel-2);height:30px;border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line)}
-.st .tableSagerHead td p{font-size:12.5px !important;font-weight:600;color:var(--st-ink-2)}
+.st .tableSagerHead td{background:var(--st-panel-2);height:30px;border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-edge-head)}
+.st .tableSagerHead td p{font-size:12.5px !important;font-weight:700;color:var(--st-ink)}
 .st .tableSagerHead td:first-child,.st .tableSagerZebra td:first-child{padding-left:10px}
-.st .tableSagerZebra tr td,.st .tableSagerZebra tr:nth-child(even) td{background:transparent;height:27px;border-bottom:1px solid var(--st-line-2)}
+.st .tableSagerZebra tr td{background:transparent;height:27px;border-bottom:1px solid var(--st-line-2);font-variant-numeric:tabular-nums}
+.st .tableSagerZebra tr:nth-child(even) td{background:var(--st-zebra)}
 .st .tableSagerZebra tr:hover td{background:var(--st-hover)}
 .st .tableSagerZebra td a{color:var(--st-ink);font-weight:500;text-decoration:none}
 .st .tableSagerZebra td a:hover{text-decoration:underline}
@@ -300,14 +309,14 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 /* ---------- pages on main_tilbud.css: the menus (Planlægning, Certificering, Medarbejdermappe), folders, planning ---------- */
 .st #wrapper2{width:auto;max-width:1480px;margin:0 auto;padding:0 20px 40px;background:transparent;height:auto;box-sizing:border-box;display:flow-root}
 .st #wrapper2 p,.st .maincontentLarge p{font-size:13.5px;line-height:1.45}
-.st table.dataTable{float:none;font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);border-collapse:separate;border-spacing:0;margin:0 0 16px}
+.st table.dataTable{float:none;font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);border-collapse:separate;border-spacing:0;margin:0 0 16px}
 .st table.dataTable thead th{background:var(--st-panel-2);background-image:none;font-size:12.5px;font-weight:600;color:var(--st-ink-2);border-bottom:1px solid var(--st-line);text-align:left}
 .st table.dataTable thead th a{color:var(--st-ink-2);text-decoration:none}
 /* a table list whose header is its first row of th (Overtid og løn pr. sag): the header cells get the data cells' padding */
 .st .maincontent table.dataTable > tbody > tr:first-child > th{padding:5px 7px}
 .st #wrapper2 > table.dataTable > tbody > tr > td{padding:20px 16px 24px}
 .st .maincontentLargeHolder{padding:0 0 16px}
-.st .maincontentLarge{float:none;display:flow-root;background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding:16px}
+.st .maincontentLarge{float:none;display:flow-root;background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding:16px}
 .st .maincontentLarge h3{font:500 22px/1.2 var(--st-font-sign);color:var(--st-ink);margin:4px 0 0}
 
 /* a menu page: the title and one row per choice, the whole row clickable (stillads.js) */
