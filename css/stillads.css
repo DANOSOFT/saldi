@@ -13,6 +13,8 @@
  *                 Lists and the case page's tables have zebra rows again, as in Saldi, and a light blue row under the mouse.
  *                 Modules, fields and lists follow the new Saldi design (asr_bf): 6 px module corners with a frame and soft shadow, 4 px fields and buttons, a header band with dark column names, the filter row in that band and figures of one width.
  *                 The current page in the pager is marked with a red line, like the open tab, instead of a filled square.
+ *                 The panel beside the left menu starts after the menu by its own margin.
+ *                 Firefox no longer makes a list's search box wider than the panel when the window is made wider.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -122,6 +124,8 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 
 /* main panel */
 .st .maincontent{float:none;width:auto;display:flow-root;background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding-bottom:6px;margin-bottom:16px}
+/* The panel keeps clear of the floated menu by its own margin (212 px menu + 16 px gap). Left to float avoidance, Firefox lays out the search box for the full width when the window is resized. */
+.st #leftmenuholder ~ .maincontent{margin-left:228px}
 .st .content{width:auto;padding:12px 16px;box-sizing:border-box}
 .st .maincontent hr{background:var(--st-line-2);color:var(--st-line-2)}
 .st .content hr{background:var(--st-line);color:var(--st-line);margin:10px 0}
@@ -391,7 +395,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 	.st-m .leftmenu li a{white-space:nowrap;border:1px solid var(--st-line);background:#fff;border-radius:18px;padding:8px 13px;font-size:14px}
 	.st-m .leftmenu li a.st-create{background:var(--st-red);border-color:var(--st-red);color:#fff !important}
 	.st-m .leftmenu li a.st-on{box-shadow:none;background:var(--st-steel);border-color:var(--st-steel);color:#fff}
-	.st-m .maincontent{margin:0}
+	.st-m .maincontent,.st-m #leftmenuholder ~ .maincontent{margin:0}
 	.st-m .content{padding:12px}
 
 	/* the list: one card per slip; the column header, the filters and the sort row are left out */
@@ -459,4 +463,5 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 	.st-appbar,.st .st-pageactions,.st #leftmenuholder{display:none !important}
 	body.st{background:#fff}
 	.st .maincontent{border:0;box-shadow:none}
+	.st #leftmenuholder ~ .maincontent{margin-left:0}
 }
