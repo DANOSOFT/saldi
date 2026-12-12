@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/orderIncludes/openOrderData.php --- ver 5.1.1 --- 2026-11-26 ---
+// --- kreditor/orderIncludes/openOrderData.php --- ver 5.1.1 --- 2026-12-03 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,8 +48,11 @@
 // 20261105 CL/MMR SST-951 The order's language (Baggrund, as on a sales order) can be chosen on a saved order when forms exist in more than one language.
 //                 A blank order has no field: the order gets its language from the supplier's group when it is created.
 //                 The mail subject and text placeholders follow the order's language instead of always Dansk.
+// 20261109 CL/SZ MB-136 The Att. (kontakt) field escapes its value, so a name like Bo O'Neill shows in full and is not saved back as Bo O.
 // 20261120 CL/SZ MB-139 The header fields (address, e-mail, CVR-nr., delivery address and Rekv. nr.) escape their values, so O'Brien Trading shows in full and Gem no longer saves it back as O.
+// 20261126 CL/SZ MB-136 An order without a contact prints an empty Att. field without a deprecation.
 // 20261126 CL/SZ MB-139 The escaping keeps ENT_SUBSTITUTE, so a value with a byte the charset can't read shows with a replacement character instead of an empty field that Gem would save.
+// 20261203 CL/SZ MB-136 The Att. (kontakt) field keeps ENT_SUBSTITUTE too, like the other header fields since MB-139.
 //
 /*
 $attachId    = null;
@@ -89,7 +92,7 @@ print "<input class='inputbox' type='text' style='width:200px' name=bynavn onfoc
 print "<tr><td>".findtekst(364,$sprog_id)."</td><td colspan='2'><input class='inputbox' type='text' style='width:250px' name='land' ";
 print "value='" . htmlspecialchars($land ?? '', ENT_QUOTES | ENT_SUBSTITUTE, $charset) . "' onchange='javascript:docChange = true;'></td></tr>\n";
 print "<tr><td>Att.:</td><td colspan='2'><input class='inputbox' type='text' style='width:250px' name='kontakt' ";
-print "onfocus='document.forms[0].fokus.value=this.name;' value='$kontakt' onchange='javascript:docChange = true;'></td></tr>\n";
+print "onfocus='document.forms[0].fokus.value=this.name;' value='" . htmlspecialchars($kontakt ?? '', ENT_QUOTES | ENT_SUBSTITUTE, $charset) . "' onchange='javascript:docChange = true;'></td></tr>\n";
 print "</tbody></table></td>";
 print "<td><table cellpadding='0' cellspacing='0' border='0'>";
 if (!$id) {
