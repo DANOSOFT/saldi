@@ -1,5 +1,5 @@
 <?php
-// --- finans/rapport_includes/rapportHelpers.php --- ver 5.1.1 --- 2026-12-09 ---
+// --- finans/rapport_includes/rapportHelpers.php --- ver 5.1.1 --- 2026-12-12 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -21,6 +21,7 @@
 //                 They went as they came into the reports' queries, headings and links (SQL injection through the year, markup through the others).
 //                 rapportCsvText() writes a text from the database into a report's CSV file without breaking it on a LATIN9 company.
 //                 rapportHtmlText() and rapportUrlText() make the project code safe where the reports print it in a heading, a field or a link.
+// 20261212 CL/ASR (review, CodeRabbit) rapportSourceText() converts to ISO-8859-15 on a LATIN9 company, the bytes the database connection gives there: ISO-8859-1 turned a € in a source text into ?.
 //
 // Small helpers the finance report pages share. finans/rapport.php, finans/kontokort_standalone.php and
 // finans/kontokort_moms_standalone.php clean what they read from the request here, once, before a report is built;
@@ -170,7 +171,7 @@ if (!function_exists('rapportUrlText')) {
 if (!function_exists('rapportSourceText')) {
 	/**
 	 * A text written in a source file (UTF-8) in the company's encoding, so it can stand in a line beside texts from the
-	 * database: as it is on a UTF-8 company, ISO-8859-1 on a LATIN9 company, whose pages and database texts are that.
+	 * database: as it is on a UTF-8 company, ISO-8859-15 on a LATIN9 company, the bytes its database texts come in (€ is 0xA4 there).
 	 *
 	 * @param mixed $text The text as the source file has it.
 	 *
@@ -181,7 +182,7 @@ if (!function_exists('rapportSourceText')) {
 		global $db_encode;
 
 		$text = (string) $text;
-		return ($db_encode == 'UTF8') ? $text : mb_convert_encoding($text, 'ISO-8859-1', 'UTF-8');
+		return ($db_encode == 'UTF8') ? $text : mb_convert_encoding($text, 'ISO-8859-15', 'UTF-8');
 	}
 }
 

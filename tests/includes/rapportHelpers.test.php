@@ -1,5 +1,6 @@
 <?php
 // 20261209 CL/ASR Created: the report filter values pass only in the form the reports use, and the reports' texts are right for the CSV, a heading and a link.
+// 20261212 CL/ASR (review, CodeRabbit) A source text with € keeps it on a LATIN9 company (ISO-8859-15, 0xA4).
 
 declare(strict_types=1);
 
@@ -127,5 +128,6 @@ final class rapportHelpers extends TestCase
 		self::assertSame('lagertransaktion - Køb', rapportSourceText('lagertransaktion - Køb'));
 		$GLOBALS['db_encode'] = 'LATIN9';
 		self::assertSame("lagertransaktion - K\xF8b", rapportSourceText('lagertransaktion - Køb'));
+		self::assertSame("Service \xA4", rapportSourceText('Service €'), 'LATIN9 is ISO-8859-15: € is 0xA4, not ?');
 	}
 }
