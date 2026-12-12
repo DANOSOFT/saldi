@@ -9,8 +9,10 @@
 //
 // Usage: php tools/ci/check-skips.php <phpunit --log-junit file>
 //
+// 20261118 CL/MMR SD-815 Allow the Peppol BIS validator tests and the pool_files MySQL/MariaDB tests to skip in CI, which has neither a validator nor a MySQL server.
 // 20261119 CL/MMR SST-1017 Allow the Kassespor MySQL/MariaDB test to skip in CI, which has no MySQL server.
 // 20261207 CL/LH Allow DbEscapeStringMysqlTest to skip: since master's Dockerfile installs mysqli (#1054) it no longer stands in for mysqli_real_escape_string() and needs a MySQL/MariaDB server, which CI has none of (review #1199, ZaynSaul).
+// 20261211 CL/MMR SD-815 Allow the new pool_files MySQL/MariaDB tests (a save or an insert between the backfill's last check and its flag) to skip in CI.
 //
 // Entries are Class::method for one test, or Class for a class skipped as a whole.
 $allowed = [
@@ -18,6 +20,71 @@ $allowed = [
 	'FileReservationTest::testReturnsNullForUnwritableDirectory',
 	// Same reason: as root, chmod 0555 does not make the journal folder unwritable (SST-929).
 	'JournalDocumentsDeleteRegressionTest::testDocumentInAFolderThatCanNotBeWrittenKeepsItsRow',
+	// The CI container has no Peppol BIS validator; these run where PEPPOL_BIS_VALIDATOR is set (SD-815).
+	'peppolBisWriter::testValidatorAcceptsEveryGoldenFile',
+	'peppolPipeline::testValidatorAcceptsTheBuilderOutput',
+	// The CI container has PostgreSQL only; this MySQL/MariaDB test runs where SALDI_CHAR_MYSQL_SOCKET is set (SD-815).
+	'EnsurePoolFilesSchemaMysqlTest::testTheSchemaIsFixedAndATimedOutReadEndsTheRunQuietly',
+	'EnsurePoolFilesSchemaMysqlTest::testNoAmountIsSavedBetweenTheLastCheckAndTheFlag',
+	'EnsurePoolFilesSchemaMysqlTest::testNoRowIsInsertedBeforeTheFlagAtReadCommitted',
+	'EnsurePoolFilesSchemaMysqlTest::testOnAMyisamPoolNoRowIsInsertedBeforeTheFlag',
+	'EnsurePoolFilesSchemaMysqlTest::testAnEngineChangeBeforeTheFlagLockLeavesTheFlagToTheNextRun',
+	'EnsurePoolFilesSchemaMysqlTest::testABlockedIndexRepairDeletesNothing',
+	'EnsurePoolFilesSchemaMysqlTest::testNothingRunsInsideACallersTransaction',
+	'EnsurePoolFilesSchemaMysqlTest::testAnExistingNonUniqueIndexWithTheUsualNameIsNoObstacle',
+	'EnsurePoolFilesSchemaMysqlTest::testATableThatCannotHoldTheIndexKeepsItsRows',
+	'EnsurePoolFilesSchemaMysqlTest::testTheGrantsThatWereEnoughBeforeAreStillEnough',
+	'EnsurePoolFilesSchemaMysqlTest::testAMissingPrivilegeIsLoggedAsSuchAndDeletesNothing',
+	'EnsurePoolFilesSchemaMysqlTest::testATableAnotherConnectionCreatedUnderTheProbeNameSurvivesWithReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testABlockedTableLockDeletesNothingWithReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testAPrefixUniqueIndexIsReplacedByTheFullOne',
+	'EnsurePoolFilesSchemaMysqlTest::testAFullUniqueIndexAloneIsLeftAsItIs',
+	'EnsurePoolFilesSchemaMysqlTest::testAnIndexTakingTheNameBeforeTheLockStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testAnIndexTakingTheNameBeforeTheLockReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testARowFormatChangeBeforeTheLockStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testARowFormatChangeBeforeTheLockReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testTheLastKeySlotTakenBeforeTheLockStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testTheLastKeySlotTakenBeforeTheLockReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testPartitioningBeforeTheLockStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testPartitioningBeforeTheLockReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testAStableTableWithAForeignKeyIsRepairedStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testAStableTableWithAForeignKeyIsRepairedReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testUnquotedShowCreateIsRepairedStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testUnquotedShowCreateIsRepairedReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testDuplicatesReferencedByACascadingForeignKeyAreNotDeletedStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testDuplicatesReferencedByACascadingForeignKeyAreNotDeletedReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testAReferencedTableWithoutDuplicatesIsRepaired',
+	'EnsurePoolFilesSchemaMysqlTest::testDuplicatesWithoutTheProcessPrivilegeAreNotDeleted',
+	'EnsurePoolFilesSchemaMysqlTest::testAChildInAnotherDatabaseKeepsEveryRowStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testAChildInAnotherDatabaseKeepsEveryRowReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testAChildInAnotherDatabaseKeepsEveryRowForAParentOnlyUser',
+	'EnsurePoolFilesSchemaMysqlTest::testAHyphenatedParentDatabaseKeepsEveryRowStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testAHyphenatedParentDatabaseKeepsEveryRowReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testTwoNullFilenamesAreNoDuplicates',
+	'EnsurePoolFilesSchemaMysqlTest::testAnotherHyphenatedDatabasesOwnReferenceDoesNotBlockTheRepair',
+	'EnsurePoolFilesSchemaMysqlTest::testANonAsciiParentDatabaseWithLatin1ResultsKeepsEveryRowStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testANonAsciiParentDatabaseWithLatin1ResultsKeepsEveryRowReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testAnsiQuotesIsRepairedStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testAnsiQuotesIsRepairedReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testADeleteTriggerStopsTheCollapseStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testADeleteTriggerStopsTheCollapseReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testDuplicatesWithoutTheTriggerPrivilegeAreNotDeleted',
+	'EnsurePoolFilesSchemaMysqlTest::testATemporaryPoolFilesStopsTheRunStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testATemporaryPoolFilesStopsTheRunReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testATemporarySettingsStopsTheRunStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testATemporarySettingsStopsTheRunReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testAnUpdatableSettingsViewTakesTheFlagStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testAnUpdatableSettingsViewTakesTheFlagReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testASettingsTableTakesTheFlagStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testASettingsTableTakesTheFlagReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testATemporarySettingsHoldingTheFlagStopsWithAReasonStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testATemporarySettingsHoldingTheFlagStopsWithAReasonReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testASettingsViewWithoutShowViewTakesTheFlagStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testASettingsViewWithoutShowViewTakesTheFlagReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testASettingsViewWithShowViewTakesTheFlagStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testASettingsViewWithShowViewTakesTheFlagReportingOff',
+	'EnsurePoolFilesSchemaMysqlTest::testATemporarySettingsOverAViewStopsARestrictedAccountStrict',
+	'EnsurePoolFilesSchemaMysqlTest::testATemporarySettingsOverAViewStopsARestrictedAccountReportingOff',
 	// CI has no MySQL/MariaDB server; the test runs where SALDI_TEST_MYSQL_SOCKET points at one (SST-1017).
 	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
 	// Same reason, since mysqli is in the image (#1054): the test runs where SALDI_CHAR_MYSQL_HOST, _USER and _PASS name a server.

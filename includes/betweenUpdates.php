@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.11
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,10 +52,14 @@
 // 20261110 CL/MMR SST-841 CodeRabbit (PR #969): PostgreSQL adds the rentalperiod columns with IF NOT EXISTS, so two first logins at once cannot fail.
 //                 MySQL adds them under a per-database GET_LOCK and reads the columns again while holding it.
 // 20261105 CL/LH betalinger gets openpost_id (includes/opdat_func/paymentOpenpostColumn.php), the open post a payment on a payment list pays, so Fra liste and Afregn kommission no longer link an Afr open post to its payment through the report number in ordre_id.
+// 20261109 CL/MMR SD-815 (draft) Tenant table einvoice_sendlog: one row per e-document sent through Semantic, with the XML that was sent and Semantic's document id.
+// 20261109 CL/MMR SD-815 (draft) einvoice_sendlog is created under an advisory lock: two logins at the same moment made one fail on PostgreSQL.
 // 20261110 CDX/ASR Keep CRM DDL and one-time follow-up conversion in the updater instead of ordinary page requests.
 // 20261110 CDX/NTR Release 5.1.1: move pending migrations into opdat_5.1.php and retain the bounded backfill continuation.
 // 20261111 CL/ASR SD-731: the operator panel's master-database tables (includes/structure/operatorPanelSchema.php), last in the file.
 // 20261112 ASR help.sansat.name (the help panel's name for Indstillinger > Brugere) follows the hub row: Brugere og ansatte; the cached old wording is removed.
+// 20261112 CL/MMR SD-815 Tenant table einvoice_incoming (each incoming e-document handled once) and the receiver_* columns on einvoice_sendlog (the receiver's answer to a sent invoice).
+// 20261112 CL/MMR SD-815 On MySQL einvoice_sendlog and einvoice_incoming are utf8mb4: in a latin1 database a Semantic text outside latin1 (e.g. 'Ł') made the write fail in strict mode.
 // 20261113 CL/ASR The CRM page help's CR2 step 2, Q3 step 3 and Sager text are reworded (til only with employees, the empty board); the cached old wording is removed.
 // 20261113 CL/ASR The VAT report range seeded as 6780..7740 (grupper MR, a digit swap of 7680) becomes 7680..7830 once, per fiscal year, on the standard chart of accounts (includes/opdat_func/fixVatReportRange.php).
 //                 Hand-made ranges, other charts and years with a VAT code booking to 6780..7679 are left alone.
@@ -66,6 +70,7 @@
 // 20261113 CDX/NTR Name the built-in role flag is_built_in and rename existing system columns before role seeding.
 // 20261118 CL/MMR SST-841 (master merge): the rentalperiod payment-column block is the last entry again, after the roles/settings migrations master's 5.1.1 work placed after the backfill continuation.
 // 20261118 CL/MMR SST-841 Codex round 22: the MySQL lock result of the rentalperiod block is read through ifset().
+// 20261118 CL/MMR SD-815 pool_files gets the columns and the unique filename index the pool writers need, where a regnskab created at 5.1 or later lacks them (includes/opdat_func/ensurePoolFilesSchema.php).
 // 20261114 CL/ASR The help texts that named Varegrupper's Lagertilgang and Lagertræk (vg5 step 2, vg10 step 3, Lagerstatus Q1 step 2) are reworded now that the columns are gone; the cached old wording is removed.
 // 20261114 CL/ASR The texts that named Nulstil regnskab in the ledger's own settings (6631, the Abonnement & konto help, the backup help) are reworded now that the reset is in the admin panel; the cached old wording is removed.
 // 20261114 CL/ASR The help texts that told the old two-factor rule (SMS when there is a phone number) are reworded, as the user now chooses SMS or e-mail; the cached old wording is removed.
@@ -84,6 +89,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261211 CL/MMR SD-815 (master merge): the einvoice_sendlog, einvoice_incoming and pool_files blocks run just before the administrator fallback, which stays last in the file.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1062,6 +1068,103 @@ if (isset($db) && is_string($db) && $db !== '') {
 		}
 	}
 }
+
+// 20261109 CL/MMR SD-815 (draft) einvoice_sendlog: one row per e-document sent through Semantic
+// (includes/einvoice/semanticSendLog.php). It keeps the XML that was sent, packed, with its SHA-256 - Saldi's own
+// archive of what it sent (bogføringsloven, 5 years) - and Semantic's document id, which the status webhook and the
+// poll match on (never the invoice number: the invoice and credit note series share numbers). db_name is the database
+// the row was written in. Tenant database only. The table check is one query per login. When the table is missing, the
+// CREATE runs under an advisory lock and the check is repeated inside it: on PostgreSQL, CREATE TABLE IF NOT EXISTS is
+// not safe for two logins at the same moment (the second fails on pg_type/pg_class), as the signup block above notes.
+// MySQL has no CREATE INDEX IF NOT EXISTS, so its indexes are part of the CREATE TABLE. On MySQL the table is utf8mb4 whatever
+// the database's default: Semantic's texts are UTF-8 and a latin1 column refuses other characters in strict mode.
+$sendlogMysql = in_array($db_type, ['mysql', 'mysqli'], true);
+$sendlogExists = "SELECT table_name FROM information_schema.tables WHERE table_name = 'einvoice_sendlog'";
+$sendlogExists .= $sendlogMysql ? " AND table_schema = DATABASE()" : " AND table_schema = current_schema()";
+if (!db_fetch_array(db_select($sendlogExists, __FILE__ . " linje " . __LINE__))) {
+	// A PostgreSQL advisory lock belongs to the database; MySQL's lock names are server-wide, so the name holds the database.
+	$sendlogLockName = "CONCAT('saldi:einvoice_sendlog:', MD5(DATABASE()))";
+	$sendlogLock = $sendlogMysql ? "GET_LOCK($sendlogLockName, 30)" : "pg_advisory_lock(hashtext('saldi:einvoice_sendlog'))";
+	$sendlogUnlock = $sendlogMysql ? "RELEASE_LOCK($sendlogLockName)" : "pg_advisory_unlock(hashtext('saldi:einvoice_sendlog'))";
+	$sendlogLocked = db_fetch_array(db_select("SELECT $sendlogLock AS acquired", __FILE__ . " linje " . __LINE__));
+	// MySQL returns 0 when the lock was not granted in time; the next login tries again.
+	if (!$sendlogMysql || (int) ($sendlogLocked['acquired'] ?? 0) === 1) {
+		try {
+			// Another login may have created it while this one waited for the lock.
+			if (!db_fetch_array(db_select($sendlogExists, __FILE__ . " linje " . __LINE__))) {
+				$sendlogColumns = "ordre_id INTEGER, art VARCHAR(2), fakturanr VARCHAR(20), provider VARCHAR(20), network SMALLINT, ";
+				$sendlogColumns.= "sender_endpoint_id VARCHAR(64), semantic_doc_id VARCHAR(40), ubl_doc_id VARCHAR(64), status VARCHAR(30), ";
+				$sendlogColumns.= "status_text TEXT, xml " . ($sendlogMysql ? "LONGTEXT" : "TEXT") . ", xml_sha256 CHAR(64), db_name VARCHAR(64), ";
+				$sendlogColumns.= "created TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP, updated TIMESTAMP NULL, created_by VARCHAR(80), PRIMARY KEY (id)";
+				if ($sendlogMysql) {
+					$qtxt = "CREATE TABLE IF NOT EXISTS einvoice_sendlog (id INT AUTO_INCREMENT NOT NULL, $sendlogColumns, ";
+					$qtxt.= "INDEX einvoice_sendlog_order_idx (ordre_id, art), INDEX einvoice_sendlog_semantic_idx (semantic_doc_id)) DEFAULT CHARSET=utf8mb4";
+					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+				} else {
+					db_modify("CREATE TABLE IF NOT EXISTS einvoice_sendlog (id SERIAL NOT NULL, $sendlogColumns)", __FILE__ . " linje " . __LINE__);
+					db_modify("CREATE INDEX IF NOT EXISTS einvoice_sendlog_order_idx ON einvoice_sendlog (ordre_id, art)", __FILE__ . " linje " . __LINE__);
+					db_modify("CREATE INDEX IF NOT EXISTS einvoice_sendlog_semantic_idx ON einvoice_sendlog (semantic_doc_id)", __FILE__ . " linje " . __LINE__);
+				}
+			}
+		} finally {
+			db_select("SELECT $sendlogUnlock", __FILE__ . " linje " . __LINE__);
+		}
+	}
+}
+
+// 20261112 CL/MMR SD-815 Incoming e-documents through Semantic (includes/einvoice/semanticIncoming.php). einvoice_incoming
+// holds one row per incoming document Semantic delivered (unique semantic_incoming_id), so the webhook and the poll never
+// put the same invoice in the Bilagspulje twice. einvoice_sendlog gets the receiver's answer to a sent invoice (Peppol
+// ApplicationResponse): receiver_status (UNCL4343), receiver_status_text, receiver_status_date, receiver_response_id.
+// Runs after the einvoice_sendlog block above, which creates the table these columns go on. Same advisory-lock pattern,
+// and MySQL gets its unique key inside the CREATE TABLE.
+$incomingMysql = in_array($db_type, ['mysql', 'mysqli'], true);
+$incomingSchema = $incomingMysql ? " AND table_schema = DATABASE()" : " AND table_schema = current_schema()";
+$incomingTable = "SELECT table_name FROM information_schema.tables WHERE table_name = 'einvoice_incoming'$incomingSchema";
+$incomingReceiver = "SELECT column_name FROM information_schema.columns WHERE table_name = 'einvoice_sendlog' AND column_name = 'receiver_response_id'$incomingSchema";
+$incomingSendlog = "SELECT table_name FROM information_schema.tables WHERE table_name = 'einvoice_sendlog'$incomingSchema";
+if (db_fetch_array(db_select($incomingSendlog, __FILE__ . " linje " . __LINE__))
+	&& (!db_fetch_array(db_select($incomingTable, __FILE__ . " linje " . __LINE__)) || !db_fetch_array(db_select($incomingReceiver, __FILE__ . " linje " . __LINE__)))) {
+	$incomingLockName = "CONCAT('saldi:einvoice_incoming:', MD5(DATABASE()))";
+	$incomingLock = $incomingMysql ? "GET_LOCK($incomingLockName, 30)" : "pg_advisory_lock(hashtext('saldi:einvoice_incoming'))";
+	$incomingUnlock = $incomingMysql ? "RELEASE_LOCK($incomingLockName)" : "pg_advisory_unlock(hashtext('saldi:einvoice_incoming'))";
+	$incomingLocked = db_fetch_array(db_select("SELECT $incomingLock AS acquired", __FILE__ . " linje " . __LINE__));
+	if (!$incomingMysql || (int) ($incomingLocked['acquired'] ?? 0) === 1) {
+		try {
+			if (!db_fetch_array(db_select($incomingReceiver, __FILE__ . " linje " . __LINE__))) {
+				$qtxt = "ALTER TABLE einvoice_sendlog ADD COLUMN receiver_status VARCHAR(10) NULL, ADD COLUMN receiver_status_text TEXT NULL, ";
+				$qtxt.= "ADD COLUMN receiver_status_date TIMESTAMP NULL, ADD COLUMN receiver_response_id VARCHAR(40) NULL";
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			}
+			if (!db_fetch_array(db_select($incomingTable, __FILE__ . " linje " . __LINE__))) {
+				$incomingColumns = "semantic_incoming_id VARCHAR(40) NOT NULL, ubl_doc_id VARCHAR(64), document_type VARCHAR(30), document_number VARCHAR(100), ";
+				$incomingColumns.= "sender_endpoint VARCHAR(100), sender_name VARCHAR(255), status VARCHAR(30), status_text TEXT, pool_filename VARCHAR(255), ";
+				$incomingColumns.= "sendlog_id INTEGER, claim_token VARCHAR(64), claimed_at TIMESTAMP NULL, attempts INTEGER NOT NULL DEFAULT 0, received TIMESTAMP NULL, ";
+				$incomingColumns.= "xml " . ($incomingMysql ? "LONGTEXT" : "TEXT") . ", db_name VARCHAR(64), created TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP, ";
+				$incomingColumns.= "updated TIMESTAMP NULL, PRIMARY KEY (id)";
+				if ($incomingMysql) {
+					$qtxt = "CREATE TABLE IF NOT EXISTS einvoice_incoming (id INT AUTO_INCREMENT NOT NULL, $incomingColumns, ";
+					$qtxt.= "UNIQUE KEY einvoice_incoming_semantic_id_key (semantic_incoming_id)) DEFAULT CHARSET=utf8mb4";
+				} else {
+					$qtxt = "CREATE TABLE IF NOT EXISTS einvoice_incoming (id SERIAL NOT NULL, $incomingColumns, ";
+					$qtxt.= "CONSTRAINT einvoice_incoming_semantic_id_key UNIQUE (semantic_incoming_id))";
+				}
+				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			}
+		} finally {
+			db_select("SELECT $incomingUnlock", __FILE__ . " linje " . __LINE__);
+		}
+	}
+}
+
+// 20261118 CL/MMR SD-815 A regnskab created at 5.1 or later never ran opdat_5.0.php, so its pool_files has no norm_amount,
+// no unique filename (and no manually_edited, source_sha256 or vendor_* columns), and every write into the Bilagspulje
+// failed: poolUploadRegisterFile() inserts norm_amount with ON CONFLICT (filename). Semantic's incoming invoices go into
+// the pool the same way. ensurePoolFilesSchema() adds what is missing under a lock, collapses duplicate filenames to the
+// newest row first (as opdat_5.0.php) and fills norm_amount from the amount text; when nothing is missing it is one
+// column query and two index lookups.
+require_once __DIR__ . '/opdat_func/ensurePoolFilesSchema.php';
+ensurePoolFilesSchema($db_type);
 
 // 20261210 CL/MMR A company the migration left without an Administrator (nobody held every old right) gets one once: the active
 // users whose role may manage users and roles (perm_ensure_an_administrator(), which also writes the permissions/admin_fallback

@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.11.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 // 20261110 CDX/ASR Use clear people and activity-log names in settings navigation.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR Abonnement & konto's hint no longer promises Nulstil: a ledger is reset only from the admin panel.
+// 20261118 CL/MMR SD-815 The Integrationer row also maps einvoice_valg (E-faktura, diverse.php), so that page gets the Integrationer menu; the entry itself is offered only when the server offers the e-invoice provider choice (rule einvoiceProviderChoice in settingsRegistry.php).
 if (!function_exists('getSettingsHub')):
 
 /**
@@ -102,7 +103,7 @@ function getSettingsHub(): array
 			)),
 			'integrationer' => array('label' => '7710|Integrationer & fragt', 'icon' => 'bx-plug', 'description' => '7721|Webshop, API, fragt, betaling og afhentning',
 				'status' => array('integrations.connections'), 'rows' => array(
-				array('label' => '5537|Integrationer', 'maps' => array('integrations.connections', 'api_valg', 'barcodescan', 'stripe_valg'),
+				array('label' => '5537|Integrationer', 'maps' => array('integrations.connections', 'api_valg', 'barcodescan', 'stripe_valg', 'einvoice_valg'),
 					'hint' => $h('Webshop, API, fragt (GLS, DFM), e-faktura, MobilePay m.fl. og app', 'Webshop, API, shipping (GLS, DFM), e-invoicing, MobilePay and more, and the app', 'Nettbutikk, API, frakt (GLS, DFM), e-faktura, MobilePay m.fl. og app')),
 				array('label' => '6379|Afhentningsadresser', 'maps' => array('integrations.pickup'),
 					'hint' => $h('Hvor fragtfirmaet henter dine pakker', 'Where the carrier collects your parcels', 'Hvor fraktselskapet henter pakkene dine')),
