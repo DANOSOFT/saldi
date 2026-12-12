@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.11
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -84,6 +84,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261211 CL/MMR SST-1088 Review (PR #1275): kostpriser gets kostpriser_vare_id_transdate_idx once (includes/opdat_func/costPriceHistoryIndex.php); a company created at 5.1.0 or later never ran opdat_5.0.php, which made it.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1075,5 +1076,11 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
 	}
 }
+
+// 20261211 CL/MMR SST-1088 Review (PR #1275): the cost price history is read by item and date (lager/productsIncludes/updateProductPrice.php,
+// lager/rapport.php). includes/opdat_5.0.php made kostpriser_vare_id_transdate_idx, but a company created at 5.1.0 or later never ran it,
+// and includes/opretfunc.php creates it for new companies from now on. One lookup per login once the index is there.
+require_once __DIR__ . '/opdat_func/costPriceHistoryIndex.php';
+addCostPriceHistoryIndex($db_type);
 
 ?>
