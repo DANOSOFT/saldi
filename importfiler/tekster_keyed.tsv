@@ -10095,6 +10095,9 @@ roles.error.stale	Rollen er ændret, siden du åbnede den. Gennemgå den aktuell
 roles.group.crm	CRM	CRM	CRM
 roles.people.title	Brugere & ansatte	Users & employees	Brukere og ansatte
 roles.permission.crm_access	Kunder, sager, aktiviteter og kalender	Customers, cases, activities and calendar	Kunder, saker, aktiviteter og kalender
+salary.access_denied	Du må ikke ændre denne lønseddel	You may not change this wage slip	Du kan ikke endre denne lønnsslippen
+salary.invalid_request	Ugyldig lønseddel eller handling	Invalid wage slip or action	Ugyldig lønnsslipp eller handling
+salary.rejection_failed	Lønsedlen kunne ikke afvises	The wage slip could not be rejected	Lønnsslippen kunne ikke avvises
 settings.employees_location	Ansattes rækkefølge og kontaktoplysninger ligger under Brugere & roller » Brugere & ansatte.	The employees' order and contact details are under Users & roles » Users & employees.	Ansattes rekkefølge og kontaktopplysninger ligger under Brukere & roller » Brukere og ansatte.
 settings.menu.hide	Skjul indstillingsmenu	Hide settings menu	Skjul innstillingsmeny
 settings.menu.show	Vis indstillingsmenu	Show settings menu	Vis innstillingsmeny

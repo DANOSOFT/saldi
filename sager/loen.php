@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loen.php --- ver 5.1.1 --- 2026-11-24 ---
+// --- sager/loen.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -124,9 +124,14 @@
 // 20261113 LOE SST-969 The approver check runs after the route is chosen and before output, so the dispatch test can lift the selection.
 // 20261124 CDX/NTR Name the payroll-rates permission with the documented Sager enum.
 // 20261124 CDX/NTR Use documented integer permission constants directly.
+// 20261210 CDX/NTR Buffer the wage-slip editor until it can set the HTTP response status.
 
 @session_start();
 $s_id = session_id();
+$bufferWageSlip = ($_GET['funktion'] ?? null) === 'ret_loen';
+if ($bufferWageSlip) {
+	ob_start();
+}
 
 /*
 ini_set("log_errors", 1);
@@ -315,6 +320,9 @@ print "</div><!-- end of leftmenuholder -->
 
 				<div class='maincontent'>";
 $funktion();
+if ($bufferWageSlip) {
+	ob_end_flush();
+}
 print "</div><!-- end of maincontent -->
 
 		</div><!-- end of wrapper -->

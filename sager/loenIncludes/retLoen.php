@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,10 +46,23 @@
 //                 Overfør locks the listed Dyrtid slips before the date check, and a slip transferred after its form was opened is not saved over (Codex).
 //                 The transfer locks the case, then the akkordafregning, then its Dyrtid slips, in the same order as Afvis and Godkend.
 //                 Two transfers on one case wait for each other instead of deadlocking.
+// 20261110 CDX/NTR SST-980 Validate request IDs and enforce stored ownership, approval rights and state before all wage-slip writes.
+//                  Bind piecework changes to their slip and keep unauthorized or finalized rendering read-only.
+//                  Normalize other save inputs and use ifset() for submitted fields.
 // 20261111 CL/LH A wage slip whose type is not in the tenant's type list (stillads_14's list, or Regulering) keeps that type.
 //                Before, the select showed the first type and Gem overwrote loen.art with it.
 // 20261113 CL/LH The wage slip type options escape their value, so a stored loen.art cannot add markup to the page.
 //                The kept type's label is escaped in the page charset, so a LATIN9 type is not shown blank.
+// 20261210 CDX/NTR Preserve selected hourly rates and render wage-slip refusals in the page encoding.
+//                  Submit zero when clearing the task selection.
+// 20261210 CDX/NTR Persist the recalculated total in the same transaction as the authorized transfer.
+// 20261210 CDX/NTR Verify the destination case lock and commit recalculated transfers before rendering.
+//                  Use the numeric date when PHP intl is unavailable.
+// 20261211 CDX/NTR Show orphaned slips read-only and treat a blank case as no case.
+//                  Set refusal status codes while response headers are writable.
+// 20261211 CDX/NTR Preserve explicit case zero, require a fresh rejection reason, and redirect after committing a settlement.
+
+require_once(__DIR__ . '/loenAccess.php');
 
 function ret_loen() {
 	global $brugernavn;
@@ -81,19 +94,85 @@ function ret_loen() {
 
 	$a_pct = $fratraek = $hourTypes = array();
 
-	if ($luk=if_isset($_POST['luk'])) {
+	if ($luk=ifset($_POST, 'luk')) {
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=loen.php?funktion=loenliste\">";
 		exit;
 	}
-	$id=if_isset($_GET['id']);
-	$gem=NULL;
+	try {
+		$request = loenRequest($_GET, $_POST);
+	} catch (InvalidArgumentException $error) {
+		if (!headers_sent()) {
+			http_response_code(400);
+		}
+		print htmlspecialchars(findtekst_utf8('salary.invalid_request|Ugyldig lønseddel eller handling', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+		return;
+	}
+	$id = $request['id'];
+	$approver = (bool)substr((string)$sag_rettigheder, 6, 1);
+	$gem = NULL;
+	$transferSaved = false;
+	$redirectAfterTransfer = false;
 	$datoMangler = loenDatoMangler($_POST); # 20261104 SST-943
-	if ($datoMangler) $id = (int)ifset($_POST, 'id', 0);
 	transaktion('begin');
-	if (!$datoMangler && ($gem=if_isset($_POST['gem'])|| $afslut=if_isset($_POST['afslut']) || $afvis=if_isset($_POST['afvis']))) {
+	$targetCaseNumber = in_array($request['action'], array('gem', 'afslut'), true) ? ($_POST['sag_nr'] ?? null) : null;
+	$storedSlip = loenLockSlip($id, $targetCaseNumber, $lockedCases);
+	$owner = $storedSlip && db_escape_string((string)$storedSlip['oprettet_af']) === $brugernavn;
+	$canWriteSlip = $storedSlip && loenSlipCaseLocked($storedSlip, $lockedCases)
+		&& loenMayChange($storedSlip, $owner, $approver, $request['action']);
+	$allowed = $id
+		? ($storedSlip && ($request['action'] === 'view' || $canWriteSlip))
+		: in_array($request['action'], array('view', 'gem', 'afslut'), true);
+	if (!$allowed) {
+		transaktion('rollback');
+		if (!headers_sent()) {
+			http_response_code(403);
+		}
+		print htmlspecialchars(findtekst_utf8('salary.access_denied|Du må ikke ændre denne lønseddel', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+		return;
+	}
+	// Ownership and lifecycle fields belong to the stored slip, even when the form submits hidden copies.
+	foreach (array('oprettet', 'oprettet_af', 'afsluttet', 'afsluttet_af', 'godkendt', 'godkendt_af', 'afvist', 'afvist_af') as $field) {
+		$_POST[$field] = $storedSlip ? (string)($storedSlip[$field] ?? '') : '';
+	}
+	if ($storedSlip && in_array($request['action'], array('afvis', 'godkend'), true)) {
+		// A reviewer acts on the stored slip and its actual related slips, not a forged case/task or content.
+		$_POST['sag_id'] = (int)$storedSlip['sag_id'];
+		$_POST['opg_id'] = (int)$storedSlip['opg_id'];
+	}
+
+	if ($request['action'] === 'afvis') {
+		$afvis = true;
+		$rejectionReason = $_POST['afvist_pga'] ?? '';
+		if (!is_string($rejectionReason)) {
+			transaktion('rollback');
+			if (!headers_sent()) {
+				http_response_code(400);
+			}
+			return;
+		}
+		if (trim($rejectionReason) !== '') {
+			try {
+				$rejected = db_with_exceptions(fn() => loenRejectSlip($storedSlip, $rejectionReason, $brugernavn));
+			} catch (RuntimeException $error) {
+				$rejected = false;
+			}
+			if (!$rejected) {
+				transaktion('rollback');
+				if (!headers_sent()) {
+					http_response_code(500);
+				}
+				print '<p>' . htmlspecialchars(findtekst_utf8('salary.rejection_failed|Lønsedlen kunne ikke afvises', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>';
+				return;
+			}
+			transaktion('commit');
+			print '<meta http-equiv="refresh" content="0;URL=loen.php?funktion=loenliste">';
+			return;
+		}
+	}
+	if (!$datoMangler && ($gem=ifset($_POST, 'gem')|| $afslut=ifset($_POST, 'afslut'))) {
 		# 20160830 ->
-		$afs  = if_isset($_POST['afs']);
-		$gemt = if_isset($_POST['gemt']);
+		$afs  = ifset($_POST, 'afs');
+		$gemt = ifset($_POST, 'gemt');
 #cho "Gemt $gemt";
 		if ($afslut)
 		{
@@ -107,108 +186,108 @@ function ret_loen() {
 		elseif ($gem) $gemt++;
 
 		# <- 20160830
-		$id             = if_isset($_POST['id'],0);
-		$listevalg      = (int)if_isset($_POST['listevalg'],0);
-		$listevalg_ny   = if_isset($_POST['listevalg_ny'],0);
-		$op             = if_isset($_POST['op']);
-		$ned            = if_isset($_POST['ned']);
-		$op_25          = if_isset($_POST['op_25']);
-		$ned_25         = if_isset($_POST['ned_25']);
-		$op_30          = if_isset($_POST['op_30']);
-		$ned_30         = if_isset($_POST['ned_30']);
-		$op_40          = if_isset($_POST['op_40']);
-		$ned_40         = if_isset($_POST['ned_40']);
-		$op_60          = if_isset($_POST['op_60']);
-		$ned_60         = if_isset($_POST['ned_60']);
-		$op_70          = if_isset($_POST['op_70']);
-		$ned_70         = if_isset($_POST['ned_70']);
-		$op_100         = if_isset($_POST['op_100']);
-		$ned_100        = if_isset($_POST['ned_100']);
-		$op_160         = if_isset($_POST['op_160']);
-		$ned_160        = if_isset($_POST['ned_160']);
-		$op_30m         = if_isset($_POST['op_30m']);
-		$ned_30m        = if_isset($_POST['ned_30m']);
-		$pris_op        = if_isset($_POST['pris_op'],array());
-		$pris_ned       = if_isset($_POST['pris_ned'],array());
-		$vare_id        = if_isset($_POST['vare_id'],array());
-		$vare_nr        = if_isset($_POST['varenr'],array()); // indsat 20142803
-		$vare_tekst     = if_isset($_POST['vare_tekst']);
-		$tr_id          = if_isset($_POST['tr_id']);
-		$tr_antal       = if_isset($_POST['tr_antal']);
-		$tr_pris        = if_isset($_POST['tr_pris']);
-		$telt_id        = if_isset($_POST['telt_id']);
-		$telt_antal     = if_isset($_POST['telt_antal']);
-		$telt_pris      = if_isset($_POST['telt_pris'],0);
-		$enhed_id       = if_isset($_POST['enhed_id']);
-		$loen_nr        = if_isset($_POST['loen_nr']);
-		$loen_art       = if_isset($_POST['loen_art']);
-		$loen_tekst     = db_escape_string(if_isset($_POST['loen_tekst']));
-		$loen_ansatte   = if_isset($_POST['ansatte']);
-		$loen_date      = if_isset($_POST['loen_date']);
-		$loen_fordeling = if_isset($_POST['loen_fordeling'],array());
-		$loen_timer     = if_isset($_POST['loen_timer'],array());
-		$loen_50pct     = if_isset($_POST['loen_50pct'],array());
-		$loen_100pct    = if_isset($_POST['loen_100pct'],array());
-		$loen_loen      = if_isset($_POST['loen_loen'],array());
-		$skur1          = if_isset($_POST['skur1'],array());
-		$skur2          = if_isset($_POST['skur2'],array());
-		$skur_sats1     = if_isset($_POST['skur_sats1'],0);
-		$skur_sats2     = if_isset($_POST['skur_sats2'],0);
-		$loen_km        = if_isset($_POST['loen_km'],array());
-		$km_sats        = if_isset($_POST['km_sats']);
-		$km_fra         = if_isset($_POST['km_fra']);
-		$loen_mentor    = if_isset($_POST['loen_mentor'],array());
-		$mentorRate     = if_isset($_POST['mentorRate'],0);
-		$hvem           = db_escape_string(if_isset($_POST['hvem']));
-		$sag_nr         =(int)if_isset($_POST['sag_nr']);
-		$sag_id         =(int)if_isset($_POST['sag_id']);
-		$sag_ref        = if_isset($_POST['sag_ref']);
-		$opg_nr         = if_isset($_POST['opg_nr'],0);
-		$gl_opg_id      = if_isset($_POST['gl_opg_id'],0);
-		$opg_id         = if_isset($_POST['opg_id'],0);
-		$loendato       = if_isset($_POST['loendato']);
+		$listevalg      = (int)ifset($_POST, 'listevalg', 0);
+		$listevalg_ny   = ifset($_POST, 'listevalg_ny', 0);
+		$op             = ifset($_POST, 'op');
+		$ned            = ifset($_POST, 'ned');
+		$op_25          = ifset($_POST, 'op_25');
+		$ned_25         = ifset($_POST, 'ned_25');
+		$op_30          = ifset($_POST, 'op_30');
+		$ned_30         = ifset($_POST, 'ned_30');
+		$op_40          = ifset($_POST, 'op_40');
+		$ned_40         = ifset($_POST, 'ned_40');
+		$op_60          = ifset($_POST, 'op_60');
+		$ned_60         = ifset($_POST, 'ned_60');
+		$op_70          = ifset($_POST, 'op_70');
+		$ned_70         = ifset($_POST, 'ned_70');
+		$op_100         = ifset($_POST, 'op_100');
+		$ned_100        = ifset($_POST, 'ned_100');
+		$op_160         = ifset($_POST, 'op_160');
+		$ned_160        = ifset($_POST, 'ned_160');
+		$op_30m         = ifset($_POST, 'op_30m');
+		$ned_30m        = ifset($_POST, 'ned_30m');
+		$pris_op        = ifset($_POST, 'pris_op', array());
+		$pris_ned       = ifset($_POST, 'pris_ned', array());
+		$vare_id        = ifset($_POST, 'vare_id', array());
+		$vare_nr        = ifset($_POST, 'varenr', array()); // indsat 20142803
+		$vare_tekst     = ifset($_POST, 'vare_tekst');
+		$tr_id          = ifset($_POST, 'tr_id');
+		$tr_antal       = ifset($_POST, 'tr_antal');
+		$tr_pris        = (float)str_replace(',', '.', (string)ifset($_POST, 'tr_pris', 0));
+		$telt_id        = ifset($_POST, 'telt_id');
+		$telt_antal     = ifset($_POST, 'telt_antal');
+		$telt_pris      = (float)str_replace(',', '.', (string)ifset($_POST, 'telt_pris', 0));
+		$enhed_id       = ifset($_POST, 'enhed_id');
+		$loen_nr        = ifset($_POST, 'loen_nr');
+		$loen_art       = db_escape_string((string)ifset($_POST, 'loen_art', ''));
+		$loen_tekst     = db_escape_string(ifset($_POST, 'loen_tekst'));
+		$loen_ansatte   = ifset($_POST, 'ansatte');
+		$loen_date      = ifset($_POST, 'loen_date');
+		$loen_fordeling = ifset($_POST, 'loen_fordeling', array());
+		$loen_timer     = ifset($_POST, 'loen_timer', array());
+		$loen_50pct     = ifset($_POST, 'loen_50pct', array());
+		$loen_100pct    = ifset($_POST, 'loen_100pct', array());
+		$loen_loen      = ifset($_POST, 'loen_loen', array());
+		$skur1          = ifset($_POST, 'skur1', array());
+		$skur2          = ifset($_POST, 'skur2', array());
+		$skur_sats1     = (float)str_replace(',', '.', (string)ifset($_POST, 'skur_sats1', 0));
+		$skur_sats2     = (float)str_replace(',', '.', (string)ifset($_POST, 'skur_sats2', 0));
+		$loen_km        = ifset($_POST, 'loen_km', array());
+		$km_sats        = (float)str_replace(',', '.', (string)ifset($_POST, 'km_sats', 0));
+		$km_fra         = (float)str_replace(',', '.', (string)ifset($_POST, 'km_fra', 0));
+		$loen_mentor    = ifset($_POST, 'loen_mentor', array());
+		$mentorRate     = (float)str_replace(',', '.', (string)ifset($_POST, 'mentorRate', 0));
+		$hvem           = db_escape_string(ifset($_POST, 'hvem'));
+		$sag_nr         = $targetCaseNumber ?? 0;
+		$sag_id         =(int)ifset($_POST, 'sag_id');
+		$sag_ref        = db_escape_string((string)ifset($_POST, 'sag_ref', ''));
+		$opg_nr         = ifset($_POST, 'opg_nr', 0);
+		$gl_opg_id      = ifset($_POST, 'gl_opg_id', 0);
+		$opg_id         = ifset($_POST, 'opg_id', 0);
+		$loendato       = ifset($_POST, 'loendato');
 		$loendate       = usdate($loendato);
-		$oprettet       = if_isset($_POST['oprettet']);
-		$oprettet_af    = if_isset($_POST['oprettet_af']);
-		$afsluttet      = if_isset($_POST['afsluttet']);
-		$godkendt       = if_isset($_POST['godkendt']);
-		$godkendt_af    = if_isset($_POST['godkendt_af']);
-		$afvist         = if_isset($_POST['afvist']);
-		$afvist_af      = if_isset($_POST['afvist_af']);
-		$afvist_pga     = if_isset($_POST['afvist_pga']);
-#		$tilbagefoer    = if_isset($_POST['tilbagefoer']);
-		$loen_id        = if_isset($_POST['loen_id']);
-		$ansat_id       = if_isset($_POST['ansat_id']);
-		$medarb_nr      = if_isset($_POST['medarb_nr']);
-		$medarb_navn    = if_isset($_POST['medarb_navn']);
-		$sum            = if_isset($_POST['sum'],0);
-#		$hiddenSum      = if_isset($_POST['hiddenSum'],0);
-		$dksum          = if_isset($_POST['dksum']);
-		$a_id           = if_isset($_POST['a_id']);
-		$a_stk          = if_isset($_POST['a_stk'],array());
-		$a_txt          = if_isset($_POST['a_txt']);
-		$a_pris         = if_isset($_POST['a_pris']);
-		$a_pct          = if_isset($_POST['a_pct'],array());
-		$feriefra       = if_isset($_POST['feriefra']); // indsat 20140627
-		$ferietil       = if_isset($_POST['ferietil']); // indsat 20140627
-		$hourType       = if_isset($_POST['hourType']);
+		$oprettet       = ifset($_POST, 'oprettet');
+		$oprettet_af    = db_escape_string((string)ifset($_POST, 'oprettet_af', ''));
+		$afsluttet      = ifset($_POST, 'afsluttet');
+		$godkendt       = ifset($_POST, 'godkendt');
+		$godkendt_af    = db_escape_string((string)ifset($_POST, 'godkendt_af', ''));
+		$afvist         = ifset($_POST, 'afvist');
+		$afvist_af      = db_escape_string((string)ifset($_POST, 'afvist_af', ''));
+		$afvist_pga     = db_escape_string((string)ifset($_POST, 'afvist_pga', ''));
+#		$tilbagefoer    = ifset($_POST, 'tilbagefoer');
+		$loen_id        = ifset($_POST, 'loen_id');
+		$ansat_id       = ifset($_POST, 'ansat_id');
+		$medarb_nr      = ifset($_POST, 'medarb_nr');
+		$medarb_navn    = ifset($_POST, 'medarb_navn');
+		$sum            = (float)str_replace(',', '.', (string)ifset($_POST, 'sum', 0));
+#		$hiddenSum      = ifset($_POST, 'hiddenSum', 0);
+		$dksum          = ifset($_POST, 'dksum');
+		$a_id           = ifset($_POST, 'a_id');
+		$a_stk          = ifset($_POST, 'a_stk', array());
+		$a_txt          = ifset($_POST, 'a_txt');
+		$a_pris         = ifset($_POST, 'a_pris');
+		$a_pct          = ifset($_POST, 'a_pct', array());
+		$feriefra       = db_escape_string((string)ifset($_POST, 'feriefra', '')); // indsat 20140627
+		$ferietil       = db_escape_string((string)ifset($_POST, 'ferietil', '')); // indsat 20140627
+		$hourType       = ifset($_POST, 'hourType', array());
 		if ($opg_id && !$opg_nr) {
 			$r=db_fetch_array(db_select("select nr from opgaver where id = '$opg_id'",__FILE__ . " linje " . __LINE__));
 			$opg_nr=(int)$r['nr'];
 		}
 
-		if (($loen_art=='akk_afr' || $loen_art=='akkord') && $sag_nr) {
+		if (($loen_art=='akk_afr' || $loen_art=='akkord') && $targetCaseNumber !== null) {
 				$qtxt =  "select id,nummer from loen where (art='akk_afr' or art='akkord') ";
 				$qtxt.=  "and sag_nr = '$sag_nr' and opg_nr = '$opg_nr' and afsluttet = '' and afvist = '' and id != '$id'";
 				if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__)) && $r['id']) {
 								$fejltxt = findtekst('3038|Der eksisterer allerede en uafsluttet akkordseddel', $sprog_id)." (".lcfirst(findtekst('2248|Nr.', $sprog_id))." $r[nummer]) ";
 								$fejltxt.= findtekst('3039|for den', $sprog_id)." ".$loendate." ".findtekst('3040|på sag nr.', $sprog_id)." $sag_nr, ".findtekst('3041|opgave nr.', $sprog_id)." $opg_nr!";
-								$sag_nr='0';
+								$sag_nr = 0;
+								$targetCaseNumber = null;
 #				$sag_id=0;
 								$opg_nr=0;
 				}
 		}
-		if ($loen_art=='akktimer' && $sag_nr) {
+		if ($loen_art=='akktimer' && $targetCaseNumber !== null) {
 #cho "select id from loen where (art='akktimer' or art='akkord') and loendate='".usdate($loendato)."' and sag_nr = '$sag_nr' and opg_nr = '$opg_nr' and afsluttet = '' and (master_id='$id' or master_id='0' or master_id=NULL) and id != '$id'<br>";
 			$r=db_fetch_array(db_select("select id,nummer from loen where (art='akktimer' or art='akkord') and loendate='".usdate($loendato)."' and sag_nr = '$sag_nr' and opg_nr = '$opg_nr' and afsluttet = '' and afvist = '' and (master_id='$id' or master_id='0' or master_id=NULL) and id != '$id'",__FILE__ . " linje " . __LINE__));
 			if ($r['id']) {
@@ -258,7 +337,8 @@ function ret_loen() {
 			$loen_km[$x]        = usdecimal(if_isset($loen_km[$x],0));
 			$loen_mentor[$x]    = usdecimal(if_isset($loen_mentor[$x],0));
 			$loen_date[$x]      = if_isset($loen_date[$x],date('d-m-Y'));
-			$loen_fordeling[$x] = if_isset($loen_fordeling[$x],0);
+			$loen_fordeling[$x] = (float)ifset($loen_fordeling, $x, 0);
+			$loen_loen[$x] = (float)str_replace(',', '.', (string)ifset($loen_loen, $x, 0));
 			if ($loen_fordeling[$x]) $loen_fordeling[$x] = (float)$loen_fordeling[$x];
 			if ($loen_date[$x]) $loen_datoer[$x]   = usdate($loen_date[$x]);
 			if ($loen_timer[$x]) $loen_timer[$x]   = str_replace(",",".",$loen_timer[$x]);
@@ -281,6 +361,11 @@ function ret_loen() {
 					else $loen_fordeling[$x]=tjek_fordeling($ansat_id[$x],$r['startdate'],$loendate);
 				}	else $loen_fordeling[$x]=100;
 				if ($ansat_id[$x]) {
+					$selectedHourType = ifset($hourType, $x, '');
+					// Tabs delimit employee rows in loen.hourType.
+					$selectedHourType = is_string($selectedHourType) && !str_contains($selectedHourType, chr(9))
+						? db_escape_string($selectedHourType)
+						: '';
 					if($ansatte){
 						$ansatte  .= chr(9).$ansat_id[$x];
 						$loen     .= chr(9).$loen_loen[$x];
@@ -293,7 +378,7 @@ function ret_loen() {
 						$mentor   .= chr(9).$loen_mentor[$x];
 						$korsel   .= chr(9).$loen_km[$x];
 						$datoer   .= chr(9).$loen_datoer[$x];
-						$timeArt  .= chr(9).if_isset($hourType[$x],0);
+						$timeArt  .= chr(9).$selectedHourType;
 					} else {
 						$ansatte   = $ansat_id[$x];
 						$loen      = $loen_loen[$x];
@@ -306,7 +391,7 @@ function ret_loen() {
 						$mentor    = $loen_mentor[$x];
 						$korsel    = $loen_km[$x];
 						$datoer    = $loen_datoer[$x];
-						$timeArt   = if_isset($hourType[$x],0);
+						$timeArt   = $selectedHourType;
 					}
 				}
 			}
@@ -323,9 +408,17 @@ function ret_loen() {
 		$skur=$skur_1."|".$skur_2;
 		$korsel.="|$km_sats|$km_fra";
 		$qtxt = "select id,ref from SAGER where sagsnr='$sag_nr'";
-		if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-			$sag_id  = $r['id'];
-			$sag_ref = $r['ref'];
+		if ($targetCaseNumber !== null && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)))) {
+			$sag_id = (int)$r['id'];
+			if (!in_array($sag_id, $lockedCases, true)) {
+				transaktion('rollback');
+				if (!headers_sent()) {
+					http_response_code(409);
+				}
+				print htmlspecialchars(findtekst_utf8('salary.invalid_request|Ugyldig lønseddel eller handling', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+				return;
+			}
+			$sag_ref = db_escape_string((string)$r['ref']);
 		}	else {
 			$sag_id  = 0;
 			$sag_ref = NULL;
@@ -358,7 +451,7 @@ function ret_loen() {
 			$datotext_errortxt = NULL;
 			$datotext_error    = NULL;
 		}
-		if (strstr($loen_art,'akk') && !$sag_nr) { // Er ikke sikker på at det er nødvendigt at have 'aconto,regulering,timer' med???
+		if (strstr($loen_art,'akk') && $targetCaseNumber === null) { // Er ikke sikker på at det er nødvendigt at have 'aconto,regulering,timer' med???
 			$sagsnr_errortxt = "<span style=\"color: red;\">".findtekst('3020|Sagsnr. ikke valgt', $sprog_id)."</span>";
 			$sagsnr_error    = "style=\"border: 1px solid red;-webkit-padding-before: 1px;-webkit-padding-after: 1px;-webkit-padding-start: 1px;-webkit-padding-end: 1px;\"";
 			//print "<BODY onLoad=\"javascript:alert('Sagsnr ikke valgt')\">"; // laves om til css-validering???
@@ -399,21 +492,8 @@ function ret_loen() {
 		if ($id) {
 			if ($loen_art=='aconto' || $loen_art=='regulering') $sum=usdecimal($dksum);
 			if ($loen_art != 'akk_afr') $datoer = ''; # 20240409
-			$qtxt      = "select afvist, afvist_af, afsluttet, afsluttet_af from loen where id='" . (int)$id . "' for update"; # 20261106 SST-961 locked until commit
-			$r         = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			$afvist    = $r['afvist'];
-			$afvist_af = $r['afvist_af'];
-			if ($afvist && $afvist_af) {
-				alert("".findtekst('3037|Denne seddel er afvist af', $sprog_id)." $afvist_af");
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=loen.php?funktion=loenliste\">";
-				exit;
-			}
-			// 20261106 SST-961: the slip was transferred after this form was opened (e.g. with its akkordafregning); the old form is not saved over it.
-			if (trim((string)$r['afsluttet']) && !trim((string)ifset($_POST, 'afsluttet', ''))) {
-				print "<script type='text/javascript'>alert(" . jsString(array(findtekst('8490|Denne seddel er overført af', $sprog_id) . ' ' . $r['afsluttet_af'])) . ");</script>";
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=loen.php?funktion=loenliste\">";
-				exit;
-			}
+			$afvist = $storedSlip['afvist'];
+			$afvist_af = db_escape_string((string)$storedSlip['afvist_af']);
 			if (!$afvis) {
 				$qtxt = "update loen set art='$loen_art',kategori='$listevalg',nummer='$loen_nr',sag_id='$sag_id',opg_id='$opg_id',";
 				$qtxt.= "sag_nr='$sag_nr',opg_nr='$opg_nr',oprettet='$oprettet',afsluttet='$afsluttet',afsluttet_af='$afsluttet_af',";
@@ -422,6 +502,7 @@ function ret_loen() {
 				$qtxt.= "mentor_rate='$mentorRate',sum='$sum',loendate='$loendate',tekst='$loen_tekst',korsel='$korsel',";
 				$qtxt.= "sag_ref='$sag_ref',feriefra='$feriefra',ferietil='$ferietil',hourType='$timeArt' where id='$id'";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+				$transferSaved = (bool)$afslut;
 				if ($opg_id!=$gl_opg_id && $gl_opg_id) { #20131004
 					$qtxt = "update loen set master_id='0' where id='$id'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -429,7 +510,7 @@ function ret_loen() {
 			}
 			if ($afslut && $loen_art=='akk_afr') {
 				$qtxt="update loen set afsluttet='$afsluttet',afsluttet_af='$afsluttet_af',master_id='$id' where (master_id='$id' or (sag_id='$sag_id' and art='akktimer' and afsluttet='' and id != '$id')) "; # 20261106 SST-961
-				$qtxt.= "and (coalesce(art,'') != 'akktimer' or " . akkDyrtidMedDatoSql() . ")"; // Dyrtid slips without a date are never stamped
+				$qtxt.= "and coalesce(afregnet,'')='' and coalesce(godkendt,'')='' and coalesce(afvist,'')='' and (coalesce(art,'') != 'akktimer' or " . akkDyrtidMedDatoSql() . ")"; // Dyrtid slips without a date are never stamped
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				for ($i=0;$i<count($ansat_id);$i++) {
 #cho __line__." $i $loen_date[$i] ".$loen_date[$i-1]." select * from loen where loendate='".usdate($loen_date[$i])."' and art = 'akktimer' and sag_id='$sag_id' and opg_id='$opg_id' and (master_id is NULL or master_id='0')<br>";
@@ -444,7 +525,7 @@ function ret_loen() {
 							}
 #cho __line__." $match<br>";
 							if ($match) {
-								$qtxt="update loen set master_id='$id' where id='$r[id]'";
+								$qtxt="update loen set master_id='$id' where id='$r[id]' and coalesce(afregnet,'')='' and coalesce(godkendt,'')='' and coalesce(afvist,'')=''";
 #cho __line__." $qtxt<br>"	;
 								db_modify("$qtxt",__FILE__ . " linje " . __LINE__);
 							}
@@ -452,38 +533,18 @@ function ret_loen() {
 					}
 				}
 #xit;
-				transaktion("commit");
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=loen.php?funktion=loenliste\">";
-			} elseif ($afvis && $afvist_pga) {
-				$afvist_af  = $brugernavn;
-				$afvist     = date('U');
-				$afvist_pga = db_escape_string($afvist_pga);
-#				db_modify("update loen set afsluttet='',afsluttet_af='' where master_id='$id'",__FILE__ . " linje " . __LINE__);
-				$qtxt = "update loen set sum='$sum',afvist='$afvist',afvist_af='$afvist_af',";
-				$qtxt.= "afvist_pga='$afvist_pga',godkendt='' where id='$id'";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				$afvis_id = $id;
-				$id       = 0;
-			#				exit;
+				$redirectAfterTransfer = true;
 			}
 		}
 		if (!$id) {
-			if (!$afvist) {
-#cho __line__." $timer<br>";
-				$oprettet_af = $brugernavn;
-				$oprettet    = date('U');
-				$r = db_fetch_array(db_select("select max(nummer) as nummer from loen",__FILE__ . " linje " . __LINE__));
-				$loen_nr     = $r['nummer']+1;
-			} else { #20131004-2
-				$qtxt = "select skur from loen where id='$afvis_id'";
-				$r    = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				$skur = $r['skur'];
-			} // Har indsat 'afvist_pga' i insert, så man kan se årsagen til afvisningen på den nye seddel #20161031
+			$oprettet_af = $brugernavn;
+			$oprettet = date('U');
+			$r = db_fetch_array(db_select("select max(nummer) as nummer from loen",__FILE__ . " linje " . __LINE__));
+			$loen_nr = (int)$r['nummer'] + 1;
 			$qtxt = "insert into loen (art,kategori,nummer,hvem,sag_nr,sag_id,oprettet,afsluttet,godkendt,afregnet,oprettet_af,ansatte,datoer,fordeling,loen,timer,t50pct,t100pct,mentor,skur,sum,loendate,tekst,korsel,opg_id,opg_nr,sag_ref,afvist,afvist_af,afvist_pga,feriefra,ferietil) values ('$loen_art','$listevalg','$loen_nr','','$sag_nr','$sag_id','$oprettet','','','','$oprettet_af','$ansatte','$datoer','$fordeling','$loen','$timer','$t50pct','$t100pct','$mentor','$skur','$sum','$loendate','$loen_tekst','$korsel','$opg_id','$opg_nr','$sag_ref','','','$afvist_pga','$feriefra','$ferietil')";
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			$r  = db_fetch_array(db_select("select max(id) as id from loen where nummer='$loen_nr'",__FILE__ . " linje " . __LINE__));
 			$id = $r['id'];
-			if ($afvis && $afvist_pga) db_modify("update loen set afsluttet='',afsluttet_af='',master_id='0' where master_id='$afvis_id'",__FILE__ . " linje " . __LINE__); #20130531
 		}
 #cho "loen_art $loen_art<br>";
 		if (($loen_art=='akk_afr' || $loen_art=='akkord')) {
@@ -491,8 +552,8 @@ function ret_loen() {
 			$tr_antal   = (float)str_replace(",",".",$tr_antal);
 			$telt_antal = (float)str_replace(",",".",$telt_antal);
 		if ($tr_id) {
-#cho "update loen_enheder set op='$tr_antal',pris_op='$tr_pris' where id='$tr_id'<br>";
-				$qtxt = "update loen_enheder set op='$tr_antal',pris_op='$tr_pris' where id='$tr_id'";
+#cho "update loen_enheder set op='$tr_antal',pris_op='$tr_pris' where id='$tr_id' and loen_id='$id'<br>";
+				$qtxt = "update loen_enheder set op='$tr_antal',pris_op='$tr_pris' where id='$tr_id' and loen_id='$id'";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			} elseif ($tr_antal) {
 				$tmp=$listevalg."|Transport";
@@ -505,7 +566,7 @@ function ret_loen() {
 		}
 		if ($listevalg=='7' || ($db != 'stillads_5' && $listevalg=='11') || ($db == 'stillads_5' && $listevalg=='13')) {
 				if ($telt_id && $telt_antal) {
-					$qtxt = "update loen_enheder set op='$telt_antal',pris_op='$telt_pris' where id='$telt_id'";
+					$qtxt = "update loen_enheder set op='$telt_antal',pris_op='$telt_pris' where id='$telt_id' and loen_id='$id'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				} elseif ($telt_antal && $telt_pris) { #20150602
 					$tmp=$listevalg."|Telt";
@@ -540,6 +601,8 @@ function ret_loen() {
 #cho "$enhed_id[$x] Op $op[$x] Ned $ned[$x]<br>";
 
 #				$op[$x]*=1;$ned[$x]*=1;$op_25[$x]*=1;$ned_25[$x]*=1;$op_40[$x]*=1;$ned_40[$x]*=1;$op_60[$x]*=1;$ned_60[$x]*=1;$op_30m[$x]*=1;$ned_30m[$x]*=1;$pris_op[$x]*=1;$pris_ned[$x]*=1;
+				$vare_tekst[$x] = db_escape_string((string)ifset($vare_tekst, $x, ''));
+				$vare_nr[$x] = db_escape_string((string)ifset($vare_nr, $x, ''));
 				$pris_op[$x]  = afrund($pris_op[$x],2);
 				$pris_ned[$x] = afrund($pris_ned[$x],2);
 				$linjesum[$x] = $op[$x]      * $pris_op[$x];
@@ -561,15 +624,15 @@ function ret_loen() {
 				$akksum+=$linjesum[$x];
 				if (isset($enhed_id[$x]) && $enhed_id[$x] && !$afvist) {
 					if ($op[$x]||$ned[$x]) {
-#cho "update loen_enheder set op='$op[$x]',ned='$ned[$x]',op_25='$op_25[$x]',ned_25='$ned_25[$x]',op_40='$op_40[$x]',ned_40='$ned_40[$x]',op_60='$op_60[$x]',ned_60='$ned_60[$x]',op_30m='$op_30m[$x]',ned_30m='$ned_30m[$x]',pris_op='$pris_op[$x]',pris_ned='$pris_ned[$x]',tekst='$vare_tekst[$x]',procent='0' where id='$enhed_id[$x]'";
+#cho "update loen_enheder set op='$op[$x]',ned='$ned[$x]',op_25='$op_25[$x]',ned_25='$ned_25[$x]',op_40='$op_40[$x]',ned_40='$ned_40[$x]',op_60='$op_60[$x]',ned_60='$ned_60[$x]',op_30m='$op_30m[$x]',ned_30m='$ned_30m[$x]',pris_op='$pris_op[$x]',pris_ned='$pris_ned[$x]',tekst='$vare_tekst[$x]',procent='0' where id='$enhed_id[$x]' and loen_id='$id'";
 						$qtxt = "update loen_enheder set ";
 						$qtxt.= "op='$op[$x]',ned='$ned[$x]',op_25='$op_25[$x]',ned_25='$ned_25[$x]',";
 						$qtxt.= "op_30='$op_30[$x]',ned_30='$ned_30[$x]',op_40='$op_40[$x]',ned_40='$ned_40[$x]',";
 						$qtxt.= "op_60='$op_60[$x]',ned_60='$ned_60[$x]',op_70='$op_70[$x]',ned_70='$ned_70[$x]',";
 						$qtxt.= "op_100='$op_100[$x]',ned_100='$ned_100[$x]',op_160='$op_160[$x]',ned_160='$ned_160[$x]',";
 						$qtxt.= "op_30m='$op_30m[$x]',ned_30m='$ned_30m[$x]',pris_op='$pris_op[$x]',";
-						$qtxt.= "pris_ned='$pris_ned[$x]',tekst='$vare_tekst[$x]',procent='0' where id='$enhed_id[$x]'";
-					}	else $qtxt = "delete from loen_enheder where id='$enhed_id[$x]'";
+						$qtxt.= "pris_ned='$pris_ned[$x]',tekst='$vare_tekst[$x]',procent='0' where id='$enhed_id[$x]' and loen_id='$id'";
+					}	else $qtxt = "delete from loen_enheder where id='$enhed_id[$x]' and loen_id='$id'";
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				} elseif (($op[$x] || $ned[$x]) && (!$afvist || $afvist_pga)) {
 #cho "C insert into loen_enheder (loen_id,vare_id,op,ned,pris_op,pris_ned,tekst,procent) values ('$id','$vare_id[$x]','$op[$x]','$ned[$x]','$pris_op[$x]','$pris_ned[$x]','$vare_tekst[$x]','0')<br>";
@@ -585,26 +648,7 @@ function ret_loen() {
 					}
 				}
 			}
-				if ($afvist && $afvis_id && $id) {
-#cho "select * from loen_enheder where loen_id='$afvis_id' and vare_id < '0'<br>";
-					$qtxt = "select * from loen_enheder where loen_id='$afvis_id' and vare_id < '0'";
-					$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-					while($r=db_fetch_array($q)){
-						$qtxt = "insert into loen_enheder ";
-						$qtxt.= "(loen_id,vare_id,op,ned,op_25,ned_25,op_30,ned_30,op_40,ned_40,op_60,ned_60,op_70,ned_70,";
-						$qtxt.= "op_100,ned_100,op_160,ned_160,op_30m,ned_30m,pris_op,pris_ned,tekst,procent,varenr) values ";
-						$qtxt.= "('$id','$r[vare_id]','". (float)$r['op'] ."','". (float)$r['ned'] ."',";
-						$qtxt.= "'". (float)$r['op_25'] ."','". (float)$r['ned_25'] ."','". (float)$r['op_30'] ."',";
-						$qtxt.= "'". (float)$r['ned_30'] ."','". (float)$r['op_40'] ."','". (float)$r['ned_40'] ."',";
-						$qtxt.= "'". (float)$r['op_60'] ."','". (float)$r['ned_60'] ."','". (float)$r['op_70'] ."',";
-						$qtxt.= "'". (float)$r['ned_70'] ."','". (float)$r['op_100'] ."','". (float)$r['ned_100'] ."',";
-						$qtxt.= "'". (float)$r['op_160'] ."','". (float)$r['ned_160'] ."','". (float)$r['op_30m'] ."',";
-						$qtxt.= "'". (float)$r['ned_30m'] ."','". (float)$r['pris_op'] ."','". (float)$r['pris_ned'] ."',";
-						$qtxt.= "'$r[tekst]','$r[procent]','$r[varenr]')";
-						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-					}
-				}
-			#			db_modify("update loen set sum='$akksum' where id='$id'",__FILE__ . " linje " . __LINE__);
+
 			for ($x=0;$x<count($a_stk);$x++) {
 				$a_stk[$x]  = usdecimal($a_stk[$x])*1;
 				$a_pris[$x] = usdecimal($a_pris[$x])*1;
@@ -615,11 +659,11 @@ function ret_loen() {
 				if (isset($a_id[$x]) && $a_id[$x] && !$afvist) {
 #cho "Stk: $a_stk[$x] ID: $a_id[$x]<br>";
 					if ($a_stk[$x]) {
-					#cho "update loen_enheder set op='$a_stk[$x]',ned='0',pris_op='$a_pris[$x]',pris_ned='0',tekst='$a_txt[$x]',procent='$a_pct[$x]' where id='$a_id[$x]'<br>";
-						db_modify("update loen_enheder set op='$a_stk[$x]',ned='0',pris_op='$a_pris[$x]',pris_ned='0',tekst='$a_txt[$x]',procent='$a_pct[$x]' where id='$a_id[$x]'",__FILE__ . " linje " . __LINE__);
+					#cho "update loen_enheder set op='$a_stk[$x]',ned='0',pris_op='$a_pris[$x]',pris_ned='0',tekst='$a_txt[$x]',procent='$a_pct[$x]' where id='$a_id[$x]' and loen_id='$id'<br>";
+						db_modify("update loen_enheder set op='$a_stk[$x]',ned='0',pris_op='$a_pris[$x]',pris_ned='0',tekst='$a_txt[$x]',procent='$a_pct[$x]' where id='$a_id[$x]' and loen_id='$id'",__FILE__ . " linje " . __LINE__);
 					} else {
-#cho "delete from loen_enheder where id='$a_id[$x]'<br>";
-						db_modify("delete from loen_enheder where id='$a_id[$x]'",__FILE__ . " linje " . __LINE__);
+#cho "delete from loen_enheder where id='$a_id[$x]' and loen_id='$id'<br>";
+						db_modify("delete from loen_enheder where id='$a_id[$x]' and loen_id='$id'",__FILE__ . " linje " . __LINE__);
 					}
 				} elseif ($a_stk[$x]) {
 #cho "E insert into loen_enheder (loen_id,vare_id,op,ned,pris_op,pris_ned,tekst,procent) values ('$id','0','$a_stk[$x]','0','$a_pris[$x]','0','$a_txt[$x]','$a_pct[$x]')<br>";
@@ -627,39 +671,46 @@ function ret_loen() {
 				}
 			}
 		} # endif ($loen_art=='akk_afr')
-		if ($afvis && $afvist_pga)	{ #20130905-2
-			transaktion('commit');
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=loen.php?funktion=loenliste\">";
-			exit;
-		}
-	} elseif ($godkend=if_isset($_POST['godkend'])) {
-		$id     = if_isset($_POST['id']);
-		$sag_id = if_isset($_POST['sag_id'],0);
-		$opg_id = if_isset($_POST['opg_id'],0);
+
+	} elseif ($godkend=ifset($_POST, 'godkend')) {
+		$sag_id = ifset($_POST, 'sag_id', 0);
+		$opg_id = ifset($_POST, 'opg_id', 0);
 #cho "$sag_id ".$_POST['sag_id'],"<br>";
 		$godkendt    = date("U");
 		$godkendt_af = $brugernavn;
 		if ($id) {
 			db_modify("update loen set godkendt='$godkendt',godkendt_af='$godkendt_af' where id='$id'",__FILE__ . " linje " . __LINE__);
 			$qtxt ="update loen set godkendt='$godkendt',godkendt_af='$godkendt_af' ";
-			$qtxt.="where master_id='$id' and sag_id='$sag_id' and opg_id ='$opg_id' and afvist=''";# 20170524 Tilføjet  "and  afvist=''"
+			$qtxt.="where master_id='$id' and sag_id='$sag_id' and opg_id ='$opg_id' and afvist='' and coalesce(afregnet,'')='' and coalesce(afsluttet,'')!=''";# 20170524 Tilføjet  "and  afvist=''"
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			db_modify("update loen set master_id='0' where master_id='$id' and (sag_id!='$sag_id' or opg_id !='$opg_id')",__FILE__ . " linje " . __LINE__);
+			db_modify("update loen set master_id='0' where master_id='$id' and coalesce(afregnet,'')='' and (sag_id!='$sag_id' or opg_id !='$opg_id')",__FILE__ . " linje " . __LINE__);
 			transaktion('commit');
 			print "<BODY onLoad=\"javascript:alert('".findtekst('3016|Sedlen er godkendt', $sprog_id)."!')\">";
 			print "<meta http-equiv=\"refresh\" content=\"0;URL=loen.php?funktion=loenliste\">";
+			return;
 		}
-	} elseif ($slet=if_isset($_POST['slet'])) {
-		if ($id=if_isset($_POST['id'])) {
+	} elseif ($slet=ifset($_POST, 'slet')) {
+		if ($id) {
 			db_modify("delete from loen where id='$id'",__FILE__ . " linje " . __LINE__);
 			db_modify("delete from loen_enheder where loen_id='$id'",__FILE__ . " linje " . __LINE__);
 		}
 		transaktion('commit');
 		print "<BODY onLoad=\"javascript:alert('".findtekst('3017|Sedlen er slettet', $sprog_id)."!')\">";
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=loen.php?funktion=loenliste\">";
+		return;
 	}
 #xit;
-	transaktion('commit');
+	$canEditSlip = false;
+	$renderCaseLocked = $transferSaved;
+	if (!$transferSaved) {
+		transaktion('commit');
+		transaktion('begin');
+		$renderSlip = loenLockSlip((int)$id, null, $renderLockedCases);
+		$renderCaseLocked = $renderSlip && loenSlipCaseLocked($renderSlip, $renderLockedCases);
+		$renderOwner = $renderSlip && db_escape_string((string)$renderSlip['oprettet_af']) === $brugernavn;
+		$canEditSlip = $renderCaseLocked && loenMayChange($renderSlip, $renderOwner, $approver, 'gem');
+	}
+	$allowRenderWrites = !$datoMangler && $canEditSlip;
 	$id       = (int)$id;
 	$ansat_id = array();
 	$loen_km  = array();
@@ -675,6 +726,7 @@ function ret_loen() {
 		$afsluttet    = $r['afsluttet'];
 		$godkendt     = $r['godkendt'];
 		$afvist       = $r['afvist'];
+		$afregnet     = $r['afregnet'];
 		$oprettet_af  = $r['oprettet_af'];
 		$afsluttet_af = $r['afsluttet_af'];
 		$godkendt_af  = $r['godkendt_af'];
@@ -744,7 +796,7 @@ function ret_loen() {
 #cho "Bundet på seddel nr $master_nr<br>";
 			}	else {
 #cho "update loen set master_id='0',godkendt='' where id='$id'<br>";
-				if (!$datoMangler) db_modify("update loen set master_id='0' where id='$id'",__FILE__ . " linje " . __LINE__); # 20261104 SST-943 not when the save was stopped #20161012 Fjernet godkendt='' da udbetalte sedler bliver afregnet igen.
+				if ($allowRenderWrites) db_modify("update loen set master_id='0' where id='$id'",__FILE__ . " linje " . __LINE__); # 20261104 SST-943 not when the save was stopped #20161012 Fjernet godkendt='' da udbetalte sedler bliver afregnet igen.
 				$master_id = NULL;
 				$master_nr = NULL;
 #				$godkendt=NULL; #20161012
@@ -895,7 +947,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 				$aa_sum+=($r['ned_160']*$r['pris_ned']*1.6);
 				$aa_sum+=($r['ned_30m']*$r['pris_ned']*0.1);
 				$x++;
-			} elseif (!$datoMangler) db_modify("delete from loen_enheder WHERE id = '$r[id]'",__FILE__ . " linje " . __LINE__); # 20261104 SST-943 not when the save was stopped
+			} elseif ($allowRenderWrites) db_modify("delete from loen_enheder WHERE id = '$r[id]'",__FILE__ . " linje " . __LINE__); # 20261104 SST-943 not when the save was stopped
 
 #cho "$r[vare_id] || $r[tekst] $r[op] $r[ned]<br>";
 #cho "$r[op]*$r[pris_op] | $r[ned]*$r[pris_ned] |".$r['op']*$r['pris_op']."|".$r['ned']*$r['pris_ned']."| aa_sum $aa_sum<br>";
@@ -908,7 +960,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 		$sag_nr=$r['sagsnr'];
 		$sag_addr=$r['udf_addr1'];
 	} else {
-		$sag_nr   = 0;
+		$sag_nr   = null;
 		$sag_addr = NULL;
 	}
 
@@ -937,7 +989,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 #cho "$medarb_trainee[$x] t $traineemdr $traineepct<br>";
 		}
 	}
-	($afsluttet || $godkendt)?$readonly="readonly=\"readonly\"":$readonly=NULL;
+	($afsluttet || $godkendt || ($id && !$canEditSlip))?$readonly="readonly=\"readonly\"":$readonly=NULL;
 	($afsluttet)?$status=findtekst('3026|Afventer godk.', $sprog_id):$status=findtekst('3027|Under indtast.', $sprog_id);
 	if($godkendt)$status=findtekst('2937|Godkendt', $sprog_id);
 	if($afvist)$status=findtekst('3011|Afvist', $sprog_id);
@@ -964,6 +1016,139 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 	}
 
 	$antal_cat=$y;
+	$employeeCount = count($ansat_id);
+	$l_timer = 0;
+	for ($x = 0; $x <= $employeeCount; $x++) {
+		$fordel_timer[$x] = 0;
+		if (isset($loen_timer[$x])) {
+			$fordel_timer[$x] = $loen_fordeling[$x]
+				? (float)$loen_timer[$x] * (float)$loen_fordeling[$x] / 100
+				: (float)$loen_timer[$x];
+			$l_timer += $fordel_timer[$x];
+		}
+	}
+	$f_sum = 0;
+	$t_sum = $t_sum_total = $aa_sum_total = 0;
+	if ($loen_art!='aconto' && $loen_art!='regulering') $sum=0;
+	$aa = $employeeCount;
+	if ($aa<1) $aa++;
+	if ($loen_art=='akk_afr' || $readonly) {
+		$beskyttet="readonly='readonly'";
+		$aa--;
+	} elseif ($loen_art=='aconto' || $loen_art=='regulering') $aa=0;
+	for($x=0; $x<=$aa;$x++) { # Must be <=
+		$aa_belob[$x]=0;
+#					$loen_sum[$x]=0;
+		if ($loen_art!='akk_afr')        $loen_date[$x]      = $loendate;
+		if (!isset($ansat_id[$x]))       $ansat_id[$x]       = NULL;
+		if (!isset($medarb_nr[$x]))      $medarb_nr[$x]      = NULL;
+		if (!isset($medarb_navn[$x]))    $medarb_navn[$x]    = NULL;
+		if (!isset($loen_fordeling[$x])) $loen_fordeling[$x] = NULL;
+		if (!isset($loen_loen[$x]))      $loen_loen[$x]      = 0;
+		if (!isset($loen_timer[$x]))     $loen_timer[$x]     = 0;
+		$loen_50pct[$x] = if_isset($loen_50pct[$x],0);
+		if (!isset($loen_100pct[$x])) $loen_100pct[$x]=0;
+		if (!isset($loen_date[$x]))      $loen_date[$x]=NULL;
+		$l_skur1[$x]=NULL;
+		if (!isset($loen_skur1[$x]) || !$loen_skur1[$x]) $loen_skur1[$x]=0;
+		elseif ($loen_skur1[$x]>0) $l_skur1[$x]="checked='checked'";
+		$l_skur2[$x]=NULL;
+		if (!isset($loen_skur2[$x]) || !$loen_skur2[$x]) $loen_skur2[$x]=0;
+		elseif ($loen_skur2[$x]>0) $l_skur2[$x]="checked='checked'";
+#					$l_mentor[$x]=NULL;
+#					if (!isset($loen_mentor[$x])) $loen_mentor[$x]=0;
+#					elseif ($loen_mentor[$x]>0) $l_mentor[$x]="checked='checked'";
+		$loen_mentor[$x] = (float)if_isset($loen_mentor[$x],0);
+		$loen_km[$x]     = (float)if_isset($loen_km[$x],0);
+		if (!$afsluttet && $ansat_id[$x]) {
+			if ($loen_art=='sygdom') $loen_loen[$x]=$sygdom_sats;
+			elseif ($loen_art=='barn_syg') $loen_loen[$x]=$sygdom_sats;
+			elseif ($loen_art=='skole') $loen_loen[$x]=$skole_sats;
+			elseif ($loen_art=='plads') $loen_loen[$x]=$plads_sats;
+			elseif ($loen_art=='timer') {
+				if ( $loen_timeArt[$x] ) {
+					for ( $h=0; $h < count($hourTypes); $h++) {
+						if ( $loen_timeArt[$x] == $hourTypes[$h]) $loen_loen[$x]=$hourValue[$h];
+					}
+				} else $loen_loen[$x]=$medarb_loen[$x];#+$medarb_extraloen[$x];
+			} else $loen_loen[$x]=$medarb_extraloen[$x];
+		}
+		if (!is_numeric($loen_loen[$x]))   $loen_loen[$x]   = 0;
+		if (!is_numeric($loen_timer[$x]))  $loen_timer[$x]  = 0;
+		if (!is_numeric($loen_50pct[$x]))  $loen_50pct[$x]  = 0;
+		if (!is_numeric($loen_100pct[$x])) $loen_100pct[$x] = 0;
+		$loen_mentor[$x] = (float)$loen_mentor[$x];
+
+		if (!isset($skur1[$x])) $skur1[$x] = 0;
+		if (!isset($skur2[$x])) $skur2[$x] = 0;
+
+		$t_belob[$x] =
+		$loen_loen[$x]  * $loen_timer[$x] +
+		$overtid_50pct  * $loen_50pct[$x] +
+		$overtid_100pct * $loen_100pct[$x];
+		if ($loen_mentor[$x]) {
+			$t_belob[$x] += $mentorRate * $loen_mentor[$x];
+		}
+		if ($loen_timer[$x] && $l_timer) $aa_belob[$x]=$aa_sum/$l_timer*$fordel_timer[$x];
+		$loen_sum[$x]=
+		$t_belob[$x]+
+		$aa_belob[$x]+
+		$loen_skur1[$x]+
+		$loen_skur2[$x];
+		###
+		$t_sum_total += $t_belob[$x];
+		###
+		if ($loen_date[$x] && ($loen_km[$x] || $skur1[$x] || $skur2[$x])){ #20180117
+			$t_km = 0;
+			$tjek = 0;
+			$qtxt = "select * from loen where (art='akktimer' or art='akkord' or art='timer') ";
+			$qtxt.= "and loendate='$loen_date[$x]' and nummer < '$loen_nr' and afvist = '' order by id";
+			$q=db_select($qtxt,__FILE__ . " linje " . __LINE__); # finder hvormeget kørsel personen har haft samme dag. (incl aktuelle seddel).
+			while ($r=db_fetch_array($q)) {
+				$a=explode(chr(9),$r['ansatte']);
+				if (in_array($ansat_id[$x],$a)) {
+					$k=explode("|",$r['korsel']);
+					for ($i=0;$i<count($a);$i++) { #20150623
+						if ($a[$i]==$ansat_id[$x]) {
+							if ($k[0]) $t_km+=(float)$k[0];
+						}
+					}
+				}
+				$tjek=1;
+			} # 20150617 Flytte fra over '$fratræk' længere nede da km blev forkert
+			if ($t_km==$loen_km[$x]) {
+				if ($km_fra<=$loen_km[$x]) {
+					$fratraek[$x]=$km_fra;
+				}	else $fratraek[$x]=$loen_km[$x];
+			} elseif ($t_km-$loen_km[$x]<$km_fra) $fratraek[$x]=$km_fra-$t_km; # 20150928
+			if ($fratraek[$x]<0) $fratraek[$x]=0;
+		}
+		if (!isset($fratraek[$x])) $fratraek[$x] = 0;
+		(float)$km_sats;
+		if (!$km_sats) $km_sats = 0;
+		if ($loen_km[$x] >= $fratraek[$x]) $loen_sum[$x]+=($loen_km[$x]-$fratraek[$x])*$km_sats;
+		else $fratraek[$x]=$loen_km[$x]; # 20151009
+		if ($x<=count($ansat_id)) $sum+=$loen_sum[$x];
+		if ($x<=count($ansat_id)) $timersum += $loen_timer[$x]; # 20160819
+		$t_sum+=$fordel_timer[$x];
+		if (!isset($loen_loen[$x])   || !$loen_loen[$x])   $loen_loen[$x]    = 0;
+		if (!isset($loen_timer[$x])  || !$loen_timer[$x])  $loen_timer[$x]   = 0;
+		if (!isset($loen_50pct[$x])  || !$loen_50pct[$x])  $loen_50pct[$x]   = 0;
+		if (!isset($loen_100pct[$x]) || !$loen_100pct[$x]) $loen_100pct[$x]  = 0;
+		if (!isset($loen_mentor[$x]) || !$loen_mentor[$x]) $loen_mentor[$x]  = 0;
+		if (!isset($loen_km[$x])     || !$loen_km[$x])     $loen_km[$x]      = 0;
+		if (!isset($loen_sum[$x])    || !$loen_sum[$x])    $loen_sum[$x]     = 0;
+	}
+	if ($allowRenderWrites || $transferSaved) {
+		db_modify("update loen set sum='$sum' where id='$id'", __FILE__ . " linje " . __LINE__);
+	}
+	if ($transferSaved) {
+		transaktion('commit');
+		if ($redirectAfterTransfer) {
+			print '<meta http-equiv="refresh" content="0;URL=loen.php?funktion=loenliste">';
+		}
+	}
+
 	$datotext_error = $datotext_errortxt = NULL;
 	if ($loendate=='1970-01-01' || $datoMangler) { # 20261104 SST-943 also when Gem/Overfør was stopped for a missing date
 		if ($loendate=='1970-01-01') $loendate = '';
@@ -986,6 +1171,8 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 #		setlocale(LC_ALL, );
 		if ($loendate==NULL) {
 			$loen_datotext = NULL;
+		} elseif (!class_exists(IntlDateFormatter::class)) {
+			$loen_datotext = $loendato;
 		} else {
 
 			$fmt = new IntlDateFormatter(
@@ -1003,7 +1190,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 		}
 	}
 	/* Validering når lønseddel indlæses */ #20150623-1
-	if (strstr($loen_art,'akk') && !$sag_nr) {
+	if (strstr($loen_art,'akk') && $sag_nr === null) {
 		$sagsnr_errortxt = "<span style=\"color: red;\">".findtekst('3020|Sagsnr. ikke valgt', $sprog_id)."</span>";
 		$sagsnr_error    = "style=\"border: 1px solid red;-webkit-padding-before: 1px;-webkit-padding-after: 1px;-webkit-padding-start: 1px;-webkit-padding-end: 1px;\"";
 	} else {
@@ -1068,7 +1255,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 			<input type=\"hidden\" name=\"mentorRate\" value=\"$mentorRate\">";
 		}
 		for($x=0;$x<count($a_id);$x++) print "<input type=\"hidden\" name=\"a_id[$x]\" value=\"$a_id[$x]\">";
-		for ($x=0;$x<count($ansat_id);$x++) {
+		for ($x=0;$x<$employeeCount;$x++) {
 			print "<input type=\"hidden\" name=\"ansat_id[$x]\" value=\"$ansat_id[$x]\">";
 			# print "<input type=\"hidden\" name=\"loen_id[$x]\" value=\"$loen_id[$x]\">";
 		}
@@ -1163,7 +1350,6 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 						print "<input type=\"hidden\" name=\"listevalg\" value=\"$listevalg\">";
 #					print "</div>";
 					if ($loen_art!='sygdom' && $loen_art!='barn_syg' &&  $loen_art!='skole' &&  $loen_art!='plads' && $loen_art!='ferie') { #20140627
-					if (!$sag_nr) $sag_nr = NULL;
 					print "<div class=\"row\">
 							<div class=\"leftSmall\">".findtekst('2792|Sag', $sprog_id).":</div>
 							<div class=\"rightSmall\"><input type=\"text\" $readonly placeholder=\"".findtekst('2819|Sagsnr.', $sprog_id)."\" class=\"textMedium sagsnr printBorderNone printBg\" $sagsnr_error name=\"sag_nr\" value=\"$sag_nr\"></div>
@@ -1183,7 +1369,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 								for ($x=0;$x<count($opgave_id);$x++) {
 									if ($opg_id!=$opgave_id[$x]) print "<option value=\"$opgave_id[$x]\">$opgave_nr[$x]: $opgave_beskrivelse[$x]</option>";
 								}
-								if ($opg_id) print "<option opg_id=\"0\">&nbsp;</option>";
+								if ($opg_id) print "<option value=\"0\">&nbsp;</option>";
 								print "</select></div>
 								<div class=\"rightNoWidth\"><p>$opgnr_errortxt</p></div>
 								<!--<div class=\"rightMedium\"><p id=\"message\">Ingen resultat fundet</p></div>-->
@@ -1203,7 +1389,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					if ($afvis) {
 						print "<div class=\"row\">
 							<div class=\"leftSmall\">".findtekst('3029|Årsag til afvisning', $sprog_id).":</div>";
-							print "<div class=\"right\"><textarea class=\"printTextArea textAreaLoen autosize\" name=\"afvist_pga\" cols=\"78\" rows=\"3\">$afvist_pga</textarea></div>
+							print "<div class=\"right\"><textarea class=\"printTextArea textAreaLoen autosize\" name=\"afvist_pga\" cols=\"78\" rows=\"3\"></textarea></div>
 							<div class=\"clear\"></div>
 						</div>";
 					} else { #20140627
@@ -1291,131 +1477,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					</thead>
 				<tbody class='akkordTableBody akkordTableBorderAll'>\n";
 
-				$l_timer = 0;
-				for($x=0;$x<=count($ansat_id);$x++) {
-#cho __line__." $loen_timer[$x]<br>";
-					$fordel_timer[$x] = 0;
-				if (isset($loen_timer[$x])) {
-						#cho "$loen_fordeling[$x] :: $fordel_timer[$x]=$loen_timer[$x]*$loen_fordeling[$x]/100<br>";
-					if ($loen_fordeling[$x]) $fordel_timer[$x]=(float)$loen_timer[$x]*(float)$loen_fordeling[$x]/100;
-					else $fordel_timer[$x]=$loen_timer[$x];
-					$fordel_timer[$x] = (float)$fordel_timer[$x];
-#cho "$fordel_timer[$x]<br>";
-					$l_timer+=(float)$fordel_timer[$x];
-					}
-#cho "$loen_timer[$x] :: $fordel_timer[$x]<br>";
-				}
-				$f_sum = 0;
-				$t_sum = 0;
-				if ($loen_art!='aconto' && $loen_art!='regulering') $sum=0;
-				$aa = count($ansat_id);
-				if ($aa<1) $aa++;
-				if ($loen_art=='akk_afr' || $readonly) {
-					$beskyttet="readonly='readonly'";
-					$aa--;
-				} elseif ($loen_art=='aconto' || $loen_art=='regulering') $aa=0;
-				for($x=0; $x<=$aa;$x++) { # Must be <=
-					$aa_belob[$x]=0;
-#					$loen_sum[$x]=0;
-					if ($loen_art!='akk_afr')        $loen_date[$x]      = $loendate;
-					if (!isset($ansat_id[$x]))       $ansat_id[$x]       = NULL;
-					if (!isset($medarb_nr[$x]))      $medarb_nr[$x]      = NULL;
-					if (!isset($medarb_navn[$x]))    $medarb_navn[$x]    = NULL;
-					if (!isset($loen_fordeling[$x])) $loen_fordeling[$x] = NULL;
-					if (!isset($loen_loen[$x]))      $loen_loen[$x]      = 0;
-					if (!isset($loen_timer[$x]))     $loen_timer[$x]     = 0;
-					$loen_50pct[$x] = if_isset($loen_50pct[$x],0);
-					if (!isset($loen_100pct[$x])) $loen_100pct[$x]=0;
-					if (!isset($loen_date[$x]))      $loen_date[$x]=NULL;
-					$l_skur1[$x]=NULL;
-					if (!isset($loen_skur1[$x]) || !$loen_skur1[$x]) $loen_skur1[$x]=0;
-					elseif ($loen_skur1[$x]>0) $l_skur1[$x]="checked='checked'";
-					$l_skur2[$x]=NULL;
-					if (!isset($loen_skur2[$x]) || !$loen_skur2[$x]) $loen_skur2[$x]=0;
-					elseif ($loen_skur2[$x]>0) $l_skur2[$x]="checked='checked'";
-#					$l_mentor[$x]=NULL;
-#					if (!isset($loen_mentor[$x])) $loen_mentor[$x]=0;
-#					elseif ($loen_mentor[$x]>0) $l_mentor[$x]="checked='checked'";
-					$loen_mentor[$x] = (float)if_isset($loen_mentor[$x],0);
-					$loen_km[$x]     = (float)if_isset($loen_km[$x],0);
-					if (!$afsluttet && $ansat_id[$x]) {
-						if ($loen_art=='sygdom') $loen_loen[$x]=$sygdom_sats;
-						elseif ($loen_art=='barn_syg') $loen_loen[$x]=$sygdom_sats;
-						elseif ($loen_art=='skole') $loen_loen[$x]=$skole_sats;
-						elseif ($loen_art=='plads') $loen_loen[$x]=$plads_sats;
-						elseif ($loen_art=='timer') {
-							if ( $loen_timeArt[$x] ) {
-								for ( $h=0; $h < count($hourTypes); $h++) {
-									if ( $loen_timeArt[$x] == $hourTypes[$h]) $loen_loen[$x]=$hourValue[$h];
-								}
-							} else $loen_loen[$x]=$medarb_loen[$x];#+$medarb_extraloen[$x];
-						} else $loen_loen[$x]=$medarb_extraloen[$x];
-					}
-					if (!is_numeric($loen_loen[$x]))   $loen_loen[$x]   = 0;
-					if (!is_numeric($loen_timer[$x]))  $loen_timer[$x]  = 0;
-					if (!is_numeric($loen_50pct[$x]))  $loen_50pct[$x]  = 0;
-					if (!is_numeric($loen_100pct[$x])) $loen_100pct[$x] = 0;
-					$loen_mentor[$x] = (float)$loen_mentor[$x];
-
-					if (!isset($skur1[$x])) $skur1[$x] = 0;
-					if (!isset($skur2[$x])) $skur2[$x] = 0;
-
-					$t_belob[$x] =
-					$loen_loen[$x]  * $loen_timer[$x] +
-					$overtid_50pct  * $loen_50pct[$x] +
-					$overtid_100pct * $loen_100pct[$x];
-					if ($loen_mentor[$x]) {
-						$t_belob[$x] += $mentorRate * $loen_mentor[$x];
-					}
-					if ($loen_timer[$x] && $l_timer) $aa_belob[$x]=$aa_sum/$l_timer*$fordel_timer[$x];
-					$loen_sum[$x]=
-					$t_belob[$x]+
-					$aa_belob[$x]+
-					$loen_skur1[$x]+
-					$loen_skur2[$x];
-					###
-					$t_sum_total += $t_belob[$x];
-					###
-					if ($loen_date[$x] && ($loen_km[$x] || $skur1[$x] || $skur2[$x])){ #20180117
-						$t_km = 0;
-						$tjek = 0;
-						$qtxt = "select * from loen where (art='akktimer' or art='akkord' or art='timer') ";
-						$qtxt.= "and loendate='$loen_date[$x]' and nummer < '$loen_nr' and afvist = '' order by id";
-						$q=db_select($qtxt,__FILE__ . " linje " . __LINE__); # finder hvormeget kørsel personen har haft samme dag. (incl aktuelle seddel).
-						while ($r=db_fetch_array($q)) {
-							$a=explode(chr(9),$r['ansatte']);
-							if (in_array($ansat_id[$x],$a)) {
-								$k=explode("|",$r['korsel']);
-								for ($i=0;$i<count($a);$i++) { #20150623
-									if ($a[$i]==$ansat_id[$x]) {
-										if ($k[0]) $t_km+=(float)$k[0];
-									}
-								}
-							}
-							$tjek=1;
-						} # 20150617 Flytte fra over '$fratræk' længere nede da km blev forkert
-						if ($t_km==$loen_km[$x]) {
-							if ($km_fra<=$loen_km[$x]) {
-								$fratraek[$x]=$km_fra;
-							}	else $fratraek[$x]=$loen_km[$x];
-						} elseif ($t_km-$loen_km[$x]<$km_fra) $fratraek[$x]=$km_fra-$t_km; # 20150928
-						if ($fratraek[$x]<0) $fratraek[$x]=0;
-					}
-					if (!isset($fratraek[$x])) $fratraek[$x] = 0;
-					(float)$km_sats;
-					if (!$km_sats) $km_sats = 0;
-					if ($loen_km[$x] >= $fratraek[$x]) $loen_sum[$x]+=($loen_km[$x]-$fratraek[$x])*$km_sats;
-					else $fratraek[$x]=$loen_km[$x]; # 20151009
-					if ($x<=count($ansat_id)) $sum+=$loen_sum[$x];
-					if ($x<=count($ansat_id)) $timersum += $loen_timer[$x]; # 20160819
-						$t_sum+=$fordel_timer[$x];
-					if (!isset($loen_loen[$x])   || !$loen_loen[$x])   $loen_loen[$x]    = 0;
-					if (!isset($loen_timer[$x])  || !$loen_timer[$x])  $loen_timer[$x]   = 0;
-					if (!isset($loen_50pct[$x])  || !$loen_50pct[$x])  $loen_50pct[$x]   = 0;
-					if (!isset($loen_100pct[$x]) || !$loen_100pct[$x]) $loen_100pct[$x]  = 0;
-					if (!isset($loen_mentor[$x]) || !$loen_mentor[$x]) $loen_mentor[$x]  = 0;
-					if (!isset($loen_km[$x])     || !$loen_km[$x])     $loen_km[$x]      = 0;
-					if (!isset($loen_sum[$x])    || !$loen_sum[$x])    $loen_sum[$x]     = 0;
+				for ($x=0; $x<=$aa; $x++) {
 					if ($loen_fordeling[$x] && $loen_fordeling[$x]<100) $medarb_navn[$x].=" (".findtekst('3033|Under oplæring', $sprog_id).")";
 					print "<tr>\n";
 						if ($loen_art=='akk_afr') print "<td title='".findtekst('3050|Akkord seddel nr.', $sprog_id).": $akkord_nr[$x]'><input type='text' $beskyttet placeholder='".findtekst('438|Dato', $sprog_id)."' name='loen_date[$x]' class='medarbejdernr printBorderNone' value='".dkdato($loen_date[$x])."' style='width:66px;'></td>\n";
@@ -1550,8 +1612,6 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					print "</tbody>";
 					//print "<input type=\"hidden\" name=\"sum\" value=\"$sum\">";
 				}
-				#cho "update loen set sum='$sum' where id='$id'<br>";
-				if ((!$afsluttet || $afslut) && !$datoMangler) db_modify("update loen set sum='$sum' where id='$id'",__FILE__ . " linje " . __LINE__); #20130604 # 20261104 SST-943 not when the save was stopped
 
 #				print "<tbody class=\"akkordTableBody\">
 #					<tr>
@@ -1600,8 +1660,8 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					</thead>";
 
 				print "<tbody>";
-				include('loenIncludes/visListe.php');
-				$sum=vis_liste($id,$listevalg,$afsluttet,$godkendt,$telt_antal,$datoMangler); # 20261104 SST-943
+				include_once(__DIR__ . '/visListe.php');
+				$sum=vis_liste($id,$listevalg,$afsluttet,$godkendt,$telt_antal,$datoMangler,!$allowRenderWrites); # SST-943 / SST-980
 				print "<tr>
 					<td colspan=\"13\" class=\"tableSagerBorder\"><b>".findtekst('3006|Lønlinjer ialt', $sprog_id).":</b></td>
 					<td colspan=\"2\" align=\"right\" class=\"tableSagerBorder\" style=\"padding-right: 1px;\"><b>".dkdecimal($sum,2)."</b></td>
@@ -1679,7 +1739,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					print "<div class=\"content printDisplayNone\">
 						<hr>";
 					print "<div class=\"contentA\">";
-						if (!$afsluttet) { # 20140627
+						if (!$afsluttet && (!$id || $canEditSlip)) { # 20140627 / SST-980
 							if ($dyrtidUdenDato) { # 20261106 SST-961
 								print akkDyrtidUdenDatoTekst($dyrtidUdenDato, $sprog_id);
 							}
@@ -1723,22 +1783,25 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 								print "<SCRIPT LANGUAGE=\"JavaScript\">document.forms[0].submit();</SCRIPT>";
 							} elseif(isset($_POST['fejltxt']) && $_POST['fejltxt']) print tekstboks($_POST['fejltxt']);
 						}
-						if (substr($sag_rettigheder,6,1) && $afsluttet && !$godkendt && !$afvist) {
+						if ($renderCaseLocked && $approver && $afsluttet && !$godkendt && !$afvist) {
 							print "<input name=\"godkend\" type=\"submit\" class=\"button gray medium textSpaceLarge\" value=\"".findtekst('555|Godkend', $sprog_id)."\" onclick=\"return confirm('".findtekst('3013|Bekræft godkendelse', $sprog_id)."')\">";
 							print "<input name=\"afvis\" type=\"submit\" class=\"button gray medium textSpaceLarge\" value=\"".findtekst('3010|Afvis', $sprog_id)."\" onclick=\"return confirm('".findtekst('3014|Bekræft afvisning', $sprog_id)."')\">";
 						}
-						if (substr($sag_rettigheder,6,1) && $godkendt && !$afregnet && !$afvist) { #20170524 Tilføjet '&& !$afvist'
+						if ($renderCaseLocked && $approver && $godkendt && !$afregnet && !$afvist) { #20170524 Tilføjet '&& !$afvist'
 							print "<input name=\"afvis\" type=\"submit\" class=\"button gray medium textSpaceLarge\" value=\"".findtekst('3010|Afvis', $sprog_id)."\" onclick=\"return confirm('".findtekst('3015|Vil du afvise denne godkendte seddel?', $sprog_id)."')\">";
 #							print "<input name=\"tilbagefoer\" type=\"submit\" class=\"button gray medium textSpaceLarge\" value=\"Tilbagef&oslash;r\" onclick=\"return confirm('Vil du tilbageføre denne seddel?')\">";
 						}
 						print "</div></div>
 					</form>";
 				if ($datoMangler && !$readonly) loenGenindsaet($_POST); # 20261104 SST-943
-				if ($afvis && !$afvist_pga) {
+				if ($afvis) {
 					$txt = findtekst('3018|Skriv årsag til afvisning og klik afvis igen', $sprog_id)."!";
 					print "<BODY onLoad=\"javascript:alert('$txt')\">";
 				}
 	print "</div><!-- end of printableArea -->";
+	if (!$transferSaved) {
+		transaktion('commit');
+	}
 } # endfunc ret_loen
 
 /**
