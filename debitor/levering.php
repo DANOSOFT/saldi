@@ -1,8 +1,5 @@
 <?php
-	@session_start();
-	$s_id=session_id();
-
-// --------------debitor/levering.php--------ver 5.1.1 ----2026-11-30-----
+// --------------debitor/levering.php--------ver 5.1.1 ----2026-12-11-----
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +33,11 @@
 // 20261130 CL/MMR SD-827 The message is built with jsString(), so the letters æ, ø and å show correctly in a regnskab that is not UTF-8.
 //                 Its text has the key debtor.order.warehouse_removed in importfiler/tekster_keyed.tsv instead of a number.
 // 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
+// 20261125 CDX/ASR Use the effective package quick-invoice setting during delivery.
+// 20261211 CDX/ASR Keep the removed-warehouse stop with the effective package quick-invoice setting.
+
+@session_start();
+$s_id=session_id();
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -55,7 +57,7 @@ if ($id && $id>=1) {
 	include(__DIR__ . '/../includes/ordrefunc.php');
 	include(__DIR__ . '/../includes/fuld_stykliste.php');
 	include_once(__DIR__ . '/orderIncludes/removedWarehouseLines.php');
-	$hurtigfakt=if_isset($_GET['hurtigfakt']);
+	$hurtigfakt = ent_quick_invoice((string) if_isset($_GET['hurtigfakt']));
 	$genfakt=if_isset($_GET['genfakt']);
 	$pbs=if_isset($_GET['pbs']);
 	$mail_fakt=if_isset($_GET['mail_fakt']);

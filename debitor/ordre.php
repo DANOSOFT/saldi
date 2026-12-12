@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-09 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -232,6 +232,7 @@
 //                 An order without a valuta is checked as a kroner order, so its kroner invoices count in full and no rate is looked up for them.
 //                 A credit note made with Kreditér keeps the credited order's reverse charge (omvbet), so its save no longer clears the lines' omvbet and it credits no VAT the invoice never charged.
 //                 An open order's VAT-free or reverse-charge line gets rate 0 even without a rate of its own, so a Genfakturer copy or a Del ordre remainder no longer shows and stores VAT on a reverse-charge line.
+// 20261125 CDX/ASR Use the package quick-invoice setting without rewriting it in observe mode.
 // 20261124 CL/MMR SST-1049 The delivery-address dropdown's "Choose delivery address" and "No delivery address" options are translated (texts 8530 and 8531).
 // 20261124 CL/MMR SST-1050 A webshop order (shop_id set) with no delivery address no longer gets the debtor's primary delivery address written onto it when the order is opened with the delivery address shown.
 //                 For a webshop order, empty delivery fields mean the invoice address.
@@ -248,6 +249,7 @@
 // 20261208 CL/LH Merge of master into #1199: a new order takes its id from the insert (SST-967); the CRM returside and deal link use that id.
 // 20261209 CL/LH MB-107 The order note box (Bemærkning til ordre) also shows without orderNoteEnabled when the notes hold a webshop warning for a line that was not created.
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
+// 20261211 CDX/ASR Retain master's order fixes with the package quick-invoice setting.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -691,7 +693,7 @@ $incl_moms = $vatPrivateCustomers; // Default to private customer setting
 #$rabatvare_id=$r['box2']*1; #20150317
 $rb = $r['box2'];
 $rabatvare_id = (int)$rb; #20210715
-$hurtigfakt = $r['box4'];
+$hurtigfakt = ent_quick_invoice((string) $r['box4']);
 $negativt_lager = $r['box9'];
 $procentfakt = $r['box12'];
 ($r['box13']) ? $box13 = $r['box13'] : $box13 = '0' . chr(9) . '';

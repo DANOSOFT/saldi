@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.11
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -83,7 +83,10 @@
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261125 CDX/ASR Install the package catalogue policy on the master in observe mode.
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261211 CDX/ASR Append the observe-mode package migration after master's latest migrations.
+// 20261211 CDX/ASR Preserve existing access before enrolling subsequent website ledgers in the package rollout.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1066,7 +1069,7 @@ if (isset($db) && is_string($db) && $db !== '') {
 // 20261210 CL/MMR A company the migration left without an Administrator (nobody held every old right) gets one once: the active
 // users whose role may manage users and roles (perm_ensure_an_administrator(), which also writes the permissions/admin_fallback
 // marker, under the role lock). Also repairs companies migrated before this. A failure rolls back, is logged and is tried again at the next login.
-// Last in the file, so it runs after perm_migrate_users() above.
+// Runs after perm_migrate_users() above.
 $qtxt = "select id from settings where var_grp = 'permissions' and var_name = 'admin_fallback'";
 if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 	try {
@@ -1074,6 +1077,17 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 	} catch (Throwable $e) {
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
 	}
+}
+
+// 20261125 CDX/ASR Package policy starts in observe mode; no tenant without a package is assigned one.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
+	include_once(__DIR__ . '/structure/entitlementSchema.php');
+	entitlement_schema();
+}
+
+// 20261211 CDX/ASR Existing ledgers retain their access; only subsequent website reservations enter the package rollout.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb']) && entitlement_schema()) {
+	entitlement_rollout_schema();
 }
 
 ?>

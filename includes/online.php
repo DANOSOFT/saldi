@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/online.php --- ver 5.1.1 --- 2026-12-08---
+// --- includes/online.php --- ver 5.1.1 --- 2026-12-11---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -101,12 +101,14 @@
 // 20261113 LOE SST-967 The module refusal is #1033's perm_refuse(), and an admitted case or Mit Salg page reaches the role gate as 'any'.
 // 20261114 CL/ASR Saldi's own message box (javascript/saldi-dialog.js via includes/dialogHead.php) in place of the browser's alert() and confirm() on every page with this head, except the POS pages.
 // 20261114 CL/ASR A session that still owes its two-factor code ($_SESSION['twofactor_pending'], set by index/login.php) is not logged in on any page but the login itself.
+// 20261125 CDX/ASR Load the authenticated account package from regnskab_entitlements.
 // 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
 // 20261203 CL/MMR SD-706 $skipPageInit (set by a page that answers with a file, such as the cash journal's CSV download) skips the page setup: no user settings row (USET), no navigation entry and no opening-balance check.
 //                 An empty fiscal year is used for the request only, saved neither on the session nor on the user, so the next page saves both.
 //                 The session, its logtime and both permission gates run as before.
 // 20261208 CL/LH Merge of master into #1199: master's SST-967 gate replaces the old module gate, and the Kontoplan pages (system.kontoplan, position 0) are refused right after it.
 //                They are refused also without a rights string, as the old gate of 20261105 did.
+// 20261211 CDX/ASR Keep master's authentication and export safeguards when loading account entitlements.
 include_once(__DIR__ . '/stdFunc/cookie.php'); // 20261009 Sawaneh saldi_setcookie() on every page, also before login
 
 #include("../includes/connect.php"); #20211001
@@ -261,7 +263,9 @@ if ($row = db_fetch_array(db_select("select * from regnskab where db = '$db'", _
 	$db_ver = $row['version']; # 20150104
 	$regnskab = $row['regnskab'];
 	$max_posteringer = $row['posteringer'];
-	$regnskab_pakke = (string)($row['pakke'] ?? ''); // package from the self-service signup ('' = account set up by hand)
+	include_once(__DIR__ . '/entitlements.php');
+	ent_load((int) $row['id']);
+	$regnskab_pakke = (string) (ent_current()['plan_key'] ?? '');
 	$lukket = $row['lukket'];
 
 	if ($lukket != 'on' && !empty($row['lukkes']) && $row['lukkes'] !== '2099-12-31') {
