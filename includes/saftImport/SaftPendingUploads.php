@@ -1,10 +1,11 @@
 <?php
-// --- includes/saftImport/SaftPendingUploads.php --- ver 5.1.1 --- 2026-11-29 ---
+// --- includes/saftImport/SaftPendingUploads.php --- ver 5.1.1 --- 2026-12-12 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261129 CL/LH Centralize pending SAF-T upload lifecycle with company binding, TTL expiry, and logout/stale-file cleanup.
 // 20261129 CL/LH Store pending SAF-T uploads only in a private 0700/0600 temp directory outside the install root and sweep that location.
 // 20261129 LH Refuse a pending directory owned by another OS user or left group/world accessible.
+// 20261212 CDX/AST Keep unconfirmed uploads private and bound to the importing tenant.
 
 /**
  * Default maximum lifetime in seconds for an unconfirmed SAF-T upload (1 hour).

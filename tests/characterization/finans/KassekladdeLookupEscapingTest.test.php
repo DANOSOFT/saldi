@@ -1,9 +1,10 @@
 <?php
-// --- tests/characterization/finans/KassekladdeLookupEscapingTest.test.php --- ver 5.1.1 --- 2026-11-29 ---
+// --- tests/characterization/finans/KassekladdeLookupEscapingTest.test.php --- ver 5.1.1 --- 2026-12-12 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261129 LH B2 follow-up: the kassekladde lookup views must HTML-escape account, party and line texts from an imported SAF-T file.
 //             Static guard; the rendering needs a tenant DB.
+// 20261212 CDX/AST Cover display of imported data in draft lookups.
 
 use PHPUnit\Framework\TestCase;
 
@@ -31,7 +32,7 @@ final class KassekladdeLookupEscapingTest extends TestCase
         return array('creditor' => array('creditorLookup.php'), 'debitor' => array('debitorLookup.php'));
     }
 
-    /** @dataProvider partyLookups */
+    #[\PHPUnit\Framework\Attributes\DataProvider('partyLookups')]
     public function testPartyLookupEscapesNameAndAddress(string $file): void
     {
         $s = self::src($file);

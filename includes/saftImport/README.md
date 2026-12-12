@@ -1,5 +1,7 @@
 # SAF-T import (finans/saftImport.php)
 
+20261212 CDX/AST — Whole-file limits and draft projection.
+
 Reads a Danish SAF-T Financial file (1.0, 2.0 or 2.1, validated against the unchanged ERST XSD in `xsd/`) and stages
 it as unposted kassekladder plus master data. It never posts: the user reviews the kladder and posts them through
 the normal Bogfør page.
@@ -19,13 +21,14 @@ the normal Bogfør page.
 Taxonomies, UOMTable, AnalysisTypeTable, Products, PhysicalStock, Owners, Assets and SourceDocuments are read past.
 When a file has any of them, the preview names them in a warning, so nothing is dropped without the user seeing it.
 Line-level CurrencyAmount is not stored (amounts are imported in DKK); the preview says how many lines carry a
-foreign currency.
+foreign currency. Draft dates follow TransactionDate, not ValueDate. Keep the original as the audit source:
+line dimensions, VAT treatment and open items are not recreated. Review account types and party groups before posting.
 
 ## Refused as a whole (nothing is written)
 
 The preview shows a blocking conflict and no confirm button when:
 
-- the file has more than `SaftImportPlan::MAX_TRANSACTION_LINES` (50,000) lines, or one transaction has more than
+- the file has more than `SaftImportPlan::MAX_TRANSACTION_LINES` (50,000) GL lines, or one transaction or the opening voucher has more than
   1,000 lines;
 - an account description or party name contains `<`, or a journal id or journal description contains `<` or `'`.
   `finans/bogfor.php` prints these texts unescaped on the posting confirmation, so they are refused here instead;
@@ -36,7 +39,8 @@ There is no partial import and no truncation.
 
 ## Provider-assisted path (proposed; Danosoft to confirm the support procedure)
 
-A refused file is handled by Saldi support: support receives the original file, cleans or splits it with the
-customer (for example one file per fiscal year, or corrected texts), and imports the parts through this same page,
-or stages the data with the customer's approval. The customer keeps the original file as documentation for the
-sections listed under "What is not imported".
+Keep the original file, including every section listed under "What is not imported". With customer approval,
+support should validate the original, reconcile counts and balances, and request a corrected complete file
+for a fresh tenant. Do not feed successive fragments to this page: it refuses prior import drafts or postings.
+Oversized cases require a separate reviewed staging procedure, reconciliation and customer sign-off before
+any manual posting. This page does not implement that procedure.

@@ -1,9 +1,10 @@
 <?php
-// --- tests/characterization/finans/support/saft_import_fixture_helper.php --- ver 5.1.1 --- 2026-11-29 ---
+// --- tests/characterization/finans/support/saft_import_fixture_helper.php --- ver 5.1.1 --- 2026-12-12 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261128 CL/LH Helper to derive an XSD-valid, balanced, in-period 2026 copy of ERST SAF-T 2.1 for DB import tests.
 // 20261129 CL/LH Use postable equity balance-sheet account 6940 (S) instead of result transfer account 6935 (R) for opening credit balance.
+// 20261212 CDX/AST Derive synthetic balanced files for the import database tests.
 
 /**
  * Derive an XSD-valid, balanced, in-period 2026 SAF-T 2.1 XML file from ERST's public 2.1 example.

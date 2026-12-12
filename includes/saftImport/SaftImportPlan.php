@@ -868,6 +868,13 @@ final class SaftImportPlan
                 self::MAX_TRANSACTION_LINES
             );
         }
+        if (count($openingLines) > self::MAX_LINES_PER_KLADDE) {
+            $blockingConflicts[] = sprintf(
+                'Åbningsbalancen har %d linjer og kan ikke deles. Grænsen er %d. Intet importeres. Kontakt Saldi support for assisteret import.',
+                count($openingLines),
+                self::MAX_LINES_PER_KLADDE
+            );
+        }
         if ($oversizedTxTotal > 0) {
             $blockingConflicts[] = sprintf(
                 'Transaktioner overstiger grænsen på %d linjer pr. kassekladde uden at kunne splittes (%d stk.): %s%s.',
@@ -932,7 +939,7 @@ final class SaftImportPlan
             'D',
             $state['existing_adresser']['D'] ?? array(),
             $debitorGroup,
-            $warnings
+            $blockingConflicts
         );
         $supplierPlan = $this->planParties(
             $fileSuppliers,
@@ -940,12 +947,15 @@ final class SaftImportPlan
             'K',
             $state['existing_adresser']['K'] ?? array(),
             $kreditorGroup,
-            $warnings
+            $blockingConflicts
         );
 
         // Build TaxTable VAT mapping report (report only, never mutates VAT groups or kontoplan.moms).
         $vatReport = $this->buildVatReport($fileTaxCodes, $state['vat_groups'] ?? array(), $matchedFyCode);
 
+        if ($lineCount > 0) {
+            $warnings[] = 'Kladderne bruger transaktionsdatoen (TransactionDate), ikke den enkelte linjes ValueDate. Moms er allerede indeholdt i finansposterne. Der oprettes ikke åbne poster, momskoder eller dimensioner på linjerne. Gem originalfilen, og kontrollér datoer og saldi før bogføring.';
+        }
         if ($foreignCurrencyLines > 0) {
             $warnings[] = sprintf(
                 '%d posteringslinjer har fremmed valuta. Beløb importeres i lokal valuta (DKK); CurrencyAmount ignoreres.',
@@ -1541,7 +1551,7 @@ final class SaftImportPlan
     }
 
     /**
-     * Extract and truncate adresser fields for one SAF-T Customer or Supplier, emitting warnings on truncation.
+     * Check adresser column limits before allowing an import.
      *
      * @param array<string, mixed> $party
      * @param list<string> $warnings
@@ -1586,7 +1596,7 @@ final class SaftImportPlan
             $result[$col] = $trunc['value'];
             if ($trunc['truncated']) {
                 $warnings[] = sprintf(
-                    '%s %s: feltet "%s" overstiger %d tegn og afkortes ved import.',
+                    '%s %s: feltet "%s" overstiger %d tegn. Kontakt Saldi for hjælp.',
                     $partyLabel,
                     $fileId,
                     $col,

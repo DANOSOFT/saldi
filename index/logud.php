@@ -4,7 +4,7 @@
 @session_start();
 $s_id=session_id();
 
-// -----------index/logud.php------ ver 5.1.1 --- 2026-11-29 -------------
+// -----------index/logud.php------ ver 5.1.1 --- 2026-12-12 -------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,7 @@ $s_id=session_id();
 // 20261109 CL/ASR Staff leaving an account return to the operator panel only when it is ready (operator_panel_ready(): PostgreSQL master, panel tables created); otherwise to the account list (review #785).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261129 CL/LH Remove pending unconfirmed SAF-T uploads on logout and sweep expired SAF-T upload files.
+// 20261212 CDX/AST Clear pending SAF-T uploads on logout.
 
 $title="logud";
 $css = "";

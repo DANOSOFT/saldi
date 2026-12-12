@@ -34,7 +34,7 @@ final class SaftImportEncodingAndPlanTest extends TestCase
      */
     public function testLatin9ConversionRoundTripsDanishCharactersAndEuro(): void
     {
-        $utf8 = 'Åbningsbalance: Østerbro Bageri & Café — æøå ÆØÅ €';
+        $utf8 = 'Åbningsbalance: Østerbro Bageri & Café - æøå ÆØÅ €';
 
         $latin9Bytes = SaftTextEncoding::toDb($utf8, 'LATIN9');
         self::assertNotSame($utf8, $latin9Bytes);
@@ -44,7 +44,7 @@ final class SaftImportEncodingAndPlanTest extends TestCase
         self::assertStringContainsString("\xA4", $latin9Bytes);
 
         $decoded = SaftTextEncoding::fromDb($latin9Bytes, 'LATIN9');
-        // Note: em-dash (U+2014) is outside ISO-8859-15 and replaced with '?' while all Danish letters and € survive intact.
+        self::assertSame($utf8, $decoded);
         self::assertStringContainsString('Åbningsbalance: Østerbro Bageri & Café', $decoded);
         self::assertStringContainsString('æøå ÆØÅ €', $decoded);
 
@@ -56,6 +56,17 @@ final class SaftImportEncodingAndPlanTest extends TestCase
         // UTF8 tenant keeps UTF-8 bytes unchanged.
         self::assertSame($danishOnly, SaftTextEncoding::toDb($danishOnly, 'UTF8'));
         self::assertSame($danishOnly, SaftTextEncoding::fromDb($danishOnly, 'UTF8'));
+        $this->expectExceptionMessage('uden tab');
+        SaftTextEncoding::toDb($danishOnly, 'LATIN9');
+    }
+
+    public function testOversizePartyBlocksEntireImport(): void
+    {
+        $path = $this->writeMinimalSaft21(['customers' => [['id' => '1001', 'name' => 'Kunde']]]);
+        file_put_contents($path, str_replace('>Vej<', '>' . str_repeat('Ø', 60) . '<', file_get_contents($path)));
+        $plan = (new SaftImportPlan())->build($path, $this->defaultSnapshot());
+        self::assertFalse($plan['can_import']);
+        self::assertStringContainsString('overstiger 60 tegn', implode(' ', $plan['blocking_conflicts']));
     }
 
     public function testTruncateUtf8AndCvrExtractionAndPortablePlaceholders(): void
@@ -744,6 +755,26 @@ final class SaftImportEncodingAndPlanTest extends TestCase
         self::assertStringContainsString('Disse dele af filen importeres ikke: MasterFiles/UOMTable', $joined);
         self::assertStringContainsString('MasterFiles/Products', $joined);
         self::assertStringContainsString('MasterFiles/Assets', $joined);
+    }
+
+    public function testOversizedOpeningVoucherIsRefusedEvenWithFewTransactions(): void
+    {
+        $accounts = [];
+        foreach (range(10000, 11001) as $number) {
+            $accounts[] = ['id' => $number, 'desc' => 'Status', 'std' => '6810', 'type' => 'Asset'];
+        }
+        $path = $this->writeMinimalSaft21(['accounts' => $accounts, 'transactions' => [
+            ['id' => 'T1', 'lines' => [['account' => '10000', 'debit' => '10.00'], ['account' => '10001', 'credit' => '10.00']]],
+        ]]);
+        $counter = 0;
+        $xml = preg_replace_callback('~<OpeningDebitBalance>0.00</OpeningDebitBalance>~', static function () use (&$counter): string {
+            return ++$counter % 2 ? '<OpeningDebitBalance>1.00</OpeningDebitBalance>' : '<OpeningCreditBalance>1.00</OpeningCreditBalance>';
+        }, file_get_contents($path));
+        file_put_contents($path, $xml);
+        $plan = (new SaftImportPlan())->build($path, $this->defaultSnapshot());
+        self::assertFalse($plan['can_import']);
+        self::assertStringContainsString('Åbningsbalancen har 1002', implode("\n", $plan['blocking_conflicts']));
+        self::assertStringContainsString('ValueDate', implode("\n", $plan['warnings']));
     }
 
     private function defaultSnapshot(): array

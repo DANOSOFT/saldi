@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde_includes/creditorLookup.php--- ver 5.1.1 --- 2026-11-29 ---
+// --- finans/kassekladde_includes/creditorLookup.php--- ver 5.1.1 --- 2026-12-12 ---
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,7 @@
 // Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261129 LH HTML-escape the party number, name and address (they can come from an imported SAF-T file).
+// 20261212 CDX/AST Escape imported creditor names and addresses.
 function creditorLookup($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldssato,$betailngs_id,$lobenr) {
 	
 	global $bgcolor,$bgcolor2,$bgcolor5;

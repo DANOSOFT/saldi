@@ -7,6 +7,7 @@
 // 20261129 CL/LH Enforce active fiscal year in preview and confirm and remove automatic fiscal-year switching links and notice.
 // 20261129 CL/LH Delete the pending SAF-T upload and token after confirm even on failure and return to the upload screen with the error.
 // 20261212 CDX/AST Drop the "skipped over the 50,000-line cap" notes; such files are now refused as a whole.
+// 20261212 CDX/AST Enforce journal rights even on logging-only installations.
 
 /**
  * Session/account globals supplied by includes/connect.php, includes/online.php, and includes/topline_settings.php.
@@ -42,6 +43,7 @@ $permission_key = 'finans.kassekladde';
 ob_start();
 include(__DIR__ . '/../includes/connect.php');
 include(__DIR__ . '/../includes/online.php');
+require_permission('finans.kassekladde', ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? 'write' : 'read');
 include(__DIR__ . '/../includes/settings.php');
 include(__DIR__ . '/../includes/std_func.php');
 include(__DIR__ . '/../includes/topline_settings.php');
@@ -132,7 +134,7 @@ function saft_import_handle_request(array $request, array $context): ?array
                 $importer = new SaftImporter();
                 $result = $importer->import(
                     $entry['file'],
-                    $context['brugernavn'],
+                    SaftTextEncoding::fromDb($context['brugernavn'], $context['db_encode']),
                     $context['db_encode'],
                     $context['db_type'],
                     null,

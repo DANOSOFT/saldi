@@ -1,10 +1,9 @@
 <?php
-// --- includes/saftImport/SaftTextEncoding.php --- ver 5.1.1 --- 2026-11-28 ---
+// --- includes/saftImport/SaftTextEncoding.php --- ver 5.1.1 --- 2026-12-12 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261128 CL/LH Add UTF-8/LATIN9 text conversion, truncation, and portable SQL parameter helpers for SAF-T import.
-
-require_once __DIR__ . '/../stdFunc/bankImportEncoding.php';
+// 20261212 CDX/AST Refuse fields not representable in the tenant encoding.
 
 /**
  * Encoding, truncation, HTML-escaping, and portable SQL placeholder helpers for SAF-T import.
@@ -20,9 +19,11 @@ final class SaftTextEncoding
      */
     public static function toDb(string $utf8Text, string $dbEncode = 'UTF8'): string
     {
-        $clean = str_replace("\0", '', $utf8Text);
-        $charset = strtoupper(trim($dbEncode)) === 'UTF8' ? 'UTF-8' : 'ISO-8859-15';
-        return bank_import_decode_line($clean, $charset);
+        $bytes = strtoupper(trim($dbEncode)) === 'UTF8' ? $utf8Text : mb_convert_encoding($utf8Text, 'ISO-8859-15', 'UTF-8');
+        if (str_contains($bytes, "\0") || self::fromDb($bytes, $dbEncode) !== $utf8Text) {
+            throw new RuntimeException('Tekst kan ikke gemmes uden tab i regnskabets tegnsæt. Kontakt Saldi for hjælp.');
+        }
+        return $bytes;
     }
 
     /**

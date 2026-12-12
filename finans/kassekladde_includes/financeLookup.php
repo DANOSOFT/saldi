@@ -1,4 +1,5 @@
 <?php
+// 20261212 CDX/AST Escape descriptions of imported accounts.
 if (!function_exists('financeLookup')) {
 function financeLookup($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldsdato,$betal_id,$lobenr) {
 

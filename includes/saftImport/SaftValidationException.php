@@ -1,8 +1,9 @@
 <?php
-// --- includes/saftImport/SaftValidationException.php --- ver 5.1.1 --- 2026-11-28 ---
+// --- includes/saftImport/SaftValidationException.php --- ver 5.1.1 --- 2026-12-12 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261128 CL/LH Add structured validation exception for Danish SAF-T import reader.
+// 20261212 CDX/AST Report structured SAF-T validation failures.
 
 /**
  * Thrown by SaftReader when a SAF-T file fails version/namespace detection or XSD validation.

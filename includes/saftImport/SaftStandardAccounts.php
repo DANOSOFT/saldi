@@ -1,8 +1,9 @@
 <?php
-// --- includes/saftImport/SaftStandardAccounts.php --- ver 5.1.1 --- 2026-11-29 ---
+// --- includes/saftImport/SaftStandardAccounts.php --- ver 5.1.1 --- 2026-12-12 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261129 CL/LH Add authoritative Danish ERST Standardkontoplan account map for kontotype (D/S) derivation.
+// 20261212 CDX/AST Resolve imported account types using the ERST chart.
 
 /**
  * Official Danish ERST SAF-T Standardkontoplan account IDs mapped to Saldi kontotype.

@@ -1,11 +1,12 @@
 <?php
-// --- tests/characterization/finans/SaftImportPageTest.test.php --- ver 5.1.1 --- 2026-11-29 ---
+// --- tests/characterization/finans/SaftImportPageTest.test.php --- ver 5.1.1 --- 2026-12-12 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261128 CL/LH Add page-level PHPUnit test (Test 7) covering finans/saftImport.php upload, preview, confirm, PRG result, temp cleanup, and importer.php form target.
 // 20261129 CL/LH Add page regression tests for cross-company token isolation, mismatched fiscal-year switching/direct bogfor, permission-gate alignment, and TTL/logout cleanup.
 // 20261129 CL/LH Update page tests for B3 active-fiscal-year enforcement, confirm refusal after year switch, and direct kassekladde/bogfor links.
 // 20261129 CL/LH Add B6 page test verifying private pending-upload path/permissions and cleanup on cancel and confirm (success and failure).
+// 20261212 CDX/AST Verify preview, confirmation, tenant switching and cleanup.
 
 use PHPUnit\Framework\TestCase;
 
@@ -395,15 +396,13 @@ final class SaftImportPageTest extends TestCase
     /**
      * SAFT-20: finans/saftImport.php must match finans/importer.php's permission gate (no legacy $modulnr = 2).
      */
-    public function testPermissionGateMatchesImporterPhpWithoutLegacyModulnr(): void
+    public function testPermissionGateRejectsMissingJournalRightsEvenInLogMode(): void
     {
         $saftSrc = file_get_contents(__DIR__ . '/../../../finans/saftImport.php');
         self::assertIsString($saftSrc);
         self::assertStringContainsString("\$permission_key = 'finans.kassekladde';", $saftSrc);
         self::assertDoesNotMatchRegularExpression('/^\s*\$modulnr\s*=/m', $saftSrc);
 
-        // Behavioral check: a user whose legacy rettigheder position 2 is '0' (relying on Phase 3 permission key)
-        // must NOT be rejected by online.php's legacy $modulnr check.
         $userRow = CharacterizationEnv::one(self::$tenant, "SELECT id, rettigheder FROM brugere WHERE brugernavn = 'chartest' LIMIT 1");
         if ($userRow === null) {
             $userRow = CharacterizationEnv::one(self::$tenant, 'SELECT id, rettigheder FROM brugere ORDER BY id LIMIT 1');
@@ -416,22 +415,32 @@ final class SaftImportPageTest extends TestCase
             $modifiedRights = str_pad($modifiedRights, 20, '1');
         }
         $modifiedRights[2] = '0';
+        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+        $sessionId = CharacterizationEnv::sessionId();
+        $session = CharacterizationEnv::one($master, 'SELECT rettigheder FROM online WHERE session_id = $1', [$sessionId]);
+        self::assertNotNull($session);
+        $updateSession = 'UPDATE online SET rettigheder = $1 WHERE session_id = $2';
 
         try {
+            CharacterizationEnv::rows($master, $updateSession, [$modifiedRights, $sessionId]);
             CharacterizationEnv::rows(
                 self::$tenant,
                 'UPDATE brugere SET rettigheder = $1 WHERE id = $2',
                 array($modifiedRights, $userId)
             );
-            $res = $this->runPage(array('method' => 'GET'));
-            self::assertNull($res['redirect']);
-            self::assertStringContainsString('name="action" value="upload"', $res['html']);
+            foreach (['GET', 'POST'] as $method) {
+                $denied = CharacterizationEnv::runChild(__DIR__ . '/support/run_saft_import_page.php', [CharacterizationEnv::sessionId(), json_encode(['method' => $method])]);
+                self::assertStringContainsString('403', $denied['stdout']);
+                self::assertStringNotContainsString('name="action" value="upload"', $denied['stdout']);
+            }
         } finally {
             CharacterizationEnv::rows(
                 self::$tenant,
                 'UPDATE brugere SET rettigheder = $1 WHERE id = $2',
                 array($origRights, $userId)
             );
+            CharacterizationEnv::rows($master, $updateSession, [$session['rettigheder'], $sessionId]);
+            pg_close($master);
         }
     }
 

@@ -78,6 +78,9 @@ final class SaftImporter
         ?callable $beforeWriteHook = null,
         int $activeRegnaar = 0
     ): array {
+        if (!mb_check_encoding($username, 'UTF-8')) {
+            $username = SaftTextEncoding::fromDb($username, 'LATIN9');
+        }
         // Validate XML structure and XSD outside the DB lock so invalid uploads never hold a lock.
         $validation = $this->reader->validate($filePath);
         if (!$validation['valid']) {
