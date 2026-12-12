@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/dialogHead.php --- ver 5.1.1 --- 2026.12.07 ---
+// ---- includes/dialogHead.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,7 +27,9 @@
 // 20261114 CL/ASR The tip on Vis ikke igen says where the question is turned on again (Personlige indstillinger, Skjulte spørgsmål).
 // 20261116 CL/ASR The box's script is linked as saldi-dialog.js?v=3, so a browser loads the changed file (a question holds a click the browser makes under it) instead of its cached copy.
 // 20261119 CL/ASR The box's script is linked as saldi-dialog.js?v=4, so a browser loads the changed file (a form OK sends by its button's click asks prompt() again) instead of its cached copy.
+// 20261206 CL/ASR The box's script is linked as saldi-dialog.js?v=5, so a browser loads the changed file (a carried message keeps the time it first left its page) instead of its cached copy.
 // 20261207 CL/LH The box's script is linked as saldi-dialog.js?v=5, so a browser loads the changed file (OK no longer answers the same question yes for 5 seconds, review #1199) instead of its cached copy.
+// 20261211 CL/ASR The box's script is linked as saldi-dialog.js?v=6, so a browser loads the merged file (the carried message's time of 20261206 and OK's one answer of 20261207 together) instead of a cached v=5 of either.
 
 if (!function_exists('saldi_dialog_head')):
 
@@ -65,7 +67,7 @@ function saldi_dialog_head(string $javaPath, string $prefUrl): string
 	);
 	// json_encode escapes every non-ASCII letter, so the line is right in an ISO-8859-1 page as well
 	return "<script>window.SALDI_DIALOG_CFG = " . json_encode($cfg) . ";</script>\n"
-		. "<script src=\"" . htmlspecialchars($javaPath, ENT_QUOTES) . "/saldi-dialog.js?v=5\"></script>\n";
+		. "<script src=\"" . htmlspecialchars($javaPath, ENT_QUOTES) . "/saldi-dialog.js?v=6\"></script>\n";
 }
 
 endif;

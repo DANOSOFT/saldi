@@ -1,0 +1,889 @@
+/* ---- css/finans.css --- ver 5.1.1 --- 2026-12-10 ---
+   20261203 CL/ASR The finance module's shared look: the rules the owner approved for the journal list, the cash journal and the
+                   document pool (css/kladdeliste.css, css/kassekladde.css, css/bilagspulje.css) as classes every finance page can use.
+                   A page opts in with finans_look() (includes/stdFunc/finansLook.php): html.fn-page, its own html.fn-<page>, and
+                   html.fn-in-shell when the shell frames it, all set before the old navy bar is parsed. Every rule starts at html.fn-page,
+                   so no other module is touched, and every rule is screen-only, so a page prints as before. The guide for a page
+                   is finans-design/BASE_API.md.
+   20261203 CL/ASR Review of the base: the head of a frozen name column has its line again, and an entry grid's tinted rows are the cash journal's.
+                   Zero amounts are no longer faint, a report's title is 18 px, and a group row's line above is the row above's, so it is never doubled.
+                   An old layout table around the page is flattened (fn-layout), and an old one-row table can be the toolbar.
+                   Column names and a filter row printed in the body (fn-th, fn-filter) get the header band, and spacer rows (fn-gap) go.
+                   A report's heading rows inside its table (fn-rhead), a footer row in a table (fn-foot) and an empty table (fn-empty) have a look.
+                   An old heading table can stand as blocks on the ground (fn-rblock), as kontokort's #tableA does with its own rules.
+                   Period shortcuts are one segmented control (fn-seg), and a submit can look like a link (fn-linkbtn).
+                   File fields are secondary buttons, a one-column form (fn-form-1col) is an upload card, and an <hr> between a form's sections is a hairline.
+                   A bar title that carries an account or a journal number stays in the shell (fn-bar-heading), and a bar's link may sit in a <font>.
+                   Status has classes (fn-bad, fn-dot with fn-good, fn-muted, fn-warn), and a module's text has headings and paragraphs.
+                   The module, the toolbar, the error box, a table's frame and margin and its rows' padding win over the inline styles of old markup.
+                   Table cells and <font face> take Inter, and the visibility helpers come last, so they win over every display rule.
+   20261203 CL/ASR The line above a sum, group or footer row is drawn by that row, not by a :has() rule on the row above.
+                   That rule froze a 4000-line Kontokort on ssl12 for almost five minutes while it loaded.
+   20261203 CL/ASR The rules several pages copied are the base's now: the right-aligned column name, the report's info block (fn-rinfo),
+                   the module's quiet foot (fn-mod-note), a status sentence (fn-dot-line), a heading between modules (fn-sect, and 24 px
+                   above a head row after a module), a text cell that gives way (fn-ellip), a minor column (fn-minor), a table whose
+                   texts wrap (fn-wrap), a toolbar label that holds its field, and an fn-unpad toolbar's 10 px under it.
+                   A toolbar keeps its height in a filling column and its own 13 px --text against old inline sizes and greys.
+                   The $top_bund bar cells' inline padding, an inline gap or padding on Tilbage or Udskriv, a page's box-sizing on the
+                   chevron and a tab bar's hairline no longer change the head row.
+                   A filled button is the last item of its footer on screen, and a select in a form cell sits on its text's baseline.
+                   A figure that opens its posts is a link again (the link colour shows which figures drill down), and a difference row
+                   keeps its colours under the mouse.
+                   No :has() looks at a data table's rows any more: an old separator row hides its one cell, a filter row covers the
+                   line of the column names above it, and the last heading row in a table is marked (fn-rhead-last).
+   20261205 CL/ASR The look of a grid drawn by includes/grid.php is the base's now (.fn-dt on its module), as the chart of accounts is its second page.
+                   The rules are kontospec's, with its id and its :has(> thead) on the rows replaced by thead ~ tbody, so they hold for any grid.
+                   Its Redigér views are found by their POST form and the list by its GET form: a :has() on the module was checked again for
+                   every row of a long list.
+                   A page in another layout (the chart of accounts opened from Indstillinger) borrows only this block, with html.fn-embed.
+                   A head-row button marked fn-bar-plus has the journal list's plus before its word (+ Ny).
+   20261205 CL/ASR The last rule shows the page, which finans_look() hides until this stylesheet has loaded (no flash of the old look).
+   20261206 CL/ASR Two modules in a row have their 12 px only inside a wrapper: as a child of <body> the sibling rule made a long report
+                   restyle the whole page each time jQuery put its test element into <body> (Kontokort 4000 lines: 29,000 elements twice).
+   20261206 CL/ASR A report's first heading line carries its bar's Tilbage and actions in the shell (.fn-hl, finans_head_line()), so no
+                   head row of lone buttons stands above it and the heading starts 16 px under the top bar (owner, 6 Dec 2026).
+                   Only boxes change: no control moves, the bar prints where it did and the page on its own keeps its navy bar.
+                   A div marked fn-hl-flat (the VAT reports' div.fn-rinfo) gives its title and period to the line whatever order its own rules set.
+   20261206 CL/ASR On the heading line the title and the year and period share the room the buttons leave.
+                   A long department, employee or project now wraps in the period's block instead of pushing CSV onto a line of its own (828 px frame).
+   20261209 CL/ASR A grid tells its scroller how much its sticky head and footer cover (scroll-padding), so a row that gets the keyboard focus
+                   is scrolled clear of them: Tab down the chart of accounts left the focused number under "1-100 af 483". Nothing moves on screen.
+   20261209 CL/ASR Five selectors carry a :where() guard, so Firefox styles a long report once while it loads instead of two and
+                   a half to five times (Kontokort 9,763 lines: 68,000 element styles instead of 168,000 to 328,000). The finance
+                   pages are in quirks mode, where Firefox tests every td rule on every cell of the page. A :first-child, :last-child
+                   or :nth-last-child() it reaches on the way marks that element's parent, and whatever is added under a marked
+                   parent later restyles what stands there already; a :has() it reaches is asked for every cell. A guard repeats
+                   what its selector demands anyway, and :where() adds no specificity: the same elements get the same rules
+                   (tests/includes/finansStyleGuards.test.php holds each guard and that it asks nothing more).
+   20261210 CL/ASR The <hr> row of a form (fn-form) and of an old heading table (fn-rblock) is found by its one cell, not by a :has() on the row.
+                   The form's rule styled that cell already, and the heading's row is a block that has no height once its cell is hidden.
+   20261210 CL/ASR A grid's "nothing found" line (tr.fn-empty, which finans/kontospec.php's script adds) is the base's quiet centred 56 px
+                   line there too: no hairline, zebra, hover tint or extra cell after it, and its text may wrap.
+   */
+
+/* =====================================================================================================================
+   1. Page frame: the grey ground, 16 px to the frame on every side, Inter 13 px. html.fn-fill: the page does not scroll,
+      its .fn-grow element (the module) takes the height that is left and scrolls inside.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page, html.fn-page > body { background: var(--page, #eeeef0); }
+	html.fn-page > body { margin: 0; padding: 16px; box-sizing: border-box; color: var(--text, #0b1a3a);
+		font: 400 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif); }
+	/* standard.css gives every table Arial 10pt; old pages also set Arial on cells (autoudlign) and in <font face> */
+	html.fn-page table { font-family: inherit; font-size: inherit; color: inherit; }
+	html.fn-page :is(td, th) { font-family: inherit; }
+	html.fn-page font[face] { font-family: inherit; }
+
+	html.fn-page.fn-fill, html.fn-page.fn-fill > body { height: 100%; }
+	html.fn-page.fn-fill > body { display: flex; flex-direction: column; }
+	html.fn-page.fn-fill > body > * { flex: none; }
+	html.fn-page .fn-grow { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+	html.fn-page.fn-fill > body > .fn-grow { flex: 1 1 auto; }
+	html.fn-page .fn-grow > .fn-grow { flex: 1 1 auto; }
+	html.fn-page .fn-mod.fn-grow { min-height: 180px; }
+
+	/* an old layout table around the whole page (<table width=100% height=100%>: the bar in one row, the content in the next):
+	   its table, rows and cells have no box on screen, so the bar, the toolbar and the module stand on the body (fn-fill
+	   reaches the module) and its spacer cells (height=20%, a 10 px row) take no room. On paper it is the table it was. */
+	html.fn-page table.fn-layout, html.fn-page table.fn-layout > :is(tbody, thead, tfoot), html.fn-page table.fn-layout > * > tr,
+	html.fn-page table.fn-layout > * > tr > :is(td, th) { display: contents; }
+	html.fn-page.fn-fill table.fn-layout > * > tr > :is(td, th) > * { flex: none; }
+	html.fn-page.fn-fill table.fn-layout > * > tr > :is(td, th) > .fn-grow { flex: 1 1 auto; }
+	/* an old padding wrapper (<div style='padding:16px'>) adds nothing to the ground's 16 px; a module its old cell centred */
+	html.fn-page .fn-unpad { padding: 0 !important; margin: 0 !important; }
+	/* a toolbar that was such a wrapper keeps the toolbar's 10 px under it (the moms reports' Genveje) */
+	html.fn-page .fn-toolbar.fn-unpad { margin: 0 0 10px !important; }
+	html.fn-page .fn-center { margin-left: auto !important; margin-right: auto !important; }
+
+	/* the rows of includes/row-hover-style.js.php: no grey outline, the calm hover colour */
+	html.fn-page tr.hover-highlight:hover { outline: none; background-color: var(--row-hover, #f5f9fe); }
+}
+@media print {
+	html.fn-page .fn-shell-only, html.fn-page .fn-noprint { display: none !important; }
+}
+
+/* =====================================================================================================================
+   2. Head row on the ground: Tilbage left, title or tabs, the actions right (.fn-acts). With tabs (.fn-has-tabs) the row is
+      40 px with one hairline under it, as the journal list's tabs. A page that builds its own head row uses these classes;
+      the old navy bar becomes this row in the shell through the fn-bar classes (section 3).
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page .fn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 28px; margin: 0 0 12px; }
+	html.fn-page .fn-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+	html.fn-page .fn-title { margin: 0; font: 600 18px/1.2 var(--font-display, 'Saldi Grotesk', Inter, system-ui, sans-serif); letter-spacing: -.005em;
+		color: var(--text, #0b1a3a); white-space: nowrap; }
+	html.fn-page .fn-head.fn-has-tabs { align-items: stretch; min-height: 40px; margin-top: -10px; gap: 0 8px; border-bottom: 1px solid var(--edge-head, #dce2ea); }
+	html.fn-page .fn-head.fn-has-tabs > .fn-acts { align-self: center; }
+	html.fn-page .fn-tabs { display: flex; align-items: stretch; gap: 4px; }
+	html.fn-page a.fn-tab, html.fn-page a.fn-tab:link, html.fn-page a.fn-tab:visited { position: relative; display: inline-flex; align-items: center; gap: 6px;
+		padding: 0 10px; color: var(--text-2, #5b6b85); font: 500 14.5px/1 var(--font-display, 'Saldi Grotesk', Inter, system-ui, sans-serif);
+		text-decoration: none; white-space: nowrap; }
+	html.fn-page a.fn-tab:hover { color: var(--text, #0b1a3a); }
+	html.fn-page a.fn-tab.on { color: var(--text, #0b1a3a); font-weight: 600; }
+	html.fn-page a.fn-tab.on::after { content: ""; position: absolute; right: 10px; bottom: -1px; left: 10px; height: 2px; border-radius: 2px 2px 0 0;
+		background: var(--saldi-blue, #4FA0EE); }
+	html.fn-page a.fn-tab:focus-visible { outline: 2px solid #4FA0EE; outline-offset: -4px; }
+}
+
+/* =====================================================================================================================
+   3. The old navy bar ($topStyle / $buttonStyle cells, .headerbtn buttons) as the head row in the shell. The page marks
+      the bar's outer element .fn-bar and its cells: .fn-bar-back (Tilbage/Luk), .fn-bar-title (the centred title: hidden,
+      the breadcrumb names the page), .fn-bar-heading (a title that carries data: shown as the page's heading), .fn-bar-tab
+      (+ .on for the open tab), .fn-bar-act (csv, Udskriv, ...), .fn-bar-new (+ Ny: the page's one filled button), .fn-bar-skip
+      (empty and spacer cells). Every table level between them is flattened (display: contents), so the marked cells line
+      up in one flex row: Tilbage, the heading or the tabs, then the actions at the right. The same elements stay (ids, hrefs,
+      access keys, onclick); only their look changes. Opened on its own the page keeps its navy bar, with 12 px under it.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page:not(.fn-in-shell) .fn-bar { margin-bottom: 12px; }
+	html.fn-in-shell .fn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: auto; height: auto; min-height: 28px;
+		margin: 0 0 12px; padding: 0; border: 0; background: none; }
+	html.fn-in-shell .fn-bar :is(table, tbody, thead, tr, center) { display: contents; }
+	/* td:where(.fn-bar td) stands first in both: Firefox tests them on every cell of the page (quirks mode), and the guard ends
+	   the test before :has() is asked for each cell of a long report */
+	html.fn-in-shell .fn-bar td:where(.fn-bar td):not([class*="fn-bar-"]):not([hidden]):has([class*="fn-bar-"]) { display: contents; }
+	html.fn-in-shell .fn-bar td:where(.fn-bar td):not([class*="fn-bar-"]):not(:has([class*="fn-bar-"])) { display: none; }
+	/* the $top_bund cells (includes/settings.php) pad themselves 0 0 1px inline, which made such a head row 29 px */
+	html.fn-in-shell .fn-bar td[class*="fn-bar-"] { display: flex; align-items: center; gap: 8px; width: auto; height: auto; padding: 0 !important;
+		border: 0 !important; border-radius: 0 !important; background: none !important; color: var(--text, #0b1a3a) !important; text-align: left; }
+	html.fn-in-shell .fn-bar td:is(.fn-bar-title, .fn-bar-skip), html.fn-in-shell .fn-bar td[hidden] { display: none !important; }
+	/* <font color=#000066> in the bars of the import pages and bogfor */
+	html.fn-in-shell .fn-bar td[class*="fn-bar-"] font { color: inherit; }
+	/* the order on screen: Tilbage, heading or tabs, room, actions (the markup keeps its order, so Tab goes as before) */
+	html.fn-in-shell .fn-bar .fn-bar-back { order: 1; }
+	html.fn-in-shell .fn-bar :is(.fn-bar-tab, .fn-bar-heading) { order: 2; }
+	html.fn-in-shell .fn-bar::after { content: ""; order: 3; flex: 1 1 0; }
+	html.fn-in-shell .fn-bar :is(.fn-bar-act, .fn-bar-new) { order: 4; }
+
+	/* a title that carries data (an account, a journal number, a period): the breadcrumb would cut it, so it stays as the
+	   page's heading (600 18 px Saldi Grotesk), one line, ending in "…" when the row is too narrow */
+	html.fn-in-shell .fn-bar td.fn-bar-heading { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+		font: 600 18px/28px var(--font-display, 'Saldi Grotesk', Inter, system-ui, sans-serif); letter-spacing: -.005em; }
+	html.fn-in-shell .fn-bar td.fn-bar-heading :is(b, strong, big) { font: inherit; }
+
+	/* Tilbage / Luk and the actions: secondary buttons. A cell holds a link, a <button>, or a <button> in a link (then the
+	   link only wraps it), also inside a <font> (the $top_bund bars of bogfor and the import pages). The gap and the padding
+	   win over an old button's inline gap:5px or padding:0, so Tilbage and Udskriv have one size on every page. */
+	html.fn-in-shell .fn-bar :is(.fn-bar-back, .fn-bar-act, .fn-bar-new) a:has(> button) { display: inline-flex; text-decoration: none; border-radius: 4px; }
+	html.fn-in-shell .fn-bar :is(.fn-bar-back, .fn-bar-act, .fn-bar-new) :is(button, a:not(:has(> button))),
+	html.fn-in-shell .fn-bar :is(.fn-bar-back, .fn-bar-act, .fn-bar-new) > a > button {
+		display: inline-flex; align-items: center; justify-content: center; gap: 6px !important; box-sizing: border-box; width: auto !important; height: 28px; margin: 0;
+		padding: 0 12px !important; border: 1px solid var(--border-field, #c6d2e4) !important; border-radius: 4px !important; background: var(--surface, #ffffff) !important;
+		color: var(--text, #0b1a3a) !important; font: 500 13px/1 var(--font-ui, Inter, system-ui, sans-serif); text-decoration: none; white-space: nowrap; cursor: pointer; }
+	html.fn-in-shell .fn-bar :is(.fn-bar-back, .fn-bar-act, .fn-bar-new) :is(button, a:not(:has(> button))):hover,
+	html.fn-in-shell .fn-bar :is(.fn-bar-back, .fn-bar-act, .fn-bar-new) > a > button:hover {
+		border-color: var(--border-field-hover, #a9b8cf) !important; background: var(--hover, #eef2f8) !important; text-decoration: none; }
+	html.fn-in-shell .fn-bar .fn-bar-new :is(button, a:not(:has(> button))), html.fn-in-shell .fn-bar .fn-bar-new > a > button {
+		border-color: #114691 !important; background: #114691 !important; color: #ffffff !important; font-weight: 600; }
+	html.fn-in-shell .fn-bar .fn-bar-new :is(button, a:not(:has(> button))):hover, html.fn-in-shell .fn-bar .fn-bar-new > a > button:hover {
+		border-color: #0f3e82 !important; background: #0f3e82 !important; }
+	html.fn-in-shell .fn-bar :is(.fn-bar-back, .fn-bar-act, .fn-bar-new) :is(a, button):focus-visible { outline: 2px solid #4FA0EE; outline-offset: 1px; }
+	/* the bar's white icons go; Tilbage gets the quiet chevron of the pool's Tilbage instead (content-box: a page's own
+	   *::before { box-sizing: border-box }, as autoudlign's, made the chevron and the button 1.5 px narrower) */
+	html.fn-in-shell .fn-bar :is(.fn-bar-back, .fn-bar-act, .fn-bar-new, .fn-bar-tab) :is(svg, i.fa, img) { display: none; }
+	html.fn-in-shell .fn-bar .fn-bar-back :is(button, a:not(:has(> button))), html.fn-in-shell .fn-bar .fn-bar-back > a > button { padding: 0 12px 0 10px !important; }
+	html.fn-in-shell .fn-bar .fn-bar-back :is(button, a:not(:has(> button)))::before, html.fn-in-shell .fn-bar .fn-bar-back > a > button::before {
+		content: ""; flex: none; box-sizing: content-box; width: 6px; height: 6px; margin: 0 1px 0 2px; border-left: 1.5px solid currentColor;
+		border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
+	/* + Ny (a cell marked fn-bar-plus): the journal list's plus before the word (its 12 px svg, drawn as a mask in the text's colour) */
+	html.fn-in-shell .fn-bar .fn-bar-plus :is(button, a:not(:has(> button)))::before, html.fn-in-shell .fn-bar .fn-bar-plus > a > button::before {
+		content: ""; flex: none; width: 12px; height: 12px; background: currentColor;
+		-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1.5v9M1.5 6h9' stroke='black' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+		mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1.5v9M1.5 6h9' stroke='black' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat; }
+
+	/* tabs: the journal list's tabs (a.kl-tab); the row gets its 40 px and its hairline, inside the 40 px whether the bar is a
+	   table or a div (a div counted it below, so regnskab.php's row stood 1 px lower than budget.php's) */
+	html.fn-in-shell .fn-bar:has(.fn-bar-tab) { box-sizing: border-box; align-items: stretch; gap: 0 4px; min-height: 40px; margin-top: -10px;
+		border-bottom: 1px solid var(--edge-head, #dce2ea); }
+	html.fn-in-shell .fn-bar:has(.fn-bar-tab) td[class*="fn-bar-"]:not(.fn-bar-tab) { align-self: center; }
+	html.fn-in-shell .fn-bar td.fn-bar-tab { position: relative; align-items: stretch; }
+	html.fn-in-shell .fn-bar .fn-bar-tab > a { display: flex; align-items: stretch; text-decoration: none; }
+	html.fn-in-shell .fn-bar .fn-bar-tab > :is(button, a:not(:has(> button))), html.fn-in-shell .fn-bar .fn-bar-tab > a > button {
+		display: inline-flex; align-items: center; gap: 6px; width: auto !important; height: auto; margin: 0; padding: 0 10px; border: 0 !important;
+		border-radius: 0 !important; background: none !important; color: var(--text-2, #5b6b85) !important;
+		font: 500 14.5px/1 var(--font-display, 'Saldi Grotesk', Inter, system-ui, sans-serif); text-decoration: none; white-space: nowrap; cursor: pointer; }
+	html.fn-in-shell .fn-bar .fn-bar-tab :is(a, button):hover { color: var(--text, #0b1a3a) !important; }
+	html.fn-in-shell .fn-bar .fn-bar-tab.on :is(a, button) { color: var(--text, #0b1a3a) !important; font-weight: 600; cursor: default; }
+	html.fn-in-shell .fn-bar .fn-bar-tab.on::after { content: ""; position: absolute; right: 10px; bottom: -1px; left: 10px; height: 2px;
+		border-radius: 2px 2px 0 0; background: var(--saldi-blue, #4FA0EE); }
+	html.fn-in-shell .fn-bar .fn-bar-tab :is(a, button):focus-visible { outline: 2px solid #4FA0EE; outline-offset: -4px; }
+}
+
+/* =====================================================================================================================
+   3a. A report's first heading line carries its bar's buttons in the shell (.fn-hl from finans_head_line(); owner, 6 Dec 2026).
+       On the one element that holds both the marked bar and the report's heading (.fn-rtitle, .fn-rmeta): its tables, rows
+       and cells have no box, so Tilbage/Luk, the title, the year and period and the actions stand in one flex row, the first
+       thing 16 px under the top bar, and what else it holds (the statements' company line) starts the line under it. The bar's
+       own levels and cells are section 3's (its buttons keep their look); inside the title and the meta nothing is flattened.
+       Nothing moves in the markup, so every control keeps its element, form, access key and Tab order (Tilbage, then the
+       actions, as on screen), the bar prints where it did, and opened on its own the page keeps its navy bar. Not for a bar
+       with tabs: that head row stays (DESIGN_RULES 1.10).
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page.fn-in-shell .fn-hl { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; box-sizing: border-box; width: auto; min-height: 28px;
+		margin: 0 0 4px; padding: 0; border: 0; background: none; }
+	html.fn-page.fn-in-shell .fn-hl :is(table, thead, tbody, tfoot, tr, td, th, .fn-hl-flat):not([hidden], .fn-bar *, .fn-rtitle, .fn-rtitle *, .fn-rmeta, .fn-rmeta *) {
+		display: contents; }
+	/* the room before the actions is the meta's auto margin here, not the bar's spacer */
+	html.fn-page.fn-in-shell .fn-hl .fn-bar::after { content: none; }
+	/* the order on the line (the markup keeps its order): Tilbage, the title, the year and period at the right, the actions;
+	   then a zero-high item that ends the line, so anything else in the box (order 0) stands under it.
+	   The title and the meta share what Tilbage and the actions leave. A flex line breaks on the items' own widths before
+	   anything shrinks, so each starts from nothing (flex-basis 0: a long department, employee or project in the meta pushed
+	   CSV under the line at an 828 px frame), grows to its own width at most (max-content; what is left goes to the meta's
+	   auto margin, as before) and the one that needs more takes the rest: a long title gives way with "…", a long meta
+	   wraps in its own small table. Only a meta wider at its narrowest than the line's room breaks the line */
+	html.fn-page.fn-in-shell .fn-hl .fn-bar-back { order: -5; }
+	html.fn-page.fn-in-shell .fn-hl :is(.fn-rtitle, .fn-bar-heading) { order: -4; flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden;
+		text-overflow: ellipsis; padding: 0; }
+	html.fn-page.fn-in-shell .fn-hl .fn-rmeta { order: -3; flex: 1 1 0; max-width: max-content; margin-left: auto; padding: 0; }
+	html.fn-page.fn-in-shell .fn-hl :is(.fn-bar-act, .fn-bar-new) { order: -2; }
+	html.fn-page.fn-in-shell .fn-hl::after { content: ""; order: -1; flex: 0 0 100%; height: 0; }
+	/* the company line under it keeps the heading's 4 px above and, with the box's 4 px, 12 px to the module */
+	html.fn-page.fn-in-shell .fn-hl .fn-rco { margin: 4px 0 8px; }
+	/* an old <hr> row of the heading (its cell has no box now) */
+	html.fn-page.fn-in-shell .fn-hl hr:not(.fn-rmeta *) { display: none; }
+	/* a <div> between the box and the heading marked fn-hl-flat (the VAT reports' div.fn-rinfo): its title and period join the
+	   line whatever order the div's own rules gave them (div.fn-rinfo > .fn-rmeta has order 1), and what else it holds (the
+	   company) stands under the line as the company line does */
+	html.fn-page.fn-in-shell .fn-hl .fn-hl-flat > .fn-rtitle { order: -4; }
+	html.fn-page.fn-in-shell .fn-hl .fn-hl-flat > .fn-rmeta { order: -3; margin-left: auto; }
+	html.fn-page.fn-in-shell .fn-hl .fn-hl-flat > :not(.fn-rtitle, .fn-rmeta) { margin: 4px 0 8px; }
+}
+
+/* =====================================================================================================================
+   4. The module: what is a table or a grid, with its footer, sits in one white module on the ground. .fn-scroll is the part
+      that scrolls (both ways: a 12-month table scrolls sideways inside the module, never the page). .fn-mod-foot is the
+      module's footer row (buttons, pager, a quiet note); .fn-foot-end pushes what follows it to the right. .fn-mod-body is
+      content with 16 px to the frame (a form, a text). .fn-toolbar is a row of fields and buttons on the ground above it
+      (a div, a form, or an old one-row table). The module's frame and the toolbar's row win over old inline styles.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page .fn-mod { display: flex; flex-direction: column; box-sizing: border-box; min-width: 0; overflow: hidden;
+		background: var(--surface, #ffffff) !important; border: 1px solid var(--edge, #cdd4df) !important; border-radius: var(--r-mod, 6px) !important;
+		box-shadow: var(--lift, 0 1px 2px rgba(11,26,58,.08), 0 4px 12px rgba(11,26,58,.06)) !important; }
+	html.fn-page table.fn-mod { display: table; border-collapse: separate; border-spacing: 0; overflow: visible; }
+	/* two modules in a row inside a wrapper (saft's file under its card, listeangivelse's two cards) have 12 px between them.
+	   Not at the page's own level: a sibling rule whose subject is a child of <body> makes the browser restyle the whole page
+	   each time a script puts an element into <body> (jQuery 1.8 does it twice on DOMContentLoaded), 0.2-0.6 s on a long
+	   Kontokort or Regnskab. The :not() fails there before the sibling is looked at; two such modules need a wrapper <div>. */
+	html.fn-page .fn-mod + .fn-mod:not(body > *) { margin-top: 12px; }
+	/* old wrappers carry their own height (calc(100vh - 140px) and the like), often inline */
+	html.fn-page .fn-scroll { flex: 1 1 auto; min-height: 0; height: auto !important; max-height: none !important; overflow: auto; position: relative; }
+	html.fn-page .fn-mod-body { padding: 16px; }
+	html.fn-page .fn-mod-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; box-sizing: border-box; min-height: 46px;
+		margin: 0; padding: 8px 16px; border-top: 1px solid var(--border, #e4e8ef); background: var(--surface, #ffffff);
+		font: 400 12px/1.3 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); }
+	html.fn-page :is(.fn-mod-foot, .fn-foot-row) :is(input, button, a, select) { margin: 0 !important; }
+	html.fn-page .fn-foot-end, html.fn-page :is(.fn-mod-foot, .fn-foot-row, .fn-toolbar, .fn-head) .fn-foot-end { margin-left: auto !important; }
+	/* the footer's filled button is its last item on screen, as the cash journal's Bogfør, also where the markup prints it
+	   first (it is the first submit button, the one Enter presses): put fn-foot-end on the first item of the right-hand group
+	   (the filled button itself when it stands alone at the right) */
+	html.fn-page :is(.fn-mod-foot, .fn-foot-row) > .fn-primary { order: 1; }
+	/* links in text on the page's own furniture: Saldi's link blue, underlined on hover */
+	html.fn-page :is(.fn-mod-foot, .fn-toolbar, .fn-mod-body, .fn-mod-note, .fn-msg, .fn-msg-warn) a:not(.fn-btn):not([class*="button"]) { color: var(--link, #1b68bd); text-decoration: none; }
+	html.fn-page :is(.fn-mod-foot, .fn-toolbar, .fn-mod-body, .fn-mod-note, .fn-msg, .fn-msg-warn) a:not(.fn-btn):not([class*="button"]):hover { text-decoration: underline; text-underline-offset: 2px; }
+	/* the module's quiet foot: a note under its table (moms_rubrik, moms_oss, moms_periode), 12 px from its edge as the table's
+	   first cell; its old inline padding, margin, size and grey give way */
+	html.fn-page .fn-mod > .fn-mod-note { margin: 0 !important; padding: 10px 12px 12px !important; font-size: 12px !important; line-height: 1.5;
+		color: var(--text-2, #5b6b85) !important; }
+	/* the toolbar: its own height in a filling column (flex: none: a .fn-grow form around it and a tall module must not squeeze
+	   it to 28 px and lay its second row under the module), and the page's 13 px --text against an old inline size and grey */
+	html.fn-page .fn-toolbar { display: flex !important; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 28px; margin: 0 0 10px;
+		font-size: 13px !important; color: var(--text, #0b1a3a) !important; }
+	html.fn-page .fn-label, html.fn-page .fn-toolbar b { font-weight: 600; color: var(--text, #0b1a3a); }
+	/* a label that holds its field (<span class='fn-label'>Dato <input></span>): one pair, 6 px between them, never broken */
+	html.fn-page .fn-toolbar .fn-label:has(> :is(input, select)) { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+	/* a heading between two modules on the ground: .fn-sect (the module's sub-heading, 600 14.5 px Grotesk: 18 px is the
+	   page's own name) for a section; a .fn-head (the page's 18 px heading, as provisionsrapport's next employee) after a module
+	   stands 24 px under it. These two still look at the sibling before them in <body> (moms_oss, provisionsrapport: short pages,
+	   measured 2-7 ms; 35-105 ms at 500-600 rows), so a long report does not put .fn-sect or .fn-head at its top level (see .fn-mod) */
+	html.fn-page .fn-sect { margin: 6px 0 8px !important; font: 600 14.5px/1.3 var(--font-display, 'Saldi Grotesk', Inter, system-ui, sans-serif) !important;
+		letter-spacing: -.005em; color: var(--text, #0b1a3a) !important; }
+	html.fn-page .fn-mod + .fn-sect { margin-top: 20px !important; }
+	html.fn-page .fn-mod + .fn-head { margin-top: 24px; }
+	/* an old one-row table as the toolbar (kontrolspor's line count and arrows): its cells line up in the row, empty ones go */
+	html.fn-page table.fn-toolbar { width: auto !important; border-spacing: 0; }
+	html.fn-page table.fn-toolbar > :is(tbody, thead, form), html.fn-page table.fn-toolbar > * > :is(tr, form) { display: contents; }
+	html.fn-page table.fn-toolbar > * > tr > td { display: flex; align-items: center; gap: 8px; width: auto !important; height: auto; padding: 0; }
+	html.fn-page table.fn-toolbar > * > tr > td:empty { display: none; }
+
+	/* text in a module (saft, a done card): headings and paragraphs in the module's type */
+	html.fn-page .fn-mod-body :is(h1, h2) { margin: 0 0 8px; font: 600 18px/1.2 var(--font-display, 'Saldi Grotesk', Inter, system-ui, sans-serif);
+		letter-spacing: -.005em; color: var(--text, #0b1a3a); }
+	html.fn-page .fn-mod-body h3 { margin: 16px 0 6px; font: 600 14.5px/1.3 var(--font-display, 'Saldi Grotesk', Inter, system-ui, sans-serif); color: var(--text, #0b1a3a); }
+	html.fn-page .fn-mod-body p { margin: 0 0 8px; font: 400 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text, #0b1a3a); }
+	/* :where(.fn-mod-body > *) stands before :last-child: asked of every element, :last-child marks every parent, <body> too,
+	   and what a script or the page adds after the module then restyles the whole module (Firefox) */
+	html.fn-page .fn-mod-body > :where(.fn-mod-body > *):last-child { margin-bottom: 0; }
+	html.fn-page .fn-mod-body mark { background: none; color: var(--text, #0b1a3a); font-weight: 600; }
+	/* nothing to show: one quiet centred block in the module (the journal list's tr.kl-empty) */
+	html.fn-page .fn-empty { padding: 20px 16px; text-align: center; font: 400 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-3, #8a97ad); }
+	html.fn-page .fn-empty :is(h1, h2, h3) { margin: 0 0 6px; font: 600 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif); letter-spacing: 0; color: var(--text-2, #5b6b85); }
+	html.fn-page .fn-empty p { max-width: 640px; margin: 0 auto 4px; color: var(--text-3, #8a97ad); }
+}
+
+/* =====================================================================================================================
+   5. Tables: table.fn-tbl in a module. Header band (thead, or a header row in the body: tr.fn-th) grey with bold column
+      names and one line under the last header row; a filter row (thead's second row, or tr.fn-filter) holds small fields.
+      Rows 24 px (28 px in an entry grid: .fn-grid) with a hairline under each; zebra starts white: tr.fn-alt marks a tinted
+      row (the page restarts it after each group row), or .fn-zebra tints every second row. tr.fn-grp: a group / heading
+      row, tr.fn-sum: a sum / total row, tr.fn-quiet: a calm row (Primosaldo), tr.fn-bad: a difference, tr.fn-gap: an old
+      spacer row (hidden), tr.fn-rhead: the report's heading printed as the table's first rows, tr.fn-foot: a footer row,
+      tr.fn-empty: "nothing found". td.fn-num: an amount. The old bgcolor zebra and the pink sum rows are painted over (a
+      td's background covers its row's), and the cells' padding wins over inline padding. .fn-freeze keeps the first two
+      columns in view when the table scrolls sideways.
+   ===================================================================================================================== */
+@media screen {
+	/* the table fills its module: its own frame (border=1), width (75%) and margin (inline margin-top) go */
+	html.fn-page table.fn-tbl { width: 100% !important; margin: 0 !important; border: 0; border-collapse: separate; border-spacing: 0; background: var(--surface, #ffffff);
+		font: 400 13px/1.3 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text, #0b1a3a); font-variant-numeric: tabular-nums; }
+	html.fn-page table.fn-tbl.fn-nowrap :is(td, th) { white-space: nowrap; }
+	/* header band: the thead's cells, or the cells of a header row the page prints in the body (tr.fn-th) */
+	html.fn-page table.fn-tbl > thead { background: var(--surface-2, #f7f9fc) !important; border: 0; }
+	html.fn-page table.fn-tbl > thead > tr > :is(th, td) { padding: 0 8px !important; }
+	html.fn-page table.fn-tbl > thead > tr > :is(th, td), html.fn-page table.fn-tbl > tbody > tr.fn-th > :is(th, td) { height: 30px; box-sizing: border-box;
+		vertical-align: middle; white-space: nowrap; border: 0; background: var(--surface-2, #f7f9fc) !important; box-shadow: inset 0 -1px 0 var(--edge-head, #dce2ea);
+		color: var(--text, #0b1a3a); font: 700 12.5px/1.2 var(--font-ui, Inter, system-ui, sans-serif); cursor: default; }
+	html.fn-page table.fn-tbl > thead > tr > :is(th, td) :is(b, strong), html.fn-page table.fn-tbl > tbody > tr.fn-th > :is(th, td) :is(b, strong) { font-weight: inherit; }
+	/* a column name over figures stands right, as its figures: standard.css sets every th left, so align=right never showed */
+	html.fn-page table.fn-tbl > thead > tr > th[align="right"] { text-align: right; }
+	html.fn-page table.fn-tbl > thead a, html.fn-page table.fn-tbl > tbody > tr.fn-th > :is(th, td) a,
+	html.fn-page table.fn-tbl > tbody > tr.fn-th > :is(th, td) a:is(:link, :visited) { color: inherit; text-decoration: none; }
+	html.fn-page table.fn-tbl > thead a:hover, html.fn-page table.fn-tbl > tbody > tr.fn-th > :is(th, td) a:hover {
+		color: var(--link, #1b68bd); text-decoration: underline; text-underline-offset: 2px; }
+	/* a filter row under the column names: the journal list's search row (small fields in the band, the line under it) */
+	html.fn-page table.fn-tbl > thead > tr:not(:first-of-type) > :is(th, td), html.fn-page table.fn-tbl > tbody > tr.fn-filter > :is(th, td) {
+		height: 28px; box-sizing: border-box; padding: 0 4px 6px !important; vertical-align: middle; border: 0; background: var(--surface-2, #f7f9fc) !important;
+		box-shadow: inset 0 -1px 0 var(--edge-head, #dce2ea); font-weight: 400; }
+	html.fn-page table.fn-tbl > thead > tr:not(:first-of-type) :is(input:not([type]), input[type="text"], input[type="number"], input[type="date"], input[type="search"]),
+	html.fn-page table.fn-tbl > tbody > tr.fn-filter :is(input:not([type]), input[type="text"], input[type="number"], input[type="date"], input[type="search"]) {
+		box-sizing: border-box; width: 100% !important; min-width: 40px; height: 22px; padding: 0 6px; font: 400 12px/1 var(--font-ui, Inter, system-ui, sans-serif);
+		text-align: left !important; }
+	html.fn-page table.fn-tbl > thead > tr:not(:first-of-type) > .fn-num :is(input:not([type]), input[type="text"], input[type="number"]),
+	html.fn-page table.fn-tbl > tbody > tr.fn-filter > .fn-num :is(input:not([type]), input[type="text"], input[type="number"]) { text-align: right !important; }
+	html.fn-page table.fn-tbl > thead > tr:not(:first-of-type) select, html.fn-page table.fn-tbl > tbody > tr.fn-filter select { height: 22px; font-size: 12px; }
+	/* the line goes under the last header row only (a table that repeats its column names per section, as bogfor, has a
+	   tr.fn-th in each section, and no filter row). In the body a filter row covers the line of the column names above it
+	   with the band's colour (its 1 px shadow upwards is painted after the row above): a :has(~ tr.fn-filter) on the names'
+	   row was checked again for every row the browser added to a long list */
+	html.fn-page table.fn-tbl > thead > tr:not(:last-of-type) > :is(th, td) { box-shadow: none; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-th ~ tr.fn-filter > :is(th, td) { box-shadow: 0 -1px 0 var(--surface-2, #f7f9fc), inset 0 -1px 0 var(--edge-head, #dce2ea); }
+	/* the head stays in view in a scrolling module (a filter row under it too) */
+	html.fn-page .fn-scroll > table.fn-tbl > thead > tr:first-of-type > :is(th, td), html.fn-page .fn-scroll > table.fn-tbl > tbody > tr.fn-th > :is(th, td) {
+		position: sticky; top: 0; z-index: 2; }
+	html.fn-page .fn-scroll > table.fn-tbl > thead > tr:nth-of-type(2) > :is(th, td), html.fn-page .fn-scroll > table.fn-tbl > tbody > tr.fn-th ~ tr.fn-filter > :is(th, td) {
+		position: sticky; top: 30px; z-index: 2; }
+	/* rows */
+	html.fn-page table.fn-tbl > tbody > tr { background: transparent; outline: none; }
+	html.fn-page table.fn-tbl > tbody > tr > :is(td, th) { height: 24px; box-sizing: border-box; padding: 0 8px !important; vertical-align: middle;
+		border: 0; border-bottom: 1px solid var(--border, #e4e8ef); background: var(--surface, #ffffff); color: inherit; }
+	html.fn-page table.fn-tbl.fn-grid > tbody > tr > :is(td, th) { height: 28px; }
+	html.fn-page table.fn-tbl > * > tr > :is(td, th):first-child { padding-left: 12px !important; }
+	html.fn-page table.fn-tbl > * > tr > :is(td, th):last-child { padding-right: 12px !important; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-alt > :is(td, th) { background: #f0f3f8; }
+	/* :where() keeps the counted rows at tr.fn-alt's weight, so hover, sum, group and difference rows still win */
+	html.fn-page table.fn-tbl.fn-zebra > tbody > tr:where(:nth-child(even of tr:not(.fn-th, .fn-filter, .fn-gap, .fn-gone, .fn-rhead))) > :is(td, th) { background: #f0f3f8; }
+	/* an entry grid's tinted rows are the cash journal's (--surface-2), so its column lines show on every row */
+	html.fn-page table.fn-tbl.fn-grid > tbody > tr.fn-alt > :is(td, th) { background: var(--surface-2, #f7f9fc); }
+	/* a difference or an error (moms_afstemning's #ffe0e0 row): --bad on --bad-bg (keep the inline style the help script reads) */
+	html.fn-page table.fn-tbl > tbody > tr.fn-bad > :is(td, th) { background: var(--bad-bg, #fdecec); }
+	/* hover: not on group, sum, header, footer and empty rows, and not on a difference, which keeps its colours */
+	html.fn-page table.fn-tbl > tbody > tr:not(.fn-grp, .fn-sum, .fn-th, .fn-filter, .fn-rhead, .fn-foot, .fn-empty, .fn-bad):hover > :is(td, th) { background: var(--row-hover, #f5f9fe); }
+	html.fn-page table.fn-tbl > tbody > tr:is(:hover, .hover-highlight:hover) { outline: none; }
+	/* an old separator row (<tr><td colspan><hr></td></tr>), an empty last row, or a spacer row the page marks (tr.fn-gap: a
+	   <tr><td><br></td></tr>, which is not :empty): the hairlines do that job. The first two hide their one cell, and a row
+	   without a cell has no height: a :has() on the rows themselves was checked again for every row a long report added */
+	html.fn-page table.fn-tbl > tbody > tr > td:only-child:empty, html.fn-page table.fn-tbl > tbody > tr > td:only-child:has(> hr:only-child),
+	html.fn-page table.fn-tbl > tbody > tr.fn-gap { display: none; }
+	/* sum / total rows: bold, one line above (the row above's hairline in --edge-head), no fill */
+	html.fn-page table.fn-tbl > tbody > tr.fn-sum > :is(td, th) { background: var(--surface, #ffffff); font-weight: 700; }
+	/* The line above a sum, group or footer row is drawn by that row itself, as a 1 px shadow over the hairline of the row
+	   above. A rule on the row above (tr:has(+ tr.fn-sum)) froze a 4000-line Kontokort for minutes while it loaded: the
+	   browser checks such a rule again for every row it adds. A hidden input or a hidden spacer row between the two rows
+	   does not matter this way. */
+	html.fn-page table.fn-tbl > tbody > tr.fn-sum > :is(td, th) { box-shadow: 0 -1px 0 var(--edge-head, #dce2ea); }
+	/* group / heading rows: the journal list's tr.kl-grp. The line above one is the row above's hairline in the group's
+	   colour, so there is never a second line: not under the header, not between two group rows, not where an old spacer or
+	   <hr> row (hidden) stands between them. A hidden input printed between two rows is an element between them (budget's
+	   kontonr[]): these rules look past one. */
+	html.fn-page table.fn-tbl > tbody > tr.fn-grp > :is(td, th) { height: 28px; border-bottom: 1px solid #d3dbe7; background: #e3e9f2;
+		color: var(--text, #0b1a3a); font: 700 12px/1.2 var(--font-ui, Inter, system-ui, sans-serif); }
+	html.fn-page table.fn-tbl > tbody > tr.fn-grp > :is(td, th) :is(b, strong) { font-weight: inherit; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-grp > :is(td, th) { box-shadow: 0 -1px 0 #d3dbe7; }
+	/* not over the column names' line (a group row right under them, or the first row of the body) */
+	html.fn-page table.fn-tbl > tbody > :is(tr.fn-th, tr.fn-filter) + tr:is(.fn-grp, .fn-sum) > :is(td, th),
+	html.fn-page table.fn-tbl > tbody > tr:is(.fn-grp, .fn-sum):first-child > :is(td, th) { box-shadow: none; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-quiet > :is(td, th) { color: var(--text-2, #5b6b85); }
+	/* the report's heading printed as the first rows of its table (title and period, the company): white, no lines, no hover,
+	   16 px from the frame; one line under the last of them, which the page marks tr.fn-rhead.fn-rhead-last (a :has(~) that
+	   looked for a later heading row was checked again for every row the table added) */
+	html.fn-page table.fn-tbl > tbody > tr.fn-rhead { display: table-row; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-rhead > :is(td, th) { height: auto; padding: 2px 12px !important; vertical-align: bottom; border-bottom: 0;
+		background: var(--surface, #ffffff) !important; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-rhead:first-of-type > :is(td, th) { padding-top: 14px !important; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-rhead.fn-rhead-last > :is(td, th) { padding-bottom: 12px !important; border-bottom: 1px solid var(--edge-head, #dce2ea); }
+	html.fn-page table.fn-tbl > tbody > tr.fn-rhead .fn-rco { margin: 0; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-rhead > .fn-rmeta { color: var(--text-2, #5b6b85); }
+	/* a footer row inside a table (bogfor's Bogfør / Simulér / Tilbage row, which must stay in its form): the module's footer,
+	   held at the module's foot while the table scrolls */
+	html.fn-page table.fn-tbl > :is(tbody, tfoot) > tr.fn-foot > :is(td, th) { height: 46px; box-sizing: border-box; padding: 8px 16px !important; vertical-align: middle;
+		border: 0; background: var(--surface, #ffffff) !important; box-shadow: inset 0 1px 0 var(--border, #e4e8ef); text-align: left;
+		font: 400 12px/1.3 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); }
+	html.fn-page table.fn-tbl > :is(tbody, tfoot) > tr.fn-foot > :is(td, th) > .fn-foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+	/* the footer row covers the hairline of the row above with white and draws its own line, which stays when it sticks */
+	html.fn-page table.fn-tbl > tbody > tr.fn-foot > :is(td, th) { box-shadow: 0 -1px 0 var(--surface, #ffffff), inset 0 1px 0 var(--border, #e4e8ef); }
+	html.fn-page .fn-scroll > table.fn-tbl > :is(tbody, tfoot) > tr.fn-foot > :is(td, th) { position: sticky; bottom: 0; z-index: 2; }
+	/* nothing found: one quiet centred line (the journal list's tr.kl-empty) */
+	html.fn-page table.fn-tbl > tbody > tr.fn-empty > :is(td, th) { height: 56px; text-align: center; border-bottom: 0; background: var(--surface, #ffffff);
+		color: var(--text-3, #8a97ad); cursor: default; }
+	/* amounts */
+	html.fn-page table.fn-tbl :is(td, th).fn-num { text-align: right; white-space: nowrap; }
+	/* links: blue, underlined only on hover. A figure that opens its posts (regnskab's months, a report's amounts) is a link
+	   too: the link colour is what tells a figure that drills down from a sum that does not (the old page underlined them) */
+	html.fn-page table.fn-tbl > tbody a, html.fn-page table.fn-tbl > tbody a:link, html.fn-page table.fn-tbl > tbody a:visited { color: var(--link, #1b68bd); text-decoration: none; }
+	html.fn-page table.fn-tbl > tbody a:hover { color: var(--link, #1b68bd); text-decoration: underline; text-underline-offset: 2px; }
+	html.fn-page table.fn-tbl a.fn-id { font-weight: 600; }
+	/* a text cell that gives way (td.fn-ellip): it never widens the table (max-width 0), takes the width the other columns
+	   leave (give its column a width share, e.g. th width 70 %, and a min-width where a narrow frame should scroll instead),
+	   stays one line and ends in "…"; the page prints the whole text as the cell's title. Not on a sum row's cells. */
+	html.fn-page table.fn-tbl > tbody > tr > td.fn-ellip { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	/* a minor column next to the main text (an account or a VAT name, a VAT code, a note): 12 px --text-2, over an old inline
+	   0.85em and grey; in a difference row it takes the row's colour */
+	html.fn-page table.fn-tbl > tbody > tr > td.fn-minor { font-size: 12px !important; color: var(--text-2, #5b6b85) !important; }
+	html.fn-page table.fn-tbl > tbody > tr.fn-bad > td.fn-minor { color: inherit !important; }
+	/* a table whose texts wrap (table.fn-wrap: long bank and import texts): in a fn-nowrap table too, the text cells wrap while
+	   the figures (td align=right) stay on one line, and a wrapped text keeps 3 px above and below; a one-line row stays 24 px */
+	html.fn-page table.fn-tbl.fn-wrap > tbody > tr:not(.fn-th) > td:not([align="right"]) { white-space: normal; }
+	html.fn-page table.fn-tbl.fn-wrap > tbody > tr:not(.fn-th) > td { padding-top: 3px !important; padding-bottom: 3px !important; }
+	/* a clickable cell (onclick): the pointer and the link colour on hover */
+	html.fn-page table.fn-tbl > tbody td[onclick] { cursor: pointer; }
+	html.fn-page table.fn-tbl > tbody td[onclick]:hover { color: var(--link, #1b68bd); }
+	/* the first two columns stay in view when the table scrolls sideways: --fn-freeze-w is the first column's width,
+	   --fn-freeze-name the second's at most (a longer name ends in "…"; give the cell a title with the whole name) */
+	html.fn-page table.fn-tbl.fn-freeze > * > tr > :is(td, th):first-child:not([colspan]) { position: sticky; left: 0; z-index: 1; box-sizing: border-box;
+		width: var(--fn-freeze-w, 80px); min-width: var(--fn-freeze-w, 80px); max-width: var(--fn-freeze-w, 80px); overflow: hidden; text-overflow: ellipsis; }
+	html.fn-page table.fn-tbl.fn-freeze > * > tr > :is(td, th):nth-child(2):not([colspan]) { position: sticky; left: var(--fn-freeze-w, 80px); z-index: 1;
+		max-width: var(--fn-freeze-name, 280px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset -1px 0 0 var(--border, #e4e8ef); }
+	/* in the head the frozen cells lie above the scrolling ones, and the name column keeps the header's line under it */
+	html.fn-page table.fn-tbl.fn-freeze > thead > tr > :is(td, th):is(:first-child, :nth-child(2)):not([colspan]),
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr:is(.fn-th, .fn-filter) > :is(td, th):is(:first-child, :nth-child(2)):not([colspan]) { z-index: 3; }
+	html.fn-page table.fn-tbl.fn-freeze > thead > tr > :is(td, th):nth-child(2):not([colspan]),
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr:is(.fn-th, .fn-filter) > :is(td, th):nth-child(2):not([colspan]) {
+		box-shadow: inset -1px 0 0 var(--border, #e4e8ef), inset 0 -1px 0 var(--edge-head, #dce2ea); }
+	html.fn-page table.fn-tbl.fn-freeze > thead > tr:not(:last-of-type) > :is(td, th):nth-child(2):not([colspan]) { box-shadow: inset -1px 0 0 var(--border, #e4e8ef); }
+	/* a filter row's name cell covers the names' line up to the divider (its last pixel), so the divider runs on unbroken */
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr.fn-th ~ tr.fn-filter > :is(td, th):nth-child(2):not([colspan]) {
+		box-shadow: -1px -1px 0 var(--surface-2, #f7f9fc), inset -1px 0 0 var(--border, #e4e8ef), inset 0 -1px 0 var(--edge-head, #dce2ea); }
+	/* a sum or group row's frozen name cell keeps its divider and the line above */
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr.fn-sum > :is(td, th):nth-child(2):not([colspan]) {
+		box-shadow: inset -1px 0 0 var(--border, #e4e8ef), 0 -1px 0 var(--edge-head, #dce2ea); }
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr.fn-grp > :is(td, th):nth-child(2):not([colspan]) {
+		box-shadow: inset -1px 0 0 var(--border, #e4e8ef), 0 -1px 0 #d3dbe7; }
+	html.fn-page table.fn-tbl.fn-freeze > tbody > :is(tr.fn-th, tr.fn-filter) + tr:is(.fn-grp, .fn-sum) > :is(td, th):nth-child(2):not([colspan]),
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr:is(.fn-grp, .fn-sum):first-child > :is(td, th):nth-child(2):not([colspan]) {
+		box-shadow: inset -1px 0 0 var(--border, #e4e8ef); }
+	/* a group row's name that spans the row is painted after the frozen cells of the row above, so its line above shows in
+	   the name column too; the group row's own frozen number stays on top of it when the table scrolls sideways */
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr.fn-grp > td:nth-child(2)[colspan] { position: relative; z-index: 1; }
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr.fn-grp > :is(td, th):first-child:not([colspan]) { z-index: 2; }
+	/* a narrow frame (a screen under about 1190 px beside the shell's sidebar) leaves more room for the figures */
+	@media (max-width: 1000px) { html.fn-page { --fn-freeze-name: 200px; } }
+	/* a group row's name (a cell that spans the row) stays in view too */
+	html.fn-page table.fn-tbl.fn-freeze > tbody > tr.fn-grp > td:nth-child(2)[colspan] > * { display: inline-block; position: sticky; left: calc(var(--fn-freeze-w, 80px) + 8px); }
+}
+
+/* =====================================================================================================================
+   6. Buttons. Every submit / button input on the page is a secondary button (white, grey frame): the old blue buttons
+      (includes/online.php paints them #114691 with !important). The one action that completes the page's task gets
+      .fn-primary (filled navy). <a class="fn-btn"> and <button class="fn-btn"> look the same. .fn-btn-sm: a small row button,
+      .fn-btn-icon: a 28 px square icon button (.fn-prev / .fn-next draw its chevron), .fn-btn-danger: neutral, red on hover
+      (Slet, Luk a period). .fn-seg: a segmented control (period shortcuts), .fn-linkbtn: a submit that looks like a link.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page :is(input[type="submit"], input[type="button"], input[type="reset"], button[type="submit"], .menu_button, .fn-btn) {
+		display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; width: auto !important; height: 28px;
+		margin: 0; padding: 0 12px; vertical-align: middle; border: 1px solid var(--border-field, #c6d2e4) !important; border-radius: 4px !important;
+		background: var(--surface, #ffffff) !important; color: var(--text, #0b1a3a) !important; box-shadow: none !important;
+		font: 500 13px/1 var(--font-ui, Inter, system-ui, sans-serif) !important; text-decoration: none; white-space: nowrap; cursor: pointer; }
+	html.fn-page input:is([type="submit"], [type="button"], [type="reset"]) { display: inline-block; }
+	html.fn-page :is(input[type="submit"], input[type="button"], input[type="reset"], button[type="submit"], .menu_button, .fn-btn):hover {
+		border-color: var(--border-field-hover, #a9b8cf) !important; background: var(--hover, #eef2f8) !important; text-decoration: none; }
+	html.fn-page :is(input, button, a).fn-primary, html.fn-page .fn-btn.fn-primary {
+		border-color: #114691 !important; background: #114691 !important; color: #ffffff !important; font-weight: 600 !important; }
+	html.fn-page :is(input, button, a).fn-primary:hover { border-color: #0f3e82 !important; background: #0f3e82 !important; }
+	html.fn-page :is(input[type="submit"], input[type="button"], input[type="reset"], button, a.fn-btn):focus-visible { outline: 2px solid #4FA0EE; outline-offset: 1px; }
+	html.fn-page :is(input[type="submit"], input[type="button"], button[type="submit"], .fn-btn):disabled { opacity: .5; cursor: default; }
+	html.fn-page :is(input[type="submit"], input[type="button"], button[type="submit"], .fn-btn):disabled:hover {
+		border-color: var(--border-field, #c6d2e4) !important; background: var(--surface, #ffffff) !important; }
+	html.fn-page :is(input, button, a).fn-btn-sm { height: 22px; padding: 0 8px; font-size: 12px !important; }
+	html.fn-page :is(button, a).fn-btn-icon { width: 28px !important; padding: 0; color: var(--text-2, #5b6b85) !important; }
+	html.fn-page :is(button, a).fn-btn-icon:hover { color: var(--text, #0b1a3a) !important; }
+	/* an arrow link (kontrolspor's ../ikoner/right.png): the bitmap goes, a quiet chevron as on Tilbage takes its place */
+	html.fn-page :is(button, a).fn-btn-icon:is(.fn-prev, .fn-next) > img { display: none; }
+	html.fn-page :is(button, a).fn-btn-icon:is(.fn-prev, .fn-next)::before { content: ""; flex: none; box-sizing: content-box; width: 6px; height: 6px;
+		border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; }
+	html.fn-page :is(button, a).fn-btn-icon.fn-prev::before { margin-left: 3px; transform: rotate(45deg); }
+	html.fn-page :is(button, a).fn-btn-icon.fn-next::before { margin-right: 3px; transform: rotate(-135deg); }
+	html.fn-page :is(input, button, a).fn-btn-danger:hover { border-color: var(--bad, #c2410c) !important; background: var(--surface, #ffffff) !important;
+		color: var(--bad, #c2410c) !important; }
+
+	/* a segmented control: the journal list's Alle | Mine (.kl-seg). Its buttons are links, a <b> for the shown one, or
+	   submits each in its own form (moms_rubrik's Genveje), so they win over the button rule above; .on is the shown period */
+	html.fn-page .fn-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 28px; padding: 2px; vertical-align: middle;
+		border: 1px solid var(--border-field, #c6d2e4); border-radius: 4px; background: var(--surface, #ffffff); font-size: 0; }
+	html.fn-page .fn-seg > form { display: contents !important; }
+	html.fn-page .fn-seg .fn-seg-btn, html.fn-page .fn-seg .fn-seg-btn:is(:link, :visited) { display: inline-flex; align-items: center; box-sizing: border-box;
+		width: auto !important; height: 22px !important; margin: 0 !important; padding: 0 8px !important; border: 0 !important; border-radius: 3px !important;
+		background: none !important; box-shadow: none !important; color: var(--text-2, #5b6b85) !important; font: 500 13px/1 var(--font-ui, Inter, system-ui, sans-serif) !important;
+		text-decoration: none !important; white-space: nowrap; cursor: pointer; }
+	html.fn-page .fn-seg .fn-seg-btn:hover { background: var(--hover, #eef2f8) !important; color: var(--text, #0b1a3a) !important; }
+	html.fn-page .fn-seg .fn-seg-btn.on { background: var(--row-sel, #eaf3fd) !important; color: var(--text, #0b1a3a) !important; font-weight: 600 !important; cursor: default; }
+	html.fn-page .fn-seg .fn-seg-btn:focus-visible { outline: 2px solid #4FA0EE; outline-offset: 1px; }
+	/* a submit that must read as a link (a form's text action): no frame, the link colour, underlined on hover */
+	html.fn-page :is(input, button).fn-linkbtn { display: inline; width: auto !important; height: auto; padding: 0 !important; border: 0 !important;
+		background: none !important; box-shadow: none !important; color: var(--link, #1b68bd) !important; font: inherit !important; text-decoration: none !important; cursor: pointer; }
+	html.fn-page :is(input, button).fn-linkbtn:hover { background: none !important; text-decoration: underline !important; text-underline-offset: 2px; }
+}
+
+/* =====================================================================================================================
+   7. Fields and selects: 28 px on the ground and in forms, 22 px in a table (24 px in an entry grid, 12 px text). The shared
+      overlays (the error box, Saldi's dialog, the tour) keep their own fields. A file field's button is a secondary button.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page :is(input:not([type]), input[type="text"], input[type="number"], input[type="date"], input[type="search"], input[type="email"],
+		input[type="password"], select, textarea):where(:not(#sfb-root *, #sdlg-root *, #tutorial-tooltip *)) {
+		box-sizing: border-box; height: 28px; margin: 0; padding: 0 6px; vertical-align: middle; border: 1px solid var(--border-field, #c6d2e4); border-radius: 4px;
+		background: var(--surface, #ffffff); color: var(--text, #0b1a3a); font: 400 13px var(--font-ui, Inter, system-ui, sans-serif); }
+	html.fn-page select:where(:not(#sfb-root *, #sdlg-root *, #tutorial-tooltip *)) { padding: 0 2px 0 6px; }
+	html.fn-page textarea:where(:not(#sfb-root *, #sdlg-root *, #tutorial-tooltip *)) { height: auto; padding: 4px 6px; line-height: 1.4; }
+	html.fn-page :is(input, select, textarea)::placeholder { color: var(--text-3, #8a97ad); opacity: 1; }
+	html.fn-page :is(input:not([type]), input[type="text"], input[type="number"], input[type="date"], input[type="search"], input[type="email"],
+		input[type="password"], select, textarea):where(:not(#sfb-root *, #sdlg-root *, #tutorial-tooltip *)):hover { border-color: var(--border-field-hover, #a9b8cf); }
+	html.fn-page :is(input:not([type]), input[type="text"], input[type="number"], input[type="date"], input[type="search"], input[type="email"],
+		input[type="password"], select, textarea):where(:not(#sfb-root *, #sdlg-root *, #tutorial-tooltip *)):focus { outline: none; border-color: #4FA0EE; box-shadow: 0 0 0 2px rgba(79,160,238,.45); }
+	html.fn-page :is(input, select, textarea):disabled { background: var(--surface-2, #f7f9fc); color: var(--text-3, #8a97ad); }
+	html.fn-page input:is([type="checkbox"], [type="radio"]) { accent-color: #114691; }
+	/* a file field: the chosen file's name in quiet text after a secondary button */
+	html.fn-page input[type="file"] { box-sizing: border-box; width: auto; max-width: 100%; height: auto; margin: 0; padding: 0; vertical-align: middle; border: 0;
+		background: none; font: 400 13px/28px var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); }
+	html.fn-page input[type="file"]:focus-visible { outline: 2px solid #4FA0EE; outline-offset: 1px; border-radius: 4px; }
+	html.fn-page input[type="file"]::file-selector-button { box-sizing: border-box; height: 28px; margin: 0 8px 0 0; padding: 0 12px; vertical-align: middle;
+		border: 1px solid var(--border-field, #c6d2e4); border-radius: 4px; background: var(--surface, #ffffff); color: var(--text, #0b1a3a);
+		font: 500 13px/1 var(--font-ui, Inter, system-ui, sans-serif); cursor: pointer; }
+	html.fn-page input[type="file"]:hover::file-selector-button { border-color: var(--border-field-hover, #a9b8cf); background: var(--hover, #eef2f8); }
+	/* in a table */
+	html.fn-page table.fn-tbl > tbody :is(input:not([type]), input[type="text"], input[type="number"], input[type="date"], select) { height: 22px; font-size: 12px; }
+	/* an entry grid (table.fn-grid): the cash journal's fields, no box at rest, the frame on hover, the blue ring when typing */
+	html.fn-page table.fn-tbl.fn-grid > tbody > tr:not(.fn-grp) > td { border-right: 1px solid var(--grid, #eef1f6); }
+	html.fn-page table.fn-tbl.fn-grid > tbody > tr > td:last-child { border-right: 0; }
+	html.fn-page table.fn-tbl.fn-grid > tbody > tr > td > :is(input:not([type]), input[type="text"]):only-of-type { width: 100%; min-width: 64px; }
+	html.fn-page table.fn-tbl.fn-grid > tbody :is(input:not([type]), input[type="text"], select) { height: 24px; font-size: 13px; border-color: transparent;
+		border-radius: 3px; background: transparent; }
+	html.fn-page table.fn-tbl.fn-grid > tbody :is(input:not([type]), input[type="text"], select):hover { border-color: var(--border-field, #c6d2e4); background: var(--surface, #ffffff); }
+	html.fn-page table.fn-tbl.fn-grid > tbody :is(input:not([type]), input[type="text"], select):focus { position: relative; z-index: 1; border-color: #4FA0EE;
+		background: var(--surface, #ffffff); }
+	html.fn-page table.fn-tbl.fn-grid > tbody > tr:focus-within > td { background: #eef5fd; }
+}
+
+/* =====================================================================================================================
+   8. A form in a module (.fn-form on the form's table): the label left (its first cell, or td.fn-flabel; 600 13 px), the
+      field right, 8 px between rows; tr.fn-form-gap is a spacer row, tr.fn-form-foot the module's footer row inside such a
+      table (its buttons in a div.fn-foot-row, one hairline above). .fn-form-1col: a form of one column (an upload card:
+      the intro, the file field, Hent in the footer row): no label column, the text wraps and reads from the left. An old
+      <hr> row between a form's sections is one hairline across the module.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page table.fn-form { border-collapse: separate; border-spacing: 0; }
+	html.fn-page table.fn-form > tbody > tr > td { padding: 4px 8px; vertical-align: middle; }
+	html.fn-page table.fn-form > tbody > tr > td:first-child { padding-left: 16px; }
+	html.fn-page table.fn-form > tbody > tr > td:last-child { padding-right: 16px; }
+	/* tr:where(...) stands before :first-child: asked of every row, :first-child marks every <tbody>, a page's layout table's
+	   too, and the line break after that table's row then restyles the whole page (Firefox) */
+	html.fn-page table.fn-form > tbody > tr:where(table.fn-form > tbody > tr):first-child > td { padding-top: 14px; }
+	html.fn-page table.fn-form > tbody > tr > td.fn-flabel, html.fn-page table.fn-form:not(.fn-form-1col) > tbody > tr > td:first-child:not([colspan]) {
+		width: 1%; font-weight: 600; color: var(--text, #0b1a3a); white-space: nowrap; }
+	/* a select in a form cell sits on its text's baseline: beside loose words (the report form's "fra", "til") the fields'
+	   middle alignment put the words 1-2 px above the select's text; the 28 px select still fills the line the cell centres */
+	html.fn-page table.fn-form > tbody > tr > td > select { vertical-align: baseline; }
+	html.fn-page table.fn-form > tbody > tr.fn-form-gap > td { height: 8px; padding: 0; font-size: 0; }
+	html.fn-page table.fn-form > tbody > tr.fn-form-gap > td br { display: none; }
+	html.fn-page table.fn-form > tbody > tr.fn-form-foot > td { height: 46px; padding: 8px 16px; border-top: 1px solid var(--border, #e4e8ef); text-align: left; }
+	html.fn-page table.fn-form > tbody > tr.fn-form-foot > td > .fn-foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+	/* the last row before the footer (hidden inputs may stand between them) and the last row of a form without one.
+	   td:where(...) keeps the rule to a form's cells: :nth-last-child() asked of the rows of a report marked its <tbody>, and
+	   Firefox then restyled the whole report for every piece of it that arrived */
+	html.fn-page table.fn-form > tbody > tr:nth-last-child(1 of tr:not(.fn-form-foot)) > td:where(table.fn-form > tbody > tr > td) { padding-bottom: 14px; }
+	/* one column: every cell reads from the left (also the old <center>), the text wraps */
+	html.fn-page table.fn-form.fn-form-1col > tbody > tr > td { text-align: left; white-space: normal; }
+	html.fn-page table.fn-form.fn-form-1col center { text-align: left; }
+	/* an old <hr> row between the sections of a form (importer's <hr width=30%>): one hairline across the module. The rule is
+	   the row's one cell's own (td:only-child:has()), as for a data table's separator row: no :has() looks at a row */
+	html.fn-page table.fn-form > tbody > tr > td:only-child:has(> hr:only-child) { padding: 8px 0; }
+	html.fn-page table.fn-form > tbody > tr > td:only-child > hr:only-child { width: auto; height: 0; margin: 0; border: 0; border-top: 1px solid var(--border, #e4e8ef); }
+}
+
+/* =====================================================================================================================
+   9. Messages and status: a quiet line, a warning, an error box (its frame and fill win over an inline box), a status as
+      a dot and a word, a figure or a text that is wrong (.fn-bad).
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page .fn-msg { font: 400 12.5px/1.4 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); }
+	html.fn-page .fn-msg-warn { font: 500 12.5px/1.4 var(--font-ui, Inter, system-ui, sans-serif); color: var(--warn-ink, #a15c07); }
+	html.fn-page .fn-msg-err { box-sizing: border-box; padding: 6px 10px !important; border: 1px solid #f0c0ad !important; border-radius: 4px !important;
+		background: var(--bad-bg, #fdecec) !important; color: var(--bad, #c2410c) !important; font: 500 12.5px/1.4 var(--font-ui, Inter, system-ui, sans-serif); }
+	html.fn-page .fn-dot { display: inline-flex; align-items: center; gap: 6px; }
+	html.fn-page .fn-dot::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+	html.fn-page .fn-good { color: var(--good, #15803d) !important; }
+	html.fn-page .fn-dot.fn-muted { color: var(--text-2, #5b6b85) !important; }
+	html.fn-page .fn-dot.fn-warn { color: var(--warn-ink, #a15c07) !important; }
+	html.fn-page .fn-bad { color: var(--bad, #c2410c) !important; }
+	/* a status that is a whole sentence (a summary, a done action): .fn-dot-line with fn-good / fn-warn / fn-bad / fn-muted.
+	   It keeps block flow, so its spaces and words stay one sentence and the dot stands before its first line (.fn-dot's
+	   inline-flex split a <b> from its text and centred the dot on wrapped lines); the sentence is quiet, the dot and the
+	   status words (its <b>) take the status colour, and an old box's fill, frame and padding go */
+	html.fn-page .fn-dot-line { display: block; padding: 0 !important; border-radius: 0 !important; background: none !important;
+		font: 400 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85) !important; }
+	html.fn-page .fn-dot-line::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 0 0; vertical-align: middle;
+		border-radius: 50%; background: var(--text-2, #5b6b85); }
+	html.fn-page .fn-dot-line > b { font-weight: 600; }
+	html.fn-page .fn-dot-line.fn-good::before { background: var(--good, #15803d); }
+	html.fn-page .fn-dot-line.fn-good > b { color: var(--good, #15803d); }
+	html.fn-page .fn-dot-line.fn-warn::before { background: var(--warn-ink, #a15c07); }
+	html.fn-page .fn-dot-line.fn-warn > b { color: var(--warn-ink, #a15c07); }
+	html.fn-page .fn-dot-line.fn-bad::before { background: var(--bad, #c2410c); }
+	html.fn-page .fn-dot-line.fn-bad > b { color: var(--bad, #c2410c); }
+}
+
+/* =====================================================================================================================
+   10. A report's own heading (title, company, period) on the ground above its module: .fn-rhead holds .fn-rtitle (the
+       report's name) and .fn-rmeta (year and period, right); .fn-rco is the company line. Kept on paper as before.
+       The same classes work in the table's first rows (tr.fn-rhead in a table.fn-tbl, section 5), and table.fn-rblock lays
+       an old heading table out as these blocks.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page .fn-rhead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 16px; margin: 0 0 4px; }
+	html.fn-page .fn-rtitle, html.fn-page .fn-rtitle :is(big, b) { margin: 0; font: 600 18px/1.2 var(--font-display, 'Saldi Grotesk', Inter, system-ui, sans-serif);
+		letter-spacing: -.005em; color: var(--text, #0b1a3a); white-space: nowrap; }
+	html.fn-page .fn-rmeta { font: 400 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); text-align: right; }
+	html.fn-page .fn-rmeta :is(th, b, strong) { font-weight: 600; color: var(--text, #0b1a3a); }
+	html.fn-page .fn-rmeta tr:is(:hover, .hover-highlight:hover) { background: none; outline: none; }
+	/* the year and period's own small table stands at the right of its cell (its columns stay: an empty cell can be a label's place) */
+	html.fn-page .fn-rmeta table { width: auto !important; margin-left: auto; border-spacing: 0; text-align: left; }
+	html.fn-page .fn-rmeta table td { padding: 0; }
+	html.fn-page .fn-rmeta table td + td { padding-left: 12px; }
+	html.fn-page .fn-rco, html.fn-page .fn-rco :is(big, b) { display: block; margin: 0 0 12px; font: 500 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif);
+		color: var(--text-2, #5b6b85); }
+	html.fn-page .fn-rco :is(big, b) { display: inline; margin: 0; }
+	/* a report's info block under the head row (div.fn-rinfo: the moms reports' company and period, once a padded <div>): in the
+	   shell the report's name (a .fn-rtitle printed for the shell only) left and the period (.fn-rmeta) right, the company
+	   (<big>) under them, 12 px above the toolbar, as Kontokort's and the statements' heading; opened on its own the navy bar
+	   names the report, and the company and the period stay two quiet lines */
+	html.fn-page div.fn-rinfo { margin: 0 0 12px; padding: 0 !important; font: 400 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); }
+	html.fn-page div.fn-rinfo :is(big, b) { font: 500 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); }
+	html.fn-page.fn-in-shell div.fn-rinfo { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 16px; }
+	html.fn-page.fn-in-shell div.fn-rinfo > .fn-rmeta { order: 1; margin-left: auto; }
+	html.fn-page.fn-in-shell div.fn-rinfo > big { order: 2; flex: 1 0 100%; }
+	html.fn-page.fn-in-shell div.fn-rinfo > br { display: none; }
+	/* an old heading table (title and period, the company line, an <hr>) as blocks on the ground (table.fn-rblock): its rows
+	   stack, the title row (tr.fn-rhead) is the flex row above, the cells lose their padding, the <hr> row goes, and no row
+	   lights up under the mouse. The <hr> row goes by hiding its one cell: the row is a block here, and a block without
+	   content, padding or border has no height, so nothing moves (no :has() looks at a row) */
+	html.fn-page table.fn-rblock { display: block; width: auto !important; border-spacing: 0; background: none; }
+	html.fn-page table.fn-rblock > tbody, html.fn-page table.fn-rblock > tbody > tr:not(.fn-rhead) { display: block; }
+	html.fn-page table.fn-rblock > tbody > tr > td { display: block; padding: 0; }
+	html.fn-page table.fn-rblock > tbody > tr > td:only-child:has(> hr:only-child) { display: none; }
+	html.fn-page table.fn-rblock tr:is(:hover, .hover-highlight:hover) { background: none; outline: none; }
+}
+
+/* =====================================================================================================================
+   11. A pager in a module's footer (.fn-pager): the count left, rows per page and the pages right, as the journal list's
+       footer (#footer-box of includes/grid.php and the reports' copies of it). The bare "|" separators are not shown.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page .fn-pager { position: static !important; width: auto !important; z-index: auto !important; box-shadow: none !important;
+		background: var(--surface, #ffffff) !important; border: 0 !important; border-top: 1px solid var(--border, #e4e8ef) !important; }
+	html.fn-page .fn-pager #footer-box { display: flex !important; align-items: center; justify-content: flex-start !important; gap: 12px !important;
+		box-sizing: border-box; min-height: 46px; padding: 0 16px !important; font-size: 0; }
+	html.fn-page .fn-pager #footer-box > * { display: inline-flex !important; align-items: center; gap: 6px !important;
+		font: 400 12px/1 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); }
+	html.fn-page .fn-pager #page-status { margin-right: auto; }
+	html.fn-page .fn-pager label { font: inherit !important; color: inherit !important; }
+	html.fn-page .fn-pager select { height: 24px !important; padding: 0 2px 0 4px; font-size: 12px; }
+	html.fn-page .fn-pager #navbuttons { gap: 4px !important; }
+	html.fn-page .fn-pager #navbuttons > :is(a, button, span) { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+		min-width: 24px; width: auto; height: 24px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; background: none;
+		color: var(--text-2, #5b6b85); font: 400 12px/1 var(--font-ui, Inter, system-ui, sans-serif); text-decoration: none !important; }
+	html.fn-page .fn-pager #navbuttons > :is(a, button):hover { background: var(--hover, #eef2f8); color: var(--text, #0b1a3a); }
+	html.fn-page .fn-pager #navbuttons > [style*="underline"] { border-color: var(--border-field, #c6d2e4); color: var(--text, #0b1a3a); font-weight: 600 !important; }
+	html.fn-page .fn-pager #navbuttons > :is(a, button):not([class]) { padding: 0 2px; }
+	html.fn-page .fn-pager #navbuttons svg { width: 18px; height: 18px; fill: currentColor; }
+}
+
+/* =====================================================================================================================
+   12. A grid drawn by includes/grid.php (.fn-dt on its module: <div class='fn-mod fn-grow fn-dt'> around create_datagrid()).
+       The journal list's table look (css/kladdeliste.css, its table and footer blocks) for the grid's own markup:
+       table.datatable#datatable-<id> with a thead of the column names and the search row, the rows (each painted inline by
+       the page's rowStyle, which the cells cover), the filler row that takes the height left, and the tfoot with #footer-box
+       as the module's footer. The grid's actions menu (.dropdown-trigger) stays at the end of the search row as a framed icon
+       button. Its Redigér views (Kolonner, Filtre: the grid's POST form, the list is a GET form) get 16 px inside the module
+       and secondary buttons. On a finance page the grid fills its module and scrolls inside; a page in another layout (html.fn-embed, set
+       by finans_look_embed(): the chart of accounts opened from Indstillinger) keeps its own frame and size and takes only
+       the look. The grid and the pages print their own <style> blocks after these links, so the rules name the table
+       (table.datatable) and its parts. No :has() looks into the grid: one on the module (the Redigér views were found by a
+       :has(table.datatable > thead)) was checked again for every row a long list added (2400 rows: 190 s instead of 1 s);
+       the list is the grid's GET form, its rows are thead ~ tbody > tr.
+   ===================================================================================================================== */
+@media screen {
+	/* a finance page: the grid fills the module and scrolls inside it; the footer stays at the module's foot (the filler row takes the rest) */
+	html.fn-page .fn-dt .datatable-wrapper { flex: 1 1 auto; min-height: 0; height: auto; margin: 0; }
+	html.fn-page .fn-dt .datatable-wrapper > form, html.fn-page .fn-dt .datatable-wrapper .datatable-search-wrapper { height: 100%; }
+	/* Redigér > Kolonner / Filtre (the grid's POST form): 16 px inside the module; Gem, Luk, Markér alle and Fjern alle are
+	   <button>s without a type, which the finance look leaves alone (the overlays use such buttons): here they are its secondary
+	   buttons; the separators are hairlines */
+	html:is(.fn-page, .fn-embed) .fn-dt .datatable-wrapper > form[method="POST"] { box-sizing: border-box; padding: 16px; }
+	html:is(.fn-page, .fn-embed) .fn-dt .datatable-wrapper > form[method="POST"] button:not(.move-buttons) {
+		display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 28px; margin: 0; padding: 0 12px;
+		vertical-align: middle; border: 1px solid var(--border-field, #c6d2e4); border-radius: 4px; background: var(--surface, #ffffff);
+		color: var(--text, #0b1a3a); font: 500 13px/1 var(--font-ui, Inter, system-ui, sans-serif); white-space: nowrap; cursor: pointer; }
+	html:is(.fn-page, .fn-embed) .fn-dt .datatable-wrapper > form[method="POST"] button:not(.move-buttons):hover {
+		border-color: var(--border-field-hover, #a9b8cf); background: var(--hover, #eef2f8); }
+	html:is(.fn-page, .fn-embed) .fn-dt .datatable-wrapper > form[method="POST"] button:focus-visible { outline: 2px solid #4FA0EE; outline-offset: 1px; }
+	html:is(.fn-page, .fn-embed) .fn-dt .datatable-wrapper > form[method="POST"] hr { height: 0; margin: 8px 0; border: 0;
+		border-top: 1px solid var(--border, #e4e8ef); }
+
+	/* the header band (column names, the search row), one line under it */
+	html:is(.fn-page, .fn-embed) .fn-dt .datatable-wrapper > form[method="GET"] table.datatable { border-collapse: separate; border-spacing: 0; font: 400 13px/1.3 var(--font-ui, Inter, system-ui, sans-serif);
+		color: var(--text, #0b1a3a); font-variant-numeric: tabular-nums; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead { position: sticky; top: 0; z-index: 2; border-bottom: 0; background: var(--surface-2, #f7f9fc); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr, html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr > th {
+		background: var(--surface-2, #f7f9fc); }
+	/* (a layout that frames every cell, css/unified-components.css under Indstillinger, loses its frames) */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr > th { border: 0; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr:first-child > th { height: 30px; padding: 0 8px; vertical-align: middle; white-space: nowrap;
+		font: 700 12.5px/1.2 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text, #0b1a3a); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr + tr > th { height: 28px; padding: 0 4px 6px; font-weight: 400; vertical-align: middle; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr:last-child > th { box-shadow: inset 0 -1px 0 var(--edge-head, #dce2ea); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable .sortable { text-decoration: none; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable .sortable-td:hover .sortable { color: var(--link, #1b68bd); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead input.inputbox { box-sizing: border-box; width: 100%; height: 22px; margin: 0; padding: 0 6px;
+		border: 1px solid var(--border-field, #c6d2e4); border-radius: 4px; background: #ffffff; color: var(--text, #0b1a3a);
+		font: 400 12px/1 var(--font-ui, Inter, system-ui, sans-serif); outline: none; }
+	/* the grid aligns each field like its column; the row reads as one line of left-aligned fields */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr + tr > th input.inputbox { text-align: left !important; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead input.inputbox::placeholder { color: var(--text-3, #8a97ad); opacity: 1; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead input.inputbox:hover { border-color: var(--border-field-hover, #a9b8cf); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead input.inputbox:focus { border-color: #4FA0EE; box-shadow: 0 0 0 2px rgba(79,160,238,.45); }
+	/* 12 px from the module's edge to the first and last text */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr:first-child > th:first-child,
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr > td:first-child { padding-left: 12px; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr:first-child > th:last-child { padding-right: 12px; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead > tr + tr > th:last-child { padding-right: 12px; text-align: center; }
+
+	/* rows: dense, a hairline under each, zebra starting white (the grid's rows carry its old colours inline), one hover colour */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr { background: transparent; outline: none; }
+	/* Firefox gave the grid's filler row (height: 100%) the whole module: the filler takes what is left */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr.filler-row > td { height: auto !important; padding: 0; border: 0; background: transparent; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row) > td { height: 24px; padding: 0 8px; vertical-align: middle;
+		border: 0; border-bottom: 1px solid var(--border, #e4e8ef); background: var(--surface, #ffffff); }
+	/* the rows have one cell less than the head (the actions menu's column): a cell drawn after the last one carries the line and the tint on */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row)::after { content: ""; display: table-cell;
+		border-bottom: 1px solid var(--border, #e4e8ef); background: var(--surface, #ffffff); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row):nth-child(even) > td,
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row):nth-child(even)::after { background: #f0f3f8; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row):hover > td,
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row):hover::after { background: var(--row-hover, #f5f9fe); }
+	/* nothing found (a page's script adds it as the grid's one row, spanning every column): the base's tr.fn-empty, a quiet centred 56 px
+	   line without hairline, zebra or hover tint; it spans the actions menu's column too, so no cell is drawn after it */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr.fn-empty > td,
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr.fn-empty:hover > td { height: 56px; padding: 0 16px; text-align: center;
+		white-space: normal; border-bottom: 0; background: var(--surface, #ffffff); color: var(--text-3, #8a97ad); cursor: default; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr.fn-empty::after { display: none; }
+	/* rows are one line (24 px), also at 1024 px: no cell breaks (Inter is wider than the old Arial in the grid's percentage
+	   columns); a text cell that has its whole text as its title and no align (the page's render prints it so) keeps its
+	   column's width and ends in "…" (max-width: 0 stops it from widening the column to its text). The page gives that column
+	   its share of the width on its head cell (th.<field> { width: 36% !important }). */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row) > td { white-space: nowrap; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row) > td[title]:not([align]) { max-width: 0; overflow: hidden;
+		text-overflow: ellipsis; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row) > td:first-child { padding-left: 12px; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead ~ tbody > tr:not(.filler-row) > td:last-child { padding-right: 12px; }
+	/* the id links (voucher, invoice, journal, account): Saldi's link blue, 600, underlined on hover (the grid writes an underline inline) */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > tbody td a { color: var(--link, #1b68bd); font-weight: 600; text-decoration: none !important; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > tbody td a:hover { text-decoration: underline !important; text-underline-offset: 2px; }
+
+	/* the actions menu at the end of the search row: the journal list's gear button look, a calm panel */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-trigger { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+		width: 22px; height: 22px; margin: 0; padding: 0; vertical-align: middle; border: 1px solid var(--border-field, #c6d2e4); border-radius: 4px;
+		background: var(--surface, #ffffff); color: var(--text-2, #5b6b85); cursor: pointer; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-trigger:hover,
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown:focus-within > .dropdown-trigger { background: var(--surface-2, #f7f9fc);
+		border-color: var(--border-field-hover, #a9b8cf); color: var(--text, #0b1a3a); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-trigger:focus-visible { outline: 2px solid #4FA0EE; outline-offset: 1px; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-trigger svg { flex: none; width: 18px; height: 18px; fill: currentColor; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-content { z-index: 9999; min-width: 190px; padding: 4px 6px 6px;
+		border: 1px solid var(--border-field, #c6d2e4); border-radius: 8px; background: #ffffff; box-shadow: 0 6px 18px rgba(21,72,143,.25); text-align: left;
+		font: 400 12px/1.3 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text, #0b1a3a); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-content :is(button, #edit-button) { gap: 7px; padding: 5px 6px; border-radius: 5px;
+		color: var(--text, #0b1a3a); font: inherit; white-space: nowrap; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-content :is(button, #edit-button):hover { background: #eef3fa; }
+	/* (Redigér's own button stands in #edit-button, whose svg the grid sizes by that id) */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-content button svg,
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-content #edit-button button svg { flex: none; width: 16px; height: 16px; fill: var(--text-2, #5b6b85); }
+	/* Søg is a submit button, which the finance look (and includes/online.php) paint as a button: in the menu it is a plain item */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-content button[type="submit"] { display: flex; justify-content: flex-start; width: 100% !important;
+		height: auto; padding: 5px 6px; border: 0 !important; border-radius: 5px !important; background: none !important; color: var(--text, #0b1a3a) !important;
+		font: inherit !important; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .dropdown-content button[type="submit"]:hover { background: #eef3fa !important; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > thead .secondary-dropdown { padding: 4px 6px; border: 1px solid var(--border-field, #c6d2e4); border-radius: 8px;
+		box-shadow: 0 6px 18px rgba(21,72,143,.25); }
+
+	/* the footer in the module: count left, rows per page and pages right; the grid's "|" separators are not shown */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > tfoot { position: sticky; bottom: 0; z-index: 2; }
+	/* The head (names + search row, 58 px) and the footer (46 px) are sticky: the browser scrolls a focused link into the
+	   scroller's box, which they cover, so Tab left the focus under them. The scroller is told what is covered (2 px more
+	   at the foot for the focus ring). In the Redigér views, which have neither, it only leaves that much air around a
+	   field the keyboard reaches. */
+	html:is(.fn-page, .fn-embed) .fn-dt .datatable-wrapper { scroll-padding-top: 58px; scroll-padding-bottom: 48px; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > tfoot, html:is(.fn-page, .fn-embed) .fn-dt table.datatable > tfoot > tr,
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > tfoot > tr > td { border-top: 0; background: var(--surface, #ffffff); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable > tfoot > tr > td { height: 46px; padding: 0 16px; box-shadow: inset 0 1px 0 var(--border, #e4e8ef); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box { justify-content: flex-start; gap: 12px; font-size: 0; }
+	/* (#footer-box #page-status: css/unified-components.css, under Indstillinger, sizes the count by both ids) */
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box > span, html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box #page-status {
+		display: inline-flex; align-items: center; font: 400 12px/1 var(--font-ui, Inter, system-ui, sans-serif); color: var(--text-2, #5b6b85); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #page-status { margin-right: auto; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box select { height: 24px; margin: 0 0 0 6px; padding: 0 4px; border: 1px solid var(--border-field, #c6d2e4);
+		border-radius: 4px; background: #ffffff; color: var(--text, #0b1a3a); font: 400 12px/1 var(--font-ui, Inter, system-ui, sans-serif); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box #navbuttons { gap: 4px; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box #navbuttons .navbutton { display: inline-flex; align-items: center; justify-content: center; min-width: 24px;
+		width: auto; height: 24px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--text-2, #5b6b85);
+		font: 400 12px/1 var(--font-ui, Inter, system-ui, sans-serif); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box #navbuttons .navbutton:not(:disabled):hover { background: var(--hover, #eef2f8); color: var(--text, #0b1a3a); }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box #navbuttons .navbutton[style*="underline"] { border-color: var(--border-field, #c6d2e4); color: var(--text, #0b1a3a);
+		font-weight: 600; text-decoration: none !important; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box #navbuttons .navbutton:disabled { opacity: .4; }
+	html:is(.fn-page, .fn-embed) .fn-dt table.datatable #footer-box #navbuttons .navbutton svg { fill: currentColor; width: 18px; height: 18px; }
+}
+/* a 1024 px screen (a frame of about 830 px): the dates, numbers and bold column names take their whole width, so 8 px on each
+   side of nine columns left a text column about 90 px and made the table 8-14 px wider than the module, which cut the actions
+   menu's trigger; 4 px between the columns (12 px at the module's edges as before) keeps the text column at its floor or more
+   and the table inside the module */
+@media screen and (max-width: 1000px) {
+	html:is(.fn-page, .fn-embed) .fn-dt .datatable-wrapper > form[method="GET"] table.datatable > * > tr > :is(th, td):not(:first-child):not(:last-child) { padding-left: 4px; padding-right: 4px; }
+}
+
+/* =====================================================================================================================
+   13. Shown only in the shell, or only on a page opened on its own; hidden on screen (kept on paper). Last in the file, so
+       they win over every display rule above, also the !important ones of the toolbar and the segmented control.
+   ===================================================================================================================== */
+@media screen {
+	html.fn-page:not(.fn-in-shell) .fn-shell-only, html.fn-page.fn-in-shell .fn-shell-hide { display: none !important; }
+	html.fn-page .fn-gone { display: none !important; }
+}
+
+/* =====================================================================================================================
+   14. finans_look() hides the page until this stylesheet has loaded, so it is not drawn first in the old look and then
+       again in the new; this rule shows it (screen and print). Keep it last.
+   ===================================================================================================================== */
+html.fn-page > body { opacity: 1; animation: none; }

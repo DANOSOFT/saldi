@@ -8,7 +8,8 @@
 //
 // alert(): shown at once and the page goes on, as alert() only informs. Several wait in turn. A message still open
 // when the page moves on (alert(); location = ...) is shown again on the next page in the same tab, and window.close()
-// waits until the open messages are read.
+// waits until the open messages are read. Still unread when that page moves on too, it goes along only within 20 s of
+// first leaving its page (a redirect that redirects again), never further.
 // confirm(): a browser box stops the script until it is answered; this one cannot. When confirm() is asked inside a
 // click, a submit or a change the user made (return confirm(...) on a button, a link or a form, which is how Saldi
 // asks), it answers false, so the action stops, and shows the question; OK does the same click, submit or change again,
@@ -30,6 +31,7 @@
 // 20261116 CL/ASR OK on a question gives the action done again the answers prompt() got before the question in the same action, each only to the same question in the same order and only in the event OK sends again, so the serial number's new name is not asked twice.
 // 20261117 CL/ASR prompt() converts its text and default value once, as the browser does, and gives the browser's box the converted values (a Symbol gets the browser's own error); a question is told by both as a pair, so no other text and default value match it, and the event OK sends is the one the box makes (a click, a change) or the trusted submit of the form from its button while OK sends it, so an event a listener of the page sends first does not get the answers, and a window listener the page added before the box gets its own answer back in that submit too.
 // 20261119 CL/ASR A form OK sends again by its button's click (no requestSubmit(), or requestSubmit() refuses the button) gets no saved prompt() answers and the browser's box asks again, since its submit cannot be told from one a click the page sends at the same button starts, which took the answer.
+// 20261206 CL/ASR A message carried to the next page keeps the time it first left its page, so one nobody reads goes along a redirect but no longer follows the tab to every later page (Provisionsrapport's "no rates" stood over every page opened after it).
 // 20261207 CL/LH OK answers yes for its question only while the action is done again; the same question asked later is asked again (review #1199, ZaynSaul: for 5 seconds every question with the same text was answered yes).
 //                A question the action asks while it is done again keeps the answers before it, so OK on the second of two questions does the action with both.
 //                Each OK answers one asking in the event OK sends: another action that event starts is asked its own questions.
@@ -352,17 +354,23 @@
 		if (current || queue.length) { closeWanted = true; return; }
 		return nativeClose.call(w);
 	};
+	// Each message keeps the time it first left its page (since): carried on again unread, it goes along only while that is
+	// under 20 s ago (alert(), then a redirect that redirects again), so an unread message does not follow the tab for ever.
 	w.addEventListener('pagehide', function () {
-		var msgs = [];
-		if (current && current.kind === 'alert') msgs.push(current.msg);
-		queue.forEach(function (it) { if (it.kind === 'alert') msgs.push(it.msg); });
+		var msgs = [], since = [], now = Date.now();
+		var add = function (it) { if (it && it.kind === 'alert') { msgs.push(it.msg); since.push(it.since || now); } };
+		add(current);
+		queue.forEach(add);
 		if (!msgs.length) return;
-		try { sessionStorage.setItem(CARRY, JSON.stringify({ at: Date.now(), msgs: msgs })); } catch (e) {}
+		try { sessionStorage.setItem(CARRY, JSON.stringify({ at: now, msgs: msgs, since: since })); } catch (e) {}
 	});
 	function carried() {
-		var c = null;
+		var c = null, now = Date.now();
 		try { c = JSON.parse(sessionStorage.getItem(CARRY) || 'null'); sessionStorage.removeItem(CARRY); } catch (e) {}
-		if (c && c.msgs && Date.now() - c.at < 20000) c.msgs.forEach(function (m) { show({ kind: 'alert', msg: String(m) }); });
+		if (c && c.msgs && now - c.at < 20000) c.msgs.forEach(function (m, i) {
+			var since = (c.since && typeof c.since[i] === 'number') ? c.since[i] : c.at;
+			if (now - since < 20000) show({ kind: 'alert', msg: String(m), since: since });
+		});
 	}
 	if (d.readyState === 'loading') d.addEventListener('DOMContentLoaded', carried); else carried();
 
