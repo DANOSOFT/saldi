@@ -8,9 +8,10 @@
 - [Whitespace and indentation](feedback_whitespace_and_indentation.md) — Allow new blank separators and local indentation fixes; reject standalone blank-line rewrites and trailing whitespace after content
 - [Include paths](convention_include_paths.md) — Use `__DIR__ . '/path'` for new includes; prospective-only, upgrade legacy bare relative includes only when already editing that enclosing block
 - [Pre-PR test report](feedback_pre_pr_test_report.md) — Before a draft PR goes ready, proactively list affected functions/files with concrete manual test scenarios for each
+- [PR approvals](feedback_pr_approvals.md) — A requested fix may dismiss the user’s existing approval. Proceed with the fix and report when re-approval is required.
 - [SQL escaping](convention_sql_escaping.md) — Cast (`intval`/`floatval`) or escape (`db_escape_string`) any externally-sourced value before interpolating into a SQL string; `injecttjek()` is not a substitute
 - [Grid text](convention_grid_text.md) — Apply text protection in the shared renderers; keep prepared display values separate from raw row data.
-- [Curly braces](convention_curly_braces.md) — Require `{}` for if/elseif/else/for/foreach/while/do-while whenever the body isn't on the same line as the control statement
+- [Curly braces](convention_curly_braces.md) — One PHP statement per line, with chained initialization allowed. Use braces and indentation for multiline or nested control flow.
 - [SQL alias resolution](convention_sql_alias_resolution.md) — ORDER BY/GROUP BY alias-vs-column ambiguity resolves differently on mysqli vs Postgres; repeat the expression in GROUP BY instead of relying on the bare alias
 - [Controller/view separation](convention_controller_view_separation.md) — Separate request handling + DB writes from rendering (Post/Redirect/Get); migrate legacy page scripts opportunistically (Boy Scout rule), don't rewrite wholesale
 - [Global variable provenance](convention_global_variable_provenance.md) — Document include-injected variables with a top-of-file @var block naming the source (quiets Intelephense); reserve `global` for inside-function use, don't decorate top-level scope
