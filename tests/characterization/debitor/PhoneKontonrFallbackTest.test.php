@@ -1,0 +1,172 @@
+<?php
+// tests/characterization/debitor/PhoneKontonrFallbackTest.test.php
+//
+// SST-1031: when an order takes its header from the account card (debitor/ordre.php, "only fall back to account
+// card if missing") and the card has no phone, the setting "account number as phone" (grupper DIV 2 box5) puts
+// the account number in phone. $kontonr is already SQL-escaped at that point, while phone is kept raw and escaped
+// where it is written. The fallback must therefore take the raw account number from the card row, so an account
+// number with an apostrophe is stored as typed (12'34), not escaped twice (12''34). The block is lifted from the
+// page and run with stubbed database functions.
+// The copy/credit insert reads the account number from the card again; it must stay text (0041287, 41'287) so it
+// matches the phone above and the card, not a number (* 1 gave 41287 and 41).
+// The DFM consignment in ordreside() has its own fallback: there the account number comes raw from the order row,
+// so its update binds it (41'287 broke the query); bound, not escaped, so the stored phone is the same bytes as the
+// phone sent to DFM, also on LATIN9.
+//
+// History:
+// 20261202 CL/MMR SST-1031 Created (review: phone = kontonr fallback escaped twice).
+// 20261202 CL/MMR SST-1031 A copy (Kopier clears the order id) gets the phone but no UPDATE on an empty id (Codex round 13).
+// 20261202 CL/MMR SST-1031 The copy insert keeps the account number as text (Codex round 14).
+// 20261202 CL/MMR SST-1031 The DFM phone fallback escapes the account number in its update (CodeRabbit).
+// 20261202 CL/MMR SST-1031 The DFM update binds the account number instead (Codex round 20); PostgreSQL and MySQL placeholders.
+
+declare(strict_types=1);
+
+namespace Saldi\Tests\PhoneKontonrFallback;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/** Stub: returns the card row the test sets, or the DIV 2 row with the box5 value the test sets. */
+function db_select(string $sql, string $location): array
+{
+	$GLOBALS['phoneFallbackSelects'][] = $sql;
+	if (strpos($sql, 'select kontonr from adresser') === 0) return $GLOBALS['phoneFallbackCard'];
+	return array('box5' => $GLOBALS['phoneFallbackBox5']);
+}
+
+/** Stub: the key lookup of includes/std_func.php's ifset() for an array. */
+function ifset($array, $key = null, $default = null)
+{
+	return isset($array[$key]) ? $array[$key] : $default;
+}
+
+/** Stub: the copy block asks for the next order number right after the account number. */
+function get_next_order_number(string $art): int
+{
+	return 1001;
+}
+
+/** Stub: the "result" is the row itself. */
+function db_fetch_array(array $row): array
+{
+	return $row;
+}
+
+/** Stub: records the write instead of running it; bound parameters are recorded after the statement. */
+function db_modify(string $sql, string $location, bool $global = false, ?array $params = null): void
+{
+	$GLOBALS['phoneFallbackWrites'][] = $params === null ? $sql : array($sql, $params);
+}
+
+/** Stub: SQL-escapes an apostrophe like pg_escape_string() does. */
+function db_escape_string(string $text): string
+{
+	return str_replace("'", "''", $text);
+}
+
+final class PhoneKontonrFallbackTest extends TestCase
+{
+	private const ORDRE = __DIR__ . '/../../../debitor/ordre.php';
+
+	/** @return array<string, array{string, string, string, string, string}> card tlf, box5, order id, phone after the block, phone written by the fallback ('' = none) */
+	public static function cards(): array
+	{
+		return [
+			'no phone, account number as phone on' => ['', 'on', '42', "12'34", "update ordrer set phone = '12''34' where id = '42'"],
+			'no phone, account number as phone off' => ['', '', '42', '', ''],
+			'card phone is kept as it is' => ["26'35", 'on', '42', "26'35", ''],
+			'copy (Kopier cleared the id): phone set, no update' => ['', 'on', '', "12'34", ''],
+		];
+	}
+
+	#[DataProvider('cards')]
+	public function testThePhoneFallbackIsEscapedOnce(string $tlf, string $box5, string $orderId, string $phoneAfter, string $write): void
+	{
+		$GLOBALS['phoneFallbackSelects'] = array();
+		$GLOBALS['phoneFallbackWrites'] = array();
+		$GLOBALS['phoneFallbackBox5'] = $box5;
+		$row = array('tlf' => $tlf, 'kontonr' => "12'34");
+		$kontonr = db_escape_string("12'34"); # escaped where the form value is read, as on the page
+		$phone = '';
+		$id = $orderId;
+
+		eval('namespace ' . __NAMESPACE__ . '; ' . self::block());
+
+		self::assertSame($phoneAfter, $phone);
+		self::assertSame($write === '' ? array() : array($write), $GLOBALS['phoneFallbackWrites']);
+		# the order inserts and the Gem update write phone through db_escape_string() once
+		self::assertSame(str_replace("'", "''", $phoneAfter), db_escape_string((string) $phone));
+	}
+
+	/** @return array<string, array{string, string}> account number on the card, value for the insert (escaped once) */
+	public static function accountNumbers(): array
+	{
+		return [
+			'leading zeros' => ['0041287', '0041287'],
+			'apostrophe' => ["41'287", "41''287"],
+			'plain number' => ['41287750', '41287750'],
+		];
+	}
+
+	#[DataProvider('accountNumbers')]
+	public function testTheCopyInsertKeepsTheAccountNumberAsText(string $card, string $forInsert): void
+	{
+		$GLOBALS['phoneFallbackSelects'] = array();
+		$GLOBALS['phoneFallbackCard'] = array('kontonr' => $card);
+		$konto_id = 925;
+		$src = (string) file_get_contents(self::ORDRE);
+		$start = strpos($src, "\$qtxt = \"select kontonr from adresser where id='\$konto_id'\";");
+		self::assertNotFalse($start, 'account number lookup of the copy insert not found in debitor/ordre.php');
+		$end = strpos($src, "\$ordrenr = get_next_order_number('DO');", $start);
+		self::assertNotFalse($end, 'end of the account number lookup not found');
+
+		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
+
+		self::assertSame($forInsert, $kontonr);
+	}
+
+	/** @return array<string, array{string, string, string}> account number on the order, db_type, statement the DFM fallback writes */
+	public static function dfmAccountNumbers(): array
+	{
+		return [
+			'apostrophe, PostgreSQL' => ["41'287", 'postgresql', 'update ordrer set phone = $1 where id = $2'],
+			'leading zeros, PostgreSQL' => ['0041287', 'postgresql', 'update ordrer set phone = $1 where id = $2'],
+			'LATIN9 bytes that look like UTF-8, PostgreSQL' => ["7777777777777\xC2\xA9", 'postgresql', 'update ordrer set phone = $1 where id = $2'],
+			'apostrophe, MySQL' => ["41'287", 'mysqli', 'update ordrer set phone = ? where id = ?'],
+		];
+	}
+
+	#[DataProvider('dfmAccountNumbers')]
+	public function testTheDfmPhoneFallbackBindsTheAccountNumber(string $kontonr, string $dbType, string $statement): void
+	{
+		$GLOBALS['phoneFallbackWrites'] = array();
+		$GLOBALS['db_type'] = $dbType;
+		$phone = '';
+		$id = 42;
+		$src = (string) file_get_contents(self::ORDRE);
+		$start = strpos($src, "if (empty(\$phone)) { #20210506");
+		self::assertNotFalse($start, 'DFM phone fallback not found in debitor/ordre.php');
+		$end = strpos($src, '// DEBUG: Log DFM credentials', $start);
+		self::assertNotFalse($end, 'end of the DFM phone fallback not found');
+
+		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
+
+		unset($GLOBALS['db_type']);
+
+		# the value is bound byte for byte, not escaped or converted, and is the same as the phone sent to DFM
+		self::assertSame(array(array($statement, array($kontonr, 42))), $GLOBALS['phoneFallbackWrites']);
+		self::assertSame($kontonr, $phone, 'the phone sent to DFM stays as typed');
+	}
+
+	/** The account-card phone lines of debitor/ordre.php, from the tlf fallback to the email line. */
+	private static function block(): string
+	{
+		$src = (string) file_get_contents(self::ORDRE);
+		$start = strpos($src, "if (empty(\$phone)) \$phone = \$row['tlf'];");
+		self::assertNotFalse($start, 'account-card phone fallback not found in debitor/ordre.php');
+		$end = strpos($src, "\$email = db_escape_string((string) \$row['email']);", $start);
+		self::assertNotFalse($end, 'end of the account-card phone block not found');
+		return substr($src, $start, $end - $start);
+	}
+}
