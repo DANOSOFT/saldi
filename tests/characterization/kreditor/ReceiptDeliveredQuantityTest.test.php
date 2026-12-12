@@ -15,6 +15,7 @@
 //
 // History:
 // 20261212 CL/SZ SD-908 Created.
+// 20261212 CL/SZ SD-908 Review: an item with batch control (box9), received through reservation().
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -141,6 +142,44 @@ final class ReceiptDeliveredQuantityTest extends CharacterizationTestCase
 
         $this->assertEqualsWithDelta(5.0, $this->delivered($order['id']), 0.0005);
         $this->assertEqualsWithDelta(3.0, $this->stillOnOrder($order['id']), 0.0005);
+    }
+
+    /**
+     * An item with batch control (item group box9 on) is received through reservation(),
+     * which writes its own batch_kob row; the line records the receipt all the same.
+     */
+    public function test_a_batch_controlled_item_records_the_receipt(): void
+    {
+        $item = self::$fx->item(['beholdning' => 0.0]);
+        $group = self::one(
+            "SELECT * FROM grupper WHERE art = 'VG' AND fiscal_year = $1 AND kodenr = $2",
+            [self::$regnaar, (string)$item['gruppe']]
+        );
+        $batchGroup = (string)(9000 + (int)$item['gruppe']);
+        if (!self::one("SELECT id FROM grupper WHERE art = 'VG' AND fiscal_year = $1 AND kodenr = $2", [self::$regnaar, $batchGroup])) {
+            unset($group['id']);
+            $group['kodenr'] = $batchGroup;
+            $group['beskrivelse'] = 'SD-908 batchstyret';
+            $group['box9'] = 'on';
+            $columns = array_keys($group);
+            $placeholders = array_map(fn ($n) => '$' . $n, range(1, count($columns)));
+            self::rows(
+                'INSERT INTO grupper (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $placeholders) . ')',
+                array_values($group)
+            );
+        }
+        self::rows('UPDATE varer SET gruppe = $1 WHERE id = $2', [(int)$batchGroup, $item['id']]);
+        $order = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 10, 'pris' => 60.00]]);
+        self::rows("UPDATE ordrelinjer SET batch_batch_no = 'LOT-908' WHERE ordre_id = $1", [$order['id']]);
+
+        $this->receiveOnOrder($order['id'], 10);
+
+        $batches = self::rows('SELECT antal, batch_no FROM batch_kob WHERE ordre_id = $1', [$order['id']]);
+        $this->assertCount(1, $batches, 'reservation() wrote the purchase batch');
+        $this->assertSame('LOT-908', $batches[0]['batch_no']);
+        $this->assertEqualsWithDelta(10.0, $this->stockOf($item), 0.0005);
+        $this->assertEqualsWithDelta(10.0, $this->delivered($order['id']), 0.0005, 'the line records the ten as received');
+        $this->assertEqualsWithDelta(0.0, $this->stillOnOrder($order['id']), 0.0005);
     }
 
     /** The receipt list books onto the oldest open purchase order line and records it there too. */
