@@ -9,6 +9,8 @@ use PHPUnit\Framework\TestCase;
 // 20261124 LOE SST-967 Pins master's orderTextLookupHtml() on the library rows, after the merge with #1096.
 // 20261208 CL/LH Merge of master into #1199: the order page includes online.php by __DIR__ (include-paths guardrail), so the declaration is checked against that line.
 //                The history page is #1199's CRM route (includes/crmLegacyRoute.php), which writes nothing, so the pins on its old handlers are replaced by that.
+// 20261208 CL/MMR MB-178 Merge: debitor/ordre.php includes online.php with __DIR__, and its customer rewrite and fill-in are handlers in orderCustomerActions.php.
+//                 The checks find the page's calls of those handlers and the fill-in's case check.
 //
 //                  includes/online.php refuses a page when the user's character at the page's $modulnr
 //                  position is below '1'. The first term of that condition used to be ($rettigheder), so
@@ -422,7 +424,8 @@ final class EmptyRightsGateTest extends TestCase
         self::assertNotFalse($guard, 'the check itself is still there');
         self::assertLessThan($firstWrite, $guard, 'the check runs before the first write that uses the id');
 
-        $pinWrite = strpos($ordre, 'update ordrer set konto_id=\'$konto_id\',kontonr=\'$kontonr\'');
+        // MB-178: the customer rewrite and the fill-in are named handlers in orderIncludes/orderCustomerActions.php; the page calls them.
+        $pinWrite = strpos($ordre, 'orderMoveToCustomer($moveOrderId');
         self::assertNotFalse($pinWrite, 'the customer rewrite is still there');
         $guardBeforePin = strpos($ordre, 'if ($id && !sag_workflow_order_ok($id)) {', (int)$firstWrite);
         self::assertNotFalse($guardBeforePin, 'the check before the customer rewrite is still there');
@@ -437,11 +440,22 @@ final class EmptyRightsGateTest extends TestCase
             'and does so before it clears that address'
         );
 
-        $saveWrite = strpos($ordre, 'update ordrer set kontonr=\'$kontonr\',kundeordnr=\'$kundeordnr\',firmanavn=\'$firmanavn\'');
+        $saveWrite = strpos($ordre, 'orderFillInCustomer($fillOrderId');
         self::assertNotFalse($saveWrite, 'the save write is still there');
-        $guardBeforeSave = strpos($ordre, 'if ($id && !sag_workflow_order_ok($id)) {', (int)$pinWrite);
+        $guardBeforeSave = strpos($ordre, 'if ($id && !sag_workflow_order_ok($id)) {', (int)$saveWrite);
         self::assertNotFalse($guardBeforeSave, 'the check before the save write is still there');
-        self::assertLessThan($saveWrite, $guardBeforeSave, 'and once more before the save write');
+        $saveCallEnd = strpos($ordre, "\n\t});\n", (int)$saveWrite);
+        self::assertNotFalse($saveCallEnd, 'the fill-in call still ends after its callback');
+        self::assertLessThan($saveCallEnd, $guardBeforeSave, 'and is handed to the fill-in as its $beforeFill');
+        $actions = (string)@file_get_contents(__DIR__ . '/../../../debitor/orderIncludes/orderCustomerActions.php');
+        $fill = strpos($actions, 'function orderFillInCustomer(');
+        self::assertNotFalse($fill, 'the fill-in handler is still there');
+        $fillUpdate = strpos($actions, "update ordrer set kontonr='", (int)$fill);
+        $fillCheck = strpos($actions, '$beforeFill();', (int)$fill);
+        self::assertNotFalse($fillUpdate, 'the fill-in update is still there');
+        self::assertNotFalse($fillCheck, 'the fill-in still runs $beforeFill');
+        self::assertLessThan($fillUpdate, $fillCheck,
+            'which runs the check once more before the save write');
     }
 
     /**

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -123,9 +123,43 @@
 //                Saving the header escapes postnr, bynavn, lev_postnr, lev_bynavn, cvrnr and kundeordnr, so an apostrophe in them no longer breaks update ordrer or insert into ordrer.
 //                postnr and bynavn are escaped where the SQL is built, so the account lookup still gets them unescaped; filling them from the supplier card no longer escapes bynavn early.
 //                Filling the header from the supplier card escapes cvrnr.
+// 20261130 CL/MMR MB-178 An item pick (vare_id) on an existing order needs write, as it adds an order line by GET.
+// 20261201 CL/MMR MB-178 Codex round 14: the permission lines read the request with ifset(); std_func.php is included before them.
+// 20261203 CL/MMR MB-178 Codex round 28: the serienummer()/batch() scripts and confirmclose.js are printed after online.php, so a refused item pick answers 403 also when PHP does not buffer output.
+// 20261204 CL/MMR MB-178 Codex round 30: connect.php and online.php are included with __DIR__ in the edited block before the page output.
+//                 The returside read right after the moved script block uses ifset() instead of if_isset(), same value.
+// 20261210 CL/MMR MB-178 Merge with master: the startup block moved above the scripts takes master's $bogfor initialisation and its include of includes/stdFunc/orderLinePositions.php.
 @session_start();
 $s_id=session_id();
 
+$title="Kreditorordre";
+$css="../css/standard.css";
+$modulnr=7;
+// MB-178 std_func.php (ifset()) is loaded before the permission lines below, which read the request with it.
+include(__DIR__ . '/../includes/std_func.php');
+// A konto_id without an order id creates a purchase order from a GET link, so it needs write.
+// SST-1041 So does a vare_id without an order id: the item's supplier is looked up and the order created.
+// The order id is read as an integer, as the vare_id branch below reads it, so the check and the creation agree.
+// MB-178 An item pick on an existing order adds the item as an order line, so a vare_id needs write with or without an order id.
+$requestedOrderId = ifset($_GET, 'id');
+$requestedOrderId = is_scalar($requestedOrderId) ? (int) $requestedOrderId : 0;
+if ((!$requestedOrderId && ifset($_GET, 'konto_id')) || ifset($_GET, 'vare_id')) {
+	$permission_level = 'write';
+}
+
+$id=$konto_id=$debitor_id=$projekt=0;
+$bogfor=$hurtigfakt=$krediteret=$labelprint=$lev_adr=$momssum=$negativt_lager=$sort=$submit=NULL;
+$antal[0]=$beskrivelse[0]=$enhed[0]=$lev_varenr[0]=$pris[0]=$rabat[0]=NULL;
+$batch=array();
+$valg=NULL;
+include(__DIR__ . '/../includes/connect.php');
+include(__DIR__ . '/../includes/online.php');
+require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
+require_once __DIR__ . '/../includes/stdFunc/orderLinePositions.php';
+// 20260923 SZ SST-755 (CodeRabbit): one random per-render token, reused by both sidehoved()'s
+// exit link and the unload beacon further down (see refresh_lock_token() in unlockRecord.php).
+$sessionLockToken = bin2hex(random_bytes(16));
+// MB-178 The page's scripts are printed after online.php, so a refusal from its permission gate can still answer 403.
 ?>
 <script type="text/javascript">
 	function serienummer(linje_id, antal) {
@@ -148,32 +182,8 @@ function fejltekst(tekst) {
 <script src="../javascript/confirmclose.js"></script>
 
 <?php
-$title="Kreditorordre";
-$css="../css/standard.css";
-$modulnr=7;
-// A konto_id without an order id creates a purchase order from a GET link, so it needs write.
-// SST-1041 So does a vare_id without an order id: the item's supplier is looked up and the order created.
-// The order id is read as an integer, as the vare_id branch below reads it, so the check and the creation agree.
-$requestedOrderId = (isset($_GET['id']) && is_scalar($_GET['id'])) ? (int) $_GET['id'] : 0;
-if (!$requestedOrderId && (!empty($_GET['konto_id']) || !empty($_GET['vare_id']))) {
-	$permission_level = 'write';
-}
 
-$id=$konto_id=$debitor_id=$projekt=0;
-$bogfor=$hurtigfakt=$krediteret=$labelprint=$lev_adr=$momssum=$negativt_lager=$sort=$submit=NULL;
-$antal[0]=$beskrivelse[0]=$enhed[0]=$lev_varenr[0]=$pris[0]=$rabat[0]=NULL;
-$batch=array();
-$valg=NULL;
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
-require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
-require_once __DIR__ . '/../includes/stdFunc/orderLinePositions.php';
-// 20260923 SZ SST-755 (CodeRabbit): one random per-render token, reused by both sidehoved()'s
-// exit link and the unload beacon further down (see refresh_lock_token() in unlockRecord.php).
-$sessionLockToken = bin2hex(random_bytes(16));
-
-$returside = if_isset($_GET,NULL,'returside');
+$returside = ifset($_GET, 'returside');
 ########
 if (isset($_COOKIE['valg'])) {
 	$valg = $_COOKIE['valg']; // coming from ordreliste

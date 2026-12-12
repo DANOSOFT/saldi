@@ -102,11 +102,19 @@
 // 20261114 CL/ASR Saldi's own message box (javascript/saldi-dialog.js via includes/dialogHead.php) in place of the browser's alert() and confirm() on every page with this head, except the POS pages.
 // 20261114 CL/ASR A session that still owes its two-factor code ($_SESSION['twofactor_pending'], set by index/login.php) is not logged in on any page but the login itself.
 // 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
+// 20261130 CL/MMR MB-178 A page may set $permission_level_check (a Closure) that decides write once the company database is open and before any output.
+// 20261201 CL/MMR MB-178 Codex round 19: a provenance block names where $permission_level_check comes from.
 // 20261203 CL/MMR SD-706 $skipPageInit (set by a page that answers with a file, such as the cash journal's CSV download) skips the page setup: no user settings row (USET), no navigation entry and no opening-balance check.
 //                 An empty fiscal year is used for the request only, saved neither on the session nor on the user, so the next page saves both.
 //                 The session, its logtime and both permission gates run as before.
+// 20261204 CL/MMR MB-178 Codex round 32: the language fallback in the block that runs the permission check has braces.
 // 20261208 CL/LH Merge of master into #1199: master's SST-967 gate replaces the old module gate, and the Kontoplan pages (system.kontoplan, position 0) are refused right after it.
 //                They are refused also without a rights string, as the old gate of 20261105 did.
+
+/**
+ * Set by the page that includes this file, before the include (debitor/ordre.php for its customer links); other pages leave it unset.
+ * @var Closure|null $permission_level_check
+ */
 include_once(__DIR__ . '/stdFunc/cookie.php'); // 20261009 Sawaneh saldi_setcookie() on every page, also before login
 
 #include("../includes/connect.php"); #20211001
@@ -382,8 +390,9 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 			$rettigheder = perm_legacy_string(perm_levels_from_role(perm_role_id_by_key('revisor')));
 		}
 	}
-	if (!$sprog_id)
+	if (!$sprog_id) {
 		$sprog_id = 1;
+	}
 
 	# SST-967 the module gate. It is computed here, before the user-settings block below, because a session
 	# with no brugere row leaves $bruger_id empty and would otherwise skip the gate altogether - the Mit Salg
@@ -604,6 +613,12 @@ if (isset($db_id) && isset($db) && isset($sqdb) && $db != $sqdb) { #20200928
 	// even when the page proved a case. $no_module_right is what makes the exception the reason the page opened.
 	$sst967_admitted = ($no_module_right && $sag_workflow_allowed) || $mysale_label_ok;
 	include_once(__DIR__ . "/permissions.php");
+	// MB-178 A page whose GET link writes only when stored data differs sets $permission_level_check to a Closure that
+	// returns true for a write. It runs here, with the company database open and before any output, so a refusal is a
+	// clean HTTP 403. Only a Closure counts, never a function name, which a request could not supply anyway.
+	if (isset($permission_level_check) && $permission_level_check instanceof Closure && $permission_level_check()) {
+		$permission_level = 'write';
+	}
 	if (!$webservice && !$nextver) {
 		perm_enforce_request(
 			$sst967_admitted ? 'any' : (isset($permission_key) ? (string) $permission_key : null),
