@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- assist/identity.php --- ver 5.1.1 --- 2026.12.02 ---
+// ---- assist/identity.php --- ver 5.1.1 --- 2026.12.12 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,8 @@
 // 20261201 LH Refuse a closed company (lukket='on' or a passed lukkes date) as includes/online.php does; CSP on deny pages.
 // 20261201 LH    An empty or non-digit rights string is a login with no modules and is refused, as RecordAuth.php does.
 // 20261202 CL/LH Sign-in and refusal pages in SALDI's look (card, the two steps as buttons, "Se adgangsanmodningen"), as on ssl12; CSP kept.
+// 20261212 CL/LH MB-157: assistIdentity() admits only a SALDI user login (assistUserLogin()): the online row must hold an Assist module right itself and no regnskabsaar 0.
+//                A Mit salg, Mine labels, labelprint or booking row (rettigheder '0', regnskabsaar 0; labelprint's from a cookie) named a user and got that user's rights from brugere.
 
 declare(strict_types=1);
 
@@ -226,8 +228,23 @@ function assistAdmission(PDO $tenant, array $registry): bool {
     return $enabled === 'on';
 }
 
+/** Holds at least one module Assist works in (kassekladde, reports, orders, accounts, items). */
+function assistHasAssistModule(string $rights): bool {
+    return (bool)array_filter([2, 4, 5, 6, 7, 9, 12, 13], fn($m) => assistHasModule($rights, $m));
+}
+
+/**
+ * The online row is a SALDI user login. index/login.php writes the user's own rights into online.rettigheder and never
+ * regnskabsaar 0; Mit salg, Mine labels, labelprint and booking write a customer row with the placeholder '0' and
+ * regnskabsaar 0, from a cookie for labelprint (MB-157), as index/login.php's maxUsersUserSessionCondition() tells them apart.
+ * So the row must hold its own Assist module right, not only the named user in brugere.
+ */
+function assistUserLogin(array $login): bool {
+    return (string)($login['regnskabsaar'] ?? '') !== '0' && assistHasAssistModule(trim((string)($login['rettigheder'] ?? '')));
+}
+
 function assistUserAllowed(PDO $tenant, array $actor): bool {
-    if (!array_filter([2, 4, 5, 6, 7, 9, 12, 13], fn($m) => assistHasModule($actor['rettigheder'], $m))) {
+    if (!assistHasAssistModule((string)$actor['rettigheder'])) {
         return false;
     }
     $raw = assistOne($tenant, "SELECT var_value FROM settings WHERE var_grp='assist' AND var_name='denied_users'")['var_value'] ?? '';
@@ -261,6 +278,10 @@ function assistIdentity(PDO $master, string $session, array $config): array {
     // Accountant access spans companies and needs its own review; until then it is refused.
     if ($accountant) {
         assistDeny(403, 'Revisorlogin er ikke slået til for Assist endnu. Log ind som bruger i regnskabet.');
+    }
+    // A shop or label session (rettigheder '0', regnskabsaar 0) names a user it never logged in as.
+    if (!assistUserLogin($login)) {
+        assistDeny(401, 'Log ind i SALDI for at åbne Assist.');
     }
     $actor = assistOne($accountant ? $master : $tenant, "SELECT id::text,brugernavn,rettigheder,status::text,to_jsonb(b)->>'twofactor' AS twofactor FROM brugere b WHERE brugernavn=?", [$login['brugernavn']]);
     if (!$actor || ($actor['status'] !== null && !assistBool($actor['status']))) {
