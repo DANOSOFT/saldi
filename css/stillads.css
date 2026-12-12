@@ -4,6 +4,8 @@
  * 20261211 CL/ASR First version: top bar, breadcrumb row, left menu, panels, lists, search rows, buttons, inputs, pager,
  *                 the case page, the Løn list, control forms, the menu pages and the wage slip. Only the Løn list and
  *                 the wage slip have a phone layout (body.st-m); the other pages are made for a computer.
+ * 20261212 CL/ASR The note form's heading fields and editor stay inside the panel, and "Find sag" can be seen.
+ *                 A green page button in the breadcrumb row ("Alle opgaver" on the planning page) keeps white text.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -73,6 +75,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st #breadcrumb li.st-pa .headerMM,.st #breadcrumb li.st-pa .button{margin:0;float:none}
 .st #breadcrumb li.st-pa a.button{display:inline-flex;padding:0 12px;line-height:1;color:var(--st-ink) !important;text-decoration:none}
 .st #breadcrumb li.st-pa a.button:hover{text-decoration:none}
+.st #breadcrumb li.st-pa a.button.green{color:#fff !important}
 
 /* breadcrumb row */
 .st #breadcrumbbar{margin:0;padding:12px 0 10px}
@@ -314,6 +317,11 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st table.kontrolskema_liste .dataTableZebra tr.st-link:hover td{background:var(--st-hover)}
 .st #wrapper2 .dataTable .contentsoeg{max-width:560px;margin:0 auto 8px;padding:0}
 .st #wrapper2 .dataTable .contentsoeg table{margin:0 -8px}
+
+/* Dagbog › note: the heading fields and the editor use the panel's width (the page centres them in 595 px tables) */
+.st .maincontent form:has(#dagbog) table{width:100% !important;margin-left:0 !important}
+.st .maincontent form:has(#dagbog) .contentsoegh table{width:calc(100% + 16px) !important;margin:0 -8px !important}
+.st .maincontent form:has(#dagbog) .tox-tinymce{width:100% !important}
 
 /* ---------- the wage slip ---------- */
 .st .akkordTable input[type=text],.st .akkordTableListe input[type=text]{font-size:12.5px;padding:0 3px;font-variant-numeric:tabular-nums}
