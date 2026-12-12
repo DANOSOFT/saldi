@@ -36,6 +36,8 @@ commission.settle.journal_overlap	Kommission er afregnet i kassekladden til og m
 commission.settle.orders_deferred	%s ordrer med kommission er ikke afregnet, fordi de også har kommissionsvarer, der begynder med %s, uden opsatte kommissionskonti. Opsæt kontiene og afregn igen.	%s orders with commission were not settled because they also have commission items starting with %s without configured commission accounts. Set up the accounts and settle again.	%s ordrer med kommisjon er ikke gjort opp fordi de også har kommisjonsvarer som begynner med %s, uten oppsatte kommisjonskontoer. Sett opp kontoene og gjør opp på nytt.
 common.accept	Acceptér	Accept	Godta
 common.cancel	Annullér	Cancel	Avbryt
+common.page_next	Næste side	Next page	Neste side
+common.page_previous	Forrige side	Previous page	Forrige side
 creditor.order.no_supplier_for_item	Der blev ikke fundet en leverandør til varenummer %s. Vælg leverandøren under Kontonr. først.	No supplier was found for item number %s. Choose the supplier under Account no. first.	Det ble ikke funnet noen leverandør for varenummer %s. Velg leverandøren under Kontonr. først.
 crm.access.read_only	Du kan se CRM, men ændringer kræver skriveadgang til CRM.	You can view CRM, but making changes requires write access to CRM.	Du kan se CRM, men endringer krever skrivetilgang til CRM.
 crm.customer.busy	Kunden kunne ikke gemmes. Prøv igen.	The customer could not be saved. Please try again.	Kunden kunne ikke lagres. Prøv igjen.
@@ -54,6 +56,9 @@ dialog.key.invoice_date	Fakturadato ved fakturering	Invoice date when invoicing	
 dialog.key.invoice_date_help	Spørgsmålet om fakturadatoen, når du trykker Fakturér	The question about the invoice date when you press Invoice	Spørsmålet om fakturadatoen når du trykker Fakturer
 dialog.ok	OK	OK	OK
 dialog.show_again	Vis igen	Show again	Vis igjen
+fn.rapporter.no_accounts	Ingen konti i det valgte kontointerval.	No accounts in the chosen account range.	Ingen kontoer i det valgte kontointervallet.
+fn.rapporter.no_hits	Ingen posteringer matcher søgningen.	No postings match the search.	Ingen posteringer samsvarer med søket.
+fn.rapporter.no_postings	Ingen posteringer i den valgte periode.	No postings in the chosen period.	Ingen posteringer i den valgte perioden.
 help.au.about.afregn	**Afregn** skriver kunden eller leverandøren og fakturanummeret på linjen. Fakturaen lukkes først, når kladden bogføres.	**Settle** writes the customer or supplier and the invoice number on the line. The invoice is only closed when the journal is posted.	**Avregn** skriver kunden eller leverandøren og fakturanummeret på linjen. Fakturaen lukkes først når kladden bokføres.
 help.au.about.faerdig	Du er igennem kladden. Fakturaerne lukkes, når du bogfører kladden.	You are through the journal. The invoices are closed when you post the journal.	Du er gjennom kladden. Fakturaene lukkes når du bokfører kladden.
 help.au.about.ingen	Kladden har ingen linjer, som Udlign kan hjælpe med.	The journal has no lines that Equalize can help with.	Kladden har ingen linjer som Utjevner kan hjelpe med.

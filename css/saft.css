@@ -1,3 +1,8 @@
+/* ---- css/saft.css --- ver 5.1.1 --- 2026-12-09 ---
+   20261209 CL/ASR table.saftHeader's last-row rule carries a :where() guard. This sheet is linked on every page, and without
+                   the guard Firefox restyled a finance page in a layout table a second time while it loaded (Kontrolspor,
+                   1,000 lines: 16,000 element styles instead of 26,000). The same cells get the rule (css/finans.css, 20261209).
+   */
 /* body {
 	font-family: Arial, Helvetica, sans-serif;
 	font-size: 10pt;
@@ -23,7 +28,9 @@ table.saftHeader td {
     padding: 0px 10px;
 }
 
-table.saftHeader tr:last-child td {
+/* td:where(table.saftHeader td) stands first: in quirks mode Firefox tests this rule on every cell of every page, and its
+   tr:last-child then marked every <tbody>, so a page in a layout table was restyled whole when that table's row ended */
+table.saftHeader tr:last-child td:where(table.saftHeader td) {
     border-bottom: 2px solid #9a9a9a;
     padding-bottom: 10px;
 }
