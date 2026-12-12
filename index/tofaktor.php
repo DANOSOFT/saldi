@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/tofaktor.php --- ver 5.1.1 --- 2026.11.24 ---
+// ---- index/tofaktor.php --- ver 5.1.1 --- 2026.12.10 ---
 // Included fra login.php
 // LICENSE
 //
@@ -29,6 +29,7 @@
 // 20261114 CL/ASR css/login.css ?cssver=3: the button has the dark gradient of the logo.
 // 20261114 CL/ASR css/login.css ?cssver=4: a light sheen slides across the button from left to right when it is pressed.
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261210 CL/ASR css/login.css ?cssver=5: the text fields no longer ask for img/textinputbg.gif, which never existed (a 404 at each login).
 
 /**
  * The two-factor step of index/login.php, which includes this file and ends the request.
@@ -69,7 +70,7 @@ foreach ($tfaMethods as $tfaOne => $tfaDestination) {
 <meta http-equiv="content-type" content="text/html; charset=<?= $tfaH($tfaCharset) ?>">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= $tfaT('login.tfa.title|Tofaktor-login') ?></title>
-<link rel="stylesheet" type="text/css" href="../css/login.css?cssver=4">
+<link rel="stylesheet" type="text/css" href="../css/login.css?cssver=5">
 <link rel="shortcut icon" href="../../index/favicon.ico">
 </head>
 <body class="loginPage">
