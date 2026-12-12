@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Include product, unit and historical stock master data in SAF-T.
+// 20261212 CDX/AST Ignore undated zero-quantity allocation placeholders, never real receipts.
 
 /** Historical physical quantities follow SALDI's batch receipt/delivery dates. */
 final class SaftFinancialInventory
@@ -29,7 +30,7 @@ final class SaftFinancialInventory
         }
         foreach ($rows['units'] ?? [] as $unit) {
             $code = $text($unit['betegnelse']);
-            if ($code !== '') {
+            if ($code !== '' && mb_strlen($code) <= 9) {
                 $data['units'][$code] = $text($unit['beskrivelse']);
             }
         }
@@ -47,6 +48,9 @@ final class SaftFinancialInventory
             $unit = $text($product['enhed'] ?? '');
             $standardUnit = $text($product['enhed2'] ?? '');
             foreach ([$unit, $standardUnit] as $unitCode) {
+                if (mb_strlen($unitCode) > 9) {
+                    throw new RuntimeException("Vare $code: enheden $unitCode er længere end ni tegn.");
+                }
                 if ($unitCode !== '' && !isset($data['units'][$unitCode])) {
                     $data['units'][$unitCode] = $unitCode;
                 }
@@ -61,23 +65,39 @@ final class SaftFinancialInventory
             ];
             $productIds[(string) $product['id']] = $code;
         }
+        $locations = [];
+        foreach ($rows['locations'] ?? [] as $row) {
+            $id = self::stockId($row);
+            $location = $text($row['lok1']);
+            if (mb_strlen($location) > 18 || (isset($locations[$id]) && $location !== $locations[$id])) {
+                throw new RuntimeException("Lagerplaceringen for $id er for lang eller ikke entydig.");
+            }
+            $locations[$id] = $location;
+        }
         foreach (['purchases' => ['kobsdate', 1], 'sales' => ['salgsdate', -1]] as $collection => [$dateColumn, $sign]) {
             foreach ($rows[$collection] ?? [] as $row) {
-                if (empty($row[$dateColumn])) {
-                    throw new RuntimeException('Lagerbevægelse ' . $collection . ' ' . $row['id'] . ' mangler dato.');
-                }
-                if ($row[$dateColumn] > $data['end']) {
+                if (preg_match('/^-?0+(?:\.0+)?$/D', (string) $row['antal'])) {
                     continue;
                 }
                 $code = $productIds[(string) $row['vare_id']] ?? null;
                 if ($code === null) {
                     throw new RuntimeException('Lagerbevægelse henviser til manglende vare ' . $row['vare_id'] . '.');
                 }
+                if (($groups[$data['products'][$code]['group']]['box8'] ?? '') !== 'on') {
+                    continue;
+                }
+                if (empty($row[$dateColumn])) {
+                    throw new RuntimeException('Lagerbevægelse ' . $collection . ' ' . $row['id'] . ' mangler dato.');
+                }
+                if ($row[$dateColumn] > $data['end']) {
+                    continue;
+                }
                 $warehouse = (string) (($row['lager'] ?? 0) ?: 1);
                 $variant = (string) (($row['variant_id'] ?? 0) ?: 0);
-                $id = 'V' . $row['vare_id'] . '-L' . $warehouse . '-X' . $variant;
+                $id = self::stockId($row);
                 if (!isset($data['stock'][$id])) {
                     $data['stock'][$id] = ['id' => $id, 'product' => $code, 'warehouse' => $warehouse, 'variant' => $variant, 'unit' => $data['products'][$code]['unit'], 'opening' => 0, 'closing' => 0];
+                    $data['stock'][$id]['location'] = $locations[$id] ?? '';
                 }
                 if (!preg_match('/^(-?)([0-9]{1,12})(?:\.([0-9]{1,3}))?$/D', (string) $row['antal'], $match)) {
                     throw new RuntimeException('Ugyldig lagermængde ved vare ' . $row['vare_id'] . '.');
@@ -98,6 +118,12 @@ final class SaftFinancialInventory
                 }
             }
         }
+    }
+
+    /** @return string Shared key for warehouse master data and dated batches. */
+    private static function stockId(array $row): string
+    {
+        return 'V' . $row['vare_id'] . '-L' . (($row['lager'] ?? 0) ?: 1) . '-X' . (($row['variant_id'] ?? 0) ?: 0);
     }
 
     /** @return string Exact decimal quantity from SALDI's three-decimal stored precision. */

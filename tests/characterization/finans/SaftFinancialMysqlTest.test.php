@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Verify production-schema MySQL/MariaDB export and snapshot cleanup.
+// 20261212 CDX/AST Verify the net till movement and the posting link.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -64,8 +65,9 @@ final class SaftFinancialMysqlTest extends TestCase
                 self::assertSame('125.00', $xpath->evaluate('string(//s:TotalDebit)'));
                 self::assertSame('Test & Søn <ApS>', $xpath->evaluate('string(//s:Company/s:Name)'));
                 self::assertSame('F1', $xpath->evaluate('string(//s:SalesInvoices/s:Invoice/s:InvoiceNo)'));
-                self::assertSame('150.00', $xpath->evaluate('string(//s:Payments/s:TotalDebit)'));
-                self::assertSame('25.00', $xpath->evaluate('string(//s:Payments/s:TotalCredit)'));
+                self::assertSame('125.00', $xpath->evaluate('string(//s:Payments/s:TotalDebit)'));
+                self::assertSame('0.00', $xpath->evaluate('string(//s:Payments/s:TotalCredit)'));
+                self::assertSame('1-10', $xpath->evaluate('string(//s:Payment/s:TransactionID)'));
                 // Both engines reject changing the next transaction while one is active.
                 self::assertTrue($connection->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'));
             }

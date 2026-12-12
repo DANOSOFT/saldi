@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Run the production installer on the SAF-T test's UUID-owned MySQL database.
+// 20261212 CDX/AST Exercise the installer on a separate MariaDB tenant.
 
 require_once __DIR__ . '/../../../TestCredentials.php';
 $db = $argv[1] ?? '';

@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Validate financial exports against ERST 2.1 and accounting invariants.
+// 20261212 CDX/AST Exercise chart version and negative stock allocation boundaries.
 
 use PHPUnit\Framework\TestCase;
 
@@ -14,6 +15,53 @@ require_once __DIR__ . '/../../includes/saft/financial/Form.php';
 
 final class SaftFinancialTest extends TestCase
 {
+    public function testExplicitMapOverridesStaleDefaultAndIdentifiesParties(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['groups'][0]['box4'] = 'K010';
+        $rows['addresses'][1]['kontotype'] = 'Erhverv';
+        $rows['addresses'][2]['kontotype'] = 'privat';
+        $selection = ['year' => 7, 'start' => '2026-01-01', 'end' => '2026-12-31', 'standardVersion' => '20260101', 'vatMap' => ['S1' => 'S01']];
+        $xml = $this->xml(SaftFinancialData::prepare($rows, $selection, '5.1.1', 'tester'));
+        self::assertSame('Company', $xml->evaluate('string(//s:Customer/s:EntityType)'));
+        self::assertSame('Private', $xml->evaluate('string(//s:Supplier/s:EntityType)'));
+        self::assertSame('S01', $xml->evaluate('string(//s:Invoice//s:StandardTaxCode)'));
+        self::assertSame(0, $xml->query('//s:AnalysisAmount[s:Amount < 0]')->length);
+    }
+
+    public function testOfficialCodeListRejectsWrongDirectionOrRate(): void
+    {
+        self::assertCount(72, SaftFinancialMapping::codes());
+        $taxes = ['E1' => ['rate' => '25'], 'K2' => ['rate' => '25']];
+        SaftFinancialMapping::apply($taxes, ['E1' => 'K410', 'K2' => 'K040']);
+        self::assertSame('K410', $taxes['E1']['standard']);
+        self::assertSame('K040', $taxes['K2']['standard']);
+        foreach (['S01', 'K030', 'bogus', ['K210']] as $invalid) {
+            try {
+                SaftFinancialMapping::apply($taxes, ['E1' => $invalid]);
+                self::fail('Invalid mapping accepted');
+            } catch (InvalidArgumentException $exception) {
+                self::assertNotEmpty($exception->getMessage());
+            }
+        }
+    }
+
+    public function testCountryNamesAndBankRegAreValidated(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['addresses'][1]['land'] = 'Japan';
+        $rows['invoices'][0]['land'] = 'Australien';
+        $rows['groups'][0]['box4'] = 'S01';
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('JP', $xml->evaluate('string(//s:Customer//s:Country)'));
+        self::assertSame('AU', $xml->evaluate('string(//s:Invoice//s:Country)'));
+        self::assertSame('S01', $xml->evaluate('string(//s:TaxCodeDetails/s:StandardTaxCode)'));
+        self::assertSame('', SaftFinancialMapping::country('XY'));
+        $rows['addresses'][0]['bank_reg'] = '';
+        $this->expectExceptionMessage('registreringsnummer');
+        $this->data($rows);
+    }
+
     public function testInvoiceLinksToItsFinancialPostingWhenTheOrderAlsoHasStockPostings(): void
     {
         $rows = SaftFinancialFixture::invoiceRows();
@@ -36,7 +84,7 @@ final class SaftFinancialTest extends TestCase
         $this->data($rows);
     }
 
-    public function testRecordedPosPaymentIncludesTenderAndCashChange(): void
+    public function testRecordedPosPaymentIncludesNetTillAndReceiptLink(): void
     {
         $rows = SaftFinancialFixture::rows();
         $rows['posPayments'] = [[
@@ -44,10 +92,11 @@ final class SaftFinancialTest extends TestCase
             'fakturadate' => '2026-02-01', 'fakturanr' => 'P1', 'konto_id' => 0, 'order_net' => '100', 'order_tax' => '25',
         ]];
         $xml = $this->xml($this->data($rows));
-        self::assertSame('150.00', $xml->evaluate('string(//s:Payments/s:TotalDebit)'));
-        self::assertSame('25.00', $xml->evaluate('string(//s:Payments/s:TotalCredit)'));
-        self::assertSame(2, $xml->query('//s:Payment/s:Line')->length);
-        self::assertSame('Kontant returbeløb', $xml->evaluate('string(//s:Payment/s:Line[s:LineNumber="Change"]/s:Description)'));
+        self::assertSame('125.00', $xml->evaluate('string(//s:Payments/s:TotalDebit)'));
+        self::assertSame('0.00', $xml->evaluate('string(//s:Payments/s:TotalCredit)'));
+        self::assertSame(1, $xml->query('//s:Payment/s:Line')->length);
+        self::assertSame('1-10', $xml->evaluate('string(//s:Payment/s:TransactionID)'));
+        $rows['posPayments'][0]['konto_id'] = 2;
         $rows['posPayments'][0]['betalingstype'] = 'Konto';
         $rows['posPayments'][0]['amount'] = '125';
         self::assertSame(0, $this->xml($this->data($rows))->query('//s:Payments')->length, 'Account credit is a receivable, not a received payment');
@@ -91,8 +140,8 @@ final class SaftFinancialTest extends TestCase
         $xml = $this->xml($this->data($rows));
         self::assertSame('125.00', $xml->evaluate('string(//s:Invoice/s:DocumentTotals/s:GrossTotal)'));
         self::assertSame('Testvej 1', $xml->evaluate('string(//s:Invoice//s:BillingAddress/s:StreetName)'));
-        self::assertSame('25.000', $xml->evaluate('string(//s:Invoice/s:Line/s:TaxInformation/s:TaxPercentage)'));
-        self::assertSame('I1', $xml->evaluate('string(//s:Line[s:RecordID="10"]/s:TaxInformation/s:TaxCode)'));
+        self::assertSame('25', $xml->evaluate('string(//s:Invoice/s:Line/s:TaxInformation/s:TaxPercentage)'));
+        self::assertSame('S1', $xml->evaluate('string(//s:Line[s:RecordID="10"]/s:TaxInformation/s:TaxCode)'));
         self::assertSame('C', $xml->evaluate('string(//s:Invoice/s:Line/s:DebitCreditIndicator)'));
         self::assertSame('100.00', $xml->evaluate('string(//s:SalesInvoices/s:TotalCredit)'));
         self::assertSame('SE', $xml->evaluate('string(//s:Invoice/s:ShipTo/s:Address/s:Country)'));
@@ -123,6 +172,12 @@ final class SaftFinancialTest extends TestCase
     {
         $rows = SaftFinancialFixture::invoiceRows();
         $rows['invoices'][0]['art'] = 'KO';
+        $rows['groups'][] = ['art' => 'KM', 'kodenr' => 1, 'box1' => '2610', 'box2' => '25', 'beskrivelse' => 'Købsmoms'];
+        foreach ($rows['groups'] as $index => $group) {
+            if ($group['art'] === 'KG') {
+                $rows['groups'][$index]['box1'] = 'K1';
+            }
+        }
         $rows['invoices'][0]['konto_id'] = 3;
         $rows['invoices'][0]['valuta'] = 'EUR';
         $rows['invoices'][0]['valutakurs'] = '750';
@@ -239,7 +294,7 @@ final class SaftFinancialTest extends TestCase
         self::assertSame('1010', $xml->evaluate('string(//s:Account[1]/s:StandardAccountID)'));
         self::assertSame('125.00', $xml->evaluate('string(//s:GeneralLedgerEntries/s:TotalDebit)'));
         self::assertSame('125.00', $xml->evaluate('string(//s:GeneralLedgerEntries/s:TotalCredit)'));
-        self::assertSame('1', $xml->evaluate('string(//s:NumberOfEntries)'));
+        self::assertSame('3', $xml->evaluate('string(//s:NumberOfEntries)'));
         self::assertSame(3, $xml->query('//s:Transaction/s:SystemID')->length);
         self::assertSame('25.00', $xml->evaluate('string(//s:Line/s:TaxInformation/s:TaxAmount/s:Amount)'));
         self::assertSame('100', $xml->evaluate('string(//s:Customer/s:CustomerID)'));
@@ -251,6 +306,8 @@ final class SaftFinancialTest extends TestCase
     {
         $rows = SaftFinancialFixture::rows();
         $rows['accounts'][0]['primo'] = '-10';
+        $rows['accounts'][0]['kontotype'] = 'S';
+        $rows['accounts'][1]['primo'] = '99';
         $rows['accounts'][3]['primo'] = '10';
         $earlier = [];
         foreach ($rows['entries'] as $entry) {
@@ -259,6 +316,7 @@ final class SaftFinancialTest extends TestCase
         $rows['entries'] = array_merge($earlier, $rows['entries']);
         $xml = $this->xml($this->data($rows, '2026-02-01', '2026-02-28'));
         self::assertSame('110.00', $xml->evaluate('string(//s:Account[s:AccountID="1000"]/s:OpeningCreditBalance)'));
+        self::assertSame('0.00', $xml->evaluate('string(//s:Account[s:AccountID="1100"]/s:OpeningDebitBalance)'));
         self::assertSame('210.00', $xml->evaluate('string(//s:Account[s:AccountID="1000"]/s:ClosingCreditBalance)'));
         self::assertSame(3, $xml->query('//s:Line')->length);
     }
@@ -281,7 +339,7 @@ final class SaftFinancialTest extends TestCase
             $rows['entries'][] = array_replace($entry, ['id' => (string) ((int) $entry['id'] + 100), 'kladde_id' => 2]);
         }
         $xml = $this->xml($this->data($rows));
-        self::assertSame('2', $xml->evaluate('string(//s:NumberOfEntries)'));
+        self::assertSame('6', $xml->evaluate('string(//s:NumberOfEntries)'));
         self::assertSame(2, $xml->query('//s:Journal')->length);
         self::assertSame('250.00', $xml->evaluate('string(//s:TotalDebit)'));
     }
@@ -342,17 +400,22 @@ final class SaftFinancialTest extends TestCase
         $rows = SaftFinancialFixture::rows();
         $rows['accounts'][0]['moms'] = '';
         $xml = $this->xml($this->data($rows));
-        self::assertSame('P1', $xml->evaluate('string(//s:Line/s:TaxInformation/s:TaxCode)'));
-        self::assertSame('25.00000000', $xml->evaluate('string(//s:Line/s:TaxInformation/s:TaxPercentage)'));
-        self::assertStringContainsString('Historisk momskode ikke gemt', $xml->evaluate('string(//s:TaxCodeDetails[s:TaxCode="P1"]/s:Description)'));
+        self::assertSame('P25.0000', $xml->evaluate('string(//s:Line/s:TaxInformation/s:TaxCode)'));
+        self::assertSame('25.0000', $xml->evaluate('string(//s:Line/s:TaxInformation/s:TaxPercentage)'));
+        self::assertStringContainsString('Historisk momskode ikke gemt', $xml->evaluate('string(//s:TaxCodeDetails[s:TaxCode="P25.0000"]/s:Description)'));
     }
 
-    public function testMissingSystemEntryDateIsNotReplacedByVoucherDate(): void
+    public function testMissingSystemEntryDateUsesDocumentedVoucherDateFallback(): void
     {
         $rows = SaftFinancialFixture::rows();
-        $rows['entries'][0]['logdate'] = null;
-        $this->expectExceptionMessage('Registreringsdatoen mangler');
-        $this->data($rows);
+        foreach ($rows['entries'] as &$entry) {
+            $entry['logdate'] = null;
+        }
+        $rows['entries'][0]['report_number'] = 1;
+        $rows['entries'][1]['valuta'] = '-1';
+        $rows['openposts'][0]['valuta'] = '-';
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('2026-02-01', $xml->evaluate('string(//s:SystemEntryDate)'));
     }
 
     public function testSelectionSupportsDanishMonthsAndRejectsImpossibleDates(): void
@@ -381,16 +444,20 @@ final class SaftFinancialTest extends TestCase
     public function testProductsUnitsAndHistoricalStockValidate(): void
     {
         $rows = SaftFinancialFixture::rows();
-        $rows['groups'][] = ['art' => 'VG', 'kodenr' => 1, 'box5' => 'varer'];
+        $rows['groups'][] = ['art' => 'VG', 'kodenr' => 1, 'box5' => 'varer', 'box8' => 'on'];
         $rows['products'] = [['id' => 7, 'varenr' => 'A & B', 'beskrivelse' => 'Testvare', 'gruppe' => 1, 'enhed' => 'stk', 'stregkode' => '123']];
         $rows['units'] = [['betegnelse' => 'stk', 'beskrivelse' => 'Styk']];
+        $rows['units'][] = ['betegnelse' => 'ubenyttet lang kode', 'beskrivelse' => 'Ubrugt'];
+        $rows['locations'] = [['vare_id' => 7, 'lager' => 1, 'variant_id' => 3, 'lok1' => 'B-10']];
         $rows['purchases'] = [
+            ['id' => 3, 'vare_id' => 7, 'antal' => '0.000', 'kobsdate' => null],
             ['id' => 1, 'vare_id' => 7, 'variant_id' => 3, 'lager' => 0, 'antal' => '12.125', 'kobsdate' => '2025-12-01'],
             ['id' => 2, 'vare_id' => 7, 'variant_id' => 3, 'lager' => 1, 'antal' => '2.000', 'kobsdate' => '2026-03-01'],
         ];
         $rows['sales'] = [['id' => 1, 'vare_id' => 7, 'variant_id' => 3, 'lager' => 1, 'antal' => '3.250', 'salgsdate' => '2026-04-01']];
         $xml = $this->xml($this->data($rows));
         self::assertSame('12.125', $xml->evaluate('string(//s:OpeningStockQuantity)'));
+        self::assertSame('B-10', $xml->evaluate('string(//s:PhysicalStockEntry/s:LocationID)'));
         self::assertSame('10.875', $xml->evaluate('string(//s:ClosingStockQuantity)'));
         self::assertSame('A & B', $xml->evaluate('string(//s:Product/s:ProductCode)'));
         self::assertSame('Goods', $xml->evaluate('string(//s:GoodsServicesID)'));
@@ -399,6 +466,30 @@ final class SaftFinancialTest extends TestCase
         self::assertSame('2', $xml->evaluate('string(//s:NumberOfMovementLines)'));
         self::assertSame('2.000', $xml->evaluate('string(//s:TotalQuantityReceived)'));
         self::assertSame('3.250', $xml->evaluate('string(//s:TotalQuantityIssued)'));
+        $rows['sales'][] = array_replace($rows['sales'][0], ['id' => 2, 'antal' => '0.000']);
+        self::assertCount(2, $this->data($rows)['stockMovements']);
+        $groupIndex = array_key_last($rows['groups']);
+        $rows['groups'][$groupIndex]['box8'] = '';
+        self::assertSame([], $this->data($rows)['stock']);
+        $rows['groups'][$groupIndex]['box8'] = 'on';
+        $rows['purchases'][0]['antal'] = '0.001';
+        $this->expectExceptionMessage('purchases 3 mangler dato');
+        $this->data($rows);
+    }
+
+    public function testSupplierDepositIsAPaymentNotAPurchaseInvoice(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoices'][0] = array_replace($rows['invoices'][0], ['art' => 'KO', 'konto_id' => 3, 'sum' => '125', 'moms' => 0]);
+        $rows['invoiceLines'] = [];
+        $rows['entries'] = [
+            array_replace($rows['entries'][0], ['order_account' => 3, 'kontonr' => 5500, 'beskrivelse' => 'Indbetaling konto: 100', 'kredit' => 125, 'moms' => 0]),
+            array_replace($rows['entries'][2], ['order_account' => 3, 'kontonr' => 1100, 'beskrivelse' => 'Indbetaling konto: 100']),
+        ];
+        $rows['posPayments'] = [['id' => 3, 'ordre_id' => 20, 'betalingstype' => 'Kontant', 'amount' => 125, 'fakturadate' => '2026-02-01', 'fakturanr' => 'F1', 'konto_id' => 3, 'order_net' => '125', 'order_tax' => '0']];
+        $xml = $this->xml($this->data($rows));
+        self::assertSame(0, $xml->query('//s:Invoice')->length);
+        self::assertSame('100', $xml->evaluate('string(//s:Payment/s:Line/s:SupplierID)'));
     }
 
     public function testInvoiceCurrencySurvivesMissingTransactionCurrency(): void
@@ -472,6 +563,10 @@ final class SaftFinancialTest extends TestCase
         self::assertSame(['year' => 7, 'start' => '2026-02-01', 'end' => '2026-02-28', 'standardVersion' => '20230131'], $selection);
         self::assertStringNotContainsString('openingDbCrString', $form);
         self::assertStringContainsString('Test &amp; demo', $form);
+        self::assertStringContainsString('value="20230131" selected', $form);
+        $selection['standardVersion'] = '20260101';
+        $form = saftFinancialForm($selection, $token, ['description' => '', 'version' => '', 'download' => '']);
+        self::assertStringContainsString('value="20260101" selected', $form);
         $this->expectExceptionMessage('Formularen er udløbet');
         SaftFinancialExport::authorize('POST', $request, ['saft_financial_token' => bin2hex(random_bytes(32))]);
     }

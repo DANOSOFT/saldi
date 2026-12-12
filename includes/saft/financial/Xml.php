@@ -1,6 +1,8 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Create a validated Danish SAF-T Financial 2.1 writer.
+// 20261212 CDX/AST Keep downloads outside the web root and carry standard VAT codes to document lines.
+// 20261212 CDX/AST Write streamed journals, count ledger lines in NumberOfEntries and keep each line's own date.
 
 require_once __DIR__ . '/Inventory.php';
 
@@ -44,10 +46,24 @@ final class SaftFinancialXml
      */
     public function writeFile(array $data): string
     {
-        $path = tempnam(sys_get_temp_dir(), 'saldi-saft-');
-        if ($path === false) {
+        $directory = realpath(getenv('SALDI_SAFT_TMPDIR') ?: sys_get_temp_dir());
+        $root = realpath(($_SERVER['DOCUMENT_ROOT'] ?? '') ?: dirname(__DIR__, 3));
+        if (!$directory || !$root || !is_writable($directory) || str_starts_with($directory . '/', $root . '/')
+            || str_starts_with($directory . '/', dirname(__DIR__, 3) . '/')) {
+            throw new RuntimeException('SAF-T kræver en skrivbar privat mappe uden for webroden. Kontakt support.');
+        }
+        $path = tempnam($directory, 'saldi-saft-');
+        if ($path === false || dirname($path) !== $directory) {
+            if ($path !== false) {
+                unlink($path);
+            }
             throw new RuntimeException('SAF-T kunne ikke oprette en midlertidig fil.');
         }
+        register_shutdown_function(static function () use ($path): void {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        });
         try {
             $this->writer = new XMLWriter();
             $this->stack = [];
@@ -146,13 +162,13 @@ final class SaftFinancialXml
             foreach ($data['analyses'] as $analysis) {
                 $this->fields($this->node($table, 'AnalysisTypeTableEntry'), [
                     'AnalysisType' => $analysis['type'], 'AnalysisTypeDescription' => $analysis['typeDescription'],
-                    'AnalysisID' => $analysis['id'], 'AnalysisIDDescription' => $analysis['description'],
+                    'AnalysisID' => $analysis['type'] . ':' . $analysis['id'], 'AnalysisIDDescription' => $analysis['description'],
                 ]);
             }
         }
         if ($data['stockMovements']) {
             $table = $this->node($master, 'MovementTypeTable');
-            foreach (['Receipt' => 'Lagertilgang', 'Issue' => 'Lagerafgang'] as $type => $description) {
+            foreach (['Receipt' => 'Lagertilgang', 'Issue' => 'Lagerafgang', 'Normal' => 'Almindelig', 'Return' => 'Retur'] as $type => $description) {
                 $this->fields($this->node($table, 'MovementTypeTableEntry'), ['MovementType' => $type, 'Description' => $description]);
             }
         }
@@ -180,7 +196,9 @@ final class SaftFinancialXml
                     throw new RuntimeException('Lagerpost ' . $item['id'] . ' henviser til en manglende vare.');
                 }
                 $node = $this->node($stock, 'PhysicalStockEntry');
-                $this->fields($node, ['WarehouseID' => $item['warehouse'], 'ProductCode' => $item['product'], 'StockAccountNo' => $item['id']]);
+                $this->node($node, 'WarehouseID', $item['warehouse']);
+                $this->optional($node, 'LocationID', $item['location']);
+                $this->fields($node, ['ProductCode' => $item['product'], 'StockAccountNo' => $item['id']]);
                 $this->optional($node, 'UOMPhysicalStock', $item['unit']);
                 $this->fields($node, ['OpeningStockQuantity' => SaftFinancialInventory::quantity($item['opening']), 'ClosingStockQuantity' => SaftFinancialInventory::quantity($item['closing'])]);
                 if ($item['variant'] !== '0') {
@@ -195,11 +213,12 @@ final class SaftFinancialXml
         $count = 0;
         $movements = [];
         $recordIds = [];
-        foreach ($data['journals'] as $journal) {
-            foreach ($journal['transactions'] as $transaction) {
-                $count++;
+        foreach (self::journalTransactions($data['journals']) as [$journal, $transaction]) {
+            if ($transaction !== null) {
                 $transactionBalance = 0;
                 foreach ($transaction['lines'] as $line) {
+                    // ERST's example counts ledger lines here (13 entries in 3 transactions).
+                    $count++;
                     if (isset($recordIds[$line['id']])) {
                         throw new RuntimeException('Dubleret postering: ' . $line['id']);
                     }
@@ -238,13 +257,24 @@ final class SaftFinancialXml
                 throw new RuntimeException('Primo, bevægelser og ultimo stemmer ikke for konto ' . $id . '.');
             }
         }
+        unset($recordIds);
         $this->fields($entries, ['NumberOfEntries' => $count, 'TotalDebit' => self::money($debit), 'TotalCredit' => self::money($credit)]);
-        foreach ($data['journals'] as $journal) {
-            $node = $this->node($entries, 'Journal');
-            $this->fields($node, ['JournalID' => $journal['id'], 'Description' => $journal['description'], 'Type' => 'GL']);
-            foreach ($journal['transactions'] as $transaction) {
+        $journalId = null;
+        $written = 0;
+        foreach (self::journalTransactions($data['journals']) as [$journal, $transaction]) {
+            if ($journal['id'] !== $journalId) {
+                $journalId = $journal['id'];
+                $node = $this->node($entries, 'Journal');
+                $this->fields($node, ['JournalID' => $journal['id'], 'Description' => $journal['description'], 'Type' => 'GL']);
+            }
+            if ($transaction !== null) {
+                $written += count($transaction['lines']);
                 $this->transaction($node, $transaction);
             }
+        }
+        // The replayed snapshot must match the totals already written in the header.
+        if ($written !== $count) {
+            throw new RuntimeException('Posteringerne ændrede sig under eksporten. Prøv igen.');
         }
         if (!empty($data['invoices']['sales']) || !empty($data['invoices']['purchases']) || $data['payments'] || $data['stockMovements']) {
             $source = $this->node($root, 'SourceDocuments');
@@ -260,6 +290,36 @@ final class SaftFinancialXml
         $this->writer->flush();
     }
 
+    /**
+     * Journals as built by SaftFinancialData: an array of journals with their transactions, or a
+     * replay callable yielding [journal, transaction] pairs in journal order.
+     *
+     * @param array<string,array>|Closure $journals
+     * @return Generator<int,array{0:array{id:string,description:string},1:array<string,mixed>|null}> A null transaction marks an empty journal.
+     */
+    private static function journalTransactions($journals): Generator
+    {
+        if ($journals instanceof Closure) {
+            $any = false;
+            foreach ($journals() as $pair) {
+                $any = true;
+                yield $pair;
+            }
+            if (!$any) {
+                yield [SaftFinancialData::EMPTY_JOURNAL, null];
+            }
+            return;
+        }
+        foreach ($journals as $journal) {
+            if (!$journal['transactions']) {
+                yield [$journal, null];
+            }
+            foreach ($journal['transactions'] as $transaction) {
+                yield [$journal, $transaction];
+            }
+        }
+    }
+
     /** @param array<string,mixed> $transaction @return void */
     private function transaction(SaftFinancialXmlElement $journal, array $transaction): void
     {
@@ -272,6 +332,12 @@ final class SaftFinancialXml
         $this->node($node, 'Description', $transaction['description']);
         $this->optional($node, 'BatchID', $transaction['batch']);
         $this->fields($node, ['SystemEntryDate' => $transaction['entryDate'], 'GLPostingDate' => $transaction['entryDate']]);
+        foreach (['customer' => 'CustomerID', 'supplier' => 'SupplierID'] as $field => $element) {
+            $ids = array_unique(array_diff(array_column($transaction['lines'], $field), ['']));
+            if (count($ids) === 1) {
+                $this->node($node, $element, reset($ids));
+            }
+        }
         foreach ($transaction['lines'] as $line) {
             $this->node($node, 'SystemID', $line['id']);
         }
@@ -280,8 +346,12 @@ final class SaftFinancialXml
             $this->fields($child, ['RecordID' => $line['id'], 'AccountID' => $line['account']]);
             foreach ($line['analyses'] as $analysis) {
                 $a = $this->node($child, 'Analysis');
-                $this->fields($a, ['AnalysisType' => $analysis['type'], 'AnalysisID' => $analysis['id']]);
-                $this->amount($a, 'AnalysisAmount', $line['debit'] - $line['credit'], $line);
+                $this->fields($a, ['AnalysisType' => $analysis['type'], 'AnalysisID' => $analysis['type'] . ':' . $analysis['id']]);
+                $this->amount($a, 'AnalysisAmount', abs($line['debit'] - $line['credit']), $line);
+            }
+            // A mixed-date cash voucher keeps each posted line date.
+            if (($line['date'] ?? $transaction['date']) !== $transaction['date']) {
+                $this->node($child, 'ValueDate', $line['date']);
             }
             $this->optional($child, 'SourceDocumentID', $line['document']);
             $this->optional($child, 'CustomerID', $line['customer']);
@@ -295,7 +365,7 @@ final class SaftFinancialXml
                 $tax = $line['tax'];
                 $t = $this->node($child, 'TaxInformation');
                 $this->fields($t, ['TaxType' => 'VAT', 'TaxCode' => $tax['id']]);
-                $this->optional($t, 'StandardTaxCode', $tax['standard']);
+                $this->standardTax($t, $tax['standard']);
                 $this->fields($t, ['Country' => $tax['country'], 'TaxPercentage' => $tax['rate']]);
                 $this->amount($t, 'TaxAmount', abs($tax['amount']), $line);
             }
@@ -369,7 +439,7 @@ final class SaftFinancialXml
                     $this->node($child, 'Description', $line['description']);
                     $this->amount($child, 'InvoiceLineAmount', $line['amount'], $invoice, $line['currencyAmount']);
                     $this->node($child, 'DebitCreditIndicator', $line['side']);
-                    $this->invoiceTax($child, 'TaxInformation', $line['tax'], $invoice, $data['taxes']);
+                    $this->invoiceTax($child, 'TaxInformation', $line['tax'] + ['base' => $line['amount']], $invoice, $data['taxes']);
                 }
                 $totalsNode = $this->node($node, 'DocumentTotals');
                 foreach ($invoice['taxTotals'] as $tax) {
@@ -387,8 +457,22 @@ final class SaftFinancialXml
             throw new RuntimeException('Faktura ' . $invoice['id'] . ' henviser til manglende momskode.');
         }
         $node = $this->node($parent, $name);
-        $this->fields($node, ['TaxType' => 'VAT', 'TaxCode' => $tax['id'], 'Country' => $tax['country'], 'TaxPercentage' => $tax['rate']]);
+        $this->fields($node, ['TaxType' => 'VAT', 'TaxCode' => $tax['id']]);
+        $this->standardTax($node, $tax['standard']);
+        $this->fields($node, ['Country' => $tax['country'], 'TaxPercentage' => $tax['rate']]);
+        if (isset($tax['base'])) {
+            $this->node($node, 'TaxBase', self::money($tax['base']));
+        }
         $this->amount($node, 'TaxAmount', $tax['amount'], $invoice, $tax['currencyAmount']);
+    }
+
+    /** @return void */
+    private function standardTax(SaftFinancialXmlElement $node, string $code): void
+    {
+        if ($code !== '') {
+            $this->node($node, 'StandardTaxCode', $code);
+            $this->node($node, 'StandardTaxCodeDescription', SaftFinancialMapping::codes()[$code][0]);
+        }
     }
 
     /** @param array<string,mixed> $data @return void */
@@ -439,13 +523,17 @@ final class SaftFinancialXml
                 throw new RuntimeException('POS-betaling ' . $payment['id'] . ' henviser til manglende debitor.');
             }
             $node = $this->node($collection, 'Payment');
-            $this->fields($node, ['PaymentRefNo' => $payment['id'], 'Period' => (int) substr($payment['date'], 5, 2), 'PeriodYear' => substr($payment['date'], 0, 4), 'TransactionDate' => $payment['date'], 'PaymentMethod' => 'POS', 'Description' => 'POS-kvittering ' . $payment['document'], 'SystemID' => $payment['id']]);
+            $this->fields($node, ['PaymentRefNo' => $payment['id'], 'Period' => (int) substr($payment['date'], 5, 2), 'PeriodYear' => substr($payment['date'], 0, 4)]);
+            $this->optional($node, 'TransactionID', $payment['transaction']);
+            $this->fields($node, ['TransactionDate' => $payment['date'], 'PaymentMethod' => $payment['method'] ?? 'POS', 'Description' => $payment['description'] ?? 'POS-kvittering ' . $payment['document'], 'SystemID' => $payment['id']]);
             $this->optional($node, 'SourceID', $payment['source']);
             foreach ($payment['lines'] as $line) {
                 $child = $this->node($node, 'Line');
                 $this->node($child, 'LineNumber', $line['id']);
                 $this->optional($child, 'SourceDocumentID', $payment['document']);
+                $this->optional($child, 'AccountID', $payment['account'] ?? '');
                 $this->optional($child, 'CustomerID', $payment['customer']);
+                $this->optional($child, 'SupplierID', $payment['supplier'] ?? '');
                 $this->fields($child, ['Description' => $line['description'], 'DebitCreditIndicator' => $line['side'] === 'D' ? 'Debit' : 'Credit']);
                 $this->amount($child, 'PaymentLineAmount', $line['amount'], $line, $line['currencyAmount']);
             }
@@ -456,9 +544,12 @@ final class SaftFinancialXml
     private function company(SaftFinancialXmlElement $node, array $company, bool $header): void
     {
         if ($company['registration'] !== '') {
-            $this->node($node, $company['country'] === 'DK' && preg_match('/^[0-9]{8}$/D', $company['registration']) ? 'CVR' : 'RegistrationNumber', $company['registration']);
+            $this->node($node, $company['country'] === 'DK' && preg_match('/^[1-9][0-9]{7}$/D', $company['registration']) ? 'CVR' : 'RegistrationNumber', $company['registration']);
         } elseif ($header) {
             throw new RuntimeException('Firmaets CVR-/registreringsnummer mangler.');
+        }
+        if (!$header) {
+            $this->optional($node, 'EntityType', $company['entity'] ?? '');
         }
         $this->node($node, 'Name', $company['name']);
         $address = $this->node($node, 'Address');

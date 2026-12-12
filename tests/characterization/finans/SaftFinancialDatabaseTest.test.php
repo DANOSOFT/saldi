@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Exercise SAF-T reads and transaction cleanup on an owned production-schema tenant.
+// 20261212 CDX/AST Verify snapshot isolation and cleanup on PostgreSQL.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;

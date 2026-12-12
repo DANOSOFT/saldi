@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/saft.php --- ver 5.1.1 --- 2026.12.06 ---
+// --- finans/saft.php --- ver 5.1.1 --- 2026.12.12 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -34,17 +34,26 @@
 // 20261117 CL/ASR Opening and closing balances start from the fiscal year's opening balance (kontoplan.primo of the status accounts), as kontoplan.saldo and the balance report do.
 //                 They were the year's postings only, which is wrong from the second year on and after an entered opening balance.
 // 20261206 CDX/ASR Download validated Danish Financial 2.1 using a session-bound selection form.
+// 20261212 CDX/AST Bind selection to online year and use the resolved legacy country for currency.
+/**
+ * Injected by online.php and connect.php below:
+ * @var string $db
+ * @var string $regnaar
+ * @var string $menu
+ * @var int $sprog_id
+ */
 @session_start();
 $s_id = session_id();
 $css = "../css/standard.css";
 
 $title = "SAF-T Finance";
 
-include("../includes/var_def.php");
-include("../includes/connect.php");
+include __DIR__ . '/../includes/var_def.php';
+include __DIR__ . '/../includes/connect.php';
 $permission_key = 'finans.regnskab';
-include("../includes/online.php");
-include("../includes/std_func.php");
+$skipPageInit = true;
+include __DIR__ . '/../includes/online.php';
+include __DIR__ . '/../includes/std_func.php';
 include_once __DIR__ . '/../includes/topline_settings.php';
 require_once __DIR__ . '/../includes/saft/financial/Form.php';
 require_once __DIR__ . '/../includes/stdFunc/countryCode.php';
@@ -57,14 +66,15 @@ if (!isset($_SESSION['saft_financial_token']) || ($_SESSION['saft_financial_tena
 // account aggregation, public-file discovery or PostgreSQL-only report SQL here.
 $saftCompany = db_fetch_array(db_select("SELECT firmanavn, land FROM adresser WHERE art = 'S'", __FILE__ . ' ' . __LINE__));
 if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
+	require_permission('finans.regnskab');
 	require_once __DIR__ . '/../includes/saft/financial/Data.php';
 	$saftEscape = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 	$saftYear = filter_var($_GET['regnaar'] ?? $regnaar, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 	$saftSelection = null;
 	$saftError = '';
 	try {
-		if (!$saftYear) {
-			throw new InvalidArgumentException('Vælg et gyldigt regnskabsår.');
+		if (!$saftYear || $saftYear !== (int) $regnaar) {
+			throw new InvalidArgumentException('Skift til det ønskede regnskabsår og åbn rapporten igen.');
 		}
 		$saftFiscal = db_fetch_array(db_select("SELECT box1, box2, box3, box4 FROM grupper WHERE art = 'RA' AND kodenr = " . (int) $saftYear, __FILE__ . ' ' . __LINE__));
 		if (!$saftFiscal) {
@@ -81,12 +91,19 @@ if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
 	print '<main style="padding:16px"><a href="rapport.php?rapportart=saft&amp;regnaar=' . (int) $saftYear . '">' . $saftEscape(findtekst('30|Tilbage', $sprog_id)) . '</a>';
 	print '<h1>SAF-T Financial 2.1</h1><p>' . $saftEscape($saftCompany['firmanavn'] ?? '') . '</p>';
 	if ($saftSelection !== null) {
+		$saftGroups = [];
+		$saftVat = db_select("SELECT art, kodenr, beskrivelse, box2, box4 FROM grupper WHERE fiscal_year = " . (int) $saftYear . " AND art IN ('SM','KM','EM','YM') ORDER BY art,kodenr", __FILE__ . ' ' . __LINE__);
+		while ($saftGroup = db_fetch_array($saftVat)) {
+			$stored = strtoupper(trim((string) $saftGroup['box4']));
+			$saftGroups[$saftGroup['art'][0] . $saftGroup['kodenr']] = $saftGroup['beskrivelse'] . ' (' . $saftGroup['box2'] . '%)' . (isset(SaftFinancialMapping::codes()[$stored]) ? ' → ' . $stored : '');
+		}
 		print '<p>' . $saftEscape($saftSelection['start']) . ' – ' . $saftEscape($saftSelection['end']) . '</p>';
 		print saftFinancialForm($saftSelection, $_SESSION['saft_financial_token'], [
 			'description' => findtekst('common.saft_financial_description', $sprog_id),
 			'version' => findtekst('common.saft_standard_version', $sprog_id),
 			'download' => findtekst('common.saft_financial_download', $sprog_id),
-		]);
+			'mapping' => findtekst('common.saft_vat_mapping', $sprog_id),
+		], $saftGroups);
 	} else {
 		print '<p role="alert">' . $saftEscape($saftError) . '</p>';
 	}
@@ -579,7 +596,11 @@ if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		$CountryName = 'Denmark';
 	$Region = regionNumber($PostalCode, $CountryName);
 	$Country = countryCodeIso2($CountryName, 'DK');
-	$DefaultCurrencyCode = defaultCurrency($CountryName);
+	$DefaultCurrencyCode = match ($Country) {
+		'NO' => 'NOK',
+		'CH' => 'CHF',
+		default => defaultCurrency($CountryName),
+	};
 	$Contact = $r['kontakt'];
 	$PhoneNumber = $r['tlf'];
 	$MobileNumber = $r['mobile'];

@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Verify the authenticated financial report, permissions and tenant-bound download.
+// 20261212 CDX/AST Reject forged year even when the CSRF token is valid.
 
 use PHPUnit\Framework\TestCase;
 
@@ -75,6 +76,15 @@ final class SaftFinancialHttpTest extends TestCase
             $fields = $this->fields($page['body']);
             self::assertSame('28', $fields['dato_til']);
             $fields['standard_version'] = '20260101';
+            self::assertStringContainsString('vat_map[S1]', $page['body']);
+            $fields['vat_map'] = ['S1' => 'S01'];
+            $fields['vat_complete'] = '1';
+            TestDatabase::query($tenant, "DELETE FROM settings WHERE var_name = 'openingBalancePending'");
+            TestDatabase::query($tenant, "INSERT INTO settings (var_grp,var_name,var_value) VALUES ('saft_test','openingBalancePending','6')");
+            $pending = $this->http('POST', '/finans/saftCreator.php', $fields);
+            self::assertSame(422, $pending['status']);
+            self::assertStringContainsString('Primosaldi', $pending['body']);
+            TestDatabase::query($tenant, "DELETE FROM settings WHERE var_grp = 'saft_test'");
             $fields['openingDbCrString'] = 'untrusted browser amount';
             $before = pg_fetch_all(TestDatabase::query($tenant, 'SELECT * FROM transaktioner ORDER BY id'));
             $download = $this->http('POST', '/finans/saftCreator.php', $fields);
@@ -86,6 +96,9 @@ final class SaftFinancialHttpTest extends TestCase
             $document = new DOMDocument();
             self::assertTrue($document->loadXML($download['body'], LIBXML_NONET));
             SaftFinancialXml::validate($document);
+            if (getenv('SAFT21_KEEP_XML')) {
+                file_put_contents(getenv('SAFT21_KEEP_XML'), $download['body']);
+            }
             $xpath = new DOMXPath($document);
             $xpath->registerNamespace('s', SaftFinancialXml::NS);
             self::assertSame('2026-02-28', $xpath->evaluate('string(//s:SelectionEndDate)'));
@@ -93,15 +106,20 @@ final class SaftFinancialHttpTest extends TestCase
             self::assertSame('20260101', $xpath->evaluate('string(//s:VersionOfStandardAccount)'));
             self::assertSame('F1', $xpath->evaluate('string(//s:SalesInvoices/s:Invoice/s:InvoiceNo)'));
             self::assertSame('125.00', $xpath->evaluate('string(//s:Invoice/s:DocumentTotals/s:GrossTotal)'));
-            self::assertSame('150.00', $xpath->evaluate('string(//s:Payments/s:TotalDebit)'));
-            self::assertSame('25.00', $xpath->evaluate('string(//s:Payments/s:TotalCredit)'));
+            self::assertSame('125.00', $xpath->evaluate('string(//s:Payments/s:TotalDebit)'));
+            self::assertSame('0.00', $xpath->evaluate('string(//s:Payments/s:TotalCredit)'));
+            self::assertSame('1-10', $xpath->evaluate('string(//s:Payment/s:TransactionID)'));
             self::assertSame($before, pg_fetch_all(TestDatabase::query($tenant, 'SELECT * FROM transaktioner ORDER BY id')));
             self::assertSame(400, $this->http('POST', '/finans/saftCreator.php', array_replace($fields, ['saft_token' => 'invalid']))['status']);
+            self::assertSame(400, $this->http('POST', '/finans/saftCreator.php', array_replace($fields, ['regnaar' => '6']))['status']);
             self::assertSame(400, $this->http('GET', '/finans/saftCreator.php')['status']);
             $bad = $this->http('POST', '/finans/saftCreator.php', array_replace($fields, ['aar_fra' => '2025']));
             self::assertSame(422, $bad['status']);
             self::assertStringNotContainsString('attachment;', $bad['headers']);
             TestDatabase::query($tenant, "UPDATE role_permissions SET level = 'none' WHERE role_id = $1", [$role]);
+            self::assertSame(403, $this->http('POST', '/finans/saftCreator.php', $fields)['status']);
+            TestDatabase::query($tenant, "UPDATE settings SET var_value = 'log' WHERE var_grp = 'permissions' AND var_name = 'enforce'");
+            self::assertSame(403, $this->http('GET', '/finans/saft.php')['status']);
             self::assertSame(403, $this->http('POST', '/finans/saftCreator.php', $fields)['status']);
             TestDatabase::query($tenant, "UPDATE role_permissions SET level = 'read' WHERE role_id = $1", [$role]);
 

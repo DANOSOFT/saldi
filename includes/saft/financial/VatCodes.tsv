@@ -1,0 +1,73 @@
+# 20261212 CDX/AST https://git.erst.dk/standard-filformater/standard-filformater/-/blob/master/Standardkontoplanen/JSON/2026-01-01-Momskoder-Bruttoliste.json — momskode NY, overskrift/fradragsret, momssats
+S01	Momspligtige salg (DK), 25% moms	25%
+S02	Momspligtige salg (DK) 0% moms	0%
+S81	Udenfor momslovens anvendelsområde	-
+S82	Momsfritaget salg	-
+S83	Brugtmoms	25%
+S84	Marginmoms	25%
+S85	Brugte personmotorkøretøjer	25%
+S86	Udlejningsvirksomheder, køreskoler og demobiler	20%
+S87	Kunstneres førstegangssalg	5%
+S88	Lokal salg andre lande med moms	x%
+S21	Varesalg B2B (EU), 0% moms	0%
+S22	Varesalg B2B (EU), 0% moms, ingen EU-salgsangivelse	0%
+S23	Ydelsessalg B2B (EU), 0% moms	0%
+S24	Momsfritaget salg (EU)	-
+S25	Varesalg B2B (EU). Trekantshandel	0%
+S41	Varesalg B2B (% EU), 0% moms	0%
+S42	Ydelsessalg B2B (% EU), 0% moms	0%
+S43	Momsfritaget salg (udenfor EU) § 13	-
+S61	B2C Ydelsessalg omfattet af OSS	x%
+S62	B2C varesalg fra DK til andre EU-lande	x%
+S63	B2C varesalg fra andre EU-lande eller lande udenfor EU	x%
+S64	B2C varesalg fra et land udenfor EU til kunde i DK	25%
+S65	B2C varesalg (lokalt salg)	25%
+K010	Indgående moms (DK), fuld fradrag (100%) · 100%	25%
+K020	Indgående moms (DK), skønsmæssigt fradrag · Skøn	25%
+K030	Momsfritaget køb, Ingen fradrag, ingen moms på køb  · 0%	-
+K610	Indgående moms (DK), lovbestemt delvist fradrag (2/3 fradrag) · 66,6%	25%
+K040	Indgående moms (DK), lovbestemt delvist fradrag (50%) · 50%	25%
+K050	Indgående moms (DK), lovbestemt delvist fradrag (50% x pro rata) · 50%	25%
+K060	Leasing og drift af gulpladebil, (private og blandede formål samt erhverv) · 33,3%	25%
+K070	Repræsentationsmoms, delvist fradragsberettiget (25%) · 25%	25%
+K080	Repræsentationsmoms, delvist fradragsberettiget (25% x pro rata) · 25%	25%
+K090	Leasing af hvidpladebil i min. 6 mdr.  (faktura) · Maks 25% af særligt fradrags-grundlag	25%
+K100	Leasing af hvidpladebil i min. 6 mdr.  (faktura x pro rata) · Maks 25% af særligt fradrags-grundlag	25%
+K110	Indgående moms (DK), Delvis fradrag (pro rata) · Delvis	25%
+K120	Indgående moms (DK), sektorbaseret fradragsret · Sektor	25%
+K130	Arealbaseret fradragsret fast ejendom · Arealfordeling	25%
+K620	Brugtmoms · 0%	-
+K630	Marginmoms · 0%	-
+K640	Brugte personmotorkøretøjer · 0%	-
+K650	Udlejningsvirksomheder, køreskoler og demobiler · 0%	-
+K660	DK omvendt betalingspligt, Indgående moms, fuldt fradragsberettiget (100%) · 100%	25%
+K670	DK omvendt betalingspligt, Indgående moms, Delvis fradrag (pro rata) · Delvis	25%
+K680	DK omvendt betalingspligt, Indgående moms, skønsmæssigt fradrag · Skøn	25%
+K690	DK omvendt betalingspligt, Ingen fradrag · 0%	25%
+K700	DK omvendt betalingspligt, Arealbaseret fradragsret fast ejendom · Arealfordeling	25%
+K710	Køb med lokal moms · Refusion	x%
+K720	Køb omfattet af det offentliges refusionsordning · Refusion	25%
+K210	Varekøb, erhvervelsesmoms (EU), fuldt fradragsberettiget (100%) · 100%	25%
+K220	Varekøb, erhvervelsesmoms (EU), skønsmæssigt fradrag · Skøn	25%
+K230	Varekøb, erhvervelsesmoms (EU), ingen fradrag · 0%	25%
+K240	Varekøb, erhvervelsesmoms (EU), Delvis fradrag (pro rata) · Delvis	25%
+K250	Varekøb, erhvervelsesmoms (EU), Arealbaseret fradragsret fast ejendom · Arealfordeling	25%
+K260	Ydelseskøb, omvendt betalingspligt (EU), fuldt fradragsberettiget (100%) · 100%	25%
+K270	Ydelseskøb, omvendt betalingspligt (EU), skønsmæssigt fradrag · Skøn	25%
+K280	Ydelseskøb, omvendt betalingspligt (EU), ingen fradrag · 0%	25%
+K290	Ydelseskøb, omvendt betalingspligt (EU), Delvis fradrag · Delvis	25%
+K300	Ydelseskøb, omvendt betalingspligt (EU), Arealbaseret fradragsret fast ejendom · Arealfordeling	25%
+K310	Leasing af hvidpladebil i min. 6 mdr.  Udlandet (faktura) · Maks 25% af særligt fradrags-grundlag	25%
+K320	Leasing af hvidpladebil i min. 6 mdr.  Udlandet (faktura x pro rata) · Maks 25% af særligt fradrags-grundlag	25%
+K330	Leasing af gulpladebil fra udenlandsk leasinggiver, (private og blandede formål samt erhverv) · 33,3%	25%
+K340	Momsfritagede køb af varer og ydelser (EU)  · 0%	0%
+K410	Varekøb, Importmoms (% EU), fuldt fradragsberettiget (100%) · 100%	25%
+K420	Varekøb, importmoms (% EU), skønsmæssigt fradrag · Skøn	25%
+K430	Varekøb, importmoms (% EU), ingen fradrag · 0%	25%
+K440	Varekøb, importmoms (% EU), Delvis fradrag (pro rata) · Delvis	25%
+K450	Varekøb, importmoms (% EU), Arealbaseret fradragsret fast ejendom · Arealfordeling	25%
+K460	Ydelseskøb, omvendt betalingspligt (% EU), fuldt fradragsberettiget (100%) · 100%	25%
+K470	Ydelseskøb, omvendt betalingspligt (% EU), skønsmæssigt fradrag · Skøn	25%
+K480	Ydelseskøb, omvendt betalingspligt (% EU), ingen fradrag · 0%	25%
+K490	Ydelseskøb, omvendt betalingspligt (% EU), Delvis fradrag · Delvis	25%
+K500	Ydelseskøb, omvendt betalingspligt (% EU), Arealbaseret fradragsret fast ejendom · Arealfordeling	25%

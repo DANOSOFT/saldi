@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Authenticate financial export requests and download only validated XML.
+// 20261212 CDX/AST Stream ledger rows through a cursor and write the file inside the read-only snapshot.
 
 require_once __DIR__ . '/Data.php';
 require_once __DIR__ . '/Repository.php';
@@ -35,17 +36,24 @@ final class SaftFinancialExport
      */
     public static function generate(array $selection, string $dbType, string $version, string $user, string $encoding): DOMDocument
     {
-        return (new SaftFinancialXml())->build(self::read($selection, $dbType, $version, $user, $encoding));
+        return self::read($selection, $dbType, $version, $user, $encoding, static fn(array $data) => (new SaftFinancialXml())->build($data));
     }
 
     /** @param array{year:int,start:string,end:string,standardVersion:string} $selection @return string Validated private file; caller owns unlink in finally. */
     public static function generateFile(array $selection, string $dbType, string $version, string $user, string $encoding): string
     {
-        return (new SaftFinancialXml())->writeFile(self::read($selection, $dbType, $version, $user, $encoding));
+        return self::read($selection, $dbType, $version, $user, $encoding, static fn(array $data) => (new SaftFinancialXml())->writeFile($data));
     }
 
-    /** @param array{year:int,start:string,end:string,standardVersion:string} $selection @return array<string,mixed> One consistent snapshot; the transaction always ends before serialization. */
-    private static function read(array $selection, string $dbType, string $version, string $user, string $encoding): array
+    /**
+     * Ledger rows are re-read per pass, so the writer runs inside the snapshot; the transaction
+     * always ends before the result is returned.
+     *
+     * @param array{year:int,start:string,end:string,standardVersion:string} $selection
+     * @param Closure(array<string,mixed>):(string|DOMDocument) $write
+     * @return string|DOMDocument What $write returns.
+     */
+    private static function read(array $selection, string $dbType, string $version, string $user, string $encoding, Closure $write)
     {
         $connection = db_query_connection(false);
         $mysql = in_array($dbType, ['mysql', 'mysqli'], true);
@@ -82,6 +90,42 @@ final class SaftFinancialExport
             }
             return $rows;
         };
+        $cursor = 0;
+        // Bounded reads: a PostgreSQL cursor fetched in batches, or an unbuffered MySQL result.
+        // No other query runs on the connection while a pass is being consumed.
+        $active = null;
+        $stream = static function (string $sql) use ($execute, $connection, $mysql, &$cursor, &$active): Generator {
+            if ($mysql) {
+                try {
+                    $result = mysqli_query($connection, $sql, MYSQLI_USE_RESULT);
+                } catch (Throwable $error) {
+                    error_log('SAF-T database error: ' . $error->getMessage());
+                    throw new RuntimeException('SAF-T kunne ikke læse regnskabsdata. Se serverens fejllog.', 0, $error);
+                }
+                if ($result === false) {
+                    throw new RuntimeException('SAF-T kunne ikke læse regnskabsdata. Se serverens fejllog.');
+                }
+                $active = $result;
+                while ($row = mysqli_fetch_assoc($result)) {
+                    yield $row;
+                }
+                mysqli_free_result($result);
+                $active = null;
+                return;
+            }
+            // An abandoned pass leaves its cursor open; ROLLBACK closes it.
+            $name = 'saft_entries_' . ++$cursor;
+            $execute("DECLARE $name NO SCROLL CURSOR FOR $sql");
+            do {
+                $result = $execute("FETCH FORWARD 2000 FROM $name");
+                $count = pg_num_rows($result);
+                while ($row = pg_fetch_assoc($result)) {
+                    yield $row;
+                }
+                pg_free_result($result);
+            } while ($count > 0);
+            $execute("CLOSE $name");
+        };
         if ($mysql) {
             $execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
             $execute('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
@@ -89,10 +133,12 @@ final class SaftFinancialExport
             $execute('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
         }
         try {
-            $data = SaftFinancialData::prepare(SaftFinancialRepository::read($query, $selection), $selection, $version, $user, $encoding);
+            return $write(SaftFinancialData::prepare(SaftFinancialRepository::read($query, $selection, $stream), $selection, $version, $user, $encoding));
         } finally {
+            if ($active !== null) {
+                mysqli_free_result($active);
+            }
             $execute('ROLLBACK');
         }
-        return $data;
     }
 }

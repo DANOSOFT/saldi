@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Share synthetic financial records across export tests.
+// 20261212 CDX/AST Use synthetic VAT and voucher evidence in SAF-T tests.
 
 final class SaftFinancialFixture
 {

@@ -1,9 +1,13 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Reconstruct financial exports from posted tenant data.
+// 20261212 CDX/AST Validate VAT mappings against the snapshot and resolve ISO countries.
+// 20261212 CDX/AST Stream ledger rows in complete vouchers and keep mixed-date cash vouchers together.
+//                  Fall back to TransactionDate for a missing entry date, skip POS cash-count markers and keep 'Primo' carry-forwards in opening balances.
 
-require_once __DIR__ . '/../../stdFunc/countryCode.php';
+require_once __DIR__ . '/Mapping.php';
 require_once __DIR__ . '/Inventory.php';
+require_once __DIR__ . '/Vat.php';
 require_once __DIR__ . '/Invoices.php';
 require_once __DIR__ . '/Payments.php';
 
@@ -80,7 +84,14 @@ final class SaftFinancialData
         if (!in_array($standardVersion, ['20230131', '20260101'], true)) {
             throw new InvalidArgumentException('Ukendt version af standardkontoplanen.');
         }
-        return ['year' => $year, 'start' => $dates[0], 'end' => $dates[1], 'standardVersion' => $standardVersion];
+        $selection = ['year' => $year, 'start' => $dates[0], 'end' => $dates[1], 'standardVersion' => $standardVersion];
+        if (isset($request['vat_map'])) {
+            if (!is_array($request['vat_map']) || !isset($request['vat_complete'])) {
+                throw new InvalidArgumentException('Ufuldstændig kobling af momskoder. Åbn rapporten igen.');
+            }
+            $selection['vatMap'] = $request['vat_map'];
+        }
+        return $selection;
     }
 
     /**
@@ -130,7 +141,7 @@ final class SaftFinancialData
                 throw new RuntimeException('Dubleret finanskonto: ' . $id);
             }
             $rawAccounts[$id] = $account;
-            $opening = self::cents($account['primo']);
+            $opening = $account['kontotype'] === 'S' ? self::cents($account['primo']) : 0;
             $data['accounts'][$id] = [
                 'id' => $id, 'description' => $text($account['beskrivelse']),
                 'standard' => !empty($account['map_to']) ? (string) $account['map_to'] : '',
@@ -147,7 +158,9 @@ final class SaftFinancialData
             $dimensionNames['Employee:' . $employee['id']] = $text($employee['navn']);
         }
         foreach ($rows['journals'] as $journal) {
-            $sources[(string) $journal['id']] = $text($journal['bogfort_af'] ?? '');
+            $sources[(string) $journal['id']] = [
+                'user' => $text($journal['bogfort_af'] ?? ''), 'note' => $text($journal['kladdenote'] ?? ''),
+            ];
         }
         foreach ($rows['groups'] as $group) {
             $art = $group['art'];
@@ -164,9 +177,22 @@ final class SaftFinancialData
                 if (!is_numeric($rate) || (float) $rate < 0) {
                     throw new RuntimeException('Ugyldig momssats for ' . $id . '.');
                 }
-                $data['taxes'][$id] = ['id' => $id, 'standard' => '', 'description' => $text($group['beskrivelse']), 'rate' => $rate, 'effective' => $fiscalStart, 'country' => 'DK'];
+                $country = $art === 'SM' ? SaftFinancialMapping::country($text($group['box6'] ?? '')) : 'DK';
+                if ($country === '' || isset($data['taxes'][$id])) {
+                    throw new RuntimeException("Momskode $id er dubleret eller har ukendt OSS-land.");
+                }
+                $data['taxes'][$id] = ['id' => $id, 'standard' => '', 'description' => $text($group['beskrivelse']), 'rate' => $rate, 'effective' => $fiscalStart, 'country' => $country];
+                $stored = strtoupper($text($group['box4'] ?? ''));
+                $data['taxControls'][$id] = trim((string) ($group['box1'] ?? ''));
+                if ($art === 'EM' || $art === 'YM') {
+                    $data['reverseInputs'][$id] = trim((string) ($group['box3'] ?? ''));
+                }
+                if (($selection['vatMap'][$id] ?? '') === '' && isset(SaftFinancialMapping::codes()[$stored])) {
+                    SaftFinancialMapping::apply($data['taxes'], [$id => $stored]);
+                }
             }
         }
+        SaftFinancialMapping::apply($data['taxes'], $selection['vatMap'] ?? []);
         // A tax table is mandatory even for a company with no VAT codes and no taxed postings.
         if (!$data['taxes']) {
             $data['taxes']['NONE'] = ['id' => 'NONE', 'standard' => '', 'description' => 'Ingen registrerede momskoder', 'rate' => '0', 'effective' => $fiscalStart, 'country' => 'DK'];
@@ -204,152 +230,281 @@ final class SaftFinancialData
                 throw new RuntimeException('Valutakursen mangler på åben post ' . $row['id'] . '.');
             }
             $amount = self::cents((string) round((float) $row['amount'] * $rate, 2));
-            if ($row['transdate'] < $selection['start']) {
+            // Fiscal-year closing moves unpaid items to a 'Primo' row on the next year's first day
+            // (systemdata/fiscalYearInc/createAccountPrimo.php); that balance existed at opening.
+            if ($row['transdate'] < $selection['start'] || ($row['transdate'] === $selection['start'] && trim((string) ($row['beskrivelse'] ?? '')) === 'Primo')) {
                 $data[$party['key']][$party['id']]['opening'] += $amount;
             }
             $data[$party['key']][$party['id']]['closing'] += $amount;
-            if (!empty($row['kladde_id'])) {
-                $key = implode('|', [$row['kladde_id'], $row['bilag_id'] ?? '', $row['transdate'], $text($row['faktnr'] ?? '')]);
+            if (!empty($row['kladde_id']) && isset($row['refnr'])) {
+                $key = implode('|', [$row['kladde_id'], $row['refnr'], $row['transdate'], $text($row['faktnr'] ?? '')]);
                 $openpostParties[$key][(string) $row['konto_id']] = true;
             }
         }
-        $seen = [];
-        $postedTaxCodes = [];
-        foreach ($rows['entries'] as $row) {
-            $id = (string) $row['id'];
-            if (isset($seen[$id])) {
-                throw new RuntimeException('Dubleret postering: ' . $id);
-            }
-            $seen[$id] = true;
-            if ($row['transdate'] < $fiscalStart || $row['transdate'] > $selection['end']) {
-                continue;
-            }
-            $account = (string) $row['kontonr'];
-            if (!isset($data['accounts'][$account])) {
-                throw new RuntimeException('Postering ' . $id . ' henviser til ukendt konto ' . $account . '.');
-            }
-            $debit = self::cents($row['debet']);
-            $credit = self::cents($row['kredit']);
-            // Legacy correction rows may carry negative amounts; keep their net movement.
-            if ($debit < 0) { $credit -= $debit; $debit = 0; }
-            if ($credit < 0) { $debit -= $credit; $credit = 0; }
-            $data['accounts'][$account]['closing'] += $debit - $credit;
-            if ($row['transdate'] < $selection['start']) {
-                $data['accounts'][$account]['opening'] += $debit - $credit;
-                continue;
-            }
-            $entryDate = (string) ($row['logdate'] ?? '');
-            if (!self::isDate($entryDate)) {
-                throw new RuntimeException('Registreringsdatoen mangler på postering ' . $id . '.');
-            }
-            // Invoice posting stores base-currency amounts but sometimes leaves the transaction's
-            // currency empty. The linked invoice retains the currency and posting rate.
-            $useOrderCurrency = trim((string) ($row['valuta'] ?? '')) === '' && !empty($row['ordre_id']);
-            $currency = self::currency($useOrderCurrency ? ($row['order_currency'] ?? '') : ($row['valuta'] ?? ''), $currencies, $data['currency']);
-            $rate = $currency === $data['currency'] ? 1.0 : (float) ($useOrderCurrency ? ($row['order_rate'] ?? 0) : ($row['valutakurs'] ?? 0)) / 100;
-            if ($rate <= 0) {
-                throw new RuntimeException('Valutakursen mangler på postering ' . $id . '.');
-            }
-            $line = [
-                'id' => $id, 'account' => $account, 'description' => $text($row['beskrivelse']),
-                'document' => $text($row['faktura'] ?? ''), 'debit' => $debit, 'credit' => $credit,
-                'currency' => $currency, 'rate' => $rate, 'customer' => '', 'supplier' => '', 'tax' => null, 'analyses' => [],
-                'order' => empty($row['ordre_id']) ? '' : (string) $row['ordre_id'],
-            ];
-            $partyId = (string) (($row['adresser_id'] ?? 0) ?: ($row['order_account'] ?? 0));
-            if ($partyId === '0' && !empty($row['kladde_id'])) {
-                $key = implode('|', [$row['kladde_id'], $row['bilag'], $row['transdate'], $text($row['faktura'] ?? '')]);
-                $candidates = array_keys($openpostParties[$key] ?? []);
-                if (count($candidates) === 1) {
-                    $candidate = $parties[(string) $candidates[0]];
-                    // Attach only an unambiguous subledger reference, on its control account.
-                    if ($data[$candidate['key']][$candidate['id']]['account'] === $account) {
-                        $partyId = (string) $candidates[0];
+        $context = [
+            'fiscalStart' => $fiscalStart, 'selection' => $selection, 'text' => $text, 'parties' => $parties,
+            'openpostParties' => $openpostParties, 'dimensionNames' => $dimensionNames, 'sources' => $sources, 'currencies' => $currencies,
+        ];
+        if ($rows['entries'] instanceof Closure) {
+            // Streaming: this pass keeps only balances, master tables and the invoice-linked
+            // transactions SaftFinancialInvoices reads and annotates. The writer replays the rest.
+            $invoiceOrders = array_fill_keys(array_map(static fn($invoice) => (string) $invoice['id'], $rows['invoices'] ?? []), true);
+            $receipts = array_fill_keys(array_column($rows['posPayments'] ?? [], 'ordre_id'), true);
+            foreach (self::transactions($rows['entries'](), $rows, $data, $context) as [$journal, $key, $transaction]) {
+                SaftFinancialPayments::settlement($transaction, $data);
+                foreach ($transaction['lines'] as $line) {
+                    if (isset($receipts[$line['order']])) {
+                        $rows['receiptPostings'][$line['order']][$transaction['id']][$line['document']] = $line['document'];
+                    }
+                    if ($line['order'] !== '' && isset($invoiceOrders[$line['order']])) {
+                        $data['journals'][$journal['id']] = ($data['journals'][$journal['id']] ?? $journal) + ['transactions' => []];
+                        $data['journals'][$journal['id']]['transactions'][$key] = $transaction;
+                        break;
                     }
                 }
             }
-            if ($partyId !== '0' && $partyId !== '') {
-                $party = $parties[$partyId] ?? null;
-                if (!$party) {
-                    throw new RuntimeException('Debitor/kreditor mangler på postering ' . $id . '.');
+        } else {
+            $state = ['seen' => []];
+            foreach ($rows['entries'] as $row) {
+                $entry = self::entry($row, $rows, $data, $context, $state);
+                if ($entry === null) {
+                    continue;
                 }
-                $line[$party['key'] === 'customers' ? 'customer' : 'supplier'] = $party['id'];
+                [$journal, $key, $transaction, $line] = $entry;
+                $data['journals'][$journal['id']] = $data['journals'][$journal['id']] ?? $journal + ['transactions' => []];
+                $current = $data['journals'][$journal['id']]['transactions'][$key] ?? $transaction;
+                $current['date'] = min($current['date'], $line['date']);
+                $current['lines'][] = $line;
+                $data['journals'][$journal['id']]['transactions'][$key] = $current;
             }
-            $vat = self::cents($row['moms'] ?? 0);
-            if ($vat !== 0) {
-                $base = abs($debit - $credit);
-                if ($base === 0) {
-                    throw new RuntimeException('Postering ' . $id . ' har moms uden et nettobeløb.');
-                }
-                // There is no persisted historical tax code on transaktioner. Never
-                // pretend today's kontoplan.moms was used then. Export a clearly named
-                // local code for the effective rate, retaining the exact posted tax.
-                $effectiveRate = number_format(abs($vat) * 100 / $base, 8, '.', '');
-                if (!isset($postedTaxCodes[$effectiveRate])) {
-                    $taxId = 'P' . (count($postedTaxCodes) + 1);
-                    $postedTaxCodes[$effectiveRate] = $taxId;
-                    $data['taxes'][$taxId] = [
-                        'id' => $taxId, 'standard' => '', 'description' => 'Bogført moms; effektiv sats beregnet af bogført moms/nettobeløb. Historisk momskode ikke gemt.',
-                        'rate' => $effectiveRate, 'effective' => $row['transdate'], 'country' => 'DK',
-                    ];
-                }
-                $taxId = $postedTaxCodes[$effectiveRate];
-                $data['taxes'][$taxId]['effective'] = min($data['taxes'][$taxId]['effective'], $row['transdate']);
-                $line['tax'] = $data['taxes'][$taxId] + ['amount' => $vat];
-            }
-            foreach (['afd' => 'Dept', 'projekt' => 'Project', 'ansat' => 'Employee'] as $column => $type) {
-                $value = $text($row[$column] ?? '');
-                if ($value !== '' && $value !== '0') {
-                    $analysis = ['type' => $type, 'typeDescription' => $type, 'id' => $value, 'description' => $dimensionNames[$type . ':' . $value] ?? $value];
-                    $data['analyses'][$type . ':' . $value] = $analysis;
-                    $line['analyses'][] = $analysis;
+            foreach ($data['journals'] as &$grouped) {
+                foreach ($grouped['transactions'] as &$voucher) {
+                    SaftFinancialVat::checkVoucher($voucher, $data);
+                    SaftFinancialPayments::settlement($voucher, $data);
                 }
             }
-            $journalId = !empty($row['kladde_id']) ? 'K' . $row['kladde_id'] : 'GL';
-            $journalAnalysis = ['type' => 'Journal', 'typeDescription' => 'Journaltype', 'id' => 'GL', 'description' => 'Finansbogføring'];
-            $data['analyses']['Journal:GL'] = $journalAnalysis;
-            $line['analyses'][] = $journalAnalysis;
-            $data['journals'][$journalId] = $data['journals'][$journalId] ?? ['id' => $journalId, 'description' => $journalId === 'GL' ? 'Bogførte transaktioner' : 'Kassekladde ' . $row['kladde_id'], 'transactions' => []];
-            // Voucher numbers repeat between years, journals and posting runs. Keep those runs separate.
-            $transactionKey = implode('|', [$row['bilag'], $row['transdate'], $entryDate, $row['logtime'] ?? '', $row['ordre_id'] ?? 0]);
-            if (!isset($data['journals'][$journalId]['transactions'][$transactionKey])) {
-                $data['journals'][$journalId]['transactions'][$transactionKey] = [
-                    'id' => (string) $row['bilag'] . '-' . $id, 'date' => $row['transdate'], 'entryDate' => $entryDate,
-                    'description' => $text($row['beskrivelse']), 'source' => $sources[(string) ($row['kladde_id'] ?? '')] ?? '',
-                    'batch' => !empty($row['kladde_id']) ? (string) $row['kladde_id'] : '', 'lines' => [],
-                ];
+            unset($grouped, $voucher);
+            if (!$data['journals']) {
+                $data['journals']['GL'] = self::EMPTY_JOURNAL + ['transactions' => []];
             }
-            $data['journals'][$journalId]['transactions'][$transactionKey]['lines'][] = $line;
-        }
-        if (!$data['journals']) {
-            $data['journals']['GL'] = ['id' => 'GL', 'description' => 'Bogførte transaktioner', 'transactions' => []];
         }
         SaftFinancialInventory::append($rows, $data, $text);
         SaftFinancialInvoices::append($rows, $data, $text, $parties, $currencies);
         SaftFinancialPayments::append($rows, $data, $text, $parties, $currencies);
+        if ($rows['entries'] instanceof Closure) {
+            $retained = $data['journals'];
+            $rows = array_intersect_key($rows, array_flip(['entries', 'accounts']));
+            $replay = array_intersect_key($data, array_flip(['accounts', 'taxes', 'taxControls', 'reverseInputs', 'vatAccounts', 'analyses', 'currency', 'customers', 'suppliers']));
+            // Each call reads the snapshot again in the same order; balances accumulate in a copy.
+            $data['journals'] = static function () use ($rows, $replay, $context, $retained): Generator {
+                foreach (self::transactions($rows['entries'](), $rows, $replay, $context) as [$journal, $key, $transaction]) {
+                    yield [$journal, $retained[$journal['id']]['transactions'][$key] ?? $transaction];
+                }
+            };
+        }
         return $data;
+    }
+
+    /** Journal written when the period has no postings; the schema requires one. */
+    public const EMPTY_JOURNAL = ['id' => 'GL', 'description' => 'Bogførte transaktioner'];
+
+    /**
+     * Group contiguous rows into complete vouchers. Rows must arrive ordered by the
+     * transaction key (SaftFinancialRepository::ENTRY_ORDER); a key seen twice stops the export.
+     *
+     * @param iterable<array<string,mixed>> $entries
+     * @return Generator<int,array{0:array{id:string,description:string},1:string,2:array<string,mixed>}>
+     */
+    private static function transactions(iterable $entries, array $rows, array &$data, array $context): Generator
+    {
+        $state = ['seen' => []];
+        $done = [];
+        $current = null;
+        foreach ($entries as $row) {
+            $entry = self::entry($row, $rows, $data, $context, $state);
+            if ($entry === null) {
+                continue;
+            }
+            [$journal, $key, $transaction, $line] = $entry;
+            $id = $journal['id'] . "\n" . $key;
+            if ($current === null || $current[3] !== $id) {
+                if ($current !== null) {
+                    SaftFinancialVat::checkVoucher($current[2], $data);
+                    yield [$current[0], $current[1], $current[2]];
+                }
+                if (isset($done[$id])) {
+                    throw new RuntimeException('Posteringerne for bilag ' . $transaction['id'] . ' kom ikke samlet fra databasen.');
+                }
+                $done[$id] = true;
+                $current = [$journal, $key, $transaction, $id];
+            }
+            $current[2]['date'] = min($current[2]['date'], $line['date']);
+            $current[2]['lines'][] = $line;
+        }
+        if ($current !== null) {
+            SaftFinancialVat::checkVoucher($current[2], $data);
+            yield [$current[0], $current[1], $current[2]];
+        }
+    }
+
+    /**
+     * Normalize one transaktioner row, adding its movement to the account balances.
+     *
+     * @param array<string,mixed> $row
+     * @param array{seen:array<string,true>} $state Record IDs of this pass.
+     * @return array{0:array{id:string,description:string},1:string,2:array<string,mixed>,3:array<string,mixed>}|null
+     *   Journal, transaction key, transaction header and line; null for rows outside the period's lines.
+     */
+    private static function entry(array $row, array $rows, array &$data, array $context, array &$state): ?array
+    {
+        [
+            'fiscalStart' => $fiscalStart, 'selection' => $selection, 'text' => $text, 'parties' => $parties,
+            'openpostParties' => $openpostParties, 'dimensionNames' => $dimensionNames, 'sources' => $sources, 'currencies' => $currencies,
+        ] = $context;
+        $seen = &$state['seen'];
+        $id = (string) $row['id'];
+        if (isset($seen[$id])) {
+            throw new RuntimeException('Dubleret postering: ' . $id);
+        }
+        $seen[$id] = true;
+        if ($row['transdate'] < $fiscalStart || $row['transdate'] > $selection['end']) {
+            return null;
+        }
+        $account = (string) $row['kontonr'];
+        $debit = self::cents($row['debet']);
+        $credit = self::cents($row['kredit']);
+        // POS cash counts write an amount-free marker on account 0
+        // (debitor/pos_ordre_includes/cashInventory/cashBoxAccounting.php); it moves nothing.
+        if ($account === '0' && $debit === 0 && $credit === 0 && self::cents($row['moms'] ?? 0) === 0) {
+            return null;
+        }
+        if (!isset($data['accounts'][$account])) {
+            throw new RuntimeException('Postering ' . $id . ' henviser til ukendt konto ' . $account . '.');
+        }
+        // Legacy correction rows may carry negative amounts; keep their net movement.
+        if ($debit < 0) { $credit -= $debit; $debit = 0; }
+        if ($credit < 0) { $debit -= $credit; $credit = 0; }
+        $data['accounts'][$account]['closing'] += $debit - $credit;
+        if ($row['transdate'] < $selection['start']) {
+            $data['accounts'][$account]['opening'] += $debit - $credit;
+            return null;
+        }
+        // The schema documents TransactionDate as SystemEntryDate when no entry date was recorded.
+        $entryDate = trim((string) ($row['logdate'] ?? ''));
+        $entryDate = $entryDate === '' ? (string) $row['transdate'] : $entryDate;
+        if (!self::isDate($entryDate)) {
+            throw new RuntimeException('Registreringsdatoen er ugyldig på postering ' . $id . '.');
+        }
+        // Invoice posting stores base-currency amounts but sometimes leaves the transaction's
+        // currency empty. The linked invoice retains the currency and posting rate.
+        $useOrderCurrency = trim((string) ($row['valuta'] ?? '')) === '' && !empty($row['ordre_id']);
+        $currencyCode = $useOrderCurrency ? ($row['order_currency'] ?? '') : ($row['valuta'] ?? '');
+        if ((string) $currencyCode === '1' && (float) ($row['valutakurs'] ?? 0) === 100.0
+            && empty($row['ordre_id']) && empty($row['kladde_id']) && str_starts_with($row['beskrivelse'], 'Lagerregulering varenr: ')) {
+            $currencyCode = $data['currency'];
+        }
+        $currency = self::currency($currencyCode, $currencies, $data['currency']);
+        $rate = $currency === $data['currency'] ? 1.0 : (float) ($useOrderCurrency ? ($row['order_rate'] ?? 0) : ($row['valutakurs'] ?? 0)) / 100;
+        if ($rate <= 0) {
+            throw new RuntimeException('Valutakursen mangler på postering ' . $id . '.');
+        }
+        $line = [
+            'id' => $id, 'account' => $account, 'description' => $text($row['beskrivelse']),
+            'document' => $text($row['faktura'] ?? ''), 'debit' => $debit, 'credit' => $credit,
+            'currency' => $currency, 'rate' => $rate, 'customer' => '', 'supplier' => '', 'tax' => null, 'analyses' => [],
+            'order' => empty($row['ordre_id']) ? '' : (string) $row['ordre_id'],
+        ];
+        $partyId = (string) (($row['adresser_id'] ?? 0) ?: ($row['order_account'] ?? 0));
+        if ($partyId === '0' && !empty($row['kladde_id'])) {
+            $key = implode('|', [$row['kladde_id'], $row['bilag'], $row['transdate'], $text($row['faktura'] ?? '')]);
+            $candidates = array_keys($openpostParties[$key] ?? []);
+            if (count($candidates) === 1) {
+                $candidate = $parties[(string) $candidates[0]];
+                // Attach only an unambiguous subledger reference, on its control account.
+                if ($data[$candidate['key']][$candidate['id']]['account'] === $account) {
+                    $partyId = (string) $candidates[0];
+                }
+            }
+        }
+        if ($partyId !== '0' && $partyId !== '') {
+            $party = $parties[$partyId] ?? null;
+            if (!$party) {
+                throw new RuntimeException('Debitor/kreditor mangler på postering ' . $id . '.');
+            }
+            $line[$party['key'] === 'customers' ? 'customer' : 'supplier'] = $party['id'];
+        }
+        $line['tax'] = SaftFinancialVat::ledger($row, $rows, $data, $line);
+        foreach (['afd' => 'Dept', 'projekt' => 'Project', 'ansat' => 'Employee', 'kasse_nr' => 'Register'] as $column => $type) {
+            $value = $text($row[$column] ?? '');
+            if ($value !== '' && $value !== '0') {
+                $analysis = ['type' => $type, 'typeDescription' => $type, 'id' => $value, 'description' => $dimensionNames[$type . ':' . $value] ?? $value];
+                $data['analyses'][$type . ':' . $value] = $analysis;
+                $line['analyses'][] = $analysis;
+            }
+        }
+        $journalId = !empty($row['kladde_id']) ? 'K' . $row['kladde_id'] : 'GL';
+        $journalAnalysis = ['type' => 'Journal', 'typeDescription' => 'Journaltype', 'id' => 'GL', 'description' => 'Finansbogføring'];
+        $data['analyses']['Journal:GL'] = $journalAnalysis;
+        $line['analyses'][] = $journalAnalysis;
+        $source = $sources[(string) ($row['kladde_id'] ?? '')] ?? [];
+        $journal = $journalId === 'GL' ? self::EMPTY_JOURNAL : ['id' => $journalId, 'description' => ($source['note'] ?? '') ?: 'Kassekladde ' . $row['kladde_id']];
+        // Voucher numbers repeat between years, journals and posting runs. Keep those runs separate.
+        // A numbered cash-journal voucher is one posting run even when its lines carry different
+        // dates (finans/bogfor.php keeps each line's date); every line keeps its own ValueDate.
+        // Order postings keep the date in the key: an invoice and its later stock delivery stay apart.
+        $mixedDates = !empty($row['kladde_id']) && (string) $row['bilag'] !== '0' && empty($row['ordre_id']);
+        $transactionKey = implode('|', $mixedDates
+            ? [$row['bilag'], $entryDate, $row['logtime'] ?? '']
+            : [$row['bilag'], $row['transdate'], $entryDate, $row['logtime'] ?? '', $row['ordre_id'] ?? 0, $row['kasse_nr'] ?? 0]);
+        $line['date'] = (string) $row['transdate'];
+        $transaction = [
+            'id' => (string) $row['bilag'] . '-' . $id, 'date' => $line['date'], 'entryDate' => $entryDate,
+            'description' => $text($row['beskrivelse']), 'source' => $source['user'] ?? '',
+            'batch' => !empty($row['kladde_id']) ? (string) $row['kladde_id'] : '', 'lines' => [],
+        ];
+        return [$journal, $transactionKey, $transaction, $line];
     }
 
     /** @param array<string,mixed> $row @return array<string,mixed> */
     private static function company(array $row, Closure $text): array
     {
+        foreach (['firmanavn' => 70, 'addr1' => 70, 'postnr' => 18, 'bynavn' => 35] as $field => $limit) {
+            $value = $text($row[$field] ?? '');
+            if ($value === '' || mb_strlen($value) > $limit) {
+                throw new RuntimeException('Adresse ' . $row['id'] . ": $field mangler eller overstiger $limit tegn.");
+            }
+        }
         $countryText = $text($row['land'] ?? '');
         // The existing Danish company/address forms use an empty country for Denmark.
-        $country = $countryText === '' ? 'DK' : (preg_match('/^[A-Za-z]{2}$/D', $countryText) ? strtoupper($countryText) : countryCodeIso2($countryText));
+        $country = SaftFinancialMapping::country($countryText);
         if ($country === '') {
             throw new RuntimeException('Angiv et gyldigt land på adresse ' . $row['id'] . '.');
         }
         $registration = $text($row['cvrnr'] ?? '');
         if ($country === 'DK') {
             $registration = preg_replace('/^DK\s*/i', '', $registration);
+            if (preg_match('/^\d[\d -]+$/D', $registration)) {
+                $registration = str_replace([' ', '-'], '', $registration);
+            }
+        }
+        $iban = strtoupper(str_replace(' ', '', $text($row['iban'] ?? '')));
+        $account = $text($row['bank_konto'] ?? '');
+        $reg = $text($row['bank_reg'] ?? '');
+        if ($iban === '' && $account !== '' && $reg === '') {
+            $candidate = strtoupper(str_replace(' ', '', $account));
+            if (!preg_match('/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/D', $candidate)) {
+                throw new RuntimeException('Bankkonto på adresse ' . $row['id'] . ' mangler registreringsnummer eller IBAN.');
+            }
+            $iban = $candidate;
         }
         return [
             'registration' => $registration, 'name' => $text($row['firmanavn']),
+            'entity' => ['erhverv' => 'Company', 'privat' => 'Private'][strtolower($text($row['kontotype'] ?? ''))] ?? '',
             'street' => $text($row['addr1']), 'address2' => $text($row['addr2'] ?? ''),
             'city' => $text($row['bynavn']), 'postal' => $text($row['postnr']), 'country' => $country,
-            'iban' => str_replace(' ', '', $text($row['iban'] ?? '')), 'bic' => $text($row['swift'] ?? ''),
-            'bankAccount' => $text($row['bank_konto'] ?? ''), 'bankReg' => $text($row['bank_reg'] ?? ''), 'bankName' => $text($row['bank_navn'] ?? ''),
-            'contact' => ['name' => $text($row['kontakt'] ?? ''), 'phone' => $text($row['tlf'] ?? ''), 'email' => $text($row['email'] ?? ''), 'web' => $text($row['web'] ?? ''), 'mobile' => $text($row['mobile'] ?? '')],
+            'iban' => $iban, 'bic' => $text($row['swift'] ?? ''),
+            'bankAccount' => $account, 'bankReg' => $reg, 'bankName' => $text($row['bank_navn'] ?? ''),
+            'contact' => ['name' => $row['art'] === 'S' ? '' : $text($row['kontakt'] ?? ''), 'phone' => $text($row['tlf'] ?? ''), 'email' => $text($row['email'] ?? ''), 'web' => $text($row['web'] ?? ''), 'mobile' => $text($row['mobile'] ?? '')],
         ];
     }
 
@@ -376,7 +531,7 @@ final class SaftFinancialData
     public static function currency($value, array $currencies, string $base = 'DKK'): string
     {
         $value = strtoupper(trim((string) $value));
-        if ($value === '' || $value === '0') {
+        if (in_array($value, ['', '0', '-', '-1'], true)) {
             return $base;
         }
         $value = $currencies[$value] ?? $value;
