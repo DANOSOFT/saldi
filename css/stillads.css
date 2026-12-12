@@ -4,6 +4,8 @@
  * 20261211 CL/ASR First version: top bar, breadcrumb row, left menu, panels, lists, search rows, buttons, inputs, pager,
  *                 the case page, the Løn list, control forms, the menu pages and the wage slip. Only the Løn list and
  *                 the wage slip have a phone layout (body.st-m); the other pages are made for a computer.
+ * 20261212 CL/ASR On the list pages with a search panel the list runs at the full width under the left menu.
+ *                 The search button sits right after the fields.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -146,6 +148,8 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st #paging_container{position:relative}
 .st .info_text{color:var(--st-ink-3);font-size:13px}
 .st .page_navigation{display:flex;align-items:center;gap:2px}
+/* a short list gets no page links (abort_on_small_lists): no empty 41 px row for them */
+.st .page_navigation:not(:has(a)){display:none}
 .st .page_navigation a{min-width:30px;height:30px;box-sizing:border-box;padding:0 6px;border:1px solid transparent;border-radius:6px;background:transparent !important;color:var(--st-ink-2) !important;font-size:13px;display:inline-flex !important;align-items:center;justify-content:center;text-decoration:none;margin:0;float:none}
 .st .page_navigation a[style*="none"]{display:none !important}
 .st .page_navigation a:hover{background:var(--st-panel-2) !important}
@@ -221,10 +225,50 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st #things > li[data-loen=afvist]::before{background:var(--st-red);border-color:var(--st-red)}
 .st #things > li[data-loen=godkendt] span.felt05{color:var(--st-green) !important;font-weight:500}
 .st #things > li[data-loen=afvist] span.felt05{color:var(--st-red) !important;font-weight:500}
-.st .contentsoeg form > div[style*="height:25px"]{height:auto !important;padding:4px 0 8px !important;display:flex;align-items:center;gap:10px}
-.st .contentsoeg form > div[style*="height:25px"] > span{width:auto !important;float:none !important}
-.st .contentsoeg form > div[style*="height:25px"] > div{float:none !important;margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--st-ink-3);font-size:13px}
-.st .contentsoeg form > div[style*="height:25px"] p{float:none !important;margin:0}
+.st .contentsoeg form > div[style*="height:25px"],.st .contentsoeg > div[style*="height:25px"]{height:auto !important;padding:4px 0 8px !important;display:flex;align-items:center;gap:10px}
+.st .contentsoeg form > div[style*="height:25px"] > span,.st .contentsoeg > div[style*="height:25px"] > span{width:auto !important;float:none !important}
+.st .contentsoeg form > div[style*="height:25px"] > div,.st .contentsoeg > div[style*="height:25px"] > div{float:none !important;margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--st-ink-3);font-size:13px}
+.st .contentsoeg form > div[style*="height:25px"] p,.st .contentsoeg > div[style*="height:25px"] p{float:none !important;margin:0}
+
+/* the search row: the fields share the width and the search button sits right after them, with "Avanceret søgning"
+   beside it (stillads.js); the cells of the hidden fields take no room */
+.st .contentsoeg table td[style*="padding:0px"]{width:0;padding:0 !important}
+.st .contentsoeg table td:has(> input[type=submit]){width:1%;white-space:nowrap;text-align:left}
+.st .contentsoeg a.st-searchlink{margin-left:14px;font-size:13px;font-weight:500;color:var(--st-ink-2);text-decoration:none}
+.st .contentsoeg a.st-searchlink:hover{color:var(--st-ink);text-decoration:underline}
+
+/* ---------- list pages with a search panel (Sager, Kunder, Dagbog, Ansatte, Kontrolskemaer …) ----------
+   The left menu and the search panel stand side by side at the same height, and the list runs at the full width
+   under both. .maincontent and #paging_container drop their own boxes (display:contents), so their parts become
+   cells of one grid on #wrapper; the two white panels are drawn by #wrapper::before and ::after. Row 8 takes up the
+   difference when the menu is the taller one, so the pager stays at the foot of the search panel, right above the
+   list. The pager keeps its place inside #paging_container, where jquery.pajinate looks for it. */
+.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container){display:grid;grid-template-columns:212px minmax(0,1fr);grid-template-rows:auto repeat(6,auto) 1fr auto;column-gap:16px;align-items:start}
+.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container) > *{grid-column:1/-1}
+.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container) > #breadcrumbbar{grid-row:1}
+.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container) > #leftmenuholder{grid-column:1;grid-row:2/10;align-self:stretch;float:none;width:auto;margin:0;position:static;display:flex;flex-direction:column}
+.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container) > #leftmenuholder > .leftmenu:last-child{flex:1 0 auto;margin-bottom:0}
+.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container)::before,.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container)::after{content:"";align-self:stretch;background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow)}
+.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container)::before{grid-column:2;grid-row:2/10}
+.st #wrapper:has(> .maincontent > .contentsoeg ~ #paging_container)::after{order:-1;grid-column:1/-1;grid-row:10/13;margin-top:16px}
+.st .maincontent:has(> .contentsoeg ~ #paging_container){display:contents}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > *{grid-column:2}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > :nth-child(1){grid-row:2}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > :nth-child(2){grid-row:3}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > :nth-child(3){grid-row:4}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > :nth-child(4){grid-row:5}
+/* the search box nearest the list reaches down to the pager; its last row ("Slet sortering", "Vælg antal viste linjer")
+   stands at its foot, so the list's own controls sit together right above the list */
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > .contentsoeg:nth-last-child(2){grid-row-end:9;align-self:stretch;display:flex;flex-direction:column}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > .contentsoeg:nth-last-child(2) > :last-child:not(:first-child){margin-top:auto}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container{display:contents}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > *{grid-column:1/-1}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > .info_text{grid-column:2;grid-row:9;align-self:center}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > .info_text + .page_navigation{grid-column:2;grid-row:9;justify-self:end;align-self:center}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > .contentkundehead{grid-row:10;margin:16px 1px 0;border-top:0;border-radius:var(--st-r) var(--st-r) 0 0}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > .contentkundesearch{grid-row:11;margin:0 1px}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > :is(.contentkunde,.contentkundesager){grid-row:12;margin:0 1px 1px;border-radius:0 0 var(--st-r) var(--st-r);overflow:hidden}
+.st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > .page_navigation:last-child{grid-row:13;justify-self:end;margin-top:8px}
 
 /* ---------- case page (sager.php?funktion=vis_sag and other tableSager pages) ---------- */
 .st .vissaghoved{background:transparent;border:0;padding:2px 0 14px;margin:0 0 4px;border-bottom:1px solid var(--st-line-2);height:auto}
@@ -421,4 +465,6 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 	.st-appbar,.st .st-pageactions,.st #leftmenuholder{display:none !important}
 	body.st{background:#fff}
 	.st .maincontent{border:0;box-shadow:none}
+	.st #wrapper{display:block !important}
+	.st #wrapper::before,.st #wrapper::after{display:none !important}
 }

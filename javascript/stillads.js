@@ -9,6 +9,7 @@
  *  - the Løn list keeps its column header and filters right above the rows, and a slip's state is a dot;
  *  - on the menu pages (Planlægning, Certificering, Medarbejdermappe) a whole row opens its choice;
  *  - on a phone (body.st-m) the wage slip's tables show one labelled card per line.
+ * 20261212 CL/ASR "Avanceret søgning" moves next to the search button above the lists.
  */
 (function () {
 	'use strict';
@@ -120,6 +121,27 @@
 			if (!colour) continue; // only the Løn list colours its lines
 			var state = colour === 'red' ? 'afvist' : colour === 'green' ? 'godkendt' : 'aaben';
 			spans[i].parentNode.parentNode.setAttribute('data-loen', state);
+		}
+	}
+
+	// Search rows above the lists: "Avanceret søgning" / "Hurtigsøgning" stood as a column title over an empty cell.
+	// It moves next to the search button. A last title that spans more columns than the row has is cut down,
+	// so no empty column takes the room the fields should have.
+	function searchRows() {
+		var tables = document.querySelectorAll('.contentsoeg table');
+		for (var i = 0; i < tables.length; i++) {
+			var head = tables[i].tHead ? tables[i].tHead.rows[0] : null;
+			var row = tables[i].tBodies.length ? tables[i].tBodies[0].rows[0] : null;
+			var go = row ? row.cells[row.cells.length - 1] : null;
+			if (!head || !go || !go.querySelector('input[type=submit]')) continue;
+			var last = head.cells[head.cells.length - 1], headCols = 0, rowCols = 0, k;
+			for (k = 0; k < head.cells.length; k++) headCols += head.cells[k].colSpan;
+			for (k = 0; k < row.cells.length; k++) rowCols += row.cells[k].colSpan;
+			if (headCols > rowCols && last.colSpan > 1) last.colSpan = Math.max(1, last.colSpan - (headCols - rowCols));
+			var link = last.classList.contains('link') ? last.querySelector('a[href]') : null;
+			if (!link) continue;
+			link.classList.add('st-searchlink');
+			go.appendChild(link);
 		}
 	}
 
@@ -358,6 +380,7 @@
 
 	function run() {
 		pageactions();
+		searchRows();
 		joinListHead();
 		lists();
 		alignToHead();
