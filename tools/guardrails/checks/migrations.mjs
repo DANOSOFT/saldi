@@ -18,6 +18,7 @@
 // 20261027 CL/LH Created.
 // 20261102 CDX/NTR Allow initial-schema DDL in includes/opretfunc.php for new regnskaber.
 // 20261102 CDX/NTR Document admin/opret.php alongside includes/opretfunc.php in the creation exception.
+// 20261103 CL/LH Export COMMENT, so the door markers skip comment lines the same way.
 // 20261124 CDX/NTR Allow structure builders in includes/structure alongside the existing update helpers.
 // 20261125 CDX/NTR Permit the shared ensureTable implementation and check its callers as schema writes.
 // 20261130 CDX/NTR Match multiline schema calls against file contents with changed-line attribution.
@@ -32,6 +33,9 @@ const PROTECTED = /^includes\/(opdat_[^/]+|betweenUpdates2)\.php$/;
 const SCHEMA_FILES = /^(includes\/(betweenUpdates|opdater|opretfunc|opdat_[^/]+)\.php|includes\/database\/ensureTable\.php$|includes\/(opdat_func|structure)\/|index\/install\.php|admin\/opret\.php|tests\/|tools\/)/;
 const DDL = /\b(ALTER\s+TABLE|CREATE\s+(UNIQUE\s+)?INDEX|CREATE\s+TABLE|DROP\s+(TABLE|INDEX|COLUMN)|ADD\s+COLUMN|RENAME\s+COLUMN)\b|\b(ensureTableAndColumns|db_ensure_table)\s*\(|\bDB_ENSURE\s*::\s*ensure\s*\(/i;
 const TEMPORARY = /CREATE\s+(TEMP|TEMPORARY)\s+TABLE/i;
+/** A comment line in PHP, JavaScript or YAML. lib/station.mjs skips these for the door markers. */
+export const COMMENT = /^\s*(\/\/|#|\*|\/\*)/;
+
 const PHP_TOKENS = `
 $tokens = [];
 foreach (token_get_all(stream_get_contents(STDIN)) as $token) {
