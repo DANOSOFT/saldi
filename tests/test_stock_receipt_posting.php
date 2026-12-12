@@ -1,9 +1,10 @@
 <?php
-// --- tests/test_stock_receipt_posting.php --- ver 5.0.0 --- 2026-10-21 ---
+// --- tests/test_stock_receipt_posting.php --- ver 5.1.1 --- 2026-12-12 ---
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261021 CL/LH MB-75: Runs the real modtag() from lager/modtagelse.php against PostgreSQL, including two
 //                independent worker processes. Ported from the unmerged 36e02eac (CDX/LH 20260921).
+// 20261212 CL/SZ SD-908 The fixture's ordrelinjer has leveret, and the receipt is checked to record it.
 // Run with SALDI_TEST_DSN pointing at a throwaway PostgreSQL database; everything is created in a random
 // schema that is dropped again at the end.
 
@@ -94,7 +95,7 @@ try {
 CREATE TABLE modtagelser(id integer PRIMARY KEY,liste_id integer,vare_id integer,varenr text,antal numeric(15,3),lager numeric(15,3));
 CREATE TABLE varer(id integer PRIMARY KEY,beholdning numeric(15,3));
 CREATE TABLE ordrer(id integer PRIMARY KEY,art text,status text,ordredate date);
-CREATE TABLE ordrelinjer(id integer PRIMARY KEY,ordre_id integer,vare_id integer,antal numeric(15,3),leveres numeric(15,3),lager integer,variant_id text,batch_due_date date,batch_batch_no varchar(100));
+CREATE TABLE ordrelinjer(id integer PRIMARY KEY,ordre_id integer,vare_id integer,antal numeric(15,3),leveres numeric(15,3),lager integer,variant_id text,batch_due_date date,batch_batch_no varchar(100),leveret numeric(15,3));
 CREATE TABLE batch_kob(id serial PRIMARY KEY,kobsdate date,vare_id integer,variant_id integer,linje_id integer,ordre_id integer,antal numeric(15,3),rest numeric(15,3),lager integer,due_date date,batch_no varchar(100));
 CREATE TABLE lagerstatus(id serial PRIMARY KEY,vare_id integer,variant_id integer,lager integer,beholdning numeric(15,3));
 CREATE TABLE variant_varer(id integer PRIMARY KEY,vare_id integer,variant_beholdning numeric(15,3));
@@ -124,6 +125,7 @@ INSERT INTO grupper(art,kodenr,beskrivelse,fiscal_year) VALUES('LG','1','Hovedla
 	postingCheck(receiptValue("SELECT vare_id||'|'||lager||'|'||beholdning||'|'||variant_id FROM lagerstatus WHERE lager=1") === '1|1|1.000|0' && receiptValue('SELECT beholdning FROM lagerstatus WHERE lager=9') === '7.000', 'new purchase warehouse row created, unrelated warehouse unchanged');
 	postingCheck(receiptValue("SELECT linje_id||'|'||ordre_id||'|'||vare_id||'|'||antal||'|'||rest||'|'||(kobsdate=CURRENT_DATE)||'|'||(due_date=CURRENT_DATE+20)||'|'||batch_no||'|'||lager||'|'||variant_id FROM batch_kob") === '1|1|1|1.000|1.000|true|true|LOT-1|1|0' && receiptValue('SELECT COUNT(*) FROM batch_kob') === '1', 'purchase batch carries warehouse, variant and expiry metadata');
 	postingCheck(receiptValue('SELECT modtaget FROM modtageliste WHERE id=1') === 'V' && receiptValue('SELECT modtaget_af FROM modtageliste WHERE id=1') === "fixture's receiver" && receiptValue('SELECT leveres FROM ordrelinjer') === '0.000', 'list is closed, receiver is escaped and outstanding delivery is consumed');
+	postingCheck(receiptValue('SELECT leveret FROM ordrelinjer') === '1.000', 'the order line records what arrived (SD-908)');
 	postingCheck(preg_match('/^\d{2}:[0-5]\d:[0-5]\d$/D', receiptValue('SELECT tidspkt FROM modtageliste WHERE id=1')) === 1, 'receipt time is stored as hours:minutes:seconds');
 	$before = receiptSnapshot();
 	postingCheck(receiptRun(1) === array(true, null) && receiptSnapshot() === $before, 'completed list replay is an exact no-op');
