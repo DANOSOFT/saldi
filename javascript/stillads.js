@@ -12,6 +12,9 @@
  * 20261212 CL/ASR On a computer screen the head of a page stays in view while the rows scroll (owner's wish).
  *                 The breadcrumb row and the left menu stick by the stylesheet.
  *                 A list's own head sticks under them: the search box or toolbar, then the pager, column header and filter row in one block.
+ *                 The search box is one row (owner's wish): the search button and the advanced search link stand right after the fields.
+ *                 "Slet sortering" and "Vælg antal viste linjer" move to the pager row, next to "Viser 1-50 af 500".
+ *                 On a list without a pager they stand at the right end of the search row instead.
  */
 (function () {
 	'use strict';
@@ -112,6 +115,58 @@
 			}
 		}
 		for (k in align) basis[k].style.textAlign = 'right';
+	}
+
+	// The search box over a list is one row (owner 12/12). The advanced search link stands after the search button,
+	// and "Slet sortering" and "Vælg antal viste linjer" move from their own row to the pager row. The line count
+	// stays in its form through the form attribute, so its onchange (this.form.submit()) and Løn's Søg still send it.
+	function listTools() {
+		var pager = document.getElementById('paging_container');
+		var main = pager ? pager.parentNode : null;
+		if (!main || !main.classList || !main.classList.contains('maincontent')) return;
+		var link = main.querySelector(':scope > .contentsoeg th.link a');
+		var find = main.querySelector(':scope > .contentsoeg td input.button[type=submit]');
+		if (link && find) {
+			link.classList.add('st-searchlink');
+			find.parentNode.appendChild(link);
+		}
+		var bar = main.querySelector(':scope > .contentsoeg > div[style*="height:25px"], :scope > .contentsoeg > form > div[style*="height:25px"], :scope > form > div[style*="height:25px"]');
+		var info = pager.querySelector(':scope > .info_text');
+		if (!bar || !info) return;
+		var tools = document.createElement('div');
+		tools.className = 'st-listtools';
+		var reset = bar.querySelector('a[href*="unsetsort"]');
+		if (reset) tools.appendChild(reset);
+		var sel = bar.querySelector('select'), form = sel ? sel.form : null;
+		if (sel && form) {
+			if (!form.id) form.id = 'st-linesform';
+			sel.setAttribute('form', form.id);
+			var label = document.createElement('label');
+			var text = bar.querySelector('p');
+			label.appendChild(document.createTextNode(text ? text.textContent.trim() : ''));
+			label.appendChild(sel);
+			tools.appendChild(label);
+		}
+		if (!tools.children.length) return;
+		pager.insertBefore(tools, info.nextSibling);
+		bar.style.display = 'none';
+		var holder = bar.parentNode;
+		if (holder.tagName === 'FORM' && !holder.querySelector('input:not([type=hidden]), select, textarea, button, a')) holder.style.display = 'none';
+		// A list without a pager (Dagbog, or too few rows) would leave the tools alone on a row; then they stand at
+		// the right end of the search row. Pajinate fills the pager in its ready handler, so look after that.
+		var soeg = main.querySelector(':scope > .contentsoeg'), looked = false;
+		if (!soeg) return;
+		function settle() {
+			if (info.textContent.trim() || pager.querySelector('.page_navigation a.page_link')) return;
+			soeg.classList.add('st-tools-in');
+			soeg.appendChild(tools);
+			var nav = pager.querySelector('.page_navigation');
+			if (nav) nav.style.display = 'none';
+		}
+		function soon() { if (!looked) { looked = true; setTimeout(settle, 0); } }
+		if (document.readyState === 'complete') soon();
+		document.addEventListener('DOMContentLoaded', soon);
+		window.addEventListener('load', soon);
 	}
 
 	// Løn list: the slip's state was the colour of the whole line (red = rejected, green = approved). Now a dot
@@ -368,7 +423,7 @@
 		var parts = [], head = null, el;
 		if (list && main && main.classList && main.classList.contains('maincontent')) {
 			for (el = main.firstElementChild; el && el !== pager; el = el.nextElementSibling) {
-				if (!/^(INPUT|SCRIPT|STYLE|LINK)$/.test(el.tagName)) parts.push(el);
+				if (!/^(INPUT|SCRIPT|STYLE|LINK)$/.test(el.tagName) && el.style.display !== 'none') parts.push(el);
 			}
 			if (list.previousElementSibling) {
 				head = document.createElement('div');
@@ -438,6 +493,7 @@
 		menuRows();
 		cardTables();
 		usermenu();
+		listTools();
 		freezeHead();
 	}
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();

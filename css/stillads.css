@@ -15,6 +15,8 @@
  *                 The current page in the pager is marked with a red line, like the open tab, instead of a filled square.
  *                 The panel beside the left menu starts after the menu by its own margin.
  *                 Firefox no longer makes a list's search box wider than the panel when the window is made wider.
+ *                 The search box over a list is one compact row: small labels over fields sized to their content, the search button and the advanced search link right after them.
+ *                 "Slet sortering" and "Vælg antal viste linjer" stand in the pager row as quiet controls, or at the right end of the search row on a list without a pager.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -156,6 +158,35 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .contentsoeg table td input.textinput,.st .contentsoegh table td input.textinput{width:100%;box-sizing:border-box;min-height:30px;padding:0 8px}
 .st .contentsoeg th.link a{font-weight:500;text-decoration:none;color:var(--st-ink-2)}
 .st .contentsoeg th.link a:hover{text-decoration:underline}
+/* The search box over a list: one compact row (owner 12/12). Small labels over fields as wide as their content
+   needs, then the search button and the advanced search link (moved there by stillads.js). The sort reset and the
+   line count stand in the pager row (.st-listtools). */
+.st .maincontent > .contentsoeg{margin:0;padding:10px 16px 12px;border-bottom:1px solid var(--st-line-2)}
+.st .maincontent > .contentsoeg table{width:auto !important;max-width:100%;margin:0;border-collapse:collapse;border-spacing:0}
+.st .maincontent > .contentsoeg table th{width:auto;padding:0 8px 3px 0;font-size:12px;font-weight:600;color:var(--st-ink-3);white-space:nowrap}
+.st .maincontent > .contentsoeg table td{width:auto;padding:0 8px 0 0;vertical-align:middle;text-align:left;white-space:nowrap}
+/* a field's cell gets the width, the field fills it, so a narrow window shrinks the fields instead of overflowing */
+.st .maincontent > .contentsoeg table td:has(> input.textinput){width:150px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name*="nr"]){width:96px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name$="_dato"]){width:108px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name$="_af"]){width:84px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name*="navn"]){width:210px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name*="adresse"]),.st .maincontent > .contentsoeg table td:has(> input.textinput[name$="beskrivelse"]){width:260px}
+.st .maincontent > .contentsoeg table td input.button{margin-left:4px}
+.st .maincontent > .contentsoeg a.st-searchlink{margin-left:16px;font-size:13px;font-weight:500;color:var(--st-ink-2);text-decoration:none}
+.st .maincontent > .contentsoeg a.st-searchlink:hover{color:var(--st-ink);text-decoration:underline}
+.st #paging_container .info_text:empty{display:none}
+.st .st-listtools{float:left;display:flex;align-items:center;gap:10px;height:34px;padding-right:16px;font-size:13px;color:var(--st-ink-3)}
+.st .st-listtools::before{content:"";width:1px;height:16px;background:var(--st-line)}
+.st #paging_container .info_text:empty + .st-listtools{padding-left:10px}
+.st #paging_container .info_text:empty + .st-listtools::before{display:none}
+.st .st-listtools a.button{height:26px;min-height:26px;padding:0 6px;border-color:transparent;background:transparent;color:var(--st-ink-2) !important;font-weight:500;box-shadow:none}
+.st .st-listtools a.button:hover{background:var(--st-panel-2);border-color:var(--st-line)}
+.st .st-listtools label{display:flex;align-items:center;gap:6px;margin-left:6px;white-space:nowrap}
+.st .st-listtools select{width:auto !important;min-width:64px;height:26px;min-height:26px;font-size:13px}
+.st .maincontent > .contentsoeg.st-tools-in{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 20px}
+.st .contentsoeg > .st-listtools{float:none;height:30px;margin-left:auto;padding:0}
+.st .contentsoeg > .st-listtools::before{display:none}
 
 /* pager (jquery.pajinate) */
 .st #paging_container{position:relative}
@@ -399,7 +430,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 	.st-m .content{padding:12px}
 
 	/* the list: one card per slip; the column header, the filters and the sort row are left out */
-	.st-m #paging_container > .contentkundehead,.st-m #paging_container > .contentkundesearch,.st-m .st-listhead > .contentkundehead,.st-m .st-listhead > .contentkundesearch,.st-m .maincontent > form > div[style*="height:25px"]{display:none}
+	.st-m #paging_container > .contentkundehead,.st-m #paging_container > .contentkundesearch,.st-m .st-listhead > .contentkundehead,.st-m .st-listhead > .contentkundesearch,.st-m .maincontent > form > div[style*="height:25px"],.st-m .st-listtools{display:none}
 	.st-m #paging_container .info_text{float:none;line-height:20px;padding:12px 14px 0}
 	.st-m #paging_container .page_navigation{float:none;flex-wrap:wrap;padding:6px 10px}
 	.st-m #things > li[data-loen]{padding:12px 14px 12px 26px}
