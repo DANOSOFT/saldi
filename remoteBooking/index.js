@@ -6,10 +6,38 @@
 //                 A start date whose rental would end on a closed day is refused with a message (no onChange loop).
 // 20261111 CL/MMR SST-992: also read the account from ?id=, the form older «Ekstern booking» links use.
 // 20261111 CL/MMR SST-992 (review): the account comes from index.php (validated), not from the link, and is URL-encoded where it is used.
+// 20261111 CL/MMR SST-998: dates shown and used to pick the free unit are the local day (toISOString() gave the UTC day before).
 // 20261116 CL/ASR createCust, createBooking and updateBooking go with the session cookie (credentials "same-origin"): api.php approves or rejects only a booking this browser's session made.
 //                 An approval that api.php refuses or cannot invoice shows that the booking was not confirmed, with its number, and sends no confirmation mail; a refused rejection says so.
 //                 The payment status is asked for one request at a time, so the booking is approved or rejected once.
 //                 updateBooking counts as done only an answer in JSON with the status it asked for (approved, or deleted for a rejection or a timeout), so a page PHP printed with HTTP 200 instead (an alert from the invoicing) is not taken for a confirmed booking.
+// 20261210 CL/MMR SST-998 (Codex r4): a unit counts as booked by calendar days (the reservation's in Danish time, as api.php checks them), so a browser in another time zone no longer offers a unit whose rental starts on the last day.
+//                 The calendar checks each start day for the period the page books (days for the unit «dag», weeks otherwise), not always weeks of 7 days.
+//                 calendarView is indented consistently (whitespace only).
+//                 The days are read in the time zone api.php sends with getAllDates (X-Booking-Timezone), and a start day without a free unit is refused with a message instead of an error.
+//                 The start day's free unit is looked up before createCust; when createCust gives no customer, or a field is empty, the page says so and the button can be used again.
+
+// SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
+const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
+// SST-998: the days of the booking calendar are those of the time zone api.php reads and checks them in, which getAllDates sends
+// as X-Booking-Timezone; Europe/Copenhagen (Saldi's default) when the header is missing or names no time zone.
+const bookingDayFormat = timeZone => {
+    const options = {year: "numeric", month: "2-digit", day: "2-digit"}
+    try {
+        return new Intl.DateTimeFormat("en-CA", Object.assign({timeZone: timeZone || "Europe/Copenhagen"}, options))
+    } catch (e) {
+        return new Intl.DateTimeFormat("en-CA", Object.assign({timeZone: "Europe/Copenhagen"}, options))
+    }
+}
+// SST-998: a unix time from api.php as its day YYYY-MM-DD in the booking calendar (format from bookingDayFormat), so a browser in
+// another time zone sees the same days; no time (null) gives 1970-01-01, as (int) does in api.php.
+const bookingDay = (t, format) => {
+    const parts = {}
+    format.formatToParts(new Date(Number(t) * 1000)).forEach(part => {
+        parts[part.type] = part.value
+    })
+    return parts.year + "-" + parts.month + "-" + parts.day
+}
 
 // updateBooking answers {"status": ...} when it did what it was asked, and {"error": ...} otherwise: 403 for a booking
 // this browser's session did not make, 409 for an invoiced order (not rejected) or a booking without an order, 500 when
@@ -142,14 +170,22 @@ const priceView = async (main, product, price) => {
 }
 
 const calendarView = async (main, product, weeks, price, db) => {
-  const bookings = await fetch(`api.php?getAllDates=${product.product_id}&id=${encodeURIComponent(db)}`,{
-    method: "GET",
-    headers: {
-        "Content-Type": "application/json"
+    // SST-998: the last day of a rental from start, as the page books it: weeks days for the unit «dag», weeks of 7 days otherwise
+    const periodEnd = start => {
+        const end = new Date(start)
+        end.setDate(start.getDate() + (product.unit.toLowerCase() === "dag" ? parseInt(weeks) : weeks*7))
+        return end
     }
-    }).then(response => {
-        return response.json()
-    }) 
+
+    const bookingsResponse = await fetch(`api.php?getAllDates=${product.product_id}&id=${encodeURIComponent(db)}`,{
+        method: "GET",
+        headers: {
+            "Content-Type": "application/json"
+        }
+    })
+    const bookings = await bookingsResponse.json()
+    // SST-998: the reservations' days in api.php's time zone, as createBooking checks them
+    const bookingDays = bookingDayFormat(bookingsResponse.headers.get("X-Booking-Timezone"))
     console.log(bookings)
 
     const div = document.createElement('div')
@@ -241,8 +277,7 @@ const calendarView = async (main, product, weeks, price, db) => {
         disable: closedDates,
         onDayCreate: (dObj, dStr, fp, dayElem) => {
             const date = dayElem.dateObj
-            const endDate = new Date(date)
-            endDate.setDate(date.getDate() + (weeks*7)) // Corrected to always add weeks*7 days
+            const endDate = periodEnd(date) // SST-998: the period the page books, so a free «dag» rental is not refused
         
             const allItemIds = [...new Set(bookings.map(b => b.id))] // Get unique item IDs
             console.log(allItemIds)
@@ -251,18 +286,13 @@ const calendarView = async (main, product, weeks, price, db) => {
                 const isItemReserved = bookings.some(res => {
                     if (res.id !== itemId) return false
                     
-                    // Convert Unix timestamps to Date objects
-                    const resFrom = new Date(res.rt_from * 1000)
-                    const resTo = new Date(res.rt_to * 1000)
-                    
-                    // Check if this reservation overlaps with requested period
-                    return (date >= resFrom && date <= resTo) ||
-                        (endDate >= resFrom && endDate <= resTo) ||
-                        (date <= resFrom && endDate >= resTo)
+                    // SST-998: compare calendar days, as api.php does (rental_period_taken()): the cell's days as shown,
+                    // the reservation's days in the booking calendar, whatever the browser's time zone
+                    return bookingDay(res.rt_from, bookingDays) <= localDay(endDate) && bookingDay(res.rt_to, bookingDays) >= localDay(date)
                 })
                 // Add this available date to our tracking array
                 if (!isItemReserved) {
-                    availableDatesById.push([itemId, date.toISOString().split('T')[0]])
+                    availableDatesById.push([itemId, localDay(date)])
                 }
                 // If item is not reserved, it's available
                 return !isItemReserved
@@ -281,13 +311,7 @@ const calendarView = async (main, product, weeks, price, db) => {
                 endDate = selectedDates[1]
             } else if (selectedDates.length === 1) {
                 startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                
-                if(product.unit.toLowerCase() === "dag"){
-                    endDate.setDate(startDate.getDate() + parseInt(weeks))
-                }else{
-                    endDate.setDate(startDate.getDate() + weeks*7)
-                }
+                endDate = periodEnd(startDate)
 
                 // SST-995: an end date on a closed day is not allowed. flatpickr drops a disabled date from
                 // setDate, which calls onChange again with one date and loops, so stop here instead.
@@ -305,29 +329,28 @@ const calendarView = async (main, product, weeks, price, db) => {
             }
 
             // Format startDate and endDate to YYYY-MM-DD
-            startDate = startDate.toISOString().slice(0, 10)
-            if (endDate) endDate = endDate.toISOString().slice(0, 10)
+            startDate = localDay(startDate)
+            if (endDate) endDate = localDay(endDate)
             document.querySelector('.from').innerHTML = `${startDate}`
             document.querySelector('.to').innerHTML = `${endDate}`
         }
-  })
+    })
 
-  const rental = document.querySelector('.rental')
+    const rental = document.querySelector('.rental')
     rental.addEventListener('click', (e) => {
         const selectedDates = datePick.selectedDates
-            let startDate, endDate
-            if (selectedDates.length === 2) {
-                startDate = selectedDates[0]
-                endDate = selectedDates[1]
-            } else if (selectedDates.length === 1) {
-                startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                endDate.setDate(startDate.getDate() + weeks*7)
-            }else{
-                console.error("No dates selected")
-                alert("Du skal vælge en dato")
-                return
-            }
+        let startDate, endDate
+        if (selectedDates.length === 2) {
+            startDate = selectedDates[0]
+            endDate = selectedDates[1]
+        } else if (selectedDates.length === 1) {
+            startDate = selectedDates[0]
+            endDate = periodEnd(startDate)
+        }else{
+            console.error("No dates selected")
+            alert("Du skal vælge en dato")
+            return
+        }
         const modal = document.getElementById('crud-modal')
         if (modal) {
             if (modal.classList.contains('hidden')) {
@@ -365,8 +388,7 @@ const calendarView = async (main, product, weeks, price, db) => {
             } else if (selectedDates.length === 1) {
                 button.disabled = true
                 startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                endDate.setDate(startDate.getDate() + weeks*7)
+                endDate = periodEnd(startDate)
             }else{
                 console.error("No dates selected")
                 alert("Du skal vælge en dato")
@@ -381,31 +403,10 @@ const calendarView = async (main, product, weeks, price, db) => {
             const city = document.querySelector('input[name=city]').value
 
             if(name === "" || email === "" || tlf === "" || addr === "" || zip === "" || city === ""){
+                button.disabled = false // SST-998: the customer fills in the field and sends again
                 alert("Udfyld venligst alle felter")
                 return
             }
-
-            let data = {
-                "name": name,
-                "email": email,
-                "tlf": tlf,
-                "addr": addr,
-                "zip": zip,
-                "city": city
-            }
-
-            const res = await fetch(`api.php?createCust&id=${encodeURIComponent(db)}`,{
-                method: "POST",
-                credentials: "same-origin", // the customer's handle is kept in this session
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(data)
-            }).then(response => {
-                return response.json()
-            })
-
-            const custId = res.id
 
             let offset = startDate.getTimezoneOffset()
             let localDate = new Date(startDate.getTime() - offset * 60 * 1000)
@@ -427,7 +428,43 @@ const calendarView = async (main, product, weeks, price, db) => {
             }
             // get id from availableDatesById based on startDate
             const shuffledArray = shuffleArray(availableDatesById)
-            const id = shuffledArray.find(([id, date]) => date === startDate)[0]
+            const available = shuffledArray.find(([id, date]) => date === startDate)
+            // SST-998: no free unit from that day (the day is shown as unavailable): book nothing, say so, and let the customer pick again.
+            // Checked before createCust, so a day without a free unit does not depend on the customer service.
+            if (!available) {
+                button.disabled = false
+                alert("Der er ingen ledig stand i den valgte periode. Vælg en anden dato.")
+                return
+            }
+            const id = available[0]
+
+            let data = {
+                "name": name,
+                "email": email,
+                "tlf": tlf,
+                "addr": addr,
+                "zip": zip,
+                "city": city
+            }
+
+            const res = await fetch(`api.php?createCust&id=${encodeURIComponent(db)}`,{
+                method: "POST",
+                credentials: "same-origin", // the customer's handle is kept in this session
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(data)
+            }).then(response => {
+                return response.json()
+            }).catch(() => null) // no answer, or a page PHP printed instead of JSON
+            // SST-998: without the customer's handle there is no booking: say so and let the customer try again
+            if (!res || !res.id) {
+                button.disabled = false
+                alert("Bookingen kunne ikke oprettes. Prøv igen, eller kontakt udlejeren.")
+                return
+            }
+
+            const custId = res.id
             data = {
                 "product_id": product.id,
                 "start_date": startDate,
