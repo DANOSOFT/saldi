@@ -83,6 +83,7 @@
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261207 CL/MMR SST-1097 pool_files gets the columns and the unique filename index the pool writers need, where a regnskab created at 5.1 or later lacks them (includes/opdat_func/ensurePoolFilesSchema.php); same code as SD-815 (PR #1110), run on PostgreSQL only.
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 
 /**
@@ -1061,6 +1062,19 @@ if (isset($db) && is_string($db) && $db !== '') {
 			}
 		}
 	}
+}
+
+// 20261118 CL/MMR SD-815 A regnskab created at 5.1 or later never ran opdat_5.0.php, so its pool_files has no norm_amount,
+// no unique filename (and no manually_edited, source_sha256 or vendor_* columns), and every write into the Bilagspulje
+// failed: poolUploadRegisterFile() inserts norm_amount with ON CONFLICT (filename). Semantic's incoming invoices go into
+// the pool the same way. ensurePoolFilesSchema() adds what is missing under a lock, collapses duplicate filenames to the
+// newest row first (as opdat_5.0.php) and fills norm_amount from the amount text; when nothing is missing it is one
+// column query and two index lookups.
+// 20261207 CL/MMR SST-1097 PostgreSQL only here: that is where ON CONFLICT (filename) fails without the key. MySQL/MariaDB
+// accept ON DUPLICATE KEY without one, and the MySQL repair path (transaction check, duplicate collapse) stays with SD-815.
+if (!in_array($db_type, array('mysql', 'mysqli'), true)) {
+	require_once __DIR__ . '/opdat_func/ensurePoolFilesSchema.php';
+	ensurePoolFilesSchema($db_type);
 }
 
 // 20261210 CL/MMR A company the migration left without an Administrator (nobody held every old right) gets one once: the active
