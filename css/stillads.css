@@ -6,6 +6,10 @@
  *                 the wage slip have a phone layout (body.st-m); the other pages are made for a computer.
  * 20261212 CL/ASR On the list pages with a search panel the list runs at the full width under the left menu.
  *                 The search button sits right after the fields.
+ *                 Overtid og løn pr. sag gets the same layout.
+ *                 The menu pages' choices run across the panel.
+ *                 The note form and its editor use the panel's width, and Akkordlister has no empty row.
+ *                 The planning page's green button keeps white text.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -75,6 +79,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st #breadcrumb li.st-pa .headerMM,.st #breadcrumb li.st-pa .button{margin:0;float:none}
 .st #breadcrumb li.st-pa a.button{display:inline-flex;padding:0 12px;line-height:1;color:var(--st-ink) !important;text-decoration:none}
 .st #breadcrumb li.st-pa a.button:hover{text-decoration:none}
+.st #breadcrumb li.st-pa a.button.green{color:#fff !important}
 
 /* breadcrumb row */
 .st #breadcrumbbar{margin:0;padding:12px 0 10px}
@@ -270,6 +275,42 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > :is(.contentkunde,.contentkundesager){grid-row:12;margin:0 1px 1px;border-radius:0 0 var(--st-r) var(--st-r);overflow:hidden}
 .st .maincontent:has(> .contentsoeg ~ #paging_container) > #paging_container > .page_navigation:last-child{grid-row:13;justify-self:end;margin-top:8px}
 
+/* Løn › Overtid og løn pr. sag (the list of cases): the title and the period stand beside the menu, and the list runs
+   at the full width under both, like the lists with a search panel above */
+.st #wrapper:has(> .maincontent > .content > form > input[name=funktion][value=overtid]):has(> .maincontent > .content > table.dataTable):not(:has(> .maincontent > .content > form > input[name=sag_id])){display:grid;grid-template-columns:212px minmax(0,1fr);grid-template-rows:auto auto auto auto 1fr auto;column-gap:16px;align-items:start}
+.st #wrapper:has(> .maincontent > .content > form > input[name=funktion][value=overtid]):has(> .maincontent > .content > table.dataTable):not(:has(> .maincontent > .content > form > input[name=sag_id])) > *{grid-column:1/-1}
+.st #wrapper:has(> .maincontent > .content > form > input[name=funktion][value=overtid]):has(> .maincontent > .content > table.dataTable):not(:has(> .maincontent > .content > form > input[name=sag_id])) > #breadcrumbbar{grid-row:1}
+.st #wrapper:has(> .maincontent > .content > form > input[name=funktion][value=overtid]):has(> .maincontent > .content > table.dataTable):not(:has(> .maincontent > .content > form > input[name=sag_id])) > #leftmenuholder{grid-column:1;grid-row:2/6;align-self:stretch;float:none;width:auto;margin:0;position:static;display:flex;flex-direction:column}
+.st #wrapper:has(> .maincontent > .content > form > input[name=funktion][value=overtid]):has(> .maincontent > .content > table.dataTable):not(:has(> .maincontent > .content > form > input[name=sag_id])) > #leftmenuholder > .leftmenu:last-child{flex:1 0 auto;margin-bottom:0}
+.st #wrapper:has(> .maincontent > .content > form > input[name=funktion][value=overtid]):has(> .maincontent > .content > table.dataTable):not(:has(> .maincontent > .content > form > input[name=sag_id]))::before{content:"";grid-column:2;grid-row:2/6;align-self:stretch;background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow)}
+.st .maincontent:has(> .content > form > input[name=funktion][value=overtid]):has(> .content > table.dataTable):not(:has(> .content > form > input[name=sag_id])),.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])){display:contents}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > *{grid-column:2;margin:0}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > h3{grid-row:2;padding:14px 16px 0}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > form{grid-row:3;padding:8px 16px 0}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > p{grid-row:4;padding:6px 16px 14px;color:var(--st-ink-3)}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > table.dataTable{grid-column:1/-1;grid-row:6;width:100%;margin:16px 0 0;background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);border-collapse:separate;border-spacing:0}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > table.dataTable th{background:var(--st-panel-2);padding:10px;border-bottom:1px solid var(--st-line);font-size:12.5px;font-weight:600;color:var(--st-ink-2)}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > table.dataTable tr:first-child > th:first-child{border-top-left-radius:var(--st-r)}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > table.dataTable tr:first-child > th:last-child{border-top-right-radius:var(--st-r)}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > table.dataTable td{padding:8px 10px;border-bottom:1px solid var(--st-line-2)}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > table.dataTable tr:last-child > td{border-bottom:0}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > table.dataTable :is(th,td):first-child{padding-left:16px}
+.st .maincontent > .content:has(> form > input[name=funktion][value=overtid]):has(> table.dataTable):not(:has(> form > input[name=sag_id])) > table.dataTable :is(th,td):last-child{padding-right:16px}
+
+/* Dagbog › note: the heading fields and the editor use the panel's width (the page centres them in 595 px tables) */
+.st .maincontent form:has(#dagbog) table{width:100% !important;margin-left:0 !important}
+.st .maincontent form:has(#dagbog) .contentsoegh table{width:calc(100% + 16px) !important;margin:0 -8px !important}
+.st .maincontent form:has(#dagbog) .tox-tinymce{width:100% !important}
+
+/* Sager › Akkordlister: no frame inside the panel and no empty row between the two choices */
+.st #akkordliste > table.dataTable{border:0;border-radius:0;box-shadow:none;margin:0}
+.st #akkordliste tr[style*="height:35px"]:not(:has(input, select, p)){display:none}
+
+/* menu pages (Planlægning, Certificering, Medarbejdermappe, Nyt skema): the choices run across the panel instead of
+   a 500 px column in its middle */
+.st table.kontrolskema_liste{width:100% !important}
+.st table.dataTable:has(table.kontrolskema_liste) > tbody > tr > td{text-align:left}
+
 /* ---------- case page (sager.php?funktion=vis_sag and other tableSager pages) ---------- */
 .st .vissaghoved{background:transparent;border:0;padding:2px 0 14px;margin:0 0 4px;border-bottom:1px solid var(--st-line-2);height:auto}
 .st .vissaghoved a{color:var(--st-ink);text-decoration:none;background:transparent;padding:0;border:0;margin:0}
@@ -309,7 +350,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st tbody.st-casehead > tr[style*="f2f2f2"]{background:transparent !important}
 .st tbody.st-casehead > tr[style*="f2f2f2"] > td{border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line-2)}
 .st .sagensomkostninger td{padding-top:20px !important}
-.st .sagensomkostninger td a{display:inline;background:transparent;color:var(--st-ink);font-size:15px;font-weight:600;text-decoration:none;padding:0;pointer-events:none;cursor:default}
+.st .sagensomkostninger td > a:not(.button){display:inline;background:transparent;color:var(--st-ink);font-size:15px;font-weight:600;text-decoration:none;padding:0;pointer-events:none;cursor:default}
 
 /* economy block on the case */
 .st .tableOmkostninger{border:1px solid var(--st-line-2) !important;border-radius:8px;border-collapse:separate !important;border-spacing:0;overflow:hidden;margin:8px 0 0}
@@ -346,7 +387,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .maincontentLarge h3{font:500 22px/1.2 var(--st-font-sign);color:var(--st-ink);margin:4px 0 0}
 
 /* a menu page: the title and one row per choice, the whole row clickable (stillads.js) */
-.st #wrapper2 .dataTable > tbody > tr > td > table[width="500"]{width:min(560px,100%) !important;margin:0 auto}
+.st #wrapper2 .dataTable > tbody > tr > td > table[width="500"]:not(.kontrolskema_liste){width:min(560px,100%) !important;margin:0 auto}
 .st table.kontrolskema_liste{border:0 !important;padding:0;border-collapse:collapse}
 .st table.kontrolskema_liste h4{font:500 22px/1.2 var(--st-font-sign);color:var(--st-ink);margin:0;text-align:left}
 .st table.kontrolskema_liste > tbody:first-child td{text-align:left;padding:0 0 12px}
@@ -356,8 +397,10 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st table.kontrolskema_liste .dataTableZebra tr:last-child td{border-bottom:1px solid var(--st-line-2)}
 .st table.kontrolskema_liste .dataTableZebra tr.st-link{cursor:pointer}
 .st table.kontrolskema_liste .dataTableZebra tr.st-link:hover td{background:var(--st-hover)}
-.st #wrapper2 .dataTable .contentsoeg{max-width:560px;margin:0 auto 8px;padding:0}
-.st #wrapper2 .dataTable .contentsoeg table{margin:0 -8px}
+.st #wrapper2 .dataTable .contentsoeg{margin:0 0 16px;padding:0}
+.st #wrapper2 .dataTable .contentsoeg table{width:auto !important;margin:0 -8px}
+.st #wrapper2 .dataTable .contentsoeg table :is(th,td){width:auto}
+.st #wrapper2 .dataTable .contentsoeg table td input.textinput{width:360px}
 
 /* ---------- the wage slip ---------- */
 .st .akkordTable input[type=text],.st .akkordTableListe input[type=text]{font-size:12.5px;padding:0 3px;font-variant-numeric:tabular-nums}

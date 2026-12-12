@@ -10,6 +10,9 @@
  *  - on the menu pages (Planlægning, Certificering, Medarbejdermappe) a whole row opens its choice;
  *  - on a phone (body.st-m) the wage slip's tables show one labelled card per line.
  * 20261212 CL/ASR "Avanceret søgning" moves next to the search button above the lists.
+ *                 "Slet ansat" (Medarbejdermappe) moves next to the search button too.
+ *                 On the case page "Vis akkordlister" moves up beside the "Sagens omkostninger" heading.
+ *                 The status in the Kopi til sag list is a dot like in the case list.
  */
 (function () {
 	'use strict';
@@ -126,7 +129,8 @@
 
 	// Search rows above the lists: "Avanceret søgning" / "Hurtigsøgning" stood as a column title over an empty cell.
 	// It moves next to the search button. A last title that spans more columns than the row has is cut down,
-	// so no empty column takes the room the fields should have.
+	// so no empty column takes the room the fields should have. A button that stood alone in a row under the search
+	// box (Medarbejdermappe: "Slet ansat") moves next to the search button too.
 	function searchRows() {
 		var tables = document.querySelectorAll('.contentsoeg table');
 		for (var i = 0; i < tables.length; i++) {
@@ -138,11 +142,32 @@
 			for (k = 0; k < head.cells.length; k++) headCols += head.cells[k].colSpan;
 			for (k = 0; k < row.cells.length; k++) rowCols += row.cells[k].colSpan;
 			if (headCols > rowCols && last.colSpan > 1) last.colSpan = Math.max(1, last.colSpan - (headCols - rowCols));
+			var box = tables[i].closest('.contentsoeg'), next = box ? box.nextElementSibling : null;
+			if (next && next.tagName === 'TABLE' && next.querySelectorAll('a').length === 1 && next.querySelector('a.button') &&
+				cellText(next) === cellText(next.querySelector('a.button'))) {
+				go.appendChild(document.createTextNode(' '));
+				go.appendChild(next.querySelector('a.button'));
+				next.parentNode.removeChild(next);
+			}
 			var link = last.classList.contains('link') ? last.querySelector('a[href]') : null;
 			if (!link) continue;
 			link.classList.add('st-searchlink');
 			go.appendChild(link);
 		}
+	}
+
+	// Case page: "Vis akkordlister" stood alone in a row under the costs; it moves up beside the "Sagens omkostninger"
+	// heading, the way the other sections carry their buttons.
+	function costActions() {
+		var head = document.querySelector('table.tableSager tr.sagensomkostninger > td');
+		var btn = document.querySelector('table.tableSagerBorder a.button[href*="funktion=akkordliste"]');
+		var holder = btn ? btn.closest('table.tableSagerBorder') : null;
+		if (!head || !holder || holder.querySelectorAll('a, input, select').length !== 1) return;
+		var span = document.createElement('span');
+		span.className = 'st-sec-actions';
+		span.appendChild(btn);
+		head.appendChild(span);
+		holder.parentNode.removeChild(holder);
 	}
 
 	// Menu pages (Planlægning, Certificering, Medarbejdermappe): a row with one "Vælg" link opens on a click
@@ -244,10 +269,22 @@
 
 	var STATUSES = ['beregning', 'tilbud', 'ordrebekraeftelse', 'montage', 'godkendt', 'afmeldt', 'drivgods', 'afsluttet'];
 	function statuses() {
-		var els = document.querySelectorAll('.contentkundestatussager span, .st-status');
-		for (var i = 0; i < els.length; i++) {
-			var key = slug(els[i].getAttribute('title') || els[i].textContent);
+		var els = document.querySelectorAll('.contentkundestatussager span, .st-status'), i, key;
+		for (i = 0; i < els.length; i++) {
+			key = slug(els[i].getAttribute('title') || els[i].textContent);
 			els[i].setAttribute('data-st', STATUSES.indexOf(key) >= 0 ? key : 'tom');
+		}
+		// other case lists (Kopi til sag) print the status as plain text in the column titled "Status"; only a case
+		// status gets the dot, so the control forms' count column (also titled "Status") is left alone
+		var titles = document.querySelectorAll('.contentkundehead ul > li > *');
+		for (var t = 0; t < titles.length; t++) {
+			var col = /\bfelt\d+\b/.exec(titles[t].className);
+			if (!col || slug(cellText(titles[t])).indexOf('status') !== 0) continue;
+			var cells = document.querySelectorAll('#paging_container ul > li > a > span.' + col[0]);
+			for (i = 0; i < cells.length; i++) {
+				key = slug(cells[i].getAttribute('title') || cells[i].textContent);
+				if (STATUSES.indexOf(key) >= 0) cells[i].setAttribute('data-st', key);
+			}
 		}
 	}
 
@@ -387,6 +424,7 @@
 		loenRows();
 		statuses();
 		caseTables();
+		costActions();
 		leftmenu();
 		menuRows();
 		cardTables();
