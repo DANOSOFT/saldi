@@ -4,6 +4,9 @@ account.delete.refused_other_year	Konto %s hører til et andet regnskabsår og k
 account.delete.refused_postings	Konto %s har posteringer i regnskabsåret og kan ikke slettes	Account %s has postings in the fiscal year and cannot be deleted	Konto %s har posteringer i regnskapsåret og kan ikke slettes
 account.delete.refused_year_setup	Regnskabsåret er ikke sat korrekt op, så konto %s kan ikke slettes	The fiscal year is not set up correctly, so account %s cannot be deleted	Regnskapsåret er ikke satt opp riktig, så konto %s kan ikke slettes
 account.delete_has_entries	Kontoen har åbne poster eller ordrer og kan ikke slettes.	The account has open items or orders and cannot be deleted.	Kontoen har åpne poster eller ordrer og kan ikke slettes.
+account.lookup.no_letter_or_digit	Skriv et bogstav eller et tal for at søge.	Type a letter or a digit to search.	Skriv en bokstav eller et tall for å søke.
+account.lookup.prefix_hint	Søger kun på begyndelsen af kontonr. og navn. Skriv mindst %s tegn for at søge i hele navnet.	Searching only the start of the account no. and name. Type at least %s characters to search the whole name.	Søker bare på begynnelsen av kontonr. og navn. Skriv minst %s tegn for å søke i hele navnet.
+account.lookup.too_short	Skriv mindst %s tegn for at søge.	Type at least %s characters to search.	Skriv minst %s tegn for å søke.
 audit.data.bulk	Mange ændringer på én gang	Many changes at once	Mange endringer på én gang
 audit.data.created	Oprettet	Created	Opprettet
 audit.data.credited	Krediteret	Credited	Kreditert

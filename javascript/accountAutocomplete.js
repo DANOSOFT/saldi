@@ -47,6 +47,8 @@
 //                  invoice's Beløb and Valuta again, without "Brug fakturaens værdier"; "Fortryd" puts the line's own back.
 //                  In the line's currency a filled Beløb is still kept and offered. An empty Valuta counts as window.saldiBaseCurrency.
 // 20261110 CDX/NTR Document VAT lookup inputs, resolved values and stale-request handling.
+// 20261203 CL/MMR SD-890 A debitor/kreditor term of one or two characters is sent to accountSearch.php, which matches two characters against the start of the account number and name and refuses one.
+//                 The popup says why under its header: only the start is searched and three characters search the whole name (prefixSearchHint), type at least two characters (shortSearchHint), or type a letter or a digit (letterOrDigitHint).
 // 20261207 CL/MMR SST-1022 Picking an account in the lookup moves the cursor to the next field Tab would reach.
 //                 Before, it landed in the kassekladde's Moms field (tabindex -1). Hidden and disabled fields are skipped too.
 (function () {
@@ -54,11 +56,14 @@
 
     const CONFIG = {
         minSearchLength: 0,
-        // SST-814 review: accountSearch.php refuses a one- or two-character
-        // debitor/kreditor search, because a trigram index cannot match below three
-        // characters and adresser is large. Only those two types are gated - a finance
-        // search of kontoplan is small and its account numbers are legitimately short.
+        // SST-814 review: a trigram index cannot match a substring of fewer than three
+        // characters and adresser is large. Below this length accountSearch.php matches two
+        // characters only against the start of a debitor/kreditor account number and name, and
+        // refuses one character or a term without a letter or digit (SD-890); the popup says
+        // which. A finance search of kontoplan is small and is not affected.
         minAccountSearchLength: 3,
+        // SD-890 accountSearch.php refuses a one-character debitor/kreditor term and says so.
+        minPrefixSearchLength: 2,
         debounceDelay: 200,
         maxResults: 50
     };
@@ -699,14 +704,6 @@
             return;
         }
 
-        // Matches the endpoint's own minimum, so no request is sent that it would refuse.
-        if ((searchType === 'debitor' || searchType === 'kreditor')
-                && searchValue.length > 0
-                && searchValue.length < CONFIG.minAccountSearchLength) {
-            renderDropdown(input, [], searchType, searchValue, null);
-            return;
-        }
-
         let basePath = '';
         if (window.location.pathname.includes('/finans/')) {
             basePath = 'kassekladde_includes/accountSearch.php';
@@ -1239,12 +1236,39 @@
 
 
     /**
+     * The line under the popup header after a short debitor/kreditor search (SD-890). accountSearch.php
+     * matched two characters against the start of the account number and name only (pagination.match
+     * 'prefix'), or did not search at all (pagination.refused 'too_short' for one character,
+     * 'no_letter_or_digit' for a term like "-"); the line says why accounts are missing.
+     * @param {{match: (string|undefined), refused: (string|undefined), minLength: (number|undefined),
+     *          minPrefixLength: (number|undefined)}} pagination  Paging state from accountSearch.php.
+     * @param {Object} trans  The page's texts (window.saldiTranslations).
+     * @returns {string} The line's HTML, or '' for any other search.
+     */
+    function renderSearchHint(pagination, trans) {
+        if (!pagination) return '';
+        let text = '';
+        if (pagination.match === 'prefix') {
+            text = (trans.prefixSearchHint || 'Søger kun på begyndelsen af kontonr. og navn. Skriv mindst %s tegn for at søge i hele navnet.')
+                .replace('%s', String(pagination.minLength || CONFIG.minAccountSearchLength));
+        } else if (pagination.refused === 'too_short') {
+            text = (trans.shortSearchHint || 'Skriv mindst %s tegn for at søge.')
+                .replace('%s', String(pagination.minPrefixLength || CONFIG.minPrefixSearchLength));
+        } else if (pagination.refused === 'no_letter_or_digit') {
+            text = trans.letterOrDigitHint || 'Skriv et bogstav eller et tal for at søge.';
+        }
+        return text === '' ? '' : '<div class="account-autocomplete-hint">' + escapeHtml(text) + '</div>';
+    }
+
+
+    /**
      * Fill and show the account popup (Vælg Konto / Debitor / Kreditor) for a field.
      * @param {HTMLInputElement} input                    The journal field the popup belongs to.
      * @param {Array<Object>}    results                  Accounts from accountSearch.php.
      * @param {string}           searchType               'finance', 'debitor' or 'kreditor'.
      * @param {string}           currentSearchValueParam  The search text the results are for.
-     * @param {{page: number, total: number, hasMore: boolean, limit: number}} pagination  Paging state.
+     * @param {{page: number, total: number, hasMore: boolean, limit: number, match: (string|undefined), refused: (string|undefined)}} pagination
+     *        Paging state; match 'prefix' or refused when a short term only matched the start of account number and name or was not searched (SD-890).
      */
     function renderDropdown(input, results, searchType, currentSearchValueParam, pagination) {
         const dropdown = input.autocompleteDropdown;
@@ -1271,7 +1295,7 @@
                 dropdown.innerHTML = '<div class="account-autocomplete-header">' +
                     '<span class="account-autocomplete-header-title">' + getAccountDropdownTitle(searchType, trans) + '</span>' +
                     '<button type="button" class="account-autocomplete-close-btn" data-action="close">' + trans.close + ' ✕</button>' +
-                    '</div>' + noResultHtml;
+                    '</div>' + renderSearchHint(pagination, trans) + noResultHtml;
                 positionDropdown(input, dropdown);
                 showDropdown(input, dropdown);
                 // Keep focus on the original input field
@@ -1290,6 +1314,7 @@
         html += '<span class="account-autocomplete-header-title">' + getAccountDropdownTitle(searchType, trans) + '</span>';
         html += '<button type="button" class="account-autocomplete-close-btn" data-action="close">' + trans.close + ' ✕</button>';
         html += '</div>';
+        html += renderSearchHint(pagination, trans);
 
         html += '<div class="account-autocomplete-results">';
         html += '<table class="account-autocomplete-table">';

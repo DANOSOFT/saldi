@@ -198,6 +198,17 @@
     font-style: italic;
 }
 
+/* SD-890 Under the header after a short debitor/kreditor search: two characters only matched the start, or the term
+   was not searched (one character, or no letter or digit) */
+.account-autocomplete-hint {
+    padding: 6px 12px;
+    background-color: #f0f4f8;
+    border-bottom: 1px solid #ddd;
+    color: #444;
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
 /* Pagination footer */
 .account-autocomplete-footer {
     display: flex;
