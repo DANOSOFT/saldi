@@ -6,6 +6,10 @@
  *                 the wage slip have a phone layout (body.st-m); the other pages are made for a computer.
  * 20261212 CL/ASR The note form's heading fields and editor stay inside the panel, and "Find sag" can be seen.
  *                 A green page button in the breadcrumb row ("Alle opgaver" on the planning page) keeps white text.
+ *                 The breadcrumb row, the left menu and a list's head stay in view under the top bar while the rows scroll.
+ *                 A list's head is its search box or toolbar, pager, column header and filter row.
+ *                 List rows are lower (26 px instead of 41 px), so more of them fit on the screen.
+ *                 The header row of Overtid og løn pr. sag gets the data cells' padding, so its titles no longer touch.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -54,7 +58,7 @@
 /* ---------- page ---------- */
 html{height:auto}
 /* a field that gets focus (the order screen scrolls to its last line) is not hidden behind the sticky bar */
-html:has(> body.st){scroll-padding-top:72px}
+html:has(> body.st){scroll-padding-top:calc(var(--st-sticky-h, 59px) + 12px)}
 
 /* pages without a doctype run in quirks mode, where tables do not inherit the font */
 .st table,.st th,.st td{font-family:var(--st-font)}
@@ -137,7 +141,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st input[type=checkbox],.st input[type=radio]{accent-color:var(--st-steel)}
 
 /* search rows above the lists */
-.st .contentsoeg,.st .contentsoegh{width:auto;padding:12px 16px 4px;box-sizing:border-box}
+.st .contentsoeg,.st .contentsoegh{width:auto;padding:10px 16px 2px;box-sizing:border-box}
 .st .contentsoeg table,.st .contentsoegh table{width:100% !important;border:0;border-collapse:separate;border-spacing:8px 0;margin:0 -8px;background:transparent}
 .st .contentsoeg table th,.st .contentsoegh table th{background:transparent !important;border:0 !important;border-radius:0 !important;text-align:left;font-weight:600;font-size:12.5px;color:var(--st-ink-2);padding:0 0 4px}
 .st .contentsoeg table td,.st .contentsoegh table td{background:transparent !important;border:0 !important;border-radius:0 !important;padding:0 0 8px}
@@ -160,7 +164,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .contentkundehead,.st .contentkundesearch,.st .contentkunde,.st .contentkundesager{width:auto}
 .st .contentkundehead{background:var(--st-panel-2);border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line)}
 .st .contentkundehead ul,.st .contentkunde ul,.st .contentkundesager ul{margin:0;padding:0}
-.st .contentkundehead ul li{padding:0 16px;display:flex;align-items:center;min-height:36px}
+.st .contentkundehead ul li{padding:0 16px;display:flex;align-items:center;min-height:30px}
 .st .contentkundehead a,.st .contentkundehead span{background-image:none !important;border:0 !important;padding:0 8px 0 0 !important;margin:0 !important;font-weight:600;font-size:12.5px;color:var(--st-ink-2);text-decoration:none !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
 .st .contentkundehead a:hover{color:var(--st-ink)}
 .st .contentkundehead a.asc,.st .contentkundehead a.desc{color:var(--st-ink)}
@@ -169,7 +173,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .contentkunde ul li,.st .contentkundesager ul li{padding:0 16px;background:#fff !important;border-bottom:1px solid var(--st-line-2);font-size:13.5px}
 .st .contentkunde ul li:last-child,.st .contentkundesager ul li:last-child{border-bottom:0}
 .st .contentkunde ul li:hover,.st .contentkundesager ul li:hover{background:var(--st-hover) !important;color:inherit}
-.st .contentkunde a,.st .contentkundesager a{float:none;display:flex;align-items:center;min-height:40px;padding:0;margin:0;color:var(--st-ink);background:transparent !important}
+.st .contentkunde a,.st .contentkundesager a{float:none;display:flex;align-items:center;min-height:25px;padding:0;margin:0;color:var(--st-ink);background:transparent !important}
 .st .contentkunde a:hover,.st .contentkundesager a:hover{color:var(--st-ink);background:transparent !important}
 .st .contentkunde ul li span,.st .contentkundesager ul li span{display:block;float:none;border:0 !important;padding:0 8px 0 0 !important;margin:0 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
 .st .contentkunde ul li span.felt01,.st .contentkundesager ul li span.felt01{font-weight:600;font-variant-numeric:tabular-nums}
@@ -199,10 +203,10 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st [data-st=tom]::before{display:none}
 
 /* ---------- pager row and list toolbar ---------- */
-.st #paging_container .info_text{float:left;padding:0 16px;line-height:46px}
-.st #paging_container .page_navigation{float:right;padding:8px 16px;background:transparent !important}
-.st #paging_container > .contentkundehead,.st #paging_container > .contentkundesearch,.st #paging_container > .contentkunde{clear:both}
-.st .maincontent > form > div[style*="height:25px"]{height:auto !important;padding:12px 16px 4px !important;background:transparent !important;display:flex;align-items:center;gap:10px}
+.st #paging_container .info_text{float:left;padding:0 16px;line-height:34px}
+.st #paging_container .page_navigation{float:right;padding:2px 16px;background:transparent !important}
+.st #paging_container > .contentkundehead,.st #paging_container > .contentkundesearch,.st #paging_container > .contentkunde,.st .st-listhead > .contentkundehead,.st .st-listhead > .contentkundesearch{clear:both}
+.st .maincontent > form > div[style*="height:25px"]{height:auto !important;padding:8px 16px 0 !important;background:transparent !important;display:flex;align-items:center;gap:10px}
 .st .maincontent > form > div[style*="height:25px"] > span{width:auto !important;float:none !important}
 .st .maincontent > form > div[style*="height:25px"] > div{float:none !important;margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--st-ink-3);font-size:13px}
 .st .maincontent > form > div[style*="height:25px"] > div p{float:none !important;margin:0}
@@ -210,11 +214,11 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 /* column filter row under the list header (Løn) */
 .st .contentkundesearch{background:#fff !important;border-bottom:1px solid var(--st-line) !important}
 .st .contentkundesearch ul{margin:0;padding:0}
-.st .contentkundesearch ul li{display:flex;align-items:center;padding:6px 16px}
+.st .contentkundesearch ul li{display:flex;align-items:center;padding:3px 16px}
 .st .contentkundesearch ul li div{border:0 !important;margin:0 !important;padding:0 8px 0 0 !important;display:flex;align-items:center;gap:6px}
 .st .contentkundesearch ul li div > div{float:none !important;margin:0 !important;padding:0 !important}
-.st .contentkundesearch input.textinputloen,.st .contentkundesearch select{width:100% !important;min-width:0;height:30px;box-sizing:border-box}
-.st .contentkundesearch input.button{width:auto !important;flex:none}
+.st .contentkundesearch input.textinputloen,.st .contentkundesearch select{width:100% !important;min-width:0;height:26px;min-height:26px;box-sizing:border-box}
+.st .contentkundesearch input.button{width:auto !important;flex:none;height:26px;min-height:26px}
 
 /* Løn rows: the state as a dot, the date in Godk./Afv. in the state's colour */
 .st #things > li[data-loen] span{color:var(--st-ink) !important}
@@ -224,7 +228,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st #things > li[data-loen=afvist]::before{background:var(--st-red);border-color:var(--st-red)}
 .st #things > li[data-loen=godkendt] span.felt05{color:var(--st-green) !important;font-weight:500}
 .st #things > li[data-loen=afvist] span.felt05{color:var(--st-red) !important;font-weight:500}
-.st .contentsoeg form > div[style*="height:25px"]{height:auto !important;padding:4px 0 8px !important;display:flex;align-items:center;gap:10px}
+.st .contentsoeg form > div[style*="height:25px"]{height:auto !important;padding:2px 0 6px !important;display:flex;align-items:center;gap:10px}
 .st .contentsoeg form > div[style*="height:25px"] > span{width:auto !important;float:none !important}
 .st .contentsoeg form > div[style*="height:25px"] > div{float:none !important;margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--st-ink-3);font-size:13px}
 .st .contentsoeg form > div[style*="height:25px"] p{float:none !important;margin:0}
@@ -242,10 +246,10 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st table.tableSager > tbody > tr > td > p > b:only-child{font-weight:600}
 .st table.tableSager h4{font-size:15px;font-weight:600;margin:0;color:var(--st-ink) !important}
 .st table.tableSager tr[style*="f2f2f2"]{background:var(--st-panel-2) !important}
-.st .tableSagerHead td{background:var(--st-panel-2);height:34px;border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line)}
+.st .tableSagerHead td{background:var(--st-panel-2);height:30px;border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line)}
 .st .tableSagerHead td p{font-size:12.5px !important;font-weight:600;color:var(--st-ink-2)}
 .st .tableSagerHead td:first-child,.st .tableSagerZebra td:first-child{padding-left:10px}
-.st .tableSagerZebra tr td,.st .tableSagerZebra tr:nth-child(even) td{background:transparent;height:38px;border-bottom:1px solid var(--st-line-2)}
+.st .tableSagerZebra tr td,.st .tableSagerZebra tr:nth-child(even) td{background:transparent;height:27px;border-bottom:1px solid var(--st-line-2)}
 .st .tableSagerZebra tr:hover td{background:var(--st-hover)}
 .st .tableSagerZebra td a{color:var(--st-ink);font-weight:500;text-decoration:none}
 .st .tableSagerZebra td a:hover{text-decoration:underline}
@@ -299,6 +303,8 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st table.dataTable{float:none;font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);border-collapse:separate;border-spacing:0;margin:0 0 16px}
 .st table.dataTable thead th{background:var(--st-panel-2);background-image:none;font-size:12.5px;font-weight:600;color:var(--st-ink-2);border-bottom:1px solid var(--st-line);text-align:left}
 .st table.dataTable thead th a{color:var(--st-ink-2);text-decoration:none}
+/* a table list whose header is its first row of th (Overtid og løn pr. sag): the header cells get the data cells' padding */
+.st .maincontent table.dataTable > tbody > tr:first-child > th{padding:5px 7px}
 .st #wrapper2 > table.dataTable > tbody > tr > td{padding:20px 16px 24px}
 .st .maincontentLargeHolder{padding:0 0 16px}
 .st .maincontentLarge{float:none;display:flow-root;background:var(--st-panel);border:1px solid var(--st-line);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding:16px}
@@ -333,6 +339,21 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st form[name=loen] input.button[name=gem]{background:var(--st-steel);border-color:var(--st-steel);color:#fff !important}
 .st form[name=loen] input.button[name=gem]:hover{background:var(--st-steel-3);border-color:var(--st-steel-3)}
 
+/* ---------- the head stays in view: only the rows scroll ----------
+ * The top bar is sticky everywhere. On a computer screen the breadcrumb row sticks under it, the left menu next to
+ * the list, and a list's own head under the breadcrumb row: stillads.js marks those pieces .st-sticky, gives each its
+ * top and sets --st-head-top (top bar + breadcrumb row) and --st-sticky-h (all of it). A table list keeps its header row. */
+@media (min-width:901px) and (min-height:600px){
+	.st #breadcrumbbar{position:sticky;top:var(--st-bar-h);z-index:60;background:var(--st-ground)}
+	.st #leftmenuholder{top:var(--st-head-top, calc(var(--st-bar-h) + 56px));z-index:20}
+	.st .st-sticky{position:sticky;z-index:40;background:var(--st-panel)}
+	.st .st-sticky-first{border-radius:calc(var(--st-r) - 1px) calc(var(--st-r) - 1px) 0 0}
+	.st .st-sticky-first.st-stuck{border-radius:0}
+	.st .st-listhead{display:flow-root;clear:both}
+	.st #ui-datepicker-div{z-index:100 !important}
+	.st .maincontent table.dataTable > tbody > tr:first-child > th{position:sticky;top:var(--st-head-top, calc(var(--st-bar-h) + 56px));z-index:30;background:var(--st-panel-2);box-shadow:inset 0 -1px 0 var(--st-line)}
+}
+
 /* ---------- phone: only a page with a device-width viewport gets .st-m (the Løn list and the wage slip) ---------- */
 @media (max-width:900px){
 	/* the bar: brand and user on the first line, the tabs scroll on the second */
@@ -365,7 +386,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 	.st-m .content{padding:12px}
 
 	/* the list: one card per slip; the column header, the filters and the sort row are left out */
-	.st-m #paging_container > .contentkundehead,.st-m #paging_container > .contentkundesearch,.st-m .maincontent > form > div[style*="height:25px"]{display:none}
+	.st-m #paging_container > .contentkundehead,.st-m #paging_container > .contentkundesearch,.st-m .st-listhead > .contentkundehead,.st-m .st-listhead > .contentkundesearch,.st-m .maincontent > form > div[style*="height:25px"]{display:none}
 	.st-m #paging_container .info_text{float:none;line-height:20px;padding:12px 14px 0}
 	.st-m #paging_container .page_navigation{float:none;flex-wrap:wrap;padding:6px 10px}
 	.st-m #things > li[data-loen]{padding:12px 14px 12px 26px}

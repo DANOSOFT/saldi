@@ -9,6 +9,9 @@
  *  - the Løn list keeps its column header and filters right above the rows, and a slip's state is a dot;
  *  - on the menu pages (Planlægning, Certificering, Medarbejdermappe) a whole row opens its choice;
  *  - on a phone (body.st-m) the wage slip's tables show one labelled card per line.
+ * 20261212 CL/ASR On a computer screen the head of a page stays in view while the rows scroll (owner's wish).
+ *                 The breadcrumb row and the left menu stick by the stylesheet.
+ *                 A list's own head sticks under them: the search box or toolbar, then the pager, column header and filter row in one block.
  */
 (function () {
 	'use strict';
@@ -349,6 +352,73 @@
 		src.parentNode.removeChild(src);
 	}
 
+	// The head of a list stays in view while its rows scroll. The pieces above the rows sit at two levels: the search
+	// box or toolbar in .maincontent, and the pager, column header and filter row in #paging_container. The latter go
+	// into one block (pajinate finds its parts with find(), so they may sit deeper), and each piece gets its sticky top,
+	// counted from the bottom of the breadcrumb row. A head that would take most of a short window does not stick.
+	// It sticks only from 901 x 600 px (the stylesheet's rule too); below that, and in the phone layout, the tops are cleared.
+	function freezeHead() {
+		var root = document.documentElement;
+		var bar = document.getElementById('st-appbar');
+		var crumb = document.getElementById('breadcrumbbar');
+		var menu = document.getElementById('leftmenuholder');
+		var pager = document.getElementById('paging_container');
+		var list = pager ? pager.querySelector(':scope > .contentkunde, :scope > .contentkundesager') : null;
+		var main = pager ? pager.parentNode : null;
+		var parts = [], head = null, el;
+		if (list && main && main.classList && main.classList.contains('maincontent')) {
+			for (el = main.firstElementChild; el && el !== pager; el = el.nextElementSibling) {
+				if (!/^(INPUT|SCRIPT|STYLE|LINK)$/.test(el.tagName)) parts.push(el);
+			}
+			if (list.previousElementSibling) {
+				head = document.createElement('div');
+				head.className = 'st-listhead';
+				pager.insertBefore(head, pager.firstChild);
+				while (head.nextSibling && head.nextSibling !== list) head.appendChild(head.nextSibling);
+				parts.push(head);
+			}
+		}
+		var wide = window.matchMedia ? window.matchMedia('(min-width:901px) and (min-height:600px)') : null;
+		function place() {
+			var on = !wide || wide.matches;
+			var top = (bar ? bar.offsetHeight : 0) + (on && crumb ? crumb.offsetHeight : 0);
+			var sum = 0, k;
+			root.style.setProperty('--st-head-top', top + 'px');
+			for (k = 0; k < parts.length; k++) sum += parts[k].offsetHeight;
+			var stick = on && parts.length && top + sum < window.innerHeight * 0.55;
+			for (k = 0; k < parts.length; k++) {
+				parts[k].classList.toggle('st-sticky', !!stick);
+				parts[k].classList.toggle('st-sticky-first', !!stick && k === 0);
+				parts[k].style.top = stick ? top + 'px' : '';
+				if (stick) top += parts[k].offsetHeight;
+			}
+			root.style.setProperty('--st-sticky-h', top + 'px');
+			// a menu taller than the room under the head sticks with its bottom at the window's bottom instead
+			if (menu) {
+				var headTop = (bar ? bar.offsetHeight : 0) + (on && crumb ? crumb.offsetHeight : 0);
+				var room = window.innerHeight - headTop - 12;
+				menu.style.top = on && menu.offsetHeight > room ? (window.innerHeight - menu.offsetHeight - 12) + 'px' : '';
+			}
+		}
+		// While the head is stuck its top corners are square, so no row shows through them.
+		var first = parts.length ? parts[0] : null, stuck = false;
+		function corners() {
+			if (!first) return;
+			var now = first.classList.contains('st-sticky') && first.getBoundingClientRect().top <= parseFloat(first.style.top) + 0.5;
+			if (now !== stuck) { stuck = now; first.classList.toggle('st-stuck', now); }
+		}
+		place();
+		corners();
+		window.addEventListener('scroll', corners, { passive: true });
+		window.addEventListener('resize', place);
+		if (window.ResizeObserver) {
+			var watch = new ResizeObserver(function () { place(); });
+			for (var w = 0; w < parts.length; w++) watch.observe(parts[w]);
+			if (crumb) watch.observe(crumb);
+			if (menu) watch.observe(menu);
+		}
+	}
+
 	function usermenu() {
 		var d = document.querySelector('.st-user');
 		if (!d) return;
@@ -368,6 +438,7 @@
 		menuRows();
 		cardTables();
 		usermenu();
+		freezeHead();
 	}
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
 })();
