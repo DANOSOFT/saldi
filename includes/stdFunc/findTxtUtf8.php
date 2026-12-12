@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/stdFunc/findTxtUtf8.php --- ver 5.0.0 --- 2026-10-22 ---
+// --- includes/stdFunc/findTxtUtf8.php --- ver 5.1.1 --- 2026-12-02 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,7 @@
 // 20261002 CL/NTR Created from autoudlign.php's local helper so any page can get UTF-8 text from findtekst().
 //                 Accepts a string, a list or a keyed array of text ids.
 // 20261022 CL/NTR Text ids may now also be descriptive string keys (tekst_key); they flow through unchanged.
+// 20261202 CL/ASR Review: text_utf8() makes a whole value UTF-8 for json_encode() (the pool page's texts and values on a LATIN9 installation).
 
 if (!function_exists('findtekst_utf8')) {
 	/**
@@ -59,5 +60,29 @@ if (!function_exists('findtekst_utf8')) {
 			$text = mb_convert_encoding($text, 'UTF-8', 'ISO-8859-1');
 		}
 		return $text;
+	}
+}
+
+if (!function_exists('text_utf8')) {
+	/**
+	 * A value for json_encode(): every string in it as UTF-8, arrays converted key by key.
+	 *
+	 * findtekst() and the database give a LATIN9 installation's text in ISO-8859-1, where json_encode() returns false for the
+	 * first "æ" and a script that prints the result breaks. Text that already is UTF-8 (findtekst_utf8(), the browser's own
+	 * values, ASCII) is left as it is, so a value that mixes both kinds comes out right on every installation; only a string
+	 * that is not valid UTF-8 is read as ISO-8859-1. Numbers, booleans and null pass through.
+	 *
+	 * @param mixed $value A string, an array of them (any depth) or a scalar.
+	 * @return mixed The same value, its strings UTF-8.
+	 */
+	function text_utf8($value) {
+		if (is_array($value)) {
+			foreach ($value as $key => $item) $value[$key] = text_utf8($item);
+			return $value;
+		}
+		if (is_string($value) && !mb_check_encoding($value, 'UTF-8')) {
+			return mb_convert_encoding($value, 'UTF-8', 'ISO-8859-1');
+		}
+		return $value;
 	}
 }
