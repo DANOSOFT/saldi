@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/restore.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- admin/restore.php --- ver 5.1.1 --- 2026-12-09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -80,6 +80,22 @@
 // 20261124 CL/ASR The activity log rows that keep their id go back first; a row whose id the backup has gets a new id after them.
 //                 Drawn first, a new id could be one a row still to come had, and its insert stopped the page before the restore was done.
 // 20261125 CL/ASR The activity log's id sequence is set on every $db_type but mysql/mysqli: includes/online.php sets 'postgres' where connect.php names none, and the rows that get a new id collided there.
+// 20261130 CL/MMR A PostgreSQL backup is checked before the ledger is replaced (includes/restoreDumpCheck.php): a psql backslash command outside COPY data, a COPY other than FROM stdin, PROGRAM or CREATE/DROP DATABASE refuses it, and strpos() hits at the start of a line count.
+//                 psql runs the work file inside its own \restrict wrapper with a random key, and psql is found and checked for \restrict support before the ledger is dropped; otherwise nothing is changed.
+// 20261130 CL/MMR The work file is written with restore_write_all(), flushed and closed with checks; an incomplete work file returns before anything is changed.
+// 20261130 CL/MMR The closing brace of restore() aligned with its declaration (formatting only).
+// 20261130 CL/MMR A PostgreSQL backup line is written to the work file by the check, in pieces with the same encoding conversion, so a very long line is not copied whole again.
+// 20261130 CL/MMR The check gets the backup's encoding and, when the backup is converted, the ledger's encoding for its SET client_encoding statement; the conversion itself is restore_dump_encode().
+// 20261201 CL/MMR restore(): "} elseif" on one line and no whitespace-only lines in the function (formatting only).
+// 20261201 CL/MMR psql gets the page's own connection string ("host=$sqhost dbname=... user=...", as db_connect()), so a port in $sqhost works, and is tried with SELECT 1 on the ledger before it is dropped; otherwise nothing is changed.
+// 20261201 CL/MMR The import runs psql with -X like the connection check, so a psql start-up file (e.g. \set AUTOCOMMIT off) cannot change how the backup is loaded.
+// 20261201 CL/MMR restore(): the ledger's database name is escaped in the two SQL values (online, regnskab.version) and must be a plain name ([A-Za-z0-9_]) for DROP DATABASE and db_create(); otherwise the restore stops before anything is changed.
+// 20261201 CL/MMR The ledger database name check added by this ticket anchors the whole string (\A...\z), so a trailing line break is not accepted.
+// 20261207 CL/MMR psql still goes on after an error in the backup (no ON_ERROR_STOP), but its error output goes to a file of its own, made before the ledger is dropped. After psql has ended that output is read in one go (at most the first 1 MB), written to the server log with its line breaks as LF, read in the ledger's encoding (which the work file's SET client_encoding sets) and converted once to the page's character set. When psql reported errors, or the output cannot be read, or it is longer than what is read, the page shows the error page (at most 20 listed lines) with a link to the login instead of the success message. A clean import shows the success message as before.
+//                 psql loads the work file with -f, in the work file's folder with only its plain name, so its messages start with "psql:<name>:<line>: " and a further line of a warning is not taken for an error; a name with other characters than letters, digits, _ . - stops the restore before anything is changed. restore() gets the popup state from restore_handle_confirm(): in a popup window the error page's link is Luk.
+// 20261208 CL/MMR psql is started without a shell (restore_psql_import(): proc_open() with a command list and the work file's folder as its folder), so no character of a path is dropped or changes the command; a PHP with proc_open() or proc_close() disabled is refused before the ledger is dropped. In a popup window (the request's popup=1, as for restore_done_redirect()) the error page's «Luk» sends the window that opened it to the login and closes, as restore_done_redirect() does. The error page's «... og N flere fejl» line says the errors are written to the server log up to 1 MB. psql reports each server message with its SQLSTATE (VERBOSITY=verbose) and writes its own texts in English (LC_MESSAGES=C); the work file starts, after its \restrict line, with calibration messages of its own (restore_psql_calibration_sql(), a random key), from which the server's severity words for the session are learnt, and an error is found by that word, so a server that writes in another language (FEJL:, ERREUR:) is read the same way. Since the calibration messages are in every output, psql's error output goes to the server log only when it has errors or is longer than what is read. The work file's writer is restore_dump_piece_writer() and the MySQL branch's three refused words are one condition, so restore() reads no variable it does not define (base test RestoreDoneRedirectTest).
+// 20261209 CL/MMR The psql version and connection probes run without a shell too (restore_psql_run(), proc_open()) after the same proc_open()/proc_close() check, which now comes before the first probe, so shell_exec() is not needed; the calibration also covers DEBUG and LOG messages.
+// 20261209 CL/MMR psql starts the import in the ledger's client encoding (restore_psql_import() with PGCLIENTENCODING), so the calibration messages come in the encoding they are read in even when the environment sets another; a backup that changes client_encoding later is read with the same severity words (restore_psql_error_message()), so its debug or notice messages are not counted as errors.
 @session_start();
 $s_id=session_id();
 ini_set('display_errors',0);
@@ -101,6 +117,7 @@ $adminRegnskabId = 0;
 $restoreAdmin = NULL;
 $restoreKeepDirs = array(); // pending work folders that stay after the request (restore_remove_dir_unless_kept())
 include_once("../includes/restorePending.php"); // RESTORE_PENDING_TTL (30 minutes) and the clean-up of the work folders, shared with backup.php and logud.php
+include_once(__DIR__ . "/../includes/restoreDumpCheck.php"); // the check of a PostgreSQL backup before restore() replaces the ledger
 
 include("../includes/online.php");
 
@@ -744,7 +761,7 @@ function restore_handle_confirm() {
 	$keptLog = restore_log_snapshot(); // the activity log of the ledger that is about to be replaced
 	ignore_user_abort(true); // a restore that has started runs to its end, also when the browser leaves the page
 	try {
-		$done = restore($file, $p['encode'], $p['dbtype'], (string) ifset($p, 'backupdate', ''));
+		$done = restore($file, $p['encode'], $p['dbtype'], (string) ifset($p, 'backupdate', ''), !empty($_GET['popup'])); // a popup window is the request's popup=1, as for restore_done_redirect()
 	} catch (RuntimeException $e) {
 		// The ledger is already dropped and the connection may point anywhere: show the failure, not the forms again.
 		printRestoreFailure($e);
@@ -1074,7 +1091,7 @@ function restore_done_redirect($regnskab, $backupdate, $popup) {
 	return "<meta http-equiv=\"refresh\" content=\"0;URL=" . htmlspecialchars($url, ENT_QUOTES) . "\">";
 }
 
-function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate=''){
+function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate='',$popupWindow=false){
 
 	global $connection;
 	global $s_id;
@@ -1107,31 +1124,44 @@ function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate=''){
 		error_log("restore.php: the restore work file could not be created for $db");
 		return NULL;
 	}
-	
-	
+
+
+	$pgDump = !($db_type=='mysql' or $db_type=='mysqli');
+	$dumpCheck = restore_dump_check_start($backup_encode != "LATIN9", $backup_encode != $db_encode ? $db_encode : null); // pieces of a UTF-8 dump are cut between characters; a converted dump's SET client_encoding names the ledger's encoding
+	$restrictKey = bin2hex(random_bytes(32));
+	$writeOk = true; // the work file must be complete before the ledger is dropped
+	if ($pgDump && !restore_write_all($fp2, "\\restrict $restrictKey\n")) $writeOk = false; // psql refuses every backslash command until \unrestrict with this key, which only this request knows
+	// our own calibration messages first: from them restore_psql_errors_read() learns the server's severity words for this session
+	$calibrationKey = bin2hex(random_bytes(16));
+	if ($pgDump && !restore_write_all($fp2, restore_psql_calibration_sql($calibrationKey))) $writeOk = false;
+	$dump = NULL;
+	// The work file's writer for the check: each piece of a line converted (pieces of a UTF-8 dump never split a character)
+	// and written whole; a pair of encodings that cannot be converted sets $encodeFailed, which refuses the backup as before
+	$encodeFailed = false;
+	$writePiece = restore_dump_piece_writer($fp2, $backup_encode, $db_encode, $encodeFailed);
 	if ($fp) {
 		while (!feof($fp)) {
 			if ($linje=fgets($fp)) {
-					if ($db_type=='mysql' or $db_type=='mysqli') {
-					if (strpos($linje, "MySQL dump")) $dump = "OK";
-				} elseif (strpos($linje, "PostgreSQL database dump")) $dump = "OK";
-				if (strpos(strtolower($linje), "drop database")) {
-					$restore = "NUL";
-				}
-				if (strpos(strtolower($linje), "drop database")) {
-					$restore = "NUL";
-				}
-				if (strpos(strtolower($linje), "create database")) {
-					$restore = "NUL";
-				}
-				if (strpos(strtolower($linje), "\\connect")) {
-					$restore = "NUL";
+				if (!$pgDump) {
+					if (strpos($linje, "MySQL dump") !== false) $dump = "OK";
+					$lower = strtolower($linje);
+					if (strpos($lower, "drop database") !== false || strpos($lower, "create database") !== false || strpos($lower, "\\connect") !== false) $restore = "NUL";
+				} else {
+					if (strpos($linje, "PostgreSQL database dump") !== false) $dump = "OK";
+					// Before anything is changed: no psql backslash command, no COPY but FROM stdin; the check writes the line to the work file in pieces
+					$checked = restore_dump_check_line($dumpCheck, $linje, $writePiece);
+					if (!$checked) {
+						if ($dumpCheck['error'] !== '') $restore = "NUL";
+						else $writeOk = false;
+						break;
+					}
+					continue;
 				}
 				if ($backup_encode!=$db_encode) {
 					if ($db_encode=="UTF8" && $backup_encode=="LATIN9") {
 						$linje=str_replace("SET client_encoding = 'LATIN9';","SET client_encoding = 'UTF8';",$linje);
 						$ny_linje=utf8_encode($linje);
-					}	elseif ($db_encode=="LATIN9" && $backup_encode=="UTF8") {
+					} elseif ($db_encode=="LATIN9" && $backup_encode=="UTF8") {
 						$linje=str_replace("SET client_encoding = 'UTF8';","SET client_encoding = 'LATIN9';",$linje);
 						$ny_linje=utf8_decode($linje);
 					} else {
@@ -1139,13 +1169,95 @@ function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate=''){
 					}
 				} else $ny_linje=$linje;
 			} else $ny_linje='';
-			fwrite($fp2,"$ny_linje"); 
-		}	
+			if (!restore_write_all($fp2, "$ny_linje")) {
+				$writeOk = false;
+				break;
+			}
+		}
+		if ($encodeFailed) $restore = "NUL"; // a pair of encodings that cannot be converted, as before
+		if ($pgDump && !$restore && $writeOk && !restore_dump_check_end($dumpCheck)) $restore = "NUL"; // after a failed write the end of the dump was never read
 		if (!$restore && $dump) $restore="OK";
+		if ($pgDump && $dumpCheck['error'] !== '') error_log("restore.php: the backup for $db was refused before anything was changed, " . $dumpCheck['error']);
 	} else echo "$filnavn ikke fundet";
+	if ($pgDump && !restore_write_all($fp2, "\\unrestrict $restrictKey\n")) $writeOk = false;
 	fclose($fp);
-	fclose($fp2);
+	if (!fflush($fp2)) $writeOk = false;
+	if (!fclose($fp2)) $writeOk = false;
+	if (!$writeOk) {
+		error_log("restore.php: restore of $db refused before anything was changed, the work file could not be written completely");
+		unlink($filnavn);
+		unlink($filnavn2);
+		return NULL;
+	}
+	$mysql = $psql = NULL;
+	if ($restore=='OK' && $pgDump) {
+		// psql runs without a shell, for the probes as for the import (proc_open() and proc_close(), restore_psql_run() and
+		// restore_psql_import()): a PHP that has either disabled stops here, before the first probe and before the drop
+		if (!restore_psql_import_available()) {
+			error_log("restore.php: restore of $db refused before anything was changed, proc_open() or proc_close() is disabled in PHP");
+			unlink($filnavn);
+			unlink($filnavn2);
+			return NULL;
+		}
+		// psql is found and checked before the ledger is dropped: an older psql reads \restrict as an unknown command and goes on unrestricted
+		if (file_exists("/usr/bin/psql")) $psql = "/usr/bin/psql";
+		elseif (file_exists("/bin/psql")) $psql = "/bin/psql";
+		$psqlVersion = $psql ? restore_psql_run($psql, array('--version')) : '';
+		if (!restore_psql_restrict_ok($psqlVersion)) {
+			error_log("restore.php: restore of $db refused before anything was changed, psql " . ($psql ? "does not support \\restrict (" . trim($psqlVersion) . ")" : "not found"));
+			unlink($filnavn);
+			unlink($filnavn2);
+			return NULL;
+		}
+		// psql connects the way the page does (db_connect(): "host=$sqhost dbname=... user=...", so a port or other setting in $sqhost
+		// counts too; the password comes from the environment) and is tried on the ledger before it is dropped: a database server
+		// psql cannot reach stops the restore with nothing changed
+		$psqlConn = "host=$sqhost dbname=$db user=$squser";
+		putenv("PGPASSWORD=$sqpass");
+		$psqlProbe = trim(restore_psql_run($psql, array('-X', '-q', '-A', '-t', '-d', $psqlConn, '-c', 'SELECT 1')));
+		putenv("PGPASSWORD");
+		if ($psqlProbe !== '1') {
+			error_log("restore.php: restore of $db refused before anything was changed, psql could not connect to the database server with the page's host setting");
+			unlink($filnavn);
+			unlink($filnavn2);
+			return NULL;
+		}
+		// psql goes on after an error in the backup, so its error output is what shows an import with errors: it goes to a file of
+		// its own beside the work file, made here like the work file, before the ledger is dropped. The texts for those errors are
+		// fetched now too, while the page's connection works.
+		$psqlErrFile = dirname($filnavn2) . "/restore_" . bin2hex(random_bytes(16)) . ".err";
+		$psqlErrFp = (!is_link($psqlErrFile) && !file_exists($psqlErrFile)) ? fopen($psqlErrFile, 'x') : false;
+		if ($psqlErrFp) {
+			register_shutdown_function(function () use ($psqlErrFile) {
+				if (is_file($psqlErrFile)) unlink($psqlErrFile);
+			});
+		}
+		if (!$psqlErrFp || !fclose($psqlErrFp)) {
+			error_log("restore.php: restore of $db refused before anything was changed, the file for psql's error output could not be created");
+			unlink($filnavn);
+			unlink($filnavn2);
+			return NULL;
+		}
+		$psqlErrTexts = restore_psql_errors_texts($sprog_id);
+		// psql gets the work file's plain name (see the import below): it must be only letters, digits, _ . - (anything else is refused here)
+		// and the import is started with proc_open() and waited for with proc_close() (restore_psql_import()): a PHP that has
+		// either disabled stops here, before the drop
+		if (!preg_match('/\A[A-Za-z0-9_.-]+\z/', basename($filnavn2)) || !restore_psql_import_available()) {
+			error_log("restore.php: restore of $db refused before anything was changed, " . (restore_psql_import_available() ? "the work file's name cannot be given to psql" : "proc_open() or proc_close() is disabled in PHP"));
+			unlink($filnavn);
+			unlink($filnavn2);
+			return NULL;
+		}
+	}
 	if ($restore=='OK') {
+		// The ledger's database name goes into SQL below as a value (escaped) and as a name (DROP DATABASE, db_create()), which
+		// cannot be escaped as a value: only a plain name is used, otherwise the restore stops here with nothing changed.
+		if (!preg_match('/\A[A-Za-z0-9_]+\z/', (string) $db)) {
+			error_log("restore.php: restore refused before anything was changed, the ledger's database name is not a plain name");
+			unlink($filnavn);
+			unlink($filnavn2);
+			return NULL;
+		}
 		if ($db_type=='mysql') {
 			mysql_select_db("$sqdb");
 		} else if ($db_type=='mysqli') { #RG_mysqli
@@ -1159,17 +1271,18 @@ function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate=''){
 		// else {
 		// 	db_close($connection);
 		// }
-		db_modify("delete from online where db='$db'",__FILE__ . " linje " . __LINE__);
-		db_modify("update regnskab set version = '' where db='$db'",__FILE__ . " linje " . __LINE__);
+		$dbSql = db_escape_string($db);
+		db_modify("delete from online where db='$dbSql'",__FILE__ . " linje " . __LINE__);
+		db_modify("update regnskab set version = '' where db='$dbSql'",__FILE__ . " linje " . __LINE__);
 		if ($db_type=='postgresql') {
 			$escapedDb = pg_escape_string($connection, $db);
 			db_select("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$escapedDb' AND pid <> pg_backend_pid()", __FILE__ . " linje " . __LINE__);
 		}
-		db_modify("DROP DATABASE $db",__FILE__ . " linje " . __LINE__);
+		db_modify("DROP DATABASE $db",__FILE__ . " linje " . __LINE__); // $db is a plain name (checked above), as db_create() expects
 		db_create($db);
 		print "<!-- Saldi-kommentar for at skjule uddata til siden \n"; # Indsat da svar fra pg_dump kan resultere i besked genereres
-		$mysql = $psql = NULL;
 		$restoreExitCode = null;
+		$psqlErrors = NULL; // what psql reported while it loaded the backup (restore_psql_errors_read())
 		if (substr($db_type,0,5)=='mysql') {
 			if (file_exists("/usr/bin/mysql")) $mysql = "/usr/bin/mysql";
 			elseif (file_exists("/bin/mysql")) $mysql = "/usr/mysql";
@@ -1180,13 +1293,21 @@ function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate=''){
 				putenv("MYSQL_PWD");
 			}
 		} else {
-			if (file_exists("/usr/bin/psql")) $psql = "/usr/bin/psql";
-			elseif (file_exists("/bin/psql")) $psql = "/usr/psql";
-			else echo "psql not found<br>";
 			if ($psql) {
 				putenv("PGPASSWORD=$sqpass");
-				system(escapeshellarg($psql) . " -h " . escapeshellarg($sqhost) . " -U " . escapeshellarg($squser) . " " . escapeshellarg($db) . " < " . escapeshellarg($filnavn2), $restoreExitCode);
+				// psql runs without a shell (restore_psql_import(): proc_open() with a command list, in the work file's folder, -X, -f with
+				// the plain name, so its messages start "psql:<name>:<line>: ", and VERBOSITY=verbose, so each server message carries its
+				// SQLSTATE); its error output goes to $psqlErrFile
+				$restoreExitCode = restore_psql_import($psql, $psqlConn, $filnavn2, $psqlErrFile, $db_encode == 'UTF8' ? 'UTF8' : 'LATIN9');
 				putenv("PGPASSWORD");
+				// read in one go now that psql has ended; the server writes its messages in the import's client encoding, which
+				// restore_psql_import() starts in the ledger's and the work file's SET client_encoding keeps
+				$psqlErrors = restore_psql_errors_read($psqlErrFile, basename($filnavn2), $calibrationKey, $db_encode == 'UTF8' ? 'UTF8' : 'LATIN9', $charset);
+				if (!$psqlErrors['readable']) {
+					error_log("restore.php: psql's error output for $db could not be read");
+				} elseif ($psqlErrors['count'] > 0 || $psqlErrors['truncated']) { // the calibration messages are in every output: a clean import writes no log entry
+					error_log("restore.php: psql's error output while loading the backup into $db, " . $psqlErrors['count'] . " error(s)" . ($psqlErrors['truncated'] ? ", first " . $psqlErrors['read'] . " of " . $psqlErrors['size'] . " bytes" : "") . ":\n" . rtrim($psqlErrors['log'], "\n"));
+				}
 			}
 		}
 		if ($restoreExitCode !== 0) {
@@ -1216,6 +1337,18 @@ function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate=''){
 		$restoredDbSql = db_escape_string($db);
 		db_modify("UPDATE regnskab SET version = '$restoredVersionSql' WHERE db = '$restoredDbSql'", __FILE__ . ' linje ' . __LINE__);
 		db_close($connection);
+		if ($psqlErrors && restore_psql_errors_need_page($psqlErrors)) {
+			// psql reported errors, or its output could not be read (or not completely): the error page instead of the success
+			// redirect; it stays until its link is followed (the login, without the login page's «gendannet» line; in a popup
+			// window «Luk», which sends the window that opened it there and closes, as restore_done_redirect() does)
+			unlink($filnavn);
+			unlink($filnavn2);
+			print "--> \n";
+			$loginUrl = "../index/index.php?regnskab=" . rawurlencode((string) $regnskab);
+			print "<tr><td align='center'>" . restore_psql_errors_html($psqlErrors, $psqlErrTexts, $charset, $loginUrl, $popupWindow) . "</td></tr>";
+			print "</tbody></table>";
+			return true;
+		}
 		unlink($filnavn);
 		unlink($filnavn2);
 		print "--> \n"; # Indsat da svar fra pg_dump kan resultere i besked genereres
@@ -1231,7 +1364,7 @@ function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate=''){
 	
 	print "</tbody></table>";
 	return false;
-	}
+}
 	
 
 print "</div></div></div>";
