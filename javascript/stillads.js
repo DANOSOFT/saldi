@@ -15,6 +15,9 @@
  *                 The search box is one row (owner's wish): the search button and the advanced search link stand right after the fields.
  *                 "Slet sortering" and "Vælg antal viste linjer" move to the pager row, next to "Viser 1-50 af 500".
  *                 On a list without a pager they stand at the right end of the search row instead.
+ * 20261213 CL/ASR Where a list's longest texts no longer fit in Inter, the column takes width from one with room to spare.
+ *                 On Løn, Type and Medarb. take it from the five dates, so "Akkord med dyrtid" and four initials fit.
+ *                 On Sager and Kopi til sag, Kunde and Status take it from Ansvarlig, so the long customer names and "Ordrebekræftelse" fit.
  */
 (function () {
 	'use strict';
@@ -167,6 +170,38 @@
 		if (document.readyState === 'complete') soon();
 		document.addEventListener('DOMContentLoaded', soon);
 		window.addEventListener('load', soon);
+	}
+
+	// Column shares measured in Inter at 1440 px (13/12): a column whose longest texts no longer fit takes width from
+	// one with room to spare. The widths change before lists() turns them into shares, and only while the header still
+	// has the widths they were measured on: [old, new] in the page's pixels.
+	var SHARES = [
+		// Løn: Type ("Akkord med dyrtid") and Medarb. (four initials) from the five dates
+		{ list: 'funktion=loenliste', widths: { felt02: [69, 67], felt03: [69, 67], felt04: [69, 67], felt05: [69, 67], felt06: [69, 67], felt08: [80, 85], felt10: [70, 75] } },
+		// Sager and Kopi til sag: Kunde (long customer names) and Status ("Ordrebekræftelse") from Ansvarlig
+		{ list: 'nysort=udf_addr1', widths: { felt01: [65, 65], felt02: [205, 225], felt03: [315, 315], felt04: [145, 100], felt05: [75, 100] } }
+	];
+
+	function columnShares() {
+		var head = document.querySelector('.contentkundehead ul > li');
+		if (!head) return;
+		for (var n = 0; n < SHARES.length; n++) {
+			if (!head.querySelector(':scope > a[href*="' + SHARES[n].list + '"]')) continue;
+			var widths = SHARES[n].widths, key, ok = true;
+			for (key in widths) {
+				var cell = head.querySelector(':scope > .' + key);
+				if (!cell || px(cell) !== widths[key][0]) { ok = false; break; }
+			}
+			if (!ok) continue;
+			// The header, the filter row and every data row: Sager's rows are not aligned to the header by alignToHead
+			// (their status stands in a div of its own), so their own widths must change with it.
+			var cells = document.querySelectorAll('.contentkundehead ul > li [class*="felt"], .contentkundesearch ul > li [class*="felt"], .contentkunde ul > li [class*="felt"], .contentkundesager ul > li [class*="felt"]');
+			for (var i = 0; i < cells.length; i++) {
+				var m = /\bfelt\d+\b/.exec(cells[i].className);
+				if (m && widths[m[0]] && px(cells[i]) === widths[m[0]][0]) cells[i].style.width = widths[m[0]][1] + 'px';
+			}
+			return;
+		}
 	}
 
 	// Løn list: the slip's state was the colour of the whole line (red = rejected, green = approved). Now a dot
@@ -484,6 +519,7 @@
 	function run() {
 		pageactions();
 		joinListHead();
+		columnShares();
 		lists();
 		alignToHead();
 		loenRows();

@@ -17,9 +17,17 @@
  *                 Firefox no longer makes a list's search box wider than the panel when the window is made wider.
  *                 The search box over a list is one compact row: small labels over fields sized to their content, the search button and the advanced search link right after them.
  *                 "Slet sortering" and "Vælg antal viste linjer" stand in the pager row as quiet controls, or at the right end of the search row on a list without a pager.
+ * 20261213 CL/ASR Text with data (lists, fields, figures, labels, buttons) is set in Inter, as in Saldi.
+ *                 Outfit is kept for what orients: the top bar, the left menu, the breadcrumb, headings and the choices on a menu page.
+ *                 Form labels on the customer and employee cards are 13 px in a wider column, so "Kundeansvarlig" and "Medarbejdernr." no longer run into their fields.
+ *                 A field with a checkbox after it (E-mail/brug) keeps the checkbox on its line.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/Inter-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/Inter-Medium.woff2") format("woff2");font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/Inter-SemiBold.woff2") format("woff2");font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/Inter-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
 
 :root{
 	--st-red:#c52120; --st-red-dark:#9f1918; --st-red-soft:#fbeaea;
@@ -30,7 +38,9 @@
 	--st-line:#dde1e5; --st-line-2:#eaedf0; --st-hover:#e6eef7;
 	--st-edge:#cdd2d8; --st-edge-head:#d9dee4; --st-field:#c4cad2; --st-zebra:#f1f3f6;
 	--st-green:#1f8a4c; --st-amber:#e0a100; --st-blue:#2f6db5; --st-purple:#7a4fc0; --st-brown:#8a5a2b;
-	--st-font:"Outfit",system-ui,-apple-system,"Segoe UI",sans-serif;
+	/* Inter for the data, as in Saldi; Outfit for what orients (bar, menu, breadcrumb, headings); Oswald for the big signs */
+	--st-font:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+	--st-font-head:"Outfit",system-ui,-apple-system,"Segoe UI",sans-serif;
 	--st-font-sign:"Oswald","Arial Narrow",sans-serif;
 	--st-r:6px; --st-r-sm:4px;
 	--st-shadow:0 1px 2px rgba(21,25,30,.08),0 4px 12px rgba(21,25,30,.06);
@@ -39,7 +49,7 @@
 }
 
 /* ---------- top bar ---------- */
-.st-appbar{position:sticky;top:0;z-index:900;background:var(--st-steel);color:#fff;border-bottom:3px solid var(--st-yellow);font:14px/1.4 var(--st-font);-webkit-font-smoothing:antialiased}
+.st-appbar{position:sticky;top:0;z-index:900;background:var(--st-steel);color:#fff;border-bottom:3px solid var(--st-yellow);font:14px/1.4 var(--st-font-head);-webkit-font-smoothing:antialiased}
 .st-appbar-in{display:flex;align-items:center;gap:20px;height:56px;padding:0 20px;max-width:1480px;margin:0 auto;box-sizing:border-box}
 .st-brand{display:flex;align-items:center;flex:none;outline:none;border-radius:4px}
 .st-brand img{height:24px;width:auto;display:block}
@@ -72,6 +82,9 @@ html:has(> body.st){scroll-padding-top:calc(var(--st-sticky-h, 59px) + 12px)}
 .st table,.st th,.st td{font-family:var(--st-font)}
 body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color:var(--st-ink);height:auto;-webkit-font-smoothing:antialiased}
 .st p{font-size:inherit;line-height:inherit}
+/* headings orient, so they keep the stillads font; the buttons in them are data controls */
+.st h1,.st h2,.st h3,.st h4,.st h5,.st tr.st-sec-title td > p > b{font-family:var(--st-font-head)}
+.st :is(h1,h2,h3,h4,h5) :is(.button,a.button,input,select){font-family:var(--st-font)}
 .st #wrapper{width:auto;max-width:1480px;margin:0 auto;padding:0 20px 40px;background:transparent;height:auto;box-sizing:border-box;display:flow-root}
 .st #menubarholder,.st #headerHolder,.st #header{display:none}
 .st a{color:inherit}
@@ -91,7 +104,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 
 /* breadcrumb row */
 .st #breadcrumbbar{margin:0;padding:12px 0 10px}
-.st #breadcrumb{font:13px/34px var(--st-font);height:auto;min-height:34px;color:var(--st-ink-3);overflow:visible;display:flow-root}
+.st #breadcrumb{font:13px/34px var(--st-font-head);height:auto;min-height:34px;color:var(--st-ink-3);overflow:visible;display:flow-root}
 .st #breadcrumb li{padding-left:0;line-height:34px}
 .st #breadcrumb li + li{padding-left:8px}
 .st #breadcrumb a{background-image:none;padding-right:0;color:var(--st-ink-2);text-decoration:none}
@@ -112,7 +125,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 
 /* left menu */
 .st #leftmenuholder{width:212px;margin-right:16px;float:left;position:sticky;top:calc(var(--st-bar-h) + 12px)}
-.st .leftmenu{width:auto;float:none;font-size:13.5px;line-height:1.3;padding:6px;margin:0 0 12px;border:1px solid var(--st-edge);border-radius:var(--st-r);background:var(--st-panel);box-shadow:var(--st-shadow);box-sizing:border-box}
+.st .leftmenu{width:auto;float:none;font-family:var(--st-font-head);font-size:13.5px;line-height:1.3;padding:6px;margin:0 0 12px;border:1px solid var(--st-edge);border-radius:var(--st-r);background:var(--st-panel);box-shadow:var(--st-shadow);box-sizing:border-box}
 .st .leftmenuhead{text-align:left;font-weight:600;font-size:12.5px;color:var(--st-ink-3);background:transparent;padding:6px 10px;margin:0}
 .st .leftmenuhead a{color:var(--st-ink-3);text-decoration:none}
 .st .leftmenu ul{margin:0;padding:0}
@@ -143,6 +156,12 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 
 /* inputs */
 .st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]),.st:not(:where(.st-ext)) select,.st:not(:where(.st-ext)) textarea{font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);border:1px solid var(--st-field);border-radius:var(--st-r-sm);background-color:#fff}
+/* form labels (form.css .left, 90 px) at 13 px as in Saldi, in a column that fits the longest: 7 + 98 + 252 px of a 359 px row;
+   the employee card's Stamkort table labels follow, so its fields start under the ones above */
+.st:not(.st-ext) .row > .left{width:98px;font-size:13px}
+.st:not(.st-ext) td.leftTableCell{width:87px;font-size:13px}
+/* a field with its checkbox after it (E-mail/brug) stays on one line: Inter's wider space would push the checkbox under the field */
+.st:not(.st-ext) .row > .right:has(> input[type=checkbox]:last-child){white-space:nowrap}
 /* content-box and little padding: many fields have a fixed pixel width meant for their content (hours, postcodes) */
 .st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]){box-sizing:content-box;min-height:28px;padding:0 5px}
 .st:not(:where(.st-ext)) select{box-sizing:border-box;min-height:30px;padding:0 4px}
@@ -316,7 +335,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st tbody.st-casehead > tr[style*="f2f2f2"]{background:transparent !important}
 .st tbody.st-casehead > tr[style*="f2f2f2"] > td{border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line-2)}
 .st .sagensomkostninger td{padding-top:20px !important}
-.st .sagensomkostninger td a{display:inline;background:transparent;color:var(--st-ink);font-size:15px;font-weight:600;text-decoration:none;padding:0;pointer-events:none;cursor:default}
+.st .sagensomkostninger td a{display:inline;font-family:var(--st-font-head);background:transparent;color:var(--st-ink);font-size:15px;font-weight:600;text-decoration:none;padding:0;pointer-events:none;cursor:default}
 
 /* economy block on the case */
 .st .tableOmkostninger{border:1px solid var(--st-line-2) !important;border-radius:8px;border-collapse:separate !important;border-spacing:0;overflow:hidden;margin:8px 0 0}
@@ -361,7 +380,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st table.kontrolskema_liste > tbody:first-child td{text-align:left;padding:0 0 12px}
 .st table.kontrolskema_liste > tbody:first-child tr:has(> td > br:only-child){display:none}
 .st table.kontrolskema_liste .dataTableZebra tr,.st table.kontrolskema_liste .dataTableZebra tr:nth-child(even){background:transparent}
-.st table.kontrolskema_liste .dataTableZebra td{padding:9px 10px;border-top:1px solid var(--st-line-2) !important;font-size:14px;font-weight:500;color:var(--st-ink)}
+.st table.kontrolskema_liste .dataTableZebra td{padding:9px 10px;font-family:var(--st-font-head);border-top:1px solid var(--st-line-2) !important;font-size:14px;font-weight:500;color:var(--st-ink)}
 .st table.kontrolskema_liste .dataTableZebra tr:last-child td{border-bottom:1px solid var(--st-line-2)}
 .st table.kontrolskema_liste .dataTableZebra tr.st-link{cursor:pointer}
 .st table.kontrolskema_liste .dataTableZebra tr.st-link:hover td{background:var(--st-hover)}
@@ -376,7 +395,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 /* ---------- the wage slip ---------- */
 .st .akkordTable input[type=text],.st .akkordTableListe input[type=text]{font-size:12.5px;padding:0 3px;font-variant-numeric:tabular-nums}
 .st .content.link h3{margin:10px 0}
-.st .content.link h3 a#aTag{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:1px solid var(--st-line);border-radius:var(--st-r-sm);background:#fff;font-size:13.5px;font-weight:500;color:var(--st-ink);text-decoration:none}
+.st .content.link h3 a#aTag{display:inline-flex;font-family:var(--st-font);align-items:center;height:32px;padding:0 12px;border:1px solid var(--st-line);border-radius:var(--st-r-sm);background:#fff;font-size:13.5px;font-weight:500;color:var(--st-ink);text-decoration:none}
 .st .content.link h3 a#aTag:hover{background:var(--st-panel-2)}
 
 /* the slip's save button is the main action */
