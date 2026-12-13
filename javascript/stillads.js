@@ -22,6 +22,9 @@
  *                 A heading in the toolbar ("Vælg sag som tilbud skal kopieres til!") stays in view when the toolbar's controls move to the pager row.
  *                 The line count moves to the pager row only where the page shows it (more than 500 rows).
  *                 A case's status dot follows a status changed in the list under "Ret status".
+ * 20261214 CL/ASR Kopi til sag and a customer's list of cases get the status dots too (they print the status in the row link).
+ *                 On a customer card Status takes width from Opstillingsadresse, so "Ordrebekræftelse" fits with its dot.
+ *                 On Løn the Sum filter takes a little width from the five dates, so its field is not squeezed to a sliver beside Søg.
  */
 (function () {
 	'use strict';
@@ -192,7 +195,8 @@
 	// has the widths they were measured on: [old, new] in the page's pixels.
 	var SHARES = [
 		// Løn: Type ("Akkord med dyrtid") and Medarb. (four initials) from the five dates
-		{ list: 'funktion=loenliste', widths: { felt02: [69, 67], felt03: [69, 67], felt04: [69, 67], felt05: [69, 67], felt06: [69, 67], felt08: [80, 85], felt10: [70, 75] } },
+		{ list: 'funktion=loenliste', widths: { felt02: [69, 63], felt03: [69, 63], felt04: [69, 63], felt05: [69, 63], felt06: [69, 63], felt08: [80, 85], felt10: [70, 75], felt11: [57, 77] } },
+	{ list: 'funktion=ret_kunde&nysort=udf_addr1', widths: { felt02: [315, 290], felt06: [75, 100] } },
 		// Sager and Kopi til sag: Kunde (long customer names) and Status ("Ordrebekræftelse") from Ansvarlig
 		{ list: 'nysort=udf_addr1', widths: { felt01: [65, 65], felt02: [205, 225], felt03: [315, 315], felt04: [145, 100], felt05: [75, 100] } }
 	];
@@ -330,7 +334,14 @@
 
 	var STATUSES = ['beregning', 'tilbud', 'ordrebekraeftelse', 'montage', 'godkendt', 'afmeldt', 'drivgods', 'afsluttet'];
 	function statuses() {
-		var els = document.querySelectorAll('.contentkundestatussager span, .st-status');
+		var els = [].slice.call(document.querySelectorAll('.contentkundestatussager span, .st-status'));
+		// lists that print the status in the row link (Kopi til sag, a customer's cases): the column whose head sorts by status
+		var heads = document.querySelectorAll('.contentkundehead a[href*="nysort=status"]');
+		for (var h = 0; h < heads.length; h++) {
+			var f = (/\bfelt\d+\b/.exec(heads[h].className) || [])[0];
+			var list = heads[h].closest('[id^="paging_container"]') || document;
+			if (f) els = els.concat([].slice.call(list.querySelectorAll('#things > li > a > span.' + f)));
+		}
 		for (var i = 0; i < els.length; i++) {
 			var key = slug(els[i].getAttribute('title') || els[i].textContent);
 			els[i].setAttribute('data-st', STATUSES.indexOf(key) >= 0 ? key : 'tom');

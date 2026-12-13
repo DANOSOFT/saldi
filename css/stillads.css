@@ -24,6 +24,15 @@
  *                 The case page's texts keep their page widths again, so a long task description is cut with "…" instead of pushing the table out of its panel.
  *                 From 1280 px names, references and file names on the case page get room for a whole name.
  *                 On the phone the Løn list shows "Slet sortering", the only way there to clear a case filter remembered from "Til akkordsedler".
+ * 20261214 CL/ASR Fixes found on a demo regnskab with fuller data:
+ *                 the case page's Noter head looks like the other heads, and "Vis alle N linjer" lines up with the cell text;
+ *                 a list of 50 rows or fewer has no empty band under its last row (its empty pager is hidden again, as on master);
+ *                 the open tab's red line shows under it again (the tabs' scrolling clipped it);
+ *                 on the control forms the status choice lies over its coloured cell again and the fields stay inside their cells;
+ *                 "Postnr. & by" stays on one line on the customer and employee cards, and empty error messages no longer double a row;
+ *                 the wage slip's amount fields hold "1.432,94"; Lønafregning's head words no longer run together;
+ *                 Akkordlister has no panel inside its panel; Nyt skema and Medarbejdermappe get the menu pages' spacing;
+ *                 a task name in the planning charts fits its row.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -57,6 +66,8 @@
 .st-brand{display:flex;align-items:center;flex:none;outline:none;border-radius:4px}
 .st-brand img{height:24px;width:auto;display:block}
 .st-tabs{display:flex;align-self:stretch;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
+/* the nav reaches over the bar's 3 px yellow rule, so the active tab's red line under it is not clipped by the overflow */
+.st-tabs{padding-bottom:3px;margin-bottom:-3px}
 .st-tabs::-webkit-scrollbar{display:none}
 .st-tab{position:relative;display:flex;align-items:center;padding:0 14px;color:rgba(255,255,255,.72) !important;text-decoration:none !important;font-weight:500;font-size:14.5px;white-space:nowrap;outline:none}
 .st-tab:hover{color:#fff !important;background:rgba(255,255,255,.05)}
@@ -169,6 +180,16 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]){box-sizing:content-box;min-height:28px;padding:0 5px}
 .st:not(:where(.st-ext)) select{box-sizing:border-box;min-height:30px;padding:0 4px}
 .st:not(:where(.st-ext)) textarea{padding:6px 8px}
+/* control forms (kontrol_sager.php): the status choice lies invisibly over its green/yellow/red cell as in main.css,
+   and the fields fit their cells (the old fields relied on 2-3 px padding and negative margins) */
+.st select.kontrol_status{background:transparent;border:0;border-radius:0;padding:0 8px}
+.st:not(:where(.st-ext)) table.kontrolskema textarea{box-sizing:border-box;max-width:100%;margin:-2px 0;min-height:30px;padding:5px 8px}
+/* "Stillads til" keeps its old height now that its padding counts in it */
+.st:not(:where(.st-ext)) table.kontrolskema textarea.kontrolskema_tegning{height:89px}
+/* postnr + by share one 242 px field column: with the fields' 5 px padding the town gives back the 8 px it gained, so it stays on the line */
+.st:not(:where(.st-ext)) .row > .right > input.textSmall + input.textMediumLarge.textSpace{width:162px}
+/* the red message after a full-width field holds only a space when there is no error: it no longer wraps under the field and doubles the row */
+.st:not(.st-ext) .row > .right > input.text + i{margin-left:-8px}
 .st input:focus,.st select:focus,.st textarea:focus{outline:none;border-color:var(--st-steel);box-shadow:var(--st-focus)}
 .st input[type=checkbox],.st input[type=radio]{accent-color:var(--st-steel)}
 
@@ -214,6 +235,10 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st #paging_container{position:relative}
 .st .info_text{color:var(--st-ink-3);font-size:13px}
 .st .page_navigation{display:flex;align-items:center;gap:2px}
+/* a list of 50 rows or fewer has no pager: its empty box under the rows would leave a blank band under the last row */
+.st :is(.contentkunde,.contentkundesager) ~ .page_navigation.abort_small_list{display:none}
+/* the customer card's case list: an empty pager text no longer floats beside the column head and pushes the rows out of line */
+.st #paging_container_sager > .info_text:empty{display:none}
 .st .page_navigation a{min-width:30px;height:30px;box-sizing:border-box;padding:0 6px;border:1px solid transparent;border-radius:6px;background:transparent !important;color:var(--st-ink-2) !important;font-size:13px;display:inline-flex !important;align-items:center;justify-content:center;text-decoration:none;margin:0;float:none}
 .st .page_navigation a[style*="none"]{display:none !important}
 .st .page_navigation a:hover{background:var(--st-panel-2) !important}
@@ -311,9 +336,11 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st table.tableSager > tbody > tr > td > p > b:only-child{font-weight:600}
 .st table.tableSager h4{font-size:15px;font-weight:600;margin:0;color:var(--st-ink) !important}
 .st table.tableSager tr[style*="f2f2f2"]{background:var(--st-panel-2) !important}
-.st .tableSagerHead td{background:var(--st-panel-2);height:30px;border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-edge-head)}
-.st .tableSagerHead td p{font-size:12.5px !important;font-weight:700;color:var(--st-ink)}
-.st .tableSagerHead td:first-child,.st .tableSagerZebra td:first-child{padding-left:10px}
+/* the Noter head is printed as a lightgray row, not .tableSagerHead: it gets the same look */
+.st table.tableSager tr[style*="lightgray"]{background:transparent !important}
+.st .tableSagerHead td,.st table.tableSager tr[style*="lightgray"] > td{background:var(--st-panel-2);height:30px;border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-edge-head)}
+.st .tableSagerHead td p,.st table.tableSager tr[style*="lightgray"] > td p{font-size:12.5px !important;font-weight:700;color:var(--st-ink)}
+.st .tableSagerHead td:first-child,.st table.tableSager tr[style*="lightgray"] > td:first-child,.st .tableSagerZebra td:first-child{padding-left:10px}
 .st .tableSagerZebra tr td{background:transparent;height:27px;border-bottom:1px solid var(--st-line-2);font-variant-numeric:tabular-nums}
 .st .tableSagerZebra tr:nth-child(even) td{background:var(--st-zebra)}
 .st .tableSagerZebra tr:hover td{background:var(--st-hover)}
@@ -335,8 +362,8 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .st-sec-actions{float:right;display:inline-flex;gap:8px}
 .st .st-sec-count{display:inline-block;margin-left:8px;font-size:12px;color:var(--st-ink-3);background:var(--st-panel-2);border:1px solid var(--st-line-2);border-radius:20px;padding:0 8px;font-weight:500;vertical-align:1px}
 .st tr.st-hidden{display:none}
-.st tr.st-more td{padding:8px 0 4px 2px;border-bottom:0 !important;background:transparent !important}
-.st tr.st-more .button{border-color:transparent;color:var(--st-ink-2) !important}
+.st .tableSagerZebra tr.st-more td{padding:8px 0 4px 0;border-bottom:0 !important;background:transparent !important}
+.st tr.st-more .button{padding:0 9px;border-color:transparent;color:var(--st-ink-2) !important}
 .st tr.st-more .button:hover{background:var(--st-panel-2)}
 
 /* the case head: more air between rows; "Sagens omkostninger" as a section title instead of a grey bar */
@@ -372,12 +399,17 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 /* ---------- pages on main_tilbud.css: the menus (Planlægning, Certificering, Medarbejdermappe), folders, planning ---------- */
 .st #wrapper2{width:auto;max-width:1480px;margin:0 auto;padding:0 20px 40px;background:transparent;height:auto;box-sizing:border-box;display:flow-root}
 .st #wrapper2 p,.st .maincontentLarge p{font-size:13.5px;line-height:1.45}
+/* planning charts: a name of two lines fits its 31 px row, a longer one ends in … */
+.st div.ganttview-vtheader-item-name{font-size:13px;line-height:15px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .st table.dataTable{float:none;font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);border-collapse:separate;border-spacing:0;margin:0 0 16px}
 .st table.dataTable thead th{background:var(--st-panel-2);background-image:none;font-size:12.5px;font-weight:600;color:var(--st-ink-2);border-bottom:1px solid var(--st-line);text-align:left}
 .st table.dataTable thead th a{color:var(--st-ink-2);text-decoration:none}
 /* a table list whose header is its first row of th (Overtid og løn pr. sag): the header cells get the data cells' padding */
 .st .maincontent table.dataTable > tbody > tr:first-child > th{padding:5px 7px}
-.st #wrapper2 > table.dataTable > tbody > tr > td{padding:20px 16px 24px}
+/* Akkordlister: the table only lays out the page inside the panel, so it gets no frame of its own */
+.st .maincontent form#akkordliste > table#dataTable.dataTable{background:transparent;border:0;border-radius:0;box-shadow:none;margin:0}
+.st #wrapper2 > table.dataTable > tbody > tr > td,
+.st #wrapper2 > .maincontentLargeHolder > table.dataTable:has(> tbody > tr > td > table.kontrolskema_liste) > tbody > tr > td{padding:20px 16px 24px}
 .st .maincontentLargeHolder{padding:0 0 16px}
 .st .maincontentLarge{float:none;display:flow-root;background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding:16px}
 .st .maincontentLarge h3{font:500 22px/1.2 var(--st-font-sign);color:var(--st-ink);margin:4px 0 0}
@@ -394,7 +426,9 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st table.kontrolskema_liste .dataTableZebra tr.st-link{cursor:pointer}
 .st table.kontrolskema_liste .dataTableZebra tr.st-link:hover td{background:var(--st-hover)}
 .st #wrapper2 .dataTable .contentsoeg{max-width:560px;margin:0 auto 8px;padding:0}
-.st #wrapper2 .dataTable .contentsoeg table{margin:0 -8px}
+.st #wrapper2 .dataTable .contentsoeg table{width:calc(100% + 16px) !important;margin:0 -8px}
+.st #wrapper2 .dataTable .contentsoeg + table[width="500"] td{padding:0}
+.st #wrapper2 .dataTable table[width="500"] + table.kontrolskema_liste{margin-top:28px}
 
 /* Dagbog › note: the heading fields and the editor use the panel's width (the page centres them in 595 px tables) */
 .st .maincontent form:has(#dagbog) table{width:100% !important;margin-left:0 !important}
@@ -403,6 +437,12 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 
 /* ---------- the wage slip ---------- */
 .st .akkordTable input[type=text],.st .akkordTableListe input[type=text]{font-size:12.5px;padding:0 3px;font-variant-numeric:tabular-nums}
+/* the slip's 50 px amount fields hold a four-digit amount with decimals in Inter */
+.st .akkordTable input.alignRight[style*="width:50px"]{width:64px !important}
+/* Lønafregning: row text 13 px, air between the head's words, and the table no longer held to the old 828 px column */
+.st table.loenafregning{font-size:13px}
+.st table.loenafregning td{padding:0 4px}
+.st .content div[style*="828px"]:has(table.loenafregning){float:none !important;width:auto !important}
 .st .content.link h3{margin:10px 0}
 .st .content.link h3 a#aTag{display:inline-flex;font-family:var(--st-font);align-items:center;height:32px;padding:0 12px;border:1px solid var(--st-line);border-radius:var(--st-r-sm);background:#fff;font-size:13.5px;font-weight:500;color:var(--st-ink);text-decoration:none}
 .st .content.link h3 a#aTag:hover{background:var(--st-panel-2)}
@@ -436,6 +476,7 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 	.st-m .st-user-name{display:none}
 	.st-m .st-tabs{order:3;flex:0 0 calc(100% + 24px);box-sizing:border-box;margin:0 -12px;padding:0 4px;height:42px;border-top:1px solid rgba(255,255,255,.08)}
 	.st-m .st-tab{padding:0 12px;font-size:14px}
+	.st-m .st-tab[aria-current=page]::after{bottom:0}
 	/* a worker with only Løn has one tab: no row for it (the brand opens the list) */
 	.st-m .st-tabs:has(> .st-tab:only-child){display:none}
 	.st-m input[type=text],.st-m input:not([type]),.st-m select,.st-m textarea{font-size:16px}
