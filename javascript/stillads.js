@@ -18,6 +18,10 @@
  * 20261213 CL/ASR Where a list's longest texts no longer fit in Inter, the column takes width from one with room to spare.
  *                 On Løn, Type and Medarb. take it from the five dates, so "Akkord med dyrtid" and four initials fit.
  *                 On Sager and Kopi til sag, Kunde and Status take it from Ansvarlig, so the long customer names and "Ordrebekræftelse" fit.
+ *                 A hidden part of a cell (the status choice under "Ret status") no longer counts in its width, so Sager's columns line up with "Ret status" on.
+ *                 A heading in the toolbar ("Vælg sag som tilbud skal kopieres til!") stays in view when the toolbar's controls move to the pager row.
+ *                 The line count moves to the pager row only where the page shows it (more than 500 rows).
+ *                 A case's status dot follows a status changed in the list under "Ret status".
  */
 (function () {
 	'use strict';
@@ -27,12 +31,16 @@
 		return isNaN(w) ? 0 : w;
 	}
 
-	// The width a cell stands for: its own inline width, or the sum of its children's.
+	// The width a cell stands for: its own inline width, or the sum of its shown children's. A hidden child (Sager's
+	// status choice under "Ret status") takes no room on the page, so it takes no share either.
 	function cellWidth(el) {
 		var w = px(el);
 		if (w) return w;
 		var sum = 0;
-		for (var i = 0; i < el.children.length; i++) sum += cellWidth(el.children[i]);
+		for (var i = 0; i < el.children.length; i++) {
+			if (el.children[i].style && el.children[i].style.display === 'none') continue;
+			sum += cellWidth(el.children[i]);
+		}
 		return sum;
 	}
 
@@ -141,6 +149,10 @@
 		var reset = bar.querySelector('a[href*="unsetsort"]');
 		if (reset) tools.appendChild(reset);
 		var sel = bar.querySelector('select'), form = sel ? sel.form : null;
+		// the page hides the line count when there are 500 rows or fewer; it stays hidden then
+		for (var up = sel ? sel.parentNode : null; up && up !== bar; up = up.parentNode) {
+			if (up.style && up.style.display === 'none') { sel = null; break; }
+		}
 		if (sel && form) {
 			if (!form.id) form.id = 'st-linesform';
 			sel.setAttribute('form', form.id);
@@ -152,8 +164,11 @@
 		}
 		if (!tools.children.length) return;
 		pager.insertBefore(tools, info.nextSibling);
-		bar.style.display = 'none';
+		// a heading in the toolbar tells what the list is for (Kopi til sag, a note's Find sag), so it stays in view
 		var holder = bar.parentNode;
+		var note = bar.querySelector('h1, h2, h3, h4');
+		if (note && note.textContent.trim()) holder.parentNode.insertBefore(note, holder);
+		bar.style.display = 'none';
 		if (holder.tagName === 'FORM' && !holder.querySelector('input:not([type=hidden]), select, textarea, button, a')) holder.style.display = 'none';
 		// A list without a pager (Dagbog, or too few rows) would leave the tools alone on a row; then they stand at
 		// the right end of the search row. Pajinate fills the pager in its ready handler, so look after that.
@@ -524,6 +539,8 @@
 		alignToHead();
 		loenRows();
 		statuses();
+		// "Ret status" saves a case's status in the list by AJAX and rewrites its text; the dot follows
+		if (window.jQuery) window.jQuery(document).ajaxSuccess(statuses);
 		caseTables();
 		leftmenu();
 		menuRows();

@@ -32,6 +32,7 @@
 //                 New version again for the panel margin that keeps Firefox's search box inside the panel.
 //                 New version again for the search box in one row and the list controls in the pager row.
 // 20261213 CL/ASR New version of the stylesheet for Inter on the data and Outfit on what orients.
+//                 New version again for the fixes from the review before the pull request.
 
 /**
  * Tells which top-bar tab a stillads page belongs to, from the page's $menu_* flags.
@@ -88,7 +89,7 @@ function stillads_appbar($sagRettigheder, $sprogId, $ansatNavn, string $activeTa
 	$initials = mb_strtoupper($initials);
 	$home = $may(2) ? '../sager/sager.php' : '../sager/loen.php';
 
-	print "<link rel=\"stylesheet\" type=\"text/css\" href=\"../css/stillads.css?v=20261213f\">\n";
+	print "<link rel=\"stylesheet\" type=\"text/css\" href=\"../css/stillads.css?v=20261213g\">\n";
 	print "<header class=\"st-appbar\" id=\"st-appbar\" data-show-all=\"" . htmlspecialchars(findtekst('stillads.show_rows|Vis alle %s linjer', $sprogId)) . "\" data-show-fewer=\"" . htmlspecialchars(findtekst('stillads.show_fewer|Vis færre', $sprogId)) . "\"><div class=\"st-appbar-in\">\n";
 	print "<a class=\"st-brand\" href=\"$home\"><img src=\"../img/stilladssystem-logo-hvid.png\" alt=\"Stilladssystem\" width=\"138\" height=\"24\"></a>\n";
 	print "<nav class=\"st-tabs\" aria-label=\"" . htmlspecialchars(findtekst('stillads.nav.main|Hovedmenu', $sprogId)) . "\">";
@@ -108,5 +109,5 @@ function stillads_appbar($sagRettigheder, $sprogId, $ansatNavn, string $activeTa
 	# the breadcrumb and the font, but keeps its own field sizes (st-ext).
 	$bodyClass = basename(dirname($_SERVER['SCRIPT_NAME'] ?? '')) === 'sager' ? ' st' : ' st st-ext';
 	print "<script>(function(){var b=document.getElementById('st-appbar');document.body.className+='$bodyClass'+(document.querySelector('meta[name=viewport][content*=device-width]')?' st-m':'');if(b&&b.parentNode!==document.body)document.body.insertBefore(b,document.body.firstChild);})();</script>\n";
-	print "<script src=\"../javascript/stillads.js?v=20261213f\" defer></script>\n";
+	print "<script src=\"../javascript/stillads.js?v=20261213g\" defer></script>\n";
 }

@@ -21,6 +21,9 @@
  *                 Outfit is kept for what orients: the top bar, the left menu, the breadcrumb, headings and the choices on a menu page.
  *                 Form labels on the customer and employee cards are 13 px in a wider column, so "Kundeansvarlig" and "Medarbejdernr." no longer run into their fields.
  *                 A field with a checkbox after it (E-mail/brug) keeps the checkbox on its line.
+ *                 The case page's texts keep their page widths again, so a long task description is cut with "…" instead of pushing the table out of its panel.
+ *                 From 1280 px names, references and file names on the case page get room for a whole name.
+ *                 On the phone the Løn list shows "Slet sortering", the only way there to clear a case filter remembered from "Til akkordsedler".
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -316,8 +319,14 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .tableSagerZebra tr:hover td{background:var(--st-hover)}
 .st .tableSagerZebra td a{color:var(--st-ink);font-weight:500;text-decoration:none}
 .st .tableSagerZebra td a:hover{text-decoration:underline}
-.st .tableSagerEllipsis{max-width:none !important}
 .st td > .tableSagerEllipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The page's own widths stay (a long task description of 418 px is cut with "…" instead of pushing the table out of the
+   panel). From 1280 px names and references (80, 118 px) and file names and note titles (120 px) get room for a whole
+   name; even with every such cell full the case table stays inside the panel there. */
+@media (min-width:1280px){
+	.st td > .tableSagerEllipsis:is([style*="max-width:80px"],[style*="max-width:118px"]){max-width:150px !important}
+	.st td > .tableSagerEllipsis[style*="max-width:120px"]{max-width:180px !important}
+}
 .st table.tableSager td hr{background:transparent;color:transparent;margin:6px 0;height:0}
 .st table.tableSager td.tableSagerBorder,.st .tableSagerBorder{border-top:0;padding:10px 0 4px}
 .st tr.st-sec-title td{padding-top:18px;padding-bottom:8px}
@@ -449,7 +458,10 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 	.st-m .content{padding:12px}
 
 	/* the list: one card per slip; the column header, the filters and the sort row are left out */
-	.st-m #paging_container > .contentkundehead,.st-m #paging_container > .contentkundesearch,.st-m .st-listhead > .contentkundehead,.st-m .st-listhead > .contentkundesearch,.st-m .maincontent > form > div[style*="height:25px"],.st-m .st-listtools{display:none}
+	.st-m #paging_container > .contentkundehead,.st-m #paging_container > .contentkundesearch,.st-m .st-listhead > .contentkundehead,.st-m .st-listhead > .contentkundesearch,.st-m .maincontent > form > div[style*="height:25px"],.st-m .st-listtools > label{display:none}
+	/* "Slet sortering" stays: it also clears a case filter remembered from "Til akkordsedler" */
+	.st-m .st-listtools{float:none;height:auto;padding:4px 8px 0}
+	.st-m .st-listtools::before{display:none}
 	.st-m #paging_container .info_text{float:none;line-height:20px;padding:12px 14px 0}
 	.st-m #paging_container .page_navigation{float:none;flex-wrap:wrap;padding:6px 10px}
 	.st-m #things > li[data-loen]{padding:12px 14px 12px 26px}
