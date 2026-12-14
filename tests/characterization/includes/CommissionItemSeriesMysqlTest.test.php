@@ -19,6 +19,7 @@
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer saves in the range after the read are skipped and kept as that writer saved them.
 // 20261214 CL/MMR SD-831 Review round 33: the refused-insert test is skipped with a clear message on a server that does not enforce CHECK constraints (MySQL before 8.0.16, MariaDB before 10.2.1).
 // 20261214 CL/MMR SD-831 Review round 34: the PHPDoc of enforcesCheckConstraints() states its return value (@return bool).
+// 20261214 CL/MMR SD-831 Review round 35: the write log test reads applicationLogDirectory() where it exists (live), with a read offset per run, and removes only the log files and empty folders it made.
 
 declare(strict_types=1);
 
@@ -300,19 +301,41 @@ final class CommissionItemSeriesMysqlTest extends TestCase
      */
     public function testTheWriteLogHoldsWholeStatementsThatMakeTheSameItems(): void
     {
-        $dir = sys_get_temp_dir() . '/saldi_sd831_mylog_' . getmypid();
-        $log = $dir . '/temp/' . $this->schema . '/.ht_modify.log';
+        // Versions with includes/applicationLog.php write the log in this installation's temp/<db>, whatever the
+        // working directory; older versions write temp/<db> relative to it, so the test then works in its own folder
+        $applicationLog = function_exists('applicationLogDirectory');
+        $createdFolders = array();
         $cwd = getcwd();
+        if ($applicationLog) {
+            $log = applicationLogDirectory($this->schema) . '/.ht_modify.log';
+            $folders = array(dirname($log, 2), dirname($log));
+        } else {
+            $dir = sys_get_temp_dir() . '/saldi_sd831_mylog_' . getmypid();
+            $log = $dir . '/temp/' . $this->schema . '/.ht_modify.log';
+            $folders = array($dir, $dir . '/temp', dirname($log));
+        }
+        // A folder counts as the test's own only when this test made it
+        foreach ($folders as $folder) {
+            if (!is_dir($folder) && mkdir($folder, 0770)) {
+                $createdFolders[] = $folder;
+            }
+        }
+        // The logs db_select() and db_modify() write in the tenant folder; only those that were not there before are removed
+        $logFiles = array();
+        foreach (array('.ht_modify.log', '.ht_select.log', 'lasterror.txt', 'modifyfejl.txt', 'opdatfejl.txt', 'selectfejl.txt') as $name) {
+            if (!file_exists(dirname($log) . '/' . $name)) {
+                $logFiles[] = dirname($log) . '/' . $name;
+            }
+        }
         try {
             foreach (array('mysqli', 'mysql') as $dbType) {
                 $GLOBALS['db_type'] = $dbType;
-                if (!is_dir(dirname($log))) {
-                    mkdir(dirname($log), 0770, true);
+                if (!$applicationLog) {
+                    chdir($dir);
                 }
-                if (is_file($log)) {
-                    unlink($log);
-                }
-                chdir($dir);
+                // Only what this run writes is read, also when the log was there before
+                clearstatcache(true, $log);
+                $logStart = is_file($log) ? (int)filesize($log) : 0;
                 $GLOBALS['db_skriv_id'] = 2;
                 $this->observer->query('DELETE FROM varer');
                 $this->observer->query("INSERT INTO varer (varenr, beholdning, beskrivelse, trademark) VALUES
@@ -322,8 +345,10 @@ final class CommissionItemSeriesMysqlTest extends TestCase
                 chdir($cwd);
                 $written = $this->itemNumbers();
 
+                clearstatcache(true, $log);
+                self::assertTrue(is_file($log) && is_readable($log), "$dbType: the write log $log is readable");
                 $inserts = array();
-                foreach (preg_split('/;\n/', (string)file_get_contents($log)) as $chunk) {
+                foreach (preg_split('/;\n/', (string)file_get_contents($log, false, null, $logStart)) as $chunk) {
                     $statement = trim(preg_replace('/^--[^\n]*\n/m', '', $chunk));
                     if (stripos($statement, 'insert into varer') === 0) {
                         $inserts[] = $statement;
@@ -351,16 +376,14 @@ final class CommissionItemSeriesMysqlTest extends TestCase
         } finally {
             $GLOBALS['db_skriv_id'] = 0;
             chdir($cwd);
-            // db_select() and db_modify() leave their logs here; the folder is this test's own
-            if (is_dir(dirname($log))) {
-                foreach (scandir(dirname($log)) ?: array() as $file) {
-                    if (is_file(dirname($log) . '/' . $file)) {
-                        unlink(dirname($log) . '/' . $file);
-                    }
+            foreach ($logFiles as $file) {
+                if (is_file($file)) {
+                    unlink($file);
                 }
             }
-            foreach (array(dirname($log), $dir . '/temp', $dir) as $folder) {
-                if (is_dir($folder)) {
+            // Folders the test made are removed only when empty, so anything someone else wrote there stays
+            foreach (array_reverse($createdFolders) as $folder) {
+                if (count(scandir($folder) ?: array('x')) === 2) {
                     rmdir($folder);
                 }
             }
