@@ -36,6 +36,7 @@ require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // saldikrypt(), as the page stores a customer's password
 require_once __DIR__ . '/../../../mysale/shopLookup.php'; // mySaleSignedInAs(), what the page's sign-in leaves in the session
+require_once __DIR__ . '/../../TestCredentials.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -54,12 +55,10 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     /** The regnskab the page is opened for. */
     private static string $regnskab = '';
 
-    /** The Mit salg password of the 'withPassword' customer. */
-    private const PASSWORD = 'Kode-4711';
-
     /**
      * @var array<string, array{id:int, kontonr:string, email:string, link:string}>
      *   'plain' has an ordinary e-mail, 'quoted' one with an apostrophe in it, 'withPassword' a Mit salg password
+     *   (TestCredentials::password('mysale'), random per run)
      */
     private static array $people = [];
 
@@ -99,7 +98,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
             // the page adds the column on the first visit to the password form, and stores saldikrypt(id, password)
             CharacterizationEnv::rows($conn, 'ALTER TABLE adresser ADD COLUMN IF NOT EXISTS password varchar(50)');
             $id = self::$people['withPassword']['id'];
-            CharacterizationEnv::rows($conn, 'UPDATE adresser SET password = $1 WHERE id = $2', [saldikrypt($id, self::PASSWORD), $id]);
+            CharacterizationEnv::rows($conn, 'UPDATE adresser SET password = $1 WHERE id = $2', [saldikrypt($id, TestCredentials::password('mysale')), $id]);
         } finally {
             pg_close($conn);
         }
@@ -299,7 +298,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     {
         $person = self::$people['withPassword'];
 
-        $res = $this->postForm('withPassword', ['email' => $person['email'], 'pw' => self::PASSWORD, 'ok' => 'OK']);
+        $res = $this->postForm('withPassword', ['email' => $person['email'], 'pw' => TestCredentials::password('mysale'), 'ok' => 'OK']);
 
         $this->assertTrue(mySaleSignedInAs($res['session'], $res['sid'], $person['id'], self::$regnskab), 'signed in as the customer of this regnskab: ' . json_encode($res['session']));
         $this->assertStringContainsString("URL='mysale.php?id=" . $person['link'] . "'", $res['html'], 'and sent on to Mit salg');
@@ -312,7 +311,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     {
         $person = self::$people['withPassword'];
 
-        $res = $this->postForm('withPassword', ['email' => $person['email'], 'pw' => 'forkert', 'ok' => 'OK']);
+        $res = $this->postForm('withPassword', ['email' => $person['email'], 'pw' => TestCredentials::password('mysale') . 'x', 'ok' => 'OK']);
 
         $this->assertFalse(mySaleSignedInAs($res['session'], $res['sid'], $person['id'], self::$regnskab), 'not signed in');
         $this->assertStringContainsString("name = 'resetPW'", $res['html'], 'the password form is shown again');
