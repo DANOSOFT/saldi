@@ -49,6 +49,9 @@
 // 20261126 CL/MMR SST-1005 CodeRabbit on PR #1109: every range after a missing year is carried by the page check, the card and «Sæt aktivt», and the retry a failed activation names redoes them all.
 //                 A new block in a later range keeps an earlier message, a year archived during a transfer is a boundary, and MySQL tries a busy year once.
 // 20261126 CL/MMR SST-1005 A year archived on the fifth and last attempt of a transfer is a boundary too (Codex round 47).
+// 20261204 CL/LH Merge of master into #1199: a result without a Sideskift account goes onto the status account after the next year's Resultat account (owner's decision 19 Nov 2026) and blocks only where there is none.
+// 20261204 CL/LH The rebuilds that model the page check pass no carry lock, as updateFollowingOpeningBalanceRanges() does.
+// 20261207 CL/LH A source year with chart rows but no status or Sideskift account stops and leaves the following years' opening balances (Lawrence on PR #1199).
 
 declare(strict_types=1);
 
@@ -284,6 +287,12 @@ final class FollowingOpeningBalancesTest extends TestCase
     {
         $this->sql('DELETE FROM kontoplan WHERE regnskabsaar = 9 AND kontonr = 1999');
         $stop = null;
+        // The next year has a Resultat (R) account with a status account after it: the result goes there by the change
+        // (owner's decision 19 Nov 2026, PR #1199), so nothing blocks.
+        self::assertSame([10, 11], updateFollowingOpeningBalances(9, $stop));
+        self::assertNull($stop);
+        // Without such an account in the next year the result still blocks.
+        $this->sql('DELETE FROM kontoplan WHERE regnskabsaar = 10 AND kontonr = 2950');
         self::assertSame([], updateFollowingOpeningBalances(9, $stop));
         self::assertSame($this->stop(['noResultAccount' => true]), $stop);
 
@@ -299,6 +308,18 @@ final class FollowingOpeningBalancesTest extends TestCase
         $stop = null;
         self::assertSame([], updateFollowingOpeningBalances(9, $stop));
         self::assertSame($this->stop(['noStatusAccounts' => true]), $stop);
+    }
+
+    public function testASourceYearWithoutStatusOrSideskiftAccountsStopsAndLeavesTheNextYearAlone(): void
+    {
+        // Year 9 keeps its operating (D), heading (Z) and Resultat (R) rows: a chart, but nothing to carry.
+        $this->sql("DELETE FROM kontoplan WHERE regnskabsaar = 9 AND kontotype IN ('S', 'X')");
+        $before = $this->yearState(10);
+        $stop = null;
+        self::assertSame([], updateFollowingOpeningBalances(9, $stop));
+        self::assertSame($this->stop(['noStatusAccounts' => true]), $stop, 'the caller is told why the walk stopped');
+        self::assertSame($before, $this->yearState(10), "the next year's opening balances are not replaced by zeros");
+        self::assertSame(777.0, $this->primo(11, 2000), 'later years are left as they were');
     }
 
     public function testPostingsInAnEarlierYearWaitForASessionInALaterYear(): void
@@ -1003,7 +1024,8 @@ final class FollowingOpeningBalancesTest extends TestCase
             $this->sql("SET lock_timeout = '5s'");
             $this->sql('BEGIN');
             $stop = 'unset';
-            self::assertSame([], updateFollowingOpeningBalances(9, $stop, $deferred));
+            // As the page check's rebuild runs it (updateFollowingOpeningBalanceRanges()): without the carry's lock.
+            self::assertSame([], updateFollowingOpeningBalances(9, $stop, $deferred, OPENING_CARRY_DELTA, false, false));
             self::assertNull($stop);
             self::assertSame(9, $deferred);
             // It holds nothing of year 10, so the journal's next account is free (a wait would end in the 2 s lock_timeout).
@@ -1999,7 +2021,7 @@ final class FollowingOpeningBalancesTest extends TestCase
             $this->sql('BEGIN');
             $GLOBALS['db_transaktion_depth'] = 1;
             try {
-                updateFollowingOpeningBalances(9, $stop, $deferred);
+                updateFollowingOpeningBalances(9, $stop, $deferred, OPENING_CARRY_DELTA, false, false); // a rebuild: no carry lock
                 self::fail('The year that could not be left waiting was dropped without a word.');
             } catch (RuntimeException $e) {
                 self::assertStringContainsString('fiscal year 9 could not be left waiting', $e->getMessage());

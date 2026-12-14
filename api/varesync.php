@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/varesync.php --- ver 5.1.0 --- 2026.11.05 ---
+// --- api/varesync.php --- ver 5.1.1 --- 2026.12.04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -40,6 +40,7 @@
 // 20261105 CL/SZ MB-133 Initialize $stockVariant and $vt_id so a new variant no longer hits a fatal count() on null when the file has no qty column or variant_typer is empty.
 // 20261105 CL/SZ MB-134 Product qty column is cast to float, so a qty file no longer dies on its header line under PHP 8.
 // 20261105 CL/SZ MB-119 'Opdater fra shop' only adds a shop_varer link when the row has a shop id, so a row without one no longer blocks the real link on a later sync.
+// 20261204 CL/MMR SST-1087 Sets the item is part of are recalculated when the sync changes its cost price.
 
 
 function varesync($valg) {
@@ -272,6 +273,10 @@ if ($brugernavn=='phr') echo "$varenr[$y]	$stregkode[$y]<br>";
 file_put_contents("../temp/$db/varesync.log","$qtxt\n",FILE_APPEND);
 #if ($brugernavn=='phr') echo __line__." $qtxt<br>";
 							db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+							if ($kostpris[$y] > 0 && $kostpris[$y] != $sProductCost[$i]) { # 20261204 sets follow the new cost price
+								include_once(__DIR__ . '/../lager/productCardIncludes/updateParentPrice.php');
+								updateParentPrice($sProductId[$i], 0, 0);
+							}
 						}
 						if ($tilbud[$y]) {
 							$qtxt = "update varer set special_price='$tilbud[$y]',special_from_date='2018-01-01',";

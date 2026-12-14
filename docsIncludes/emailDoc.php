@@ -1,5 +1,5 @@
 <?php
-// --- includes/docsIncludes/emailDoc.php -----ver 5.1.1 ----2026-11-13------
+// --- docsIncludes/emailDoc.php -----ver 5.1.1 ----2026-11-30------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,7 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261018 SS Review 2 (PR #803): the documents' own module decides access (source), not 'any'; uploading needs write.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261130 CL/MMR SST-1052 upload_bilag(), own FTP: the file is sent and checked with ncftpRun() (no shell); files are moved in PHP.
 @session_start();
 $s_id=session_id();
 $css="../../css/standard.css";
@@ -646,28 +647,18 @@ $relativeP1 = "../../".$docFolder;
 					$undermappe="debitor_$kladde_id";
 					$bilagfilnavn="doc_".$bilag_id;
 				}
-				$fp=fopen("../temp/$db/ftpscript1.$bruger_id","w");
-				if ($fp) {
-					fwrite ($fp, "mkdir $mappe\ncd $mappe\nmkdir $undermappe\ncd $undermappe\nput $bilagfilnavn\nbye\n");
+				require_once(__DIR__ . '/../includes/ncftpFunc.php');
+				// Uploaded and checked by downloading it again (ncftpPutVerified()); the uploaded file is only removed
+				// after that, otherwise it stays under its own name for a new try.
+				$verified = ncftpPutVerified($box1, $box2, $box3, array("mkdir $mappe", "cd $mappe", "mkdir $undermappe", "cd $undermappe"), array("cd $mappe", "cd $undermappe"), "../temp/$db", $filnavn, $bilagfilnavn, "ftplog");
+				if ($verified && $filnavn !== $bilagfilnavn) {
+					unlink("../temp/$db/$filnavn");
 				}
-				fclose($fp);
-				$fp=fopen("../temp/$db/ftplog","w");
-				fwrite ($fp, "cd ../temp/$db\n\rmv \"$filnavn\" \"$bilagfilnavn\"\n\r$exec_path/ncftp ftp://$box2:$box3@$box1\n\rrm $bilagfilnavn\n\r");
-				fclose($fp);
-				$kommando="cd ../temp/$db\nmv \"$filnavn\" \"$bilagfilnavn\"\n$exec_path/ncftp ftp://".$box2.":'".$box3."'@".$box1." < ftpscript1.$bruger_id >> ftplog\nrm $bilagfilnavn\n";#rm ftpscript.$bruger_id";
-				system ($kommando);
-				$fp=fopen("../temp/$db/ftpscript2.$bruger_id","w");
-				if ($fp) {
-					fwrite ($fp, "cd $mappe\ncd $undermappe\nget $bilagfilnavn\nbye\n");
-				}
-				fclose($fp);
-				$kommando="cd ../temp/$db\n$exec_path/ncftp ftp://".$box2.":'".$box3."'@".$box1." < ftpscript2.$bruger_id >> ftplog\n";
-				system ($kommando);
 				$langt_filnavn="../temp/$db/".$bilagfilnavn;
-				if (file_exists($langt_filnavn)) {
+				if ($verified) {
 					db_modify("update $source set dokument='".db_escape_string($filnavn)."' where id='$bilag_id'",__FILE__ . " linje " . __LINE__);
 				}
-				if (file_exists($langt_filnavn)) { #20141105
+				if ($verified) { #20141105
 					print "<BODY onLoad=\"javascript:alert('$filnavn er indl&aelig;st')\">\n";
 				} else {
 					alert("Indlæsning af $filnavn fejlet");

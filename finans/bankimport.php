@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankimport.php --- ver 5.1.1 --- 2026.11.16 ---
+// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,6 +54,15 @@
 // 20261116 CL/MMR SST-962 Review (CodeRabbit): the preview posts the splitter it was made with (previewSplitter), and the choices are saved for that preview (bank_import_columns_for_post()).
 //                 «Vis» with a new splitter saves nothing and shows the choices saved for the new number of columns.
 //                 vis_data() splits each line with bank_import_split_line() (its own loop, moved unchanged), so the saved choices count the columns the preview shows.
+// 20261130 CL/LH A file with a line dated outside the active open fiscal year imports nothing, like manual entry in the journal (checkOpenFiscalYear()).
+//                flyt_data() reads the prepared file once, first checks every line's date (nothing is written yet), and only when all are inside the year writes, as before.
+//                The refusal names the lines by date, text and amount and shows the preview again.
+//                The preview marks the lines red and lists them, using that same first reading of the prepared file (flyt_data() with $scanOnly).
+//                The posting account must be digits or a shortcut; it is looked up in the active fiscal year only, and that account's number is the one imported.
+// 20261210 CL/LH The cells of a red (refused) preview line are HTML-escaped, so a bank text such as <b>Refund</b> shows as text (Codex on the PR #1246 merge).
+//                A rejected account number is printed through jsString() and htmlspecialchars() and escaped in the saved import settings.
+// 20261210 CL/LH A refused «Importér» shows the preview again, so vis_data() keeps only known column names (bank_import_column_names()) for the form and the saved import settings (Codex round 3 on PR #1246).
+//                vis_data() prints every bank text, the posted splitter, «Vend», file name and voucher number as text.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -69,6 +78,7 @@ include("../includes/settings.php");
 include("../includes/std_func.php");
 include_once(__DIR__ . '/../includes/stdFunc/bankImportEncoding.php');
 include_once(__DIR__ . '/../includes/stdFunc/bankImportColumns.php');
+include_once(__DIR__ . '/../includes/stdFunc/bankImportFiscalYear.php');
 
 global $menu;
 
@@ -124,10 +134,11 @@ if(($_GET)||($_POST)) {
 		print "</td></tr>";
 	}
 
+	$importKontonr = $kontonr; // the account the import writes; the form keeps what was typed
 	if (($kontonr) && (strlen($kontonr)==1)) {
 		$kontonr=strtoupper($kontonr);
 		$query = db_select("select * from kontoplan where genvej='$kontonr' and regnskabsaar='$regnaar'",__FILE__ . " linje " . __LINE__);
-		if ($row = db_fetch_array($query)) $kontonr=$row['kontonr'];
+		if ($row = db_fetch_array($query)) $kontonr=$importKontonr=$row['kontonr'];
 		else {
 			alert("Genvejen $kontonr findes ikke i kontoplanen");
 			$kontonr='';
@@ -135,10 +146,12 @@ if(($_GET)||($_POST)) {
 	}
 	elseif ($kontonr)	 {
 		$tmp=(int)$kontonr;
-		if (!$row=db_fetch_array(db_select("select id from kontoplan where kontonr=$tmp",__FILE__ . " linje " . __LINE__))) {
-			alert("Kontonummer $kontonr findes ikke i kontoplanen");
+		if (!ctype_digit(trim((string)$kontonr)) || !$row=db_fetch_array(db_select("select id, kontonr from kontoplan where kontonr=$tmp and regnskabsaar='" . (int)$regnaar . "'",__FILE__ . " linje " . __LINE__))) {
+			print "<script>alert(" . jsString(array("Kontonummer ", (string)$kontonr, " findes ikke i kontoplanen")) . ");</script>";
 			$show='Vis';
 			$import=NULL;
+		} else {
+			$importKontonr = (int)$row['kontonr']; // the active year's account, e.g. 1234 for 01234
 		}
 	}
 	if (basename($_FILES['uploadedfile']['name'])) {
@@ -177,7 +190,10 @@ if(($_GET)||($_POST)) {
 	}
 	elseif($import){
 		if (($kladde_id)&&($filnavn)&&($splitter)&&($kontonr))	{
-			flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd[0]);
+			$refused = flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$importKontonr,$gebyrkonto,$bilag,$currencyCode,$afd[0]);
+			if ($refused) { // nothing was written: show the preview again with the reason
+				vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd,$refused);
+			}
 		} else {
 			vis_data($kladde_id, $filnavn, $splitter, $feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd);
 		}
@@ -213,10 +229,22 @@ print "</tbody></table>";
 print "</td></tr>";
 }
 
-function vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd){
-global $baseCurrency,$bruger_id,$charset,$sprog_id;
+/**
+ * The preview.
+ *
+ * @param array<int, array{line: int, date: string, text: string, amount: string}>|null $refusedLines After a refused
+ *        «Importér»: the lines flyt_data() refused, for the message. The red rows always come from this preview's own file.
+ */
+function vis_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$vend,$currencyCode,$afd,$refusedLines=NULL){
+global $baseCurrency,$bruger_id,$charset,$regnaar,$sprog_id;
 
 #if (!count($feltnavn)) $feltnavn=array('','','','','','','','');
+// A refused «Importér» lands here with the posted columns: only known names reach the form and the saved settings.
+$feltnavn = is_array($feltnavn) ? $feltnavn : array();
+foreach ($feltnavn as $y => $name) {
+	$name = is_string($name) ? trim($name) : '';
+	$feltnavn[$y] = in_array($name, bank_import_column_names(), true) ? $name : '';
+}
 $bankName = '';
 $komma = $punktum = $semikolon = $tabulator = $x = 0;
 $currencyAlert = $valuta = array();
@@ -339,10 +367,10 @@ print "<form enctype=\"multipart/form-data\" action=\"bankimport.php\" method=\"
 #print "<tr><td colspan=6 width=100% align=center> $filnavn</td></tr>";
 print "<tr><td colspan=$cols align=center>";
 print "<span title='".findtekst(1392, $sprog_id)."'>\n";
-print "Vend <input type=\"checkbox\" name=\"vend\" $vend>";
+print "Vend <input type=\"checkbox\" name=\"vend\" ".htmlspecialchars((string)$vend, ENT_QUOTES, $charset).">";
 print "</span>";
 print "<span title='".findtekst(1389, $sprog_id)."'>".findtekst(1377, $sprog_id)."<select name=splitter>\n";
-if ($splitter) {print "<option>$splitter</option>\n";}
+if ($splitter) {print "<option>".htmlspecialchars((string)$splitter, ENT_QUOTES, $charset)."</option>\n";}
 if ($splitter!='Semikolon') print "<option>".findtekst(1378, $sprog_id)."</option>\n";
 if ($splitter!='Komma') print "<option>".findtekst(1379, $sprog_id)."</option>\n";
 if ($splitter!='Tabulator') print "<option>Tabulator</option>\n";
@@ -371,12 +399,12 @@ if ($v_ant=count($valuta)) {
 	}
 	print "</select></span>";
 }
-print "&nbsp;<span title='".findtekst(1395, $sprog_id)."'>".findtekst(1396, $sprog_id)."<input type=text size=8 name=kontonr value=$kontonr></span>&nbsp;";
+print "&nbsp;<span title='".findtekst(1395, $sprog_id)."'>".findtekst(1396, $sprog_id)."<input type=text size=8 name=kontonr value='".htmlspecialchars((string)$kontonr, ENT_QUOTES, $charset)."'></span>&nbsp;";
 print "&nbsp;<span title='".findtekst(1398, $sprog_id)."'>".findtekst(1397, $sprog_id)."<input type=text size=8 name=gebyrkonto value=$gebyrkonto></span>&nbsp;";
-print "<input type=\"hidden\" name=\"filnavn\" value=$filnavn>";
+print "<input type=\"hidden\" name=\"filnavn\" value=\"".htmlspecialchars((string)$filnavn, ENT_QUOTES, $charset)."\">";
 print "<input type=\"hidden\" name=\"feltantal\" value=$feltantal>";
 print "<input type=\"hidden\" name=\"previewSplitter\" value=\"".htmlspecialchars((string)$splitter, ENT_QUOTES)."\">"; // SST-962
-print "<input type=\"hidden\" name=\"kladde_id\" value=$kladde_id>";
+print "<input type=\"hidden\" name=\"kladde_id\" value=".(int)$kladde_id.">";
 print "&nbsp; <input type=\"submit\" name=\"show\" value=\"".findtekst(1133, $sprog_id)."\" />";
 $alertj=findtekst(1399, $sprog_id); $alertk=findtekst(1400, $sprog_id); $alertl=findtekst(1401, $sprog_id);
 $alertm=findtekst(1402, $sprog_id); $alertn=findtekst(1403, $sprog_id);
@@ -393,7 +421,7 @@ print "<tr><td colspan=$cols><hr></td></tr>\n";
 #elseif ($splitter=='Komma') {$splitter=',';}
 #elseif ($splitter=='Tabulator') {$splitter=chr(9);}
 $splitter=chr(9);
-print "<tr><td><span title='".findtekst(1404, $sprog_id)."'><input type=text size=4 name=bilag value=$bilag></span></td>";
+print "<tr><td><span title='".findtekst(1404, $sprog_id)."'><input type=text size=4 name=bilag value=\"".htmlspecialchars((string)$bilag, ENT_QUOTES, $charset)."\"></span></td>";
 $belob = $beskr = $dato = $kundenr = 0;
 for ($y=0; $y<=$feltantal; $y++) {
 	if ($feltnavn[$y]=='dato' && $dato==1) {
@@ -438,6 +466,10 @@ for ($y=0; $y<=$feltantal; $y++) {
 	print "</select>";
 }
 print "</form>";
+// The lines «Importér» would refuse: flyt_data() reads the prepared file written above with the columns chosen above.
+$outsideYear = (in_array('dato', $feltnavn) && in_array('belob', $feltnavn) && bank_import_fiscal_year($regnaar)['found']) ? flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,0,true) : array();
+$outsideLine = array();
+foreach ($outsideYear as $outsideRow) $outsideLine[$outsideRow['line']] = true;
 $fp=fopen($filnavn."2","r");
 if ($fp) {
 	$x=0;
@@ -512,7 +544,7 @@ if ($fp) {
 				if ($feltnavn[$y]=='currency') {
 					$currencyCode = 0;
 					if ($skriv_linje && !in_array($felt[$y],$valuta) && !in_array($felt[$y],$currencyAlert)) {
-						alert("$felt[$y] ikke fundet i Valutaliste - sættes til $baseCurrency");
+						print "<script type='text/javascript'>alert(" . jsString(array((string)$felt[$y])) . " + ' ikke fundet i Valutaliste - sættes til ' + " . jsString(array((string)$baseCurrency)) . ");</script>";
 						$currencyAlert[$x] = $felt[$y];
 					}
 					for ($i=0;$i<count($valuta);$i++) {
@@ -521,24 +553,34 @@ if ($fp) {
 				}
 			}
 
-			if ($skriv_linje==1){
-				print "<tr><td>$bilag</td>";
+			if (isset($outsideLine[$x])) { // a line «Importér» refuses: red, including cells the preview would grey out
+				print "<tr class='bankimport-outside-year' style='color: #c00; font-weight: bold;'><td>" . ($skriv_linje==1 ? htmlspecialchars((string)$bilag, ENT_QUOTES, $charset) : '-') . "</td>";
 				for ($y=0; $y<count($feltnavn); $y++) {
+					$align = (isset($feltnavn[$y]) && ($feltnavn[$y]=='belob' || $feltnavn[$y]=='saldo')) ? 'right' : ($feltnavn[$y] ? 'left' : 'center');
+					print "<td align=$align>" . htmlspecialchars((string)$felt[$y], ENT_QUOTES, $charset) . "&nbsp;</td>\n";
+				}
+				print "</tr>";
+				if ($skriv_linje==1) $bilag++;
+			} elseif ($skriv_linje==1){
+				print "<tr><td>" . htmlspecialchars((string)$bilag, ENT_QUOTES, $charset) . "</td>";
+				for ($y=0; $y<count($feltnavn); $y++) {
+					$cell = htmlspecialchars((string)$felt[$y], ENT_QUOTES, $charset);
 					if (isset($feltnavn[$y]) && ($feltnavn[$y]=='belob' || $feltnavn[$y]=='saldo')) {
-						print "<td align=right>$felt[$y]&nbsp;</td>";
+						print "<td align=right>$cell&nbsp;</td>";
 					}
-					elseif ($feltnavn[$y]) {print "<td>$felt[$y]&nbsp;</td>\n";}
-				else print "<td align=center><span style=\"color: rgb(153, 153, 153);\">$felt[$y]&nbsp;</span></td>\n";
+					elseif ($feltnavn[$y]) {print "<td>$cell&nbsp;</td>\n";}
+				else print "<td align=center><span style=\"color: rgb(153, 153, 153);\">$cell&nbsp;</span></td>\n";
 				}
 				print "</tr>";
 				$bilag++;
 			} else {
 				print "<tr><td><span style=\"color: rgb(153, 153, 153);\">-</span></td>\n";
 				for ($y=0; $y<count($feltnavn); $y++) {
+					$cell = htmlspecialchars((string)$felt[$y], ENT_QUOTES, $charset);
 					if (isset($feltnavn[$y]) && ($feltnavn[$y]=='belob' || $feltnavn[$y]=='saldo')) {
-						print "<td align=right><span style=\"color: rgb(153, 153, 153);\">$felt[$y]&nbsp;</span></td>\n";
-					} elseif ($feltnavn[$y]) print "<td><span style=\"color: rgb(153, 153, 153);\">$felt[$y]&nbsp;</span></td>\n";
-					else print "<td align=center><span style=\"color: rgb(153, 153, 153);\">$felt[$y]&nbsp;</span></td>\n";
+						print "<td align=right><span style=\"color: rgb(153, 153, 153);\">$cell&nbsp;</span></td>\n";
+					} elseif ($feltnavn[$y]) print "<td><span style=\"color: rgb(153, 153, 153);\">$cell&nbsp;</span></td>\n";
+					else print "<td align=center><span style=\"color: rgb(153, 153, 153);\">$cell&nbsp;</span></td>\n";
 				}
 				print "</tr>";
 			}
@@ -546,19 +588,43 @@ if ($fp) {
 	}
 }
 fclose($fp);
+// After a refusal: what the import refused, and the red lines of this preview too when they are not the same
+// (the splitter, «Vend» or columns were changed without «Vis»).
+$messages = array();
+if ($refusedLines) $messages[] = array($refusedLines, true);
+if ($outsideYear && serialize($outsideYear) !== serialize($refusedLines)) { // line numbers included: equal-looking lines can differ
+	$messages[] = array($outsideYear, false);
+}
+$alertText = array();
+foreach ($messages as list($messageLines, $refused)) {
+	$outsideText = bank_import_outside_year_message($messageLines, $regnaar, $sprog_id, $refused);
+	print "<tr><td colspan=$cols class='bankimport-outside-year-list' style='color: #c00; font-weight: bold;'>" . htmlspecialchars($outsideText, ENT_QUOTES, $charset) . "</td></tr>";
+	$alertText[] = bank_import_outside_year_message($messageLines, $regnaar, $sprog_id, $refused, 10);
+}
+if ($alertText) print "<script>alert(" . jsString(array(implode("\n\n", $alertText))) . ");</script>";
 print "</tbody></table>";
 print "</td></tr>";
-db_modify("update grupper set box1='$kontonr', box2='$feltantal',box11='$gebyrkonto' where ART='KASKL' and kode='3' and kodenr='$bruger_id'",__FILE__ . " linje " . __LINE__);
+db_modify("update grupper set box1='" . db_escape_string($kontonr) . "', box2='" . (int)$feltantal . "',box11='" . db_escape_string($gebyrkonto) . "' where ART='KASKL' and kode='3' and kodenr='" . (int)$bruger_id . "'",__FILE__ . " linje " . __LINE__);
 for ($y=0; $y<=$feltantal; $y++) {
 	$box=$y+3;
 	if ($box<=10) {
 		$box="box$box";
-		db_modify("update grupper set $box='$feltnavn[$y]' where ART='KASKL' and kode='3' and kodenr='$bruger_id'",__FILE__ . " linje " . __LINE__);
+		db_modify("update grupper set $box='" . db_escape_string((string)$feltnavn[$y]) . "' where ART='KASKL' and kode='3' and kodenr='" . (int)$bruger_id . "'",__FILE__ . " linje " . __LINE__);
 	}
 }
 } # endfunc # vis_data
 
-function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd) {
+/**
+ * «Importér»: writes the prepared file's lines into the journal.
+ *
+ * It reads the file twice. The first reading only checks each line it would write against the active open fiscal year
+ * (checkOpenFiscalYear(), as manual entry); the second writes, and runs only when no line is outside the year.
+ *
+ * @param bool $scanOnly true: only the first reading (the preview uses it to mark the lines).
+ * @return array<int, array{line: int, date: string, text: string, amount: string}> The lines outside the year (nothing was
+ *         written when this is not empty); empty after a completed import.
+ */
+function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$gebyrkonto,$bilag,$currencyCode,$afd,$scanOnly=false) {
 	global $baseCurrency,	$charset;
 
 	$afd*=1;
@@ -575,10 +641,21 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 			$x++;
 		}
 	}
-	transaktion('begin');
 	$splitter=chr(9);
-	$fp=fopen($filnavn."2","r");
+	$outsideYear = array();
+	$firstCurrencyCode = $currencyCode;
+	$prepared = @file_get_contents($filnavn."2"); // read once: both passes see the same lines, even if another session prepares a new file meanwhile
+	for ($pass = 1; $pass <= 2; $pass++) { // 20261130 1: check every line's date, 2: write (body not re-indented)
+	if ($pass == 2) {
+		if ($scanOnly || $outsideYear) return $outsideYear;
+		transaktion('begin');
+	}
+	$currencyCode = $firstCurrencyCode;
+	$bankName = $amount = $transdate = $beskrivelse = $recieverAccount = $kundenr = $saldo = $currency = NULL;
+	$fp = $prepared === false ? false : fopen('php://memory', 'r+');
 	if ($fp) {
+		fwrite($fp, $prepared);
+		rewind($fp);
 		$x=0;
 		while (!feof($fp)) {
 			$kortgebyr=0;
@@ -592,6 +669,7 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 				$felt=array();
 				$felt = explode($splitter, $linje);
 				for ($y=0; $y<=$feltantal; $y++) {
+					if (!isset($felt[$y])) $felt[$y] = ''; // 20261130 a line whose last fields are empty has fewer fields (trim() above)
 					$felt[$y]=trim($felt[$y]);
 					if ((substr($felt[$y],0,1) == '"')&&(substr($felt[$y],-1) == '"')) $felt[$y]=substr($felt[$y],1,strlen($felt[$y])-2);
 					if ($feltnavn[$y]=='dato') { # 20140203 + 20220617
@@ -671,6 +749,14 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 					elseif ($feltnavn[$y]=='saldo')           $saldo           = usdecimal($felt[$y]);
 					elseif ($feltnavn[$y]=='currency')        $currency        = db_escape_string($felt[$y]);
 				}
+				if ($amount != 0 && !checkOpenFiscalYear($transdate)) {
+					$outsideYear[] = array('line' => $x, 'date' => dkdato($transdate), 'text' => bank_import_line_text($felt, $feltnavn, 'beskrivelse'), 'amount' => bank_import_line_text($felt, $feltnavn, 'belob'));
+					if ($pass == 2) { // the fiscal year was changed meanwhile: undo what this pass wrote
+						transaktion('rollback');
+						return $outsideYear;
+					}
+				}
+				if ($pass == 1) continue;
 				$qtxt=NULL;
 				$beskrivelse = trim($beskrivelse);
 				$saldo = (float)$saldo;
@@ -853,11 +939,13 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 #
 
 fclose($fp);
+	} # pass
 #xit;
 	unlink($filnavn); # sletter filen.
 	unlink($filnavn."2"); # sletter filen.
 	transaktion('commit');
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=kassekladde.php?kladde_id=$kladde_id\">";
+	return array();
 }
 function nummertjek ($nummer){
 	$nummer=(float)$nummer;

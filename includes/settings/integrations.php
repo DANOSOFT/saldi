@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/integrations.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/settings/integrations.php --- ver 5.1.1 --- 2026.12.04 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,7 @@
 //                 The card's "Bruger" line names the linked login without a link to usersRoles.php (its person card shows the login, and a user here may not open that page).
 // 20261103 CL/ASR QA round 2: the Hent link of the latest backup goes through admin/backup_download.php and is shown only with write on Sikkerhedskopi.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261204 CL/MMR SST-1075: the Aktivitet count moved into settings_ledger_activity_count(), also used by Kontoindstillinger without the hosted module.
 /**
  * Status of one integration from what is stored: kind 'ok', 'off', 'err' or 'soon', the short text and the
  * button label. Nothing is called externally here (P5).
@@ -212,6 +213,15 @@ function settings_mobilepay_webhook_secret(): string
 }
 
 /**
+ * Postings logged in the last year (Aktivitet on Abonnement & konto, and Kontoindstillinger without the hosted module).
+ */
+function settings_ledger_activity_count(): int
+{
+	$r = db_fetch_array(db_select("select count(id) as n from transaktioner where logdate >= '" . date('Y-m-d', strtotime('-1 year')) . "'", __FILE__ . " linje " . __LINE__));
+	return $r ? (int) $r['n'] : 0;
+}
+
+/**
  * The content of a read-only 'info' row, escaped HTML.
  */
 function settings_integration_info(array $def): string
@@ -236,8 +246,7 @@ function settings_integration_info(array $def): string
 			}
 			return $info . ' · <a class="st-tl" href="../admin/backup_download.php?f=' . rawurlencode(basename($f)) . '">' . st_t(6668) . '</a>';
 		case 'ledger_activity':
-			$r = db_fetch_array(db_select("select count(id) as n from transaktioner where logdate >= '" . date('Y-m-d', strtotime('-1 year')) . "'", __FILE__ . " linje " . __LINE__));
-			return st_h(sprintf(st_txt(6639), number_format($r ? (int) $r['n'] : 0, 0, ',', '.')));
+			return st_h(sprintf(st_txt(6639), number_format(settings_ledger_activity_count(), 0, ',', '.')));
 		case 'employee_user':
 			$rows = settings_employee_rows();
 			$eid = (int) $def['scope_id'];

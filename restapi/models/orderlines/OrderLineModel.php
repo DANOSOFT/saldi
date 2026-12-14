@@ -1,4 +1,7 @@
 <?php
+// 20261105 CL/LH Line and order ids are cast to int, so "5 OR 1=1" in ?order_id= no longer lists the lines of every order, whatever its type.
+//                save() casts the numbers it writes, as the line INSERT in OrderLineService does.
+// 20261207 CL/LH vatFree reads Saldi's own momsfri value: 1 for 'on' (and for the '1' the API stored before), 0 otherwise; (int) 'on' gave 0 for every VAT-free line.
 
 class OrderLineModel
 {
@@ -34,6 +37,7 @@ class OrderLineModel
 
     private function loadFromId($id)
     {
+        $id = (int) $id;
         $qtxt = "SELECT * FROM ordrelinjer WHERE id = $id";
         $q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 
@@ -51,7 +55,8 @@ class OrderLineModel
             $this->pris = (float)$r['pris'];
             $this->vat_price = (float)$r['vat_price'];
             $this->kostpris = (float)$r['kostpris'];
-            $this->momsfri = (int)$r['momsfri'];
+            $momsfri = strtolower(trim((string)$r['momsfri']));
+            $this->momsfri = ($momsfri === 'on' || (int)$momsfri) ? 1 : 0;
             $this->momssats = (float)$r['momssats'];
             $this->posnr = (int)$r['posnr'];
             $this->variant_id = $r['variant_id'] ? (int)$r['variant_id'] : null;
@@ -70,13 +75,13 @@ class OrderLineModel
             // Update existing line
             $qtxt = "UPDATE ordrelinjer SET 
                 beskrivelse = '" . db_escape_string($this->beskrivelse) . "',
-                antal = '$this->antal',
-                rabat = '$this->rabat',
-                pris = '$this->pris',
-                vat_price = '$this->vat_price',
-                kostpris = '$this->kostpris',
-                procent = '$this->procent'
-                WHERE id = $this->id";
+                antal = " . (float) $this->antal . ",
+                rabat = " . (float) $this->rabat . ",
+                pris = " . (float) $this->pris . ",
+                vat_price = " . (float) $this->vat_price . ",
+                kostpris = " . (float) $this->kostpris . ",
+                procent = " . (float) $this->procent . "
+                WHERE id = " . (int) $this->id;
 
             $q = db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 
@@ -110,6 +115,7 @@ class OrderLineModel
 
     public static function getByOrderId($orderId)
     {
+        $orderId = (int) $orderId;
         $qtxt = "SELECT id FROM ordrelinjer WHERE ordre_id = $orderId ORDER BY posnr";
         $q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 

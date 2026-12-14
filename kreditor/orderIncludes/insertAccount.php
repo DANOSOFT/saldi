@@ -32,6 +32,8 @@
 // 20260713 MJ Fix structural bug: orphaned if(!$afd){ caused all main logic to be skipped when afd was set. Also restore afd lookup from ansatte.
 // 20260902 CL/LH  L4 finding master-data-supplier DEVY-1: selecting the supplier used to stamp today's date over an Ordredato the operator had already typed, and never stored Levdato. Keep the dates from the form (kreditor/ordre.php passes them along) and only fall back to today when nothing was entered.
 // 20260908 CDX/LH Preserve the caller transaction during creditor order creation (SST-765).
+// 20261105 CL/LH The new order's contact, delivery address and e-mail are set empty before the insert reads them (testlab DEVY-7).
+//                What is stored is unchanged, as the unset values were stored empty too.
 // 20261105 CL/MMR SST-951 A new creditor order takes the language (Sprog) of its creditor group, so it prints with that language's forms.
 // 20261129 CL/SZ MB-139 bynavn from the supplier card stays unescaped in the global and is escaped where this file builds its SQL.
 //                kreditor/ordre.php escapes it again in update ordrer, so an order made from an item number saved King''s Lynn for King's Lynn.
@@ -70,6 +72,9 @@ function insertAccount($id, $konto_id, $manageTransaction = true) {
 	if (!$status)      $status      = 0;
 	if (!$sum)         $sum         = 0;
 	if (!$art)         $art         = 'KO';
+	// Not taken from the supplier: the order starts without contact, delivery address and e-mail.
+	$kontakt = $email = '';
+	$lev_navn = $lev_addr1 = $lev_addr2 = $lev_postnr = $lev_bynavn = $lev_kontakt = '';
 
 	// Resolve the ref (our-reference) to store: prefer the already-selected employee
 	// name ($ref from the POST form), then look it up from the employee table, then

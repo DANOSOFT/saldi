@@ -1,0 +1,396 @@
+<?php
+//                ___   _   _   ___  _     ___  _ _
+//               / __| / \ | | |   \| |   |   \| / /
+//               \__ \/ _ \| |_| |) | | _ | |) |  <
+//               |___/_/ \_|___|___/|_||_||___/|_\_\
+//
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-02 ---
+// LICENSE
+//
+// This program is free software. You can redistribute it and / or
+// modify it under the terms of the GNU General Public License (GPL)
+// which is published by The Free Software Foundation; either in version 2
+// of this license or later version of your choice.
+// However, respect the following:
+//
+// It is forbidden to use this program in competition with Saldi.DK ApS
+// or other proprietor of the program without prior written agreement.
+//
+// The program is published with the hope that it will be beneficial,
+// but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
+// See GNU General Public License for more details.
+// http://www.saldi.dk/dok/GNU_GPL_v2.html
+//
+// Copyright (c) 2026-2026 Danosoft ApS
+// ----------------------------------------------------------------------
+// 20261029 CL/MMR SST-841: New. Server-side Vibrant payment check for the login-free booking pages.
+//                 updateBooking is a named handler with a pure decision function; approve and delete are atomic.
+//                 A failed invoice keeps the booking approved and is retried once per call, under a lock.
+//                 Cancelling deletes only on the payment binding it checked; links bind only to open bookings.
+//                 No schema change at request time: betweenUpdates.php and opretfunc.php add the columns.
+// 20261103 CL/MMR SST-841 CodeRabbit (PR #969): an error thrown while invoicing is a failed attempt (invoice_failed).
+//                 The advisory lock is released in a finally block, also when invoicing threw.
+// 20261103 CL/MMR SST-841 Review (PR #969): approving claims the row with UPDATE ... RETURNING, so a booking the expiry cleanup deleted is not invoiced.
+//                 An approved booking with a bound payment is invoiced (once) without asking Vibrant again.
+//                 Vibrant is only asked while the booking is pending, and rental_payment_ready() counts distinct columns.
+// 20261104 CL/MMR SST-841 CodeRabbit (PR #969): a failed advisory lock query is a failed invoice attempt, so two approvals never invoice unlocked.
+//                 Deleting a rejected booking and its order is one transaction; a failed order delete rolls the booking back and answers pending.
+//                 Both statements run through booking_query_quiet(), which logs a failure instead of printing db_select()'s alert into the JSON answer.
+// 20261110 CL/MMR SST-841 CodeRabbit (PR #969): rental_payment_ready() only counts the columns of rentalperiod in the active schema (current_schema()).
+// 20261111 CL/MMR SST-841 Codex final re-test (PR #969): the booking DELETE also runs through booking_query_quiet(); a failure rolls back and answers pending.
+// 20261111 CL/MMR SST-841 Codex round 19 (PR #969): a list or object as id or status counts as missing, so no PHP warning breaks the JSON answer.
+// 20261118 CL/MMR SST-841 Codex round 22: update_booking_payment() reads the request id and status once through ifset() (std_func.php).
+// 20261130 CL/MMR SST-841 Codex round 26: a failed invoice attempt that leaves its own transaction open or failed is rolled back.
+//                 The advisory unlock runs through booking_query_quiet(), so the lock is released and nothing is printed before the JSON answer.
+// 20261130 CL/MMR SST-841 Codex round 27: the transaction depth is read as a function global, not through an inline isset() lookup.
+// 20261202 CL/MMR SST-841 Review (PR #969): the transaction depth is restored after every failed invoice attempt, also when the attempt committed part of its work itself.
+// 20261202 CL/MMR SST-841 Review (PR #969): vibrant_create_payment_link() asks Vibrant for the booking's link for both booking pages and fails closed.
+//                 Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts.
+// 20261202 CL/MMR SST-841 Codex round 34: a payment intent id over 100 or a link over 500 bytes (the rentalperiod columns) gives no link.
+//                 booking_bind_payment_link() binds the link through booking_query_quiet(), so a failed write answers "No payment link" in JSON.
+//
+
+if (!function_exists('booking_query_quiet')) {
+/**
+ * Runs one statement whose failure the caller handles itself, for the JSON booking APIs. db_select() answers a failed
+ * query with a JavaScript alert in the page (and stops the request when the same error repeats), which breaks the JSON
+ * answer; here a failure is only logged on the server and returned as false. The statements are fixed SQL with
+ * integer ids, so no user text goes through it.
+ *
+ * @param string $qtxt  The SQL statement.
+ * @return resource|\PgSql\Result|false  The result, or false when the statement failed.
+ */
+function booking_query_quiet($qtxt) {
+	$result = @pg_query(db_query_connection(false), $qtxt);
+	if ($result === false) {
+		error_log("SST-841 booking query failed: " . pg_last_error(db_query_connection(false)) . " | $qtxt");
+	}
+	return $result;
+}
+}
+
+if (!function_exists('booking_transaction_status')) {
+/**
+ * The transaction state of the request's PostgreSQL connection, so booking_invoice_once() can tell whether a failed
+ * invoice attempt left a transaction of its own behind.
+ *
+ * @return int|null  A PGSQL_TRANSACTION_* value, or null when there is no PostgreSQL connection to ask.
+ */
+function booking_transaction_status() {
+	if (!function_exists('db_query_connection') || !function_exists('pg_transaction_status')) {
+		return null;
+	}
+	$connection = db_query_connection(false);
+	if (!($connection instanceof \PgSql\Connection)) {
+		return null;
+	}
+	return pg_transaction_status($connection);
+}
+}
+
+if (!function_exists('rental_payment_ready')) {
+/**
+ * Whether rentalperiod in the active schema already has payment_id and payment_url. Read only: the columns are added by
+ * includes/betweenUpdates.php at login and by includes/opretfunc.php for new accounts, never at request time.
+ *
+ * @param string $db  The account database, already validated by public_tenant_db().
+ * @return bool  true when both columns exist.
+ */
+function rental_payment_ready($db) {
+	global $db_type;
+	// Only the active schema: a rentalperiod table in another schema must not answer for this one (CodeRabbit on PR #969).
+	// On MySQL the schema is the account database itself.
+	$schema = in_array($db_type, ['mysql', 'mysqli'], true) ? "'" . db_escape_string($db) . "'" : "current_schema()";
+	$qtxt = "SELECT count(DISTINCT column_name) AS n FROM information_schema.columns WHERE table_schema = $schema";
+	$qtxt.= " AND table_name = 'rentalperiod' AND column_name IN ('payment_id', 'payment_url')";
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	return $r && (int)$r['n'] === 2;
+}
+}
+
+if (!function_exists('vibrant_payment_state')) {
+/**
+ * Asks Vibrant (production API, the account's own key) for the state of a payment intent, so a booking is
+ * approved or dropped on the server's own word and never on the browser's. Transport errors are retried twice.
+ * SALDI_VIBRANT_API_BASE may point the call at a local mock in tests; it defaults to Vibrant's production API.
+ *
+ * @param string $apiKey     rentalpayment.apikey of the account.
+ * @param string $paymentId  rentalperiod.payment_id, stored when the server created the payment link.
+ * @return string|null       Vibrant's status, e.g. "succeeded" or "failed"; null when there is no key or id, or
+ *                           Vibrant gave no usable answer.
+ */
+function vibrant_payment_state($apiKey, $paymentId) {
+	if ($apiKey === '' || $paymentId === '') {
+		return null;
+	}
+	$base = getenv('SALDI_VIBRANT_API_BASE') ?: 'https://pos.api.vibrant.app';
+	for ($try = 1; $try <= 3; $try++) {
+		$ch = curl_init(rtrim($base, '/') . '/pos/v1/payment_intents/' . rawurlencode($paymentId));
+		curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+		curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+		curl_setopt($ch, CURLOPT_HTTPHEADER, array('Accept: application/json', 'Apikey: ' . $apiKey, 'Content-Type: application/json'));
+		$body = curl_exec($ch);
+		$code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+		curl_close($ch);
+		if ($body !== false && $code >= 200 && $code < 300) {
+			$result = json_decode($body);
+			return (is_object($result) && isset($result->status) && is_string($result->status)) ? $result->status : null;
+		}
+		if ($body !== false && $code >= 400 && $code < 500) {
+			return null;
+		}
+		if ($try < 3) {
+			sleep(1);
+		}
+	}
+	return null;
+}
+}
+
+if (!function_exists('vibrant_create_payment_link')) {
+/**
+ * Asks Vibrant (the account's own key) for a payment link for a booking, for both booking pages' vibrantPaymentLink.php.
+ * Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts. Anything else (no answer,
+ * an error status, other JSON) gives null, so the page hands out no link it cannot bind to the booking. A failed
+ * request is logged on the server, never printed into the page's JSON answer.
+ * SALDI_VIBRANT_API_BASE may point the call at a local mock in tests; it defaults to Vibrant's production API.
+ *
+ * @param string    $apiKey  rentalpayment.apikey of the account.
+ * @param int|float $amount  The amount to pay, in øre.
+ * @return array{id: string, url: string}|null  The payment intent id and the link, or null.
+ */
+function vibrant_create_payment_link($apiKey, $amount) {
+	$base = getenv('SALDI_VIBRANT_API_BASE') ?: 'https://pos.api.vibrant.app';
+	$ch = curl_init(rtrim($base, '/') . '/pos/v1/payment_link');
+	curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+	curl_setopt($ch, CURLOPT_POST, 1);
+	curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+	curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode(array("amount" => $amount)));
+	curl_setopt($ch, CURLOPT_HTTPHEADER, array('Accept: application/json', 'Apikey: ' . $apiKey, 'Content-Type: application/json'));
+	$body = curl_exec($ch);
+	$code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+	if (curl_errno($ch)) {
+		error_log("vibrant_create_payment_link: the Vibrant request failed: " . curl_error($ch));
+	}
+	curl_close($ch);
+	if (!is_string($body) || $code < 200 || $code >= 300) {
+		return null;
+	}
+	$answer = json_decode($body, true);
+	$paymentId = ifset($answer, 'paymentIntentId');
+	$url = ifset($answer, 'vibrantUrl');
+	if (!is_string($paymentId) || $paymentId === '' || !is_string($url) || $url === '') {
+		return null;
+	}
+	// rentalperiod.payment_id is varchar(100) and payment_url varchar(500) (betweenUpdates.php, opretfunc.php): a value
+	// that does not fit cannot be bound, so it gives no link (never cut short). Bytes, so it always fits.
+	if (strlen($paymentId) > 100 || strlen($url) > 500) {
+		error_log("vibrant_create_payment_link: the answer does not fit the booking (payment intent id " . strlen($paymentId) . ", link " . strlen($url) . " bytes)");
+		return null;
+	}
+	return array('id' => $paymentId, 'url' => $url);
+}
+}
+
+if (!function_exists('booking_bind_payment_link')) {
+/**
+ * Binds a payment link from vibrant_create_payment_link() to a booking that is still open (expiry_time set) and has no
+ * payment yet, and returns the binding the booking has afterwards: this one, or the one a concurrent call bound first.
+ * Both statements run through booking_query_quiet() (PostgreSQL, like the rest of the booking payment), so a failure is
+ * logged and the page still answers JSON.
+ *
+ * @param int                            $bookingId  rentalperiod.id.
+ * @param array{id: string, url: string} $link       The payment intent id and link Vibrant made.
+ * @return array{id: string, url: string}|string  The binding the booking has, "closed" when the booking was cancelled
+ *                                                or closed meanwhile, or "failed" when the binding could not be written or read.
+ */
+function booking_bind_payment_link($bookingId, $link) {
+	$bookingId = (int)$bookingId;
+	$qtxt = "UPDATE rentalperiod SET payment_id = '" . db_escape_string((string)ifset($link, 'id', '')) . "', payment_url = '" . db_escape_string((string)ifset($link, 'url', '')) . "'";
+	$qtxt.= " WHERE id = $bookingId AND expiry_time IS NOT NULL AND (payment_id IS NULL OR payment_id = '')";
+	if (!booking_query_quiet($qtxt)) {
+		return 'failed';
+	}
+	$q = booking_query_quiet("SELECT payment_id, payment_url, expiry_time FROM rentalperiod WHERE id = $bookingId");
+	if (!$q) {
+		return 'failed';
+	}
+	$bound = db_fetch_array($q);
+	if (!$bound || !ifset($bound, 'expiry_time') || (string)ifset($bound, 'payment_id', '') === '') {
+		return 'closed';
+	}
+	return array('id' => (string)ifset($bound, 'payment_id'), 'url' => (string)ifset($bound, 'payment_url'));
+}
+}
+
+if (!function_exists('booking_payment_decision')) {
+/**
+ * What updateBooking does with a booking. The stored payment and Vibrant's answer decide, never the browser alone.
+ *
+ * @param array|false  $booking       rentalperiod row with expiry_time and payment_id, or false when it does not exist.
+ * @param string       $status        What the browser asked for: "approved", "rejected", "timeout", ...
+ * @param string|null  $paymentState  vibrant_payment_state() for the stored payment, or null.
+ * @return string  "not_found", "already_approved" (expiry_time cleared), "approve", "delete" or "pending".
+ */
+function booking_payment_decision($booking, $status, $paymentState) {
+	if (!$booking) {
+		return 'not_found';
+	}
+	if (!$booking['expiry_time']) {
+		return 'already_approved';
+	}
+	if ($paymentState === 'succeeded') {
+		return 'approve';
+	}
+	$noPayment = (string)$booking['payment_id'] === '';
+	if ($status !== 'approved' && ($noPayment || in_array($paymentState, array('failed', 'canceled', 'cancelled'), true))) {
+		return 'delete';
+	}
+	return 'pending';
+}
+}
+
+if (!function_exists('booking_invoice_once')) {
+/**
+ * Invoices a booking's order unless it already has an invoice number. A PostgreSQL advisory lock per order makes
+ * concurrent calls wait for each other, so an order is never invoiced twice; a failed attempt can be repeated later.
+ *
+ * @param int      $orderId  ordrer.id of the booking.
+ * @param callable $invoice  Invoices and mails the order; returns the order id on success (fakturer_ordre()).
+ * An error thrown by $invoice (also an undefined function) counts as a failed attempt and is logged; a transaction the
+ * failed attempt left open or failed is rolled back, and the lock is released in every case.
+ *
+ * @return bool  true when the order is invoiced (now or before), false when invoicing failed.
+ */
+function booking_invoice_once($orderId, $invoice) {
+	global $db_transaktion_depth; // transaktion()'s nesting count (includes/db_query.php)
+	$orderId = (int)$orderId;
+	if ($orderId <= 0) {
+		return false;
+	}
+	// Without the lock two approvals could invoice at the same time, so a failed lock query is a failed attempt
+	// (invoice_failed, a later call retries). No lock was taken, so there is nothing to release.
+	if (!booking_query_quiet("SELECT pg_advisory_lock(841, $orderId)")) {
+		return false;
+	}
+	$done = false;
+	try {
+		$order = db_fetch_array(db_select("SELECT fakturanr FROM ordrer WHERE id = $orderId", __FILE__ . " linje " . __LINE__));
+		$done = $order && !in_array(trim((string)$order['fakturanr']), array('', '0'), true);
+		if (!$done && $order) {
+			$stateBefore = booking_transaction_status();
+			$depthBefore = (int)$db_transaktion_depth;
+			try {
+				$done = (string)call_user_func($invoice, $orderId) === (string)$orderId;
+			} catch (Throwable $e) {
+				// An error thrown while invoicing (also a missing function) is a failed attempt, so the caller answers
+				// invoice_failed and a later call retries it.
+				error_log("booking_invoice_once: invoicing order $orderId failed: " . $e->getMessage());
+				$done = false;
+			}
+			if (!$done) {
+				// A failed attempt can leave the transaction it opened (transaktion('begin') in fakturer_ordre()) open or
+				// failed. It is rolled back, so its partial writes are dropped and the unlock below and a later call get a
+				// usable connection. Only a transaction the attempt opened itself: the connection was idle before it.
+				if ($stateBefore !== null && $stateBefore === PGSQL_TRANSACTION_IDLE
+					&& in_array(booking_transaction_status(), array(PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR), true)) {
+					booking_query_quiet("ROLLBACK");
+				}
+				// The depth goes back also when an inner commit (bogfor()) left the connection idle before the attempt
+				// failed, so later work in the request (shopSyncDrainQueue()) does not think a transaction is still open.
+				$db_transaktion_depth = $depthBefore;
+			}
+		}
+	} finally {
+		// The lock is per database session, so it is released even when invoicing threw. A failed unlock is logged
+		// (booking_query_quiet()) instead of printed into the JSON answer; the lock then ends with the connection.
+		booking_query_quiet("SELECT pg_advisory_unlock(841, $orderId)");
+	}
+	return $done;
+}
+}
+
+if (!function_exists('update_booking_payment')) {
+/**
+ * The updateBooking action of the login-free booking pages (remoteBooking/api.php, mysale/api.php). A payment the
+ * server confirms with Vibrant approves the booking at once (so it is never cleared as expired) and then invoices
+ * it once; if invoicing fails, the booking stays approved and a later call tries the invoice again. Deleting removes
+ * the booking and then its order, only while the booking is still pending.
+ *
+ * @param string   $db       The account database, validated by public_tenant_db().
+ * @param array    $data     The request body: id (booking id) and status.
+ * @param callable $invoice  Invoices and mails an order id and returns it on success (fakturer_ordre()).
+ * @return array{
+ *   status: string,  "not_found" (also when the booking was removed before it could be approved), "approved",
+ *                    "invoice_failed", "deleted", "pending", or "not_ready" before the account has the payment columns
+ *                    (someone logs in once).
+ * }
+ */
+function update_booking_payment($db, $data, $invoice) {
+	// The body is JSON from a public page, so id and status can be lists or objects. Only a scalar counts; anything
+	// else is treated as missing (id 0, no status), which avoids PHP's "Array to string conversion" warning in the
+	// JSON answer and an array id silently becoming booking 1.
+	$rawId = ifset($data, 'id');
+	$rawStatus = ifset($data, 'status');
+	$bookingId = is_scalar($rawId) ? (int)$rawId : 0;
+	$status = is_scalar($rawStatus) ? (string)$rawStatus : '';
+	if (!rental_payment_ready($db)) {
+		return array('status' => 'not_ready');
+	}
+	$booking = db_fetch_array(db_select("SELECT order_id, expiry_time, payment_id FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
+	$bound = $booking && (string)$booking['payment_id'] !== '';
+	$paymentState = null;
+	// Vibrant is asked only while the booking is pending. An approved booking was approved on a payment the server
+	// confirmed, so its answer cannot change the outcome, and a public request should not wait on Vibrant for it.
+	if ($bound && $booking['expiry_time']) {
+		$r = db_fetch_array(db_select("SELECT apikey FROM rentalpayment WHERE id = 1", __FILE__ . " linje " . __LINE__));
+		$paymentState = vibrant_payment_state($r ? (string)$r['apikey'] : '', (string)$booking['payment_id']);
+	}
+	$decision = booking_payment_decision($booking, $status, $paymentState);
+	$orderId = $booking ? (int)$booking['order_id'] : 0;
+	if ($decision === 'approve') {
+		// Claim the row: the expiry cleanup (rental/rental.php cleanUpExpiredBookings()) may have deleted the booking
+		// while Vibrant was asked. Then nothing is approved or invoiced.
+		$claimed = db_fetch_array(db_select("UPDATE rentalperiod SET expiry_time = NULL WHERE id = $bookingId RETURNING order_id", __FILE__ . " linje " . __LINE__));
+		if (!$claimed) {
+			error_log("update_booking_payment: booking $bookingId was removed while its payment " . $booking['payment_id'] . " succeeded; not invoiced");
+			return array('status' => 'not_found');
+		}
+		$orderId = (int)$claimed['order_id'];
+		$decision = 'already_approved';
+	}
+	if ($decision === 'already_approved') {
+		// The approval proved the payment, so an approved booking with a bound payment is invoiced (once) whatever
+		// Vibrant answers now. A failed earlier invoice is retried here, and a missing invoice is never answered as approved.
+		if ($bound && !booking_invoice_once($orderId, $invoice)) {
+			return array('status' => 'invoice_failed');
+		}
+		return array('status' => 'approved');
+	}
+	if ($decision === 'delete') {
+		// Only the binding the decision was made on: a payment bound meanwhile keeps the booking. The booking and its
+		// order go in one transaction, so a failed order delete keeps the booking and leaves no order without a booking.
+		$checked = db_escape_string((string)$booking['payment_id']);
+		transaktion('begin');
+		$qtxt = "DELETE FROM rentalperiod WHERE id = $bookingId AND expiry_time IS NOT NULL AND COALESCE(payment_id, '') = '$checked' RETURNING order_id";
+		// Quiet as well: a failed booking DELETE must answer pending, not put db_select()'s alert in front of the JSON.
+		$result = booking_query_quiet($qtxt);
+		if (!$result) {
+			transaktion('rollback');
+			return array('status' => 'pending');
+		}
+		$deleted = db_fetch_array($result);
+		if ($deleted && !booking_query_quiet("DELETE FROM ordrer WHERE id = " . (int)$deleted['order_id'])) {
+			transaktion('rollback');
+			return array('status' => 'pending');
+		}
+		transaktion($deleted ? 'commit' : 'rollback');
+		if (!$deleted) {
+			$still = db_fetch_array(db_select("SELECT expiry_time FROM rentalperiod WHERE id = $bookingId", __FILE__ . " linje " . __LINE__));
+			return array('status' => !$still ? 'deleted' : ($still['expiry_time'] ? 'pending' : 'approved'));
+		}
+		return array('status' => 'deleted');
+	}
+	return array('status' => $decision);
+}
+}
