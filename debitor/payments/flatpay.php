@@ -36,9 +36,10 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261103 CL/ASR QA: $permission_key is 'pos.kasse|debitor.ordre', so a till user (pos.kasse) can pay by terminal once enforcement is 'deny'.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-// 20261214 CL/MMR SST-1142 The payment runs in flatpayPayment.js: one failed status read no longer ends it (the card was paid but
-//                 no receipt was made), the timeout reads the status once more, 409 terminal.busy gets its own message,
-//                 and errors show the HTTP status.
+// 20261214 CL/MMR SST-1142 The payment runs in flatpayPayment.js, so one failed status read no longer ends a payment the terminal completes.
+//                 The timeout reads the status once more, and an unconfirmed outcome tells the till to check the terminal.
+//                 409 terminal.busy gets its own message, and errors show the HTTP status.
+//                 A paid card payment goes on to the order even when the card receipt cannot be saved.
 /**
  * Injected by ../../includes/online.php, included below:
  * @var string $db
@@ -179,7 +180,7 @@ print "
       if (paused) {
         return;
       }
-      document.getElementById('timestatus').innerText = count;
+      document.getElementById('timestatus').innerText = count;  
       if (count > 0) {
         count--;
         count_down();
@@ -192,24 +193,32 @@ print "
     document.getElementById('status').innerText = note ? note : 'Afventer kort...';
   }
 
-  // Save the terminal's answer with the order, and print it when Saldi prints the card receipt
+  // Save the terminal's answer with the order, and print it when Saldi prints the card receipt.
+  // Returns false when it could not be saved. No second try: save_receipt.php adds a new file per call.
   async function saveReceipt(transaction) {
-    await fetch('save_receipt.php', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        data: transaction,
-        id: '$ordre_id',
-        type: 'flatpay',
-        terminal_id: '$terminal_id'
-      })
-    });
+    let saved = false;
+    try {
+      const response = await fetch('save_receipt.php', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          data: transaction,
+          id: '$ordre_id',
+          type: 'flatpay',
+          terminal_id: '$terminal_id'
+        })
+      });
+      saved = response.ok;
+    } catch (error) {
+      console.error('Error saving the Flatpay receipt:', error);
+    }
 
-    if ('$printfile' !== '') {
+    if (saved && '$printfile' !== '') {
       window.open(\"http://$printserver/saldiprint.php?bruger_id=99&bonantal=1&printfil=$printfile&skuffe=0&gem=1\", '', 'width=200,height=100');
     }
+    return saved;
   }
 
   // Run the payment (flatpayPayment.js) and show how it ended
@@ -234,8 +243,9 @@ print "
     const transaction = outcome.transaction;
     if (outcome.result === 'COMPLETED') {
       cardScheme = transaction.cardScheme || 'unknown';
-      await saveReceipt(transaction);
-      updateUIForSuccess();
+      // The card is paid, so the order goes on even when the card receipt could not be saved
+      const saved = await saveReceipt(transaction);
+      updateUIForSuccess(saved ? '' : 'Kortkvitteringen kunne ikke gemmes');
     } else if (outcome.result === 'FAILED') {
       await saveReceipt(transaction);
       updateUIForFailure('Fejl: ' + transaction.status, transaction.errorText);
@@ -243,17 +253,19 @@ print "
       updateUIForFailure('Terminalen er stadig i gang med en tidligere betaling. Tjek terminalen, og pr\u00f8v igen, n\u00e5r den er f\u00e6rdig', outcome.message);
     } else if (outcome.result === 'START_FAILED') {
       updateUIForFailure('Fejl: Transaction start failed: ' + outcome.message);
+    } else if (outcome.result === 'TIMEOUT') {
+      updateUIForFailure('Timeout: Transaktion annulleret');
     } else {
-      updateUIForFailure('Timeout: Transaktion annulleret', outcome.message);
+      updateUIForFailure('Timeout: Intet svar fra terminalen', outcome.message);
     }
   }
 
-  // Update UI for successful transaction
-  function updateUIForSuccess() {
+  // Update UI for successful transaction; a note stays on the screen a little longer
+  function updateUIForSuccess(note = '') {
     const elm = document.getElementById('status');
     elm.style.backgroundColor = '#51e87d';
-    elm.innerText = 'Success';
-    countdown(1);
+    elm.innerText = note ? 'Success - ' + note : 'Success';
+    countdown(note ? 5 : 1);
     document.getElementById('continue-success').style.display = 'block';
     document.getElementById('continue').style.display = 'none';
   }
