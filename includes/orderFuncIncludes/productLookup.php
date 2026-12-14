@@ -2,7 +2,7 @@
 function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 {
 	global $afd, $afd_lager;
-	global $bgcolor, $bgcolor5, $bordnr, $bruger_id, $brugernavn;
+	global $bgcolor, $bgcolor5, $bordnr, $bruger_id, $brugernavn, $brugernavn_raw;
 	global $db;
 	global $incl_moms;
 	global $menu, $momssats;
@@ -82,8 +82,9 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 		$x++;
 	}
 	if (!$ref) {
-		$ref = $brugernavn;
-		$refSql = db_escape_string((string) $ref);
+		// online.php escapes $brugernavn already; escape the raw name once, or keep the escaped one as it is
+		$ref = isset($brugernavn_raw) ? (string) $brugernavn_raw : $brugernavn;
+		$refSql = isset($brugernavn_raw) ? db_escape_string($ref) : (string) $brugernavn;
 	}
 	if (!$afd && $ref) {
 		$qtxt = "select ansatte.afd from ansatte where navn='$refSql'";
@@ -123,12 +124,13 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 		}
 		if (!$ref) {
 			$ref = $r['ref'];
+			$refSql = db_escape_string((string) $ref);
 		}
 	}
 	if (!$ref) {
-		$ref = $brugernavn;
+		$ref = isset($brugernavn_raw) ? (string) $brugernavn_raw : $brugernavn;
+		$refSql = isset($brugernavn_raw) ? db_escape_string($ref) : (string) $brugernavn;
 	}
-	$refSql = db_escape_string((string) $ref);
 	if ($find = trim($find)) {
 		$find = db_escape_string(strtolower($find));
 		if (strpos($find, '+')) { #20161110
