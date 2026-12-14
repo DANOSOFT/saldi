@@ -17,6 +17,7 @@
 // 20261130 CL/MMR SD-831 Review round 14: the logged statements are plain ASCII and make the same items from a session with another character set (latin1).
 // 20261130 CL/MMR SD-831 Review round 15: a last item renamed after it was read makes the copy do nothing and fail, and the next run makes the right block.
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer saves in the range after the read are skipped and kept as that writer saved them.
+// 20261214 CL/MMR SD-831 Review round 33: the refused-insert test is skipped with a clear message on a server that does not enforce CHECK constraints (MySQL before 8.0.16, MariaDB before 10.2.1).
 
 declare(strict_types=1);
 
@@ -105,6 +106,24 @@ final class CommissionItemSeriesMysqlTest extends TestCase
     private function isMariaDb(): bool
     {
         return stripos($this->observer->server_info, 'MariaDB') !== false;
+    }
+
+    /** Whether the server enforces CHECK constraints: MySQL from 8.0.16, MariaDB from 10.2.1 (older ones accept and ignore them). */
+    private function enforcesCheckConstraints(): bool
+    {
+        $info = (string)$this->observer->server_info;
+        if ($this->isMariaDb()) {
+            // MariaDB may report "5.5.5-10.6.11-MariaDB": the version is the one in front of -MariaDB
+            preg_match('/(\d+)\.(\d+)\.(\d+)-MariaDB/i', $info, $m);
+            $minimum = array(10, 2, 1);
+        } else {
+            preg_match('/^(\d+)\.(\d+)\.(\d+)/', $info, $m);
+            $minimum = array(8, 0, 16);
+        }
+        if (!$m) {
+            return false;
+        }
+        return version_compare("$m[1].$m[2].$m[3]", implode('.', $minimum), '>=');
     }
 
     /** Both series end at 4999 and customer 4999 is saved, so a run creates 5000-9999 of each; edits is the caller's own table. */
@@ -435,6 +454,9 @@ final class CommissionItemSeriesMysqlTest extends TestCase
      */
     public function testARefusedInsertCreatesNothingAndTheRetryFinishesTheBlock(): void
     {
+        if (!$this->enforcesCheckConstraints()) {
+            self::markTestSkipped('the server does not enforce CHECK constraints (needs MySQL 8.0.16+ or MariaDB 10.2.1+): ' . $this->observer->server_info);
+        }
         self::assertTrue($this->observer->query("ALTER TABLE varer ADD CONSTRAINT sd831_refuse CHECK (varenr <> 'kbsil5250')"));
         foreach (array(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT, MYSQLI_REPORT_OFF) as $report) {
             mysqli_report($report);

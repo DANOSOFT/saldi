@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -60,6 +60,7 @@
 // 20261210 CL/MMR SST-999 createBooking moves the end one day on for every closed day in the period (rental_extend_for_closed_days()), before the stand is checked.
 //                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted.
 // 20261210 CL/MMR SD-831 Review round 26: what the kommission item run prints (a refused write's warning with display_errors on) is kept out of the signup's JSON answer.
+// 20261214 CL/MMR SD-831 Review round 33: a signup again reads the saved debitors with the email inside the guarded kommission item run, and a thrown database error there is logged instead of stopping the signup's answer.
 //
 
 
@@ -284,12 +285,7 @@ if(isset($_GET["createCust"])){
         curl_close($ch);
         // SD-831: makes the kommission items an earlier signup could not make, for the saved debitors with this email
         // (a creditor's account number never counts), all in one run: nothing when the items exist
-        $accountNos = array();
-        $debitors = db_select("SELECT kontonr FROM adresser WHERE art = 'D' AND email = '" . db_escape_string($data['email']) . "'", __FILE__ . " linje " . __LINE__);
-        while ($debitor = db_fetch_array($debitors)) {
-            $accountNos[] = $debitor["kontonr"];
-        }
-        bookingEnsureCommissionItems($accountNos);
+        bookingEnsureCommissionItems(array(), $data['email']);
         echo json_encode(["id" => rental_booking_customer_handle($db, $id)]); // not the id: the e-mail is no claim to the customer
         return;
     }
@@ -330,24 +326,44 @@ if(isset($_GET["createCust"])){
  * logged, and the next debitor card load or a signup again with the same email makes the items.
  *
  * @param array<int|string|null>|int|string $accountNos The debitors' account numbers (adresser.kontonr).
+ * @param string|null $email When given, the account numbers of the saved debitors with this email are read here too
+ *                           (a creditor's never counts), inside the same guarded run.
  * @return void
  */
-function bookingEnsureCommissionItems($accountNos) {
+function bookingEnsureCommissionItems($accountNos, $email = null) {
     include_once(__DIR__ . "/../includes/commissionItemSeries.php");
     $accountNos = (array)$accountNos;
+    $runFailed = false;
     // A refused item write prints a PHP or database warning when display_errors is on; this API answers JSON only, so
     // what the run prints is thrown away (the PHP error log and the line below still record the failure)
     $bufferLevel = ob_get_level();
     ob_start();
     try {
-        commissionItemSeriesEnsureForAccounts($accountNos);
+        if ($email !== null) {
+            $debitors = db_select("SELECT kontonr FROM adresser WHERE art = 'D' AND email = '" . db_escape_string((string)$email) . "'", __FILE__ . " linje " . __LINE__);
+            if ($debitors === false) {
+                $runFailed = true;
+            } else {
+                while ($debitor = db_fetch_array($debitors)) {
+                    $accountNos[] = $debitor["kontonr"];
+                }
+            }
+        }
+        if (!$runFailed) {
+            commissionItemSeriesEnsureForAccounts($accountNos);
+        }
+    } catch (Throwable $e) {
+        // E.g. mysqli in strict mode throws a failed read; the signup still answers with its handle
+        error_log('SD-831 remoteBooking: ' . get_class($e) . ': ' . $e->getMessage());
+        $runFailed = true;
     } finally {
         while (ob_get_level() > $bufferLevel) {
             ob_end_clean();
         }
     }
-    if (!empty($GLOBALS['commissionItemSeriesFailed'])) {
-        error_log('SD-831 remoteBooking: kommission items for account(s) ' . implode(', ', array_map('intval', $accountNos)) . ' not made now; a later run makes them');
+    if ($runFailed || !empty($GLOBALS['commissionItemSeriesFailed'])) {
+        $accounts = $accountNos ? 'account(s) ' . implode(', ', array_map('intval', $accountNos)) : 'the saved debitors with this email';
+        error_log('SD-831 remoteBooking: kommission items for ' . $accounts . ' not made now; a later run makes them');
     }
 }
 

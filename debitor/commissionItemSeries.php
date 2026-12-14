@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/commissionItemSeries.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- debitor/commissionItemSeries.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,7 @@
 // 20261201 CL/MMR SD-831 Review round 22: everything printed before the answer (e.g. a warning from the roles gate) is kept out of the JSON, and the session is started without @.
 // 20261201 CL/MMR SD-831 Review round 22: when the request ends before the endpoint answers (e.g. live's online.php refuses a user without debitor rights with an HTML box), the answer is still JSON.
 // 20261201 CL/MMR SD-831 Review round 23: the shutdown handler leaves a refusal the roles gate has already sent (perm_refuse() empties the buffers and answers itself) as the only answer.
+// 20261214 CL/MMR SD-831 Review round 33: the session is closed after the CSRF and permission checks, so another request from the same browser does not wait for the series run.
 
 /**
  * Injected by ../includes/connect.php, included below:
@@ -128,6 +129,8 @@ if (function_exists('perm_enforce_request')) {
 	ob_start();
 	perm_enforce_request(null, 'write', false, (int)$modulnr);
 }
+// The checks are done and the run does not use the session: release it, so the user's next page does not wait for the run
+session_write_close();
 $created = commissionItemSeriesEnsureForDebitors();
 if (!empty($GLOBALS['commissionItemSeriesFailed'])) {
 	commissionItemSeriesAnswer(500, array('ok' => false, 'error' => 'series', 'created' => $created));

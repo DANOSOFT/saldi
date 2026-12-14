@@ -62,6 +62,18 @@ final class commissionItemSeries extends TestCase
         $this->assertSame('open', commissionItemSeriesTransactionState(new stdClass(), 'mysql', 0));
     }
 
+    public function testOnlyItemsOfTheSeriesHaveANumber(): void
+    {
+        // kb/kn + a 3-character shop code without digits + a number without a leading zero (review round 33, PR #1139)
+        $this->assertSame(4999, commissionItemSeriesNumber('kb', 'kbsil4999'));
+        $this->assertSame(5000, commissionItemSeriesNumber('kn', 'KNsil5000'));
+        $this->assertSame(5000, commissionItemSeriesNumber('kb', 'kbab-5000'));
+        // An ordinary item that only looks like the next number, e.g. kb + 123 + 5000
+        $this->assertSame(0, commissionItemSeriesNumber('kb', 'kb1235000'));
+        $this->assertSame(0, commissionItemSeriesNumber('kb', 'kbsil05000'));
+        $this->assertSame(0, commissionItemSeriesNumber('kb', 'knsil5000'));
+    }
+
     public function testOneRunCreatesAtMostThreeBlocksPerSeries(): void
     {
         // The furthest customer within reach of 4999 is 14999, a block end, so the block after it is made too

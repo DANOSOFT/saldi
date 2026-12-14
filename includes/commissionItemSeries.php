@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/commissionItemSeries.php --- ver 5.1.1 --- 2026-12-01 ---
+// --- includes/commissionItemSeries.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,6 +52,8 @@
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer (e.g. the item card) has saved in the range by the time the insert runs are skipped and left as they are, case-insensitively.
 // 20261130 CL/MMR SD-831 Review round 18: the run always uses db_modify()'s webservice mode, so a refused statement is a reported failure and never ends the caller's request (e.g. the booking signup).
 // 20261201 CL/MMR SD-831 Review round 20: commissionItemSeriesEnsureForAccounts() takes several account numbers in one run; each series uses the highest of them within its reach, the same whatever their order.
+// 20261214 CL/MMR SD-831 Review round 33: the quick way out only counts an item of the series (commissionItemSeriesNumber(), the same rule as the series read), so an ordinary item such as kb1235000 no longer stops the fill.
+// 20261214 CL/MMR SD-831 Review round 33: a failed lookup of the highest saved debitor number is reported as a failure instead of a run with nothing to do.
 
 if (!defined('COMMISSION_ITEM_SERIES_BLOCK')) {
 	// Morten 2026-11-16: at 4999 the shop gets 5000-9999, at 9999 10000-14999, at 14999 15000-19999, and so on.
@@ -287,6 +289,23 @@ if (!function_exists('commissionItemSeriesLastNo')) {
 	}
 }
 
+if (!function_exists('commissionItemSeriesNumber')) {
+	/**
+	 * The number of a kommission series item: <prefix>, a 3-character shop code (no digits) and 1-9 digits without a
+	 * leading zero, e.g. 4999 for kbsil4999. The shop code is 3 bytes, as the settlement and the labels read it.
+	 *
+	 * @param string $prefix 'kb' or 'kn'.
+	 * @param string $itemNo varer.varenr.
+	 * @return int The number, or 0 when the item is not part of the series (e.g. kb1235000).
+	 */
+	function commissionItemSeriesNumber($prefix, $itemNo) {
+		if (!preg_match('/^' . $prefix . '([^0-9]{3})([1-9][0-9]{0,8})$/i', (string)$itemNo, $m)) {
+			return 0;
+		}
+		return (int)$m[2];
+	}
+}
+
 if (!function_exists('commissionItemSeriesFill')) {
 	/**
 	 * Create the missing items of one series (kb or kn) after its last item, when $accountNo has reached that item.
@@ -306,10 +325,14 @@ if (!function_exists('commissionItemSeriesFill')) {
 		if ($prefix !== 'kb' && $prefix !== 'kn') {
 			return 0;
 		}
-		// Quick way out: the series already goes past this customer, or the shop has no such series.
-		$qtxt = "select id from varer where lower(varenr) like '{$prefix}___" . ((int)$accountNo + 1) . "'";
-		if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-			return 0;
+		// Quick way out: the series already goes past this customer (an item of the series, by the same rule as below, with
+		// the next number; an ordinary item such as kb1235000 does not count), or the shop has no such series.
+		$qtxt = "select varenr from varer where lower(varenr) like '{$prefix}___" . ((int)$accountNo + 1) . "'";
+		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+		while ($q && $r = db_fetch_array($q)) {
+			if (commissionItemSeriesNumber($prefix, (string)$r['varenr']) === (int)$accountNo + 1) {
+				return 0;
+			}
 		}
 		if (!db_fetch_array(db_select("select id from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__))) {
 			return 0;
@@ -322,8 +345,9 @@ if (!function_exists('commissionItemSeriesFill')) {
 		$q = db_select("select id, varenr, md5(varenr) as fingerprint from varer where lower(varenr) like '$prefix%'", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$itemNo = (string)$r['varenr'];
-			if (preg_match('/^' . $prefix . '([^0-9]{3})([1-9][0-9]{0,8})$/i', $itemNo, $m) && (int)$m[2] > $topNo) {
-				$topNo = (int)$m[2];
+			$itemNumber = commissionItemSeriesNumber($prefix, $itemNo);
+			if ($itemNumber > $topNo) {
+				$topNo = $itemNumber;
 				$topId = (int)$r['id'];
 				$topItemNo = $itemNo;
 				$topFingerprint = strtolower((string)$r['fingerprint']);
@@ -524,6 +548,7 @@ if (!function_exists('commissionItemSeriesEnsureForDebitors')) {
 	 */
 	function commissionItemSeriesEnsureForDebitors() {
 		global $db_type;
+		$GLOBALS['commissionItemSeriesFailed'] = false;
 		if (!commissionItemSeriesEnabled()) {
 			return 0;
 		}
@@ -532,7 +557,13 @@ if (!function_exists('commissionItemSeriesEnsureForDebitors')) {
 		} else {
 			$qtxt = "select max(cast(kontonr as bigint)) as top from adresser where art = 'D' and kontonr ~ '^[0-9]{1,9}$'";
 		}
-		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+		if ($q === false) {
+			// The lookup failed: reported as a failure, not as a run that had nothing to do
+			$GLOBALS['commissionItemSeriesFailed'] = true;
+			return 0;
+		}
+		$r = db_fetch_array($q);
 		$accountNo = $r ? (int)$r['top'] : 0;
 		// A series this number is out of reach for uses the highest saved customer within reach (commissionItemSeriesFill())
 		return $accountNo > 0 ? commissionItemSeriesRun($accountNo, true) : 0;

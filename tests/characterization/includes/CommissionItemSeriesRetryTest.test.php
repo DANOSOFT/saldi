@@ -22,6 +22,7 @@
 // 20261210 CL/MMR SD-831 Review round 27: the item numbers are sorted with COLLATE "C" (byte order), so the expected order holds whatever the test database's default collation is (CI's put kbab-5250 before KBAB-5251).
 // 20261214 CL/MMR SD-831 Review round 29: with includes/applicationLog.php (live) the write log is read from this installation's temp/<db> (applicationLogDirectory()), older versions keep the working-directory folder, and only folders the test made are removed.
 // 20261214 CL/MMR SD-831 Review round 30: the cleanup removes only the log files the run made in the tenant folder, and a folder only when the test made it and it is empty.
+// 20261214 CL/MMR SD-831 Review round 33: an ordinary item that only looks like the series' next number (kb1235000) does not stop the fill.
 
 declare(strict_types=1);
 
@@ -516,6 +517,21 @@ final class CommissionItemSeriesRetryTest extends TestCase
         ob_end_clean();
         self::assertSame(0, $created);
         self::assertSame(array('count' => 0, 'max' => 4999, 'dupes' => 0), $this->series('kb'));
+    }
+
+    /** Review round 33: an ordinary item that matches kb___5000 (kb + 123 + 5000) is not the series' next item. */
+    public function testAnOrdinaryItemLikeTheNextNumberDoesNotStopTheFill(): void
+    {
+        pg_query($this->connection, "INSERT INTO varer (varenr, beholdning, beskrivelse, salgspris) VALUES
+            ('kb1235000', 3, 'Ordinary item', 10), ('KN1235000', 3, 'Ordinary item', 10)");
+        self::assertSame(10000, $this->runForDebitors());
+        self::assertFalse($GLOBALS['commissionItemSeriesFailed']);
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kb'));
+        self::assertSame(array('count' => 5000, 'max' => 9999, 'dupes' => 0), $this->series('kn'));
+        // The ordinary items are left as they were; a genuine next item stops the next run
+        $r = pg_fetch_assoc(pg_query($this->connection, "SELECT count(*) AS n FROM varer WHERE varenr IN ('kb1235000', 'KN1235000') AND beholdning = 3"));
+        self::assertSame('2', $r['n']);
+        self::assertSame(0, $this->runForDebitors());
     }
 
     /** A phone or CVR number saved as account number neither floods varer nor blocks the real customers' block. */
