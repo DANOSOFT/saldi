@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/mysale.php -----ver 5.1.1 ----2026-11-13--------------
+// --- mysale/mysale.php -----ver 5.1.1 ----2026-12-14--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,8 @@
 //                The password is skipped only for a session signed in as that customer of that regnskab (mySaleSignedInAs()), not for the same customer id at another shop.
 //                A temporary code signs in the customer number and regnskab of the recovery row it matches, not the regnskab of the file's last row or another customer with the same e-mail.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261214 CL/MMR MB-210: Glemt kode escapes the posted e-mail and account number in the customer lookup.
+//                 The regnskab check and the online clean-up escape the regnskab name from the link.
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
@@ -209,7 +211,7 @@ include ('../includes/std_func.php');
 // revomoves leftover.
 $logtime = date('U');
 $tmp = $logtime - 10;
-$qtxt = "select id from regnskab where db = '$db'"; #20230918
+$qtxt = "select id from regnskab where db = '". db_escape_string($db) ."'"; #20230918
 if (!$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 	print "<center><br><br><br><br><b>Konto ikke fundet<br><br>Kontakt butikken.</b>";
 	exit;
@@ -327,7 +329,7 @@ if ($account && !$resetPW) {
 					$qtxt.= "'0',0,'". date('U') ."',FALSE,'1')";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					include ('../includes/online.php');
-					$qtxt = "select id,kontonr,firmanavn from adresser where lower(email) = '$email' and kontonr = '". $_POST['pw'] ."'";
+					$qtxt = "select id,kontonr,firmanavn from adresser where lower(email) = '". db_escape_string($email) ."' and kontonr = '". db_escape_string($pw) ."'";
 					if ($r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 						$found=1;
 						$data = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZabcefghijklmnopqrstuvwxyz';
@@ -363,7 +365,7 @@ if ($account && !$resetPW) {
 					}
 #cho __line__." connect<br>";	
 					include ('../includes/connect.php');
-					$qtxt = "delete from online where session_id = '$s_id' and brugernavn = '". db_escape_string($email) ."' and db = '$databases[$x]'";
+					$qtxt = "delete from online where session_id = '$s_id' and brugernavn = '". db_escape_string($email) ."' and db = '". db_escape_string($databases[$x]) ."'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					$x++;
 				}
