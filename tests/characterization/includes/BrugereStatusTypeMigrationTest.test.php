@@ -124,6 +124,9 @@ final class BrugereStatusTypeMigrationTest extends TestCase
         self::assertSame(array('never' => 'NULL', 'f' => 'false', 'zero' => 'false', 'false' => 'false', 't' => 'true',
             'on' => 'true', 'blank' => 'NULL', 'word' => 'NULL'), self::statuses());
         self::assertNull(pg_fetch_result(pg_query(self::$conn, "SELECT column_default FROM information_schema.columns WHERE table_name = 'brugere' AND column_name = 'status' AND table_schema = current_schema()"), 0, 0));
+        // Unknown legacy values ('', 'aktiv') stay able to log in and are now active everywhere: the boolean user count of
+        // includes/entitlements.php (status is true or status is null) counts every user the login lets in.
+        self::assertSame('5', (string) pg_fetch_result(pg_query(self::$conn, 'SELECT count(*) FROM brugere WHERE (status IS TRUE OR status IS NULL)'), 0, 0));
         self::assertCloseAndReopenWork();
     }
 

@@ -294,9 +294,11 @@ if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 	db_modify("ALTER TABLE brugere ADD COLUMN status boolean", __FILE__ . " linje " . __LINE__);
 }
 // 20261214 CL/MMR SST-1141 Older PostgreSQL ledgers have brugere.status as smallint or varchar, where closing or reopening a user
-// (status = false / true) stops with a database error, or in varchar stores the text 'false', which the login does not read as closed.
+// (status = false / true) stops with a database error, or in varchar stores the text 'false', which the login did not read as closed
+// (the closed-user checks read it as closed since SST-1141 too, until this block has made the column boolean).
 // The column becomes boolean once: 'f' and '0' (closed at the login) and 'false' (closed in varchar) become false,
-// 't', 'true', '1' and 'on' become true, anything else NULL (active). MySQL/MariaDB are left as they are.
+// 't', 'true', '1' and 'on' become true, anything else NULL (active, as the login has always let such a user in; the
+// user count of the subscription and Assist then treat them as active too). MySQL/MariaDB are left as they are.
 $qtxt = "SELECT data_type AS data_type FROM information_schema.columns WHERE table_name='brugere' and column_name='status'" . $sawanehSchema;
 if (!$sawanehMysql && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) && strtolower((string) $r['data_type']) !== 'boolean') {
 	db_modify("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT", __FILE__ . " linje " . __LINE__);
