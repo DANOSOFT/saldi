@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----/lager/varekort_includes/notesEtx.php----ver 5.1.1---2026-11-14-----
+// ----/lager/varekort_includes/notesEtx.php----ver 5.1.1---2026-12-09-----
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,8 @@
 // 20240527 MMK - Added Wolt intergration settings
 // 20260902 Sawaneh Added id pcSecNotes so the field-visibility panel can toggle the section
 // 20261114 CL/ASR The "Volt intergeret" checkbox is gone: the Wolt integration it was meant for was never built, and nothing saved or read it.
+// 20261209 CL/SS Udgået was shown ticked for an item stored with lukket='' (PHP 8: '' == 0 is false), so saving the card closed it.
+//                Now ticked only for a set value, the same test the save and the POS scan use.
 
 include("../includes/topline_settings.php");
 
@@ -63,7 +65,7 @@ $title.= "Feltet er låst, hvis beholdningen er forskellig fra 0, der er variant
 print "<td><span title='$title'>Samlevare</span>";
 print "&nbsp;<input $readonly title='$title' class='inputbox' type=checkbox name='samlevare' $checked></td>";
 if ($readonly) print "<input type=hidden name='samlevare' value='$samlevare'>";
-if ($lukket==0) print "<td>Udg&aring;et &nbsp;<input class='inputbox' type=checkbox name=lukket></td>";
+if (!$lukket) print "<td>Udg&aring;et &nbsp;<input class='inputbox' type=checkbox name=lukket></td>";
 else print "<td>Udg&aring;et &nbsp;<input class='inputbox' type=checkbox name=lukket checked></td>";
 print "</tbody></table></td></tr>\n";# <- Note tabel 
 print "<!-- varekort_includes/notesEtc.php end -->\n"; 

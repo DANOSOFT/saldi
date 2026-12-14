@@ -1,4 +1,5 @@
 <?php
+// 20261210 CL/MMR SST-1045: The confirmation goes out only for a booking this visitor's session made through this page, as updateBooking in api.php asks (rental_booking_noted()); any other id is answered 403 before the booking is read.
     $data = json_decode(file_get_contents('php://input'), true);
     $startDate = $data['start_date'];
     $endDate = $data['end_date'];
@@ -11,9 +12,16 @@
     include(__DIR__ . "/../includes/connect.php");
     include(__DIR__ . "/../includes/std_func.php");
     include_once(__DIR__ . "/../includes/publicTenantDb.php");
+    include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
     $db = public_tenant_db($db);
 
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
+    // Only a booking this visitor's session made through this page (createBooking in api.php recorded it there).
+    if (!rental_booking_noted(rental_booking_session_read(), ifset($data, "booking_id", 0), $db)) {
+        http_response_code(403);
+        echo json_encode(["sent" => false, "error" => "Unknown booking"]);
+        exit;
+    }
 
     $query = db_select("SELECT * FROM adresser WHERE art = 'S'", __FILE__ . " linje " . __LINE__);
     $row = db_fetch_array($query);

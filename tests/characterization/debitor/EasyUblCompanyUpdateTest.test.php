@@ -28,15 +28,27 @@ use PHPUnit\Framework\TestCase;
 // 20261118 CL/MMR SST-1038 The success log keeps id and hasEndpointPeppol, not the contact and bank details.
 // 20261203 CL/MMR SST-1003 A LATIN9 regnskab's texts are logged readable and masked without PHP warnings, and a failed pattern writes no text (CodeRabbit, PR #1163).
 //                 The NemHandel refusal log keeps the HTTP status code (CodeRabbit, PR #1163).
+// 20261203 CL/SZ SST-987 (master merge): the refusal log also has the webhook key replaced (easyubl_webhook_redact(), faked here).
+// 20261207 CL/SZ SST-987 (master merge): the webhook-key fake is defined in setUp(), as SST-1003's tests run the same log lines, which now call easyubl_webhook_redact().
 final class EasyUblCompanyUpdateTest extends TestCase
 {
     private const API = __DIR__ . '/../../../debitor/api.php';
 
+    /** The account's webhook key in the fake settings (SST-987); the page's log files must not contain it. */
+    private const WEBHOOK_KEY = 'k3y0123456789abcdef';
+
     private string $dir = '';
 
-    /** The log helpers (easyUblLogSafe() and friends) are defined once from api.php, as the page does. */
+    /**
+     * The log helpers (easyUblLogSafe() and friends) are defined once from api.php, as the page does.
+     * easyubl_webhook_redact() is faked: the real one (includes/stdFunc/easyUblWebhookKey.php) reads the key
+     * from the settings table, and there is no database here.
+     */
     protected function setUp(): void
     {
+        if (!function_exists('easyubl_webhook_redact')) {
+            eval('function easyubl_webhook_redact($text) { return str_replace(\'' . self::WEBHOOK_KEY . '\', \'REDACTED\', (string)$text); }');
+        }
         if (!function_exists('easyUblLogSafe')) {
             eval($this->lift('function createCompany(', '    /**' . "\n" . '     * The contact and bank values', '    // Update company data at EasyUBL'));
         }
@@ -177,6 +189,7 @@ final class EasyUblCompanyUpdateTest extends TestCase
             $ch = curl_init();
             $httpCode = 200;
             $data = array('name' => 'Testfirma ApS', 'cvr' => 'DK12345674', 'registerAsRecipient' => true,
+                'webhookUrl' => 'https://example.test/sz/debitor/easyUBL.php?key=' . self::WEBHOOK_KEY,
                 'defaultContact' => array('email' => 'bogholder@testfirma.example', 'sms' => '+4512345678'),
                 'payment' => array('bankAccount' => '1234-0012345678'));
             $response = array('hasEndpointPeppol' => false, 'id' => 'c-1', 'defaultContact' => array('email' => 'bogholder@testfirma.example'));
@@ -196,6 +209,7 @@ final class EasyUblCompanyUpdateTest extends TestCase
         self::assertStringNotContainsString('bogholder@testfirma.example', $log, 'no contact e-mail: temp/ is under the web root');
         self::assertStringNotContainsString('+4512345678', $log, 'no phone number');
         self::assertStringNotContainsString('1234-0012345678', $log, 'no bank account');
+        self::assertStringNotContainsString(self::WEBHOOK_KEY, $log, 'no webhook key (SST-987)');
     }
 
     /** Sent data and an answer that both carry the contact and bank details. */

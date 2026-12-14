@@ -9,6 +9,7 @@
 // 20261116 CL/ASR The session also keeps the bookings its createBooking made, per regnskab (rental_booking_note()), and updateBooking acts only on those (rental_booking_noted_in_session()).
 //                 Mit salg keeps its bookings apart from the booking page's (rental_booking_mysale_notes()), so each page's updateBooking acts only on bookings made through it.
 //                 rental_booking_note_in_session() answers false also when the session could not be saved (session_write_close() answers true then and only warns), so createBooking makes no hold.
+// 20261210 CL/MMR SST-1045: rental_booking_session_read() gives the payment link and confirmation mail pages the visitor's session read-only, and rental_booking_cust_id() the booking's customer.
 
 if (!function_exists('rental_booking_customer_issue')) {
 /**
@@ -242,5 +243,35 @@ if (!function_exists('rental_booking_mysale_notes')) {
  */
 function rental_booking_mysale_notes($db) {
 	return 'mysale:' . $db;
+}
+}
+
+if (!function_exists('rental_booking_session_read')) {
+/**
+ * The visitor's session for a page that only asks about it (the booking pages' payment link and confirmation mail,
+ * vibrantPaymentLink.php and sendMail.php): opened read-only, and only when the request carries the session cookie, so
+ * a request without one starts no session, and the session is not held while the page waits on Vibrant or the mail.
+ *
+ * @return array<string, mixed> what the session holds; an empty array without a session
+ */
+function rental_booking_session_read() {
+	if (session_status() === PHP_SESSION_NONE && isset($_COOKIE[session_name()])) {
+		session_start(['read_and_close' => true]);
+	}
+	return (isset($_SESSION) && is_array($_SESSION)) ? $_SESSION : array();
+}
+}
+
+if (!function_exists('rental_booking_cust_id')) {
+/**
+ * The customer a booking is for: what Mit salg asks about once it knows the booking is the session's
+ * (mySaleBookingAccess() in mysale/shopLookup.php).
+ *
+ * @param int $bookingId rentalperiod.id
+ * @return int its adresser.id; 0 when the booking is gone
+ */
+function rental_booking_cust_id($bookingId) {
+	$row = db_fetch_array(db_select("SELECT cust_id FROM rentalperiod WHERE id = " . (int)$bookingId, __FILE__ . " linje " . __LINE__));
+	return $row ? (int)$row['cust_id'] : 0;
 }
 }
