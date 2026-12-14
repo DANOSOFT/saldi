@@ -32,7 +32,8 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 	// SST-1135: values that end up in SQL: ids as integers, the reference escaped, sort and search field only from known columns
 	$id = (int) $id;
 	$bruger_id = (int) $bruger_id;
-	$refSql = db_escape_string((string) $ref);
+	// A caller may pass the session username, which online.php has escaped already; escape any other reference once
+	$refSql = ((string) $ref === (string) $brugernavn) ? (string) $brugernavn : db_escape_string((string) $ref);
 	$sortColumns = array('id', 'varenr', 'beskrivelse', 'salgspris', 'beholdning', 'enhed');
 	if ($sort == 'ordredate' || $sort == 'ordrenr') {
 		$sort = 'varenr';
@@ -108,11 +109,11 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 	if ($afd) { #20161022
 		$qtxt = "select box1 from grupper where kodenr='" . (int) $afd . "' and art = 'AFD'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		$lager = (int) $r['box1'];
+		$lager = $r ? (int) $r['box1'] : 0;
 		if (!$lager) {
 			$qtxt = "select kodenr from grupper where box1='" . (int) $afd . "' and art = 'LG'";
 			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			$lager = (int) $r['kodenr'];
+			$lager = $r ? (int) $r['kodenr'] : 0;
 		}
 	}
 	$lager = (int)$lager;
