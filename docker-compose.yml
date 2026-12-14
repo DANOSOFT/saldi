@@ -20,6 +20,9 @@ services:
       SALDI_ASSIST_CONTEXT_SECRET: ${SALDI_ASSIST_CONTEXT_SECRET:-}
       SALDI_ASSIST_KID: ${SALDI_ASSIST_KID:-k2026a}
       SALDI_ASSIST_WIDGET_URL: ${SALDI_ASSIST_WIDGET_URL:-https://wuweiworkai.com/chaty-v2/widget.js}
+      # Nyhedsbrev (Sender.net) under Personlige indstillinger > Notifikationer: uden begge er kortet skjult
+      SALDI_SENDER_API_KEY: ${SALDI_SENDER_API_KEY:-}
+      SALDI_SENDER_NEWSLETTER_GROUP: ${SALDI_SENDER_NEWSLETTER_GROUP:-}
     restart: unless-stopped
 
   postgres:

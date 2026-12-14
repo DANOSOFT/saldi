@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- systemdata/personalSettings.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- systemdata/personalSettings.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -55,6 +55,9 @@
 // 20261114 ASR css/saldi-theme.css linked before the kit, so css/personalSettings.css's dark values have the theme's tokens to read; light unchanged.
 // 20261114 CL/ASR Profil has a card Skjulte spørgsmål: the questions this user answered with Vis ikke igen in Saldi's message box (settings var_grp 'dialogs'), each with Vis igen, saved with Gem (owner, 14 Nov 2026).
 // 20261114 CL/ASR Sikkerhed: two-factor login is one choice of Slået fra, Kode på SMS and Kode på e-mail (it was a tick box, and SMS won whenever there was a phone number). The choice is kept by includes/twoFactor.php.
+// 20261214 CL/PS Notifikationer has a card Nyhedsbrev: the user types an e-mail and signs up for / off Saldi's newsletter in Sender.net (includes/senderNewsletter.php).
+//                The address is kept per user in settings (var_grp 'newsletter', var_name 'email'); the tick box shows what Sender says now, so an unsubscribe via the link in a mail shows here.
+//                The card is shown only when SALDI_SENDER_API_KEY and SALDI_SENDER_NEWSLETTER_GROUP are set on the server.
 /**
  * Injected by ../includes/connect.php and ../includes/online.php, included below:
  * @var string $brugernavn
@@ -82,6 +85,7 @@ include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/twoFactor.php");
 include_once(__DIR__ . "/../includes/notifications.php");
+include_once(__DIR__ . "/../includes/senderNewsletter.php");
 include_once(__DIR__ . "/../includes/settings/SettingsService.php");
 include_once(__DIR__ . "/../includes/settings/components.php"); // settings_back_button(), the Tilbage of every settings page
 
@@ -124,6 +128,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canEdit) {
 
 $flash = personal_settings_flash($_GET, (int) $sprog_id);
 $data = $canEdit ? personal_settings_load((int) $bruger_id, $isRevisor, (string) $brugernavn, (string) $rettigheder, $sessionRows, $s_id, (int) $sprog_id) : null;
+if ($data !== null && $tab === 'notifications' && !$isRevisor) {
+	// Asks Sender only on this tab, so the other tabs do not wait for it.
+	$data['newsletter'] = personal_settings_newsletter_state((string) $data['newsletterEmail'], sender_newsletter_config());
+}
 personal_settings_view($data, $flash, $selfUrl, $tab, (int) $sprog_id, (string) $db_encode);
 
 // ---------------------------------------------------------------- controller helpers
@@ -275,6 +283,19 @@ function personal_settings_save(array $post, int $brugerId, string $brugernavn, 
 		}
 		update_settings_value('digest', 'notifications', !empty($post['digest']) ? '1' : '0', 'Daily summary by e-mail', $brugerId);
 	}
+	if ($tab === 'notifications' && !$isRevisor && !empty($post['newsletter_shown'])) {
+		$newsletterConfig = sender_newsletter_config();
+		if ($newsletterConfig !== null) {
+			personal_settings_save_newsletter($post, $brugerId, $brugernavn, (string) $current['newsletterEmail'], $newsletterConfig, $out);
+			if (isset($out['nl'])) {
+				// The newsletter's own message says what happened; on an error the bell choices above were still saved.
+				unset($out['saved']);
+				if ($out['nl'] === 'err' || $out['nl'] === 'invalid') {
+					$out['saved_other'] = 1;
+				}
+			}
+		}
+	}
 
 	if ($reloadShell) {
 		// index/main.php polls this cookie and reloads itself, so sidebar colours and texts follow.
@@ -289,6 +310,80 @@ function personal_settings_save(array $post, int $brugerId, string $brugernavn, 
 		}
 	}
 	return $out;
+}
+
+/**
+ * Newsletter sign-up / sign-off in Sender.net. Only a change against what the card showed
+ * (newsletter_was) is sent, so saving the tab's other choices does not call Sender.
+ *
+ * @param string                              $stored The address this user signed up with in Saldi, '' for none.
+ * @param array{apiKey: string, group: string} $config From sender_newsletter_config().
+ * @param array<string, mixed>                $out    Redirect parameters; 'nl' (on / off / err / invalid) is added here.
+ */
+function personal_settings_save_newsletter(array $post, int $brugerId, string $brugernavn, string $stored, array $config, array &$out): void
+{
+	$want = !empty($post['newsletter']);
+	$was = !empty($post['newsletter_was']);
+	$email = trim(isset($post['newsletter_email']) ? (string) $post['newsletter_email'] : '');
+
+	if ($want) {
+		if ($was && $stored !== '' && strcasecmp($stored, $email) === 0) {
+			return;
+		}
+		if (strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+			$out['nl'] = 'invalid';
+			return;
+		}
+		if (!sender_newsletter_subscribe($email, $config)) {
+			$out['nl'] = 'err';
+			return;
+		}
+		if ($stored !== '' && strcasecmp($stored, $email) !== 0) {
+			// A new address replaces the old one on the list; the new one is already on, so a failure here is not shown.
+			sender_newsletter_unsubscribe($stored, $config);
+		}
+		update_settings_value('email', 'newsletter', db_escape_string($email), 'Newsletter e-mail (Sender.net)', $brugerId);
+		audit_log('user.newsletter', $brugernavn . ': tilmeldt nyhedsbrev (' . $email . ')');
+		$out['nl'] = 'on';
+		return;
+	}
+
+	if ($stored === '') {
+		return;
+	}
+	if ($was) {
+		if (!sender_newsletter_unsubscribe($stored, $config)) {
+			$out['nl'] = 'err';
+			return;
+		}
+		audit_log('user.newsletter', $brugernavn . ': frameldt nyhedsbrev (' . $stored . ')');
+		$out['nl'] = 'off';
+	}
+	// Signed off here, or already off in Sender (the link in a mail): nothing left to remember.
+	update_settings_value('email', 'newsletter', '', 'Newsletter e-mail (Sender.net)', $brugerId);
+}
+
+/**
+ * What the Nyhedsbrev card shows: the stored address and whether Sender has it on the list now.
+ *
+ * @param array{apiKey: string, group: string}|null $config From sender_newsletter_config(); null hides the card.
+ * @return array{subscribed: bool, email: string, note: string}|null note: 'unsubscribed' when the user left via
+ *         the link in a mail, '' otherwise.
+ */
+function personal_settings_newsletter_state(string $stored, ?array $config): ?array
+{
+	if ($config === null) {
+		return null;
+	}
+	if ($stored === '') {
+		return array('subscribed' => false, 'email' => '', 'note' => '');
+	}
+	$status = sender_newsletter_status($stored, $config);
+	if ($status === null) {
+		// Sender did not answer: show what Saldi last did.
+		return array('subscribed' => true, 'email' => $stored, 'note' => '');
+	}
+	return array('subscribed' => $status === 'subscribed', 'email' => $stored, 'note' => $status === 'unsubscribed' ? 'unsubscribed' : '');
 }
 
 /**
@@ -468,6 +563,7 @@ function personal_settings_load(int $brugerId, bool $isRevisor, string $brugerna
 		'admins'    => $admins,
 		'notifOff'  => function_exists('notif_disabled_types') ? notif_disabled_types($brugerId) : array(),
 		'digest'    => ((string) get_settings_value('digest', 'notifications', '0', $brugerId) === '1'),
+		'newsletterEmail' => $isRevisor ? '' : trim((string) get_settings_value('email', 'newsletter', '', $brugerId)),
 		'dialogsHidden' => personal_settings_hidden_dialogs($brugerId),
 	);
 }
@@ -500,6 +596,16 @@ function personal_settings_flash(array $get, int $sprogId): array
 	}
 	if (isset($get['err']) && $get['err'] === 'csrf') {
 		$flash[] = array('type' => 'err', 'text' => findtekst('7804|Siden var udløbet, så intet blev gemt. Prøv igen.', $sprogId));
+	}
+	$nl = isset($get['nl']) ? (string) $get['nl'] : '';
+	if ($nl === 'on') {
+		$flash[] = array('type' => 'ok', 'text' => findtekst('personal.newsletter.flash_on|Du er nu tilmeldt nyhedsbrevet.', $sprogId));
+	} elseif ($nl === 'off') {
+		$flash[] = array('type' => 'ok', 'text' => findtekst('personal.newsletter.flash_off|Du er nu frameldt nyhedsbrevet.', $sprogId));
+	} elseif ($nl === 'invalid') {
+		$flash[] = array('type' => 'err', 'text' => findtekst('personal.newsletter.flash_invalid|Skriv en gyldig e-mailadresse for at tilmelde dig nyhedsbrevet.', $sprogId));
+	} elseif ($nl === 'err') {
+		$flash[] = array('type' => 'err', 'text' => findtekst('personal.newsletter.flash_error|Nyhedsbrevet kunne ikke opdateres lige nu. Prøv igen om lidt.', $sprogId));
 	}
 	if (isset($get['sessions']) && $get['sessions'] === 'out') {
 		$flash[] = array('type' => 'ok', 'text' => findtekst('5623|Andre enheder er logget ud', $sprogId));
@@ -852,6 +958,16 @@ function personal_settings_view_access(array $d, callable $h, callable $t, int $
 function personal_settings_view_notifications(array $d, callable $h, callable $t, string $selfUrl): void
 {
 	$types = function_exists('notif_types') ? notif_types() : array();
+	// The Nyhedsbrev card: only where Sender.net is set up (includes/senderNewsletter.php).
+	$nl = !empty($d['newsletter']) ? $d['newsletter'] : null;
+	$nlStatus = '';
+	if ($nl !== null && $nl['subscribed']) {
+		$nlStatus = sprintf($t('personal.newsletter.subscribed_to|Du er tilmeldt med %s.'), $h($nl['email']));
+	} elseif ($nl !== null && $nl['note'] === 'unsubscribed') {
+		$nlStatus = $t('personal.newsletter.left_via_mail|Du har frameldt dig via linket i en mail. Sæt flueben og gem for at blive tilmeldt igen.');
+	} elseif ($nl !== null) {
+		$nlStatus = $t('personal.newsletter.not_subscribed|Du er ikke tilmeldt.');
+	}
 	?>
   <form method="post" action="<?= $h($selfUrl) ?>" id="ps-form" autocomplete="off"><input type="hidden" name="csrf_token" value="<?= $h($_SESSION['csrf_token']) ?>">
     <input type="hidden" name="action" value="save">
@@ -878,6 +994,26 @@ function personal_settings_view_notifications(array $d, callable $h, callable $t
         </label>
       </div>
     </section>
+    <?php if ($nl !== null) { ?>
+    <section class="ps-card" id="personal.notifications.newsletter">
+      <h2><i class='bx bx-news'></i><?= $t('personal.newsletter.title|Nyhedsbrev') ?></h2>
+      <p class="ps-card-help"><?= $t('personal.newsletter.help|Få besked på e-mail, når der kommer nye funktioner og opdateringer i Saldi. Du kan altid framelde dig her eller via linket i hver mail.') ?></p>
+      <input type="hidden" name="newsletter_shown" value="1">
+      <input type="hidden" name="newsletter_was" value="<?= $nl['subscribed'] ? '1' : '' ?>">
+      <div class="ps-checks">
+        <label class="ps-check">
+          <input type="checkbox" name="newsletter" value="1" id="ps-newsletter"<?= $nl['subscribed'] ? ' checked' : '' ?>>
+          <span class="ps-check-txt"><b><?= $t('personal.newsletter.subscribe|Tilmeld mig Saldis nyhedsbrev') ?></b><span><?= $nlStatus ?></span></span>
+        </label>
+      </div>
+      <div class="ps-grid" style="margin-top:14px;">
+        <div class="ps-field">
+          <label for="ps-newsletter-email"><?= $t('personal.newsletter.email|E-mail til nyhedsbrevet') ?></label>
+          <input class="ps-input" type="email" id="ps-newsletter-email" name="newsletter_email" value="<?= $h($nl['email']) ?>" maxlength="254" autocomplete="email">
+        </div>
+      </div>
+    </section>
+    <?php } ?>
     <footer class="ps-save">
       <span class="ps-dirty" id="ps-dirty"><i class='bx bx-edit-alt'></i> <?= $t('5532|Du har ændringer, der ikke er gemt') ?></span>
       <button class="ps-btn ps-btn-primary" type="submit" id="ps-submit"><i class='bx bx-save'></i><?= $t('3|Gem') ?></button>

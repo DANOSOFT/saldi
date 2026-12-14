@@ -295,3 +295,21 @@ With Docker Compose these are passed through from `.env` (see
 call `includes/saldi_assist_token.php?embed_session=<32 hex chars>` in the
 same browser session; it must answer `{"token": "v1.<kid>...."}`. Anonymous
 calls answer `{"error": "no_session"}` with HTTP 401.
+
+---
+
+## Newsletter sign-up (Sender.net)
+
+Users can sign up for and off Saldi's newsletter under **Personlige
+indstillinger > Notifikationer** (`systemdata/personalSettings.php`, client in
+`includes/senderNewsletter.php`). The card is shown only when both variables
+are set in the web server environment (never in a PHP file under the web root):
+
+```
+SALDI_SENDER_API_KEY=<API access token from app.sender.net/settings/tokens>
+SALDI_SENDER_NEWSLETTER_GROUP=<id of the Sender group, e.g. "Nyhedsbrev - kunder">
+```
+
+Without them nothing is sent to Sender and the card is hidden, so self-hosted
+installations are not affected. Signing off removes the address from that group
+only; the subscriber and its other groups are left alone.

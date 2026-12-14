@@ -9965,6 +9965,17 @@ people.tfa_need_phone	Tofaktor på SMS kræver et telefonnummer på brugeren.	Tw
 people.tfa_off	Tofaktor er slået fra	Two-factor authentication is off	Tofaktor er slått av
 people.tfa_on	Tofaktor er slået til	Two-factor authentication is on	Tofaktor er slått på
 people.tfa_sms	Kode på SMS	Code by SMS	Kode på SMS
+personal.newsletter.email	E-mail til nyhedsbrevet	Email for the newsletter	E-post for nyhetsbrevet
+personal.newsletter.flash_error	Nyhedsbrevet kunne ikke opdateres lige nu. Prøv igen om lidt.	The newsletter could not be updated right now. Please try again shortly.	Nyhetsbrevet kunne ikke oppdateres akkurat nå. Prøv igjen om litt.
+personal.newsletter.flash_invalid	Skriv en gyldig e-mailadresse for at tilmelde dig nyhedsbrevet.	Enter a valid email address to sign up for the newsletter.	Skriv en gyldig e-postadresse for å melde deg på nyhetsbrevet.
+personal.newsletter.flash_off	Du er nu frameldt nyhedsbrevet.	You are now signed off the newsletter.	Du er nå avmeldt nyhetsbrevet.
+personal.newsletter.flash_on	Du er nu tilmeldt nyhedsbrevet.	You are now signed up for the newsletter.	Du er nå påmeldt nyhetsbrevet.
+personal.newsletter.help	Få besked på e-mail, når der kommer nye funktioner og opdateringer i Saldi. Du kan altid framelde dig her eller via linket i hver mail.	Get an email when Saldi has new features and updates. You can sign off at any time here or with the link in every mail.	Få beskjed på e-post når det kommer nye funksjoner og oppdateringer i Saldi. Du kan alltid melde deg av her eller via lenken i hver e-post.
+personal.newsletter.left_via_mail	Du har frameldt dig via linket i en mail. Sæt flueben og gem for at blive tilmeldt igen.	You signed off with the link in a mail. Tick the box and save to sign up again.	Du har meldt deg av via lenken i en e-post. Sett hake og lagre for å bli påmeldt igjen.
+personal.newsletter.not_subscribed	Du er ikke tilmeldt.	You are not signed up.	Du er ikke påmeldt.
+personal.newsletter.subscribe	Tilmeld mig Saldis nyhedsbrev	Sign me up for Saldi's newsletter	Meld meg på Saldis nyhetsbrev
+personal.newsletter.subscribed_to	Du er tilmeldt med %s.	You are signed up with %s.	Du er påmeldt med %s.
+personal.newsletter.title	Nyhedsbrev	Newsletter	Nyhetsbrev
 personal.tfa.add_email	Tilføj først en e-mail under Profil	Add an email under Profile first	Legg først til en e-post under Profil
 personal.tfa.add_phone	Tilføj først et telefonnummer under Profil	Add a phone number under Profile first	Legg først til et telefonnummer under Profil
 personal.tfa.email	Kode på e-mail	Code by email	Kode på e-post
