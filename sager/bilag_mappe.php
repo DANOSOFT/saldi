@@ -40,8 +40,8 @@
 //                 The file is named after the id its own insert returns (db_insert_id()), not max(id) for the same second; a row whose file could not be stored is deleted.
 //                 The insert casts the id and escapes the uploader's name (sagerBilagUploader()).
 //                 The id comes from sagerBilagIndsaet(); when the insert fails (id 0) no file is stored and no row is deleted.
-// 20261211 CL/MMR SST-1076 Merged with SST-1134: the upload handler takes the file type list, the insert's own id and
-//                 the uploader's name from sagerIncludes/bilagUpload.php; a refused type stores nothing and shows the message.
+// 20261211 CL/MMR SST-1076 Merged with SST-1134: the upload uses the type list, own id and uploader from bilagUpload.php.
+//                 A refused file type stores nothing and shows the message.
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db

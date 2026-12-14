@@ -40,8 +40,8 @@
 //                 SST1076_RUNNER_PROBE=1 raises one notice from the runner itself, so a test can see that stderr is kept.
 //                 The file fixtures and error_get_last() get defaults for every field before they are read.
 //                 A stand-in that cannot be written or made executable ends the run (exit 2).
-// 20261211 CL/MMR SST-1076 Uploads with real files go through php -S (move_uploaded_file() works only there, SST-1134
-//                 deletes a row whose file was not stored); diagnostics in sagerIncludes/bilagUpload.php are recorded too.
+// 20261211 CL/MMR SST-1076 Uploads with real files go through php -S, since move_uploaded_file() works only there.
+//                 SST-1134 deletes a row whose file was not stored, and diagnostics in sagerIncludes/bilagUpload.php are recorded too.
 //                 The readiness probe's empty connection is not reported as server stderr.
 
 $chartestServer = (PHP_SAPI === 'cli-server');
