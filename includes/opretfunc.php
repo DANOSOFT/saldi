@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,7 @@
 // 20261105 CL/LH betalinger gets openpost_id, the open post a payment pays, as includes/betweenUpdates.php adds it on existing accounts.
 // 20261110 CDX/NTR Release 5.1.1: create tekst_key and its lookup index for new tenants.
 // 20261117 CL/ASR kassekladde gets ompost_id, the posted line a line written by Tilbagefør reverses, as includes/betweenUpdates.php adds it on existing accounts.
+// 20261214 CL/SS MB-222 varer.lukket defaults to '0', as includes/betweenUpdates.php sets it on existing accounts.
 
 /**
  * Create a new regnskab: a master `regnskab` row plus a full dedicated tenant
@@ -364,7 +365,7 @@ if ($db_type=="mysql" or $db_type=="mysqli") {
 	$qtxt = "CREATE TABLE varer ";
 	$qtxt.= "($id_column,varenr text,stregkode text,beskrivelse text,enhed text,enhed2 text,indhold $decimal_type(15,3)";
 	$qtxt.= ",forhold $decimal_type(15,3),gruppe integer,salgspris $decimal_type(15,3),vat_price $decimal_type(15,3),kostpris $decimal_type(15,3),";
-	$qtxt.= "provisionsfri varchar(2),notes text,lukket varchar(2),serienr text,beholdning $decimal_type(15,3),samlevare varchar(2),";
+	$qtxt.= "provisionsfri varchar(2),notes text,lukket varchar(2) default '0',serienr text,beholdning $decimal_type(15,3),samlevare varchar(2),";
 	$qtxt.= "delvare varchar(2),min_lager $decimal_type(15,3),max_lager $decimal_type(15,3), trademark text,location text,";
 	$qtxt.= "retail_price $decimal_type(15,3),special_price $decimal_type(15,3),campaign_cost $decimal_type(15,3),tier_price $decimal_type(15,3),";
 	$qtxt.= "open_colli_price $decimal_type(15,3),colli $decimal_type(15,3),outer_colli $decimal_type(15,3),outer_colli_price $decimal_type(15,3),";

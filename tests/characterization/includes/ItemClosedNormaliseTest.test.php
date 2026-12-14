@@ -1,0 +1,88 @@
+<?php
+// tests/characterization/includes/ItemClosedNormaliseTest.test.php
+//
+// The MB-222 login step normaliseItemClosed() (includes/opdat_func/normaliseItemClosed.php), run from
+// includes/betweenUpdates.php, on a real tenant: varer.lukket held NULL, '', '00' and the old checkbox value 'on'
+// besides '0' and '1', and had no default. After the step the known values are '0' or '1', other values are left
+// alone, and the column defaults to '0'. Run twice, as two logins, the second does nothing.
+//
+// Requires the docker-compose stack - skips cleanly otherwise.
+//
+// History:
+// 20261214 CL/SS MB-222 Created.
+
+require_once __DIR__ . '/../support/CharacterizationTestCase.php';
+
+final class ItemClosedNormaliseTest extends CharacterizationTestCase
+{
+    /** stored value => value after the step */
+    private const CASES = [
+        'NULL' => '0', '' => '0', ' ' => '0', '0' => '0', '00' => '0', ' 0' => '0',
+        '1' => '1', ' 1' => '1', 'on' => '1', 'ON' => '1',
+        'ja' => 'ja', 'x' => 'x',
+    ];
+
+    /** @var array<int, string> varer.id => stored value of the items this test made */
+    private array $items = [];
+
+    protected function setUp(): void
+    {
+        // A tenant from before MB-222: no default.
+        self::rows('ALTER TABLE varer ALTER COLUMN lukket DROP DEFAULT');
+        foreach (array_keys(self::CASES) as $stored) {
+            $stored = (string)$stored;
+            $id = self::$fx->item()['id'];
+            self::rows('UPDATE varer SET lukket = $1 WHERE id = $2', [$stored === 'NULL' ? null : $stored, $id]);
+            $this->items[$id] = $stored;
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (array_keys($this->items) as $id) {
+            self::rows('DELETE FROM varer WHERE id = $1', [$id]);
+        }
+        $this->items = [];
+    }
+
+    private function login(): array
+    {
+        $res = $this->runChildJson('../includes/support/run_item_closed_normalise.php', [CharacterizationEnv::testDb()]);
+        $this->assertArrayNotHasKey('error', $res, (string)($res['error'] ?? ''));
+        return $res;
+    }
+
+    private static function lukket(int $id): ?string
+    {
+        return self::one('SELECT lukket FROM varer WHERE id = $1', [$id])['lukket'];
+    }
+
+    private static function columnDefault(): ?string
+    {
+        return self::one("SELECT column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'varer' AND column_name = 'lukket'")['column_default'];
+    }
+
+    public function test_the_known_values_become_0_or_1_others_stay_and_the_default_is_0(): void
+    {
+        $this->assertNull(self::columnDefault(), 'the tenant starts without a default');
+
+        $this->assertTrue($this->login()['ran'], 'the first login runs the step');
+
+        foreach ($this->items as $id => $stored) {
+            $this->assertSame(self::CASES[$stored], self::lukket($id), "lukket '$stored'");
+        }
+        $this->assertSame("'0'::character varying", self::columnDefault());
+        $new = self::one("INSERT INTO varer (varenr, beskrivelse) VALUES ('mb222-new', 'new item') RETURNING id, lukket");
+        $this->items[(int)$new['id']] = 'new';
+        $this->assertSame('0', $new['lukket'], 'an item inserted without lukket is active, not NULL');
+    }
+
+    public function test_a_second_login_does_nothing(): void
+    {
+        $this->assertTrue($this->login()['ran']);
+        self::rows("UPDATE varer SET lukket = 'on' WHERE id = $1", [array_key_first($this->items)]);
+
+        $this->assertFalse($this->login()['ran'], 'the default marks the step done');
+        $this->assertSame('on', self::lukket(array_key_first($this->items)), 'and the second login changes no item');
+    }
+}

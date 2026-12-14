@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.14
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -84,6 +84,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261214 CL/SS MB-222 varer.lukket holds '0' or '1' for every known value and defaults to '0' (includes/opdat_func/normaliseItemClosed.php).
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1075,5 +1076,11 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
 	}
 }
+
+// 20261214 CL/SS MB-222 varer.lukket (Udgået) held NULL, '', '00' and the old checkbox value 'on' besides '0' and '1', and
+// had no default. The known values become '0' or '1' and the column defaults to '0'; the default marks the step done,
+// so a login that finds it runs one catalog lookup. Other values are left as they are.
+require_once __DIR__ . '/opdat_func/normaliseItemClosed.php';
+normaliseItemClosed($db_type);
 
 ?>
