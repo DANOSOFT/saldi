@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/stdFunc/einvoiceEvents.php --- ver 5.1.1 --- 2026-11-11 ---
+// --- includes/stdFunc/einvoiceEvents.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,7 @@
 // ----------------------------------------------------------------------
 // 20261030 CL/MJ SST-882 Created: the history of e-invoice statuses and messages per invoice (table einvoice_events).
 //                The EasyUBL webhook and a failed send write to it, and the order page reads the latest rejection from it.
+// 20261214 CL/MJ SST-882 A message that is not valid UTF-8 is read as Windows-1252 before it is cut, so its letters are kept instead of becoming '?' (review on PR #985).
 
 include_once(__DIR__ . '/einvoiceErrors.php');
 
@@ -84,6 +85,10 @@ if (!function_exists('einvoice_log_event')) {
 	function einvoice_log_event($ordreId, $fakturanr, $source, $status, $message, $cvr = '') {
 		if (!einvoice_events_ready()) {
 			return false;
+		}
+		$message = (string) $message;
+		if (!mb_check_encoding($message, 'UTF-8')) { # mb_substr() below would turn each such byte into '?'
+			$message = mb_convert_encoding($message, 'UTF-8', 'Windows-1252');
 		}
 		$classified = einvoice_classify_message($message, $cvr);
 		$v = array_map('db_escape_string', array(

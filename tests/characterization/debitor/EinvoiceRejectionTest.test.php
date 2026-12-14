@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 // 20261113 CL/MJ SST-882 A longer E-APS code is not read as E-APS24003 or E-APS24007 (CodeRabbit on PR #985).
 // 20261130 CDX/NTR Check rejection text with the mapped Latin-9 encoding as well as the legacy page charset.
 // 20261210 CL/MJ SST-882 The notice is shown in LATIN9 without a database encoding, and a message that is not valid UTF-8 keeps its text (review).
+// 20261214 CL/MJ SST-882 A stored message that is not valid UTF-8 keeps its letters (review on PR #985).
 final class EinvoiceRejectionTest extends TestCase
 {
     public static function setUpBeforeClass(): void
@@ -204,6 +205,16 @@ final class EinvoiceRejectionTest extends TestCase
     {
         self::assertSame("Bel\xf8b 100 kr", einvoice_unescape_message("Bel\xf8b  100\n\tkr "));
         self::assertSame('Beløb 100 kr', einvoice_unescape_message("Beløb  100\n kr"));
+    }
+
+    /** A Windows-1252 message is stored with its letters; mb_substr() alone turned the byte into '?'. */
+    public function testAMessageThatIsNotUtf8IsStoredWithItsLetters(): void
+    {
+        $r = self::runChild('einvoice_events_sql.php')['latin1'];
+        self::assertTrue($r['written']);
+        $insert = (string) end($r['sql']);
+        self::assertStringContainsString('Afvist: København E-APS24003', $insert);
+        self::assertStringContainsString("'receiver_rejected'", $insert);
     }
 
     /** Before the update has run, nothing is written and nothing is created. */
