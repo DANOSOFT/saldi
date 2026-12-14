@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -72,6 +72,8 @@
 //                The activation page itself loads no tracking script.
 //                signup_email_sql_match() finds an address whose name is only a +tag (e.g. +trial@firma.dk) among all addresses of its domain.
 // 20261210 CL/PS The mailbox rule counts a closed account from the day the operator panel (admin/inc_lifecycle.php) closed or suspended it, when that is recorded.
+// 20261214 CL/PS A login later on the day the operator panel closed an account counts as after the closing (applied_at's time of day).
+//                signup_activate() reads its final write back and tries it once more; if it still did not take, the log says how to finish it.
 
 /** @var string $sqhost  from includes/connect.php */
 /** @var string $squser  from includes/connect.php */
@@ -1165,8 +1167,8 @@ if (!function_exists('signup_account_state')) {
 	 *
 	 * - closed or suspended in the operator panel (admin/inc_lifecycle.php): regnskab_lifecycle records the day the
 	 *   change was applied (applied_at, read by signup_mailbox_history() as lc_closed) and leaves lukkes as it was.
-	 *   That day is used, unless somebody logged in after it (regnskab.sidst): then the account was reopened outside
-	 *   the panel and the row is old.
+	 *   That day is used, unless somebody logged in after it (regnskab.sidst, compared with applied_at's time of day):
+	 *   then the account was reopened outside the panel and the row is old.
 	 * - deleted by the customer (Indstillinger, "Slet regnskab"): systemdata/diverse.php sets lukket and writes
 	 *   logintekst "slettet af <user> den YYYYMMDD H.i". That date is used (or lukkes, if that came first), unless
 	 *   somebody logged in after it (regnskab.sidst): then the account was reopened and the text is old.
@@ -1228,7 +1230,12 @@ if (!function_exists('signup_account_state')) {
 		$sidst = trim((string)ifset($item, 'sidst', ''));
 		$lastLogin = ($sidst !== '' && ctype_digit($sidst)) ? date('Y-m-d', (int)$sidst) : ''; // index/login.php writes the time of the last login
 		$panelClosed = $day(ifset($item, 'lc_closed', ''));
-		if ($lukket && $panelClosed !== '' && $panelClosed <= $today && ($lastLogin === '' || $lastLogin <= $panelClosed)) {
+		// applied_at has the time of day, so a login later on the day of the closing counts as after it
+		$panelAt = preg_match('/^\S+[ T]\d{1,2}:\d{2}/', (string)ifset($item, 'lc_closed', '')) ? strtotime((string)$item['lc_closed']) : false;
+		$loggedInAfterPanel = ($panelAt !== false && $lastLogin !== '')
+			? (int)$sidst > $panelAt
+			: ($lastLogin !== '' && $lastLogin > $panelClosed);
+		if ($lukket && $panelClosed !== '' && $panelClosed <= $today && !$loggedInAfterPanel) {
 			return array('open' => false, 'closed' => $panelClosed);
 		}
 		if ($lukket && preg_match('/slettet af .+ den (\d{4})(\d{2})(\d{2})/', (string)ifset($item, 'logintekst', ''), $m)) {
@@ -1689,11 +1696,26 @@ if (!function_exists('signup_activate')) {
 
 		// 3. Done. The token hash stays so the link can still show "already activated - go to login";
 		//    status 'activated' is what stops it from ever activating again. No more mails for it.
+		//    The write is read back and tried once more if it did not take: in webservice mode a failed statement only
+		//    sets $db_modify_fejl. If it still did not take, the account is ready and the customer can log in, so the
+		//    activation stands (billing order, mail and measurement follow); the log says how to finish the row by
+		//    hand, before rydop.php marks it 'failed' after an hour.
 		$activatedAt = date('Y-m-d H:i:s');
 		$qtxt = "UPDATE signup_pending SET status = 'activated', activated = " . signup_q($activatedAt) . ", regnskab_id = $regnskabId, "
 			. "resend_hash = NULL WHERE id = $id";
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-		signup_log("activated signup $id as regnskab $regnskabId ($regnskab)");
+		$finalized = false;
+		for ($try = 1; $try <= 2 && !$finalized; $try++) {
+			$db_modify_fejl = false;
+			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			$now = db_fetch_array(db_select("SELECT status, regnskab_id FROM signup_pending WHERE id = $id", __FILE__ . " linje " . __LINE__));
+			$finalized = (ifset($now, 'status', '') === 'activated' && (int)ifset($now, 'regnskab_id', 0) === $regnskabId);
+		}
+		if ($finalized) {
+			signup_log("activated signup $id as regnskab $regnskabId ($regnskab)");
+		} else {
+			signup_log("ACTIVATION NOT RECORDED: regnskab $regnskabId ($regnskab) is ready for signup $id, but signup_pending could not be marked; "
+				. "set status 'activated', activated '$activatedAt' and regnskab_id $regnskabId on signup_pending id $id by hand");
+		}
 		return array('ok' => true, 'error' => '', 'regnskab' => $regnskab, 'regnskab_id' => $regnskabId, 'trial_end' => $trialEnd, 'lukkes' => $dates['lukkes'],
 			'activated' => $activatedAt, 'suggestion' => '', 'mailbox' => array());
 	}

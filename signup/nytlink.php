@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- signup/nytlink.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- signup/nytlink.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,7 @@
 //                 At most one new link per signup a minute and the per-mailbox daily mail cap, both claimed before sending.
 //                 A typed e-mail is read in full, not cut to 60.
 // 20261109 CL/PS Sends no new link for a mailbox the e-mail rules refuse (signup_mailbox_rule()); the answer is the same.
+// 20261214 CL/PS The page with the button no longer promises a new link: the mailbox rule is asked when the button is pressed.
 
 chdir(__DIR__);
 include(__DIR__ . "/../includes/signupIncludes/signupBootstrap.php");
@@ -51,7 +52,7 @@ if ($method !== 'POST') {
 	if ($row && $row['status'] === 'pending') {
 		signup_page('Nyt aktiveringslink',
 			signup_icon('warn') . '<h1>Få et nyt aktiveringslink</h1>'
-			. '<p class="lead">Vi sender et nyt link til <strong>' . signup_h(signup_mask_email($row['email'])) . '</strong>. Det gamle link holder op med at virke.</p>'
+			. '<p class="lead">Tryk på knappen, så sender vi et nyt link til <strong>' . signup_h(signup_mask_email($row['email'])) . '</strong>, hvis oprettelsen stadig kan aktiveres. Et nyt link erstatter det gamle.</p>'
 			. '<form method="post" action="nytlink.php"><input type="hidden" name="t" value="' . signup_h($token) . '"><button type="submit" class="btn">Send et nyt link</button></form>' . signup_help_line());
 	}
 	signup_page('Nyt aktiveringslink',

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- signup/opret.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- signup/opret.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -55,6 +55,7 @@
 //                Asked after both signup limits are claimed, so a refused answer also counts against max_signups_per_hour.
 // 20261119 CL/PS The refusal also points bookkeepers and accountants to the bookkeeper scheme (signup_urls()['revisor']).
 // 20261120 CL/PS The signup keeps where it came from (signup_kilde(): utm_*, Google Ads click ids, referrer, landing page).
+// 20261214 CL/PS The fallback form keeps where the signup came from when it asks for a correction (hidden fields, signup_kilde()).
 
 chdir(__DIR__);
 include(__DIR__ . "/../includes/signupIncludes/signupBootstrap.php");
@@ -203,7 +204,8 @@ function signup_too_many($msg, $json) {
 /**
  * A plain version of the website's form, for exercising the flow without the website.
  *
- * @param array $in     the values to show again
+ * @param array $in     the values to show again; where the signup came from (signup_kilde()) goes along in hidden fields,
+ *                       so a corrected signup keeps its campaign
  * @param array $errors field => message
  * @return void
  */
@@ -216,6 +218,12 @@ function signup_fallback_form(array $in, array $errors) {
 	foreach (signup_packages() as $key => $p) {
 		$opts .= '<option value="' . $h($key) . '"' . ($key === $pakke ? ' selected' : '') . '>' . $h($p['name'] . ' – ' . $p['price'] . ' kr./md.') . '</option>';
 	}
+	$kilde = '';
+	foreach (signup_kilde($in) as $col => $value) {
+		if ($value !== '') {
+			$kilde .= '<input type="hidden" name="' . $h($col) . '" value="' . $h($value) . '">';
+		}
+	}
 	$content = '<h1>Opret jeres Saldi-regnskab</h1><p class="lead">30 dage gratis. Prøveperioden starter, når I aktiverer regnskabet fra mailen.</p>'
 		. '<form method="post" action="opret.php" novalidate>'
 		. '<div class="field"><label for="name">Navn</label><div class="input"><input id="name" name="name" type="text" autocomplete="name" value="' . $val('name') . '"></div>' . $err('name') . '</div>'
@@ -225,7 +233,7 @@ function signup_fallback_form(array $in, array $errors) {
 		. '<div class="field"><label for="phone">Telefon (valgfrit)</label><div class="input"><input id="phone" name="phone" type="tel" autocomplete="tel" value="' . $val('phone') . '"></div>' . $err('phone') . '</div>'
 		. '<div class="field"><label for="pakke">Pakke</label><div class="input"><select id="pakke" name="pakke">' . $opts . '</select></div>' . $err('pakke') . '</div>'
 		. '<div class="field" hidden aria-hidden="true"><label for="website">Websted</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>'
-		. '<input type="hidden" name="source" value="fallback">'
+		. '<input type="hidden" name="source" value="fallback">' . $kilde
 		. '<button type="submit" class="btn">Opret regnskab</button>'
 		. '<p class="fine">Når I trykker Opret, accepterer I Saldis handelsbetingelser og databehandleraftale.</p>'
 		. '</form>';

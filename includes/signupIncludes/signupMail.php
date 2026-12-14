@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/signupIncludes/signupMail.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- includes/signupIncludes/signupMail.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,7 @@
 //                signup_send_mail() takes a Reply-To and Bcc for a single mail.
 //                Review: the recipients come from signup_notify_recipients(); the mailto: link encodes the customer's local part.
 // 20261120 CL/PS The new-customer mail says where the signup came from (Kilde, Landingsside), and which form was used (Formular).
+// 20261214 CL/PS SMTP: each reply from the mail server is also waited for at most 15 seconds (Timelimit; Timeout covers the connection and each read).
 
 if (!function_exists('signup_mail_vars')) {
 	/**
@@ -311,7 +312,8 @@ if (!function_exists('signup_send_mail')) {
 					}
 					$mail->SMTPSecure = $t['secure']; // '' lets PHPMailer upgrade to STARTTLS when offered; certificates are verified
 					$mail->SMTPAutoTLS = true;
-					$mail->Timeout = 15;
+					$mail->Timeout = 15; // connecting, and each read from the server
+					$mail->getSMTPInstance()->Timelimit = 15; // each reply in full (PHPMailer doubles it for the reply to the message; its default is 300)
 				} else {
 					$mail->isMail();
 				}

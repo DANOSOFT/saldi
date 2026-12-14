@@ -230,6 +230,13 @@ final class signupMailboxRules extends TestCase
         // reopened outside the panel: a login after the recorded closing makes the row old
         $d = self::decide([self::account(['lukket' => 'on', 'lukkes' => '2026-11-07', 'sidst' => (string)mktime(9, 0, 0, 11, 5, 2026), 'lc_closed' => '2026-10-01 10:00:00'])]);
         self::assertSame('2027-02-07', $d['date']);
+        // the same day: closed in the panel at 10:00, reopened outside it and used at 14:00, closed again with lukkes
+        // 8 November; the login after the closing on the same day makes the row old
+        $d = self::decide([self::account(['lukket' => 'on', 'lukkes' => '2026-11-08', 'sidst' => (string)mktime(14, 0, 0, 11, 3, 2026), 'lc_closed' => '2026-11-03 10:00:00'])]);
+        self::assertSame('2027-02-08', $d['date']);
+        // a login earlier that day came before the closing
+        $d = self::decide([self::account(['lukket' => 'on', 'lukkes' => '2026-11-08', 'sidst' => (string)mktime(9, 0, 0, 11, 3, 2026), 'lc_closed' => '2026-11-03 10:00:00'])]);
+        self::assertSame('2027-02-03', $d['date']);
         // not closed (lukket empty): still open, whatever the table says
         self::assertSame('already_has_account', self::decide([self::account(['lc_closed' => '2026-10-01 10:00:00'])])['decision']);
         // no row, or no table (MySQL): the old rules

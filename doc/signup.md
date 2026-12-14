@@ -37,7 +37,9 @@ deploy). Until then every endpoint answers "not ready" (`signup_schema_ready()`)
   (`token_hash`), its expiry, the previous token's hash (so an old link can still ask for a new one)
   and the resend key's hash. `status`: pending, activating, activated, failed (the account build failed three
   times, or never finished: `rydop.php`; the link then asks the customer to call). The `activated` timestamp is set when the account is reserved
-  (status `activating`) and again when it is ready (status `activated`); a failed build clears it, so it no longer
+  (status `activating`) and again when it is ready (status `activated`; that write is read back and tried once more,
+  and if it still did not take, the account stands and the log line `ACTIVATION NOT RECORDED` says how to finish the
+  row by hand before `rydop.php` marks it `failed`); a failed build clears it, so it no longer
   counts toward `max_activations_per_day`. At activation the resend key is cleared; the token hash is kept so the link can still say "already
   activated". `rydop.php` removes only signups that were never activated.
 - `signup_events` - rate limiting (kind, ip, email, ts). `ip` is the client address (IPv6 per /64), `email` the
@@ -152,8 +154,10 @@ the expected form, and `signup_pending` keeps the rest:
 | `landing` | `landing`, VARCHAR(200) | a path only, e.g. `/priser/` (no query) |
 
 Consent: the website (saldi.dk, `index.html`) sends Google's click ids only when the customer has consented to
-marketing in its cookie banner, so a stored click id may be uploaded to Google Ads as an offline conversion. The
-campaign parameters, referrer and landing page are sent with every signup. The columns are added by
+marketing in its cookie banner. The signup endpoint does not check or record that consent, and anyone can post to
+it, so a stored click id is not proof of consent. Before click ids are uploaded to Google Ads as offline
+conversions, consent must be documented separately (for instance by recording the consent with the signup first).
+The campaign parameters, referrer and landing page are sent with every signup. The columns are added by
 `includes/betweenUpdates.php` (20261120, flag `system/signup_kilde_schema`); until then a signup is stored without
 them. The new-customer mail shows them as *Kilde* (campaign, otherwise the referring site, plus "Google Ads-klik"),
 *Landingsside* and *Formular* (the `source` field: which form on the website).
@@ -281,7 +285,8 @@ not hold up or break the customer's login. Under PHP-FPM the response is finishe
 Under mod_php (the repo's Dockerfile) the page is buffered and sent with `Content-Length` and `Connection: close`,
 and Apache's `mod_deflate` is switched off for that response, so the browser has the whole page before the mail
 starts. One case is not covered: with `zlib.output_compression` on, PHP keeps the page until the script ends, so
-the customer waits for the mail (with SMTP at most 15 seconds per recipient). Which SAPI ssl3 uses has not been
+the customer waits for the mail (with SMTP each step waits at most 15 seconds: connecting, and each reply from the
+mail server, 30 for the reply to the message itself; a mail takes several steps). Which SAPI ssl3 uses has not been
 checked. A failure is logged with the `signup:` prefix. The message is built by `signup_notify_message()` (pure,
 tested).
 
@@ -319,3 +324,5 @@ tested).
 <!-- 20261120 CL/PS Kilde: utm_*, Google Ads click ids, referrer and landing page stored with the signup, shown in the new-customer mail. -->
 <!-- 20261123 CL/PS Measurement: account_activated to GA4 from the server (ga_id, ga_api_secret), with the website's consent cookie. -->
 <!-- 20261210 CL/PS Closing date: the operator panel's recorded closing (regnskab_lifecycle.applied_at) comes first. -->
+<!-- 20261214 CL/PS Consent: a stored click id is not proof of consent. SMTP wait: 15 seconds per step, not per recipient. -->
+<!-- 20261214 CL/PS signup_pending: the final 'activated' write is read back and retried once (ACTIVATION NOT RECORDED in the log). -->
