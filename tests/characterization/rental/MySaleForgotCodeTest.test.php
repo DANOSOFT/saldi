@@ -10,7 +10,9 @@
 // number with a quote in it could change what the lookup matched, so a code
 // was issued for the e-mail's customer whatever number was typed, and an
 // e-mail with a quote in it broke the query. Both are now escaped; a matching
-// e-mail and customer number still get their code, as before.
+// e-mail and customer number still get their code, as before. The ordinary
+// sign-in on the same form (right and wrong password) is checked too, as it
+// passes the regnskab check the change escapes.
 //
 // Driven through the page itself in a child process (run_mysale_page.php),
 // POSTed to from the customer's Mit salg link the way the password form posts.
@@ -32,6 +34,8 @@
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
+require_once __DIR__ . '/../../../includes/std_func.php'; // saldikrypt(), as the page stores a customer's password
+require_once __DIR__ . '/../../../mysale/shopLookup.php'; // mySaleSignedInAs(), what the page's sign-in leaves in the session
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -50,9 +54,12 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     /** The regnskab the page is opened for. */
     private static string $regnskab = '';
 
+    /** The Mit salg password of the 'withPassword' customer. */
+    private const PASSWORD = 'Kode-4711';
+
     /**
      * @var array<string, array{id:int, kontonr:string, email:string, link:string}>
-     *   'plain' has an ordinary e-mail, 'quoted' one with an apostrophe in it
+     *   'plain' has an ordinary e-mail, 'quoted' one with an apostrophe in it, 'withPassword' a Mit salg password
      */
     private static array $people = [];
 
@@ -82,12 +89,17 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $conn = CharacterizationEnv::connect($tenant);
         try {
             $fx = new Fixtures($conn, self::$regnaar);
-            foreach (['plain' => 'glemt.chartest@example.invalid', 'quoted' => "o'glemt.chartest@example.invalid"] as $who => $email) {
+            $emails = ['plain' => 'glemt.chartest@example.invalid', 'quoted' => "o'glemt.chartest@example.invalid", 'withPassword' => 'kode.chartest@example.invalid'];
+            foreach ($emails as $who => $email) {
                 $debtor = $fx->debtor(['firmanavn' => 'Glemt ' . $who, 'email' => $email]);
                 // the Mit salg link: hex of id|kontonr@db@host
                 $link = bin2hex($debtor['id'] . '|' . $debtor['kontonr'] . '@' . $tenant . '@localhost');
                 self::$people[$who] = ['id' => $debtor['id'], 'kontonr' => $debtor['kontonr'], 'email' => $email, 'link' => $link];
             }
+            // the page adds the column on the first visit to the password form, and stores saldikrypt(id, password)
+            CharacterizationEnv::rows($conn, 'ALTER TABLE adresser ADD COLUMN IF NOT EXISTS password varchar(50)');
+            $id = self::$people['withPassword']['id'];
+            CharacterizationEnv::rows($conn, 'UPDATE adresser SET password = $1 WHERE id = $2', [saldikrypt($id, self::PASSWORD), $id]);
         } finally {
             pg_close($conn);
         }
@@ -162,12 +174,25 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
      */
     private function forgotCode(string $who, string $email, string $customerNumber): array
     {
+        return $this->postForm($who, ['email' => $email, 'pw' => $customerNumber, 'resetPW' => 'Glemt kode']);
+    }
+
+    /**
+     * Posts the password form from $who's Mit salg link with the fields given, as the browser sends them.
+     *
+     * @param array<string, string> $fields the form's fields: email, pw and the button pressed (ok or resetPW)
+     * @return array{html:string, rows:list<list<string>>, mails:list<array{to:list<string>, subject:string, body:string}>,
+     *   mail_stop:bool, diagnostics:list<string>, online:int, session:array<string, mixed>, sid:string}
+     *   as forgotCode(), and the session the page left and its id
+     */
+    private function postForm(string $who, array $fields): array
+    {
         $file = self::$tree . '/' . self::TMP_PASS_FILE; // this run's own; nothing else writes it
         $before = is_file($file) ? (string) file_get_contents($file) : '';
         $sid = 'chartest' . bin2hex(random_bytes(12));
         putenv('CHARTEST_MYSALE_CWD=' . self::$tree . '/mysale');
         try {
-            $body = http_build_query(['email' => $email, 'pw' => $customerNumber, 'resetPW' => 'Glemt kode']);
+            $body = http_build_query($fields);
             $res = $this->runChildJson('run_mysale_page.php', ['id=' . self::$people[$who]['link'], $sid, 'mysale.php', $body]);
         } finally {
             putenv('CHARTEST_MYSALE_CWD');
@@ -188,6 +213,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         return [
             'html' => (string) $res['html'], 'rows' => $rows, 'mails' => $res['mails'] ?? [], 'mail_stop' => ($res['mail_stop'] ?? false) === true,
             'diagnostics' => $res['diagnostics'] ?? [], 'online' => $online,
+            'session' => is_array($res['session'] ?? null) ? $res['session'] : [], 'sid' => $sid,
         ];
     }
 
@@ -267,5 +293,29 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $this->assertSame(0, $res['online'], "the visitor's row in the online table is removed again");
         $this->assertNoRecoveryDiagnostics($res['diagnostics']);
         $this->assertStringContainsString('matcher ikke konto', $res['html'], 'the page says the e-mail and number do not match');
+    }
+
+    public function test_the_password_form_signs_the_customer_in_with_the_right_password(): void
+    {
+        $person = self::$people['withPassword'];
+
+        $res = $this->postForm('withPassword', ['email' => $person['email'], 'pw' => self::PASSWORD, 'ok' => 'OK']);
+
+        $this->assertTrue(mySaleSignedInAs($res['session'], $res['sid'], $person['id'], self::$regnskab), 'signed in as the customer of this regnskab: ' . json_encode($res['session']));
+        $this->assertStringContainsString("URL='mysale.php?id=" . $person['link'] . "'", $res['html'], 'and sent on to Mit salg');
+        $this->assertSame([], $res['rows'], 'no temporary code');
+        $this->assertSame([], $res['mails'], 'no mail');
+        $this->assertNoRecoveryDiagnostics($res['diagnostics']);
+    }
+
+    public function test_the_password_form_does_not_sign_in_with_a_wrong_password(): void
+    {
+        $person = self::$people['withPassword'];
+
+        $res = $this->postForm('withPassword', ['email' => $person['email'], 'pw' => 'forkert', 'ok' => 'OK']);
+
+        $this->assertFalse(mySaleSignedInAs($res['session'], $res['sid'], $person['id'], self::$regnskab), 'not signed in');
+        $this->assertStringContainsString("name = 'resetPW'", $res['html'], 'the password form is shown again');
+        $this->assertNoRecoveryDiagnostics($res['diagnostics']);
     }
 }
