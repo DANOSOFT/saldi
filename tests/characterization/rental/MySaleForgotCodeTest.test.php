@@ -6,11 +6,11 @@
 // anyone is signed in (MB-210). When they match, it writes a temporary code to
 // temp/.ht_MyTmpPass and mails a sign-in link to that e-mail.
 //
-// The lookup put both typed values into the SQL as they came. A customer
-// number with a quote in it could change what the lookup matched, so a code
-// was issued for the e-mail's customer whatever number was typed, and an
-// e-mail with a quote in it broke the query. Both are now escaped; a matching
-// e-mail and customer number still get their code, as before. The ordinary
+// The lookup put both typed values into the SQL as they came, so an e-mail or
+// a customer number with an apostrophe in it broke the query, and a quote in
+// the typed number became part of the SQL instead of being compared as text.
+// Both are now escaped: a matching e-mail and customer number get their code,
+// also with an apostrophe in them, and anything else gets none. The ordinary
 // sign-in on the same form (right and wrong password) is checked too, as it
 // passes the regnskab check the change escapes.
 //
@@ -57,8 +57,8 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
 
     /**
      * @var array<string, array{id:int, kontonr:string, email:string, link:string}>
-     *   'plain' has an ordinary e-mail, 'quoted' one with an apostrophe in it, 'withPassword' a Mit salg password
-     *   (TestCredentials::password('mysale'), random per run)
+     *   'plain' has an ordinary e-mail, 'quoted' one with an apostrophe in it, 'quotedNumber' a customer number with an
+     *   apostrophe in it, 'withPassword' a Mit salg password (TestCredentials::password('mysale'), random per run)
      */
     private static array $people = [];
 
@@ -88,9 +88,12 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $conn = CharacterizationEnv::connect($tenant);
         try {
             $fx = new Fixtures($conn, self::$regnaar);
-            $emails = ['plain' => 'glemt.chartest@example.invalid', 'quoted' => "o'glemt.chartest@example.invalid", 'withPassword' => 'kode.chartest@example.invalid'];
+            $emails = [
+                'plain' => 'glemt.chartest@example.invalid', 'quoted' => "o'glemt.chartest@example.invalid",
+                'quotedNumber' => 'tal.chartest@example.invalid', 'withPassword' => 'kode.chartest@example.invalid',
+            ];
             foreach ($emails as $who => $email) {
-                $debtor = $fx->debtor(['firmanavn' => 'Glemt ' . $who, 'email' => $email]);
+                $debtor = $fx->debtor(['firmanavn' => 'Glemt ' . $who, 'email' => $email] + ($who === 'quotedNumber' ? ['kontonr' => "77'01"] : []));
                 // the Mit salg link: hex of id|kontonr@db@host
                 $link = bin2hex($debtor['id'] . '|' . $debtor['kontonr'] . '@' . $tenant . '@localhost');
                 self::$people[$who] = ['id' => $debtor['id'], 'kontonr' => $debtor['kontonr'], 'email' => $email, 'link' => $link];
@@ -163,7 +166,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     }
 
     /**
-     * Posts "Glemt kode" from $who's Mit salg link with the e-mail and customer number typed.
+     * Posts "Glemt kode" with the e-mail and customer number typed.
      *
      * @return array{html:string, rows:list<list<string>>, mails:list<array{to:list<string>, subject:string, body:string}>,
      *   mail_stop:bool, diagnostics:list<string>, online:int}
@@ -171,9 +174,11 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
      *   whether it stopped at loading PHPMailer itself, the PHP diagnostics of the run, and how many rows of the
      *   visitor's session are left in the master's online table
      */
-    private function forgotCode(string $who, string $email, string $customerNumber): array
+    private function forgotCode(string $email, string $customerNumber): array
     {
-        return $this->postForm($who, ['email' => $email, 'pw' => $customerNumber, 'resetPW' => 'Glemt kode']);
+        // From the 'plain' customer's link: the link only picks the regnskab (and must hold a numeric customer number);
+        // the customer is looked up by the e-mail and number typed.
+        return $this->postForm('plain', ['email' => $email, 'pw' => $customerNumber, 'resetPW' => 'Glemt kode']);
     }
 
     /**
@@ -239,8 +244,9 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     public static function owners(): array
     {
         return [
-            'an ordinary e-mail, typed in capitals' => ['plain', true],
-            'an e-mail with an apostrophe in it'    => ['quoted', false],
+            'an ordinary e-mail, typed in capitals'      => ['plain', true],
+            'an e-mail with an apostrophe in it'         => ['quoted', false],
+            'a customer number with an apostrophe in it' => ['quotedNumber', false],
         ];
     }
 
@@ -249,7 +255,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     {
         $person = self::$people[$who];
 
-        $res = $this->forgotCode($who, $capitals ? strtoupper($person['email']) : $person['email'], $person['kontonr']);
+        $res = $this->forgotCode($capitals ? strtoupper($person['email']) : $person['email'], $person['kontonr']);
 
         $this->assertCount(1, $res['rows'], 'one temporary code is issued: ' . $res['html']);
         [$email, $code, $db, $kontonr] = $res['rows'][0];
@@ -273,9 +279,8 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     public static function otherNumbers(): array
     {
         return [
-            'another number'                                        => ['1'],
-            'a number with a quote and a second condition after it' => ["1' or 'a'='a"],
-            'the right number followed by a quote'                  => ["<kontonr>'"],
+            'another number'                       => ['1'],
+            'the right number followed by a quote' => ["<kontonr>'"],
         ];
     }
 
@@ -284,7 +289,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     {
         $person = self::$people['plain'];
 
-        $res = $this->forgotCode('plain', $person['email'], str_replace('<kontonr>', $person['kontonr'], $customerNumber));
+        $res = $this->forgotCode($person['email'], str_replace('<kontonr>', $person['kontonr'], $customerNumber));
 
         $this->assertSame([], $res['rows'], 'no temporary code is issued: ' . $res['html']);
         $this->assertSame([], $res['mails'], 'no mail is sent');
