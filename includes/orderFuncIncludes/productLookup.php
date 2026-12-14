@@ -73,6 +73,7 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 			$qtxt = "select afd from ansatte where id='$ansat_id'";
 			($ansat_id && $r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) ? $afd = $r['afd'] : $afd = 0;
 		}
+		$afd = (int) $afd; // SST-1135: an employee without a department has afd NULL; ordrer.afd is an integer
 		db_modify("update ordrer set afd='$afd' where id='$id'", __FILE__ . " linje " . __LINE__);
 	}
 	$x = 0;
