@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -----------index/menu.php------ ver 5.1.1 --- 2026-11-13 ---
+// -----------index/menu.php------ ver 5.1.1 --- 2026-12-11 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -40,6 +40,7 @@
 // 20260930 SS Every user passes this page right after login: open to all, or Deny mode would refuse users without Kontoplan.
 // 20261030 LOE MB-62 The Items button accepts read-only (2); the employee stock-list button stays for it.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261211 CDX/ASR Hide package-excluded classic menu tiles while retaining supplier accounts and reports.
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
 (isset($_COOKIE['saldi_std']))?$regnskab = $_COOKIE['saldi_std']:$regnskab = NULL;
@@ -145,7 +146,7 @@ if ($menu=='T') {
 } 
 #print	"</div><!-- end of wrapper --></body></html>\n";
 
-if ($menu=='T') {
+if ($menu=='T' && ent_visible('pos.kasse')) {
 	print "<center><input type='button' onclick=\"location.href='../debitor/pos_ordre.php'\" accesskey='L' class='blue' style='width:500px;' value='Kassesystem'></center>";
 } else {
 	print "";
@@ -186,7 +187,7 @@ function oldmenu() {
 	print "<tr style=\"height:35px;\"><td colspan=\"5\" align=\"center\"><big><big><b>";
 
 	$qtxt="select id from grupper where art = 'POS' and kodenr = '1' and box1 >= '1'"; #20180807
-	if (db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+	if (ent_visible('pos.kasse') && db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 		if ($popup)	print "<a href=\"../debitor/pos_ordre.php?popup=1\" target=\"_blank\">$regnskab</a></b></big></big></td></tr>\n";
 		else	print "<a href=\"../debitor/pos_ordre.php\">$regnskab</a></b></big></big></td></tr>\n";
 	} elseif (file_exists('../sager/sager.php')){ // Hvis 'sager.php' eksistere, skal der linkes tilbage til sagstyring
@@ -214,7 +215,7 @@ function oldmenu() {
 	if ($produktion) { # Udeladt indtil test gennemfoert.
     print "<td style=\"width:150px;background:url(../img/blaa2hvid_bg.gif);\" align=\"center\"> <b>PRODUKTION</b></td>\n";
 	}
-	if (substr($rettigheder,9,1) || substr($rettigheder,10,1) || substr($rettigheder,15,1)) {
+	if (ent_visible('lager.varer') && (substr($rettigheder,9,1) || substr($rettigheder,10,1) || substr($rettigheder,15,1))) {
 		$tekst=findtekst(101,$sprog_id);
 		print "<td style=\"width:150px;background:url(../img/blaa2hvid_bg.gif);\" align=\"center\" title=\"$tekst\">".findtekst(102,$sprog_id)."</td>\n";
 		$vis_lager=1;
@@ -245,7 +246,9 @@ function oldmenu() {
 	}
 	if ($vis_kreditor) {
 		$tekst=findtekst(108,$sprog_id);
-		if (substr($rettigheder,7,1)) {
+		if (!ent_visible('kreditor.ordre')) {
+			print '<td></td>';
+		} elseif (substr($rettigheder,7,1)) {
 			if ($popup) print "<td $stor_knap_bg onClick=\"javascript:k_ordrer=window.open('../kreditor/ordreliste.php?returside=../includes/luk.php&popup=1','k_ordrer','".$jsvars."');k_ordrer.focus();\"	onMouseOver=\"this.style.cursor = 'pointer'\" title=\"$tekst\">".findtekst(107,$sprog_id)."</td>\n";
 			else print "<td $stor_knap_bg title=\"$tekst\"><a href=\"../kreditor/ordreliste.php?returside=../index/menu.php\">".findtekst(107,$sprog_id)."</a></td>\n";
 		} else {
@@ -344,7 +347,9 @@ function oldmenu() {
 		}
 		if ($vis_lager) {
 		$tekst=findtekst(181,$sprog_id);
-			if (substr($rettigheder,10,1)=='1') {
+			if (!ent_visible('lager.barcode')) {
+				print '<td></td>';
+			} elseif (substr($rettigheder,10,1)=='1') {
 			if ($popup) print "<td $stor_knap_bg onClick=\"javascript:modtageliste=window.open('../lager/modtageliste.php?returside=../includes/luk.php&popup=1','modtageliste','".$jsvars."');modtageliste.focus();\" onMouseOver=\"this.style.cursor = 'pointer'\" title=\"$tekst\">".findtekst(182,$sprog_id)."</td>\n";
 			else print "<td $stor_knap_bg title=\"$tekst\"><a href=\"../lager/modtageliste.php?returside=../index/menu.php\">".findtekst(182,$sprog_id)."</a></td>\n";
 			} else {

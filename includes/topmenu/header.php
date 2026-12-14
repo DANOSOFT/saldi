@@ -1,4 +1,6 @@
 <?php
+// 20261211 CDX/ASR Apply package visibility to the older header menu without changing request enforcement.
+include_once(__DIR__ . "/../entitlements.php");
 
 global $menu;
 
@@ -83,9 +85,11 @@ if ($menu=='T') {
         <span class='headKund'><i class="fa fa-users"></i> &nbsp;<?php echo findtekst(991,$sprog_id) ?></span>
             <div class='menu-list'>
               <ul>
+<?php if (ent_visible('debitor.ordrer')) { ?>
               <li>
                   <a href='../../../debitor/ordreliste.php?valg=ordrer'><?php echo findtekst(985,$sprog_id) ?></a>
                 </li>
+<?php } ?>
                 <li>
                   <a href='../../../debitor/ordreliste.php?valg=faktura'><?php echo findtekst(986,$sprog_id) ?></a>
                 </li>
@@ -111,9 +115,11 @@ if ($menu=='T') {
             <span class='headLev'><i class="fa fa-truck"></i> &nbsp;<?php echo findtekst(988,$sprog_id) ?></span>
             <div class='menu-list'>
               <ul>
+<?php if (ent_visible('kreditor.ordre')) { ?>
                 <li>
                   <a href='../../../kreditor/ordreliste.php?valg=ordrer'><?php echo findtekst(985,$sprog_id) ?></a>
                 </li>
+<?php } ?>
                 <li>
                   <a href='../../../kreditor/ordreliste.php?valg=fakture'><?php echo findtekst(989,$sprog_id) ?></a>
                 </li>
@@ -139,9 +145,11 @@ if ($menu=='T') {
                 <li>
                   <a href='../../../finans/regnskab.php'><?php echo findtekst(849,$sprog_id) ?></a>
                 </li>
+<?php if (ent_visible('finans.budget')) { ?>
                 <li>
                   <a href='../../../finans/budget.php'><?php echo findtekst(1067,$sprog_id) ?></a>
                 </li>
+<?php } ?>
                 <li>
                   <a href='../../../finans/rapport.php'><?php echo findtekst(603,$sprog_id) ?></a>
                 </li>
@@ -153,6 +161,7 @@ if ($menu=='T') {
             </div>
           </div>
         </div>
+<?php if (ent_visible('lager.varer')) { ?>
         <div class='col-xs-12 col-sm-3 col-md-2 col-lg-2'>
           <div class='menu'>
             <span class='headLag'><i class="fa fa-cubes"></i> &nbsp;<?php echo findtekst(608,$sprog_id) ?></span>
@@ -161,9 +170,11 @@ if ($menu=='T') {
                 <li>
                   <a href='../../../lager/varer.php'><?php echo findtekst(110,$sprog_id) ?></a>
                 </li>
+<?php if (ent_visible('lager.barcode')) { ?>
                 <li>
                   <a href='../../../lager/modtageliste.php'><?php echo findtekst(610,$sprog_id) ?></a>
                 </li>
+<?php } ?>
                 <li>
                   <a href='../../../lager/rapport.php'><?php echo findtekst(603,$sprog_id) ?></a>
                 </li>
@@ -179,6 +190,7 @@ if ($menu=='T') {
             </div>
           </div>
         </div>
+<?php } ?>
         <div class='col-xs-12 col-sm-3 col-md-2 col-lg-2'>
           <div class='menu'>
             <span class='headSys'><i class="fa fa-gear"></i>&nbsp;<?php echo findtekst(611,$sprog_id) ?></span>

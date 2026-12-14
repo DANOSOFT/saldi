@@ -21,6 +21,11 @@ $canApprove = (bool) substr((string) $sag_rettigheder, SagerPermission::APPROVE_
 the Sager permissions string. [SagerPermission.php](SagerPermission.php) documents
 all eight positions, their Danish and English labels, and where they are configured.
 
+[EntitlementMode.php](EntitlementMode.php) names the per-ledger rollout states:
+`LEGACY` preserves existing access, `OBSERVE` logs package checks, and `ENFORCE`
+activates implemented checks after operator review. Only new website assignments
+start in `OBSERVE`; ordinary plan changes preserve the stored mode.
+
 ## Adding definitions
 
 Follow the [database constants convention](../../doc/ai/convention_database_constants.md)

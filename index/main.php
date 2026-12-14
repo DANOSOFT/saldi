@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/main.php --- ver 5.1.1 --- 2026-11-14 ---
+// ---- index/main.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -129,6 +129,7 @@
 // 20261114 ASR Saldi AI: closing the chat ends the conversation, Hjælp on an open chat minimises it and a dot says one is waiting (saldi-help.js ?v=14, saldi-help-qmark.js ?v=3); no "+ Ny chat".
 // 20261114 CL/ASR Page help for Brugere og roller (systemdata/usersRoles.php): saldi-help-settings.js ?v=8.
 // 20261114 CL/ASR topbar.css ?v=34 for the Kassesystem label on the PoS shortcut.
+// 20261211 CDX/ASR Filter package menus and fallback landing pages for new ledgers even while server checks only observe.
 @session_start();
 if (!isset($_SESSION['csrf_token'])) {
 	$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -314,7 +315,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
     </li>
     <!-- Booking -->
     <?php
-    if (is_feature_licensed('booking')) {
+    if (ent_visible('booking') && is_feature_licensed('booking')) {
     ?>
       <li style="display: <?php if (check_permissions(array(6))) {
                             echo 'block';
@@ -342,6 +343,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
           }
           ?>
         </ul>
+      </li>
       <?php } ?>
       <!-- Kreditor -->
       <?php if (is_feature_licensed('kreditor')) { ?>
@@ -360,7 +362,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
         <ul class="sub-menu">
           <li><span class="link_name"><?php print findtekst('607|Kreditorer', $sprog_id); ?></span></li>
           <?php
-          if (check_permissions(array(7))) {
+          if (check_permissions(array(7)) && ent_menu_visible('kreditor.ordre')) {
             echo '<li><a href="#" onclick=\'update_iframe("/kreditor/ordreliste.php")\'>' . findtekst('605|Ordre', $sprog_id) . '</a></li>';
           }
           if (check_permissions(array(8))) {
@@ -375,7 +377,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
       <?php } ?>
 
       <!-- Lager -->
-      <?php if (is_feature_licensed('lager')) { ?>
+      <?php if (ent_visible('lager.varer') && is_feature_licensed('lager')) { ?>
       <li style="display: <?php if (check_permissions(array(9, 10, 15))) {
                             echo 'block';
                           } else {
@@ -394,7 +396,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
           if (check_permissions(array(9))) {
             echo '<li><a href="#" onclick=\'update_iframe("/lager/varer.php")\'>' . findtekst('609|Varer', $sprog_id) . '</a></li>';
           }
-          if (check_permissions(array(10))) {
+          if (check_permissions(array(10)) && ent_menu_visible('lager.varemodtagelse', '/lager/modtageliste.php')) {
             echo '<li><a href="#" onclick=\'update_iframe("/lager/modtageliste.php")\'>' . findtekst('610|Varemodtagelse', $sprog_id) . '</a></li>';
           }
           if (check_permissions(array(15))) {
@@ -1306,7 +1308,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
             'kreditor.rapporter' => '/kreditor/rapport.php',
         );
     }
-    if (is_feature_licensed('lager')) {
+    if (ent_visible('lager.varer') && is_feature_licensed('lager')) {
         $landingPages += array(
             'lager.varer' => '/lager/varer.php',
             'lager.varemodtagelse' => '/lager/modtageliste.php',
@@ -1314,7 +1316,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
         );
     }
     foreach ($landingPages as $landingKey => $landingPage) {
-        if (perm_can($landingKey)) {
+        if (perm_can($landingKey) && ent_menu_visible($landingKey, $landingPage)) {
             $landing = $landingPage;
             break;
         }

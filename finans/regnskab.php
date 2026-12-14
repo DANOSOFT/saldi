@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---finans/regnskab.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---finans/regnskab.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -63,6 +63,7 @@
 //                top bar works (it had no tutorial to restart); ids budget-link/csv-export added
 //                as anchors. Texts 3500-3503 added to importfiler/tekster.csv.
 // 20261113 CL/ASR The Hjælp cell is hidden (the top bar has Hjælp); it stays in the page for the tour.
+// 20261211 CDX/ASR Hide the budget navigation button for new ledgers whose package does not include budgets.
 
 @session_start();
 $s_id=session_id();
@@ -144,7 +145,7 @@ print "<td width='200px' align='center'>
 
 print "<td>&nbsp;</td>";
 
-print "<td id='budget-link' width='200px' align='center'>
+if (ent_visible('finans.budget')) print "<td id='budget-link' width='200px' align='center'>
     <a href='budget.php?returside=$backUrl'>
     <button class='headerbtn' style='$butUpStyle; width:100%' onMouseOver=\"this.style.cursor='pointer'\">
     $icon_budget Budget

@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 // 20261110 CDX/ASR Use clear people and activity-log names in settings navigation.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR Abonnement & konto's hint no longer promises Nulstil: a ledger is reset only from the admin panel.
+// 20261211 CDX/ASR Hide package-excluded settings rows and empty module cards rather than showing upgrade clutter.
 if (!function_exists('getSettingsHub')):
 
 /**
@@ -441,7 +442,8 @@ function settings_hub_page_available(array $page): bool
  */
 function settings_hub_page_permitted(array $page): bool
 {
-	return !function_exists('perm_can') || perm_can($page['permission'], 'read');
+	return ent_settings_visible($page['kind'] === 'section' ? $page['key'] : ($page['alias_of'] ?? ''), settings_shell_path($page['url']), (string) ($page['entry']['group'] ?? ''))
+		&& (!function_exists('perm_can') || perm_can($page['permission'], 'read'));
 }
 
 /**
@@ -654,7 +656,7 @@ function settings_hub_row_names(array $row, int $sprogId): array
 	};
 	foreach ($row['maps'] as $key) {
 		$def = settings_hub_page_def((string) $key);
-		if ($def === null || !settings_hub_page_available($def)) {
+		if ($def === null || !settings_hub_page_available($def) || !settings_hub_page_permitted($def)) {
 			continue;
 		}
 		if ($def['kind'] === 'section') {

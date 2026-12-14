@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsSearch.php --- Settings search Phase 1 --- 2026-11-10 ----
+// ----------------systemdata/settingsSearch.php --- Settings search Phase 1 --- 2026-12-11 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,7 @@
 //                 Labels are entity-decoded; row actions (add/remove one till, card, person ...) and the Diverse page, which only reloads the hub, are not offered.
 // 20261110 CDX/ASR Rank exact task keywords before indirect settings matches.
 // JSON lookup endpoint backing the Settings search box (see settingsRegistry.php).
+// 20261211 CDX/ASR Keep settings search results consistent with the new ledger package interface.
 
 ob_start();
 
@@ -311,6 +312,7 @@ if ($search !== '' && function_exists('getSettingDefinitions')) {
 			continue;
 		}
 		$sectionId = $def['group'] . '.' . $def['section'];
+		if (!ent_settings_visible($sectionId) || !ent_settings_item_visible($sectionId, (string) ($def['item'] ?? ''))) continue;
 		// The section's licence module (PoS, hosted ...), as the section page itself requires.
 		if (!empty($sections[$sectionId]['module']) && !settings_has_module((string) $sections[$sectionId]['module'])) {
 			continue;

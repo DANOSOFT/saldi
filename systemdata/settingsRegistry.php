@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-14 ----
+// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-12-11 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -102,6 +102,9 @@
 // 20261110 CDX/ASR Improve role search aliases and name the shared people list and activity log clearly.
 // 20261114 CL/ASR Abonnement & konto is no longer found by 'nulstil regnskab' and 'reset': the reset moved to the admin panel.
 // 20261114 CL/ASR Integration: nor is the old kontoindstillinger page, which no longer offers Nulstil either.
+// 20261211 CDX/ASR Filter package settings, aliases and context links without changing legacy licence behaviour.
+
+include_once(__DIR__ . '/../includes/entitlements.php');
 
 if (!function_exists('getSettingsRegistry')) {
 	function getSettingsRegistry() {
@@ -280,7 +283,7 @@ if (!function_exists('settings_context_links')) {
 		$out = array();
 		$groups = getSettingsGroups();
 		foreach (getSettingsSections() as $sectionId => $section) {
-			if (empty($section['context'])) {
+			if (empty($section['context']) || !ent_settings_visible($sectionId)) {
 				continue;
 			}
 			if (!empty($section['module']) && !settings_has_module($section['module'])) {
@@ -338,6 +341,7 @@ if (!function_exists('settings_feature_enabled')) {
 	function settings_feature_licensed(string $feature): bool
 	{
 		global $db_id;
+		if (ent_applies()) return ent_visible($feature);
 		static $cache = array();
 		if (isset($cache[$feature])) {
 			return $cache[$feature];
@@ -723,6 +727,7 @@ if (!function_exists('getSettingsGroups')) {
 	function settings_entry_available(array $entry): bool
 	{
 		global $revisorregnskab, $forhandlerregnskab;
+		if (!ent_settings_visible((string) ($entry['section'] ?? ''), settings_shell_path((string) $entry['url']), (string) ($entry['group'] ?? ''))) return false;
 		if (!empty($entry['requiresReseller']) && !($revisorregnskab || $forhandlerregnskab)) {
 			return false;
 		}

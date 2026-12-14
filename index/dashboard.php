@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/dashboard.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- index/dashboard.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -80,6 +80,7 @@
 //                 Rediger oversigt lists Momsangivelse only when the VAT figure is shown (VAT registered and a usable VAT report range), not for every VAT registered company.
 //                 css v11, js v11.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261211 CDX/ASR Hide POS shortcuts when the new ledger has no POS entitlement.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -487,7 +488,7 @@ foreach ($blockOrder as $bid) {
 $dashMay = function (string $key, string $level = 'read'): bool { return !function_exists('perm_can') || perm_can($key, $level); };
 $pos = db_fetch_array(db_select("SELECT id FROM grupper WHERE art='POS' AND box1>='1' AND fiscal_year='$regnaar'", __FILE__ . " linje " . __LINE__));
 $posLinks = '';
-if ($pos) {
+if ($pos && ent_visible('pos.kasse')) {
 	if ($dashMay('lager.varer')) $posLinks .= "<a class='btn btn-sm btn-secondary' href='../lager/varer.php?returside=../index/dashboard.php'>" . $h($tx('2584|Åbn vareliste')) . "</a>";
 	if ($dashMay('lager.varer', 'write')) $posLinks .= "<a class='btn btn-sm btn-secondary' href='../lager/varekort.php?returside=../index/dashboard.php'>" . $h($tx('2585|Opret vare')) . "</a>";
 	if ($dashMay('settings.pos')) $posLinks .= "<a class='btn btn-sm btn-secondary' href='../systemdata/posmenuer.php'>" . $h($tx('2586|Menu opsætning')) . "</a>";
