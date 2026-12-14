@@ -1,5 +1,5 @@
 <?php
-// tests/characterization/includes/stdFunc/CustomerNotesTest.test.php
+// tests/characterization/includes/stdFunc/CustomerNotesTest.test.php --- 2026-12-14
 //
 // includes/stdFunc/customerNotes.php: the customer card's Bemærkning (adresser.notes) as HTML text
 // (customerNotesHtml()) and as the onmouseover of an overlib box (customerNotesOverlib()).
