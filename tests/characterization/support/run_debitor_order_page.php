@@ -1,5 +1,5 @@
 <?php
-// tests/characterization/support/run_debitor_order_page.php
+// tests/characterization/support/run_debitor_order_page.php --- 2026-12-14
 //
 // Child-process runner for the sales order page, debitor/ordre.php, opened the
 // way a browser opens it: a GET with the order's id, or a POST of the order

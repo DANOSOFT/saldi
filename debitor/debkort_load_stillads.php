@@ -1,5 +1,5 @@
 <?php
-// debitor/debkort_load_stillads.php
+// debitor/debkort_load_stillads.php --- 2026-12-14
 //
 // History:
 // 20261105 CL/LH Keeps the adresser row the card is drawn from in $accountCard, so sager/kunder.php draws the form's version from the values its fields show (account_card_version_field()).
@@ -43,7 +43,7 @@ if ($id > 0){
 	$cvrnr=trim($r['cvrnr']);
 	$ean=trim($r['ean']);
 	$institution=htmlentities(trim($r['institution']),ENT_COMPAT,$charset);
-	$notes=htmlspecialchars(trim($r['notes']),ENT_QUOTES|ENT_SUBSTITUTE,$charset); # SST-1100 a ' no longer ends the hidden field's value
+	$notes=htmlspecialchars(trim($r['notes']),ENT_QUOTES|ENT_SUBSTITUTE,$charset); # SST-1100 a ' no longer ends the hidden field's value; the bytes stay as stored, so Gem posts them back unchanged
 	$gruppe=trim($r['gruppe']);
 	$rabatgruppe=$r['rabatgruppe']*1;
 	$bank_konto=trim($r['bank_konto']);

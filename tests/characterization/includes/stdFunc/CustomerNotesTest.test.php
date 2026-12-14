@@ -8,6 +8,7 @@
 //
 // History:
 // 20261214 CL/MMR SST-1100 Created.
+//                 Codex round 1: € and Š (LATIN9 only) are read back as typed on a LATIN9 page too.
 
 declare(strict_types=1);
 
@@ -19,10 +20,10 @@ require_once __DIR__ . '/../../../../includes/stdFunc/customerNotes.php';
 final class CustomerNotesTest extends TestCase
 {
     /** A note with every character the page could take as markup, a backslash, Danish letters and two kinds of line break. */
-    private const NOTE = "Anne's <b>fed</b> & \"citat\" \\ <script>alert(1)</script>\r\nlinje 2: æøå ÆØÅ\nlinje 3";
+    private const NOTE = "Anne's <b>fed</b> & \"citat\" \\ <script>alert(1)</script>\r\nlinje 2: æøå ÆØÅ € Šš Žž Œœ Ÿ\nlinje 3";
 
     /** The note as the browser shows it: line breaks become <br>, which a DOM reads back as "\n". */
-    private const SHOWN = "Anne's <b>fed</b> & \"citat\" \\ <script>alert(1)</script>\nlinje 2: æøå ÆØÅ\nlinje 3";
+    private const SHOWN = "Anne's <b>fed</b> & \"citat\" \\ <script>alert(1)</script>\nlinje 2: æøå ÆØÅ € Šš Žž Œœ Ÿ\nlinje 3";
 
     private ?string $dbEncode = null;
 
@@ -127,16 +128,16 @@ final class CustomerNotesTest extends TestCase
         $this->assertSame(self::SHOWN, self::browserReads(self::overlibText($attribute))['text'], 'æøå arrive as the letters, not as bytes');
     }
 
-    public function test_html_keeps_latin9_bytes_for_a_latin9_page(): void
+    public function test_html_reads_back_as_typed_on_a_latin9_page(): void
     {
         $latin9 = mb_convert_encoding(self::NOTE, 'ISO-8859-15', 'UTF-8');
 
         $html = customerNotesHtml($latin9, 'ISO-8859-1');
 
-        // The page is sent as ISO-8859-1, so the letters stay single bytes; only the markup characters change.
-        $this->assertSame(
-            mb_convert_encoding(customerNotesHtml(self::NOTE, 'UTF-8'), 'ISO-8859-15', 'UTF-8'),
-            $html
-        );
+        // The page declares ISO-8859-1, which a browser reads as Windows-1252: æøå stay single bytes, and the
+        // characters only LATIN9 has (€ Š š Ž ž Œ œ Ÿ) arrive as character references instead of as ¤ ¦ ¨ ´ ¸ ¼ ½ ¾.
+        $this->assertSame(self::SHOWN, self::browserReads(mb_convert_encoding($html, 'UTF-8', 'Windows-1252'))['text']);
+        $this->assertStringContainsString("\xE6\xF8\xE5", $html, 'æøå stay LATIN9 bytes, as the rest of the page');
+        $this->assertStringContainsString('&#8364;', $html);
     }
 }
