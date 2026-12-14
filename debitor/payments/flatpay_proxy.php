@@ -26,8 +26,8 @@
 // 20261023 ASR Merge into redesign: $permission_key declared (roles & permissions, phase 3), as the pages that call this endpoint. flatpay.php calls this page instead of socket-api.flatpay.dk.
 // 20261103 CL/ASR QA: $permission_key is 'pos.kasse|debitor.ordre', so a till user (pos.kasse) can pay by terminal once enforcement is 'deny'.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-// 20261214 CL/MMR SST-1142 Every Flatpay answer that is not 2xx (and every call Flatpay did not answer) is noted in the server's
-//                 PHP error log with the regnskab, register, action and HTTP status, so a failed card payment can be traced.
+// 20261214 CL/MMR SST-1142 Every Flatpay answer that is not 2xx, and every call Flatpay did not answer, goes to the server's PHP error log.
+//                 The line names the regnskab, register, action and HTTP status, so a failed card payment can be traced.
 /**
  * Injected by ../../includes/online.php, included below:
  * @var string $db

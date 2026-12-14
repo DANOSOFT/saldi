@@ -5,9 +5,9 @@
 // The page gives it the calls (through flatpay_proxy.php) and a clock; it gives back how the payment ended.
 // Kept apart from the page so tests/debitor/payments/flatpayPayment.test.mjs can drive it with a fake Flatpay.
 //
-// 20261214 CL/MMR SST-1142 Created. A single failed status read no longer ends the payment: the page keeps reading until
-//                 the terminal answers or the time runs out, and at the timeout it reads the status once more,
-//                 so a payment the terminal completed still gets its receipt.
+// 20261214 CL/MMR SST-1142 Created, so one failed status read no longer ends a payment the terminal completes.
+//                 It keeps reading until the terminal answers or the time runs out, and reads the status once more after the timeout cancel.
+//                 An outcome the terminal never confirmed is UNKNOWN, not a cancellation.
 (function (root) {
 	'use strict';
 
@@ -81,7 +81,8 @@
 	 * @param {number} [options.timeoutMs=120000]
 	 * @param {number} [options.pollMs=1000]
 	 * @return {Promise<{result: string, transaction: ?Object, message: string}>}
-	 *         result COMPLETED | FAILED (terminal ended it) | BUSY (terminal has another payment) | START_FAILED | TIMEOUT.
+	 *         result COMPLETED | FAILED (terminal ended it) | BUSY (terminal has another payment) | START_FAILED
+	 *         | TIMEOUT (cancel confirmed by the terminal) | UNKNOWN (no confirmed outcome: check the terminal).
 	 */
 	async function runFlatpayPayment(deps, options) {
 		var timeoutMs = options.timeoutMs || 120000;
@@ -137,6 +138,9 @@
 		if (cancelled && cancelled.status === 'COMPLETED') {
 			return { result: 'COMPLETED', transaction: cancelled, message: '' };
 		}
+		if (cancelled && FAILED_STATUSES.indexOf(cancelled.status) !== -1) {
+			return { result: 'TIMEOUT', transaction: cancelled, message: '' };
+		}
 		var last = transactionOf(await readAnswer(deps.api('response', {})));
 		if (last && last.status === 'COMPLETED') {
 			return { result: 'COMPLETED', transaction: last, message: '' };
@@ -144,7 +148,7 @@
 		if (last && FAILED_STATUSES.indexOf(last.status) !== -1) {
 			return { result: 'TIMEOUT', transaction: last, message: '' };
 		}
-		return { result: 'TIMEOUT', transaction: null, message: 'Tjek terminalen, f\u00f8r der pr\u00f8ves igen' };
+		return { result: 'UNKNOWN', transaction: last, message: 'Tjek terminalen, f\u00f8r der pr\u00f8ves igen' };
 	}
 
 	root.runFlatpayPayment = runFlatpayPayment;

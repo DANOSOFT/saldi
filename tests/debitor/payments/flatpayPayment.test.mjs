@@ -4,8 +4,8 @@
 // debitor/payments/flatpayPayment.js against a fake Flatpay (through flatpay_proxy.php) and a fake clock.
 // Run on the host: node --test tests/debitor/payments/flatpayPayment.test.mjs
 //
-// 20261214 CL/MMR SST-1142 Created: a failed status read in the middle of a payment must not end it (the card was paid,
-//                 Saldi showed «Transaction response failed:» and made no receipt), 409 terminal.busy, the timeout.
+// 20261214 CL/MMR SST-1142 Created, so a failed status read in the middle of a payment cannot end a payment the terminal completes.
+//                 It also covers 409 terminal.busy, the timeout and the page's own outcome texts.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -144,9 +144,28 @@ test('timeout: cancelled on the terminal gives TIMEOUT with the transaction', as
 	assert.equal(outcome.transaction.status, 'CANCELLED');
 });
 
-test('timeout with no answer at all asks the till to check the terminal', async () => {
+test('timeout with no answer at all is UNKNOWN and asks the till to check the terminal', async () => {
 	const { outcome } = await run({ start: [started], response: ['throw'], cancel: ['throw'] });
-	assert.equal(outcome.result, 'TIMEOUT');
+	assert.equal(outcome.result, 'UNKNOWN');
 	assert.equal(outcome.transaction, null);
 	assert.match(outcome.message, /Tjek terminalen/);
+});
+
+test('timeout: a cancel answer that says CANCELLED is a confirmed TIMEOUT without another read', async () => {
+	const cancelled = answer(200, { status: 'CANCELLED' });
+	const { outcome, calls } = await run({ start: [started], response: [pending], cancel: [cancelled] });
+	assert.equal(outcome.result, 'TIMEOUT');
+	assert.equal(outcome.transaction.status, 'CANCELLED');
+	assert.equal(calls[calls.length - 1], 'cancel');
+});
+
+test('timeout: cancel 408 and a final 503 is UNKNOWN, not a cancellation', async () => {
+	const { outcome } = await run({ start: [started], response: [...Array(120).fill(pending), answer(503, '')], cancel: [answer(408, '')] });
+	assert.equal(outcome.result, 'UNKNOWN');
+});
+
+test('timeout: a payment still pending after the cancel is UNKNOWN', async () => {
+	const { outcome } = await run({ start: [started], response: [pending], cancel: [answer(408, '')] });
+	assert.equal(outcome.result, 'UNKNOWN');
+	assert.equal(outcome.transaction.status, 'STARTED');
 });
