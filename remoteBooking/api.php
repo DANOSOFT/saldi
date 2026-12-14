@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -53,6 +53,8 @@
 // 20261208 CL/LH Merge of master into #1199: updateBooking approves, invoices and deletes through master's update_booking_payment() (SST-841).
 //                Only a booking of this session is asked about (403 otherwise), and an invoiced order is not rejected (409).
 //                A rejection that deletes the order also deletes its lines; an approval of a booking that is gone answers 409, a failed invoice 500.
+// 20261210 CL/MMR SST-999 createBooking moves the end one day on for every closed day in the period (rental_extend_for_closed_days()), before the stand is checked.
+//                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted.
 //
 
 
@@ -62,6 +64,7 @@ include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
+include_once(__DIR__ . "/../includes/stdFunc/rentalClosedDays.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $db = public_tenant_db(ifset($_GET, "id", ""));
@@ -204,14 +207,8 @@ if(isset($_GET["createBooking"])){
     }
     $expiryTime = time() + 360;
     $expiryTime = date('Y-m-d H:i:s', $expiryTime);
-    $query = db_select("SELECT * FROM rentalclosed", __FILE__ . " linje " . __LINE__);
-    // if there is closed dates between the selected dates extend the end date by the number of days closed
-    while($row = db_fetch_array($query)){
-        $closedDate = strtotime($row["day"]);
-        if($closedDate >= $from && $closedDate <= $to){
-            $to = strtotime("+1 day", $to);
-        }
-    }
+    // Extend the end date by one day for every closed day in the period (closed days are not rental days).
+    $to = rental_extend_for_closed_days($from, $to, rental_closed_days());
     // The calendar only offers free days, but the request can name any stand and period: check the period as extended above.
     // The stand stays locked from the check until its hold is committed, so a second request for it waits and then finds the hold.
     if (!rental_begin_stand_lock($data["item_id"])) {

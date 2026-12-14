@@ -177,4 +177,3 @@ function log_stock_warning($ordre_id, $vare_id, $note, $linje_id = null)
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	return true;
 }
-

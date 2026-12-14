@@ -86,7 +86,7 @@ final class rentalPaymentColumnsMigration extends TestCase
         $src = (string)file_get_contents(__DIR__ . '/../../includes/betweenUpdates.php');
         $start = strpos($src, '// 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url hold');
         self::assertNotFalse($start, 'the rentalperiod block is in includes/betweenUpdates.php');
-        $end = strpos($src, '// SD-599: provision the stock-warning approval log', $start);
+        $end = strpos($src, '// 20261210 CL/MMR A company the migration left without an Administrator', $start);
         self::assertNotFalse($end, 'the next migration follows the rentalperiod block');
         $block = substr($src, $start, $end - $start);
         (static function (string $block, string $db_type): void {
