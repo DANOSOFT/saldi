@@ -1,7 +1,8 @@
 <?php
-// --- includes/crmPermissions.php --- ver 5.1.1 --- 2026.11.10 ---
+// --- includes/crmPermissions.php --- ver 5.1.1 --- 2026.12.14 ---
 // Copyright (c) 2026 Danosoft ApS
 // 20261110 CDX/ASR Centralize strict CRM access, API read actions and live calendar-recipient checks.
+// 20261214 CL/MMR SST-1141: The CRM calendar feed and its recipient check also refuse a user whose status is the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean).
 
 require_once __DIR__ . '/permissions.php';
 
@@ -46,7 +47,7 @@ function crm_order_link_token_valid(array $input): bool
  */
 function crm_user_can_read(int $id, array $user): bool
 {
-	if ($id <= 0 || in_array($user['status'] ?? null, array(false, 'f', 0, '0'), true)) {
+	if ($id <= 0 || in_array($user['status'] ?? null, array(false, 'f', 'false', 0, '0'), true)) {
 		return false;
 	}
 	$levels = perm_user_levels($id, (string) ($user['rettigheder'] ?? ''));

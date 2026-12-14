@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 // 20261110 CDX/ASR Use clear people and activity-log names in settings navigation.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR Abonnement & konto's hint no longer promises Nulstil: a ledger is reset only from the admin panel.
+// 20261214 CL/MMR SST-1141: The user count also reads the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean) as closed.
 if (!function_exists('getSettingsHub')):
 
 /**
@@ -733,7 +734,7 @@ function settings_hub_badges(array $rowIds, int $sprogId): array
 			$n = 0;
 			$q = db_select("select status from brugere", __FILE__ . " linje " . __LINE__);
 			while ($r = db_fetch_array($q)) {
-				if (!in_array($r['status'], array('f', false, '0', 0), true)) {
+				if (!in_array($r['status'], array('f', 'false', false, '0', 0), true)) {
 					$n++;
 				}
 			}

@@ -1,6 +1,7 @@
 <?php
 // 20261110 CDX/ASR Verify independent CRM rights, action denial, cross-module data isolation and calendar revocation.
 // 20261124 CL/ASR The tests get their database from TestDatabase (sqlFixture, TEMP tables only), so CI runs them without SALDI_CHAR_PG_DSN.
+// 20261214 CL/MMR SST-1141: the calendar recipient check also refuses the text 'false' (a varchar status closed before the column becomes boolean).
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -146,10 +147,13 @@ final class Permissions extends TestCase
         $this->levels(['debitor.konti' => 'write']);
         self::assertFalse(crm_user_can_read(1, $user));
         $this->levels(['crm.access' => 'write']);
-        foreach ([false, 'f', 0, '0'] as $closed) {
+        // 'false': closed by «Luk bruger» in an older ledger whose status is still varchar (SST-1141).
+        foreach ([false, 'f', 'false', 0, '0'] as $closed) {
             self::assertFalse(crm_user_can_read(1, array_replace($user, ['status' => $closed])));
         }
-        self::assertTrue(crm_user_can_read(1, array_replace($user, ['status' => null])));
+        foreach ([null, 't', 'true', '1'] as $active) {
+            self::assertTrue(crm_user_can_read(1, array_replace($user, ['status' => $active])));
+        }
         self::assertFalse(crm_user_can_read(0, $user));
     }
 
