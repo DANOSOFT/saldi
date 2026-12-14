@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- lager/productCardIncludes/showQtyDiscount.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- lager/productCardIncludes/showQtyDiscounts.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -55,7 +55,7 @@ if ((float)$special_price != 0 && $specialType=='percent') {
 			}
 		}
 	}
-#$x++;
+	#$x++;
 	if (!$rabatgruppe) {
 		if (!isset($m_rabat_array[$x])) $m_rabat_array[$x]='0';
 		if (!isset($m_antal_array[$x])) $m_antal_array[$x]='0';
