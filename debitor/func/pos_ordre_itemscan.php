@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.11.30 --
+// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.12.14 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -70,6 +70,7 @@
 // 20260914 CDX/LH Port ssl3 extended mylabel barcodes; keep full IDs in fallback lookup.
 // 20260917 CDX/PHR Normalize zero prices for PHP 8 and set price focus before rendering inputs.
 // 20261130 CL/MMR MB-179 Opening a posted sale no longer stores the missing sale time for a user with read-only POS rights.
+// 20261214 CL/MMR SST-1135 An unknown item number opens the item lookup with the raw session username, as vareopslag() now escapes the reference itself.
 //                 The time is still shown; a user with write rights stores it on the order as before.
 
 function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$rabat_ny,$lager_ny) {
@@ -381,7 +382,9 @@ function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$r
 			$txt="$varenr_ny tilhører en variant som er tilknyttet en slettet vare. Varianten slettes";
 			return ($txt);
 		} else {
-			vareopslag('PO',"",'beskrivelse', $id,"","$ref","*$varenr_ny*");
+			// SST-1135: $ref can still be the escaped session username (see above); vareopslag() escapes it once, so pass the raw name
+			$lookupRef = ($ref === $brugernavn && isset($GLOBALS['brugernavn_raw'])) ? (string) $GLOBALS['brugernavn_raw'] : $ref;
+			vareopslag('PO',"",'beskrivelse', $id,"","$lookupRef","*$varenr_ny*");
 			exit;
 #			return ("fejl".chr(9)."".chr(9)."Varenr: $varenr_ny eksisterer ikke");
 		}
