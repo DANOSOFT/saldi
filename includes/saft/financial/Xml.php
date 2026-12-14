@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Create a validated Danish SAF-T Financial 2.1 writer.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): the private file is also removed when a time limit ends the request, and the company's bank account without IBAN needs its registration number (SortCode), as the release notes say.
 
 require_once __DIR__ . '/Inventory.php';
 
@@ -48,6 +49,12 @@ final class SaftFinancialXml
         if ($path === false) {
             throw new RuntimeException('SAF-T kunne ikke oprette en midlertidig fil.');
         }
+        // A time limit ends the request without catch or finally; the file holds accounting data.
+        register_shutdown_function(static function () use ($path): void {
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        });
         try {
             $this->writer = new XMLWriter();
             $this->stack = [];
@@ -480,6 +487,9 @@ final class SaftFinancialXml
             if ($company['iban'] !== '') {
                 $this->node($bank, 'IBANNumber', $company['iban']);
             } else {
+                if ($header && $company['bankReg'] === '') {
+                    throw new RuntimeException('Firmaets registreringsnummer mangler. Angiv IBAN eller registrerings- og kontonummer.');
+                }
                 $this->node($bank, 'BankAccountNumber', $company['bankAccount']);
                 $this->optional($bank, 'BankAccountName', $company['bankName']);
                 $this->node($bank, 'SortCode', $company['bankReg']);

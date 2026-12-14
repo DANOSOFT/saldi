@@ -1,8 +1,11 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Reconstruct financial exports from posted tenant data.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): a POS cash count marker is skipped, a missing system entry date falls back to the transaction date, a cash journal voucher posted on several dates is one transaction, a fiscal-year Primo openpost and an exchange-difference openpost ('-') count as they were written, only an invoice's own order lends its currency to a posting, and a country name outside the e-invoicing area is read from the full ISO list.
+//                 Opening balances that wait for a carry-forward from an earlier year stop the export.
 
 require_once __DIR__ . '/../../stdFunc/countryCode.php';
+require_once __DIR__ . '/Countries.php';
 require_once __DIR__ . '/Inventory.php';
 require_once __DIR__ . '/Invoices.php';
 require_once __DIR__ . '/Payments.php';
@@ -103,6 +106,7 @@ final class SaftFinancialData
         if ($selection['start'] < $fiscalStart || $selection['end'] > $fiscalEnd) {
             throw new RuntimeException('Eksportperioden skal ligge inden for det valgte regnskabsår. Eksportér hvert regnskabsår særskilt.');
         }
+        self::checkOpeningCarry($rows['openingCarry'] ?? null, (int) $selection['year'], $fiscalStart);
         $companyRows = array_values(array_filter($rows['addresses'], static fn($row) => $row['art'] === 'S'));
         if (count($companyRows) !== 1) {
             throw new RuntimeException('Der skal være præcis ét sæt firmastamdata.');
@@ -198,17 +202,25 @@ final class SaftFinancialData
             if (!$party) {
                 throw new RuntimeException('Åben post ' . $row['id'] . ' henviser til en manglende debitor/kreditor.');
             }
-            $currency = self::currency($row['valuta'] ?? '', $currencies, $data['currency']);
+            // includes/ret_valutadiff.php writes an exchange difference with valuta '-' and rate 0; its amount is in base currency.
+            if (trim((string) ($row['valuta'] ?? '')) === '-') {
+                $currency = $data['currency'];
+            } else {
+                $currency = self::currency($row['valuta'] ?? '', $currencies, $data['currency']);
+            }
             $rate = $currency === $data['currency'] ? 1.0 : (float) ($row['valutakurs'] ?? 0) / 100;
             if ($rate <= 0) {
                 throw new RuntimeException('Valutakursen mangler på åben post ' . $row['id'] . '.');
             }
             $amount = self::cents((string) round((float) $row['amount'] * $rate, 2));
-            if ($row['transdate'] < $selection['start']) {
+            // Deleting a fiscal year folds its open items into one 'Primo' row dated the first day of the next year
+            // (systemdata/fiscalYearInc/createAccountPrimo.php). It was owed before that day, so it is opening balance.
+            $carried = $text($row['beskrivelse'] ?? '') === 'Primo' && $row['transdate'] === $fiscalStart;
+            if ($row['transdate'] < $selection['start'] || ($carried && $row['transdate'] === $selection['start'])) {
                 $data[$party['key']][$party['id']]['opening'] += $amount;
             }
             $data[$party['key']][$party['id']]['closing'] += $amount;
-            if (!empty($row['kladde_id'])) {
+            if (!$carried && !empty($row['kladde_id'])) {
                 $key = implode('|', [$row['kladde_id'], $row['bilag_id'] ?? '', $row['transdate'], $text($row['faktnr'] ?? '')]);
                 $openpostParties[$key][(string) $row['konto_id']] = true;
             }
@@ -222,6 +234,11 @@ final class SaftFinancialData
             }
             $seen[$id] = true;
             if ($row['transdate'] < $fiscalStart || $row['transdate'] > $selection['end']) {
+                continue;
+            }
+            // A POS cash count leaves a marker row on account 0 with no amount (debitor/pos_ordre_includes/boxCountMethods/findBoxSale.php).
+            if ((string) $row['kontonr'] === '0' && self::cents($row['debet']) === 0 && self::cents($row['kredit']) === 0
+                && strpos($text($row['beskrivelse'] ?? ''), 'Kasseoptaelling') === 0) {
                 continue;
             }
             $account = (string) $row['kontonr'];
@@ -238,13 +255,18 @@ final class SaftFinancialData
                 $data['accounts'][$account]['opening'] += $debit - $credit;
                 continue;
             }
-            $entryDate = (string) ($row['logdate'] ?? '');
-            if (!self::isDate($entryDate)) {
-                throw new RuntimeException('Registreringsdatoen mangler på postering ' . $id . '.');
+            // SystemEntryDate: the schema says to use the transaction date when the entry date is not recorded.
+            $entryDate = trim((string) ($row['logdate'] ?? ''));
+            if ($entryDate === '') {
+                $entryDate = (string) $row['transdate'];
+            } elseif (!self::isDate($entryDate)) {
+                throw new RuntimeException('Registreringsdatoen er ugyldig på postering ' . $id . '.');
             }
             // Invoice posting stores base-currency amounts but sometimes leaves the transaction's
-            // currency empty. The linked invoice retains the currency and posting rate.
-            $useOrderCurrency = trim((string) ($row['valuta'] ?? '')) === '' && !empty($row['ordre_id']);
+            // currency empty. The linked invoice retains the currency and posting rate. A reminder
+            // (R1-R3) also carries ordre_id, but its order's currency can be changed afterwards.
+            $useOrderCurrency = trim((string) ($row['valuta'] ?? '')) === '' && !empty($row['ordre_id'])
+                && in_array((string) ($row['order_art'] ?? ''), ['DO', 'DK', 'KO', 'KK', 'PO'], true);
             $currency = self::currency($useOrderCurrency ? ($row['order_currency'] ?? '') : ($row['valuta'] ?? ''), $currencies, $data['currency']);
             $rate = $currency === $data['currency'] ? 1.0 : (float) ($useOrderCurrency ? ($row['order_rate'] ?? 0) : ($row['valutakurs'] ?? 0)) / 100;
             if ($rate <= 0) {
@@ -311,7 +333,9 @@ final class SaftFinancialData
             $line['analyses'][] = $journalAnalysis;
             $data['journals'][$journalId] = $data['journals'][$journalId] ?? ['id' => $journalId, 'description' => $journalId === 'GL' ? 'Bogførte transaktioner' : 'Kassekladde ' . $row['kladde_id'], 'transactions' => []];
             // Voucher numbers repeat between years, journals and posting runs. Keep those runs separate.
-            $transactionKey = implode('|', [$row['bilag'], $row['transdate'], $entryDate, $row['logtime'] ?? '', $row['ordre_id'] ?? 0]);
+            // A cash journal voucher may have lines on different dates (finans/kassekladde.php only warns);
+            // the posting run and voucher keep it together, dated by its earliest line.
+            $transactionKey = implode('|', [$row['bilag'], !empty($row['kladde_id']) ? '' : $row['transdate'], $entryDate, $row['logtime'] ?? '', $row['ordre_id'] ?? 0]);
             if (!isset($data['journals'][$journalId]['transactions'][$transactionKey])) {
                 $data['journals'][$journalId]['transactions'][$transactionKey] = [
                     'id' => (string) $row['bilag'] . '-' . $id, 'date' => $row['transdate'], 'entryDate' => $entryDate,
@@ -319,7 +343,10 @@ final class SaftFinancialData
                     'batch' => !empty($row['kladde_id']) ? (string) $row['kladde_id'] : '', 'lines' => [],
                 ];
             }
-            $data['journals'][$journalId]['transactions'][$transactionKey]['lines'][] = $line;
+            $transaction = &$data['journals'][$journalId]['transactions'][$transactionKey];
+            $transaction['date'] = min($transaction['date'], $row['transdate']);
+            $transaction['lines'][] = $line;
+            unset($transaction);
         }
         if (!$data['journals']) {
             $data['journals']['GL'] = ['id' => 'GL', 'description' => 'Bogførte transaktioner', 'transactions' => []];
@@ -333,9 +360,7 @@ final class SaftFinancialData
     /** @param array<string,mixed> $row @return array<string,mixed> */
     private static function company(array $row, Closure $text): array
     {
-        $countryText = $text($row['land'] ?? '');
-        // The existing Danish company/address forms use an empty country for Denmark.
-        $country = $countryText === '' ? 'DK' : (preg_match('/^[A-Za-z]{2}$/D', $countryText) ? strtoupper($countryText) : countryCodeIso2($countryText));
+        $country = self::countryCode($text($row['land'] ?? ''));
         if ($country === '') {
             throw new RuntimeException('Angiv et gyldigt land på adresse ' . $row['id'] . '.');
         }
@@ -351,6 +376,48 @@ final class SaftFinancialData
             'bankAccount' => $text($row['bank_konto'] ?? ''), 'bankReg' => $text($row['bank_reg'] ?? ''), 'bankName' => $text($row['bank_navn'] ?? ''),
             'contact' => ['name' => $text($row['kontakt'] ?? ''), 'phone' => $text($row['tlf'] ?? ''), 'email' => $text($row['email'] ?? ''), 'web' => $text($row['web'] ?? ''), 'mobile' => $text($row['mobile'] ?? '')],
         ];
+    }
+
+    /**
+     * A free-text country field as an ISO 3166-1 alpha-2 code. The existing Danish company/address forms
+     * use an empty country for Denmark.
+     *
+     * @return string The code, or '' when the text names no country.
+     */
+    public static function countryCode(string $value): string
+    {
+        if ($value === '') {
+            return 'DK';
+        }
+        if (preg_match('/^[A-Za-z]{2}$/D', $value) && in_array(strtoupper($value), SAFT_FINANCIAL_ISO_COUNTRIES, true)) {
+            return strtoupper($value);
+        }
+        $code = countryCodeIso2($value);
+        if ($code !== '') {
+            return $code;
+        }
+        return SAFT_FINANCIAL_COUNTRY_NAMES[preg_replace('/[^a-z0-9]/', '', strtolower($value))] ?? '';
+    }
+
+    /**
+     * Opening balances come from kontoplan.primo, which a posting in an earlier year changes only once the
+     * carry-forward has run (includes/updateFollowingOpeningBalances.php). Read inside the snapshot, so a
+     * stale primo cannot be exported with ledger rows that no longer add up to it.
+     *
+     * @param array{pending:int,earliest:string}|null $carry The lowest waiting year and the earliest unchecked posting date (SaftFinancialRepository).
+     * @return void
+     */
+    private static function checkOpeningCarry(?array $carry, int $year, string $fiscalStart): void
+    {
+        if ($carry === null) {
+            return;
+        }
+        $pending = (int) ($carry['pending'] ?? 0);
+        $earliest = (string) ($carry['earliest'] ?? '');
+        if (($pending > 0 && $pending < $year) || ($earliest !== '' && $earliest < $fiscalStart)) {
+            throw new RuntimeException('Primosaldi for regnskabsåret er ikke opdateret efter en postering i et tidligere regnskabsår. Hent filen igen om lidt. '
+                . 'Sker det igen, så åbn det tidligere regnskabsår under Indstillinger › Regnskabsår og tryk Gem/opdatér.');
+        }
     }
 
     /** @return int Monetary values are rounded once, half away from zero, at the export's two-decimal precision. */

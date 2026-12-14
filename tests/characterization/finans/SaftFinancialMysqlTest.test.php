@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Verify production-schema MySQL/MariaDB export and snapshot cleanup.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): a database whose owner row could not be written is removed with the original error kept, instead of failing again in the owner check.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -26,6 +27,17 @@ final class SaftFinancialMysqlTest extends TestCase
             $connection->select_db($name);
             $connection->query('CREATE TABLE saft_test_owner (owner CHAR(32) NOT NULL)');
             $this->insert($connection, 'saft_test_owner', ['owner' => $owner]);
+        } catch (Throwable $error) {
+            // Created by the statement above with a random name, before its owner row existed.
+            try {
+                $connection->query('DROP DATABASE `' . $name . '`');
+            } catch (Throwable $cleanup) {
+                // The bootstrap error is the one to report.
+            }
+            $connection->close();
+            throw $error;
+        }
+        try {
             $process = proc_open([PHP_BINARY, __DIR__ . '/../support/database/installSaftMysqlTenant.php', $name, $owner], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => STDERR], $pipes);
             self::assertIsResource($process);
             self::assertSame(0, proc_close($process), 'Production MySQL tenant installer');

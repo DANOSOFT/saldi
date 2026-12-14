@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Generate Danish SAF-T 2.1 from a consistent server-side snapshot.
 //                  Preserve the separate legacy Norwegian export path.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): the session is closed once the request is authorized, so a long export does not hold the login's other requests, and the carry-forward into the exported year runs before the snapshot, as on any page of a later year ($skipPageInit skips it); the snapshot refuses opening balances that still wait for it.
 /**
  * Injected by connect.php, online.php and version.php, included below:
  * @var string $db_type
@@ -29,6 +30,11 @@ if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
     $exportFile = null;
     try {
         $selection = SaftFinancialExport::authorize($_SERVER['REQUEST_METHOD'] ?? '', $_POST, $_SESSION, (string) $db);
+        // Only authorize() reads the session. PHP's file sessions would make the login's other requests wait for the export.
+        session_write_close();
+        // Postings in an earlier year reach this year's opening balances here, outside the read-only snapshot.
+        require_once __DIR__ . '/../includes/updateFollowingOpeningBalances.php';
+        checkFollowingOpeningBalances((int) $selection['year']);
         $exportFile = SaftFinancialExport::generateFile($selection, $db_type, $version, (string) $bruger_id, $db_encode ?? 'UTF-8');
         while (ob_get_level() > 0) {
             ob_end_clean();

@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Include posted sales/purchase invoices and their saved line VAT rates.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): a reverse-charge sales line has no VAT, as invoice posting books it (includes/salesInvoicePosting.php); a purchase line is rounded to whole cents before conversion, as includes/purchaseInvoicePosting.php does; a line's side follows its unrounded amount; countries use the full ISO list.
 
 /** Source invoices retain their own prices, VAT rates and addresses, independent of today's master data. */
 final class SaftFinancialInvoices
@@ -64,8 +65,7 @@ final class SaftFinancialInvoices
             }
             $net = SaftFinancialData::cents($invoice['sum']);
             $tax = SaftFinancialData::cents($invoice['moms']);
-            $country = $text($invoice['land'] ?? '');
-            $country = $country === '' ? 'DK' : (preg_match('/^[A-Za-z]{2}$/D', $country) ? strtoupper($country) : countryCodeIso2($country));
+            $country = SaftFinancialData::countryCode($text($invoice['land'] ?? ''));
             if ($country === '') {
                 throw new RuntimeException('Land mangler eller er ukendt på faktura ' . $id . '.');
             }
@@ -83,7 +83,7 @@ final class SaftFinancialInvoices
             if ($text($invoice['lev_addr1'] ?? '') !== '') {
                 $shippingCountry = $text($invoice['lev_land'] ?? '');
                 if ($shippingCountry !== '') {
-                    $shippingCountry = preg_match('/^[A-Za-z]{2}$/D', $shippingCountry) ? strtoupper($shippingCountry) : countryCodeIso2($shippingCountry);
+                    $shippingCountry = SaftFinancialData::countryCode($shippingCountry);
                     if ($shippingCountry === '') {
                         throw new RuntimeException('Ukendt leveringsland på faktura ' . $id . '.');
                     }
@@ -108,27 +108,33 @@ final class SaftFinancialInvoices
                 if ($percent !== null && $percent !== '') {
                     $unitNet *= (float) $percent / 100;
                 }
-                $rawNet = round($unitNet * $quantity, 3);
+                // Purchase posting books each line rounded to whole cents in the invoice's currency before it converts.
+                $rawNet = round($unitNet * $quantity, $sale ? 3 : 2);
                 $lineNet = SaftFinancialData::cents(number_format($rawNet, 3, '.', ''));
                 $exempt = trim((string) ($line['momsfri'] ?? '')) !== '';
-                if (!$exempt && (!isset($line['momssats']) || !is_numeric($line['momssats']))) {
+                // A reverse-charge sales line keeps its saved rate, but invoice posting books no VAT on it.
+                $reverseCharge = $sale && !$exempt && trim((string) ($line['omvbet'] ?? '')) !== '';
+                if (!$exempt && !$reverseCharge && (!isset($line['momssats']) || !is_numeric($line['momssats']))) {
                     throw new RuntimeException('Den gemte momssats mangler på fakturalinje ' . $line['id'] . '.');
                 }
-                $percentage = $exempt ? 0.0 : (float) $line['momssats'];
+                $percentage = $exempt || $reverseCharge ? 0.0 : (float) $line['momssats'];
                 if ($percentage < 0) {
                     throw new RuntimeException('Ugyldig momssats på fakturalinje ' . $line['id'] . '.');
                 }
                 $rawTax = round($unitNet * $quantity * $percentage / 100, 3);
                 $lineTax = SaftFinancialData::cents(number_format($rawTax, 3, '.', ''));
-                $taxKey = number_format($percentage, 3, '.', '') . ($exempt ? ':exempt' : '');
+                $taxKey = number_format($percentage, 3, '.', '') . ($exempt ? ':exempt' : ($reverseCharge ? ':reverse' : ''));
                 if (!isset($taxCodes[$taxKey])) {
                     $code = 'I' . (count($taxCodes) + 1);
                     $taxCodes[$taxKey] = $code;
-                    $data['taxes'][$code] = ['id' => $code, 'standard' => '', 'description' => $exempt ? 'Momsfri ifølge gemt fakturalinje' : 'Momssats fra gemt fakturalinje', 'rate' => number_format($percentage, 3, '.', ''), 'effective' => $invoice['fakturadate'], 'country' => 'DK'];
+                    $data['taxes'][$code] = ['id' => $code, 'standard' => '', 'description' => $exempt ? 'Momsfri ifølge gemt fakturalinje' : ($reverseCharge ? 'Omvendt betalingspligt ifølge gemt fakturalinje' : 'Momssats fra gemt fakturalinje'), 'rate' => number_format($percentage, 3, '.', ''), 'effective' => $invoice['fakturadate'], 'country' => 'DK'];
                 }
                 $code = $taxCodes[$taxKey];
                 $data['taxes'][$code]['effective'] = min($data['taxes'][$code]['effective'], $invoice['fakturadate']);
                 $product = $text($line['varenr'] ?? '');
+                if ($product !== '') {
+                    SaftFinancialInventory::requireKind($data, $product);
+                }
                 if ($product !== '' && !isset($data['products'][$product])) {
                     throw new RuntimeException('Fakturalinje ' . $line['id'] . ' henviser til manglende vare ' . $product . '.');
                 }
@@ -143,7 +149,8 @@ final class SaftFinancialInvoices
                     'description' => $text($line['beskrivelse']), 'quantity' => number_format(abs($quantity), 3, '.', ''), 'unit' => $unit,
                     'price' => (int) round(abs($unitNet) * $rate * 100),
                     'amount' => (int) round(abs($rawNet) * $rate * 100), 'currencyAmount' => abs($lineNet),
-                    'side' => ($lineNet < 0) === $sale ? 'D' : 'C',
+                    // From the unrounded amount: a negative line under half a cent still has its own direction.
+                    'side' => ($rawNet < 0) === $sale ? 'D' : 'C',
                     'orderNumber' => $text($invoice['ordrenr'] ?? ''), 'orderDate' => $text($invoice['ordredate'] ?? ''),
                     'creditReference' => $text($invoice['credited_invoice'] ?? ''),
                     'tax' => $data['taxes'][$code] + ['amount' => (int) round(abs($rawTax) * $rate * 100), 'currencyAmount' => abs($lineTax)],

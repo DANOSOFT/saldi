@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/saft.php --- ver 5.1.1 --- 2026.12.06 ---
+// --- finans/saft.php --- ver 5.1.1 --- 2026.12.14 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -34,6 +34,7 @@
 // 20261117 CL/ASR Opening and closing balances start from the fiscal year's opening balance (kontoplan.primo of the status accounts), as kontoplan.saldo and the balance report do.
 //                 They were the year's postings only, which is wrong from the second year on and after an entered opening balance.
 // 20261206 CDX/ASR Download validated Danish Financial 2.1 using a session-bound selection form.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): the Danish page is escaped in the charset includes/online.php declares (ISO-8859-1 on a Latin1 regnskab), and the legacy export takes its default currency from the resolved country code, so Norge is NOK.
 @session_start();
 $s_id = session_id();
 $css = "../css/standard.css";
@@ -58,7 +59,11 @@ if (!isset($_SESSION['saft_financial_token']) || ($_SESSION['saft_financial_tena
 $saftCompany = db_fetch_array(db_select("SELECT firmanavn, land FROM adresser WHERE art = 'S'", __FILE__ . ' ' . __LINE__));
 if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
 	require_once __DIR__ . '/../includes/saft/financial/Data.php';
-	$saftEscape = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+	// The page's charset as includes/online.php declares it. Database text (firmanavn, findtekst()) is already in it;
+	// the parser's messages are UTF-8 literals and are converted.
+	$saftCharset = (($db_encode ?? '') === 'UTF8') ? 'UTF-8' : 'ISO-8859-1';
+	$saftEscape = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, $saftCharset);
+	$saftLiteral = static fn(string $value) => $saftEscape($saftCharset === 'UTF-8' ? $value : mb_convert_encoding($value, $saftCharset, 'UTF-8'));
 	$saftYear = filter_var($_GET['regnaar'] ?? $regnaar, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 	$saftSelection = null;
 	$saftError = '';
@@ -81,14 +86,14 @@ if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
 	print '<main style="padding:16px"><a href="rapport.php?rapportart=saft&amp;regnaar=' . (int) $saftYear . '">' . $saftEscape(findtekst('30|Tilbage', $sprog_id)) . '</a>';
 	print '<h1>SAF-T Financial 2.1</h1><p>' . $saftEscape($saftCompany['firmanavn'] ?? '') . '</p>';
 	if ($saftSelection !== null) {
-		print '<p>' . $saftEscape($saftSelection['start']) . ' – ' . $saftEscape($saftSelection['end']) . '</p>';
+		print '<p>' . $saftEscape($saftSelection['start']) . ' &ndash; ' . $saftEscape($saftSelection['end']) . '</p>';
 		print saftFinancialForm($saftSelection, $_SESSION['saft_financial_token'], [
 			'description' => findtekst('common.saft_financial_description', $sprog_id),
 			'version' => findtekst('common.saft_standard_version', $sprog_id),
 			'download' => findtekst('common.saft_financial_download', $sprog_id),
-		]);
+		], $saftCharset);
 	} else {
-		print '<p role="alert">' . $saftEscape($saftError) . '</p>';
+		print '<p role="alert">' . $saftLiteral($saftError) . '</p>';
 	}
 	print '</main></body></html>';
 	exit;
@@ -579,7 +584,8 @@ if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		$CountryName = 'Denmark';
 	$Region = regionNumber($PostalCode, $CountryName);
 	$Country = countryCodeIso2($CountryName, 'DK');
-	$DefaultCurrencyCode = defaultCurrency($CountryName);
+	// defaultCurrency() knows the English names only; "Norge" resolves to NO like "Norway".
+	$DefaultCurrencyCode = defaultCurrency(['DK' => 'Denmark', 'NO' => 'Norway', 'CH' => 'Switzerland'][$Country] ?? $CountryName);
 	$Contact = $r['kontakt'];
 	$PhoneNumber = $r['tlf'];
 	$MobileNumber = $r['mobile'];

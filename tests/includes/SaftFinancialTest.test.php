@@ -1,6 +1,7 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261206 CDX/ASR Validate financial exports against ERST 2.1 and accounting invariants.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): entry-date fallback, reminder currency, cash count marker, multi-date voucher, carried and exchange-difference openposts, countries, batch placeholders, group kind, reverse charge, purchase rounding, carry-forward state, bank registration number and the form's version.
 
 use PHPUnit\Framework\TestCase;
 
@@ -17,7 +18,8 @@ final class SaftFinancialTest extends TestCase
     public function testInvoiceLinksToItsFinancialPostingWhenTheOrderAlsoHasStockPostings(): void
     {
         $rows = SaftFinancialFixture::invoiceRows();
-        $stock = array_replace($rows['entries'][0], ['id' => 80, 'faktura' => '--', 'transdate' => '2026-02-03', 'moms' => 0, 'kredit' => 60]);
+        // As includes/ordrefunc.php writes them: voucher 0, no cash journal.
+        $stock = array_replace($rows['entries'][0], ['id' => 80, 'bilag' => '0', 'kladde_id' => 0, 'faktura' => '--', 'transdate' => '2026-02-03', 'moms' => 0, 'kredit' => 60]);
         $rows['entries'][] = $stock;
         $rows['entries'][] = array_replace($stock, ['id' => 81, 'kontonr' => 1100, 'debet' => 60, 'kredit' => 0]);
         $xml = $this->xml($this->data($rows));
@@ -139,6 +141,45 @@ final class SaftFinancialTest extends TestCase
         self::assertSame('937.50', $xml->evaluate('string(//s:Invoice/s:DocumentTotals/s:GrossTotal)'));
         self::assertSame('100.00', $xml->evaluate('string(//s:Invoice/s:Line/s:InvoiceLineAmount/s:CurrencyAmount)'));
         self::assertSame('D', $xml->evaluate('string(//s:Invoice/s:Line/s:DebitCreditIndicator)'));
+    }
+
+    public function testForeignPurchaseLineIsRoundedToCentsBeforeConversionAsPostingDoes(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoices'][0] = array_replace($rows['invoices'][0], ['art' => 'KO', 'konto_id' => 3, 'valuta' => 'EUR', 'valutakurs' => '800', 'sum' => '3.30', 'moms' => '0.83']);
+        $rows['invoiceLines'][0] = array_replace($rows['invoiceLines'][0], ['pris' => '10.01', 'antal' => '0.33']);
+        // includes/purchaseInvoicePosting.php: 0.33 x 10.01 = 3.3033 EUR, booked as 3.30 EUR at 8.00 = 26.40.
+        foreach ([[0, '26.40', '0', '6.64'], [1, '6.64', '0', '0'], [2, '0', '33.04', '0']] as [$index, $debit, $credit, $tax]) {
+            $rows['entries'][$index] = array_replace($rows['entries'][$index], ['debet' => $debit, 'kredit' => $credit, 'moms' => $tax, 'order_account' => 3, 'valuta' => 'EUR', 'valutakurs' => '800']);
+        }
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('26.40', $xml->evaluate('string(//s:PurchaseInvoices/s:Invoice/s:Line/s:InvoiceLineAmount/s:Amount)'));
+        self::assertSame('3.30', $xml->evaluate('string(//s:PurchaseInvoices/s:Invoice/s:Line/s:InvoiceLineAmount/s:CurrencyAmount)'));
+        self::assertSame('33.04', $xml->evaluate('string(//s:PurchaseInvoices/s:Invoice/s:DocumentTotals/s:GrossTotal)'));
+    }
+
+    public function testReverseChargeSalesLineHasNoVatAsPostingBooksIt(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoices'][0]['moms'] = '0';
+        $rows['invoiceLines'][0]['omvbet'] = 'on';
+        $rows['entries'][0]['moms'] = '0';
+        $rows['entries'][1]['kredit'] = '0';
+        $rows['entries'][2]['debet'] = '100';
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('0.000', $xml->evaluate('string(//s:Invoice/s:Line/s:TaxInformation/s:TaxPercentage)'));
+        self::assertSame('0.00', $xml->evaluate('string(//s:Invoice/s:Line/s:TaxInformation/s:TaxAmount/s:Amount)'));
+        $code = $xml->evaluate('string(//s:Invoice/s:Line/s:TaxInformation/s:TaxCode)');
+        self::assertStringContainsString('Omvendt betalingspligt', $xml->evaluate('string(//s:TaxCodeDetails[s:TaxCode="' . $code . '"]/s:Description)'));
+    }
+
+    public function testNegativeLineBelowHalfACentKeepsItsOwnDirection(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoiceLines'][] = array_replace($rows['invoiceLines'][0], ['id' => 31, 'pris' => '-0.004', 'beskrivelse' => 'Afrunding']);
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('C', $xml->evaluate('string(//s:Invoice/s:Line[1]/s:DebitCreditIndicator)'));
+        self::assertSame('D', $xml->evaluate('string(//s:Invoice/s:Line[2]/s:DebitCreditIndicator)'));
     }
 
     public function testSourceInvoiceRejectsARecalculatedAmountThatDoesNotMatchThePostedLedger(): void
@@ -347,12 +388,126 @@ final class SaftFinancialTest extends TestCase
         self::assertStringContainsString('Historisk momskode ikke gemt', $xml->evaluate('string(//s:TaxCodeDetails[s:TaxCode="P1"]/s:Description)'));
     }
 
-    public function testMissingSystemEntryDateIsNotReplacedByVoucherDate(): void
+    public function testMissingSystemEntryDateFallsBackToTheTransactionDate(): void
     {
         $rows = SaftFinancialFixture::rows();
-        $rows['entries'][0]['logdate'] = null;
-        $this->expectExceptionMessage('Registreringsdatoen mangler');
+        foreach ($rows['entries'] as &$entry) {
+            $entry['logdate'] = null;
+        }
+        unset($entry);
+        self::assertSame('2026-02-01', $this->xml($this->data($rows))->evaluate('string(//s:Transaction/s:SystemEntryDate)'));
+        $rows['entries'][0]['logdate'] = '2026-02-30';
+        $this->expectExceptionMessage('Registreringsdatoen er ugyldig på postering 10');
         $this->data($rows);
+    }
+
+    public function testPosCashCountMarkerIsNotAPosting(): void
+    {
+        $rows = SaftFinancialFixture::rows();
+        $rows['entries'][] = array_replace($rows['entries'][0], [
+            'id' => '13', 'kontonr' => '0', 'debet' => '0', 'kredit' => '0', 'moms' => '0', 'beskrivelse' => 'Kasseoptaelling 1', 'ordre_id' => 0, 'faktura' => '',
+        ]);
+        self::assertSame(3, $this->xml($this->data($rows))->query('//s:Line')->length);
+        $rows['entries'][3]['debet'] = '5';
+        $this->expectExceptionMessage('ukendt konto 0');
+        $this->data($rows);
+    }
+
+    public function testCashJournalVoucherOnSeveralDatesIsOneTransactionDatedByItsFirstLine(): void
+    {
+        $rows = SaftFinancialFixture::rows();
+        $rows['entries'][0]['transdate'] = '2026-02-03';
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('1', $xml->evaluate('string(//s:NumberOfEntries)'));
+        self::assertSame('2026-02-01', $xml->evaluate('string(//s:Transaction/s:TransactionDate)'));
+        self::assertSame(3, $xml->query('//s:Transaction/s:Line')->length);
+    }
+
+    public function testOpenpostsFromExchangeDifferenceAndDeletedYearKeepTheirMeaning(): void
+    {
+        $rows = SaftFinancialFixture::rows();
+        // includes/ret_valutadiff.php: valuta '-', rate 0, amount in base currency.
+        $rows['openposts'][] = ['id' => 2, 'konto_id' => 2, 'amount' => '-3.50', 'valuta' => '-', 'valutakurs' => '0', 'transdate' => '2026-02-01'];
+        // systemdata/fiscalYearInc/createAccountPrimo.php: earlier open items as one 'Primo' row on the first day.
+        $rows['openposts'][] = ['id' => 3, 'konto_id' => 2, 'amount' => '40', 'valuta' => 'DKK', 'valutakurs' => '100', 'transdate' => '2026-01-01', 'beskrivelse' => 'Primo', 'kladde_id' => 5];
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('40.00', $xml->evaluate('string(//s:Customer/s:OpeningDebitBalance)'));
+        self::assertSame('161.50', $xml->evaluate('string(//s:Customer/s:ClosingDebitBalance)'));
+        $rows['openposts'][2]['beskrivelse'] = 'Faktura 7';
+        self::assertSame('0.00', $this->xml($this->data($rows))->evaluate('string(//s:Customer/s:OpeningDebitBalance)'));
+    }
+
+    public function testCountryNamesOutsideTheEInvoicingListResolve(): void
+    {
+        self::assertSame('DK', SaftFinancialData::countryCode(''));
+        self::assertSame('CA', SaftFinancialData::countryCode('Canada'));
+        self::assertSame('NO', SaftFinancialData::countryCode('Norge'));
+        self::assertSame('CH', SaftFinancialData::countryCode('Schweiz'));
+        self::assertSame('CA', SaftFinancialData::countryCode('ca'));
+        self::assertSame('', SaftFinancialData::countryCode('XX'));
+        self::assertSame('', SaftFinancialData::countryCode('Atlantis'));
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['invoices'][0]['land'] = 'Canada';
+        self::assertSame('CA', $this->xml($this->data($rows))->evaluate('string(//s:Invoice/s:CustomerInfo/s:BillingAddress/s:Country)'));
+    }
+
+    public function testOpeningBalancesWaitingForACarryForwardStopTheExport(): void
+    {
+        $rows = SaftFinancialFixture::rows();
+        // The selected year waiting, or a posting inside it, leaves this year's primo as it is.
+        foreach ([['pending' => 0, 'earliest' => ''], ['pending' => 7, 'earliest' => ''], ['pending' => 0, 'earliest' => '2026-03-01']] as $carry) {
+            $rows['openingCarry'] = $carry;
+            self::assertSame('7', (string) $this->data($rows)['year']);
+        }
+        foreach ([['pending' => 6, 'earliest' => ''], ['pending' => 0, 'earliest' => '2025-12-31']] as $carry) {
+            $rows['openingCarry'] = $carry;
+            try {
+                $this->data($rows);
+                self::fail('A primo that waits for a carry-forward must not be exported');
+            } catch (RuntimeException $error) {
+                self::assertStringContainsString('Primosaldi for regnskabsåret er ikke opdateret', $error->getMessage());
+            }
+        }
+    }
+
+    public function testRepositoryReadsTheCarryForwardStateAsTheCarryForwardDoes(): void
+    {
+        $sql = [];
+        $settings = [];
+        $query = static function (string $statement) use (&$sql, &$settings): array {
+            $sql[] = $statement;
+            if (strpos($statement, "art = 'RA'") !== false) {
+                return [['box1' => 1, 'box2' => 2026, 'box3' => 12, 'box4' => 2026]];
+            }
+            if (strpos($statement, 'openingBalancePending') !== false) {
+                return $settings;
+            }
+            if (strpos($statement, 'min(transdate)') !== false) {
+                return [['earliest' => '2025-11-30']];
+            }
+            return [];
+        };
+        $selection = ['year' => 7, 'start' => '2026-01-01', 'end' => '2026-12-31', 'standardVersion' => '20230131'];
+        self::assertSame(['pending' => 0, 'earliest' => ''], SaftFinancialRepository::read($query, $selection)['openingCarry']);
+        $settings = [
+            ['var_name' => 'openingBalanceSync', 'var_value' => '{"lastId":40,"fingerprintAt":0}'],
+            ['var_name' => 'openingBalancePending', 'var_value' => '6'],
+            ['var_name' => 'openingBalancePending', 'var_value' => '3'],
+        ];
+        self::assertSame(['pending' => 6, 'earliest' => '2025-11-30'], SaftFinancialRepository::read($query, $selection)['openingCarry']);
+        self::assertContains('SELECT min(transdate) AS earliest FROM transaktioner WHERE id > 40', $sql);
+        // The plain "lastId|pendingYear|time" of earlier builds.
+        $settings = [['var_name' => 'openingBalanceSync', 'var_value' => '41|5|1765700000'], ['var_name' => 'openingBalancePending', 'var_value' => '0']];
+        self::assertSame(['pending' => 5, 'earliest' => '2025-11-30'], SaftFinancialRepository::read($query, $selection)['openingCarry']);
+        self::assertContains('SELECT min(transdate) AS earliest FROM transaktioner WHERE id > 41', $sql);
+    }
+
+    public function testCompanyBankAccountWithoutIbanNeedsItsRegistrationNumber(): void
+    {
+        $rows = SaftFinancialFixture::rows();
+        $rows['addresses'][0]['bank_reg'] = '';
+        $this->expectExceptionMessage('Firmaets registreringsnummer mangler');
+        $this->xml($this->data($rows));
     }
 
     public function testSelectionSupportsDanishMonthsAndRejectsImpossibleDates(): void
@@ -389,6 +544,9 @@ final class SaftFinancialTest extends TestCase
             ['id' => 2, 'vare_id' => 7, 'variant_id' => 3, 'lager' => 1, 'antal' => '2.000', 'kobsdate' => '2026-03-01'],
         ];
         $rows['sales'] = [['id' => 1, 'vare_id' => 7, 'variant_id' => 3, 'lager' => 1, 'antal' => '3.250', 'salgsdate' => '2026-04-01']];
+        // includes/ordrefunc.php writes batch_kob rows with antal 0 beside a sale from negative stock; dated or not, they are no movement.
+        $rows['purchases'][] = ['id' => 3, 'vare_id' => 7, 'variant_id' => 3, 'lager' => 1, 'antal' => '0', 'kobsdate' => null];
+        $rows['purchases'][] = ['id' => 4, 'vare_id' => 7, 'variant_id' => 3, 'lager' => 1, 'antal' => '0.000', 'kobsdate' => '2026-05-01'];
         $xml = $this->xml($this->data($rows));
         self::assertSame('12.125', $xml->evaluate('string(//s:OpeningStockQuantity)'));
         self::assertSame('10.875', $xml->evaluate('string(//s:ClosingStockQuantity)'));
@@ -401,6 +559,30 @@ final class SaftFinancialTest extends TestCase
         self::assertSame('3.250', $xml->evaluate('string(//s:TotalQuantityIssued)'));
     }
 
+    public function testProductWithoutGroupKindStopsTheExportOnlyWhenTheExportUsesIt(): void
+    {
+        $rows = SaftFinancialFixture::invoiceRows();
+        $rows['groups'][] = ['art' => 'VG', 'kodenr' => 1, 'box5' => 'varer'];
+        // Group 9 has no row for this year (created in a later one).
+        $rows['products'] = [
+            ['id' => 7, 'varenr' => 'A1', 'beskrivelse' => 'Testvare', 'gruppe' => 1, 'enhed' => 'stk'],
+            ['id' => 8, 'varenr' => 'NY', 'beskrivelse' => 'Ny vare', 'gruppe' => 9, 'enhed' => 'stk'],
+        ];
+        $xml = $this->xml($this->data($rows));
+        self::assertSame(['A1'], array_map(static fn($node) => $node->textContent, iterator_to_array($xml->query('//s:Product/s:ProductCode'))));
+        foreach ([
+            'sales' => [['id' => 1, 'vare_id' => 8, 'variant_id' => 0, 'lager' => 1, 'antal' => '1.000', 'salgsdate' => '2026-04-01']],
+            'invoiceLines' => [array_replace($rows['invoiceLines'][0], ['varenr' => 'NY'])],
+        ] as $key => $replacement) {
+            try {
+                $this->data(array_replace($rows, [$key => $replacement]));
+                self::fail('A product the export uses needs its group kind');
+            } catch (RuntimeException $error) {
+                self::assertStringContainsString('Angiv varer/ydelser på varegruppe 9', $error->getMessage());
+            }
+        }
+    }
+
     public function testInvoiceCurrencySurvivesMissingTransactionCurrency(): void
     {
         $rows = SaftFinancialFixture::rows();
@@ -408,11 +590,20 @@ final class SaftFinancialTest extends TestCase
             $row['valuta'] = null;
             $row['order_currency'] = 'EUR';
             $row['order_rate'] = '750';
+            $row['order_art'] = 'DO';
         }
         unset($row);
         $xml = $this->xml($this->data($rows));
         self::assertSame('EUR', $xml->evaluate('string(//s:CreditAmount/s:CurrencyCode)'));
         self::assertSame('7.50000000', $xml->evaluate('string(//s:CreditAmount/s:ExchangeRate)'));
+        // A reminder (R1-R3) posts in base currency; its order's currency can be changed afterwards.
+        foreach ($rows['entries'] as &$row) {
+            $row['order_art'] = 'R1';
+        }
+        unset($row);
+        $xml = $this->xml($this->data($rows));
+        self::assertSame('DKK', $xml->evaluate('string(//s:CreditAmount/s:CurrencyCode)'));
+        self::assertSame('1.00000000', $xml->evaluate('string(//s:CreditAmount/s:ExchangeRate)'));
     }
 
     public function testForeignOpenpostWithoutRateCannotProduceWrongBalances(): void
@@ -462,18 +653,39 @@ final class SaftFinancialTest extends TestCase
         $form = saftFinancialForm(['year' => 7, 'start' => '2026-02-01', 'end' => '2026-02-28'], $token, ['description' => 'Test & demo', 'version' => 'Version', 'download' => 'Hent']);
         $document = new DOMDocument();
         $document->loadHTML($form);
-        $request = [];
-        foreach ($document->getElementsByTagName('input') as $input) {
-            $request[$input->getAttribute('name')] = $input->getAttribute('value');
-        }
+        $request = $this->submitted($document);
         $request['openingDbCrString'] = 'malicious serialized payload';
         $request['konto_fra'] = '999999';
         $selection = SaftFinancialExport::authorize('POST', $request, ['saft_financial_token' => $token]);
         self::assertSame(['year' => 7, 'start' => '2026-02-01', 'end' => '2026-02-28', 'standardVersion' => '20230131'], $selection);
         self::assertStringNotContainsString('openingDbCrString', $form);
         self::assertStringContainsString('Test &amp; demo', $form);
+        // The version the report resolved stays selected when the form is rendered again.
+        $again = new DOMDocument();
+        $again->loadHTML(saftFinancialForm(array_replace($selection, ['standardVersion' => '20260101']), $token, ['description' => 'Test', 'version' => 'Version', 'download' => 'Hent']));
+        $resubmitted = SaftFinancialExport::authorize('POST', $this->submitted($again), ['saft_financial_token' => $token]);
+        self::assertSame('20260101', $resubmitted['standardVersion']);
+        // A Latin1 page keeps its own bytes instead of replacement characters.
+        self::assertStringContainsString("S\xF8g", saftFinancialForm($selection, $token, ['description' => "S\xF8g", 'version' => 'Version', 'download' => 'Hent'], 'ISO-8859-1'));
         $this->expectExceptionMessage('Formularen er udløbet');
         SaftFinancialExport::authorize('POST', $request, ['saft_financial_token' => bin2hex(random_bytes(32))]);
+    }
+
+    /** @return array<string,string> What a browser submits: every input and each select's selected option. */
+    private function submitted(DOMDocument $document): array
+    {
+        $request = [];
+        foreach ($document->getElementsByTagName('input') as $input) {
+            $request[$input->getAttribute('name')] = $input->getAttribute('value');
+        }
+        foreach ($document->getElementsByTagName('select') as $select) {
+            foreach ($select->getElementsByTagName('option') as $option) {
+                if ($option->hasAttribute('selected') || !isset($request[$select->getAttribute('name')])) {
+                    $request[$select->getAttribute('name')] = $option->getAttribute('value');
+                }
+            }
+        }
+        return $request;
     }
 
     public function testGetCannotTriggerAnExport(): void
