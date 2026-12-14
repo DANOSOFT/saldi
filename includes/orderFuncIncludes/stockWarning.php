@@ -2,9 +2,8 @@
 // 20261113 CDX/NTR SD-599 Extract stock-warning checks and approval logging without changing their public API.
 // 20261113 CDX/NTR Document the extracted stock-warning parameter contracts.
 // 20261214 CDX/NTR Use the settings table's var_grp column in the standalone enablement check.
-
-require_once __DIR__ . '/../opdat_func/ensureStockWarningLog.php';
-
+// 20261214 CDX/NTR Leave approval-log schema creation to tenant setup and upgrades.
+//
 // --- Out-of-stock warning helpers ----------------------------------------
 // Returns localized strings for the warning popup, settings UI and log
 // banner. sprog_id == 2 -> English, otherwise Danish (the default).
@@ -71,10 +70,6 @@ function stock_warning_texts($sprog_id = null)
 /** @return bool Whether stock-warning approvals are enabled for this tenant. */
 function is_stock_warning_enabled()
 {
-	// Make sure the log table exists before any caller starts querying it.
-	// Migration may not have run on older databases; without this the missing
-	// relation can break print/PDF headers and quick-invoice flows.
-	if (function_exists('_sw_ensure_log_table')) _sw_ensure_log_table();
 	if (function_exists('get_settings_value')) {
 		return get_settings_value("stockWarningEnabled", "ordre", "off") === "on";
 	}
@@ -157,7 +152,6 @@ function _sw_standard_min_stock()
 function log_stock_warning($ordre_id, $vare_id, $note, $linje_id = null)
 {
 	global $brugernavn;
-	if (function_exists('_sw_ensure_log_table')) _sw_ensure_log_table();
 	if (!$ordre_id || $note === null || trim($note) === '') return false;
 	$ordre_id = (int)$ordre_id;
 	$vare_id  = $vare_id ? (int)$vare_id : 0;

@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,7 @@
 // 20261105 CL/LH betalinger gets openpost_id, the open post a payment pays, as includes/betweenUpdates.php adds it on existing accounts.
 // 20261110 CDX/NTR Release 5.1.1: create tekst_key and its lookup index for new tenants.
 // 20261117 CL/ASR kassekladde gets ompost_id, the posted line a line written by Tilbagefør reverses, as includes/betweenUpdates.php adds it on existing accounts.
+// 20261214 CDX/NTR Create the stock-warning approval log in new tenants.
 
 /**
  * Create a new regnskab: a master `regnskab` row plus a full dedicated tenant
@@ -189,6 +190,8 @@ if (!function_exists('opret_build_tenant')) {
 	$importBase = __DIR__ . '/../importfiler'; // anchor seed-file paths to this file, not the entry script's CWD
 
 	db_create($db);
+	require_once __DIR__ . '/structure/stockWarningSchema.php';
+	stock_warning_log_schema();
 
 
 
