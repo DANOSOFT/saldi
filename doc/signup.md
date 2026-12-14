@@ -186,9 +186,11 @@ with the package to Google Analytics 4 (Measurement Protocol, EU endpoint `regio
   `saldi_consent` on `domain=saldi.dk` (`1.<time in ms>.<statistics 0/1>.<marketing 0/1>`, 12 months), so the browser
   sends it to ssl3.saldi.dk as well. Without statistics consent nothing is sent. Google Ads may use the event
   (`ad_user_data`, `ad_personalization`) only with marketing consent.
-- **Same visitor.** GA4's own cookies on `.saldi.dk` give the client id (`_ga`) and the session (`_ga_<stream>`), so
-  the event joins the visitor who signed up. A link opened in another browser has no `_ga` cookie, and nothing is
-  sent.
+- **The activating browser.** GA4's own cookies on `.saldi.dk` give the client id (`_ga`) and the session
+  (`_ga_<stream>`) of the browser that opens the link, which is normally the one that signed up. They are not checked
+  against the signup: a link opened in another browser sends nothing unless that browser has its own statistics
+  consent and `_ga` cookie, and then the event joins that browser's visitor. A visit to saldi.dk between signing up
+  and activating can also have started a newer session, which the event then joins.
 - **Session source only within 24 hours.** GA4 credits a Measurement Protocol event to the stored session (and its
   campaign or Google Ads click) only when it arrives within 24 hours of that session's start and its time falls
   inside the session. A customer who activates later, e.g. two days after signing up, still counts as the same user,
@@ -326,3 +328,4 @@ tested).
 <!-- 20261210 CL/PS Closing date: the operator panel's recorded closing (regnskab_lifecycle.applied_at) comes first. -->
 <!-- 20261214 CL/PS Consent: a stored click id is not proof of consent. SMTP wait: 15 seconds per step, not per recipient. -->
 <!-- 20261214 CL/PS signup_pending: the final 'activated' write is read back and retried once (ACTIVATION NOT RECORDED in the log). -->
+<!-- 20261214 CL/PS Measurement: the event joins the activating browser's visitor and session; they are not checked against the signup. -->
