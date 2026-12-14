@@ -1085,9 +1085,10 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 // user count of the subscription and Assist then treat them as active too). MySQL/MariaDB are left as they are.
 // No step above reads brugere.status in SQL. One login at a time converts (a session lock); a login that waited reads the type
 // again and finds it boolean. Dropping the default and changing the type is one statement, so a failure (e.g. a view on the
-// column) leaves type and default as they were; it is logged and the next login tries again, and the login itself goes on.
+// column) leaves type and default as they were. The statement is sent with pg_send_query() on the company connection, so a
+// rejection gives PostgreSQL's reason for the error log instead of a PHP warning from db_modify(); the login goes on and the
+// next login tries again. (DDL has no activity log, so nothing of db_modify() is missed.)
 if (!$sawanehMysql) {
-	include_once(__DIR__ . '/database/compatibility.php');
 	$qtxt = "SELECT data_type AS data_type FROM information_schema.columns WHERE table_name='brugere' and column_name='status'" . $sawanehSchema;
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 	if ($r && strtolower((string) $r['data_type']) !== 'boolean') {
@@ -1095,12 +1096,17 @@ if (!$sawanehMysql) {
 		try {
 			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 			if ($r && strtolower((string) $r['data_type']) !== 'boolean') {
-				db_with_exceptions(function () {
-					db_modify("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT, ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END", __FILE__ . " linje " . __LINE__);
-				});
+				$statusError = '';
+				if (!pg_send_query($GLOBALS['connection'], "ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT, ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END")) {
+					$statusError = 'the statement could not be sent';
+				}
+				while ($statusResult = pg_get_result($GLOBALS['connection'])) {
+					$statusError = $statusError !== '' ? $statusError : trim((string) pg_result_error($statusResult));
+				}
+				if ($statusError !== '') {
+					error_log('SST-1141 brugere.status was not made boolean (the next login tries again): ' . $statusError);
+				}
 			}
-		} catch (RuntimeException $e) {
-			error_log('SST-1141 brugere.status to boolean: ' . $e->getMessage());
 		} finally {
 			db_select("SELECT pg_advisory_unlock(hashtext('saldi_brugere_status_type'))", __FILE__ . " linje " . __LINE__);
 		}

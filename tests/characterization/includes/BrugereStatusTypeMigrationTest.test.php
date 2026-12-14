@@ -54,7 +54,7 @@ final class BrugereStatusTypeMigrationTest extends TestCase
                 }
                 return $r;
             }
-            function db_modify($q, $where = "", $global = false) { $GLOBALS["__bst_modified"][] = $q; return db_select($q, $where); }
+            function db_modify($q, $where = "", $global = false) { return db_select($q, $where); }
             function db_fetch_array($r) { return pg_fetch_array($r); }
         ');
         require_once dirname(__DIR__, 3) . '/includes/opdat_func/databaseDialect.php';
@@ -80,6 +80,7 @@ final class BrugereStatusTypeMigrationTest extends TestCase
         // __DIR__ in eval()'d code is this test's directory; the block means includes/.
         $block = str_replace('__DIR__', var_export(dirname(__DIR__, 3) . '/includes', true), $block);
         $db_type = 'postgresql';
+        $GLOBALS['connection'] = self::$conn; // the company connection the block sends its ALTER on
         $sawanehSchema = opdat_schema_filter($db_type);
         $sawanehMysql = opdat_is_mysql($db_type);
         eval($block);
@@ -94,6 +95,11 @@ final class BrugereStatusTypeMigrationTest extends TestCase
     private static function advisoryLocksHeld(): int
     {
         return (int) pg_fetch_result(pg_query(self::$conn, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"), 0, 0);
+    }
+
+    private static function relfilenode(): string
+    {
+        return (string) pg_fetch_result(pg_query(self::$conn, "SELECT relfilenode FROM pg_class WHERE oid = 'brugere'::regclass"), 0, 0);
     }
 
     private static function columnType(): string
@@ -168,13 +174,25 @@ final class BrugereStatusTypeMigrationTest extends TestCase
         self::exec("INSERT INTO brugere (id, brugernavn, status) VALUES (1, 'closed', 0), (2, 'open', 1)");
         // A view on the column makes ALTER TYPE fail ("cannot alter type of a column used by a view or rule").
         self::exec('CREATE TEMP VIEW brugere_status AS SELECT id, status FROM brugere');
-        $log = ini_get('error_log');
-        ini_set('error_log', '/dev/null');
+        // The block's own error log line goes to a file of this test; any PHP warning or notice is collected, not hidden.
+        $logFile = (string) tempnam(sys_get_temp_dir(), 'bst-log-');
+        $previousLog = ini_set('error_log', $logFile);
+        $warnings = array();
+        set_error_handler(function (int $no, string $text) use (&$warnings): bool {
+            $warnings[] = $text;
+            return true;
+        });
         try {
             self::runBlock(); // must not throw: the failure is logged and the next login tries again
         } finally {
-            ini_set('error_log', (string) $log);
+            restore_error_handler();
+            ini_set('error_log', (string) $previousLog);
         }
+        $logged = (string) file_get_contents($logFile);
+        unlink($logFile);
+        self::assertSame(array(), $warnings, 'a rejected conversion gives no PHP warning');
+        self::assertStringContainsString('SST-1141 brugere.status was not made boolean (the next login tries again)', $logged);
+        self::assertStringContainsString('cannot alter type of a column used by a view or rule', $logged, 'the log has PostgreSQL\'s reason');
 
         self::assertSame('smallint', self::columnType());
         self::assertSame('1', self::columnDefault(), 'the default is not dropped without the type change');
@@ -197,12 +215,18 @@ final class BrugereStatusTypeMigrationTest extends TestCase
             unset($GLOBALS['__bst_on_lock']);
             self::exec("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT, ALTER COLUMN status TYPE boolean USING CASE WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true END");
         };
-        $GLOBALS['__bst_modified'] = array();
+        $GLOBALS['__bst_relfilenode'] = '';
+        $other = $GLOBALS['__bst_on_lock'];
+        $GLOBALS['__bst_on_lock'] = function () use ($other): void {
+            $other();
+            $GLOBALS['__bst_relfilenode'] = self::relfilenode(); // the table as the other login's rewrite left it
+        };
 
         self::runBlock();
 
         self::assertArrayNotHasKey('__bst_on_lock', $GLOBALS, 'the block took the conversion lock');
-        self::assertSame(array(), $GLOBALS['__bst_modified'], 'no second ALTER once the type is read again under the lock');
+        self::assertNotSame('', $GLOBALS['__bst_relfilenode']);
+        self::assertSame($GLOBALS['__bst_relfilenode'], self::relfilenode(), 'no second rewrite once the type is read again under the lock');
         self::assertSame('boolean', self::columnType());
         self::assertSame(array('closed' => 'false', 'open' => 'true'), self::statuses());
         self::assertSame(0, self::advisoryLocksHeld());

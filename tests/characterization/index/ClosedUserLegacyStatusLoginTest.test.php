@@ -9,6 +9,7 @@
 //
 // History:
 // 20261214 CL/MMR SST-1141 Created.
+//                 A conversion PostgreSQL refuses (a view on the column) leaves the login working and the column as it was.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once dirname(__DIR__, 2) . '/TestCredentials.php';
@@ -81,6 +82,41 @@ final class ClosedUserLegacyStatusLoginTest extends CharacterizationTestCase
         $login = self::http('POST', '/index/login.php', $this->loginFields($closed), $jar);
         $this->assertStringContainsString(self::CLOSED, $login['body'], 'the user stays closed after the conversion');
         $this->assertSame([], $this->onlineRowsOf($closed));
+    }
+
+    public function testARejectedConversionLeavesTheLoginWorkingAndTheNextLoginConverts(): void
+    {
+        // smallint with a default and a view on the column: ALTER TYPE is refused, so the column must stay as it was.
+        self::rows('ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT');
+        self::rows('ALTER TABLE brugere ALTER COLUMN status TYPE smallint USING CASE WHEN status IS FALSE THEN 0 WHEN status THEN 1 END');
+        self::rows('ALTER TABLE brugere ALTER COLUMN status SET DEFAULT 1');
+        self::rows('CREATE VIEW sst1141_brugere_status AS SELECT id, status FROM brugere');
+        $active = $this->createUser(null);
+        try {
+            $jar = $this->newSession();
+            $login = self::http('POST', '/index/login.php', $this->loginFields($active), $jar);
+            // The login page has legacy warnings of its own; none may come from the refused conversion.
+            $this->assertStringNotContainsString('cannot alter type', $login['body'], 'no PHP warning from the refused conversion');
+            $this->assertStringNotContainsString('betweenUpdates.php', $login['body']);
+            $this->assertSessionAccepted($jar);
+            $this->assertSame('smallint', $this->statusType(), 'the refused conversion changed nothing');
+            $this->assertSame('1', $this->statusDefault(), 'the default is kept');
+        } finally {
+            self::rows('DROP VIEW IF EXISTS sst1141_brugere_status');
+        }
+
+        $next = $this->createUser(null); // a user of its own, as the first one already has a session
+        $jar = $this->newSession();
+        self::http('POST', '/index/login.php', $this->loginFields($next), $jar);
+        $this->assertSessionAccepted($jar);
+        $this->assertSame('boolean', $this->statusType(), 'the next login converts the column');
+        $this->assertNull($this->statusDefault());
+    }
+
+    private function statusDefault(): ?string
+    {
+        $row = self::one("SELECT column_default FROM information_schema.columns WHERE table_name = 'brugere' AND column_name = 'status' AND table_schema = current_schema()");
+        return $row['column_default'] ?? null;
     }
 
     private function createUser(?string $status): string
