@@ -8,6 +8,7 @@
 // 20261214 CL/MJ SST-1145 Created. The line copy named ordrelinjer.varegruppe, a column the table does not have.
 //                Every credit note was left without lines, its invoicing was refused, and the empty DK order blocked the next try.
 //                Now the lines are copied and the credit note is invoiced; a line that cannot be copied leaves no credit note.
+//                A purchase order with the same order number is not taken for the credit note, and a variant line keeps its variant (review).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -57,24 +58,64 @@ final class ShopCreditNoteTest extends CharacterizationTestCase
 		}
 	}
 
-	/** A line that cannot be copied leaves no empty credit note, so the shop can try again. */
+	/** The second line cannot be copied: the first one and the header are removed again, so the shop can try again. */
 	public function testAFailedLineLeavesNoCreditNoteAndTheShopCanTryAgain(): void
 	{
 		[$shopId, $original] = $this->invoicedShopOrder();
 		self::rows("CREATE FUNCTION sst1145_refuse_line() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'refused by the test'; END \$\$");
-		self::rows('CREATE TRIGGER sst1145_refuse_line BEFORE INSERT ON ordrelinjer FOR EACH ROW WHEN (NEW.kred_linje_id > 0) EXECUTE FUNCTION sst1145_refuse_line()');
+		self::rows('CREATE TRIGGER sst1145_refuse_line BEFORE INSERT ON ordrelinjer FOR EACH ROW WHEN (NEW.kred_linje_id > 0 AND NEW.posnr = 2) EXECUTE FUNCTION sst1145_refuse_line()');
 
 		$answer = $this->credit($shopId);
 
 		$this->assertIsString($answer);
 		$this->assertStringContainsString('no credit note', $answer);
 		$this->assertSame([], self::rows("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]), 'no credit note is left');
+		$this->assertSame([], self::rows('SELECT o.id FROM ordrelinjer o LEFT JOIN ordrer h ON h.id = o.ordre_id WHERE h.id IS NULL AND o.kred_linje_id > 0'), 'the line copied before the refused one is removed too');
 
 		$this->tearDown();
 		$retry = $this->credit($shopId);
 		$dk = self::one("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
 		$this->assertNotNull($dk, 'the second try creates the credit note');
 		$this->assertSame((int)$dk['id'], (int)$retry);
+	}
+
+	/** A purchase order that already has the credit note's order number gets no lines, and the credit note is found by itself. */
+	public function testAnOrderNumberSharedWithAPurchaseOrderIsNotMixedUp(): void
+	{
+		[$shopId, $original] = $this->invoicedShopOrder();
+		$next = (int)self::one("SELECT COALESCE(max(ordrenr), 0) + 1 AS n FROM ordrer WHERE art IN ('DO', 'DK')")['n'];
+		$purchase = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => self::$fx->item(['salgspris' => 10])]]);
+		self::rows('UPDATE ordrer SET ordrenr = $1 WHERE id = $2', [$next, $purchase['id']]);
+
+		$answer = $this->credit($shopId);
+
+		$dk = self::one("SELECT id, ordrenr FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
+		$this->assertNotNull($dk);
+		$this->assertSame($next, (int)$dk['ordrenr'], 'the credit note shares the purchase order\'s number');
+		$this->assertSame((int)$dk['id'], (int)$answer);
+		$this->assertCount(2, self::rows('SELECT id FROM ordrelinjer WHERE ordre_id = $1 AND vare_id > 0', [$dk['id']]));
+		$this->assertCount(1, self::rows('SELECT id FROM ordrelinjer WHERE ordre_id = $1', [$purchase['id']]), 'the purchase order keeps its own line only');
+	}
+
+	/** A variant item's line keeps its variant, which levering() needs: without it the invoicing stopped with an alert. */
+	public function testAVariantLineKeepsItsVariant(): void
+	{
+		[$shopId, $original] = $this->invoicedShopOrder();
+		$line = self::one('SELECT id, vare_id FROM ordrelinjer WHERE ordre_id = $1 ORDER BY posnr LIMIT 1', [$original['id']]);
+		$variant = self::one(
+			"INSERT INTO variant_varer (vare_id, variant_type, variant_beholdning, variant_stregkode, lager) VALUES ($1, 1, 0, $2, 1) RETURNING id",
+			[$line['vare_id'], 'SST1145-' . $shopId]
+		);
+		self::rows('UPDATE ordrelinjer SET variant_id = $1 WHERE id = $2', [(string)$variant['id'], $line['id']]);
+
+		$answer = $this->credit($shopId);
+
+		$dk = self::one("SELECT id, status FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
+		$this->assertNotNull($dk);
+		$this->assertSame((int)$dk['id'], (int)$answer, 'the answer is the credit note id');
+		$this->assertGreaterThanOrEqual(3, (int)$dk['status']);
+		$copied = self::one('SELECT variant_id FROM ordrelinjer WHERE ordre_id = $1 AND kred_linje_id = $2', [$dk['id'], $line['id']]);
+		$this->assertSame((string)$variant['id'], (string)$copied['variant_id']);
 	}
 
 	/** A second call for a credited order still makes no second credit note. */

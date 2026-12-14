@@ -120,6 +120,8 @@
 // 20261214 CL/MJ SST-1145 create_credit_note(): the line copy no longer names ordrelinjer.varegruppe, a column the table does not have.
 //                Every line insert failed, so the credit note stayed without lines, its invoicing was refused, and the empty DK order blocked the next try.
 //                The copied values are cast, and a line that cannot be copied removes the credit note again before anything is invoiced.
+//                The lines also take variant_id (levering() stops on a variant item without it) and rabatart along.
+//                The new credit note is looked up as the DK of this order, not by order number alone, which a purchase or POS order can share.
 
 
 date_default_timezone_set('Europe/Copenhagen');
@@ -1176,7 +1178,7 @@ function create_credit_note($shop_ordre_id) {
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 
 	// 6. Get new credit note id
-	$r2 = db_fetch_array(db_select("SELECT id FROM ordrer WHERE ordrenr='$new_ordrenr'", __FILE__ . " linje " . __LINE__));
+	$r2 = db_fetch_array(db_select("SELECT id FROM ordrer WHERE ordrenr='$new_ordrenr' AND art='DK' AND kred_ord_id='$original_saldi_id'", __FILE__ . " linje " . __LINE__));
 	$credit_saldi_id = (int)$r2['id'];
 	if (!$credit_saldi_id) {
 		fwrite($log, __line__ . " Failed to retrieve credit note id after insert\n");
@@ -1193,11 +1195,12 @@ function create_credit_note($shop_ordre_id) {
 	while ($line = db_fetch_array($q)) {
 		$neg_antal = (float)$line['antal'] * -1;
 		$orig_line_id = (int)$line['id'];
-		$lqtxt  = "INSERT INTO ordrelinjer (ordre_id, varenr, beskrivelse, posnr, vare_id, antal, pris, rabat, momssats, lager, momsfri, kred_linje_id)";
+		$lqtxt  = "INSERT INTO ordrelinjer (ordre_id, varenr, beskrivelse, posnr, vare_id, antal, pris, rabat, momssats, lager, momsfri, variant_id, rabatart, kred_linje_id)";
 		$lqtxt .= " VALUES ";
 		$lqtxt .= "('$credit_saldi_id','".db_escape_string((string)$line['varenr'])."','".db_escape_string((string)$line['beskrivelse'])."',";
 		$lqtxt .= "'".(int)$line['posnr']."','".(int)$line['vare_id']."','$neg_antal','".(float)$line['pris']."','".(float)$line['rabat']."','".(float)$line['momssats']."',";
-		$lqtxt .= "'".(int)$line['lager']."','".db_escape_string((string)$line['momsfri'])."','$orig_line_id')";
+		$lqtxt .= "'".(int)$line['lager']."','".db_escape_string((string)$line['momsfri'])."',";
+		$lqtxt .= "'".db_escape_string((string)$line['variant_id'])."','".db_escape_string((string)$line['rabatart'])."','$orig_line_id')";
 		fwrite($log, __line__ . " $lqtxt\n");
 		db_modify($lqtxt, __FILE__ . " linje " . __LINE__);
 		if ($db_modify_fejl) {
