@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/debitorkort.php --- ver 5.1.1 --- 2026-11-14 ---
+// --- debitor/debitorkort.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -153,6 +153,7 @@
 // 20261114 CL/ASR Merge of master: this card's stale-save check is master's MB-82 alone (recordHash, debitorkortIncludes/staleSave.php), as the owner decided.
 //                 The testlab's card version is taken out again: account_card_begin_save(), card_version, its card transaction and the Kundetype written before the form.
 //                 The delivery-address save has its own transaction again, and the delete guard (account_has_entries()) stays.
+// 20261214 CL/SS SD-910 A customer with contacts and no kontotype gets Erhverv too, so the card shows its contacts, Hjemmeside and EAN-nr.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -2573,7 +2574,7 @@ if(false !== $y2){
 ###########
 
 
-if ((!$kontotype && !$_private && !isset($an_id))) { //insert erhverv as default if not set in adresser table
+if (!$kontotype && (!$_private || isset($an_id))) { //insert erhverv as default if not set in adresser table; a customer with contacts can't be privat
 
 	db_modify("UPDATE adresser SET kontotype = 'erhverv' WHERE id = '$id' ", __FILE__ . " linje " . __LINE__);
 	$kontotype = 'erhverv';
