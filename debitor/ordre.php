@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-09 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -248,6 +248,7 @@
 // 20261208 CL/LH Merge of master into #1199: a new order takes its id from the insert (SST-967); the CRM returside and deal link use that id.
 // 20261209 CL/LH MB-107 The order note box (Bemærkning til ordre) also shows without orderNoteEnabled when the notes hold a webshop warning for a line that was not created.
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
+// 20261214 CL/MMR SST-1100 The customer card's Bemærkning in the red line under the order header is shown as text (customerNotesHtml()), not as part of the page.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -462,6 +463,7 @@ include_once(__DIR__ . '/orderIncludes/defaultInvoiceDate.php');
 include_once(__DIR__ . '/orderIncludes/orderLineReplay.php');
 include_once(__DIR__ . '/orderIncludes/einvoiceCvr.php');
 include_once(__DIR__ . '/../includes/stdFunc/orderLinePositions.php');
+include_once(__DIR__ . '/../includes/stdFunc/customerNotes.php');
 
 // AJAX endpoint: clear persisted delivery address fields for an order (ntr variant)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['clear_delivery']) && isset($_POST['id']) && is_numeric($_POST['id'])) {
@@ -6228,7 +6230,8 @@ function ordreside($id, $regnskab)
 		# SST-967 the notes belong to the order's customer row - the id the page proved - so a number in the
 		# request cannot pull another customer's notes onto this order.
 		$row2 = db_fetch_array(db_select("select notes from adresser where id = '" . (int) $konto_id . "' and art = 'D'", __FILE__ . " linje " . __LINE__)); #20142403-1
-		$notes = str_replace("\n", "<br>", if_isset($row2, NULL, 'notes'));
+		# SST-1100 the note is shown as text, not as part of the page.
+		$notes = customerNotesHtml(ifset($row2, 'notes'), $charset);
 		if ($notes) print "<tr><td colspan=\"3\" witdh=\"100%\" style=\"color: rgb(255,0,0)\">$notes</td></tr>\n";
 		/*
 		$query = db_select("select notes from adresser where kontonr = '$kontonr' and art = 'D'",__FILE__ . " linje " . __LINE__);

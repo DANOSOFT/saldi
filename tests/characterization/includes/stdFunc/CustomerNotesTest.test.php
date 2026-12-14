@@ -1,0 +1,142 @@
+<?php
+// tests/characterization/includes/stdFunc/CustomerNotesTest.test.php
+//
+// includes/stdFunc/customerNotes.php: the customer card's Bemærkning (adresser.notes) as HTML text
+// (customerNotesHtml()) and as the onmouseover of an overlib box (customerNotesOverlib()).
+// A browser reads the output back to exactly the typed note, on a UTF-8 and on a LATIN9 installation.
+// Pure functions, no database. Text here is synthetic.
+//
+// History:
+// 20261214 CL/MMR SST-1100 Created.
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/../../../../includes/stdFunc/customerNotes.php';
+
+final class CustomerNotesTest extends TestCase
+{
+    /** A note with every character the page could take as markup, a backslash, Danish letters and two kinds of line break. */
+    private const NOTE = "Anne's <b>fed</b> & \"citat\" \\ <script>alert(1)</script>\r\nlinje 2: æøå ÆØÅ\nlinje 3";
+
+    /** The note as the browser shows it: line breaks become <br>, which a DOM reads back as "\n". */
+    private const SHOWN = "Anne's <b>fed</b> & \"citat\" \\ <script>alert(1)</script>\nlinje 2: æøå ÆØÅ\nlinje 3";
+
+    private ?string $dbEncode = null;
+
+    protected function setUp(): void
+    {
+        $this->dbEncode = $GLOBALS['db_encode'] ?? null;
+    }
+
+    protected function tearDown(): void
+    {
+        $GLOBALS['db_encode'] = $this->dbEncode;
+    }
+
+    /**
+     * The text and the elements a browser builds from an HTML fragment drawn in a UTF-8 page.
+     *
+     * @return array{text:string, elements:list<string>}
+     */
+    private static function browserReads(string $html): array
+    {
+        $doc = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="UTF-8"><div id="n">' . $html . '</div>');
+        libxml_clear_errors();
+        $div = $doc->getElementById('n');
+        $text = '';
+        $elements = [];
+        foreach ($div->childNodes as $node) {
+            if ($node instanceof DOMElement) {
+                $elements[] = $node->nodeName;
+                $text .= $node->nodeName === 'br' ? "\n" : $node->textContent;
+            } else {
+                $text .= $node->textContent;
+            }
+        }
+        return ['text' => $text, 'elements' => $elements];
+    }
+
+    /**
+     * The JavaScript string a browser hands overlib() from the onmouseover the function made, read the way the
+     * browser reads it: the attribute is decoded first, then the JavaScript.
+     */
+    private static function overlibText(string $attribute): string
+    {
+        $doc = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="UTF-8"><span id="s" onmouseover="' . $attribute . '" onmouseout="return nd();">OBS!</span>');
+        libxml_clear_errors();
+        $span = $doc->getElementById('s');
+        self::assertNotNull($span, 'the span survives the attribute');
+        self::assertSame('return nd();', $span->getAttribute('onmouseout'), 'the onmouseover value does not run into the next attribute');
+        $js = $span->getAttribute('onmouseover');
+        self::assertMatchesRegularExpression('/^return overlib\(("(?:[^"\\\\]|\\\\.)*"), WIDTH=800\);$/', $js, 'one JavaScript string literal and nothing after it');
+        preg_match('/^return overlib\((".*")\, WIDTH=800\);$/s', $js, $m);
+        $text = json_decode($m[1]);
+        self::assertIsString($text, 'the literal is a valid JavaScript (JSON) string');
+        return $text;
+    }
+
+    public function test_html_shows_every_character_as_typed_with_line_breaks(): void
+    {
+        $html = customerNotesHtml(self::NOTE, 'UTF-8');
+
+        $read = self::browserReads($html);
+        $this->assertSame(self::SHOWN, $read['text']);
+        $this->assertSame(['br', 'br'], $read['elements'], 'the only elements are the two line breaks; \r\n is one break');
+    }
+
+    /** @return array<string, array{0:?string, 1:string}> */
+    public static function emptyNotes(): array
+    {
+        return ['null (no customer row)' => [null, ''], 'empty' => ['', '']];
+    }
+
+    #[DataProvider('emptyNotes')]
+    public function test_html_of_no_note_is_empty(?string $notes, string $expected): void
+    {
+        $this->assertSame($expected, customerNotesHtml($notes, 'UTF-8'));
+    }
+
+    public function test_overlib_hands_overlib_the_note_as_html_text_on_a_utf8_installation(): void
+    {
+        $GLOBALS['db_encode'] = 'UTF8';
+
+        $attribute = customerNotesOverlib(self::NOTE, 'UTF-8');
+
+        $this->assertMatchesRegularExpression('/^[\x20-\x7e]*$/', $attribute, 'plain ASCII, so it reads the same in either page charset');
+        $text = self::overlibText($attribute);
+        $this->assertSame(customerNotesHtml(self::NOTE, 'UTF-8'), $text, 'overlib gets HTML text, which it writes as HTML');
+        $this->assertSame(self::SHOWN, self::browserReads($text)['text'], 'and the box shows the note as typed');
+    }
+
+    public function test_overlib_converts_a_latin9_note_to_the_same_text(): void
+    {
+        $GLOBALS['db_encode'] = 'LATIN9';
+        $latin9 = mb_convert_encoding(self::NOTE, 'ISO-8859-15', 'UTF-8');
+
+        // includes/online.php sets $charset to ISO-8859-1 on a LATIN9 installation.
+        $attribute = customerNotesOverlib($latin9, 'ISO-8859-1');
+
+        $this->assertMatchesRegularExpression('/^[\x20-\x7e]*$/', $attribute, 'plain ASCII, so the LATIN9 page carries it unchanged');
+        $this->assertSame(self::SHOWN, self::browserReads(self::overlibText($attribute))['text'], 'æøå arrive as the letters, not as bytes');
+    }
+
+    public function test_html_keeps_latin9_bytes_for_a_latin9_page(): void
+    {
+        $latin9 = mb_convert_encoding(self::NOTE, 'ISO-8859-15', 'UTF-8');
+
+        $html = customerNotesHtml($latin9, 'ISO-8859-1');
+
+        // The page is sent as ISO-8859-1, so the letters stay single bytes; only the markup characters change.
+        $this->assertSame(
+            mb_convert_encoding(customerNotesHtml(self::NOTE, 'UTF-8'), 'ISO-8859-15', 'UTF-8'),
+            $html
+        );
+    }
+}

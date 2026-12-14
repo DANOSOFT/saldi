@@ -1,5 +1,5 @@
 <?php
-// ----------finans/ordre.php---------ver 5.1.1------2026-11-05-------
+// ----------finans/ordre.php---------ver 5.1.1------2026-12-14-------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -40,6 +40,7 @@
 // 20261105 CL/LH Two users adding lines to one order no longer give lines the same posnr (testlab concurrent-posting DEVY-1, same code as debitor/ordre.php).
 //                The form carries the ids of the lines it was drawn with (order_lines_drawn), and its save puts a new line after the lines it did not show and keeps those off the positions it writes (includes/stdFunc/orderLinePositions.php).
 //                The save locks the order row first, so a second save reads the lines the first one wrote.
+// 20261214 CL/MMR SST-1100 The customer card's Bemærkning is shown as text (customerNotesHtml()), and the account number in its lookup is escaped.
 
 @session_start();
 $s_id=session_id();
@@ -78,6 +79,7 @@ include("../includes/var2str.php");
 include("../includes/ordrefunc.php");
 require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
 require_once __DIR__ . '/../includes/stdFunc/orderLinePositions.php';
+require_once __DIR__ . '/../includes/stdFunc/customerNotes.php';
 
 print "<script language=\"javascript\" type=\"text/javascript\" src=\"../javascript/confirmclose.js\"></script>";
 $tidspkt=date("U");
@@ -1507,9 +1509,9 @@ function ordreside($id,$regnskab)
 #	 print "<tr><td><textarea style=\"font-family: helvetica,arial,sans-serif;\" name=lev_adr rows=5 cols=35>$lev_adr</textarea></td></tr>\n";
 		print "</td></tr></tbody></table></td>";
 		print "</td></tr><tr><td align=center colspan=3><table cellpadding=0 cellspacing=0><tbody>";
-		$query = db_select("select notes from adresser where kontonr = '$kontonr'",__FILE__ . " linje " . __LINE__);
+		$query = db_select("select notes from adresser where kontonr = '" . db_escape_string((string)$kontonr) . "'",__FILE__ . " linje " . __LINE__);
 		if ($row2 = db_fetch_array($query)) {
-			$notes=str_replace("\n","<br>",$row2['notes']);
+			$notes = customerNotesHtml($row2['notes'], $charset); # SST-1100 shown as text, not as part of the page
 			print "<tr><td colspan=9 witdh=100%> <span style='color: rgb(255,0,0);'>$notes</td></tr><tr><td colspan=9 witdh=100%><hr></td></tr>\n";
 		}
 		if ($kontonr) {

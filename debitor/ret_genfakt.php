@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ret_genfakt.php --- ver 5.1.1 --- 2026-12-03 ---
+// --- debitor/ret_genfakt.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -58,6 +58,7 @@
 // 20261126 CL/SZ SST-927 A name with a byte that isn't UTF-8 no longer blanks the message: json_encode() substitutes it.
 // 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); the XML is only removed after a verified transfer.
 // 20261203 CL/MMR SST-1052 A send that could not be confirmed (not sent, or not checked by downloading it again) says so and asks the user to check with ebConnect before sending again, instead of "fejlet".
+// 20261214 CL/MMR SST-1100 The OBS! hover shows the customer card's Bemærkning as text (customerNotesOverlib()): a ' no longer ends the JavaScript string, and a \ is kept.
 print "<script>
 	function fokuser(that, fgcolor, bgcolor){
 	that.style.color = fgcolor;
@@ -78,6 +79,7 @@ include("../includes/connect.php");
 $permission_key = 'debitor.ordre';
 include("../includes/online.php");
 include("../includes/std_func.php");
+include_once(__DIR__ . '/../includes/stdFunc/customerNotes.php');
 include("../includes/ordrefunc.php");
 include("../includes/var2str.php");
 include("../includes/forfaldsdag.php");
@@ -485,7 +487,7 @@ for ($x=0;$x<$ordreantal;$x++) {
 		$stam_email[$y]=stripslashes(htmlentities(trim($r['email']),ENT_COMPAT,$charset));
 		$stam_pbs[$y]=stripslashes(htmlentities(trim($r['pbs']),ENT_COMPAT,$charset));
 		$stam_pbs_nr[$y]=stripslashes(htmlentities(trim($r['pbs_nr']),ENT_COMPAT,$charset));
-		$stam_notes[$y]=stripslashes(htmlentities(trim($r['notes']),ENT_COMPAT,$charset));
+		$stam_notes[$y]=trim((string)ifset($r, 'notes', '')); # SST-1100 as stored; escaped where it is shown
 		if (!empty($sync_stamdata[$x])) { #20140422
 			db_modify("update ordrer set firmanavn='".db_escape_string($r['firmanavn'])."',addr1='".db_escape_string($r['addr1'])."',addr2='".db_escape_string($r['addr2'])."',postnr='".db_escape_string($r['postnr'])."',bynavn='".db_escape_string($r['bynavn'])."',procenttillag='$procenttillag[$y]' where id='$id[$y]'",__FILE__ . " linje " . __LINE__);
 			$firmanavn[$y]=$stam_firmanavn[$y];
@@ -608,10 +610,8 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 	if ($udskriv_til[$x]!="oioxml" && strlen($ean)==13) print "<option title=\"Kun ved fakturering/kreditering.\">oioxml</option>\n";
 	print "</select</span></td>";
 	if ($procentvare) print "<td align=\"center\"><input class=\"inputbox\" $onfocus type=\"text\" style=\"text-align:center;width:50px\" name=\"procenttillag_$x\" value=\"".dkdecimal($procenttillag[$x])."\"></td>";
-	if ($stam_notes[$x]) {
-		$tmp=str_replace("\n","<br>",$stam_notes[$x]);
-		$tmp=str_replace("\r","",$tmp);
-		$obs="<span onmouseover=\"return overlib('$tmp', WIDTH=800);\" onmouseout=\"return nd();\">OBS!</span>";
+	if ((string)ifset($stam_notes, $x, '') !== '') {
+		$obs="<span onmouseover=\"" . customerNotesOverlib($stam_notes[$x], $charset) . "\" onmouseout=\"return nd();\">OBS!</span>";
 	} else $obs=NULL;
 	print "<td style=\"text-align:center;width:80px;color:ff0000\">$obs</td>";
 	print "</tbody></table></td></tr>";
