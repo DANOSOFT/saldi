@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/kontokort.php -----ver 5.1.1 ----2026-11-13------
+// --- systemdata/kontokort.php -----ver 5.1.1 ----2026-11-19------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -41,7 +41,15 @@
 // 20261102 CL/ASR Opened from Kontoplan under Indstillinger (settings=1; owner, 2 Nov 2026: every page reached from the settings keeps the settings menu) the page shows the standard settings layout (includes/settings/layout.php): breadcrumb Indstillinger / Finans / Kontoplan / Kontokort, Tilbage to Kontoplan, previous, next and Ny above, the Finans group's menu with Kontoplan marked.
 //                 The form, the redirect after Gem and the way back to Kontoplan carry the marker on.
 //                 Opened from Finans > Kontoplan (no marker) the page is exactly as before.
+// 20261105 CL/LH A refused save (number below 1 or already taken) of a Drift or Status account draws the form again instead of a count() TypeError: Map til's standard accounts are read whenever the form shows Map til, not only for a saved account.
+//                The empty last line of importfiler/kontoplan.txt no longer warns Undefined array key.
+// 20261105 CL/LH The form a refused save draws again no longer warns Undefined variable $valutakurs, $slet, $previousPage and $nextPage: they start at 0 before the account load, so it shows no balance, no Slet and no arrows, as before.
+// 20261112 CL/MMR SST-1012 An account with postings on the first or last day of the year can no longer be deleted.
+//                 The delete action is checked again on the server and lives in chartOfAccountIncludes/accountDelete.php.
+//                 An account of another fiscal year than the selected one cannot be deleted from an old link or form.
+// 20261113 CL/LH SST-1012 The refusal alerts for a delete are translated and shown correctly on a LATIN9 regnskab.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261119 CL/LH SST-1012 An edited refusal text with two %s or a stray % no longer stops the page: sprintf() falls back to str_replace().
 @session_start();
 $s_id = session_id();
 $title = "Kontokort";
@@ -70,6 +78,8 @@ include("../includes/topline_settings.php");
 include_once("../includes/settings/hub.php"); // settings_opened_from_settings()
 $fromSettings = settings_opened_from_settings(); // opened from Indstillinger: the settings layout, else the page as before
 $settingsMarker = $fromSettings ? '&settings=1' : ''; // on the page's own links
+
+require_once __DIR__ . '/chartOfAccountIncludes/accountDelete.php';
 
 $genvej = $kontotype = NULL; # ellers hentes typen fra connect.php  
 /*
@@ -118,16 +128,11 @@ if (isset($_GET['rapportart']))
 	$rapportart = $_GET['rapportart'];
 
 $id = if_isset($_GET['id']);
+$deleteResult = NULL;
 if (isset($_POST['slet'])) {
-	$id = $_POST['id'] * 1;
-	$kontonr = $_POST['kontonr'] * 1;
-
-	db_modify("delete from kontoplan where id = $id", __FILE__ . " linje " . __LINE__);
-	$q = db_select("select id from kontoplan where kontonr >= $kontonr and regnskabsaar = '$regnaar' order by kontonr", __FILE__ . " linje " . __LINE__);
-	if ($r = db_fetch_array($q))
-		$id = $r['id'];
-	else
-		$id = 0;
+	$kontonr = (int)$_POST['kontonr'];
+	$deleteResult = deleteAccountAction((int)$_POST['id'], $kontonr, $regnaar);
+	$id = $deleteResult['nextId'];
 } elseif (isset($_POST['gem'])) {
 	$id = $_POST['id'];
 	$kontonr = (int) $_POST['kontonr'];
@@ -283,26 +288,15 @@ if (isset($_POST['slet'])) {
 		exit;
 	}
 }
+// Only the account load below sets these, and a refused save (number below 1 or taken) draws the form without it:
+// an account that is not saved has no neighbours, no Slet and no balance (a rate of 0 leaves the Saldo row empty).
+$previousPage = $nextPage = $slet = $valutakurs = 0;
 if ($id > 0) {
-	$tmpA = explode("\n",file_get_contents("../importfiler/kontoplan.txt"));
-	$d = $s = 0;
-	for ($i = 0;$i < count($tmpA);$i++) {
-		list($n,$b,$t) = explode(chr(9),$tmpA[$i],4);
-		if ($t == 'D') {
-			$stdDkt[$d]  = $n;
-			$stdDtxt[$d] = $b;
-			$d++;		
-		} elseif ($t == 'S') {
-			$stdSkt[$s]  = $n;
-			$stdStxt[$s] = $b;
-			$s++;		
-		}
-	}
-	
 	$q = db_select("select * from kontoplan where id = '$id'", __FILE__ . " linje " . __LINE__);
 	if ($r = db_fetch_array($q)) {
 		$id = $r['id'];
 		$kontonr = (int)$r['kontonr'];
+		$accountYear = (int)$r['regnskabsaar'];
 		$map_to = (int)$r['map_to'];
 		$beskrivelse = htmlentities(stripslashes($r['beskrivelse']), ENT_COMPAT, $charset);
 		$kontotype = $r['kontotype'];
@@ -315,13 +309,15 @@ if ($id > 0) {
 		$saldo = $r['saldo'] * 1;
 		$valutakode = $r['valuta'];
 		$valutakurs = $r['valutakurs'];
-		if (!$valutakurs)
+		if (!$valutakurs) {
 			$valutakurs = 100;
+		}
 		if ($valutakode) {
 			$r = db_fetch_array(db_select("select box1 from grupper where art='VK' and kodenr = '$valutakode'", __FILE__ . " linje " . __LINE__));
 			$valuta = $r['box1'];
-		} else
+		} else {
 			$valuta = 'DKK';
+		}
 		$qtxt = "select id from kontoplan where kontonr < '$kontonr' and regnskabsaar = '$regnaar' order by kontonr desc limit 1";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 		$previousPage = $r['id'] * 1;
@@ -336,29 +332,27 @@ if ($id > 0) {
 		print "<META HTTP-EQUIV=REFRESH CONTENT=\"0; URL=kontoplan.php" . ($fromSettings ? '?settings=1' : '') . "\">";
 		exit;
 	}
-	$qtxt = "select * from grupper where kodenr='$regnaar' and art='RA'";
-	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-	$r = db_fetch_array($q);
-	$startmaaned = $r['box1'] * 1;
-	$startaar = $r['box2'] * 1;
-	$slutmaaned = $r['box3'] * 1;
-	$slutaar = $r['box4'] * 1;
-	$slutdato = 31;
+	// Slet only for an account of the selected year with no postings in it (an unknown year or an account of another year: no Slet)
+	$slet = (isset($accountYear) && $accountYear === (int)$regnaar && accountHasPostingsInYear($kontonr, $regnaar) === false) ? 1 : 0;
 
-
-	while (!checkdate($slutmaaned, $slutdato, $slutaar)) {
-		$slutdato = $slutdato - 1;
-		if ($slutdato < 28)
-			break 1;
+}
+if ($kontotype == 'D' || $kontotype == 'S') {
+	// The standard accounts Map til offers, also when a refused save (number below 1 or taken) draws the form again without an id.
+	$stdDkt = $stdDtxt = $stdSkt = $stdStxt = array();
+	$tmpA = explode("\n",file_get_contents("../importfiler/kontoplan.txt"));
+	$d = $s = 0;
+	for ($i = 0;$i < count($tmpA);$i++) {
+		list($n,$b,$t) = array_pad(explode(chr(9),$tmpA[$i],4), 3, ''); // the file's last line is empty
+		if ($t == 'D') {
+			$stdDkt[$d]  = $n;
+			$stdDtxt[$d] = $b;
+			$d++;
+		} elseif ($t == 'S') {
+			$stdSkt[$s]  = $n;
+			$stdStxt[$s] = $b;
+			$s++;
+		}
 	}
-	$regnstart = $startaar . "-" . $startmaaned . "-" . '01';
-	$regnslut = $slutaar . "-" . $slutmaaned . "-" . $slutdato;
-
-	$qtxt = "select id from transaktioner where transdate>'$regnstart' and transdate<'$regnslut' ";
-	$qtxt .= "and kontonr='$kontonr'";
-	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-	($r = db_fetch_array($q)) ? $slet = 0 : $slet = 1;
-
 }
 /*
 if ($kontotype == 'H')
@@ -374,6 +368,25 @@ elseif ($kontotype == 'R')
 elseif ($kontotype == 'X')
 	$kontotype = 'Sideskift';
 */
+
+$refusedTxt = '';
+if ($deleteResult && $deleteResult['refusedReason'] == 'postings') {
+	$refusedTxt = findtekst('account.delete.refused_postings|Konto %s har posteringer i regnskabsåret og kan ikke slettes', $sprog_id);
+} elseif ($deleteResult && $deleteResult['refusedReason'] == 'otheryear') {
+	$refusedTxt = findtekst('account.delete.refused_other_year|Konto %s hører til et andet regnskabsår og kan ikke slettes herfra', $sprog_id);
+} elseif ($deleteResult && $deleteResult['refusedReason'] == 'year') {
+	$refusedTxt = findtekst('account.delete.refused_year_setup|Regnskabsåret er ikke sat korrekt op, så konto %s kan ikke slettes', $sprog_id);
+}
+if ($refusedTxt) {
+	// A translation edited to hold two %s or a stray % makes sprintf() throw; then the number goes in with str_replace()
+	try {
+		$refusedMsg = sprintf($refusedTxt, $deleteResult['refusedKontonr']);
+	} catch (ArgumentCountError | ValueError $e) {
+		$refusedMsg = str_replace('%s', (string)$deleteResult['refusedKontonr'], $refusedTxt);
+	}
+	$refusedJs = jsString(array($refusedMsg));
+	print "<BODY onLoad=\"javascript:alert(" . htmlspecialchars($refusedJs, ENT_QUOTES, 'UTF-8') . ")\">";
+}
 
 if ($fromSettings) {
 	// The standard settings layout: Kontokort under Kontoplan (includes/stdFunc/pageRoutes.php), Tilbage to Kontoplan; the arrows and Ny of

@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/actions.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/settings/actions.php --- ver 5.1.1 --- 2026.11.30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,7 +31,10 @@
 // 20261102 CL/ASR employee_add takes the name, initials and e-mail typed in "Tilføj person" (Brugere & ansatte, usersRoles.php), when settingsSection.php passes them (settings_action_person, checked and capped in includes/settings/people.php); without them it adds "Ny medarbejder" as before.
 //                 Same insert, audit entry and redirect.
 // 20261103 CL/ASR QA: the FTP test fails when the configured folder cannot be opened (it went on in the login's root and could report success).
+// 20261105 CL/LH settings_impact_text(): 'batch_missing_info' counts the batches in stock that lack a batch number or expiry date, for the batch details link on Lagerstyring & kostpris.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261114 CL/ASR The action ledger_reset and its impact line are gone: a ledger is reset from the admin panel (admin/admin_panel.php), not by its own users.
+// 20261130 CL/MMR SST-1052 settings_ftp_test() reads the row once and returns ok/fail/folder; a stored folder the voucher transfers would refuse gives ftp=folder before any connection.
 include_once(__DIR__ . '/integrations.php');
 
 /**
@@ -105,13 +108,21 @@ function settings_pricelist_test(int $id): array
 /**
  * G2.6: log in to the company's own FTP server with the stored details, create the two folders and write and
  * read a test file. Same steps as testftp() on the old Bilagshåndtering page, with PHP's ftp functions.
+ * SST-1052: the settings row is read once; its folders must also pass the voucher transfers' rule
+ * (ftpCommandValueIsSafe() in includes/ncftpFunc.php), checked on the stored values before any connection.
+ *
+ * @return string 'ok', 'fail', or 'folder' when a stored folder would be refused by the transfers
  */
-function settings_ftp_test(): bool
+function settings_ftp_test(): string
 {
 	global $db;
+	require_once(__DIR__ . '/../ncftpFunc.php');
 	$r = db_fetch_array(db_select("select box1, box2, box3, box4, box5 from grupper where art = 'bilag' order by id limit 1", __FILE__ . " linje " . __LINE__));
+	if ($r && (!ftpCommandValueIsSafe((string) $r['box4']) || !ftpCommandValueIsSafe((string) $r['box5']))) {
+		return 'folder';
+	}
 	if (!$r || trim((string) $r['box1']) === '' || !function_exists('ftp_connect')) {
-		return false;
+		return 'fail';
 	}
 	$target = rtrim(trim((string) $r['box1']), '/');
 	$parts = parse_url((strpos($target, '://') === false ? 'ftp://' : '') . $target);
@@ -143,7 +154,7 @@ function settings_ftp_test(): bool
 	if ($conn) {
 		ftp_close($conn);
 	}
-	return $ok;
+	return $ok ? 'ok' : 'fail';
 }
 
 /**
@@ -169,7 +180,8 @@ function settings_run_action(array $def, string $selfUrl): string
 			$_SESSION['mobilepay_webhook_nonce'] = bin2hex(random_bytes(16));
 			return 'sys_div_func_includes/setup_mobilepay_webhook.php?n=' . $_SESSION['mobilepay_webhook_nonce'];
 		case 'ftp_test':
-			return $selfUrl . '&ftp=' . (settings_ftp_test() ? 'ok' : 'fail');
+			// 'folder': a stored folder the voucher transfers would refuse, reported before any connection (SST-1052).
+			return $selfUrl . '&ftp=' . settings_ftp_test();
 		case 'till_add':
 		case 'till_remove':
 			// Every fiscal year's POS/1 row (risk review R2). The per-till lists keep their entries; removing the
@@ -215,22 +227,6 @@ function settings_run_action(array $def, string $selfUrl): string
 			}
 			$_SESSION['settings_flash'] = array('ok', st_txt(6249) . ': ' . $name);
 			return 'settingsSection.php?s=purchase.pricelists';
-		case 'ledger_reset':
-			// G1.4 danger zone: the reset plan of systemdata/resetAccount.php (personal settings are kept since 2026-10-05).
-			global $db_type, $db;
-			require_once(__DIR__ . '/../../systemdata/resetAccount.php');
-			$in = isset($GLOBALS['settings_action_inputs']) ? $GLOBALS['settings_action_inputs'] : array();
-			try {
-				resetAccount(!empty($in['keep_accounts']), !empty($in['keep_items']), (string) $db_type, (string) $db);
-				if (function_exists('audit_log')) {
-					audit_log('setting.action', json_encode(array('keep_accounts' => !empty($in['keep_accounts']), 'keep_items' => !empty($in['keep_items']))), 'indstilling', $def['key']);
-				}
-				$_SESSION['settings_flash'] = array('ok', st_txt(6640));
-				$_SESSION['settings_reload_shell'] = 1;
-			} catch (Throwable $error) {
-				$_SESSION['settings_flash'] = array('err', sprintf(st_txt(6641), $error->getMessage()));
-			}
-			return $selfUrl;
 		case 'ledger_delete':
 			// G1.4 danger zone: as the old page - the ledger is closed in the master database and every session of it ends.
 			global $db, $db_id, $brugernavn;
@@ -586,10 +582,6 @@ function settings_impact_text(array $def): string
 		}
 		$r = db_fetch_array(db_select("select count(*) as n from varer where $where", __FILE__ . " linje " . __LINE__));
 		$n = $r ? (int) $r['n'] : 0;
-	} elseif ($def['impact'] === 'ledger_reset') {
-		$t = db_fetch_array(db_select("select count(*) as n from transaktioner", __FILE__ . " linje " . __LINE__));
-		$o = db_fetch_array(db_select("select count(*) as n from ordrer", __FILE__ . " linje " . __LINE__));
-		return sprintf(st_txt(6423), number_format((int) $t['n'], 0, ',', '.')) . ' · ' . sprintf(st_txt(6422), number_format((int) $o['n'], 0, ',', '.'));
 	} elseif ($def['impact'] === 'employee_usage') {
 		$u = settings_employee_usage((int) $def['scope_id']);
 		return $u !== '' ? sprintf(st_txt(6415), $u) : '';
@@ -599,6 +591,10 @@ function settings_impact_text(array $def): string
 	} elseif ($def['impact'] === 'commission_items') {
 		$r = db_fetch_array(db_select("select count(*) as n from varer where (varenr like 'kb%' or varenr like 'kn%') and ((retail_price > 0 and retail_price < 100) or (kostpris > 0 and kostpris < 1)) and coalesce(provision, 0) = 0", __FILE__ . " linje " . __LINE__));
 		$n = $r ? (int) $r['n'] : 0;
+	} elseif ($def['impact'] === 'batch_missing_info') {
+		// Batches in stock that lack their batch number or expiry date, what lager/batch_udfyld.php fills in; nothing when none do, as on master.
+		$missing = batch_missing_info_count();
+		return $missing ? sprintf(st_txt('batch.missing_info_count|%s batches på lager mangler udløbsdato eller batchnummer'), number_format($missing, 0, ',', '.')) : '';
 	}
 	return $n === null ? '' : sprintf(st_txt(6391), number_format($n, 0, ',', '.'));
 }

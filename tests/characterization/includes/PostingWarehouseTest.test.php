@@ -32,6 +32,7 @@ use PHPUnit\Framework\TestCase;
 // 20261027 CDX/MJ SST-883 Cover primary department mapping and removed fallback mappings.
 // 20261030 CL/MJ SST-883 An account without warehouses keeps levering()'s default warehouse 1.
 // 20261104 CL/MJ SST-883 A removed warehouse goes to the order's department warehouse, else the lowest defined one, never 0.
+// 20261214 CL/MJ SST-883 lagerstatus() is gone since SST-960, so linjeopdat() is the only posting writer pinned here.
 
 function db_select($sql, $location = '')
 {
@@ -384,21 +385,6 @@ final class PostingWarehouseTest extends TestCase
 		self::assertNotFalse($call, 'linjeopdat() no longer resolves the warehouse at all');
 		$write = strpos($src, 'insert into lagerstatus (vare_id,variant_id,beholdning,lager)', $fn);
 		self::assertNotFalse($write, 'linjeopdat() no longer writes a lagerstatus row where expected');
-		self::assertLessThan($write, $call,
-			'the warehouse is resolved after the stock row is written, which is too late');
-	}
-
-	public function testLagerstatusResolvesTheWarehouseBeforeItWritesStock(): void
-	{
-		$src = file_get_contents(self::ORDREFUNC);
-		self::assertNotFalse($src, 'could not read includes/ordrefunc.php');
-
-		$fn = strpos($src, 'function lagerstatus(');
-		self::assertNotFalse($fn, 'lagerstatus() is gone from ordrefunc.php');
-		$call = self::resolveCallIn($src, $fn);
-		self::assertNotFalse($call, 'lagerstatus() no longer resolves the warehouse at all');
-		$write = strpos($src, 'insert into lagerstatus (vare_id, variant_id, lager, beholdning)', $fn);
-		self::assertNotFalse($write, 'lagerstatus() no longer writes a lagerstatus row where expected');
 		self::assertLessThan($write, $call,
 			'the warehouse is resolved after the stock row is written, which is too late');
 	}

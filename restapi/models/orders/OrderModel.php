@@ -1,4 +1,10 @@
 <?php
+// 20261105 CL/LH loadFromId() casts the id to int and escapes the order type; "0 OR art='KO'" in ?id= read a purchase order through debitor/orders/.
+//                save() casts the numbers and escapes the text; status "0', '987654', '100', 'KO', ..." made debitor/orders/ store a purchase order.
+// 20261105 CL/LH loadFromId() reads the cost price from ordrer.kostpris; it read a column that does not exist, so economic.costPrice was always 0.
+// 20261126 CL/ASR An order carries its next invoice date (nextfakt, set on a recurring invoicing order), and the list can be limited to recurring orders and to one customer number.
+//                 The operator panel reads the customer's plan from those orders (includes/stdFunc/billingPlan.php).
+// 20261203 CL/ASR Why the recurring filter does not look at the order's status (review #1227).
 
 class OrderModel
 {
@@ -34,6 +40,7 @@ class OrderModel
     private $kontonr;
     private $ref;
     private $status;
+    private $nextfakt;
     private $ordrenr;
     private $valutakurs;
     private $art;
@@ -59,6 +66,8 @@ class OrderModel
      */
     private function loadFromId($id, $art)
     {
+        $id = (int) $id;
+        $art = db_escape_string((string) $art);
         $qtxt = "SELECT * FROM ordrer WHERE id = $id AND art = '$art'";
         $q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 
@@ -87,7 +96,7 @@ class OrderModel
             $this->notes = $r['notes'];
             $this->betalt = $r['betalt'];
             $this->sum = (float)$r['sum'];
-            $this->kostpris = (float)$r['costkostprisPrice'];
+            $this->kostpris = (float)$r['kostpris'];
             $this->moms = (float)$r['moms'];
             $this->valuta = $r['valuta'];
             $this->betalingsbet = $r['betalingsbet'];
@@ -99,6 +108,7 @@ class OrderModel
             $this->valutakurs = (float)$r['valutakurs'];
             $this->fakturadate = $r['fakturadate'];
             $this->fakturanr = $r['fakturanr'];
+            $this->nextfakt = $r['nextfakt'] ?? null;
 
             return true;
         }
@@ -113,21 +123,24 @@ class OrderModel
      */
     public function save()
     {
-        // Insert new order - fix the field names to match database
-        $qtxt = "INSERT INTO ordrer (
-            konto_id, firmanavn, email, momssats, addr1, addr2, postnr, bynavn, land,
-            lev_navn, lev_addr1, lev_addr2, lev_postnr, lev_bynavn, lev_land, ean, cvrnr,
-            ordredate, notes, betalt, sum, kostpris, moms, valuta, betalingsbet, betalingsdage,
-            kontonr, ref, status, ordrenr, valutakurs, art, fakturadate
-        ) VALUES (
-            '$this->konto_id', '$this->firmanavn', '$this->email', '$this->momssats',
-            '$this->addr1', '$this->addr2', '$this->postnr', '$this->bynavn', '$this->land',
-            '$this->lev_navn', '$this->lev_addr1', '$this->lev_addr2', '$this->lev_postnr', '$this->lev_bynavn',
-            '$this->lev_land', '$this->ean', '$this->cvrnr', '$this->ordredate', '$this->notes',
-            '$this->betalt', '$this->sum', '$this->kostpris', '$this->moms', '$this->valuta',
-            '$this->betalingsbet', '$this->betalingsdage', '$this->kontonr', '$this->ref',
-            '$this->status', '$this->ordrenr', '$this->valutakurs', '$this->art', '$this->fakturadate'
-        )";
+        // The values come from the request body: numbers are cast, text is escaped. A quote in one
+        // (status "0', '987654', '100', 'KO', ...") stood in for the values after it, the order type included.
+        $numbers = array(
+            'konto_id' => (int) $this->konto_id, 'momssats' => (float) $this->momssats, 'sum' => (float) $this->sum,
+            'kostpris' => (float) $this->kostpris, 'moms' => (float) $this->moms, 'betalingsdage' => (int) $this->betalingsdage,
+            'status' => (int) $this->status, 'ordrenr' => (int) $this->ordrenr, 'valutakurs' => (float) $this->valutakurs,
+        );
+        $columns = array(
+            'konto_id', 'firmanavn', 'email', 'momssats', 'addr1', 'addr2', 'postnr', 'bynavn', 'land',
+            'lev_navn', 'lev_addr1', 'lev_addr2', 'lev_postnr', 'lev_bynavn', 'lev_land', 'ean', 'cvrnr',
+            'ordredate', 'notes', 'betalt', 'sum', 'kostpris', 'moms', 'valuta', 'betalingsbet', 'betalingsdage',
+            'kontonr', 'ref', 'status', 'ordrenr', 'valutakurs', 'art', 'fakturadate',
+        );
+        $values = array();
+        foreach ($columns as $column) {
+            $values[] = array_key_exists($column, $numbers) ? $numbers[$column] : "'" . db_escape_string((string) $this->$column) . "'";
+        }
+        $qtxt = "INSERT INTO ordrer (" . implode(', ', $columns) . ") VALUES (" . implode(', ', $values) . ")";
 
         $result = db_modify($qtxt, __FILE__ . " linje " . __LINE__);
         $resultArray = explode("\t", $result);
@@ -144,7 +157,7 @@ class OrderModel
             }
             
             // Fallback: try to find the order by unique fields
-            $qtxt = "SELECT id FROM ordrer WHERE ordrenr = '$this->ordrenr' AND kontonr = '$this->kontonr' ORDER BY id DESC LIMIT 1";
+            $qtxt = "SELECT id FROM ordrer WHERE ordrenr = " . (int) $this->ordrenr . " AND kontonr = '" . db_escape_string((string) $this->kontonr) . "' ORDER BY id DESC LIMIT 1";
             $q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
             
             if ($q && ($r = db_fetch_array($q))) {
@@ -186,9 +199,10 @@ class OrderModel
      * @param string $orderDirection Sort direction (default: DESC)
      * @param string|null $fromDate Start date filter (YYYY-MM-DD)
      * @param string|null $toDate End date filter (YYYY-MM-DD)
+     * @param array $filters 'recurring' => true for recurring invoicing orders only (nextfakt set), 'customer' => one customer number (kontonr)
      * @return OrderModel[] Array of OrderModel objects
      */
-    public static function getAllItems($art, $limit = 20, $orderBy = 'ordrenr', $orderDirection = 'DESC', $fromDate = null, $toDate = null)
+    public static function getAllItems($art, $limit = 20, $orderBy = 'ordrenr', $orderDirection = 'DESC', $fromDate = null, $toDate = null, $filters = [])
     {
         // Whitelist allowed order by columns to prevent SQL injection
         $allowedOrderBy = ['ordrenr', 'id', 'postnr', 'firmanavn', 'ordredate'];
@@ -223,6 +237,14 @@ class OrderModel
             }
         }
         
+        if (!empty($filters['recurring'])) {
+            // the status is not filtered: a recurring order is normally an invoice, since re-invoicing copies the invoice into the next one (debitor/genfakturer.php)
+            $whereClause .= " AND nextfakt IS NOT NULL";
+        }
+        if (isset($filters['customer']) && trim((string)$filters['customer']) !== '') {
+            $whereClause .= " AND kontonr = '" . db_escape_string(trim((string)$filters['customer'])) . "'";
+        }
+
         // Build the complete query
         $qtxt = "SELECT id FROM ordrer $whereClause ORDER BY $orderBy $orderDirection LIMIT $limit";
         $q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
@@ -339,7 +361,8 @@ class OrderModel
             'reference' => $this->ref,
             'status' => $this->status,
             'orderNo' => $this->ordrenr,
-            'invoiceNo' => $this->fakturanr
+            'invoiceNo' => $this->fakturanr,
+            'nextInvoiceDate' => $this->nextfakt
         );
     }
 

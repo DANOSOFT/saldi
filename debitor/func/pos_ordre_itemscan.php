@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -------- debitor/func/pos_ordre_itemscan.php ---- lap 5.1.0 -- 2026.09.17 --
+// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.11.30 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -69,6 +69,8 @@
 // 20251007 PHR Now looking for varenr_alias
 // 20260914 CDX/LH Port ssl3 extended mylabel barcodes; keep full IDs in fallback lookup.
 // 20260917 CDX/PHR Normalize zero prices for PHP 8 and set price focus before rendering inputs.
+// 20261130 CL/MMR MB-179 Opening a posted sale no longer stores the missing sale time for a user with read-only POS rights.
+//                 The time is still shown; a user with write rights stores it on the order as before.
 
 function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$rabat_ny,$lager_ny) {
 	print "\n<!-- Function varescan (start)-->\n";
@@ -123,10 +125,14 @@ function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$r
 			$fakturadato=dkdato(substr($r['fakturadate'],0,10));
 			$tidspkt=substr($r['tidspkt'],-5);
 			if (!$tidspkt) {
-				$r2=db_fetch_array(db_select("select logtime from transaktioner where ordre_id = '$id'",__FILE__ . " linje " . __LINE__));
+				$r2=db_fetch_array(db_select("select logtime from transaktioner where ordre_id = '" . (int) $id . "'",__FILE__ . " linje " . __LINE__));
 				$tidspkt=substr($r2['logtime'],0,5);
-				$tmp=$r['fakturadate']." ".$tidspkt;
-				db_modify("update ordrer set tidspkt = '$tmp' where id = '$id'",__FILE__ . " linje " . __LINE__);
+				# MB-179 Opening a posted sale is a read: the missing time is shown from the posting log either way,
+				# but only a user who may change POS sales (pos.kasse write) stores it on the order, as before.
+				if (!function_exists('perm_can') || perm_can('pos.kasse', 'write')) {
+					$tmp=$r['fakturadate']." ".$tidspkt;
+					db_modify("update ordrer set tidspkt = '$tmp' where id = '" . (int) $id . "'",__FILE__ . " linje " . __LINE__);
+				}
 			}
 		} else $ref=$brugernavn;
 		if ($bordnr || $bordnr=='0') { #20150415

@@ -25,3 +25,7 @@ Skip the note when the function is defined in the same file, when the include is
 **Why:** It is the function counterpart of [Global variable provenance](convention_global_variable_provenance.md): a reader should be able to tell where something came from, but the description of what it does lives in one place.
 
 **How to apply:** Prospective and opportunistic, like the other conventions - apply it to the file you are already editing, no repo-wide sweep.
+
+**Parameter names (user feedback, 2026-11-30):** Use names that describe each
+parameter's role, such as `$result` and `$fieldIndex`, instead of placeholders
+such as `$a` and `$b`. Apply this to new functions and functions already being edited.

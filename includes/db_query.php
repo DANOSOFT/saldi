@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-11-13--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-01--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -67,7 +67,42 @@
 // 20261104 CL/ASR A failed query shows the error box of includes/errorReport.php (saldi_error_box()) instead of the alert that told everyone to call 4690 2208.
 //                 Logging, the automatic mail to fejl@saldi.dk with its rate limit, the webservice return value and exit/continue are unchanged; the mail now carries the box's reference (F-...).
 //                 Without a browser session (CLI, cron, API, webservice) the old alert stays.
+// 20261105 CL/LH db_query_connection() selects the master database on the master connection it opens, which db_connect() does not do on MySQL/MariaDB.
+//                A global query there failed with "No database selected", so tjek4opdat() could not read the version another login had reached.
+// 20261105 CL/LH db_escape_string() escapes for $db_type 'mysql' through mysqli_real_escape_string() on the mysqli connection db_connect() opens for it, as for 'mysqli'.
+//                It called mysql_real_escape_string(), which PHP 7 removed, so every escaped value was a fatal error there.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261109 CL/SZ db_escape_string(): convert non-UTF-8 input to UTF-8 only when $db_encode is UTF8.
+//                On a LATIN9 connection this stored Søren as SÃžren (MB-135).
+//                On a LATIN9 connection, valid UTF-8 input (e.g. REST/JSON callers) now becomes Windows-1252.
+//                That is what the browser posts there, since pages say ISO-8859-1 and browsers read it as Windows-1252.
+// 20261109 CL/SZ db_connect(): MySQL has no 'latin9' charset, so a LATIN9 install could not connect (MB-135).
+//                Use 'latin1' like db_create() does, and 'utf8mb4' for UTF8 instead of the 3-byte 'utf8'.
+//                db_create() sets character_set_client to 'utf8mb4' too, so it no longer undoes that.
+//                db_create() creates a UTF8 database with CHARACTER SET utf8mb4, so its columns can hold emoji.
+// 20261113 CL/SZ db_escape_string(): on Postgres, choose the conversion from pg_client_encoding() (MB-135).
+//                With $db_encode unset on a UTF8 connection it took the LATIN9 branch and pg_escape_string() threw.
+// 20261114 CL/ASR db_modify() puts changes to master data (varer, adresser, kontoplan) in the activity log through includes/dataAudit.php: a look at the rows just before and after the statement, never in its way.
+// 20261116 CL/ASR db_query_connection() selects the master database on the cached global connection, since db_connect() selects none on MySQL/MariaDB; a $global query from a ledger's context failed there with "No database selected" (SD-731, review #785).
+// 20261118 CDX/NTR Allow bound write parameters without changing legacy query handling.
+// 20261118 CDX/NTR Normalize LIKE outside literals, quoted identifiers and comments in both query paths.
+// 20261118 CDX/NTR Explain dollar-quote and SQL identifier matching in the LIKE normalizer.
+// 20261118 CDX/NTR Preserve escape-string continuations and normalize LIKE after qualified AS columns.
+// 20261118 CDX/NTR Optionally report affected write rows while preserving legacy status returns.
+// 20261118 CDX/NTR Track expression operands so LIKE function calls retain their original names.
+// 20261124 CL/ASR Integration: a write with bound parameters skips the activity log's look at the rows.
+//                 That look runs the statement's where clause without the values, and a failed look inside a transaction would abort it.
+// 20261124 CL/ASR db_escape_string() reads text that is not UTF-8 as Windows-1252 only for a UTF8 connection; a LATIN9 connection gets its single-byte text as it is.
+//                 It was converted to UTF-8 there too, so the LATIN9 database stored æ, ø and å as two characters each and € as ¤.
+// 20261124 CL/ASR Integration: db_query_connection() selects the master database with master's guarded call (20261116, SD-731) only; the unguarded call of 20261105 fixed the same failure and is removed.
+// 20261125 CL/SZ db_escape_string(): $db_type 'mysql' escapes with mysqli_real_escape_string(), as #1199 does (MB-135).
+//                db_connect() opens a mysqli connection for it, and PHP 7 removed mysql_real_escape_string().
+// 20261126 CDX/NTR Allow bound SELECT parameters on the existing read path, preserving connection-encoded bytes.
+// 20261130 CDX/NTR Use MySQLi for database creation and existence checks with the legacy mysql driver setting.
+// 20261130 CDX/NTR Route the remaining legacy mysql helpers through MySQLi and preserve scalar field metadata.
+// 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
+// 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
+// 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -162,11 +197,11 @@ if (!function_exists('db_connect')) {
 				$errTxt = "<h1>Fejl: PHP-funktionen <b>mysqli_connect()</b> kunne ikke findes eller forbindelsen fejlede</h1>" .
 						"<p>Er både MySQLi og php-mysqli installeret?</p>";
 			} else {
-				// Set character encoding to UTF-8 or latin9 based on $db_encode
+				// Set character encoding to utf8mb4 or latin1 (MySQL has no latin9) based on $db_encode
 				if ($db_encode == 'UTF8') {
-					mysqli_query($connection, "SET NAMES 'utf8'");
+					mysqli_query($connection, "SET NAMES 'utf8mb4'"); #20261109 'utf8' is the 3-byte utf8mb3 (MB-135)
 				} else {
-					mysqli_query($connection, "SET NAMES 'latin9'");
+					mysqli_query($connection, "SET NAMES 'latin1'"); #20261109 MySQL has no latin9; latin1 matches db_create() (MB-135)
 				}
 			}
 		} else {
@@ -239,6 +274,7 @@ if (!function_exists('db_query_connection')) {
 				$current_connection = $connection;
 				$global_connection = db_connect($sqhost, $squser, $sqpass, $sqdb);
 				$connection = $current_connection;
+				if ($global_connection) db_select_database($global_connection, $sqdb); # a no-op on PostgreSQL
 			}
 			return $global_connection;
 		}
@@ -250,23 +286,142 @@ if (!function_exists('db_query_connection')) {
 
 if (!function_exists('db_error')) {
 	function db_error() {
-		if ($db_type=='mysqli') echo mysqli_error(). "\n";
-		else if ($db_type=='mysql') echo mysql_error(). "\n";
-		else  echo pg_last_error($connection). "\n";
+		global $db_type, $connection;
+		if ($db_type=='mysql' || $db_type=='mysqli') {
+			echo mysqli_error($connection). "\n";
+		} else {
+			echo pg_last_error($connection). "\n";
+		}
 	}
 }
 
 if (!function_exists('db_close')) {
 	function db_close($qtext) {
 		global $db_type;
-		if ($db_type=="mysql") mysql_close($qtext);
-		else if ($db_type=="mysqli") mysqli_close($qtext); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") mysqli_close($qtext);
 		else pg_close($qtext);
 	}
 }
 
+if (!function_exists('db_normalize_like_operators')) {
+	/**
+	 * Normalize the existing space-delimited lowercase LIKE operators without changing quoted data or comments.
+	 * String boundaries follow the connection's standard_conforming_strings setting.
+	 * @param string $sql SQL before PostgreSQL execution.
+	 * @param bool $standardConformingStrings Whether ordinary strings treat backslashes literally.
+	 * @return string SQL with case-insensitive pattern operators.
+	 */
+	function db_normalize_like_operators(string $sql, bool $standardConformingStrings = true): string {
+		if (strpos($sql, ' like ') === false) {
+			return $sql;
+		}
+		$length = strlen($sql);
+		$result = '';
+		$previousToken = null;
+		$expectOperand = true;
+		for ($offset = 0; $offset < $length;) {
+			$start = $offset;
+			$char = $sql[$offset];
+			$pair = substr($sql, $offset, 2);
+			if ($pair === '--') {
+				$offset += strcspn($sql, "\r\n", $offset);
+			} elseif ($pair === '/*') {
+				$offset += 2;
+				$depth = 1;
+				while ($offset < $length && $depth > 0) {
+					$pair = substr($sql, $offset, 2);
+					if ($pair === '/*' || $pair === '*/') {
+						$depth += $pair === '/*' ? 1 : -1;
+						$offset += 2;
+					} else {
+						$offset++;
+					}
+				}
+			} elseif ($char === "'" || $char === '"' || $pair === "E'" || $pair === "e'") {
+				$escapePrefix = $pair === "E'" || $pair === "e'";
+				$quote = $escapePrefix ? "'" : $char;
+				$escaped = $escapePrefix || ($quote === "'" && !$standardConformingStrings);
+				$offset += $escapePrefix ? 2 : 1;
+				while ($offset < $length) {
+					if ($escaped && $sql[$offset] === '\\') {
+						$offset = min($length, $offset + 2);
+					} elseif ($sql[$offset] === $quote) {
+						$offset++;
+						if ($offset < $length && $sql[$offset] === $quote) {
+							$offset++;
+						} else {
+							// A newline-separated single-quoted segment continues the same PostgreSQL string and escape mode.
+							// Match whitespace and -- comments with a required newline; block comments do not permit continuation.
+							if ($quote === "'" && preg_match("/\\G(?:[ \\t\\f\\v]|--[^\\r\\n]*)*[\\r\\n](?:[ \\t\\f\\v\\r\\n]|--[^\\r\\n]*[\\r\\n])*'/", $sql, $continuation, 0, $offset)) {
+								$offset += strlen($continuation[0]);
+								continue;
+							}
+							break;
+						}
+					} else {
+						$offset++;
+					}
+				}
+				$previousToken = 'quoted';
+				$expectOperand = false;
+			// Match a dollar-quote opener ($$ or $tag$) at this offset; \G prevents matching later text.
+			} elseif ($char === '$' && preg_match('/\G\$(?:[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)?\$/', $sql, $match, 0, $offset)) {
+				$delimiter = $match[0];
+				$end = strpos($sql, $delimiter, $offset + strlen($delimiter));
+				$offset = $end === false ? $length : $end + strlen($delimiter);
+				$previousToken = 'quoted';
+				$expectOperand = false;
+			// Match a whole SQL word/identifier here, allowing non-ASCII bytes and internal $ signs.
+			} elseif (preg_match('/\G[a-zA-Z_\x80-\xff][a-zA-Z0-9_$\x80-\xff]*/', $sql, $match, 0, $offset)) {
+				$word = $match[0];
+				$keyword = strtolower($word);
+				$qualified = $previousToken === '.';
+				// Infix LIKE needs a completed left operand; a function name starts an operand instead.
+				$isOperator = !$expectOperand && !$qualified;
+				if ($word === 'like' && $start > 0 && $sql[$start - 1] === ' ' && $start + 4 < $length && $sql[$start + 4] === ' ' && $isOperator) {
+					$result .= 'ilike';
+					$offset += strlen($word);
+					$previousToken = $word;
+					$expectOperand = true;
+					continue;
+				}
+				$offset += strlen($word);
+				// A word after a dot is a column identifier, even when its spelling is the AS keyword.
+				if ($qualified) {
+					$expectOperand = false;
+				} elseif ($keyword !== 'not') {
+					// Clause boundaries introduce expressions; expression operators introduce their right operand.
+					// NOT preserves the state for both unary NOT like(...) and infix value NOT LIKE pattern.
+					$expectOperand = in_array($keyword, ['select', 'where', 'having', 'on', 'returning', 'when', 'then', 'else', 'case', 'and', 'or', 'as', 'values', 'distinct', 'all', 'limit', 'offset', 'from', 'join', 'into', 'using', 'union', 'intersect', 'except', 'lateral'], true)
+						|| ($keyword === 'by' && in_array(strtolower((string)$previousToken), ['order', 'group', 'partition'], true))
+						|| (!$expectOperand && in_array($keyword, ['like', 'ilike', 'similar', 'between', 'in', 'is', 'escape', 'collate', 'overlaps', 'to'], true));
+				}
+				$previousToken = $qualified ? 'qualified identifier' : $word;
+			} else {
+				$offset++;
+				if (!ctype_space($char)) {
+					$previousToken = $char;
+					// Numbers and closing delimiters complete operands; punctuation operators and openings need one.
+					$expectOperand = !ctype_digit($char) && $char !== ')' && $char !== ']';
+				}
+			}
+			$result .= substr($sql, $start, $offset - $start);
+		}
+		return $result;
+	}
+}
+
 if (!function_exists('db_modify')) {
-	function db_modify($qtext, $spor, $global = false) {
+	/**
+	 * Execute a write with the existing logging and error handling.
+	 * @param string $qtext SQL with escaped values, or driver-native placeholders when binding parameters.
+	 * @param string $spor Caller context recorded in error logs.
+	 * @param bool $global Whether to use the master connection.
+	 * @param array|null $params Bound values: use $1, $2, ... on PostgreSQL and ? on MySQL/MariaDB.
+	 * @param bool $returnAffectedRows Return the driver's affected-row count on success instead of the legacy status.
+	 * @return int|string Affected rows when requested; otherwise the tab-separated status code and message.
+	 */
+	function db_modify($qtext, $spor, $global = false, ?array $params = null, bool $returnAffectedRows = false) {
 		global $brugernavn;
 		global $connection,$customAlertText;
 		global $db,$db_skriv_id,$db_type;
@@ -280,10 +435,19 @@ if (!function_exists('db_modify')) {
 		// When $global=true, run the query against the global database instead of the user's database.
 		$use_connection = db_query_connection($global);
 
+		// 20261114 the activity log of master data (includes/dataAudit.php): only for a write in the company's own database
+		$dataAudit = null;
+		if (!$global && $params === null && preg_match('/^\s*(update|insert|delete)\b/i', $qtext)) {
+			if (!function_exists('data_audit_before')) include_once(__DIR__ . '/dataAudit.php');
+			$dataAudit = data_audit_before((string) $qtext, false, $use_connection);
+		}
+
 		#20190704 START
 		if ($db_type == "mysql" || $db_type == "mysqli") {
 
-            $db_query = mysqli_query($use_connection, $qtext);  //mysql_query deprecated in php 7 and above
+			$db_query = $params === null
+				? mysqli_query($use_connection, $qtext)
+				: mysqli_execute_query($use_connection, $qtext, $params);
 			if (!$db_query) {
 				$error_message = "Error executing query: " . mysqli_error($use_connection) . " | Query: $qtext";
 				error_log($error_message);
@@ -291,10 +455,20 @@ if (!function_exists('db_modify')) {
 			}
 
 		}else {
-			$qtext=str_replace(' like ',' ilike ',$qtext);
-			$db_query=pg_query($use_connection, $qtext);
+			$qtext = db_normalize_like_operators($qtext, pg_parameter_status($use_connection, 'standard_conforming_strings') !== 'off');
+			$db_query = $params === null
+				? pg_query($use_connection, $qtext)
+				: pg_query_params($use_connection, $qtext, $params);
 		}
 		#20190704 END
+		// The count is read before the activity log's queries run on the same connection.
+		$affectedRows = null;
+		if ($returnAffectedRows && $db_query) {
+			$affectedRows = ($db_type === 'mysql' || $db_type === 'mysqli')
+				? mysqli_affected_rows($use_connection)
+				: pg_affected_rows($db_query);
+		}
+		if ($dataAudit && $db_query) data_audit_after($dataAudit, $db_query);
 		
 		(isset($db)) ? $db=trim($db) : $db='';
 		if ($db_skriv_id>1 && $db != $sqdb) {
@@ -312,6 +486,9 @@ if (!function_exists('db_modify')) {
 				"-- Fejl!! ".$qtext." | $errtxt;\n",
 			]);
 			$message=$db." | ".$qtext." | ".$spor." | ".$brugernavn." ".date("Y-m-d H:i:s")." | $errtxt";
+			if (!empty($GLOBALS['db_throw_errors'])) {
+				throw new RuntimeException('Database write failed.');
+			}
 			if (strstr($spor,"includes/opdat")) {
 				if (file_exists("$temp/opdatfejl.txt")) {
 					$ff=fopen("$temp/opdatfejl.txt","r");
@@ -363,6 +540,9 @@ if (!function_exists('db_modify')) {
 				exit;
 			}
 		}
+		if ($returnAffectedRows && $db_query) {
+			return $affectedRows;
+		}
 		return ('0'.chr(9).'query accepted');
 	}
 }
@@ -371,12 +551,13 @@ if (!function_exists('db_select')) {
 	/**
 	 * Execute a SELECT against the tenant or master connection and log query errors.
 	 *
-	 * @param string $qtext SQL whose external values have already been escaped.
+	 * @param string $qtext SQL with escaped external values or placeholders for bound parameters.
 	 * @param string $spor Caller context recorded in error logs.
 	 * @param bool $global Whether to use the master connection.
+	 * @param array|null $params Optional driver-bound parameters, in the connection's encoding.
 	 * @return mysqli_result|\PgSql\Result|bool Database result or failure.
 	 */
-	function db_select($qtext, $spor, $global = false) {
+	function db_select($qtext, $spor, $global = false, ?array $params = null) {
 		global $brugernavn;
 		global $connection,$customAlertText;
 		global $db,$db_type;
@@ -399,13 +580,17 @@ if (!function_exists('db_select')) {
 		}
 		if ($db_type == "mysql" || $db_type == "mysqli") {
 			// Use mysqli for MySQL as mysql_query() is deprecated
-			$query = mysqli_query($use_connection, $qtext);
+			$query = $params === null
+				? mysqli_query($use_connection, $qtext)
+				: mysqli_execute_query($use_connection, $qtext, $params);
 			$errtxt = mysqli_error($use_connection);  // Use mysqli_error for both MySQL and MySQLi
 		} else {
-			$qtext = str_replace(' like ', ' ilike ', $qtext);
-			$query = pg_query($use_connection, $qtext);
+			$qtext = db_normalize_like_operators($qtext, pg_parameter_status($use_connection, 'standard_conforming_strings') !== 'off');
+			$query = $params === null
+				? pg_query($use_connection, $qtext)
+				: pg_query_params($use_connection, $qtext, $params);
 			$errtxt = pg_last_error($use_connection);
-			if ($errtxt) {
+			if ($errtxt && empty($GLOBALS['db_throw_errors'])) {
 				error_log("db_select failed: $qtext");
 				// 20260907 CL/LH Removed the ROLLBACK added 20260824 (#503, SST-672): db_select() only alerts and
 				// continues on the first error, so the rollback discarded the work already done inside a
@@ -416,6 +601,10 @@ if (!function_exists('db_select')) {
 		}
 
 		if ($errtxt)	{		
+			if (!empty($GLOBALS['db_throw_errors'])) {
+				db_log_append("$temp/.ht_select.log", "-- Fejl!! $qtext | $errtxt;\n");
+				throw new RuntimeException('Database query failed.');
+			}
 			$db=trim($db);
 			$linje="";
 			if (file_exists("$temp/lasterror.txt")) {
@@ -505,28 +694,64 @@ if (!function_exists('db_fetch_array')) {
 
 
 if (!function_exists('db_field_name')) {
-	function db_field_name($a,$b) {
+	/**
+	 * Get a column name from a query result.
+	 *
+	 * @param mysqli_result|\PgSql\Result $result Query result containing the column.
+	 * @param int $fieldIndex Zero-based column index.
+	 * @return string|false Column name, or false when field metadata is unavailable.
+	 */
+	function db_field_name($result, $fieldIndex) {
 		global $db_type;
-		if ($db_type=="mysql") return mysql_field_name($a,$b);
-		else if ($db_type=="mysqli") return mysqli_fetch_field_direct($a,$b); #20190704
-		else return pg_field_name($a,$b);
+		if ($db_type=="mysql" || $db_type=="mysqli") {
+			$field = mysqli_fetch_field_direct($result, $fieldIndex);
+			return $field === false ? false : $field->name;
+		}
+		return pg_field_name($result, $fieldIndex);
 	}
 }
 
 if (!function_exists('db_field_type')) {
-	function db_field_type($a,$b) {
+	/**
+	 * Get a column type from a query result.
+	 *
+	 * @param mysqli_result|\PgSql\Result $result Query result containing the column.
+	 * @param int $fieldIndex Zero-based column index.
+	 * @return string|false Legacy MySQL type label or PostgreSQL type name, or false when metadata is unavailable.
+	 */
+	function db_field_type($result, $fieldIndex) {
 		global $db_type;
-		if ($db_type=="mysql") return mysql_field_type($a,$b);
-		else if ($db_type=="mysqli") return mysqli_fetch_field_direct($a,$b); #20190704
-		else return pg_field_type($a,$b);
+		if ($db_type=="mysql" || $db_type=="mysqli") {
+			$field = mysqli_fetch_field_direct($result, $fieldIndex);
+			if ($field === false) {
+				return false;
+			}
+			// Keep the labels returned by the original mysql_field_type() for API/export headers.
+			return match ($field->type) {
+				MYSQLI_TYPE_TINY, MYSQLI_TYPE_SHORT, MYSQLI_TYPE_LONG, MYSQLI_TYPE_LONGLONG, MYSQLI_TYPE_INT24, MYSQLI_TYPE_BIT => 'int',
+				MYSQLI_TYPE_FLOAT, MYSQLI_TYPE_DOUBLE, MYSQLI_TYPE_DECIMAL, MYSQLI_TYPE_NEWDECIMAL => 'real',
+				MYSQLI_TYPE_STRING, MYSQLI_TYPE_VAR_STRING => 'string',
+				MYSQLI_TYPE_TINY_BLOB, MYSQLI_TYPE_MEDIUM_BLOB, MYSQLI_TYPE_LONG_BLOB, MYSQLI_TYPE_BLOB => 'blob',
+				MYSQLI_TYPE_DATE, MYSQLI_TYPE_NEWDATE => 'date',
+				MYSQLI_TYPE_TIME => 'time',
+				MYSQLI_TYPE_DATETIME => 'datetime',
+				MYSQLI_TYPE_TIMESTAMP => 'timestamp',
+				MYSQLI_TYPE_YEAR => 'year',
+				MYSQLI_TYPE_NULL => 'null',
+				MYSQLI_TYPE_ENUM => 'enum',
+				MYSQLI_TYPE_SET => 'set',
+				MYSQLI_TYPE_GEOMETRY => 'geometry',
+				default => 'unknown',
+			};
+		}
+		return pg_field_type($result, $fieldIndex);
 	}
 }
 
 if (!function_exists('db_fetch_row')) {
 	function db_fetch_row($qtext) {
 		global $db_type;
-		if ($db_type=="mysql") return mysql_fetch_row($qtext);
-		else if ($db_type=="mysqli") return mysqli_fetch_row($qtext); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_fetch_row($qtext);
 		else return pg_fetch_row($qtext);
 	}
 }
@@ -534,8 +759,7 @@ if (!function_exists('db_fetch_row')) {
 if (!function_exists('db_num_rows')) {
 	function db_num_rows($qtext){
 		global $db_type;
-		if ($db_type=="mysql") return mysql_num_rows($qtext);
-		else if ($db_type=="mysqli") return mysqli_num_rows($qtext); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_num_rows($qtext);
 		else return pg_num_rows($qtext);
 	}
 }
@@ -543,8 +767,7 @@ if (!function_exists('db_num_rows')) {
 if (!function_exists('db_num_fields')) {
 	function db_num_fields($qtext) {
 		global $db_type;
-		if ($db_type=="mysql") return mysql_num_fields($qtext);
-		else if ($db_type=="mysqli") return mysqli_num_fields($qtext); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_num_fields($qtext);
 		else return pg_num_fields($qtext);
 	}
 }
@@ -580,15 +803,32 @@ if (!function_exists('transaktion')) {
 }
 
 if (!function_exists('db_escape_string')) {
-	function db_escape_string($qtext) {
-		global $db_type;
+	/**
+	 * Escape SQL string contents, normally normalizing application text to the connection encoding first.
+	 * @param string $qtext String contents, without surrounding SQL quotes.
+	 * @param bool $normalizeEncoding False for values already returned in the connection encoding.
+	 * @return string Escaped contents, without surrounding SQL quotes.
+	 */
+	function db_escape_string($qtext, bool $normalizeEncoding = true) {
+		global $db_type, $db_encode;
 		global $connection; #20190704
+		global $db_encode;
 		$qtext = str_replace("\0", "", $qtext);
-		if (!mb_check_encoding($qtext, 'UTF-8')) {
-			$qtext = mb_convert_encoding($qtext, 'UTF-8', 'Windows-1252');
+		if ($normalizeEncoding) {
+			if ($db_type == "mysql" || $db_type == "mysqli") {
+				$utf8Connection = ($db_encode == 'UTF8'); # db_connect() sets the MySQL charset from $db_encode
+			} else {
+				$utf8Connection = (pg_client_encoding($connection) == 'UTF8'); #20261113 the connection's real encoding, also when $db_encode is unset (MB-135)
+			}
+			if ($utf8Connection) {
+				if (!mb_check_encoding($qtext, 'UTF-8')) {
+					$qtext = mb_convert_encoding($qtext, 'UTF-8', 'Windows-1252');
+				}
+			} elseif (is_string($qtext) && preg_match('/[\x80-\xFF]/', $qtext) && mb_check_encoding($qtext, 'UTF-8')) { #20261109 LATIN9 connection: UTF-8 input becomes Windows-1252, like the browser posts (MB-135)
+				$qtext = mb_convert_encoding($qtext, 'Windows-1252', 'UTF-8');
+			}
 		}
-		if ($db_type=="mysql") return mysql_real_escape_string("$qtext");
-		elseif ($db_type=="mysqli") return mysqli_real_escape_string($connection, "$qtext"); #20190704
+		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_real_escape_string($connection, "$qtext"); #20261125 'mysql' has a mysqli connection too (db_connect())
 		else return pg_escape_string($connection, "$qtext");
 	}
 }
@@ -614,11 +854,9 @@ if (!function_exists('db_escape_like_pattern')) {
 
 if (!function_exists('db_exists')) {
 	function db_exists($tmpDb) {
-		global$connection,$db,$db_type;
-		if ($db_type=="mysql") {
-			(mysql_select_db($tmpDb))?$db_exists=1:$db_exists=0;
-			mysql_select_db($db);
-		}	elseif ($db_type=="mysqli") { #20221106
+		global $db_type;
+		$tmpDb = db_escape_string($tmpDb);
+		if ($db_type=="mysql" || $db_type=="mysqli") {
 			$qtxt="SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = '$tmpDb'";
 			$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 			(db_fetch_array($q))?$db_exists=1:$db_exists=0;
@@ -695,10 +933,10 @@ if (!function_exists('db_create')) {
 	function db_create($db) {
 		global $connection,$db_encode,$db_type,$sqhost,$squser,$sqpass;
 		if ($db_type=="mysql" or $db_type=="mysqli") { #RG_mysqli
-			db_modify("CREATE DATABASE $db",__FILE__ . " linje " . __LINE__);
-			if ($db_type=="mysql") mysql_select_db($db);
-			else mysqli_select_db($connection,$db);
-			if ($db_encode=="UTF8") db_modify("SET character_set_client = 'UTF8'",__FILE__ . " linje " . __LINE__);
+			if ($db_encode=="UTF8") db_modify("CREATE DATABASE $db CHARACTER SET utf8mb4",__FILE__ . " linje " . __LINE__); #20261109 not the server default (MB-135)
+			else db_modify("CREATE DATABASE $db",__FILE__ . " linje " . __LINE__);
+			db_select_database($connection, $db);
+			if ($db_encode=="UTF8") db_modify("SET character_set_client = 'utf8mb4'",__FILE__ . " linje " . __LINE__); #20261109 match db_connect() (MB-135)
 			else db_modify("SET character_set_client = 'LATIN1'",__FILE__ . " linje " . __LINE__);
 		} else {
 			if ($db_encode=="UTF8") db_modify("CREATE DATABASE $db encoding = 'UTF8' template template0",__FILE__ . " linje " . __LINE__);

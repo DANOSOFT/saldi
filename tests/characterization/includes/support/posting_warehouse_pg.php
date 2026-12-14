@@ -6,6 +6,7 @@
 // 20261030 CL/MJ SST-883 An account without warehouses keeps the line's warehouse, including levering()'s default 1.
 // 20261104 CL/MJ SST-883 A removed warehouse without a department warehouse goes to the lowest defined one, not 0.
 // 20261107 CL/MJ SST-883 The ordrelinjer fixture has the columns linjeopdat() reads since MB-73 and SST-910: ordre_id, vare_id, kred_linje_id and kostpris.
+// 20261214 CL/MJ SST-883 Only linjeopdat() is run: lagerstatus() was removed by SST-960.
 require_once __DIR__ . '/../../../../includes/std_func.php';
 if (!extension_loaded('pgsql') || (!getenv('SALDI_TEST_PG_DSN') && !getenv('SALDI_TEST_PG'))) {
     echo "SKIP: set SALDI_TEST_PG=1 or SALDI_TEST_PG_DSN for PostgreSQL integration tests.\n";
@@ -85,7 +86,7 @@ try {
             db_modify("INSERT INTO grupper (art,kodenr,box1) VALUES ('AFD',2,'$primary')");
         }
         check(resolvePostingWarehouse($requested, 1, 1) === $expected, "$label: mapping");
-        foreach (['linjeopdat', 'lagerstatus'] as $writer) {
+        foreach (['linjeopdat'] as $writer) {
             db_modify('TRUNCATE varer, ordrelinjer, lagerstatus, variant_varer, batch_kob, batch_salg RESTART IDENTITY');
             $targetBefore = $exists ? 2 : 0;
             $otherStock = $defined ? 10 : 0;
@@ -111,9 +112,6 @@ try {
                 if ($variant) {
                     check((float) scalar('SELECT variant_beholdning FROM variant_varer WHERE id=7') === (float) ($totalBefore-$quantity), "$label: variant total");
                 }
-            } else {
-                lagerstatus(1,$variant,$requested,$quantity);
-                check((float) scalar('SELECT beholdning FROM varer WHERE id=1') === (float) $totalBefore, "$label: low-level writer leaves product total to caller");
             }
             check((float) scalar("SELECT beholdning FROM lagerstatus WHERE vare_id=1 AND variant_id=$variant AND lager=$expected") === (float) ($targetBefore-$quantity), "$label/$writer: target balance must receive only the delta");
             check((float) scalar('SELECT SUM(beholdning) FROM lagerstatus') === (float) ($totalBefore-$quantity), "$label/$writer: warehouse total");
@@ -125,7 +123,7 @@ try {
             }
         }
     }
-    echo 'PASS: ' . count($scenarios) . " scenarios through both real stock writers, $assertions assertions.\n";
+    echo 'PASS: ' . count($scenarios) . " scenarios through the real stock writer, $assertions assertions.\n";
 } finally {
     db_modify('ROLLBACK');
     pg_close($connection);

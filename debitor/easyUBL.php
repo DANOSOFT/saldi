@@ -3,11 +3,25 @@
 // 20261109 CL/MMR SST-983 Values from the webhook body are escaped or URL-encoded, and only an account on this installation is used.
 //                 Nothing runs for a company the locator does not know, and an order is only updated when the webhook names its invoice number.
 //                 The saved webhook files get a .ht_ name, which the web server does not hand out.
-
+// 20261109 CL/SZ SST-987 A call must carry the account's webhook key (?key=), which is now part of the webhook URL registered at EasyUBL.
+//                Without it the call is logged, and refused with 403 once webhookKeyRequired is set for the account.
+// 20261109 CL/MMR SST-984 The e-invoice counter is updated here instead of by an HTTP call to debitor/increaseInvoiceNumber.php, which is removed.
+//                 That file needed no login and put ?db= unescaped into SQL against the master database.
+//                 A failed counter update is logged and reported by mail but does not stop the webhook, so an incoming invoice is still stored and mailed.
+// 20261110 CDX/ASR Update the resolved tenant invoice counter internally.
+// 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261130 CL/MMR SST-984 The counter also catches an error that db_modify() throws (for example when the master connection cannot be opened).
+//                 It is logged and reported by the same rate-limited mail, and the webhook goes on to store and mail the invoice.
+// 20261204 CL/LH Merge of master into #1199: the counter is master's increaseEinvoiceCount() (SST-984); the include of includes/easyUblInvoiceCounter.php, no longer called here, is removed.
+// 20261209 CL/SZ SST-987 A call refused for its webhook key (403) removes the copy of its body saved at the start.
+//                The copy is still made first, so a call the locator can't place keeps its body for diagnosis.
+//                Each copy gets a random suffix, so two calls in the same second no longer share a file and a refused call can't remove another call's copy.
+//
     // This file is used to receive webhooks from EasyUBL
 
-    include(__DIR__ . "/../includes/connect.php");
+    include(__DIR__ . '/../includes/connect.php');
     include_once(__DIR__ . "/../includes/std_func.php");
+    include_once(__DIR__ . "/../includes/stdFunc/easyUblWebhookKey.php");
     // Mail function
     function sendSimpleMail($to, $subject, $message, $from = null) {
         // Set default sender if not provided
@@ -33,13 +47,52 @@
         return mail($to, $subject, $message, $headerString);
     }
 
+    /**
+     * Counts one e-invoice for the account in the master database (regnskab.invoices).
+     * SST-984: this used to be an HTTP call to debitor/increaseInvoiceNumber.php, which anyone could call.
+     * The webhook calls it in webservice mode, so a failed update is logged and reported by mail but does not stop the webhook.
+     * If db_modify() throws instead (no master connection, or a driver that throws on errors), the error is caught here,
+     * logged in the account's .ht_modify.log and reported by the same mail as db_modify(), at most once per second per account.
+     *
+     * @param string $db The account database name the locator answered with.
+     * @param string $sqdb The master database name from includes/connect.php; 'develop' prints the report instead of mailing it, as db_modify() does.
+     * @return void
+     */
+    function increaseEinvoiceCount($db, $sqdb) {
+        $qtxt = "UPDATE regnskab SET invoices = COALESCE(invoices, 0) + 1 WHERE db = '" . db_escape_string($db) . "'";
+        $spor = __FILE__ . " linje " . __LINE__;
+        try {
+            db_modify($qtxt, $spor, true);
+        } catch (Throwable $error) {
+            $errtxt = get_class($error) . ': ' . $error->getMessage();
+            error_log("E-invoice counter update failed for $db: $errtxt");
+            $temp = get_relative() . 'temp/' . $db;
+            db_log_append("$temp/.ht_modify.log", [
+                "-- webhook " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
+                "-- Fejl!! " . $qtxt . " | $errtxt;\n",
+            ]);
+            $message = $db . " | " . $qtxt . " | " . $spor . " | webhook " . date("Y-m-d H:i:s") . " | $errtxt";
+            $lastmail = file_exists("$temp/modifyfejl.txt") ? trim((string)file_get_contents("$temp/modifyfejl.txt")) : 0;
+            if ($lastmail != date("U")) {
+                if ($sqdb == 'develop') {
+                    echo $message . "\n";
+                } else {
+                    $headers = 'From: fejl@saldi.dk' . "\r\n" . 'Reply-To: fejl@saldi.dk' . "\r\n" . 'X-Mailer: PHP/' . phpversion();
+                    mail('fejl@saldi.dk', 'SALDI Fejl - modify', $message, $headers);
+                }
+                db_log_append("$temp/modifyfejl.txt", date("U") . "\n", 'w');
+            }
+        }
+    }
+
     // Retrieving webhook data
     $webhookData = file_get_contents('php://input');
     /* echo $randomString; */
     // save webhook data on server
     $timestamp = date("Y-m-d-H-i-s");
     // SST-983: temp/ is under the web root, so the saved files are named .ht_*, which the web server refuses to hand out
-    file_put_contents("../temp/.ht_webhook-$timestamp.json", $webhookData);
+    $webhookDump = "../temp/.ht_webhook-$timestamp-" . bin2hex(random_bytes(4)) . ".json"; // its own name, so a refused call removes only its own copy
+    file_put_contents($webhookDump, $webhookData);
     // get timestamp
     $timestamp = date("Y-m-d-H-i-s");
     if($webhookData == ""){
@@ -47,12 +100,6 @@
     }
     // get base64 encoded msg
     $base64 = json_decode($webhookData, true);
-
-    // get server name based on domain
-    $domain = "https://".$_SERVER['SERVER_NAME'];
-    $path = trim($_SERVER['REQUEST_URI'], '/');
-    $firstFolder = explode('/', $path)[0];
-    $serverName = "$domain/$firstFolder";
 
     // get db name
     // SST-983: companyId comes from the request body, so it must be a plain value, and it is URL-encoded for the locator
@@ -79,6 +126,18 @@
         $db = $dbName;
         $dbLocation = $output["db_location"];
         $connection=db_connect($sqhost,$squser,$sqpass,$db);
+        // SST-987: the webhook URL registered at EasyUBL carries the account's key, so a call without it does not come from EasyUBL.
+        // Until webhookKeyRequired is set, such a call is only logged, so no incoming invoice is lost while accounts are registered again.
+        $keyCheck = easyubl_webhook_key_check(ifset($_GET, 'key'));
+        if (!$keyCheck['valid']) {
+            error_log("SST-987 easyUBL.php: call for $db without a valid webhook key (" . $keyCheck['reason'] . "), " . ($keyCheck['required'] ? "refused" : "let through"));
+            if ($keyCheck['required']) {
+                // a refused call leaves no copy of its body on disk
+                @unlink($webhookDump);
+                http_response_code(403);
+                exit;
+            }
+        }
         $query = db_select("SELECT email FROM adresser WHERE art = 'S'", __FILE__ . " linje " . __LINE__);
         $r = db_fetch_array($query);
         $email = $r["email"];
@@ -128,12 +187,12 @@
             // decode base64
             $decoded = base64_decode($base64["base64EncodedMessage"]);
             file_put_contents("../temp/$db/.ht_msg-$timestamp.json", ["message" => $decoded]);
-            $ch = curl_init();
-            curl_setopt($ch, CURLOPT_URL, "$serverName/debitor/increaseInvoiceNumber.php?db=$db");
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-            $res = curl_exec($ch);
-            curl_close($ch);
-            file_put_contents("../temp/$db/.ht_increase-$timestamp.json", $res);
+            // SST-984: the incoming invoice is stored and mailed after the count, so a failed count must not stop the webhook.
+            // In webservice mode db_modify() logs the error and reports it by mail, then returns instead of exiting.
+            $previousWebservice = isset($webservice) ? $webservice : null;
+            $webservice = true;
+            increaseEinvoiceCount($db, $sqdb);
+            $webservice = $previousWebservice;
         }
         file_put_contents("../temp/$db/.ht_res-$timestamp.json", $webhookData);
     } else {
