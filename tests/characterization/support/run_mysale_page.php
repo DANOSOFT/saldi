@@ -85,11 +85,11 @@ session_id($chartestSessionId); // the page's own session_start() opens this ses
 $_COOKIE[session_name()] = $chartestSessionId;
 
 $chartestCwd = (string) getenv('CHARTEST_MYSALE_CWD');
-if ($chartestCwd !== '' && !is_dir($chartestCwd)) {
-    fwrite(STDERR, "CHARTEST_MYSALE_CWD is not a directory\n");
+// the page uses ../includes/... and ../temp/... relative paths; it never runs from anywhere but the directory asked for
+if (!chdir($chartestCwd !== '' ? $chartestCwd : __DIR__ . '/../../../mysale')) {
+    fwrite(STDERR, "run_mysale_page.php: cannot enter the page's directory" . ($chartestCwd !== '' ? ' (CHARTEST_MYSALE_CWD)' : '') . "\n");
     exit(2);
 }
-chdir($chartestCwd !== '' ? $chartestCwd : __DIR__ . '/../../../mysale'); // the page uses ../includes/... and ../temp/... relative paths
 
 ob_start();
 $chartestLevel = ob_get_level();
