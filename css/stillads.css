@@ -32,7 +32,7 @@
  *                 "Postnr. & by" stays on one line on the customer and employee cards, and empty error messages no longer double a row;
  *                 the wage slip's amount fields hold "1.432,94"; Lønafregning's head words no longer run together;
  *                 Akkordlister has no panel inside its panel; Nyt skema and Medarbejdermappe get the menu pages' spacing;
- *                 a task name in the planning charts fits its row.
+ *                 a task name in the planning charts fits its row, and their date bar stays under the top bar and the crumb trail.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -401,6 +401,9 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st #wrapper2 p,.st .maincontentLarge p{font-size:13.5px;line-height:1.45}
 /* planning charts: a name of two lines fits its 31 px row, a longer one ends in … */
 .st div.ganttview-vtheader-item-name{font-size:13px;line-height:15px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* their date bar, pinned by the page while scrolling, lies under the top bar and the crumb trail (stillads.js places it) */
+.st div.ganttview-hzheader.stuck,.st div.ganttview-vtheader-top.stuck3{z-index:55}
+.st div.ganttview-vtheader-top.stuck3{top:var(--st-head-top,0px)}
 .st table.dataTable{float:none;font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);border-collapse:separate;border-spacing:0;margin:0 0 16px}
 .st table.dataTable thead th{background:var(--st-panel-2);background-image:none;font-size:12.5px;font-weight:600;color:var(--st-ink-2);border-bottom:1px solid var(--st-line);text-align:left}
 .st table.dataTable thead th a{color:var(--st-ink-2);text-decoration:none}

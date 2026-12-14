@@ -25,6 +25,7 @@
  * 20261214 CL/ASR Kopi til sag and a customer's list of cases get the status dots too (they print the status in the row link).
  *                 On a customer card Status takes width from Opstillingsadresse, so "Ordrebekræftelse" fits with its dot.
  *                 On Løn the Sum filter takes a little width from the five dates, so its field is not squeezed to a sliver beside Søg.
+ *                 The planning charts' date bar stays in view under the top bar and the crumb trail, where the page pinned it over them.
  */
 (function () {
 	'use strict';
@@ -535,6 +536,34 @@
 		}
 	}
 
+	// The planning charts (planlaeg_sager.php, planlaeg_opgaver.php) pin their date bar themselves: at the window's top, over
+	// everything, and only once the window has passed the bar's first place. The chart is drawn when the page is ready
+	// and its scroll script runs after this one, so the bar is looked up on the first scroll and set again just before
+	// the window is drawn: stuck while the chart's top is under the top bar and the crumb trail, and placed just below them.
+	function ganttHead() {
+		var pins = [].some.call(document.scripts, function (sc) { return !sc.src && sc.text.indexOf('stuck3') > -1; });
+		if (!pins || /(iPod|iPhone|iPad|Android)/.test(navigator.userAgent)) return;
+		var root = document.documentElement, queued = false, hz = null, slide = null, pairs = [];
+		function place() {
+			queued = false;
+			if (!hz) {
+				hz = document.querySelector('.ganttview-hzheader');
+				if (!hz) return;
+				slide = hz.parentNode;
+				pairs = [[hz, 'stuck'], [document.querySelector('.ganttview-grid'), 'stuck2'],
+					[document.querySelector('.ganttview-vtheader-top'), 'stuck3'], [document.querySelector('.ganttview-vtheader'), 'stuck4']];
+			}
+			var top = parseFloat(getComputedStyle(root).getPropertyValue('--st-head-top')) || 0;
+			var box = slide.getBoundingClientRect();
+			var on = box.top < top && box.bottom - hz.offsetHeight > top;
+			for (var k = 0; k < pairs.length; k++) if (pairs[k][0]) pairs[k][0].classList.toggle(pairs[k][1], on);
+			hz.style.top = on ? (top - box.top - slide.clientTop + slide.scrollTop) + 'px' : '';
+		}
+		window.addEventListener('scroll', function () {
+			if (!queued) { queued = true; requestAnimationFrame(place); }
+		}, { passive: true });
+	}
+
 	function usermenu() {
 		var d = document.querySelector('.st-user');
 		if (!d) return;
@@ -559,6 +588,7 @@
 		usermenu();
 		listTools();
 		freezeHead();
+		ganttHead();
 	}
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
 })();
