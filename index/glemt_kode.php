@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- index/glemt_kode.php ---  ver 5.1.1 --- 2026.11.24 ---
+// --- index/glemt_kode.php ---  ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,11 +46,12 @@
 // 20261114 CL/ASR css/login.css ?cssver=4: a light sheen slides across the button from left to right when it is pressed.
 // 20261124 CL/ASR The include of includes/twoFactor.php is resolved from this file's folder (__DIR__), not the caller's working directory.
 // 20261124 CL/ASR Comments state the current rule; no code change.
+// 20261214 CL/ASR css/login.css ?cssver=5: the text fields no longer ask for img/textinputbg.gif, which never existed (a 404 at each load).
 
 $nonce = base64_encode(random_bytes(16));
 header("Content-Security-Policy: script-src 'self' 'nonce-$nonce'; object-src 'none';");
 
-$css="../css/login.css?cssver=4";
+$css="../css/login.css?cssver=5";
 
 include("../includes/connect.php");
 include("../includes/db_query.php");
