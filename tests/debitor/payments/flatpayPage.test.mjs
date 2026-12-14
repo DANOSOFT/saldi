@@ -69,12 +69,33 @@ async function runPage(scripts, printfile = values.printfile) {
 		if (entry === 'throw') {
 			throw new Error('Failed to fetch');
 		}
-		return { ok: entry.status >= 200 && entry.status < 300, status: entry.status, text: async () => entry.body, json: async () => JSON.parse(entry.body) };
+		const reply = (e) => ({ ok: e.status >= 200 && e.status < 300, status: e.status, text: async () => e.body, json: async () => JSON.parse(e.body) });
+		if (entry.hangMs) {
+			// A request the browser keeps open: it answers late (entry.late) or is aborted by the page
+			return new Promise((resolve, reject) => {
+				if (options.signal) {
+					options.signal.addEventListener('abort', () => reject(new Error('The operation was aborted')));
+				}
+				timers.push({ at: clock + entry.hangMs, fn: () => resolve(reply(entry.late)) });
+			});
+		}
+		return reply(entry);
 	};
 	// In a browser window is the global object, so flatpayPayment.js and the page meet on it
 	const context = vm.createContext({
 		console: { log() {}, error() {} },
-		setTimeout: (fn, ms) => timers.push({ at: clock + ms, fn }),
+		setTimeout: (fn, ms) => {
+			const timer = { at: clock + ms, fn };
+			timers.push(timer);
+			return timer;
+		},
+		clearTimeout: (timer) => {
+			const index = timers.indexOf(timer);
+			if (index !== -1) {
+				timers.splice(index, 1);
+			}
+		},
+		AbortController,
 		Date: { now: () => clock },
 		Math, JSON, Object, Promise, Array, String, Error, fetch,
 		document: { getElementById: element },
@@ -86,7 +107,9 @@ async function runPage(scripts, printfile = values.printfile) {
 	vm.runInContext(pageScript(Object.assign({}, values, { printfile })), context);
 
 	const settle = () => new Promise((resolve) => setImmediate(resolve));
-	for (let step = 0; step < 5000 && redirect === null; step++) {
+	// Until the page redirects or Tilbage is enabled (the failure screen); late timers after that are left alone
+	const settled = () => redirect !== null || (elements.continue && !elements.continue.disabled);
+	for (let step = 0; step < 5000 && !settled(); step++) {
 		await settle();
 		await settle();
 		if (!timers.length) {
@@ -99,7 +122,7 @@ async function runPage(scripts, printfile = values.printfile) {
 	}
 	await settle();
 	return {
-		calls, opened, redirect,
+		calls, opened, redirect, seconds: clock / 1000,
 		status: elements.status ? elements.status.innerText : '',
 		backEnabled: elements.continue ? !elements.continue.disabled : false,
 	};
@@ -163,4 +186,32 @@ test('without Saldi printing the card receipt nothing is opened', async () => {
 	const result = await runPage({ start: [answer(200, '{}')], response: [completed], receipt: [answer(200)] }, '');
 	assert.equal(result.opened.length, 0);
 	assert.match(result.redirect, /godkendt=OK/);
+});
+
+test('a status read that hangs across the deadline: the page still cancels once and settles; a late COMPLETED is ignored', async () => {
+	const hang = { hangMs: 300000, late: completed };
+	const result = await runPage({ start: [answer(200, '{}')], response: [...Array(110).fill(pending), hang, answer(503)], cancel: [answer(408)] });
+	assert.ok(result.seconds <= 150, `settled after ${result.seconds} s`);
+	assert.equal(result.calls.filter((c) => c === 'cancel').length, 1);
+	assert.equal(result.calls.filter((c) => c === 'receipt').length, 0);
+	assert.equal(result.redirect, null);
+	assert.match(result.status, /Intet svar fra terminalen/);
+	assert.ok(result.backEnabled);
+});
+
+test('a status read that hangs, then the final read after the cancel finds COMPLETED: exactly one receipt and the order gets the payment', async () => {
+	const hang = { hangMs: 300000, late: completed };
+	const result = await runPage({ start: [answer(200, '{}')], response: [...Array(110).fill(pending), hang, completed], cancel: [answer(408)] });
+	assert.equal(result.calls.filter((c) => c === 'cancel').length, 1);
+	assert.equal(result.calls.filter((c) => c === 'receipt').length, 1);
+	assert.match(result.redirect, /godkendt=OK/);
+});
+
+test('a start that hangs is aborted and the payment ends as not started instead of freezing', async () => {
+	const hang = { hangMs: 300000, late: answer(200, '{}') };
+	const result = await runPage({ start: [hang], response: [answer(404, { message: 'not found' })] });
+	assert.equal(result.redirect, null);
+	assert.match(result.status, /Transaction start failed/);
+	assert.ok(result.backEnabled);
+	assert.ok(result.seconds < 60, `settled after ${result.seconds} s`);
 });
