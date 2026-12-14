@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- index/login.php --- ver 5.1.1 --- 2026-12-04 ---
+// --- index/login.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -96,6 +96,7 @@
 // 20261204 CL/LH Merge of master into #1199: the two-factor step of 20261114 stays, and runs before the session's row in online is written.
 //                The row a text message needs while it is sent is written under the key no browser can send of 20261127.
 //                A user row that cannot be read counts as two-factor (includes/twoFactor.php), as in 20261127.
+// 20261214 CL/MMR SST-1141: a user whose status is the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean) cannot log in either.
 
 if (isset($_GET['invite'])) {
 	$inviteToken = preg_match('/^\d{1,9}-[a-f0-9]{48}$/', (string) $_GET['invite']) ? (string) $_GET['invite'] : '';
@@ -606,7 +607,7 @@ if (!$dbMail && $db != $sqdb) {
 // 20260929 Sawaneh Roles stage 2 (§8.2): a closed user (brugere.status = false) cannot log in.
 if ($userId && $db != $sqdb) {
 	$statusRow = db_fetch_array(db_select("select * from brugere where id = '" . (int) $userId . "'", __FILE__ . " linje " . __LINE__));
-	if ($statusRow && array_key_exists('status', $statusRow) && in_array($statusRow['status'], array('f', false, '0', 0), true)) {
+	if ($statusRow && array_key_exists('status', $statusRow) && in_array($statusRow['status'], array('f', 'false', false, '0', 0), true)) {
 		$fejltxt = "Din bruger er lukket. Kontakt din administrator. / Your user is closed. Contact your administrator.";
 		echo "<script type='text/javascript'>alert(" . json_encode($fejltxt) . "); window.location.href = 'index.php';</script>";
 		exit;

@@ -1,6 +1,8 @@
 <?php
 // 20261105 CL/LH A user whose IP limit (brugere.ip_address) does not list the client's address is refused with 403, as the web login refuses it (user_ip_allowed()).
 //                Only the web login read the limit, so the REST API gave such a user a token from any address.
+// 20261214 CL/MMR SST-1141: a user whose status is the text 'false' (closed in an older ledger with a varchar status) is refused too.
+//                 The REST API never runs includes/betweenUpdates.php, so such a ledger can keep the text until a web login converts the column.
 /**
  * POST /auth/login.php
  * OAuth2/JWT Login endpoint
@@ -134,7 +136,7 @@ class AuthLoginEndpoint extends BaseEndpoint
         }
         
         // A closed user (brugere.status = false) cannot log in, as on the web login.
-        if (array_key_exists('status', $user) && in_array($user['status'], array('f', false, '0', 0), true)) {
+        if (array_key_exists('status', $user) && in_array($user['status'], array('f', 'false', false, '0', 0), true)) {
             write_log("Login failed: User is closed: $username in database: $tenant_db", $tenant_db, 'WARNING');
             $this->sendResponse(false, null, 'Invalid username or password', 401);
             return;

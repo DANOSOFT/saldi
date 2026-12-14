@@ -1,5 +1,5 @@
 <?php
-// ---- index/invite.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- index/invite.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -22,6 +22,7 @@
 // 20261001 SS MySQL: select the company database after connecting (as online.php).
 // 20261014 SS Review: the auto-login after an invitation keeps the password in the session for one minute, not in the HTML.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261214 CL/MMR SST-1141: a user whose status is the text 'false' (closed in an older ledger with a varchar status) counts as closed.
 @session_start();
 if (empty($_SESSION['nonce'])) {
 	$_SESSION['nonce'] = bin2hex(random_bytes(16));
@@ -99,7 +100,7 @@ function invite_lookup(string $token): array
 	if (!$u || (string) ifset($u, 'kode', '') !== '') {
 		return $none;
 	}
-	if (array_key_exists('status', $u) && in_array($u['status'], array('f', false, '0', 0), true)) {
+	if (array_key_exists('status', $u) && in_array($u['status'], array('f', 'false', false, '0', 0), true)) {
 		return $none;
 	}
 	$state = tmp_code_check($u['tmp_kode'], 'invite', $hash);

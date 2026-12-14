@@ -41,7 +41,7 @@ final class BrugereStatusTypeMigrationTest extends TestCase
         // The database layer of includes/db_query.php on this connection; a failed statement fails the test.
         eval('
             function db_select($q, $where = "", $global = false) {
-                $r = @pg_query($GLOBALS["__bst_conn"], $q);
+                $r = pg_query($GLOBALS["__bst_conn"], $q);
                 if ($r === false) {
                     throw new \RuntimeException(pg_last_error($GLOBALS["__bst_conn"]) . " in: " . $q);
                 }
@@ -57,7 +57,7 @@ final class BrugereStatusTypeMigrationTest extends TestCase
 
     private static function exec(string $sql): void
     {
-        if (@pg_query(self::$conn, $sql) === false) {
+        if (pg_query(self::$conn, $sql) === false) {
             throw new \RuntimeException(pg_last_error(self::$conn) . ' in: ' . $sql);
         }
     }

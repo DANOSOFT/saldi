@@ -1,6 +1,7 @@
 <?php
 // 20261105 CL/LH A user whose IP limit (brugere.ip_address) does not list the client's address gets no new access token (403), as at login (user_ip_allowed()).
 //                A refresh token issued from a listed address renewed access from any address for 30 days.
+// 20261214 CL/MMR SST-1141: a user whose status is the text 'false' (closed in an older ledger with a varchar status) gets no new access token either.
 /**
  * POST /auth/refresh.php
  * Refresh access token using refresh token
@@ -117,7 +118,7 @@ class AuthRefreshEndpoint extends BaseEndpoint
             return;
         }
         
-        if (array_key_exists('status', $user) && in_array($user['status'], array('f', false, '0', 0), true)) {
+        if (array_key_exists('status', $user) && in_array($user['status'], array('f', 'false', false, '0', 0), true)) {
             $this->sendResponse(false, null, 'User is closed', 401);
             return;
         }
