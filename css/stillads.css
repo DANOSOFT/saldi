@@ -38,6 +38,8 @@
  *                 columns from the 828 px classic form now share it, and a field fills its column.
  *                 The same goes for the task, the case's contact person and the user groups; the task's three "Vis som" choices stand on one line.
  *                 A list filtered from its search row shows its count after the search button and keeps its zebra and its hover.
+ *                 On the phone the Løn list has no empty band over its first card when all slips fit on one page.
+ *                 While a list is filtered, "Slet sortering" has no loose divider in front of it.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -315,6 +317,9 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st #paging_container.st-filtering .paging_content > li.st-alt{background:var(--st-zebra) !important}
 .st #paging_container.st-filtering .paging_content > li:hover{background:var(--st-hover) !important}
 .st #paging_container.st-filtering .page_navigation,.st #paging_container.st-filtering .info_text{display:none !important}
+/* the count before the list tools is hidden while filtering, so their divider goes too (as on a list without a count) */
+.st #paging_container.st-filtering .st-listtools{padding-left:10px}
+.st #paging_container.st-filtering .st-listtools::before{display:none}
 .st .st-filtercount{margin-left:14px;font-size:12.5px;color:var(--st-ink-3);white-space:nowrap;font-variant-numeric:tabular-nums}
 .st .st-filtercount:empty{display:none}
 body.st-ac-hide .ac_results{display:none !important}
@@ -565,6 +570,8 @@ body.st-ac-hide .ac_results{display:none !important}
 	.st-m .st-listtools::before{display:none}
 	.st-m #paging_container .info_text{float:none;line-height:20px;padding:12px 14px 0}
 	.st-m #paging_container .page_navigation{float:none;flex-wrap:wrap;padding:6px 10px}
+	/* all slips fit on one page (abort_small_list): the pager is empty, so it leaves no band between "Slet sortering" and the first card */
+	.st-m #paging_container .page_navigation.abort_small_list{display:none}
 	.st-m #things > li[data-loen]{padding:12px 14px 12px 26px}
 	.st-m #things > li[data-loen]::before{left:11px;top:19px;margin-top:0}
 	.st-m #things > li[data-loen] > a{display:grid !important;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 10px;min-height:0}
