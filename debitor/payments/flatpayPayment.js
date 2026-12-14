@@ -9,6 +9,7 @@
 //                 It keeps reading until the terminal answers or the time runs out, and reads the status once more after the timeout cancel.
 //                 An outcome the terminal never confirmed is UNKNOWN, not a cancellation.
 //                 Every call has a time limit, so a request that hangs in the browser cannot hold the payment past its deadline.
+//                 A start without a clear answer is followed to the deadline, since the terminal may still start it, and then ends as UNKNOWN.
 (function (root) {
 	'use strict';
 
@@ -20,9 +21,6 @@
 
 	/** Status reads in a row that may fail before the page says it is still waiting for an answer. */
 	var QUIET_FAILURES = 3;
-
-	/** "Not found" reads in a row after an unclear start before the start counts as failed. */
-	var NOT_STARTED_READS = 5;
 
 	/**
 	 * Read one answer from the proxy without throwing.
@@ -84,7 +82,7 @@
 	 * @param {number} [options.pollMs=1000]
 	 * @param {number} [options.requestMs=15000] Time limit for the start, cancel and final status calls.
 	 * @return {Promise<{result: string, transaction: ?Object, message: string}>}
-	 *         result COMPLETED | FAILED (terminal ended it) | BUSY (terminal has another payment) | START_FAILED
+	 *         result COMPLETED | FAILED (terminal ended it) | BUSY (terminal has another payment) | START_FAILED (refused)
 	 *         | TIMEOUT (cancel confirmed by the terminal) | UNKNOWN (no confirmed outcome: check the terminal).
 	 */
 	async function runFlatpayPayment(deps, options) {
@@ -112,16 +110,14 @@
 		if (!start.ok && START_REFUSED.indexOf(start.status) !== -1) {
 			return { result: 'START_FAILED', transaction: null, message: describe(start) };
 		}
-		// No answer or a server error: the terminal may have started anyway, so read the status before giving up
-		var startUnclear = !start.ok;
+		// No answer or a server error: the terminal may start the payment later (the proxy waits up to 30 s on Flatpay),
+		// so "not found" reads are not a refusal; the status is followed to the deadline like any other payment.
 
 		var failures = 0;
-		var notFound = 0;
 		while (deps.now() < deadline) {
 			var answer = await call('response', {}, Math.max(1, Math.min(requestMs, deadline - deps.now())));
 			var transaction = transactionOf(answer);
 			if (transaction) {
-				startUnclear = false;
 				if (failures >= QUIET_FAILURES) {
 					onWaiting(null);
 				}
@@ -133,12 +129,6 @@
 					return { result: 'FAILED', transaction: transaction, message: '' };
 				}
 			} else {
-				if (startUnclear) {
-					notFound = answer.status === 404 ? notFound + 1 : 0;
-					if (notFound >= NOT_STARTED_READS) {
-						return { result: 'START_FAILED', transaction: null, message: describe(start) };
-					}
-				}
 				failures++;
 				if (failures >= QUIET_FAILURES) {
 					onWaiting('Venter stadig p\u00e5 svar fra terminalen (' + describe(answer) + ')');

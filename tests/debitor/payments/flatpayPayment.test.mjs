@@ -107,11 +107,18 @@ test('an unclear start (502) that the terminal did start goes on to the receipt'
 	assert.equal(outcome.result, 'COMPLETED');
 });
 
-test('an unclear start that Flatpay never knew fails after five "not found" reads, not after two minutes', async () => {
-	const { outcome, seconds } = await run({ start: ['throw'], response: [answer(404, { message: 'not found' })] });
-	assert.equal(outcome.result, 'START_FAILED');
-	assert.match(outcome.message, /ingen forbindelse/);
-	assert.ok(seconds < 10, `gave up after ${seconds} s`);
+test('an unclear start that Flatpay never knew is followed to the deadline and ends UNKNOWN, never as a refusal', async () => {
+	const notFound = answer(404, { message: 'not found' });
+	const { outcome, calls, seconds } = await run({ start: ['throw'], response: [notFound], cancel: [notFound] });
+	assert.equal(outcome.result, 'UNKNOWN');
+	assert.equal(seconds, 120);
+	assert.equal(calls.filter((c) => c === 'cancel').length, 1);
+});
+
+test('an unclear start followed by "not found" reads still ends COMPLETED when the terminal starts it late', async () => {
+	const notFound = answer(404, { message: 'not found' });
+	const { outcome } = await run({ start: [answer(502, '')], response: [...Array(19).fill(notFound), pending, completed] });
+	assert.equal(outcome.result, 'COMPLETED');
 });
 
 test('the terminal declines: FAILED with the transaction, so the page saves and prints it', async () => {
