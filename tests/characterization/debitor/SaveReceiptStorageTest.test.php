@@ -7,13 +7,15 @@
 // to print a file that did not exist. Now a write it cannot make is answered with HTTP 500.
 //
 // Driven through the real endpoint (support/run_save_receipt.php) with a completed card answer:
-// once with working storage, once with temp/<db> taken by a plain file, and once with the till's
-// print file taken by a folder.
+// once with working storage, once with temp/<db> taken by a plain file, once with the till's
+// print file taken by a folder, and once with a company name the printer's code page (CP865) lacks
+// characters for, which made iconv() fail and the print file empty while the answer was 200.
 //
 // Requires the docker-compose stack - skips cleanly otherwise.
 //
 // History:
 // 20261214 CL/MMR SST-1142 Created.
+//                 A company name outside CP865 must still give a printable file (Codex round 5).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -88,6 +90,29 @@ final class SaveReceiptStorageTest extends CharacterizationTestCase
         $this->assertSame(500, $res['status'], 'body: ' . $res['body']);
         $this->assertSame('Receipt could not be saved', trim($res['body']));
         $this->assertTrue(is_file(self::$temp), 'nothing was written in its place');
+    }
+
+    public function test_a_company_name_outside_the_printer_code_page_still_gives_a_printable_file(): void
+    {
+        $company = self::one("SELECT id, firmanavn FROM adresser WHERE art = 'S' ORDER BY id LIMIT 1");
+        if ($company === null) {
+            self::rows("INSERT INTO adresser (art, firmanavn) VALUES ('S', $1)", ["Kaffe \u{2615} \u{20AC} ApS"]);
+        } else {
+            self::rows('UPDATE adresser SET firmanavn = $1 WHERE id = $2', ["Kaffe \u{2615} \u{20AC} ApS", $company['id']]);
+        }
+        try {
+            $res = $this->post();
+            $this->assertSame(200, $res['status'], 'body: ' . $res['body']);
+            $printFile = self::$temp . '/receipt_1.txt';
+            $this->assertFileExists($printFile);
+            $this->assertStringContainsString('Kaffe ? EUR ApS', (string) file_get_contents($printFile), 'transliterated, not empty');
+        } finally {
+            if ($company === null) {
+                self::rows("DELETE FROM adresser WHERE art = 'S' AND firmanavn = $1", ["Kaffe \u{2615} \u{20AC} ApS"]);
+            } else {
+                self::rows('UPDATE adresser SET firmanavn = $1 WHERE id = $2', [$company['firmanavn'], $company['id']]);
+            }
+        }
     }
 
     public function test_a_print_file_that_cannot_be_written_answers_500(): void

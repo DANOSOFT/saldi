@@ -12,8 +12,9 @@
 //       2 = the JSON request body, read by the script from php://input
 //
 // Prints one JSON line on stdout:
-//   status - the HTTP status the script set
+//   status - the HTTP status the script set; 200 when it set none, as a web server answers
 //   body   - what it printed
+// PHP warnings and notices go to stderr as "path:line: message", so a test can show them.
 //
 // History:
 // 20261214 CL/MMR SST-1142 Created for SaveReceiptStorageTest.
@@ -28,8 +29,13 @@ $chartestBody = $argv[2];
 require_once __DIR__ . '/ChartestRequestBody.php';
 
 error_reporting(E_ALL);
-set_error_handler(static function (): bool {
-    return true; // keep the legacy includes' warnings off stdout
+$chartestRoot = dirname(__DIR__, 3) . '/';
+set_error_handler(static function (int $errno, string $errstr, string $errfile, int $errline) use ($chartestRoot): bool {
+    if (error_reporting() & $errno) {
+        $file = str_starts_with($errfile, $chartestRoot) ? substr($errfile, strlen($chartestRoot)) : $errfile;
+        fwrite(STDERR, "$file:$errline: $errstr\n"); // off stdout, where the JSON line goes
+    }
+    return true;
 });
 
 $_SERVER['REQUEST_METHOD'] = 'POST';
@@ -63,7 +69,8 @@ $chartestReport = static function () use ($chartestLevel): void {
     if (getenv('SALDI_CHAR_DEBUG')) {
         fwrite(STDERR, $body . "\n");
     }
-    fwrite(STDOUT, "\n" . json_encode(['status' => http_response_code(), 'body' => $body], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+    $status = http_response_code();
+    fwrite(STDOUT, "\n" . json_encode(['status' => $status === false ? 200 : $status, 'body' => $body], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
 };
 // Registered from a shutdown function, so it runs after the ones the script registers (includes/errorReport.php).
 register_shutdown_function(static function () use ($chartestReport): void {

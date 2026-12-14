@@ -30,6 +30,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261214 CL/MMR SST-1142 A receipt that cannot be written (folder or file) is answered with HTTP 500 instead of 200.
 //                 The terminal pages then know the card receipt is missing, and the receipt data is printed back only after a saved receipt.
+//                 A write counts only when the whole file is written, and only this endpoint's output buffers are dropped on a failure.
 @session_start();
 $s_id = session_id();
 
@@ -60,8 +61,9 @@ $directory = "../../temp/$db";
  */
 function save_receipt_failed($why) {
 	error_log('save_receipt.php: ' . $why);
-	// A warning printed by the failed write must not send the 200 headers first
-	while (ob_get_level() > 0) {
+	global $save_receipt_ob_level;
+	// A warning printed by the failed write must not send the 200 headers first; only this endpoint's buffers are dropped
+	while (ob_get_level() >= $save_receipt_ob_level && ob_get_level() > 0) {
 		ob_end_clean();
 	}
 	http_response_code(500);
@@ -70,6 +72,7 @@ function save_receipt_failed($why) {
 }
 
 ob_start(); // until the receipt is saved, see save_receipt_failed()
+$save_receipt_ob_level = ob_get_level();
 
 // temp/$db is cleared daily, so recreate it if it is missing before writing
 if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
@@ -87,7 +90,11 @@ while (file_exists($filename)) {
     $counter++;
 }
 
-if (file_put_contents($filename, json_encode($data)) === false) {
+$receipt_json = json_encode($data);
+if ($receipt_json === false) {
+	save_receipt_failed('could not encode the terminal answer as JSON');
+}
+if (file_put_contents($filename, $receipt_json) !== strlen($receipt_json)) {
 	save_receipt_failed("could not write $filename");
 }
 
@@ -103,7 +110,7 @@ if (($type == 'flatpay' || $type == 'move3500') && $terminal_id) {
         $terminal_counter++;
     }
     
-    if (file_put_contents($terminal_filename, json_encode($data)) === false) {
+    if (file_put_contents($terminal_filename, $receipt_json) !== strlen($receipt_json)) {
         save_receipt_failed("could not write $terminal_filename");
     }
 }
