@@ -207,11 +207,21 @@ test('a status read that hangs, then the final read after the cancel finds COMPL
 	assert.match(result.redirect, /godkendt=OK/);
 });
 
-test('a start that hangs is aborted and the payment ends as not started instead of freezing', async () => {
+test('a start that hangs is aborted and followed to the deadline: «Intet svar fra terminalen», never a refusal', async () => {
 	const hang = { hangMs: 300000, late: answer(200, '{}') };
-	const result = await runPage({ start: [hang], response: [answer(404, { message: 'not found' })] });
+	const result = await runPage({ start: [hang], response: [answer(404, { message: 'not found' })], cancel: [answer(404, { message: 'not found' })] });
 	assert.equal(result.redirect, null);
-	assert.match(result.status, /Transaction start failed/);
+	assert.match(result.status, /Intet svar fra terminalen/);
+	assert.doesNotMatch(result.status, /start failed/);
+	assert.equal(result.calls.filter((c) => c === 'cancel').length, 1);
 	assert.ok(result.backEnabled);
-	assert.ok(result.seconds < 60, `settled after ${result.seconds} s`);
+	assert.ok(result.seconds <= 150, `settled after ${result.seconds} s`);
+});
+
+test('a start that answers 200 after 19.5 s, with "not found" reads before it, goes on to one receipt and the paid order', async () => {
+	const slow = { hangMs: 19500, late: answer(200, '{}') };
+	const result = await runPage({ start: [slow], response: [...Array(19).fill(answer(404, { message: 'not found' })), pending, completed], receipt: [answer(200)] });
+	assert.equal(result.calls.filter((c) => c === 'receipt').length, 1);
+	assert.equal(result.calls.filter((c) => c === 'cancel').length, 0);
+	assert.match(result.redirect, /godkendt=OK/);
 });
