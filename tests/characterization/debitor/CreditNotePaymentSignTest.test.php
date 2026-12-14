@@ -14,6 +14,7 @@
 //                 The Kred check needs both fields turned, and the account-card fallback is checked to turn its copied fields too (CodeRabbit).
 // 20261203 CL/MMR SST-1018 The account-card fallback is checked to leave a credit note's turned payments alone (Saul).
 //                 Its copy of Ekstrafelt 2 and 4 is lifted from debitor/ordre.php and run for a credit note and another order, with equal and different labels.
+// 20261203 LOE SST-967 The snippet is lifted up to the guard's own closing brace, so the branch's one-level-out structure reads; no fixed three-tab indent.
 
 declare(strict_types=1);
 
@@ -141,7 +142,10 @@ final class CreditNotePaymentSignTest extends TestCase
     {
         $src = (string)file_get_contents(self::ORDRE);
         $start = self::pos($src, self::FALLBACK_GUARD);
-        $block = substr($src, $start, (int)strpos($src, "\n\t\t\t}\n", $start) + 5 - $start);
+        # SST-967: the block is lifted up to its own closing brace, not a fixed three-tab indent; the
+        # branch moved the account-card fallback one level out of master's nesting.
+        self::assertSame(1, preg_match('/\n[ \t]*\}\n/', $src, $close, PREG_OFFSET_CAPTURE, $start));
+        $block = substr($src, $start, $close[0][1] + strlen($close[0][0]) - $start);
         self::assertStringContainsString("\$felt_2 = db_escape_string(\$row['felt_2'])", $block);
         self::assertStringContainsString("\$felt_4 = db_escape_string(\$row['felt_4'])", $block);
 

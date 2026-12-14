@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-11-12 ---
+// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,7 @@
 // 20261112 CL/MMR SST-1015 Removed the sender-check debug logging (temp/<db>/pbs_email_debug.log and DEBUG lines in error_log); the send block is left to PR #804.
 // 20261111 CL/LH An order mail attaches every document on the order (documents table, or the old bilag_<id> files), not only the first.
 //                Ported from PHR's change on the Stillads install (5 Aug 2026).
+// 20261130 CL/MMR SST-1052 The old FTP fallback fetches the attachment with ncftpRun() (no shell) and renames it in PHP.
 
 function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr) {
 print "<!--function send_mails start-->";
@@ -226,10 +227,11 @@ print "<!--function send_mails start-->";
 				$r2 = db_fetch_array(db_select("select * from grupper where art='FTP'", __FILE__ . " linje " . __LINE__));
 				$box1 = $r2['box1']; $box2 = $r2['box2']; $box3 = $r2['box3']; $mappe = $r2['box4'];
 				$ftpfilnavn = "bilag_" . $ordre_id;
-				$fp = fopen("../temp/$db/ftpscript.$bruger_id", "w");
-				if ($fp) { fwrite($fp, "cd $mappe\ncd ordrer\nget $ftpfilnavn\nbye\n"); fclose($fp); }
-				$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://$box2:$box3@$box1 < ftpscript.$bruger_id > ftplog\nmv \"$ftpfilnavn\" \"$mailbilag\"\n";
-				system($kommando);
+				require_once(__DIR__ . '/../ncftpFunc.php');
+				ncftpRun($box1, $box2, $box3, array("cd $mappe", "cd ordrer", "get $ftpfilnavn", "bye"), "../temp/$db", "ftplog");
+				if ($mailbilag && file_exists("../temp/$db/$ftpfilnavn")) {
+					rename("../temp/$db/$ftpfilnavn", "../temp/$db/$mailbilag");
+				}
 			}
 		}
 		if ($documentAttachments) $mailbilag = NULL;

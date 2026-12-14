@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/std_func.php --- ver 5.1.1 --- 2026-11-23 ---
+// --- includes/std_func.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -126,9 +126,22 @@
 // 20261029 CDX/MJ SST-876 Include deferred item labels in the documented report state.
 // 20261030 CL/MJ SST-876 The webshop warnings are load listeners (shopSyncOnLoad()) instead of <BODY onLoad>.
 //                A browser keeps only the first onload, so the warning was lost after levering()'s cost-price alert.
+// 20261031 CL/ASR update_settings_value(): the text arguments are escaped by the caller again, as on master; master's callers pass db_escape_string()ed values, which the redesign's own escaping escaped a second time.
 // 20261103 LOE SST-936 Include dimensionSqlFragment() for the three Finans reports.
 //              It now owns the department, employee and project filters those reports share.
 // 20261104 LOE SST-940 Include datotidTilTekst() for the datotid columns the Dagbog and the check sheets format.
+// 20261105 CL/LH sync_shop_price() and sync_shop_vare() open rest_api.log from this file's directory instead of the caller's.
+//                From the REST API's endpoint directories the relative path missed, and fwrite() on the failed open threw.
+//                lagerreguler() reads the API row with ?? so a tenant without one gives no warning.
+//                lagerreguler() takes a partly used batch's share off batch_kob.rest; it added it, so rest exceeded the stock left.
+//                It locks the item row until the caller's transaction ends, so two stock changes of one item do not interleave.
+//                variant_beholdning becomes the variant's stock in all warehouses instead of the one warehouse just set.
+//                lagerreguler() rounds the new stock to three decimals before taking the difference, as the row stores it.
+//                Added stock_rows_condition(), which lagerreguler() takes stock out by and the REST API counts stock by.
+//                A batch without a warehouse or variant is now taken out too, instead of a sale of no batch being booked.
+// 20261105 CL/LH stock_rows_condition() compares the variant with a number instead of a quoted one, as Postgres and MySQL already read it.
+//                sqlite, which the stock count tests post on, never finds coalesce()'s integer equal to a quoted number.
+//                lager/optalling.php puts a counted stock on the oldest of these rows.
 // 20261105 CL/MMR SD-807 tekstboks(), bokshjoerne() and infoboks() show the close button and tooltips in the user's language.
 //                 The texts are escaped in the page charset (findtekst() + $charset), so æøå also show correctly on a non-UTF8 database.
 // 20261109 CL/SZ SST-966 Added boks_charset() for tekstboks(), bokshjoerne() and infoboks().
@@ -137,10 +150,16 @@
 //                The sku call skips slot 6. shopSyncApiConfigured() counts any of box4-box6, so an empty box4 no longer stops the queue.
 // 20261110 CL/SZ SD-817 shopSyncApiConfigured() counts only a slot with a URL that is open for outbound in the shopify_legacy settings.
 //                A tenant that has cut over no longer writes shopsync markers that are never sent.
+// 20261113 CL/ASR cvrnr_omr(): Bulgaria (bg) and Croatia (hr) are EU countries, so their customers and suppliers are on the EU sales list and book to the item group's EU accounts, not as export.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261114 CL/ASR send_email() sends the mail once (it went out twice) and prints nothing: its one caller, the two-factor step, shows its own message.
 // 20261123 CL/SZ SD-819 shopSyncApiConfigured() asks shopify_legacy_open_slots(), the rule shopify_legacy_endpoints() uses.
-
-
+// 20261130 CL/MMR SST-1052 ftptest() runs ncftp through ncftpRun() (no shell).
+// 20261207 CL/LH send_sms() no longer includes connect.php and online.php: it reads the master SMS key and counter through the master connection.
+//                With permission enforcement on 'deny', online.php's page gate refused the login's SMS step, which declares no permission.
+// 20261207 CL/LH lagerreguler() books the lagerstatus rows stock_rows_condition() finds, as its batches and the readers do (review #1199, Loe4g).
+//                An item whose only row had warehouse 0 or NULL or variant NULL got a second row, and the readers counted both.
+//                As set_warehouse_stock() in lager/optalling.php, the stock is what those rows hold together, the first gets the new stock and the warehouse and variant set, and the others 0.
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
@@ -1018,6 +1037,9 @@ if (!function_exists('cvrnr_omr')) {
 				case "be":
 					$retur = "EU";
 					break 1;
+				case "bg": // EU since 2007
+					$retur = "EU";
+					break 1;
 				case "cy":
 					$retur = "EU";
 					break 1;
@@ -1043,6 +1065,9 @@ if (!function_exists('cvrnr_omr')) {
 					$retur = "EU";
 					break 1;
 				#case "gb": $retur = "EU"; break 1;
+				case "hr": // EU since 2013
+					$retur = "EU";
+					break 1;
 				case "hu":
 					$retur = "EU";
 					break 1;
@@ -1643,7 +1668,7 @@ if (!function_exists('ftptest')) {
 		 *
 		 * This function performs a basic test of an FTP connection by:
 		 * 1. Creating a temporary test file on the server.
-		 * 2. Uploading the test file to the FTP server using the `ncftp` command-line tool.
+		 * 2. Uploading the test file to the FTP server with ncftp (ncftpRun(), no shell).
 		 * 3. Attempting to download the test file back from the FTP server.
 		 * If the file is successfully downloaded, it confirms that the FTP connection works.
 		 * If there is an issue with the connection, it will alert with an error message.
@@ -1656,26 +1681,18 @@ if (!function_exists('ftptest')) {
 		 */
 
 		global $db;
-		global $exec_path;
+		require_once(__DIR__ . '/ncftpFunc.php');
 		$fp = fopen("../temp/$db/test.txt", "w");
 		fwrite($fp, "Hej der\n");
 		fclose($fp);
-		$fp = fopen("../temp/$db/ftpscript1", "w");
-		fwrite($fp, "set confirm-close no\nput test.txt\nbye\n");
-		fclose($fp);
-		$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://" . $bruger . ":" . $kode . "@" . $server . " < ftpscript1 > ftp1.log ";
-		system($kommando);
+		ncftpRun($server, $bruger, $kode, array('set confirm-close no', 'put test.txt', 'bye'), "../temp/$db", 'ftp1.log');
 		unlink("../temp/$db/test.txt");
-		$fp = fopen("../temp/$db/ftpscript2", "w");
-		fwrite($fp, "set confirm-close no\nget test.txt\nbye\n");
-		fclose($fp);
-		$kommando = "cd ../temp/$db\n$exec_path/ncftp ftp://" . $bruger . ":" . $kode . "@" . $server . " < ftpscript2 > ftp2.log ";
-		system($kommando);
+		ncftpRun($server, $bruger, $kode, array('set confirm-close no', 'get test.txt', 'bye'), "../temp/$db", 'ftp2.log');
 		(file_exists("../temp/$db/test.txt")) ? $txt = "FTP tjek OK" : $txt = "Fejl i FTP oplysninger";
 		print "<BODY onLoad=\"JavaScript:alert('$txt')\">";
-		unlink("../temp/$db/test.txt");
-		unlink("../temp/$db/ftpscript1");
-		unlink("../temp/$db/ftpscript2");
+		if (file_exists("../temp/$db/test.txt")) {
+			unlink("../temp/$db/test.txt");
+		}
 	}
 }
 if (!function_exists('valutaopslag')) {
@@ -1745,6 +1762,29 @@ if (!function_exists('regnstartslut')) {
 	}
 }
 
+if (!function_exists('stock_rows_condition')) {
+	/**
+	 * The SQL condition for one item's rows in one warehouse and variant, in lagerstatus, batch_kob or batch_salg.
+	 *
+	 * Warehouse 1 also takes rows saved without a warehouse (lager 0 or NULL), which the item card and Lagerstatus
+	 * move there. Variant 0 also takes rows saved without a variant (variant_id NULL), as kreditor/modtag.php and
+	 * lager/lagerregulering.php write batches. lagerreguler() takes stock out of the batches this picks, and the
+	 * REST API's LagerStatusModel counts them, so the stock it counts is the stock lagerreguler() can take out.
+	 *
+	 * @param int $vare_id Item id
+	 * @param int $lager Warehouse number; below 1 counts as 1
+	 * @param int $variant_id Variant id, 0 for the item without a variant
+	 * @return string The condition, without a leading "and"
+	 */
+	function stock_rows_condition($vare_id, $lager, $variant_id) {
+		$vare_id = (int) $vare_id;
+		$lager = (int) $lager;
+		$variant_id = (int) $variant_id;
+		$warehouse = ($lager <= 1) ? "(lager is null or lager<=1)" : "lager='$lager'";
+		return "vare_id='$vare_id' and coalesce(variant_id,0)=$variant_id and $warehouse";
+	}
+}
+
 if (!function_exists('lagerreguler')) {
 	function lagerreguler($vare_id, $ny_beholdning, $kostpris, $lager, $transdate, $variant_id) {
 		/**
@@ -1770,14 +1810,24 @@ if (!function_exists('lagerreguler')) {
 
 		$qtxt = "select box4 from grupper where art='API'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		$api_fil = trim($r['box4']);
+		$api_fil = trim($r['box4'] ?? '');
 
-		if ($lager < 1)
+		$lager = (int) $lager;
+		if ($lager < 1) {
 			$lager = 1;
+		}
 
-		$ny_beholdning = (float) $ny_beholdning;
+		# Rounded to the three decimals lagerstatus.beholdning and the batches keep, before the difference is taken,
+		# so the row and the batches booked from the difference end at the same stock.
+		$ny_beholdning = round((float) $ny_beholdning, 3);
 		$vare_id = (int) $vare_id;
 		$variant_id = (int) $variant_id;
+		$kostpris = (float) $kostpris;
+		$transdate = db_escape_string($transdate);
+
+		# The item row stays locked until the caller's transaction ends (the REST API's LagerStatusModel::save(), the
+		# item card), so another stock change of this item cannot read the stock between this one's read and its writes.
+		db_select("select id from varer where id='$vare_id' for update", __FILE__ . " linje " . __LINE__);
 
 		$x = 0;
 		$qtxt = "update lagerstatus set variant_id='0' where vare_id='$vare_id' and variant_id is NULL";
@@ -1785,25 +1835,42 @@ if (!function_exists('lagerreguler')) {
 		$qtxt = "update lagerstatus set lager='1' where  vare_id='$vare_id' and lager = '0' or lager is NULL";
 		#	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		# If the item already exsits in lagerstatus, update it, else change it
-		$qtxt = "select id,beholdning from lagerstatus where vare_id='$vare_id' and lager='$lager' and variant_id='$variant_id' order by id limit 1";
-		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r['id']) {
-			# $qtxt = "delete from lagerstatus where vare_id='$vare_id' and lager='$lager' and variant_id='$variant_id' and id !='$r[id]'";
-			#		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			$existingStock = $r['beholdning'];
-			$diff = $ny_beholdning - $existingStock;
-			if ($diff) {
-#				echo "Updating";
-#						echo $ny_beholdning;
-				$qtxt = "update lagerstatus set beholdning='$ny_beholdning' where id='$r[id]'";
+		# The row of the warehouse and variant as stock_rows_condition() finds it, as the batches below and the readers
+		# (lager/optalling.php, the REST API) do: warehouse 1 also takes a row saved with 0 or NULL, variant 0 one with NULL.
+		# The readers count every such row, so the stock is what they hold together; the first (as set_warehouse_stock() in
+		# lager/optalling.php) gets the new stock and the warehouse and variant set here, the others 0.
+		# The row already on this warehouse and variant first, so the rows that read it exactly (includes/ordrefunc.php) keep it.
+		$qtxt = "select id,beholdning,lager,variant_id from lagerstatus where " . stock_rows_condition($vare_id, $lager, $variant_id)
+			. " order by case when lager='$lager' and variant_id='$variant_id' then 0 else 1 end, id";
+		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+		$r = db_fetch_array($q);
+		if ($r && $r['id']) {
+			$existingStock = (float) $r['beholdning'];
+			$others = array();
+			while ($o = db_fetch_array($q)) {
+				$existingStock += (float) $o['beholdning'];
+				if ((float) $o['beholdning']) $others[] = (int) $o['id'];
+			}
+			$diff = round($ny_beholdning - $existingStock, 3);
+			if (round((float) $r['beholdning'], 3) != $ny_beholdning || $r['variant_id'] === null || (int) $r['lager'] != $lager) {
+				$qtxt = "update lagerstatus set beholdning='$ny_beholdning', lager='$lager', variant_id='$variant_id' where id='$r[id]'";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-				$qtxt = "update variant_varer set variant_beholdning='$ny_beholdning' where id='$variant_id'";
-				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			}
+			if ($others) {
+				db_modify("update lagerstatus set beholdning='0' where id in (" . implode(',', $others) . ")", __FILE__ . " linje " . __LINE__);
 			}
 		} else {
 			$qtxt = "insert into lagerstatus(vare_id,variant_id,beholdning,lager) values ('$vare_id','$variant_id','$ny_beholdning','$lager')";
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 			$diff = "$ny_beholdning";
+		}
+		# A variant's stock is its stock in every warehouse, as lager/optalling.php counts it, not the one set here.
+		if ($variant_id) {
+			$qtxt = "select sum(beholdning) as beholdning from lagerstatus where vare_id='$vare_id' and variant_id='$variant_id'";
+			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+			$variantStock = (float) ($r['beholdning'] ?? 0);
+			$qtxt = "update variant_varer set variant_beholdning='$variantStock' where id='$variant_id'";
+			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		}
 		# Når en lager ændring laves, der ikke har en lerveringsorder bhgskal den indsættes før lagerstyringen giver mening
 		if ($diff > 0) {
@@ -1813,7 +1880,9 @@ if (!function_exists('lagerreguler')) {
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		} else {
 			$diff *= -1;
-			$qtxt = "select id,rest,pris from batch_kob where vare_id='$vare_id' and lager='$lager' and variant_id='$variant_id' and rest>'0' order by " . fefo_order_clause();
+			# Also the batches saved without a warehouse or variant. Left out, the stock taken out was written as a sale
+			# of no batch, and they kept a rest the item no longer had, which later sales could take again.
+			$qtxt = "select id,rest,pris from batch_kob where " . stock_rows_condition($vare_id, $lager, $variant_id) . " and rest>'0' order by " . fefo_order_clause();
 			$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 			while ($diff && $r = db_fetch_array($q)) {
 				$pris = (float)$r['pris'];
@@ -1824,10 +1893,11 @@ if (!function_exists('lagerreguler')) {
 					$qtxt .= "values";
 					$qtxt .= "('$r[id]','$vare_id','$variant_id','0','$transdate','$transdate','0','$r[rest]','$pris','1','$lager')";
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-					$diff -= $r['rest'];
+					$diff = round($diff - $r['rest'], 3);
 				} else {
 					if (!$diff) $diff = 0;
-					$qtxt = "update batch_kob set rest=rest+$diff where id='$r[id]'";
+					# The batch keeps what is left of it after the $diff taken out here
+					$qtxt = "update batch_kob set rest=rest-$diff where id='$r[id]'";
 					db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 					$qtxt = "insert into batch_salg(batch_kob_id,vare_id,variant_id,linje_id,salgsdate,fakturadate,ordre_id,antal,pris,lev_nr,lager)";
 					$qtxt .= "values";
@@ -2048,7 +2118,8 @@ if(!function_exists("sync_shop_price")){
 	  $costPrice = 0;
 	  $shop_id = $rand = ''; # never assigned in this function, kept empty as in the original url
 	  $failed = 0;
-	  $log = fopen("../temp/$db/rest_api.log", "a");
+	  $api_fil =$api_fil2=$api_fil3= NULL;
+	  $log = fopen(__DIR__ . "/../temp/$db/rest_api.log", "a");
 	  $qtxt = "select box4, box5, box6 from grupper where art='API'";
 	  fwrite($log, __FILE__ . " " . __LINE__ . " $qtxt\n");
 	  # Every slot open for outbound (SD-750); an empty box4 no longer hides box5/box6.
@@ -2126,7 +2197,8 @@ if (!function_exists('sync_shop_vare')) {
 		}
 		$costPrice = 0;
 		$failed = 0;
-		$log = fopen("../temp/$db/rest_api.log", "a");
+		$api_fil =$api_fil2=$api_fil3= NULL;
+		$log = fopen(__DIR__ . "/../temp/$db/rest_api.log", "a");
 		$qtxt = "select box4, box5, box6 from grupper where art='API'";
 		fwrite($log, __FILE__ . " " . __LINE__ . " $qtxt\n");
 		# Every slot open for outbound (SD-750); an empty box4 no longer hides box5/box6.
@@ -3737,10 +3809,10 @@ if (!function_exists('send_sms')) {
 			throw new InvalidArgumentException("Invalid 'from' parameter. Must be numeric (max 15 chars) or alphanumeric (max 11 chars).");
 		}
 
-		# Access global db
-		include (get_relative().'includes/connect.php');
+		// The key is a master setting and the counter is in the master table regnskab: both are read through the master
+		// connection (the $global flag), so the ledger's connection stays as it is. includes/online.php is not included
+		// here: in this function it has none of the page's permission declarations, and the login page calls this.
 		$apikey = get_settings_value("apikey", "cpsms", NULL, NULL, NULL, true);
-		include (get_relative().'includes/online.php');
 
 		# Alert the user if it is unable to send if misconfigured
 		if ($apikey == NULL) {
@@ -3774,10 +3846,9 @@ if (!function_exists('send_sms')) {
 			// Extract the cost
 			if (isset($responseData['success'][0]['cost'])) {
 				$cost = $responseData['success'][0]['cost'];
-				$regnskab = $db;
+				$regnskab = db_escape_string((string) $GLOBALS['db']);
 
 				# Update the value for the client of how manu sms they send
-				include (get_relative().'includes/connect.php');
 				$r=db_fetch_array(db_select("select coalesce(sms, 0) as sms from regnskab where db='$regnskab'",__FILE__ . " linje " . __LINE__, true));
 				if ($r["sms"] == 0) {
 					echo "<script>alert('Dette er den første SMS der afsendes fra Saldi i dit regnskab. Bemærk venligst at såfremt du overstiger en grænse på 10 afstente sms'ser, vil du modregnes 0,89 kr. pr. sms på din næste faktura.');</script>";
@@ -3785,7 +3856,6 @@ if (!function_exists('send_sms')) {
 				$sms = $r["sms"] + $cost;
 
 				db_modify("update regnskab set sms = $sms where db='$regnskab'",__FILE__ . " linje " . __LINE__, true);
-				include (get_relative().'includes/online.php');
 				return true;
 			} else {
 				return false;
@@ -3828,15 +3898,12 @@ if (!function_exists('send_email')) {
 
 		$headers = "From: Saldi <info@saldi.dk>\r\n";
 		$headers .= "Reply-To: info@saldi.dk\r\n";
+		$headers .= "MIME-Version: 1.0\r\n";
 		$headers .= "Content-Type: text/html; charset=UTF-8\r\n";
 
-		mail($to, $subject, $message, $headers);
-		if (mail($to, $subject, $message, $headers)) {
-			return true;
-		} else {
-			echo "<script>alert('Der opstod en fejl ved afsendelse af email. Prøv igen senere.');</script>";
-			return false;
-		}
+		// Sent once (it went out twice), and a failure is the caller's to show: the only caller, the two-factor
+		// step of index/login.php, has its own message on its own page.
+		return mail($to, mb_encode_mimeheader((string) $subject, 'UTF-8', 'B', "\r\n"), $message, $headers) === true;
 	}
 }
 

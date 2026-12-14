@@ -7,6 +7,7 @@
 //
 // History:
 // 20261102 CL/SS SD-789: created.
+// 20261210 CL/SS Sync master into hml/shopify: no mysale/api.php case, as that page now uses the shared opret_ordrelinje() (the ordrefunc.php case).
 
 trait OrderLineSteps
 {
@@ -27,7 +28,7 @@ trait OrderLineSteps
     /** @return array<string, array{string}> */
     public static function copies(): array
     {
-        return ['ordrefunc.php' => ['ordrefunc'], 'mysale/api.php' => ['mysale'], 'rental/rental.php' => ['rental']];
+        return ['ordrefunc.php' => ['ordrefunc'], 'rental/rental.php' => ['rental']];
     }
 
     /** An open order without lines. */

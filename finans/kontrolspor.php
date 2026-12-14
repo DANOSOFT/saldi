@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----------finans/kontrolspor.php------ patch 4.0.7 --- 2023.03.04 ---
+// ----------finans/kontrolspor.php------ ver 5.1.1 --- 2026.12.04 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. 
 // See GNU General Public License for more details.
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
-// Copyright (c) 2003-2023 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20160226 PHR Diverse oprydning...
 // 20170424 PHR Medtager nu transaktioner selvom konto mangler i kontoplan.
@@ -34,6 +34,21 @@
 // 20210709 LOE - Bug fixed findtekst function wasn't working here
 // 20210721 LOE - Did translations on title tags
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
+// 20261203 CL/MMR SST-1073 udskriv() declares $db global, so the CSV export and its link use the company's own temp folder.
+//                 Without it the path was ../temp//kontrolspor.csv, one file shared by every company on the install.
+// 20261204 CL/MMR SST-1073 The CSV line takes Bilag, Faktura and Projekt from its own posting ($z).
+//                 Bilag was the next posting's ($x), and Faktura and Projekt read $row, the last chart of accounts row, so they were empty.
+//                 The Projekt column on screen shows the posting's project, and its edit link carries the posting's id.
+//                 Every CSV field is written by $csvField, which doubles a double quote inside the value, so a quote no longer breaks the line.
+//                 The search cookie stores and restores $projektnumre (it said $projeknumre), so a Projekt search also limits the CSV export.
+//                 A Projekt value of 0 (the old empty placeholder) is shown as an empty search field.
+//                 A Projekt search alone still shows the fiscal year by default, as before.
+//                 A projektnumre value in the address still wins over the saved search.
+//                 The CSV export makes the company's temp folder again if it is missing and checks the file can be written.
+//                 If not, it shows a message instead of the link and never writes to the shared temp folder.
+//                 The folder and file use the shared runtime-file helpers (sharedDirectory, sharedFileOpen), and every write is checked in full.
+//                 A link or anything but a plain file in the file's place is refused.
+// 20261204 CL/MMR SST-1073 The CSV button carries a projektnumre value from the address, so the file matches the list on screen.
 
 
 ob_start();
@@ -49,6 +64,7 @@ include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/udvaelg.php");
+require_once __DIR__ . '/../includes/sharedFile.php';
 include("../includes/topline_settings.php");
 include("../includes/row-hover-style.js.php");
 
@@ -93,7 +109,6 @@ if (!isset ($kontoid)) $kontoid = 0;
 if (!isset ($_POST['projektnumre'])) $_POST['projektnumre'] = 0;
 if (!isset ($_POST['beskrivelse'])) $_POST['beskrivelse'] = 0;
 if (!isset ($_POST['nysort'])) $_POST['nysort'] = NULL;
-if (!isset ($projeknumre)) $projeknumre = 0;
 if (!isset ($_COOKIE['saldi_kontrolspor'])) $_COOKIE['saldi_kontrolspor'] = NULL;
 
 if ($submit=$_POST['submit']){
@@ -114,15 +129,25 @@ if ($submit=$_POST['submit']){
 	$sort = $_POST['sort'];
 	$nysort = $_POST['nysort'];
 
-	$cookievalue="$idnumre;$kontonumre;$fakturanumre;$bilagsnumre;$debetbelob;$kreditbelob;$transdatoer;$logdatoer;$logtid;$kladdenumre;$projeknumre;$beskrivelse;$linjeantal";
+	$cookievalue="$idnumre;$kontonumre;$fakturanumre;$bilagsnumre;$debetbelob;$kreditbelob;$transdatoer;$logdatoer;$logtid;$kladdenumre;$projektnumre;$beskrivelse;$linjeantal";
 	setcookie("saldi_kontrolspor", $cookievalue);
 } else {
-	list ($idnumre, $kontonumre, $fakturanumre, $bilagsnumre, $debetbelob, $kreditbelob, $transdatoer, $logdatoer, $logtid, $kladdenumre, $projeknumre, $beskrivelse, $linjeantal) = array_pad(explode(";", $_COOKIE['saldi_kontrolspor']), 13, null);
+	list ($idnumre, $kontonumre, $fakturanumre, $bilagsnumre, $debetbelob, $kreditbelob, $transdatoer, $logdatoer, $logtid, $kladdenumre, $cookieProjektnumre, $beskrivelse, $linjeantal) = array_pad(explode(";", $_COOKIE['saldi_kontrolspor']), 13, null);
+	// A Projekt value in the address wins, as it always has; otherwise the saved search (e.g. the CSV button) supplies it
+	if (!isset($_GET['projektnumre'])) $projektnumre = $cookieProjektnumre;
 	$beskrivelse=str_replace("semikolon",";",$beskrivelse);
 }
+// 0 was the empty Projekt placeholder in older cookies and when the form has no Projekt field: show it as empty
+if ((string)$projektnumre === '0') $projektnumre = '';
+// The CSV button repeats a Projekt value given in the address, so the file matches the list on screen
+$csvHref = "kontrolspor.php?csv=1&valg=$valg";
+if (isset($_GET['projektnumre'])) $csvHref.= "&projektnumre=" . urlencode((string)$projektnumre);
+$csvHref = htmlspecialchars($csvHref, ENT_QUOTES);
 ob_end_flush();  //Sender det "bufferede" output afsted... 
 
-if (!$idnumre&&!$kontonumre&&!$fakturanumre&&!$bilagsnumre&&!$debetbelob&&!$kreditbelob&&!$transdatoer&&!$logdatoer&&!$logtid&&!$kladdenumre&&!$projeknumre&&!$beskrivelse) {
+// Without other search fields the report shows the fiscal year. A Projekt search alone keeps that period, as it always has
+// (the check read the misspelled $projeknumre, which was never set from the search)
+if (!$idnumre&&!$kontonumre&&!$fakturanumre&&!$bilagsnumre&&!$debetbelob&&!$kreditbelob&&!$transdatoer&&!$logdatoer&&!$logtid&&!$kladdenumre&&!$beskrivelse) {
 	$r=db_fetch_array(db_select("select * from grupper where art = 'RA' and kodenr='$regnaar'",__FILE__ . " linje " . __LINE__));
 	$transdatoer="01".$r['box1'].substr($r['box2'],-2).":31".$r['box3'].substr($r['box4'],-2);
 }
@@ -190,7 +215,7 @@ if ($menu=='T') {
 
 	print "<td width=80% align='center' style='$topStyle'>".findtekst(905,$sprog_id)."</td>";
 
-	print "<td width=10%><a href=kontrolspor.php?csv=1&valg=$valg $hreftext' title=\"".findtekst(505,$sprog_id)."\">
+	print "<td width=10%><a href=\"$csvHref\" title=\"".findtekst(505,$sprog_id)."\">
 		   <button style='$buttonStyle; width:100%' onMouseOver=\"this.style.cursor='pointer'\">
 			CSV</button></a></td>";
 
@@ -206,7 +231,7 @@ if ($menu=='T') {
 	if ($popup) print "<a href=../includes/luk.php accesskey=L>".findtekst(30,$sprog_id)."</a></td>";
 	else print "<a href=rapport.php accesskey=L>".findtekst(30,$sprog_id)."</a></td>";
 	print "<td width=80% $top_bund>".findtekst(905,$sprog_id)."</td>";
-	print "<td width=10% $top_bund><a href=kontrolspor.php?csv=1&valg=$valg $hreftext' title=\"".findtekst(505,$sprog_id)."\">CSV</a></td>";
+	print "<td width=10% $top_bund><a href=\"$csvHref\" title=\"".findtekst(505,$sprog_id)."\">CSV</a></td>";
 	print "</tr>\n";
 	print "</tbody></table></td></tr>";
 	print "<tr style='height: 10px;'><td>";
@@ -284,6 +309,7 @@ udskriv($idnumre,$bilagsnumre,$kladdenumre,$fakturanumre,$kontonumre,$transdatoe
 ####################################################################################
 function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre,$transdatoer,$logdatoer,$debetbelob,$kreditbelob,$logtid,$beskrivelse,$sort,$start,$skriv,$projektnumre,$kassenumre) {
 
+	global $db;
 	global $bgcolor;
 	global $bgcolor5;
 	global $linjeantal;
@@ -307,10 +333,40 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 	if ($sort=='id') $sort='transaktioner.id';
 	$ret_projekt=substr($rettigheder,1,1);
 
-	if ($csv) {
-		$fp=fopen("../temp/$db/kontrolspor.csv","w");
-		fwrite($fp,"\"Id\";\"Dato\";\"Logdato\";\"Logtid\";\"Kladde id\";\"Bilag\";\"Kontonr\";\"Kontonavn\";\"Faktura\";\"Debet\";\"Kredit\";\"Projekt\";\"Beskrivelse\"\n");
+	// Write all of $text: fwrite() may write only part of it
+	$csvWrite = function ($fp, $text) {
+		$written = 0;
+		while ($written < strlen($text)) {
+			$count = fwrite($fp, substr($text, $written));
+			if ($count === false || $count === 0) return false;
+			$written += $count;
+		}
+		return true;
+	};
+	$fp = false;
+	$csvOk = false;
+	if ($csv && $db) {
+		// The file goes in the company's temp folder, with the shared runtime-file helpers (doc/runtime-permissions.md).
+		// The folder is made at login; make it again if it has gone, but only when nothing else has its name.
+		$csvDir = "../temp/$db";
+		$csvFile = "$csvDir/kontrolspor.csv";
+		$dirOk = false;
+		// sharedDirectory() is false when it cannot set the shared group (an install not yet migrated); the folder is still usable
+		if (is_dir($csvDir) || (!file_exists($csvDir) && !is_link($csvDir) && is_dir('../temp') && is_writable('../temp'))) {
+			$dirOk = sharedDirectory($csvDir) || is_dir($csvDir);
+		}
+		// Only a missing name or a plain file is written; a link (dangling or not), a folder or the like is refused
+		if ($dirOk && is_writable($csvDir) && !is_link($csvFile) && (!file_exists($csvFile) || is_file($csvFile))) {
+			$fp = sharedFileOpen($csvFile, 'w');
+		}
+		if ($fp) {
+			$csvOk = $csvWrite($fp, "\"Id\";\"Dato\";\"Logdato\";\"Logtid\";\"Kladde id\";\"Bilag\";\"Kontonr\";\"Kontonavn\";\"Faktura\";\"Debet\";\"Kredit\";\"Projekt\";\"Beskrivelse\"\n");
+		}
 	}
+	// One CSV field: ISO-8859-1 in double quotes, a double quote inside the value doubled
+	$csvField = function ($value) {
+		return '"' . str_replace('"', '""', mb_convert_encoding((string)$value, 'ISO-8859-1', 'UTF-8')) . '"';
+	};
 	$udvaelg='';
 	if ($idnumre)			$udvaelg.=udvaelg($idnumre, 'transaktioner.id', 'NR');
 	if ($bilagsnumre)	$udvaelg.=udvaelg($bilagsnumre, 'transaktioner.bilag', 'NR');
@@ -377,6 +433,7 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 		$kladde_id[$z]=$r['kladde_id'];
 		$bilag[$z]=$r['bilag'];
 		$faktura[$z]=$r['faktura'];
+		$projekt[$z]=$r['projekt'];
 		$kontonr[$z]=$r['kontonr'];
 		$kasse[$z]=$r['kasse_nr'];
 		$valuta[$z] = (int)$r['valuta'];
@@ -395,46 +452,46 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 	$x=0;
 	if(isset($id)){
 		for ($z=0;$z<count($id);$z++) {
-		/*
-				if ($beskrivelse && in_array($kontonr[$z],$kpnr)) {
-					for ($i=0;$i<count($kpnr);$i++){
-						if ($kpnr[$i]==$kontonr[$z]) {
-							$kontonavn[$z]=$kpnavn[$i];
-							$i=count($kpnr);
-						}
+			/*
+			if ($beskrivelse && in_array($kontonr[$z],$kpnr)) {
+				for ($i=0;$i<count($kpnr);$i++){
+					if ($kpnr[$i]==$kontonr[$z]) {
+						$kontonavn[$z]=$kpnavn[$i];
+						$i=count($kpnr);
 					}
 				}
-		*/		
-				if ($beskrivelse && $kontonavn[$z]){
-					$udskriv=0;
-					if ($startstjerne){
-						if ($slutstjerne) {
-							if (strpos(strtolower($kontonavn[$z]), $beskrivelse)) $udskriv=1;
-						} elseif (substr(strtolower($kontonavn[$z]),-$b_strlen,$b_strlen)==$beskrivelse) $udskriv=1;
-					} elseif ($slutstjerne) {
-						if (substr(strtolower($kontonavn[$z]),0,$b_strlen)==$beskrivelse) $udskriv=1;
-					} elseif (strtolower($kontonavn[$z]) == $beskrivelse) $udskriv=1;
-				} else $udskriv=1;
-				if ($udskriv) $x++;
-				if (!isset ($y)) $y = 0;
-				if (!isset ($debetsum)) $debetsum = 0;
-				if (!isset ($kontonavn[$z])) $kontonavn[$z] = 0;
-				if (!isset ($kontonavn)) $kontonavn = 0;
-				if (!isset ($linjebg)) $linjebg = 0;
-				if (!isset ($kreditsum)) $kreditsum = 0;
-				if ((($x>=$start)&&($x<$start+$linjeantal) && ($udskriv)) || $csv){
-					$y++;
-					if ($csv || $skriv) {
-						$transdato=dkdato($transdate[$z]);
-						$logdato=dkdato($logdate[$z]);
-						$debetsum=afrund($debetsum+$debet[$z],2);
-						$kreditsum=afrund($kreditsum+$kredit[$z],2);
-						if ($skriv) {
+			}
+			*/
+			if ($beskrivelse && $kontonavn[$z]){
+				$udskriv=0;
+				if ($startstjerne){
+					if ($slutstjerne) {
+						if (strpos(strtolower($kontonavn[$z]), $beskrivelse)) $udskriv=1;
+					} elseif (substr(strtolower($kontonavn[$z]),-$b_strlen,$b_strlen)==$beskrivelse) $udskriv=1;
+				} elseif ($slutstjerne) {
+					if (substr(strtolower($kontonavn[$z]),0,$b_strlen)==$beskrivelse) $udskriv=1;
+				} elseif (strtolower($kontonavn[$z]) == $beskrivelse) $udskriv=1;
+			} else $udskriv=1;
+			if ($udskriv) $x++;
+			if (!isset ($y)) $y = 0;
+			if (!isset ($debetsum)) $debetsum = 0;
+			if (!isset ($kontonavn[$z])) $kontonavn[$z] = 0;
+			if (!isset ($kontonavn)) $kontonavn = 0;
+			if (!isset ($linjebg)) $linjebg = 0;
+			if (!isset ($kreditsum)) $kreditsum = 0;
+			if ((($x>=$start)&&($x<$start+$linjeantal) && ($udskriv)) || $csv){
+				$y++;
+				if ($csv || $skriv) {
+					$transdato=dkdato($transdate[$z]);
+					$logdato=dkdato($logdate[$z]);
+					$debetsum=afrund($debetsum+$debet[$z],2);
+					$kreditsum=afrund($kreditsum+$kredit[$z],2);
+					if ($skriv) {
 						if (!$kontonavn[$z] && in_array($kontonr[$z],$kpnr)) {
 							for ($i=0;$i<count($kpnr);$i++){
 								if ($kpnr[$i]==$kontonr[$z]) {
 									$kontonavn[$z]=$kpnavn[$i];
-		#							echo "$kontonavn[$z]<br>";
+									#echo "$kontonavn[$z]<br>";
 									$i=count($kpnr);
 								}
 							}
@@ -443,16 +500,16 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 							#print "<BODY onLoad=\"javascript:alert('Kontroller konto $kontonr[$z]!')\">";
 							print "<BODY onLoad=\"javascript:alert('$alert $kontonr[$z]!')\">"; #20210721
 						}
-					if (!$csv)	{
+						if (!$csv) {
 							if ($linjebg!=$bgcolor) {$linjebg=$bgcolor; $color='#000000';}
 							else {$linjebg=$bgcolor5; $color='#000000';}
-		#					if ($z>1 && $id[$z]+1 != $id[$z-1]) {
-		#						$tmp=$id[$z]+1;
-		#						$qtxt="select * from transaktioner where id='$tmp'";
-		#						$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		#						print "<tr><td>$r[id]</td><td>$r[transdate]</td><td>$r[logdate]</td><td>$r[logtime]</td><td>$r[kladde_id]</td>";
-		#						print "<td>$r[bilag]</td><td>$r[kontonr]</td><td>$r[faktura]</td><td>$r[debet]</td><td>$r[kredit]</td></tr>";
-		#					}
+							#if ($z>1 && $id[$z]+1 != $id[$z-1]) {
+							#	$tmp=$id[$z]+1;
+							#	$qtxt="select * from transaktioner where id='$tmp'";
+							#	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+							#	print "<tr><td>$r[id]</td><td>$r[transdate]</td><td>$r[logdate]</td><td>$r[logtime]</td><td>$r[kladde_id]</td>";
+							#	print "<td>$r[bilag]</td><td>$r[kontonr]</td><td>$r[faktura]</td><td>$r[debet]</td><td>$r[kredit]</td></tr>";
+							#}
 							print "<tr bgcolor=\"$linjebg\">";
 							print "<td align=\"right\"> $id[$z]</span><br></td>";
 							print "<td align=\"right\">". dkdato($transdate[$z]) ."</td>";
@@ -467,8 +524,9 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 							if ($kredit[$z]) print "<td align=\"right\"> ".dkdecimal($kredit[$z],2)."<br></td>";
 							else print "<td>&nbsp;</td>";
 							if ($vis_projekt) {
-								($row['projekt'] && $ret_projekt)?$title="".findtekst(1621, $sprog_id)."":$title=NULL;
-								($ret_projekt)?$tmp="<a href=\"../includes/ret_transaktion.php?id=$row[id]&felt=projekt\">$row[projekt]</a>":$tmp=$row['projekt'];
+								$projektTxt = htmlspecialchars((string)$projekt[$z], ENT_QUOTES);
+								($projekt[$z] && $ret_projekt)?$title="".findtekst(1621, $sprog_id)."":$title=NULL;
+								($ret_projekt)?$tmp="<a href=\"../includes/ret_transaktion.php?id=$id[$z]&felt=projekt\">$projektTxt</a>":$tmp=$projektTxt;
 								print "<td align=\"right\" title=\"$title\">$tmp<br></td>";
 							}
 							print "<td align=\"right\">$valuta[$z]<br></td>";
@@ -476,17 +534,28 @@ function udskriv($idnumre, $bilagsnumre, $kladdenumre, $fakturanumre,$kontonumre
 							print "<td align=\"right\">$kasse[$z]<br></td>";
 							print "<td colspan='2'> &nbsp; $transtxt[$z]<br></td>";
 							print "</tr>\n";
-							}
 						}
-						if ($csv) {
-							fwrite($fp,"\"".$id[$z]."\";\"".$transdato."\";\"".$logdato."\";\"".substr($logtime[$z],0,5)."\";\"".$kladde_id[$z]."\";\"".$bilag[$x]."\";\"".$kontonr[$z]."\";\"".mb_convert_encoding(stripslashes($kontonavn[$z]), 'ISO-8859-1', 'UTF-8')."\";\"".$row['faktura']."\";\"".dkdecimal($debet[$z],2)."\";\"".dkdecimal($kredit[$z],2)."\";\"".$row['projekt']."\";\"".mb_convert_encoding(stripslashes($transtxt[$z]), 'ISO-8859-1', 'UTF-8')."\"\n");
-						}
+					}
+					if ($csv && $fp) {
+						$csvLine = array(
+							$id[$z], $transdato, $logdato, substr($logtime[$z],0,5), $kladde_id[$z], $bilag[$z], $kontonr[$z],
+							stripslashes($kontonavn[$z]), $faktura[$z], dkdecimal($debet[$z],2), dkdecimal($kredit[$z],2), $projekt[$z],
+							stripslashes($transtxt[$z])
+						);
+						if (!$csvWrite($fp, implode(';', array_map($csvField, $csvLine)) . "\n")) $csvOk = false;
 					}
 				}
 			}
+		}
 	}
-	if ($csv && $skriv){ fclose($fp);
-		print "<tr></tr><td></td><tr><td colspan='12' align='center'><a href=\"../temp/$db/kontrolspor.csv\">".findtekst(1204,$sprog_id)."</a></td></tr>";
+	if ($csv && $skriv) {
+		if ($fp && !fclose($fp)) $csvOk = false;
+		if ($csvOk) {
+			print "<tr></tr><td></td><tr><td colspan='12' align='center'><a href=\"../temp/$db/kontrolspor.csv\">".findtekst(1204,$sprog_id)."</a></td></tr>";
+		} else {
+			$csvFailed = findtekst('audit_trail.export.failed|CSV-filen kunne ikke gemmes. Prøv igen, og kontakt Saldi, hvis det sker igen.', $sprog_id);
+			print "<tr></tr><td></td><tr><td colspan='12' align='center'><b>".htmlspecialchars($csvFailed, ENT_QUOTES)."</b></td></tr>";
+		}
 	}
 	
 	if (!isset ($debetsum)) $debetsum = 0;
