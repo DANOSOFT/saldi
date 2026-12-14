@@ -6,23 +6,27 @@
 // - the red line under the order header on debitor/ordre.php,
 // - the same line on finans/ordre.php, the older copy of the order page,
 // - the OBS! hover on Ret abonnementsordrer (debitor/ret_genfakt.php), whose overlib box writes its text as HTML,
-// - the hidden notes field on the Sager customer card (sager/kunder.php, debitor/debkort_load_stillads.php).
+// - the hidden notes field on the Sager customer card (sager/kunder.php, debitor/debkort_load_stillads.php), whose
+//   Gem must write the note back unchanged.
 // Each page is drawn in a child process and read back with a DOM parser, the way a browser reads it.
-// The order pages are drawn as on a UTF-8 and as on a LATIN9 installation (æøå).
+// Every page is drawn as on a UTF-8 and as on a LATIN9 installation (æøå, and € and Š, which LATIN9 has and the
+// ISO-8859-1 the page declares does not).
 //
 // Requires a local test master (CharacterizationEnv) - skips cleanly otherwise. Text here is synthetic.
 //
 // History:
 // 20261214 CL/MMR SST-1100 Created.
+//                 Codex round 1: € and Š in the note (LATIN9 only), and the Sager card's Gem round trip.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
+require_once __DIR__ . '/../support/PageForm.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
 final class CustomerNotesEscapeTest extends CharacterizationTestCase
 {
-    /** Markup, both quotes, an ampersand, a backslash, Danish letters and a line break. */
-    private const NOTE = "Anne's <b>fed</b> & \"citat\" \\ <script>alert(1)</script>\nlinje 2: æøå";
+    /** Markup, both quotes, an ampersand, a backslash, Danish letters, € and Š (LATIN9 only) and a line break. */
+    private const NOTE = "Anne's <b>fed</b> & \"citat\" \\ <script>alert(1)</script>\nlinje 2: æøå, pris 10 € og Š";
 
     /** @var array{id:int, kontonr:string} */
     private array $debtor;
@@ -131,17 +135,43 @@ final class CustomerNotesEscapeTest extends CharacterizationTestCase
         $this->assertSame(['text' => self::NOTE, 'elements' => []], self::shown($box), 'the box shows the note as typed, backslash included');
     }
 
-    public function test_the_sager_customer_card_carries_the_whole_note_in_its_hidden_field(): void
+    /** The Sager customer card through run_account_card_page.php (HTML as UTF-8); a GET when $body is ''. */
+    private function sagerCard(string $body, string $encode): array
     {
-        $res = $this->runChildJson('run_account_card_page.php', ['sager/kunder.php', "funktion=ret_kunde&konto_id={$this->debtor['id']}", '', CharacterizationEnv::sessionId()]);
+        $res = $this->runChildJson('run_account_card_page.php', ['sager/kunder.php', "funktion=ret_kunde&konto_id={$this->debtor['id']}", $body, CharacterizationEnv::sessionId(), $encode]);
         $this->assertStringNotContainsString('Fatal error', $res['html'], 'sager/kunder.php crashed');
-        $xpath = self::xpath($res['html']);
+        return $res;
+    }
+
+    #[DataProvider('charsets')]
+    public function test_the_sager_customer_card_carries_the_whole_note_and_gem_keeps_it_unchanged(string $encode): void
+    {
+        $html = $this->sagerCard('', $encode)['html'];
+        $xpath = self::xpath($html);
 
         $hidden = $xpath->query("//input[@type='hidden' and @name='notes']");
         $this->assertSame(1, $hidden->length, 'one hidden notes field');
-        $this->assertSame(self::NOTE, $hidden->item(0)->getAttribute('value'), 'the value does not stop at the apostrophe');
         $textarea = $xpath->query("//textarea[@name='notes']");
         $this->assertSame(1, $textarea->length, 'the Bemærkning box');
-        $this->assertSame(self::NOTE, $textarea->item(0)->textContent, 'the box still shows the note as typed');
+        // A form field is posted back, so it carries the stored text in the page's charset. On a LATIN9 installation
+        // the page declares ISO-8859-1, so the browser shows € as ¤ there, as for every other field (outside SST-1100);
+        // what matters is that the field holds the whole note and that Gem writes back exactly what is stored.
+        $shown = $encode === '' ? self::NOTE : strtr(self::NOTE, ['€' => '¤', 'Š' => '¦']);
+        $this->assertSame($shown, $hidden->item(0)->getAttribute('value'), 'the value does not stop at the apostrophe');
+        $this->assertSame($shown, $textarea->item(0)->textContent, 'the box shows the whole note');
+
+        // Gem as a browser posts it: every field of the form, encoded in the page's charset.
+        $fields = PageForm::fields($html, 'ret_kunde') + ['gem_rettelse' => 'Gem/opdatér'];
+        $this->assertArrayHasKey('tlf', $fields, 'the form has a Telefon field');
+        $fields['tlf'] = '12345678'; // a change elsewhere on the card, so the test sees that Gem saved
+        if ($encode !== '') {
+            $fields = array_map(static fn(string $v): string => mb_convert_encoding($v, 'Windows-1252', 'UTF-8'), $fields);
+        }
+        $res = $this->sagerCard(http_build_query($fields), $encode);
+        $this->assertSame([], $res['alerts'], 'Gem is accepted');
+
+        $row = self::one('SELECT notes, tlf FROM adresser WHERE id = $1', [$this->debtor['id']]);
+        $this->assertSame('12345678', $row['tlf'], 'Gem saved the card');
+        $this->assertSame(self::NOTE, $row['notes'], 'the stored note is unchanged, € included');
     }
 }

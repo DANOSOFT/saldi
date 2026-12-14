@@ -24,6 +24,7 @@
 // ----------------------------------------------------------------------
 // 20261214 CL/MMR SST-1100 Created: the customer card's Bemærkning (adresser.notes) as HTML text and as an overlib hover.
 //                 The order pages and Ret abonnementsordrer show it as typed instead of as part of the page.
+//                 On a LATIN9 installation the characters ISO-8859-1 lacks (€ Š š Ž ž Œ œ Ÿ) are written as character references.
 
 include_once(__DIR__ . '/jsString.php');
 
@@ -31,12 +32,23 @@ if (!function_exists('customerNotesHtml')) {
 	/**
 	 * The customer card's Bemærkning as HTML text: every character shows as typed, a line break becomes <br>.
 	 *
+	 * On a LATIN9 installation the database hands the page ISO-8859-15 bytes, but the page declares ISO-8859-1
+	 * (includes/online.php). The eight characters where the two differ (€ Š š Ž ž Œ œ Ÿ) are written as character
+	 * references, so € does not show as ¤. Only for text that is shown, never for a form field that is posted back:
+	 * a browser would post the reference's character in the page charset, not the stored byte.
+	 *
 	 * @param string|null $notes   adresser.notes as stored.
 	 * @param string      $charset The page charset ($charset from includes/online.php).
 	 * @return string HTML text, safe inside an element or a quoted attribute.
 	 */
 	function customerNotesHtml($notes, $charset) {
 		$html = htmlspecialchars((string)$notes, ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+		if (strtoupper((string)$charset) !== 'UTF-8') {
+			$html = strtr($html, array(
+				"\xA4" => '&#8364;', "\xA6" => '&#352;', "\xA8" => '&#353;', "\xB4" => '&#381;',
+				"\xB8" => '&#382;', "\xBC" => '&#338;', "\xBD" => '&#339;', "\xBE" => '&#376;',
+			));
+		}
 		return str_replace(array("\r\n", "\r", "\n"), '<br>', $html);
 	}
 }
