@@ -131,6 +131,7 @@ namespace {
 	 * 20261211 CL/MMR A pool request for another kilde is refused (bilagPoolRefused()) before any action; the temp copy removes a dangling link (SST-1080).
 	 *                 The temp copy also clears hidden names and is not written when its name cannot be cleared or the folder is a link (SST-1080).
 	 *                 A read-only temp folder: no copy, nothing changed, no PHP warning (checked with a scoped handler, no @) (SST-1080).
+	 * 20261214 CL/MMR The read-only temp folder part runs only where chmod 0555 makes the folder unwritable; root in the CI container still writes there (SST-1080).
 	 */
 	final class bilagFileHandling extends TestCase
 	{
@@ -828,29 +829,34 @@ namespace {
 			unlink("$temp/faktura_1.pdf/inside.txt");
 			rmdir("$temp/faktura_1.pdf");
 			// A read-only temp folder: a visible link and a hidden regular file with the copy's name stay as they are, no
-			// copy, nothing written through the link, and no PHP warning.
+			// copy, nothing written through the link, and no PHP warning. Root (the CI container) may write in a 0555
+			// folder anyway, so this part runs only where chmod really makes the folder read-only.
 			symlink($this->root . '/outside/written-through.pdf', "$temp/faktura_1.pdf");
 			file_put_contents($this->pool('.skjult.pdf'), '%PDF-1.4 hidden pool');
 			file_put_contents("$temp/.skjult.pdf", 'earlier copy');
 			chmod($temp, 0555);
-			$warnings = array();
-			set_error_handler(function (int $errno, string $errstr) use (&$warnings): bool {
-				$warnings[] = $errstr;
-				return true;
-			});
-			try {
-				$visible = bilagPoolTempCopy($this->pool(), $temp, 'faktura_1.pdf');
-				$hidden = bilagPoolTempCopy($this->pool(), $temp, '.skjult.pdf');
-			} finally {
-				restore_error_handler();
+			if (is_writable($temp)) {
 				chmod($temp, 0777);
+			} else {
+				$warnings = array();
+				set_error_handler(function (int $errno, string $errstr) use (&$warnings): bool {
+					$warnings[] = $errstr;
+					return true;
+				});
+				try {
+					$visible = bilagPoolTempCopy($this->pool(), $temp, 'faktura_1.pdf');
+					$hidden = bilagPoolTempCopy($this->pool(), $temp, '.skjult.pdf');
+				} finally {
+					restore_error_handler();
+					chmod($temp, 0777);
+				}
+				$this->assertSame(array(), $warnings, 'no PHP warning');
+				$this->assertFalse($visible);
+				$this->assertFalse($hidden);
+				$this->assertTrue(is_link("$temp/faktura_1.pdf"));
+				$this->assertFileDoesNotExist($this->root . '/outside/written-through.pdf');
+				$this->assertSame('earlier copy', file_get_contents("$temp/.skjult.pdf"));
 			}
-			$this->assertSame(array(), $warnings, 'no PHP warning');
-			$this->assertFalse($visible);
-			$this->assertFalse($hidden);
-			$this->assertTrue(is_link("$temp/faktura_1.pdf"));
-			$this->assertFileDoesNotExist($this->root . '/outside/written-through.pdf');
-			$this->assertSame('earlier copy', file_get_contents("$temp/.skjult.pdf"));
 			unlink("$temp/.skjult.pdf");
 			// The temp folder itself is a link: no copy, nothing written where it points.
 			unlink("$temp/faktura_1.pdf");
