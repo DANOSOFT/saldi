@@ -18,6 +18,7 @@
 // 20261130 CL/MMR SD-831 Review round 15: a last item renamed after it was read makes the copy do nothing and fail, and the next run makes the right block.
 // 20261130 CL/MMR SD-831 Review round 16: numbers another writer saves in the range after the read are skipped and kept as that writer saved them.
 // 20261214 CL/MMR SD-831 Review round 33: the refused-insert test is skipped with a clear message on a server that does not enforce CHECK constraints (MySQL before 8.0.16, MariaDB before 10.2.1).
+// 20261214 CL/MMR SD-831 Review round 34: the PHPDoc of enforcesCheckConstraints() states its return value (@return bool).
 
 declare(strict_types=1);
 
@@ -108,7 +109,11 @@ final class CommissionItemSeriesMysqlTest extends TestCase
         return stripos($this->observer->server_info, 'MariaDB') !== false;
     }
 
-    /** Whether the server enforces CHECK constraints: MySQL from 8.0.16, MariaDB from 10.2.1 (older ones accept and ignore them). */
+    /**
+     * Whether the server enforces CHECK constraints: MySQL from 8.0.16, MariaDB from 10.2.1 (older ones accept and ignore them).
+     *
+     * @return bool True when a CHECK constraint refuses a row that breaks it.
+     */
     private function enforcesCheckConstraints(): bool
     {
         $info = (string)$this->observer->server_info;
