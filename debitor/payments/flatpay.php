@@ -40,6 +40,7 @@
 //                 The timeout reads the status once more, and an unconfirmed outcome tells the till to check the terminal.
 //                 409 terminal.busy gets its own message, and errors show the HTTP status.
 //                 A paid card payment goes on to the order even when the card receipt cannot be saved.
+//                 Every call to flatpay_proxy.php has a time limit, so a hanging request cannot hold the payment page.
 /**
  * Injected by ../../includes/online.php, included below:
  * @var string $db
@@ -133,15 +134,20 @@ print "
 
   // Flatpay is called through flatpay_proxy.php, which adds the Flatpay ID on the server.
   // It answers with Flatpay's own status and body, so the responses are read as before.
+  // A call that hangs is aborted after 20 seconds (the proxy itself waits at most 30 seconds on Flatpay);
+  // flatpayPayment.js gives up on it sooner when the payment's own deadline comes first.
   function flatpayApi(action, params) {
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(), 20000);
     return fetch('flatpay_proxy.php', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-CSRF-Token': $csrf_token_js
       },
-      body: JSON.stringify(Object.assign({ action: action, transactionReference: transactionData.transactionReference }, params))
-    });
+      body: JSON.stringify(Object.assign({ action: action, transactionReference: transactionData.transactionReference }, params)),
+      signal: controller.signal
+    }).finally(() => clearTimeout(abortTimer));
   }
 
   // Transaction state variables
@@ -180,7 +186,7 @@ print "
       if (paused) {
         return;
       }
-      document.getElementById('timestatus').innerText = count;  
+      document.getElementById('timestatus').innerText = String(count);
       if (count > 0) {
         count--;
         count_down();
@@ -229,8 +235,9 @@ print "
         api: flatpayApi,
         sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
         now: () => Date.now(),
-        onWaiting: showWaiting
-      }, { startParams: transactionData, timeoutMs: 120000, pollMs: 1000 });
+        onWaiting: showWaiting,
+        after: (ms) => new Promise(resolve => setTimeout(resolve, ms))
+      }, { startParams: transactionData, timeoutMs: 120000, pollMs: 1000, requestMs: 15000 });
     } catch (error) {
       paused = true;
       console.error('Error running the Flatpay payment:', error);

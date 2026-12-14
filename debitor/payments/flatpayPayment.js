@@ -8,6 +8,7 @@
 // 20261214 CL/MMR SST-1142 Created, so one failed status read no longer ends a payment the terminal completes.
 //                 It keeps reading until the terminal answers or the time runs out, and reads the status once more after the timeout cancel.
 //                 An outcome the terminal never confirmed is UNKNOWN, not a cancellation.
+//                 Every call has a time limit, so a request that hangs in the browser cannot hold the payment past its deadline.
 (function (root) {
 	'use strict';
 
@@ -76,10 +77,12 @@
 	 * @param {function(number): Promise<void>}             deps.sleep Waits the given milliseconds.
 	 * @param {function(): number}                           deps.now   Milliseconds clock.
 	 * @param {function(?string): void}                      [deps.onWaiting] Gets a note while status reads fail, null when they work again.
+	 * @param {function(number): Promise<void>}             [deps.after] Resolves after the given milliseconds; bounds each call (without it calls are not bounded).
 	 * @param {Object} options
 	 * @param {Object} options.startParams Sent with the start action.
 	 * @param {number} [options.timeoutMs=120000]
 	 * @param {number} [options.pollMs=1000]
+	 * @param {number} [options.requestMs=15000] Time limit for the start, cancel and final status calls.
 	 * @return {Promise<{result: string, transaction: ?Object, message: string}>}
 	 *         result COMPLETED | FAILED (terminal ended it) | BUSY (terminal has another payment) | START_FAILED
 	 *         | TIMEOUT (cancel confirmed by the terminal) | UNKNOWN (no confirmed outcome: check the terminal).
@@ -88,9 +91,21 @@
 		var timeoutMs = options.timeoutMs || 120000;
 		var pollMs = options.pollMs || 1000;
 		var onWaiting = deps.onWaiting || function () {};
+		var requestMs = options.requestMs || 15000;
+		var after = deps.after || function () {
+			return new Promise(function () {});
+		};
 		var deadline = deps.now() + timeoutMs;
 
-		var start = await readAnswer(deps.api('start', options.startParams));
+		// One call, given up as "no connection" when it has not answered within ms; a late answer is ignored
+		function call(action, params, ms) {
+			var limit = after(ms).then(function () {
+				return { ok: false, status: 0, data: null, text: 'intet svar inden for ' + Math.ceil(ms / 1000) + ' sekunder' };
+			});
+			return Promise.race([readAnswer(deps.api(action, params)), limit]);
+		}
+
+		var start = await call('start', options.startParams, requestMs);
 		if (start.status === 409) {
 			return { result: 'BUSY', transaction: null, message: describe(start) };
 		}
@@ -103,7 +118,7 @@
 		var failures = 0;
 		var notFound = 0;
 		while (deps.now() < deadline) {
-			var answer = await readAnswer(deps.api('response', {}));
+			var answer = await call('response', {}, Math.max(1, Math.min(requestMs, deadline - deps.now())));
 			var transaction = transactionOf(answer);
 			if (transaction) {
 				startUnclear = false;
@@ -133,7 +148,7 @@
 		}
 
 		// Time is up: cancel, then read the final status, since the card may have been paid at the last moment
-		var cancel = await readAnswer(deps.api('cancel', {}));
+		var cancel = await call('cancel', {}, requestMs);
 		var cancelled = transactionOf(cancel);
 		if (cancelled && cancelled.status === 'COMPLETED') {
 			return { result: 'COMPLETED', transaction: cancelled, message: '' };
@@ -141,7 +156,7 @@
 		if (cancelled && FAILED_STATUSES.indexOf(cancelled.status) !== -1) {
 			return { result: 'TIMEOUT', transaction: cancelled, message: '' };
 		}
-		var last = transactionOf(await readAnswer(deps.api('response', {})));
+		var last = transactionOf(await call('response', {}, requestMs));
 		if (last && last.status === 'COMPLETED') {
 			return { result: 'COMPLETED', transaction: last, message: '' };
 		}
