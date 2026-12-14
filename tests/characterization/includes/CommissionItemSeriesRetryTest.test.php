@@ -20,7 +20,8 @@
 // 20261130 CL/MMR SD-831 Review round 18: outside webservice mode (the booking signup) a refused write is a failure that returns; the caller's flags are put back.
 // 20261201 CL/MMR SD-831 Review round 20: several account numbers in one run give the same items whatever their order, at most one customer number's worth.
 // 20261210 CL/MMR SD-831 Review round 27: the item numbers are sorted with COLLATE "C" (byte order), so the expected order holds whatever the test database's default collation is (CI's put kbab-5250 before KBAB-5251).
-// 20261214 CL/MMR SD-831 Review round 29: with includes/applicationLog.php (live) the write log is read from this installation's temp/<db> (applicationLogDirectory()), older versions keep the working-directory folder, and only folders the test made are removed.
+// 20261214 CL/MMR SD-831 Review round 29: with includes/applicationLog.php (live) the write log is read from this installation's temp/<db> (applicationLogDirectory()), older versions keep the working-directory folder.
+// 20261214 CL/MMR SD-831 Review round 30: the cleanup removes only the log files the run made in the tenant folder, and a folder only when the test made it and it is empty.
 
 declare(strict_types=1);
 
@@ -310,21 +311,26 @@ final class CommissionItemSeriesRetryTest extends TestCase
         $cwd = getcwd();
         if ($applicationLog) {
             $log = applicationLogDirectory((string)$GLOBALS['db']) . '/.ht_modify.log';
-            foreach (array(dirname($log, 2), dirname($log)) as $folder) {
-                if (!is_dir($folder)) {
-                    mkdir($folder, 0770);
-                    $createdFolders[] = $folder;
-                }
-            }
+            $folders = array(dirname($log, 2), dirname($log));
         } else {
             $dir = sys_get_temp_dir() . '/saldi_sd831_log_' . getmypid();
             $log = $dir . '/temp/' . $GLOBALS['db'] . '/.ht_modify.log';
-            foreach (array($dir, $dir . '/temp', dirname($log)) as $folder) {
-                if (!is_dir($folder)) {
-                    mkdir($folder, 0770);
-                    $createdFolders[] = $folder;
-                }
+            $folders = array($dir, $dir . '/temp', dirname($log));
+        }
+        // A folder counts as the test's own only when this test made it
+        foreach ($folders as $folder) {
+            if (!is_dir($folder) && mkdir($folder, 0770)) {
+                $createdFolders[] = $folder;
             }
+        }
+        // The logs db_select() and db_modify() write in the tenant folder; only those that were not there before are removed
+        $logFiles = array();
+        foreach (array('.ht_modify.log', '.ht_select.log', 'lasterror.txt', 'modifyfejl.txt', 'opdatfejl.txt', 'selectfejl.txt') as $name) {
+            if (!file_exists(dirname($log) . '/' . $name)) {
+                $logFiles[] = dirname($log) . '/' . $name;
+            }
+        }
+        if (!$applicationLog) {
             chdir($dir);
         }
         // Only what this test writes is read, also when the log was there before
@@ -369,14 +375,13 @@ final class CommissionItemSeriesRetryTest extends TestCase
         } finally {
             $GLOBALS['db_skriv_id'] = 0;
             chdir($cwd);
-            // Only folders this test made are removed, with the log files db_select() and db_modify() left in them
-            foreach (array_reverse($createdFolders) as $folder) {
-                foreach (scandir($folder) ?: array() as $file) {
-                    if (is_file($folder . '/' . $file)) {
-                        unlink($folder . '/' . $file);
-                    }
+            foreach ($logFiles as $file) {
+                if (is_file($file)) {
+                    unlink($file);
                 }
-                // A folder someone else wrote into meanwhile stays
+            }
+            // Folders the test made are removed only when empty, so anything someone else wrote there stays
+            foreach (array_reverse($createdFolders) as $folder) {
                 if (count(scandir($folder) ?: array('x')) === 2) {
                     rmdir($folder);
                 }
