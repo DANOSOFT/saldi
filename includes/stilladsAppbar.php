@@ -35,6 +35,8 @@
 //                 New version again for the fixes from the review before the pull request.
 // 20261214 CL/ASR New version of the stylesheet and script for the fixes found on the demo regnskab.
 //                 New version again for the planning charts' date bar under the top bar.
+//                 New version again for darker lines, cards at the panel's width and the list filter.
+//                 The filter's count and hint texts ride on the top bar like the case page's "Vis alle" texts.
 
 /**
  * Tells which top-bar tab a stillads page belongs to, from the page's $menu_* flags.
@@ -91,8 +93,8 @@ function stillads_appbar($sagRettigheder, $sprogId, $ansatNavn, string $activeTa
 	$initials = mb_strtoupper($initials);
 	$home = $may(2) ? '../sager/sager.php' : '../sager/loen.php';
 
-	print "<link rel=\"stylesheet\" type=\"text/css\" href=\"../css/stillads.css?v=20261214b\">\n";
-	print "<header class=\"st-appbar\" id=\"st-appbar\" data-show-all=\"" . htmlspecialchars(findtekst('stillads.show_rows|Vis alle %s linjer', $sprogId)) . "\" data-show-fewer=\"" . htmlspecialchars(findtekst('stillads.show_fewer|Vis færre', $sprogId)) . "\"><div class=\"st-appbar-in\">\n";
+	print "<link rel=\"stylesheet\" type=\"text/css\" href=\"../css/stillads.css?v=20261214d\">\n";
+	print "<header class=\"st-appbar\" id=\"st-appbar\" data-show-all=\"" . htmlspecialchars(findtekst('stillads.show_rows|Vis alle %s linjer', $sprogId)) . "\" data-show-fewer=\"" . htmlspecialchars(findtekst('stillads.show_fewer|Vis færre', $sprogId)) . "\" data-filter-count=\"" . htmlspecialchars(findtekst('stillads.filter_count|Viser %s af %s', $sprogId)) . "\" data-filter-more=\"" . htmlspecialchars(findtekst('stillads.filter_more|pil ned: forslag uden for listen', $sprogId)) . "\"><div class=\"st-appbar-in\">\n";
 	print "<a class=\"st-brand\" href=\"$home\"><img src=\"../img/stilladssystem-logo-hvid.png\" alt=\"Stilladssystem\" width=\"138\" height=\"24\"></a>\n";
 	print "<nav class=\"st-tabs\" aria-label=\"" . htmlspecialchars(findtekst('stillads.nav.main|Hovedmenu', $sprogId)) . "\">";
 	foreach ($tabs as $tab) {
@@ -111,5 +113,5 @@ function stillads_appbar($sagRettigheder, $sprogId, $ansatNavn, string $activeTa
 	# the breadcrumb and the font, but keeps its own field sizes (st-ext).
 	$bodyClass = basename(dirname($_SERVER['SCRIPT_NAME'] ?? '')) === 'sager' ? ' st' : ' st st-ext';
 	print "<script>(function(){var b=document.getElementById('st-appbar');document.body.className+='$bodyClass'+(document.querySelector('meta[name=viewport][content*=device-width]')?' st-m':'');if(b&&b.parentNode!==document.body)document.body.insertBefore(b,document.body.firstChild);})();</script>\n";
-	print "<script src=\"../javascript/stillads.js?v=20261214b\" defer></script>\n";
+	print "<script src=\"../javascript/stillads.js?v=20261214d\" defer></script>\n";
 }

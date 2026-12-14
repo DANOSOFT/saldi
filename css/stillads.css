@@ -33,6 +33,11 @@
  *                 the wage slip's amount fields hold "1.432,94"; Lønafregning's head words no longer run together;
  *                 Akkordlister has no panel inside its panel; Nyt skema and Medarbejdermappe get the menu pages' spacing;
  *                 a task name in the planning charts fits its row, and their date bar stays under the top bar and the crumb trail.
+ *                 The lines (rows, sections, frames) are darker: the owner could hardly see them.
+ *                 The cards (customer, contact person, employee, case information) use the panel's width: their two 379 px
+ *                 columns from the 828 px classic form now share it, and a field fills its column.
+ *                 The same goes for the task, the case's contact person and the user groups; the task's three "Vis som" choices stand on one line.
+ *                 A list filtered from its search row shows its count after the search button and keeps its zebra and its hover.
  */
 @font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
@@ -47,8 +52,8 @@
 	--st-steel:#15191e; --st-steel-2:#232931; --st-steel-3:#2e3640;
 	--st-ink:#15191e; --st-ink-2:#4d545e; --st-ink-3:#6c737d; --st-ink-4:#9aa1aa;
 	--st-ground:#eef0f2; --st-panel:#ffffff; --st-panel-2:#f6f7f8;
-	--st-line:#dde1e5; --st-line-2:#eaedf0; --st-hover:#e6eef7;
-	--st-edge:#cdd2d8; --st-edge-head:#d9dee4; --st-field:#c4cad2; --st-zebra:#f1f3f6;
+	--st-line:#c3c9d1; --st-line-2:#d0d5dc; --st-hover:#e6eef7;
+	--st-edge:#b5bdc7; --st-edge-head:#c3c9d1; --st-field:#c4cad2; --st-zebra:#f1f3f6;
 	--st-green:#1f8a4c; --st-amber:#e0a100; --st-blue:#2f6db5; --st-purple:#7a4fc0; --st-brown:#8a5a2b;
 	/* Inter for the data, as in Saldi; Outfit for what orients (bar, menu, breadcrumb, headings); Oswald for the big signs */
 	--st-font:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
@@ -190,6 +195,49 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st:not(:where(.st-ext)) .row > .right > input.textSmall + input.textMediumLarge.textSpace{width:162px}
 /* the red message after a full-width field holds only a space when there is no error: it no longer wraps under the field and doubles the row */
 .st:not(.st-ext) .row > .right > input.text + i{margin-left:-8px}
+/* cards (customer, contact person, employee, case information): the classic form is two 379 px columns in 828 px, which left
+   the right part of the panel empty. On a computer the two columns share the panel's width, a field fills its column
+   (up to 460 px), and the rows across both columns (Bemærkning, Stamkort, the contact list, the buttons) run the full width */
+@media screen and (min-width:901px){
+	.st:not(.st-ext) .content form > div[style*="width:379px"]{width:calc(50% - 24px) !important;margin-right:0 !important}
+	.st:not(.st-ext) .content form > div[style*="width:379px"][style*="margin-right:70px"]{margin-right:48px !important}
+	.st:not(.st-ext) .content form > div[style*="width:828px"],.st:not(.st-ext) .content form > .contentkontakt{width:100% !important;box-sizing:border-box}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > [class^=content][style*="808px"]{width:auto !important}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row{display:flex;align-items:flex-start}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .left{flex:0 0 auto}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right{float:none;flex:1 1 auto;width:auto;min-width:0;max-width:460px}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > input.text,
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > select[style*="194px"]{width:100% !important;box-sizing:border-box}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right:has(> input.textSmall + input.textMediumLarge),
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right:has(> input.textMediumLargeX + input[type=checkbox]){display:flex;align-items:center;gap:8px}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > input.textSmall + input.textMediumLarge.textSpace,
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right:has(> input.textMediumLargeX + input[type=checkbox]) > input.textMediumLargeX{flex:1 1 auto;width:auto;min-width:0;margin:0;box-sizing:border-box}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > input.textSmall{flex:0 0 auto;margin:0}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right:has(> textarea){max-width:none}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > textarea{width:100% !important;min-width:0 !important;max-width:none !important;box-sizing:border-box}
+	/* the task's "Vis som" row holds two label/field pairs, the second label blank: its three choices stand on one line */
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right + .left{display:none}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row:has(> .right + .left) > .right{flex:0 0 auto;width:auto}
+	/* the employee card's Stamkort (label | field | 81 px spacer | label | field): labels as wide as the card's own (98 px), the two field
+	   cells share the rest, and a 68 px spacer puts the second label column where the right column's labels start (the middle + 34 px).
+	   A table cell treats a calc() that mixes % and px as auto, so the widths are reached this way */
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.leftTableCell{width:98px}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.rightTableCell{width:auto}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td[style*="width:81px"]{width:68px !important}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.rightTableCell > input.text,.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.rightTableCell > select{width:100% !important;box-sizing:border-box}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td[colspan] > textarea{width:100%;min-width:0 !important;max-width:none !important;box-sizing:border-box}
+	/* with no field types set up a row is only label | spacer | label: the second label takes the right half, its text where the right column's starts */
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.leftTableCell:first-child + td[style*="width:81px"]{width:auto !important}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.leftTableCell:first-child + td[style*="width:81px"] + td.leftTableCell{width:50%;box-sizing:border-box;padding-left:41px}
+	/* the contact list's columns share its width in their old proportions (50 / 170 / 120 / 120 / 250 px) */
+	.st:not(.st-ext) .contentkontakt{width:auto}
+	.st:not(.st-ext) .contentkontakt ul li{display:flex;align-items:center}
+	.st:not(.st-ext) .contentkontakt ul li > a{display:flex;flex:1 1 0;min-width:0;margin:0;padding:0}
+	.st:not(.st-ext) .contentkontakt span.pos{flex:0 0 50px}
+	.st:not(.st-ext) .contentkontakt span.kontakt{flex:17 1 0;width:auto}
+	.st:not(.st-ext) .contentkontakt span.lokal,.st:not(.st-ext) .contentkontakt span.mobil{flex:12 1 0;width:auto}
+	.st:not(.st-ext) .contentkontakt span.email{flex:25 1 0;width:auto}
+}
 .st input:focus,.st select:focus,.st textarea:focus{outline:none;border-color:var(--st-steel);box-shadow:var(--st-focus)}
 .st input[type=checkbox],.st input[type=radio]{accent-color:var(--st-steel)}
 
@@ -261,6 +309,15 @@ body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color
 .st .contentkunde ul li,.st .contentkundesager ul li{padding:0 16px;background:#fff !important;border-bottom:1px solid var(--st-line-2);font-size:13px;font-variant-numeric:tabular-nums}
 /* zebra as in Saldi: every other row a light grey, the first row white */
 .st .contentkunde ul li:nth-child(even),.st .contentkundesager ul li:nth-child(even){background:var(--st-zebra) !important}
+/* a list filtered from its search row (stillads.js liveFilter): the rows left keep the zebra, the page links and range give way
+   to the count after the search button, and the suggestions under a search field wait while the list has rows for it */
+.st #paging_container.st-filtering .paging_content > li{background:#fff !important}
+.st #paging_container.st-filtering .paging_content > li.st-alt{background:var(--st-zebra) !important}
+.st #paging_container.st-filtering .paging_content > li:hover{background:var(--st-hover) !important}
+.st #paging_container.st-filtering .page_navigation,.st #paging_container.st-filtering .info_text{display:none !important}
+.st .st-filtercount{margin-left:14px;font-size:12.5px;color:var(--st-ink-3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.st .st-filtercount:empty{display:none}
+body.st-ac-hide .ac_results{display:none !important}
 .st .contentkunde ul li:last-child,.st .contentkundesager ul li:last-child{border-bottom:0}
 .st .contentkunde ul li:hover,.st .contentkundesager ul li:hover{background:var(--st-hover) !important;color:inherit}
 .st .contentkunde a,.st .contentkundesager a{float:none;display:flex;align-items:center;min-height:25px;padding:0;margin:0;color:var(--st-ink);background:transparent !important}

@@ -26,6 +26,11 @@
  *                 On a customer card Status takes width from Opstillingsadresse, so "Ordrebekræftelse" fits with its dot.
  *                 On Løn the Sum filter takes a little width from the five dates, so its field is not squeezed to a sliver beside Søg.
  *                 The planning charts' date bar stays in view under the top bar and the crumb trail, where the page pinned it over them.
+ *                 The search row over Sager, Kunder, Ansatte, Dagbog and Kontrolskemaer filters the list while you type (owner's wish).
+ *                 Enter opens the one row left, or the row whose number is exactly the one typed, through a click on its link,
+ *                 so a link's own confirm still asks (changing a case's customer); the arrows show the suggestions over all records.
+ *                 Tab moves on without taking a suggestion from the hidden box. A date matches from its start, typed with "-", "."
+ *                 or "/" (3-12 is the 3rd, not the 13th), keeps its rows while a four-digit year is typed, and 12-2026 is a month.
  */
 (function () {
 	'use strict';
@@ -564,6 +569,219 @@
 		}, { passive: true });
 	}
 
+	// The search row over a list (Sager, Kunder, Ansatte, Dagbog, Kontrolskemaer) was master's "find one and open it":
+	// suggestions from the whole regnskab under the field, and the button opened the one picked. The owner asked that it
+	// filters the list itself (14/12): while you type, the list shows the rows whose column holds the text, across all
+	// its pages, and the count stands after the search button. A number field matches from its start. The suggestions
+	// stay for what the list does not hold (an older case past the line count, another status): they show when no row
+	// matches, or on the down arrow. Enter or the button opens the row when one is left, and a picked suggestion as before.
+	// Each search field names the sort key of its column; the column is found by the head link that sorts on it.
+	var FILTERS = [
+		{ sagsagsnr: 'sagsnr', sagfirmanavn: 'firmanavn', sagadresse: 'udf_addr1' },
+		{ kontonr: 'kontonr', firmanavn: 'firmanavn', adresse: 'addr1 postnr bynavn' },
+		{ medarbejdernr2: 'nummer', medarbejdernavn2: 'navn', medarbejderadresse: 'addr1 postnr bynavn' },
+		{ n_dato: 'datotid', n_sagsnr: 'sagsnr', n_af: 'hvem', n_beskrivelse: 'beskrivelse' },
+		{ k_dato: 'datotid', k_sagsnr: 'sagsnr', k_af: 'skema_hvem', k_adresse: 'udf_addr1' }
+	];
+	var FROM_START = { sagsnr: true, kontonr: true, nummer: true };
+
+	function norm(text) { return String(text || '').replace(/ /g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
+
+	// A date typed as 3-12-2026 or 03.12.26 matches the list's "03-12-26 kl. 10:45", and a month typed as 12-2026 its "12-26".
+	function normDate(text) {
+		return text.replace(/\b(\d{1,2})[-.\/](\d{1,2})(?:[-.\/](?:\d\d)?(\d\d))?\b/g, function (m, d, mo, y) {
+			return ('0' + d).slice(-2) + '-' + ('0' + mo).slice(-2) + (y ? '-' + y : '');
+		}).replace(/\b(\d{1,2})[-.\/](?:19|20)(\d\d)\b/g, function (m, mo, y) {
+			return ('0' + mo).slice(-2) + '-' + y;
+		});
+	}
+
+	function liveFilter() {
+		var pager = document.getElementById('paging_container');
+		var content = pager ? pager.querySelector('.paging_content') : null;
+		var head = document.querySelector('.contentkundehead ul > li');
+		if (!content || !head) return;
+		var conf = null, form = null, c, k;
+		for (c = 0; c < FILTERS.length && !conf; c++) {
+			for (k in FILTERS[c]) break;
+			var first = document.querySelector('.maincontent input[type=text][name="' + k + '"]');
+			if (first && first.form && first.form.closest('.contentsoeg') && !pager.contains(first.form)) { conf = FILTERS[c]; form = first.form; }
+		}
+		if (!conf) return;
+		var links = head.children;
+		var sample = content.querySelector(':scope > li > a[href]');
+		var sameCount = sample && sample.children.length === links.length;
+		// the cell of a sort key: the one at its head link's place, or else the one with its head link's felt class
+		function cellOf(key) {
+			for (var i = 0; i < links.length; i++) {
+				if (!new RegExp('[?&]nysort=' + key + '(&|$)').test(links[i].getAttribute('href') || '')) continue;
+				if (sameCount) return { at: i };
+				var m = /\bfelt\d+\b/.exec(links[i].className);
+				return m ? { felt: m[0] } : null;
+			}
+			return null;
+		}
+		var fields = [];
+		for (var name in conf) {
+			var input = form.querySelector('input[type=text][name="' + name + '"]');
+			var cells = conf[name].split(' ').map(cellOf).filter(Boolean);
+			if (input && cells.length) fields.push({ input: input, cells: cells, fromStart: cells.length === 1 && FROM_START[conf[name]], date: /dato/.test(name) });
+		}
+		if (!fields.length) return;
+		var rows = [].slice.call(content.children).map(function (li) {
+			var a = li.querySelector(':scope > a[href]');
+			var spans = a ? a.children : li.children;
+			var text = fields.map(function (f) {
+				return f.cells.map(function (cell) {
+					var el = cell.felt ? (a || li).querySelector(':scope > .' + cell.felt) : spans[cell.at];
+					return el ? norm(el.textContent) : '';
+				}).join(' ');
+			});
+			// a date cell is also kept in the short form a typed date becomes (an old row may print 01-01-1970)
+			return { li: li, a: a, text: text, dtext: text.map(function (t, i) { return fields[i].date ? normDate(t) : t; }) };
+		});
+		var bar = document.getElementById('st-appbar');
+		var countText = (bar && bar.getAttribute('data-filter-count')) || '%s / %s';
+		var moreText = (bar && bar.getAttribute('data-filter-more')) || '';
+		var limit = document.querySelector('.maincontent select[name$="limit"]');
+		var cut = limit && limit.offsetParent && /^\d+$/.test(limit.value) && rows.length >= +limit.value;
+		var find = form.querySelector('input[type=submit]');
+		var count = document.createElement('span');
+		count.className = 'st-filtercount';
+		count.setAttribute('aria-live', 'polite');
+		if (find) find.parentNode.appendChild(count);
+		var picked = form.querySelector('input[type=hidden].id');
+		var active = false, hits = [], want = false, queued = 0, raw = [], terms = [], rawAt = [], partly = [];
+
+		function apply() {
+			queued = 0;
+			// the list writes its dates with "-", so a date typed with "." or "/" (1.12.26) is read with "-" from its first key
+			raw = fields.map(function (f) { var t = norm(f.input.value); return f.date ? t.replace(/[.\/]/g, '-') : t; });
+			terms = raw.map(function (t, i) { return fields[i].date ? normDate(t) : t; });
+			// a date as typed also counts as the start of the row's date, with or without its leading 0 (3-1 on its way to
+			// 03-12, 01-01-19 in an old row's 01-01-1970), never inside it (3-12 is not 13-12, 1-2 is not January's 01-25)
+			rawAt = raw.map(function (t, i) { return fields[i].date && t ? new RegExp('^0?' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : null; });
+			// a four-digit year half typed (3-12-20, 3-12-202) keeps the rows of that day while the year is finished
+			partly = raw.map(function (t, i) {
+				var m = fields[i].date && /^(\d{1,2}[-.\/]\d{1,2}[-.\/])(?:(?:19|20)(\d?)|[12])$/.exec(t);
+				return m ? normDate(m[1]) + (m[2] || '') : '';
+			});
+			var any = terms.some(Boolean);
+			hits = [];
+			if (any) {
+				for (var r = 0; r < rows.length; r++) {
+					var ok = true;
+					for (var f = 0; f < fields.length && ok; f++) {
+						if (!terms[f]) continue;
+						var at = fields[f].date ? (rows[r].dtext[f].indexOf(terms[f]) > -1 || rawAt[f].test(rows[r].text[f]) ||
+							(partly[f] && rows[r].dtext[f].indexOf(partly[f]) > -1) ? 0 : -1) : rows[r].text[f].indexOf(terms[f]);
+						ok = fields[f].fromStart ? at === 0 : at > -1;
+					}
+					rows[r].li.style.display = ok ? '' : 'none';
+					if (ok) hits.push(rows[r]);
+					rows[r].li.classList.toggle('st-alt', ok && hits.length % 2 === 0);
+				}
+			}
+			if (any !== active) {
+				active = any;
+				pager.classList.toggle('st-filtering', any);
+				if (!any) restore();
+			}
+			count.textContent = any ? countText.replace('%s', hits.length).replace('%s', rows.length) + (cut && moreText ? ' · ' + moreText : '') : '';
+			document.body.classList.toggle('st-ac-hide', any && hits.length > 0 && !want);
+		}
+		// the list's own paging takes over again at the page it was on
+		function restore() {
+			for (var r = 0; r < rows.length; r++) { rows[r].li.style.display = ''; rows[r].li.classList.remove('st-alt'); }
+			var $ = window.jQuery, page = $ ? $(pager).find('.page_navigation:first .active_page') : null;
+			if (page && page.length) page.first().trigger('click');
+		}
+		// the one row left, or the one whose number is exactly the one typed (12 among 120-129); a click on its link,
+		// so the link's own confirm runs (changing a case's customer asks first)
+		function open() {
+			var one = hits.length === 1 ? hits[0] : null;
+			if (!one) {
+				var exact = hits.filter(function (h) {
+					return fields.some(function (f, i) { return f.fromStart && terms[i] && h.text[i] === terms[i]; });
+				});
+				if (exact.length === 1) one = exact[0];
+			}
+			if (one && one.a) one.a.click();
+			return !!(one && one.a);
+		}
+		// a filter still waiting for the typing to pause runs before Enter or the button reads the rows
+		function flush() { if (queued) { clearTimeout(queued); apply(); } }
+		function isField(el) { for (var f = 0; f < fields.length; f++) if (fields[f].input === el) return true; return false; }
+		// the field's own suggestion box (the plugin keeps one per field and sets its left to the field's): drawn, and maybe
+		// still hidden by st-ac-hide (the plugin's hide() writes display none, its show() block or ""), or open on the screen
+		function acBox(input, shown) {
+			var x = input.getBoundingClientRect().left + window.pageXOffset;
+			return [].some.call(document.querySelectorAll('.ac_results'), function (b) {
+				if (Math.abs(parseFloat(b.style.left) - x) > 2) return false;
+				return shown ? b.offsetParent !== null : b.style.display !== 'none';
+			});
+		}
+
+		for (var f = 0; f < fields.length; f++) {
+			fields[f].input.addEventListener('input', function () {
+				want = false;
+				if (picked) picked.value = '';
+				if (!queued) queued = setTimeout(apply, 60);
+			});
+		}
+		// before the suggestion box's own keys: the arrows ask for suggestions, Enter opens the one row left
+		document.addEventListener('keydown', function (e) {
+			if (!isField(e.target)) return;
+			if (e.key === 'Enter') flush();
+			if (!active || !hits.length) return;
+			// the box was closed (Escape, a click elsewhere) before a suggestion was picked: the list takes the keys again
+			if (want && !(picked && picked.value) && !acBox(e.target, true)) {
+				want = false;
+				document.body.classList.add('st-ac-hide');
+			}
+			if (want) return;
+			// a suggestion already taken is what Enter submits, as the button does
+			if (picked && picked.value) return;
+			if (e.key === 'Tab') {
+				// the box is only hidden while the list has rows: Tab moves on and does not take its first suggestion unseen
+				[].forEach.call(document.querySelectorAll('.ac_results li.ac_over'), function (li) { li.classList.remove('ac_over'); });
+			} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'PageDown' || e.key === 'PageUp') {
+				var drawn = acBox(e.target, false);
+				want = true;
+				document.body.classList.remove('st-ac-hide');
+				// a box already drawn is only shown, with its first suggestion still marked; else the plugin fetches it
+				if (drawn) {
+					e.preventDefault();
+					e.stopPropagation();
+				}
+			} else if (e.key === 'Enter') {
+				e.preventDefault();
+				e.stopPropagation();
+				open();
+			}
+		}, true);
+		// the button opens the row as Enter does, before its own click check (changing a case's customer alerts
+		// "no customer chosen" when no suggestion was taken); with no row to open, that check runs as before
+		if (find) form.addEventListener('click', function (e) {
+			if (e.target !== find) return;
+			flush();
+			if (!active || !hits.length || (picked && picked.value)) return;
+			if (open()) {
+				e.preventDefault();
+				e.stopPropagation();
+			}
+		}, true);
+		form.addEventListener('submit', function (e) {
+			flush();
+			if (!active || !hits.length || (picked && picked.value)) return;
+			e.preventDefault();
+			open();
+		}, true);
+		// fields the browser filled in again (back to the page) filter at once
+		apply();
+		window.addEventListener('pageshow', function () { if (fields.some(function (x) { return x.input.value; })) apply(); });
+	}
+
 	function usermenu() {
 		var d = document.querySelector('.st-user');
 		if (!d) return;
@@ -589,6 +807,7 @@
 		listTools();
 		freezeHead();
 		ganttHead();
+		liveFilter();
 	}
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
 })();

@@ -10105,6 +10105,8 @@ settings.orders.post_immediately_waiting_sales	Salgsfakturaer venter på at bliv
 settings.save.lock_failed	Ændringen er ikke gemt, fordi indstillingen ikke kunne låses til at gemme den. Prøv igen om lidt.	The change has not been saved because the setting could not be locked for saving. Try again in a moment.	Endringen er ikke lagret fordi innstillingen ikke kunne låses for lagring. Prøv igjen om litt.
 sidebar.more_above	Vis menupunkterne ovenfor	Show the menu items above	Vis menypunktene over
 sidebar.more_below	Vis flere menupunkter	Show more menu items	Vis flere menypunkter
+stillads.filter_count	Viser %s af %s	Showing %s of %s	Viser %s av %s
+stillads.filter_more	pil ned: forslag uden for listen	down arrow: suggestions outside the list	pil ned: forslag utenfor listen
 stillads.nav.main	Hovedmenu	Main menu	Hovedmeny
 stillads.show_fewer	Vis færre	Show fewer	Vis færre
 stillads.show_rows	Vis alle %s linjer	Show all %s lines	Vis alle %s linjer
