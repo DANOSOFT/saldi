@@ -1,5 +1,5 @@
 <?php
-// tests/characterization/debitor/CustomerNotesEscapeTest.test.php
+// tests/characterization/debitor/CustomerNotesEscapeTest.test.php --- 2026-12-14
 //
 // The customer card's Bemærkning (adresser.notes) is shown as text, not as part of the page, everywhere an order
 // page or the Sager customer card draws it (SST-1100):
@@ -17,6 +17,7 @@
 // History:
 // 20261214 CL/MMR SST-1100 Created.
 //                 Codex round 1: € and Š in the note (LATIN9 only), and the Sager card's Gem round trip.
+//                 Codex round 2: Gem posts line breaks as CRLF, as a browser does, and a CRLF note survives a second Gem.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../support/PageForm.php';
@@ -155,23 +156,41 @@ final class CustomerNotesEscapeTest extends CharacterizationTestCase
         $this->assertSame(1, $textarea->length, 'the Bemærkning box');
         // A form field is posted back, so it carries the stored text in the page's charset. On a LATIN9 installation
         // the page declares ISO-8859-1, so the browser shows € as ¤ there, as for every other field (outside SST-1100);
-        // what matters is that the field holds the whole note and that Gem writes back exactly what is stored.
+        // what matters is that the field holds the whole note and that Gem writes the stored bytes back.
         $shown = $encode === '' ? self::NOTE : strtr(self::NOTE, ['€' => '¤', 'Š' => '¦']);
         $this->assertSame($shown, $hidden->item(0)->getAttribute('value'), 'the value does not stop at the apostrophe');
         $this->assertSame($shown, $textarea->item(0)->textContent, 'the box shows the whole note');
 
-        // Gem as a browser posts it: every field of the form, encoded in the page's charset.
+        // Gem as a browser posts it (sager/kunder.php is unchanged by SST-1100, debitor/debkort_save.php too).
+        $this->gemAsABrowser($html, $encode, '12345678');
+        $row = self::one('SELECT notes, tlf FROM adresser WHERE id = $1', [$this->debtor['id']]);
+        $this->assertSame('12345678', $row['tlf'], 'Gem saved the card');
+        // A browser posts every line break as CRLF, so a note stored with LF (by an integration or import) is stored
+        // with CRLF after a Gem, before this fix too; every byte else is kept, € and Š included.
+        $this->assertSame(str_replace("\n", "\r\n", self::NOTE), $row['notes'], 'the note is kept, line breaks as the browser posts them');
+
+        // A note typed in the box, as the first Gem left it (CRLF), survives a second Gem byte for byte.
+        $this->gemAsABrowser($this->sagerCard('', $encode)['html'], $encode, '87654321');
+        $row = self::one('SELECT notes, tlf FROM adresser WHERE id = $1', [$this->debtor['id']]);
+        $this->assertSame('87654321', $row['tlf'], 'the second Gem saved the card');
+        $this->assertSame(str_replace("\n", "\r\n", self::NOTE), $row['notes'], 'a CRLF note is stored unchanged');
+    }
+
+    /**
+     * Presses Gem on a drawn Sager customer card as a browser does: every field of the form, each line break as CRLF
+     * (the HTML form serialization), encoded in the page's charset (Windows-1252 for the ISO-8859-1 a LATIN9 page
+     * declares), with Telefon changed so the test can see that Gem saved.
+     */
+    private function gemAsABrowser(string $html, string $encode, string $tlf): void
+    {
         $fields = PageForm::fields($html, 'ret_kunde') + ['gem_rettelse' => 'Gem/opdatér'];
         $this->assertArrayHasKey('tlf', $fields, 'the form has a Telefon field');
-        $fields['tlf'] = '12345678'; // a change elsewhere on the card, so the test sees that Gem saved
+        $fields['tlf'] = $tlf;
+        $fields = array_map(static fn(string $v): string => preg_replace("/\r\n|\r|\n/", "\r\n", $v), $fields);
         if ($encode !== '') {
             $fields = array_map(static fn(string $v): string => mb_convert_encoding($v, 'Windows-1252', 'UTF-8'), $fields);
         }
         $res = $this->sagerCard(http_build_query($fields), $encode);
         $this->assertSame([], $res['alerts'], 'Gem is accepted');
-
-        $row = self::one('SELECT notes, tlf FROM adresser WHERE id = $1', [$this->debtor['id']]);
-        $this->assertSame('12345678', $row['tlf'], 'Gem saved the card');
-        $this->assertSame(self::NOTE, $row['notes'], 'the stored note is unchanged, € included');
     }
 }
