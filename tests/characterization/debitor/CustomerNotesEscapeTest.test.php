@@ -18,6 +18,7 @@
 // 20261214 CL/MMR SST-1100 Created.
 //                 Codex round 1: € and Š in the note (LATIN9 only), and the Sager card's Gem round trip.
 //                 Codex round 2: Gem posts line breaks as CRLF, as a browser does, and a CRLF note survives a second Gem.
+//                 Codex round 4: finans/ordre.php finds the note of an account number whose LATIN9 bytes are valid UTF-8.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../support/PageForm.php';
@@ -113,6 +114,22 @@ final class CustomerNotesEscapeTest extends CharacterizationTestCase
 
         $spans = $xpath->query("//td[@colspan='9']/span[contains(@style, 'rgb(255,0,0)')]");
         $this->assertSame(1, $spans->length, 'one red note line');
+        $this->assertSame(['text' => self::NOTE, 'elements' => []], self::shown($spans->item(0)));
+    }
+
+    #[DataProvider('charsets')]
+    public function test_the_older_order_page_finds_the_note_of_an_account_number_whose_latin9_bytes_read_as_utf8(string $encode): void
+    {
+        // Ã© is C3 A9 in LATIN9, which is also valid UTF-8 (é). The page reads kontonr from the order row in the
+        // connection encoding, so its lookup must not normalize it to another account number.
+        $kontonr = 'A-Ã©-' . $this->debtor['id'];
+        self::rows('UPDATE adresser SET kontonr = $1 WHERE id = $2', [$kontonr, $this->debtor['id']]);
+        self::rows('UPDATE ordrer SET kontonr = $1 WHERE id = $2', [$kontonr, $this->orderId]);
+
+        $xpath = self::xpath($this->orderPage('finans/ordre.php', "id={$this->orderId}", $encode));
+
+        $spans = $xpath->query("//td[@colspan='9']/span[contains(@style, 'rgb(255,0,0)')]");
+        $this->assertSame(1, $spans->length, 'the note of the order\'s own account is found');
         $this->assertSame(['text' => self::NOTE, 'elements' => []], self::shown($spans->item(0)));
     }
 
