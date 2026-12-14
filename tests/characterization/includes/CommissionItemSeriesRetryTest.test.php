@@ -20,7 +20,7 @@
 // 20261130 CL/MMR SD-831 Review round 18: outside webservice mode (the booking signup) a refused write is a failure that returns; the caller's flags are put back.
 // 20261201 CL/MMR SD-831 Review round 20: several account numbers in one run give the same items whatever their order, at most one customer number's worth.
 // 20261210 CL/MMR SD-831 Review round 27: the item numbers are sorted with COLLATE "C" (byte order), so the expected order holds whatever the test database's default collation is (CI's put kbab-5250 before KBAB-5251).
-// 20261214 CL/MMR SD-831 Review round 29: with includes/applicationLog.php (live) the write log is read from this installation's temp/<db> (applicationLogDirectory()), older versions keep the working-directory folder.
+// 20261214 CL/MMR SD-831 Review round 29: with includes/applicationLog.php (live) the write log is read from this installation's temp/<db> (applicationLogDirectory()), older versions keep the working-directory folder, and only folders the test made are removed.
 // 20261214 CL/MMR SD-831 Review round 30: the cleanup removes only the log files the run made in the tenant folder, and a folder only when the test made it and it is empty.
 
 declare(strict_types=1);
