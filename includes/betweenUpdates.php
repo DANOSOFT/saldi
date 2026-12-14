@@ -1083,12 +1083,28 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 // The column becomes boolean once: 'f' and '0' (closed at the login) and 'false' (closed in varchar) become false,
 // 't', 'true', '1' and 'on' become true, anything else NULL (active, as the login has always let such a user in; the
 // user count of the subscription and Assist then treat them as active too). MySQL/MariaDB are left as they are.
-// No step above reads brugere.status in SQL. Two first logins at once: the second ALTER waits for the first's table lock and then
-// converts a boolean column again, which keeps every value (true::text is 'true', false::text is 'false').
-$qtxt = "SELECT data_type AS data_type FROM information_schema.columns WHERE table_name='brugere' and column_name='status'" . $sawanehSchema;
-if (!$sawanehMysql && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) && strtolower((string) $r['data_type']) !== 'boolean') {
-	db_modify("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT", __FILE__ . " linje " . __LINE__);
-	db_modify("ALTER TABLE brugere ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END", __FILE__ . " linje " . __LINE__);
+// No step above reads brugere.status in SQL. One login at a time converts (a session lock); a login that waited reads the type
+// again and finds it boolean. Dropping the default and changing the type is one statement, so a failure (e.g. a view on the
+// column) leaves type and default as they were; it is logged and the next login tries again, and the login itself goes on.
+if (!$sawanehMysql) {
+	include_once(__DIR__ . '/database/compatibility.php');
+	$qtxt = "SELECT data_type AS data_type FROM information_schema.columns WHERE table_name='brugere' and column_name='status'" . $sawanehSchema;
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	if ($r && strtolower((string) $r['data_type']) !== 'boolean') {
+		db_select("SELECT pg_advisory_lock(hashtext('saldi_brugere_status_type'))", __FILE__ . " linje " . __LINE__);
+		try {
+			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+			if ($r && strtolower((string) $r['data_type']) !== 'boolean') {
+				db_with_exceptions(function () {
+					db_modify("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT, ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END", __FILE__ . " linje " . __LINE__);
+				});
+			}
+		} catch (RuntimeException $e) {
+			error_log('SST-1141 brugere.status to boolean: ' . $e->getMessage());
+		} finally {
+			db_select("SELECT pg_advisory_unlock(hashtext('saldi_brugere_status_type'))", __FILE__ . " linje " . __LINE__);
+		}
+	}
 }
 
 ?>

@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
  *
  * History:
  * 20261214 CL/MMR SST-1141 Created.
+ *                 Codex round 4: a failed conversion leaves type and default as they were; a login that waited for the lock converts nothing.
  */
 #[RunTestsInSeparateProcesses]
 final class BrugereStatusTypeMigrationTest extends TestCase
@@ -38,16 +39,22 @@ final class BrugereStatusTypeMigrationTest extends TestCase
         }
         self::$conn = TestDatabase::connect(TestDatabase::sqlFixture(static::class)->name());
         $GLOBALS['__bst_conn'] = self::$conn;
-        // The database layer of includes/db_query.php on this connection; a failed statement fails the test.
+        // The database layer of includes/db_query.php on this connection with db_throw_errors set: a failed statement throws
+        // (pg_send_query/pg_get_result report the error without a PHP warning, as the deliberate failure test expects one).
         eval('
             function db_select($q, $where = "", $global = false) {
-                $r = pg_query($GLOBALS["__bst_conn"], $q);
-                if ($r === false) {
-                    throw new \RuntimeException(pg_last_error($GLOBALS["__bst_conn"]) . " in: " . $q);
+                if (str_contains($q, "pg_advisory_lock(") && isset($GLOBALS["__bst_on_lock"])) {
+                    ($GLOBALS["__bst_on_lock"])();
+                }
+                pg_send_query($GLOBALS["__bst_conn"], $q);
+                $r = pg_get_result($GLOBALS["__bst_conn"]);
+                $error = $r === false ? "no result" : pg_result_error($r);
+                if ($error !== "") {
+                    throw new \RuntimeException($error . " in: " . $q);
                 }
                 return $r;
             }
-            function db_modify($q, $where = "", $global = false) { return db_select($q, $where); }
+            function db_modify($q, $where = "", $global = false) { $GLOBALS["__bst_modified"][] = $q; return db_select($q, $where); }
             function db_fetch_array($r) { return pg_fetch_array($r); }
         ');
         require_once dirname(__DIR__, 3) . '/includes/opdat_func/databaseDialect.php';
@@ -70,10 +77,23 @@ final class BrugereStatusTypeMigrationTest extends TestCase
         self::assertNotFalse($start, 'the brugere.status block is missing from includes/betweenUpdates.php');
         $end = strpos($src, "\n\n", $start);
         $block = substr($src, $start, $end - $start);
+        // __DIR__ in eval()'d code is this test's directory; the block means includes/.
+        $block = str_replace('__DIR__', var_export(dirname(__DIR__, 3) . '/includes', true), $block);
         $db_type = 'postgresql';
         $sawanehSchema = opdat_schema_filter($db_type);
         $sawanehMysql = opdat_is_mysql($db_type);
         eval($block);
+    }
+
+    private static function columnDefault(): ?string
+    {
+        $v = pg_fetch_result(pg_query(self::$conn, "SELECT column_default FROM information_schema.columns WHERE table_name = 'brugere' AND column_name = 'status' AND table_schema = current_schema()"), 0, 0);
+        return $v === null ? null : (string) $v;
+    }
+
+    private static function advisoryLocksHeld(): int
+    {
+        return (int) pg_fetch_result(pg_query(self::$conn, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"), 0, 0);
     }
 
     private static function columnType(): string
@@ -141,5 +161,50 @@ final class BrugereStatusTypeMigrationTest extends TestCase
         self::assertSame('boolean', self::columnType());
         self::assertSame(array('never' => 'NULL', 'closed' => 'false', 'open' => 'true'), self::statuses());
         self::assertCloseAndReopenWork();
+    }
+    public function testAFailedConversionLeavesTypeAndDefaultAsTheyWereAndTheLoginGoesOn(): void
+    {
+        self::exec('CREATE TEMP TABLE brugere (id integer PRIMARY KEY, brugernavn text, status smallint DEFAULT 1)');
+        self::exec("INSERT INTO brugere (id, brugernavn, status) VALUES (1, 'closed', 0), (2, 'open', 1)");
+        // A view on the column makes ALTER TYPE fail ("cannot alter type of a column used by a view or rule").
+        self::exec('CREATE TEMP VIEW brugere_status AS SELECT id, status FROM brugere');
+        $log = ini_get('error_log');
+        ini_set('error_log', '/dev/null');
+        try {
+            self::runBlock(); // must not throw: the failure is logged and the next login tries again
+        } finally {
+            ini_set('error_log', (string) $log);
+        }
+
+        self::assertSame('smallint', self::columnType());
+        self::assertSame('1', self::columnDefault(), 'the default is not dropped without the type change');
+        self::assertSame(array('closed' => '0', 'open' => '1'), self::statuses());
+        self::assertSame(0, self::advisoryLocksHeld(), 'the conversion lock is released after the failure');
+
+        self::exec('DROP VIEW brugere_status');
+        self::runBlock();
+        self::assertSame('boolean', self::columnType());
+        self::assertNull(self::columnDefault());
+        self::assertSame(array('closed' => 'false', 'open' => 'true'), self::statuses());
+    }
+
+    public function testALoginThatWaitedForTheLockFindsTheColumnConvertedAndDoesNotConvertAgain(): void
+    {
+        self::exec("CREATE TEMP TABLE brugere (id integer PRIMARY KEY, brugernavn text, status varchar DEFAULT '1')");
+        self::exec("INSERT INTO brugere (id, brugernavn, status) VALUES (1, 'closed', 'false'), (2, 'open', 't')");
+        // While this login waits for the lock, another login converts the column (as the block does) and releases the lock.
+        $GLOBALS['__bst_on_lock'] = function (): void {
+            unset($GLOBALS['__bst_on_lock']);
+            self::exec("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT, ALTER COLUMN status TYPE boolean USING CASE WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true END");
+        };
+        $GLOBALS['__bst_modified'] = array();
+
+        self::runBlock();
+
+        self::assertArrayNotHasKey('__bst_on_lock', $GLOBALS, 'the block took the conversion lock');
+        self::assertSame(array(), $GLOBALS['__bst_modified'], 'no second ALTER once the type is read again under the lock');
+        self::assertSame('boolean', self::columnType());
+        self::assertSame(array('closed' => 'false', 'open' => 'true'), self::statuses());
+        self::assertSame(0, self::advisoryLocksHeld());
     }
 }
