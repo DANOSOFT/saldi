@@ -41,6 +41,7 @@
 //                The form carries the ids of the lines it was drawn with (order_lines_drawn), and its save puts a new line after the lines it did not show and keeps those off the positions it writes (includes/stdFunc/orderLinePositions.php).
 //                The save locks the order row first, so a second save reads the lines the first one wrote.
 // 20261214 CL/MMR SST-1100 The customer card's Bemærkning is shown as text (customerNotesHtml()), and the account number in its lookup is escaped.
+//                 It comes from the order row in the connection encoding, so it is escaped without encoding normalization.
 
 @session_start();
 $s_id=session_id();
@@ -1509,7 +1510,7 @@ function ordreside($id,$regnskab)
 #	 print "<tr><td><textarea style=\"font-family: helvetica,arial,sans-serif;\" name=lev_adr rows=5 cols=35>$lev_adr</textarea></td></tr>\n";
 		print "</td></tr></tbody></table></td>";
 		print "</td></tr><tr><td align=center colspan=3><table cellpadding=0 cellspacing=0><tbody>";
-		$query = db_select("select notes from adresser where kontonr = '" . db_escape_string((string)$kontonr) . "'",__FILE__ . " linje " . __LINE__);
+		$query = db_select("select notes from adresser where kontonr = '" . db_escape_string((string)$kontonr, false) . "'",__FILE__ . " linje " . __LINE__); # SST-1100 read from ordrer, already in the connection encoding
 		if ($row2 = db_fetch_array($query)) {
 			$notes = customerNotesHtml($row2['notes'], $charset); # SST-1100 shown as text, not as part of the page
 			print "<tr><td colspan=9 witdh=100%> <span style='color: rgb(255,0,0);'>$notes</td></tr><tr><td colspan=9 witdh=100%><hr></td></tr>\n";
