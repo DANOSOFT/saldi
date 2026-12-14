@@ -90,13 +90,7 @@ $s_id=session_id();
 		($sag_id)?$funktion='':$funktion='sagsliste';  
 	}
 	if ($funktion == 'ret_kunde') {
-		$kundekortUrl = 'kunder.php?funktion=ret_kunde&konto_id=' . (int)$konto_id . '&sag_id=' . (int)$sag_id;
-		if (headers_sent()) {
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=" . htmlspecialchars($kundekortUrl) . "\">";
-		} else {
-			header('Location: ' . $kundekortUrl);
-		}
-		exit;
+		redirect_to_customer_card((int)$konto_id, (int)$sag_id);
 	}
 	
 ini_set("display_errors", "0");
@@ -1180,6 +1174,28 @@ function opret_sag() {
 		</div><!-- end of contentkunde -->
 		<div class=\"page_navigation $abortlist\"></div>
 		</div><!-- end of pagin_content -->";
+}
+
+/**
+ * Sends the old address sager.php?funktion=ret_kunde to the customer card in kunder.php, the same page as the
+ * case's «Til kunde» button, and ends the request.
+ * Uses a Location header, or a meta refresh when output has already started.
+ *
+ * No parameter types: the page still calls $funktion($sag_id) for any declared function (MB-158), so a typed
+ * signature would turn a hand-written URL into a TypeError; both values are cast here instead.
+ *
+ * @param int|string $kontoId The customer's adresser id (0 opens kunder.php's empty customer form).
+ * @param int|string $sagId   The case id, passed on so the customer card can link back to the case.
+ * @return never
+ */
+function redirect_to_customer_card($kontoId, $sagId = 0) {
+	$url = 'kunder.php?funktion=ret_kunde&konto_id=' . (int)$kontoId . '&sag_id=' . (int)$sagId;
+	if (headers_sent()) {
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=" . htmlspecialchars($url) . "\">";
+	} else {
+		header('Location: ' . $url);
+	}
+	exit;
 }
 
 function vis_sag() {
