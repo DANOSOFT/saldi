@@ -20,6 +20,7 @@
 // 20261130 CL/MMR SD-831 Review round 18: outside webservice mode (the booking signup) a refused write is a failure that returns; the caller's flags are put back.
 // 20261201 CL/MMR SD-831 Review round 20: several account numbers in one run give the same items whatever their order, at most one customer number's worth.
 // 20261210 CL/MMR SD-831 Review round 27: the item numbers are sorted with COLLATE "C" (byte order), so the expected order holds whatever the test database's default collation is (CI's put kbab-5250 before KBAB-5251).
+// 20261214 CL/MMR SD-831 Review round 29: with includes/applicationLog.php (live) the write log is read from this installation's temp/<db> (applicationLogDirectory()), older versions keep the working-directory folder, and only folders the test made are removed.
 
 declare(strict_types=1);
 
@@ -302,13 +303,33 @@ final class CommissionItemSeriesRetryTest extends TestCase
      */
     public function testTheWriteLogHoldsWholeStatementsThatMakeTheSameItems(): void
     {
-        $dir = sys_get_temp_dir() . '/saldi_sd831_log_' . getmypid();
-        $log = $dir . '/temp/' . $GLOBALS['db'] . '/.ht_modify.log';
-        if (!is_dir(dirname($log))) {
-            mkdir(dirname($log), 0770, true);
-        }
+        // Versions with includes/applicationLog.php write the log in this installation's temp/<db>, whatever the
+        // working directory; older versions write temp/<db> relative to it, so the test then works in its own folder
+        $applicationLog = function_exists('applicationLogDirectory');
+        $createdFolders = array();
         $cwd = getcwd();
-        chdir($dir);
+        if ($applicationLog) {
+            $log = applicationLogDirectory((string)$GLOBALS['db']) . '/.ht_modify.log';
+            foreach (array(dirname($log, 2), dirname($log)) as $folder) {
+                if (!is_dir($folder)) {
+                    mkdir($folder, 0770);
+                    $createdFolders[] = $folder;
+                }
+            }
+        } else {
+            $dir = sys_get_temp_dir() . '/saldi_sd831_log_' . getmypid();
+            $log = $dir . '/temp/' . $GLOBALS['db'] . '/.ht_modify.log';
+            foreach (array($dir, $dir . '/temp', dirname($log)) as $folder) {
+                if (!is_dir($folder)) {
+                    mkdir($folder, 0770);
+                    $createdFolders[] = $folder;
+                }
+            }
+            chdir($dir);
+        }
+        // Only what this test writes is read, also when the log was there before
+        clearstatcache(true, $log);
+        $logStart = is_file($log) ? (int)filesize($log) : 0;
         try {
             $GLOBALS['db_skriv_id'] = 2;
             $seeds = array('kbsil1200', "kbæb4999\n", "KNæb4999\n");
@@ -318,8 +339,10 @@ final class CommissionItemSeriesRetryTest extends TestCase
             self::assertSame(10000, $this->runForDebitors());
             $written = $this->itemNumbers();
 
+            clearstatcache(true, $log);
+            self::assertTrue(is_file($log) && is_readable($log), "the write log $log is readable");
             $inserts = array();
-            foreach (preg_split('/;\n/', (string)file_get_contents($log)) as $chunk) {
+            foreach (preg_split('/;\n/', (string)file_get_contents($log, false, null, $logStart)) as $chunk) {
                 $statement = trim(preg_replace('/^--[^\n]*\n/m', '', $chunk));
                 if (stripos($statement, 'insert into varer') === 0) {
                     $inserts[] = $statement;
@@ -346,14 +369,15 @@ final class CommissionItemSeriesRetryTest extends TestCase
         } finally {
             $GLOBALS['db_skriv_id'] = 0;
             chdir($cwd);
-            // db_select() and db_modify() leave their logs here; the folder is this test's own
-            foreach (scandir(dirname($log)) ?: array() as $file) {
-                if (is_file(dirname($log) . '/' . $file)) {
-                    unlink(dirname($log) . '/' . $file);
+            // Only folders this test made are removed, with the log files db_select() and db_modify() left in them
+            foreach (array_reverse($createdFolders) as $folder) {
+                foreach (scandir($folder) ?: array() as $file) {
+                    if (is_file($folder . '/' . $file)) {
+                        unlink($folder . '/' . $file);
+                    }
                 }
-            }
-            foreach (array(dirname($log), $dir . '/temp', $dir) as $folder) {
-                if (is_dir($folder)) {
+                // A folder someone else wrote into meanwhile stays
+                if (count(scandir($folder) ?: array('x')) === 2) {
                     rmdir($folder);
                 }
             }
