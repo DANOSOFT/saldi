@@ -165,9 +165,9 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     public static function otherNumbers(): array
     {
         return [
-            'another number'                                         => ['1'],
-            'a quote that ends the text and adds a condition always true' => ["x' or '1'='1"],
-            'the right number followed by a quote'                   => ["<kontonr>'"],
+            'another number'                                        => ['1'],
+            'a number with a quote and a second condition after it' => ["1' or 'a'='a"],
+            'the right number followed by a quote'                  => ["<kontonr>'"],
         ];
     }
 
