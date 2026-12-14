@@ -293,17 +293,6 @@ $qtxt = "SELECT column_name FROM information_schema.columns WHERE table_name='br
 if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 	db_modify("ALTER TABLE brugere ADD COLUMN status boolean", __FILE__ . " linje " . __LINE__);
 }
-// 20261214 CL/MMR SST-1141 Older PostgreSQL ledgers have brugere.status as smallint or varchar, where closing or reopening a user
-// (status = false / true) stops with a database error, or in varchar stores the text 'false', which the login did not read as closed
-// (the closed-user checks read it as closed since SST-1141 too, until this block has made the column boolean).
-// The column becomes boolean once: 'f' and '0' (closed at the login) and 'false' (closed in varchar) become false,
-// 't', 'true', '1' and 'on' become true, anything else NULL (active, as the login has always let such a user in; the
-// user count of the subscription and Assist then treat them as active too). MySQL/MariaDB are left as they are.
-$qtxt = "SELECT data_type AS data_type FROM information_schema.columns WHERE table_name='brugere' and column_name='status'" . $sawanehSchema;
-if (!$sawanehMysql && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) && strtolower((string) $r['data_type']) !== 'boolean') {
-	db_modify("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT", __FILE__ . " linje " . __LINE__);
-	db_modify("ALTER TABLE brugere ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END", __FILE__ . " linje " . __LINE__);
-}
 
 // 20260930 Sawaneh Roles stage 2 (§6.2): every user without a role gets one; other rights patterns become
 // custom roles, kept for review on the dashboard. Last in the file, after the audit_log columns exist.
@@ -1086,6 +1075,20 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 	} catch (Throwable $e) {
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
 	}
+}
+
+// 20261214 CL/MMR SST-1141 Older PostgreSQL ledgers have brugere.status as smallint or varchar, where closing or reopening a user
+// (status = false / true) stops with a database error, or in varchar stores the text 'false', which the login did not read as closed
+// (the closed-user checks read it as closed since SST-1141 too, until this block has made the column boolean).
+// The column becomes boolean once: 'f' and '0' (closed at the login) and 'false' (closed in varchar) become false,
+// 't', 'true', '1' and 'on' become true, anything else NULL (active, as the login has always let such a user in; the
+// user count of the subscription and Assist then treat them as active too). MySQL/MariaDB are left as they are.
+// No step above reads brugere.status in SQL. Two first logins at once: the second ALTER waits for the first's table lock and then
+// converts a boolean column again, which keeps every value (true::text is 'true', false::text is 'false').
+$qtxt = "SELECT data_type AS data_type FROM information_schema.columns WHERE table_name='brugere' and column_name='status'" . $sawanehSchema;
+if (!$sawanehMysql && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) && strtolower((string) $r['data_type']) !== 'boolean') {
+	db_modify("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT", __FILE__ . " linje " . __LINE__);
+	db_modify("ALTER TABLE brugere ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END", __FILE__ . " linje " . __LINE__);
 }
 
 ?>
