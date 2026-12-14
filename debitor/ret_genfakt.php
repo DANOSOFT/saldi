@@ -59,6 +59,7 @@
 // 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); the XML is only removed after a verified transfer.
 // 20261203 CL/MMR SST-1052 A send that could not be confirmed (not sent, or not checked by downloading it again) says so and asks the user to check with ebConnect before sending again, instead of "fejlet".
 // 20261214 CL/MMR SST-1100 The OBS! hover shows the customer card's Bemærkning as text (customerNotesOverlib()): a ' no longer ends the JavaScript string, and a \ is kept.
+//                 Commented-out lines in the same blocks are indented with the code.
 print "<script>
 	function fokuser(that, fgcolor, bgcolor){
 	that.style.color = fgcolor;
@@ -454,7 +455,7 @@ $y=-1;
 for ($x=0;$x<$ordreantal;$x++) {
 		if ($r=db_fetch_array(db_select("select * from ordrer where id = '$ordreliste[$x]' and status<'3'",__FILE__ . " linje " . __LINE__))) {
 		$y++;
-#		$pbs[$y] = NULL;
+		#$pbs[$y] = NULL;
 		$id[$y]=(int)$r['id'];
 		$konto_id[$y]=(int)$r['konto_id'];
 		$kontonr[$y]=$r['kontonr'];
@@ -511,11 +512,11 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 	$spantekst1="$firmanavn[$x]<br>$addr1[$x]<br>";
 	if ($addr2[$x]) $spantekst1.="$addr2[$x]<br>";
 	$spantekst1.="$postnr[$x] $bynavn[$x]";
-#	if ($email[$x]) $spantekst1.="<br>$email[$x]";
+	#if ($email[$x]) $spantekst1.="<br>$email[$x]";
 	$spantekst2="$stam_firmanavn[$x]<br>$stam_addr1[$x]<br>";
 	if ($stam_addr2[$x]) $spantekst2.="$stam_addr2[$x]<br>";
 	$spantekst2.="$stam_postnr[$x] $stam_bynavn[$x]";
-#	if ($stam_email[$x]) $spantekst2.="<br>$stam_email[$x]";
+	#if ($stam_email[$x]) $spantekst2.="<br>$stam_email[$x]";
 
 	print "<input type=\"hidden\" name=\"ordreliste[$x]\" value=\"$id[$x]\">";
 	// The ids of the order's lines, read before they are drawn below and printed before the fields each line repeats.
@@ -555,7 +556,7 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 	print "<input class=\"inputbox\" $onfocus type=\"text\" style=\"text-align:center;width:90px\" name=\"fakturadato_$x\" value=\"$fakturadato[$x]\">";
 	print "</span></td>";
 	$spantekst="Du kan rette alle med samme genfaktureringsdato ved at sætte en * til sidst<br>";
-#	$spantekst.="F.eks. ".date("dmy")."	*";
+	#$spantekst.="F.eks. ".date("dmy")."	*";
 	print "<td><span onmouseover=\"return overlib('$spantekst', WIDTH=800);\" onmouseout=\"return nd();\">";
 	$genfaktStil="text-align:center;width:90px";
 	if (isset($ugyldigGenfakt[$id[$x]])) $genfaktStil.=";border:2px solid #FF0000";
@@ -576,12 +577,12 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 	if ($betalingsbet[$x]!='Lb. md.') print "<option>Lb. md.</option>\n";
 	if (($betalingsbet[$x]=='Kontant')||($betalingsbet[$x]=='Efterkrav')||($betalingsbet[$x]=='Forud')) $betalingsdage[$x]='0';
 	elseif (!$betalingsdage[$x]) $betalingsdage[$x]='0';
-#	if ($betalingsdage[$x])	{
-		(int)$betalingsdage[$x]; #20170517
-		print "</SELECT>+";
-		print "<input class=\"inputbox\" $onfocus type=\"text\" size=\"1\" style=\"text-align:right\" name=\"betalingsdage_$x\" value=\"$betalingsdage[$x]\">";
-		print "</span></td>\n";	
-#}
+	#if ($betalingsdage[$x])	{
+	(int)$betalingsdage[$x]; #20170517
+	print "</SELECT>+";
+	print "<input class=\"inputbox\" $onfocus type=\"text\" size=\"1\" style=\"text-align:right\" name=\"betalingsdage_$x\" value=\"$betalingsdage[$x]\">";
+	print "</span></td>\n";
+	#}
 	if ($email[$x] != $stam_email[$x]) {
 		$spantekst="Email på ordre er forskellig fra email i stamdata ($stam_email[$x])<br>Afmærk feltet til højre for at synkronisere med email fra stamdata";
 		print "<td><span onmouseover=\"return overlib('$spantekst', WIDTH=800);\" onmouseout=\"return nd();\" style=\"color:#ff0000;\"><input class=\"inputbox\" $onfocus type=\"text\" style=\" text-align:center;width:90px;color:#ff0000\" name=\"email_$x\" value=\"$email[$x]\"></span>";
