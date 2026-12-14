@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/sager.php --- ver 5.1.1 --- 2026-11-05 ---
+// --- sager/sager.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -57,6 +57,8 @@
 // 20261104 CL/MMR SD-799 The datepicker clear-button text is passed to the script as UTF-8.
 // 20261105 CL/LH sagsliste() and ret_sag(): the Ansvarlig and Beregner lists start empty, so a tenant without case responsibles gets an empty dropdown instead of a count() TypeError.
 //                Without a user group with the create/edit-case right, the responsible query is skipped instead of failing in implode().
+// 20261214 CL/MMR SST-1077 Removed ret_kunde(), which included five debitor files that do not exist.
+//                 funktion=ret_kunde now redirects to the customer card in kunder.php.
 
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
@@ -86,6 +88,12 @@ $s_id=session_id();
 		
 	if (!$funktion) {
 		($sag_id)?$funktion='':$funktion='sagsliste';  
+	}
+	if (is_string($funktion) && strcasecmp(ltrim($funktion, '\\'), 'redirect_to_customer_card') === 0) {
+		$funktion = 'sagsliste'; // an internal handler, not a view; PHP would also call it with a leading backslash or in another letter case
+	}
+	if ($funktion == 'ret_kunde') {
+		redirect_to_customer_card((int)$konto_id, (int)$sag_id);
 	}
 	
 ini_set("display_errors", "0");
@@ -1171,28 +1179,24 @@ function opret_sag() {
 		</div><!-- end of pagin_content -->";
 }
 
-function ret_kunde() {
-
-	global $charset;
-	global $sprog_id;
-	
-	print "<div class=\"content\">";
-	include "../debitor/debkort_save.php";
-	print "	<form name=\"ret_kunde\" action=\"sager.php?funktion=ret_kunde\" method=\"post\">\n";
-	include "../debitor/debkort_load.php";
-	print "		<table border=\"0\"><tbody><tr><td><table><tbody>";
-	include "../debitor/debkort_1.php";
-	print "		</tbody></table></td><td><table><tbody>";
-	include "../debitor/debkort_2.php";
-	print "		</tbody></table></td><td><table><tbody>";
-	include "../debitor/debkort_3.php";
-	print "		</tbody></table></td><tr><tr><td colspan=\"3\"><table><tbody>";
-	include "../debitor/debkort_4.php";
-	print "		</tbody></table></td><tr><tr><td colspan=\"3\" align = \"center\">
-							<input type=\"submit\" accesskey=\"g\" value=\"".findtekst('471|Gem/opdatér', $sprog_id)."\" name=\"submit\" onclick=\"javascript:docChange = false;\">
-						</td></tr></tbody></table>";
-	print "	</form>";
-	print "</div>";
+/**
+ * Sends the old address sager.php?funktion=ret_kunde to the customer card in kunder.php, the same page as the
+ * case's «Til kunde» button, and ends the request.
+ * Uses a Location header, or a meta refresh when output has already started.
+ * Not a view: the page maps funktion=redirect_to_customer_card to the case list before it dispatches.
+ *
+ * @param int $kontoId The customer's adresser id (0 opens kunder.php's empty customer form).
+ * @param int $sagId   The case id, passed on so the customer card can link back to the case.
+ * @return never
+ */
+function redirect_to_customer_card(int $kontoId, int $sagId) {
+	$url = 'kunder.php?funktion=ret_kunde&konto_id=' . $kontoId . '&sag_id=' . $sagId;
+	if (headers_sent()) {
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=" . htmlspecialchars($url) . "\">";
+	} else {
+		header('Location: ' . $url);
+	}
+	exit;
 }
 
 function vis_sag() {
