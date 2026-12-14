@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- payments/flatpay.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- payments/flatpay.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,9 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261103 CL/ASR QA: $permission_key is 'pos.kasse|debitor.ordre', so a till user (pos.kasse) can pay by terminal once enforcement is 'deny'.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261214 CL/MMR SST-1142 The payment runs in flatpayPayment.js: one failed status read no longer ends it (the card was paid but
+//                 no receipt was made), the timeout reads the status once more, 409 terminal.busy gets its own message,
+//                 and errors show the HTTP status.
 /**
  * Injected by ../../includes/online.php, included below:
  * @var string $db
@@ -108,6 +111,7 @@ if ($flatpayPrint) {
 } else $printfile = NULL;
 
 print "
+<script src='flatpayPayment.js?v=20261214'></script>
 <script>
   // Generate a unique transaction reference (UUID)
   function generateUUID() {
@@ -169,145 +173,78 @@ print "
     }, 1000);
   }
   
-  // Countdown function for timeout
+  // Countdown on the screen; flatpayPayment.js keeps its own clock for the timeout
   function count_down() {
     setTimeout(() => {
       if (paused) {
-        count_down();
         return;
       }
-      document.getElementById('timestatus').innerText = count;  
-      count--;
-      if (count == 0) {
-        cancelTransaction();
-      }
-      if (count != -1) {
+      document.getElementById('timestatus').innerText = count;
+      if (count > 0) {
+        count--;
         count_down();
       }
     }, 1000);
   }
 
-  // Cancel transaction
-  async function cancelTransaction() {
-    try {
-      const cancelResponse = await flatpayApi('cancel', {});
-      
-      const result = await cancelResponse.json();
-      console.log('Transaction cancelled:', result);
-    } catch (error) {
-      console.error('Error cancelling transaction:', error);
-    }
-    
-    updateUIForFailure('Timeout: Transaktion annulleret');
+  // While status reads fail the payment is still running, so the screen says so instead of an error
+  function showWaiting(note) {
+    document.getElementById('status').innerText = note ? note : 'Afventer kort...';
   }
 
-  // Start transaction
+  // Save the terminal's answer with the order, and print it when Saldi prints the card receipt
+  async function saveReceipt(transaction) {
+    await fetch('save_receipt.php', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        data: transaction,
+        id: '$ordre_id',
+        type: 'flatpay',
+        terminal_id: '$terminal_id'
+      })
+    });
+
+    if ('$printfile' !== '') {
+      window.open(\"http://$printserver/saldiprint.php?bruger_id=99&bonantal=1&printfil=$printfile&skuffe=0&gem=1\", '', 'width=200,height=100');
+    }
+  }
+
+  // Run the payment (flatpayPayment.js) and show how it ended
   async function startTransaction() {
+    let outcome;
     try {
-      // Start transaction
-      const startResponse = await flatpayApi('start', transactionData);
-      
-      if (!startResponse.ok) {
-        const errorText = await startResponse.text();
-        throw new Error(`Transaction start failed: \${errorText}`);
-      }
-      
-      const startResult = await startResponse.json();
-      console.log('Transaction started:', startResult);
-      
-      // Poll for transaction response
-      await pollTransactionResponse();
-      
+      outcome = await runFlatpayPayment({
+        api: flatpayApi,
+        sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+        onWaiting: showWaiting
+      }, { startParams: transactionData, timeoutMs: 120000, pollMs: 1000 });
     } catch (error) {
-      console.error('Error starting transaction:', error);
-      updateUIForFailure(`Fejl: \${error.message}`);
+      paused = true;
+      console.error('Error running the Flatpay payment:', error);
+      updateUIForFailure('Fejl: ' + error.message);
+      return;
     }
-  }
+    paused = true;
+    console.log('Flatpay payment ended:', outcome);
 
-  // Poll transaction response
-  async function pollTransactionResponse() {
-    try {
-      let completed = false;
-      
-      while (!completed && count > 0) {
-        const responseResponse = await flatpayApi('response', {});
-        
-        if (!responseResponse.ok) {
-          const errorText = await responseResponse.text();
-          throw new Error(`Transaction response failed: \${errorText}`);
-        }
-        
-        const transaction = await responseResponse.json();
-        console.log('Transaction response:', transaction);
-        
-        // Check transaction status
-        if (transaction.status === 'COMPLETED') {
-          completed = true;
-          paused = true;
-          
-          // Extract card scheme
-          cardScheme = transaction.cardScheme || 'unknown';
-          
-          // Save receipt data
-          await fetch('save_receipt.php', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              data: transaction, 
-              id: '$ordre_id',
-              type: 'flatpay',
-              terminal_id: '$terminal_id'
-            })
-          });
-          
-          // Print receipt if printfile is specified
-          if ('$printfile' !== '') {
-            window.open(\"http://$printserver/saldiprint.php?bruger_id=99&bonantal=1&printfil=$printfile&skuffe=0&gem=1\", '', 'width=200,height=100');
-          }
-          
-          // Update UI for success
-          updateUIForSuccess();
-          
-        } else if (['CANCELLED', 'DECLINED', 'FAILED_CREATING'].includes(transaction.status)) {
-          completed = true;
-          paused = true;
-
-          // No cancel is sent here: the old call went out without the Flatpay ID, Flatpay refused it (401),
-          // and sending it through flatpay_proxy.php would start a terminal cancel that has never been tested.
-
-          // Save receipt data
-          await fetch('save_receipt.php', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              data: transaction,
-              id: '$ordre_id',
-              type: 'flatpay',
-              terminal_id: '$terminal_id'
-            })
-          });
-
-          // Print receipt if printfile is specified
-          if ('$printfile' !== '') {
-            window.open(\"http://$printserver/saldiprint.php?bruger_id=99&bonantal=1&printfil=$printfile&skuffe=0&gem=1\", '', 'width=200,height=100');
-          }
-
-          // Update UI for failure
-          updateUIForFailure(`Fejl: \${transaction.status}`, transaction.errorText);
-        }
-        
-        // If not completed, wait before polling again
-        if (!completed) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-        }
-      }
-    } catch (error) {
-      console.error('Error polling transaction response:', error);
-      updateUIForFailure(`Fejl: \${error.message}`);
+    const transaction = outcome.transaction;
+    if (outcome.result === 'COMPLETED') {
+      cardScheme = transaction.cardScheme || 'unknown';
+      await saveReceipt(transaction);
+      updateUIForSuccess();
+    } else if (outcome.result === 'FAILED') {
+      await saveReceipt(transaction);
+      updateUIForFailure('Fejl: ' + transaction.status, transaction.errorText);
+    } else if (outcome.result === 'BUSY') {
+      updateUIForFailure('Terminalen er stadig i gang med en tidligere betaling. Tjek terminalen, og pr\u00f8v igen, n\u00e5r den er f\u00e6rdig', outcome.message);
+    } else if (outcome.result === 'START_FAILED') {
+      updateUIForFailure('Fejl: Transaction start failed: ' + outcome.message);
+    } else {
+      updateUIForFailure('Timeout: Transaktion annulleret', outcome.message);
     }
   }
 
@@ -334,10 +271,8 @@ print "
     document.getElementById('continue').disabled = false;
   }
   
-  // Start the countdown
+  // Start the countdown and the payment
   count_down();
-  
-  // Start the transaction process
   startTransaction();
 </script>
 ";
