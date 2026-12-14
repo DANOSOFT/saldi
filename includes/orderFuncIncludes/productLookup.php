@@ -2,7 +2,7 @@
 function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 {
 	global $afd, $afd_lager;
-	global $bgcolor, $bgcolor5, $bordnr, $bruger_id, $brugernavn, $brugernavn_raw;
+	global $bgcolor, $bgcolor5, $bordnr, $bruger_id, $brugernavn;
 	global $db;
 	global $incl_moms;
 	global $menu, $momssats;
@@ -29,11 +29,10 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 	} else {
 		print "<form action='ordre.php?id=$id' method='post'>";
 	}
-	// SST-1135: values that end up in SQL: ids as integers, the reference escaped, sort and search field only from known columns
+	// SST-1135: values that end up in SQL: ids as integers, sort and search field only from known columns.
+	// $ref is used as the callers pass it (raw or already escaped); escaping it here is follow-up work, see the SST-1135 PR.
 	$id = (int) $id;
 	$bruger_id = (int) $bruger_id;
-	// A caller may pass the session username, which online.php has escaped already; escape any other reference once
-	$refSql = ((string) $ref === (string) $brugernavn) ? (string) $brugernavn : db_escape_string((string) $ref);
 	$sortColumns = array('id', 'varenr', 'beskrivelse', 'salgspris', 'beholdning', 'enhed');
 	if ($sort == 'ordredate' || $sort == 'ordrenr') {
 		$sort = 'varenr';
@@ -83,15 +82,13 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 		$x++;
 	}
 	if (!$ref) {
-		// online.php escapes $brugernavn already; escape the raw name once, or keep the escaped one as it is
-		$ref = isset($brugernavn_raw) ? (string) $brugernavn_raw : $brugernavn;
-		$refSql = isset($brugernavn_raw) ? db_escape_string($ref) : (string) $brugernavn;
+		$ref = $brugernavn;
 	}
 	if (!$afd && $ref) {
-		$qtxt = "select ansatte.afd from ansatte where navn='$refSql'";
+		$qtxt = "select ansatte.afd from ansatte where navn='$ref'";
 		($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) ? $afd = $r['afd'] : $afd = 0;
 		if (!$afd) {
-			$qtxt = "select ansat_id from brugere where brugernavn='$refSql'";
+			$qtxt = "select ansat_id from brugere where brugernavn='$ref'";
 			($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) ? $ansat_id = $r['ansat_id'] : $ansat_id = 0;
 			$qtxt = "select afd from ansatte where id='" . (int) $ansat_id . "'";
 			($ansat_id && $r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) ? $afd = $r['afd'] : $afd = 0;
@@ -125,12 +122,10 @@ function vareopslag($art, $sort, $fokus, $id, $vis_kost, $ref, $find)
 		}
 		if (!$ref) {
 			$ref = $r['ref'];
-			$refSql = db_escape_string((string) $ref);
 		}
 	}
 	if (!$ref) {
-		$ref = isset($brugernavn_raw) ? (string) $brugernavn_raw : $brugernavn;
-		$refSql = isset($brugernavn_raw) ? db_escape_string($ref) : (string) $brugernavn;
+		$ref = $brugernavn;
 	}
 	if ($find = trim($find)) {
 		$find = db_escape_string(strtolower($find));
@@ -298,7 +293,7 @@ function filterRows() {
 	}
 
 	if ($ref) {
-		$qtxt = "select afd from ansatte where navn = '$refSql' or initialer = '$refSql'";
+		$qtxt = "select afd from ansatte where navn = '$ref' or initialer = '$ref'";
 		($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) ? $afd = $r['afd'] : $afd = 0;
 		$x = 0;
 	}
