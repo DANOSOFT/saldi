@@ -1,5 +1,6 @@
 <?php
 // 20261113 CDX/NTR SD-599 Run the real stock-warning functions against an isolated test tenant.
+// 20261214 CDX/NTR Exercise the enablement fallback without loading std_func.php.
 
 $tenantDb = $argv[1];
 $itemId = (int)$argv[2];
@@ -7,11 +8,19 @@ $action = $argv[3];
 $quantity = (float)$argv[4];
 $entry = $argv[5];
 
-if ($entry === 'module') {
+if ($entry === 'module' || $entry === 'fallback') {
     ob_start();
     chdir(dirname(__DIR__, 3) . '/remoteBooking');
     require dirname(__DIR__, 3) . '/includes/connect.php';
-    require dirname(__DIR__, 3) . '/includes/std_func.php';
+    if ($entry === 'fallback') {
+        // db_select() otherwise loads std_func.php to make alert() available.
+        function alert($message) {
+            throw new RuntimeException($message);
+        }
+        $GLOBALS['db_throw_errors'] = true;
+    } else {
+        require dirname(__DIR__, 3) . '/includes/std_func.php';
+    }
     $db = $tenantDb;
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
     $brugernavn = 'chartest';
@@ -21,6 +30,8 @@ if ($entry === 'module') {
 }
 if ($action === 'ensure') {
     $result = ['ready' => _sw_ensure_log_table()];
+} elseif ($action === 'enabled') {
+    $result = ['enabled' => is_stock_warning_enabled()];
 } elseif ($action === 'log') {
     $result = [
         'accepted' => log_stock_warning(599, $itemId, "  Kunden siger 'ja' til æøå  "),

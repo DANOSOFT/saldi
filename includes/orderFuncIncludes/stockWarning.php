@@ -1,6 +1,7 @@
 <?php
 // 20261113 CDX/NTR SD-599 Extract stock-warning checks and approval logging without changing their public API.
 // 20261113 CDX/NTR Document the extracted stock-warning parameter contracts.
+// 20261214 CDX/NTR Use the settings table's var_grp column in the standalone enablement check.
 
 require_once __DIR__ . '/../opdat_func/ensureStockWarningLog.php';
 
@@ -77,7 +78,7 @@ function is_stock_warning_enabled()
 	if (function_exists('get_settings_value')) {
 		return get_settings_value("stockWarningEnabled", "ordre", "off") === "on";
 	}
-	$r = db_fetch_array(db_select("select var_value from settings where var_name = 'stockWarningEnabled' and grp = 'ordre'", __FILE__ . " linje " . __LINE__));
+	$r = db_fetch_array(db_select("select var_value from settings where var_name = 'stockWarningEnabled' and var_grp = 'ordre'", __FILE__ . " linje " . __LINE__));
 	return ($r && $r['var_value'] === 'on');
 }
 
