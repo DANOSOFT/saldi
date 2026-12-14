@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/saleDeliveryFields.php --- ver 5.1.1 ---- 2026-12-09 ----
+// --- debitor/pos_ordre_includes/saleDeliveryFields.php --- ver 5.1.1 ---- 2026-12-14 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,8 @@
 //                A passed wished date asks the cashier for a new date.
 // 20261209 CL/MJ SD-878 A save that failed is not sent again when the cashier leaves the date field without changing it.
 //                A held click also waits for a delivery change made while it was held.
+// 20261214 CL/MJ SD-878 A keypad button is no longer held, so Ryd no longer clears what the cashier typed after it.
+//                After a failed save a click still saves a changed delivery.
 
 include_once(__DIR__ . "/../../systemdata/diverseIncludes/posSaleSettings.php");
 
@@ -385,7 +387,8 @@ function pos_render_sale_delivery_fields($orderId, $status, $sprog_id) {
  * anywhere outside the delivery fields therefore first saves the fields as they are (this catches a
  * date cleared segment by segment, which fires no change event), and is held until the queued saves
  * have answered, at most 3 seconds, so the next page reads the saved delivery; a click let go after
- * those 3 seconds first sends the newest state still waiting in the queue. A request is sent with
+ * those 3 seconds first sends the newest state still waiting in the queue. A keypad button is not
+ * held: it only edits a field on the page. A request is sent with
  * keepalive, and a page left another way still sends its last state on pagehide. After a failed
  * save neither a click nor pagehide sends that state again; the next change or the sale form does.
  *
@@ -462,8 +465,10 @@ function pos_sale_delivery_script($orderId) {
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (genklik || !id || !t || (t.closest && t.closest('.pos-levering, .pos-levdato'))) { return; }
-    if (!advaret) { gem(false); }
-    if (!venter) { return; }
+    // After a failed save, gem() skips the unchanged state, so only a changed delivery is sent.
+    gem(false);
+    // A keypad button (digits, Ryd, =) only edits a field on this page, so it runs at once.
+    if (!venter || (t.closest && t.closest("input[type='button'][onclick^='pos_ordre.']"))) { return; }
     e.preventDefault();
     e.stopImmediatePropagation();
     var videre = false;

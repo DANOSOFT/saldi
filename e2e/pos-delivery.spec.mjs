@@ -2,6 +2,7 @@
 // 20261207 CL/MJ SD-878 A product click waits for the save, a date cleared segment by segment is saved, and a failed save is shown.
 // 20261209 CL/MJ SD-878 A date save that failed is not posted again when the cashier leaves the field.
 //                A held click also waits for a change made while it was held.
+// 20261214 CL/MJ SD-878 A keypad button is not held, and after a failed save a click still saves a changed delivery.
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -248,4 +249,35 @@ test("a save that fails after the page was left shows nothing", async ({ page })
   await page.evaluate(() => window.release());
   await settled(page);
   expect(await page.evaluate(() => window.alerts)).toEqual([]);
+});
+
+test("a keypad button is not held while a save is pending", async ({ page }) => {
+  await page.evaluate(() => {
+    window.pos_ordre = {};
+    document.body.insertAdjacentHTML("beforeend",
+      `<input type="button" id="ryd" value="Ryd" onclick="pos_ordre.svar = window.clicks.push('ryd after ' + window.answered + ' answers')">`);
+  });
+  await holdSaves(page);
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await page.click("#ryd");
+  expect(await clicks(page)).toEqual(["ryd after 0 answers"]);
+  await page.evaluate(() => window.release());
+  await settled(page);
+  expect(await requests(page)).toHaveLength(1);
+});
+
+test("after a failed save a click still saves a date cleared since", async ({ page }) => {
+  await page.evaluate(() => { window.answer = () => ({ ok: false, json: async () => ({ ok: false, message: "csrf" }) }); });
+  await page.selectOption('[name="leveringsvalg_id"]', "4");
+  await settled(page);
+  await page.evaluate(() => { window.answer = () => ({ ok: true, json: async () => ({ ok: true }) }); });
+  // Cleared part by part: the field fires no change event.
+  await page.locator('[name="oensket_levdato"]').evaluate((input) => { input.value = ""; });
+  await page.click("#product");
+  await expect.poll(() => clicks(page)).toEqual(["product after 2 answers"]);
+  expect(await requests(page)).toEqual([
+    { id: "42", leveringsvalg_id: "4", oensket_levdato: "2099-01-01" },
+    { id: "42", leveringsvalg_id: "4", oensket_levdato: "" },
+  ]);
+  expect(await page.evaluate(() => window.alerts)).toEqual(["NOT SAVED"]);
 });
