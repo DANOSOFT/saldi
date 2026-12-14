@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-09 ---
+// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -117,6 +117,9 @@
 // 20261209 CL/LH MB-107 insert_shop_orderline(): an item identity (varenr, vare_id, stregkode, variant) that matched no item creates no line; it answers "Unknown item identity (...); no line created" and appends a Danish note to ordrer.notes.
 //                It used to write two blank 0-kr lines and answer their id, so the order stayed a 0.00 kr offer the user took for junk (pos_52, 2026-12-09); a client may ignore the answer, hence the note.
 //                A line without an identity (description only) is a text line as before. The "eksisterer ikke" log line names what the shop sent.
+// 20261214 CL/MJ SST-1145 create_credit_note(): the line copy no longer names ordrelinjer.varegruppe, a column the table does not have.
+//                Every line insert failed, so the credit note stayed without lines, its invoicing was refused, and the empty DK order blocked the next try.
+//                The copied values are cast, and a line that cannot be copied removes the credit note again before anything is invoiced.
 
 
 date_default_timezone_set('Europe/Copenhagen');
@@ -1183,21 +1186,35 @@ function create_credit_note($shop_ordre_id) {
 	fwrite($log, __line__ . " Credit note order id: $credit_saldi_id\n");
 
 	// 7. Copy order lines with negated antal
+	global $db_modify_fejl;
+	$db_modify_fejl = false; // set by db_modify() in webservice mode when a write fails
 	$q = db_select("SELECT * FROM ordrelinjer WHERE ordre_id='$original_saldi_id'", __FILE__ . " linje " . __LINE__);
 	$line_count = 0;
 	while ($line = db_fetch_array($q)) {
 		$neg_antal = (float)$line['antal'] * -1;
 		$orig_line_id = (int)$line['id'];
-		$lqtxt  = "INSERT INTO ordrelinjer (ordre_id, varenr, beskrivelse, posnr, vare_id, antal, pris, rabat, momssats, lager, momsfri, varegruppe, kred_linje_id)";
+		$lqtxt  = "INSERT INTO ordrelinjer (ordre_id, varenr, beskrivelse, posnr, vare_id, antal, pris, rabat, momssats, lager, momsfri, kred_linje_id)";
 		$lqtxt .= " VALUES ";
-		$lqtxt .= "('$credit_saldi_id','".db_escape_string($line['varenr'])."','".db_escape_string($line['beskrivelse'])."',";
-		$lqtxt .= "'$line[posnr]','$line[vare_id]','$neg_antal','$line[pris]','$line[rabat]','$line[momssats]',";
-		$lqtxt .= "'$line[lager]','$line[momsfri]','$line[varegruppe]','$orig_line_id')";
+		$lqtxt .= "('$credit_saldi_id','".db_escape_string((string)$line['varenr'])."','".db_escape_string((string)$line['beskrivelse'])."',";
+		$lqtxt .= "'".(int)$line['posnr']."','".(int)$line['vare_id']."','$neg_antal','".(float)$line['pris']."','".(float)$line['rabat']."','".(float)$line['momssats']."',";
+		$lqtxt .= "'".(int)$line['lager']."','".db_escape_string((string)$line['momsfri'])."','$orig_line_id')";
 		fwrite($log, __line__ . " $lqtxt\n");
 		db_modify($lqtxt, __FILE__ . " linje " . __LINE__);
+		if ($db_modify_fejl) {
+			break;
+		}
 		$line_count++;
 	}
 	fwrite($log, __line__ . " Copied $line_count order lines\n");
+	if ($db_modify_fejl || !$line_count) {
+		// An empty or partial credit note would be refused at invoicing and would block the next try (step 3), so it is removed again.
+		$db_modify_fejl = false;
+		db_modify("DELETE FROM ordrelinjer WHERE ordre_id='$credit_saldi_id'", __FILE__ . " linje " . __LINE__);
+		db_modify("DELETE FROM ordrer WHERE id='$credit_saldi_id' AND art='DK'", __FILE__ . " linje " . __LINE__);
+		fwrite($log, __line__ . " Lines not copied; credit note $credit_saldi_id removed\n");
+		fclose($log);
+		return "Order lines of order $original_saldi_id could not be copied; no credit note created";
+	}
 
 	// 8. Invoice the credit note
 	fclose($log);
