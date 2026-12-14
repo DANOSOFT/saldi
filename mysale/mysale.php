@@ -47,6 +47,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261214 CL/MMR MB-210: Glemt kode escapes the posted e-mail and account number in the customer lookup.
 //                 The regnskab check and the online clean-up escape the regnskab name from the link.
+//                 The sign-in link's hex loop has its own counter, so the clean-up after a mail removes the regnskab's online row instead of reading past the list.
+//                 PHPMailer is loaded by __DIR__ and only when not loaded yet; the includes in the touched blocks use __DIR__.
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
@@ -206,8 +208,8 @@ if (isset($_POST['condition'])) $condition=$_POST['condition'];
 $accountId = (int)$accountId;
 $totalPrice=$qty=$yourTotalPrice=0;
 #cho __line__." connect<br>";	
-include ('../includes/connect.php');
-include ('../includes/std_func.php');
+include(__DIR__ . '/../includes/connect.php');
+include(__DIR__ . '/../includes/std_func.php');
 // revomoves leftover.
 $logtime = date('U');
 $tmp = $logtime - 10;
@@ -328,7 +330,7 @@ if ($account && !$resetPW) {
 					$qtxt.= "('$s_id','". db_escape_string($email) ."','". db_escape_string($databases[$x]) ."','". db_escape_string($squser) ."',";
 					$qtxt.= "'0',0,'". date('U') ."',FALSE,'1')";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-					include ('../includes/online.php');
+					include(__DIR__ . '/../includes/online.php');
 					$qtxt = "select id,kontonr,firmanavn from adresser where lower(email) = '". db_escape_string($email) ."' and kontonr = '". db_escape_string($pw) ."'";
 					if ($r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 						$found=1;
@@ -339,9 +341,9 @@ if ($account && !$resetPW) {
 						fclose($fp);
 						$hexcode = '';
 						$txt = $email.'|'.$tmppw;
-						for ($x=0;$x<strlen($txt);$x++) $hexcode.= dechex(ord(substr($txt,$x,1)));
-						ini_set("include_path", ".:../phpmailer");
-						require("class.phpmailer.php");
+						for ($i=0;$i<strlen($txt);$i++) $hexcode.= dechex(ord(substr($txt,$i,1))); // $x is the regnskab's index, used below
+						ini_set("include_path", ".:../phpmailer"); // where class.phpmailer.php finds its own files
+						if (!class_exists('PHPMailer')) require(__DIR__ . '/../phpmailer/class.phpmailer.php'); // a test may have a stand-in loaded
 						$subj = 'Glemt adgangskode til Mit Salg';
 						$message = "Kære $r2[firmanavn],\n\n";
 						$message.= "Nogen, måske dig?, har bestilt et midlertidigt login for konto $r2[kontonr] til 'Mit Salg'\n";
@@ -364,7 +366,7 @@ if ($account && !$resetPW) {
 						else alert("Fejl i afsendelse til $email, kundenr. $r2[kontonr]");
 					}
 #cho __line__." connect<br>";	
-					include ('../includes/connect.php');
+					include(__DIR__ . '/../includes/connect.php');
 					$qtxt = "delete from online where session_id = '$s_id' and brugernavn = '". db_escape_string($email) ."' and db = '". db_escape_string($databases[$x]) ."'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					$x++;

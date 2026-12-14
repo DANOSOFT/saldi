@@ -14,10 +14,11 @@
 //
 // Driven through the page itself in a child process (run_mysale_page.php),
 // POSTed to from the customer's Mit salg link the way the password form posts.
-// The page sends with the legacy PHPMailer, which is not in the repository, so
-// the run stops where the mail would be sent (the runner skips the test where
-// it is installed). The code written to the recovery file, and whether the
-// page got as far as the mail, is what is checked.
+// The runner loads a stand-in for the legacy PHPMailer that records the mail
+// and sends nothing, and the page carries on as after a real mail. Checked are
+// the code written to the recovery file, the mail with its sign-in link, that
+// the visitor's row in the master's online table is removed again, and that
+// the run raises no PHP diagnostic in mysale.php or the SQL helpers.
 // The page only takes account database names that end in _<number>, so it
 // runs against a copy of a fresh installation named that way
 // (support/PublicBookingDatabase.php).
@@ -94,22 +95,21 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     /**
      * Posts "Glemt kode" from $who's Mit salg link with the e-mail and customer number typed.
      *
-     * @return array{html:string, rows:list<list<string>>, mail:bool} what the page printed, the rows it added to the
-     *   recovery file, and whether it went on to send the mail (stopped by the runner before it left)
+     * @return array{html:string, rows:list<list<string>>, mails:list<array{to:list<string>, subject:string, body:string}>,
+     *   mail_stop:bool, diagnostics:list<string>, online:int}
+     *   what the page printed, the rows it added to the recovery file, the mails it sent (to the runner's stand-in),
+     *   whether it stopped at loading PHPMailer itself, the PHP diagnostics of the run, and how many rows of the
+     *   visitor's session are left in the master's online table
      */
     private function forgotCode(string $who, string $email, string $customerNumber): array
     {
         $file = CharacterizationEnv::repoRoot() . '/' . self::TMP_PASS_FILE;
         $this->assertDirectoryIsWritable(dirname($file), 'the stack has no temp/ directory for the recovery file');
         $before = is_file($file) ? file_get_contents($file) : null;
+        $sid = 'chartest' . bin2hex(random_bytes(12));
         try {
             $body = http_build_query(['email' => $email, 'pw' => $customerNumber, 'resetPW' => 'Glemt kode']);
-            $res = $this->runChildJson('run_mysale_page.php', [
-                'id=' . self::$people[$who]['link'], 'chartest' . bin2hex(random_bytes(12)), 'mysale.php', $body,
-            ]);
-            if (isset($res['skip'])) {
-                $this->markTestSkipped($res['skip']);
-            }
+            $res = $this->runChildJson('run_mysale_page.php', ['id=' . self::$people[$who]['link'], $sid, 'mysale.php', $body]);
             $after = is_file($file) ? (string) file_get_contents($file) : '';
         } finally {
             if ($before === null) {
@@ -120,12 +120,37 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
                 file_put_contents($file, $before);
             }
         }
+        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+        try {
+            $online = (int) CharacterizationEnv::one($master, 'SELECT count(*) AS n FROM online WHERE session_id = $1', [$sid])['n'];
+            CharacterizationEnv::rows($master, 'DELETE FROM online WHERE session_id = $1', [$sid]);
+        } finally {
+            pg_close($master);
+        }
         $added = substr($after, strlen((string) $before));
         $rows = [];
         foreach (array_filter(explode("\n", $added)) as $line) {
             $rows[] = explode(chr(9), $line);
         }
-        return ['html' => (string) $res['html'], 'rows' => $rows, 'mail' => $res['mail_stop'] === true];
+        return [
+            'html' => (string) $res['html'], 'rows' => $rows, 'mails' => $res['mails'] ?? [], 'mail_stop' => ($res['mail_stop'] ?? false) === true,
+            'diagnostics' => $res['diagnostics'] ?? [], 'online' => $online,
+        ];
+    }
+
+    /**
+     * Fails on a PHP diagnostic raised in mysale.php, and on any deprecation (db_escape_string() given null was one).
+     * The stack's db_modify() raises a warning of its own when the regnskab has no audit_log table (tbl_exists() in
+     * includes/db_query.php); that one is not the page's and is left out.
+     *
+     * @param list<string> $diagnostics as the runner reports them, "<type> <message> at <file>:<line>"
+     * @return void
+     */
+    private function assertNoRecoveryDiagnostics(array $diagnostics): void
+    {
+        $ours = array_values(array_filter($diagnostics, static fn(string $d): bool
+            => str_starts_with($d, E_DEPRECATED . ' ') || preg_match('~/mysale/mysale\.php:\d+$~', $d) === 1));
+        $this->assertSame([], $ours, 'PHP diagnostics from mysale.php, or deprecations: ' . implode('; ', $diagnostics));
     }
 
     /**
@@ -154,7 +179,12 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $this->assertSame(8, strlen($code), 'an eight-character code');
         $this->assertSame(self::$regnskab, $db, "the customer's regnskab");
         $this->assertSame($person['kontonr'], $kontonr, "the customer's number");
-        $this->assertTrue($res['mail'], 'the page goes on to mail the sign-in link');
+        $this->assertFalse($res['mail_stop'], 'the page sends with the PHPMailer it finds loaded');
+        $this->assertCount(1, $res['mails'], 'one mail');
+        $this->assertSame([$person['email']], $res['mails'][0]['to'], 'to the e-mail');
+        $this->assertStringContainsString('?tmpcode=' . bin2hex($person['email'] . '|' . $code), $res['mails'][0]['body'], 'with the sign-in link for the code');
+        $this->assertSame(0, $res['online'], "the visitor's row in the online table is removed again after the mail");
+        $this->assertNoRecoveryDiagnostics($res['diagnostics']);
     }
 
     /**
@@ -179,7 +209,10 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $res = $this->forgotCode('plain', $person['email'], str_replace('<kontonr>', $person['kontonr'], $customerNumber));
 
         $this->assertSame([], $res['rows'], 'no temporary code is issued: ' . $res['html']);
-        $this->assertFalse($res['mail'], 'no mail is sent');
+        $this->assertSame([], $res['mails'], 'no mail is sent');
+        $this->assertFalse($res['mail_stop'], 'the page did not get as far as the mail');
+        $this->assertSame(0, $res['online'], "the visitor's row in the online table is removed again");
+        $this->assertNoRecoveryDiagnostics($res['diagnostics']);
         $this->assertStringContainsString('matcher ikke konto', $res['html'], 'the page says the e-mail and number do not match');
     }
 }

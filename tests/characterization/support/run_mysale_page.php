@@ -17,26 +17,31 @@
 //       3 = optional page in mysale/, mysale.php (the default) or
 //           mybooking.php
 //       4 = optional form body, e.g. "email=...&pw=...&resetPW=Glemt+kode":
-//           the page is then POSTed to, as the password form does. No mail
-//           can leave: the page sends with the legacy PHPMailer in
-//           ../phpmailer, which is not in the repository, so its require
-//           fails and the run stops there (mail_stop). Where that directory
-//           exists, a POST is not run at all (skip).
+//           the page is then POSTed to, as the password form does.
+//
+// No mail can leave: a stand-in PHPMailer class is loaded before the page. It
+// records what the page sends and answers that it was sent, and the page
+// loads the legacy ../phpmailer/class.phpmailer.php only when the class is not
+// there yet. Code that requires the file anyway (an older mysale.php) stops
+// there: a missing file is caught (mail_stop), and an installed one cannot
+// declare the class a second time.
 //
 // Prints one JSON line on stdout:
 //   html    - what the page printed
 //   session - what the session held after the page
 //   db      - the page's $db when it is done: for mybooking.php the
 //             regnskab it found for the link (null for none)
-//   mail_stop - true when a POSTed page got as far as loading PHPMailer to
-//             send a mail, and the run stopped there
-// or, for a POST where ../phpmailer exists, only
-//   skip    - why the page was not run
+//   mails   - what the page sent: list of {to, subject, body}
+//   mail_stop - true when the page required the legacy PHPMailer file itself
+//             and the run stopped there
+//   diagnostics - the PHP warnings, notices and deprecations the run raised,
+//             as "<type> <message> at <file>:<line>" (kept off stdout)
 //
 // History:
 // 20261105 CL/LH Created for PublicBookingReadsTest (the temporary-code sign-in).
 // 20261105 CL/LH An optional third argument runs mysale/mybooking.php instead, and the output has the page's $db (PublicBookingReadsTest: a quote in the link).
 // 20261214 CL/MMR MB-210: An optional fourth argument POSTs a form body (MySaleForgotCodeTest: "Glemt kode").
+//                 A stand-in PHPMailer records the page's mail, and the output lists the mails and the PHP diagnostics of the run.
 
 if ($argc < 3 || $argv[2] === '' || !in_array($argv[3] ?? 'mysale.php', ['mysale.php', 'mybooking.php'], true)) {
     fwrite(STDERR, "usage: php run_mysale_page.php <query string> <session id> [mysale.php|mybooking.php] [form body]\n");
@@ -48,15 +53,17 @@ $chartestPage = $argv[3] ?? 'mysale.php';
 $chartestBody = $argv[4] ?? null;
 
 error_reporting(E_ALL);
-set_error_handler(static function (): bool {
-    return true; // keep the legacy page's warnings off stdout
+$chartestDiagnostics = [];
+set_error_handler(static function (int $type, string $message, string $file = '', int $line = 0) use (&$chartestDiagnostics): bool {
+    $chartestDiagnostics[] = $type . ' ' . $message . ' at ' . $file . ':' . $line;
+    return true; // keep the legacy page's warnings off stdout; they are reported in the JSON
 });
 
 $_SERVER['REQUEST_METHOD'] = $chartestBody === null ? 'GET' : 'POST';
 $_SERVER['REQUEST_URI'] = '/saldi/mysale/' . $chartestPage . '?' . $chartestQuery;
 $_SERVER['PHP_SELF'] = '/saldi/mysale/' . $chartestPage;
 $_SERVER['SCRIPT_NAME'] = '/saldi/mysale/' . $chartestPage;
-$_SERVER['SCRIPT_FILENAME'] = dirname(__DIR__, 3) . '/mysale/' . $chartestPage;
+$_SERVER['SCRIPT_FILENAME'] = realpath(__DIR__ . '/../../../mysale') . '/' . $chartestPage;
 $_SERVER['HTTP_HOST'] = 'localhost';
 $_SERVER['SERVER_NAME'] = 'localhost';
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
@@ -64,22 +71,19 @@ $_SERVER['HTTP_USER_AGENT'] = 'chartest';
 parse_str($chartestQuery, $_GET);
 $_POST = [];
 if ($chartestBody !== null) {
-    if (file_exists(dirname(__DIR__, 3) . '/phpmailer/class.phpmailer.php')) {
-        fwrite(STDOUT, "\n" . json_encode(['skip' => 'the legacy PHPMailer is installed, so the page could send mail']) . "\n");
-        exit(0);
-    }
     parse_str($chartestBody, $_POST);
 }
+require_once __DIR__ . '/LegacyPhpMailerStandIn.php';
 $_REQUEST = $_GET + $_POST;
 session_id($chartestSessionId); // the page's own session_start() opens this session
 $_COOKIE[session_name()] = $chartestSessionId;
 
-chdir(dirname(__DIR__, 3) . '/mysale'); // the page uses ../includes/... and ../temp/... relative paths
+chdir(__DIR__ . '/../../../mysale'); // the page uses ../includes/... and ../temp/... relative paths
 
 ob_start();
 $chartestLevel = ob_get_level();
 $chartestMailStop = false;
-$chartestReport = static function () use ($chartestLevel, $chartestSessionId, &$chartestMailStop): void {
+$chartestReport = static function () use ($chartestLevel, $chartestSessionId, &$chartestMailStop, &$chartestDiagnostics): void {
     while (ob_get_level() > $chartestLevel) {
         ob_end_flush();
     }
@@ -88,7 +92,7 @@ $chartestReport = static function () use ($chartestLevel, $chartestSessionId, &$
         fwrite(STDERR, $html . "\n");
     }
     $session = session_status() === PHP_SESSION_ACTIVE ? $_SESSION : null;
-    fwrite(STDOUT, "\n" . json_encode(['html' => $html, 'session' => $session, 'db' => $GLOBALS['db'] ?? null, 'mail_stop' => $chartestMailStop], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+    fwrite(STDOUT, "\n" . json_encode(['html' => $html, 'session' => $session, 'db' => $GLOBALS['db'] ?? null, 'mails' => PHPMailer::$sent, 'mail_stop' => $chartestMailStop, 'diagnostics' => $chartestDiagnostics], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
     if (session_status() === PHP_SESSION_ACTIVE) { // leave no session file behind
         session_destroy();
     } else {
@@ -102,10 +106,10 @@ register_shutdown_function(static function () use ($chartestReport): void {
     register_shutdown_function($chartestReport);
 });
 try {
-    include dirname(__DIR__, 3) . '/mysale/' . $chartestPage;
+    include __DIR__ . '/../../../mysale/' . $chartestPage;
 } catch (Error $chartestError) {
-    if ($chartestBody === null || !str_contains($chartestError->getMessage(), "'class.phpmailer.php'")) {
+    if (!str_contains($chartestError->getMessage(), "class.phpmailer.php'")) {
         throw $chartestError;
     }
-    $chartestMailStop = true; // the page went on to send a mail; nothing left
+    $chartestMailStop = true; // the page required the legacy PHPMailer itself; nothing was sent
 }
