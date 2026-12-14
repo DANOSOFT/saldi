@@ -14,6 +14,8 @@
 //
 // Driven through the page itself in a child process (run_mysale_page.php),
 // POSTed to from the customer's Mit salg link the way the password form posts.
+// The page runs in a private copy of the checkout with its own temp/, so the
+// recovery file it writes is this run's alone (CHARTEST_MYSALE_CWD).
 // The runner loads a stand-in for the legacy PHPMailer that records the mail
 // and sends nothing, and the page carries on as after a real mail. Checked are
 // the code written to the recovery file, the mail with its sign-in link, that
@@ -35,8 +37,15 @@ use PHPUnit\Framework\Attributes\DataProvider;
 
 final class MySaleForgotCodeTest extends CharacterizationTestCase
 {
-    /** The recovery file mysale.php writes temporary codes to (../temp/.ht_MyTmpPass from mysale/). */
+    /** The recovery file mysale.php writes temporary codes to (../temp/.ht_MyTmpPass from the directory it runs in). */
     private const TMP_PASS_FILE = 'temp/.ht_MyTmpPass';
+
+    /**
+     * This class's private copy of the checkout the page runs in (CHARTEST_MYSALE_CWD is its mysale/): every entry of
+     * the checkout is a symlink, except temp/, which is its own, and mysale/, a directory of symlinks to the page's
+     * files. So the recovery file the page writes is this run's alone, and the checkout's is never read or changed.
+     */
+    private static string $tree = '';
 
     /** The regnskab the page is opened for. */
     private static string $regnskab = '';
@@ -53,6 +62,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $tenant = PublicBookingDatabase::name('_fc_1');
         PublicBookingDatabase::create(static::class, $tenant);
         self::$regnskab = $tenant; // from here on tearDownAfterClass() drops it, whatever fails below
+        self::$tree = self::privateTree();
         $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
         try {
             // Registered like the test tenant: the page only opens a regnskab the master knows.
@@ -85,11 +95,60 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
 
     public static function tearDownAfterClass(): void
     {
+        if (self::$tree !== '') {
+            self::removeTree(self::$tree);
+            self::$tree = '';
+        }
         if (self::$regnskab !== '') {
             PublicBookingDatabase::drop(self::$regnskab); // with its regnskab row
             self::$regnskab = '';
         }
         parent::tearDownAfterClass();
+    }
+
+    /**
+     * Makes this class's private copy of the checkout in the system temp directory (see $tree).
+     *
+     * @return string the copy's root
+     */
+    private static function privateTree(): string
+    {
+        $repo = CharacterizationEnv::repoRoot();
+        $tree = sys_get_temp_dir() . '/chartest-mysale-' . bin2hex(random_bytes(8));
+        if (!mkdir($tree . '/temp', 0700, true) || !mkdir($tree . '/mysale', 0700)) {
+            throw new RuntimeException('could not make ' . $tree);
+        }
+        foreach (scandir($repo) as $entry) {
+            if (!in_array($entry, ['.', '..', 'temp', 'mysale'], true) && !symlink($repo . '/' . $entry, $tree . '/' . $entry)) {
+                throw new RuntimeException('could not link ' . $entry);
+            }
+        }
+        foreach (scandir($repo . '/mysale') as $entry) {
+            if (!in_array($entry, ['.', '..'], true) && !symlink($repo . '/mysale/' . $entry, $tree . '/mysale/' . $entry)) {
+                throw new RuntimeException('could not link mysale/' . $entry);
+            }
+        }
+        return $tree;
+    }
+
+    /**
+     * Removes the private copy: its symlinks themselves (never what they point to) and its own files and directories.
+     *
+     * @param string $path the copy's root, or an entry in it
+     * @return void
+     */
+    private static function removeTree(string $path): void
+    {
+        if (is_link($path) || !is_dir($path)) {
+            unlink($path);
+            return;
+        }
+        foreach (scandir($path) as $entry) {
+            if ($entry !== '.' && $entry !== '..') {
+                self::removeTree($path . '/' . $entry);
+            }
+        }
+        rmdir($path);
     }
 
     /**
@@ -103,23 +162,17 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
      */
     private function forgotCode(string $who, string $email, string $customerNumber): array
     {
-        $file = CharacterizationEnv::repoRoot() . '/' . self::TMP_PASS_FILE;
-        $this->assertDirectoryIsWritable(dirname($file), 'the stack has no temp/ directory for the recovery file');
-        $before = is_file($file) ? file_get_contents($file) : null;
+        $file = self::$tree . '/' . self::TMP_PASS_FILE; // this run's own; nothing else writes it
+        $before = is_file($file) ? (string) file_get_contents($file) : '';
         $sid = 'chartest' . bin2hex(random_bytes(12));
+        putenv('CHARTEST_MYSALE_CWD=' . self::$tree . '/mysale');
         try {
             $body = http_build_query(['email' => $email, 'pw' => $customerNumber, 'resetPW' => 'Glemt kode']);
             $res = $this->runChildJson('run_mysale_page.php', ['id=' . self::$people[$who]['link'], $sid, 'mysale.php', $body]);
-            $after = is_file($file) ? (string) file_get_contents($file) : '';
         } finally {
-            if ($before === null) {
-                if (is_file($file)) {
-                    unlink($file);
-                }
-            } else {
-                file_put_contents($file, $before);
-            }
+            putenv('CHARTEST_MYSALE_CWD');
         }
+        $after = is_file($file) ? (string) file_get_contents($file) : '';
         $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
         try {
             $online = (int) CharacterizationEnv::one($master, 'SELECT count(*) AS n FROM online WHERE session_id = $1', [$sid])['n'];
@@ -127,7 +180,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         } finally {
             pg_close($master);
         }
-        $added = substr($after, strlen((string) $before));
+        $added = substr($after, strlen($before));
         $rows = [];
         foreach (array_filter(explode("\n", $added)) as $line) {
             $rows[] = explode(chr(9), $line);

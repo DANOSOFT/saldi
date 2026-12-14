@@ -19,6 +19,11 @@
 //       4 = optional form body, e.g. "email=...&pw=...&resetPW=Glemt+kode":
 //           the page is then POSTed to, as the password form does.
 //
+// The page runs in mysale/ of the checkout. With CHARTEST_MYSALE_CWD set to a
+// directory, it runs there instead: a test's private copy whose ../temp/ is its
+// own, so what the page writes there (temp/.ht_MyTmpPass, the "Glemt kode"
+// codes) never touches the checkout's file or another test process's.
+//
 // No mail can leave: a stand-in PHPMailer class is loaded before the page. It
 // records what the page sends and answers that it was sent, and the page
 // loads the legacy ../phpmailer/class.phpmailer.php only when the class is not
@@ -42,6 +47,7 @@
 // 20261105 CL/LH An optional third argument runs mysale/mybooking.php instead, and the output has the page's $db (PublicBookingReadsTest: a quote in the link).
 // 20261214 CL/MMR MB-210: An optional fourth argument POSTs a form body (MySaleForgotCodeTest: "Glemt kode").
 //                 A stand-in PHPMailer records the page's mail, and the output lists the mails and the PHP diagnostics of the run.
+//                 CHARTEST_MYSALE_CWD runs the page in a test's private copy of mysale/, with its own temp/.
 
 if ($argc < 3 || $argv[2] === '' || !in_array($argv[3] ?? 'mysale.php', ['mysale.php', 'mybooking.php'], true)) {
     fwrite(STDERR, "usage: php run_mysale_page.php <query string> <session id> [mysale.php|mybooking.php] [form body]\n");
@@ -78,7 +84,12 @@ $_REQUEST = $_GET + $_POST;
 session_id($chartestSessionId); // the page's own session_start() opens this session
 $_COOKIE[session_name()] = $chartestSessionId;
 
-chdir(__DIR__ . '/../../../mysale'); // the page uses ../includes/... and ../temp/... relative paths
+$chartestCwd = (string) getenv('CHARTEST_MYSALE_CWD');
+if ($chartestCwd !== '' && !is_dir($chartestCwd)) {
+    fwrite(STDERR, "CHARTEST_MYSALE_CWD is not a directory\n");
+    exit(2);
+}
+chdir($chartestCwd !== '' ? $chartestCwd : __DIR__ . '/../../../mysale'); // the page uses ../includes/... and ../temp/... relative paths
 
 ob_start();
 $chartestLevel = ob_get_level();
