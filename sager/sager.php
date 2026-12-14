@@ -89,6 +89,9 @@ $s_id=session_id();
 	if (!$funktion) {
 		($sag_id)?$funktion='':$funktion='sagsliste';  
 	}
+	if (is_string($funktion) && strcasecmp(ltrim($funktion, '\\'), 'redirect_to_customer_card') === 0) {
+		$funktion = 'sagsliste'; // an internal handler, not a view; PHP would also call it with a leading backslash or in another letter case
+	}
 	if ($funktion == 'ret_kunde') {
 		redirect_to_customer_card((int)$konto_id, (int)$sag_id);
 	}
@@ -1180,16 +1183,14 @@ function opret_sag() {
  * Sends the old address sager.php?funktion=ret_kunde to the customer card in kunder.php, the same page as the
  * case's «Til kunde» button, and ends the request.
  * Uses a Location header, or a meta refresh when output has already started.
+ * Not a view: the page maps funktion=redirect_to_customer_card to the case list before it dispatches.
  *
- * No parameter types: the page still calls $funktion($sag_id) for any declared function (MB-158), so a typed
- * signature would turn a hand-written URL into a TypeError; both values are cast here instead.
- *
- * @param int|string $kontoId The customer's adresser id (0 opens kunder.php's empty customer form).
- * @param int|string $sagId   The case id, passed on so the customer card can link back to the case.
+ * @param int $kontoId The customer's adresser id (0 opens kunder.php's empty customer form).
+ * @param int $sagId   The case id, passed on so the customer card can link back to the case.
  * @return never
  */
-function redirect_to_customer_card($kontoId, $sagId = 0) {
-	$url = 'kunder.php?funktion=ret_kunde&konto_id=' . (int)$kontoId . '&sag_id=' . (int)$sagId;
+function redirect_to_customer_card(int $kontoId, int $sagId) {
+	$url = 'kunder.php?funktion=ret_kunde&konto_id=' . $kontoId . '&sag_id=' . $sagId;
 	if (headers_sent()) {
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=" . htmlspecialchars($url) . "\">";
 	} else {
