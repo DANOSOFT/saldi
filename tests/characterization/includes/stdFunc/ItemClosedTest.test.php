@@ -4,10 +4,11 @@
 // item_is_closed() and item_closed_sql() (includes/stdFunc/itemClosed.php): the one test of varer.lukket.
 //
 // The item card, the item list and the POS scan each read varer.lukket their own way, so an item could be
-// closed on one screen and open on another (MB-222): 'on' was closed on the card and at the POS but listed as
-// open, '00' was closed on the card only, and the list's "lukket != '1'" left out every item with lukket NULL.
+// closed on one screen and open on another (MB-222): 'on' was closed on the card and at the POS but not red in
+// the item lists, '00' was closed on the card and hidden by Vis udgået, Ordrestatus and Indkøb hid '' items, and
+// the old-menu list's "lukket != '1'" left out every item with lukket NULL.
 // Only '1' and the old 'on' mean discontinued now, for every value the column holds. The SQL form runs in the
-// database through DB-backed tests below; the rest needs no database. The readers' wiring is read from source:
+// database in lager/ItemListClosedFilterTest; this file needs no database. The readers' wiring is read from source:
 // varescan() needs a till and its whole POS screen to run.
 //
 // History:
@@ -53,9 +54,17 @@ final class ItemClosedTest extends TestCase
     {
         return [
             'item card' => ['lager/productCardIncludes/notesEtc.php', 'if (!item_is_closed($lukket))', 'if (!$lukket)'],
-            'item list filter' => ['lager/varer.php', "\" and not \" . item_closed_sql('lukket')", "lukket != '1'"],
-            'item list red row' => ['lager/varer.php', '(item_is_closed($lukket[$v]))', "(\$lukket[\$v]=='1')"],
+            'old-menu item list filter' => ['lager/varer.php', "\" and not \" . item_closed_sql('lukket')", "lukket != '1'"],
+            'old-menu item list red row' => ['lager/varer.php', '(item_is_closed($lukket[$v]))', "(\$lukket[\$v]=='1')"],
             'POS scan' => ['debitor/func/pos_ordre_itemscan.php', 'if (item_is_closed($lukket[0]))', 'if ($lukket[0])'],
+            'Lager → Varer tab Vareliste, Vis udgået' => ['lager/lister/vareliste.php', "\"sqlOff\" => \"(not \" . item_closed_sql('v.lukket') . \")\"", 'v.lukket IS NULL OR'],
+            'Lager → Varer tab Vareliste, red row' => ['lager/lister/vareliste.php', "return item_is_closed(\$row['lukket']) ? \"color: #f00;\" : \"\";", "switch (\$row['lukket'])"],
+            'Lager → Varer tab Ordrestatus, Vis udgået' => ['lager/lister/ordrestatus.php', "\"sqlOff\" => \"(not \" . item_closed_sql('v.lukket') . \")\"", 'v.lukket IS NULL OR'],
+            'Lager → Varer tab Ordrestatus, red row' => ['lager/lister/ordrestatus.php', "return item_is_closed(\$row['lukket']) ? \"color: #f00;\" : \"\";", "switch (\$row['lukket'])"],
+            'Lager → Varer tab Indkøb, Vis udgået' => ['lager/lister/indkøb.php', "\"sqlOff\" => \"(not \" . item_closed_sql('v.lukket') . \")\"", 'v.lukket IS NULL OR'],
+            'Lager → Varer tab Indkøb, red row' => ['lager/lister/indkøb.php', "return item_is_closed(\$row['lukket']) ? \"color: #f00;\" : \"\";", "switch (\$row['lukket'])"],
+            'Lager → Varer tab Styklister, Vis udgået' => ['lager/lister/styklister.php', "\"sqlOff\" => \"(not \" . item_closed_sql('v.lukket') . \")\"", 'v.lukket IS NULL OR'],
+            'Lager → Varer tab Styklister, red row' => ['lager/lister/styklister.php', "return item_is_closed(\$row['lukket']) ? \"color: #f00;\" : \"\";", "switch (\$row['lukket'])"],
             'item import' => ['systemdata/importer_varer.php', "\$vare_b=\$vare_b.\",'\" . ItemClosed::OPEN . \"'\";", "\$vare_b=\$vare_b.\",''\";"],
         ];
     }
