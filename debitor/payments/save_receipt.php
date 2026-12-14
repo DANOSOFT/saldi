@@ -31,6 +31,10 @@
 // 20261214 CL/MMR SST-1142 A receipt that cannot be written (folder or file) is answered with HTTP 500 instead of 200.
 //                 The terminal pages then know the card receipt is missing, and the receipt data is printed back only after a saved receipt.
 //                 A write counts only when the whole file is written, and only this endpoint's output buffers are dropped on a failure.
+//                 The buffer starts before the includes, so the page frame online.php prints is dropped with the rest on a failure.
+ob_start(); // all the endpoint prints, online.php's page frame too, so save_receipt_failed() can answer 500 with only its message
+$save_receipt_ob_level = ob_get_level();
+
 @session_start();
 $s_id = session_id();
 
@@ -70,9 +74,6 @@ function save_receipt_failed($why) {
 	print 'Receipt could not be saved';
 	exit;
 }
-
-ob_start(); // until the receipt is saved, see save_receipt_failed()
-$save_receipt_ob_level = ob_get_level();
 
 // temp/$db is cleared daily, so recreate it if it is missing before writing
 if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
