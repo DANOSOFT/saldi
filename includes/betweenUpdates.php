@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.14
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -84,6 +84,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261214 CL/MMR SST-1141: brugere.status becomes boolean on PostgreSQL ledgers where it is still smallint or varchar, so closing and reopening a user no longer stops with a database error (varchar: a closed user stayed able to log in).
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -291,6 +292,15 @@ if (!$sawanehMysql && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 $qtxt = "SELECT column_name FROM information_schema.columns WHERE table_name='brugere' and column_name='status'" . $sawanehSchema;
 if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 	db_modify("ALTER TABLE brugere ADD COLUMN status boolean", __FILE__ . " linje " . __LINE__);
+}
+// 20261214 CL/MMR SST-1141 Older PostgreSQL ledgers have brugere.status as smallint or varchar, where closing or reopening a user
+// (status = false / true) stops with a database error, or in varchar stores the text 'false', which the login does not read as closed.
+// The column becomes boolean once: 'f' and '0' (closed at the login) and 'false' (closed in varchar) become false,
+// 't', 'true', '1' and 'on' become true, anything else NULL (active). MySQL/MariaDB are left as they are.
+$qtxt = "SELECT data_type AS data_type FROM information_schema.columns WHERE table_name='brugere' and column_name='status'" . $sawanehSchema;
+if (!$sawanehMysql && ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) && strtolower((string) $r['data_type']) !== 'boolean') {
+	db_modify("ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT", __FILE__ . " linje " . __LINE__);
+	db_modify("ALTER TABLE brugere ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END", __FILE__ . " linje " . __LINE__);
 }
 
 // 20260930 Sawaneh Roles stage 2 (§6.2): every user without a role gets one; other rights patterns become
