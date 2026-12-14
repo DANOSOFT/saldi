@@ -249,6 +249,7 @@
 // 20261209 CL/LH MB-107 The order note box (Bemærkning til ordre) also shows without orderNoteEnabled when the notes hold a webshop warning for a line that was not created.
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
 // 20261214 CL/MMR SST-1100 The customer card's Bemærkning in the red line under the order header is shown as text (customerNotesHtml()), not as part of the page.
+//                 In the same block: the else after the Valuta row has braces, topline_settings.php is included by __DIR__ and two lines in a commented-out block are indented with tabs.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -5593,13 +5594,13 @@ function ordreside($id, $regnskab)
 		print "<input class='inputbox' style='text-align:right;width:60px' type='text' name='momssats' ";
 		print "value=\"" . dkdecimal($momssats, 2) . "\" onchange='javascript:docChange = true;' $disabled>%</td></tr>\n";
 		/*
-    	print "<tr><td colspan=2>Send pr. mail&nbsp;</td><td><input class = 'inputbox' type=\"checkbox\" name=\"mail_fakt\" onchange=\"javascript:docChange = true;\" $mail_fakt></td>\n";
+		print "<tr><td colspan=2>Send pr. mail&nbsp;</td><td><input class = 'inputbox' type=\"checkbox\" name=\"mail_fakt\" onchange=\"javascript:docChange = true;\" $mail_fakt></td>\n";
 		if ($lev_pbs_nr) {
 			if ($pbs == "FI") $pbs_fi='checked';
 			elseif ($pbs == "BS") $pbs_bs='checked';
 			$title="PBS udsender FI indbetalingskort";
 			if (!$pbs_bs) { #naeste linje ingen apostrof omkring $pbs_fi
-        print "<td colspan=\"2\" title=\"$title\">Faktura via PBS (FI)</td><td title=\"$title\"><input class = 'inputbox' type=\"checkbox\" name=\"pbs_fi\" $pbs_fi onchange=\"javascript:docChange = true;\"></td></tr>\n";
+				print "<td colspan=\"2\" title=\"$title\">Faktura via PBS (FI)</td><td title=\"$title\"><input class = 'inputbox' type=\"checkbox\" name=\"pbs_fi\" $pbs_fi onchange=\"javascript:docChange = true;\"></td></tr>\n";
 				if ($pbs_nr && !$pbs_fi) print "<tr><td colspan=\"2\"><td>\n";
 			}
 			$title="Opkr&aelig;ves via PBS betalingsservice";
@@ -5739,8 +5740,9 @@ function ordreside($id, $regnskab)
 			print "<td><input style=\"width:130px;\" class = 'inputbox' name=\"ny_valuta\" value=\"$valuta\" onfocus=\"document.forms[0].fokus.value=this.name;\"></td><td>";
 			if ($valutakurs != 100) print "($valutakurs)";
 			print "</td>\n";
-		} else //print "<tr><td colspan=\"2\" width=\"200\">\n"; # udkommenteret 15052014
+		} else { //print "<tr><td colspan=\"2\" width=\"200\">\n"; # udkommenteret 15052014
 			print "</tr>\n";
+		}
 		$ansat = array();
 		$r = db_fetch_array(db_select("select id from adresser where art = 'S'", __FILE__ . " linje " . __LINE__));
 		if (isset($r['id'])) {
@@ -5854,7 +5856,7 @@ function ordreside($id, $regnskab)
 		// (address on top, extra fields below). The "Show delivery address" checkbox then
 		// controls only whether the address block is visible, while extra fields always show.
 		$showBothAddrExtra = get_settings_value("showBothAddrExtra", "ordre", "off") === "on";
-		include("../includes/topline_settings.php");
+		include(__DIR__ . '/../includes/topline_settings.php');
 
 		if ($showBothAddrExtra) {
 			// New mode: checkbox governs address visibility, extra fields always below.
