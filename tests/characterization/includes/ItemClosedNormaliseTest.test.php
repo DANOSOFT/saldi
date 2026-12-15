@@ -3,13 +3,15 @@
 //
 // The MB-222 login step normaliseItemClosed() (includes/opdat_func/normaliseItemClosed.php), run from
 // includes/betweenUpdates.php, on a real tenant: varer.lukket held NULL, '', '00' and the old checkbox value 'on'
-// besides '0' and '1', and had no default. After the step the known values are '0' or '1', other values are left
-// alone, and the column defaults to '0'. Run twice, as two logins, the second does nothing.
+// besides '0' and '1', and had no default. After the step the empty and zero-like values are '0' and '1' with spaces
+// is '1'; 'on' and other values are left alone, and the column defaults to '0'. Run twice, as two logins, the second
+// does nothing.
 //
 // Requires the docker-compose stack - skips cleanly otherwise.
 //
 // History:
 // 20261214 CL/SS MB-222 Created.
+// 20261215 CL/SS MB-222 'on' stays 'on': readers that check only lukket != 'on' would show those items again.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -18,7 +20,7 @@ final class ItemClosedNormaliseTest extends CharacterizationTestCase
     /** stored value => value after the step */
     private const CASES = [
         'NULL' => '0', '' => '0', ' ' => '0', '0' => '0', '00' => '0', ' 0' => '0',
-        '1' => '1', ' 1' => '1', 'on' => '1', 'ON' => '1',
+        '1' => '1', ' 1' => '1', 'on' => 'on', 'ON' => 'ON',
         'ja' => 'ja', 'x' => 'x',
     ];
 
