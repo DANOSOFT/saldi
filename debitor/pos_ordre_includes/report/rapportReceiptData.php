@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/report/rapportReceiptData.php --- ver 5.0.0 --- 2026.10.27 ---
+// --- debitor/pos_ordre_includes/report/rapportReceiptData.php --- ver 5.1.1 --- 2026.12.06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,7 @@
 //                 That column does not exist on most installs, so the X- and Z-report stopped with the generic database error alert.
 //                 The Z-report now resets the counter instead, see saveLastReport() in saveReport.php.
 // 20261027 CL/MMR SST-897 proformaReceipts() keeps the raw numbers it read in $GLOBALS['proformaRead'] for that reset.
+// 20261206 GEM/LH Removed unused saleWithoutVat().
 
 function receiptCount($kasse,$date) {
 	$idArray = makeOrderIdArray($kasse,$date);
@@ -140,25 +141,6 @@ function priceCorrectionOrders($kasse) {
 	}
 		$priceCorrectionArray = subtractReceiptData("Corrected price receipt", $priceCorrectionArray);
 		return $priceCorrectionArray;
-}
-
-function saleWithoutVat($kasse,$date) {
-	$idArray = makeOrderIdArray($kasse,$date);
-	$orderQuery = db_select("select * from ordrelinjer", __FILE__ . " linje " . __LINE__);
-	$saleWithoutVatArray['count'] = 0;
-	$saleWithoutVatArray['totalPrice'] = 0;
-	while($order = db_fetch_array($orderQuery)) {
-		$vat = $order['momssats'];
-		if (isset($vat) && in_array($order['ordre_id'], $idArray)) {
-			$tempTotalPrice = $order['vat_price'] * $order['antal'];
-			$price = $tempTotalPrice - ($tempTotalPrice / 100 * $vat);
-			$price = abs($price);
-			$saleWithoutVatArray['count']++;
-			$saleWithoutVatArray['totalPrice'] += $price;
-		}
-	}
-	$saleWithoutVatArray = subtractReceiptData("Sale without vat receipt", $saleWithoutVatArray);
-	return $saleWithoutVatArray;
 }
 
 /**
