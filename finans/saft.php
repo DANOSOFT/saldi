@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/saft.php --- ver 5.1.1 --- 2026.11.17 ---
+// --- finans/saft.php --- ver 5.1.1 --- 2026.12.14 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,6 +33,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261117 CL/ASR Opening and closing balances start from the fiscal year's opening balance (kontoplan.primo of the status accounts), as kontoplan.saldo and the balance report do.
 //                 They were the year's postings only, which is wrong from the second year on and after an entered opening balance.
+// 20261206 CDX/ASR Download validated Danish Financial 2.1 using a session-bound selection form.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): the Danish page is escaped in the charset includes/online.php declares (ISO-8859-1 on a Latin1 regnskab), and the legacy export takes its default currency from the resolved country code, so Norge is NOK.
 @session_start();
 $s_id = session_id();
 $css = "../css/standard.css";
@@ -44,7 +46,58 @@ include("../includes/connect.php");
 $permission_key = 'finans.regnskab';
 include("../includes/online.php");
 include("../includes/std_func.php");
-include_once '../includes/topline_settings.php';
+include_once __DIR__ . '/../includes/topline_settings.php';
+require_once __DIR__ . '/../includes/saft/financial/Form.php';
+require_once __DIR__ . '/../includes/stdFunc/countryCode.php';
+if (!isset($_SESSION['saft_financial_token']) || ($_SESSION['saft_financial_tenant'] ?? null) !== (string) $db) {
+	$_SESSION['saft_financial_token'] = bin2hex(random_bytes(32));
+	$_SESSION['saft_financial_tenant'] = (string) $db;
+}
+
+// The Danish download has its own server-side model. Do not execute the legacy
+// account aggregation, public-file discovery or PostgreSQL-only report SQL here.
+$saftCompany = db_fetch_array(db_select("SELECT firmanavn, land FROM adresser WHERE art = 'S'", __FILE__ . ' ' . __LINE__));
+if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
+	require_once __DIR__ . '/../includes/saft/financial/Data.php';
+	// The page's charset as includes/online.php declares it. Database text (firmanavn, findtekst()) is already in it;
+	// the parser's messages are UTF-8 literals and are converted.
+	$saftCharset = (($db_encode ?? '') === 'UTF8') ? 'UTF-8' : 'ISO-8859-1';
+	$saftEscape = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, $saftCharset);
+	$saftLiteral = static fn(string $value) => $saftEscape($saftCharset === 'UTF-8' ? $value : mb_convert_encoding($value, $saftCharset, 'UTF-8'));
+	$saftYear = filter_var($_GET['regnaar'] ?? $regnaar, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+	$saftSelection = null;
+	$saftError = '';
+	try {
+		if (!$saftYear) {
+			throw new InvalidArgumentException('Vælg et gyldigt regnskabsår.');
+		}
+		$saftFiscal = db_fetch_array(db_select("SELECT box1, box2, box3, box4 FROM grupper WHERE art = 'RA' AND kodenr = " . (int) $saftYear, __FILE__ . ' ' . __LINE__));
+		if (!$saftFiscal) {
+			throw new InvalidArgumentException('Regnskabsåret findes ikke.');
+		}
+		$saftSelection = SaftFinancialData::reportSelection($_GET, $saftFiscal, (int) $saftYear);
+	} catch (InvalidArgumentException $error) {
+		$saftError = $error->getMessage();
+	}
+	if ($menu === 'T') {
+		include_once __DIR__ . '/../includes/top_header.php';
+		include_once __DIR__ . '/../includes/top_menu.php';
+	}
+	print '<main style="padding:16px"><a href="rapport.php?rapportart=saft&amp;regnaar=' . (int) $saftYear . '">' . $saftEscape(findtekst('30|Tilbage', $sprog_id)) . '</a>';
+	print '<h1>SAF-T Financial 2.1</h1><p>' . $saftEscape($saftCompany['firmanavn'] ?? '') . '</p>';
+	if ($saftSelection !== null) {
+		print '<p>' . $saftEscape($saftSelection['start']) . ' &ndash; ' . $saftEscape($saftSelection['end']) . '</p>';
+		print saftFinancialForm($saftSelection, $_SESSION['saft_financial_token'], [
+			'description' => findtekst('common.saft_financial_description', $sprog_id),
+			'version' => findtekst('common.saft_standard_version', $sprog_id),
+			'download' => findtekst('common.saft_financial_download', $sprog_id),
+		], $saftCharset);
+	} else {
+		print '<p role="alert">' . $saftLiteral($saftError) . '</p>';
+	}
+	print '</main></body></html>';
+	exit;
+}
 
 global $db;
 global $bruger_id;
@@ -530,8 +583,9 @@ if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 	if (!$CountryName)
 		$CountryName = 'Denmark';
 	$Region = regionNumber($PostalCode, $CountryName);
-	$Country = countryCode($CountryName);
-	$DefaultCurrencyCode = defaultCurrency($CountryName);
+	$Country = countryCodeIso2($CountryName, 'DK');
+	// defaultCurrency() knows the English names only; "Norge" resolves to NO like "Norway".
+	$DefaultCurrencyCode = defaultCurrency(['DK' => 'Denmark', 'NO' => 'Norway', 'CH' => 'Switzerland'][$Country] ?? $CountryName);
 	$Contact = $r['kontakt'];
 	$PhoneNumber = $r['tlf'];
 	$MobileNumber = $r['mobile'];
@@ -670,7 +724,7 @@ $standardKontonrString = serialize($standardKontonr);
  * variables:
  * $filePath, $fileName, $fileSize, $fileSizeKb
  */
-$files = glob('../temp/' . $db . '/financial/*xml');
+$files = $Country === 'DK' ? [] : glob('../temp/' . $db . '/financial/*xml');
 foreach ($files as $file) {
 	$filePath = $file;
 	$fileName = basename($file);
@@ -681,7 +735,7 @@ foreach ($files as $file) {
 /**
  * Get DateTime from filename and format to readable string
  */
-if (file_exists($filePath)) {
+if ($filePath && file_exists($filePath)) {
 	$fileExist = true;
 	$SplitFileName = explode("_", $fileName);
 	$DateTimeString = explode(".", $SplitFileName[2]);
@@ -692,7 +746,7 @@ if (file_exists($filePath)) {
 /**
  * Here we set filename and filepath into variables 
  */
-if (isset($_SESSION['fileName']) && isset($_SESSION['filePath'])) {
+if ($Country !== 'DK' && isset($_SESSION['fileName']) && isset($_SESSION['filePath'])) {
 	$fileName = $_SESSION['fileName'];
 	$filePath = $_SESSION['filePath'];
 	$fileCreatedMessage = $_SESSION['fileMessage'];
@@ -785,7 +839,7 @@ if ($menu == 'T') {
 $downloadMessage = "" . findtekst(2353, $sprog_id) . "";
 print "<div class=\"popup\"><span class=\"popuptext\" id=\"createMessage\">$fileCreatedMessage</span><span class=\"popuptext\" id=\"downloadMessage\"></span></div>";
 
-if ($standardKontoCheck != true) {
+if ($Country !== 'DK' && $standardKontoCheck != true) {
 	print "<div style=\"margin: 10px 0;\">";
 	print "<h2>" . findtekst(2328, $sprog_id) . "</h2>";
 	if ($kontoantal_check <= 1) {
@@ -803,7 +857,17 @@ print "</div>"; // close overflow wrapper
 $showXMLFile = "" . findtekst(2350, $sprog_id) . ""; // Vis XML fil
 $closeXMLFile = "" . findtekst(2351, $sprog_id) . ""; // Luk XML fil
 
-if ($standardKontoCheck) {
+if ($Country === 'DK') {
+	print saftFinancialForm([
+		'year' => (int) $regnaar,
+		'start' => sprintf('%04d-%02d-%02d', $aar_fra ?: $startaar, $startmaaned, max(1, (int) $startdato)),
+		'end' => sprintf('%04d-%02d-%02d', $aar_til ?: $slutaar, $slutmaaned, $slutdato),
+	], $_SESSION['saft_financial_token'], [
+		'description' => findtekst('common.saft_financial_description', $sprog_id),
+		'version' => findtekst('common.saft_standard_version', $sprog_id),
+		'download' => findtekst('common.saft_financial_download', $sprog_id),
+	]);
+} elseif ($standardKontoCheck) {
 	print "<table class=\"saftTable1\">\n";
 	print "<tr><td colspan=\"2\">";
 	print findtekst('2348|Her kan du oprette en SAF-T Financial rapport', $sprog_id).":";
@@ -811,6 +875,7 @@ if ($standardKontoCheck) {
 	print "<tr><td colspan=\"4\"></td></tr>";
 	print "<tr><td>";
 	print "<form method=\"post\" style=\"margin-bottom: 0;\" action=\"saftCreator.php\">";
+	print "<input type='hidden' name='saft_token' value='" . saftHtml($_SESSION['saft_financial_token']) . "'>";
 	print "<input type='hidden' name='regnaar' value='" . $regnaar . "'>";
 	print "<input type='hidden' name='maaned_fra' value='" . $mf . "'>";
 	print "<input type='hidden' name='maaned_til' value='" . $mt . "'>";
@@ -875,7 +940,7 @@ if ($standardKontoCheck) {
 $showStandardAccountPlan = "" . findtekst(2344, $sprog_id) . ""; // Vis Standard Kontoplan
 $closeStandardAccountPlan = "" . findtekst(2345, $sprog_id) . ""; // Luk Standard Kontoplan
 
-if ($standardKontoCheck != true) {
+if ($Country !== 'DK' && $standardKontoCheck != true) {
 	print "<hr style=\"border: 1px solid #9a9a9a;\">";
 	print "<div class=\"rbButtonSpace\"><button onclick=\"showStandardKontoplan()\" id=\"showStandardKontoplan\">$showStandardAccountPlan</button></div>";
 	print "<div id=\"standardKontoplan\">";

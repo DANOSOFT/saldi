@@ -1,11 +1,68 @@
 <?php
-@session_start();
+// Copyright (c) 2026 Danosoft ApS
+// 20261206 CDX/ASR Generate Danish SAF-T 2.1 from a consistent server-side snapshot.
+//                  Preserve the separate legacy Norwegian export path.
+// 20261214 CL/ASR Review of #1288 (CodeRabbit): the session is closed once the request is authorized, so a long export does not hold the login's other requests, and the carry-forward into the exported year runs before the snapshot, as on any page of a later year ($skipPageInit skips it); the snapshot refuses opening balances that still wait for it.
+/**
+ * Injected by connect.php, online.php and version.php, included below:
+ * @var string $db_type
+ * @var string $db_encode
+ * @var string $version
+ * @var int $bruger_id
+ */
+ob_start();
+session_start();
 $s_id = session_id();
+$title = 'SAF-T Financial 2.1';
+$css = '';
 
-include("../includes/connect.php");
+require_once __DIR__ . '/../includes/connect.php';
 $permission_key = 'finans.regnskab';
-include("../includes/online.php");
-include("../includes/std_func.php");
+$permission_post_read = true;
+$skipPageInit = true;
+require_once __DIR__ . '/../includes/online.php';
+require_once __DIR__ . '/../includes/std_func.php';
+require __DIR__ . '/../includes/version.php';
+require_once __DIR__ . '/../includes/stdFunc/countryCode.php';
+$saftCompany = db_fetch_array(db_select("SELECT land FROM adresser WHERE art = 'S'", __FILE__ . ' ' . __LINE__));
+if (countryCodeIso2((string) ($saftCompany['land'] ?? ''), 'DK') === 'DK') {
+    require_once __DIR__ . '/../includes/saft/financial/Export.php';
+    $exportFile = null;
+    try {
+        $selection = SaftFinancialExport::authorize($_SERVER['REQUEST_METHOD'] ?? '', $_POST, $_SESSION, (string) $db);
+        // Only authorize() reads the session. PHP's file sessions would make the login's other requests wait for the export.
+        session_write_close();
+        // Postings in an earlier year reach this year's opening balances here, outside the read-only snapshot.
+        require_once __DIR__ . '/../includes/updateFollowingOpeningBalances.php';
+        checkFollowingOpeningBalances((int) $selection['year']);
+        $exportFile = SaftFinancialExport::generateFile($selection, $db_type, $version, (string) $bruger_id, $db_encode ?? 'UTF-8');
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: application/xml; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="SAF-T_Financial_2.1_' . $selection['start'] . '_' . $selection['end'] . '.xml"');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Length: ' . filesize($exportFile));
+        // A disconnected browser must still reach finally and remove the private file.
+        ignore_user_abort(true);
+        readfile($exportFile);
+    } catch (Throwable $error) {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        http_response_code($error instanceof InvalidArgumentException ? 400 : 422);
+        header('Content-Type: text/plain; charset=UTF-8');
+        header('Cache-Control: no-store');
+        echo $error->getMessage();
+    } finally {
+        if ($exportFile !== null) {
+            unlink($exportFile);
+        }
+    }
+    exit;
+}
+ob_end_flush();
 include("saftCreatorUtil/address.php");
 ob_start();
 include("saft.php");
