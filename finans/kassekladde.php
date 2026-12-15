@@ -250,6 +250,10 @@
 //                 With nothing waiting there is still no Hent, and with vis_saet a sales order paid at a till, which Hent ordrer leaves to the register close, no longer shows it on its own.
 // 20261120 CL/MMR SST-1039 The header row with Bemærkning had the clip, Regnskabsår, kontrolkonto, print and help squeezed together on the right.
 //                 They now stand 20px apart, kontrolkonto has the label «Kontrolkonto:» (journal.control_account) instead of a fixed placeholder, and the «?» help icon also has its name as aria-label.
+// 20261120 CL/MMR MB-158 With «sort», the «funktion» URL parameter opens only debitorLookup or creditorLookup, checked against a fixed list.
+//                 The include file comes from a fixed name-to-file map, never from the request.
+//                 «sort» must be one of the lookups' eight column names, which they use in ORDER BY.
+//                 Any other pair of non-empty values reopens the journal as stored, so the line values in that address are not saved.
 // 20261125 LOE SST-906 A proposal follows the line's own date: every proposal site is handed it, and each proposal posts the date it was drawn for, so a number kept while the line is dated in another fiscal year is saved under that year's series.
 //              The save hands the replacements it has already made to the year's allocator, so two lines cannot end up on one number.
 //              A replaced number reaches only the line that still carries its proposal, and a line whose own year has no number left is refused instead of stored under another year's number.
@@ -270,6 +274,8 @@
 //                The print view leaves the journal lock of the tab it was opened from alone (no tjek, no token refresh, no unload beacon).
 // 20261203 CL/MMR SD-706 The header row has a CSV link next to the printer, on open and posted journals alike.
 //                 It downloads every saved line of the journal (kassekladde_includes/journalCsv.php).
+// 20261203 CL/MMR SD-890 The account lookup gets the texts for a short debitor/kreditor search: prefixSearchHint (account.lookup.prefix_hint) when two characters only matched the start of the account number and name, shortSearchHint (account.lookup.too_short) for one character, letterOrDigitHint (account.lookup.no_letter_or_digit) for a term without a letter or digit.
+//                 accountAutocomplete.js?v= and accountAutocomplete.css?v= bumped.
 // 20261204 LOE SST-906 (review) A "<bilag>+N" row the save skips leaves its lines in the series of the year the row is dated in instead of the year the page proposed for it.
 // 20261204 LOE SST-906 (review) The number those lines take is reserved for the rest of the save, so a line without a number cannot be given it too.
 // 20261204 LOE SST-906 (review) A skipped row whose companion lines were removed for an exhausted year tells the operator the same way (7636), instead of deleting them without a word.
@@ -705,7 +711,10 @@ print '<script>
     autofillFilled: ' . jsString(array(findtekst('7640|Udfyldt fra faktura', $langId))) . ',
     autofillDiffers: ' . jsString(array(findtekst('7641|Afviger fra fakturaen', $langId))) . ',
     autofillUseInvoice: ' . jsString(array(findtekst('7642|Brug fakturaens værdier', $langId))) . ',
-    autofillLine: ' . jsString(array(findtekst('7643|linjen', $langId))) . '
+    autofillLine: ' . jsString(array(findtekst('7643|linjen', $langId))) . ',
+    prefixSearchHint: ' . jsString(array(findtekst('account.lookup.prefix_hint|Søger kun på begyndelsen af kontonr. og navn. Skriv mindst %s tegn for at søge i hele navnet.', $langId))) . ',
+    shortSearchHint: ' . jsString(array(findtekst('account.lookup.too_short|Skriv mindst %s tegn for at søge.', $langId))) . ',
+    letterOrDigitHint: ' . jsString(array(findtekst('account.lookup.no_letter_or_digit|Skriv et bogstav eller et tal for at søge.', $langId))) . '
 };
 </script>';
 print '<script src="../javascript/datepickerDa.js"></script>';
@@ -766,8 +775,8 @@ print "<script>
 	}
 </script>";
 print "<script LANGUAGE='JavaScript' TYPE='text/javascript' SRC='../javascript/overlib.js'></script>";
-print '<link rel="stylesheet" type="text/css" href="../css/accountAutocomplete.css?v=4.1.6">';
-print '<script src="../javascript/accountAutocomplete.js?v=4.1.19" defer></script>';
+print '<link rel="stylesheet" type="text/css" href="../css/accountAutocomplete.css?v=4.1.7">';
+print '<script src="../javascript/accountAutocomplete.js?v=4.1.20" defer></script>';
 // SD-721: "Opret kreditor" in the lookup panel when a kreditor search finds nothing
 include_once("../includes/kreditorFromCvr.php");
 print kreditorCvrClientScript($sprog_id, '1');
@@ -1108,8 +1117,23 @@ if ($_GET) {
 	if (!isset($betal_id[$x]))
 		$betal_id[$x] = '';
 
-	if (($sort) && ($funktion)) {
-		if (!function_exists($funktion)) include_once("kassekladde_includes/$funktion.php");
+	$lookupFiles = array(
+		'debitorLookup'  => 'debitorLookup.php',
+		'creditorLookup' => 'creditorLookup.php',
+	);
+	// The column headers of both lookups; the lookups put «sort» straight into ORDER BY.
+	$lookupSorts = array('kontonr', 'firmanavn', 'addr1', 'addr2', 'postnr', 'bynavn', 'kontakt', 'tlf');
+	if ($sort !== null && $sort !== '' && $funktion !== null && $funktion !== '') {
+		if (!is_string($funktion) || !isset($lookupFiles[$funktion]) || !in_array($sort, $lookupSorts, true)) {
+			// Not one of the two lookups with one of their column names: show the journal as it is stored, before the
+			// line values in the address can reach the staged line. (The Åbne poster column links, funktion=openpost,
+			// used to die here with a fatal error.)
+			print "<meta http-equiv='refresh' content='0;URL=../finans/kassekladde.php?kladde_id=$kladde_id'>";
+			exit;
+		}
+		if (!function_exists($funktion)) {
+			include_once(__DIR__ . '/kassekladde_includes/' . $lookupFiles[$funktion]);
+		}
 		$funktion($find, $sort, $fokus, $x, $id[$x], $kladde_id, $bilag[$x], $dato[$x], $beskrivelse[$x], $d_type[$x], $debet[$x], $k_type[$x], $kredit[$x], $faktura[$x], $belob[$x], $momsfri[$x], $afd[$x], $projekt[$x], $ansat[$x], $valuta[$x], $forfaldsdato[$x], $betal_id[$x], $lobenr[$x]);
 	}
 	$y = 0;
