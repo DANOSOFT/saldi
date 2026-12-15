@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/pbsm602import.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- finans/pbsm602import.php --- ver 5.1.1 --- 2026.12.15 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -34,6 +34,7 @@
 // 20260916 CDX/PHR Import active BS0603 mandates (0230), reject ambiguous customers and retain section dates.
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261215 CL/MMR SST-1147 'Flyt' on a file without payment lines (0297/0236) shows a message instead of a PHP 8 count() TypeError; vis_data() reads an empty folder without the same error.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -124,6 +125,7 @@ function vis_data($kladde_id, $bilag, $modkonto){
 		db_modify ("insert into grupper (beskrivelse,art,kode,kodenr) values ('Kassekladdeimport','KASKL','2','$bruger_id')",__FILE__ . " linje " . __LINE__);
 	}
 	$feltantal = $linjeantal = $i = $y = 0;
+	$linje = $date = array();
 	$path = "../temp/$db/m602/";
 #	if (file_exists($path)) {
 	$files = glob($path.'/*');
@@ -278,7 +280,7 @@ function vis_data($kladde_id, $bilag, $modkonto){
 	
 #	array_multisort($date,$dato,$debitor,$beskrivelse,$belob);	
 	$linjebg=$bgcolor;
-	$d = $date[0];
+	$d = ifset($date, 0, '');
 	for ($x=0;$x<$linjeantal;$x++) {
 		($linjebg==$bgcolor)?$linjebg=$bgcolor5:$linjebg=$bgcolor;
 		if ($skriv_linje[$x]==1) {
@@ -314,6 +316,7 @@ function flyt_data($kladde_id, $bilag, $modkonto){
 		}
 		fclose ($fp);
 	}
+	$skriv_linje = $amount = $debitor = $beskrivelse = $date = array();
 	transaktion('begin');
 	for ($i=0;$i<count($linje);$i++) {
 #			$linje[$i]=trim(mb_convert_encoding($linje[$i], 'UTF-8', 'ISO-8859-1'));
@@ -371,6 +374,13 @@ function flyt_data($kladde_id, $bilag, $modkonto){
 			}
 		}
 	$linjeantal=$y;
+	if (!$linjeantal) { # 20261215 No payment lines (0297/0236), e.g. a BS0603 file with mandate changes only
+		transaktion('commit');
+		print "<tr><td align=\"center\"><br>Filen indeholder ingen indbetalinger (FI-kort eller Betalingsservice), der kan flyttes til kassekladden.<br>";
+		print "&AElig;ndringer af betalingsaftaler i filen bliver behandlet, n&aring;r filen vises, og flyttes ikke til kassekladden.<br><br>";
+		print "<a href=\"kassekladde.php?kladde_id=$kladde_id\">Tilbage til kassekladden</a></td></tr>";
+		return;
+	}
 	$sum=0;
 	$d=$date[0];
 	if (count($skriv_linje)) {
