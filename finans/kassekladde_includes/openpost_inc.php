@@ -42,6 +42,7 @@
 //                A posted postId is used only when it is a whole number of a line in this journal.
 //                Removed the branch that read the name from the order: it tested a misspelt variable, so it never ran.
 // 20261215 CL/SZ SST-1044 The column links carry the journal row (x) and URL-encode the search text, bilag and date; Navn sorts by the account name.
+//                The line's description, date and amount and every link on the page are HTML-escaped with the page charset, and the row links URL-encode the search text: the column links now reopen the list from the address.
 
 function openpost($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldssato,$betailngs_id,$lobenr){
 # ($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldssato,$betailngs_id,$lobenr) {
@@ -54,6 +55,10 @@ function openpost($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$bes
 	global $regnaar;
 	global $top_bund;
 	global $sprog_id;
+	// Values from the request are shown in the page and its links: escape them with the page charset
+	$h = function ($value) use ($charset) {
+		return htmlspecialchars((string)$value, ENT_QUOTES, $charset ? $charset : 'UTF-8');
+	};
 
 	$linjebg=NULL;
 
@@ -101,7 +106,7 @@ print "<center>";
 		include_once '../includes/top_menu.php';
 		include_once '../includes/top_header.php';
 		print "<div id=\"header\"><div class=\"headerbtnLft\">";
-		print "<a href='../finans/kassekladde.php?$lnktxt' class=\"button red small left\" accesskey=L>".findtekst('2172|Luk', $sprog_id)."</a></div>";
+		print "<a href='".$h("../finans/kassekladde.php?$lnktxt")."' class=\"button red small left\" accesskey=L>".findtekst('2172|Luk', $sprog_id)."</a></div>";
 		print "<span class=\"headerTxt\">".findtekst('441|Åbne poster', $sprog_id)."</span>";
 		print "<div class=\"headerbtnRght\"></div>";
 		print "</div><!-- end of header --><div class=\"maincontentLargeHolder\">\n";
@@ -109,7 +114,7 @@ print "<center>";
 	} elseif ($menu=='S') {
 		print "<table width=\"100%\" align=\"center\" border=\"0\" cellspacing=\"2\" cellpadding=\"0\"><tbody>";
 
-		print "<td width=\"10%\"><a href='../finans/kassekladde.php?$lnktxt' accesskey=L>
+		print "<td width=\"10%\"><a href='".$h("../finans/kassekladde.php?$lnktxt")."' accesskey=L>
 			   <button style='$buttonStyle; width:100%' onMouseOver=\"this.style.cursor = 'pointer'\">".findtekst('2172|Luk', $sprog_id)."</button></a></td>";
 		print "<td width=\"80%\" style=$topStyle align='center'>".findtekst('441|Åbne poster', $sprog_id)."</td>";
 		print "<td width=\"10%\" style=$topStyle align='center' align='right'><br></td>";
@@ -120,7 +125,7 @@ print "<center>";
 		print "<table cellpadding=\"1\" cellspacing=\"1\" border=\"0	\" width=\"800px\" valign = \"top\">";
 	} else {
 		print "<table width=\"100%\" align=\"center\" border=\"0\" cellspacing=\"2\" cellpadding=\"0\"><tbody>";
-		print "<td width=\"10%\" $top_bund><a href='../finans/kassekladde.php?$lnktxt' accesskey=L>".findtekst('2172|Luk', $sprog_id)."</a></td>";
+		print "<td width=\"10%\" $top_bund><a href='".$h("../finans/kassekladde.php?$lnktxt")."' accesskey=L>".findtekst('2172|Luk', $sprog_id)."</a></td>";
 		print "<td width=\"80%\" $top_bund>".findtekst('441|Åbne poster', $sprog_id)."</td>";
 		print "<td width=\"10%\" $top_bund align=\"right\"><br></td>";
 		print "</tbody></table>";
@@ -130,16 +135,16 @@ print "<center>";
 }
 	print "<tbody >";
 	print "<tr>";
-	print "<td><b><a href='../finans/kassekladde.php?sort=konto_nr".$lnktxt."'>".findtekst('43|Kontonr.', $sprog_id)."</a></b></td>";
-	print "<td><b><a href='../finans/kassekladde.php?sort=firmanavn".$lnktxt."'>".findtekst('138|Navn', $sprog_id)."</a></b></td>";
-	print "<td><b><a href='../finans/kassekladde.php?sort=faktnr".$lnktxt."'>".findtekst('828|Fakturanr.', $sprog_id)."</a></b></td>";
-	print "<td><b><a href='../finans/kassekladde.php?sort=transdate".$lnktxt."'>".findtekst('438|Dato', $sprog_id)."</a></b></td>";
-	print "<td style = 'width:20px'><b><a href='../finans/kassekladde.php?sort=amount".$lnktxt."'>".findtekst('934|Beløb', $sprog_id)."</a></b></td>";
+	print "<td><b><a href='".$h("../finans/kassekladde.php?sort=konto_nr".$lnktxt)."'>".findtekst('43|Kontonr.', $sprog_id)."</a></b></td>";
+	print "<td><b><a href='".$h("../finans/kassekladde.php?sort=firmanavn".$lnktxt)."'>".findtekst('138|Navn', $sprog_id)."</a></b></td>";
+	print "<td><b><a href='".$h("../finans/kassekladde.php?sort=faktnr".$lnktxt)."'>".findtekst('828|Fakturanr.', $sprog_id)."</a></b></td>";
+	print "<td><b><a href='".$h("../finans/kassekladde.php?sort=transdate".$lnktxt)."'>".findtekst('438|Dato', $sprog_id)."</a></b></td>";
+	print "<td style = 'width:20px'><b><a href='".$h("../finans/kassekladde.php?sort=amount".$lnktxt)."'>".findtekst('934|Beløb', $sprog_id)."</a></b></td>";
 	print " </tr>\n";
 	print "<tr>";
-	print "<td></td><td>$beskrivelse</td>";
-	print "<td></td><td>$dato</td>";
-	print "<td style = 'text-align:right'><b>$belob</b></td></tr>";
+	print "<td></td><td>".$h($beskrivelse)."</td>";
+	print "<td></td><td>".$h($dato)."</td>";
+	print "<td style = 'text-align:right'><b>".$h($belob)."</b></td></tr>";
 	print "<tr><td colspan = '5'><hr></td></tr>";
 	// Only the column headings above sort the list; Navn sorts by the account's name, then its number
 	$orderBy = array(
@@ -279,8 +284,8 @@ print "<center>";
 			$lnktxt = "kassekladde.php?fokus=$fokus&kladde_id=$kladde_id&id=$id&bilag=$bilag&dato=$dato&beskrivelse=".urlencode($beskr);
 			$lnktxt.= "&d_type=$accountType[$x]&debet=$accountNo[$x]&k_type=$k_type&kredit=$newCredit&faktura=".urlencode((string)$invoiceNo[$x]);
 			$lnktxt.= "&belob=$newAmount&momsfri=$momsfri&afd=$afd&projekt=$projekt&ansat=$ansat&valuta=$currency[$x]";
-			$lnktxt.= "&lobenr=$lobenr&find=$find&forfaldsdato=".urlencode((string)$forfaldssato)."&betal_id=".urlencode((string)$betailngs_id);
-			$tmp="<a href='$lnktxt'>";
+			$lnktxt.= "&lobenr=$lobenr&find=".urlencode((string)$find)."&forfaldsdato=".urlencode((string)$forfaldssato)."&betal_id=".urlencode((string)$betailngs_id);
+			$tmp="<a href='".$h($lnktxt)."'>";
 			$newAmount=dkdecimal($openAamount[$x],2);
 		} else {
 			($amount)?$newAmount=dkdecimal($belob):$newAmount=dkdecimal($openAamount[$x],2);
@@ -288,8 +293,8 @@ print "<center>";
 			$lnktxt = "kassekladde.php?fokus=$fokus&kladde_id=$kladde_id&id=$id&bilag=$bilag&dato=$dato&beskrivelse=".urlencode($beskr);
 			$lnktxt.= "&d_type=$d_type&debet=$newDebet&k_type=$accountType[$x]&kredit=$accountNo[$x]&faktura=".urlencode((string)$invoiceNo[$x]);
 			$lnktxt.= "&belob=$newAmount&momsfri=$momsfri&afd=$afd&projekt=$projekt&ansat=$ansat&valuta=$currency[$x]";
-			$lnktxt.= "&lobenr=$lobenr&find=$find&forfaldsdato=".urlencode((string)$forfaldssato)."&betal_id=".urlencode((string)$betailngs_id);
-			$tmp="<a href='$lnktxt'>";
+			$lnktxt.= "&lobenr=$lobenr&find=".urlencode((string)$find)."&forfaldsdato=".urlencode((string)$forfaldssato)."&betal_id=".urlencode((string)$betailngs_id);
+			$tmp="<a href='".$h($lnktxt)."'>";
 			$newAmount=dkdecimal($openAamount[$x],2);
 			$oppSum+= $openAamount[$x];
 		}

@@ -16,7 +16,7 @@
 //
 // History:
 // 20261214 CL/SZ Created for SST-1044.
-// 20261215 CL/SZ The Åbne poster column links (funktion=openpost, after MB-158 #1212).
+// 20261215 CL/SZ The Åbne poster column links (funktion=openpost, after MB-158 #1212), and the address values it shows and links.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -225,8 +225,9 @@ final class KassekladdeLookupSqlTest extends CharacterizationTestCase
         $this->openPostAmount((string)self::$ownLineId, '', $faktura);
         $found = preg_match("/href='\\.\\.\/finans\/kassekladde\.php\?(sort=" . preg_quote($sort, '/') . "&[^']*)'/", $this->lastHtml, $m);
         $this->assertSame(1, $found, "the $sort heading links back to the journal");
-        $this->assertStringContainsString('&x=1&', $m[1], 'the link carries the journal row the list was opened for');
-        return $this->journalPage($m[1]);
+        $query = html_entity_decode($m[1], ENT_QUOTES); // the href is HTML-escaped, as the browser reads it
+        $this->assertStringContainsString('&x=1&', $query, 'the link carries the journal row the list was opened for');
+        return $this->journalPage($query);
     }
 
     /** The invoice numbers of the two test posts, in the order the list shows them. */
@@ -256,6 +257,33 @@ final class KassekladdeLookupSqlTest extends CharacterizationTestCase
         // A line with two invoice numbers (from Indsæt) lists both posts, also after a heading is clicked
         $html = $this->followOpenPostHeading('firmanavn', 'SST1044-1;SST1044-2');
         $this->assertSame(['SST1044-1', 'SST1044-2'], self::postOrder($html), 'both invoices of the line, by name');
+    }
+
+    /** Åbne poster opened from the address (a column link), for a line of 200,00 on two finance accounts. */
+    private function openPostFromAddress(array $extra): string
+    {
+        return $this->journalPage(http_build_query($extra + [
+            'kladde_id' => self::$kladdeId, 'x' => 1, 'fokus' => 'fakt1', 'funktion' => 'openpost', 'sort' => 'konto_nr',
+            'id' => self::$ownLineId, 'd_type' => 'F', 'k_type' => 'F', 'belob' => '200,00',
+        ]));
+    }
+
+    public function testTheLineValuesFromTheAddressAreShownAsText(): void
+    {
+        $html = $this->openPostFromAddress(['beskrivelse' => '<b>SST1044 probe</b>', 'dato' => '<i>1</i>']);
+        $this->assertStringContainsString('Åbne poster', $html, 'the list opened from the address');
+        $this->assertStringNotContainsString('<b>SST1044 probe</b>', $html, 'the description is not markup');
+        $this->assertStringContainsString('&lt;b&gt;SST1044 probe&lt;/b&gt;', $html, 'the description is shown as text');
+        $this->assertStringNotContainsString('<i>1</i>', $html, 'the date is not markup');
+    }
+
+    public function testTheLinksFromTheAddressStayInsideTheirHref(): void
+    {
+        $html = $this->openPostFromAddress(['find' => "f'x", 'fokus' => "fakt1'x"]);
+        $this->assertStringContainsString('Åbne poster', $html, 'the list opened from the address');
+        $this->assertNotEmpty(self::postOrder($html), 'the open posts of 200,00 are listed with their links');
+        $this->assertStringNotContainsString("fokus=fakt1'x", $html, 'a quote in the address cannot end an href');
+        $this->assertStringNotContainsString("find=f'x", $html, 'the search text is not put into a link as typed');
     }
 
     public function testAnOpenPostLinkWithAnUnknownSortShowsTheJournal(): void
