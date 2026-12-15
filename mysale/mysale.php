@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/mysale.php -----ver 5.1.1 ----2026-12-14--------------
+// --- mysale/mysale.php -----ver 5.1.1 ----2026-12-15--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -49,6 +49,7 @@
 //                 The regnskab check and the online clean-up escape the regnskab name from the link.
 //                 The sign-in link's hex loop has its own counter, so the clean-up after a mail removes the regnskab's online row instead of reading past the list.
 //                 PHPMailer is loaded by __DIR__ and only when not loaded yet; the includes in the touched blocks use __DIR__.
+// 20261215 CL/MMR MB-210 review: Glemt kode looks up only a numeric customer number, the only kind the sign-in accepts (is_numeric() on the link's number), so no code is mailed for a link that cannot sign in.
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
@@ -332,7 +333,9 @@ if ($account && !$resetPW) {
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					include(__DIR__ . '/../includes/online.php');
 					$qtxt = "select id,kontonr,firmanavn from adresser where lower(email) = '". db_escape_string($email) ."' and kontonr = '". db_escape_string($pw) ."'";
-					if ($r2=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+					// Only a number the sign-in accepts (is_numeric() on the link's number above): a code for any other could not sign in.
+					$r2 = is_numeric($pw) ? db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__)) : false;
+					if ($r2) {
 						$found=1;
 						$data = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZabcefghijklmnopqrstuvwxyz';
 						$tmppw = substr(str_shuffle($data), 0, 8);

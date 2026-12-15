@@ -10,7 +10,9 @@
 // a customer number with an apostrophe in it broke the query, and a quote in
 // the typed number became part of the SQL instead of being compared as text.
 // Both are now escaped: a matching e-mail and customer number get their code,
-// also with an apostrophe in them, and anything else gets none. The ordinary
+// also with an apostrophe in the e-mail, and anything else gets none. A
+// customer number the sign-in refuses (not numeric, e.g. with an apostrophe or
+// letters in it) gets no code either, as its link could not sign in. The ordinary
 // sign-in on the same form (right and wrong password) is checked too, as it
 // passes the regnskab check the change escapes.
 //
@@ -31,6 +33,7 @@
 //
 // History:
 // 20261214 CL/MMR Created (MB-210).
+// 20261215 CL/MMR MB-210 review: a customer number that is not numeric gets no code, and teardown removes the regnskab's Mit salg links in the master.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -57,8 +60,8 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
 
     /**
      * @var array<string, array{id:int, kontonr:string, email:string, link:string}>
-     *   'plain' has an ordinary e-mail, 'quoted' one with an apostrophe in it, 'quotedNumber' a customer number with an
-     *   apostrophe in it, 'withPassword' a Mit salg password (TestCredentials::password('mysale'), random per run)
+     *   'plain' has an ordinary e-mail, 'quoted' one with an apostrophe in it, 'quotedNumber' and 'letterNumber' a
+     *   customer number that is not numeric (an apostrophe, letters), 'withPassword' a Mit salg password (TestCredentials::password('mysale'), random per run)
      */
     private static array $people = [];
 
@@ -90,10 +93,12 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
             $fx = new Fixtures($conn, self::$regnaar);
             $emails = [
                 'plain' => 'glemt.chartest@example.invalid', 'quoted' => "o'glemt.chartest@example.invalid",
-                'quotedNumber' => 'tal.chartest@example.invalid', 'withPassword' => 'kode.chartest@example.invalid',
+                'quotedNumber' => 'tal.chartest@example.invalid', 'letterNumber' => 'bogstav.chartest@example.invalid',
+                'withPassword' => 'kode.chartest@example.invalid',
             ];
+            $numbers = ['quotedNumber' => "77'01", 'letterNumber' => 'AB77'];
             foreach ($emails as $who => $email) {
-                $debtor = $fx->debtor(['firmanavn' => 'Glemt ' . $who, 'email' => $email] + ($who === 'quotedNumber' ? ['kontonr' => "77'01"] : []));
+                $debtor = $fx->debtor(['firmanavn' => 'Glemt ' . $who, 'email' => $email] + (isset($numbers[$who]) ? ['kontonr' => $numbers[$who]] : []));
                 // the Mit salg link: hex of id|kontonr@db@host
                 $link = bin2hex($debtor['id'] . '|' . $debtor['kontonr'] . '@' . $tenant . '@localhost');
                 self::$people[$who] = ['id' => $debtor['id'], 'kontonr' => $debtor['kontonr'], 'email' => $email, 'link' => $link];
@@ -114,6 +119,13 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
             self::$tree = '';
         }
         if (self::$regnskab !== '') {
+            // the password form records the customer's Mit salg link in the master's mysale table; only this regnskab's
+            $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+            try {
+                CharacterizationEnv::rows($master, 'DELETE FROM mysale WHERE db = $1', [self::$regnskab]);
+            } finally {
+                pg_close($master);
+            }
             PublicBookingDatabase::drop(self::$regnskab); // with its regnskab row
             self::$regnskab = '';
         }
@@ -244,9 +256,8 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     public static function owners(): array
     {
         return [
-            'an ordinary e-mail, typed in capitals'      => ['plain', true],
-            'an e-mail with an apostrophe in it'         => ['quoted', false],
-            'a customer number with an apostrophe in it' => ['quotedNumber', false],
+            'an ordinary e-mail, typed in capitals' => ['plain', true],
+            'an e-mail with an apostrophe in it'    => ['quoted', false],
         ];
     }
 
@@ -290,6 +301,34 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $person = self::$people['plain'];
 
         $res = $this->forgotCode($person['email'], str_replace('<kontonr>', $person['kontonr'], $customerNumber));
+
+        $this->assertSame([], $res['rows'], 'no temporary code is issued: ' . $res['html']);
+        $this->assertSame([], $res['mails'], 'no mail is sent');
+        $this->assertFalse($res['mail_stop'], 'the page did not get as far as the mail');
+        $this->assertSame(0, $res['online'], "the visitor's row in the online table is removed again");
+        $this->assertNoRecoveryDiagnostics($res['diagnostics']);
+        $this->assertStringContainsString('matcher ikke konto', $res['html'], 'the page says the e-mail and number do not match');
+    }
+
+    /**
+     * Customers whose number the sign-in refuses (mysale.php accepts only a numeric number in a link).
+     *
+     * @return array<string, array{string}>
+     */
+    public static function refusedNumbers(): array
+    {
+        return [
+            'a customer number with an apostrophe in it' => ['quotedNumber'],
+            'a customer number with letters in it'       => ['letterNumber'],
+        ];
+    }
+
+    #[DataProvider('refusedNumbers')]
+    public function test_a_customer_number_the_sign_in_refuses_gets_no_code(string $who): void
+    {
+        $person = self::$people[$who];
+
+        $res = $this->forgotCode($person['email'], $person['kontonr']);
 
         $this->assertSame([], $res['rows'], 'no temporary code is issued: ' . $res['html']);
         $this->assertSame([], $res['mails'], 'no mail is sent');
