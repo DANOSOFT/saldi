@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.14
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.15
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -85,6 +85,7 @@
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 // 20261214 CL/MMR SST-1141: brugere.status becomes boolean on PostgreSQL ledgers where it is still smallint or varchar, so closing and reopening a user no longer stops with a database error (varchar: a closed user stayed able to log in).
+// 20261215 CL/MMR SST-1141 Review (PR #1344): the closed values are read without case and surrounding spaces too, so 'False' or ' f' stays closed.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1080,8 +1081,8 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 // 20261214 CL/MMR SST-1141 Older PostgreSQL ledgers have brugere.status as smallint or varchar, where closing or reopening a user
 // (status = false / true) stops with a database error, or in varchar stores the text 'false', which the login did not read as closed
 // (the closed-user checks read it as closed since SST-1141 too, until this block has made the column boolean).
-// The column becomes boolean once: 'f' and '0' (closed at the login) and 'false' (closed in varchar) become false,
-// 't', 'true', '1' and 'on' become true, anything else NULL (active, as the login has always let such a user in; the
+// The column becomes boolean once, read without case and surrounding spaces: 'f' and '0' (closed at the login) and 'false'
+// (closed in varchar) become false, so 'False' or ' f' is not opened again; 't', 'true', '1' and 'on' become true, anything else NULL (active, as the login has always let such a user in; the
 // user count of the subscription and Assist then treat them as active too). MySQL/MariaDB are left as they are.
 // No step above reads brugere.status in SQL. One login at a time converts (a session lock); a login that waited reads the type
 // again and finds it boolean. Dropping the default and changing the type is one statement, so a failure (e.g. a view on the
@@ -1097,7 +1098,7 @@ if (!$sawanehMysql) {
 			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 			if ($r && strtolower((string) $r['data_type']) !== 'boolean') {
 				$statusError = '';
-				if (!pg_send_query($GLOBALS['connection'], "ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT, ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN status::text IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END")) {
+				if (!pg_send_query($GLOBALS['connection'], "ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT, ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN lower(trim(status::text)) IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END")) {
 					$statusError = 'the statement could not be sent';
 				}
 				while ($statusResult = pg_get_result($GLOBALS['connection'])) {

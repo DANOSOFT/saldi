@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261214 CL/MMR SST-1141 Created.
  *                 Codex round 4: a failed conversion leaves type and default as they were; a login that waited for the lock converts nothing.
+ *                 Review (PR #1344): 'False', 'FALSE' and ' f' stay closed; the closed values are read without case and spaces too.
  */
 #[RunTestsInSeparateProcesses]
 final class BrugereStatusTypeMigrationTest extends TestCase
@@ -142,17 +143,19 @@ final class BrugereStatusTypeMigrationTest extends TestCase
     {
         self::exec("CREATE TEMP TABLE brugere (id integer PRIMARY KEY, brugernavn text, status varchar DEFAULT '1')");
         self::exec("INSERT INTO brugere (id, brugernavn, status) VALUES (1, 'never', NULL), (2, 'f', 'f'), (3, 'zero', '0'),
-            (4, 'false', 'false'), (5, 't', 't'), (6, 'on', 'on'), (7, 'blank', ''), (8, 'word', 'aktiv')");
+            (4, 'false', 'false'), (5, 't', 't'), (6, 'on', 'on'), (7, 'blank', ''), (8, 'word', 'aktiv'),
+            (9, 'False', 'False'), (10, 'FALSE', 'FALSE'), (11, 'space f', ' f'), (12, 'TRUE', ' TRUE ')");
 
         self::runBlock();
 
         self::assertSame('boolean', self::columnType());
         self::assertSame(array('never' => 'NULL', 'f' => 'false', 'zero' => 'false', 'false' => 'false', 't' => 'true',
-            'on' => 'true', 'blank' => 'NULL', 'word' => 'NULL'), self::statuses());
+            'on' => 'true', 'blank' => 'NULL', 'word' => 'NULL', 'False' => 'false', 'FALSE' => 'false', 'space f' => 'false',
+            'TRUE' => 'true'), self::statuses());
         self::assertNull(pg_fetch_result(pg_query(self::$conn, "SELECT column_default FROM information_schema.columns WHERE table_name = 'brugere' AND column_name = 'status' AND table_schema = current_schema()"), 0, 0));
         // Unknown legacy values ('', 'aktiv') stay able to log in and are now active everywhere: the boolean user count of
         // includes/entitlements.php (status is true or status is null) counts every user the login lets in.
-        self::assertSame('5', (string) pg_fetch_result(pg_query(self::$conn, 'SELECT count(*) FROM brugere WHERE (status IS TRUE OR status IS NULL)'), 0, 0));
+        self::assertSame('6', (string) pg_fetch_result(pg_query(self::$conn, 'SELECT count(*) FROM brugere WHERE (status IS TRUE OR status IS NULL)'), 0, 0));
         self::assertCloseAndReopenWork();
     }
 
