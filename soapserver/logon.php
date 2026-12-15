@@ -1,5 +1,5 @@
 <?php
-// #----------------- soapserver/logon.php -----ver 5.1.1---- 2026.11.13 ----------
+// #----------------- soapserver/logon.php -----ver 5.1.1---- 2026.12.15 ----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -21,35 +21,45 @@
 // Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261215 CL/MMR MB-232 The account, user name and session id are escaped in the SQL.
+//                 The password is checked in the company database first, and only a right password writes the session row, with the user's rights and fiscal year.
 ini_set("soap.wsdl_cache_enabled", "1");
 
 function logon($string) {
 	@session_start();
 	$s_id=session_id();
-	list($regnskab,$brugernavn,$password)=explode(chr(9),$string);
+	list($regnskab,$brugernavn,$password)=array_pad(explode(chr(9),(string)$string),3,'');
 	$password=md5($password);
 	$unixtime=date("U");
-	include("../includes/db_query.php");
-	include ("../includes/connect.php");
-	db_modify("delete from online where  session_id = '$s_id'",__FILE__ . " linje " . __LINE__);
-	if ($r = db_fetch_array(db_select("select * from regnskab where regnskab = '$regnskab'",__FILE__ . " linje " . __LINE__))) {
+	include(__DIR__ . '/../includes/db_query.php');
+	include(__DIR__ . '/../includes/connect.php');
+	$sIdSql = db_escape_string($s_id);
+	db_modify("delete from online where session_id = '$sIdSql'",__FILE__ . " linje " . __LINE__);
+	$qtxt = "select * from regnskab where regnskab = '" . db_escape_string($regnskab) . "'";
+	if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 		if ($db = trim($r['db'])) {
-			$connection = db_connect ($sqhost,$squser,$sqpass,$sqdb);
-			if ($connection) {
-				db_modify("insert into online (session_id, brugernavn, db, dbuser) values ('$s_id', '$brugernavn', '$db', '$squser')",__FILE__ . " linje " . __LINE__);
-				$permission_key = 'any';
-				include ("../includes/online.php");
-				if ($r = db_fetch_array(db_select("select * from brugere where brugernavn = '$brugernavn' and kode='$password'",__FILE__ . " linje " . __LINE__))) {
-					$rettigheder=trim($r['rettigheder']);
-					$regnskabsaar=$r['regnskabsaar']*1;
-					include ("../includes/connect.php");
-			$fp=fopen("../temp/.ht_$db.log","a");
-			fwrite($fp,"-- ".$brugernavn." ".date("Y-m-d H:i:s").": OK jeg er inde ".$s_id."\n");
-			fclose($fp);
-					db_modify("update online set regnskabsaar='$regnskabsaar', rettigheder='$rettigheder' where session_id='$s_id'",__FILE__ . " linje " . __LINE__);
+			// The password is checked in the company database before the session row is written in the master database.
+			$connection = db_connect($sqhost,$squser,$sqpass,$db);
+			if ($connection && db_select_database($connection,$db)) {
+				$brugernavnSql = db_escape_string($brugernavn);
+				$qtxt = "select rettigheder, regnskabsaar from brugere where brugernavn = '$brugernavnSql' and kode = '$password'";
+				$user = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+				include(__DIR__ . '/../includes/connect.php'); // back to the master database
+				if ($user) {
+					$rettigheder = trim((string)$user['rettigheder']);
+					$regnskabsaar = (int)$user['regnskabsaar'];
+					$qtxt = "insert into online (session_id, brugernavn, db, dbuser, rettigheder, regnskabsaar) values ";
+					$qtxt.= "('$sIdSql', '$brugernavnSql', '" . db_escape_string($db) . "', '" . db_escape_string($squser) . "', ";
+					$qtxt.= "'" . db_escape_string($rettigheder) . "', '$regnskabsaar')";
+					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+					$permission_key = 'any';
+					include(__DIR__ . '/../includes/online.php');
+					include(__DIR__ . '/../includes/connect.php');
+					$fp=fopen("../temp/.ht_$db.log","a");
+					fwrite($fp,"-- ".$brugernavn." ".date("Y-m-d H:i:s").": OK jeg er inde ".$s_id."\n");
+					fclose($fp);
 					$return='0'.chr(9).$s_id;
 				} else {
-					db_modify("delete from online where  session_id = '$s_id'",__FILE__ . " linje " . __LINE__);
 					$return="1".chr(9)."Username or password error";
 				}	
 			} else $return="1".chr(9)."Connection to database failed";
