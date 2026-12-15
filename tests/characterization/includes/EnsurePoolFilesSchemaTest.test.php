@@ -30,6 +30,7 @@
 // 20261118 CL/MMR SD-815 Codex round 46: a temporary settings (empty, or holding the flag) neither receives nor hides the backfill flag: the permanent row is filled and the flag is written to current_schema()'s settings, the temporary one untouched (autocommit and a caller's transaction).
 // 20261207 CL/MMR SST-1097 The new-regnskab test sets $db_type = 'postgresql', which opretfunc.php now reads before it makes the unique filename key (PostgreSQL only).
 // 20261210 CL/MMR SST-1097 Codex round 5: an index named idx_pool_files_norm_amount on amount does not count (a real one is made as idx_pool_files_norm_amount_2, the other kept), and a norm_amount index under another name counts.
+// 20261215 CL/MMR SST-1097 CodeRabbit (PR #1290): a deferrable constraint named 'legacy;filename like "x"' is dropped and replaced, also with standard_conforming_strings off, and no statement sent to db_modify() contains ';'.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -349,6 +350,25 @@ final class EnsurePoolFilesSchemaTest extends TestCase
             pg_fetch_all_columns($this->sql("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'pool_files' AND indexdef ILIKE '%UNIQUE%(filename)%'")));
         $this->poolInsert('semantic-invoice.xml', '125,00', str_repeat('e', 64));
         $this->poolInsert('semantic-invoice.xml', '125,00', str_repeat('e', 64));
+        self::assertSame('1', pg_fetch_result($this->sql("SELECT count(*) FROM pool_files WHERE filename = 'semantic-invoice.xml'"), 0, 0));
+        self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);
+    }
+
+    public function testADeferrableConstraintWithASemicolonInItsNameIsDroppedWithoutASemicolonInTheStatement(): void
+    {
+        // db_modify() runs injecttjek(), which ends the request on a ';' outside single quotes: the name must not reach it as text.
+        $this->sql(self::OLD_OPRET_POOL_FILES);
+        $this->sql('ALTER TABLE pool_files ADD CONSTRAINT "legacy;filename like ""x""" UNIQUE (filename) DEFERRABLE INITIALLY IMMEDIATE');
+        self::assertSame([['conname' => 'legacy;filename like "x"']], $this->deferrableConstraints());
+        $this->sql('SET LOCAL standard_conforming_strings = off');
+
+        self::assertContains('unique_filename', ensurePoolFilesSchema('postgresql'));
+
+        $this->sql('SET LOCAL standard_conforming_strings = on');
+        self::assertSame([], $this->deferrableConstraints());
+        self::assertSame([], array_values(array_filter($GLOBALS['ensurePoolFilesWrites'], static fn (string $sql): bool => str_contains($sql, ';'))));
+        $this->poolInsert('semantic-invoice.xml', '125,00', str_repeat('f', 64));
+        $this->poolInsert('semantic-invoice.xml', '125,00', str_repeat('f', 64));
         self::assertSame('1', pg_fetch_result($this->sql("SELECT count(*) FROM pool_files WHERE filename = 'semantic-invoice.xml'"), 0, 0));
         self::assertSame([], $GLOBALS['ensurePoolFilesErrors']);
     }

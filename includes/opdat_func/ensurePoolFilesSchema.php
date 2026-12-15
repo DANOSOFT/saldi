@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opdat_func/ensurePoolFilesSchema.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/opdat_func/ensurePoolFilesSchema.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -77,6 +77,8 @@
 // 20261118 CL/MMR SD-815 Codex round 48: without SHOW VIEW, SHOW CREATE TABLE on the settings view is refused (1142); a temporary table never is (its own session needs no privilege), so a refusal on what information_schema lists as a VIEW of this database counts as that view and the flag goes through it.
 // 20261210 CL/MMR SST-1097 Codex round 5: the norm_amount index is recognised by its key (a valid, whole btree index of pool_files led by norm_amount), not by its name.
 //                 When none exists it is created under a free name (ensurePoolFilesNormAmountIndexName()), so an index named idx_pool_files_norm_amount on another column is kept and no longer stands in for it.
+// 20261215 CL/MMR SST-1097 CodeRabbit (PR #1290): a deferrable constraint is dropped by a U&"..." name with every ASCII sign but letters, digits and _ escaped (ensurePoolFilesPostgresIdentifier()).
+//                 A name with ';' no longer reaches injecttjek() in db_modify(), which would end the login, and ' like ' in a name is not rewritten.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -229,6 +231,23 @@ if (!function_exists('ensurePoolFilesPostgresIndexName')) {
 			$taken[strtolower((string)$r['relname'])] = true;
 		}
 		return ensurePoolFilesFreeIndexName($taken);
+	}
+}
+
+if (!function_exists('ensurePoolFilesPostgresIdentifier')) {
+	/**
+	 * A PostgreSQL identifier for a name read from the catalogue, as U&"..." with every ASCII character other than a
+	 * letter, digit or _ written as a \XXXX escape. db_modify() runs injecttjek(), which ends the request on a ';'
+	 * outside single quotes, and rewrites ' like '; neither can occur in the result. Other bytes (part of a non-ASCII
+	 * character in the connection's encoding) are kept as they are.
+	 *
+	 * @param string $name
+	 * @return string
+	 */
+	function ensurePoolFilesPostgresIdentifier(string $name): string {
+		return 'U&"' . preg_replace_callback('/[\x00-\x2F\x3A-\x40\x5B-\x5E\x60\x7B-\x7F]/', static function (array $m): string {
+			return sprintf('\\%04X', ord($m[0]));
+		}, $name) . '"';
 	}
 }
 
@@ -577,7 +596,7 @@ if (!function_exists('ensurePoolFilesUniqueRepairPostgres')) {
 			ensurePoolFilesGuardPostgresRelation();
 			ensurePoolFilesGuardInboundReferences($db_type);
 			foreach ($deferrable as $constraint) {
-				db_modify('ALTER TABLE pool_files DROP CONSTRAINT "' . str_replace('"', '""', $constraint) . '"', __FILE__ . " linje " . __LINE__);
+				db_modify('ALTER TABLE pool_files DROP CONSTRAINT ' . ensurePoolFilesPostgresIdentifier($constraint), __FILE__ . " linje " . __LINE__);
 			}
 			db_modify("DELETE FROM pool_files a USING pool_files b WHERE a.filename = b.filename AND a.id < b.id", __FILE__ . " linje " . __LINE__);
 			// An immediate one may already exist next to a dropped deferrable one; then nothing more is needed. The usual
