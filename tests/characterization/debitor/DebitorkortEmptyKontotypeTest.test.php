@@ -14,6 +14,7 @@
 //
 // History:
 // 20261214 CL/SS SD-910 Created.
+// 20261215 CL/SS SD-910 The reload keeps the way back to the order.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -89,6 +90,31 @@ final class DebitorkortEmptyKontotypeTest extends CharacterizationTestCase
         $this->open($id, 'privat=privat');
 
         $this->assertSame('erhverv', self::kontotype($id));
+    }
+
+    public function test_the_reload_keeps_the_way_back_to_the_order(): void
+    {
+        $id = $this->customer('', true);
+
+        $html = $this->open($id, 'returside=ordre.php&ordre_id=4711&fokus=kontonr')['html'];
+
+        $this->assertMatchesRegularExpression("/http-equiv='refresh' content='0;url=([^']*)'/", $html);
+        preg_match("/http-equiv='refresh' content='0;url=([^']*)'/", $html, $m);
+        parse_str((string) parse_url($m[1], PHP_URL_QUERY), $query);
+        $this->assertSame(
+            ['id' => (string) $id, 'returside' => 'ordre.php', 'ordre_id' => '4711', 'fokus' => 'kontonr'],
+            $query,
+            'the reloaded card still goes back to the order'
+        );
+    }
+
+    public function test_the_reload_without_a_way_back_sends_only_the_id(): void
+    {
+        $id = $this->customer('', true);
+
+        $html = $this->open($id)['html'];
+
+        $this->assertStringContainsString("content='0;url=debitorkort.php?id=$id'", $html, 'Tilbage falls back to debitor.php as before');
     }
 
     public function test_a_customer_without_contacts_and_no_type_becomes_erhverv_as_before(): void
