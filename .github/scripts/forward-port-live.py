@@ -57,16 +57,35 @@ def apply_to(base, patch, index_env, *, reverse=False, check_only=False, quiet=T
     return git("write-tree", env=index_env).stdout.decode().strip()
 
 
-def landed_patch(source, landing, index_env):
+def fast_forward_patch(source, landing, pull):
+    commits = {
+        commit["sha"].encode()
+        for page in api(f"{pull}/commits?per_page=100", paginate=True)
+        for commit in page
+    }
+    if len(commits) == source["commits"] and landing.encode() in commits:
+        # Find where the PR's first-parent history meets the previous live
+        # history, then verify every commit in the range belongs to the PR.
+        history = git("rev-list", "--first-parent", "-n", str(len(commits) + 1), landing)
+        base = next((sha.decode() for sha in history.stdout.splitlines() if sha not in commits), None)
+        if base and set(git("rev-list", f"{base}..{landing}").stdout.splitlines()) == commits:
+            return diff(base, landing)
+    raise RuntimeError("Could not verify the full fast-forward range landed on live.")
+
+
+def landed_patch(source, landing, index_env, pull):
+    head = rev("refs/forward-port/source")
+    if head != source["head"]["sha"]:
+        raise RuntimeError("The live PR head changed after merge.")
+    if head == landing:
+        return fast_forward_patch(source, landing, pull)
+
     parents = git("show", "-s", "--format=%P", landing).stdout.decode().split()
     if len(parents) > 1:
         return diff(parents[0], landing)
 
     # Rebase can land several commits. Reconstruct the expected tree from the
     # source head for each possible parent instead of assuming a commit count.
-    head = rev("refs/forward-port/source")
-    if head != source["head"]["sha"]:
-        raise RuntimeError("The live PR head changed after merge.")
     landing_tree = rev(f"{landing}^{{tree}}")
     for distance in range(1, source["commits"] + 1):
         parent = rev(f"{landing}~{distance}")
@@ -85,8 +104,10 @@ def referenced_master_pr(source, repo):
     body = source["body"] or ""
     reference = rf"(?:#|https://github\.com/{re.escape(repo)}/pull/)([1-9][0-9]*)"
     lines = re.findall(rf"^Master (?:PR|version):[ \t]*{reference}\b", body, re.I | re.M)
-    twins = re.findall(rf"\b(?:twin|backport|port) of {reference}\b", source["title"], re.I)
-    numbers = set(lines + twins)
+    counterpart = rf"(?:twin|backport|port) of {reference}\b"
+    title_twins = re.findall(rf"\b{counterpart}", source["title"], re.I)
+    body_twins = re.findall(rf"^(?:Live )?{counterpart}(?: \(master\))?\.?[ \t]*\r?$", body, re.I | re.M)
+    numbers = set(lines + title_twins + body_twins)
     if len(numbers) > 1:
         raise RuntimeError("Multiple master counterparts are named. Check the source PR.")
     return numbers.pop() if numbers else None
@@ -135,12 +156,14 @@ def main(index_env):
     repo = os.environ["GITHUB_REPOSITORY"]
     number = int(event["number"])
     pulls = f"repos/{repo}/pulls"
-    source = api(f"{pulls}/{number}")
+    pull = f"{pulls}/{number}"
+    source = api(pull)
     if not source["merged"] or source["base"]["ref"] != "live":
         return
     if source["head"]["ref"].startswith("release/") or any(
-        label["name"] == "release" for label in source["labels"]
+        label["name"].casefold() in {"release", "live-only"} for label in source["labels"]
     ):
+        print(f"Skipping live PR #{number} because it is a release or marked live-only.")
         return
 
     landing = source["merge_commit_sha"]
@@ -167,7 +190,7 @@ def main(index_env):
     live_history = git("rev-list", "--first-parent", "origin/live").stdout.splitlines()
     if landing.encode() not in live_history:
         raise RuntimeError("The landing commit is no longer on the first-parent live history.")
-    patch = landed_patch(source, landing, index_env)
+    patch = landed_patch(source, landing, index_env, pull)
     if not patch:
         print(f"Live PR #{number} landed without a patch.")
         return

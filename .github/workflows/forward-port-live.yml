@@ -18,7 +18,8 @@ jobs:
       github.repository == 'DANOSOFT/saldi' &&
       github.event.pull_request.merged &&
       !startsWith(github.event.pull_request.head.ref, 'release/') &&
-      !contains(github.event.pull_request.labels.*.name, 'release')
+      !contains(github.event.pull_request.labels.*.name, 'release') &&
+      !contains(github.event.pull_request.labels.*.name, 'live-only')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
