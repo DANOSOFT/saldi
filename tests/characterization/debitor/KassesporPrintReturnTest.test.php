@@ -1,5 +1,6 @@
 <?php
 // 20261215 CL/SS SST-821 An order opened from Kassespor, printed, and left with Tilbage twice: back to the order, then back to Kassespor.
+// 20261215 CL/SS SST-821 review: the top-menu Tilbage refuses a script or off-site returside (finans/ordre.php passes it unsanitised).
 
 declare(strict_types=1);
 
@@ -173,5 +174,25 @@ final class KassesporPrintReturnTest extends CharacterizationTestCase
 
         $html = $this->orderPage("id=$id&returside=" . urlencode('../debitor/kassespor.php?a=1&b=2'));
         self::assertMatchesRegularExpression('#href="\.\./debitor/kassespor\.php\?a=1&amp;b=2"#', $html, 'the Tilbage link is quoted and escaped');
+    }
+
+    /** @return array<string, array{string}> */
+    public static function foreignTargets(): array
+    {
+        return [
+            'script' => ['javascript:alert(document.cookie)'],
+            'other site' => ['https://example.com/'],
+            'protocol-relative' => ['//example.com/'],
+        ];
+    }
+
+    #[DataProvider('foreignTargets')]
+    public function testTopMenuTilbageRefusesAForeignTarget(string $returside): void
+    {
+        $id = $this->invoicedOrder();
+
+        // finans/ordre.php hands sidehoved() the returside straight from the request.
+        $res = $this->runChildJson('run_order_header.php', [CharacterizationEnv::testDb(), (string)$id, $returside, 'T']);
+        self::assertSame('../debitor/ordreliste.php', self::orderBack((string)$res['html']), 'an unsafe returside falls back to the order list');
     }
 }
