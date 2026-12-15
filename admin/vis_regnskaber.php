@@ -1,5 +1,5 @@
 <?php
-// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.11.17 ---
+// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 // 20261023 CL/ASR Ret/Lås, Vis lukkede and Genberegn keep the sort direction the page was opened with (they carried the toggled value and flipped the order when sorted on one column); rows lose the pointer cursor in edit mode.
 // 20261029 CL/ASR "Sidst aktiv" rounds the day count (DST), the recalculation dialog says it covers every account in the list (search does not narrow it), the save bar wraps on phone widths, recalculation reconnects to master after creating a missing database, unsaved edits are guarded on every way off the page, and a late master warning response for an earlier click is ignored.
 // 20261109 CL/ASR History lines put in date order, one sentence per continuation line; no code change.
+// 20261109 CL/ASR Partner users are sent to the accountant panel only when it is ready (partner_panel_ready(): PostgreSQL master, both panels' tables created); otherwise they keep this page (review #960).
 // 20261111 CL/ASR Review fixes: the empty-cell dashes are HTML entities and the master warning dialog is converted to the page charset, so LATIN9 installs show them correctly.
 //                 An open dialog keeps the keyboard (Tab cycles inside it, the page shortcuts wait) and gives focus back to the button or link that opened it.
 //                 The empty message stays visible while searching a list that has no rows.
@@ -53,6 +54,7 @@
 // 20261113 CL/ASR Ids, the posting limit, hints and closed rows use --text-2 instead of --text-3, so they are readable in the light theme.
 //                 The off switch and the closed-status dot use --text-3 instead of --text-4. The design-system token values are unchanged.
 // 20261117 CDX/NTR Show the Admin Panel link only to master users with admin rights.
+// 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -70,6 +72,14 @@ include("../includes/online.php");
 include("../includes/std_func.php");
 require_once __DIR__ . '/../includes/stdFunc/lastActivityDate.php';
 require_once __DIR__ . '/../includes/stdFunc/masterAdminRight.php';
+// 20261012 CL/ASR Users who belong to a bookkeeper, auditor or group (partner_users) have their own customer list in the accountant panel; everyone else keeps this page unchanged.
+include(__DIR__ . '/../includes/partnerScope.php');
+partner_tables_ensure();
+include_once(__DIR__ . "/../includes/structure/partnerPanelSchema.php"); # partner_panel_ready() (20261109 CL/ASR)
+if (partner_current_user()['partner'] && partner_panel_ready()) {
+	print "<meta http-equiv=\"refresh\" content=\"0;URL=../admin/bogholder_panel.php\">";
+	exit;
+}
 include("../includes/topline_settings.php");
 
 $saldiregnskab = NULL; # Lukkes / Betalt til / Logintekst are kept out of this page (see Admin Panel)

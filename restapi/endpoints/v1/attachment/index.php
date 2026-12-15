@@ -257,31 +257,6 @@ class AttachmentEndpoint extends BaseEndpoint
         echo $content;
         exit;
     }
-
-    /**
-     * Get human-readable upload error message
-     */
-    private function getUploadErrorMessage($errorCode)
-    {
-        switch ($errorCode) {
-            case UPLOAD_ERR_INI_SIZE:
-                return 'File is too large (exceeds upload_max_filesize)';
-            case UPLOAD_ERR_FORM_SIZE:
-                return 'File is too large (exceeds MAX_FILE_SIZE)';
-            case UPLOAD_ERR_PARTIAL:
-                return 'File was only partially uploaded';
-            case UPLOAD_ERR_NO_FILE:
-                return 'No file was uploaded';
-            case UPLOAD_ERR_NO_TMP_DIR:
-                return 'Missing temporary folder';
-            case UPLOAD_ERR_CANT_WRITE:
-                return 'Failed to write file to disk';
-            case UPLOAD_ERR_EXTENSION:
-                return 'File upload stopped by extension';
-            default:
-                return 'Unknown upload error';
-        }
-    }
 }
 
 // Initialize and handle the request

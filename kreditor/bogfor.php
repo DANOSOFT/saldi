@@ -46,12 +46,15 @@
 // 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261113 CDX/NTR Delegate supplier ledger posting to its dedicated module (SD-599).
+// 20261113 CDX/NTR Select the supplier posting adapter at the ledger hand-off.
 // 20261119 CDX/NTR Merge master while retaining supplier posting initialization and permission checks.
+// 20261119 CDX/NTR Merge the refreshed supplier posting base while preserving the adapter hand-off.
+// 20261201 CDX/NTR Validate the locked supplier order type before finalizing and posting (SD-599).
 // 20261204 CL/MMR SST-1087 Sets are recalculated from their parts once per item after all lines are posted, also for parts without delvare.
 
 @session_start();
 $s_id=session_id();
-require_once __DIR__ . '/../includes/purchaseInvoicePosting.php';
+require_once __DIR__ . '/../includes/invoicePosting.php';
 
 include(__DIR__ . '/../includes/connect.php');
 $permission_key = 'kreditor.ordre';
@@ -71,15 +74,16 @@ if ($id <= 0) {
 }
 // Serialize eligibility with order saves and receipts before reading dependent data.
 transaktion("begin");
-$qtxt = "select levdate, status from ordrer where id = '$id' for update";
+$qtxt = "select art, status from ordrer where id = '$id' for update";
 $r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-if (!$r || $r['status'] > 2) {
+if (!$r || $r['status'] > 2 || !in_array($r['art'], ['KO', 'KK'], true)) {
 	print "Hmmm - har du brugt browserens opdater eller tilbageknap???";
 	print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 	transaktion("rollback");
 	exit;
 }
 $status = $r['status'];
+$art = $r['art'];
 
 $query = db_select("select box1, box2, box3, box4 from grupper where art='RA' and kodenr='$regnaar'",__FILE__ . " linje " . __LINE__);
 if ($row = db_fetch_array($query)){
@@ -97,7 +101,6 @@ $kostmetode=$r['box6'];
 
 $query = db_select("select * from ordrer where id = '$id'",__FILE__ . " linje " . __LINE__);
 $row = db_fetch_array($query);
-$art=$row['art'];
 $konto_id=$row['konto_id'];
 $kred_ord_id=$row['kred_ord_id'];
 $levdate=$row['levdate'];
@@ -322,16 +325,13 @@ if (!$row['levdate']){
 		$r = db_fetch_array(db_select("select box5 from grupper where art='DIV' and kodenr='3'",__FILE__ . " linje " . __LINE__));
 	if (strstr($r['box5'],';')) list($tmp,$straksbogfor)=explode(';',$r['box5']); # 20170404
 		else $straksbogfor=$r['box5'];
-		if ($straksbogfor) bogfor($id);
+		if ($straksbogfor) {
+			invoice_posting_for_type($art)->post($id, 'supplier');
+		}
 		transaktion("commit");
 	}
 }
 print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
-
-/** @see post_purchase_invoice() */
-function bogfor($id) {
-	post_purchase_invoice($id);
-}
 
 ?>
 </tbody></table>

@@ -1,5 +1,5 @@
 <?php
-// --- admin/inc_betalinger.php --- ver 5.1.1 --- 2026.12.03 ---
+// --- admin/inc_betalinger.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261010 CL/ASR New. Area 3 "Betalinger og fakturering" on the customer card.
@@ -25,6 +25,7 @@
 //                 The orders come newest first, only running orders (billingOrderIsRunning()) get their lines fetched, and an unreadable invoice date in the payment status does not stop the plan fetch (Hugin's pre-check on #1227).
 //                 A list that reaches the API's cap of 100 orders may be cut off, so it is refused instead of read (review #1227).
 // 20261203 CL/ASR An API without recurring orders is recognised before the cap: the old endpoint ignores the filters and returns 100 orders, so the panel said "100 or more" instead of "the API must be updated" (review #1227).
+// 20261211 CDX/NTR Count invoices with an on payment marker as paid.
 
 require_once __DIR__ . '/../includes/stdFunc/billingPlan.php';
 
@@ -244,7 +245,7 @@ if (!function_exists('bill_tables_ensure')) {
 	function bill_dmy($s) { $t = empty($s) ? false : strtotime((string)$s); return $t === false ? '–' : date('d-m-Y', $t); }
 	// Classify one invoice: paid | pending | overdue  (+ due date)
 	function bill_classify($inv, $defaultDays) {
-		$paid = ($inv['paid'] == '1' || $inv['paid'] === true || $inv['paid'] === 't');
+		$paid = in_array($inv['paid'] ?? null, array(1, '1', true, 't', 'on'), true);
 		$days = isset($inv['paymentInfo']['paymentDays']) && $inv['paymentInfo']['paymentDays'] !== null ? (int)$inv['paymentInfo']['paymentDays'] : (int)$defaultDays;
 		$terms = $inv['paymentInfo']['paymentTerms'] ?? '';
 		$due = null;

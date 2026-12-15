@@ -1,7 +1,9 @@
 <?php
 // 20260914 CDX/LH SST-784: Test actual skriv() output in HTML and real PostScript rendering.
 // 20260929 CDX/PHR Keep the isolated renderer test on the legacy HTML layout.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run: php tests/integration/printTextEscaping.php (requires ps2pdf and gs).
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 chdir(__DIR__ . '/../../debitor');
 require_once __DIR__ . '/../../includes/formfunk.php';
 

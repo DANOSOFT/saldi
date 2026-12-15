@@ -1,8 +1,10 @@
 <?php
-// tests/test_order_unit_price_precision.php --- 2026-09-19
+// tests/test_order_unit_price_precision.php --- 2026-12-06
 // Copyright (c) 2026 Danosoft ApS
 // 20260919 CDX/PHR Regress order price display/save precision using production code blocks.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 require_once __DIR__ . '/../includes/std_func.php';
 set_error_handler(function ($severity, $message, $file, $line) {

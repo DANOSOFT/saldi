@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/actions.php --- ver 5.1.1 --- 2026.11.30 ---
+// ---- includes/settings/actions.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR The action ledger_reset and its impact line are gone: a ledger is reset from the admin panel (admin/admin_panel.php), not by its own users.
 // 20261130 CL/MMR SST-1052 settings_ftp_test() reads the row once and returns ok/fail/folder; a stored folder the voucher transfers would refuse gives ftp=folder before any connection.
+// 20261214 CL/MMR SST-1135 employee_add saves afd 0 (no department) as the old employee page did; NULL broke the item lookup in POS for a login linked to the employee.
 include_once(__DIR__ . '/integrations.php');
 
 /**
@@ -251,7 +252,8 @@ function settings_run_action(array $def, string $selfUrl): string
 					$vals .= ", '" . db_escape_string($person[$col]) . "'";
 				}
 			}
-			db_modify("insert into ansatte (konto_id, navn$cols, nummer, posnr, startdate, slutdate, lukket) values ($sid, '$name'$vals, " . (int) $r['n'] . ", " . (int) $r['p'] . ", '" . date('Y-m-d') . "', '9999-12-31', '')", __FILE__ . " linje " . __LINE__);
+			// afd 0 = no department, as the old employee page saved it (systemdata/ansatte_save.php); NULL broke the item lookup in POS
+			db_modify("insert into ansatte (konto_id, navn$cols, nummer, posnr, afd, startdate, slutdate, lukket) values ($sid, '$name'$vals, " . (int) $r['n'] . ", " . (int) $r['p'] . ", 0, '" . date('Y-m-d') . "', '9999-12-31', '')", __FILE__ . " linje " . __LINE__);
 			$r = db_fetch_array(db_select("select max(id) as id from ansatte where konto_id = $sid", __FILE__ . " linje " . __LINE__));
 			$eid = (int) $r['id'];
 			if (function_exists('audit_log')) {

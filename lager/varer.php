@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- lager/varer.php --- ver 5.1.0 --- 2026-11-05 ---
+// --- lager/varer.php --- ver 5.1.1 --- 2026-12-14 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,7 +24,7 @@
 // Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260904 Sawaneh WP-1.3c: luk.php returside now set on the popup=1 request flag, not the popup preference
-
+//
 // 2013.01.15 Wildcard forsvinder efter søgning - tak til Henrik Thomsen fra Basslab for rettelse - søg 20130115
 // 2014.07.28 Timeout ændret fra 30 til 60 - Søg timeout.
 // 2014.12.17	Omskrevet funktionen "find_beholdning" se evt. find_beholdning_xx 
@@ -91,6 +91,7 @@
 // 20261030 LOE MB-62 A read-only user is not offered the list's Ny controls.
 //              The two list views and the popup view all print Ny only for a user who may create an item.
 // 20261105 CL/MMR SST-951 A purchase proposal order (genbestil) takes the language (Sprog) of the supplier's creditor group.
+// 20261214 CL/SS MB-222 The open view lists an item with lukket NULL again and leaves out one stored as 'on'; the red row uses the same test (item_closed_sql(), item_is_closed()).
 
 @session_start();
 $s_id=session_id();
@@ -122,6 +123,7 @@ include("../includes/online.php");
 # MB-62 creating an item is a write, so a read-only user is not offered the list's Ny button
 $mb62_readonly = ($rettigheder !== '' && (substr($rettigheder, 9, 1) === '2' || substr($rettigheder, 9, 1) < '1'));
 include("../includes/std_func.php");
+require_once __DIR__ . '/../includes/stdFunc/itemClosed.php';
 include("productCardIncludes/itemVat.php");
 // 20260925 CL/NTR - genbestil() replay guard (see varerIncludes/genbestilReplay.php); included after
 // online.php so $db/$brugernavn are already the authenticated tenant/user by the time it's used below.
@@ -780,7 +782,7 @@ if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 }
 */
 if ($vis_lukkede!='on') {
-	$udvalg=$udvalg. " and lukket != '1'"; 
+	$udvalg=$udvalg. " and not " . item_closed_sql('lukket');
 }
 
 if (!$vis_VG[0]) {
@@ -920,7 +922,7 @@ for ($v=0;$v<count($varenr);$v++) {
 	if ($udskriv) {
 		$y=0;
 			($linjebg!=$bgcolor)?$linjebg=$bgcolor:$linjebg=$bgcolor5;
-			($lukket[$v]=='1')?$color='red':$color='black';
+			(item_is_closed($lukket[$v]))?$color='red':$color='black';
 			print "<tr bgcolor=\"$linjebg\">";
 			if ($popup) { #20170920
 				$kort="kort".$id[$v];
