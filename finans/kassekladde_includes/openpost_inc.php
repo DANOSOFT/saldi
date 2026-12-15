@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde_includes/openpost_inc.php --- ver 5.0.0 --- 2026.10.12 ---
+// --- finans/kassekladde_includes/openpost_inc.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2025 saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20220823 PHR Moved $offsetAccount lookup to reduce lookups
 // 20221111 PHR More posts can now be aligned in one step
@@ -38,6 +38,10 @@
 //                 They also carry Forfaldsdato and Betalings-id, which kassekladde.php emptied on the way back (CodeRabbit).
 //                 (CodeRabbit) Indsæt only when the ticked posts belong to one account, and the lookup finds the invoices of a line
 //                 with a;b (split into an IN list, without the amount filter, which no single post of a sum matches).
+// 20261214 CL/SZ SST-1044 Only the five column headings sort the list (anything else sorts by account number), so the sort can no longer change the query.
+//                A posted postId is used only when it is a whole number of a line in this journal.
+//                Removed the branch that read the name from the order: it tested a misspelt variable, so it never ran.
+// 20261215 CL/SZ SST-1044 The column links carry the journal row (x) and URL-encode the search text, bilag and date; Navn sorts by the account name.
 
 function openpost($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldssato,$betailngs_id,$lobenr){
 # ($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$beskrivelse,$d_type,$debet,$k_type,$kredit,$faktura,$belob,$momsfri,$afd,$projekt,$ansat,$valuta,$forfaldssato,$betailngs_id,$lobenr) {
@@ -69,23 +73,29 @@ function openpost($find,$sort,$fokus,$opslag_id,$id,$kladde_id,$bilag,$dato,$bes
 	if ($bilag=="-") $bilag = 0;
 
 	if (isset($_POST['alignThis']) && $_POST['alignThis']) {
-	  $alignThis = $_POST['alignThis'];
-	  $id      = $_POST['postId'];
-		$qtxt    = "select * from kassekladde where id = '$id'";
-		$q       = db_select($qtxt,__FILE__ . " linje " . __LINE__);
-		$r       = db_fetch_array($q);
-		$d_type  = $r['d_type'];
-		$debet   = $r['debet'];
-		$k_type  = $r['k_type'];
-		$kredit  = $r['kredit'];
-		$belob   = dkdecimal($r['amount'],2);
+		$alignThis = $_POST['alignThis'];
+		// The line is read only when postId is a whole number of a line in this journal; otherwise it is ignored
+		$postId = (string)ifset($_POST, 'postId', '');
+		if (ctype_digit($postId) && (int)$postId > 0) {
+			$qtxt = "select * from kassekladde where id = '".(int)$postId."' and kladde_id = '".(int)$kladde_id."'";
+			$r    = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			if ($r) {
+				$id     = $r['id'];
+				$d_type = $r['d_type'];
+				$debet  = $r['debet'];
+				$k_type = $r['k_type'];
+				$kredit = $r['kredit'];
+				$belob  = dkdecimal($r['amount'],2);
+			}
+		}
 	} else $alignThis = array();
 print "<center>";
 #	print "<table width=\"100%\" height=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody>";
 #	print "<tr><td height = \"25\" align=\"center\" valign=\"top\">";
-	$lnktxt = "&funktion=openpost&x=$x&fokus=$fokus&kladde_id=$kladde_id&id=$id&bilag=$bilag&dato=$dato&";
-	$lnktxt.= "beskrivelse=".urlencode($beskrivelse)."&d_type=$d_type&debet=$debet&k_type=$k_type&kredit=$kredit&faktura=$faktura";
-	$lnktxt.= "&belob=$belob&momsfri=$momsfri&afd=$afd&projekt=$projekt&ansat=$ansat&valuta=$valuta&lobenr=$lobenr&find=$find";
+	// x is the journal row the list was opened for, so a column link reopens it for the same row
+	$lnktxt = "&funktion=openpost&x=".(int)$opslag_id."&fokus=$fokus&kladde_id=$kladde_id&id=$id&bilag=".urlencode((string)$bilag)."&dato=".urlencode((string)$dato)."&";
+	$lnktxt.= "beskrivelse=".urlencode((string)$beskrivelse)."&d_type=$d_type&debet=$debet&k_type=$k_type&kredit=$kredit&faktura=$faktura"; // $faktura is already URL-encoded above
+	$lnktxt.= "&belob=$belob&momsfri=$momsfri&afd=$afd&projekt=$projekt&ansat=$ansat&valuta=$valuta&lobenr=$lobenr&find=".urlencode((string)$find);
 	$lnktxt.= "&forfaldsdato=".urlencode((string)$forfaldssato)."&betal_id=".urlencode((string)$betailngs_id);
 	if ($menu=='T') {
 		include_once '../includes/top_menu.php';
@@ -131,9 +141,16 @@ print "<center>";
 	print "<td></td><td>$dato</td>";
 	print "<td style = 'text-align:right'><b>$belob</b></td></tr>";
 	print "<tr><td colspan = '5'><hr></td></tr>";
-	$sort = $_GET['sort'];
-#	if ($sort=="transdate,bilag") $sort=NULL; # konflikter med sortering fra kassekladde.
-	if (!$sort) {$sort = 'konto_nr';}
+	// Only the column headings above sort the list; Navn sorts by the account's name, then its number
+	$orderBy = array(
+		'konto_nr'  => 'konto_nr',
+		'firmanavn' => '(select firmanavn from adresser where adresser.id = openpost.konto_id), konto_nr',
+		'faktnr'    => 'faktnr',
+		'transdate' => 'transdate',
+		'amount'    => 'amount',
+	);
+	$sortKey = ifset($_GET, 'sort', '');
+	$sort = (is_string($sortKey) && isset($orderBy[$sortKey])) ? $orderBy[$sortKey] : $orderBy['konto_nr'];
 	$x=0;
 	$qtxt="select kontonr, id, firmanavn, art, gruppe from adresser order by firmanavn";
 	$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
@@ -170,7 +187,6 @@ print "<center>";
 	// With several invoices the line's amount is their sum, so no single post matches it
 	if (count($invoiceList) > 1) $critD = NULL;
 	$criteria = $critA.$critB.$critC.$critD;
-	if ($sort=="firmanavn") $sort="konto_nr";
 	$qtxt = "select * from openpost $criteria order by $sort";
 	$x = 0;
 	$accountId = array();
@@ -188,13 +204,6 @@ print "<center>";
 				$currency[$x]     = $r['valuta'];
 				$transdate[$x]    = $r['transdate'];
 				$accountType[$x] = $art[$y];
-				($invoiceNo[$x] && $r['kladde_id'] == 0)?$odrerId[$x] = $r['refnr'] : $odrerId[$x] = 0;
-				if ($orderId[$x]) {
-					$qtxt = "select firmanavn from ordrer where id = '$orderId[$x]'";
-					$r2 = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-					$accountName[$x] = $r2['firmanavn'];
-
-				}
 				$grpArt=$art[$y]."G"; #20220823
 				$offsetAccount[$x] = NULL;
 				if ($gruppe[$y]) {
@@ -208,8 +217,7 @@ print "<center>";
 	}
 	if ($ktoId && $x == 0) {
 		$criteria = $critA.$critB.$critC;
-		if ($sort=="firmanavn") $sort="konto_nr";
-		$qtxt = "select id, konto_id, konto_nr, faktnr, transdate, amount,valuta, beskrivelse ";
+			$qtxt = "select id, konto_id, konto_nr, faktnr, transdate, amount,valuta, beskrivelse ";
 		$qtxt.= "from openpost $criteria order by $sort";
 		$x = 0;
 		$accountId = array();
