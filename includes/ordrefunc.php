@@ -233,6 +233,7 @@
 // 20261111 CL/MJ SST-924 krediter(): a typed return skips the batch of a purchase that is not received yet (rest NULL), where its units would be lost.
 // 20261112 CL/MJ SST-924 krediter(): a credited sale whose batch is not received yet (rest NULL) goes back on another batch of the item instead (CodeRabbit).
 // 20261215 CL/MJ SST-883 krediter(): a credited sale's batch in a warehouse that was taken out of use is skipped, and the return takes a batch in the warehouse linjeopdat() posts it to (CodeRabbit).
+//                linjeopdat() does the same when a line's own delivery of an item without batch control is taken back.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
@@ -770,6 +771,11 @@ function linjeopdat($id, $gruppe, $linje_id, $beholdning, $vare_id, $antal, $pri
 						$qtxt .= " and ol.kred_linje_id = '$kred_linje_id' and bs.batch_kob_id = '$bk_id' and bs.vare_id = '$vare_id'";
 						$r3 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						$bs_antal += (float)$r3['antal'];
+					} elseif (!warehouseIsDefined($r2['lager'])) {
+						// SST-883 Taking back the line's own delivery skips a batch in a warehouse that was
+						//             taken out of use: the stock goes to the warehouse resolved above, and so does
+						//             the batch for it, below.
+						continue;
 					}
 
 					$max_retur = min($tmp, $tmp2, $bs_antal);
