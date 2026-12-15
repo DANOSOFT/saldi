@@ -24,6 +24,10 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261215 CL/MMR SST-1148 A minus line on an ordinary order (no invoice line to credit) shows a note about the credit note instead of every unsold serial number in the account; the return list is limited to the line's item (serialNumbersToReturn()), and optional posted arrays are read with if_array()/ifset().
+/**
+ * Injected by ../includes/online.php, included below:
+ * @var int $sprog_id
+ */
 @session_start();
 $s_id=session_id();
 
@@ -34,11 +38,6 @@ include("../includes/connect.php");
 $permission_key = 'debitor.ordre';
 include("../includes/online.php");
 include("../includes/std_func.php");
-
-/**
- * Injected by ../includes/online.php, included above:
- * @var int $sprog_id
- */
 
 /**
  * Serial numbers a return line may take back: those sold on the invoice line it credits, for the line's own item.
@@ -116,15 +115,16 @@ if ($_POST['submit']) {
 			}
 		} else {
 			for ($x=1; $x<=$sn_antal; $x++) {
+				$returnLineId = (int)ifset($retur_linje_id, $x, 0);
 				if (trim(ifset($valg, $x, ''))=="on") {
 					$y++;
-					if ($retur_linje_id[$x] > 0) {
-						$qtxt = "update serienr set salgslinje_id=$retur_linje_id[$x]*-1 where id='$sn_id[$x]'";
+					if ($returnLineId > 0) {
+						$qtxt = "update serienr set salgslinje_id=$returnLineId*-1 where id='$sn_id[$x]'";
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 #						db_modify("insert into serienr (vare_id,kobslinje_id,salgslinje_id,batch_kob_id,batch_salg_id,serienr) values ('$vare_id','$linje_id','0','0','0','$serienr')",__FILE__ . " linje " . __LINE__);
 					}
 				} elseif ($sn_id[$x]) {
-					$qtxt = "update serienr set salgslinje_id=".abs($retur_linje_id[$x])." where id='$sn_id[$x]'";
+					$qtxt = "update serienr set salgslinje_id=".abs($returnLineId)." where id='$sn_id[$x]'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 #					db_modify("delete from serienr where linje_id='$linje_id' and serienr='$serienr'",__FILE__ . " linje " . __LINE__);
 				}
