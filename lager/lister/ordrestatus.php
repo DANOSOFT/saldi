@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- lager/lister/ordrestatus.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- lager/lister/ordrestatus.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,12 +32,14 @@
 // 20261030 CL/MJ Text 7636/7637 are now 8407/8408: #921 also adds 7636, and findtekst() keeps the first text a tenant stores for an id.
 // 20261103 CL/ASR $permission_key declared for the roles and permissions system, as every page does now; nothing else changed here.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261214 CL/SS MB-222 Vis udgået and the red row use item_is_closed() / item_closed_sql(): only '1' and the old 'on' are discontinued, as on the item card and at the POS.
 @session_start();
 $s_id = session_id();
 
 $css = "../../css/standard.css?v=20";
 
 include ("../../includes/std_func.php");
+require_once __DIR__ . '/../../includes/stdFunc/itemClosed.php';
 include ("../../includes/connect.php");
 $permission_key = 'lager.varer';
 include ("../../includes/online.php");
@@ -526,7 +528,7 @@ $filters[] = array(
 #           "name" => findtekst('4991|Vis udgået', $sprog_id),
             "checked" => "checked",
             "sqlOn" => "",
-            "sqlOff" => "(v.lukket IS NULL OR v.lukket = '0')",
+            "sqlOff" => "(not " . item_closed_sql('v.lukket') . ")",
         )
     )
 );
@@ -748,12 +750,7 @@ ORDER BY {{SORT}}
 ",
 
     'rowStyle' => function ($row) {
-        switch ($row['lukket']) {
-            case '1':
-                return "color: #f00;"; // Red
-            default:
-                return ""; // Yellow
-        }
+        return item_is_closed($row['lukket']) ? "color: #f00;" : "";
     },
     "columns" => $columns,
     "filters" => $filters,

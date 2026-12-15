@@ -15,6 +15,7 @@
 // 20261118 CL/ASR Both schemas merged: the orders table has its payment columns, transaktioner its id, log and till columns, and pos_betalinger exists from the start.
 //                 Three checks: euro cash on a box9 account sale, euro cash on a sale from before the fiscal year, and no count for a sale dated in a deleted fiscal year or in none.
 // 20261119 CL/ASR Header only: the 20261117 POS-F2 entry's continuation is split into whole sentences.
+// 20261209 CL/MMR SST-1116: Sales from before the active fiscal year are no longer counted, in a live, a deleted or no fiscal year.
 // Run with SALDI_CHAR_PGHOST / PGPORT / PGUSER / PGPASS / PGDATABASE (all prefixed SALDI_CHAR_).
 
 error_reporting(E_ALL);
@@ -257,10 +258,10 @@ try {
 	pg_query($connection, "UPDATE grupper SET box9 = '' WHERE art = 'POS' AND kodenr = '1'");
 	$kroner = currentCashSale($ids);
 	$euro = currentCashSale($foreignIds, 'EUR');
-	checkTransaction($kroner[5] === 'Dankort' && abs($euro[1] - 149.12) < 0.001 && $foreignIds === array(32),
-		'A sale from before the fiscal year paid in euro is counted as euro takings, not as a card');
-	checkTransaction($ids === array(32) && abs($kroner[1] - (-49)) < 0.001 && $straksIds === array(32) && abs($straksKroner[1] - (-49)) < 0.001,
-		'A sale dated in a deleted fiscal year or in no fiscal year is not counted, with or without box9');
+	checkTransaction(abs($euro[1]) < 0.001 && $foreignIds === array(),
+		'SST-1116: a sale from before the fiscal year paid in euro is not counted');
+	checkTransaction($ids === array() && abs($kroner[1]) < 0.001 && $straksIds === array() && abs($straksKroner[1]) < 0.001,
+		'SST-1116: no sale from before the fiscal year is counted, whatever its fiscal year, with or without box9');
 } finally {
 	if (pg_transaction_status($connection) !== PGSQL_TRANSACTION_IDLE) {
 		pg_query($connection, 'ROLLBACK');

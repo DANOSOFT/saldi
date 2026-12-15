@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 // 20261209 CL/SS Created (SST-807). New commission items (kbgks<kontonr>) were closed soon after they were set up.
 //                An item stored with lukket='' opened with Udgået ticked, as '' == 0 is false on PHP 8, and saving the card wrote lukket='1'.
 //                notesEtc.php runs here as varekort.php runs it, in the caller's scope, against the fake database of ProductCardIncludesWarningsTest.
+// 20261214 CL/SS MB-222 '00' is open, as the item list and the POS scan read it (item_is_closed()).
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
 final class ProductCardClosedFlagTest extends TestCase
@@ -60,6 +61,7 @@ final class ProductCardClosedFlagTest extends TestCase
             'never set (NULL)' => array(null, false),
             'empty, as lager/optalling.php leaves it' => array('', false),
             'open (0)' => array('0', false),
+            'zero-like 00' => array('00', false),
             'closed (1)' => array('1', true),
             'closed, legacy on' => array('on', true),
         );
