@@ -32,7 +32,9 @@
  * @var string $db_encode
  */
 
-@session_start();
+if (session_status() === PHP_SESSION_NONE) {
+	session_start();
+}
 $s_id = session_id();
 
 $title = "Fjernsupport";
