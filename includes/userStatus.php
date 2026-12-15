@@ -33,7 +33,8 @@ if (!function_exists('user_status_closed')) {
 	function user_status_closed($status): bool
 	{
 		if (is_string($status)) {
-			$status = strtolower(trim($status));
+			// Only spaces, as PostgreSQL's trim() in the conversion removes (PHP's trim() would also take tabs and line breaks).
+			$status = strtolower(trim($status, ' '));
 		}
 		return in_array($status, array('f', 'false', false, '0', 0), true);
 	}

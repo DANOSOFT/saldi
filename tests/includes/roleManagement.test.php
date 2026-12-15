@@ -246,12 +246,30 @@ final class roleManagement extends TestCase
 		$check('after the conversion');
 	}
 
+	public function testTheConversionAndUserStatusClosedAgreeOnEveryLegacyValue(): void
+	{
+		// Same values through the real conversion statement and through user_status_closed(): closed after one ⇔ closed after the other.
+		$values = array('f', 'F', ' f ', 'false', 'False', 'FALSE', ' false', '0', ' 0', 't', 'T', 'true', '1', 'on', '', 'aktiv', '2', "false\n", "\tF", "f\r", null);
+		$this->db->exec('delete from brugere');
+		$this->db->exec('alter table brugere alter column status type varchar using null');
+		$insert = $this->db->prepare('insert into brugere (id, brugernavn, status) values (?, ?, ?)');
+		foreach ($values as $i => $value) {
+			$insert->execute(array($i + 1, 'u' . $i, $value));
+		}
+		$this->db->exec(self::STATUS_CONVERSION);
+		$converted = $this->db->query('select id, status is false as closed from brugere order by id')->fetchAll(PDO::FETCH_KEY_PAIR);
+		foreach ($values as $i => $value) {
+			self::assertSame(user_status_closed($value), (bool) $converted[$i + 1], var_export($value, true) . ': the conversion and user_status_closed() disagree');
+		}
+	}
+
 	public function testUserStatusClosedReadsTextWithoutCaseAndSpaces(): void
 	{
-		foreach (array(false, 0, '0', 'f', 'false', 'F', 'False', 'FALSE', ' f', "false\n", ' 0 ') as $closed) {
+		foreach (array(false, 0, '0', 'f', 'false', 'F', 'False', 'FALSE', ' f', ' 0 ') as $closed) {
 			self::assertTrue(user_status_closed($closed), var_export($closed, true) . ' is closed');
 		}
-		foreach (array(null, true, 1, 2, '1', 't', 'true', 'TRUE', 'on', '', 'aktiv') as $active) {
+		// Only spaces are removed, as PostgreSQL's trim() in the conversion does: a tab or line break makes the text unknown (active) in both.
+		foreach (array(null, true, 1, 2, '1', 't', 'true', 'TRUE', 'on', '', 'aktiv', "false\n", "\tF") as $active) {
 			self::assertFalse(user_status_closed($active), var_export($active, true) . ' is active');
 		}
 	}
