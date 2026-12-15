@@ -15,6 +15,7 @@
 //
 // History:
 // 20261215 CL/MMR SST-1147: created.
+//                 Codex round 1: only folders the fixture created are removed, failures are reported, the return link and no redirect are asserted.
 
 use PHPUnit\Framework\TestCase;
 
@@ -29,8 +30,8 @@ final class PbsM602ImportFlytCharacterizationTest extends TestCase
     /** @var resource|\PgSql\Connection */
     private static $tenant;
     private static string $importDir = '';
-    private static string $tenantTempDir = '';
-    private static bool $createdTenantTempDir = false;
+    /** @var list<string> Folders this class created (innermost last), the only ones it removes again. */
+    private static array $createdDirs = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -50,32 +51,48 @@ final class PbsM602ImportFlytCharacterizationTest extends TestCase
             );
         }
 
-        self::$tenantTempDir = CharacterizationEnv::repoRoot() . '/temp/' . CharacterizationEnv::testDb();
-        self::$createdTenantTempDir = !is_dir(self::$tenantTempDir);
-        self::$importDir = self::$tenantTempDir . '/m602/';
-        if (!is_dir(self::$importDir) && !mkdir(self::$importDir, 0777, true)) {
-            throw new RuntimeException('could not create ' . self::$importDir);
+        // The page reads ../temp/<db>/m602/ (finans/pbsm602import.php); the test database is new, so both folders are ours.
+        $tenantTempDir = CharacterizationEnv::repoRoot() . '/temp/' . CharacterizationEnv::testDb();
+        foreach ([$tenantTempDir, $tenantTempDir . '/m602'] as $dir) {
+            if (!is_dir($dir)) {
+                if (!mkdir($dir, 0777)) {
+                    throw new RuntimeException('could not create ' . $dir);
+                }
+                self::$createdDirs[] = $dir;
+            }
         }
+        self::$importDir = $tenantTempDir . '/m602/';
     }
 
     public static function tearDownAfterClass(): void
     {
-        if (self::$importDir !== '') {
-            self::clearImportDir();
-            @rmdir(self::$importDir);
-            if (self::$createdTenantTempDir && is_dir(self::$tenantTempDir)) {
-                foreach (scandir(self::$tenantTempDir) ?: [] as $file) {
-                    if (is_file(self::$tenantTempDir . '/' . $file)) {
-                        unlink(self::$tenantTempDir . '/' . $file);
+        try {
+            if (self::$importDir !== '') {
+                self::clearImportDir();
+            }
+            // Remove only the folders this class created, innermost first, with the files the page wrote in them
+            // (e.g. the journal log transaktion() writes in temp/<db>/). A failure is reported, not hidden.
+            foreach (array_reverse(self::$createdDirs) as $dir) {
+                if (!is_dir($dir)) {
+                    continue;
+                }
+                foreach (scandir($dir) ?: [] as $entry) {
+                    $path = $dir . '/' . $entry;
+                    if (is_file($path) && !unlink($path)) {
+                        throw new RuntimeException('could not remove ' . $path);
                     }
                 }
-                @rmdir(self::$tenantTempDir);
+                if (!rmdir($dir)) {
+                    throw new RuntimeException('could not remove ' . $dir);
+                }
             }
-        }
-        if (isset(self::$tenant) && self::$tenant) {
-            pg_close(self::$tenant);
-            self::$tenant = null;
-            CharacterizationEnv::teardownTenant();
+            self::$createdDirs = [];
+        } finally {
+            if (isset(self::$tenant) && self::$tenant) {
+                pg_close(self::$tenant);
+                self::$tenant = null;
+                CharacterizationEnv::teardownTenant();
+            }
         }
     }
 
@@ -87,8 +104,8 @@ final class PbsM602ImportFlytCharacterizationTest extends TestCase
     private static function clearImportDir(): void
     {
         foreach (glob(self::$importDir . '*') ?: [] as $file) {
-            if (is_file($file)) {
-                unlink($file);
+            if (is_file($file) && !unlink($file)) {
+                throw new RuntimeException('could not remove ' . $file);
             }
         }
     }
@@ -175,6 +192,17 @@ final class PbsM602ImportFlytCharacterizationTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/pbsm602import\.php on line \d+/', $output);
     }
 
+    /** «Flyt» without payments: the message, the link back to this journal, and no automatic redirect. */
+    private function assertNothingMovedMessage(string $output, int $kladdeId): void
+    {
+        $this->assertStringContainsString('Filen indeholder ingen indbetalinger', $output);
+        $this->assertStringContainsString(
+            '<a href="kassekladde.php?kladde_id=' . $kladdeId . '">Tilbage til kassekladden</a>',
+            $output
+        );
+        $this->assertStringNotContainsString('http-equiv="refresh"', $output);
+    }
+
     private function journalRows(int $kladdeId): array
     {
         return CharacterizationEnv::rows(
@@ -225,8 +253,7 @@ final class PbsM602ImportFlytCharacterizationTest extends TestCase
         // «Flyt»: no payment line, so nothing is moved; a message is shown instead of a PHP error.
         $moved = $this->runPage('flyt', $kladdeId);
         $this->assertNoPageWarnings($moved);
-        $this->assertStringContainsString('Filen indeholder ingen indbetalinger', $moved);
-        $this->assertStringContainsString('kassekladde.php?kladde_id=' . $kladdeId, $moved);
+        $this->assertNothingMovedMessage($moved, $kladdeId);
         $this->assertSame([], $this->journalRows($kladdeId));
 
         // The registrations applied by «Vis» stay as they are, and pbs_kunder gets no extra rows.
@@ -244,7 +271,7 @@ final class PbsM602ImportFlytCharacterizationTest extends TestCase
 
         $moved = $this->runPage('flyt', $kladdeId);
         $this->assertNoPageWarnings($moved);
-        $this->assertStringContainsString('Filen indeholder ingen indbetalinger', $moved);
+        $this->assertNothingMovedMessage($moved, $kladdeId);
         $this->assertSame([], $this->journalRows($kladdeId));
     }
 
