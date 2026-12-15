@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/mainIncludes/topbar.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- index/mainIncludes/topbar.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -55,6 +55,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR No "+ Ny chat": closing the chat ends its conversation and Hjælp opens a new one, and Hjælp says "Fortsæt samtalen" (9502) while one is minimised.
 // 20261114 CL/ASR The PoS shortcut says Kassesystem (5606) next to its icon, as Hjælp does, so customers can find it (support's wish).
+// 20261215 CL/MMR Fjernsupport (SaldiDesk) in the user menu above Print side: opens systemdata/remoteSupport.php, where the customer gets SaldiDesk and gives support the ID and password.
 /**
  * Sessions in the master `online` table that belong to the caller's company and
  * were active within the last hour. Must run BEFORE includes/online.php switches
@@ -507,6 +508,7 @@ function topbar_render(array $ctx, int $sprogId): void
           </div>
           <?php } ?>
 
+          <a class="topbar-pop-item" role="menuitem" href="#" onclick="topbarCloseAll(); update_iframe('/systemdata/remoteSupport.php'); return false;"><i class='bx bx-support'></i><?= $t('8532|Fjernsupport (SaldiDesk)') ?></a>
           <button type="button" class="topbar-pop-item" role="menuitem" onclick="topbarPrint()"><i class='bx bx-printer'></i><?= $t('5602|Print side') ?></button>
           <?php if ($ctx['sagerUrl'] !== '') { ?>
           <div class="topbar-pop-sep"></div>

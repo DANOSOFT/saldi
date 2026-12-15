@@ -7094,6 +7094,18 @@
 8500	Der opstod en uventet fejl under opdateringen. Tryk Gem/opdatér på regnskabsåret %s for at prøve igen, og kontakt Saldi, hvis fejlen bliver ved.	An unexpected error occurred during the update. Click Save/update on the financial year %s to try again, and contact Saldi if the error persists.	Det oppstod en uventet feil under oppdateringen. Trykk Lagre/oppdater på regnskapsåret %s for å prøve igjen, og kontakt Saldi hvis feilen vedvarer.
 8530	Vælg leveringsadresse	Choose delivery address	Velg leveringsadresse
 8531	Ingen leveringsadresse	No delivery address	Ingen leveringsadresse
+8532	Fjernsupport (SaldiDesk)	Remote support (SaldiDesk)	Fjernstøtte (SaldiDesk)
+8533	Med SaldiDesk kan Saldi-support se din skærm og hjælpe dig. Vi kan kun forbinde, når du selv giver os dit ID og din adgangskode.	With SaldiDesk, Saldi support can see your screen and help you. We can only connect when you give us your ID and password yourself.	Med SaldiDesk kan Saldi-support se skjermen din og hjelpe deg. Vi kan bare koble til når du selv gir oss ID-en og passordet ditt.
+8534	Hent og installér SaldiDesk	Download and install SaldiDesk	Last ned og installer SaldiDesk
+8535	Kun første gang. Har du allerede SaldiDesk på computeren, så spring dette trin over.	Only the first time. If SaldiDesk is already on your computer, skip this step.	Bare første gang. Har du allerede SaldiDesk på datamaskinen, hopp over dette trinnet.
+8536	Hent SaldiDesk	Download SaldiDesk	Last ned SaldiDesk
+8537	Åbn SaldiDesk	Open SaldiDesk	Åpne SaldiDesk
+8538	Programmet viser dit ID og en adgangskode.	The program shows your ID and a password.	Programmet viser ID-en din og et passord.
+8539	Åbn SaldiDesk	Open SaldiDesk	Åpne SaldiDesk
+8540	Giv ID og adgangskode til Saldi-support	Give the ID and password to Saldi support	Gi ID og passord til Saldi-support
+8541	Læs dem op for Saldi-support, fx i telefonen. Giv dem aldrig til andre.	Read them out to Saldi support, for example on the phone. Never give them to anyone else.	Les dem opp for Saldi-support, f.eks. på telefonen. Gi dem aldri til andre.
+8542	Afbryd når I er færdige	Disconnect when you are done	Koble fra når dere er ferdige
+8543	Du kan altid stoppe forbindelsen i SaldiDesk-vinduet. Så kan vi ikke længere se din skærm.	You can always stop the connection in the SaldiDesk window. Then we can no longer see your screen.	Du kan alltid stoppe forbindelsen i SaldiDesk-vinduet. Da kan vi ikke lenger se skjermen din.
 7700	inkl. moms	incl. VAT	inkl. mva
 7701	Forfaldsgruppe	Due group	Forfallsgruppe
 7702	Vis færre	Show fewer	Vis færre
