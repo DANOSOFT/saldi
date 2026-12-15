@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/notifications.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/notifications.php --- ver 5.1.1 --- 2026.12.08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,7 @@
 //                notif_upsert() now looks up and inserts a generated item under a lock per company (notif_lock()), and the later request updates the row the earlier one inserted.
 // 20261110 CDX/ASR Hide existing CRM notification payloads and digests after CRM access is removed.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261208 CL/LH The news item reads settings nyhed from the master database, where Saldi staff set it, not from the company's own settings (it never got there).
 /**
  * @return array<string, string> type -> label text id
  */
@@ -263,7 +264,8 @@ function notif_refresh(int $brugerId, string $rettigheder, int $sprogId): void
  */
 function notif_source_news(int $sprogId): void
 {
-	$text = trim((string) get_settings_value('nyhed', 'dashboard', ''));
+	// The text is set on the master database (admin/operator_indstillinger.php); this runs on the company's connection.
+	$text = trim((string) get_settings_value('nyhed', 'dashboard', '', NULL, NULL, true));
 	$key = 'news:' . md5($text);
 	// A new text replaces the previous news item.
 	db_modify("delete from notification_read where notification_id in (select id from notifications where source_key like 'news:%' and source_key != '" . db_escape_string($key) . "')", __FILE__ . " linje " . __LINE__);
