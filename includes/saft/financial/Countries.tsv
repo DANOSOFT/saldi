@@ -1,0 +1,250 @@
+# 20261212 CDX/AST ISO 3166-1 alpha-2 (iso-codes); additional Danish and English display names from CLDR via Node Intl.DisplayNames.
+AW	Aruba
+AF	Afghanistan
+AO	Angola
+AI	Anguilla
+AX	Åland	Åland Islands
+AL	Albanien	Albania
+AD	Andorra
+AE	De Forenede Arabiske Emirater	United Arab Emirates
+AR	Argentina
+AM	Armenien	Armenia
+AS	Amerikansk Samoa	American Samoa
+AQ	Antarktis	Antarctica
+TF	De Franske Besiddelser i Det Sydlige Indiske Ocean og Antarktis	French Southern Territories
+AG	Antigua og Barbuda	Antigua & Barbuda	Antigua and Barbuda
+AU	Australien	Australia
+AT	Østrig	Austria
+AZ	Aserbajdsjan	Azerbaijan
+BI	Burundi
+BE	Belgien	Belgium
+BJ	Benin
+BQ	De tidligere Nederlandske Antiller	Caribbean Netherlands	Bonaire, Sint Eustatius and Saba
+BF	Burkina Faso
+BD	Bangladesh
+BG	Bulgarien	Bulgaria
+BH	Bahrain
+BS	Bahamas
+BA	Bosnien-Hercegovina	Bosnia & Herzegovina	Bosnia and Herzegovina
+BL	Saint Barthélemy	St. Barthélemy
+BY	Belarus
+BZ	Belize
+BM	Bermuda
+BO	Bolivia	Bolivia, Plurinational State of
+BR	Brasilien	Brazil
+BB	Barbados
+BN	Brunei	Brunei Darussalam
+BT	Bhutan
+BV	Bouvetøen	Bouvet Island
+BW	Botswana
+CF	Den Centralafrikanske Republik	Central African Republic
+CA	Canada
+CC	Cocosøerne	Cocos (Keeling) Islands
+CH	Schweiz	Switzerland
+CL	Chile
+CN	Kina	China
+CI	Elfenbenskysten	Côte d’Ivoire	Côte d'Ivoire
+CM	Cameroun	Cameroon
+CD	Congo-Kinshasa	Congo - Kinshasa	Congo, The Democratic Republic of the
+CG	Congo-Brazzaville	Congo - Brazzaville	Congo
+CK	Cookøerne	Cook Islands
+CO	Colombia
+KM	Comorerne	Comoros
+CV	Kap Verde	Cape Verde	Cabo Verde
+CR	Costa Rica
+CU	Cuba
+CW	Curaçao
+CX	Juleøen	Christmas Island
+KY	Caymanøerne	Cayman Islands
+CY	Cypern	Cyprus
+CZ	Tjekkiet	Czechia
+DE	Tyskland	Germany
+DJ	Djibouti
+DM	Dominica
+DK	Danmark	Denmark
+DO	Den Dominikanske Republik	Dominican Republic
+DZ	Algeriet	Algeria
+EC	Ecuador
+EG	Egypten	Egypt
+ER	Eritrea
+EH	Vestsahara	Western Sahara
+ES	Spanien	Spain
+EE	Estland	Estonia
+ET	Etiopien	Ethiopia
+FI	Finland
+FJ	Fiji
+FK	Falklandsøerne	Falkland Islands	Falkland Islands (Malvinas)
+FR	Frankrig	France
+FO	Færøerne	Faroe Islands
+FM	Mikronesien	Micronesia	Micronesia, Federated States of
+GA	Gabon
+GB	Storbritannien	United Kingdom
+GE	Georgien	Georgia
+GG	Guernsey
+GH	Ghana
+GI	Gibraltar
+GN	Guinea
+GP	Guadeloupe
+GM	Gambia
+GW	Guinea-Bissau
+GQ	Ækvatorialguinea	Equatorial Guinea
+GR	Grækenland	Greece
+GD	Grenada
+GL	Grønland	Greenland
+GT	Guatemala
+GF	Fransk Guyana	French Guiana
+GU	Guam
+GY	Guyana
+HK	SAR Hongkong	Hong Kong SAR China	Hong Kong
+HM	Heard Island og McDonald Islands	Heard & McDonald Islands	Heard Island and McDonald Islands
+HN	Honduras
+HR	Kroatien	Croatia
+HT	Haiti
+HU	Ungarn	Hungary
+ID	Indonesien	Indonesia
+IM	Isle of Man
+IN	Indien	India
+IO	Det Britiske Territorium i Det Indiske Ocean	British Indian Ocean Territory
+IE	Irland	Ireland
+IR	Iran	Iran, Islamic Republic of
+IQ	Irak	Iraq
+IS	Island	Iceland
+IL	Israel
+IT	Italien	Italy
+JM	Jamaica
+JE	Jersey
+JO	Jordan
+JP	Japan
+KZ	Kasakhstan	Kazakhstan
+KE	Kenya
+KG	Kirgisistan	Kyrgyzstan
+KH	Cambodja	Cambodia
+KI	Kiribati
+KN	Saint Kitts og Nevis	St. Kitts & Nevis	Saint Kitts and Nevis
+KR	Sydkorea	South Korea	Korea, Republic of
+KW	Kuwait
+LA	Laos	Lao People's Democratic Republic
+LB	Libanon	Lebanon
+LR	Liberia
+LY	Libyen	Libya
+LC	Saint Lucia	St. Lucia
+LI	Liechtenstein
+LK	Sri Lanka
+LS	Lesotho
+LT	Litauen	Lithuania
+LU	Luxembourg
+LV	Letland	Latvia
+MO	SAR Macao	Macao SAR China	Macao
+MF	Saint Martin	St. Martin	Saint Martin (French part)
+MA	Marokko	Morocco
+MC	Monaco
+MD	Moldova	Moldova, Republic of
+MG	Madagaskar	Madagascar
+MV	Maldiverne	Maldives
+MX	Mexico
+MH	Marshalløerne	Marshall Islands
+MK	Nordmakedonien	North Macedonia
+ML	Mali
+MT	Malta
+MM	Myanmar (Burma)	Myanmar
+ME	Montenegro
+MN	Mongoliet	Mongolia
+MP	Nordmarianerne	Northern Mariana Islands
+MZ	Mozambique
+MR	Mauretanien	Mauritania
+MS	Montserrat
+MQ	Martinique
+MU	Mauritius
+MW	Malawi
+MY	Malaysia
+YT	Mayotte
+NA	Namibia
+NC	Ny Kaledonien	New Caledonia
+NE	Niger
+NF	Norfolk Island
+NG	Nigeria
+NI	Nicaragua
+NU	Niue
+NL	Nederlandene	Netherlands
+NO	Norge	Norway
+NP	Nepal
+NR	Nauru
+NZ	New Zealand
+OM	Oman
+PK	Pakistan
+PA	Panama
+PN	Pitcairn	Pitcairn Islands
+PE	Peru
+PH	Filippinerne	Philippines
+PW	Palau
+PG	Papua Ny Guinea	Papua New Guinea
+PL	Polen	Poland
+PR	Puerto Rico
+KP	Nordkorea	North Korea	Korea, Democratic People's Republic of
+PT	Portugal
+PY	Paraguay
+PS	De palæstinensiske områder	Palestinian Territories	Palestine, State of
+PF	Fransk Polynesien	French Polynesia
+QA	Qatar
+RE	Réunion
+RO	Rumænien	Romania
+RU	Rusland	Russia	Russian Federation
+RW	Rwanda
+SA	Saudi-Arabien	Saudi Arabia
+SD	Sudan
+SN	Senegal
+SG	Singapore
+GS	South Georgia og De Sydlige Sandwichøer	South Georgia & South Sandwich Islands	South Georgia and the South Sandwich Islands
+SH	St. Helena	Saint Helena, Ascension and Tristan da Cunha
+SJ	Svalbard og Jan Mayen	Svalbard & Jan Mayen	Svalbard and Jan Mayen
+SB	Salomonøerne	Solomon Islands
+SL	Sierra Leone
+SV	El Salvador
+SM	San Marino
+SO	Somalia
+PM	Saint Pierre og Miquelon	St. Pierre & Miquelon	Saint Pierre and Miquelon
+RS	Serbien	Serbia
+SS	Sydsudan	South Sudan
+ST	São Tomé og Príncipe	São Tomé & Príncipe	Sao Tome and Principe
+SR	Surinam	Suriname
+SK	Slovakiet	Slovakia
+SI	Slovenien	Slovenia
+SE	Sverige	Sweden
+SZ	Eswatini
+SX	Sint Maarten	Sint Maarten (Dutch part)
+SC	Seychellerne	Seychelles
+SY	Syrien	Syria	Syrian Arab Republic
+TC	Turks- og Caicosøerne	Turks & Caicos Islands	Turks and Caicos Islands
+TD	Tchad	Chad
+TG	Togo
+TH	Thailand
+TJ	Tadsjikistan	Tajikistan
+TK	Tokelau
+TM	Turkmenistan
+TL	Timor-Leste
+TO	Tonga
+TT	Trinidad og Tobago	Trinidad & Tobago	Trinidad and Tobago
+TN	Tunesien	Tunisia
+TR	Tyrkiet	Türkiye
+TV	Tuvalu
+TW	Taiwan	Taiwan, Province of China
+TZ	Tanzania	Tanzania, United Republic of
+UG	Uganda
+UA	Ukraine
+UM	Amerikanske oversøiske øer	U.S. Outlying Islands	United States Minor Outlying Islands
+UY	Uruguay
+US	USA	United States
+UZ	Usbekistan	Uzbekistan
+VA	Vatikanstaten	Vatican City	Holy See (Vatican City State)
+VC	Saint Vincent og Grenadinerne	St. Vincent & Grenadines	Saint Vincent and the Grenadines
+VE	Venezuela	Venezuela, Bolivarian Republic of
+VG	De Britiske Jomfruøer	British Virgin Islands	Virgin Islands, British
+VI	De Amerikanske Jomfruøer	U.S. Virgin Islands	Virgin Islands, U.S.
+VN	Vietnam	Viet Nam
+VU	Vanuatu
+WF	Wallis og Futuna	Wallis & Futuna	Wallis and Futuna
+WS	Samoa
+YE	Yemen
+ZA	Sydafrika	South Africa
+ZM	Zambia
+ZW	Zimbabwe

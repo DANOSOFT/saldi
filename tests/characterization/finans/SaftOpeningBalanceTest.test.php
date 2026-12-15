@@ -23,6 +23,7 @@
 //
 // History:
 // 20261117 CL/ASR Created.
+// 20261212 CDX/AST Exercise the legacy form on Norway; SaftFinancialReconcileTest checks Danish XML.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -40,6 +41,7 @@ final class SaftOpeningBalanceTest extends CharacterizationTestCase
     {
         parent::setUpBeforeClass();
         CharacterizationEnv::resyncSequences(self::$tenant);
+        self::rows("UPDATE adresser SET land = 'Norway' WHERE art = 'S'");
         self::$year = self::one("SELECT box1, box2, box3, box4 FROM grupper WHERE art = 'RA' AND kodenr = $1", [self::$regnaar]);
 
         // SAF-T exports only accounts mapped to the standard chart; the installed chart is the standard chart.

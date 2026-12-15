@@ -1,0 +1,69 @@
+Danish SAF-T Financial 2.1 — review status
+20261206 CDX/ASR Danish Financial export and validated download.
+20261212 CDX/AST Posting evidence, stream, VAT selections and release limitations.
+
+For technical and accounting review, not a declaration of compliance.
+Legal and technical references:
+https://www.retsinformation.dk/eli/lta/2023/97/pdf
+https://www.retsinformation.dk/eli/lta/2026/811/pdf (Annex 3, 4 and 6)
+https://erhvervsstyrelsen.dk/vejledning-vejledning-til-udbydere-af-digitale-standard-bogfoeringssystemer (6.5)
+https://git.erst.dk/standard-filformater/standard-filformater/-/tree/master/SAF-T
+
+Operation
+Open the SAF-T report in the active Danish fiscal year. The report and download
+require finans.regnskab read access even in log mode. Pick the version of
+Standardkontoplanen corresponding to the stored map_to values. This labels the
+chart, not a conversion between versions. Review group mappings each download.
+The form offers the 72 codes in the 2026 gross list. A blank choice retains a
+recognized stored mapping where available. Rate and direction are checked;
+whether a group mixes tax treatments needs accounting review. No tenant edits.
+If primo may be stale, check saldobalance before retrying; a missing previous
+year fingerprint can require waiting through the 600-second refresh interval.
+Do not repair by
+editing the XML. The company requires IBAN or both account and registration
+number. This checks presence, not the bank's identity or IBAN checksum.
+
+The PHP worker needs XMLReader, XMLWriter, DOM and a private writable temp
+directory outside the web root (SALDI_SAFT_TMPDIR, otherwise system temp).
+Allow this path under open_basedir and budget disk for simultaneous files.
+Validate the unchanged local XSD before sending bytes. A repeatable read-only
+snapshot covers all passes, including unbuffered MariaDB or PostgreSQL cursor
+reads. The PHP session is released before generation. The private file is
+removed on handled errors and after download. Test proxy timeout and capacity
+on the intended deployment. Invoice-linked vouchers, parties, products, stock,
+receipts, open items and validation keys can still grow with data volume.
+
+Interpretation and review gates
+* D/S does not determine Asset/Liability or Sale/Expense. Use Other, not sign.
+  Status primo plus movement before selection gives opening. Use the independent
+  report tests for both full and partial years. Do not merge unrelated registers.
+  A period cutting through a multi-date voucher or cent rounding of three-place
+  amounts can cause imbalance. In that case the download stops; no balancing row.
+* VAT: account/group evidence with posted tax and control, or invoice evidence
+  (including KG and acquisition tax controls). I<rate> is a saved invoice rate;
+  IF a saved exemption. P<rate> describes the posted tax/net ratio, NOT nominal
+  VAT or a historical standard code. Obtain written acceptance for this case.
+  Explicit partial mappings do not reconstruct an unknown deductible share.
+  Refuse ambiguous purchase VAT and unsupported domestic reverse-charge lines.
+* Source invoices: posted DO/DK and KO/KK with identifiable ledger transaction.
+  Payments: net posted POS tenders; Konto is receivable. A summarized till
+  posting with ordre_id=0 is not a one-to-one receipt link. Also included: simple
+  two-sided domestic-currency journal settlements between a party control and
+  6480 Bankkonto (20260101 chart; see Standardkontoplanen/JSON/2026-01-01-Standardkontoplan.json).
+  No synthetic sale
+  invoices for anonymous tills, bank proposals or unclassified open items.
+  Confirm POS item and other executed payment scope before release.
+* Batch quantities for stocked groups and current lagerstatus.lok1 where known,
+  not a reconstruction of historical
+  locations, valuations or movement-to-ledger links. Check changes of group,
+  missing dates, alternate contacts and additional registration data. No
+  separate fixed asset register identified. No audit nil workaround: the
+  distributed XSD rejects nil on non-nillable elements. Ask ERST for guidance.
+
+Checks
+Run vendor/bin/phpunit --filter SaftFinancial with the characterization DB,
+HTTP endpoint, and SALDI_TEST_MYSQL_HOST/USER/PASS on isolated test servers.
+Run php tests/characterization/support/saftFinancialStreamScale.php 200001 512M
+on Linux for the synthetic GL-only capacity check. The scale case seeds bulk
+rows; SaftFinancialReconcileTest and SaftFinancialPosPostingTest use real posting.
+Recording: doc/qa/saft-financial-2.1.webm (synthetic account).
