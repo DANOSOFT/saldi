@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- lager/productCardIncludes/showQtyDiscount.php --- ver 5.1.1 --- 2026-11-05 ---
+// --- lager/productCardIncludes/showQtyDiscounts.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,8 +24,11 @@
 // ----------------------------------------------------------------------
 // 20240211 PHR Remover decimal limit from $m_rabat_array and $m_antal_array
 // 20261105 CL/LH A whole-number discount or quantity has no decimals after explode('.'), so list() read a missing key 1; array_pad() gives it an empty one.
+// 20261214 CL/MMR SST-1138 An item saved with Tilbud "% Rabat" and 0,00 no longer hides the volume discount fields.
+//                 special_price arrives as the database string "0.000", which PHP treats as true, so it is compared as a number, as showDiscounts.php does.
 print "<tr><td><b>".findtekst(2041,$sprog_id)."</b></td>";
-if ($special_price && $specialType=='percent') {
+// A % offer of 0 is no offer. special_price is the database string "0.000", which PHP treats as true, so compare it as a number.
+if ((float)$special_price != 0 && $specialType=='percent') {
 	print "<tr><td>".findtekst(2043,$sprog_id)."</td></tr>";
 } else {
 	print "<td align=\"right\"><SELECT class=\"inputbox\" NAME=m_type style=\"width: 4em\">";
@@ -52,7 +55,7 @@ if ($special_price && $specialType=='percent') {
 			}
 		}
 	}
-#$x++;
+	#$x++;
 	if (!$rabatgruppe) {
 		if (!isset($m_rabat_array[$x])) $m_rabat_array[$x]='0';
 		if (!isset($m_antal_array[$x])) $m_antal_array[$x]='0';

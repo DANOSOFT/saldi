@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----/lager/varekort_includes/notesEtx.php----ver 5.1.1---2026-12-09-----
+// ----/lager/varekort_includes/notesEtx.php----ver 5.1.1---2026-12-14-----
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -31,8 +31,10 @@
 // 20261114 CL/ASR The "Volt intergeret" checkbox is gone: the Wolt integration it was meant for was never built, and nothing saved or read it.
 // 20261209 CL/SS Udgået was shown ticked for an item stored with lukket='' (PHP 8: '' == 0 is false), so saving the card closed it.
 //                Now ticked only for a set value, the same test the save and the POS scan use.
+// 20261214 CL/SS MB-222 Udgået is ticked through item_is_closed(), as the item list and the POS scan decide it: only '1' and the old 'on'.
 
 include("../includes/topline_settings.php");
+require_once __DIR__ . '/../../includes/stdFunc/itemClosed.php';
 
 print "\n<!-- productCardIncludes/notesEtc.php start -->\n";
 
@@ -66,7 +68,7 @@ $title.= "Feltet er låst, hvis beholdningen er forskellig fra 0, der er variant
 print "<td><span title='$title'>Samlevare</span>";
 print "&nbsp;<input $readonly title='$title' class='inputbox' type=checkbox name='samlevare' $checked></td>";
 if ($readonly) print "<input type=hidden name='samlevare' value='$samlevare'>";
-if (!$lukket) print "<td>Udg&aring;et &nbsp;<input class='inputbox' type=checkbox name=lukket></td>";
+if (!item_is_closed($lukket)) print "<td>Udg&aring;et &nbsp;<input class='inputbox' type=checkbox name=lukket></td>";
 else print "<td>Udg&aring;et &nbsp;<input class='inputbox' type=checkbox name=lukket checked></td>";
 if ($oversellColumn) print "<td>" . findtekst(8030, $sprog_id) . "&nbsp;<input class='inputbox' type='checkbox' name='oversalg' " . ($oversalg == 'on' ? 'checked' : '') . "></td>";
 print "</tbody></table></td></tr>\n";# <- Note tabel 

@@ -56,6 +56,7 @@
 //
 // 20261103 NTR Removed the unused 25 in the 22nd parameter for remote booking products.
 //              It used to be disgarded by the opret_ordrelinje() function, but now it is a new parameter for a fixed_price.
+// 20261210 CL/MMR SST-998: getAllDates sends the time zone the booking days are checked in (header X-Booking-Timezone), so the booking calendar reads the reservations' days the same way.
 // 20261210 CL/MMR SST-999 createBooking moves the end one day on for every closed day in the period (rental_extend_for_closed_days()), before the stand is checked.
 //                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted.
 
@@ -180,6 +181,8 @@ if(isset($_GET["getAllDates"])){
         $results[] = $row;
     }
     
+    // SST-998: the time zone this file reads and checks the booking days in (rental_period_taken()), so the calendar reads rt_from and rt_to as days the same way
+    header("X-Booking-Timezone: " . date_default_timezone_get());
     echo json_encode($results);
 }
 

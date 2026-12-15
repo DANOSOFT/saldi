@@ -185,6 +185,7 @@ final class CommissionSettlementTest extends TestCase
         $_POST = ['commissionFromDate' => $period, 'commissionToDate' => $period];
         $kasse = 1;
         $regnaar = 11;
+        $regnstart = '2026-01-01';
         $reportNumber = self::REPORT;
         $dd = $day;
         $logtime = '16:01:38';

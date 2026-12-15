@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/importer_adresser.php-----ver 5.1.1 ----2026-11-13--
+// --- systemdata/importer_adresser.php-----ver 5.1.1 ----2026-12-06--
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,6 +46,7 @@
 //                 The page's own Tilbage and page_bar title are gone; its form and steps are unchanged.
 //                 The div that centres the page's content opens inside the content column, so the title and the menu are not centred.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261206 GEM/LH Removed unused opdel2() function.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -595,38 +596,6 @@ function opdel ($splitter,$linje){
 	}
 	return $var;
 }
-
-function opdel2 ($splitter,$linje){
-	global $feltantal;
-	$anftegn=0;
-	$x=0;
-	$y=0;
-	$linje=trim($linje);
-	if (substr($linje,0,1)==chr(34)) {
-		$anftegn=1;
-		$x++;
- }
-	for($z=$x;$z<=strlen($linje);$z++) {
-		if (!$anftegn && substr($linje,$z-1,1)==$splitter && substr($linje,$z,1)==chr(34)) {
-			$anftegn=1;
-			$z++;
-		}
-		if ($anftegn && substr($linje,$z,1)==chr(34) && substr($linje,$z+1,1)==$splitter) {
-			$y++;
-			$z++;
-			$anftegn=0;
-		} elseif ($anftegn && substr($linje,$z,1)==chr(34) && $z>=strlen($linje)-1) {
-			$z++;
-			$anftegn=0;
-		} elseif (!$anftegn && substr($linje,$z,1)==$splitter) {
-			$y++;
-		} else {
-			$var[$y]=$var[$y].substr($linje,$z,1);
-		}
-	}
-	return $var;
-}
-
 
 function add2felt($feltantal,$tmpnavn1,$tmpnavn2,$feltnavn,$felt){
 #	global $feltantal;

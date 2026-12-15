@@ -1,5 +1,7 @@
 <?php
 // 20260925 CDX/PHR Cover table-button selection, integer SQL IDs and the translated fallback.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../includes/std_func.php';
 set_error_handler(function ($severity, $message, $file, $line) {
     throw new ErrorException($message, 0, $severity, $file, $line);

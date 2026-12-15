@@ -1,6 +1,8 @@
 <?php
 // 20260915 CDX/PHR Verify shop/customer resolution and existing MySale link compatibility.
 // 20260917 CL/LH Cover that a newer customer row does not shadow the staff session.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once(__DIR__ . '/../mysale/shopLookup.php');
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message) { throw new RuntimeException($message); });

@@ -1,6 +1,8 @@
 <?php
 // 20260925 CL/LH SST-823: Every PostScript page ends with exactly one page break in every logo mode.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run: php tests/integration/printPageBreaks.php (requires ps2pdf and gs).
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 chdir(__DIR__ . '/../../debitor');
 require_once __DIR__ . '/../../includes/formfunk.php';
 
