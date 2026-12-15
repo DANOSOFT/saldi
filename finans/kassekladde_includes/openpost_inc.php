@@ -217,7 +217,7 @@ print "<center>";
 	}
 	if ($ktoId && $x == 0) {
 		$criteria = $critA.$critB.$critC;
-			$qtxt = "select id, konto_id, konto_nr, faktnr, transdate, amount,valuta, beskrivelse ";
+		$qtxt = "select id, konto_id, konto_nr, faktnr, transdate, amount,valuta, beskrivelse ";
 		$qtxt.= "from openpost $criteria order by $sort";
 		$x = 0;
 		$accountId = array();
