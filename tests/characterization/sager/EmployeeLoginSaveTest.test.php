@@ -3,6 +3,7 @@
 // 20261111 CDX/NTR Use the owned SQL fixture instead of connecting to the master.
 // 20261111 CDX/NTR Attach the shared SQL database identity to this class's test results.
 // 20261113 CDX/NTR Cover permission refusals for password changes, renames and employee links after merging roles.
+// 20261215 CDX/NTR Verify wage-slip ownership follows login renames and rolls back with a failed save.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -27,6 +28,7 @@ final class EmployeeLoginSaveTest extends TestCase
         pg_query($this->connection, 'SET search_path TO pg_temp');
         pg_query($this->connection, 'CREATE TEMP TABLE brugere (id SERIAL PRIMARY KEY, brugernavn TEXT, kode TEXT, ansat_id INTEGER, regnskabsaar INTEGER)');
         pg_query($this->connection, 'CREATE TEMP TABLE grupper (kodenr INTEGER, beskrivelse TEXT, art TEXT, box1 TEXT, box2 TEXT, box5 TEXT, box10 TEXT)');
+        pg_query($this->connection, 'CREATE TEMP TABLE loen (id INTEGER PRIMARY KEY, oprettet_af TEXT, afregnet TEXT)');
         pg_query($this->connection, "INSERT INTO grupper VALUES (3, 'Current year', 'RA', '01', '2026', 'on', '')");
 
         if (!function_exists('db_select')) {
@@ -37,7 +39,13 @@ final class EmployeeLoginSaveTest extends TestCase
                 return pg_fetch_assoc($result);
             }
             function db_modify($sql, $location = '') {
-                return pg_query($GLOBALS['employeeLoginTestConnection'], $sql);
+                if (!empty($GLOBALS['employeeLoginFailWageWrite']) && str_starts_with($sql, 'update loen ')) {
+                    return '1';
+                }
+                return pg_query($GLOBALS['employeeLoginTestConnection'], $sql) ? '0' : '1';
+            }
+            function transaktion($action) {
+                pg_query($GLOBALS['employeeLoginTestConnection'], $action);
             }
             function db_escape_string($value) {
                 return pg_escape_string($GLOBALS['employeeLoginTestConnection'], (string) $value);
@@ -63,7 +71,7 @@ final class EmployeeLoginSaveTest extends TestCase
         if ($this->connection) {
             pg_close($this->connection);
         }
-        unset($GLOBALS['employeeLoginTestConnection'], $GLOBALS['employeeLoginMayManage']);
+        unset($GLOBALS['employeeLoginTestConnection'], $GLOBALS['employeeLoginMayManage'], $GLOBALS['employeeLoginFailWageWrite']);
     }
 
     private function seedLogin(?int $employeeId = 581, string $username = 'employee', bool $hasPassword = true): array
@@ -148,10 +156,29 @@ final class EmployeeLoginSaveTest extends TestCase
 
     public function testRenamingAnExistingLoginDoesNotRequireANewPassword(): void
     {
-        $original = $this->seedLogin();
-        self::assertNull(saveEmployeeLogin(581, 3, ['brugere_navn' => 'renamed'], 2));
-        $original['brugernavn'] = 'renamed';
+        $original = $this->seedLogin(581, "O'Neil");
+        pg_query($this->connection, "INSERT INTO loen VALUES (1, 'O''Neil', ''), (2, 'O''Neil', '123'), (3, 'o''neil', ''), (4, 'another', ''), (5, '', '')");
+        self::assertNull(saveEmployeeLogin(581, 3, ['brugere_navn' => "O'Neill"], 2));
+        $original['brugernavn'] = "O'Neill";
         self::assertSame([$original], $this->logins());
+        self::assertSame(["O'Neill", "O'Neill", "o'neil", 'another', ''], pg_fetch_all_columns(
+            pg_query($this->connection, 'SELECT oprettet_af FROM loen ORDER BY id')
+        ));
+    }
+
+    public function testWageOwnershipWriteFailureRollsBackTheLoginRename(): void
+    {
+        $original = $this->seedLogin();
+        pg_query($this->connection, "INSERT INTO loen VALUES (1, 'employee', '')");
+        $GLOBALS['employeeLoginFailWageWrite'] = true;
+        try {
+            saveEmployeeLogin(581, 3, ['brugere_navn' => 'renamed'], 2);
+            self::fail('The failed ownership write must abort the save');
+        } catch (RuntimeException $error) {
+            self::assertSame('Role write failed', $error->getMessage());
+        }
+        self::assertSame([$original], $this->logins());
+        self::assertSame(['employee'], pg_fetch_all_columns(pg_query($this->connection, 'SELECT oprettet_af FROM loen')));
     }
 
     public function testAnotherEmployeesUsernameCannotBeReassigned(): void
