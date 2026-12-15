@@ -16,6 +16,7 @@
 //                 calendarView is indented consistently (whitespace only).
 //                 The days are read in the time zone api.php sends with getAllDates (X-Booking-Timezone), and a start day without a free unit is refused with a message instead of an error.
 //                 The start day's free unit is looked up before createCust; when createCust gives no customer, or a field is empty, the page says so and the button can be used again.
+// 20261215 CL/MMR SST-998 (review): closed days are read in the time zone from getAllDates (bookingDay with bookingDays), so the calendar blocks the same day api.php treats as closed.
 
 // SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
 const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
@@ -262,10 +263,8 @@ const calendarView = async (main, product, weeks, price, db) => {
 
     // SST-995: without closed days the API answers {"success":false,...}, so only a list holds dates;
     // the formatted date must be returned, or flatpickr gets a list of undefined and blocks nothing.
-    const closedDates = Array.isArray(getClosedDates) ? getClosedDates.map(date => {
-        date = new Date(date.date * 1000)
-        return date.getFullYear() + "-" + ("0" + (date.getMonth() + 1)).slice(-2) + "-" + ("0" + date.getDate()).slice(-2)
-    }) : []
+    // SST-998: a closed day is read in the booking calendar's time zone (bookingDays), as the bookings are.
+    const closedDates = Array.isArray(getClosedDates) ? getClosedDates.map(entry => bookingDay(entry.date, bookingDays)) : []
 
     const datePick = flatpickr("#calendar", {
         inline: true, // This makes the calendar always visible
