@@ -1,5 +1,5 @@
 <?php
-// --- systemdata/shopify/fejlliste.php --- ver 5.1.1 --- 2026-11-23 ---
+// --- systemdata/shopify/fejlliste.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,7 @@
 // item is fixed. An order's row links to its trace (spor.php).
 //
 // 20261123 CL/MJ SD-865: created.
+// 20261215 CL/MJ SD-865 review: a queue or database error on "Kør igen" says the change was not saved instead of a blank page.
 
 $title = 'Shopify fejlliste';
 require __DIR__ . '/adminBootstrap.php';
@@ -45,7 +46,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 		shopify_admin_redirect($self, 'shopify.admin.errors.resolved|Fejlen er markeret som løst.');
 	}
 	if ($id > 0 && isset($_POST['rerun'])) {
-		shopify_admin_redirect($self, shopify_admin_rerun($id));
+		try {
+			$said = shopify_admin_rerun($id);
+		} catch (ShopifyConfigError | ShopifyDbError | ShopifySchemaError | ShopifyQueueError $e) {
+			$said = 'shopify.admin.error.save|Ændringen kunne ikke gemmes. Prøv igen.';
+		}
+		shopify_admin_redirect($self, $said);
 	}
 	shopify_admin_redirect($self, 'shopify.admin.error.save|Ændringen kunne ikke gemmes. Prøv igen.');
 }

@@ -8,6 +8,7 @@
 //
 // History:
 // 20261028 Sawaneh SD-738: created.
+// 20261215 CL/MJ SD-865 review: "Kør igen" on a dead job's error while an equal job waits resolves the error when that job succeeds.
 
 use PHPUnit\Framework\TestCase;
 
@@ -163,6 +164,16 @@ final class AlarmsLoggingTest extends TestCase
         $this->assertSame(['done', 't'], $r['succeeds'], "the job's error is resolved once it succeeds");
         $this->assertSame(1, $r['crash']['recovered']);
         $this->assertStringContainsString('order.tags attempt 3 failed: lease expired', (string)$r['crash']['error'], 'a crash on the third attempt alarms too');
+    }
+
+    public function testARerunThatBringsAWaitingEqualJobForwardResolvesTheErrorWhenItSucceeds(): void
+    {
+        $r = $this->runMode('rerun');
+        $this->assertSame('dead', $r['dead']);
+        $this->assertStringStartsWith('shopify.admin.errors.rerun_queued|', $r['said']);
+        $this->assertSame(2, $r['jobs'], 'the waiting job is the rerun; no third job');
+        $this->assertSame(['done', 2], [$r['done'], $r['attempts']], 'the waiting job runs at once and succeeds on its second attempt');
+        $this->assertSame('t', $r['resolved'], "the dead job's error is resolved");
     }
 
     public function testTheWatchdogMailsAndSpawnsOnceForAStaleHeartbeat(): void

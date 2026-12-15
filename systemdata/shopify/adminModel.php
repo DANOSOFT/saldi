@@ -1,5 +1,5 @@
 <?php
-// --- systemdata/shopify/adminModel.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- systemdata/shopify/adminModel.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,7 @@
 // 20261123 CL/MJ SD-865: the error list, "Kør igen" and the order trace (by GID, order number or ordre_id).
 // 20261211 CL/MJ SD-865 review: a brand another shop took after validation rolls the brand save back.
 // 20261211 CL/MJ SD-865 review: a rerun from the error list is marked, so its success resolves the error.
+// 20261215 CL/MJ SD-865 review: an equal job already waiting, brought forward as the rerun, is marked too.
 
 /**
  * Whether the Systemdata menus show the Shopify entry: only on a PostgreSQL tenant that has a
@@ -308,6 +309,8 @@ function shopify_admin_rerun(int $errorId): string {
 		return 'shopify.admin.errors.rerun_running|Jobbet kører allerede.';
 	}
 	if (!$again['created']) {
+		// its attempts are its own, not the failed job's, so without the mark its success would leave the error open
+		shopify_db_rows("UPDATE shopify_jobs SET correlation = correlation || '{\"rerun\": true}'::jsonb WHERE id = $1 AND state = 'queued'", array((int)$again['id']));
 		shopify_queue_hasten($again['id']);
 	}
 	return 'shopify.admin.errors.rerun_queued|Jobbet køres igen om lidt.';

@@ -11,6 +11,7 @@
 //             an error opened in a transaction that rolls back is gone with it
 //   jobs      a job failing 5 times, a dead job, a failing mail.alert, the queued alarm mails, then
 //             the failing job succeeding and a crashed job recovered with its lease expired
+//   rerun     "Kør igen" on a dead job's error while an equal job waits: the waiting one is the rerun
 //   watchdog  fresh, stale and missing heartbeats with recorded spawns; arg 'noshop' first deletes
 //             the shop; arg 'spawn' uses the real background spawn and waits for the worker's heartbeat;
 //             arg 'mailfail' has the first alarm mail refused
@@ -18,6 +19,7 @@
 //
 // History:
 // 20261028 Sawaneh SD-738: created.
+// 20261215 CL/MJ SD-865 review: the rerun mode.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_alarms.php <calllog|purge|errors|jobs|watchdog> <test_db> [arg]\n");
@@ -207,6 +209,24 @@ try {
             out(['steps' => $steps, 'import_error' => $importError, 'last_error' => $lastError, 'dead' => $dead,
                 'mail_steps' => $mailSteps, 'mail_error' => $mailError, 'sent' => $sent, 'mails' => $mails,
                 'succeeds' => [$succeeds, $resolved], 'crash' => ['recovered' => $pass['recovered'], 'error' => $crashError]]);
+            // no break: out() exits
+        case 'rerun':
+            require_once ShopifyEnv::repoRoot() . '/systemdata/shopify/adminModel.php';
+            $run = function (string $type, callable $handler): string {
+                $job = shopify_queue_claim([$type]);
+                return $job === null ? 'none' : shopify_worker_execute($job, $handler, microtime(true) + 30);
+            };
+            shopify_queue_enqueue('barrier.sweep', $shopId, 'hml:sweep-1', [], 10);
+            $dead = $run('barrier.sweep', fn() => throw new LogicException('programming error'));
+            $errorId = (int)shopify_db_rows("SELECT id FROM shopify_errors WHERE kind = 'job.failed'")[0]['id'];
+            $waiting = shopify_queue_enqueue('barrier.sweep', $shopId, 'hml:sweep-1', [], 10);
+            shopify_db_rows("UPDATE shopify_jobs SET attempts = 1, next_run_at = now() + interval '1 hour' WHERE id = $1", [$waiting['id']]);
+            $said = shopify_admin_rerun($errorId);
+            $jobs = (int)shopify_db_rows("SELECT count(*) AS n FROM shopify_jobs WHERE type = 'barrier.sweep'")[0]['n'];
+            $done = $run('barrier.sweep', fn() => ['outcome' => 'done']);
+            $attempts = (int)shopify_db_rows('SELECT attempts FROM shopify_jobs WHERE id = $1', [$waiting['id']])[0]['attempts'];
+            $resolved = shopify_db_rows('SELECT resolved_at IS NOT NULL AS r FROM shopify_errors WHERE id = $1', [$errorId])[0]['r'];
+            out(['dead' => $dead, 'said' => $said, 'jobs' => $jobs, 'done' => $done, 'attempts' => $attempts, 'resolved' => $resolved]);
             // no break: out() exits
         case 'watchdog':
             if ($arg === 'noshop') {
