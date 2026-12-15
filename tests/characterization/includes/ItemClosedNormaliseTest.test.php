@@ -12,6 +12,7 @@
 // History:
 // 20261214 CL/SS MB-222 Created.
 // 20261215 CL/SS MB-222 'on' stays 'on': readers that check only lukket != 'on' would show those items again.
+//                A failed update leaves the step to the next login; an item inserted during the step gets '0'.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -41,6 +42,11 @@ final class ItemClosedNormaliseTest extends CharacterizationTestCase
 
     protected function tearDown(): void
     {
+        self::rows('DROP TRIGGER IF EXISTS mb222_fail ON varer');
+        self::rows('DROP TRIGGER IF EXISTS mb222_insert ON varer');
+        self::rows('DROP FUNCTION IF EXISTS mb222_fail()');
+        self::rows('DROP FUNCTION IF EXISTS mb222_insert()');
+        self::rows("DELETE FROM varer WHERE varenr LIKE 'mb222-during-%'");
         foreach (array_keys($this->items) as $id) {
             self::rows('DELETE FROM varer WHERE id = $1', [$id]);
         }
@@ -86,5 +92,35 @@ final class ItemClosedNormaliseTest extends CharacterizationTestCase
 
         $this->assertFalse($this->login()['ran'], 'the default marks the step done');
         $this->assertSame('on', self::lukket(array_key_first($this->items)), 'and the second login changes no item');
+    }
+
+    public function test_a_failed_update_leaves_the_step_to_the_next_login(): void
+    {
+        self::rows("CREATE FUNCTION mb222_fail() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'mb222 update refused'; END \$\$");
+        self::rows('CREATE TRIGGER mb222_fail BEFORE UPDATE ON varer FOR EACH STATEMENT EXECUTE FUNCTION mb222_fail()');
+
+        $this->assertFalse($this->login()['ran'], 'a login whose update fails does not report the step as run');
+        $this->assertNull(self::columnDefault(), 'and does not mark it done');
+
+        self::rows('DROP TRIGGER mb222_fail ON varer');
+        $this->assertTrue($this->login()['ran'], 'the next login runs the step');
+        foreach ($this->items as $id => $stored) {
+            $this->assertSame(self::CASES[$stored], self::lukket($id), "lukket '$stored'");
+        }
+    }
+
+    public function test_an_item_inserted_during_the_step_gets_0(): void
+    {
+        // Each update of the step lets another request insert an item without lukket, as the webshop and API paths do.
+        self::rows("CREATE FUNCTION mb222_insert() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN INSERT INTO varer (varenr, beskrivelse) VALUES ('mb222-during-' || clock_timestamp(), 'inserted during the step'); RETURN NULL; END \$\$");
+        self::rows('CREATE TRIGGER mb222_insert AFTER UPDATE ON varer FOR EACH STATEMENT EXECUTE FUNCTION mb222_insert()');
+
+        $this->assertTrue($this->login()['ran']);
+
+        $during = self::rows("SELECT lukket FROM varer WHERE varenr LIKE 'mb222-during-%'");
+        $this->assertNotEmpty($during);
+        foreach ($during as $row) {
+            $this->assertSame('0', $row['lukket'], 'an item inserted while the step ran is active, not NULL');
+        }
     }
 }

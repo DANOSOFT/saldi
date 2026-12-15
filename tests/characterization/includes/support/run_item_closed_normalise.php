@@ -3,8 +3,9 @@
 //
 // Child-process runner for the MB-222 step normaliseItemClosed() (ItemClosedNormaliseTest). Each run is one
 // login: its own PostgreSQL session. db_select()/db_modify()/db_fetch_array() are thin pg_* wrappers, as in
-// run_leveret_backfill.php. The step is run the way includes/betweenUpdates.php runs it: the require and call
-// are read from that file.
+// run_leveret_backfill.php. db_modify() fails like includes/db_query.php does in the update chain: it throws only
+// inside db_with_exceptions(), and otherwise reports the query as accepted. The step is run the way
+// includes/betweenUpdates.php runs it: the require and call are read from that file.
 //
 // argv: 1 = tenant database
 //
@@ -12,6 +13,7 @@
 //
 // History:
 // 20261214 CL/SS MB-222 Created.
+// 20261215 CL/SS MB-222 db_modify() swallows a failure outside db_with_exceptions(), as in the update chain.
 
 if ($argc < 2) {
     fwrite(STDERR, "usage: php run_item_closed_normalise.php <db>\n");
@@ -19,6 +21,9 @@ if ($argc < 2) {
 }
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {
+    if (!(error_reporting() & $severity)) {
+        return false;
+    }
     throw new ErrorException($message, 0, $severity, $file, $line);
 });
 
@@ -47,8 +52,8 @@ function db_fetch_array($result) {
 }
 
 function db_modify($qtext, $spor) {
-    if (pg_query($GLOBALS['conn'], $qtext) === false) {
-        throw new RuntimeException(pg_last_error($GLOBALS['conn']) . " -- $qtext");
+    if (@pg_query($GLOBALS['conn'], $qtext) === false && !empty($GLOBALS['db_throw_errors'])) {
+        throw new RuntimeException('Database write failed.');
     }
     return '0' . chr(9) . 'query accepted';
 }

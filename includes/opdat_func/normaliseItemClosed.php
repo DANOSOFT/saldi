@@ -4,6 +4,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261214 CL/SS MB-222 Created: varer.lukket holds '0' or '1', and defaults to '0'.
 // 20261215 CL/SS MB-222 'on' is left as it is: about a dozen readers still treat only lukket = 'on' as closed.
+//                The default is set first, so an item inserted during the step gets '0'; a failed update drops it again, so the next login runs the step.
+
+require_once __DIR__ . '/../database/compatibility.php';
 
 /**
  * varer.lukket, the item's Udgået flag, gets DEFAULT '0', so items inserted without it are no longer NULL, and:
@@ -12,9 +15,11 @@
  * The old checkbox value 'on' stays: readers that check only lukket != 'on' would show those items again. Any other
  * value, such as one an import sheet's own Lukket column wrote, is left as it is too.
  *
- * The default is set last and is what marks the step done. While it is missing, a login runs the two updates, which
- * change nothing a second time, so two logins at once or a login that stops half-way do no harm; once it is there, a
- * login runs one catalog lookup. MariaDB reports a missing default as the text 'NULL', as for ordrelinjer.leveret (MB-73).
+ * The default marks the step done: once it is there, a login runs one catalog lookup. It is set before the updates,
+ * so an item inserted while they run gets '0', and one inserted before is caught by them. The updates change nothing a
+ * second time, so two logins at once do no harm. When an update fails, the default is dropped again and the next login
+ * runs the step; in the update chain db_modify() would otherwise report the failure as accepted. MariaDB reports a
+ * missing default as the text 'NULL', as for ordrelinjer.leveret (MB-73).
  *
  * @param string $dbType $db_type from connect.php
  * @return bool true when this call ran the step
@@ -26,8 +31,16 @@ function normaliseItemClosed(string $dbType): bool
 	if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 		return false;
 	}
-	db_modify("UPDATE varer SET lukket = '0' WHERE lukket IS NULL OR (lukket <> '0' AND trim(lukket) IN ('', '0', '00'))", __FILE__ . " linje " . __LINE__);
-	db_modify("UPDATE varer SET lukket = '1' WHERE lukket <> '1' AND trim(lukket) = '1'", __FILE__ . " linje " . __LINE__);
-	db_modify("ALTER TABLE varer ALTER COLUMN lukket SET DEFAULT '0'", __FILE__ . " linje " . __LINE__);
+	try {
+		db_with_exceptions(function () {
+			db_modify("ALTER TABLE varer ALTER COLUMN lukket SET DEFAULT '0'", __FILE__ . " linje " . __LINE__);
+			db_modify("UPDATE varer SET lukket = '0' WHERE lukket IS NULL OR (lukket <> '0' AND trim(lukket) IN ('', '0', '00'))", __FILE__ . " linje " . __LINE__);
+			db_modify("UPDATE varer SET lukket = '1' WHERE lukket <> '1' AND trim(lukket) = '1'", __FILE__ . " linje " . __LINE__);
+		});
+	} catch (RuntimeException $e) {
+		db_modify("ALTER TABLE varer ALTER COLUMN lukket DROP DEFAULT", __FILE__ . " linje " . __LINE__);
+		error_log('normaliseItemClosed: ' . $e->getMessage());
+		return false;
+	}
 	return true;
 }
