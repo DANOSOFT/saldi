@@ -3,6 +3,7 @@
 // History:
 // 20261206 GEM/LH Created; pins a61351299's hardcoded test password, ca08b2132's Vibrant key, and CI/placeholder exclusions.
 // 20261206 GEM/LH Replace all fixtures with synthetic values and pin $token, multi-assignment lines, env-var names, and strict CI path scoping.
+// 20261215 CDX/NTR Cover credential-like selectors in standalone and inline JavaScript.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -126,4 +127,47 @@ test("an all-caps password is flagged as a getenv() fallback, while an env var n
     "$apiKey = 'SYNTH_API_KEY_NAME';",
   ].join("\n");
   assert.deepEqual(flagged(noSecrets.run(context("tools/synth_env.php", source, all(source), { status: "A" }))), [2]);
+});
+
+test("credential-like selector names require a quoted simple ID in JavaScript files", () => {
+  const source = [
+    "const passwordSelector = '#password';",
+    "const tokenSelector = '#x';",
+    "const password = '#password';",
+    "const apiKeySelector = 'synth-credential-123';",
+    "const secretSelector = '#panel input';",
+    "const passwordSelector = '#login.active';",
+    "const passwordSelector = '#panel' + suffix;",
+    "const passwordSelector = '#AKIA0000000000000000';",
+    "const resultSelector = '.results > li';",
+  ].join("\n");
+  for (const ext of ["js", "ts", "mjs"]) {
+    assert.deepEqual(flagged(noSecrets.run(context(`assets/login.${ext}`, source, all(source)))), [3, 4, 5, 6, 7, 8]);
+  }
+});
+
+test("PHP selector assignments qualify only in inline JavaScript", () => {
+  const source = [
+    "<?php const passwordSelector = '#password'; ?>",
+    "<script type='module'>",
+    "const passwordSelector = '#password';",
+    "<?php echo trim('?>'); const passwordSelector = '#password'; ?>",
+    "const tokenSelector = '#panel input';",
+    "</script>",
+    "<?php echo \"<script>const passwordSelector = '#password';</script>\"; ?>",
+    "<script type='application/json'>const passwordSelector = '#password';</script>",
+    "<!-- <script>const passwordSelector = '#password';</script> -->",
+    "<?php const passwordSelector = '#password'; ?><script>const passwordSelector = '#password';</script>",
+    "<script>const passwordSelector = '#password';</script>",
+    "<script>const tokenSelector = '#x'</script>",
+    "<script src='login.js'>const passwordSelector = '#password';</script>",
+    "<?php define('API_KEY_SELECTOR', '#password'); ?>",
+  ].join("\n");
+  assert.deepEqual(flagged(noSecrets.run(context("login.php", source, all(source)))), [1, 4, 5, 7, 8, 9, 10, 13, 14]);
+  assert.deepEqual(flagged(noSecrets.run(context("login.php", source, [3, 11, 12]))), []);
+});
+
+test("quoted hash-prefixed credential selectors are flagged in configuration", () => {
+  const source = "PASSWORD_SELECTOR='#password'\nPASSWORD='#synth99'\nNAV_SELECTOR='#menu'";
+  assert.deepEqual(flagged(noSecrets.run(context(".env.local", source, all(source)))), [1, 2]);
 });
