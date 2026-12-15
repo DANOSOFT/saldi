@@ -2,8 +2,9 @@
 // 20261110 CDX/NTR Keep existing employee passwords on blank saves and validate new logins before writing.
 // 20261113 CDX/NTR Preserve the roles permission check when changing or linking an employee login.
 // 20261215 CDX/NTR Preserve wage-slip ownership when an employee's login is renamed.
+// 20261215 CDX/NTR Share the wage-slip ownership update with the tenant user editor.
 
-require_once __DIR__ . '/../../includes/roleTransactions.php';
+require_once __DIR__ . '/../../includes/wageSlipOwnership.php';
 
 /**
  * Save an employee's login, leaving its stored password alone when both password fields are blank.
@@ -29,8 +30,6 @@ function saveEmployeeLogin(int $employeeId, int $fiscalYear, array $input, int $
 /** Save the login and any wage-slip ownership change in the same transaction. */
 function saveEmployeeLoginLocked(int $employeeId, int $fiscalYear, array $input, int $languageId, string $username): ?string
 {
-    global $db_type;
-
     $password = (string) ($input['kode1'] ?? '');
     $confirmation = (string) ($input['kode2'] ?? '');
 
@@ -81,13 +80,8 @@ function saveEmployeeLoginLocked(int $employeeId, int $fiscalYear, array $input,
             $updates[] = "kode='" . db_escape_string(md5($password)) . "'";
         }
         perm_write('update brugere set ' . implode(', ', $updates) . " where id='$userId'");
-        if ($oldName !== '' && $username !== '' && $oldName !== $username) {
-            $oldNameSql = db_escape_string($oldName, false);
-            // Wage-slip ownership compares exact usernames in PHP, even on a case-insensitive database collation.
-            $ownerMatch = in_array($db_type, ['mysql', 'mysqli'], true)
-                ? "cast(oprettet_af as binary) = cast('$oldNameSql' as binary)"
-                : "oprettet_af = '$oldNameSql'";
-            perm_write("update loen set oprettet_af='$usernameSql' where $ownerMatch");
+        if ($username !== '') {
+            renameWageSlipOwner($oldName, $username);
         }
     } else {
         if (!$fiscalYear) {

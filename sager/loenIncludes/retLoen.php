@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -61,6 +61,7 @@
 // 20261211 CDX/NTR Show orphaned slips read-only and treat a blank case as no case.
 //                  Set refusal status codes while response headers are writable.
 // 20261211 CDX/NTR Preserve explicit case zero, require a fresh rejection reason, and redirect after committing a settlement.
+// 20261215 CDX/NTR SST-980 Share the Dyrtid roster and transfer rules, refuse stale rosters and confirm rejection and transfer commits.
 
 require_once(__DIR__ . '/loenAccess.php');
 
@@ -158,13 +159,11 @@ function ret_loen() {
 			}
 			if (!$rejected) {
 				transaktion('rollback');
-				if (!headers_sent()) {
-					http_response_code(500);
-				}
-				print '<p>' . htmlspecialchars(findtekst_utf8('salary.rejection_failed|Lønsedlen kunne ikke afvises', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>';
+			}
+			if (!$rejected || !loenCommitAction()) {
+				loenSaveError('salary.rejection_failed|Lønsedlen kunne ikke afvises', $sprog_id, 500);
 				return;
 			}
-			transaktion('commit');
 			print '<meta http-equiv="refresh" content="0;URL=loen.php?funktion=loenliste">';
 			return;
 		}
@@ -437,6 +436,15 @@ function ret_loen() {
 			$afsluttet    = db_escape_string($stored ? (string)$stored['afsluttet'] : '');
 			$afsluttet_af = db_escape_string($stored ? (string)$stored['afsluttet_af'] : '');
 		}
+		$transferRoster = array();
+		if ($afslut && $loen_art === 'akk_afr' && $sag_id) {
+			$transferRoster = akkDyrtidRoster($id, $sag_id, $opg_id);
+			if (($_POST['dyrtid_roster'] ?? '') !== akkDyrtidRosterRevision($sag_id, $opg_id, $transferRoster)) {
+				transaktion('rollback');
+				loenSaveError('salary.dyrtid_roster_changed|Dyrtidssedlerne er ændret. Åbn akkordafregningen igen før overførsel.', $sprog_id, 409);
+				return;
+			}
+		}
 		if (!$oprettet) $oprettet=date('U');
 		#		$loendate=usdate($loendato);
 
@@ -508,33 +516,6 @@ function ret_loen() {
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				}
 			}
-			if ($afslut && $loen_art=='akk_afr') {
-				$qtxt="update loen set afsluttet='$afsluttet',afsluttet_af='$afsluttet_af',master_id='$id' where (master_id='$id' or (sag_id='$sag_id' and art='akktimer' and afsluttet='' and id != '$id')) "; # 20261106 SST-961
-				$qtxt.= "and coalesce(afregnet,'')='' and coalesce(godkendt,'')='' and coalesce(afvist,'')='' and (coalesce(art,'') != 'akktimer' or " . akkDyrtidMedDatoSql() . ")"; // Dyrtid slips without a date are never stamped
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				for ($i=0;$i<count($ansat_id);$i++) {
-#cho __line__." $i $loen_date[$i] ".$loen_date[$i-1]." select * from loen where loendate='".usdate($loen_date[$i])."' and art = 'akktimer' and sag_id='$sag_id' and opg_id='$opg_id' and (master_id is NULL or master_id='0')<br>";
-					if ($loen_date[$i] && $r=db_fetch_array(db_select("select * from loen where loendate='".usdate($loen_date[$i])."' and art = 'akktimer' and sag_id='$sag_id' and opg_id='$opg_id' and (master_id is NULL or master_id='0')",__FILE__ . " linje " . __LINE__))) {
-#cho __line__." $i|$r[id]<br>";
-#						if ($i<1 || $loen_date[$i]!=$loen_date[$i-1]) { 20151215
-							$t     = explode(chr(9),$timer);
-							$match = 1;
-#cho __line__." $r[id] -> $match<br>";
-							for ($n=0;$n<count($t);$n++) {
-								if ($loen_timer[$n]!=$t[$n]) $match=0;
-							}
-#cho __line__." $match<br>";
-							if ($match) {
-								$qtxt="update loen set master_id='$id' where id='$r[id]' and coalesce(afregnet,'')='' and coalesce(godkendt,'')='' and coalesce(afvist,'')=''";
-#cho __line__." $qtxt<br>"	;
-								db_modify("$qtxt",__FILE__ . " linje " . __LINE__);
-							}
-#						}
-					}
-				}
-#xit;
-				$redirectAfterTransfer = true;
-			}
 		}
 		if (!$id) {
 			$oprettet_af = $brugernavn;
@@ -545,6 +526,11 @@ function ret_loen() {
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			$r  = db_fetch_array(db_select("select max(id) as id from loen where nummer='$loen_nr'",__FILE__ . " linje " . __LINE__));
 			$id = $r['id'];
+			$transferSaved = (bool)($afslut && $id);
+		}
+		if ($transferSaved && $loen_art === 'akk_afr') {
+			akkDyrtidTransfer($id, $sag_id, $opg_id, $afsluttet, $afsluttet_af, $transferRoster);
+			$redirectAfterTransfer = true;
 		}
 #cho "loen_art $loen_art<br>";
 		if (($loen_art=='akk_afr' || $loen_art=='akkord')) {
@@ -817,60 +803,48 @@ function ret_loen() {
 		else $mentorRate = 0;
 	}
 
+	$dyrtidRosterRevision = '';
 	if ($loen_art=='akk_afr' && $sag_id && !$afsluttet) {
-	## 20130301 Finder ikke afvist selvom afvist er '' - derfor dette.
-#		if ($opg_id) $qtxt="select * from loen where sag_id = '$sag_id' and opg_id='$opg_id' and art='akktimer' and afvist='' and (master_id='$id' or master_id=0 or master_id is NULL) and id != '$id' order by loendate";
-#		else $qtxt="select * from loen where sag_id = '$sag_id' and kategori = '$listevalg' and art='akktimer' and afsluttet='' and afvist='' and  and id != '$id' order by loendate";
-		#20131003 tilføjet and opg_id='$opg_id'
-		$qtxt="select * from loen where sag_id = '$sag_id' and opg_id='$opg_id' and art='akktimer' and id != '$id' and (master_id='$id' or master_id='0' or master_id is NULL) order by loendate";
-if ($brugernavn == 'saldi') echo "$qtxt<br>";
-		$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-		$y;
-		while ($r=db_fetch_array($q)) {
-if ($brugernavn == 'saldi') echo "ID $r[id]<br>";
-		#cho "(".!trim($r['afvist'])." and (".!trim($r['afsluttet'])," || ".$r['opg_id']."==$opg_id))";
-			if (!trim($r['afvist']) and ((!trim($r['afsluttet']) and $r['kategori']==$listevalg) || $r['opg_id']==$opg_id)) {	## 20130301 Query finder ikke afvist selvom afvist er '' - derfor dette.
-# 			if (!trim($r['afvist']) and !trim($r['afsluttet']) and $r['opg_id']==$opg_id)) {	## 20130301 Query finder ikke afvist selvom afvist er '' - derfor dette.
-				if ($ansatte){ # 20141103
-					$ansatte  .= chr(9).$r['ansatte'];
-					$fordeling.= chr(9).$r['fordeling'];
-					$loen     .= chr(9).$r['loen'];
+		$dyrtidRoster = akkDyrtidRoster($id, $sag_id, $opg_id);
+		$dyrtidRosterRevision = akkDyrtidRosterRevision($sag_id, $opg_id, $dyrtidRoster);
+		foreach ($dyrtidRoster as $r) {
+			if ($ansatte){ # 20141103
+				$ansatte  .= chr(9).$r['ansatte'];
+				$fordeling.= chr(9).$r['fordeling'];
+				$loen     .= chr(9).$r['loen'];
 #cho __line__." ".$r['timer']."<br>";
-					$timer    .= chr(9).$r['timer'];
-					$t50pct   .= chr(9).$r['t50pct'];
-					$t100pct  .= chr(9).$r['t100pct'];
-					$mentor   .= chr(9).$r['mentor'];
-					list($s1,$s2) = explode("|",$r['skur']);
-					$skur1    .= chr(9).$s1;
-					$skur2    .= chr(9).$s2;
-					list($k1,$km_sats,$km_fra) = explode("|",$r['korsel']);
-					$km.= chr(9).$k1;
-				} else {
-					$ansatte   = $r['ansatte'];
-					$fordeling = $r['fordeling'];
-					$loen      = $r['loen'];
-					$timer     = $r['timer'];
-					$t50pct    = $r['t50pct'];
-					$t100pct   = $r['t100pct'];
-					$mentor    = $r['mentor'];
-					list($s1,$s2) = explode("|",$r['skur']);
-					$skur1     = $s1;
-					$skur2     = $s2;
-					list($k1,$km_sats,$km_fra) = explode("|",$r['korsel']);
-					$km        = $k1;
-				}
-				for($x=0;$x<=substr_count($r['ansatte'],chr(9));$x++) {
-if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
-					($ldate)?$ldate.=chr(9).$r['loendate']:$ldate=$r['loendate'];
-				}
-				$tmp = array(); #20131003 + næste 4 linjer
-				$tmp = explode(chr(9),$r['ansatte']);
-				for($x=0;$x<count($tmp);$x++) {
-					($akk_nr)?$akk_nr.=chr(9).$r['nummer']:$akk_nr=$r['nummer'];
-				}
-
+				$timer    .= chr(9).$r['timer'];
+				$t50pct   .= chr(9).$r['t50pct'];
+				$t100pct  .= chr(9).$r['t100pct'];
+				$mentor   .= chr(9).$r['mentor'];
+				list($s1,$s2) = explode("|",$r['skur']);
+				$skur1    .= chr(9).$s1;
+				$skur2    .= chr(9).$s2;
+				list($k1,$km_sats,$km_fra) = explode("|",$r['korsel']);
+				$km.= chr(9).$k1;
+			} else {
+				$ansatte   = $r['ansatte'];
+				$fordeling = $r['fordeling'];
+				$loen      = $r['loen'];
+				$timer     = $r['timer'];
+				$t50pct    = $r['t50pct'];
+				$t100pct   = $r['t100pct'];
+				$mentor    = $r['mentor'];
+				list($s1,$s2) = explode("|",$r['skur']);
+				$skur1     = $s1;
+				$skur2     = $s2;
+				list($k1,$km_sats,$km_fra) = explode("|",$r['korsel']);
+				$km        = $k1;
 			}
-			#			$tmp=
+			for($x=0;$x<=substr_count($r['ansatte'],chr(9));$x++) {
+if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
+				($ldate)?$ldate.=chr(9).$r['loendate']:$ldate=$r['loendate'];
+			}
+			$tmp = array(); #20131003 + næste 4 linjer
+			$tmp = explode(chr(9),$r['ansatte']);
+			for($x=0;$x<count($tmp);$x++) {
+				($akk_nr)?$akk_nr.=chr(9).$r['nummer']:$akk_nr=$r['nummer'];
+			}
 		}
 		$dyrtidUdenDato = akkDyrtidUdenDato($id, $sag_id, $opg_id); # 20261106 SST-961
 		if ($ansatte) {
@@ -1143,7 +1117,10 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 		db_modify("update loen set sum='$sum' where id='$id'", __FILE__ . " linje " . __LINE__);
 	}
 	if ($transferSaved) {
-		transaktion('commit');
+		if (!loenCommitAction()) {
+			loenSaveError('salary.transfer_failed|Lønsedlen kunne ikke overføres', $sprog_id, 500);
+			return;
+		}
 		if ($redirectAfterTransfer) {
 			print '<meta http-equiv="refresh" content="0;URL=loen.php?funktion=loenliste">';
 		}
@@ -1240,6 +1217,7 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 		<input type=\"hidden\" name=\"sag_id\" value=\"$sag_id\">
 		<input type=\"hidden\" name=\"opg_id\" value=\"$opg_id\">
 		<input type=\"hidden\" name=\"gl_opg_id\" value=\"$opg_id\">
+		<input type=\"hidden\" name=\"dyrtid_roster\" value=\"$dyrtidRosterRevision\">
 		<input type=\"hidden\" name=\"sag_nr\" value=\"$sag_nr\">
 		<input type=\"hidden\" name=\"sag_ref\" value=\"$sag_ref\">
 		<input type=\"hidden\" name=\"loen_nr\" value=\"$loen_nr\">
@@ -1918,6 +1896,66 @@ function loenGenindsaet($post) {
 	</script>\n";
 }
 
+/** Confirm that the wage-slip transaction was stored before reporting success. */
+function loenCommitAction(): bool {
+	try {
+		if (empty($GLOBALS['db_modify_fejl']) && transaktion('commit')) {
+			return true;
+		}
+	} catch (mysqli_sql_exception $error) {
+		error_log($error->getMessage());
+	}
+	if (!empty($GLOBALS['db_modify_fejl']) || db_is_mysql()) {
+		transaktion('rollback');
+	}
+	return false;
+}
+
+/** Show the failed action while the wage page still has writable response headers. */
+function loenSaveError(string $message, int $sprog_id, int $status): void {
+	if (!headers_sent()) {
+		http_response_code($status);
+	}
+	print '<p>' . htmlspecialchars(findtekst_utf8($message, $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>';
+}
+
+/** @return string SQL condition for slips that can still join a settlement. */
+function akkDyrtidOpenStatusSql(): string {
+	return "trim(coalesce(afregnet,''))='' and trim(coalesce(godkendt,''))='' and trim(coalesce(afvist,''))=''";
+}
+
+/** @return list<array<string, mixed>> The ordered Dyrtid slips displayed on this settlement. */
+function akkDyrtidRoster($id, $sag_id, $opg_id): array {
+	$result = db_select("select * from loen where " . akkDyrtidListeSql($id, $sag_id, $opg_id) . " order by loendate, id", __FILE__ . " linje " . __LINE__);
+	$rows = array();
+	while ($row = db_fetch_array($result)) {
+		$rows[] = $row;
+	}
+	return $rows;
+}
+
+/**
+ * Link the Dyrtid slips in the locked roster and finish any other slips already linked to this settlement.
+ *
+ * @param string $closedBy SQL-escaped login name.
+ * @param list<array<string, mixed>> $roster The Dyrtid slips checked before the settlement was written.
+ */
+function akkDyrtidTransfer(int $id, int $sag_id, int $opg_id, int $afsluttet, string $closedBy, array $roster): void {
+	$eligible = '1=0';
+	if ($roster) {
+		$rosterIds = implode(',', array_map('intval', array_column($roster, 'id')));
+		$eligible = "id in ($rosterIds) and " . akkDyrtidListeSql($id, $sag_id, $opg_id) . ' and ' . akkDyrtidMedDatoSql();
+	}
+	$linked = "master_id='$id' and coalesce(art,'') != 'akktimer' and " . akkDyrtidOpenStatusSql();
+	$qtxt = "update loen set afsluttet='$afsluttet',afsluttet_af='$closedBy',master_id='$id' where ($eligible) or ($linked)";
+	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+}
+
+/** Detect roster changes while the settlement form was open. */
+function akkDyrtidRosterRevision(int $sag_id, int $opg_id, array $rows): string {
+	return hash('sha256', serialize(array($sag_id, $opg_id, $rows)));
+}
+
 /**
  * The one SQL rule for "this Dyrtid slip has a date" (SST-961). A missing date is stored as 01-01-1970, so a
  * date up to 01-01-1970 (also a typo year such as 0201) or NULL counts as no date. Overfør of an akkordafregning
@@ -1931,8 +1969,8 @@ function akkDyrtidMedDatoSql() {
 
 /**
  * The SQL condition for the Dyrtid slips on an akkordafregning's list (same case and task, art 'akktimer', not
- * the slip itself, linked to this slip or to none), as the list in ret_loen() draws them. Rejected slips are
- * left out by the callers, as in the list. Used by akkDyrtidUdenDato() and akkDyrtidLaas().
+ * the slip itself, linked to this slip or to none, unpaid, unapproved and unrejected).
+ * The roster, the missing-date check, row locking and transfer use this same condition.
  *
  * @param int $id     The akkordafregning (loen.id).
  * @param int $sag_id The case (sager.id).
@@ -1943,7 +1981,7 @@ function akkDyrtidListeSql($id, $sag_id, $opg_id) {
 	$id     = (int)$id;
 	$sag_id = (int)$sag_id;
 	$opg_id = (int)$opg_id;
-	return "sag_id='$sag_id' and opg_id='$opg_id' and art='akktimer' and id != '$id' and (master_id='$id' or master_id='0' or master_id is NULL)";
+	return "sag_id='$sag_id' and opg_id='$opg_id' and art='akktimer' and id != '$id' and (master_id='$id' or master_id='0' or master_id is NULL) and " . akkDyrtidOpenStatusSql();
 }
 
 /**
@@ -1951,9 +1989,7 @@ function akkDyrtidListeSql($id, $sag_id, $opg_id) {
  * ret_loen() ends. Overfør calls it before it checks their dates, so another user cannot change a date between
  * the check and the transfer; a save of such a slip waits until the transfer is committed.
  * Lock order: the case, then the akkordafregning, then the slips in id order. Afvis and Godkend also lock the
- * akkordafregning before its slips, and the case lock makes two transfers on one case wait for each other, because
- * the transfer UPDATE also takes dated open Dyrtid slips on the case's other tasks. So no two of these paths can
- * wait for each other in a circle (deadlock).
+ * akkordafregning before its slips, and the case lock serializes transfers on the same case.
  *
  * @param int $id     The akkordafregning (loen.id).
  * @param int $sag_id The case (sager.id).
@@ -1983,12 +2019,10 @@ function akkDyrtidLaas($id, $sag_id, $opg_id) {
  */
 function akkDyrtidUdenDato($id, $sag_id, $opg_id) {
 	$slips = array();
-	$qtxt = "select id,nummer,afvist from loen where " . akkDyrtidListeSql($id, $sag_id, $opg_id) . " and not " . akkDyrtidMedDatoSql() . " order by nummer";
+	$qtxt = "select id,nummer from loen where " . akkDyrtidListeSql($id, $sag_id, $opg_id) . " and not " . akkDyrtidMedDatoSql() . " order by nummer";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		if (!trim((string)$r['afvist'])) {
-			$slips[] = array('id' => (int)$r['id'], 'nummer' => $r['nummer']);
-		}
+		$slips[] = array('id' => (int)$r['id'], 'nummer' => $r['nummer']);
 	}
 	return $slips;
 }

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-12-01--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-15--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -103,6 +103,8 @@
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
 // 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
+// 20261215 CDX/NTR SST-980 Report the result of transaction commands and recognize a PostgreSQL COMMIT that rolled back.
+
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -773,6 +775,7 @@ if (!function_exists('db_num_fields')) {
 }
 
 if (!function_exists('transaktion')) {
+	/** @return bool Whether the command succeeded, including an actual commit for PostgreSQL. */
 	function transaktion($qtext){
 		global $brugernavn;
 		global $db_type;
@@ -794,11 +797,11 @@ if (!function_exists('transaktion')) {
 			$db_transaktion_depth--;
 		}
 		if ($db_type == "mysql" || $db_type == "mysqli") {
-			$query = mysqli_query($connection, $qtext);
-		} else {
-			$query = pg_query($connection, $qtext);
+			return mysqli_query($connection, $qtext) !== false;
 		}
-
+		$hadTransaction = $qtext_trim !== 'commit' || ($connection && pg_transaction_status($connection) !== PGSQL_TRANSACTION_IDLE);
+		$query = pg_query($connection, $qtext);
+		return $query !== false && ($qtext_trim !== 'commit' || ($hadTransaction && pg_result_status($query, PGSQL_STATUS_STRING) === 'COMMIT'));
 	}
 }
 

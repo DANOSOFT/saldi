@@ -80,11 +80,11 @@
 // 20261120 CL/ASR The help's Momsrubrikker MR2 step 3 says plainly that in older journals without VAT codes a domestic purchase can count as an EU purchase with the same VAT in its voucher; the cached wording of 19 Nov is removed.
 // 20261120 CL/ASR The help's about texts for a sales and a purchase invoice that is not posted (dord and kord ikke_bogfoert) no longer say immediate posting is off, as an invoice whose journal lines were deleted after both settings were switched on waits too and the cash journal shows Hent for it; the cached old wording is removed.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
-// 20261125 CDX/NTR Complete existing tenants' piecework line schema through includes/structure/loenEnhederSchema.php.
 // 20261130 CL/MMR SST-841 (master merge): the rentalperiod payment-column block stays the last entry, after the SD-731 operator-panel block.
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261125 CDX/NTR Complete existing tenants' piecework line schema through includes/structure/loenEnhederSchema.php.
 // 20261210 CDX/NTR Merge master and run the piecework schema update after the existing updates.
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 // 20261211 CDX/NTR Run the piecework schema update after the existing administrator fallback.

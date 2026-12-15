@@ -10099,8 +10099,11 @@ roles.group.crm	CRM	CRM	CRM
 roles.people.title	Brugere & ansatte	Users & employees	Brukere og ansatte
 roles.permission.crm_access	Kunder, sager, aktiviteter og kalender	Customers, cases, activities and calendar	Kunder, saker, aktiviteter og kalender
 salary.access_denied	Du må ikke ændre denne lønseddel	You may not change this wage slip	Du kan ikke endre denne lønnsslippen
+salary.dyrtid_roster_changed	Dyrtidssedlerne er ændret. Åbn akkordafregningen igen før overførsel.	The Dyrtid slips have changed. Reopen the piecework settlement before transferring it.	Dyrtidssedlene er endret. Åpne akkordavregningen på nytt før du overfører den.
 salary.invalid_request	Ugyldig lønseddel eller handling	Invalid wage slip or action	Ugyldig lønnsslipp eller handling
 salary.rejection_failed	Lønsedlen kunne ikke afvises	The wage slip could not be rejected	Lønnsslippen kunne ikke avvises
+salary.schema_pending	Lønsedlerne er midlertidigt utilgængelige. Log ud og ind igen, og prøv igen.	Wage slips are temporarily unavailable. Sign out and back in, then try again.	Lønnsslippene er midlertidig utilgjengelige. Logg ut og inn igjen, og prøv på nytt.
+salary.transfer_failed	Lønsedlen kunne ikke overføres	The wage slip could not be transferred	Lønnsslippen kunne ikke overføres
 settings.employees_location	Ansattes rækkefølge og kontaktoplysninger ligger under Brugere & roller » Brugere & ansatte.	The employees' order and contact details are under Users & roles » Users & employees.	Ansattes rekkefølge og kontaktopplysninger ligger under Brukere & roller » Brukere og ansatte.
 settings.menu.hide	Skjul indstillingsmenu	Hide settings menu	Skjul innstillingsmeny
 settings.menu.show	Vis indstillingsmenu	Show settings menu	Vis innstillingsmeny

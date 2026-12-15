@@ -4,6 +4,7 @@
 // 20261210 CDX/NTR Model case locks and a destination that appears after the slip is locked.
 // 20261211 CDX/NTR Model a wage slip whose case was deleted.
 //                  Return the inserted slip ID and resolve a case numbered zero.
+// 20261215 CDX/NTR Model transaction outcomes so a failed commit can be exercised.
 
 final class WageSlipRenderReached extends RuntimeException {}
 
@@ -18,6 +19,7 @@ final class WageSlipHarness {
 	public static ?int $caseZero = null;
 	public static ?int $insertedSlipId = 99;
 	public static bool $stopBeforeRender = false;
+	public static bool $commitSucceeds = true;
 
 	public static function select(string $sql): ArrayIterator {
 		self::$queries[] = $sql;
@@ -78,6 +80,7 @@ function transaktion($action) {
 	if ($action === 'begin' && WageSlipHarness::$stopBeforeRender && count(array_filter(WageSlipHarness::$transactions, fn($item) => $item === 'begin')) > 1) {
 		throw new WageSlipRenderReached('The authorized action reached rendering');
 	}
+	return $action !== 'commit' || WageSlipHarness::$commitSucceeds;
 }
 
 function db_escape_string($value) {

@@ -5,6 +5,7 @@
 // 20261210 CDX/NTR Cover large case numbers and refuse destinations that resolve after locking the slip.
 // 20261211 CDX/NTR Cover read access after case deletion and blank-case saves.
 //                  Cover signed case numbers, explicit zero, full-width slip numbers and failed rejection copies.
+// 20261215 CDX/NTR Cover a failed rejection commit and refuse transfer when a Dyrtid roster changed.
 
 declare(strict_types=1);
 
@@ -27,6 +28,7 @@ final class WageSlipAccessTest extends TestCase {
 		$GLOBALS['sag_rettigheder'] = '0000000';
 		$GLOBALS['overtid_50pct'] = $GLOBALS['overtid_100pct'] = 0;
 		$GLOBALS['sprog_id'] = 1;
+		$GLOBALS['db_encode'] = 'UTF8';
 		$_GET = array('id' => '52');
 		$_POST = array();
 	}
@@ -140,6 +142,32 @@ final class WageSlipAccessTest extends TestCase {
 		self::assertCount(2, WageSlipHarness::$writes);
 		self::assertSame(array('begin', 'rollback'), WageSlipHarness::$transactions);
 		self::assertStringNotContainsString('http-equiv="refresh"', $output);
+	}
+
+	public function testRejectionWithAFailedCommitDoesNotRefreshTheList(): void {
+		$this->boot(array('afsluttet' => '123'));
+		$GLOBALS['sag_rettigheder'] = '0000001';
+		WageSlipHarness::$commitSucceeds = false;
+		$output = $this->request(array('id' => '52', 'afvis' => 'Afvis', 'afvist_pga' => 'Wrong hours'));
+		self::assertSame(500, http_response_code());
+		self::assertSame(array('begin', 'commit'), WageSlipHarness::$transactions);
+		self::assertStringContainsString('Lønsedlen kunne ikke afvises', $output);
+		self::assertStringNotContainsString('http-equiv="refresh"', $output);
+	}
+
+	public function testTransferFromAStaleDyrtidRosterStopsBeforeWriting(): void {
+		$this->boot(array('art' => 'akk_afr'));
+		WageSlipHarness::$caseZero = 7;
+		$form = $this->saveForm();
+		unset($form['gem']);
+		$output = $this->request(array_replace($form, array(
+			'afslut' => 'Overfør', 'afs' => '2', 'loen_art' => 'akk_afr',
+			'sag_nr' => '0', 'opg_id' => '8', 'opg_nr' => '8', 'dyrtid_roster' => 'stale',
+		)));
+		self::assertSame(409, http_response_code());
+		self::assertSame(array('begin', 'rollback'), WageSlipHarness::$transactions);
+		self::assertSame(array(), WageSlipHarness::$writes);
+		self::assertStringContainsString('Dyrtidssedlerne er ændret', $output);
 	}
 
 	public function testAConcurrentCaseMoveIsRefusedBeforeAnyWrite(): void {

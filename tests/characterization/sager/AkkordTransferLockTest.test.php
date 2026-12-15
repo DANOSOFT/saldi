@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 //                 so two transfers on one case and a transfer against Afvis or Godkend cannot deadlock.
 //                 The source is read with LF line endings, so the test also runs on a CRLF checkout (CodeRabbit).
 // 20261110 CDX/NTR SST-980 Assert stored transfer protection at runtime through the shared authorization policy.
+// 20261215 CDX/NTR Check the shared eligibility predicate and placement of the roster transfer.
 #[RunTestsInSeparateProcesses]
 final class AkkordTransferLockTest extends TestCase
 {
@@ -43,7 +44,7 @@ final class AkkordTransferLockTest extends TestCase
             function db_select($q, $where = "") { $GLOBALS["__queries"][] = $q; return count($GLOBALS["__queries"]); }
             function db_fetch_array($q) { return false; }
         ');
-        foreach (['akkDyrtidMedDatoSql', 'akkDyrtidListeSql', 'akkDyrtidLaas', 'akkDyrtidUdenDato'] as $name) {
+        foreach (['akkDyrtidMedDatoSql', 'akkDyrtidOpenStatusSql', 'akkDyrtidListeSql', 'akkDyrtidLaas', 'akkDyrtidUdenDato'] as $name) {
             self::lift($name);
         }
     }
@@ -53,7 +54,6 @@ final class AkkordTransferLockTest extends TestCase
         self::boot();
         akkDyrtidLaas(151071, 12708, 14897);
         self::assertCount(3, $GLOBALS['__queries']);
-        // two transfers on one case run one after the other: the transfer UPDATE also takes slips on the case's other tasks
         self::assertSame("select id from sager where id='12708' for update", $GLOBALS['__queries'][0]);
         // Afvis and Godkend lock the akkordafregning before its slips; the transfer must use the same order
         self::assertSame("select id from loen where id='151071' for update", $GLOBALS['__queries'][1]);
@@ -100,7 +100,7 @@ final class AkkordTransferLockTest extends TestCase
         $src = self::source();
         $lock = strpos($src, 'akkDyrtidLaas($id, $sag_id, $opg_id);');
         $check = strpos($src, '&& akkDyrtidUdenDato($id, $sag_id, $opg_id)) {');
-        $sweep = strpos($src, "update loen set afsluttet='\$afsluttet',afsluttet_af='\$afsluttet_af',master_id='\$id'");
+        $sweep = strpos($src, 'akkDyrtidTransfer($id, $sag_id, $opg_id, $afsluttet, $afsluttet_af, $transferRoster);');
         self::assertNotFalse($lock, 'the transfer no longer locks the listed Dyrtid slips');
         self::assertNotFalse($check, 'the transfer no longer checks the listed Dyrtid slips for a date');
         self::assertNotFalse($sweep, 'the transfer UPDATE of the Dyrtid slips is gone');

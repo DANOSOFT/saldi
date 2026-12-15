@@ -3,6 +3,7 @@
 // 20261210 CDX/NTR Cover reopening approved Dyrtid and saving a recalculated total before transfer commits.
 // 20261210 CDX/NTR Exercise the transferred piecework list with no stored items.
 // 20261211 CDX/NTR Check that a previous rejection reason is displayed separately from the fresh form.
+// 20261215 CDX/NTR Verify Dyrtid eligibility, read-only schema readiness and PostgreSQL commit outcomes.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -122,7 +123,7 @@ final class WageSlipSchemaTest extends TestCase {
 			if ($action === 'commit') {
 				$GLOBALS['wageSlipCommitRows'][] = db_fetch_array(db_select("SELECT afsluttet, sum FROM loen WHERE id=52"));
 			}
-			db_modify($action);
+			return pg_result_status(db_modify($action), PGSQL_STATUS_STRING) === strtoupper($action);
 		}
 		ob_start();
 		try {
@@ -163,13 +164,62 @@ final class WageSlipSchemaTest extends TestCase {
 		self::assertEquals(0, $total);
 	}
 
+	public function testDyrtidTransferLinksOnlyTheEligibleRosterAndCannotCountItTwice(): void {
+		require_once __DIR__ . '/../../../sager/loenIncludes/retLoen.php';
+		db_modify("INSERT INTO loen (id, nummer, art, sag_id, opg_id, master_id, loendate, afsluttet, godkendt, afregnet, afvist) VALUES
+			(10, 10, 'akktimer', 7, 8, 0, '2026-11-10', '', '', '', ''),
+			(11, 11, 'akktimer', 7, 8, NULL, '2026-11-10', '111', '', '', ''),
+			(12, 12, 'akktimer', 7, 8, 0, '1970-01-01', '', '', '', ''),
+			(13, 13, 'akktimer', 7, 8, 0, '1970-01-01', '111', '222', '', ''),
+			(14, 14, 'akktimer', 7, 8, 0, '2026-11-10', '111', '222', '333', ''),
+			(15, 15, 'akktimer', 7, 8, 0, '2026-11-10', '', '', '', '444'),
+			(16, 16, 'akktimer', 7, 9, 0, '2026-11-10', '', '', '', ''),
+			(17, 17, 'akktimer', 7, 8, 40, '2026-11-10', '', '', '', '')");
+		self::assertSame(['12'], array_map('strval', array_column(akkDyrtidUdenDato(50, 7, 8), 'id')));
+		db_modify("UPDATE loen SET loendate='2026-11-11' WHERE id=12");
+		$eligible = akkDyrtidRoster(50, 7, 8);
+		self::assertSame(['10', '11', '12'], array_column($eligible, 'id'));
+		akkDyrtidTransfer(50, 7, 8, 555, 'installer', $eligible);
+		self::assertSame([], akkDyrtidRoster(51, 7, 8));
+		self::assertSame(['10', '11', '12'], pg_fetch_all_columns(db_select('SELECT id FROM loen WHERE master_id=50 ORDER BY id')));
+		self::assertSame(['16'], array_column(akkDyrtidRoster(51, 7, 9), 'id'));
+	}
+
+	public function testPostgresCommitReportsAnImplicitRollbackAsFailure(): void {
+		$_SERVER['REQUEST_URI'] = '/tests';
+		$GLOBALS['connection'] = $this->connection;
+		$GLOBALS['db'] = $this->database->name();
+		$GLOBALS['brugernavn'] = 'installer';
+		$GLOBALS['db_transaktion_depth'] = 0;
+		function db_log_append($path, $lines) {
+			return true;
+		}
+		require_once __DIR__ . '/../../../includes/db_query.php';
+
+		self::assertTrue(transaktion('begin'));
+		db_modify("INSERT INTO loen (id, nummer, art) VALUES (10, 10, 'timer')");
+		self::assertTrue(pg_send_query($this->connection, 'SELECT 1/0'));
+		$result = pg_get_result($this->connection);
+		self::assertSame(PGSQL_FATAL_ERROR, pg_result_status($result));
+		self::assertFalse(pg_get_result($this->connection));
+		self::assertFalse(transaktion('commit'));
+		self::assertFalse(db_fetch_array(db_select('SELECT id FROM loen WHERE id=10')));
+		self::assertTrue(transaktion('begin'));
+		db_modify("INSERT INTO loen (id, nummer, art) VALUES (10, 10, 'timer')");
+		self::assertTrue(transaktion('commit'));
+		self::assertSame('10', db_fetch_array(db_select('SELECT id FROM loen WHERE id=10'))['id']);
+	}
+
 	public function testRepairOfAnOldTenantCanRunTwiceWithoutChangingStoredValues(): void {
 		foreach (self::MISSING_COLUMNS as $column) {
 			db_modify("ALTER TABLE loen_enheder DROP COLUMN $column");
 		}
 		db_modify("INSERT INTO loen_enheder (loen_id, op, pris_op, tekst) VALUES (52, 1.250, 1250.500, 'Keep this line')");
 		require_once __DIR__ . '/../../../includes/structure/loenEnhederSchema.php';
+		self::assertSame(self::MISSING_COLUMNS, loen_enheder_schema_state()['missing']);
+		self::assertSame(self::MISSING_COLUMNS, loen_enheder_schema_state()['missing']);
 		loen_enheder_schema();
+		self::assertSame([], loen_enheder_schema_state()['missing']);
 		db_modify('UPDATE loen_enheder SET procent=87.500, op_70=0.005');
 		$original = db_fetch_array(db_select('SELECT * FROM loen_enheder'));
 		loen_enheder_schema();
