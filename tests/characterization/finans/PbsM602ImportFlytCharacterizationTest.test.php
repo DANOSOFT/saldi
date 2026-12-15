@@ -16,6 +16,7 @@
 // History:
 // 20261215 CL/MMR SST-1147: created.
 //                 Codex round 1: only folders the fixture created are removed, failures are reported, the return link and no redirect are asserted.
+//                 Codex round 2: the fixture also runs first in a fresh checkout without temp/ and never removes temp/ itself.
 
 use PHPUnit\Framework\TestCase;
 
@@ -51,11 +52,12 @@ final class PbsM602ImportFlytCharacterizationTest extends TestCase
             );
         }
 
-        // The page reads ../temp/<db>/m602/ (finans/pbsm602import.php); the test database is new, so both folders are ours.
+        // The page reads ../temp/<db>/m602/ (finans/pbsm602import.php). The shared temp/ root may be missing in a fresh
+        // checkout: it is created when needed but never recorded, so only the test database's folders are removed again.
         $tenantTempDir = CharacterizationEnv::repoRoot() . '/temp/' . CharacterizationEnv::testDb();
         foreach ([$tenantTempDir, $tenantTempDir . '/m602'] as $dir) {
             if (!is_dir($dir)) {
-                if (!mkdir($dir, 0777)) {
+                if (!mkdir($dir, 0777, true)) {
                     throw new RuntimeException('could not create ' . $dir);
                 }
                 self::$createdDirs[] = $dir;
