@@ -32,6 +32,12 @@ function logon($string) {
 	$password=md5($password);
 	$unixtime=date("U");
 	include(__DIR__ . '/../includes/db_query.php');
+	/**
+	 * Set by includes/connect.php, included here inside the function, so they are local to logon():
+	 * @var string $sqhost
+	 * @var string $squser
+	 * @var string $sqpass
+	 */
 	include(__DIR__ . '/../includes/connect.php');
 	$sIdSql = db_escape_string($s_id);
 	db_modify("delete from online where session_id = '$sIdSql'",__FILE__ . " linje " . __LINE__);
