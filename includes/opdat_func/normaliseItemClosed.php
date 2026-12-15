@@ -5,6 +5,7 @@
 // 20261214 CL/SS MB-222 Created: varer.lukket holds '0' or '1', and defaults to '0'.
 // 20261215 CL/SS MB-222 'on' is left as it is: about a dozen readers still treat only lukket = 'on' as closed.
 //                The default is set first, so an item inserted during the step gets '0'; a failed update drops it again, so the next login runs the step.
+//                The updates skip only a value that is exactly '0' or '1', length included: with a PAD SPACE collation (MySQL/MariaDB) '0 ' equals '0' and was left as it was.
 
 require_once __DIR__ . '/../database/compatibility.php';
 
@@ -20,6 +21,8 @@ require_once __DIR__ . '/../database/compatibility.php';
  * second time, so two logins at once do no harm. When an update fails, the default is dropped again and the next login
  * runs the step; in the update chain db_modify() would otherwise report the failure as accepted. MariaDB reports a
  * missing default as the text 'NULL', as for ordrelinjer.leveret (MB-73).
+ * The updates skip only a value that is exactly '0' or '1', length included: with a PAD SPACE collation '0 ' compares
+ * equal to '0'.
  *
  * @param string $dbType $db_type from connect.php
  * @return bool true when this call ran the step
@@ -34,8 +37,8 @@ function normaliseItemClosed(string $dbType): bool
 	try {
 		db_with_exceptions(function () {
 			db_modify("ALTER TABLE varer ALTER COLUMN lukket SET DEFAULT '0'", __FILE__ . " linje " . __LINE__);
-			db_modify("UPDATE varer SET lukket = '0' WHERE lukket IS NULL OR (lukket <> '0' AND trim(lukket) IN ('', '0', '00'))", __FILE__ . " linje " . __LINE__);
-			db_modify("UPDATE varer SET lukket = '1' WHERE lukket <> '1' AND trim(lukket) = '1'", __FILE__ . " linje " . __LINE__);
+			db_modify("UPDATE varer SET lukket = '0' WHERE lukket IS NULL OR ((LENGTH(lukket) <> 1 OR lukket <> '0') AND trim(lukket) IN ('', '0', '00'))", __FILE__ . " linje " . __LINE__);
+			db_modify("UPDATE varer SET lukket = '1' WHERE (LENGTH(lukket) <> 1 OR lukket <> '1') AND trim(lukket) = '1'", __FILE__ . " linje " . __LINE__);
 		});
 	} catch (RuntimeException $e) {
 		db_modify("ALTER TABLE varer ALTER COLUMN lukket DROP DEFAULT", __FILE__ . " linje " . __LINE__);

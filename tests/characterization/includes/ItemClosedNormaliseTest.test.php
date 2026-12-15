@@ -13,6 +13,7 @@
 // 20261214 CL/SS MB-222 Created.
 // 20261215 CL/SS MB-222 'on' stays 'on': readers that check only lukket != 'on' would show those items again.
 //                A failed update leaves the step to the next login; an item inserted during the step gets '0'.
+//                '0 ' and '1 ' (trailing space) are normalised too.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -20,8 +21,8 @@ final class ItemClosedNormaliseTest extends CharacterizationTestCase
 {
     /** stored value => value after the step */
     private const CASES = [
-        'NULL' => '0', '' => '0', ' ' => '0', '0' => '0', '00' => '0', ' 0' => '0',
-        '1' => '1', ' 1' => '1', 'on' => 'on', 'ON' => 'ON',
+        'NULL' => '0', '' => '0', ' ' => '0', '0' => '0', '00' => '0', ' 0' => '0', '0 ' => '0',
+        '1' => '1', ' 1' => '1', '1 ' => '1', 'on' => 'on', 'ON' => 'ON',
         'ja' => 'ja', 'x' => 'x',
     ];
 
