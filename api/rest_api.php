@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -122,6 +122,7 @@
 //                The copied values are cast, and a line that cannot be copied removes the credit note again before anything is invoiced.
 //                The lines also take variant_id (levering() stops on a variant item without it) and rabatart along.
 //                The new credit note is looked up as the DK of this order, not by order number alone, which a purchase or POS order can share.
+// 20261215 CL/MJ SST-1145 create_credit_note(): when the cleanup after a failed line copy fails, the answer says so and names the credit note (CodeRabbit).
 
 
 date_default_timezone_set('Europe/Copenhagen');
@@ -1214,6 +1215,12 @@ function create_credit_note($shop_ordre_id) {
 		$db_modify_fejl = false;
 		db_modify("DELETE FROM ordrelinjer WHERE ordre_id='$credit_saldi_id'", __FILE__ . " linje " . __LINE__);
 		db_modify("DELETE FROM ordrer WHERE id='$credit_saldi_id' AND art='DK'", __FILE__ . " linje " . __LINE__);
+		if ($db_modify_fejl) {
+			$db_modify_fejl = false;
+			fwrite($log, __line__ . " Lines not copied; cleanup of credit note $credit_saldi_id failed\n");
+			fclose($log);
+			return "Order lines of order $original_saldi_id could not be copied, and the cleanup of credit note $credit_saldi_id failed; check it in Saldi before trying again";
+		}
 		fwrite($log, __line__ . " Lines not copied; credit note $credit_saldi_id removed\n");
 		fclose($log);
 		return "Order lines of order $original_saldi_id could not be copied; no credit note created";
