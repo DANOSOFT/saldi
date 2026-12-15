@@ -349,50 +349,6 @@ function vis_aabne_poster($dato_fra,$dato_til,$konto_fra,$konto_til,$art) {
 
 	# echo "SS $fromdate $todate KF $konto_fra<br>";
 
-	/*
-		# Finder start og slut paa regnskabsaar
-		for ($x=1; $x<=12; $x++) {
-			if ($maaned_fra==$md[$x]){$maaned_fra=$x;}
-			if ($maaned_til==$md[$x]){$maaned_til=$x;}
-		}
-
-		$query = db_select("select * from grupper where kodenr='$regnaar' and art='RA'",__FILE__ . " linje " . __LINE__);
-		$row = db_fetch_array($query);
-	#	$regnaar=$row[kodenr];
-		$startmaaned=$row['box1']*1;
-		$startaar=$row['box2']*1;
-		$slutmaaned=$row['box3']*1;
-		$slutaar=$row['box4']*1;
-		$slutdato=31;
-
-		##
-
-		if ($maaned_fra) $startmaaned=$maaned_fra;
-		if ($maaned_til) $slutmaaned=$maaned_til;
-
-	if (!is_numeric($startmaaned)) {
-		if (strstr($startmaaned," ")) list($tmp,$startmaaned)=explode(" ",$startmaaned);
-		if (!is_numeric($startmaaned)) list ($tmp,$startmaaned)=explode(" ",find_maaned_nr($startmaaned));
-	}
-	if (!is_numeric($slutmaaned)) {
-		if (strstr($slutmaaned," ")) list($tmp,$slutmaaned)=explode(" ",$slutmaaned);
-		if (!is_numeric($slutmaaned)) list ($tmp,$slutmaaned)=explode(" ",find_maaned_nr($slutmaaned));
-	}
-
-
-		while (!checkdate($slutmaaned,$slutdato,$slutaar))	{
-			$slutdato=$slutdato-1;
-			if ($slutdato<28) break;
-		}
-
-	#	if ($slutmaaned<10){$slutmaaned="0".$slutmaaned;}
-
-
-	$regnstart = $startaar. "-" . $startmaaned . "-" . '01';
-		$regnslut = $slutaar . "-" . $slutmaaned . "-" . $slutdato;
-	*/
-
-
 	#$regnslut = "2005-05-04";
 	print "<form name=aabenpost action=rapport.php method=post>";
 	print "<tr><td colspan=10><hr></td></tr>\n";
@@ -644,27 +600,6 @@ function vis_aabne_poster($dato_fra,$dato_til,$konto_fra,$konto_til,$art) {
 			else print "<td><a href=rapport.php?rapportart=kontokort&kilde=openpost&kto_fra=$konto_fra&kilde_kto_til=$konto_til&dato_fra=$dato_fra&dato_til=$dato_til&konto_fra=$kontonr[$x]&konto_til=$kontonr[$x]&submit=ok>";
 			print "<span title='Klik for detaljer' style=\"text-decoration: underline;\">$kontonr[$x]</span></a></td>";
 			print "<td>$firmanavn[$x]</td>";
-			/*
-				if ($forfalden_plus90 != 0) $color="rgb(255, 0, 0)";
-				else $color="rgb(0, 0, 0)";
-				$tmp=dkdecimal($forfalden_plus90);
-				print "<td align=right><span style='color: $color;'>$tmp</span></td>";
-				if ($forfalden_plus60 != 0) $color="rgb(255, 0, 0)";
-				else $color="rgb(0, 0, 0)";
-				$tmp=dkdecimal($forfalden_plus60);
-				print "<td align=right><span style='color: $color;'>$tmp</span></td>";
-				if ($forfalden_plus60 != 0) $color="rgb(255, 0, 0)";
-				else $color="rgb(0, 0, 0)";
-				$tmp=dkdecimal($forfalden_plus30);
-				print "<td align=right><span style='color: $color;'>$tmp</span></td>";
-				if ($forfalden_plus30 != 0) $color="rgb(255, 0, 0)";
-				else $color="rgb(0, 0, 0)";
-				$tmp=dkdecimal($forfalden_plus8);
-				print "<td align=right><span style='color: $color;'>$tmp</span></td>";
-				if ($forfalden != 0) $color="rgb(255, 0, 0)";
-				else $color="rgb(0, 0, 0)";
-				$tmp=dkdecimal($forfalden);
-			*/
 			if (($art=='D' && $forfalden_plus90 > 0) || ($art=='K' && $forfalden_plus90 < 0)) $color="rgb(255, 0, 0)";
 			else $color="rgb(0, 0, 0)";
 			$tmp=dkdecimal($forfalden_plus90);

@@ -1,9 +1,10 @@
 <?php
-// --- tests/test_pos_menu_timeout.php --- 2026-10-20 ---
+// --- tests/test_pos_menu_timeout.php --- 2026-12-06 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261020 LOE Cover SST-878: the finished-sale menu must draw every button when the POS setting
 //                 "Tidsfrist for udskrift" holds an empty value.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 //
 //   php tests/test_pos_menu_timeout.php
 //
@@ -11,6 +12,7 @@
 // from a test. The rule is read out of the page and evaluated here, and no warning may be raised while
 // it is evaluated - on PHP 8 the uncast form is a fatal TypeError, not a warning.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../includes/std_func.php';
 
 $source = file_get_contents(__DIR__ . '/../includes/posmenufunc.php');

@@ -1,5 +1,5 @@
 <?php
-// ---------includes/top_header_sager.phpi------lap 3.4.4---2014-10-30----
+// ---------includes/top_header_sager.php------ver 5.1.1---2026-12-06----
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -18,9 +18,10 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.fundanemt.com/gpl_da.html
 //
-// // Copyright (c) 2004-2014 DANOSOFT ApS
+// Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20141030 CA  Understøttelse for andre vinduesstørrelser. Søg 20141030
+// 20261206 GEM/LH Removed unused DropDownTextToBox() JavaScript function.
 
 if ( ! $viewport_width ) $viewport_width=1024;
 ?>
@@ -82,11 +83,6 @@ if($meta_returside) print "$meta_returside";
 		</script>
 		
 		<script language="javascript" type="text/javascript">
-			function DropDownTextToBox(objDropdown, strTextboxId) {
-					document.getElementById(strTextboxId).value = objDropdown.options[objDropdown.selectedIndex].value;
-					DropDownIndexClear(objDropdown.id);
-					document.getElementById(strTextboxId).focus();
-			}
 			function DropDownIndexClear(strDropdownId) {
 					if (document.getElementById(strDropdownId) != null) {
 							document.getElementById(strDropdownId).selectedIndex = -1;
