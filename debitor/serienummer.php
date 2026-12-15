@@ -103,28 +103,37 @@ if ($_POST['submit']) {
 #				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			}
 		} elseif ($art=='DK') {
+			$creditLineId = (int)$kred_linje_id;
 			for ($x=1; $x<=$sn_antal; $x++) {
+				$serialId = (int)ifset($sn_id, $x, 0);
+				if (!$serialId) {
+					continue;
+				}
 				if (trim(ifset($valg, $x, ''))=="on") {
 					$y++;
-					$qtxt = "update serienr set salgslinje_id=$kred_linje_id*-1 where id=$sn_id[$x]";
+					$qtxt = "update serienr set salgslinje_id=$creditLineId*-1 where id=$serialId";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				} elseif ($sn_id[$x]) {
-					$qtxt =	"update serienr set salgslinje_id=$kred_linje_id where id=$sn_id[$x]";
+				} else {
+					$qtxt =	"update serienr set salgslinje_id=$creditLineId where id=$serialId";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				}
 			}
 		} else {
 			for ($x=1; $x<=$sn_antal; $x++) {
 				$returnLineId = (int)ifset($retur_linje_id, $x, 0);
+				$serialId = (int)ifset($sn_id, $x, 0);
+				if (!$serialId) {
+					continue;
+				}
 				if (trim(ifset($valg, $x, ''))=="on") {
 					$y++;
 					if ($returnLineId > 0) {
-						$qtxt = "update serienr set salgslinje_id=$returnLineId*-1 where id='$sn_id[$x]'";
+						$qtxt = "update serienr set salgslinje_id=$returnLineId*-1 where id='$serialId'";
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 #						db_modify("insert into serienr (vare_id,kobslinje_id,salgslinje_id,batch_kob_id,batch_salg_id,serienr) values ('$vare_id','$linje_id','0','0','0','$serienr')",__FILE__ . " linje " . __LINE__);
 					}
-				} elseif ($sn_id[$x]) {
-					$qtxt = "update serienr set salgslinje_id=".abs($returnLineId)." where id='$sn_id[$x]'";
+				} else {
+					$qtxt = "update serienr set salgslinje_id=".abs($returnLineId)." where id='$serialId'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 #					db_modify("delete from serienr where linje_id='$linje_id' and serienr='$serienr'",__FILE__ . " linje " . __LINE__);
 				}
