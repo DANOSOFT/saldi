@@ -5,6 +5,7 @@
 //                 An unknown kassekladde value with «sort» stops the page before the staged line is touched (Codex round 3).
 // 20261125 CL/MMR MB-158 Every allowed view must be a function the page really declares; «kontrolskema» is only in a comment (Codex round 15).
 //                 The history now sits in the file header directly below the opening tag (CodeRabbit).
+// 20261215 CL/SZ SST-1044 funktion=openpost opens Åbne poster for its own five column names (konto_nr, firmanavn, faktnr, transdate, amount); any other sort still reopens the journal.
 
 declare(strict_types=1);
 
@@ -212,8 +213,6 @@ final class FunctionParameterWhitelistTest extends TestCase
         yield 'lookup file name' => ['debitorLookup.php'];
         yield 'wrong case' => ['DEBITORLOOKUP'];
         yield 'include file of a direct lookup' => ['openpost_inc'];
-        // The Åbne poster sort links send funktion=openpost; that handler is not opened from this route (it was a fatal error before).
-        yield 'open-item lookup' => ['openpost'];
     }
 
     #[DataProvider('invalidKassekladdeValues')]
@@ -274,7 +273,7 @@ final class FunctionParameterWhitelistTest extends TestCase
         if (!$sortGiven || !$functionGiven) {
             // Not a lookup request: the page carries on as a normal journal or lookup return, untouched by this check.
             self::assertSame([[], [], false], [$includes, $calls, $stopped]);
-        } elseif ($funktion === 'debitorLookup' && $sort === 'firmanavn') {
+        } elseif (in_array($funktion, ['debitorLookup', 'openpost'], true) && $sort === 'firmanavn') {
             self::assertFalse($stopped);
             self::assertCount(1, $calls);
             self::assertSame([$funktion, $sort], [$calls[0][0], $calls[0][1][1]]);
@@ -315,6 +314,30 @@ final class FunctionParameterWhitelistTest extends TestCase
     public function testALookupWithAnUnknownSortReopensTheJournal(string $funktion, mixed $sort): void
     {
         self::assertSame([[], [], true], self::dispatchKassekladde($funktion, $sort));
+    }
+
+    /** @return iterable<string, array{string}> The Åbne poster column headings (SST-1044). */
+    public static function openPostSorts(): iterable
+    {
+        foreach (['konto_nr', 'firmanavn', 'faktnr', 'transdate', 'amount'] as $sort) {
+            yield $sort => [$sort];
+        }
+    }
+
+    #[DataProvider('openPostSorts')]
+    public function testEveryOpenPostColumnHeaderOpensAbnePoster(string $sort): void
+    {
+        [$includes, $calls, $stopped] = self::dispatchKassekladde('openpost', $sort);
+        self::assertFalse($stopped);
+        self::assertCount(1, $includes);
+        self::assertStringEndsWith('/kassekladde_includes/openpost_inc.php', $includes[0]);
+        self::assertSame(['openpost', $sort], [$calls[0][0], $calls[0][1][1]]);
+    }
+
+    public function testAbnePosterWithAnotherListsSortReopensTheJournal(): void
+    {
+        // kontonr is a debitor/kreditor heading; Åbne poster sorts by konto_nr
+        self::assertSame([[], [], true], self::dispatchKassekladde('openpost', 'kontonr'));
     }
 
     public function testKassekladdeDoesNothingWithoutSort(): void
