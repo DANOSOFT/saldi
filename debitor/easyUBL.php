@@ -16,6 +16,7 @@
 // 20261209 CL/SZ SST-987 A call refused for its webhook key (403) removes the copy of its body saved at the start.
 //                The copy is still made first, so a call the locator can't place keeps its body for diagnosis.
 //                Each copy gets a random suffix, so two calls in the same second no longer share a file and a refused call can't remove another call's copy.
+// 20261210 CDX/NTR Use the database-scoped logger when the e-invoice counter throws.
 //
     // This file is used to receive webhooks from EasyUBL
 
@@ -66,13 +67,15 @@
         } catch (Throwable $error) {
             $errtxt = get_class($error) . ': ' . $error->getMessage();
             error_log("E-invoice counter update failed for $db: $errtxt");
-            $temp = get_relative() . 'temp/' . $db;
-            db_log_append("$temp/.ht_modify.log", [
+            $temp = applicationLogDirectory((string)$db);
+            applicationLogAppend("$temp/.ht_modify.log", [
                 "-- webhook " . date("Y-m-d H:i:s") . ": " . $spor . "\n",
                 "-- Fejl!! " . $qtxt . " | $errtxt;\n",
             ]);
             $message = $db . " | " . $qtxt . " | " . $spor . " | webhook " . date("Y-m-d H:i:s") . " | $errtxt";
-            $lastmail = file_exists("$temp/modifyfejl.txt") ? trim((string)file_get_contents("$temp/modifyfejl.txt")) : 0;
+            $lastmail = applicationLogPathAllowed("$temp/modifyfejl.txt") && file_exists("$temp/modifyfejl.txt")
+                ? trim((string)file_get_contents("$temp/modifyfejl.txt"))
+                : 0;
             if ($lastmail != date("U")) {
                 if ($sqdb == 'develop') {
                     echo $message . "\n";
@@ -80,7 +83,7 @@
                     $headers = 'From: fejl@saldi.dk' . "\r\n" . 'Reply-To: fejl@saldi.dk' . "\r\n" . 'X-Mailer: PHP/' . phpversion();
                     mail('fejl@saldi.dk', 'SALDI Fejl - modify', $message, $headers);
                 }
-                db_log_append("$temp/modifyfejl.txt", date("U") . "\n", 'w');
+                applicationLogAppend("$temp/modifyfejl.txt", date("U") . "\n", 'w');
             }
         }
     }

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.10 ---
+// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -63,6 +63,7 @@
 //                A rejected account number is printed through jsString() and htmlspecialchars() and escaped in the saved import settings.
 // 20261210 CL/LH A refused «Importér» shows the preview again, so vis_data() keeps only known column names (bank_import_column_names()) for the form and the saved import settings (Codex round 3 on PR #1246).
 //                vis_data() prints every bank text, the posted splitter, «Vend», file name and voucher number as text.
+// 20261215 CDX/NTR Show the Enable Banking coverage notice on the CSV import preview.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -79,6 +80,7 @@ include("../includes/std_func.php");
 include_once(__DIR__ . '/../includes/stdFunc/bankImportEncoding.php');
 include_once(__DIR__ . '/../includes/stdFunc/bankImportColumns.php');
 include_once(__DIR__ . '/../includes/stdFunc/bankImportFiscalYear.php');
+require_once __DIR__ . '/../bank_integration/includes/ebCoverage.php';
 
 global $menu;
 
@@ -421,6 +423,7 @@ print "<tr><td colspan=$cols><hr></td></tr>\n";
 #elseif ($splitter=='Komma') {$splitter=',';}
 #elseif ($splitter=='Tabulator') {$splitter=chr(9);}
 $splitter=chr(9);
+if ($kontonr && ($coverageNotice = ebFeedCoverageNotice((int)$kontonr))) print "<tr><td colspan=$cols>$coverageNotice</td></tr>\n";
 print "<tr><td><span title='".findtekst(1404, $sprog_id)."'><input type=text size=4 name=bilag value=\"".htmlspecialchars((string)$bilag, ENT_QUOTES, $charset)."\"></span></td>";
 $belob = $beskr = $dato = $kundenr = 0;
 for ($y=0; $y<=$feltantal; $y++) {

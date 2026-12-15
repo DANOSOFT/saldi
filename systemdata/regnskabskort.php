@@ -64,6 +64,9 @@
 // 20261120 CL/MMR SST-1005 A COMMIT the database refuses also leaves that message, and the card commits through followingOpeningBalanceCommit() (Codex round 23).
 // 20261125 CL/MMR SST-1005 The settings rows the carry-forward writes are created before the card's transaction begins, so MySQL never waits for their creation lock inside it (Codex round 31).
 // 20261126 CL/MMR SST-1005 The failure guard is armed before those rows are prepared, and a missing year before this one is a boundary like a deleted one: the card shows and keeps this year's own opening balances (CodeRabbit on PR #1109).
+// 20261130 CL/LH Live backport of master's #1033 fix (audit F4/F9): the year-1 primo transfer is built with .= (it ran the invalid SQL "kontonr=... and regnskabsaar=N", so the whole save was rolled back), with the posted values cast/escaped.
+//                A previous year deleted by deleteFiscalYear() (box10 holds a timestamp) counts as deleted, so its successor's primo is no longer reset to 0.
+//                Live only: after a deleted year the save leaves primo as it is and adds no posted transfer (master adds it): there is nothing to transfer from, and a card opened before the deletion would add a stale one.
 // 20261204 CL/LH Merge of master into #1199: Gem keeps master's carry-forward (SST-1005), which puts back the year's opening and alerts when the transfer into it is blocked.
 //                Without a Sideskift account last year, Gem saves the Overfør til and skips the rows (20261119), and that carry-forward writes the opening, by the change only.
 //                The warning of 20261119 about an opening written from the rows is gone, since that opening is now put back.
@@ -261,10 +264,11 @@ if ($_POST) {
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			if ($kodenr==1 || $preDeleted){
 				// SST-1005: only a form with «Overfør til» posts saldo; fiscalYearInc/yearX1.php posts none.
-				for ($x=1; is_array($saldo) && is_array($overfor_til) && $x<=$kontoantal; $x++) {
+				// After a deleted year there is nothing to transfer from; a transfer posted from a card opened before the deletion is stale (#1245).
+				for ($x=1; $kodenr==1 && is_array($saldo) && is_array($overfor_til) && $x<=$kontoantal; $x++) {
 					if (!empty($saldo[$x]) && !empty($overfor_til[$x])) {
 						$qtxt = "update kontoplan set primo=primo+" . (float) $saldo[$x] . ",overfor_til=" . (int) $overfor_til[$x] . " where ";
-						$qtxt.= "kontonr='" . db_escape_string((string) $kontonr[$x]) . "' and regnskabsaar=$kodenr";
+						$qtxt.= "kontonr='" . db_escape_string((string) $kontonr[$x]) . "' and regnskabsaar=" . (int) $kodenr;
 						db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					}
 				}

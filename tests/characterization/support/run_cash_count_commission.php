@@ -10,6 +10,7 @@
 // 20261120 CL/ASR The two journal-period checks settle a fixed day, 15-12-2026, instead of today: on 20-11-2026 today was the day of order 10, which this runner leaves unsettled on purpose, so the checks failed on that date.
 // 20261120 CL/SZ MB-175 The last two checks settle a fixed day instead of today.
 //                On 2026-11-20 today matched the unsettled order 10, so the settlement stopped and the test failed.
+// 20261120 CDX/NTR Isolate today's date-parsing cases from earlier dated sales and journal settlements.
 
 error_reporting(E_ALL);
 set_error_handler(function($severity, $message, $file, $line) {

@@ -72,6 +72,8 @@
 // 20261114 CL/ASR Varegrupper's EU and non-EU purchase accounts (6494-6497) no longer say "(lagerværdi)": they are ordinary purchase accounts.
 //                 Lagerstatus Q1 step 2 no longer tells about calculated stock lines in the account specification, which shows only what is posted now. The cached old wording is removed.
 // 20261117 CL/ASR kassekladde gets ompost_id (addJournalReversalColumn()), the posted line a line written by Tilbagefør reverses, so posting can convert the reversal at the rate that line was posted at.
+// 20261118 CL/LH Install the tenant Enable Banking schema (includes/opdat_func/ebSchemaInstall.php) idempotently.
+// 20261118 CL/LH Delete the removed Aiia integration's OAuth Client ID and Client Secret rows from the master database's settings table (from #877).
 // 20261119 CL/ASR The help's Rapporter Q5 explains how Resultat and Balance are split instead of the removed Sideskift alert; the cached old wording is removed.
 // 20261119 CL/ASR The settings help's steps for Omgående bogføring (sales and purchase orders) no longer say it can be changed back, as it cannot be switched off once on; the cached old wording is removed.
 // 20261119 CL/ASR The help's Momsrubrikker texts (about, RP15 step 2, MR2 steps 3 and 4) say that postings without an order on the accounts the report lists at Konti uden ordre are counted, what box A counts, and what is still added by hand (trade posted without an order on other accounts, other box C sales such as an order with domestic reverse charge), and SAF-T step 2 that the balances include the primo; the cached old wording is removed.
@@ -83,6 +85,8 @@
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261130 CL/LH The automatic AI scan's columns on pool_files (includes/structure/poolScanSchema.php), last in the file.
+// 20261201 CDX/NTR Load the pool scan schema helper from includes/structure.
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 
 /**
@@ -1075,5 +1079,31 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
 	}
 }
+
+// 20261118 CL/LH Enable Banking bank feed tables (bank_connections, bank_accounts, bank_transactions, ...).
+require_once __DIR__ . '/opdat_func/ebSchemaInstall.php';
+if (!ebSchemaReady()) {
+	ebEnsureSchema();
+}
+
+// 20261118 CL/LH The Aiia bank integration is removed (Enable Banking replaces it, #877), so nothing reads its OAuth client
+// credentials any more. They are the 'Client ID' and 'Client Secret' rows with var_grp 'OAuth' in the master database's
+// settings table (the Aiia code read them with db_select(..., true)), so they are deleted there. Only those two rows: the
+// per-user 'oauth_data' rows and the 'bank_integration' preference rows are left alone. The column check keeps a master
+// database whose settings table has no var_grp from failing the login, and looking for the rows first means later logins only read.
+$aiiaCredentialsMysql = in_array($db_type, ['mysql', 'mysqli'], true);
+$qtxt = "SELECT 1 FROM information_schema.columns WHERE table_name = 'settings' AND column_name = 'var_grp'";
+$qtxt.= $aiiaCredentialsMysql ? " AND table_schema = DATABASE()" : " AND table_schema = current_schema()";
+if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__, true))) {
+	$aiiaCredentialsWhere = "var_grp = 'OAuth' AND var_name IN ('Client ID', 'Client Secret')";
+	if (db_fetch_array(db_select("SELECT id FROM settings WHERE $aiiaCredentialsWhere", __FILE__ . " linje " . __LINE__, true))) {
+		db_modify("DELETE FROM settings WHERE $aiiaCredentialsWhere", __FILE__ . " linje " . __LINE__, true);
+	}
+}
+
+// 20261130 CL/LH A document that lands in the pool is read by AI scan on the server (includes/docsIncludes/poolAutoScan.php).
+// The columns that queue it and count its tries are added once; the documents already in the pool are not queued.
+include_once(__DIR__ . '/structure/poolScanSchema.php');
+pool_scan_schema();
 
 ?>

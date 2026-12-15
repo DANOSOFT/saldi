@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- payments/print_receipt.php --- lap 4.1.1 --- 2025.10.07 ---
+// ---- payments/print_receipt.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,11 +20,13 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2024-2025 saldi.dk aps
+// Copyright (c) 2024-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20251005 PHR some cleanup.
 // 20260720 NTR Guard against direct access; relies on scope from save_receipt.php
-
+// 20261214 CL/MMR SST-1142 When the till's print file cannot be written, save_receipt.php answers HTTP 500 instead of 200.
+//                 Characters outside the printer code page are transliterated, so the print file is never written empty.
+//
 // This file is only ever include()d from save_receipt.php and relies on its
 // scope ($type, $filename, $directory, $db, ...). Refuse direct HTTP access.
 if (realpath(__FILE__) == realpath($_SERVER['SCRIPT_FILENAME'])) {
@@ -210,9 +212,17 @@ file_put_contents("$directory/check.txt","$contents[$i]\n",FILE_APPEND);
   while (strlen($txt) < 40) $txt.= '_';
  	$bon.= "$txt\n";
 }
-$bon=iconv('UTF-8', 'cp865',$bon);
+// A character the printer's code page lacks (an emoji or a euro sign in the company name) becomes the nearest one or ?,
+// instead of iconv() failing and the print file being written empty
+$bon = iconv('UTF-8', 'CP865//TRANSLIT', $bon);
+if ($bon === false || $bon === '') {
+	save_receipt_failed('could not convert the receipt to the printer code page (CP865)');
+}
 #file_put_contents($filename,$bon);
-file_put_contents("$directory/receipt_$kasse.txt",$bon);
+// The till prints this file, so a receipt without all of it is not saved (save_receipt.php answers HTTP 500)
+if (file_put_contents("$directory/receipt_$kasse.txt",$bon) !== strlen($bon)) {
+	save_receipt_failed("could not write $directory/receipt_$kasse.txt");
+}
 /*
 $printfile = 'https://'.$_SERVER['SERVER_NAME'];
 $printfile.= str_replace('debitor/payments/save_receipt.php','',$_SERVER['PHP_SELF']);

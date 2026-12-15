@@ -14,6 +14,7 @@
 //
 // History:
 // 20261119 CL/ASR Created.
+// 20261209 CL/LH SST-1116: the two cases with a sale from before the active fiscal year are skipped; the close no longer posts such a sale.
 
 declare(strict_types=1);
 
@@ -164,6 +165,7 @@ final class CommissionYearConfigTest extends TestCase
 
     public function testTheCommissionOfASaleFromBeforeTheYearSwitchIsMovedWithThatYearsItemGroup(): void
     {
+        self::markTestSkipped('SST-1116: the day close no longer posts sales from earlier fiscal years (POS-F10 reverted).');
         // Last year's sale was posted with VAT 25 through last year's item group; the group now has a sales account without a
         // VAT code in the active year. The commission is settled in last year, so last year's group applies. Before: another
         // year's row made it a margin sale in last year (VAT 33).
@@ -275,6 +277,7 @@ final class CommissionYearConfigTest extends TestCase
 
     public function testWithoutARowOfItsOwnAnEarlierYearComesBeforeALaterYear(): void
     {
+        self::markTestSkipped('SST-1116: the day close no longer posts sales from earlier fiscal years (POS-F10 reverted).');
         // Last year has no row of the item group: the year before's row applies before the active year's, as far from it.
         // Before: the first row met, the active year's, made last year's sale a margin sale (VAT 33).
         $lastYear = (date('Y') - 1) . '-12-31';

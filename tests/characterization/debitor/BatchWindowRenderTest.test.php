@@ -18,6 +18,7 @@
 // 20261111 CDX/NTR Normalize the two PHP null-offset wordings without changing warning locations or counts.
 // 20261113 CDX/NTR Align warning locations with the branch's added permission declaration and history line.
 // 20261116 CL/MMR SST-1023 The legacy warning lines move down six lines because the save block and the history above the window grew; the warnings themselves are unchanged.
+// 20261116 CL/MMR SST-1023 The legacy warning lines move down five lines on live (no #1033 permission declaration) because the save block and the history above the window grew; the warnings themselves are unchanged.
 namespace BatchWindowFixture {
 
     /** One query's worth of rows, handed back by db_fetch_array() one at a time. */

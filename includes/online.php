@@ -102,6 +102,7 @@
 // 20261114 CL/ASR Saldi's own message box (javascript/saldi-dialog.js via includes/dialogHead.php) in place of the browser's alert() and confirm() on every page with this head, except the POS pages.
 // 20261114 CL/ASR A session that still owes its two-factor code ($_SESSION['twofactor_pending'], set by index/login.php) is not logged in on any page but the login itself.
 // 20261116 CL/MMR SST-1005 Merged with the permission gates: refreshFollowingOpeningBalances() now runs after the module gate and perm_enforce_request(), so a refused request writes nothing.
+// 20261117 CL/LH MB-163 (release 2026-11-18) $brugernavn_raw holds the user name unescaped, as on master, for the Admin Panel's admin check.
 // 20261203 CL/MMR SD-706 $skipPageInit (set by a page that answers with a file, such as the cash journal's CSV download) skips the page setup: no user settings row (USET), no navigation entry and no opening-balance check.
 //                 An empty fiscal year is used for the request only, saved neither on the session nor on the user, so the next page saves both.
 //                 The session, its logtime and both permission gates run as before.

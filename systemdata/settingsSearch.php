@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsSearch.php --- Settings search Phase 1 --- 2026-11-10 ----
+// ----------------systemdata/settingsSearch.php --- Settings search Phase 1 --- 2026-11-18 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //                 A section without 'legacy' (Backup) no longer raises PHP warnings that broke the JSON.
 //                 Labels are entity-decoded; row actions (add/remove one till, card, person ...) and the Diverse page, which only reloads the hub, are not offered.
 // 20261110 CDX/ASR Rank exact task keywords before indirect settings matches.
+// 20261118 CL/LH 'bankFeature' visibility rule: Bankforbindelse is offered once Enable Banking is configured on the server (bankIntegrationAvailable()).
 // JSON lookup endpoint backing the Settings search box (see settingsRegistry.php).
 
 ob_start();
@@ -60,7 +61,7 @@ $search = isset($_GET['search']) ? trim($_GET['search']) : '';
  * Whether a registry entry may be offered to the current user.
  *
  * Checks the entry's 'requiresReseller' flag and its 'visibilityRule'
- * ('posModule', 'docubizz' or 'masterDb', see settingsRegistry.php).
+ * ('posModule', 'docubizz', 'masterDb' or 'bankFeature', see settingsRegistry.php).
  *
  * @param array $entry Registry entry from getSettingsRegistry()
  * @return bool True when the entry should appear in the search results
@@ -80,6 +81,14 @@ function settingsEntryIsVisible($entry) {
 				break;
 			case 'posModule':
 				if (!settings_has_module('pos')) return false;
+				break;
+			case 'bankFeature':
+				// The section is where a company switches the feed on, so it is offered whenever the server is configured.
+				$enabledFile = __DIR__ . '/../bank_integration/includes/enabled.php';
+				if (!function_exists('bankIntegrationAvailable') && is_file($enabledFile)) {
+					include_once($enabledFile);
+				}
+				if (!function_exists('bankIntegrationAvailable') || !bankIntegrationAvailable()) return false;
 				break;
 			case 'masterDb':
 				global $db, $sqdb;

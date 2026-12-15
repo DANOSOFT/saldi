@@ -78,6 +78,7 @@
 //                net to zero, and writes the payment row once instead of once per settled invoice.
 // 20261102 CL/ASR The old "+1000 postings for kr. 30,-" offer is not shown to accounts with a package from the self-service signup.
 // 20261110 CDX/ASR Require module write access before this mutation endpoint runs.
+// 20261116 CL/LH bogfor() locks the journal header (SELECT ... FOR UPDATE) before it reads the lines and refuses a journal that is posted by then, so an Enable Banking import (ebImportIntoJournal(), same lock) cannot add lines to a journal while it is posted or simulated.
 // 20261117 CL/ASR bogfor() locks the journal row (select ... for update) in the posting transaction and refuses when bogfort is already 'V'.
 //                 Two concurrent Bogfør requests from different sessions posted the same journal twice.
 // 20261117 CL/ASR The preview converts currency lines with journalLineInBaseCurrency() (bogfor_includes/postingRules.php), as bogfor() does: a reversal written by Tilbagefør at the rate its original was posted at.
@@ -89,6 +90,7 @@
 // 20261130 CL/LH bogfor() refuses a journal with a line it would post dated outside the active fiscal year (first to last day), naming the voucher (postingFiscalYearBounds(), outsideFiscalYearMessage()).
 //                Saving a line in the journal already refuses such a date; a bank import let it through.
 //                The posting and simulation refusal alerts go through jsString(), so a text from a non-UTF8 database is not lost.
+// 20261208 CL/LH Release merge into live: bogfor() takes the journal header lock once, #1199's (20261117); live's lock of 20261116 was the same select ... for update on the same row.
 // 20261208 CL/LH Bogfør prints a refusal through jsString() in a script block instead of addslashes() inside onLoad, so a Fakturanr such as &#39;);alert(1);// on a refused moved invoice is no longer run as script (review on PR #1199).
 // 20261210 CL/LH Simulér and Bogfør print a refusal through postingRefusalJs(): a UTF-8 message stays readable on a LATIN9 database and a LATIN9 one is not lost (Codex on the PR #1246 merge).
 
@@ -818,6 +820,7 @@ function bogfor($kladde_id,$kladdenote,$simuler) {
 	// The callers run bogfor() inside transaktion('begin'). The journal row stays locked until that transaction
 	// ends, so a second request for the same journal waits here until the first has committed or rolled back.
 	// It then reads the committed bogfort and posts nothing when the journal has been posted meanwhile.
+	// A bank import (Enable Banking) takes the same lock before it adds lines to the journal.
 	$qtxt="select bogfort from kladdeliste where id = ".(int)$kladde_id." for update";
 	$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 	if ($r && trim((string)$r['bogfort'])=='V') {
