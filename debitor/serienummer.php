@@ -23,7 +23,7 @@
 // 20260701 PHR (int)$sn_id[$x];
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-// 20261215 CL/MMR SST-1148 A minus line on an ordinary order (no invoice line to credit) shows a note about the credit note instead of every unsold serial number in the account; the return list is limited to the line's item.
+// 20261215 CL/MMR SST-1148 A minus line on an ordinary order (no invoice line to credit) shows a note about the credit note instead of every unsold serial number in the account; the return list is limited to the line's item (serialNumbersToReturn()), and optional posted arrays are read with if_array()/ifset().
 @session_start();
 $s_id=session_id();
 
@@ -35,6 +35,33 @@ $permission_key = 'debitor.ordre';
 include("../includes/online.php");
 include("../includes/std_func.php");
 
+/**
+ * Injected by ../includes/online.php, included above:
+ * @var int $sprog_id
+ */
+
+/**
+ * Serial numbers a return line may take back: those sold on the invoice line it credits, for the line's own item.
+ * A minus line typed on an ordinary order credits no invoice line, so there is nothing to take back.
+ *
+ * @param int|string $kredLinjeId ordrelinjer.kred_linje_id of the return line (0 = not made from an invoice)
+ * @param int|string $vareId      vare_id of the return line
+ * @return list<array{id: string, serienr: string, salgslinje_id: string}>|null serienr rows, or null when the line credits no invoice line
+ */
+function serialNumbersToReturn($kredLinjeId, $vareId) {
+	$kredLinjeId = (int)$kredLinjeId;
+	if (!$kredLinjeId) {
+		return null;
+	}
+	$rows = array();
+	$qtxt = "select * from serienr where abs(salgslinje_id)='$kredLinjeId' and vare_id='" . (int)$vareId . "'";
+	$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
+	while ($r = db_fetch_array($q)) {
+		$rows[] = $r;
+	}
+	return $rows;
+}
+
 $batch_kob_id=if_isset($_GET['batch_kob_id'])*1;
 $linje_id=if_isset($_GET['linje_id'])*1;
 
@@ -45,13 +72,13 @@ if ($_POST['submit']) {
 	$ordre_id=$_POST['ordre_id'];
 	$antal=$_POST['antal'];
 	$leveres=$_POST['leveres'];
-	$serienr=$_POST["serienr"];
-	$sn_id=$_POST['sn_id'];
+	$serienr=if_array($_POST, 'serienr');
+	$sn_id=if_array($_POST, 'sn_id');
 	$sn_antal=$_POST['sn_antal'];
-	$sn_tjek=$_POST['sn_tjek'];
-	$valg=$_POST['valg'];
+	$sn_tjek=if_array($_POST, 'sn_tjek');
+	$valg=if_array($_POST, 'valg');
 	$art=trim($_POST['art']);
-	$retur_linje_id=$_POST['retur_linje_id'];
+	$retur_linje_id=if_array($_POST, 'retur_linje_id');
 
 	if (!$sn_tjek) $sn_tjek=array();
 	if ($_POST['status']<3)	{
@@ -59,11 +86,11 @@ if ($_POST['submit']) {
 		if ($antal>0) {
 			for ($x=1; $x<=$sn_antal; $x++) {
 				$sn_id[$x] = (int)$sn_id[$x];
-				if (trim($valg[$x])=="on" && $y<$antal) {
+				if (trim(ifset($valg, $x, ''))=="on" && $y<$antal) {
 					$y++;
 					$qtxt = "update serienr set serienr='$serienr[$x]',salgslinje_id='$linje_id' where id='$sn_id[$x]'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				} elseif ($valg[$x] != "on") {
+				} elseif (ifset($valg, $x, '') != "on") {
 					$qtxt = "update serienr set salgslinje_id=0 where id=$sn_id[$x]";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				} elseif ($sn_id[$x]) {
@@ -71,14 +98,14 @@ if ($_POST['submit']) {
 #					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				}
 			}
-			if ($serienr[0]) {
+			if (ifset($serienr, 0, '')) {
 				$qtxt = "insert into serienr (vare_id,kobslinje_id,salgslinje_id,batch_kob_id,batch_salg_id,serienr) ";
 				$qtxt.= "values ('$vare_id','0','$linje_id','0','0','$serienr[0]')";
 #				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			}
 		} elseif ($art=='DK') {
 			for ($x=1; $x<=$sn_antal; $x++) {
-				if (trim($valg[$x])=="on") {
+				if (trim(ifset($valg, $x, ''))=="on") {
 					$y++;
 					$qtxt = "update serienr set salgslinje_id=$kred_linje_id*-1 where id=$sn_id[$x]";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
@@ -89,7 +116,7 @@ if ($_POST['submit']) {
 			}
 		} else {
 			for ($x=1; $x<=$sn_antal; $x++) {
-				if (trim($valg[$x])=="on") {
+				if (trim(ifset($valg, $x, ''))=="on") {
 					$y++;
 					if ($retur_linje_id[$x] > 0) {
 						$qtxt = "update serienr set salgslinje_id=$retur_linje_id[$x]*-1 where id='$sn_id[$x]'";
@@ -228,7 +255,7 @@ echo "$qtxt<br>";
 			if ($row['salgslinje_id'] < 0) print "<tr><td>$row[serienr]</td></tr>";
 		}
 	}
-} else {
+	} else {
 		$qtxt = "select kred_ord_id from ordrer where id = '$ordre_id'";
 		if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) $orgOrdId = $r['kred_ord_id'];
 		else $orgOrdId = 0;
@@ -241,14 +268,11 @@ echo "$qtxt<br>";
 		$qtxt.= "and ordrelinjer.ordre_id=ordrer.id and ordrelinjer.vare_id='$vare_id'";
 		$qtxt.=" and abs(serienr.salgslinje_id)=ordrelinjer.id";
 */
-		if (!(int)$kred_linje_id) {
-			# A minus line typed on an ordinary order is not linked to an invoice line, so nothing can be returned here.
+		$returnRows = serialNumbersToReturn($kred_linje_id, $vare_id);
+		if ($returnRows === null) {
 			print "<tr><td colspan=\"2\">" . findtekst('9504|Serienumre tages retur på en kreditnota. Åbn fakturaen, varen er solgt på, og klik på Kredit.', $sprog_id) . "</td></tr>";
 		} else {
-			$qtxt = "select * from serienr where";
-			$qtxt.= " abs(salgslinje_id)='" . (int)$kred_linje_id . "' and vare_id='" . (int)$vare_id . "'";
-			$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
-			while ($r = db_fetch_array($q)) {
+			foreach ($returnRows as $r) {
 				$sn_antal++;
 				if ($r['salgslinje_id']<0 && $checkCount < abs($antal)) {
 					$tmp= 'checked';
