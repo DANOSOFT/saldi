@@ -10,6 +10,7 @@
 //                Now the lines are copied and the credit note is invoiced; a line that cannot be copied leaves no credit note.
 //                A purchase order with the same order number is not taken for the credit note, and a variant line keeps its variant (review).
 // 20261215 CL/MJ SST-1145 A failed cleanup after a failed line copy is named in the answer (CodeRabbit).
+//                A failed line delete keeps the header, so no copied line points at a deleted order (CodeRabbit).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -34,6 +35,7 @@ final class ShopCreditNoteTest extends CharacterizationTestCase
 	protected function tearDown(): void
 	{
 		self::rows('DROP TRIGGER IF EXISTS sst1145_refuse_line ON ordrelinjer');
+		self::rows('DROP TRIGGER IF EXISTS sst1145_refuse_line_delete ON ordrelinjer');
 		self::rows('DROP FUNCTION IF EXISTS sst1145_refuse_line()');
 		self::rows('DROP TRIGGER IF EXISTS sst1145_refuse_delete ON ordrer');
 		self::rows('DROP FUNCTION IF EXISTS sst1145_refuse_delete()');
@@ -98,6 +100,26 @@ final class ShopCreditNoteTest extends CharacterizationTestCase
 		$this->assertIsString($answer);
 		$this->assertStringNotContainsString('no credit note', $answer);
 		$this->assertStringContainsString("cleanup of credit note {$dk['id']} failed", $answer);
+
+		$this->tearDown();
+		self::rows('DELETE FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]);
+		self::rows('DELETE FROM ordrer WHERE id = $1', [$dk['id']]);
+	}
+
+	/** The copied line cannot be deleted: the header is kept too, so no line is left pointing at a deleted order. */
+	public function testAFailedLineDeleteKeepsTheHeader(): void
+	{
+		[$shopId, $original] = $this->invoicedShopOrder();
+		self::rows("CREATE FUNCTION sst1145_refuse_line() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'refused by the test'; END \$\$");
+		self::rows('CREATE TRIGGER sst1145_refuse_line BEFORE INSERT ON ordrelinjer FOR EACH ROW WHEN (NEW.kred_linje_id > 0 AND NEW.posnr = 2) EXECUTE FUNCTION sst1145_refuse_line()');
+		self::rows('CREATE TRIGGER sst1145_refuse_line_delete BEFORE DELETE ON ordrelinjer FOR EACH ROW WHEN (OLD.kred_linje_id > 0) EXECUTE FUNCTION sst1145_refuse_line()');
+
+		$answer = $this->credit($shopId);
+
+		$dk = self::one("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
+		$this->assertNotNull($dk, 'the header is kept');
+		$this->assertCount(1, self::rows('SELECT id FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]), 'the copied line still has its header');
+		$this->assertStringContainsString("cleanup of credit note {$dk['id']} failed", (string)$answer);
 
 		$this->tearDown();
 		self::rows('DELETE FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]);

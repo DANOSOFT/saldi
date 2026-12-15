@@ -123,6 +123,7 @@
 //                The lines also take variant_id (levering() stops on a variant item without it) and rabatart along.
 //                The new credit note is looked up as the DK of this order, not by order number alone, which a purchase or POS order can share.
 // 20261215 CL/MJ SST-1145 create_credit_note(): when the cleanup after a failed line copy fails, the answer says so and names the credit note (CodeRabbit).
+//                The header is only deleted once its lines are, so a failed line delete leaves no lines pointing at a deleted order (CodeRabbit).
 
 
 date_default_timezone_set('Europe/Copenhagen');
@@ -1214,7 +1215,10 @@ function create_credit_note($shop_ordre_id) {
 		// An empty or partial credit note would be refused at invoicing and would block the next try (step 3), so it is removed again.
 		$db_modify_fejl = false;
 		db_modify("DELETE FROM ordrelinjer WHERE ordre_id='$credit_saldi_id'", __FILE__ . " linje " . __LINE__);
-		db_modify("DELETE FROM ordrer WHERE id='$credit_saldi_id' AND art='DK'", __FILE__ . " linje " . __LINE__);
+		if (!$db_modify_fejl) {
+			// the header stays while lines still point at it
+			db_modify("DELETE FROM ordrer WHERE id='$credit_saldi_id' AND art='DK'", __FILE__ . " linje " . __LINE__);
+		}
 		if ($db_modify_fejl) {
 			$db_modify_fejl = false;
 			fwrite($log, __line__ . " Lines not copied; cleanup of credit note $credit_saldi_id failed\n");
