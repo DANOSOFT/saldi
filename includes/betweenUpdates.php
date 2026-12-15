@@ -55,6 +55,7 @@
 // 20261110 CDX/ASR Keep CRM DDL and one-time follow-up conversion in the updater instead of ordinary page requests.
 // 20261110 CDX/NTR Release 5.1.1: move pending migrations into opdat_5.1.php and retain the bounded backfill continuation.
 // 20261111 CL/ASR SD-731: the operator panel's master-database tables (includes/structure/operatorPanelSchema.php), last in the file.
+// 20261111 CL/ASR SD-816: the accountant panel's master-database tables (includes/structure/partnerPanelSchema.php), after the operator panel's, last in the file.
 // 20261112 ASR help.sansat.name (the help panel's name for Indstillinger > Brugere) follows the hub row: Brugere og ansatte; the cached old wording is removed.
 // 20261113 CL/ASR The CRM page help's CR2 step 2, Q3 step 3 and Sager text are reworded (til only with employees, the empty board); the cached old wording is removed.
 // 20261113 CL/ASR The VAT report range seeded as 6780..7740 (grupper MR, a digit swap of 7680) becomes 7680..7830 once, per fiscal year, on the standard chart of accounts (includes/opdat_func/fixVatReportRange.php).
@@ -1074,6 +1075,14 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 	} catch (Throwable $e) {
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
 	}
+}
+
+// 20261111 CL/ASR SD-816 accountant panel (admin/bogholder_*.php): its tables live in the master database next to the operator
+// panel's (further up, which must run first). partner_panel_schema() uses the master connection and runs once per master,
+// only in a real login and only on PostgreSQL.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
+	include_once(__DIR__ . '/structure/partnerPanelSchema.php');
+	partner_panel_schema();
 }
 
 ?>
