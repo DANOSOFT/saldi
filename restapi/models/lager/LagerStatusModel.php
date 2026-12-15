@@ -138,6 +138,14 @@ class LagerStatusModel {
             transaktion('rollback');
             return $result;
         }
+        // 20261210 LH A write that failed in lagerreguler() only sets $db_modify_fejl (includes/db_query.php, webservice
+        //             mode, as the inventory status endpoint runs). The commit then ended the aborted transaction as a
+        //             rollback, and the row was answered as saved with its old quantity.
+        global $db_modify_fejl;
+        if ($db_modify_fejl) {
+            transaktion('rollback');
+            return false;
+        }
         transaktion('commit');
         return $this->loadFromId($this->id);
     }
