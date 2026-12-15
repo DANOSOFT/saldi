@@ -17,6 +17,7 @@
 // History:
 // 20261214 CL/SZ Created for SST-1044.
 // 20261215 CL/SZ The Åbne poster column links (funktion=openpost, after MB-158 #1212), and the address values it shows and links.
+//                The form posts another amount than the stored line, so a page that ignores every postId fails the valid case (CodeRabbit).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -34,6 +35,8 @@ final class KassekladdeLookupSqlTest extends CharacterizationTestCase
     private static int $ownLineId;
     private static int $foreignLineId;
     private string $lastHtml = '';
+    /** An amount the postId tests post for the line, other than the stored 200,00. */
+    private const OTHER_AMOUNT = '300,00';
 
     public static function setUpBeforeClass(): void
     {
@@ -151,8 +154,10 @@ final class KassekladdeLookupSqlTest extends CharacterizationTestCase
     /**
      * The amount "Åbne poster" shows for the line it was opened for, after an Opslag on the line's Fakturanr.
      * with a ticked post and $postId posted, as the page's own form sends it.
+     * The list is filtered by the posted amount, so the listing tests post the stored 200,00; the postId tests post
+     * OTHER_AMOUNT instead: 200,00 then means the line was read through postId, OTHER_AMOUNT that postId was ignored.
      */
-    private function openPostAmount(string $postId, string $sort = '', string $faktura = ''): string
+    private function openPostAmount(string $postId, string $sort = '', string $faktura = '', string $postedAmount = '200,00'): string
     {
         $line = self::one('SELECT * FROM kassekladde WHERE id = $1', [self::$ownLineId]);
         $post = http_build_query([
@@ -160,7 +165,7 @@ final class KassekladdeLookupSqlTest extends CharacterizationTestCase
             'tidspkt' => (string)self::one('SELECT tidspkt FROM kladdeliste WHERE id = $1', [self::$kladdeId])['tidspkt'],
             'id' => [1 => self::$ownLineId], 'bila1' => $line['bilag'], 'dato1' => date('d-m-Y', strtotime($line['transdate'])),
             'besk1' => $line['beskrivelse'], 'd_ty1' => 'F', 'debe1' => $line['debet'], 'k_ty1' => 'F', 'kred1' => $line['kredit'],
-            'belo1' => '200,00', 'fakt1' => $faktura,
+            'belo1' => $postedAmount, 'fakt1' => $faktura,
             'alignThis' => [0 => 'on'], 'postId' => $postId,
         ]);
         $html = $this->lastHtml = $this->journalPage('kladde_id=' . self::$kladdeId . ($sort !== '' ? '&sort=' . urlencode($sort) : ''), $post);
@@ -171,7 +176,7 @@ final class KassekladdeLookupSqlTest extends CharacterizationTestCase
 
     public function testAPostIdOfThisJournalIsRead(): void
     {
-        $this->assertSame('200,00', $this->openPostAmount((string)self::$ownLineId));
+        $this->assertSame('200,00', $this->openPostAmount((string)self::$ownLineId, '', '', self::OTHER_AMOUNT), 'the stored line, read through postId');
     }
 
     /** @return array<string, array{0:string}> */
@@ -188,12 +193,12 @@ final class KassekladdeLookupSqlTest extends CharacterizationTestCase
     #[DataProvider('ignoredPostIds')]
     public function testAPostIdThatIsNotAWholeNumberIsIgnored(string $postId): void
     {
-        $this->assertSame('200,00', $this->openPostAmount($postId), 'the line keeps its own amount');
+        $this->assertSame(self::OTHER_AMOUNT, $this->openPostAmount($postId, '', '', self::OTHER_AMOUNT), 'postId is not used: the posted amount stays');
     }
 
     public function testAPostIdOfAnotherJournalIsIgnored(): void
     {
-        $this->assertSame('200,00', $this->openPostAmount((string)self::$foreignLineId), 'not the 777,00 of the other journal\'s line');
+        $this->assertSame(self::OTHER_AMOUNT, $this->openPostAmount((string)self::$foreignLineId, '', '', self::OTHER_AMOUNT), 'not the 777,00 of the other journal\'s line');
     }
 
     /** @return array<string, array{0:string}> */
