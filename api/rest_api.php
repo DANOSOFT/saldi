@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/rest_api.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -103,6 +103,10 @@
 // 20261030 CL/MMR SST-904 insert_shop_orderline() takes an order id of digits only, so 22.9, 2e1 or -5 no longer reach another order through the cast.
 //                 It writes no shop_varer mapping for a variant that is not an id, as (int)'777abc' would claim variant 777.
 //                 A vare_id that is not an id (an item number) again reaches the varenr fallback, only without the shop_varer query (review on PR #919).
+// 20261105 CL/LH fakturer_ordre() checks the paid amount (felt_2, cast to a number) before it writes anything, so a card order the shop sent without a payment is refused with "Error in amount ... vs. paid amount" instead of an HTTP 500 TypeError (float - '').
+//                The check ran after the fakturadate update had committed in its own transaction, so a refused invoice still left its fakturadate behind.
+//                It refuses a saldi_ordre_id that is not digits only and a fakturadate that is not a YYYY-MM-DD date before any query, as both went into its SQL as sent: fakturadate "2026-11-08', status=3 WHERE id='4711' -- " marked order 4711 invoiced without posting it.
+//                A time after the date is dropped, as the date column did, and the stored tidspkt is escaped.
 // 20261110 CL/MMR SST-989 insert_shop_order() refuses a DO when the shop order id is already on any order, and a DK when it is already on a DK or on a DO with a negative sum (shop_order_taken()).
 //                 The check was per art only, so a shop credit note sent once as DK and once as DO (an old integration script) was created and invoiced twice.
 //                 Also corrected the indentation of the new-debtor block in insert_shop_order() (no behaviour change).
@@ -112,6 +116,9 @@
 //                 The order number is taken and the order inserted in one transaction, and the new order's id is read inside it, so two orders no longer share a number or an id.
 //                 Before, both calls passed the duplicate check, got the same ordrenr and the same id, the lines were added twice to one order, and the race check could delete the order that had the lines.
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
+// 20261209 CL/LH MB-107 insert_shop_orderline(): an item identity (varenr, vare_id, stregkode, variant) that matched no item creates no line; it answers "Unknown item identity (...); no line created" and appends a Danish note to ordrer.notes.
+//                It used to write two blank 0-kr lines and answer their id, so the order stayed a 0.00 kr offer the user took for junk (pos_52, 2026-12-09); a client may ignore the answer, hence the note.
+//                A line without an identity (description only) is a text line as before. The "eksisterer ikke" log line names what the shop sent.
 
 
 date_default_timezone_set('Europe/Copenhagen');
@@ -803,7 +810,7 @@ function insert_shop_orderline($brugernavn,$ordre_id,$shop_vare_id,$shop_varenr,
 */
 		fwrite($log,__line__." Vare_id $vare_id - Shop_vare_id $shop_vare_id - Shop_varenr $shop_varenr - Beskr. $beskrivelse\n");
 		if (!$vare_id && ($shop_vare_id || $shop_varenr) && $beskrivelse) {
-			fwrite($log,__line__." Vare $varenr eksisterer ikke\n");
+			fwrite($log,__line__." Vare eksisterer ikke: varenr >$shop_varenr< vare_id >$shop_vare_id< stregkode >$stregkode< variant >$shop_variant<\n"); #MB-107 $varenr is empty here
 /* #20220615
 			if (!$varegruppe) $varegruppe=1;
 			($shop_varenr)?$varenr=$shop_varenr:$varenr=$shop_vare_id;
@@ -878,6 +885,27 @@ function insert_shop_orderline($brugernavn,$ordre_id,$shop_vare_id,$shop_varenr,
 		if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) $linje_id = $r['id'];
 		else $linje_id = 0;
 	}else{
+		// MB-107: an item identity the shop sent ('' and '0' are none) that matched no item gets no line. It used to become the
+		// two blank 0-kr lines below, answered as a success, so the order stayed a 0.00 kr offer. A client may ignore the
+		// answer, so the order gets a note too. Shop text there loses markup and backslash (the note can be printed as HTML).
+		$plain = function ($value) {
+			return mb_substr(trim(str_replace(array('<', '>', '\\'), '', shop_input_text($value))), 0, 100);
+		};
+		$sent = array();
+		foreach (array('varenr' => $shop_varenr, 'vare_id' => $shop_vare_id, 'stregkode' => $stregkode, 'variant' => $shop_variant) as $field => $value) {
+			$raw = trim(shop_input_text($value));
+			if ($raw !== '' && $raw !== '0') $sent[] = "$field " . $plain($value);
+		}
+		if ($sent) {
+			$sent = implode(', ', $sent);
+			$noteSql = db_escape_string("Webshop: $sent findes ikke i Saldi - linjen blev ikke oprettet (" . $plain($beskrivelse) . ", antal " . $plain($antal) . ", pris " . $plain($pris) . "). Ordren er ikke komplet.");
+			$qtxt = "update ordrer set notes = CASE WHEN notes IS NULL OR CHAR_LENGTH(notes) = 0 THEN '$noteSql' ELSE CONCAT(notes, '\n', '$noteSql') END where id = '$ordre_id'";
+			fwrite($log,__line__." $qtxt\n");
+			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+			fwrite($log,__line__." Unknown item identity ($sent); no line created\n");
+			fclose($log);
+			return "Unknown item identity ($sent); no line created";
+		}
 		$qtxt="insert into ordrelinjer(ordre_id,beskrivelse,posnr,vare_id,antal,pris,rabat,lager,momsfri)";
 		$qtxt.=" values ";
 		$qtxt.="('$ordre_id','','" . (int)$posnr . "','0','0','0','0','0','')";
@@ -911,6 +939,26 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling,$fakturadate = null
 	
 	$log=fopen("../temp/$db/rest_api.log","a");
 	fwrite($log,__line__." ".date("Y-m-d H:i:s")."\n");
+
+	// saldi_ordre_id and fakturadate come from the request and go into the SQL below, so both are checked before any query:
+	// the order id is digits only (22.9, 2e1 or 4711abc would reach another order through a cast), the date is YYYY-MM-DD
+	$saldi_id = trim((string)$saldi_id);
+	if (!ctype_digit($saldi_id) || (int)$saldi_id < 1) {
+		$svar = "Invalid saldi_ordre_id ($saldi_id)";
+		fwrite($log,__line__." Svar : $svar\n");
+		fclose($log);
+		return($svar);
+	}
+	if ($fakturadate) {
+		// a time after the date (the shop's ordredate format) is dropped, as the date column did
+		if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T]|$)/', (string)$fakturadate, $dato) || !checkdate((int)$dato[2], (int)$dato[3], (int)$dato[1])) {
+			$svar = "Invalid fakturadate ($fakturadate)";
+			fwrite($log,__line__." Svar : $svar\n");
+			fclose($log);
+			return($svar);
+		}
+		$fakturadate = "$dato[1]-$dato[2]-$dato[3]";
+	}
 
 	$qtxt = "select var_value from settings where var_name = 'baseCurrency'";
 	if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
@@ -960,6 +1008,20 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling,$fakturadate = null
 		return($svar);
 		exit;
 	}
+	// The paid amount is checked before anything is written: the fakturadate update below commits on its own
+	fwrite($log,__line__." Betalingsbet: $betalingsbet\n");
+	if ($betalingsbet!='Forud' && $betalingsbet!='Lb. Md' && $betalingsbet!='Netto') {
+		$betalingsdiff=abs($ordresum+$ordremoms-(float)$betalingsum); // felt_2 is text, '' when the shop sent no payment
+		if ($pos_betaling && $betalingsdiff >= 0.01) {
+			fwrite($log,__line__." Ordresum : $ordresum\n");
+			fwrite($log,__line__." Ordremoms : $ordremoms\n");
+			fwrite($log,__line__." Betalingssum : $betalingsum\n");
+			$svar='Error in amount ('.$ordresum.'+'.$ordremoms.') vs. paid amount ('.$betalingsum.') : diff '.$betalingsdiff;
+			fwrite($log,__line__." Svar : $svar\n");
+			fclose($log);
+			return($svar);
+		}
+	}
 	transaktion('begin');
 	if ($fakturadate) {
 		$qtxt="update ordrer set fakturadate='$fakturadate' where id='$saldi_id'";
@@ -989,16 +1051,6 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling,$fakturadate = null
 	fwrite($log,__line__." $qtxt\n");
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);	
 	$svar=levering($saldi_id,'on',NULL,'on');
-	fwrite($log,__line__." Betalingsbet: $betalingsbet\n");
-	if ($betalingsbet!='Forud' && $betalingsbet!='Lb. Md' && $betalingsbet!='Netto') {
-		$betalingsdiff=abs($ordresum+$ordremoms-$betalingsum);
-		if ($pos_betaling && $betalingsdiff >= 0.01) {
-			fwrite($log,__line__." Ordresum : $ordresum\n");
-			fwrite($log,__line__." Ordremoms : $ordremoms\n");
-			fwrite($log,__line__." Betalingssum : $betalingsum\n");
-			$svar='Error in amount ('.$ordresum.'+'.$ordremoms.') vs. paid amount ('.$betalingsum.') : diff '.$betalingsdiff;
-		}
-	}
 	if ($svar=='OK') {
 /*
 		if ($pos_betaling) { #20190123
@@ -1010,7 +1062,7 @@ function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling,$fakturadate = null
 */		
 		$svar=bogfor($saldi_id,'on');
 		if ($tidspkt) {	
-			$qtxt="update ordrer set tidspkt='$tidspkt' where id='$saldi_id'";
+			$qtxt="update ordrer set tidspkt='" . db_escape_string((string)$tidspkt) . "' where id='$saldi_id'";
 			fwrite($log,__line__." $qtxt\n");
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);	
 		}
