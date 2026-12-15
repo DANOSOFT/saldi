@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/restore.php --- ver 5.1.1 --- 2026-12-09 ---
+// --- admin/restore.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -96,6 +96,8 @@
 // 20261208 CL/MMR psql is started without a shell (restore_psql_import(): proc_open() with a command list and the work file's folder as its folder), so no character of a path is dropped or changes the command; a PHP with proc_open() or proc_close() disabled is refused before the ledger is dropped. In a popup window (the request's popup=1, as for restore_done_redirect()) the error page's «Luk» sends the window that opened it to the login and closes, as restore_done_redirect() does. The error page's «... og N flere fejl» line says the errors are written to the server log up to 1 MB. psql reports each server message with its SQLSTATE (VERBOSITY=verbose) and writes its own texts in English (LC_MESSAGES=C); the work file starts, after its \restrict line, with calibration messages of its own (restore_psql_calibration_sql(), a random key), from which the server's severity words for the session are learnt, and an error is found by that word, so a server that writes in another language (FEJL:, ERREUR:) is read the same way. Since the calibration messages are in every output, psql's error output goes to the server log only when it has errors or is longer than what is read. The work file's writer is restore_dump_piece_writer() and the MySQL branch's three refused words are one condition, so restore() reads no variable it does not define (base test RestoreDoneRedirectTest).
 // 20261209 CL/MMR The psql version and connection probes run without a shell too (restore_psql_run(), proc_open()) after the same proc_open()/proc_close() check, which now comes before the first probe, so shell_exec() is not needed; the calibration also covers DEBUG and LOG messages.
 // 20261209 CL/MMR psql starts the import in the ledger's client encoding (restore_psql_import() with PGCLIENTENCODING), so the calibration messages come in the encoding they are read in even when the environment sets another; a backup that changes client_encoding later is read with the same severity words (restore_psql_error_message()), so its debug or notice messages are not counted as errors.
+// 20261215 CL/MMR When psql ends with an exit status other than 0, its error output goes to the server log even when no line of it is an error in the backup (psql could not connect, for one).
+// 20261215 CL/MMR When the restore fails after psql has run (psql's exit status, or no version in the restored data), the failure message also shows the errors psql reported, as the error page would (RestoreImportFailure, restore_psql_errors_failure_html()).
 @session_start();
 $s_id=session_id();
 ini_set('display_errors',0);
@@ -1305,13 +1307,17 @@ function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate='',$popupWin
 				$psqlErrors = restore_psql_errors_read($psqlErrFile, basename($filnavn2), $calibrationKey, $db_encode == 'UTF8' ? 'UTF8' : 'LATIN9', $charset);
 				if (!$psqlErrors['readable']) {
 					error_log("restore.php: psql's error output for $db could not be read");
-				} elseif ($psqlErrors['count'] > 0 || $psqlErrors['truncated']) { // the calibration messages are in every output: a clean import writes no log entry
-					error_log("restore.php: psql's error output while loading the backup into $db, " . $psqlErrors['count'] . " error(s)" . ($psqlErrors['truncated'] ? ", first " . $psqlErrors['read'] . " of " . $psqlErrors['size'] . " bytes" : "") . ":\n" . rtrim($psqlErrors['log'], "\n"));
+				} elseif ($psqlErrors['count'] > 0 || $psqlErrors['truncated'] || $restoreExitCode !== 0) {
+					// the calibration messages are in every output: a clean import writes no log entry; after a non-zero exit status
+					// the output is logged also when none of its lines is an error in the backup (psql's own "psql: error: ...")
+					error_log("restore.php: psql's error output while loading the backup into $db, " . ($restoreExitCode !== 0 ? "exit status $restoreExitCode, " : "") . $psqlErrors['count'] . " error(s)" . ($psqlErrors['truncated'] ? ", first " . $psqlErrors['read'] . " of " . $psqlErrors['size'] . " bytes" : "") . ":\n" . rtrim($psqlErrors['log'], "\n"));
 				}
 			}
 		}
+		// a failure from here on shows psql's errors with its message, as the error page would
+		$psqlFailureHtml = $psqlErrors ? restore_psql_errors_failure_html($psqlErrors, $psqlErrTexts, $charset) : '';
 		if ($restoreExitCode !== 0) {
-			throw new RuntimeException('Database restore failed. The existing data has already been replaced.');
+			throw new RestoreImportFailure('Database restore failed. The existing data has already been replaced.', $psqlFailureHtml);
 		}
 		// Read the version from the imported data, not the running application or old tenant.
 		db_close($connection);
@@ -1324,7 +1330,7 @@ function restore($filnavn,$backup_encode,$backup_dbtype,$backupdate='',$popupWin
 		$restoredVersionRow = db_fetch_array(db_select("SELECT box1 FROM grupper WHERE art = 'VE'", __FILE__ . ' linje ' . __LINE__));
 		$restoredVersion = trim((string) ifset($restoredVersionRow, 'box1', ''));
 		if ($restoredVersion === '') {
-			throw new RuntimeException('The restored database has no version. The existing data has already been replaced.');
+			throw new RestoreImportFailure('The restored database has no version. The existing data has already been replaced.', $psqlFailureHtml);
 		}
 		db_close($connection);
 		$connection = db_connect($sqhost, $squser, $sqpass, $sqdb, __FILE__ . ' linje ' . __LINE__);
@@ -1372,6 +1378,7 @@ print "</div></div></div>";
 /**
  * Shows a restore() failure to the admin. restore() throws after it has opened the
  * "<!--" comment that hides the import output, so the comment is closed first.
+ * A RestoreImportFailure also shows what psql reported while it loaded the backup.
  *
  * @param RuntimeException $e
  * @return void
@@ -1381,6 +1388,7 @@ function printRestoreFailure(RuntimeException $e) {
 	error_log('restore.php: ' . $message);
 	print "--> \n";
 	print "<p style='color: red; font-weight: bold;'>" . htmlspecialchars($message, ENT_QUOTES) . "</p>";
+	if ($e instanceof RestoreImportFailure) print $e->getDetailsHtml(); // what psql reported while it loaded the backup, escaped
 	print "<script>alert(" . json_encode($message) . ");</script>";
 }
 
