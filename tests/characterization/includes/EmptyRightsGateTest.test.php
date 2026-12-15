@@ -7,6 +7,8 @@ use PHPUnit\Framework\TestCase;
 // 20261112 LOE SST-967 Pins the gate, the sag workflow, the order and history bindings and the refusal.
 // 20261113 LOE SST-967 Pins that only a copy or a credit note inherits the case customer's card.
 // 20261124 LOE SST-967 Pins master's orderTextLookupHtml() on the library rows, after the merge with #1096.
+// 20261208 CL/LH Merge of master into #1199: the order page includes online.php by __DIR__ (include-paths guardrail), so the declaration is checked against that line.
+//                The history page is #1199's CRM route (includes/crmLegacyRoute.php), which writes nothing, so the pins on its old handlers are replaced by that.
 //
 //                  includes/online.php refuses a page when the user's character at the page's $modulnr
 //                  position is below '1'. The first term of that condition used to be ($rettigheder), so
@@ -182,11 +184,13 @@ final class EmptyRightsGateTest extends TestCase
         self::assertStringContainsString('select id from historik where id =', $block,
             'and a history row named by the request must belong to that customer');
         self::assertStringContainsString("array(\$_POST, 'historik_id')", $block, 'the POST selector is checked as well');
-        $histScoped = (string)@file_get_contents(__DIR__ . '/../../../debitor/historikkort.php');
-        self::assertStringContainsString("delete from historik where id = \$historik_id and konto_id = '\$id'", $histScoped,
-            'the delete is scoped to the customer');
-        self::assertStringContainsString("WHERE id = {\$inputs['historik_id']} AND konto_id = {\$inputs['id']}", $histScoped,
-            'and so is the update');
+        // #1199 retired the old history page: debitor/historikkort.php only routes to the CRM (includes/crmLegacyRoute.php),
+        // which needs crm.access and answers every write (a POST, handling=slet) with 405 before anything is written.
+        $hist = (string)@file_get_contents(__DIR__ . '/../../../debitor/historikkort.php');
+        self::assertStringContainsString("require __DIR__ . '/../includes/crmLegacyRoute.php';", $hist, 'the history page is the CRM route');
+        self::assertStringNotContainsString('db_modify(', $hist, 'and writes nothing itself');
+        $route = (string)@file_get_contents(__DIR__ . '/../../../includes/crmLegacyRoute.php');
+        self::assertStringContainsString("http_response_code(405);", $route, 'a write through the old route is refused');
         self::assertStringContainsString("substr((string)\$sag_rettigheder, 2, 1)", $block,
             'the right it uses is the one the Sager pages ask for');
 
@@ -200,22 +204,10 @@ final class EmptyRightsGateTest extends TestCase
         self::assertStringContainsString('$sag_workflow_sag', (string)$ordre, 'and passes the case it was asked for');
         self::assertStringContainsString('$sag_workflow_order', (string)$ordre, 'and the order, for a link that only carries one');
         self::assertStringContainsString('$sag_workflow_konto', (string)$ordre, 'and the customer the address names, so the gate can check it');
-        self::assertLessThan(strpos((string)$ordre, 'include("../includes/online.php");'),
+        self::assertLessThan(strpos((string)$ordre, "include(__DIR__ . '/../includes/online.php');"),
             strpos((string)$ordre, "\$sag_workflow_page = 'sag';"),
             'the declaration is there before online.php reads it');
 
-        // The history page: only a customer the company has a case for.
-        $hist = @file_get_contents(__DIR__ . '/../../../debitor/historikkort.php');
-        self::assertNotFalse($hist, 'cannot read debitor/historikkort.php');
-        self::assertStringContainsString("\$sag_workflow_page = 'customer';", (string)$hist, 'the history page declares it too');
-        self::assertStringContainsString('$sag_workflow_konto', (string)$hist, 'and passes the customer it was asked for');
-        // The history queries compare konto_id with the id directly, so the page reads it as a number.
-        self::assertStringContainsString("\$id = (int)\$_GET['konto_id'];",
-            (string)$hist, 'the customer id the page uses is a number');
-        self::assertStringContainsString("'id' => (int)(\$post['id'] ?? 0)", (string)$hist,
-            'and so is the one the save path reads');
-        self::assertStringContainsString("'historik_id' => (int)(\$post['historik_id'] ?? 0)", (string)$hist,
-            'and the history row it updates');
     }
 
     /**
@@ -366,10 +358,6 @@ final class EmptyRightsGateTest extends TestCase
         // A credit reference must sit on an order of the case's customer, not only in the case.
         self::assertStringContainsString("ordrer.konto_id = '\" . (int) \$sst967_kred_card['id'] . \"'", $ordre,
             'the credit reference is bound to the case customer');
-        $hist = @file_get_contents(__DIR__ . '/../../../debitor/historikkort.php');
-        self::assertNotFalse($hist, 'cannot read debitor/historikkort.php');
-        self::assertStringContainsString("(\$_GET['konto_id'] ?? '') !== '' ? \$_GET['konto_id'] : (\$_GET['id'] ?? 0)", (string)$hist,
-            'the history gate and page normalise the customer the same way');
         // Identity is atomic under the exception: the number the order is filed on and the address its mail
         // goes to come from the case card on every admitted request, not only on a copy.
         self::assertStringContainsString("\$kontonr = db_escape_string(\$wf_case_card['kontonr']);", $ordre,
@@ -427,16 +415,6 @@ final class EmptyRightsGateTest extends TestCase
         self::assertNotFalse($plGuard, 'the price-list handler has a rights check');
         self::assertNotFalse($plWrite, 'the price-list write is still there');
         self::assertLessThan($plWrite, $plGuard, 'and the check runs before it clears the flags');
-        $histFile = (string)@file_get_contents(__DIR__ . '/../../../debitor/historikkort.php');
-        self::assertStringContainsString("\$id = (int)\$id;", $histFile, 'updateOprettet() casts the id it writes with');
-        self::assertStringContainsString("select * from historik where id = '\$historik_id' and konto_id = '\$id'", $histFile,
-            'the row the form is filled from is scoped to the customer too');
-        self::assertStringContainsString('SELECT id FROM historik WHERE id = {$inputs[\'historik_id\']} AND konto_id = {$inputs[\'id\']}', $histFile,
-            'an update only proceeds for a row of the customer');
-        self::assertStringContainsString('if (!empty($sanitizedInputs[\'historik_id\']) && !$historikId) {', $histFile,
-            'and a refused selection is not reported as a saved one');
-        self::assertStringContainsString('$owned = db_fetch_array(db_select("SELECT id FROM historik WHERE id = {$sanitizedInputs[\'historik_id\']} AND konto_id = {$sanitizedInputs[\'id\']}"', $histFile,
-            'and the row is checked before the creation date is written');
 
         $firstWrite = strpos($ordre, 'if (isset($_GET[\'vis_lev_addr\']) && $id) {');
         $guard = strpos($ordre, 'if ($id && !sag_workflow_order_ok($id)) {');

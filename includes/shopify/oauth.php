@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/oauth.php --- ver 5.1.0 --- 2026.11.06
+// --- includes/shopify/oauth.php --- ver 5.1.1 --- 2026.12.01
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -34,6 +34,7 @@
 // 20261103 CL/MJ SD-790 review: a state that doesn't match is kept, so a stale callback can't cancel a newer install.
 // 20261104 CL/MJ SD-790 review: the app also asks for read_fulfillments, which the FULFILLMENTS_CREATE and FULFILLMENTS_UPDATE webhooks need.
 // 20261106 CL/MJ SD-790 review: an uninstall keeps a pending install's state, and an install resolves the shop's open shop.uninstalled error.
+// 20261201 CL/SS SD-869: an uninstall parks the shop's queued jobs, and an install runs them again.
 
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/config.php';
@@ -157,6 +158,7 @@ function shopify_oauth_request(array $query, array $opts = array()): array {
 		shopify_db_rows('SELECT pg_advisory_xact_lock(hashtext($1))', array("shopify_oauth:$key"));
 		shopify_save_secret($key, 'access_token', $token['access_token']);
 		shopify_save_secret($key, SHOPIFY_OAUTH_INSTALLED_AT, gmdate('Y-m-d\TH:i:s\Z', $now));
+		shopify_queue_unpark_shop((int)$shop['id']);
 		shopify_queue_enqueue('webhook.health', (int)$shop['id'], "$key:install:$now", array('slot' => 'install'), SHOPIFY_QUEUE_PRIORITY['webhook.health']);
 		shopify_error_resolve_key((int)$shop['id'], 'shop.uninstalled', $key);
 	});
@@ -204,10 +206,11 @@ function shopify_oauth_exchange(string $domain, string $clientId, string $secret
 }
 
 /**
- * Handler of shop.uninstalled (APP_UNINSTALLED): deletes the shop's token and switches every flow
- * off in one transaction, and raises it on the error list. Without a token the client stops before
- * any request, so nothing more reaches the shop. An uninstall triggered before the stored token's
- * install (an uninstall and a reinstall promoted out of order) changes nothing.
+ * Handler of shop.uninstalled (APP_UNINSTALLED): deletes the shop's token, switches every flow
+ * off and parks the shop's queued jobs in one transaction, and raises it on the error list. Without
+ * a token the client stops before any request, so nothing more reaches the shop; a reinstall runs
+ * the parked jobs again. An uninstall triggered before the stored token's install (an uninstall and
+ * a reinstall promoted out of order) changes nothing.
  *
  * @param array<string, mixed> $job claimed shopify_jobs row
  * @return array{outcome: string}
@@ -236,7 +239,8 @@ function shopify_shop_uninstalled_job(array $job, float $deadline, callable $hea
 			$flows[$flow . '_enabled'] = false;
 		}
 		shopify_save_shop($flows);
-		shopify_event_alarm((int)$shop['id'], 'shop.uninstalled', $key, 'the Saldi app was uninstalled from the shop: its token is deleted and every flow is off', array('job_id' => $job['id'] ?? null));
+		shopify_queue_park_shop((int)$shop['id'], 'parked: the Saldi app was uninstalled from the shop');
+		shopify_event_alarm((int)$shop['id'], 'shop.uninstalled', $key, 'the Saldi app was uninstalled from the shop: its token is deleted, every flow is off and its queued jobs wait for a reinstall', array('job_id' => $job['id'] ?? null));
 	});
 	return array('outcome' => 'done');
 }
