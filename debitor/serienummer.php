@@ -1,5 +1,5 @@
 <?php
-// --- /debitor/serienummer.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- /debitor/serienummer.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,7 @@
 // 20260701 PHR (int)$sn_id[$x];
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261215 CL/MMR SST-1148 A minus line on an ordinary order (no invoice line to credit) shows a note about the credit note instead of every unsold serial number in the account; the return list is limited to the line's item.
 @session_start();
 $s_id=session_id();
 
@@ -240,11 +241,14 @@ echo "$qtxt<br>";
 		$qtxt.= "and ordrelinjer.ordre_id=ordrer.id and ordrelinjer.vare_id='$vare_id'";
 		$qtxt.=" and abs(serienr.salgslinje_id)=ordrelinjer.id";
 */
-		$qtxt = "select * from serienr where";
-		$qtxt.=" abs(salgslinje_id)='$kred_linje_id'";
-		$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
-		while ($r = db_fetch_array($q)) {
-#			if ($r['salgslinje_id'] > 0 || abs($r['salgslinje_id']) == $linje_id) {
+		if (!(int)$kred_linje_id) {
+			# A minus line typed on an ordinary order is not linked to an invoice line, so nothing can be returned here.
+			print "<tr><td colspan=\"2\">" . findtekst('9504|Serienumre tages retur på en kreditnota. Åbn fakturaen, varen er solgt på, og klik på Kredit.', $sprog_id) . "</td></tr>";
+		} else {
+			$qtxt = "select * from serienr where";
+			$qtxt.= " abs(salgslinje_id)='" . (int)$kred_linje_id . "' and vare_id='" . (int)$vare_id . "'";
+			$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
+			while ($r = db_fetch_array($q)) {
 				$sn_antal++;
 				if ($r['salgslinje_id']<0 && $checkCount < abs($antal)) {
 					$tmp= 'checked';
@@ -257,7 +261,7 @@ echo "$qtxt<br>";
 				print "<input type=\"hidden\" name=\"serienr[$sn_antal]\" value=\"$r[serienr]\">";
 				print "<input type=\"hidden\" name=\"retur_linje_id[$sn_antal]\" value=\"$r[salgslinje_id]\">";
 			}
-#		}
+		}
 	}
 }
 
