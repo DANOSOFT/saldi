@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.12.14 ---
+// ---- includes/settings/hub.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,6 +45,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261114 CL/ASR Abonnement & konto's hint no longer promises Nulstil: a ledger is reset only from the admin panel.
 // 20261214 CL/MMR SST-1141: The user count also reads the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean) as closed.
+// 20261215 CL/MMR SST-1141 / SST-1146: the closed-user check is user_status_closed() (includes/userStatus.php), which reads text without case and surrounding spaces, as the conversion in includes/betweenUpdates.php does.
 if (!function_exists('getSettingsHub')):
 
 /**
@@ -731,10 +732,11 @@ function settings_hub_badges(array $rowIds, int $sprogId): array
 			}
 		}
 		if (!function_exists('perm_can') || perm_can('settings.users.manage', 'read')) {
+			include_once(__DIR__ . '/../userStatus.php');
 			$n = 0;
 			$q = db_select("select status from brugere", __FILE__ . " linje " . __LINE__);
 			while ($r = db_fetch_array($q)) {
-				if (!in_array($r['status'], array('f', 'false', false, '0', 0), true)) {
+				if (!user_status_closed($r['status'])) {
 					$n++;
 				}
 			}

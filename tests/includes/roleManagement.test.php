@@ -3,6 +3,7 @@
 // 20261114 CL/ASR The fixture's roles table names the built-in flag is_built_in, as roles.system is renamed (master d7cdeb81).
 // 20261124 CL/ASR The tests get their database from TestDatabase (sqlFixture, private random schema), so CI runs them without SALDI_ROLE_TEST_DSN.
 // 20261210 CL/MMR perm_ensure_an_administrator(): a company left without an active Administrator gives the role to the users managing users and roles.
+// 20261215 CL/MMR SST-1141 / SST-1146: Administrators with a legacy text status count the same before, during a refused and after the conversion; user_status_closed().
 
 declare(strict_types=1);
 
@@ -14,6 +15,9 @@ use PHPUnit\Framework\TestCase;
 #[PreserveGlobalState(false)]
 final class roleManagement extends TestCase
 {
+	/** The statement includes/betweenUpdates.php converts brugere.status with (SST-1141). */
+	private const STATUS_CONVERSION = "ALTER TABLE brugere ALTER COLUMN status DROP DEFAULT, ALTER COLUMN status TYPE boolean USING CASE WHEN status IS NULL THEN NULL WHEN lower(trim(status::text)) IN ('f', '0', 'false') THEN false WHEN lower(trim(status::text)) IN ('t', 'true', '1', 'on') THEN true ELSE NULL END";
+
 	private ?PDO $db = null;
 	/** Owned SQL fixture database; the lock test opens a second connection to it. */
 	private ?TestDatabase $database = null;
@@ -208,6 +212,48 @@ final class roleManagement extends TestCase
 		self::assertSame($legacy, $this->db->query('select rettigheder from brugere where id=2')->fetchColumn());
 		self::assertSame(1, (int) $this->db->query('select count(*) from roles where id=2')->fetchColumn());
 		self::assertSame(0, (int) $this->db->query('select count(*) from audit_log')->fetchColumn());
+	}
+
+	public function testLegacyTextStatusCountsTheSameAdministratorsBeforeDuringAndAfterTheConversion(): void
+	{
+		// An older ledger keeps brugere.status as varchar (SST-1141). Closed values with other case or spaces count as closed in
+		// PHP as in the conversion (user_status_closed(), SST-1146): before it, while a view makes PostgreSQL refuse it, and after.
+		$this->db->exec("alter table brugere alter column status type varchar using case when status then 't' when not status then 'f' end");
+		$this->db->exec("update brugere set status = 't' where id = 1");
+		$this->db->exec("update brugere set status = 'False' where id = 3");
+		$this->db->exec("insert into brugere (id, brugernavn, role_id, rettigheder, status) values
+			(4, 'closed-upper', 1, '1111111111111111', 'FALSE'), (5, 'closed-space', 1, '1111111111111111', ' f'), (6, 'closed-lower', 1, '1111111111111111', 'false')");
+		$check = function (string $phase): void {
+			self::assertSame(1, user_active_admins(), "$phase: only the 't' Administrator is active");
+			self::assertTrue(user_is_last_admin(1), "$phase: the 't' Administrator is the last one");
+			self::assertFalse(user_is_last_admin(3), "$phase: a closed Administrator is not");
+		};
+		$check('before the conversion');
+
+		$this->db->exec('create view brugere_status_view as select id, status from brugere');
+		$refused = false;
+		try {
+			$this->db->exec(self::STATUS_CONVERSION);
+		} catch (PDOException $e) {
+			$refused = str_contains($e->getMessage(), 'cannot alter type');
+		}
+		self::assertTrue($refused, 'the view makes PostgreSQL refuse the conversion');
+		$check('while the conversion is refused');
+
+		$this->db->exec('drop view brugere_status_view');
+		$this->db->exec(self::STATUS_CONVERSION);
+		self::assertSame(array('t', 'f', 'f', 'f', 'f'), array_map('strval', $this->db->query('select case when status then \'t\' else \'f\' end from brugere where role_id = 1 order by id')->fetchAll(PDO::FETCH_COLUMN)));
+		$check('after the conversion');
+	}
+
+	public function testUserStatusClosedReadsTextWithoutCaseAndSpaces(): void
+	{
+		foreach (array(false, 0, '0', 'f', 'false', 'F', 'False', 'FALSE', ' f', "false\n", ' 0 ') as $closed) {
+			self::assertTrue(user_status_closed($closed), var_export($closed, true) . ' is closed');
+		}
+		foreach (array(null, true, 1, 2, '1', 't', 'true', 'TRUE', 'on', '', 'aktiv') as $active) {
+			self::assertFalse(user_status_closed($active), var_export($active, true) . ' is active');
+		}
 	}
 
 	public function testAssignmentRejectsMissingTargetAndLastAdministrator(): void

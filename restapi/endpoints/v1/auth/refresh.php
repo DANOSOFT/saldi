@@ -2,6 +2,7 @@
 // 20261105 CL/LH A user whose IP limit (brugere.ip_address) does not list the client's address gets no new access token (403), as at login (user_ip_allowed()).
 //                A refresh token issued from a listed address renewed access from any address for 30 days.
 // 20261214 CL/MMR SST-1141: a user whose status is the text 'false' (closed in an older ledger with a varchar status) gets no new access token either.
+// 20261215 CL/MMR SST-1141 / SST-1146: the closed-user check is user_status_closed() (includes/userStatus.php), which reads text without case and surrounding spaces, as the conversion in includes/betweenUpdates.php does.
 /**
  * POST /auth/refresh.php
  * Refresh access token using refresh token
@@ -27,6 +28,7 @@ require_once __DIR__ . '/../../../core/JWT.php';
 require_once __DIR__ . '/../../../core/logging.php';
 
 include_once __DIR__ . '/../../../../includes/db_query.php';
+include_once __DIR__ . '/../../../../includes/userStatus.php';
 include_once __DIR__ . '/../../../../includes/connect.php';
 include_once __DIR__ . '/../../../../includes/stdFunc/userIpAllowed.php';
 
@@ -118,7 +120,7 @@ class AuthRefreshEndpoint extends BaseEndpoint
             return;
         }
         
-        if (array_key_exists('status', $user) && in_array($user['status'], array('f', 'false', false, '0', 0), true)) {
+        if (array_key_exists('status', $user) && user_status_closed($user['status'])) {
             $this->sendResponse(false, null, 'User is closed', 401);
             return;
         }

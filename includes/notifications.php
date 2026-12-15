@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/notifications.php --- ver 5.1.1 --- 2026.12.14 ---
+// ---- includes/notifications.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261208 CL/LH The news item reads settings nyhed from the master database, where Saldi staff set it, not from the company's own settings (it never got there).
 // 20261214 CL/MMR SST-1141: A user whose status is the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean) gets no notifications either.
+// 20261215 CL/MMR SST-1141 / SST-1146: the closed-user check is user_status_closed() (includes/userStatus.php), which reads text without case and surrounding spaces, as the conversion in includes/betweenUpdates.php does.
 /**
  * @return array<string, string> type -> label text id
  */
@@ -127,7 +128,8 @@ function notif_user_can(int $brugerId, string $key, string $level = 'read'): boo
 	$slot = (string) $db . ':' . $brugerId;
 	if (!isset($levels[$slot])) {
 		$r = db_fetch_array(db_select("select rettigheder, status from brugere where id = " . (int) $brugerId, __FILE__ . " linje " . __LINE__));
-		$levels[$slot] = $r && !in_array($r['status'] ?? null, array(false, 'f', 'false', 0, '0'), true) ? perm_user_levels($brugerId, (string) $r['rettigheder']) : array();
+		include_once(__DIR__ . '/userStatus.php');
+		$levels[$slot] = $r && !user_status_closed($r['status'] ?? null) ? perm_user_levels($brugerId, (string) $r['rettigheder']) : array();
 	}
 	$rank = perm_level_rank();
 	$have = isset($levels[$slot][$key]) ? perm_level_valid((string) $levels[$slot][$key]) : 'none';
