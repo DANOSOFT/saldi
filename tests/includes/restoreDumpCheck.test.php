@@ -8,6 +8,8 @@ require_once __DIR__ . '/../../includes/restoreDumpCheck.php';
 
 /**
  * A stream that stores at most $capacity bytes and takes at most 3 bytes per write, to test short and failing writes.
+ * With $stall, every write that stored something is followed by one that stores nothing, so one fwrite() returns a short
+ * positive count (PHP calls stream_write() again inside one fwrite() until it gets 0) and the next fwrite() goes on.
  */
 final class restoreDumpCheckShortStream
 {
@@ -15,18 +17,26 @@ final class restoreDumpCheckShortStream
     public $context;
     public static int $capacity = 0;
     public static string $stored = '';
+    public static bool $stall = false;
+    private static bool $stalled = true;
 
     public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
     {
         self::$stored = '';
+        self::$stalled = true;
         return true;
     }
 
     public function stream_write(string $data): int
     {
+        if (self::$stall && !self::$stalled) {
+            self::$stalled = true;
+            return 0;
+        }
         $n = min(3, strlen($data), self::$capacity - strlen(self::$stored));
         if ($n <= 0) return 0;
         self::$stored .= substr($data, 0, $n);
+        self::$stalled = false;
         return $n;
     }
 }
@@ -826,6 +836,10 @@ final class restoreDumpCheck extends TestCase
             'SESSION' => array("SET SESSION client_encoding = 'LATIN9';\n"),
             'RESET' => array("RESET client_encoding;\n"),
             'over two lines' => array("SET client_encoding =\n'LATIN9';\n"),
+            'SET NAMES' => array("SET NAMES 'LATIN9';\n"),
+            'SET NAMES lower case' => array("set names 'LATIN9';\n"),
+            'SET LOCAL NAMES' => array("SET LOCAL NAMES 'LATIN9';\n"),
+            'SET NAMES DEFAULT' => array("SET NAMES DEFAULT;\n"),
         );
     }
 
@@ -848,6 +862,67 @@ final class restoreDumpCheck extends TestCase
         if (!$refused) $refused = !restore_dump_check_end($state);
         $this->assertTrue($refused, 'a converted dump is refused');
         $this->assertStringContainsString('client_encoding', $state['error']);
+    }
+
+    /**
+     * pg_dump never quotes a setting's name: SET or RESET of a quoted one refuses every dump, converted or not, so neither
+     * client_encoding nor standard_conforming_strings can change unseen; a quoted value, role or column name is fine.
+     */
+    public function testQuotedSettingNamesAreRefused(): void
+    {
+        foreach (array(
+            "SET \"client_encoding\" = 'LATIN9';\n",
+            "SET SESSION \"CLIENT_ENCODING\" TO 'LATIN9';\n",
+            "RESET \"client_encoding\";\n",
+            "SET \"standard_conforming_strings\" = off;\n",
+            "SET U&\"client\\0065ncoding\" = 'LATIN9';\n",
+            "SET \"client_\nencoding\" = 'LATIN9';\n",
+        ) as $sql) {
+            list($ok, , $why) = $this->check($sql);
+            $this->assertFalse($ok, $sql);
+            $this->assertStringContainsString('quoted setting name', $why, $sql);
+        }
+        foreach (array(
+            "SET search_path = \"public\";\n",
+            "SET ROLE \"saldi\";\n",
+            "SET SESSION AUTHORIZATION \"saldi\";\n",
+            "CREATE TABLE public.t (\"names\" integer, \"client_encoding\" text);\n",
+            "SELECT pg_catalog.set_config('search_path', '', false);\n",
+        ) as $sql) {
+            list($ok, , $why) = $this->check($sql);
+            $this->assertTrue($ok, $sql . ' ' . $why);
+        }
+        list($ok, , $why) = $this->check("SET NAMES 'UTF8';\n");
+        $this->assertTrue($ok, 'not converted: SET NAMES is left alone ' . $why);
+    }
+
+    /**
+     * A string passed on in E'' form with very many doubled quotes is one range to double, and a line with very many
+     * strings sends its changes out every 1024: the text is the same as before, and the memory for the changes stays small.
+     */
+    public function testManyQuotesAndStringsOnOneLineNeedLittleMemory(): void
+    {
+        if (!function_exists('memory_reset_peak_usage')) $this->markTestSkipped('needs PHP 8.2 or newer');
+        $cases = array(
+            'doubled quotes' => array("COMMENT ON TABLE t IS 'a\\" . str_repeat("x''", 700000) . "b';\n", "COMMENT ON TABLE t IS E'a\\\\" . str_repeat("x''", 700000) . "b';\n"),
+            'many strings' => array("SELECT " . str_repeat("'x\\', ", 200000) . "'y';\n", "SELECT " . str_repeat("E'x\\\\', ", 200000) . "E'y';\n"),
+        );
+        foreach ($cases as $kind => list($line, $want)) {
+            $state = restore_dump_check_start();
+            restore_dump_check_line($state, "SET standard_conforming_strings = on;\n");
+            $work = fopen('php://temp/maxmemory:65536', 'w+');
+            memory_reset_peak_usage();
+            $before = memory_get_usage();
+            $ok = restore_dump_check_line($state, $line, function ($piece) use ($work) {
+                return fwrite($work, $piece) === strlen($piece);
+            });
+            $peak = memory_get_peak_usage() - $before;
+            $this->assertTrue($ok, "$kind: " . $state['error']);
+            $this->assertLessThan(2 * 1024 * 1024, $peak, "$kind: the changes of one line were all kept in memory");
+            rewind($work);
+            $this->assertSame(hash('sha256', $want), hash('sha256', (string) stream_get_contents($work)), $kind);
+            fclose($work);
+        }
     }
 
     /**
@@ -947,21 +1022,35 @@ final class restoreDumpCheck extends TestCase
         $this->assertSame($ok, restore_psql_restrict_ok($line));
     }
 
+    /**
+     * One fwrite() on the stalling stream returns a short positive count (3 of 38 bytes); restore_write_all() calls fwrite()
+     * again until all is written, so a helper that wrote only once would fail here.
+     */
     public function testWriteAllContinuesAfterShortWrites(): void
     {
         if (!in_array('sst1053short', stream_get_wrappers(), true)) stream_wrapper_register('sst1053short', restoreDumpCheckShortStream::class);
         restoreDumpCheckShortStream::$capacity = 100;
-        $fp = fopen('sst1053short://work', 'w');
-        $this->assertTrue(restore_write_all($fp, "COPY public.adresser (id) FROM stdin;\n"));
-        $this->assertSame("COPY public.adresser (id) FROM stdin;\n", restoreDumpCheckShortStream::$stored);
-        $this->assertTrue(restore_write_all($fp, ''));
-        fclose($fp);
+        restoreDumpCheckShortStream::$stall = true;
+        try {
+            $fp = fopen('sst1053short://probe', 'w');
+            $this->assertSame(3, fwrite($fp, "COPY public.adresser (id) FROM stdin;\n"), 'the fixture gives a short positive count');
+            $this->assertSame(3, fwrite($fp, "COPY"), 'and takes more on the next fwrite()');
+            fclose($fp);
+            $fp = fopen('sst1053short://work', 'w');
+            $this->assertTrue(restore_write_all($fp, "COPY public.adresser (id) FROM stdin;\n"));
+            $this->assertSame("COPY public.adresser (id) FROM stdin;\n", restoreDumpCheckShortStream::$stored);
+            $this->assertTrue(restore_write_all($fp, ''));
+            fclose($fp);
+        } finally {
+            restoreDumpCheckShortStream::$stall = false;
+        }
     }
 
     public function testWriteAllFailsWhenTheFileIsFull(): void
     {
         if (!in_array('sst1053short', stream_get_wrappers(), true)) stream_wrapper_register('sst1053short', restoreDumpCheckShortStream::class);
         restoreDumpCheckShortStream::$capacity = 10;
+        restoreDumpCheckShortStream::$stall = false;
         $fp = fopen('sst1053short://work', 'w');
         $this->assertFalse(restore_write_all($fp, str_repeat('x', 11)));
         $this->assertSame(10, strlen(restoreDumpCheckShortStream::$stored));
@@ -1326,6 +1415,62 @@ final class restoreDumpCheck extends TestCase
         $this->assertStringNotContainsString('flere fejl', $html);
         $this->assertStringNotContainsString('genskabt', $html);
         $this->assertStringNotContainsString('alert(', $html);
+    }
+
+    /**
+     * When the restore fails after psql has run (Greptile/CodeRabbit on #1308/#1309: no version in the restored data),
+     * the failure message gets psql's errors in the same box as the error page, without its title and link; nothing when
+     * psql did not run or the error page would not have been shown. printRestoreFailure() (lifted from admin/restore.php)
+     * prints the box under the message for a RestoreImportFailure and nothing more for another RuntimeException.
+     */
+    public function testAFailureAfterPsqlShowsItsErrors(): void
+    {
+        $errors = array('readable' => true, 'count' => 2, 'more' => 0, 'truncated' => false, 'messages' => array(
+            array('text' => 'ERROR: invalid input syntax for type integer: "<x>"', 'times' => 1),
+            array('text' => 'ERROR: relation "public.grupper" does not exist', 'times' => 1),
+        ));
+        $box = restore_psql_errors_failure_html($errors, $this->psqlErrorTexts(), 'UTF-8');
+        $this->assertStringStartsWith("<div id='restore-import-errors' role='alert'", $box);
+        $this->assertStringContainsString('Databasen meldte 2 fejl.', $box);
+        $this->assertStringContainsString('<li>ERROR: invalid input syntax for type integer: &quot;&lt;x&gt;&quot;</li>', $box);
+        $this->assertStringNotContainsString('gendannet med fejl', $box);
+        $this->assertStringNotContainsString('<a ', $box);
+        $this->assertSame(restore_psql_errors_list_html($errors, $this->psqlErrorTexts(), 'UTF-8'), substr($box, strpos($box, '>') + 1, -strlen('</div>')));
+        $this->assertStringContainsString(restore_psql_errors_list_html($errors, $this->psqlErrorTexts(), 'UTF-8'), restore_psql_errors_html($errors, $this->psqlErrorTexts(), 'UTF-8', 'x'));
+        $clean = array('readable' => true, 'count' => 0, 'more' => 0, 'truncated' => false, 'messages' => array());
+        $this->assertSame('', restore_psql_errors_failure_html($clean, $this->psqlErrorTexts(), 'UTF-8'));
+        $this->assertSame('', restore_psql_errors_failure_html(null, $this->psqlErrorTexts(), 'UTF-8'));
+        $unreadable = array('readable' => false, 'count' => 0, 'more' => 0, 'truncated' => false, 'messages' => array());
+        $this->assertStringContainsString('Kunne ikke læses.', restore_psql_errors_failure_html($unreadable, $this->psqlErrorTexts(), 'UTF-8'));
+
+        $failure = new RestoreImportFailure('The restored database has no version. The existing data has already been replaced.', $box);
+        $this->assertInstanceOf(RuntimeException::class, $failure);
+        $this->assertSame($box, $failure->getDetailsHtml());
+        $this->assertSame('', (new RestoreImportFailure('x'))->getDetailsHtml());
+
+        if (!function_exists('printRestoreFailure')) {
+            $page = (string) file_get_contents(__DIR__ . '/../../admin/restore.php');
+            $this->assertSame(1, preg_match('/^function printRestoreFailure\(RuntimeException \$e\) \{\n.*?^\}\n/ms', $page, $m), 'printRestoreFailure() in admin/restore.php');
+            eval($m[0]);
+        }
+        $log = (string) tempnam(sys_get_temp_dir(), 'sst1053log');
+        $oldLog = ini_set('error_log', $log); // printRestoreFailure() logs the message
+        try {
+            ob_start();
+            printRestoreFailure($failure);
+            $shown = (string) ob_get_clean();
+            ob_start();
+            printRestoreFailure(new RuntimeException('Database restore failed.'));
+            $plain = (string) ob_get_clean();
+        } finally {
+            ini_set('error_log', (string) $oldLog);
+            unlink($log);
+        }
+        $this->assertStringContainsString('has no version', $shown);
+        $this->assertStringContainsString($box, $shown);
+        $this->assertLessThan(strpos($shown, '<script>'), strpos($shown, $box), 'the errors come under the message, before the alert');
+        $this->assertStringContainsString('Database restore failed.', $plain);
+        $this->assertStringNotContainsString('restore-import-errors', $plain);
     }
 
     public function testTheErrorPageClosesAPopupAndSaysWhenTheOutputIsUnreadable(): void

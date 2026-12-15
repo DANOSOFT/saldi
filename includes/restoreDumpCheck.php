@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/restoreDumpCheck.php --- ver 5.1.1 --- 2026.12.09 ---
+// ---- includes/restoreDumpCheck.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,6 +54,10 @@
 // 20261208 CL/MMR restore_psql_import() starts psql with proc_open() (a command list and the work folder as its folder, no shell), so no character of a path is dropped or changes the command; restore_psql_import_available() tells whether proc_open() and proc_close() are both there. The «... og N flere fejl» text says the errors are written to the server log up to 1 MB. restore_psql_import() runs psql with VERBOSITY=verbose and LC_MESSAGES=C; the work file starts with calibration messages of its own (restore_psql_calibration_sql(), a random key), from which restore_psql_errors_read() learns the session's severity words, and restore_psql_error_message() decides by that word (not by the SQLSTATE, which PL/pgSQL can set freely), so a server that writes its messages in another language is read the same way and an unknown word counts as an error. restore_dump_piece_writer() is the work file's writer for restore_dump_check_line() (formerly a closure inside restore()).
 // 20261209 CL/MMR The calibration also raises DEBUG and LOG (client_min_messages debug5 for them), so a backup that shows such messages is not counted as having errors; restore_psql_run() runs the psql probes without a shell (proc_open()), so shell_exec() is not needed.
 // 20261209 CL/MMR psql starts the import in the ledger's client encoding (restore_psql_import(): PGCLIENTENCODING), so the calibration messages come in that encoding whatever the environment sets; a severity word is compared with the calibrated ones as UTF-8 text, read from each encoding a backup can switch the session to (restore_psql_severity_forms(): UTF8, LATIN1, LATIN9, WIN1252), so a SET client_encoding later in the backup does not make a debug or notice message an error; a word that matches none is still an error.
+// 20261215 CL/MMR In a converted dump SET NAMES, the SQL standard's form of SET client_encoding, refuses the file like any other client_encoding statement the conversion cannot follow.
+// 20261215 CL/MMR A SET or RESET of a quoted setting name ("client_encoding", U&"...") refuses the file, as pg_dump never quotes one and the check could not follow what it changes.
+// 20261215 CL/MMR Doubled quotes inside a string passed on in E'' form make one range to double, not one per pair, and a line's changes go out to the work file every 1024 changes (restore_dump_check_emit_ops()), so a long line with many strings or quotes needs little memory for them.
+// 20261215 CL/MMR restore_psql_errors_list_html() is the part of the error page with the count and the listed lines, and RestoreImportFailure carries it to the failure message when the restore fails after psql has run, so those errors are shown there too.
 
 if (!function_exists('ifset')) {
 	include_once(__DIR__ . '/std_func.php'); // ifset(); admin/restore.php has loaded it already, the unit tests have not
@@ -190,9 +194,13 @@ if (!function_exists('restore_dump_check_statement')) {
 		if ($words[0] === 'SET' || $words[0] === 'RESET') {
 			$k = 1;
 			if (in_array(ifset($words, $k), array('SESSION', 'LOCAL'), true)) $k++;
+			$name = ifset($words, $k);
+			// pg_dump never quotes a setting's name; a quoted one ("client_encoding", U&"...") could change client_encoding or
+			// standard_conforming_strings without this check seeing which
+			if ($name === '"' || ($name === 'U' && ifset($words, $k + 1) === '"')) return restore_dump_check_refuse($state, 'SET or RESET of a quoted setting name');
 			// a converted dump's encoding statement in any other form than the one restore_dump_check_line() changes would make
-			// the server read the converted text in the wrong encoding
-			if ($state['client'] !== null && ifset($words, $k) === 'CLIENT_ENCODING') return restore_dump_check_refuse($state, 'client_encoding statement in a form the encoding conversion cannot follow');
+			// the server read the converted text in the wrong encoding (SET NAMES is the SQL standard's form of SET client_encoding)
+			if ($state['client'] !== null && ($name === 'CLIENT_ENCODING' || $name === 'NAMES')) return restore_dump_check_refuse($state, 'client_encoding statement in a form the encoding conversion cannot follow');
 			if (ifset($words, $k) === 'STANDARD_CONFORMING_STRINGS') {
 				$v = ifset($words, $k + 1) === 'TO' ? $k + 2 : $k + 1;
 				$value = ifset($words, $v, '');
@@ -298,7 +306,14 @@ if (!function_exists('restore_dump_check_line')) {
 		$ops = array(); // changes to this line for psql's work file: array('E', at, space before) and array('dbl', from, to)
 		$lastWord = '';
 		$lastWordEnd = -1;
+		$at = 0; // where the text not yet sent to the work file starts
 		while ($i < $len) {
+			if (count($ops) >= 1024) {
+				// the changes so far go out now, so a long line with many strings keeps few of them in memory (a later refusal
+				// in this line still refuses the file, whose work file is then removed)
+				if (!restore_dump_check_emit_ops($line, $at, $ops, $emit, $state['utf8'])) return false;
+				$ops = array();
+			}
 			$c = $line[$i];
 			if ($state['mode'] === "'" || $state['mode'] === '"') {
 				$q = $state['mode'];
@@ -307,7 +322,12 @@ if (!function_exists('restore_dump_check_line')) {
 				if ($q === "'" && $state['erw']) {
 					// Passed on in E'' form: its backslashes (text under standard_conforming_strings on) are doubled, so the value stays
 					$segEnd = $end === false ? $len : $end;
-					if ($segEnd > $i) $ops[] = array('dbl', $i, $segEnd);
+					$last = count($ops) - 1;
+					if ($segEnd > $i && $last >= 0 && $ops[$last][0] === 'dbl' && strspn($line, "'", $ops[$last][2], $i - $ops[$last][2]) === $i - $ops[$last][2]) {
+						$ops[$last][2] = $segEnd; // only doubled quotes since the last range, which have no backslash: one range
+					} elseif ($segEnd > $i) {
+						$ops[] = array('dbl', $i, $segEnd);
+					}
 				} elseif ($q === "'" && $end !== false) {
 					// Inside a string a backslash is text for psql, but an odd run of them right before a quote is read as an escaped
 					// quote in an E'' string or with standard_conforming_strings off, which the backup itself can switch at run time:
@@ -366,6 +386,7 @@ if (!function_exists('restore_dump_check_line')) {
 				continue;
 			}
 			if ($c === "'" || $c === '"') {
+				if ($c === '"') $state['words'][] = '"'; // a quoted name, as one marker that no key word equals (restore_dump_check_statement())
 				if ($c === "'") {
 					if ($state['econt'] === 2) {
 						// PostgreSQL joins this part to the string before and reads it in that string's mode: no prefix of its own
@@ -434,18 +455,36 @@ if (!function_exists('restore_dump_check_line')) {
 			$i++;
 		}
 		if ($state['econt'] > 0) $state['econt'] = 2; // the line break PostgreSQL needs between the parts of a continued string
-		$at = 0;
+		if (!restore_dump_check_emit_ops($line, $at, $ops, $emit, $state['utf8'])) return false;
+		return restore_dump_check_emit_range($line, $at, strlen($line), false, $emit, $state['utf8']);
+	}
+}
+
+if (!function_exists('restore_dump_check_emit_ops')) {
+	/**
+	 * Sends a line's text up to its last waiting change to $emit: the bytes before each change as they are, then the change
+	 * (E before a string, or a range with its backslashes doubled). restore_dump_check_line() calls it whenever 1024
+	 * changes are waiting and at the end of the line.
+	 *
+	 * @param string $line the line
+	 * @param int $at where the text not yet sent starts, updated
+	 * @param list<array{0: string, 1: int, 2: int|bool}> $ops the waiting changes in the order of their position: array('E', at, space before) or array('dbl', from, to)
+	 * @param callable $emit function (string $piece): bool
+	 * @param bool $utf8 the dump is UTF-8
+	 * @return bool false when a write failed
+	 */
+	function restore_dump_check_emit_ops($line, &$at, array $ops, $emit, $utf8) {
 		foreach ($ops as $op) {
-			if (!restore_dump_check_emit_range($line, $at, $op[1], false, $emit, $state['utf8'])) return false;
+			if (!restore_dump_check_emit_range($line, $at, $op[1], false, $emit, $utf8)) return false;
 			if ($op[0] === 'E') {
 				if (!$emit($op[2] ? ' E' : 'E')) return false;
 				$at = $op[1];
 			} else {
-				if (!restore_dump_check_emit_range($line, $op[1], $op[2], true, $emit, $state['utf8'])) return false;
+				if (!restore_dump_check_emit_range($line, $op[1], $op[2], true, $emit, $utf8)) return false;
 				$at = $op[2];
 			}
 		}
-		return restore_dump_check_emit_range($line, $at, strlen($line), false, $emit, $state['utf8']);
+		return true;
 	}
 }
 
@@ -1055,11 +1094,50 @@ if (!function_exists('restore_psql_errors_html')) {
 		$h = function ($s) use ($charset) {
 			return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, $charset);
 		};
-		$html = "<div id='restore-import-errors' role='alert' style='border:2px solid #c00; border-radius:6px; padding:12px 16px; margin:24px auto; max-width:720px; text-align:left'>";
+		$unchecked = !empty($errors['readable']) && !empty($errors['truncated']) && (int) ifset($errors, 'count', 0) === 0; // no error in the part read, the rest unknown
+		$html = "<div id='restore-import-errors' role='alert' style='" . restore_psql_errors_box_style() . "'>";
+		$html .= "<b style='color:#c00'>" . $h(ifset($texts, $unchecked ? 'unchecked_title' : 'title', '')) . "</b>";
+		$html .= restore_psql_errors_list_html($errors, $texts, $charset);
+		// in a popup window «Luk» sends the window that opened it to $continueUrl and closes (the restore has logged the ledger
+		// out, so this window has nothing left to show); without that window the link itself goes there
+		$onclick = $popup ? " onclick=\"if (window.opener &amp;&amp; !window.opener.closed) {window.opener.location.href = " . $h(json_encode((string) $continueUrl, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)) . "; window.close(); return false;}\"" : '';
+		$html .= "<p><a href='" . $h($continueUrl) . "'$onclick>" . $h($popup ? ifset($texts, 'close', '') : ifset($texts, 'login', '')) . "</a></p>";
+		$html .= "</div>";
+		return $html;
+	}
+}
+
+if (!function_exists('restore_psql_errors_box_style')) {
+	/**
+	 * The style of the box around psql's errors, on the error page and with a failure message.
+	 *
+	 * @return string
+	 */
+	function restore_psql_errors_box_style() {
+		return 'border:2px solid #c00; border-radius:6px; padding:12px 16px; margin:24px auto; max-width:720px; text-align:left';
+	}
+}
+
+if (!function_exists('restore_psql_errors_list_html')) {
+	/**
+	 * What psql reported, for restore_psql_errors_html() and restore_psql_errors_failure_html(): how many errors (or that the
+	 * output could not be read, or not completely), the listed lines (each with how often it came), «... og N flere fejl»
+	 * and «Fejlteksten er afkortet». The lines are already in the page's character set; everything is escaped here.
+	 *
+	 * @param array{readable: bool, count: int, messages: list<array{text: string, times: int}>, more: int, truncated: bool} $errors from restore_psql_errors_read()
+	 * @param array $texts from restore_psql_errors_texts()
+	 * @param string $charset the page's character set
+	 * @return string HTML
+	 */
+	function restore_psql_errors_list_html(array $errors, array $texts, $charset) {
+		$charset = $charset ? (string) $charset : 'UTF-8';
+		$h = function ($s) use ($charset) {
+			return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+		};
+		$html = '';
 		$count = (int) ifset($errors, 'count', 0);
 		$truncated = !empty($errors['truncated']);
 		$unchecked = !empty($errors['readable']) && $truncated && $count === 0; // no error in the part read, the rest unknown
-		$html .= "<b style='color:#c00'>" . $h(ifset($texts, $unchecked ? 'unchecked_title' : 'title', '')) . "</b>";
 		if (empty($errors['readable'])) {
 			$html .= "<p>" . $h(ifset($texts, 'unreadable', '')) . "</p>";
 		} elseif ($unchecked) {
@@ -1083,11 +1161,50 @@ if (!function_exists('restore_psql_errors_html')) {
 		if ($truncated && !$unchecked) {
 			$html .= "<p>" . $h(ifset($texts, 'truncated', '')) . "</p>";
 		}
-		// in a popup window «Luk» sends the window that opened it to $continueUrl and closes (the restore has logged the ledger
-		// out, so this window has nothing left to show); without that window the link itself goes there
-		$onclick = $popup ? " onclick=\"if (window.opener &amp;&amp; !window.opener.closed) {window.opener.location.href = " . $h(json_encode((string) $continueUrl, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)) . "; window.close(); return false;}\"" : '';
-		$html .= "<p><a href='" . $h($continueUrl) . "'$onclick>" . $h($popup ? ifset($texts, 'close', '') : ifset($texts, 'login', '')) . "</a></p>";
-		$html .= "</div>";
 		return $html;
+	}
+}
+
+if (!function_exists('restore_psql_errors_failure_html')) {
+	/**
+	 * What psql reported, for the failure message when the restore fails after psql has run (psql's exit status, or no
+	 * version in the restored data): the same box as the error page without its title and link, or '' when the error page
+	 * would not have been shown (restore_psql_errors_need_page()) or psql did not run.
+	 *
+	 * @param array|null $errors from restore_psql_errors_read(), null when psql did not run
+	 * @param array $texts from restore_psql_errors_texts()
+	 * @param string $charset the page's character set
+	 * @return string HTML
+	 */
+	function restore_psql_errors_failure_html($errors, array $texts, $charset) {
+		if (!is_array($errors) || !restore_psql_errors_need_page($errors)) return '';
+		return "<div id='restore-import-errors' role='alert' style='" . restore_psql_errors_box_style() . "'>" . restore_psql_errors_list_html($errors, $texts, $charset) . "</div>";
+	}
+}
+
+if (!class_exists('RestoreImportFailure')) {
+	/**
+	 * A restore() failure after the ledger was dropped, with what psql reported while it loaded the backup
+	 * (restore_psql_errors_failure_html()); admin/restore.php's printRestoreFailure() shows it under the message.
+	 */
+	class RestoreImportFailure extends RuntimeException {
+		/** @var string */
+		private $detailsHtml;
+
+		/**
+		 * @param string $message the failure message
+		 * @param string $detailsHtml HTML, already escaped ('' for none)
+		 */
+		public function __construct($message, $detailsHtml = '') {
+			parent::__construct((string) $message);
+			$this->detailsHtml = (string) $detailsHtml;
+		}
+
+		/**
+		 * @return string HTML, already escaped
+		 */
+		public function getDetailsHtml() {
+			return $this->detailsHtml;
+		}
 	}
 }
