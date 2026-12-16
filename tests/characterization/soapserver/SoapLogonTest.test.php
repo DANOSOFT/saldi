@@ -72,10 +72,14 @@ final class SoapLogonTest extends CharacterizationTestCase
         self::$users = [];
         self::$sessionIds = [];
         if (isset(self::$tenant) && self::$tenant) {
-            // the line a right password writes to the checkout's temp folder, named after this class's own database
-            $log = CharacterizationEnv::repoRoot() . '/temp/.ht_' . CharacterizationEnv::testDb() . '.log';
-            if (is_file($log)) {
-                unlink($log);
+            // the line a right password writes to the checkout's temp folder, named after this class's own database:
+            // temp/.ht_<db>.log, or temp/<db>/.ht_<db>.log where the line goes through includes/applicationLog.php
+            $db = CharacterizationEnv::testDb();
+            foreach (['/temp/.ht_' . $db . '.log', '/temp/' . $db . '/.ht_' . $db . '.log'] as $file) {
+                $log = CharacterizationEnv::repoRoot() . $file;
+                if (is_file($log)) {
+                    unlink($log);
+                }
             }
         }
         parent::tearDownAfterClass();
