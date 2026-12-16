@@ -234,6 +234,7 @@
 // 20261128 LH Escape all row and card inline onclick arguments via poolOnclickArg(), and escape the saved row's date cell.
 // 20261130 CL/MMR SST-930 (CodeRabbit) Conflict-safe in-window insert; fakturanr. "0" kept; activeOnly=1 on automatic readings; bulk read retries skipped documents that are still unsaved.
 // 20261202 CL/MMR SST-930 (review) poolFolderSyncInsert() returns null for a failed MySQL insert; poolBackgroundRefresh is set during the background list fetches.
+// 20261203 CL/MMR SD-890 The account lookup gets the texts for a short debitor/kreditor search: prefixSearchHint (account.lookup.prefix_hint) when two characters only matched the start of the account number and name, shortSearchHint (account.lookup.too_short) for one character, letterOrDigitHint (account.lookup.no_letter_or_digit) for a term without a letter or digit.
 // 20261207 CL/LH An XML file in the pool reads the EasyUBL key from the master database (db_select()'s $global), where includes/opdat_5.0.php stores it, so it is shown readable again.
 //                The integration had removed the include of connect.php that switched to the master database for this query.
 // 20261208 CL/MMR SST-930 (Codex) No new globals (poolFolderSyncAddedNames(), poolFolderSyncIsMysql()); ifset() for array reads; the lookup catches mysqli_sql_exception.
@@ -6640,7 +6641,10 @@ HTML;
 		previous: "' . findtekst('2598|Forrige', $langId) . '",
 		next: "' . findtekst('1200|Næste', $langId) . '",
 		today: "' . findtekst('2773|I dag', $langId) . '",
-		week: "' . findtekst('2669|Uge', $langId) . '"
+		week: "' . findtekst('2669|Uge', $langId) . '",
+		prefixSearchHint: ' . jsString(array(findtekst('account.lookup.prefix_hint|Søger kun på begyndelsen af kontonr. og navn. Skriv mindst %s tegn for at søge i hele navnet.', $langId))) . ',
+		shortSearchHint: ' . jsString(array(findtekst('account.lookup.too_short|Skriv mindst %s tegn for at søge.', $langId))) . ',
+		letterOrDigitHint: ' . jsString(array(findtekst('account.lookup.no_letter_or_digit|Skriv et bogstav eller et tal for at søge.', $langId))) . '
 	};
 	
 	document.addEventListener("DOMContentLoaded", function() {

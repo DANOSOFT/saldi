@@ -78,7 +78,7 @@ function lineAt(text, index) {
   return line;
 }
 
-function scriptBlocks(text, offsetLine) {
+export function scriptBlocks(text, offsetLine = 1) {
   const blocks = [];
   for (const match of text.matchAll(SCRIPT)) {
     const attributes = match[1];
@@ -86,7 +86,8 @@ function scriptBlocks(text, offsetLine) {
     const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attributes)?.[1]?.toLowerCase() ?? "";
     if (type && !["text/javascript", "application/javascript", "module"].includes(type)) continue;
     const start = match.index + match[0].indexOf(">") + 1;
-    blocks.push({ line: offsetLine + lineAt(text, start) - 1, code: match[2], module: type === "module" });
+    const column = start - text.lastIndexOf("\n", start - 1) - 1;
+    blocks.push({ line: offsetLine + lineAt(text, start) - 1, column, code: match[2], module: type === "module" });
   }
   return blocks;
 }

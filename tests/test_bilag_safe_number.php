@@ -1,5 +1,5 @@
 <?php
-// --- tests/test_bilag_safe_number.php --- 2026-11-27 ---
+// --- tests/test_bilag_safe_number.php --- 2026-12-06 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261023 LOE Cover SST-888: a voucher number that does not fit kassekladde.bilag is rejected
@@ -16,6 +16,7 @@
 // 20261028 LOE Cover SST-888 (review): the taken-number query, the offered number, the staging clear and the
 //                 first line of a new journal are all pinned, so a number the column cannot hold cannot reach any of them.
 // 20261127 LOE SST-906 the exhaustion refusal and the refused-line list each have a fifth occurrence: a line whose own fiscal year is used up.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 //
 //   php tests/test_bilag_safe_number.php
 //
@@ -23,6 +24,7 @@
 // replacement branch of bilagSafeNumber() is covered by its call to bilagNextNumberForJournal(),
 // which needs a journal and is exercised by the manual run.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../finans/kassekladde_includes/bilagNumber.php';
 
 # The allocator reads the journal's highest number and the staged lines; the test supplies those two
