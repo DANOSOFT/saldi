@@ -27,6 +27,7 @@
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
 // 20261216 CL/MMR SST-1090 A POS sale checks the till's difference account (POS box9) before it writes anything (pos_till_difference_account()).
+//                 post_sales_invoice() called without a transaction of the caller's own posts in one of its own, so a refusal leaves nothing written.
 //                 A value that is not an account in the year's chart refuses the sale with a message, without a database error.
 //                 A missing account refuses only a sale with an øre difference, before the sale is marked posted.
 //                 The closing øre correction of a POS sale is posted only on an account in the year's chart.
@@ -35,13 +36,34 @@ require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
 
 /**
- * Post debtor invoices or POS batches with the existing caller-owned transaction.
+ * Post debtor invoices or POS batches. Inside the caller's transaction (bogfor(), the POS day close, the REST import) the
+ * caller commits or rolls back as before. A call without one gets a transaction of its own, committed on OK and rolled
+ * back otherwise, so a refused posting leaves nothing written (SST-1090).
  *
  * @param int|string $id Order ID or the legacy POS closing list.
  * @param string $kilde Posting source, including Dagsafslutning for POS closings.
  * @return string Existing posting status or validation message.
  */
 function post_sales_invoice($id, $kilde) {
+	$ownTransaction = empty($GLOBALS['db_transaktion_depth']);
+	if ($ownTransaction) {
+		transaktion('begin');
+	}
+	$svar = post_sales_invoice_rows($id, $kilde);
+	if ($ownTransaction) {
+		transaktion($svar === 'OK' ? 'commit' : 'rollback');
+	}
+	return $svar;
+}
+
+/**
+ * The posting itself, with the transaction post_sales_invoice() or its caller holds.
+ *
+ * @param int|string $id Order ID or the legacy POS closing list.
+ * @param string $kilde Posting source, including Dagsafslutning for POS closings.
+ * @return string Existing posting status or validation message.
+ */
+function post_sales_invoice_rows($id, $kilde) {
 
 	include(__DIR__ . '/genberegn.php');
 	include(__DIR__ . '/forfaldsdag.php');
@@ -264,7 +286,7 @@ function post_sales_invoice($id, $kilde) {
 	# when the sale has an øre difference (below).
 	$posDiffAccount = '';
 	if ($art == 'PO') {
-		$tillDiff = pos_till_difference_account($kasse, $regnaar);
+		$tillDiff = pos_till_difference_account($kasse, $regnaar, $sprog_id);
 		if ($tillDiff['error']) {
 			return $tillDiff['error'];
 		}
@@ -1209,8 +1231,9 @@ function post_sales_invoice($id, $kilde) {
 		if (!$difkto) {
 			$r = db_fetch_array(db_select("select * from grupper where art = 'OreDif'", __FILE__ . " linje " . __LINE__));
 			$difkto = $r['box2'];
-			if (!$difkto)
+			if (!$difkto) {
 				return ('Manglende kontonummer til &oslash;redifferencer - Se indstillinger -> diverse -> &oslash;rediff');
+			}
 		}
 		# 20261216 SST-1090 A POS sale's øre correction is posted only on an account in the year's chart.
 		if ($art == 'PO' && !pos_account_in_chart($difkto, $regnaar)) {
@@ -1339,12 +1362,11 @@ function sales_invoice_balance_difference($id, $headerTotal, $valuta, $valutakur
  *
  * @param int|string $kasse Till number (1 is the first till).
  * @param int|string $regnaar Fiscal year.
+ * @param int|string $sprog_id Language of the message.
  * @return array{account: string, error: string} account: the account number, '' when the till has none or it is not usable;
  *         error: the message refusing the sale when the till has a value that is not an account in the year's chart, else ''.
  */
-function pos_till_difference_account($kasse, $regnaar) {
-	global $sprog_id;
-
+function pos_till_difference_account($kasse, $regnaar, $sprog_id) {
 	$kasse = (int)$kasse;
 	$regnaar = (int)$regnaar;
 	$r = db_fetch_array(db_select("select box9 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__));
@@ -1372,6 +1394,7 @@ function pos_account_in_chart($account, $regnaar) {
 	if (!preg_match('/^[0-9]{1,15}$/', $account)) {
 		return false;
 	}
+	$account = db_escape_string($account);
 	$regnaar = (int)$regnaar;
 	$qtxt = "select id from kontoplan where kontonr = '$account' and regnskabsaar = '$regnaar'";
 	return (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
