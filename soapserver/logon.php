@@ -27,6 +27,7 @@
 //                 The password is checked in the company database first, and only a right password writes the session row, with the user's rights and fiscal year.
 // 20261216 CL/MMR MB-232 Review: a closed account, a closed user and a client address outside the user's IP limit are refused before the session row is written, with an error answer.
 //                 A password stored with saldikrypt() is accepted too, as on the web and REST logins.
+//                 $db_type from connect.php is global, as the database helpers read it.
 ini_set("soap.wsdl_cache_enabled", "1");
 
 function logon($string) {
@@ -36,6 +37,9 @@ function logon($string) {
 	$unixtime=date("U");
 	require_once __DIR__ . '/../includes/db_query.php';
 	require_once __DIR__ . '/../includes/applicationLog.php';
+	// Set by includes/connect.php below. The database helpers in includes/db_query.php read the engine as a global,
+	// so it is global here too; the connection settings stay local.
+	global $db_type;
 	/**
 	 * Set by includes/connect.php, included here inside the function, so they are local to logon():
 	 * @var string $sqhost
