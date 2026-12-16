@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261202 CL/MMR Created (SST-841, review on PR #969).
  * 20261202 CL/MMR Codex round 31: the doubles keep their state in a class and read keys through ifset(), no $GLOBALS lookups.
+ * 20261216 CL/MMR SST-1150: only the rentalperiod block is run (up to the next block), not every block after it to the end of the file.
  */
 final class rentalPaymentColumnsDb
 {
@@ -86,7 +87,14 @@ final class rentalPaymentColumnsMigration extends TestCase
         $src = (string)file_get_contents(__DIR__ . '/../../includes/betweenUpdates.php');
         $start = strpos($src, '// 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url hold');
         self::assertNotFalse($start, 'the rentalperiod block is in includes/betweenUpdates.php');
-        $block = substr($src, $start, strrpos($src, '?>') - $start);
+        // Only this block: up to the next block (a blank line, then its comment), or the end of the file.
+        $stop = (int)strpos($src, '?>', (int)$start);
+        $next = strpos($src, "\n\n// ", (int)$start);
+        if ($next !== false && $next < $stop) {
+            $stop = $next;
+        }
+        $block = substr($src, (int)$start, $stop - (int)$start);
+        self::assertStringEndsWith("\n}", rtrim($block, "\n"), 'the block ends with its closing brace');
         (static function (string $block, string $db_type): void {
             $db = 'saldi_1';
             eval($block);
