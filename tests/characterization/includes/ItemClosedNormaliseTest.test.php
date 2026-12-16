@@ -15,6 +15,7 @@
 //                A failed update leaves the step to the next login; an item inserted during the step gets '0'.
 //                '0 ' and '1 ' (trailing space) are normalised too.
 // 20261216 CL/SS MB-222 A failed update leaves no default behind, even when DROP DEFAULT would fail too.
+//                That test skips without a superuser role, which an event trigger needs.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -116,6 +117,9 @@ final class ItemClosedNormaliseTest extends CharacterizationTestCase
     public function test_a_failed_update_never_leaves_the_default_behind(): void
     {
         // Whatever stopped the update (a dropped connection, a timeout) can stop a DROP DEFAULT after it too.
+        if (self::one('SELECT rolsuper FROM pg_roles WHERE rolname = current_user')['rolsuper'] !== 't') {
+            $this->markTestSkipped('needs a superuser role: an event trigger refuses the DROP DEFAULT');
+        }
         self::rows("CREATE FUNCTION mb222_fail() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'mb222 update refused'; END \$\$");
         self::rows('CREATE TRIGGER mb222_fail BEFORE UPDATE ON varer FOR EACH STATEMENT EXECUTE FUNCTION mb222_fail()');
         self::rows("CREATE FUNCTION mb222_no_drop() RETURNS event_trigger LANGUAGE plpgsql AS \$\$ BEGIN IF current_query() ILIKE '%DROP DEFAULT%' THEN RAISE EXCEPTION 'mb222 drop refused'; END IF; END \$\$");
