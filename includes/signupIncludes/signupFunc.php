@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-12-16 ---
+// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -75,7 +75,6 @@
 // 20261214 CL/PS A login later on the day the operator panel closed an account counts as after the closing (applied_at's time of day).
 //                signup_activate() reads its final write back and tries it once more; if it still did not take, the log says how to finish it.
 // 20261214 CL/ASR The trial is 14 days unless the trial_days setting says otherwise (was 30), as the website says.
-// 20261216 CL/ASR signup_mailbox_rule() also falls back to 14 trial days when the trial_days setting is missing (was 30).
 
 /** @var string $sqhost  from includes/connect.php */
 /** @var string $squser  from includes/connect.php */
@@ -1457,7 +1456,7 @@ if (!function_exists('signup_mailbox_rule')) {
 		return signup_mailbox_decision(
 			signup_mailbox_history($email),
 			date('Y-m-d'),
-			(int)signup_setting('trial_days', '14'),
+			(int)signup_setting('trial_days', '30'),
 			(int)signup_setting('trial_grace_days', '14'),
 			(int)signup_setting('cooldown_months', '3'),
 			date('Y-m-d H:i:s')
