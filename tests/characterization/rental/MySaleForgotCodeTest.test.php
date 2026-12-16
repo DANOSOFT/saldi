@@ -247,9 +247,10 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         preg_match_all("~<script type='text/javascript'>alert\\((.*?)\\);</script>~s", $html, $m);
         $texts = [];
         foreach ($m[1] as $literal) {
-            $decoded = json_decode($literal); // jsString() prints a JSON string literal, which is valid JavaScript
-            $this->assertIsString($decoded, 'a popup that is not a valid string literal: alert(' . $literal . ')');
-            $texts[] = $decoded;
+            // one JavaScript string literal, single- or double-quoted, with every quote of its own kind escaped
+            $valid = preg_match('~^(\'(?:[^\'\\\\\\n]|\\\\.)*\'|"(?:[^"\\\\\\n]|\\\\.)*")$~s', $literal) === 1;
+            $this->assertTrue($valid, 'a popup that is not one valid string literal: alert(' . $literal . ')');
+            $texts[] = $literal[0] === '"' ? json_decode($literal) : stripcslashes(substr($literal, 1, -1));
         }
         $this->assertContains($text, $texts, 'the popup');
     }
