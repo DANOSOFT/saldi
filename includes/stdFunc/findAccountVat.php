@@ -35,8 +35,9 @@
  * when the year has none.
  *
  * @param int|string $accountNo the ledger account (kontoplan.kontonr)
- * @return string|null the VAT group's account (grupper.box1, digits only), or NULL when the account has no valid VAT
- *                     code or its VAT group has no valid account
+ * @return string|null the VAT group's account (grupper.box1 as a whole account number: an optional minus and 1-15
+ *                     digits without leading zeros), or NULL when the account has no valid VAT code or its VAT group
+ *                     has no valid account (empty, 0, not a whole number or more than 15 digits)
  */
 function findAccountVat($accountNo) {
 	global $regnaar;
@@ -44,15 +45,17 @@ function findAccountVat($accountNo) {
 	$fiscalYear = (int)$regnaar;
 	$qtxt = "select moms from kontoplan where kontonr = '" . db_escape_string((string)$accountNo) . "' and regnskabsaar = '$fiscalYear'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	if ($r && preg_match('/^([A-Z])([0-9]+)$/', trim((string)$r['moms']), $vatCode)) {
+	if ($r && preg_match('/^([A-Z])([0-9]{1,9})$/', trim((string)$r['moms']), $vatCode)) {
 		$vatType = $vatCode[1] . 'M';
 		$vatNo = (int)$vatCode[2];
 		$qtxt = "select box1 from grupper where art = '$vatType' and kodenr = '$vatNo'";
 		$qtxt .= " and (fiscal_year = '$fiscalYear' or coalesce(fiscal_year, 0) = 0)";
 		$qtxt .= " order by coalesce(fiscal_year, 0) desc, id";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r && ctype_digit(trim((string)$r['box1']))) {
-			$vatAccount = trim((string)$r['box1']);
+		# An account number: an optional minus and at most 15 significant digits (transaktioner.kontonr is
+		# numeric(15,0)), leading zeros dropped; 0 is no account.
+		if ($r && preg_match('/^(-?)0*([1-9][0-9]{0,14})$/', trim((string)$r['box1']), $account)) {
+			$vatAccount = $account[1] . $account[2];
 		}
 	}
 	return $vatAccount;
