@@ -1,5 +1,5 @@
 <?php
-// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 //                 Import & eksport also holds importer_debitor, exporter_debitor, importer_kreditor and exporter_kreditor; the import pages are named as the section links them.
 // 20261110 CDX/ASR Include the current CRM page in the shared breadcrumb map.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261215 CL/SS SD-882 Retur af webordre in the till.
 return array(
 	'modules' => array(
 		'finans'     => array('l' => '600|Finans', 'href' => ''),
@@ -133,6 +134,7 @@ return array(
 		'debitor/crmvisning.php' => array('m' => 'debitor', 'l' => '813|Visning', 'p' => '/debitor/crmkalender.php'),
 		'debitor/crmopret.php' => array('m' => 'debitor', 'l' => '1232|Opret', 'p' => '/debitor/crmkalender.php'),
 		'debitor/pos_ordre.php' => array('m' => 'pos', 'l' => '5606|Kassesystem', 'p' => ''),
+		'debitor/pos_webReturn.php' => array('m' => 'pos', 'l' => '8070|Retur af webordre', 'p' => '/debitor/pos_ordre.php'),
 		'debitor/cashCountHistory.php' => array('m' => 'pos', 'l' => '|Tidligere kasseoptællinger', 'p' => '/debitor/pos_ordre.php'),
 		// debitor/payments/
 		'debitor/payments/lane3000_afstemning.php' => array('m' => 'pos', 'l' => '2257|Afstemning', 'p' => '/debitor/pos_ordre.php'),

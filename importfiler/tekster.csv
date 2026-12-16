@@ -7029,6 +7029,30 @@
 8067	Reguleret til det, der er tilbage at kreditere	Adjusted to what is left to credit	Regulert til det som er igjen å kreditere
 8068	Alt på fakturaen er krediteret	Everything on the invoice has been credited	Alt på fakturaen er kreditert
 8069	Kundenote	Customer note	Kundenotat
+8070	Retur af webordre	Return of web order	Retur av nettordre
+8071	Shopify-ordre eller fakturanr.	Shopify order or invoice no.	Shopify-ordre eller fakturanr.
+8072	Søg	Search	Søk
+8073	Ingen fakturerede webordrer fundet	No invoiced web orders found	Ingen fakturerte nettordrer funnet
+8074	Retur af webordre kræver, at kassen afregner debitorordrer (POS-indstillingen for sæt og debitorordrer).	Return of web orders requires the till to settle debtor orders (the POS setting for sets and debtor orders).	Retur av nettordre krever at kassen gjør opp debitorordrer (POS-innstillingen for sett og debitorordrer).
+8075	Tilbage at returnere	Left to return	Igjen å returnere
+8076	Antal retur	Quantity returned	Antall retur
+8077	Læg på lager	Back on stock	Legg på lager
+8078	Udbetales som	Refunded as	Utbetales som
+8079	Ny søgning	New search	Nytt søk
+8080	Vælg mindst én vare	Pick at least one item	Velg minst én vare
+8081	Mere end der er tilbage på linjen	More than is left on the line	Mer enn det som er igjen på linjen
+8082	Ugyldigt antal	Invalid quantity	Ugyldig antall
+8083	Linjen hører ikke til ordren	The line does not belong to the order	Linjen hører ikke til ordren
+8084	Udbetales til kunden	Refund to the customer	Utbetales til kunden
+8085	Der er intet tilbage at returnere på ordren	There is nothing left to return on the order	Det er ingenting igjen å returnere på ordren
+8086	Webordre	Web order	Nettordre
+8087	Udfør retur	Complete return	Utfør retur
+8088	Returneringen er bogført	The return has been posted	Returen er bokført
+8089	Siden er udløbet. Kontrollér returneringen igen.	The page has expired. Check the return again.	Siden er utløpt. Kontroller returen igjen.
+8090	Til kassen	To the till	Til kassen
+8091	Ukendt betalingsform	Unknown payment method	Ukjent betalingsmåte
+8092	Ordren er ikke en faktureret webordre	The order is not an invoiced web order	Ordren er ikke en fakturert nettordre
+8093	Vælg en kasse i kassesystemet først	Select a register in the POS first	Velg en kasse i kassesystemet først
 8400	Send "Bemærkning til ordre" med på e-fakturaer	Include "Order note" on e-invoices	Send "Ordrenotat" med på e-fakturaer
 8401	Afmærkes feltet, sendes teksten i "Bemærkning til ordre" med som bemærkning på e-fakturaer, e-kreditnotaer og e-ordrer. Feltet bruges ofte til interne noter, så det er slået fra som standard. PDF-fakturaen er uændret.	When ticked, the text in "Order note" is sent as the note on e-invoices, e-credit notes and e-orders. The field is often used for internal notes, so this is off by default. The PDF invoice is unchanged.	Når feltet er avkrysset, sendes teksten i "Ordrenotat" med som merknad på e-fakturaer, e-kreditnotaer og e-ordrer. Feltet brukes ofte til interne notater, så det er slått av som standard. PDF-fakturaen er uendret.
 8402	Afmærkes feltet, kommer der en besked ved levering af en ordre, når kostprisen på en vare er anslået, fordi der ikke var et købsparti at tage den fra, og prisen kommer fra varekortet eller fra en åben indkøbsordre med en anden pris end varekortet. Kostprisen beregnes ens, uanset om feltet er afmærket.	If ticked, delivering an order shows a message when an item's cost price was estimated because there was no purchase lot to take it from, and the price comes from the item card or from an open purchase order whose price differs from the item card. The cost price is calculated the same way whether or not this is ticked.	Hvis feltet er avkrysset, vises en melding ved levering av en ordre når kostprisen på en vare er anslått fordi det ikke fantes et innkjøpsparti å ta den fra, og prisen kommer fra varekortet eller fra en åpen innkjøpsordre med en annen pris enn varekortet. Kostprisen beregnes likt uansett om feltet er avkrysset.

@@ -4,6 +4,7 @@
 // 20261006 CL/LH SST-839: LAN print servers (private IPs, localhost, .local, single-label names) are reached over HTTP again; other hosts keep the HTTPS rule.
 // 20261117 CL/ASR afslut() calls shopSyncDrainQueue() after its commit (SST-876): the stubs have it.
 // 20261125 CL/SS MB-49: the real pos_payment_is_card() is loaded, as afslut() now uses it.
+// 20261215 CL/SS SD-882: the stub answers the Shopify schema query that afslut() makes since SD-844 (#1183): not installed.
 
 /**
  * Run with: php tests/test_pos_cash_checkout.php
@@ -56,6 +57,9 @@ if (($argv[1] ?? '') === '--case') {
         }
         if (str_contains($sql, 'from pos_betalinger')) {
             return new ArrayIterator([]);
+        }
+        if (str_contains($sql, "var_grp = 'shopify'")) {
+            return new ArrayIterator([]); // no Shopify schema: checkout skips the pickup/delivery contact check (SD-844)
         }
         if (str_contains($sql, 'select box3,box4,box5,box6')) {
             return new ArrayIterator([[
