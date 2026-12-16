@@ -17,7 +17,8 @@
 // groups had one) is used only when the year has none, and a single group
 // posts as before, also on a negative account. A group only for another year,
 // or one whose account is 0 or not an account number, stops the posting with
-// the VAT setup message and leaves nothing behind.
+// the VAT setup message and leaves nothing behind. Any group number the
+// integer grupper.kodenr holds (up to 2147483647, also zero-padded) is found.
 //
 // Requires the docker-compose stack - skips cleanly otherwise.
 //
@@ -119,6 +120,22 @@ final class FindAccountVatFiscalYearTest extends CharacterizationTestCase
         $this->assertVatPostedOn($orderId, self::$yearVatAccount, 25.00, []);
     }
 
+    public function test_any_group_number_the_integer_kodenr_holds_is_found(): void
+    {
+        $otherYearVat = self::freeAccount();
+        foreach ([1000000000, 2147483647] as $kodenr) {
+            [$revenue] = self::vatCode([[self::$regnaar + 1, $otherYearVat], [self::$regnaar, self::$yearVatAccount]], $kodenr);
+            $orderId = self::invoice($revenue, 100.00, 'DKK', 0);
+            $this->assertVatPostedOn($orderId, self::$yearVatAccount, 25.00, [$otherYearVat]);
+        }
+
+        // A zero-padded code is the group number itself.
+        [$revenue, $kodenr] = self::vatCode([[self::$regnaar + 1, $otherYearVat], [self::$regnaar, self::$yearVatAccount]]);
+        self::rows('UPDATE kontoplan SET moms = $2 WHERE kontonr = $1 AND regnskabsaar = $3', [$revenue, 'S' . str_pad((string)$kodenr, 12, '0', STR_PAD_LEFT), self::$regnaar]);
+        $orderId = self::invoice($revenue, 100.00, 'DKK', 0);
+        $this->assertVatPostedOn($orderId, self::$yearVatAccount, 25.00, [$otherYearVat]);
+    }
+
     public function test_no_usable_vat_account_stops_the_posting_with_the_setup_message(): void
     {
         $cases = [
@@ -131,16 +148,25 @@ final class FindAccountVatFiscalYearTest extends CharacterizationTestCase
         ];
         foreach ($cases as $case => $groups) {
             [$revenue] = self::vatCode($groups);
-            [$orderId, $out] = self::tryInvoice($revenue, 100.00, 'DKK', 0);
-            $this->assertStringContainsString('Kontroller moms & momsops', (string)$out['bogfor'], "$case: the VAT setup message");
-            $this->assertStringNotContainsString('Database', (string)$out['bogfor'], "$case: no database error");
-            $this->assertLessThan(3, (int)$out['status'], "$case: the order is not invoiced");
-            $this->assertSame([], self::rows('SELECT id FROM transaktioner WHERE ordre_id = $1', [$orderId]), "$case: nothing is posted");
-            $this->assertSame([], self::rows('SELECT id FROM openpost WHERE refnr = $1', [$orderId]), "$case: no open item");
-            $order = self::one('SELECT status, fakturanr FROM ordrer WHERE id = $1', [$orderId]);
-            $this->assertLessThan(3, (int)$order['status'], "$case: the stored order is not invoiced");
-            $this->assertSame('', trim((string)$order['fakturanr']), "$case: no invoice number is stored");
+            $this->assertInvoiceStops($revenue, $case);
         }
+        // A group number beyond the integer kodenr: no group can have it.
+        [$revenue] = self::vatCode([], null, 'S2147483648');
+        $this->assertInvoiceStops($revenue, 'group number 2147483648');
+    }
+
+    /** Invoicing a line on $revenue stops with the VAT setup message and leaves nothing behind. */
+    private function assertInvoiceStops(int $revenue, string $case): void
+    {
+        [$orderId, $out] = self::tryInvoice($revenue, 100.00, 'DKK', 0);
+        $this->assertStringContainsString('Kontroller moms & momsops', (string)$out['bogfor'], "$case: the VAT setup message");
+        $this->assertStringNotContainsString('Database', (string)$out['bogfor'], "$case: no database error");
+        $this->assertLessThan(3, (int)$out['status'], "$case: the order is not invoiced");
+        $this->assertSame([], self::rows('SELECT id FROM transaktioner WHERE ordre_id = $1', [$orderId]), "$case: nothing is posted");
+        $this->assertSame([], self::rows('SELECT id FROM openpost WHERE refnr = $1', [$orderId]), "$case: no open item");
+        $order = self::one('SELECT status, fakturanr FROM ordrer WHERE id = $1', [$orderId]);
+        $this->assertLessThan(3, (int)$order['status'], "$case: the stored order is not invoiced");
+        $this->assertSame('', trim((string)$order['fakturanr']), "$case: no invoice number is stored");
     }
 
     /**
@@ -163,16 +189,20 @@ final class FindAccountVatFiscalYearTest extends CharacterizationTestCase
     }
 
     /**
-     * A new outgoing-VAT code at 25 % with one grupper row per [fiscal_year, VAT account], inserted in the given
-     * order, and a revenue account in the posted year carrying it.
+     * An outgoing-VAT code at 25 % with one grupper row per [fiscal_year, VAT account], inserted in the given order,
+     * and a revenue account in the posted year carrying it.
      *
      * @param list<array{0:int|null, 1:int|string}> $groups
+     * @param int|null $kodenr the group number; by default the next free one below the boundary numbers
+     * @param string|null $moms the revenue account's VAT code; by default 'S' and the group number
      * @return array{0:int, 1:int} [revenue account, VAT code number]
      */
-    private static function vatCode(array $groups): array
+    private static function vatCode(array $groups, ?int $kodenr = null, ?string $moms = null): array
     {
-        $next = self::one("SELECT COALESCE(max(kodenr), 0) + 1 AS kodenr FROM grupper WHERE art = 'SM'");
-        $kodenr = (int)$next['kodenr'];
+        if ($kodenr === null) {
+            $next = self::one("SELECT COALESCE(max(kodenr), 0) + 1 AS kodenr FROM grupper WHERE art = 'SM' AND kodenr < 1000000");
+            $kodenr = (int)$next['kodenr'];
+        }
         foreach ($groups as [$fiscalYear, $vatAccount]) {
             self::rows(
                 "INSERT INTO grupper (beskrivelse, kode, kodenr, art, box1, box2, fiscal_year) VALUES ($1, 'S', $2, 'SM', $3, '25', $4)",
@@ -183,7 +213,7 @@ final class FindAccountVatFiscalYearTest extends CharacterizationTestCase
         self::rows(
             "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, moms, lukket, primo, saldo, regnskabsaar)
              VALUES ($1, $2, 'D', $3, '', 0, 0, $4)",
-            [$revenue, Fixtures::TAG . ' salg', 'S' . $kodenr, self::$regnaar]
+            [$revenue, Fixtures::TAG . ' salg', $moms ?? ('S' . $kodenr), self::$regnaar]
         );
         return [$revenue, $kodenr];
     }

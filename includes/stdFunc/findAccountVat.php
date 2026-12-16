@@ -25,7 +25,7 @@
 // This function finds the Vat account belonging to an account in ledger.
 //
 // 20261216 CL/MMR SST-1089 The VAT group is read for the fiscal year being posted, a group without a year only when the year has none.
-//                 The VAT code and the group's account are validated before use.
+//                 The VAT code and the group's account are validated before use (a group number up to 2147483647, a signed account of at most 15 digits).
 
 /**
  * Find the VAT account of a ledger account from the account's VAT code (kontoplan.moms, e.g. S1 -> grupper art SM,
@@ -45,9 +45,17 @@ function findAccountVat($accountNo) {
 	$fiscalYear = (int)$regnaar;
 	$qtxt = "select moms from kontoplan where kontonr = '" . db_escape_string((string)$accountNo) . "' and regnskabsaar = '$fiscalYear'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	if ($r && preg_match('/^([A-Z])([0-9]{1,9})$/', trim((string)$r['moms']), $vatCode)) {
-		$vatType = $vatCode[1] . 'M';
-		$vatNo = (int)$vatCode[2];
+	# A VAT code: a letter and the group number, which must fit grupper.kodenr (integer, at most 2147483647).
+	$vatNo = NULL;
+	if ($r && preg_match('/^([A-Z])([0-9]+)$/', trim((string)$r['moms']), $vatCode)) {
+		$digits = ltrim($vatCode[2], '0');
+		if ($digits === '') $digits = '0';
+		if (strlen($digits) < 10 || (strlen($digits) == 10 && strcmp($digits, '2147483647') <= 0)) {
+			$vatType = $vatCode[1] . 'M';
+			$vatNo = (int)$digits;
+		}
+	}
+	if ($vatNo !== NULL) {
 		$qtxt = "select box1 from grupper where art = '$vatType' and kodenr = '$vatNo'";
 		$qtxt .= " and (fiscal_year = '$fiscalYear' or coalesce(fiscal_year, 0) = 0)";
 		$qtxt .= " order by coalesce(fiscal_year, 0) desc, id";
