@@ -17,14 +17,18 @@
 //   sale, so nothing is saved, not the POS event either.
 // - The closing øre correction (# 201701004) of a POS sale is posted only on an account in the year's chart.
 // - bogfor_nu() called without a transaction of the caller's own posts in one of its own: a refusal at any point leaves the
-//   sale, its payment rows (also those it writes for a sale without them), the postings and the balances as they were.
+//   sale, its payment rows (also those it writes for a sale without them), the postings and the balances as they were. A
+//   failed write is reported instead of OK, and an exception rolls back and leaves the connection usable.
+// - A batch (comma list) is from one till, and that till's difference account is checked before anything is written.
 //
 // History:
 // 20261216 CL/MMR Created (SST-1090).
 // 20261216 CL/MMR A sale without payment rows, and a refusal after the sale's rows were written leaves nothing (Codex round 1).
+// 20261216 CL/MMR Batches from one and from several tills, a failed write and an exception in a direct call (Codex round 2).
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/../support/CharacterizationEnv.php';
@@ -221,7 +225,7 @@ final class PosDifferenceAccountTest extends TestCase
         return ['0.01 debit' => [99.99, -0.01], '0.01 credit' => [100.01, 0.01]];
     }
 
-    /** @dataProvider differences */
+    #[DataProvider('differences')]
     public function testAValidDifferenceAccountTakesTheOreDifferenceAsBefore(float $line, float $difference): void
     {
         $id = $this->sale(1, $line);
@@ -246,7 +250,7 @@ final class PosDifferenceAccountTest extends TestCase
         ];
     }
 
-    /** @dataProvider invalidAccounts */
+    #[DataProvider('invalidAccounts')]
     public function testADifferenceAccountThatIsNotAnAccountRefusesTheSaleBeforeAnythingIsWritten(int $till, string $account, float $line): void
     {
         $id = $this->sale($till, $line);
@@ -299,6 +303,92 @@ final class PosDifferenceAccountTest extends TestCase
         $expected = [self::TILL => 125.0, self::SALES => -100.0, self::$vatAccount => -25.0];
         ksort($expected);
         self::assertSame($expected, $this->postings(4));
+    }
+
+    // ------------------------------------------------------------------ batches (a comma list, as posbogfor() passes it)
+
+    /** @return array<string, array{0: int, 1: int}> the tills of the first and the second sale */
+    public static function mixedTills(): array
+    {
+        return ['invalid till first' => [2, 1], 'invalid till last' => [1, 2]];
+    }
+
+    #[DataProvider('mixedTills')]
+    public function testABatchWithSalesFromSeveralTillsIsRefusedBeforeAnythingIsWritten(int $first, int $second): void
+    {
+        $a = $this->sale($first, 99.99);
+        $b = $this->sale($second, 99.99);
+        $out = $this->runner('direct', "$a,$b", 'Dagsafslutning');
+        self::assertSame('Salgene er ikke bogført: de er fra flere kasser (1, 2), og en bogføring kan kun tage salg fra én kasse.', $out['svar']);
+        $this->assertNothingWritten($a, $first, $out);
+        $this->assertNothingWritten($b, $second, $out);
+    }
+
+    public function testABatchFromATillWithAnInvalidDifferenceAccountIsRefused(): void
+    {
+        $a = $this->sale(2, 99.99);
+        $b = $this->sale(2, 100.00);
+        $out = $this->runner('direct', "$a,$b", 'Dagsafslutning');
+        self::assertSame(self::invalidText('2720x', 2), $out['svar']);
+        $this->assertNothingWritten($a, 2, $out);
+        $this->assertNothingWritten($b, 2, $out);
+    }
+
+    public function testABatchFromOneTillWithAValidDifferenceAccountIsPostedAsBefore(): void
+    {
+        $a = $this->sale(1, 99.99);
+        $b = $this->sale(1, 99.99);
+        $out = $this->runner('direct', "$a,$b", 'Dagsafslutning');
+        self::assertSame('OK', $out['svar']);
+        self::assertSame([4, 4], [$this->orderStatus($a), $this->orderStatus($b)]);
+        $postings = $this->postings(1);
+        self::assertSame(-0.02, $postings[self::DIFFERENCE] ?? null);
+        self::assertSame(250.0, $postings[self::TILL] ?? null);
+        self::assertSame(0.0, round(array_sum($postings), 2));
+    }
+
+    // ------------------------------------------------------------------ a write that fails inside a direct call
+
+    /** Runs the posting with the difference row refused by the database (a check constraint), as a failed write. */
+    private function withFailingDifferenceRow(callable $run): void
+    {
+        CharacterizationEnv::rows(self::$tenant, 'ALTER TABLE transaktioner ADD CONSTRAINT chartest_failing_write CHECK (kontonr <> ' . self::DIFFERENCE . ')');
+        try {
+            $run();
+        } finally {
+            CharacterizationEnv::rows(self::$tenant, 'ALTER TABLE transaktioner DROP CONSTRAINT chartest_failing_write');
+        }
+    }
+
+    public function testAFailedWriteIsReportedAndNothingIsWritten(): void
+    {
+        $id = $this->sale(1, 99.99);
+        $this->withFailingDifferenceRow(function () use ($id): void {
+            $out = $this->runner('direct-web', (string)$id, 'Dagsafslutning');
+            self::assertTrue($out['dbModifyFejl'], 'the write failed');
+            self::assertSame("Database write failed while posting order $id", $out['svar']);
+            unset($out['plainAlerts']); // the injected failure: db_select() alerts for the statements after it in the aborted transaction
+            $this->assertNothingWritten($id, 1, $out);
+        });
+        // The same sale posts once the write works.
+        $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
+        self::assertSame('OK', $out['svar']);
+        self::assertSame(4, $this->orderStatus($id));
+    }
+
+    public function testAnExceptionRollsBackAndTheConnectionStaysUsable(): void
+    {
+        $id = $this->sale(1, 99.99);
+        $this->withFailingDifferenceRow(function () use ($id): void {
+            $out = $this->runner('direct-throw', (string)$id, 'Dagsafslutning');
+            self::assertSame('RuntimeException', $out['exception'] ?? null, json_encode($out));
+            self::assertSame(0, $out['depth'], 'no transaction left open');
+            self::assertSame(PGSQL_TRANSACTION_IDLE, $out['txStatus'], 'the connection is idle, not in a failed transaction');
+            self::assertTrue($out['selectAfter'], 'the connection takes the next query');
+            self::assertSame(3, $this->orderStatus($id));
+            self::assertSame(0, $this->rowCount('SELECT count(*) AS n FROM transaktioner'), 'no postings');
+            self::assertSame([], $this->balances(), 'no account balance moved');
+        });
     }
 
     // ------------------------------------------------------------------ the closing øre correction (# 201701004)
@@ -355,7 +445,7 @@ final class PosDifferenceAccountTest extends TestCase
         return ['not digits' => [2, '2720x'], 'not in the chart' => [3, '59199']];
     }
 
-    /** @dataProvider invalidTills */
+    #[DataProvider('invalidTills')]
     public function testTheDayCloseOfATillWhoseDifferenceAccountIsNotAnAccountIsRefusedAndSavesNothing(int $till, string $account): void
     {
         $id = $this->sale($till, 100.00);
