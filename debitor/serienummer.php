@@ -1,5 +1,5 @@
 <?php
-// --- /debitor/serienummer.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- /debitor/serienummer.php --- ver 5.1.1 --- 2026.12.16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,7 @@
 // 20260701 PHR (int)$sn_id[$x];
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261216 CL/MMR SST-1139 Delivered serial numbers show the purchase order's order number (ordrenr) in the purchase order column, not its internal id; the link still opens the order by id.
 @session_start();
 $s_id=session_id();
 
@@ -164,10 +165,13 @@ echo "$qtxt<br>";
 */	
 	$query = db_select("select * from serienr where vare_id=$vare_id and batch_salg_id > 0 and salgslinje_id=$linje_id order by serienr",__FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($query)) {
-		$kobsordre=db_fetch_array(db_select("select ordre_id from ordrelinjer where id='$row[kobslinje_id]'",__FILE__ . " linje " . __LINE__));
-		$kobsordre=$kobsordre['ordre_id'];
+		$qtxt = "select ordrer.ordrenr, ordrer.id from ordrelinjer,ordrer where ordrelinjer.id='" . (int)$row['kobslinje_id'] . "' ";
+		$qtxt.= "and ordrer.id=ordrelinjer.ordre_id";
+		$r2 = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+		$kobsordre_id = $r2 ? (int)$r2['id'] : '';
+		$kobsordre = $r2 ? $r2['ordrenr'] : '';
 		$sn_antal++;
-		print "<tr><td>$row[serienr]</td><td onClick=\"window.open('../kreditor/ordre.php?id=$kobsordre')\"; align=right>$kobsordre</td></tr>";
+		print "<tr><td>$row[serienr]</td><td onClick=\"window.open('../kreditor/ordre.php?id=$kobsordre_id')\"; align=right><u>$kobsordre</u></td></tr>";
 	}
 	if ($sn_antal < $antal){
 		$valgt = 0;
