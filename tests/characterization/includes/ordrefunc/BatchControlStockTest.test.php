@@ -13,6 +13,7 @@
 // 20261111 CL/MJ SST-924 A typed return passes over the batch of a purchase that is not received yet.
 // 20261111 CL/MJ SST-960 The session id comes from CharacterizationEnv::sessionId(), as master's test database now gives one per run.
 // 20261112 CL/MJ SST-924 A credit note against a sale from a batch not received yet; "Opret som indkøb" names the new batch (CodeRabbit).
+// 20261215 CL/MJ SST-883 A credit note against a sale from a warehouse taken out of use goes back on a batch in the warehouse it is posted to (CodeRabbit).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -252,5 +253,39 @@ final class BatchControlStockTest extends CharacterizationTestCase
         $this->assertNull(self::one('SELECT rest FROM batch_kob WHERE id = $1', [$pending])['rest'], 'the batch not received yet is left alone');
         $row = self::one('SELECT batch_kob_id FROM batch_salg WHERE linje_id = $1', [self::lineId($note['id'])]);
         $this->assertSame((int)$batch['id'], (int)$row['batch_kob_id'], 'the return row names the received batch');
+    }
+
+    /**
+     * SST-883: the sale came from warehouse 7, which has since been taken out of use. linjeopdat() posts the
+     * credit note's stock to warehouse 1, so the units go back on the batch there, not on the one in warehouse 7.
+     */
+    public function test_a_credit_note_against_a_sale_from_a_removed_warehouse_takes_a_batch_in_the_warehouse_it_is_posted_to(): void
+    {
+        $debtor = self::$fx->debtor();
+        $item = $this->batchItem();
+        ['sale' => $sale, 'batch' => $batch] = $this->boughtAndSold($item, $debtor, 4);
+        self::rows('UPDATE batch_kob SET lager = 7 WHERE id = $1', [$batch['id']]);
+        self::rows('UPDATE batch_salg SET lager = 7 WHERE batch_kob_id = $1', [$batch['id']]);
+        self::rows(
+            'INSERT INTO batch_kob (linje_id, vare_id, ordre_id, antal, rest, pris, lager, variant_id) VALUES (0, $1, 0, 5, 5, 100, 1, 0)',
+            [$item['id']]
+        );
+        $inOne = (int)self::one('SELECT max(id) AS id FROM batch_kob WHERE vare_id = $1', [$item['id']])['id'];
+        $note = self::$fx->order($debtor, [['item' => $item, 'antal' => -2]], ['art' => 'DK']);
+        self::rows('UPDATE ordrelinjer SET kred_linje_id = $1, lager = 7 WHERE ordre_id = $2', [self::lineId($sale['id']), $note['id']]);
+        # Warehouse 1 is the only one left; 7 has no art='LG' row any more.
+        self::rows("INSERT INTO grupper (beskrivelse, kodenr, art, box1, fiscal_year) VALUES ('Lager 1 (test)', '1', 'LG', '', $1)", [self::$regnaar]);
+
+        try {
+            $this->deliver($note['id'], -2);
+        } finally {
+            self::rows("DELETE FROM grupper WHERE art = 'LG' AND beskrivelse = 'Lager 1 (test)'");
+        }
+
+        $this->assertEqualsWithDelta(6.0, self::rest((int)$batch['id']), 0.001, 'the batch in the removed warehouse is left alone');
+        $this->assertEqualsWithDelta(7.0, self::rest($inOne), 0.001, 'the batch in warehouse 1 takes the two back');
+        $row = self::one('SELECT batch_kob_id, lager FROM batch_salg WHERE linje_id = $1', [self::lineId($note['id'])]);
+        $this->assertSame($inOne, (int)$row['batch_kob_id'], 'the return row names the batch in warehouse 1');
+        $this->assertSame(1, (int)$row['lager']);
     }
 }

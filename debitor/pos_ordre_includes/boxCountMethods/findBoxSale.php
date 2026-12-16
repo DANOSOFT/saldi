@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/boxCountMethods/findBoxSale.php --- ver 5.1.1 --- 2026.11.18 ---
+// --- debitor/pos_ordre_includes/boxCountMethods/findBoxSale.php --- ver 5.1.1 --- 2026.12.09 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,7 +46,11 @@
 //                 With POS box9 (posted at the sale) the status 3 sales of account customers are counted too, as the day close posts them.
 // 20261118 CL/ASR A status 3 sale counts only when posSaleFiscalYear() gives it a fiscal year, the rule posbogfor() posts by: a sale dated in a deleted fiscal year or in none is not counted.
 //                 With box9, cash taken in a foreign currency on a status 3 sale is counted with that currency and not as a card named 'Kontant', as without box9.
+// 20261209 CL/MMR SST-1116: Only sales from the active fiscal year are counted again, in both branches, as before 20261117.
+//                 An unposted sale from an earlier year made the per-rate turnover lines wrong, and the close posted it into that year and rewrote the opening balances of every following year.
+//                 The till number is cast to an integer on entry, as the count page passes it from the request.
 function findBoxSale ($kasse,$optalt,$valuta,&$reportOrderIds = null) {
+	$kasse = (int)$kasse; # SST-1116: the count page passes the till number from the request
 	include_once(__DIR__ . '/posSaleFiscalYear.php');
 	$reportOrderIds = array();
 	$saleYear = array(); # posSaleFiscalYear() per sale date: a status 3 sale without a fiscal year is not posted by posbogfor(), so it is not counted
@@ -244,7 +248,8 @@ function findBoxSale ($kasse,$optalt,$valuta,&$reportOrderIds = null) {
 		$qtxt.="COALESCE(pos_betalinger.amount, ordrer.sum + ordrer.moms) as amount, ";
 		$qtxt.="COALESCE(pos_betalinger.valuta, ordrer.valuta) as valuta, ordrer.sum, ordrer.moms, ordrer.fakturadate ";
 		$qtxt.="from ordrer left join pos_betalinger on ordrer.id = pos_betalinger.ordre_id ";
-		$qtxt.="where ordrer.felt_5='$kasse' and ordrer.status = '3' and ordrer.fakturadate <= '$dd' and $orderCurrencySql ";
+		# 20261209 SST-1116 Only the active fiscal year, as posbogfor() posts only that year.
+		$qtxt.="where ordrer.felt_5='$kasse' and ordrer.status = '3' and ordrer.fakturadate >= '$regnstart' and ordrer.fakturadate <= '$dd' and $orderCurrencySql ";
 		if ($includeDebtorOrders) $qtxt.= "and (ordrer.art = 'PO' or ordrer.art like 'D%') ";
 		else $qtxt.= "and ordrer.art = 'PO' ";
 		$qtxt.="order by ordrer.id";
@@ -301,8 +306,8 @@ function findBoxSale ($kasse,$optalt,$valuta,&$reportOrderIds = null) {
 		$qtxt.="COALESCE(pos_betalinger.valuta, ordrer.valuta) as valuta, ";
 		$qtxt.="ordrer.sum, ordrer.moms, ordrer.status, ordrer.fakturadate ";
 		$qtxt.="from ordrer left join pos_betalinger on ordrer.id = pos_betalinger.ordre_id ";
-		# 20261117 An unposted sale from before regnstart is counted too, as posbogfor() posts it in its own fiscal year.
-		$qtxt.="where ordrer.felt_5='$kasse' $tmp and (ordrer.fakturadate >= '$regnstart' or ordrer.status = '3') ";
+		# 20261209 SST-1116 A sale from before regnstart is not counted, as posbogfor() does not post it.
+		$qtxt.="where ordrer.felt_5='$kasse' $tmp and ordrer.fakturadate >= '$regnstart' ";
 		$qtxt.="and ordrer.fakturadate <= '$dd' and $orderCurrencySql ";
 		if ($includeDebtorOrders) $qtxt.= "and (ordrer.art = 'PO' or ordrer.art like 'D%') ";
 		else $qtxt.= "and ordrer.art = 'PO' ";
