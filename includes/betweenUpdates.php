@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.15
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.16
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -87,6 +87,7 @@
 // 20261207 CL/MMR SST-1097 pool_files gets the columns and the unique filename index the pool writers need, where a regnskab created at 5.1 or later lacks them (includes/opdat_func/ensurePoolFilesSchema.php); same code as SD-815 (PR #1110), run on PostgreSQL only.
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 // 20261215 CL/MMR SST-1097 CodeRabbit (PR #1290): the pool_files block moves to the end of the file, after the Administrator block, which does not depend on it.
+// 20261216 CL/MMR SST-1097 Review (PR #1290): the pool_files block's comment names the row the duplicate collapse keeps and calls the no-work check a few catalog lookups.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1090,9 +1091,9 @@ if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 // 20261118 CL/MMR SD-815 A regnskab created at 5.1 or later never ran opdat_5.0.php, so its pool_files has no norm_amount,
 // no unique filename (and no manually_edited, source_sha256 or vendor_* columns), and every write into the Bilagspulje
 // failed: poolUploadRegisterFile() inserts norm_amount with ON CONFLICT (filename). Semantic's incoming invoices go into
-// the pool the same way. ensurePoolFilesSchema() adds what is missing under a lock, collapses duplicate filenames to the
-// newest row first (as opdat_5.0.php) and fills norm_amount from the amount text; when nothing is missing it is one
-// column query and two index lookups.
+// the pool the same way. ensurePoolFilesSchema() adds what is missing under a lock, collapses duplicate filenames to one
+// row first (the manually edited one, then the most recently updated, then the highest id) and fills norm_amount from the
+// amount text; when nothing is missing it is a few catalog lookups.
 // 20261207 CL/MMR SST-1097 PostgreSQL only here: that is where ON CONFLICT (filename) fails without the key. MySQL/MariaDB
 // accept ON DUPLICATE KEY without one, and the MySQL repair path (transaction check, duplicate collapse) stays with SD-815.
 if (!in_array($db_type, array('mysql', 'mysqli'), true)) {

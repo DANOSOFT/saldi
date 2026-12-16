@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opdat_func/ensurePoolFilesSchema.php --- ver 5.1.1 --- 2026-12-15 ---
+// --- includes/opdat_func/ensurePoolFilesSchema.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -79,6 +79,7 @@
 //                 When none exists it is created under a free name (ensurePoolFilesNormAmountIndexName()), so an index named idx_pool_files_norm_amount on another column is kept and no longer stands in for it.
 // 20261215 CL/MMR SST-1097 CodeRabbit (PR #1290): a deferrable constraint is dropped by a U&"..." name with every ASCII sign but letters, digits and _ escaped (ensurePoolFilesPostgresIdentifier()).
 //                 A name with ';' no longer reaches injecttjek() in db_modify(), which would end the login, and ' like ' in a name is not rewritten.
+// 20261216 CL/MMR SST-1097 Review (PR #1290): the duplicate collapse keeps the manually edited row, then the most recently updated, then the highest id (ensurePoolFilesDuplicateCollapseSql()), so a login no longer deletes the row holding the user's edits.
 
 if (!function_exists('ensurePoolFilesSchemaColumns')) {
 	/**
@@ -573,10 +574,43 @@ if (!function_exists('ensurePoolFilesGuardPostgresRelation')) {
 	}
 }
 
+if (!function_exists('ensurePoolFilesDuplicateCollapseSql')) {
+	/**
+	 * The DELETE that leaves one row per duplicate filename before the unique index is added. The row kept is the one
+	 * holding the user's work: a manually edited row first (the pool editor sets manually_edited and updated, and it
+	 * edits whichever row its SELECT id ... WHERE filename = returns, which can be the lower id), then the most recently
+	 * updated, then the highest id. Rows without a filename are never touched. Without an updated column (no known
+	 * pool_files schema lacks it) the order is manually_edited, then id. Called under the repair's table lock.
+	 *
+	 * PostgreSQL: DISTINCT ON picks the row to keep and every other row of that filename is deleted.
+	 * MySQL/MariaDB: a self-join deletes every row for which another row of the same filename ranks higher (the same
+	 * order); only the aliases a and b are used, as LOCK TABLES in ensurePoolFilesUniqueRepairMysql() names them.
+	 *
+	 * @param string $db_type
+	 * @return string
+	 * @throws EnsurePoolFilesSchemaUnknown When the column read failed.
+	 */
+	function ensurePoolFilesDuplicateCollapseSql(string $db_type): string {
+		$mysql = in_array($db_type, array('mysql', 'mysqli'), true);
+		$schema = $mysql ? 'DATABASE()' : 'current_schema()';
+		$updated = (bool)db_fetch_array(ensurePoolFilesSelect("SELECT 1 AS present FROM information_schema.columns WHERE table_schema = $schema AND table_name = 'pool_files' AND column_name = 'updated'", __LINE__));
+		if (!$mysql) {
+			$order = 'filename, manually_edited IS TRUE DESC, ' . ($updated ? 'updated DESC NULLS LAST, ' : '') . 'id DESC';
+			return "DELETE FROM pool_files p USING (SELECT DISTINCT ON (filename) id, filename FROM pool_files WHERE filename IS NOT NULL ORDER BY $order) k"
+				. " WHERE p.filename = k.filename AND p.id <> k.id";
+		}
+		$byUpdated = $updated
+			? '(b.updated IS NOT NULL AND a.updated IS NULL) OR b.updated > a.updated OR (b.updated <=> a.updated AND b.id > a.id)'
+			: 'b.id > a.id';
+		return "DELETE a FROM pool_files a JOIN pool_files b ON a.filename = b.filename AND ((b.manually_edited IS TRUE) > (a.manually_edited IS TRUE)"
+			. " OR ((b.manually_edited IS TRUE) = (a.manually_edited IS TRUE) AND ($byUpdated)))";
+	}
+}
+
 if (!function_exists('ensurePoolFilesUniqueRepairPostgres')) {
 	/**
 	 * Gives pool_files a unique index on filename alone on PostgreSQL, all or nothing: deferrable constraints on
-	 * filename are dropped, duplicate filenames collapsed to the newest row and the index created in one transaction
+	 * filename are dropped, duplicate filenames collapsed to one row (ensurePoolFilesDuplicateCollapseSql()) and the index created in one transaction
 	 * (a savepoint when the caller is in one), which is kept only when ensurePoolFilesSchemaState() reads the index
 	 * back. A failed statement (db_modify() only logs it for an update file) aborts the transaction, so the read-back
 	 * fails too and everything is rolled back: no row is deleted and nothing is reported.
@@ -598,7 +632,7 @@ if (!function_exists('ensurePoolFilesUniqueRepairPostgres')) {
 			foreach ($deferrable as $constraint) {
 				db_modify('ALTER TABLE pool_files DROP CONSTRAINT ' . ensurePoolFilesPostgresIdentifier($constraint), __FILE__ . " linje " . __LINE__);
 			}
-			db_modify("DELETE FROM pool_files a USING pool_files b WHERE a.filename = b.filename AND a.id < b.id", __FILE__ . " linje " . __LINE__);
+			db_modify(ensurePoolFilesDuplicateCollapseSql($db_type), __FILE__ . " linje " . __LINE__);
 			// An immediate one may already exist next to a dropped deferrable one; then nothing more is needed. The usual
 			// name may belong to an index that does not count (a partial one); then use another.
 			if (!ensurePoolFilesSchemaState($db_type)['fullFilename']) {
@@ -892,7 +926,7 @@ if (!function_exists('ensurePoolFilesUniqueRepairMysql')) {
 			ensurePoolFilesGuardInboundReferences($db_type);
 			$before = ensurePoolFilesMysqlIndexState();
 			$name = ensurePoolFilesFreeIndexName($before['taken']);
-			if (!ensurePoolFilesMysqlExec("DELETE a FROM pool_files a JOIN pool_files b ON a.filename = b.filename AND a.id < b.id")) {
+			if (!ensurePoolFilesMysqlExec(ensurePoolFilesDuplicateCollapseSql($db_type))) {
 				throw new EnsurePoolFilesSchemaUnknown('pool_files duplicate collapse failed');
 			}
 			if (!$before['full'] && !ensurePoolFilesMysqlExec("CREATE UNIQUE INDEX $name ON pool_files (filename)")) {
@@ -1074,8 +1108,9 @@ if (!function_exists('ensurePoolFilesSchema')) {
 	 * Adds what pool_files is missing (see ensurePoolFilesSchemaState()). Cheap when nothing is missing: one column
 	 * query, a few index/constraint lookups and one settings lookup per login (PostgreSQL also resolves its settings
 	 * table, MySQL/MariaDB reads SHOW CREATE TABLE settings to rule out a temporary one). Otherwise the work runs under a per-database lock
-	 * and is checked again inside it, so two logins at once do it once. Duplicate filenames are collapsed to the newest row (highest id)
-	 * before the unique index is added, as opdat_5.0.php does, so the index cannot fail on old data. Rows without
+	 * and is checked again inside it, so two logins at once do it once. Duplicate filenames are collapsed to one row before the
+	 * unique index is added, so the index cannot fail on old data; the row kept is the manually edited one, then the most recently
+	 * updated, then the highest id (ensurePoolFilesDuplicateCollapseSql()), not simply the highest id as in opdat_5.0.php. Rows without
 	 * norm_amount get it from their amount text (normalizePoolAmount()), as opdat_5.0.php's backfill does; its flag is
 	 * written only after every row is done, so a run that stops halfway is finished by the next login.
 	 *

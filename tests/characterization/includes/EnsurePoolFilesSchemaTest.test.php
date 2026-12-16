@@ -31,6 +31,7 @@
 // 20261207 CL/MMR SST-1097 The new-regnskab test sets $db_type = 'postgresql', which opretfunc.php now reads before it makes the unique filename key (PostgreSQL only).
 // 20261210 CL/MMR SST-1097 Codex round 5: an index named idx_pool_files_norm_amount on amount does not count (a real one is made as idx_pool_files_norm_amount_2, the other kept), and a norm_amount index under another name counts.
 // 20261215 CL/MMR SST-1097 CodeRabbit (PR #1290): a deferrable constraint named 'legacy;filename like "x"' is dropped and replaced, also with standard_conforming_strings off, and no statement sent to db_modify() contains ';'.
+// 20261216 CL/MMR SST-1097 Review (PR #1290): a manually edited duplicate on the lower id is kept with its account and amount, in autocommit and a caller's transaction; otherwise the most recently updated row, then the highest id, also without an updated column.
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -1306,5 +1307,59 @@ final class EnsurePoolFilesSchemaTest extends TestCase
 
         self::assertSame($before, $this->columns(), 'no column added');
         self::assertStringContainsString('no settings table in current_schema()', (string) file_get_contents($this->log));
+    }
+
+    /**
+     * A regnskab without the unique key can hold the same filename twice (the pool editor's INSERTs take no pool lock),
+     * and the editor saves into whichever row its SELECT id ... WHERE filename = returns, which can be the lower id.
+     */
+    private function duplicatesWithAnEditedLowerId(bool $autocommit): void
+    {
+        if ($autocommit) {
+            $this->autocommitSchema();
+        }
+        $this->sql(self::OLD_OPRET_POOL_FILES);
+        $this->sql('ALTER TABLE pool_files ADD COLUMN manually_edited boolean NOT NULL DEFAULT false');
+        $this->sql("INSERT INTO pool_files (id, filename, account, amount, manually_edited, updated) VALUES
+            (10, 'dup.pdf', '4500', '1250,00', true, '2026-12-01 10:00'), (11, 'dup.pdf', NULL, NULL, false, '2026-12-02 10:00'),
+            (20, 'newer.pdf', '', '5,00', false, '2026-12-03 10:00'), (21, 'newer.pdf', '', '1,00', false, '2026-12-01 10:00'),
+            (30, 'tie.pdf', '', '7,00', false, '2026-12-01 10:00'), (31, 'tie.pdf', '', '8,00', false, '2026-12-01 10:00'),
+            (40, 'no-date.pdf', '', '2,00', false, '2026-12-01 10:00'), (41, 'no-date.pdf', '', '3,00', false, NULL),
+            (50, NULL, '', '4,00', false, NULL), (51, NULL, '', '6,00', false, NULL),
+            (60, 'single.pdf', '', '9,00', false, NULL)");
+
+        self::assertContains('unique_filename', ensurePoolFilesSchema('postgresql'));
+
+        // Edited first, then the most recently updated (a missing date last), then the highest id; no NULL filename touched.
+        self::assertSame(['10', '20', '31', '40', '50', '51', '60'], pg_fetch_all_columns($this->sql('SELECT id FROM pool_files ORDER BY id')));
+        self::assertSame(['account' => '4500', 'amount' => '1250,00', 'norm_amount' => '1250.000', 'manually_edited' => 't'],
+            pg_fetch_assoc($this->sql('SELECT account, amount, norm_amount, manually_edited FROM pool_files WHERE id = 10')), 'the user\'s edits are kept');
+        self::assertSame(1, pg_num_rows($this->sql("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'pool_files' AND indexdef ILIKE '%UNIQUE%(filename)%'")));
+        self::assertSame(1, $this->backfillFlags());
+        self::assertSame($autocommit ? PGSQL_TRANSACTION_IDLE : PGSQL_TRANSACTION_INTRANS, pg_transaction_status($this->connection));
+    }
+
+    public function testAnEditedLowerIdDuplicateIsKeptInAutocommit(): void
+    {
+        $this->duplicatesWithAnEditedLowerId(true);
+    }
+
+    public function testAnEditedLowerIdDuplicateIsKeptInACallersTransaction(): void
+    {
+        $this->duplicatesWithAnEditedLowerId(false);
+    }
+
+    public function testWithoutAnUpdatedColumnTheEditedDuplicateIsStillKept(): void
+    {
+        $this->sql("CREATE TABLE pool_files (id serial PRIMARY KEY, filename varchar(255), subject text, account varchar(50), amount varchar(50),
+            file_date varchar(50), invoice_number varchar(100), description text, currency varchar(10), content_sha256 char(64),
+            manually_edited boolean NOT NULL DEFAULT false)");
+        $this->sql("INSERT INTO pool_files (id, filename, account, amount, manually_edited) VALUES
+            (10, 'dup.pdf', '4500', '1250,00', true), (11, 'dup.pdf', NULL, NULL, false), (20, 'plain.pdf', '', '1,00', false), (21, 'plain.pdf', '', '2,00', false)");
+
+        self::assertContains('unique_filename', ensurePoolFilesSchema('postgresql'));
+
+        self::assertSame(['10', '21'], pg_fetch_all_columns($this->sql('SELECT id FROM pool_files ORDER BY id')), 'edited first, then the highest id');
+        self::assertSame('4500', pg_fetch_result($this->sql('SELECT account FROM pool_files WHERE id = 10'), 0, 0));
     }
 }
