@@ -21,6 +21,7 @@ use PHPUnit\Framework\TestCase;
  *
  * History:
  * 20261216 CL/MMR SST-1150 Created.
+ * 20261216 CL/MMR SST-1150 Codex round 1: no error suppression; the failing switch is checked by its SQLSTATE (42703, undefined_column).
  */
 #[RunTestsInSeparateProcesses]
 final class UserLanguageColumnTest extends TestCase
@@ -46,7 +47,7 @@ final class UserLanguageColumnTest extends TestCase
         $GLOBALS['__ulc_conn'] = $conn;
         eval('
             function db_select($q, $where = "", $global = false) {
-                $r = @pg_query($GLOBALS["__ulc_conn"], $q);
+                $r = pg_query($GLOBALS["__ulc_conn"], $q);
                 if ($r === false) {
                     throw new \RuntimeException(pg_last_error($GLOBALS["__ulc_conn"]) . " in: " . $q);
                 }
@@ -65,9 +66,26 @@ final class UserLanguageColumnTest extends TestCase
 
     private static function exec(string $sql): void
     {
-        if (@pg_query(self::$conn, $sql) === false) {
+        if (pg_query(self::$conn, $sql) === false) {
             throw new \RuntimeException(pg_last_error(self::$conn) . ' in: ' . $sql);
         }
+    }
+
+    /**
+     * Runs one statement that is expected to fail, without a PHP warning, and drains its results.
+     *
+     * @return string|null The statement's SQLSTATE, or null when it succeeded.
+     */
+    private static function sqlstate(string $sql): ?string
+    {
+        self::assertTrue(pg_send_query(self::$conn, $sql), 'the statement is sent');
+        $state = null;
+        while ($r = pg_get_result(self::$conn)) {
+            if (pg_result_status($r) === PGSQL_FATAL_ERROR) {
+                $state = (string) pg_result_error_field($r, PGSQL_DIAG_SQLSTATE);
+            }
+        }
+        return $state;
     }
 
     /**
@@ -99,12 +117,7 @@ final class UserLanguageColumnTest extends TestCase
         self::exec("CREATE TABLE brugere (id SERIAL NOT NULL, brugernavn text, kode text, status boolean, regnskabsaar integer,
             rettigheder text, ansat_id integer, sprog_id integer, PRIMARY KEY (id))");
         self::exec("INSERT INTO brugere (brugernavn, rettigheder) VALUES ('Testbruger', '11111111111111111111'), ('Bogholder', '11111111111111111111')");
-        try {
-            self::exec(self::TOPBAR_UPDATE);
-            self::fail('the language switch writes a column the ledger does not have');
-        } catch (\RuntimeException $e) {
-            self::assertStringContainsString('language_id', $e->getMessage());
-        }
+        self::assertSame('42703', self::sqlstate(self::TOPBAR_UPDATE), 'the language switch writes a column the ledger does not have (undefined_column)');
 
         self::assertSame('added', addUserLanguageColumn('postgresql'));
         self::assertSame('integer', self::columns()['language_id'] ?? null, 'brugere has language_id');
