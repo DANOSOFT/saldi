@@ -24,6 +24,7 @@
 // History:
 // 20261215 CL/MMR MB-232 Created.
 // 20261216 CL/MMR MB-232 Review: closed account, closed user, IP limit and saldikrypt() password.
+//                 No null engine warnings from includes/db_query.php on the way.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../TestCredentials.php';
@@ -142,12 +143,18 @@ final class SoapLogonTest extends CharacterizationTestCase
         return "\nraised: " . implode("\n", $raised) . "\nprinted: " . substr(strip_tags($result['output']), 0, 300);
     }
 
-    /** No database error was raised or shown on the way. */
+    /**
+     * No database error was raised or shown on the way, and the database helpers got the engine
+     * ($db_type from connect.php) instead of null.
+     */
     private function assertNoDatabaseError(array $result): void
     {
         $text = implode("\n", $result['warnings']) . "\n" . $result['output'];
         $this->assertDoesNotMatchRegularExpression('/syntax error|unterminated|Query failed|pg_query/i', $text,
             'no database error: ' . $text);
+        $nullEngine = array_filter($result['warnings'], static fn(string $w): bool =>
+            str_contains($w, 'strtolower(): Passing null') && str_contains($w, 'db_query.php'));
+        $this->assertSame([], array_values($nullEngine), 'the database helpers know the engine');
     }
 
     public function testTheRightPasswordLogsOnAsBefore(): void
@@ -223,6 +230,7 @@ final class SoapLogonTest extends CharacterizationTestCase
         $this->assertSame([], self::sessionRows($result['sid']), 'no session row');
         $this->assertSame('1' . chr(9) . 'Financial report is closed', $result['returned'], self::why($result));
         $this->assertSame('', trim($result['output']), 'an error answer, no page');
+        $this->assertNoDatabaseError($result);
     }
 
     public function testAClosedUserIsRefusedWithoutASessionRow(): void
