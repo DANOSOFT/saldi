@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-08 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -210,6 +210,9 @@
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
 // 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
+// 20261216 CL/MMR SST-1144 m_rabat() gives a line priced 0 no quantity discount; it hands the amount to the order page, which says that the two cannot go together.
+//                 Its update casts the ids, price, discount and cost and escapes the discount type (Codex).
+//                 The price is a number before the item's price replaces it, so a VAT-exempt line's '0.000' counts as 0 (Codex).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4837,6 +4840,8 @@ function m_rabat($linje_id, $vare_id, $posnr, $antal, $ordre_id, $pris)
 {
 
 	# finder mængderabat på varen.
+	$vare_id = (int)$vare_id;
+	$ordre_id = (int)$ordre_id;
 	$r = db_fetch_array(db_select("select m_type,m_rabat,m_antal,salgspris,kostpris from varer where id = '$vare_id'", __FILE__ . " linje " . __LINE__));
 	$m_antal = explode(";", $r['m_antal']);
 	$m_rabat = explode(";", $r['m_rabat']);
@@ -4845,8 +4850,10 @@ function m_rabat($linje_id, $vare_id, $posnr, $antal, $ordre_id, $pris)
 	$varekost = $r['kostpris'] * 1;
 
 	$x = 0;
-	if ($varepris && $pris)
+	$pris = (float)$pris; # a VAT-exempt line brings 0 as the string '0.000', which is true
+	if ($varepris && $pris) {
 		$pris = $varepris;  #20160810 
+	}
 	while (isset($m_antal[$x + 1]) && $m_antal[$x + 1] && $antal >= $m_antal[$x + 1]) {
 		$x++;
 	}
@@ -4856,9 +4863,20 @@ function m_rabat($linje_id, $vare_id, $posnr, $antal, $ordre_id, $pris)
 			$varekost = ($pris - $m_rabat[$x]) * $varekost;
 		}
 	}
+	// SST-1144: a line priced 0 gets no quantity discount: the order page divided by its price and stopped.
+	// The amount is handed to the order page, which tells the user that price 0 and the discount cannot go together.
+	$lineDiscount = (float)ifset($m_rabat, $x, 0);
+	if (!$pris) {
+		if ($lineDiscount) {
+			$GLOBALS['quantityDiscountZeroPrice'] = $lineDiscount;
+		}
+		return;
+	}
 
-	$qtxt = "update ordrelinjer set m_rabat = '$m_rabat[$x]', rabatart = '$m_type', kostpris = '$varekost' ";
-	$qtxt .= "where ordre_id = '$ordre_id' and vare_id = '$vare_id'and pris = '$pris' and rabat = '0'";
+	$discountType = db_escape_string((string)$m_type);
+	$varekost = (float)$varekost;
+	$qtxt = "update ordrelinjer set m_rabat = '$lineDiscount', rabatart = '$discountType', kostpris = '$varekost' ";
+	$qtxt .= "where ordre_id = '$ordre_id' and vare_id = '$vare_id' and pris = '$pris' and rabat = '0'";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 }# endfunc m_rabat
 ######################################################################################################################################
