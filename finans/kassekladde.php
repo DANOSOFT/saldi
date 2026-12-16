@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -289,6 +289,7 @@
 // 20261207 CL/LH Deleting the last journal line of a moved invoice that may have had stock lines (hent_order_may_have_lost_stock_lines()) leaves it at status 4 and says what to do instead.
 //                The move deleted those lines from the order, so fetching it again would post it without its stock value and cost of sales.
 //                The message tells the user to enter its postings; a credit note and a new invoice would cancel revenue that was never posted (Codex on PR #1199).
+// 20261216 CL/MMR SST-1047 accountAutocomplete.js?v= bumped to 4.1.17.1: "Opret kreditor" stays in the lookup panel when it shows the recent postings.
 
 require_once __DIR__ . '/kassekladde_includes/columnLayout.php';
 
@@ -778,7 +779,7 @@ print "<script>
 </script>";
 print "<script LANGUAGE='JavaScript' TYPE='text/javascript' SRC='../javascript/overlib.js'></script>";
 print '<link rel="stylesheet" type="text/css" href="../css/accountAutocomplete.css?v=4.1.6">';
-print '<script src="../javascript/accountAutocomplete.js?v=4.1.17" defer></script>';
+print '<script src="../javascript/accountAutocomplete.js?v=4.1.17.1" defer></script>';
 // SD-721: "Opret kreditor" in the lookup panel when a kreditor search finds nothing
 include_once("../includes/kreditorFromCvr.php");
 print kreditorCvrClientScript($sprog_id, '1');

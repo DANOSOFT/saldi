@@ -47,6 +47,8 @@
 //                  invoice's Beløb and Valuta again, without "Brug fakturaens værdier"; "Fortryd" puts the line's own back.
 //                  In the line's currency a filled Beløb is still kept and offered. An empty Valuta counts as window.saldiBaseCurrency.
 // 20261110 CDX/NTR Document VAT lookup inputs, resolved values and stale-request handling.
+// 20261216 CL/MMR SST-1047 A kreditor search that finds nothing keeps "Opret kreditor" when the panel shows the recent postings.
+//                 The button sits under the postings, only when the lookup is on and a text was searched.
 (function () {
     'use strict'; 
 
@@ -1258,12 +1260,17 @@
 
         if (!results || results.length === 0) {
             if ((currentSearchValueParam !== '' && panelOptions.showAccountLookup) || hasLastPostings) {
-                let noResultHtml = '<div class="account-autocomplete-no-results">' + trans.noResults + createKreditorButton(searchType, currentSearchValueParam) + '</div>';
+                const createButton = createKreditorButton(searchType, currentSearchValueParam);
+                let noResultHtml = '<div class="account-autocomplete-no-results">' + trans.noResults + createButton + '</div>';
                 if (hasLastPostings) {
                     noResultHtml = '<div class="account-autocomplete-results">' +
                         '<table class="account-autocomplete-table">' +
                         renderAccountTableHeader(searchType, trans) +
                         '<tbody>' + renderLastPostingsRows(lastPostings, false, columnCount, searchType) + '</tbody></table></div>';
+                    // SST-1047: a kreditor search the lookup ran keeps "Opret kreditor" under the recent postings
+                    if (createButton !== '' && currentSearchValueParam !== '' && panelOptions.showAccountLookup) {
+                        noResultHtml += '<div class="account-autocomplete-no-results">' + trans.noResults + createButton + '</div>';
+                    }
                 }
 
                 dropdown.innerHTML = '<div class="account-autocomplete-header">' +
