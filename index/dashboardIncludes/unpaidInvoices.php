@@ -1,5 +1,5 @@
 <?php
-// ---- index/dashboardIncludes/unpaidInvoices.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- index/dashboardIncludes/unpaidInvoices.php --- ver 5.1.1 --- 2026.12.16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,8 @@
 // 20261101 CL/ASR The list holds the oldest invoices of each due group (at most $limit per group, oldest first), so a group picked on the card shows its own invoices (prototype D); the page shows the first $limit of them unfiltered.
 // 20261103 CL/ASR QA: a foreign-currency invoice with the placeholder rate is converted posting by posting (each at its own date's rate, or its own rate when it has one) before the postings are netted, not the net at the first posting's rate.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261216 CL/MMR SST-1140 A list item from a cash journal (kladde_id > 0) whose invoice field is empty or equals the voucher number is marked 'voucher' with the voucher number as 'nr', so the page shows it as Bilag <nr>; other items are unchanged.
+//                 The item query returns the invoice field (faktnr), so a real invoice number starting with r is shown as itself, not taken for an item without one.
 include_once(__DIR__ . "/../../includes/forfaldsdag.php");
 
 /**
@@ -120,7 +122,10 @@ function dash_unpaid_convert(array $r, string $baseCurrency): float
 /**
  * The card's data: groups (sum, count), the list (oldest due first, at most $limit per due group), the unapplied sum and the total.
  *
- * @return array{groups: array<string, array{sum: float, n: int}>, list: array<int, array<string, mixed>>, unapplied: float, total: float, count: int}
+ * A list item from a cash journal whose invoice field is empty or holds the voucher number has 'voucher' true and the
+ * voucher number as 'nr'.
+ *
+ * @return array{groups: array<string, array{sum: float, n: int}>, list: array<int, array{due: string, over: int, g: string, nr: string, voucher: bool, kunde: string, amount: float, href: string}>, unapplied: float, total: float, count: int}
  */
 function dash_unpaid(string $baseCurrency, int $limit = 8): array
 {
@@ -132,7 +137,8 @@ function dash_unpaid(string $baseCurrency, int $limit = 8): array
 	$itemKey = ($db_type === 'mysql' || $db_type === 'mysqli') ? "case when coalesce(o.faktnr, '') = '' then concat('r', o.id) else o.faktnr end" : "case when coalesce(o.faktnr, '') = '' then 'r' || o.id else o.faktnr end";
 	$items = "select o.konto_id, $itemKey as item, a.kontonr, a.firmanavn, a.betalingsbet, a.betalingsdage, sum($inBase) as net, sum(o.amount) as net_cur, max($placeholder) as placeholder, "
 		. "min(o.transdate) as transdate, min(o.forfaldsdate) as forfaldsdate, max(case when o.amount > 0 then coalesce(o.refnr, 0) else 0 end) as refnr, "
-		. "max(case when o.amount > 0 then coalesce(o.kladde_id, 0) else 0 end) as kladde_id, max(case when o.amount > 0 then coalesce(o.beskrivelse, '') else '' end) as beskrivelse, max(coalesce(o.valuta, '')) as valuta "
+		. "max(case when o.amount > 0 then coalesce(o.kladde_id, 0) else 0 end) as kladde_id, max(case when o.amount > 0 then coalesce(o.beskrivelse, '') else '' end) as beskrivelse, max(coalesce(o.valuta, '')) as valuta, "
+		. "max(coalesce(o.faktnr, '')) as faktnr "
 		. "from openpost o join adresser a on a.id = o.konto_id and a.art = 'D' where (o.udlignet is null or o.udlignet != '1') "
 		. "group by o.konto_id, $itemKey, a.kontonr, a.firmanavn, a.betalingsbet, a.betalingsdage";
 	$days = ($db_type === 'mysql' || $db_type === 'mysqli') ? "datediff(curdate(), i.forfaldsdate)" : "(current_date - i.forfaldsdate)";
@@ -191,9 +197,13 @@ function dash_unpaid(string $baseCurrency, int $limit = 8): array
 		if (++$perGroup[$g] > $limit) {
 			continue;
 		}
+		$faktnr = trim((string) $r['faktnr']);   // the item's own invoice field; an item key 'r<id>' can also be a real invoice number
+		$noInvoiceNr = $faktnr === '';
+		$fromJournal = (int) $r['kladde_id'] > 0 && (int) $r['refnr'] > 0;
+		$voucher = $fromJournal && ($noInvoiceNr || $faktnr === trim((string) $r['refnr']));
 		$out[] = array(
 			'due' => (string) ($r['forfaldsdate'] ?: $r['transdate']), 'over' => $over, 'g' => $g,
-			'nr' => (string) (strpos((string) $r['item'], 'r') === 0 ? ((int) $r['kladde_id'] > 0 && (int) $r['refnr'] > 0 ? $r['refnr'] : '') : $r['item']),
+			'nr' => (string) ($voucher ? $r['refnr'] : ($noInvoiceNr ? '' : $r['item'])), 'voucher' => $voucher,
 			'kunde' => trim((string) $r['firmanavn']) . ((string) $r['item'] !== '' && strpos((string) $r['item'], 'r') === 0 && trim((string) $r['beskrivelse']) !== '' ? ' · ' . trim((string) $r['beskrivelse']) : ''),
 			'amount' => round((float) $r['net'], 2), 'href' => dash_unpaid_link($r),
 		);
