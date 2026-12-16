@@ -1,5 +1,5 @@
 <?php
-// --- admin/inc_proeve.php --- ver 5.1.1 --- 2026.11.24 ---
+// --- admin/inc_proeve.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE: GNU GPL v2 or later; see vis_regnskaber.php for the full notice. Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261012 CL/ASR New. Trial follow-up for the operator panel: tabs "Nye kunder" (ledgers still in the 30-day trial, with days left) and "Overskredet prøveperiode" (trial ended without payment, with follow-up status and note).
@@ -16,9 +16,10 @@
 //                 tr_sync() takes the latest trial override per account through a join on max(id) instead of DISTINCT ON, with CAST(… AS DATE) instead of ::date.
 //                 On MySQL/MariaDB a ledger's age is the creation time of its oldest table in information_schema, read in one query for the candidate databases; pg_stat_file() stays on PostgreSQL.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261214 CL/ASR The trial is 14 days (TR_DAYS), as the website says. Trials that are already registered keep their end date.
 
 if (!function_exists('tr_tables_ensure')) {
-	define('TR_DAYS', 30);
+	define('TR_DAYS', 14);
 	function tr_tables_ensure() {
 		# 20261029 CL/ASR The tables come from the update chain (includes/structure/operatorPanelSchema.php via betweenUpdates.php).
 		return;

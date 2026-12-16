@@ -1,5 +1,5 @@
 <?php
-// -----------/includes/forfaldsdag.php ----------patch 3.2.9------2013.02.10-------------
+// -----------/includes/forfaldsdag.php ----------ver 5.1.1------2026.12.06-------------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -18,12 +18,13 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.fundanemt.com/gpl_da.html
 //
-// Copyright (c) 2004-2013 DANOSOFT ApS
+// Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-
+//
 // 2013.02.10 break ændret til break 1
+// 20261206 GEM/LH Anchor std_func.php include on __DIR__.
 
-if (!function_exists('dkdato')) include("../includes/std_func.php");
+if (!function_exists('dkdato')) include_once(__DIR__ . '/std_func.php');
 	
 if (!function_exists('forfaldsdag')) { 
 	function forfaldsdag($fakturadate, $betalingsbet, $betalingsdage) {
