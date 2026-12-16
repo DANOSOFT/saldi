@@ -8,6 +8,8 @@
 //
 // Modes (argv 2):
 //   post <ordre_id>                      - bogfor_nu($id, ''), the call bogfor() makes for an immediately posted sale
+//   direct <ordre_id> [kilde]            - bogfor_nu($id, <kilde>) without a transaction around it, so every row it writes
+//                                         before it answers stays (SST-1090: a refusal must come before the sale is written)
 //   count <kasse> <optalt> [currency]    - findBoxSale(), the figures the cash count shows (base currency by default)
 //   close <kasse> <regnstart> <kassediff> [json] - posbogfor(), the approved cash count (day close); json holds more
 //                                         count-form fields, e.g. {"valuta":["EUR"],"ValutaTilgang":["20"]}
@@ -49,6 +51,7 @@
 // 20261119 CL/ASR carry's description says it takes the carry's lock only in the carry, the fallback a caller without the lock before its transaction gets, since finans/bogfor.php now takes it before its transaction (p1-yearend-F4).
 // 20261204 CL/LH Merge of master into #1199: carry calls the merged updateFollowingOpeningBalances() and reports its stop through openingCarryStopReason().
 //                genberegn holds inside recalculateLedgerYear() (includes/ledgerYearRecalculation.php), which genberegn() calls since SST-1005.
+// 20261216 CL/MMR SST-1090: direct, bogfor_nu() without a transaction around it.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_pos_day_close.php <tenant_db> <post|count|close> [args]\n");
@@ -139,6 +142,8 @@ if ($mode === 'post') {
     transaktion('begin');
     $out['svar'] = bogfor_nu((int)$argv[3], '');
     transaktion($out['svar'] === 'OK' ? 'commit' : 'rollback');
+} elseif ($mode === 'direct') {
+    $out['svar'] = bogfor_nu((int)$argv[3], $argv[4] ?? '');
 } elseif ($mode === 'count') {
     $sale = findBoxSale((int)$argv[3], (float)$argv[4], $argv[5] ?? $baseCurrency, $ids);
     sort($ids);

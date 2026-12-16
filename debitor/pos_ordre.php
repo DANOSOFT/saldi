@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.09 ---
+// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -159,6 +159,8 @@
 // 20261209 CL/MMR SST-1116: function posbogfor: only sales from the active fiscal year are posted again (fakturadate >= regnstart), as before 20261117.
 //                 Unposted sales from earlier years were posted into those years without a warning, and the opening-balance carry then rewrote the primo of every following year up to the active one.
 //                 posCloseCarries() gets the same lower bound, so an old unposted sale no longer makes the close wait for the carry's lock.
+// 20261216 CL/MMR SST-1090: function posbogfor: a difference account (POS box9) that is not an account in the year's chart refuses the count before anything is posted.
+//                 A sale that bogfor_nu() refuses rolls the close back, so nothing is saved, not the POS event either.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -2745,8 +2747,18 @@ function posbogfor($kasse, $regnstart, $reportNumber, $cashCountSignature = null
 	$mellemkonti = explode(chr(9), $r['box8']);
 	$mellemkonto = $mellemkonti[$kasse - 1];
 	$diffkonti = explode(chr(9), $r['box9']);
-	$diffkonto = $diffkonti[$kasse - 1];
+	$diffkonto = trim((string) ($diffkonti[$kasse - 1] ?? ''));
 	# <-- 20140709
+	# 20261216 SST-1090 A difference account that is not an account in the year's chart refuses the count before anything is
+	# posted: the close's transaction is rolled back, so the POS event is not saved either (pos_account_in_chart() in ordrefunc.php).
+	if ($diffkonto !== '' && !pos_account_in_chart($diffkonto, $regnaar)) {
+		transaktion('rollback');
+		openingCarryUnlock();
+		$txt = "Kasseoptællingen er ikke bogført. Kasse $kasse: differencekontoen " . pos_account_display($diffkonto) . " findes ikke i kontoplanen for regnskabsåret.\nIntet er bogført. Ret kassens differencekonto under Kasser & konti, og godkend kasseoptællingen igen.";
+		echo "<br>Svar " . nl2br(posTextHtml($txt)) . "<br>\n";
+		print "<script>alert(" . json_encode(posTextUtf8($txt), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ");</script>\n";
+		exit;
+	}
 	$diffVatAccount = $diffVatRate = 0;
 
 	if ($diffkonto) {
@@ -3027,6 +3039,8 @@ function posbogfor($kasse, $regnstart, $reportNumber, $cashCountSignature = null
 					if ($svar == 'OK') {
 						echo '';
 					} else {
+						transaktion('rollback'); # 20261216 SST-1090 nothing of the close is saved
+						openingCarryUnlock();
 						# 20260914 CL/SZ SST-744: show bogfor_nu's actual return instead of the generic
 						# uoverensstemmelse alert (findtekst 1869), which masked actionable errors like a
 						# missing VAT code on a posting account; $txt1/$txt2 were assigned but never used.
@@ -3049,6 +3063,8 @@ function posbogfor($kasse, $regnstart, $reportNumber, $cashCountSignature = null
 					$svar = bogfor_nu($k_oid[$k], '');
 					$regnaar = $activeYear;
 					if ($svar != 'OK') {
+						transaktion('rollback'); # 20261216 SST-1090 nothing of the close is saved
+						openingCarryUnlock();
 						echo $svar . "<br>";
 						exit;
 					}
