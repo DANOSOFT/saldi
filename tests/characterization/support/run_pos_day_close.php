@@ -161,7 +161,7 @@ if ($mode === 'post') {
         $GLOBALS['db_throw_errors'] = false;
         $out['depth'] = (int)($GLOBALS['db_transaktion_depth'] ?? 0);
         $out['txStatus'] = pg_transaction_status($connection);
-        $out['selectAfter'] = @pg_query($connection, 'select 1') !== false;
+        $out['selectAfter'] = pg_query($connection, 'select 1') !== false;
     } else {
         $out['svar'] = bogfor_nu($ids, $argv[4] ?? '');
         $out['dbModifyFejl'] = !empty($GLOBALS['db_modify_fejl']);
