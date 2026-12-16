@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- includes/docsIncludes/docPool.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -244,6 +244,7 @@
 //                 Every automatic extract passes poolReadClaim(), which refuses a document being read, saved, or found empty or archived on this page (poolReadSettled).
 //                 A click on "Opdatér alle" opens again the listed documents found empty or archived before the click, so a restored unread document is read.
 // 20261211 CL/MMR SST-930 (review) poolFolderSyncAdded() lets the database match each row to its noted name (CASE ... THEN its index), so a name outside US-ASCII such as faktura_ø.pdf is found on a LATIN9 connection too, where db_escape_string() sends it as Windows-1252 (MB-135).
+// 20261216 CL/MMR SST-930 Merge of master: the escaping closure in poolFolderSyncAdded() has its statement on its own line (php-statements guardrail), no behaviour change.
 
 include_once(__DIR__ . "/poolAmountNormalizer.php");
 include_once(__DIR__ . "/poolContentHash.php");
@@ -1064,7 +1065,9 @@ function poolFolderSyncAdded() {
 	if (!$names) {
 		return array();
 	}
-	$literals = array_map(function ($name) { return "'" . db_escape_string($name) . "'"; }, $names);
+	$literals = array_map(function ($name) {
+		return "'" . db_escape_string($name) . "'";
+	}, $names);
 	$inClause = implode(',', $literals);
 	$indexCase = '';
 	foreach ($literals as $index => $literal) {
