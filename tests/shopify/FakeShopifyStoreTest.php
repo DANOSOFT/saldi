@@ -17,6 +17,7 @@
 // 20261103 CL/SS SD-802: productVariantsBulkUpdate sets and clears the prices (B37).
 // 20261105 CL/SZ SD-757: a bulk read of the stock levels (B38).
 // 20261106 CL/SZ SD-757 review: the bulk read gives committed beside available.
+// 20261206 CL/LH SD-745: orderCreate with fulfillment.locationId fulfils at that location and refuses an unknown one.
 
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -198,6 +199,31 @@ final class FakeShopifyStoreTest extends TestCase
 
 		$this->assertSame('PENDING', $r['order']['displayFinancialStatus']);
 		$this->assertSame([$this->l2, $this->l1], array_map(fn(array $fo): string => $fo['assignedLocation']['location']['id'], $r['order']['fulfillmentOrders']['nodes']), 'B18');
+	}
+
+	public function testOrderCreateFulfillmentLocationFulfilsThereAndRefusesAnUnknownLocation(): void
+	{
+		$doc = 'mutation orderCreate($order: OrderCreateOrderInput!, $options: OrderCreateOptionsInput) {
+			orderCreate(order: $order, options: $options) {
+				order { id displayFulfillmentStatus fulfillments { location { id } } }
+				userErrors { field message }
+			}
+		}';
+		$p = $this->store->seedProduct($this->domain, 'loc-test', 'SD766-LOC', [$this->l1 => 5]);
+
+		$ok = $this->gql($doc, ['order' => ['lineItems' => [['variantId' => $p['variant'], 'quantity' => 1]],
+			'fulfillmentStatus' => 'FULFILLED', 'fulfillment' => ['locationId' => $this->l2]],
+			'options' => ['inventoryBehaviour' => 'BYPASS']])['data']['orderCreate'];
+		$this->assertSame([], $ok['userErrors']);
+		$this->assertSame('FULFILLED', $ok['order']['displayFulfillmentStatus']);
+		$this->assertSame([$this->l2], array_map(fn(array $f): string => $f['location']['id'], $ok['order']['fulfillments']));
+
+		$before = count($this->store->shop($this->domain)['orders']);
+		$bad = $this->gql($doc, ['order' => ['lineItems' => [['variantId' => $p['variant'], 'quantity' => 1]],
+			'fulfillmentStatus' => 'FULFILLED', 'fulfillment' => ['locationId' => 'gid://shopify/Location/999999']]])['data']['orderCreate'];
+		$this->assertNull($bad['order']);
+		$this->assertSame(['order', 'fulfillment', 'locationId'], $bad['userErrors'][0]['field']);
+		$this->assertCount($before, $this->store->shop($this->domain)['orders'], 'refusal creates nothing');
 	}
 
 	private function move(string $fo, string $to, ?array $lines = null): array

@@ -15,12 +15,16 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2026 Saldi.dk ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260909 CDX/MJ SST-775 Moved normalizeDateFormat() here out of extractInvoiceHandler.php,
 //                  which cannot be included without connecting to a database and exiting, so the
 //                  date handling had no test coverage. Same shape as poolAmountNormalizer.php.
 //                  Three extraction defects fixed at the same time - see normalizeDateFormat().
+// 20261124 CL/LH A receipt printing "21 11 26" (dd mm yy with spaces) became 2021-11-26 in the pool.
+//                A space-separated triple and a time after the date are read like the dotted forms.
+//                poolExtractedDate() takes the day-first reading of an AI-read date that is more than a year before the upload or in the future, when that reading falls in the three months before the upload.
+// 20261128 LH Stop turning valid year-first YYYY-MM-DD dates day-first in poolExtractedDate(), so genuine old invoices like 2022-11-26 uploaded in 2026 stay unchanged.
 
 if (!function_exists('poolDateFromParts')) {
 	/**
@@ -134,10 +138,21 @@ if (!function_exists('normalizeDateFormat')) {
 			}
 		}
 
-		// Format: dd.mm.yyyy or dd-mm-yyyy or dd/mm/yyyy, and the same with a two-digit year.
-		// A leading four-digit group cannot match here, so yyyy-mm-dd still falls to the
-		// branch below.
-		if (preg_match('/^(\d{1,2})[.\-\/](\d{1,2})[.\-\/](\d{4}|\d{2})$/', $dateStr, $matches)) {
+		// A time after the date ("21 11 26 13:02" on a till receipt) says nothing about the day. A slashed date
+		// with a time is left to strtotime() as before: it reads "11/12/26 13:02" month-first, as US receipts print it.
+		if (strpos($dateStr, '/') === false) {
+			$clock = '(?:[01]?\d|2[0-3])[:.][0-5]\d(?:[:.][0-5]\d)?';
+			$dateStr = preg_replace('/\s+' . $clock . '$/', '', $dateStr);
+			// An ISO/SQL timestamp ("2026-02-30T13:02:00Z", "2026-02-30 13:02:00.125 +01:00") is checked as a date too, not rolled over by strtotime().
+			$dateStr = preg_replace('/^(\d{4}-\d{1,2}-\d{1,2})(?:[Tt]|\s+)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:\s*(?:[Zz]|UTC|GMT|[+\-]\d{2}(?::?\d{2})?))?$/', '$1', $dateStr);
+		}
+		// Between the parts: . - or /, or only spaces, as till receipts print "21 11 26".
+		$separator = '(?:\s*[.\-\/]\s*|\s+)';
+
+		// Format: dd.mm.yyyy or dd-mm-yyyy or dd/mm/yyyy or dd mm yyyy, and the same with a
+		// two-digit year. A leading four-digit group cannot match here, so yyyy-mm-dd still
+		// falls to the branch below.
+		if (preg_match('/^(\d{1,2})' . $separator . '(\d{1,2})' . $separator . '(\d{4}|\d{2})$/', $dateStr, $matches)) {
 			$day = (int) $matches[1];
 			$month = (int) $matches[2];
 			$year = poolDateExpandYear($matches[3]);
@@ -157,7 +172,7 @@ if (!function_exists('normalizeDateFormat')) {
 		}
 
 		// Format: yyyy-mm-dd (already correct)
-		if (preg_match('/^(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})$/', $dateStr, $matches)) {
+		if (preg_match('/^(\d{4})' . $separator . '(\d{1,2})' . $separator . '(\d{1,2})$/', $dateStr, $matches)) {
 			$year = $matches[1];
 			$month = str_pad($matches[2], 2, '0', STR_PAD_LEFT);
 			$day = str_pad($matches[3], 2, '0', STR_PAD_LEFT);
@@ -165,12 +180,33 @@ if (!function_exists('normalizeDateFormat')) {
 		}
 
 		// Try PHP's strtotime as fallback
-		$timestamp = strtotime($dateStr);
+		$timestamp = strtotime($originalDate);
 		if ($timestamp !== false && $timestamp > 0) {
 			return date('Y-m-d', $timestamp);
 		}
 
 		// Return original if nothing worked
 		return $originalDate;
+	}
+}
+
+if (!function_exists('poolExtractedDate')) {
+	/**
+	 * Normalize a date read from a document by the AI scan.
+	 *
+	 * Delegates to normalizeDateFormat() so day-first receipts ("21 11 26", "21 11 26 13:02")
+	 * resolve day-first and impossible dates yield ''. A date already returned in a valid
+	 * year-first YYYY-MM-DD shape (such as an old invoice dated "2022-11-26" uploaded in 2026)
+	 * is kept as read rather than swapped day-first: once the upstream scan emits ISO, Saldi
+	 * cannot tell a genuine historical date from a misread two-digit-year receipt without the
+	 * raw document text.
+	 *
+	 * @param string|null $dateStr Raw or normalized date from the extraction.
+	 * @param string|null $referenceDate Unused; kept for caller compatibility.
+	 * @return string As normalizeDateFormat().
+	 */
+	function poolExtractedDate($dateStr, $referenceDate = null)
+	{
+		return normalizeDateFormat($dateStr);
 	}
 }

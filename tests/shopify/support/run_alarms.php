@@ -14,10 +14,13 @@
 //   watchdog  fresh, stale and missing heartbeats with recorded spawns; arg 'noshop' first deletes
 //             the shop; arg 'spawn' uses the real background spawn and waits for the worker's heartbeat;
 //             arg 'mailfail' has the first alarm mail refused
+//   storm     eight errors open in one hour: five alarm mails, the rest held for one digest at the top of the
+//             next hour; the digest job's mail; then, an hour on, alarms mail again
 // Mails go to a recording transport. Prints JSON on stdout.
 //
 // History:
 // 20261028 Sawaneh SD-738: created.
+// 20261201 CL/SS SD-869: mode storm, the tenant-wide cap on alarm mails and the digest.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_alarms.php <calllog|purge|errors|jobs|watchdog> <test_db> [arg]\n");
@@ -162,6 +165,29 @@ try {
                 'resolved' => [$resolved, $resolvedAgain], 'fresh_occurrences' => (int)$freshRow['occurrences'], 'rolled_back' => (int)$rolledBack,
                 'mail_jobs' => array_map(fn($r) => ['priority' => (int)$r['priority'], 'payload' => json_decode($r['payload'], true)], $mailJobs),
                 'key' => shopify_error_key($shopId, 'order.sku', 'gid://shopify/Order/1') === hash('sha256', "$shopId\x1forder.sku\x1fgid://shopify/Order/1")]);
+            // no break: out() exits
+        case 'storm':
+            $ids = [];
+            for ($i = 1; $i <= 8; $i++) {
+                $ids[] = shopify_error_open($shopId, 'job.failed', "stock.push:hml:item-$i", "stock.push attempt 3 failed: shop down ($i)");
+            }
+            shopify_error_open($shopId, 'customer.phone', 'gid://shopify/Customer/9', 'phone taken', 'info');
+            $afterStorm = counts();
+            $digest = shopify_db_rows("SELECT dedupe_key, payload, priority, next_run_at = date_trunc('hour', now()) + interval '1 hour' AS next_hour FROM shopify_jobs WHERE type = 'alarm.digest'");
+            $mailed = shopify_db_rows("SELECT payload->>'subject' AS subject FROM shopify_jobs WHERE type = 'mail.alert' ORDER BY id");
+            shopify_db_rows("UPDATE shopify_jobs SET next_run_at = now() WHERE type = 'alarm.digest'");
+            $job = shopify_queue_claim(['alarm.digest']);
+            $ran = $job === null ? 'none' : shopify_worker_execute($job, 'shopify_alarm_digest_job', microtime(true) + 30);
+            $digestMail = shopify_db_rows("SELECT dedupe_key, priority, payload FROM shopify_jobs WHERE type = 'mail.alert' ORDER BY id DESC LIMIT 1")[0];
+            $afterDigest = counts();
+            shopify_db_rows("UPDATE shopify_jobs SET created_at = created_at - interval '1 hour' WHERE type = 'mail.alert'");
+            shopify_db_rows("UPDATE shopify_errors SET alarmed_at = alarmed_at - interval '1 hour'");
+            shopify_error_open($shopId, 'job.failed', 'stock.push:hml:item-1', 'stock.push attempt 4 failed: shop down');
+            $nextHour = counts();
+            out(['after_storm' => $afterStorm, 'digest' => array_map(fn($r) => ['dedupe_key' => $r['dedupe_key'], 'payload' => json_decode($r['payload'], true),
+                'priority' => (int)$r['priority'], 'next_hour' => $r['next_hour']], $digest), 'ids' => $ids, 'mailed' => array_column($mailed, 'subject'),
+                'ran' => $ran, 'digest_mail' => ['dedupe_key' => $digestMail['dedupe_key'], 'priority' => (int)$digestMail['priority'], 'payload' => json_decode($digestMail['payload'], true)],
+                'after_digest' => $afterDigest, 'next_hour' => $nextHour]);
             // no break: out() exits
         case 'jobs':
             shopify_db_rows("INSERT INTO settings (var_name, var_grp, var_value, var_description) VALUES ('support_email', 'shopify', 'alarm@example.test', 'test')");

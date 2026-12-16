@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/errors.php --- ver 5.1.0 --- 2026.10.30
+// --- includes/shopify/errors.php --- ver 5.1.1 --- 2026.12.01
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,8 @@
 //
 // 20261028 Sawaneh SD-738: created (WP02-3).
 // 20261029 CL/SS SD-741: shopify_error_resolve_key() resolves an open error by kind and ref.
+// 20261201 CL/SS SD-869: at most SHOPIFY_ALARM_TENANT_CAP alarm mails per clock hour for the tenant.
+//                The errors past it are held for one digest mail at the top of the next hour (job alarm.digest).
 
 require_once __DIR__ . '/logging.php';
 require_once __DIR__ . '/queue.php';
@@ -37,6 +39,8 @@ require_once __DIR__ . '/config.php';
 
 const SHOPIFY_ALARM_AFTER_ATTEMPTS = 3;
 const SHOPIFY_ALARM_THROTTLE = 3600;
+/** Alarm mails per clock hour for the whole tenant; an outage that opens many errors sends the rest as one digest. */
+const SHOPIFY_ALARM_TENANT_CAP = 5;
 const SHOPIFY_WATCHDOG_STALE = 600;
 /** Until HML names its recipients (settings group shopify, support_email). */
 const SHOPIFY_SUPPORT_EMAIL_DEFAULT = 'support@saldi.dk';
@@ -76,7 +80,7 @@ function shopify_error_open(?int $shopId, string $kind, string $ref, string $mes
 				array($id, SHOPIFY_ALARM_THROTTLE)
 			);
 			if (isset($due[0])) {
-				shopify_error_alarm($due[0]);
+				shopify_error_alarm_capped($due[0]);
 			}
 		}
 		return $id;
@@ -117,6 +121,63 @@ function shopify_error_job_done(array $job): void {
 function shopify_error_resolve_key(?int $shopId, string $kind, string $ref): bool {
 	return shopify_db_rows('UPDATE shopify_errors SET resolved_at = now() WHERE error_key = $1 AND resolved_at IS NULL RETURNING id',
 		array(shopify_error_key($shopId, $kind, $ref))) !== array();
+}
+
+/**
+ * Mails the alarm of $row while the tenant has sent fewer than SHOPIFY_ALARM_TENANT_CAP this clock hour;
+ * past that, holds it for the hour's digest (job alarm.digest, due at the top of the next hour).
+ *
+ * @param array<string, string|null> $row the alarmed shopify_errors row
+ */
+function shopify_error_alarm_capped(array $row): void {
+	shopify_db_rows('SELECT pg_advisory_xact_lock(hashtext($1))', array('shopify_alarm_cap'));
+	$hour = shopify_db_rows(
+		"SELECT to_char(date_trunc('hour', now()), 'YYYY-MM-DD HH24:00') AS hour,
+			(SELECT count(*) FROM shopify_jobs WHERE type = 'mail.alert' AND dedupe_key LIKE 'tenant:alert:%'
+				AND created_at >= date_trunc('hour', now())) AS sent"
+	)[0];
+	if ((int)$hour['sent'] < SHOPIFY_ALARM_TENANT_CAP) {
+		shopify_error_alarm($row);
+		return;
+	}
+	$digest = shopify_queue_enqueue('alarm.digest', null, "tenant:alarm.digest:{$hour['hour']}", array('hour' => $hour['hour'], 'held' => array()),
+		SHOPIFY_QUEUE_PRIORITY['alarm.digest'], new DateTimeImmutable(shopify_db_rows("SELECT date_trunc('hour', now()) + interval '1 hour' AS at")[0]['at']));
+	shopify_db_rows(
+		"UPDATE shopify_jobs SET payload = jsonb_set(payload, '{held}', (payload->'held') || to_jsonb($2::bigint))
+		WHERE id = $1 AND state = 'queued' AND NOT (payload->'held') @> to_jsonb($2::bigint)",
+		array($digest['id'], (int)$row['id'])
+	);
+}
+
+/**
+ * Handler of alarm.digest: one mail listing the errors held past the hour's cap, sent as a mail.alert
+ * that doesn't count towards the next hour's cap.
+ *
+ * @param array<string, mixed> $job claimed shopify_jobs row
+ * @return array{outcome: string}
+ */
+function shopify_alarm_digest_job(array $job, float $deadline, callable $heartbeat): array {
+	global $db;
+	$hour = (string)($job['payload']['hour'] ?? '');
+	$held = array_map('intval', (array)($job['payload']['held'] ?? array()));
+	if ($held === array()) {
+		return array('outcome' => 'done');
+	}
+	$rows = shopify_db_rows(
+		'SELECT e.id, e.kind, e.ref, e.severity, e.occurrences, e.last_at, e.message, e.resolved_at IS NOT NULL AS resolved, s.shop_key
+		FROM shopify_errors e LEFT JOIN shopify_shops s ON s.id = e.shop_id WHERE e.id = ANY($1::bigint[]) ORDER BY e.id',
+		array('{' . implode(',', $held) . '}')
+	);
+	$lines = array("Tenant: $db", "Hour: $hour", '', count($rows) . ' errors were not mailed one by one, as the hour had already sent ' . SHOPIFY_ALARM_TENANT_CAP . ' alarm mails:', '');
+	foreach ($rows as $r) {
+		$lines[] = "- {$r['kind']} {$r['ref']}" . ($r['shop_key'] !== null ? " (shop {$r['shop_key']})" : '') . ", {$r['severity']}, occurrences {$r['occurrences']}, last {$r['last_at']}"
+			. ($r['resolved'] === 't' ? ', resolved since' : '');
+		$lines[] = '  ' . $r['message'];
+	}
+	shopify_queue_enqueue('mail.alert', null, "tenant:alert-digest:$hour",
+		array('to' => shopify_support_email(), 'subject' => "Saldi Shopify alarm $db: " . count($rows) . " more errors in the hour $hour", 'body' => implode("\n", $lines)),
+		SHOPIFY_QUEUE_PRIORITY['mail.alert']);
+	return array('outcome' => 'done');
 }
 
 /** @param array<string, string|null> $row the alarmed shopify_errors row */

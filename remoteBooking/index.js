@@ -1,9 +1,68 @@
 // 20261006 CL/LH SST-842: stop with a message when vibrantPaymentLink.php returns an error instead of a link.
 // 20261015 CL/LH SST-842: reject the booking (deletes the order and rentalperiod) when no payment link is returned.
+// 20261105 CL/LH createBooking's refusal (409: the period is no longer free, 400: no booking) is shown, and no payment link is asked for.
+// 20261105 CL/LH After the payment the page says the confirmation was mailed only when sendMail.php answers sent: true.
 // 20261111 CL/MMR SST-995: the calendar shows without closed days, and closed days are blocked (map returned nothing).
 //                 A start date whose rental would end on a closed day is refused with a message (no onChange loop).
 // 20261111 CL/MMR SST-992: also read the account from ?id=, the form older «Ekstern booking» links use.
 // 20261111 CL/MMR SST-992 (review): the account comes from index.php (validated), not from the link, and is URL-encoded where it is used.
+// 20261111 CL/MMR SST-998: dates shown and used to pick the free unit are the local day (toISOString() gave the UTC day before).
+// 20261116 CL/ASR createCust, createBooking and updateBooking go with the session cookie (credentials "same-origin"): api.php approves or rejects only a booking this browser's session made.
+//                 An approval that api.php refuses or cannot invoice shows that the booking was not confirmed, with its number, and sends no confirmation mail; a refused rejection says so.
+//                 The payment status is asked for one request at a time, so the booking is approved or rejected once.
+//                 updateBooking counts as done only an answer in JSON with the status it asked for (approved, or deleted for a rejection or a timeout), so a page PHP printed with HTTP 200 instead (an alert from the invoicing) is not taken for a confirmed booking.
+// 20261210 CL/MMR SST-998 (Codex r4): a unit counts as booked by calendar days (the reservation's in Danish time, as api.php checks them), so a browser in another time zone no longer offers a unit whose rental starts on the last day.
+//                 The calendar checks each start day for the period the page books (days for the unit «dag», weeks otherwise), not always weeks of 7 days.
+//                 calendarView is indented consistently (whitespace only).
+//                 The days are read in the time zone api.php sends with getAllDates (X-Booking-Timezone), and a start day without a free unit is refused with a message instead of an error.
+//                 The start day's free unit is looked up before createCust; when createCust gives no customer, or a field is empty, the page says so and the button can be used again.
+// 20261215 CL/MMR SST-998 (review): closed days are read in the time zone from getAllDates (bookingDay with bookingDays), so the calendar blocks the same day api.php treats as closed.
+
+// SST-998: a Date as the local calendar day YYYY-MM-DD; toISOString() gives the UTC day, which is the day before at local midnight.
+const localDay = d => d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2)
+// SST-998: the days of the booking calendar are those of the time zone api.php reads and checks them in, which getAllDates sends
+// as X-Booking-Timezone; Europe/Copenhagen (Saldi's default) when the header is missing or names no time zone.
+const bookingDayFormat = timeZone => {
+    const options = {year: "numeric", month: "2-digit", day: "2-digit"}
+    try {
+        return new Intl.DateTimeFormat("en-CA", Object.assign({timeZone: timeZone || "Europe/Copenhagen"}, options))
+    } catch (e) {
+        return new Intl.DateTimeFormat("en-CA", Object.assign({timeZone: "Europe/Copenhagen"}, options))
+    }
+}
+// SST-998: a unix time from api.php as its day YYYY-MM-DD in the booking calendar (format from bookingDayFormat), so a browser in
+// another time zone sees the same days; no time (null) gives 1970-01-01, as (int) does in api.php.
+const bookingDay = (t, format) => {
+    const parts = {}
+    format.formatToParts(new Date(Number(t) * 1000)).forEach(part => {
+        parts[part.type] = part.value
+    })
+    return parts.year + "-" + parts.month + "-" + parts.day
+}
+
+// updateBooking answers {"status": ...} when it did what it was asked, and {"error": ...} otherwise: 403 for a booking
+// this browser's session did not make, 409 for an invoiced order (not rejected) or a booking without an order, 500 when
+// the order could not be invoiced.
+// The call is done only when the answer is that JSON with the status it asks for: approved for an approval, deleted for
+// a rejection or a timeout. An alert levering() or batch_salg() printed before it stopped comes with HTTP 200, and is not.
+const updateBooking = async (db, bookingId, status) => {
+    const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            "id": bookingId,
+            "status": status
+        })
+    }).catch(() => null)
+    const json = res ? await res.json().catch(() => null) : null
+    const answer = json !== null && typeof json === "object" ? json : {} // a page PHP printed instead of JSON is no answer
+    const done = status === "approved" ? "approved" : "deleted" // what api.php answers when it did what was asked
+    return {"ok": res !== null && res.ok && answer.status === done, "status": res ? res.status : 0, "answer": answer}
+}
+
 const productsView = async (main, db) => {
     const products = await fetch(`api.php?getAllProducts&id=${encodeURIComponent(db)}`,{
         method: "GET",
@@ -112,14 +171,22 @@ const priceView = async (main, product, price) => {
 }
 
 const calendarView = async (main, product, weeks, price, db) => {
-  const bookings = await fetch(`api.php?getAllDates=${product.product_id}&id=${encodeURIComponent(db)}`,{
-    method: "GET",
-    headers: {
-        "Content-Type": "application/json"
+    // SST-998: the last day of a rental from start, as the page books it: weeks days for the unit «dag», weeks of 7 days otherwise
+    const periodEnd = start => {
+        const end = new Date(start)
+        end.setDate(start.getDate() + (product.unit.toLowerCase() === "dag" ? parseInt(weeks) : weeks*7))
+        return end
     }
-    }).then(response => {
-        return response.json()
-    }) 
+
+    const bookingsResponse = await fetch(`api.php?getAllDates=${product.product_id}&id=${encodeURIComponent(db)}`,{
+        method: "GET",
+        headers: {
+            "Content-Type": "application/json"
+        }
+    })
+    const bookings = await bookingsResponse.json()
+    // SST-998: the reservations' days in api.php's time zone, as createBooking checks them
+    const bookingDays = bookingDayFormat(bookingsResponse.headers.get("X-Booking-Timezone"))
     console.log(bookings)
 
     const div = document.createElement('div')
@@ -196,10 +263,8 @@ const calendarView = async (main, product, weeks, price, db) => {
 
     // SST-995: without closed days the API answers {"success":false,...}, so only a list holds dates;
     // the formatted date must be returned, or flatpickr gets a list of undefined and blocks nothing.
-    const closedDates = Array.isArray(getClosedDates) ? getClosedDates.map(date => {
-        date = new Date(date.date * 1000)
-        return date.getFullYear() + "-" + ("0" + (date.getMonth() + 1)).slice(-2) + "-" + ("0" + date.getDate()).slice(-2)
-    }) : []
+    // SST-998: a closed day is read in the booking calendar's time zone (bookingDays), as the bookings are.
+    const closedDates = Array.isArray(getClosedDates) ? getClosedDates.map(entry => bookingDay(entry.date, bookingDays)) : []
 
     const datePick = flatpickr("#calendar", {
         inline: true, // This makes the calendar always visible
@@ -211,8 +276,7 @@ const calendarView = async (main, product, weeks, price, db) => {
         disable: closedDates,
         onDayCreate: (dObj, dStr, fp, dayElem) => {
             const date = dayElem.dateObj
-            const endDate = new Date(date)
-            endDate.setDate(date.getDate() + (weeks*7)) // Corrected to always add weeks*7 days
+            const endDate = periodEnd(date) // SST-998: the period the page books, so a free «dag» rental is not refused
         
             const allItemIds = [...new Set(bookings.map(b => b.id))] // Get unique item IDs
             console.log(allItemIds)
@@ -221,18 +285,13 @@ const calendarView = async (main, product, weeks, price, db) => {
                 const isItemReserved = bookings.some(res => {
                     if (res.id !== itemId) return false
                     
-                    // Convert Unix timestamps to Date objects
-                    const resFrom = new Date(res.rt_from * 1000)
-                    const resTo = new Date(res.rt_to * 1000)
-                    
-                    // Check if this reservation overlaps with requested period
-                    return (date >= resFrom && date <= resTo) ||
-                        (endDate >= resFrom && endDate <= resTo) ||
-                        (date <= resFrom && endDate >= resTo)
+                    // SST-998: compare calendar days, as api.php does (rental_period_taken()): the cell's days as shown,
+                    // the reservation's days in the booking calendar, whatever the browser's time zone
+                    return bookingDay(res.rt_from, bookingDays) <= localDay(endDate) && bookingDay(res.rt_to, bookingDays) >= localDay(date)
                 })
                 // Add this available date to our tracking array
                 if (!isItemReserved) {
-                    availableDatesById.push([itemId, date.toISOString().split('T')[0]])
+                    availableDatesById.push([itemId, localDay(date)])
                 }
                 // If item is not reserved, it's available
                 return !isItemReserved
@@ -251,13 +310,7 @@ const calendarView = async (main, product, weeks, price, db) => {
                 endDate = selectedDates[1]
             } else if (selectedDates.length === 1) {
                 startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                
-                if(product.unit.toLowerCase() === "dag"){
-                    endDate.setDate(startDate.getDate() + parseInt(weeks))
-                }else{
-                    endDate.setDate(startDate.getDate() + weeks*7)
-                }
+                endDate = periodEnd(startDate)
 
                 // SST-995: an end date on a closed day is not allowed. flatpickr drops a disabled date from
                 // setDate, which calls onChange again with one date and loops, so stop here instead.
@@ -275,29 +328,28 @@ const calendarView = async (main, product, weeks, price, db) => {
             }
 
             // Format startDate and endDate to YYYY-MM-DD
-            startDate = startDate.toISOString().slice(0, 10)
-            if (endDate) endDate = endDate.toISOString().slice(0, 10)
+            startDate = localDay(startDate)
+            if (endDate) endDate = localDay(endDate)
             document.querySelector('.from').innerHTML = `${startDate}`
             document.querySelector('.to').innerHTML = `${endDate}`
         }
-  })
+    })
 
-  const rental = document.querySelector('.rental')
+    const rental = document.querySelector('.rental')
     rental.addEventListener('click', (e) => {
         const selectedDates = datePick.selectedDates
-            let startDate, endDate
-            if (selectedDates.length === 2) {
-                startDate = selectedDates[0]
-                endDate = selectedDates[1]
-            } else if (selectedDates.length === 1) {
-                startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                endDate.setDate(startDate.getDate() + weeks*7)
-            }else{
-                console.error("No dates selected")
-                alert("Du skal vælge en dato")
-                return
-            }
+        let startDate, endDate
+        if (selectedDates.length === 2) {
+            startDate = selectedDates[0]
+            endDate = selectedDates[1]
+        } else if (selectedDates.length === 1) {
+            startDate = selectedDates[0]
+            endDate = periodEnd(startDate)
+        }else{
+            console.error("No dates selected")
+            alert("Du skal vælge en dato")
+            return
+        }
         const modal = document.getElementById('crud-modal')
         if (modal) {
             if (modal.classList.contains('hidden')) {
@@ -335,8 +387,7 @@ const calendarView = async (main, product, weeks, price, db) => {
             } else if (selectedDates.length === 1) {
                 button.disabled = true
                 startDate = selectedDates[0]
-                endDate = new Date(startDate)
-                endDate.setDate(startDate.getDate() + weeks*7)
+                endDate = periodEnd(startDate)
             }else{
                 console.error("No dates selected")
                 alert("Du skal vælge en dato")
@@ -351,30 +402,10 @@ const calendarView = async (main, product, weeks, price, db) => {
             const city = document.querySelector('input[name=city]').value
 
             if(name === "" || email === "" || tlf === "" || addr === "" || zip === "" || city === ""){
+                button.disabled = false // SST-998: the customer fills in the field and sends again
                 alert("Udfyld venligst alle felter")
                 return
             }
-
-            let data = {
-                "name": name,
-                "email": email,
-                "tlf": tlf,
-                "addr": addr,
-                "zip": zip,
-                "city": city
-            }
-
-            const res = await fetch(`api.php?createCust&id=${encodeURIComponent(db)}`,{
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(data)
-            }).then(response => {
-                return response.json()
-            })
-
-            const custId = res.id
 
             let offset = startDate.getTimezoneOffset()
             let localDate = new Date(startDate.getTime() - offset * 60 * 1000)
@@ -396,7 +427,43 @@ const calendarView = async (main, product, weeks, price, db) => {
             }
             // get id from availableDatesById based on startDate
             const shuffledArray = shuffleArray(availableDatesById)
-            const id = shuffledArray.find(([id, date]) => date === startDate)[0]
+            const available = shuffledArray.find(([id, date]) => date === startDate)
+            // SST-998: no free unit from that day (the day is shown as unavailable): book nothing, say so, and let the customer pick again.
+            // Checked before createCust, so a day without a free unit does not depend on the customer service.
+            if (!available) {
+                button.disabled = false
+                alert("Der er ingen ledig stand i den valgte periode. Vælg en anden dato.")
+                return
+            }
+            const id = available[0]
+
+            let data = {
+                "name": name,
+                "email": email,
+                "tlf": tlf,
+                "addr": addr,
+                "zip": zip,
+                "city": city
+            }
+
+            const res = await fetch(`api.php?createCust&id=${encodeURIComponent(db)}`,{
+                method: "POST",
+                credentials: "same-origin", // the customer's handle is kept in this session
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(data)
+            }).then(response => {
+                return response.json()
+            }).catch(() => null) // no answer, or a page PHP printed instead of JSON
+            // SST-998: without the customer's handle there is no booking: say so and let the customer try again
+            if (!res || !res.id) {
+                button.disabled = false
+                alert("Bookingen kunne ikke oprettes. Prøv igen, eller kontakt udlejeren.")
+                return
+            }
+
+            const custId = res.id
             data = {
                 "product_id": product.id,
                 "start_date": startDate,
@@ -409,16 +476,23 @@ const calendarView = async (main, product, weeks, price, db) => {
                 "unit": product.unit,
             }
 
-            const response = await fetch(`api.php?createBooking&id=${encodeURIComponent(db)}`,{
+            const booking = await fetch(`api.php?createBooking&id=${encodeURIComponent(db)}`,{
                 method: "POST",
+                credentials: "same-origin", // the session holds the customer's handle and gets the booking
                 headers: {
                     "Content-Type": "application/json"
                 },
                 body: JSON.stringify(data)
-            }).then(response => {
-                return response.json()
             })
-            
+            const response = await booking.json().catch(() => ({}))
+            // api.php refuses a stand booked or blocked since the calendar was drawn (409), and a booking it cannot make (400).
+            // Then there is no hold to pay for: say so and stop before the payment link.
+            if (!booking.ok || !response.id) {
+                alert(booking.status === 409
+                    ? "Den valgte periode er ikke længere ledig. Opdater siden, og vælg en anden periode."
+                    : "Bookingen kunne ikke oprettes. Kontakt udlejeren.")
+                return
+            }
             const bookingId = response.id
             const loading = document.querySelector("#loading")
             loading.style.display = "flex"
@@ -438,29 +512,20 @@ const calendarView = async (main, product, weeks, price, db) => {
             if (!quickRes || quickRes.error || !quickRes.url) {
                 // No tenant Vibrant key or Vibrant issued no link: stop instead of opening "undefined".
                 loading.style.display = "none"
-                // update booking status
-                const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`,{
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        "id": bookingId,
-                        "status": "rejected"
-                    })
-                }).then(response => {
-                    return response.json()
-                })
+                // release the hold; if api.php refuses, the hold lapses when it expires
+                await updateBooking(db, bookingId, "rejected")
                 alert("Betalingslinket kunne ikke oprettes. Kontakt udlejeren.")
                 return
             }
             // open payment window in a new windows
             window.open(quickRes.url, '', 'height=700,width=500')
 
-            // get status every other second for 180 seconds
+            // get status every other second for 180 seconds, one request at a time: the booking is approved or rejected once
             let i = 0
-            const interval = setInterval(async () => {
-                i++
+            let polling = false
+            let settled = false
+            let interval
+            const pollPayment = async () => {
                 const status = await fetch(`vibrantPaymentIntent.php?id=${quickRes.id}`,{
                     method: "POST",
                     headers: {
@@ -471,33 +536,30 @@ const calendarView = async (main, product, weeks, price, db) => {
                     })
                 }).then(response => {
                     return response.json()
-                })
+                }).catch(() => ({})) // no answer this time: ask again at the next tick
 
                 if(status.state === "succeeded"){
+                    settled = true
                     clearInterval(interval)
                     loading.style.display = "none"
-                    // update booking status
-                    const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`,{
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            "id": bookingId,
-                            "status": "approved",
-                            "custId": custId
-                        })
-                    }).then(response => {
-                        return response.json()
-                    })
-                    console.log(res)
+                    // approving invoices the order; say thank you and mail the confirmation only when api.php did it
+                    const approval = await updateBooking(db, bookingId, "approved")
+                    if (!approval.ok) {
+                        main.innerHTML = `
+                            <div class="w-2/3 mx-auto text-white text-center mt-4">
+                                <h3>Betalingen er gennemført, men bookingen kunne ikke bekræftes.</h3>
+                                <p>Kontakt udlejeren, og oplys booking nr. ${Number(bookingId)}.</p>
+                            </div>
+                        `
+                        return
+                    }
                     main.innerHTML = `
                         <div class="w-2/3 mx-auto text-white text-center mt-4">
                             <h3>Tak for din bestilling!</h3>
-                            <p>Vi har sendt en ordrebekræftelse mail med ordre.</p>
+                            <p id="mailStatus">Sender ordrebekræftelsen på mail ...</p>
                         </div>
                     `
-                    // TODO: send email ?
+                    // sendMail.php answers sent: true only when the confirmation went out. Say it was mailed only then.
                     const emailRes = await fetch(`sendMail.php`,{
                         method: "POST",
                         headers: {
@@ -513,46 +575,41 @@ const calendarView = async (main, product, weeks, price, db) => {
                         })
                     }).then(response => {
                         return response.json()
-                    })
-                    console.log(emailRes)
-                    
+                    }).catch(() => ({}))
+                    document.querySelector("#mailStatus").textContent = emailRes && emailRes.sent === true
+                        ? "Vi har sendt en ordrebekræftelse mail med ordre."
+                        : "Ordrebekræftelsen kunne ikke sendes på mail. Kontakt udlejeren."
                 }else if(status.state === "failed"){
+                    settled = true
                     clearInterval(interval)
                     loading.style.display = "none"
                     alert("Betaling afvist")
-                    // update booking status
-                    const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`,{
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            "id": bookingId,
-                            "status": "rejected"
-                        })
-                    }).then(response => {
-                        return response.json()
-                    })
+                    const rejection = await updateBooking(db, bookingId, "rejected")
+                    if (!rejection.ok) {
+                        alert(`Bookingen kunne ikke annulleres. Kontakt udlejeren, og oplys booking nr. ${Number(bookingId)}.`)
+                    }
                     location.reload()
-                }else if(i === 95){
+                }else if(i >= 95){
+                    settled = true
                     clearInterval(interval)
                     loading.style.display = "none"
                     alert("Timeout")
-                    // update booking status
-                    const res = await fetch(`api.php?updateBooking&id=${encodeURIComponent(db)}`,{
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            "id": bookingId,
-                            "status": "timeout"
-                        })
-                    }).then(response => {
-                        return response.json()
-                    })
+                    const rejection = await updateBooking(db, bookingId, "timeout")
+                    if (!rejection.ok) {
+                        alert(`Bookingen kunne ikke annulleres. Kontakt udlejeren, og oplys booking nr. ${Number(bookingId)}.`)
+                    }
                     location.reload()
                 }
+            }
+            interval = setInterval(() => {
+                i++
+                if (polling || settled) { // the previous status request is still waiting, or the booking is settled
+                    return
+                }
+                polling = true
+                pollPayment().finally(() => {
+                    polling = false
+                })
             }, 2000)
         })
     })

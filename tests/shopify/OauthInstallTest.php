@@ -11,6 +11,8 @@
 // 20261103 CL/MJ SD-790 review: a form-encoded signature over reserved characters verifies.
 // 20261103 CL/MJ SD-790 review: a stale callback leaves the newer install's state.
 // 20261106 CL/MJ SD-790 review: a reinstall started before the uninstall job runs completes and resolves the uninstalled error.
+// 20261201 CL/SS SD-869: an uninstall parks the shop's queued jobs, a producer can't wake them, and a reinstall runs them again.
+// 20261211 CL/SS SD-869 review: the shop's queued alarm mail is not parked.
 
 use PHPUnit\Framework\TestCase;
 
@@ -253,7 +255,84 @@ final class OauthInstallTest extends TestCase
         $this->assertSame([], $open, 'the reinstall resolves the uninstalled error');
     }
 
+    /** SD-869: the shop's queued jobs wait instead of failing for want of a token and alarming until they are dead. */
+    public function testAnUninstallParksTheShopsQueuedJobsAndLeavesOtherJobsAlone(): void
+    {
+        $this->install('2026-11-03T08:00:00Z');
+        $event = $this->uninstallEvent('2026-11-03T09:00:00Z');
+        $other = $this->otherShop();
+        $hml = $this->shopId();
+        $parked = [$this->queueJob('stock.push', $hml, 'hml:stock'), $this->queueJob('order.processed', $hml, 'hml:order:1')];
+        $running = $this->queueJob('catalogue.upsert', $hml, 'hml:cat', 'running');
+        $kept = [$this->queueJob('stock.push', $other, 'other:stock'), $this->queueJob('monitor.overview', null, 'tenant:overview'), $this->queueJob('mail.alert', $hml, 'tenant:alert:1:1')];
+
+        $done = $this->run_('uninstall', ['job' => ['id' => 1, 'shop_id' => $hml, 'payload' => ['event_row_id' => $event]]]);
+
+        $this->assertSame(['outcome' => 'done'], $done['result']);
+        $this->assertSame(array_fill(0, 2, ['state' => 'queued', 'parked' => 't', 'last_error' => 'parked: the Saldi app was uninstalled from the shop']), $this->jobState($parked));
+        $this->assertSame([['state' => 'running', 'parked' => 'f', 'last_error' => null]], $this->jobState([$running]), 'a running job finishes as it would');
+        $this->assertSame(array_fill(0, 3, ['state' => 'queued', 'parked' => 'f', 'last_error' => null]), $this->jobState($kept), "another shop's jobs, the tenant's jobs and the shop's alarm mail run");
+        $this->assertSame(['id' => $kept[0], 'type' => 'stock.push'], $this->run_('claim', ['types' => ['stock.push', 'order.processed']])['result'], 'the parked jobs are passed over');
+    }
+
+    public function testAProducerEnqueueingTheSameJobDoesNotWakeAParkedJob(): void
+    {
+        $this->install('2026-11-03T08:00:00Z');
+        $event = $this->uninstallEvent('2026-11-03T09:00:00Z');
+        $parked = $this->queueJob('stock.push', $this->shopId(), 'hml:stock');
+        $this->run_('uninstall', ['job' => ['id' => 1, 'shop_id' => $this->shopId(), 'payload' => ['event_row_id' => $event]]]);
+
+        $again = $this->run_('enqueue', ['type' => 'stock.push', 'shop_id' => $this->shopId(), 'dedupe_key' => 'hml:stock']);
+
+        $this->assertSame([$parked, false], [$again['result']['id'], $again['result']['created']]);
+        $this->assertSame([['state' => 'queued', 'parked' => 't', 'last_error' => 'parked: the Saldi app was uninstalled from the shop']], $this->jobState([$parked]));
+        $this->assertNull($this->run_('claim', ['types' => ['stock.push']])['result']);
+    }
+
+    public function testAReinstallRunsTheParkedJobsAgain(): void
+    {
+        $this->install('2026-11-03T08:00:00Z');
+        $event = $this->uninstallEvent('2026-11-03T09:00:00Z');
+        $parked = $this->queueJob('stock.push', $this->shopId(), 'hml:stock');
+        $this->run_('uninstall', ['job' => ['id' => 1, 'shop_id' => $this->shopId(), 'payload' => ['event_row_id' => $event]]]);
+        $state = $this->begin();
+
+        $answer = ['status' => 200, 'body' => json_encode(['access_token' => 'shpat_again', 'scope' => 'write_products'])];
+        $run = $this->request(self::signed(['code' => 'code-3', 'shop' => self::DOMAIN, 'state' => $state, 'timestamp' => (string)(self::NOW + 20)]), self::NOW + 20, $answer);
+
+        $this->assertSame([302, 'installed'], self::answer($run));
+        $this->assertSame([['state' => 'queued', 'parked' => 'f', 'last_error' => null]], $this->jobState([$parked]));
+        $this->assertSame(['id' => $parked, 'type' => 'stock.push'], $this->run_('claim', ['types' => ['stock.push']])['result']);
+    }
+
     // ---- helpers ---------------------------------------------------------------------------
+
+    private function otherShop(): int
+    {
+        $conn = ShopifyEnv::connect(self::$db);
+        $id = (int)ShopifyEnv::one($conn, "INSERT INTO shopify_shops (shop_key, domain, is_primary, stock_publish_enabled) VALUES ('other', 'other-test.myshopify.com', false, true) RETURNING id")['id'];
+        pg_close($conn);
+        return $id;
+    }
+
+    private function queueJob(string $type, ?int $shopId, string $dedupeKey, string $state = 'queued'): int
+    {
+        $conn = ShopifyEnv::connect(self::$db);
+        $id = (int)ShopifyEnv::one($conn, "INSERT INTO shopify_jobs (type, shop_id, dedupe_key, state, next_run_at) VALUES ($1, $2, $3, $4, now() - interval '1 minute') RETURNING id",
+            [$type, $shopId, $dedupeKey, $state])['id'];
+        pg_close($conn);
+        return $id;
+    }
+
+    /** @param list<int> $ids */
+    private function jobState(array $ids): array
+    {
+        $conn = ShopifyEnv::connect(self::$db);
+        $rows = ShopifyEnv::rows($conn, "SELECT state, (next_run_at = 'infinity') AS parked, last_error FROM shopify_jobs WHERE id = ANY($1::bigint[]) ORDER BY id",
+            ['{' . implode(',', $ids) . '}']);
+        pg_close($conn);
+        return $rows;
+    }
 
     /** Signs $query as Shopify does: the other parameters sorted by name, name=value joined with &, hex HMAC-SHA256. */
     private static function signed(array $query): array

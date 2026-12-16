@@ -19,6 +19,9 @@
  * SD-786: the message is off by default; these cases run with the setting ticked
  * ($GLOBALS['sst796_setting']), so the message paths stay covered. The SD-786 rules themselves are
  * in tests/characterization/includes/CostEstimateNoticeTest.test.php.
+ *
+ * SST-883: levering() passes the order's warehouse to linjeopdat() after the flag, so the last check
+ * accepts arguments after $webservice.
  */
 
 error_reporting(E_ALL);
@@ -108,6 +111,7 @@ function poLine(array $over = []): array
         'modtaget'   => '0.000',
         'variant_id'  => '',
         'valutakurs' => '750.000',
+        'valuta'     => 'EUR',
         'ordrenr'    => '355',
     ];
 }
@@ -129,8 +133,17 @@ $GLOBALS['sst796_rows'] = [poLine(['rabat' => '10.000'])];
 check('line discount is applied', 124875.0, find_open_purchase_cost(1096)['pris']);
 
 // a missing kurs must not zero the price
-$GLOBALS['sst796_rows'] = [poLine(['valutakurs' => '0', 'pris' => '1234.000'])];
+$GLOBALS['sst796_rows'] = [poLine(['valutakurs' => '0', 'valuta' => '', 'pris' => '1234.000'])];
 check('missing valutakurs is treated as 100', 1234.0, find_open_purchase_cost(1096)['pris']);
+$GLOBALS['sst796_rows'] = [poLine(['valutakurs' => '0', 'valuta' => 'DKK', 'pris' => '1234.000'])];
+check('missing valutakurs on a DKK order is treated as 100', 1234.0, find_open_purchase_cost(1096)['pris']);
+
+// A foreign-currency order saved without a rate stores valutakurs 0 (kreditor/ordre.php): its EUR price is not
+// kroner, so that line is skipped and the next open line (or varer.kostpris) is used.
+$GLOBALS['sst796_rows'] = [poLine(['valutakurs' => '0', 'pris' => '10.000'])];
+check('a foreign order without a rate is not read as kroner', NULL, find_open_purchase_cost(1096));
+$GLOBALS['sst796_rows'] = [poLine(['valutakurs' => '0', 'pris' => '10.000']), poLine(['linje_id' => 27084, 'pris' => '20.000'])];
+check('the next line with a rate is used instead', 150.0, find_open_purchase_cost(1096)['pris']);
 
 // A line is outstanding by the goods-receipt screen's own measure: ordrelinjer.antal less the
 // batch_kob already booked against it (lager/modtagelse.php:258-261). Not ordrelinjer.leveret - the
@@ -394,7 +407,7 @@ check(
 check(
     'levering() passes its own flag down to linjeopdat()',
     true,
-    (bool)preg_match('/linjeopdat\([^;]*\$webservice\s*\)\s*;/', file_get_contents(__DIR__ . '/../includes/ordrefunc.php'))
+    (bool)preg_match('/linjeopdat\([^;]*\$webservice\s*[,)]/', file_get_contents(__DIR__ . '/../includes/ordrefunc.php'))
 );
 
 printf("\n%s\n", $failures ? "$failures FAILURE(S)" : 'All SST-796 cost-price cases passed.');

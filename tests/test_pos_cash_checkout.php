@@ -2,7 +2,9 @@
 // 20260914 CDX/LH Regress MB-48: completed cash sales must leave the change screen.
 // 20260914 CDX/LH Cover secure remote printers, loopback exceptions and rejected drawer endpoints.
 // 20261006 CL/LH SST-839: LAN print servers (private IPs, localhost, .local, single-label names) are reached over HTTP again; other hosts keep the HTTPS rule.
+// 20261117 CL/ASR afslut() calls shopSyncDrainQueue() after its commit (SST-876): the stubs have it.
 // 20261125 CL/SS MB-49: the real pos_payment_is_card() is loaded, as afslut() now uses it.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 
 /**
  * Run with: php tests/test_pos_cash_checkout.php
@@ -12,6 +14,7 @@
  * credentials or printer are needed. Settlement must commit before navigation.
  */
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 if (($argv[1] ?? '') === '--case') {
     $case = json_decode($argv[2], true, 512, JSON_THROW_ON_ERROR);
     $fixture = $argv[3];
@@ -43,6 +46,7 @@ if (($argv[1] ?? '') === '--case') {
     function betaling(...$args) { return 20; }
     function pos_afrund($amount, ...$args) { return round($amount, 2); }
     function afrund($amount, $decimals) { return round($amount, $decimals); }
+    function shopSyncDrainQueue() { $GLOBALS['events'][] = 'shopSyncDrainQueue'; } // master SST-876: runs after the commit
     require_once __DIR__ . '/../includes/orderFuncIncludes/posPaymentType.php';
     function db_select($sql, ...$args) {
         global $case;

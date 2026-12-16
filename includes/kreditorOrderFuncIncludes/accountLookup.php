@@ -4,6 +4,8 @@
 // 20260506 sawaneh Added create-new-supplier overlay when looked-up kontonr/firmanavn has no match
 // 20260902 CL/LH  Carry already-typed order/delivery dates along so the new order header
 //                 keeps them (kreditor/ordre.php reads ordredato/levdato from GET before insertAccount()).
+// 20261113 CL/ASR The Hjælp cell is hidden (the top bar has Hjælp); it stays in the page for the tour.
+// 20261206 GEM/LH Anchor shared includes on __DIR__.
 
 function kontoopslag($sort, $fokus, $id, $find){
 
@@ -46,12 +48,12 @@ function kontoopslag($sort, $fokus, $id, $find){
 	$luk_tekst = findtekst(30, $sprog_id);
 	$returside = "../kreditor/ordreliste.php";
 
-	include("../includes/topline_settings.php");
+	include(__DIR__ . '/../topline_settings.php');
 	print "<script language=\"javascript\" type=\"text/javascript\" src=\"../javascript/confirmclose.js\"></script>";
 
 	if ($menu == 'T') {
-		include_once '../includes/top_header.php';
-		include_once '../includes/top_menu.php';
+		include_once __DIR__ . '/../top_header.php';
+		include_once __DIR__ . '/../top_menu.php';
 		print "<div id=\"header\">";
 		print "<div class=\"headerbtnLft headLink\"><a href=\"../kreditor/ordre.php?id=$id&fokus=$fokus\" accesskey=L title='Klik her for at komme tilbage'><i class='fa fa-close fa-lg'></i> &nbsp;$luk_tekst</a></div>";
 		print "<div class=\"headerTxt\">$tekst</div>";
@@ -73,7 +75,7 @@ function kontoopslag($sort, $fokus, $id, $find){
 
 		print "<td width=85% style='$topStyle' align=center>$tekst</td>\n";
 
-		print "<td id='tutorial-help' width=5% style='$buttonStyle'>";
+		print "<td id='tutorial-help' hidden width=5% style='$buttonStyle'>";
 		print "<button class='center-btn' style='$buttonStyle; width:100%' onMouseOver=\"this.style.cursor='pointer'\">";
 		print "$help_icon " . findtekst('2564|Hjælp', $sprog_id) . "</button></td>";
 
@@ -128,7 +130,7 @@ function kontoopslag($sort, $fokus, $id, $find){
 	</style>';
 
 	// Include the grid system (same one used by debitor)
-	require_once '../includes/orderFuncIncludes/grid_account_lookup.php';
+	require_once __DIR__ . '/../orderFuncIncludes/grid_account_lookup.php';
 
 	// Define grid configuration
 	$grid_id = 'kreditor_lookup';
@@ -431,19 +433,19 @@ CREATEFORM;
 
 	// Close structures and render footer based on menu type
 	if ($menu == 'T') {
-		include_once '../includes/topmenu/footer.php';
+		include_once __DIR__ . '/../topmenu/footer.php';
 	} elseif ($menu == 'S') {
 		// Close the <td><tr> opened after the S-menu header
 		print "</td></tr></tbody></table>";
-		include_once '../includes/oldDesign/footer.php';
+		include_once __DIR__ . '/../oldDesign/footer.php';
 	} elseif ($menu == 'k') {
 		// Close the table structures opened in k-menu header
 		print "</td></tr></tbody></table>";
-		include_once '../includes/oldDesign/footer.php';
+		include_once __DIR__ . '/../oldDesign/footer.php';
 	} else {
 		// Close the table structures opened in default header
 		print "</td></tr></tbody></table>";
-		include_once '../includes/oldDesign/footer.php';
+		include_once __DIR__ . '/../oldDesign/footer.php';
 	}
 	exit;
 }

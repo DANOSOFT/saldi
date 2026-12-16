@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-12-01--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-15--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -68,6 +68,10 @@
 // 20261104 CL/ASR A failed query shows the error box of includes/errorReport.php (saldi_error_box()) instead of the alert that told everyone to call 4690 2208.
 //                 Logging, the automatic mail to fejl@saldi.dk with its rate limit, the webservice return value and exit/continue are unchanged; the mail now carries the box's reference (F-...).
 //                 Without a browser session (CLI, cron, API, webservice) the old alert stays.
+// 20261105 CL/LH db_query_connection() selects the master database on the master connection it opens, which db_connect() does not do on MySQL/MariaDB.
+//                A global query there failed with "No database selected", so tjek4opdat() could not read the version another login had reached.
+// 20261105 CL/LH db_escape_string() escapes for $db_type 'mysql' through mysqli_real_escape_string() on the mysqli connection db_connect() opens for it, as for 'mysqli'.
+//                It called mysql_real_escape_string(), which PHP 7 removed, so every escaped value was a fatal error there.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261109 CL/SZ db_escape_string(): convert non-UTF-8 input to UTF-8 only when $db_encode is UTF8.
 //                On a LATIN9 connection this stored Søren as SÃžren (MB-135).
@@ -79,6 +83,7 @@
 //                db_create() creates a UTF8 database with CHARACTER SET utf8mb4, so its columns can hold emoji.
 // 20261113 CL/SZ db_escape_string(): on Postgres, choose the conversion from pg_client_encoding() (MB-135).
 //                With $db_encode unset on a UTF8 connection it took the LATIN9 branch and pg_escape_string() threw.
+// 20261114 CL/ASR db_modify() puts changes to master data (varer, adresser, kontoplan) in the activity log through includes/dataAudit.php: a look at the rows just before and after the statement, never in its way.
 // 20261116 CL/ASR db_query_connection() selects the master database on the cached global connection, since db_connect() selects none on MySQL/MariaDB; a $global query from a ledger's context failed there with "No database selected" (SD-731, review #785).
 // 20261118 CDX/NTR Allow bound write parameters without changing legacy query handling.
 // 20261118 CDX/NTR Normalize LIKE outside literals, quoted identifiers and comments in both query paths.
@@ -86,6 +91,11 @@
 // 20261118 CDX/NTR Preserve escape-string continuations and normalize LIKE after qualified AS columns.
 // 20261118 CDX/NTR Optionally report affected write rows while preserving legacy status returns.
 // 20261118 CDX/NTR Track expression operands so LIKE function calls retain their original names.
+// 20261124 CL/ASR Integration: a write with bound parameters skips the activity log's look at the rows.
+//                 That look runs the statement's where clause without the values, and a failed look inside a transaction would abort it.
+// 20261124 CL/ASR db_escape_string() reads text that is not UTF-8 as Windows-1252 only for a UTF8 connection; a LATIN9 connection gets its single-byte text as it is.
+//                 It was converted to UTF-8 there too, so the LATIN9 database stored æ, ø and å as two characters each and € as ¤.
+// 20261124 CL/ASR Integration: db_query_connection() selects the master database with master's guarded call (20261116, SD-731) only; the unguarded call of 20261105 fixed the same failure and is removed.
 // 20261125 CL/SZ db_escape_string(): $db_type 'mysql' escapes with mysqli_real_escape_string(), as #1199 does (MB-135).
 //                db_connect() opens a mysqli connection for it, and PHP 7 removed mysql_real_escape_string().
 // 20261126 CDX/NTR Allow bound SELECT parameters on the existing read path, preserving connection-encoded bytes.
@@ -94,6 +104,7 @@
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
 // 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
+// 20261215 CDX/NTR Clarify and clear the LIKE scanner's token context after quoted SQL operands.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -308,7 +319,7 @@ if (!function_exists('db_normalize_like_operators')) {
 		}
 		$length = strlen($sql);
 		$result = '';
-		$previousToken = null;
+		$previousTokenContext = null;
 		$expectOperand = true;
 		for ($offset = 0; $offset < $length;) {
 			$start = $offset;
@@ -353,26 +364,26 @@ if (!function_exists('db_normalize_like_operators')) {
 						$offset++;
 					}
 				}
-				$previousToken = 'quoted';
+				$previousTokenContext = null;
 				$expectOperand = false;
 			// Match a dollar-quote opener ($$ or $tag$) at this offset; \G prevents matching later text.
 			} elseif ($char === '$' && preg_match('/\G\$(?:[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)?\$/', $sql, $match, 0, $offset)) {
 				$delimiter = $match[0];
 				$end = strpos($sql, $delimiter, $offset + strlen($delimiter));
 				$offset = $end === false ? $length : $end + strlen($delimiter);
-				$previousToken = 'quoted';
+				$previousTokenContext = null;
 				$expectOperand = false;
 			// Match a whole SQL word/identifier here, allowing non-ASCII bytes and internal $ signs.
 			} elseif (preg_match('/\G[a-zA-Z_\x80-\xff][a-zA-Z0-9_$\x80-\xff]*/', $sql, $match, 0, $offset)) {
 				$word = $match[0];
 				$keyword = strtolower($word);
-				$qualified = $previousToken === '.';
+				$qualified = $previousTokenContext === '.';
 				// Infix LIKE needs a completed left operand; a function name starts an operand instead.
 				$isOperator = !$expectOperand && !$qualified;
 				if ($word === 'like' && $start > 0 && $sql[$start - 1] === ' ' && $start + 4 < $length && $sql[$start + 4] === ' ' && $isOperator) {
 					$result .= 'ilike';
 					$offset += strlen($word);
-					$previousToken = $word;
+					$previousTokenContext = $word;
 					$expectOperand = true;
 					continue;
 				}
@@ -384,14 +395,14 @@ if (!function_exists('db_normalize_like_operators')) {
 					// Clause boundaries introduce expressions; expression operators introduce their right operand.
 					// NOT preserves the state for both unary NOT like(...) and infix value NOT LIKE pattern.
 					$expectOperand = in_array($keyword, ['select', 'where', 'having', 'on', 'returning', 'when', 'then', 'else', 'case', 'and', 'or', 'as', 'values', 'distinct', 'all', 'limit', 'offset', 'from', 'join', 'into', 'using', 'union', 'intersect', 'except', 'lateral'], true)
-						|| ($keyword === 'by' && in_array(strtolower((string)$previousToken), ['order', 'group', 'partition'], true))
+						|| ($keyword === 'by' && in_array(strtolower((string)$previousTokenContext), ['order', 'group', 'partition'], true))
 						|| (!$expectOperand && in_array($keyword, ['like', 'ilike', 'similar', 'between', 'in', 'is', 'escape', 'collate', 'overlaps', 'to'], true));
 				}
-				$previousToken = $qualified ? 'qualified identifier' : $word;
+				$previousTokenContext = $qualified ? 'qualified identifier' : $word;
 			} else {
 				$offset++;
 				if (!ctype_space($char)) {
-					$previousToken = $char;
+					$previousTokenContext = $char;
 					// Numbers and closing delimiters complete operands; punctuation operators and openings need one.
 					$expectOperand = !ctype_digit($char) && $char !== ')' && $char !== ']';
 				}
@@ -426,6 +437,13 @@ if (!function_exists('db_modify')) {
 		// When $global=true, run the query against the global database instead of the user's database.
 		$use_connection = db_query_connection($global);
 
+		// 20261114 the activity log of master data (includes/dataAudit.php): only for a write in the company's own database
+		$dataAudit = null;
+		if (!$global && $params === null && preg_match('/^\s*(update|insert|delete)\b/i', $qtext)) {
+			if (!function_exists('data_audit_before')) include_once(__DIR__ . '/dataAudit.php');
+			$dataAudit = data_audit_before((string) $qtext, false, $use_connection);
+		}
+
 		#20190704 START
 		if ($db_type == "mysql" || $db_type == "mysqli") {
 
@@ -445,12 +463,14 @@ if (!function_exists('db_modify')) {
 				: pg_query_params($use_connection, $qtext, $params);
 		}
 		#20190704 END
+		// The count is read before the activity log's queries run on the same connection.
 		$affectedRows = null;
 		if ($returnAffectedRows && $db_query) {
 			$affectedRows = ($db_type === 'mysql' || $db_type === 'mysqli')
 				? mysqli_affected_rows($use_connection)
 				: pg_affected_rows($db_query);
 		}
+		if ($dataAudit && $db_query) data_audit_after($dataAudit, $db_query);
 		
 		(isset($db)) ? $db=trim($db) : $db='';
 		if ($db_skriv_id>1 && $db != $sqdb) {
@@ -794,7 +814,7 @@ if (!function_exists('db_escape_string')) {
 	 * @return string Escaped contents, without surrounding SQL quotes.
 	 */
 	function db_escape_string($qtext, bool $normalizeEncoding = true) {
-		global $db_type;
+		global $db_type, $db_encode;
 		global $connection; #20190704
 		global $db_encode;
 		$qtext = str_replace("\0", "", $qtext);
