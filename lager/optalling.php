@@ -1511,17 +1511,19 @@ function importer($lager, $dato)
 					if ($vare_id) {
 						$beholdning = 0;
 						$qtxt = "select sum(antal) as antal from batch_kob where vare_id='$vare_id' and variant_id='$variant_id' and kobsdate<='$transdate'";
-						if ($lager <= 1)
+						if ($lager <= 1) {
 							$qtxt .= " and lager<='1'";
-						else
+						} else {
 							$qtxt .= " and lager='$lager'";
+						}
 						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						$beholdning += $r['antal'];
 						$qtxt = "select sum(antal) as antal from batch_salg where vare_id='$vare_id' and variant_id='$variant_id' and salgsdate<='$transdate'";
-						if ($lager <= 1)
+						if ($lager <= 1) {
 							$qtxt .= " and lager<='1'";
-						else
+						} else {
 							$qtxt .= " and lager='$lager'";
+						}
 						$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						$beholdning -= $r['antal'];
 						$qtxt = "insert into regulering (vare_id,optalt,beholdning,bogfort,tidspkt,variant_id,lager) values ";
