@@ -4,7 +4,7 @@
 //                     \__ \/ _ \| |_| |) | | _ | |) |  <
 //                     |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/importer_varer.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- systemdata/importer_varer.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -77,6 +77,7 @@
 // 20261117 CL/LH Codex review 3: a number cell is checked before salgspris_incl_moms converts it, so a rejected price is listed; a last line "0" without a newline is read, and item number 0 can be created.
 // 20261204 CL/MMR SST-1087 Sets follow their parts after an import: kostpris is recalculated from the parts and vejl. pris gets the change (Havemøbelland, sets kept old cost prices).
 // 20261214 CL/SS MB-222 A new item is stored open as '0' (ItemClosed::OPEN), not '', the value the item card showed as Udgået.
+// 20261216 CL/MMR SST-1059 The preview escapes every cell from the file (htmlspecialchars with the page's charset, as the list of skipped lines does), so HTML in a supplier's file shows as text.
 @session_start();
 $s_id=session_id();
 ini_set('max_execution_time', 120);
@@ -521,8 +522,9 @@ if ($fp) {
 				elseif (($skriv_linje==2)||($feltfejl[$y])) $color="#e00000"; // red
 				elseif ((($filterOption=='only_unknown_products')&&($known))||(($filterOption=='only_existing_product')&&(!$known))) $color="#e00000"; // red
 				elseif ($known) $color="#00e000"; // green
-				if ($feltnavn[$y]) {print "<td><span style=\"color: $color;\">$felt[$y]&nbsp;</span></td>";}
-				else {print "<td align=center><span style=\"color: rgb(153, 153, 153);\">$felt[$y]&nbsp;</span></td>";}
+				$cell = htmlspecialchars($felt[$y], ENT_QUOTES | ENT_SUBSTITUTE, $enc); # 20261216 SST-1059 a cell from the file is text, not HTML
+				if ($feltnavn[$y]) {print "<td><span style=\"color: $color;\">$cell&nbsp;</span></td>";}
+				else {print "<td align=center><span style=\"color: rgb(153, 153, 153);\">$cell&nbsp;</span></td>";}
 			}
 			print "</tr>";
 		}
