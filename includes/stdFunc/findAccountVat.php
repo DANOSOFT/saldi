@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/stdFunc/findAccountVat.php --- ver 4.0.8 --- 20230707 ---
+//--- includes/stdFunc/findAccountVat.php --- ver 5.1.1 --- 20261216 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,20 +20,40 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2003-2023 saldi.dk aps
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // This function finds the Vat account belonging to an account in ledger.
 //
+// 20261216 CL/MMR SST-1089 The VAT group is read for the fiscal year being posted, a group without a year only when the year has none.
+//                 The VAT code and the group's account are validated before use.
+
+/**
+ * Find the VAT account of a ledger account from the account's VAT code (kontoplan.moms, e.g. S1 -> grupper art SM,
+ * kodenr 1), for the fiscal year being posted ($regnaar).
+ *
+ * The year's own VAT group is used; a group without a year (fiscal_year 0 or NULL, from before groups had one) only
+ * when the year has none.
+ *
+ * @param int|string $accountNo the ledger account (kontoplan.kontonr)
+ * @return string|null the VAT group's account (grupper.box1, digits only), or NULL when the account has no valid VAT
+ *                     code or its VAT group has no valid account
+ */
 function findAccountVat($accountNo) {
 	global $regnaar;
 	$vatAccount = NULL;
-	$qtxt="select moms from kontoplan where kontonr = '$accountNo' and regnskabsaar = '$regnaar'";
-	$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-	if ($r['moms']) {
-		$vatType = substr($r['moms'],0,1).'M';
-		$vatNo   = substr($r['moms'],1);
-		$qtxt="select box1,box2 from grupper where art = '$vatType' and kodenr = '$vatNo'";
-		if($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) $vatAccount=$r['box1'];
+	$fiscalYear = (int)$regnaar;
+	$qtxt = "select moms from kontoplan where kontonr = '" . db_escape_string((string)$accountNo) . "' and regnskabsaar = '$fiscalYear'";
+	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+	if ($r && preg_match('/^([A-Z])([0-9]+)$/', trim((string)$r['moms']), $vatCode)) {
+		$vatType = $vatCode[1] . 'M';
+		$vatNo = (int)$vatCode[2];
+		$qtxt = "select box1 from grupper where art = '$vatType' and kodenr = '$vatNo'";
+		$qtxt .= " and (fiscal_year = '$fiscalYear' or coalesce(fiscal_year, 0) = 0)";
+		$qtxt .= " order by coalesce(fiscal_year, 0) desc, id";
+		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+		if ($r && ctype_digit(trim((string)$r['box1']))) {
+			$vatAccount = trim((string)$r['box1']);
+		}
 	}
 	return $vatAccount;
 }

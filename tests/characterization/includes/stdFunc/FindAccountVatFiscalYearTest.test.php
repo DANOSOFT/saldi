@@ -1,0 +1,200 @@
+<?php
+// tests/characterization/includes/stdFunc/FindAccountVatFiscalYearTest.test.php
+//
+// Regression test for SST-1089: a sales invoice line with VAT but without a VAT
+// account (ordrelinjer.vat_account 0 or NULL) gets its VAT account from the
+// revenue account's VAT code (kontoplan.moms, e.g. S7 -> grupper art SM,
+// kodenr 7) in includes/stdFunc/findAccountVat.php. The VAT code was read for
+// the fiscal year being posted, but the VAT group without the year and without
+// an order, so with a group row per fiscal year the VAT could be posted on
+// another year's VAT account.
+//
+// Each test mints its own VAT code with one group row per fiscal year, the
+// other year's row inserted first, and invoices an order with one line without
+// a VAT account through ordrefunc's bogfor() (support/run_order_invoice.php),
+// as the order page does. The VAT row must be on the posted year's account, in
+// DKK and in EUR. A group without a year (fiscal_year 0 or NULL, from before
+// groups had one) is used only when the year has none, and a single group
+// posts as before.
+//
+// Requires the docker-compose stack - skips cleanly otherwise.
+//
+// History:
+// 20261216 CL/MMR SST-1089: created.
+
+require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
+
+final class FindAccountVatFiscalYearTest extends CharacterizationTestCase
+{
+    /** The stock outgoing-VAT account, used as the posted year's VAT account. */
+    private static int $yearVatAccount = 0;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        CharacterizationEnv::resyncSequences(self::$tenant);
+        [, self::$yearVatAccount] = self::$fx->vatSalesAccount();
+    }
+
+    public function test_vat_of_a_line_without_vat_account_is_posted_on_the_posted_years_account(): void
+    {
+        $otherYearVat = self::freeAccount();
+        [$revenue] = self::vatCode([
+            [self::$regnaar + 1, $otherYearVat],
+            [self::$regnaar, self::$yearVatAccount],
+        ]);
+
+        $orderId = self::invoice($revenue, 100.00, 'DKK');
+
+        $this->assertVatPostedOn($orderId, self::$yearVatAccount, 25.00, [$otherYearVat]);
+    }
+
+    public function test_vat_of_a_foreign_currency_line_without_vat_account_is_posted_on_the_posted_years_account(): void
+    {
+        $otherYearVat = self::freeAccount();
+        [$revenue] = self::vatCode([
+            [self::$regnaar + 1, $otherYearVat],
+            [self::$regnaar, self::$yearVatAccount],
+        ]);
+        self::euroRate(750.00);
+
+        $orderId = self::invoice($revenue, 100.00, 'EUR');
+
+        // 25 EUR at 750 = 187,50 DKK.
+        $this->assertVatPostedOn($orderId, self::$yearVatAccount, 187.50, [$otherYearVat]);
+    }
+
+    public function test_a_group_without_a_year_is_used_only_when_the_year_has_none(): void
+    {
+        $otherYearVat = self::freeAccount();
+        $yearlessVat = self::freeAccount();
+        foreach ([0, null] as $yearless) {
+            [$revenue] = self::vatCode([
+                [self::$regnaar + 1, $otherYearVat],
+                [$yearless, $yearlessVat],
+            ]);
+            $orderId = self::invoice($revenue, 100.00, 'DKK');
+            $this->assertVatPostedOn($orderId, $yearlessVat, 25.00, [$otherYearVat]);
+        }
+
+        // The year's own group wins over a group without a year.
+        [$revenue] = self::vatCode([
+            [0, $yearlessVat],
+            [self::$regnaar + 1, $otherYearVat],
+            [self::$regnaar, self::$yearVatAccount],
+        ]);
+        $orderId = self::invoice($revenue, 100.00, 'DKK');
+        $this->assertVatPostedOn($orderId, self::$yearVatAccount, 25.00, [$otherYearVat, $yearlessVat]);
+    }
+
+    public function test_a_single_group_posts_as_before(): void
+    {
+        [$revenue] = self::vatCode([[self::$regnaar, self::$yearVatAccount]]);
+
+        $orderId = self::invoice($revenue, 100.00, 'DKK');
+
+        $this->assertVatPostedOn($orderId, self::$yearVatAccount, 25.00, []);
+    }
+
+    /**
+     * The invoice's VAT row is on $vatAccount with $vat (DKK) and nothing is posted on the other accounts.
+     *
+     * @param list<int> $notOn
+     */
+    private function assertVatPostedOn(int $orderId, int $vatAccount, float $vat, array $notOn): void
+    {
+        $rows = self::rows('SELECT kontonr, debet, kredit FROM transaktioner WHERE ordre_id = $1 ORDER BY id', [$orderId]);
+        $this->assertNotEmpty($rows, "order $orderId posted transactions");
+        $this->assertEqualsWithDelta(0.0, self::sumOf($rows, 'debet') - self::sumOf($rows, 'kredit'), 0.005, 'the invoice balances');
+        $onVat = array_values(array_filter($rows, static fn(array $r): bool => (int)$r['kontonr'] === $vatAccount));
+        $this->assertCount(1, $onVat, "one VAT row on $vatAccount: " . json_encode($rows));
+        $this->assertEqualsWithDelta($vat, (float)$onVat[0]['kredit'], 0.005, "the VAT is credited to $vatAccount");
+        foreach ($notOn as $account) {
+            $on = array_filter($rows, static fn(array $r): bool => (int)$r['kontonr'] === $account);
+            $this->assertSame([], array_values($on), "nothing is posted on $account");
+        }
+    }
+
+    /**
+     * A new outgoing-VAT code at 25 % with one grupper row per [fiscal_year, VAT account], inserted in the given
+     * order, and a revenue account in the posted year carrying it.
+     *
+     * @param list<array{0:int|null, 1:int}> $groups
+     * @return array{0:int, 1:int} [revenue account, VAT code number]
+     */
+    private static function vatCode(array $groups): array
+    {
+        $next = self::one("SELECT COALESCE(max(kodenr), 0) + 1 AS kodenr FROM grupper WHERE art = 'SM'");
+        $kodenr = (int)$next['kodenr'];
+        foreach ($groups as [$fiscalYear, $vatAccount]) {
+            self::rows(
+                "INSERT INTO grupper (beskrivelse, kode, kodenr, art, box1, box2, fiscal_year) VALUES ($1, 'S', $2, 'SM', $3, '25', $4)",
+                [Fixtures::TAG . ' salgsmoms', $kodenr, (string)$vatAccount, $fiscalYear]
+            );
+        }
+        $revenue = self::freeAccount();
+        self::rows(
+            "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, moms, lukket, primo, saldo, regnskabsaar)
+             VALUES ($1, $2, 'D', $3, '', 0, 0, $4)",
+            [$revenue, Fixtures::TAG . ' salg', 'S' . $kodenr, self::$regnaar]
+        );
+        return [$revenue, $kodenr];
+    }
+
+    /** An account number not in the posted year's chart of accounts. */
+    private static function freeAccount(): int
+    {
+        static $taken = [];
+        $free = self::one(
+            "SELECT g AS kontonr FROM generate_series(9100, 9899) g
+             WHERE NOT EXISTS (SELECT 1 FROM kontoplan k WHERE k.kontonr = g AND k.regnskabsaar = $1)
+               AND NOT (g = ANY($2::int[]))
+             ORDER BY g LIMIT 1",
+            [self::$regnaar, '{' . implode(',', $taken) . '}']
+        );
+        $taken[] = (int)$free['kontonr'];
+        return (int)$free['kontonr'];
+    }
+
+    /** EUR at $rate today (grupper art 'VK' and its rate), with an exchange difference account. */
+    private static function euroRate(float $rate): void
+    {
+        if (self::one("SELECT id FROM grupper WHERE art = 'VK' AND box1 = 'EUR'") !== null) {
+            return;
+        }
+        $difkto = self::one(
+            "SELECT kontonr FROM kontoplan WHERE regnskabsaar = $1 AND kontotype = 'D' AND (moms IS NULL OR moms = '') ORDER BY kontonr LIMIT 1",
+            [self::$regnaar]
+        );
+        $vk = self::one("SELECT COALESCE(max(kodenr), 0) + 1 AS kodenr FROM grupper WHERE art = 'VK'");
+        self::rows(
+            "INSERT INTO grupper (beskrivelse, kode, kodenr, art, box1, box2, box3, fiscal_year) VALUES ('Euro', '', $1, 'VK', 'EUR', $2, $3, $4)",
+            [(int)$vk['kodenr'], number_format($rate, 2, ',', ''), (string)$difkto['kontonr'], self::$regnaar]
+        );
+        self::rows('INSERT INTO valuta (gruppe, valdate, kurs) VALUES ($1, CURRENT_DATE, $2)', [(int)$vk['kodenr'], $rate]);
+    }
+
+    /**
+     * Invoice an order with one line without an item and without a VAT account ($pris + 25 % VAT on $revenue)
+     * through ordrefunc's bogfor(), as remoteBooking does.
+     *
+     * @return int the order id
+     */
+    private static function invoice(int $revenue, float $pris, string $valuta): int
+    {
+        $order = self::$fx->order(self::$fx->debtor(), [], ['valuta' => $valuta]);
+        self::rows('UPDATE ordrer SET sum = $2, moms = $3, momssats = 25 WHERE id = $1', [$order['id'], $pris, round($pris * 0.25, 2)]);
+        self::rows(
+            "INSERT INTO ordrelinjer (ordre_id, varenr, beskrivelse, posnr, antal, pris, rabat, momssats, procent, bogf_konto, vat_account, leveres, leveret, projekt)
+             VALUES ($1, '', $2, 1, 1, $3, 0, 25, 100, $4, NULL, 0, 0, '')",
+            [$order['id'], Fixtures::TAG . ' linje uden momskonto', $pris, $revenue]
+        );
+        $res = self::runChild('run_order_invoice.php', ['invoice', $order['id'], CharacterizationEnv::testDb()]);
+        $out = array_values(array_filter(explode("\n", trim($res['stdout']))));
+        $out = $out ? json_decode(end($out), true) : null;
+        if (($out['bogfor'] ?? null) !== 'OK') {
+            throw new RuntimeException("invoicing order {$order['id']} failed.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
+        }
+        return $order['id'];
+    }
+}
