@@ -1,7 +1,9 @@
 <?php
 // 20260914 CDX/LH SST-789: Exercise ordered batch rendering and atomic failure handling.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run: php tests/integration/printBatch.php (requires ps2pdf, pdftk and gs).
 // Set SALDI_TEST_REAL_WEASYPRINT=1 to exercise real HTML conversion too.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../../includes/stdFunc/renderPrintBatch.php';
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {

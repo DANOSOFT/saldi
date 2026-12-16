@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-12-01--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-15--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -103,6 +103,7 @@
 // 20261130 CDX/NTR Give field metadata helper parameters descriptive names.
 // 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
+// 20261215 CDX/NTR Clarify and clear the LIKE scanner's token context after quoted SQL operands.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -317,7 +318,7 @@ if (!function_exists('db_normalize_like_operators')) {
 		}
 		$length = strlen($sql);
 		$result = '';
-		$previousToken = null;
+		$previousTokenContext = null;
 		$expectOperand = true;
 		for ($offset = 0; $offset < $length;) {
 			$start = $offset;
@@ -362,26 +363,26 @@ if (!function_exists('db_normalize_like_operators')) {
 						$offset++;
 					}
 				}
-				$previousToken = 'quoted';
+				$previousTokenContext = null;
 				$expectOperand = false;
 			// Match a dollar-quote opener ($$ or $tag$) at this offset; \G prevents matching later text.
 			} elseif ($char === '$' && preg_match('/\G\$(?:[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)?\$/', $sql, $match, 0, $offset)) {
 				$delimiter = $match[0];
 				$end = strpos($sql, $delimiter, $offset + strlen($delimiter));
 				$offset = $end === false ? $length : $end + strlen($delimiter);
-				$previousToken = 'quoted';
+				$previousTokenContext = null;
 				$expectOperand = false;
 			// Match a whole SQL word/identifier here, allowing non-ASCII bytes and internal $ signs.
 			} elseif (preg_match('/\G[a-zA-Z_\x80-\xff][a-zA-Z0-9_$\x80-\xff]*/', $sql, $match, 0, $offset)) {
 				$word = $match[0];
 				$keyword = strtolower($word);
-				$qualified = $previousToken === '.';
+				$qualified = $previousTokenContext === '.';
 				// Infix LIKE needs a completed left operand; a function name starts an operand instead.
 				$isOperator = !$expectOperand && !$qualified;
 				if ($word === 'like' && $start > 0 && $sql[$start - 1] === ' ' && $start + 4 < $length && $sql[$start + 4] === ' ' && $isOperator) {
 					$result .= 'ilike';
 					$offset += strlen($word);
-					$previousToken = $word;
+					$previousTokenContext = $word;
 					$expectOperand = true;
 					continue;
 				}
@@ -393,14 +394,14 @@ if (!function_exists('db_normalize_like_operators')) {
 					// Clause boundaries introduce expressions; expression operators introduce their right operand.
 					// NOT preserves the state for both unary NOT like(...) and infix value NOT LIKE pattern.
 					$expectOperand = in_array($keyword, ['select', 'where', 'having', 'on', 'returning', 'when', 'then', 'else', 'case', 'and', 'or', 'as', 'values', 'distinct', 'all', 'limit', 'offset', 'from', 'join', 'into', 'using', 'union', 'intersect', 'except', 'lateral'], true)
-						|| ($keyword === 'by' && in_array(strtolower((string)$previousToken), ['order', 'group', 'partition'], true))
+						|| ($keyword === 'by' && in_array(strtolower((string)$previousTokenContext), ['order', 'group', 'partition'], true))
 						|| (!$expectOperand && in_array($keyword, ['like', 'ilike', 'similar', 'between', 'in', 'is', 'escape', 'collate', 'overlaps', 'to'], true));
 				}
-				$previousToken = $qualified ? 'qualified identifier' : $word;
+				$previousTokenContext = $qualified ? 'qualified identifier' : $word;
 			} else {
 				$offset++;
 				if (!ctype_space($char)) {
-					$previousToken = $char;
+					$previousTokenContext = $char;
 					// Numbers and closing delimiters complete operands; punctuation operators and openings need one.
 					$expectOperand = !ctype_digit($char) && $char !== ')' && $char !== ']';
 				}
