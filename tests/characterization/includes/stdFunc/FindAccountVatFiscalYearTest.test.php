@@ -15,7 +15,9 @@
 // as the order page does. The VAT row must be on the posted year's account, in
 // DKK and in EUR. A group without a year (fiscal_year 0 or NULL, from before
 // groups had one) is used only when the year has none, and a single group
-// posts as before.
+// posts as before, also on a negative account. A group only for another year,
+// or one whose account is 0 or not an account number, stops the posting with
+// the VAT setup message and leaves nothing behind.
 //
 // Requires the docker-compose stack - skips cleanly otherwise.
 //
@@ -96,6 +98,51 @@ final class FindAccountVatFiscalYearTest extends CharacterizationTestCase
         $this->assertVatPostedOn($orderId, self::$yearVatAccount, 25.00, []);
     }
 
+    public function test_both_forms_of_no_line_vat_account_and_a_negative_or_zero_padded_account(): void
+    {
+        $negative = -7698;
+        self::rows(
+            "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, moms, lukket, primo, saldo, regnskabsaar)
+             VALUES ($1, $2, 'D', '', '', 0, 0, $3)",
+            [$negative, Fixtures::TAG . ' negativ momskonto', self::$regnaar]
+        );
+        $otherYearVat = self::freeAccount();
+        foreach ([null, 0] as $lineVatAccount) {
+            [$revenue] = self::vatCode([[self::$regnaar + 1, $otherYearVat], [self::$regnaar, $negative]]);
+            $orderId = self::invoice($revenue, 100.00, 'DKK', $lineVatAccount);
+            $this->assertVatPostedOn($orderId, $negative, 25.00, [$otherYearVat]);
+        }
+
+        // A zero-padded account in the group is the account itself.
+        [$revenue] = self::vatCode([[self::$regnaar, '000' . self::$yearVatAccount]]);
+        $orderId = self::invoice($revenue, 100.00, 'DKK', 0);
+        $this->assertVatPostedOn($orderId, self::$yearVatAccount, 25.00, []);
+    }
+
+    public function test_no_usable_vat_account_stops_the_posting_with_the_setup_message(): void
+    {
+        $cases = [
+            'only another year' => [[self::$regnaar + 1, self::$yearVatAccount]],
+            'account 000' => [[self::$regnaar, '000']],
+            'account -0' => [[self::$regnaar, '-0']],
+            'more than 15 digits' => [[self::$regnaar, '1234567890123456']],
+            'not a number' => [[self::$regnaar, '7680x']],
+            'empty' => [[self::$regnaar, '']],
+        ];
+        foreach ($cases as $case => $groups) {
+            [$revenue] = self::vatCode($groups);
+            [$orderId, $out] = self::tryInvoice($revenue, 100.00, 'DKK', 0);
+            $this->assertStringContainsString('Kontroller moms & momsops', (string)$out['bogfor'], "$case: the VAT setup message");
+            $this->assertStringNotContainsString('Database', (string)$out['bogfor'], "$case: no database error");
+            $this->assertLessThan(3, (int)$out['status'], "$case: the order is not invoiced");
+            $this->assertSame([], self::rows('SELECT id FROM transaktioner WHERE ordre_id = $1', [$orderId]), "$case: nothing is posted");
+            $this->assertSame([], self::rows('SELECT id FROM openpost WHERE refnr = $1', [$orderId]), "$case: no open item");
+            $order = self::one('SELECT status, fakturanr FROM ordrer WHERE id = $1', [$orderId]);
+            $this->assertLessThan(3, (int)$order['status'], "$case: the stored order is not invoiced");
+            $this->assertSame('', trim((string)$order['fakturanr']), "$case: no invoice number is stored");
+        }
+    }
+
     /**
      * The invoice's VAT row is on $vatAccount with $vat (DKK) and nothing is posted on the other accounts.
      *
@@ -119,7 +166,7 @@ final class FindAccountVatFiscalYearTest extends CharacterizationTestCase
      * A new outgoing-VAT code at 25 % with one grupper row per [fiscal_year, VAT account], inserted in the given
      * order, and a revenue account in the posted year carrying it.
      *
-     * @param list<array{0:int|null, 1:int}> $groups
+     * @param list<array{0:int|null, 1:int|string}> $groups
      * @return array{0:int, 1:int} [revenue account, VAT code number]
      */
     private static function vatCode(array $groups): array
@@ -176,25 +223,40 @@ final class FindAccountVatFiscalYearTest extends CharacterizationTestCase
 
     /**
      * Invoice an order with one line without an item and without a VAT account ($pris + 25 % VAT on $revenue)
-     * through ordrefunc's bogfor(), as remoteBooking does.
+     * through ordrefunc's bogfor(), as remoteBooking does, and fail unless it was posted.
      *
+     * @param int|null $lineVatAccount the line's vat_account: NULL or 0, the two forms of "none"
      * @return int the order id
      */
-    private static function invoice(int $revenue, float $pris, string $valuta): int
+    private static function invoice(int $revenue, float $pris, string $valuta, ?int $lineVatAccount = null): int
+    {
+        [$orderId, $out] = self::tryInvoice($revenue, $pris, $valuta, $lineVatAccount);
+        if (($out['bogfor'] ?? null) !== 'OK') {
+            throw new RuntimeException("invoicing order $orderId failed: " . json_encode($out));
+        }
+        return $orderId;
+    }
+
+    /**
+     * As invoice(), returning the runner's result whatever it is.
+     *
+     * @return array{0:int, 1:array<string, mixed>} [order id, runner result]
+     */
+    private static function tryInvoice(int $revenue, float $pris, string $valuta, ?int $lineVatAccount = null): array
     {
         $order = self::$fx->order(self::$fx->debtor(), [], ['valuta' => $valuta]);
         self::rows('UPDATE ordrer SET sum = $2, moms = $3, momssats = 25 WHERE id = $1', [$order['id'], $pris, round($pris * 0.25, 2)]);
         self::rows(
             "INSERT INTO ordrelinjer (ordre_id, varenr, beskrivelse, posnr, antal, pris, rabat, momssats, procent, bogf_konto, vat_account, leveres, leveret, projekt)
-             VALUES ($1, '', $2, 1, 1, $3, 0, 25, 100, $4, NULL, 0, 0, '')",
-            [$order['id'], Fixtures::TAG . ' linje uden momskonto', $pris, $revenue]
+             VALUES ($1, '', $2, 1, 1, $3, 0, 25, 100, $4, $5, 0, 0, '')",
+            [$order['id'], Fixtures::TAG . ' linje uden momskonto', $pris, $revenue, $lineVatAccount]
         );
         $res = self::runChild('run_order_invoice.php', ['invoice', $order['id'], CharacterizationEnv::testDb()]);
         $out = array_values(array_filter(explode("\n", trim($res['stdout']))));
         $out = $out ? json_decode(end($out), true) : null;
-        if (($out['bogfor'] ?? null) !== 'OK') {
-            throw new RuntimeException("invoicing order {$order['id']} failed.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
+        if (!is_array($out)) {
+            throw new RuntimeException("the runner gave no result for order {$order['id']}.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
         }
-        return $order['id'];
+        return [$order['id'], $out];
     }
 }
