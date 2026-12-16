@@ -3,6 +3,7 @@
  * Run: php tests/test_external_paid_invoice_import_service.php
  */
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $passed = 0;
 $failed = 0;
 $transactionCalls = array();

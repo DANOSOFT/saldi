@@ -74,6 +74,7 @@
 // 20261210 CL/PS The mailbox rule counts a closed account from the day the operator panel (admin/inc_lifecycle.php) closed or suspended it, when that is recorded.
 // 20261214 CL/PS A login later on the day the operator panel closed an account counts as after the closing (applied_at's time of day).
 //                signup_activate() reads its final write back and tries it once more; if it still did not take, the log says how to finish it.
+// 20261214 CL/ASR The trial is 14 days unless the trial_days setting says otherwise (was 30), as the website says.
 
 /** @var string $sqhost  from includes/connect.php */
 /** @var string $squser  from includes/connect.php */
@@ -158,7 +159,7 @@ if (!function_exists('signup_setting')) {
 	 *   cvr_api_url, cvr_user_agent, cvr_cache_days  name search at cvrapi.dk (CVR numbers: includes/cvrLookup.php)
 	 *   locator_url (https://ssl3.saldi.dk/locator/locator.php), locator_check (on/off), hibp_check (on/off)
 	 *   billing_api_base  REST api base for the billing order ('' = no order is created)
-	 *   trial_days (30), trial_grace_days (14): the account closes (regnskab.lukkes) this many days after the
+	 *   trial_days (14), trial_grace_days (14): the account closes (regnskab.lukkes) this many days after the
 	 *                     trial unless sales extends it; token_days (7), cleanup_days (14), max_mails (5)
 	 *   brugere_<pakke>, posteringer_<pakke>  override the package's included users / postings
 	 *   support_phone, support_email
@@ -1527,7 +1528,7 @@ if (!function_exists('signup_activate')) {
 			return $fail;
 		}
 		$id = (int)$row['id'];
-		$dates = signup_trial_dates((int)signup_setting('trial_days', '30'), (int)signup_setting('trial_grace_days', '14'));
+		$dates = signup_trial_dates((int)signup_setting('trial_days', '14'), (int)signup_setting('trial_grace_days', '14'));
 		$trialStart = $dates['start'];
 		$trialEnd = $dates['end'];
 		$limits = signup_package_limits($row['pakke']);

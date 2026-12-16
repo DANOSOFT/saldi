@@ -1,5 +1,7 @@
 <?php
 // 20260929 CDX/PHR Verify one-time layout initialization, explicit switching and read-only rendering.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 if (!getenv('SALDI_CHAR_DSN')) {
     echo "SKIP: set SALDI_CHAR_DSN, SALDI_CHAR_PGUSER and SALDI_CHAR_PGPASS.\n";
     exit;

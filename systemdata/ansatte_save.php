@@ -146,41 +146,6 @@ if ($konto_id=$_POST['konto_id']) {
 				$extra_id_1=$r['id'];
 			}
 
-	/*
-	echo "update grupper set 
-				box1='".db_escape_string($box[1])."',
-				box2='".db_escape_string($box[2])."',
-				box3='".db_escape_string($box[3])."',
-				box4='".db_escape_string($box[4])."',
-				box5='".db_escape_string($box[5])."',
-				box6='".db_escape_string($box[6])."',
-				box7='".db_escape_string($box[7])."',
-				box8='".db_escape_string($box[8])."',
-				box9='".db_escape_string($box[9])."',
-				box10='".db_escape_string($box[10])."',
-				box11='".db_escape_string($box[11])."',
-				box12='".db_escape_string($box[12])."',
-				box13='".db_escape_string($box[13])."',
-				box14='".db_escape_string($box[14])."' 
-			where id='$extra_id_0'<br>";
-
-	echo "update grupper set 
-				box1='".db_escape_string($box[15])."',
-				box2='".db_escape_string($box[16])."',
-				box3='".db_escape_string($box[17])."',
-				box4='".db_escape_string($box[18])."',
-				box5='".db_escape_string($box[19])."',
-				box6='".db_escape_string($box[20])."',
-				box7='".db_escape_string($box[21])."',
-				box8='".db_escape_string($box[22])."',
-				box9='".db_escape_string($box[23])."',
-				box10='".db_escape_string($box[24])."',
-				box11='".db_escape_string($box[25])."',
-				box12='".db_escape_string($box[26])."',
-				box13='".db_escape_string($box[27])."',
-				box14='".db_escape_string($box[28])."' 
-			where id='$extra_id_1'<br>";
-	*/		
 			db_modify("update grupper set 
 				box1='".db_escape_string($box[1])."',
 				box2='".db_escape_string($box[2])."',
