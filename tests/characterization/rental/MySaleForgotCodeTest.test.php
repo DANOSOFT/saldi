@@ -34,6 +34,7 @@
 // History:
 // 20261214 CL/MMR Created (MB-210).
 // 20261215 CL/MMR MB-210 review: a customer number that is not numeric gets no code, and teardown removes the regnskab's Mit salg links in the master.
+// 20261216 CL/MMR MB-210 review 2: the page's popups are valid JavaScript strings with the text expected, also for an e-mail with an apostrophe.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -234,6 +235,26 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
     }
 
     /**
+     * Fails unless every popup the page printed (<script>alert(...)</script>) is a valid JavaScript string literal, and
+     * one of them says $text. A popup with an unescaped apostrophe in a quoted string is a script error in the browser.
+     *
+     * @param string $html what the page printed
+     * @param string $text the popup's text as the visitor should see it
+     * @return void
+     */
+    private function assertPopup(string $html, string $text): void
+    {
+        preg_match_all("~<script type='text/javascript'>alert\\((.*?)\\);</script>~s", $html, $m);
+        $texts = [];
+        foreach ($m[1] as $literal) {
+            $decoded = json_decode($literal); // jsString() prints a JSON string literal, which is valid JavaScript
+            $this->assertIsString($decoded, 'a popup that is not a valid string literal: alert(' . $literal . ')');
+            $texts[] = $decoded;
+        }
+        $this->assertContains($text, $texts, 'the popup');
+    }
+
+    /**
      * Fails on a PHP diagnostic raised in mysale.php, and on any deprecation (db_escape_string() given null was one).
      * The stack's db_modify() raises a warning of its own when the regnskab has no audit_log table (tbl_exists() in
      * includes/db_query.php); that one is not the page's and is left out.
@@ -280,6 +301,7 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $this->assertStringContainsString('?tmpcode=' . bin2hex($person['email'] . '|' . $code), $res['mails'][0]['body'], 'with the sign-in link for the code');
         $this->assertSame(0, $res['online'], "the visitor's row in the online table is removed again after the mail");
         $this->assertNoRecoveryDiagnostics($res['diagnostics']);
+        $this->assertPopup($res['html'], 'Mail sent to ' . $person['email'] . ', kundenr. ' . $person['kontonr']);
     }
 
     /**
@@ -308,6 +330,18 @@ final class MySaleForgotCodeTest extends CharacterizationTestCase
         $this->assertSame(0, $res['online'], "the visitor's row in the online table is removed again");
         $this->assertNoRecoveryDiagnostics($res['diagnostics']);
         $this->assertStringContainsString('matcher ikke konto', $res['html'], 'the page says the e-mail and number do not match');
+    }
+
+    public function test_an_e_mail_with_an_apostrophe_and_another_number_gets_a_valid_no_match_popup(): void
+    {
+        $person = self::$people['quoted'];
+
+        $res = $this->forgotCode($person['email'], '1');
+
+        $this->assertSame([], $res['rows'], 'no temporary code is issued: ' . $res['html']);
+        $this->assertSame([], $res['mails'], 'no mail is sent');
+        $this->assertNoRecoveryDiagnostics($res['diagnostics']);
+        $this->assertPopup($res['html'], $person['email'] . ' matcher ikke konto 1');
     }
 
     /**
