@@ -1,6 +1,5 @@
 <?php
-
-// -------- shop/pbs_tilmelding.php----------lap 3.4.0 ----- 2014.03.15----------
+// -------- shop/pbs_tilmelding.php----------ver 5.1.1 ----- 2026.12.16----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -19,11 +18,13 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.fundanemt.com/gpl_da.html
 //
-// Copyright (c) 2004-2014 DANOSOFT ApS
+// Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-
+//
 // 2013.10.13 Kontrol af cvr.nr.
 // 2014.03.15 Indsat ,100 (procent) før ,'DO' i opret_ordrelinje grundet ændring af funktion
+// 20261216 CL/MMR SST-1096 opret_ordrelinje() gets the item id as its second argument; the arguments were shifted one place.
+//                 The item's momsfri is read with ifset(): varer has no such column, so the direct read warned (Codex).
 
 
 @session_start();
@@ -120,7 +121,7 @@ if ($tilmeld=(if_isset($_POST['tilmeld']))) {
 				$amount=usdecimal($belob);
 				$qtxt="select * from varer where id = '$vare_id'";
 				$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				opret_ordrelinje($ordre_id,$r['varenr'],1,$r['beskrivelse'],$amount,'0',100,'DO',$r['momsfri'],'2','0','0','','','');
+				opret_ordrelinje($ordre_id,$vare_id,$r['varenr'],1,$r['beskrivelse'],$amount,'0',100,'DO',ifset($r,'momsfri',''),'2','0','0','','','');
 			}
 		
 		
