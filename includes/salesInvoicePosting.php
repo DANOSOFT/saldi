@@ -28,6 +28,7 @@
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
 // 20261216 CL/MMR SST-1090 A POS sale checks the till's difference account (POS box9) before it writes anything (pos_till_difference_account()).
 //                 post_sales_invoice() called without a transaction of the caller's own posts in one of its own, so a refusal leaves nothing written.
+//                 It rolls back and passes on an exception, and reports a failed write (SD-595) instead of OK. The sales of one posting are from one till.
 //                 A value that is not an account in the year's chart refuses the sale with a message, without a database error.
 //                 A missing account refuses only a sale with an øre difference, before the sale is marked posted.
 //                 The closing øre correction of a POS sale is posted only on an account in the year's chart.
@@ -45,14 +46,23 @@ require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
  * @return string Existing posting status or validation message.
  */
 function post_sales_invoice($id, $kilde) {
+	global $db_modify_fejl;
+
 	$ownTransaction = empty($GLOBALS['db_transaktion_depth']);
-	if ($ownTransaction) {
-		transaktion('begin');
+	if (!$ownTransaction) {
+		return post_sales_invoice_rows($id, $kilde);
 	}
-	$svar = post_sales_invoice_rows($id, $kilde);
-	if ($ownTransaction) {
-		transaktion($svar === 'OK' ? 'commit' : 'rollback');
+	transaktion('begin');
+	try {
+		$svar = post_sales_invoice_rows($id, $kilde);
+	} catch (Throwable $e) {
+		transaktion('rollback');
+		throw $e;
 	}
+	if ($db_modify_fejl && $svar === 'OK') { # a failed write (SD-595), as bogfor() reports it
+		$svar = "Database write failed while posting order $id";
+	}
+	transaktion($svar === 'OK' ? 'commit' : 'rollback');
 	return $svar;
 }
 
@@ -157,6 +167,27 @@ function post_sales_invoice_rows($id, $kilde) {
 	$betaling = array(); #20150518 (Denne og de to næste er flyttet fra "over select * from pos_betalinger")
 	$modtaget = array(); #20150518
 	$bnr = -1; #20150518
+	# 20261216 SST-1090 Before anything is written (also the payment rows below): the sales posted as POS sales are from one
+	# till, and its difference account is checked (the loop below keeps the till of the last order).
+	$posTills = array();
+	$q = db_select("select art, felt_1, felt_2, felt_4, felt_5 from ordrer where $tmp", __FILE__ . " linje " . __LINE__);
+	while ($r = db_fetch_array($q)) {
+		# PO as the loop below decides it: the closing, a POS order, or an order handled as POS (#20171004)
+		if ($kilde == 'Dagsafslutning' || $r['art'] == 'PO' || ($r['felt_1'] && is_numeric($r['felt_2']) && is_numeric($r['felt_4']) && is_numeric($r['felt_5']) && (int)$r['felt_5'] > 0)) {
+			$posTills[(int)$r['felt_5']] = (int)$r['felt_5'];
+		}
+	}
+	if (count($posTills) > 1) {
+		sort($posTills);
+		$txt = findtekst('pos.posting.several_tills|Salgene er ikke bogført: de er fra flere kasser (%s), og en bogføring kan kun tage salg fra én kasse.', $sprog_id);
+		return sprintf($txt, implode(', ', $posTills));
+	}
+	foreach ($posTills as $posTill) {
+		$tillDiff = pos_till_difference_account($posTill, $regnaar, $sprog_id);
+		if ($tillDiff['error']) {
+			return $tillDiff['error'];
+		}
+	}
 	$qtxt = "select * from ordrer where $tmp";
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
