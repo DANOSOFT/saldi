@@ -43,7 +43,7 @@ final class MenuAdminSessionTest extends TestCase
         );
         file_put_contents(
             $this->tree . '/index/run.php',
-            "<?php\n\$_COOKIE['saldi_std'] = 'Testregnskab';\ninclude 'menu.php';\n"
+            "<?php\n\$_COOKIE['saldi_std'] = 'Testregnskab';\ninclude __DIR__ . '/menu.php';\n"
         );
     }
 
