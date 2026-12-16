@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,6 +26,10 @@
 // 20261113 CDX/NTR Extract debtor invoice ledger posting from ordrefunc.php (SD-599).
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
+// 20261216 CL/MMR SST-1090 A POS sale checks the till's difference account (POS box9) before it writes anything (pos_till_difference_account()).
+//                 A value that is not an account in the year's chart refuses the sale with a message, without a database error.
+//                 A missing account refuses only a sale with an øre difference, before the sale is marked posted.
+//                 The closing øre correction of a POS sale is posted only on an account in the year's chart.
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
@@ -255,6 +259,16 @@ function post_sales_invoice($id, $kilde) {
 	if ($kilde == 'Dagsafslutning') { #20180911
 		$konto_id = '0';
 		$kontonr = NULL;
+	}
+	# 20261216 SST-1090 The till's difference account is checked before anything is written. An empty one is only needed
+	# when the sale has an øre difference (below).
+	$posDiffAccount = '';
+	if ($art == 'PO') {
+		$tillDiff = pos_till_difference_account($kasse, $regnaar);
+		if ($tillDiff['error']) {
+			return $tillDiff['error'];
+		}
+		$posDiffAccount = $tillDiff['account'];
 	}
 	# 20260824 Sawaneh JOB-056 ->
 	if ($art != 'PO' && ($balancediff = sales_invoice_balance_difference($id, $sum, $valuta, $valutakurs))) {
@@ -959,6 +973,12 @@ function post_sales_invoice($id, $kilde) {
 			$tmp .= " or id = '" . $idliste[$x] . "'";
 		$tmp .= ")";
 	}
+	# 20261216 SST-1090 A POS sale with an øre difference needs the till's difference account, refused before the order is
+	# marked as posted (the caller's transaction undoes the rows written above).
+	if ($art == 'PO' && !$posDiffAccount && afrund(afrund($d_kontrol, 2) - afrund($k_kontrol, 2), 2)) {
+		$txt = findtekst('pos.posting.difference_account_missing|Salget er ikke bogført: kasse %s har ingen differencekonto til øredifferencen. Angiv kassens differencekonto under Kasser & konti.', $sprog_id);
+		return sprintf($txt, (int)$kasse);
+	}
 	$tidspkt = date("H:i");
 	$qtxt = "update ordrer set status='4',report_number='$reportNumber',valutakurs='$valutakurs' where $tmp";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -1083,18 +1103,14 @@ function post_sales_invoice($id, $kilde) {
 				  $debet = afrund($debet, 2);
 				  $kredit = afrund($kredit, 2);*/
 		if ($art == 'PO') { #20140628
-			$r = db_fetch_array(db_select("select box9 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__)); #20170826 +4 linjer
-			$diffkonti = explode(chr(9), $r['box9']);
-			$difkto = $diffkonti[$kasse - 1];
+			# 20261216 SST-1090 The till's difference account, checked against the year's chart before the sale was written.
+			$difkto = $posDiffAccount;
 			$maxdiff = 0.5;
 			/* 20170826
 								$r= db_fetch_array(db_select("select box1,box2 from grupper where grupper.art='OreDif'",__FILE__ . " linje " . __LINE__));
 								$difkto=$r['box2']*1;
 								$maxdif=$r['box1']*100;
 						*/
-			if (!db_fetch_array(db_select("select id from kontoplan where kontonr='$difkto' and regnskabsaar='$regnaar'", __FILE__ . " linje " . __LINE__))) {
-				return ("Kontonr $difkto (Øredifferencer) eksisterer ikke");
-			}
 			$diff = 0;
 
 			$q = db_select("select debet,kredit from transaktioner where beskrivelse='$beskrivelse' and logdate='$logdate' and logtime='$logtime' and kasse_nr='$kasse'", __FILE__ . " linje " . __LINE__);
@@ -1195,6 +1211,11 @@ function post_sales_invoice($id, $kilde) {
 			$difkto = $r['box2'];
 			if (!$difkto)
 				return ('Manglende kontonummer til &oslash;redifferencer - Se indstillinger -> diverse -> &oslash;rediff');
+		}
+		# 20261216 SST-1090 A POS sale's øre correction is posted only on an account in the year's chart.
+		if ($art == 'PO' && !pos_account_in_chart($difkto, $regnaar)) {
+			$txt = findtekst('pos.posting.rounding_account_invalid|Salget er ikke bogført: kontoen %s til øredifferencer findes ikke i kontoplanen for regnskabsåret.', $sprog_id);
+			return sprintf($txt, pos_account_display($difkto));
 		}
 		$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
 		$qtxt .= "kladde_id,afd,logdate,logtime,projekt,ansat,ordre_id,kasse_nr,report_number) values ";
@@ -1310,4 +1331,58 @@ function sales_invoice_balance_difference($id, $headerTotal, $valuta, $valutakur
 	if (abs($diff) < 0.05)
 		return NULL;
 	return $diff;
+}
+
+/**
+ * The till's difference account (POS setup, grupper art POS kodenr 2, box9, one account per till) for the fiscal year.
+ * SST-1090: a value is used only when it is an account in the year's chart.
+ *
+ * @param int|string $kasse Till number (1 is the first till).
+ * @param int|string $regnaar Fiscal year.
+ * @return array{account: string, error: string} account: the account number, '' when the till has none or it is not usable;
+ *         error: the message refusing the sale when the till has a value that is not an account in the year's chart, else ''.
+ */
+function pos_till_difference_account($kasse, $regnaar) {
+	global $sprog_id;
+
+	$kasse = (int)$kasse;
+	$regnaar = (int)$regnaar;
+	$r = db_fetch_array(db_select("select box9 from grupper where art = 'POS' and kodenr = '2' and fiscal_year = '$regnaar'", __FILE__ . " linje " . __LINE__));
+	$accounts = explode(chr(9), (string)($r['box9'] ?? ''));
+	$account = $kasse > 0 ? trim((string)($accounts[$kasse - 1] ?? '')) : '';
+	if ($account === '') {
+		return array('account' => '', 'error' => '');
+	}
+	if (pos_account_in_chart($account, $regnaar)) {
+		return array('account' => $account, 'error' => '');
+	}
+	$txt = findtekst('pos.posting.difference_account_invalid|Salget er ikke bogført: differencekontoen %s for kasse %s findes ikke i kontoplanen for regnskabsåret. Ret kassens differencekonto under Kasser & konti.', $sprog_id);
+	return array('account' => '', 'error' => sprintf($txt, pos_account_display($account), $kasse));
+}
+
+/**
+ * Whether a value is an account number (digits only, as kontoplan.kontonr numeric(15,0) holds it) in the year's chart.
+ *
+ * @param mixed $account Account number as stored in a setting.
+ * @param int|string $regnaar Fiscal year.
+ * @return bool
+ */
+function pos_account_in_chart($account, $regnaar) {
+	$account = trim((string)$account);
+	if (!preg_match('/^[0-9]{1,15}$/', $account)) {
+		return false;
+	}
+	$regnaar = (int)$regnaar;
+	$qtxt = "select id from kontoplan where kontonr = '$account' and regnskabsaar = '$regnaar'";
+	return (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+}
+
+/**
+ * A setting's account value as a message may show it: letters, digits, space, dot, dash and underscore, at most 20 characters.
+ *
+ * @param mixed $account
+ * @return string
+ */
+function pos_account_display($account) {
+	return mb_substr((string)preg_replace('/[^\p{L}\p{N} ._-]/u', '', (string)$account), 0, 20);
 }
