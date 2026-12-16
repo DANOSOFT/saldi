@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-10 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -154,7 +154,9 @@
 //                opret_ordrelinje() inserts leveret = 0.
 //                krediter_pos() starts the return line at leveret 0, as the sold line's leveret is now recorded and copying it cancelled the return.
 //                Braces added to the brace-less ifs in the edited blocks.
+// 20261021 CL/MJ SST-883 linjeopdat() and lagerstatus() resolve the warehouse before they write a lagerstatus row. An order line keeps the warehouse it was written with, so a credit note could post stock to a warehouse that had since been taken out of use - where it counts in "i alt" and in the figure sent to the webshops but shows in no warehouse column and lagerflyt cannot move it.
 // 20261022 CL/MJ SST-876 linjeopdat() marks the line instead of syncing it, and levering() tells the webshops once when every line is posted. An item on two lines was two sends, and a set the lines share was sent once per line: item 13054 is a component in 33 sets, so one order line was 198 webshop calls and the 30 second budget skipped everything after it.
+// 20261026 CDX/MJ SST-883 Keep warehouse validation alongside the latest SST-876 document batching and sales warnings.
 // 20261027 CL/LH MB-73 (review): linjeopdat() starts a line whose leveret is still NULL from its earlier batch_salg delivery records instead of 0, so a delivery before the login backfill reaches the line keeps those earlier units.
 // 20261027 CDX/MJ SST-876 Flush only document items during delivery and drain older webshop updates after posting commits.
 // 20261027 CDX/MJ SST-876 Document that transactional delivery defers webshop sends until the transaction owner commits.
@@ -164,12 +166,14 @@
 //                special or offer price, customer or quantity discount. Core edit 2: opret_saet() $lager_plan draws each
 //                component from the lagre the plan gives (validate_saet_lager_plan()). Default callers are unchanged.
 //                With a plan, a set price of 0 is a free set, and a missing item, item group or refused line throws.
+// 20261027 CDX/MJ SST-883 Apply line deltas when a removed warehouse falls back to warehouse zero.
 // 20261029 CDX/MJ SST-876 Align the header version with this branch's behavior changes.
 // 20261029 CL/MJ SD-784 opret_ordrelinje() writes the momslog.log debug line only when the file opened.
 //                An unwritable temp/<db>/momslog.log no longer stops the order line with a TypeError on PHP 8.
 // 20261101 CL/MJ SST-910 linjeopdat(): a return on an item without batch control goes back into the purchase batches.
 //                With a reference it raises rest on the batches the original line sold from.
 //                The rest of that return, and a return without a reference, gets a batch of its own at the line's cost.
+// 20261104 CL/MJ SST-883 levering() hands linjeopdat() the order's department warehouse, so a line on a removed warehouse goes there on Fakturér.
 // 20261106 CDX/NTR Use the shared file writer for momslog.log to apply shared runtime permissions.
 // 20261110 CL/MJ SST-959 opret_ordrelinje(): a variant added without a price gets its own sales price, when it has one above 0, instead of the item's.
 // 20261112 CL/MJ SST-959 Not on an item with a quantity discount: m_rabat() only discounts lines at the item's price (CodeRabbit).
@@ -229,8 +233,18 @@
 //                 The branch is chosen on the cast values, so a position that is 0 as a number (such as '0.0') gets the missing-input answer and no row.
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
 // 20261210 CDX/NTR Merge master while retaining the invoice posting adapters and reverse-charge handling.
+// 20261110 CL/MJ SST-960 A delivery or return of an item with batch control is counted once in lagerstatus, by linjeopdat().
+//                lagerstatus() and its calls in batch_salg_lev() and krediter() are removed.
+// 20261110 CL/MJ SST-924 krediter(): a return on an item with batch control goes back on a batch of the same item.
+//                A return typed by hand takes the batch the item was last sold from to the customer, else the item's newest batch, else a new one.
+//                "Opret som indkøb" in the batch window gives a new batch.
+// 20261111 CL/MJ SST-924 krediter(): a typed return skips the batch of a purchase that is not received yet (rest NULL), where its units would be lost.
+// 20261112 CL/MJ SST-924 krediter(): a credited sale whose batch is not received yet (rest NULL) goes back on another batch of the item instead (CodeRabbit).
+// 20261215 CL/MJ SST-883 krediter(): a credited sale's batch in a warehouse that was taken out of use is skipped, and the return takes a batch in the warehouse linjeopdat() posts it to (CodeRabbit).
+//                linjeopdat() does the same when a line's own delivery of an item without batch control is taken back.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
+include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
 require_once __DIR__ . '/sharedFile.php';
 require_once __DIR__ . '/orderFuncIncludes/commissionSettlement.php';
 require_once __DIR__ . '/orderFuncIncludes/cardPayment.php';
@@ -563,7 +577,7 @@ function levering($id,$hurtigfakt,$genfakt,$webservice=false) {
 					exit;
 				}
 				if ($vare_id[$x] && $leveres[$x]) {
-					linjeopdat($id, $gruppe[$x], $linje_id[$x], $beholdning[$x], $vare_id[$x], $leveres[$x], $pris[$x], $nettopris[$x], $rabat[$x], $row['samlevare'], $x, $posnr[$x], $serienr[$x], $kred_linje_id[$x], $bogf_konto[$x], $variant_id[$x], $lager[$x], $webservice);
+					linjeopdat($id, $gruppe[$x], $linje_id[$x], $beholdning[$x], $vare_id[$x], $leveres[$x], $pris[$x], $nettopris[$x], $rabat[$x], $row['samlevare'], $x, $posnr[$x], $serienr[$x], $kred_linje_id[$x], $bogf_konto[$x], $variant_id[$x], $lager[$x], $webservice, $afd ? (int) $afd_lager : 0);
 					#				if (trim($row['samlevare'])=='on') {
 #					$q2 = db_select("select * from varer where id='$vare_id[$x]'",__FILE__ . " linje " . __LINE__);
 #					while($r2 =db_fetch_array($q2)) 
@@ -586,7 +600,7 @@ function levering($id,$hurtigfakt,$genfakt,$webservice=false) {
 } #endfunc levering
 
 #############################################################################################
-function linjeopdat($id, $gruppe, $linje_id, $beholdning, $vare_id, $antal, $pris, $nettopris, $rabat, $samlevare, $linje_nr, $posnr, $serienr, $kred_linje_id, $bogf_konto, $variant_id, $lager, $webservice = false)
+function linjeopdat($id, $gruppe, $linje_id, $beholdning, $vare_id, $antal, $pris, $nettopris, $rabat, $samlevare, $linje_nr, $posnr, $serienr, $kred_linje_id, $bogf_konto, $variant_id, $lager, $webservice = false, $orderWarehouse = 0)
 {
 
 	#xit;
@@ -604,6 +618,16 @@ function linjeopdat($id, $gruppe, $linje_id, $beholdning, $vare_id, $antal, $pri
 	global $sprog_id;            # SST-796 for findtekst() on the estimated-cost warning
 
 	$antal *= 1;
+
+	# 20261021 CL/MJ SST-883 An order line keeps the warehouse it was written with, so a document
+	# posted later can name one that has since been taken out of use - a credit note copies it
+	# from the order it credits, which is how Havemoebelland got stock onto warehouse 10 five
+	# days after it stopped being listed. Stock posted there counts in "i alt" and in the
+	# totalStock sent to the webshops, but appears in no warehouse column, so nobody can find it
+	# or move it. Resolve it to a warehouse that exists before anything is written.
+	$requestedWarehouse = (int) $lager;
+	$lager = resolvePostingWarehouse($lager, $vare_id, $linje_id, $orderWarehouse);
+	$warehouseRedirected = $lager !== $requestedWarehouse;
 
 	if (!$levdate) {
 		$levdate = date("Y-m-d");
@@ -701,16 +725,19 @@ function linjeopdat($id, $gruppe, $linje_id, $beholdning, $vare_id, $antal, $pri
 		$tmp = $antal * -1;
 		$qtxt = "select id,beholdning from lagerstatus where vare_id='$vare_id' and variant_id = '$variant_id' and lager='$lager'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__)); #20161011 + næste 2
-		if ($lager > 0)
-			$ny_beh = $r['beholdning'] + $tmp;
-		else
+		// A redirected warehouse receives this line's delta, never the item's total across warehouses.
+		if ($lager > 0 || $warehouseRedirected) {
+			$ny_beh = (float) ifset($r, 'beholdning', 0) + $tmp;
+		} else {
 			$ny_beh = $beholdning;
-		if ($r['id']) {
+		}
+		if (ifset($r, 'id')) {
 			$qtxt = "delete from lagerstatus where vare_id='$vare_id' and variant_id = '$variant_id' and lager='$lager' and id !='$r[id]'";
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 			$qtxt = "update lagerstatus set beholdning='$ny_beh' where id='$r[id]'";
-		} else
+		} else {
 			$qtxt = "insert into lagerstatus (vare_id,variant_id,beholdning,lager) values ('$vare_id','$variant_id','$tmp','$lager')";
+		}
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		if ($variant_id) {
 			db_modify("update variant_varer set variant_beholdning=variant_beholdning+$tmp where id='$variant_id'", __FILE__ . " linje " . __LINE__);
@@ -758,6 +785,11 @@ function linjeopdat($id, $gruppe, $linje_id, $beholdning, $vare_id, $antal, $pri
 						$qtxt .= " and ol.kred_linje_id = '$kred_linje_id' and bs.batch_kob_id = '$bk_id' and bs.vare_id = '$vare_id'";
 						$r3 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 						$bs_antal += (float)$r3['antal'];
+					} elseif (!warehouseIsDefined($r2['lager'])) {
+						// SST-883 Taking back the line's own delivery skips a batch in a warehouse that was
+						//             taken out of use: the stock goes to the warehouse resolved above, and so does
+						//             the batch for it, below.
+						continue;
 					}
 
 					$max_retur = min($tmp, $tmp2, $bs_antal);
@@ -968,7 +1000,6 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 			$r2 = db_fetch_array($q2);
 			$batch_salg_lev_id = $r2['id']; #Reservationen opdateres med ID fra batch salg   
 			db_modify("update reservation set batch_salg_id='$batch_salg_lev_id' where batch_salg_id=$linje_id*-1", __FILE__ . " linje " . __LINE__);
-			lagerstatus($vare_id, $variant_id, $lager, $rest);
 		} else {
 			print "<BODY onLoad=\"javascript:alert('Reserveret antal stemmer ikke overens med antal til levering (pos nr: $posnr)')\">";
 			$r2 = db_fetch_array(db_select("select art from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__)); #20131105
@@ -1005,7 +1036,7 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 				db_modify("update reservation set antal='$diff[$x]' where linje_id='$linje_id' and vare_id='$vare_id' and batch_kob_id='$batch_kob_id[$x]'", __FILE__ . " linje " . __LINE__);
 			else
 				db_modify("delete from reservation where linje_id='$linje_id' and vare_id='$vare_id' and batch_kob_id='$batch_kob_id[$x]'", __FILE__ . " linje " . __LINE__);
-			lagerstatus($vare_id, $variant_id, $lager, $rest);
+			// 20261110 CL/MJ SST-960 linjeopdat() has already taken the delivery off lagerstatus.
 			$rest = 0;
 		} else {
 			print "<BODY onLoad=\"javascript:alert('Hmm - Indkbsordre kan ikke findes - levering kan ikke foretages - Kontakt systemadministrator')\">";
@@ -1015,82 +1046,82 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 	}
 } # endfunc batch_salg_lev
 ###############################################################
-function lagerstatus($vare_id, $variant_id, $lager, $antal)
-{
-	global $ref;
-
-	# Denne funktion bruges til regulering af lagerbeholdning i tilfælde hvor der er flere lagre 
-	# Kaldes fra funktionen batch_salg_lev... 
-
-	(int) $variant_id;
-	if (!$lager) {
-		if ($row = db_fetch_array(db_select("select afd from ansatte where navn = '$ref'", __FILE__ . " linje " . __LINE__))) {
-			if ($row = db_fetch_array(db_select("select kodenr from grupper where box1='$row[afd]' and art='LG'", __FILE__ . " linje " . __LINE__))) {
-				$lager = $row['kodenr'];
-			}
-		}
-	}
-	$lager = $lager * 1;
-
-	$query = db_select("select * from lagerstatus where vare_id='$vare_id' and variant_id='$variant_id' and lager='$lager'", __FILE__ . " linje " . __LINE__);
-	if ($row = db_fetch_array($query)) {
-		$tmp = $row['beholdning'] - $antal;
-		db_modify("update lagerstatus set beholdning=$tmp where id=$row[id]", __FILE__ . " linje " . __LINE__);
-	} else { #20140821
-		$tmp = $antal * -1;
-		db_modify("insert into lagerstatus (vare_id, variant_id, lager, beholdning) values ('$vare_id','$variant_id','$lager','$tmp')", __FILE__ . " linje " . __LINE__);
-	}
-}
-###############################################################
+/**
+ * Puts a return on an item with batch control back on a batch of the same item (SST-924). linjeopdat()
+ * has already counted the return in varer.beholdning and lagerstatus; this records it in the batches.
+ *
+ * kred_linje_id on the return line says where it goes: a sale line (Kreditér, or the sale picked in
+ * debitor/batch.php) gives the batch that line sold from, -1 ("Opret som indkøb" in the batch window)
+ * a new batch, and 0 (a line typed by hand) the batch the item was last sold from to the customer,
+ * else the item's newest batch in the warehouse, else a new batch.
+ *
+ * @param int|string $antal The returned quantity, positive.
+ * @return void
+ */
 function krediter($id, $levdate, $beholdning, $vare_id, $antal, $pris, $linje_id, $serienr, $kred_linje_id, $lager, $variant_id)
 {
-
 	global $sn_id;
 	global $lev_nr;
 	global $fp;
+	global $sprog_id;
 
-	$rest = $antal;
-	$sn_start = 0;
-	$kobsbelob = 0;
-	$a = 0;
-	$res_sum = 0;
-	$batch_kob_id = array();
+	$id = (int)$id;
+	$vare_id = (int)$vare_id;
+	$linje_id = (int)$linje_id;
+	$variant_id = (int)$variant_id;
+	$lager = (int)$lager;
+	$antal = (float)$antal;
 
 	$row = db_fetch_array(db_select("select posnr, kred_linje_id from ordrelinjer where id='$linje_id'", __FILE__ . " linje " . __LINE__));
-	$kred_linje_id = $row['kred_linje_id'];
+	$kred_linje_id = (int)$row['kred_linje_id'];
 	$posnr = $row['posnr'];
 
-	$x = 0;
-	$qtxt = "select * from batch_salg where linje_id=$kred_linje_id order by id desc";
-	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) {
-		$x++;
-		$batch_kob_id[$x] = $r['batch_kob_id'];
-		$batch_kob_antal[$x] = $r['antal'];
-		if ($batch_kob_antal[$x] > $antal)
-			$batch_kob_antal[$x] = $antal;
-		if (!$batch_kob_id[$x]) {
-			?>
-			<script language="Javascript">
-										<!--
-										alert ("Der er observeret en uoverensstemmelse mellem mellem oprindelig ordre og denne (pos nr: <?php echo $posnr ?>) \nRapporter venligst til udviklingsteamet.mail: fejl @saldi.dk")
-				//-->
-			</script>
-			<?php
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
-			exit;
+	$batch_kob_id = 0;
+	if ($kred_linje_id > 0) {
+		$qtxt = "select bs.batch_kob_id, bk.rest, bk.lager from batch_salg bs left join batch_kob bk on bk.id = bs.batch_kob_id";
+		$qtxt .= " where bs.linje_id = '$kred_linje_id' and bs.vare_id = '$vare_id' order by bs.id desc";
+		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+		while ($r = db_fetch_array($q)) {
+			if (!$r['batch_kob_id']) {
+				?>
+				<script language="Javascript">
+											<!--
+											alert ("Der er observeret en uoverensstemmelse mellem mellem oprindelig ordre og denne (pos nr: <?php echo $posnr ?>) \nRapporter venligst til udviklingsteamet.mail: fejl @saldi.dk")
+					//-->
+				</script>
+				<?php
+				print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
+				exit;
+			}
+			// A sale before the purchase was received sold from a batch with rest NULL until the receipt;
+			// rest+antal would stay NULL and the units would be lost, so the return takes another batch below.
+			// A batch in a warehouse that was taken out of use is skipped too (SST-883): linjeopdat() posts the
+			// return's stock to another warehouse, and the batch has to be in that one for a later sale to find it.
+			if (!$batch_kob_id && $r['rest'] !== null && warehouseIsDefined($r['lager'])) {
+				$batch_kob_id = (int)$r['batch_kob_id'];
+			}
 		}
 	}
-	if (count($batch_kob_id)) {
-		db_modify("update batch_kob set rest = rest+$antal where id ='$batch_kob_id[1]'", __FILE__ . " linje " . __LINE__);
+	if (!$batch_kob_id && $kred_linje_id != -1) {
+		$batch_kob_id = krediter_batch($id, $vare_id, $variant_id, $lager);
+	}
+	if ($batch_kob_id) {
+		db_modify("update batch_kob set rest = rest+$antal where id = '$batch_kob_id'", __FILE__ . " linje " . __LINE__);
+	} else {
+		// A batch of its own, as SST-910 gives a return without batch control: antal 0, because the
+		// negative batch_salg row below already counts the return in sum(batch_kob.antal) - sum(batch_salg.antal).
+		include_once(__DIR__ . "/stdFunc/findOpenPurchaseCost.php");
+		$kostpris = (float)deficit_cost_price($vare_id, $linje_id, $variant_id, $fp, $sprog_id, 'negativt salg/kreditnota');
+		$qtxt = "insert into batch_kob(vare_id, linje_id, ordre_id, kobsdate, fakturadate, antal, rest, pris, lager, variant_id)";
+		$qtxt .= " values ('$vare_id', '0', '0', '$levdate', '$levdate', '0', '$antal', '$kostpris', '$lager', '$variant_id')";
+		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		$r = db_fetch_array(db_select("select max(id) as id from batch_kob where vare_id = '$vare_id' and linje_id = '0'", __FILE__ . " linje " . __LINE__));
+		$batch_kob_id = (int)$r['id'];
 	}
 	$tmp = $antal * -1;
-	db_modify("insert into batch_salg(vare_id, linje_id, salgsdate, ordre_id, antal,variant_id) values ($vare_id, $linje_id, '$levdate', $id, $tmp,'$variant_id')", __FILE__ . " linje " . __LINE__);
-	#	db_modify("insert into batch_kob(vare_id, linje_id, kobsdate, ordre_id, antal, rest) values ($vare_id, $linje_id, '$levdate', $id, $antal, $antal)",__FILE__ . " linje " . __LINE__);
-	#	$r=db_fetch_array(db_select("select max(id) as id from batch_kob where linje_id=$linje_id",__FILE__ . " linje " . __LINE__));
-	#	$q = db_select("select id from batch_kob where linje_id=$kred_linje_id",__FILE__ . " linje " . __LINE__);
-	#	$batch_kob_id=$r['id'];
-	lagerstatus($vare_id, $variant_id, $lager, -$antal);
+	$qtxt = "insert into batch_salg(batch_kob_id, vare_id, linje_id, salgsdate, ordre_id, antal, pris, lev_nr, lager, variant_id)";
+	$qtxt .= " values ('$batch_kob_id', '$vare_id', '$linje_id', '$levdate', '$id', '$tmp', '" . (float)$pris . "', '" . db_escape_string((string)$lev_nr) . "', '$lager', '$variant_id')";
+	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	if ($serienr || $serienr == '0') {
 		$q = db_select("select * from serienr where salgslinje_id=-$kred_linje_id", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
@@ -1100,6 +1131,34 @@ function krediter($id, $levdate, $beholdning, $vare_id, $antal, $pris, $linje_id
 	}
 	#xit;
 } # endfunc krediter
+
+/**
+ * The batch a return typed by hand goes back on (SST-924): the batch the item was last sold from to the
+ * order's customer, else the item's newest batch, both in the return's warehouse. 0 when there is none.
+ */
+function krediter_batch($ordre_id, $vare_id, $variant_id, $lager)
+{
+	$ordre_id = (int)$ordre_id;
+	$vare_id = (int)$vare_id;
+	$variant_id = (int)$variant_id;
+	$lager = (int)$lager;
+	// A batch without a warehouse belongs to the main one, as lager/modtagelse.php counts it.
+	$inLager = $lager <= 1 ? "coalesce(bk.lager, 0) <= 1" : "bk.lager = '$lager'";
+	// A purchase not received yet has a batch with rest NULL (batch_salg_lev()); rest+antal would stay NULL.
+	$same = "bk.vare_id = '$vare_id' and coalesce(bk.variant_id, 0) = '$variant_id' and $inLager and bk.rest is not null";
+
+	$qtxt = "select bs.batch_kob_id from batch_salg bs, batch_kob bk, ordrer o, ordrer retur";
+	$qtxt .= " where retur.id = '$ordre_id' and retur.konto_id > 0 and o.konto_id = retur.konto_id and bs.ordre_id = o.id";
+	$qtxt .= " and bs.vare_id = '$vare_id' and bs.antal > 0 and bk.id = bs.batch_kob_id and $same order by bs.id desc limit 1";
+	if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+		return (int)$r['batch_kob_id'];
+	}
+	$qtxt = "select bk.id from batch_kob bk where $same order by bk.id desc limit 1";
+	if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+		return (int)$r['id'];
+	}
+	return 0;
+}
 
 ###############################################################
 function krediter_pos($id)

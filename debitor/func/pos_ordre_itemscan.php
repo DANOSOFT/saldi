@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.11.30 --
+// -------- debitor/func/pos_ordre_itemscan.php ---- ver 5.1.1 -- 2026.12.14 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -72,6 +72,9 @@
 // 20261120 CL/LH K33/K34 The sale header shows the delivery choice and the wished delivery date (pos_render_sale_delivery_fields()).
 // 20261130 CL/MMR MB-179 Opening a posted sale no longer stores the missing sale time for a user with read-only POS rights.
 //                 The time is still shown; a user with write rights stores it on the order as before.
+// 20261214 CL/SS MB-222 The "er udgået" alert uses item_is_closed(), as the item card and the item list do.
+
+require_once __DIR__ . '/../../includes/stdFunc/itemClosed.php';
 
 function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$rabat_ny,$lager_ny) {
 	print "\n<!-- Function varescan (start)-->\n";
@@ -386,7 +389,7 @@ function varescan($id,$momssats,$varenr_ny,$antal_ny,$pris_ny,$beskrivelse_ny,$r
 			exit;
 #			return ("fejl".chr(9)."".chr(9)."Varenr: $varenr_ny eksisterer ikke");
 		}
-		if ($lukket[0]) {
+		if (item_is_closed($lukket[0])) {
 			alert("$varenr[0] $beskrivelse[0] er udgået!");
 		}
 		if ($variant_type) {

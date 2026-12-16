@@ -1,16 +1,18 @@
 <?php
-// --- tests/test_lager_readonly.php --- 2026-10-30 ---
+// --- tests/test_lager_readonly.php --- 2026-12-06 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261026 LOE Cover MB-65: the item list and the stock move consult the Items right.
 //              The item card refuses a save from a read-only user whatever the button says.
 // 20261030 LOE MB-62: The move page is checked for hiding the form rather than drawing it disabled.
 //              The item card is checked for offering only the controls that read.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 //
 //   php tests/test_lager_readonly.php
 //
 // The pages are session-gated and cannot be included from a test, so the rules are read out of them.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $checks = 0;
 $failures = array();
 function lagerCheck($condition, $description) {
