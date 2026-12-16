@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.16
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -88,6 +88,7 @@
 // 20261130 CL/LH The automatic AI scan's columns on pool_files (includes/structure/poolScanSchema.php), last in the file.
 // 20261201 CDX/NTR Load the pool scan schema helper from includes/structure.
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261216 CL/MMR SST-1150: brugere.language_id is added where it is missing (includes/opdat_func/userLanguageColumn.php), so switching the language in the top bar and under Personlige indstillinger no longer stops with a database error.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1105,5 +1106,11 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
 	}
 }
+
+// 20261216 CL/MMR SST-1150 brugere.language_id, the language a user chose in the top bar or under Personlige indstillinger.
+// Only the 4.0.3 update step added it, so a ledger created on a later version before admin/opret.php made the column never got it,
+// and saving the choice stopped with a database error. Existing users get Danish (1), as in the 4.0.3 step.
+require_once __DIR__ . '/opdat_func/userLanguageColumn.php';
+addUserLanguageColumn($db_type);
 
 ?>
