@@ -146,7 +146,10 @@ $picked = static fn(int $lineId): array => is_array($picks[$lineId] ?? null) ? $
 	<p class="notice"><?= web_return_html(findtekst('8074|Retur af webordre kræver, at kassen afregner debitorordrer (POS-indstillingen for sæt og debitorordrer).', $sprog_id)) ?></p>
 	<a class="button" href="<?= web_return_html($returnUrl) ?>"><?= web_return_html(findtekst('30|Tilbage', $sprog_id)) ?></a>
 </main>
-<?php exit; endif; ?>
+<?php
+	exit;
+endif;
+?>
 <?php if ($notice !== ''): ?><p class="notice"><?= web_return_html($notice) ?></p><?php endif; ?>
 
 <?php if ($done): ?>
@@ -190,7 +193,13 @@ $picked = static fn(int $lineId): array => is_array($picks[$lineId] ?? null) ? $
 				<tr><th><?= web_return_html(findtekst('917|Varenr.', $sprog_id)) ?></th><th><?= web_return_html(findtekst('914|Beskrivelse', $sprog_id)) ?></th>
 					<th class="num"><?= web_return_html(findtekst('8076|Antal retur', $sprog_id)) ?></th><th><?= web_return_html(findtekst('8077|Læg på lager', $sprog_id)) ?></th>
 					<th class="num"><?= web_return_html(findtekst('2373|I alt', $sprog_id)) ?></th></tr>
-				<?php foreach ($lines as $line): if (!isset($checked['picks'][$line['line_id']])) { continue; } $pick = $checked['picks'][$line['line_id']]; ?>
+				<?php
+				foreach ($lines as $line):
+					if (!isset($checked['picks'][$line['line_id']])) {
+						continue;
+					}
+					$pick = $checked['picks'][$line['line_id']];
+				?>
 					<tr><td><?= web_return_html($line['varenr']) ?></td><td><?= web_return_html($line['beskrivelse']) ?></td>
 						<td class="num"><?= web_return_html(web_return_qty($pick['antal'])) ?></td>
 						<td><?= $pick['restock'] ? '&#10003;' : '&ndash;' ?></td>
@@ -215,7 +224,11 @@ $picked = static fn(int $lineId): array => is_array($picks[$lineId] ?? null) ? $
 				<tr><th><?= web_return_html(findtekst('917|Varenr.', $sprog_id)) ?></th><th><?= web_return_html(findtekst('914|Beskrivelse', $sprog_id)) ?></th>
 					<th class="num"><?= web_return_html(findtekst('915|Pris', $sprog_id)) ?></th><th class="num"><?= web_return_html(findtekst('8075|Tilbage at returnere', $sprog_id)) ?></th>
 					<th class="num"><?= web_return_html(findtekst('8076|Antal retur', $sprog_id)) ?></th><th><?= web_return_html(findtekst('8077|Læg på lager', $sprog_id)) ?></th></tr>
-				<?php foreach ($lines as $line): $pick = $picked($line['line_id']); $restock = $step === '' || !empty($pick['restock']); ?>
+				<?php
+				foreach ($lines as $line):
+					$pick = $picked($line['line_id']);
+					$restock = $step === '' || !empty($pick['restock']);
+				?>
 					<tr><td><?= web_return_html($line['varenr']) ?></td><td><?= web_return_html($line['beskrivelse']) ?></td>
 						<td class="num"><?= web_return_html(dkdecimal($line['unit_amount'], 2)) ?></td>
 						<td class="num"><?= web_return_html(web_return_qty($line['remaining_antal'])) ?></td>
