@@ -13,6 +13,7 @@
 // History:
 // 20261215 CL/SS SD-882 Created.
 // 20261216 CL/SS SD-882 A follow item goes back with its item.
+// 20261216 CL/SS SD-882 After an office dekort the till refunds only what is left of the line.
 
 declare(strict_types=1);
 
@@ -181,6 +182,29 @@ final class WebReturnPostingTest extends CharacterizationTestCase
         $this->assertSame(['ok' => false, 'error' => 'too_many', 'line_id' => $order['line_id']],
             $this->return_($order['id'], [$order['line_id'] => ['antal' => 1, 'restock' => 1]]), 'the office has a draft for the last chair');
         $this->assertSame(2, self::credits($order['id']), 'the till wrote nothing more');
+    }
+
+    public function test_after_an_office_dekort_the_till_refunds_only_what_is_left(): void
+    {
+        $chair = self::$fx->item();
+        $order = $this->invoicedWebOrder($chair);
+        $office = self::$fx->order(self::$fx->debtor(), [['item' => $chair, 'antal' => -1, 'pris' => 200.00]], ['art' => 'DK', 'status' => 0]);
+        self::rows("UPDATE ordrelinjer SET kred_linje_id = $1, kredit_art = 'dekort', retur_lager = 'of' WHERE ordre_id = $2", [$order['line_id'], $office['id']]);
+        self::rows('UPDATE ordrer SET kred_ord_id = $1, status = 4 WHERE id = $2', [$order['id'], $office['id']]);
+        $picks = [$order['line_id'] => ['antal' => 2, 'restock' => 1]];
+
+        $summary = $this->runChildJson('run_web_return.php', ['refund', $order['id'], json_encode($picks), CharacterizationEnv::testDb()])['amount'];
+        $this->assertEqualsWithDelta(2250.0, $summary, 0.001, 'the screen shows 2 x 1.000 less the 200 dekort, with VAT');
+
+        $result = $this->return_($order['id'], $picks);
+        $this->assertTrue($result['ok'], json_encode($result));
+        $this->assertEqualsWithDelta(-2250.0, $result['amount'], 0.001, 'the invoice was 2.500 and 250 of it is credited already');
+        $ledger = self::rows('SELECT debet::numeric(12,2) AS debet, kredit::numeric(12,2) AS kredit FROM transaktioner WHERE ordre_id = $1 AND kontonr = $2',
+            [$result['credit_id'], self::TILL_ACCOUNT]);
+        $this->assertSame([['debet' => '0.00', 'kredit' => '2250.00']], $ledger);
+        $this->assertEqualsWithDelta(-2.0, (float)self::one('SELECT antal FROM ordrelinjer WHERE ordre_id = $1', [$result['credit_id']])['antal'], 0.001,
+            'both chairs come back');
+        $this->assertSame([], $this->runChildJson('run_web_return.php', ['lines', $order['id'], CharacterizationEnv::testDb()])['lines'], 'nothing is left');
     }
 
     public function test_a_refused_return_writes_nothing(): void

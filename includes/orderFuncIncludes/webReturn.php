@@ -24,6 +24,7 @@
 // History:
 // 20261215 CL/SS SD-882 Created: lookup, line picker, the refund and its methods, and the box12 gate.
 // 20261216 CL/SS SD-882 A follow item (varer.folgevare) goes back with its item, as on the office's credit note.
+// 20261216 CL/SS SD-882 A line is held to the amount left on it, so a dekort the office gave is not paid out again.
 
 include_once(__DIR__ . '/creditService.php');
 include_once(__DIR__ . '/../database/compatibility.php'); # db_table_exists()
@@ -117,8 +118,11 @@ function web_return_lines(int $orderId): array
 			'varenr' => (string)$r['varenr'],
 			'beskrivelse' => (string)$r['beskrivelse'],
 			'unit_amount' => round($unitNet * (1 + (float)$r['momssats'] / 100), 3),
+			'unit_net' => $unitNet,
+			'momssats' => (float)$r['momssats'],
 			'lager' => (int)$r['lager'],
 			'remaining_antal' => $left[(int)$r['id']]['remaining_antal'],
+			'remaining_amount' => $left[(int)$r['id']]['remaining_amount'],
 			'followers' => array(),
 		);
 	}
@@ -134,11 +138,12 @@ function web_return_lines(int $orderId): array
  * marked folgevare = -the item's line), by the item's line id. Each comes back with what it adds per unit of its item,
  * so a returned item takes its follow items along as the office's credit note does.
  *
- * @return array<int, list<array{line_id:int, varenr:string, beskrivelse:string, per_unit:float, unit_amount:float}>>
+ * @return array<int, list<array{line_id:int, varenr:string, beskrivelse:string, per_unit:float, unit_amount:float, unit_net:float, momssats:float, remaining_amount:float}>>
  */
 function web_return_followers(int $orderId): array
 {
 	$followers = array();
+	$left = credit_remaining($orderId, 0, false);
 	$qtxt = "select f.id, f.varenr, f.beskrivelse, f.antal, f.pris, f.rabat, f.rabatart, f.procent, -f.folgevare as main_id, m.antal as main_antal,";
 	$qtxt .= " coalesce(f.momssats, o.momssats) as momssats from ordrelinjer f, ordrelinjer m, ordrer o";
 	$qtxt .= " where f.ordre_id = '$orderId' and f.folgevare < 0 and m.id = -f.folgevare and m.ordre_id = f.ordre_id";
@@ -146,12 +151,16 @@ function web_return_followers(int $orderId): array
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$perUnit = (float)$r['antal'] / (float)$r['main_antal'];
+		$unitNet = credit_line_net(array_merge($r, array('antal' => 1)));
 		$followers[(int)$r['main_id']][] = array(
 			'line_id' => (int)$r['id'],
 			'varenr' => (string)$r['varenr'],
 			'beskrivelse' => (string)$r['beskrivelse'],
 			'per_unit' => $perUnit,
-			'unit_amount' => round(credit_line_net(array_merge($r, array('antal' => 1))) * (1 + (float)$r['momssats'] / 100), 3),
+			'unit_amount' => round($unitNet * (1 + (float)$r['momssats'] / 100), 3),
+			'unit_net' => $unitNet,
+			'momssats' => (float)$r['momssats'],
+			'remaining_amount' => (float)($left[(int)$r['id']]['remaining_amount'] ?? 0),
 		);
 	}
 	return $followers;
@@ -198,6 +207,8 @@ function web_return_check_picks(int $orderId, array $picks): array
 
 /**
  * What the customer gets back for checked picks (web_return_check_picks()), with VAT, rounded to øre.
+ * Each line is held to the amount left on it, as credit_hold_to_remaining() holds the credit note, so a dekort the
+ * office has already given is not paid out again.
  *
  * @param array<int, array{antal:float}> $picks
  */
@@ -207,13 +218,27 @@ function web_return_refund_amount(int $orderId, array $picks): float
 	foreach (web_return_lines($orderId) as $line) {
 		if (isset($picks[$line['line_id']])) {
 			$qty = (float)$picks[$line['line_id']]['antal'];
-			$amount += $qty * $line['unit_amount'];
+			$amount += web_return_held_amount($qty, $line);
 			foreach ($line['followers'] as $follower) {
-				$amount += $qty * $follower['per_unit'] * $follower['unit_amount'];
+				$amount += web_return_held_amount($qty * $follower['per_unit'], $follower);
 			}
 		}
 	}
 	return round($amount, 2);
+}
+
+/**
+ * One credit line's amount with VAT for $qty units, held to the net amount left on the invoice line. Over it, the
+ * price is cut toward zero to 3 decimals, as credit_hold_to_remaining() writes it.
+ */
+function web_return_held_amount(float $qty, array $line): float
+{
+	$net = $qty * $line['unit_net'];
+	$left = max(0.0, (float)$line['remaining_amount']);
+	if ($net > $left + 0.0005 && $qty > 0) {
+		$net = $qty * floor($left / $qty * 1000 + 1e-9) / 1000;
+	}
+	return $net * (1 + $line['momssats'] / 100);
 }
 
 /**
@@ -279,6 +304,7 @@ function web_return_create(int $orderId, array $picks, string $method, int $kass
 			web_return_copy_line($orderId, $creditId, $follower['line_id'], -$pick['antal'] * $follower['per_unit'], -$creditLineId, $user, $pick['restock']);
 		}
 	}
+	credit_hold_to_remaining($creditId);
 	momsupdat($creditId);
 	$r = db_fetch_array(db_select("select sum, moms from ordrer where id = '$creditId'", __FILE__ . " linje " . __LINE__));
 	$amount = round((float)$r['sum'] + (float)$r['moms'], 2);
