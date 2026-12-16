@@ -213,6 +213,7 @@
 // 20261216 CL/MMR SST-1090 bogfor_nu(): a POS sale checks the till's difference account (POS box9) before it writes anything (pos_till_difference_account()).
 //                 bogfor_nu() called without a transaction of the caller's own posts in one of its own (bogfor_nu_rows()), so a refusal leaves nothing written.
 //                 It rolls back and passes on an exception, and reports a failed write (SD-595) instead of OK. The sales of one posting are from one till.
+//                 A COMMIT the database refuses is reported too, and the order ids are cast before they go into the order queries.
 //                 A value that is not an account in the year's chart refuses the sale with a message, without a database error.
 //                 A missing account refuses only a sale with an øre difference, before the sale is marked posted.
 //                 The closing øre correction of a POS sale is posted only on an account in the year's chart.
@@ -2711,8 +2712,6 @@ function pos_lines_amount(int $ordreId): float {
  * leaves nothing written.
  */
 function bogfor_nu($id, $kilde) {
-	global $db_modify_fejl;
-
 	$ownTransaction = empty($GLOBALS['db_transaktion_depth']);
 	if (!$ownTransaction) {
 		return bogfor_nu_rows($id, $kilde);
@@ -2724,10 +2723,14 @@ function bogfor_nu($id, $kilde) {
 		transaktion('rollback');
 		throw $e;
 	}
-	if ($db_modify_fejl && $svar === 'OK') { # a failed write (SD-595), as bogfor() reports it
+	if (!empty($GLOBALS['db_modify_fejl']) && $svar === 'OK') { # a failed write (SD-595), as bogfor() reports it
 		$svar = "Database write failed while posting order $id";
 	}
-	transaktion($svar === 'OK' ? 'commit' : 'rollback');
+	if ($svar !== 'OK') {
+		transaktion('rollback');
+	} elseif (!transaktion('commit')) { # the database refused the commit (e.g. a deferred constraint): nothing is saved
+		$svar = "Database write failed while posting order $id";
+	}
 	return $svar;
 }
 
@@ -2818,14 +2821,15 @@ function bogfor_nu_rows($id, $kilde) {
 
 	$projekt = array();
 	$idliste = array();
-	if (is_numeric($id))
-		$tmp = "id = '" . $id . "'";
-	else {
-		$idliste = explode(",", $id);
+	if (is_numeric($id)) {
+		$tmp = "id = '" . (int)$id . "'";
+	} else {
+		$idliste = array_map('intval', explode(",", $id)); # 20261216 SST-1090 cast, as these ids go into the queries below
 		$antal = count($idliste);
 		$tmp = "(id = '" . $idliste[0] . "'";
-		for ($x = 1; $x < $antal; $x++)
+		for ($x = 1; $x < $antal; $x++) {
 			$tmp .= " or id = '" . $idliste[$x] . "'";
+		}
 		$tmp .= ")";
 	}
 	$x = 0;

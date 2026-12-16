@@ -25,6 +25,7 @@
 // 20261216 CL/MMR Created (SST-1090).
 // 20261216 CL/MMR A sale without payment rows, and a refusal after the sale's rows were written leaves nothing (Codex round 1).
 // 20261216 CL/MMR Batches from one and from several tills, a failed write and an exception in a direct call (Codex round 2).
+// 20261216 CL/MMR A COMMIT the database refuses (Codex round 3).
 
 declare(strict_types=1);
 
@@ -374,6 +375,31 @@ final class PosDifferenceAccountTest extends TestCase
         $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
         self::assertSame('OK', $out['svar']);
         self::assertSame(4, $this->orderStatus($id));
+    }
+
+    public function testACommitTheDatabaseRefusesIsReportedAndNothingIsWritten(): void
+    {
+        $id = $this->sale(1, 99.99);
+        // A deferred foreign key that leaves out the difference account: the rows are written, the COMMIT is refused.
+        $t = self::$tenant;
+        CharacterizationEnv::rows($t, 'CREATE TABLE chartest_allowed AS SELECT DISTINCT kontonr FROM kontoplan WHERE kontonr <> ' . self::DIFFERENCE);
+        CharacterizationEnv::rows($t, 'ALTER TABLE chartest_allowed ADD PRIMARY KEY (kontonr)');
+        CharacterizationEnv::rows($t, 'ALTER TABLE transaktioner ADD CONSTRAINT chartest_commit FOREIGN KEY (kontonr) REFERENCES chartest_allowed (kontonr)
+            DEFERRABLE INITIALLY DEFERRED');
+        try {
+            $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
+            self::assertSame("Database write failed while posting order $id", $out['svar']);
+            $this->assertNothingWritten($id, 1, $out);
+            // The same sale posts once the account is allowed.
+            CharacterizationEnv::rows($t, 'INSERT INTO chartest_allowed (kontonr) VALUES (' . self::DIFFERENCE . ')');
+            $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
+            self::assertSame('OK', $out['svar']);
+            self::assertSame(4, $this->orderStatus($id));
+            self::assertSame(-0.01, $this->postings(1)[self::DIFFERENCE] ?? null);
+        } finally {
+            CharacterizationEnv::rows($t, 'ALTER TABLE transaktioner DROP CONSTRAINT chartest_commit');
+            CharacterizationEnv::rows($t, 'DROP TABLE chartest_allowed');
+        }
     }
 
     public function testAnExceptionRollsBackAndTheConnectionStaysUsable(): void
