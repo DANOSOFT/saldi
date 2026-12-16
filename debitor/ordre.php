@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -250,6 +250,7 @@
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
 // 20261214 CL/MMR SST-1100 The customer card's Bemærkning in the red line under the order header is shown as text (customerNotesHtml()), not as part of the page.
 //                 In the same block: the else after the Valuta row has braces, topline_settings.php is included by __DIR__ and two lines in a commented-out block are indented with tabs.
+// 20261215 CDX/NTR Sort order lines with equal positions by ID, including when Kredit copies a posted invoice.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -4867,7 +4868,7 @@ function ordreside($id, $regnskab)
 		if (!$ordre_id) $ordre_id = 0;
 		$kostpris[0] = 0;
 
-		$query = db_select("select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr", __FILE__ . " linje " . __LINE__);
+		$query = db_select("select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr,id", __FILE__ . " linje " . __LINE__);
 		while ($row = db_fetch_array($query)) {
 			if (($row['posnr'] > 0)) {
 				$x++;
@@ -6323,7 +6324,7 @@ function ordreside($id, $regnskab)
 		$kostpris[0] = $kostsum = 0;
 		$blandet_moms = $lagervarer = $tGrossWeight = $tNetWeight = $tVolume = 0;
 		$fast_db=array();
-		$qtxt = "select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr";
+		$qtxt = "select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr,id";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		$lines_found = 0;
 		$lines_with_posnr_gt_0 = 0;
