@@ -4,6 +4,8 @@
 // 20261105 CL/LH Pins that opening the final posting link again, with nothing left to post, writes nothing and does not die with a TypeError.
 // 20261105 CL/LH Pins that zeroing an item with two lagerstatus rows for one variant and warehouse sets both to 0 and keeps their shelf locations.
 //                A variant's count ends on one row through both bogfor() and opdat_behold(), also with a second warehouse, and the import sets one row.
+// 20261216 CL/MMR SST-1105 Pins that the item lookup, the import and Bogfør with an earlier count date keep the current stock in lagerstatus.
+//                 That is the stock on the count date plus the purchases and sales after it, for an item with and without variants.
 
 namespace Saldi\Tests\StockCountRecount;
 
@@ -88,6 +90,11 @@ function move_uploaded_file($from, $to) {
  * warehouse, so a count could end on two rows. The import set every row to the stock. All three now
  * write through set_warehouse_stock(), lifted with opdat_behold() and run with the real
  * stock_rows_condition() from includes/std_func.php, and importer() is lifted whole.
+ *
+ * A count with an earlier date is listed against the stock on that date, but the lookup, the import
+ * and Bogfør also wrote that stock (or the count) to lagerstatus, which holds the stock now, so the
+ * purchases and sales since were lost there (SST-1105). The page's item lookup is lifted from its
+ * top-level code as lookup_item_stock().
  */
 final class StockCountRecountTest extends TestCase
 {
@@ -212,12 +219,21 @@ final class StockCountRecountTest extends TestCase
         self::assertNotFalse($to, 'stock_rows_condition() no longer ends with a brace on one tab');
         $posting .= "\n" . substr($std, $from, $to + 3 - $from);
 
+        // The page's item lookup, top-level code from "if ($r['id']) {" up to "# <-20140625", as lookup_item_stock().
+        $from = strpos($src, "if (\$r['id']) { # 20140717 + 20161031");
+        $to = strpos($src, '# <-20140625', (int)$from);
+        self::assertNotFalse($from, 'the item lookup no longer starts with "if ($r[\'id\']) { # 20140717 + 20161031"');
+        self::assertNotFalse($to, 'the item lookup no longer ends with "# <-20140625"');
+        $lookup = "function lookup_item_stock(\$r, \$date, \$lager, \$lagernr) { \$beholdning = 0;\n"
+            . substr($src, $from, $to - $from) . "\n }\n return \$beholdning; }";
+
         eval('namespace ' . __NAMESPACE__ . '; ' . $renderer
             . "\nfunction page_vnr(\$varenr) { " . $page[0] . " return \$vnr; }"
             . "\nfunction recount_check(\$lager, \$godkend_regdif) { \$y = 0; "
             . $code . "\n }\n return array('y' => \$y, 'reg_id' => \$reg_id, 'reg_diff' => \$reg_diff,"
             . " 'reg_variant_id' => \$reg_variant_id, 'reguleres' => \$reguleres); }");
         eval('namespace ' . __NAMESPACE__ . '; ' . $posting);
+        eval('namespace ' . __NAMESPACE__ . '; ' . $lookup);
         $lifted = true;
     }
 
@@ -706,5 +722,138 @@ final class StockCountRecountTest extends TestCase
         $none = $this->render("O'RING");
         self::assertSame(0, $none['count']);
         self::assertSame([], self::itemCells($none['output']));
+    }
+
+    /** Adds a dated purchase or sale of an item on warehouse 1 and keeps varer, variant_varer and lagerstatus with it. */
+    private static function moved(int $item, int $variant, string $date, float $antal): void
+    {
+        $db = $GLOBALS['stockCountDb'];
+        if ($antal > 0) {
+            $db->prepare("INSERT INTO batch_kob (vare_id,linje_id,kobsdate,fakturadate,ordre_id,antal,pris,rest,lager,variant_id)
+                VALUES (?,0,?,?,0,?,10,?,1,?)")->execute([$item, $date, $date, $antal, $antal, $variant]);
+        } else {
+            $db->prepare("INSERT INTO batch_salg (batch_kob_id,vare_id,linje_id,salgsdate,fakturadate,ordre_id,antal,pris,lev_nr,lager,variant_id)
+                VALUES (0,?,1,?,?,1,?,10,1,1,?)")->execute([$item, $date, $date, -$antal, $variant]);
+        }
+        $db->prepare("UPDATE varer SET beholdning = beholdning + ? WHERE id = ?")->execute([$antal, $item]);
+        $db->prepare("UPDATE variant_varer SET variant_beholdning = variant_beholdning + ? WHERE id = ?")->execute([$antal, $variant]);
+        $db->prepare("UPDATE lagerstatus SET beholdning = beholdning + ? WHERE vare_id = ? AND variant_id = ? AND lager = 1")
+            ->execute([$antal, $item, $variant]);
+    }
+
+    /** Imports a count file for warehouse 1 dated 31-12-2025, as the page's «Importér» does, and returns what it printed. */
+    private function import(string $file): string
+    {
+        $work = sys_get_temp_dir() . '/stock-count-import-' . bin2hex(random_bytes(4));
+        mkdir("$work/temp/test_39", 0700, true);
+        mkdir("$work/lager");
+        file_put_contents("$work/optaelling.csv", $file);
+        $globals = ['db' => $GLOBALS['db'] ?? null, 'bruger_id' => $GLOBALS['bruger_id'] ?? null];
+        $GLOBALS['db'] = 'test_39';
+        $GLOBALS['bruger_id'] = 1;
+        $_POST['dato'] = '31-12-2025';
+        $_FILES['uploadfile'] = ['name' => 'optaelling.csv', 'tmp_name' => "$work/optaelling.csv", 'error' => 0];
+        $cwd = getcwd();
+        chdir("$work/lager");
+        ob_start();
+        try {
+            importer('1', '31-12-2025');
+        } finally {
+            $output = (string)ob_get_clean();
+            chdir((string)$cwd);
+            unset($_POST['dato'], $_FILES['uploadfile']);
+            $GLOBALS['db'] = $globals['db'];
+            $GLOBALS['bruger_id'] = $globals['bruger_id'];
+            array_map('unlink', array_merge(glob("$work/temp/test_39/*") ?: [], ["$work/optaelling.csv"]));
+            array_map('rmdir', ["$work/temp/test_39", "$work/temp", "$work/lager", $work]);
+        }
+        return $output;
+    }
+
+    /** The item's stock on warehouse 1 in lagerstatus, and in all of lagerstatus as the webshop stock sync sums it. */
+    private static function stockRows(int $item, int $variant): array
+    {
+        $db = $GLOBALS['stockCountDb'];
+        $one = static function (string $sql, array $args) use ($db): float {
+            $statement = $db->prepare($sql);
+            $statement->execute($args);
+            return (float)$statement->fetchColumn();
+        };
+        return [
+            'lagerstatus' => $one("SELECT sum(beholdning) FROM lagerstatus WHERE vare_id = ? AND variant_id = ? AND lager = 1", [$item, $variant]),
+            'shop total' => $one("SELECT sum(beholdning) AS total_stock FROM lagerstatus WHERE vare_id = ?", [$item]),
+        ];
+    }
+
+    /**
+     * B has 8 on the count date 31-12-2025; 2 are bought and 1 sold after it, so its stock now is 9. A count of 7
+     * on that date is imported and posted. The import listed the count against the 8 but also wrote the 8 to
+     * lagerstatus, and Bogfør wrote the 7 counted there, so the item card, the lists and the webshop lost the
+     * purchase and the sale while the batches and varer kept them. lagerstatus now keeps the stock now: 9 after
+     * the import and 7 + 2 - 1 = 8 after Bogfør, as varer.
+     */
+    public function testAnImportAndPostingOnAnEarlierDateKeepTheMovementsSinceInTheStock(): void
+    {
+        self::bought(18, 8);
+        self::moved(18, 0, '2026-01-05', 2);
+        self::moved(18, 0, '2026-01-06', -1);
+        self::assertSame(['lagerstatus' => 9.0, 'shop total' => 9.0], self::stockRows(18, 0));
+
+        $output = $this->import("5744004902193;7\n");
+
+        self::assertStringContainsString('1 varenumre importeret i liste', $output);
+        $counts = $GLOBALS['stockCountDb']->query("SELECT optalt, beholdning FROM regulering")->fetchAll(PDO::FETCH_NUM);
+        self::assertSame([[7.0, 8.0]], array_map(static fn(array $row): array => [(float)$row[0], (float)$row[1]], $counts), 'the count is listed against the stock on the count date');
+        self::assertSame(['lagerstatus' => 9.0, 'shop total' => 9.0], self::stockRows(18, 0), 'the import leaves the stock now in lagerstatus');
+
+        $output = $this->post('', '2');
+
+        self::assertStringContainsString('Lagerregulering udført.', $output);
+        self::assertSame(['lagerstatus' => 8.0, 'shop total' => 8.0], self::stockRows(18, 0), 'the count of 7 on the count date plus the 2 bought and 1 sold since');
+        self::assertSame('8', self::stockOf(18)['varer']);
+    }
+
+    /**
+     * Variant 7 of item 50 has 4 on the count date and 3 bought after it, so 7 now. A count of 5 on that date is
+     * imported and posted. The import wrote the 4 to the variant's lagerstatus row; it now keeps the 7, and after
+     * Bogfør the variant has 5 + 3 = 8 in lagerstatus, in variant_varer and in its batches.
+     */
+    public function testAnImportOfAVariantOnAnEarlierDateKeepsTheMovementsSinceInTheStock(): void
+    {
+        $db = $GLOBALS['stockCountDb'];
+        $db->exec("UPDATE lagerstatus SET beholdning = 0 WHERE vare_id = 50 AND variant_id = 7");
+        self::moved(50, 7, '2025-12-01', 4);
+        self::moved(50, 7, '2026-01-05', 3);
+
+        $output = $this->import("VAR-50-7;5\n");
+
+        self::assertStringContainsString('1 varenumre importeret i liste', $output);
+        $counts = $db->query("SELECT variant_id, optalt, beholdning FROM regulering")->fetchAll(PDO::FETCH_NUM);
+        self::assertSame([['7', 5.0, 4.0]], array_map(static fn(array $row): array => [$row[0], (float)$row[1], (float)$row[2]], $counts));
+        self::assertSame(7.0, self::stockRows(50, 7)['lagerstatus'], 'the import leaves the variant\'s stock now in lagerstatus');
+
+        $output = $this->post('', '2');
+
+        self::assertStringContainsString('Lagerregulering udført.', $output);
+        self::assertSame(8.0, self::stockRows(50, 7)['lagerstatus']);
+        self::assertSame(8.0, (float)$db->query("SELECT variant_beholdning FROM variant_varer WHERE id = 7")->fetchColumn());
+    }
+
+    /**
+     * Looking B up in the count form on 31-12-2025, without counting it, shows its 8 on that date. The lookup also
+     * wrote the 8 to lagerstatus; it now keeps the 10 B has after the 2 bought since. On today's date the lookup
+     * shows and keeps the stock now, as before.
+     */
+    public function testLookingAnItemUpOnAnEarlierDateShowsThatDaysStockAndKeepsTheStockNow(): void
+    {
+        self::bought(18, 8);
+        self::moved(18, 0, '2026-01-05', 2);
+        $item = ['id' => '18'];
+
+        self::assertSame(8.0, (float)lookup_item_stock($item, '2025-12-31', '1', ['1', '2']), 'the form shows the stock on the count date');
+        self::assertSame(['lagerstatus' => 10.0, 'shop total' => 10.0], self::stockRows(18, 0), 'lagerstatus keeps the stock now');
+
+        self::assertSame(10.0, (float)lookup_item_stock($item, date('Y-m-d'), '1', ['1', '2']));
+        self::assertSame(['lagerstatus' => 10.0, 'shop total' => 10.0], self::stockRows(18, 0));
     }
 }
