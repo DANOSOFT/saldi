@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -123,6 +123,8 @@
 //                Saving the header escapes postnr, bynavn, lev_postnr, lev_bynavn, cvrnr and kundeordnr, so an apostrophe in them no longer breaks update ordrer or insert into ordrer.
 //                postnr and bynavn are escaped where the SQL is built, so the account lookup still gets them unescaped; filling them from the supplier card no longer escapes bynavn early.
 //                Filling the header from the supplier card escapes cvrnr.
+// 20261216 CL/SZ MB-146 ansatopslag() sorts only by navn, tlf, mobil or email (otherwise by navn) and reads the order id as a whole number.
+//                vareopslag() sorts only by varenr, beskrivelse or salgspris (otherwise by varenr).
 @session_start();
 $s_id=session_id();
 
@@ -1613,9 +1615,10 @@ function ansatopslag($sort, $fokus, $id){
 	print" </tr>\n";
 
 
-	$sort = $_GET['sort'];
-	if (!$sort) $sort = "navn";
-	if (!$id) $id = '0'; # <- 2009.05.10
+	// Only the columns the headings above link to; anything else sorts by name
+	$sort = $_GET['sort'] ?? '';
+	if (!in_array($sort, array('navn', 'tlf', 'mobil', 'email'), true)) $sort = 'navn';
+	$id = (int) $id;
 
 	$query = db_select("select konto_id from ordrer where id = $id",__FILE__ . " linje " . __LINE__);
 	$row = db_fetch_array($query);
@@ -1706,8 +1709,9 @@ function vareopslag($sort, $fokus, $id, $vis, $ref, $find, $lager) {
 	}
 		print" </tr>\n";
 
-	$sort = if_isset($_GET['sort']);
-	if (!$sort) $sort = 'varenr';
+	// Only the columns the headings above link to; anything else sorts by item number
+	$sort = $_GET['sort'] ?? '';
+	if (!in_array($sort, array('varenr', 'beskrivelse', 'salgspris'), true)) $sort = 'varenr';
 
 
 	$vare_id=array();

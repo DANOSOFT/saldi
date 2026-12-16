@@ -1,5 +1,6 @@
 <?php
 // 20261130 CDX/NTR Exercise the employee lookup's default sort without its page header and footer.
+// 20261216 CL/SZ MB-146 An unknown column or a subquery in sort sorts by name instead of reaching the query.
 
 namespace EmployeeLookupSortFixture;
 
@@ -37,7 +38,11 @@ final class EmployeeLookupSortTest extends TestCase
             return true;
         });
         try {
-            foreach (['' => 'navn', 'navn' => 'navn', 'tlf' => 'tlf', 'mobil' => 'mobil', 'email' => 'email'] as $sort => $column) {
+            $sorts = [
+                '' => 'navn', 'navn' => 'navn', 'tlf' => 'tlf', 'mobil' => 'mobil', 'email' => 'email',
+                'nosuchcolumn' => 'navn', '(select count(*) from brugere)' => 'navn', 'tlf desc' => 'navn',
+            ];
+            foreach ($sorts as $sort => $column) {
                 $_GET = ['sort' => $sort];
                 ob_start();
                 try {
@@ -50,7 +55,7 @@ final class EmployeeLookupSortTest extends TestCase
                 }
             }
             // Existing translation-scope warnings remain visible as an explicit baseline.
-            self::assertSame(array_fill(0, 10, 'Undefined variable $sprog_id'), $warnings);
+            self::assertSame(array_fill(0, 2 * count($sorts), 'Undefined variable $sprog_id'), $warnings);
         } finally {
             restore_error_handler();
             $_GET = $oldGet;

@@ -1,5 +1,5 @@
 <?php
-// ----------finans/ordre.php---------ver 5.1.1------2026-11-05-------
+// ----------finans/ordre.php---------ver 5.1.1------2026-12-16-------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -40,6 +40,7 @@
 // 20261105 CL/LH Two users adding lines to one order no longer give lines the same posnr (testlab concurrent-posting DEVY-1, same code as debitor/ordre.php).
 //                The form carries the ids of the lines it was drawn with (order_lines_drawn), and its save puts a new line after the lines it did not show and keeps those off the positions it writes (includes/stdFunc/orderLinePositions.php).
 //                The save locks the order row first, so a second save reads the lines the first one wrote.
+// 20261216 CL/SZ MB-146 The order id (from the URL or the form) and tjek are read as whole numbers, so a value written as SQL no longer reaches the queries or the delete.
 
 @session_start();
 $s_id=session_id();
@@ -83,10 +84,10 @@ print "<script language=\"javascript\" type=\"text/javascript\" src=\"../javascr
 $tidspkt=date("U");
 	
 $returside=if_isset($_GET['returside']);
-$id=if_isset($_GET['id']);
+$id = (int) ($_GET['id'] ?? 0);
 if ($popup) $returside="../includes/luk.php";
 
-if ($tjek=if_isset($_GET['tjek'])){
+if ($tjek = (int) ($_GET['tjek'] ?? 0)) {
 	$query = db_select("select tidspkt,hvem from ordrer where status < 3 and id = $tjek and hvem != '$brugernavn'",__FILE__ . " linje " . __LINE__);
 	if ($row = db_fetch_array($query))	{
 		if ($tidspkt-($row['tidspkt'])<3600){
@@ -249,7 +250,7 @@ if (isset($_POST['submit'])) {
 	if (strstr($submit,"Faktur")) $submit="Fakturer";
 	if (strstr($submit,"Del ordre")) $submit="del_ordre";
 #	if ($submit=='Kredit&eacute;r') $sumbit='Fakturer';
-	$id = $_POST['id'];
+	$id = (int) ($_POST['id'] ?? 0);
 	$ordrenr = $_POST['ordrenr'];
 	$kred_ord_id = $_POST['kred_ord_id'];
 	$art = $_POST['art'];
