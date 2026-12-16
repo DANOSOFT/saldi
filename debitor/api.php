@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/api.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- debitor/api.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -99,6 +99,7 @@
 // 20261203 CL/SZ SST-987 (master merge): SST-865's Update-company-error file for a refused update gets the key replaced too (easyubl_webhook_redact()).
 // 20261207 CL/SZ SST-987 (master merge): the SST-1003/SST-1038 logs (easyUblLogSafe(), easyUblLogAnswer()) also go through easyubl_webhook_redact().
 //                The new non-2xx log of updateCompany() does too, so no log keeps the webhook key.
+// 20261216 CL/SZ MB-234 sendInvoice() and sendOrder() read the lines by posnr, then id, so a quantity discount line goes out after its item line.
     @session_start();
     $s_id=session_id();
     include("../includes/connect.php");
@@ -1097,7 +1098,7 @@
             ],
         ];
 
-        $query = db_select("SELECT * FROM ordrelinjer WHERE ordre_id = " . (int)$id . " ORDER BY posnr", __FILE__ . " linje " . __LINE__);
+        $query = db_select("SELECT * FROM ordrelinjer WHERE ordre_id = " . (int)$id . " ORDER BY posnr, id", __FILE__ . " linje " . __LINE__);
         $line = [];
         while ($res = db_fetch_array($query)) {
 
@@ -1358,7 +1359,7 @@
             "documentCurrencyCode" => $r_faktura["valuta"],
             "deliverAddress" => $deliverAddress,
         ];
-        $query = db_select("SELECT * FROM ordrelinjer WHERE ordre_id = $id ORDER BY posnr", __FILE__ . " linje " . __LINE__);
+        $query = db_select("SELECT * FROM ordrelinjer WHERE ordre_id = $id ORDER BY posnr, id", __FILE__ . " linje " . __LINE__);
         $line = [];
         while ($res = db_fetch_array($query)) {
             if ($res["rabat"] > 0) {
