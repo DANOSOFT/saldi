@@ -16,9 +16,12 @@
 // - The day close refuses the count for a till whose value is not an account, and rolls back when bogfor_nu() refuses a
 //   sale, so nothing is saved, not the POS event either.
 // - The closing øre correction (# 201701004) of a POS sale is posted only on an account in the year's chart.
+// - bogfor_nu() called without a transaction of the caller's own posts in one of its own: a refusal at any point leaves the
+//   sale, its payment rows (also those it writes for a sale without them), the postings and the balances as they were.
 //
 // History:
 // 20261216 CL/MMR Created (SST-1090).
+// 20261216 CL/MMR A sale without payment rows, and a refusal after the sale's rows were written leaves nothing (Codex round 1).
 
 declare(strict_types=1);
 
@@ -187,14 +190,19 @@ final class PosDifferenceAccountTest extends TestCase
         return (int)CharacterizationEnv::one(self::$tenant, $sql, $params)['n'];
     }
 
-    /** Nothing of the sale is written: status 3, its payment untouched, no postings, no balances. */
-    private function assertNothingWritten(int $orderId, int $till, array $out): void
+    /**
+     * Nothing of the sale is written: status 3, its payment rows as they were, no postings (but $rows already there), no balances.
+     */
+    private function assertNothingWritten(int $orderId, int $till, array $out, int $payments = 1, int $rows = 0): void
     {
         self::assertSame(3, $this->orderStatus($orderId), 'the sale is not marked as posted');
-        self::assertSame([], $this->postings($till), 'no postings on the till');
-        self::assertSame(0, $this->rowCount('SELECT count(*) AS n FROM transaktioner'), 'no postings at all');
+        self::assertSame($rows, $this->rowCount('SELECT count(*) AS n FROM transaktioner'), 'no postings but those already there');
+        if ($rows === 0) {
+            self::assertSame([], $this->postings($till), 'no postings on the till');
+        }
         self::assertSame([], $this->balances(), 'no account balance moved');
-        self::assertSame(1, $this->rowCount('SELECT count(*) AS n FROM pos_betalinger WHERE ordre_id = $1', [$orderId]), 'the payment row is untouched');
+        self::assertSame(1, $this->rowCount('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1', [$orderId]), 'the sale\'s line is kept');
+        self::assertSame($payments, $this->rowCount('SELECT count(*) AS n FROM pos_betalinger WHERE ordre_id = $1', [$orderId]), 'the payment rows are as they were');
         self::assertSame(0, $this->rowCount('SELECT count(*) AS n FROM openpost'), 'no open post');
         self::assertArrayNotHasKey('plainAlerts', $out, 'no database error box');
     }
@@ -247,18 +255,36 @@ final class PosDifferenceAccountTest extends TestCase
         $this->assertNothingWritten($id, $till, $out);
     }
 
-    public function testWithoutADifferenceAccountASaleWithAnOreDifferenceIsRefusedBeforeItIsMarkedPosted(): void
+    /** A sale that settlePOS.php left without payment rows: bogfor_nu() writes them from felt_1/felt_2 (#20171004). */
+    public function testADifferenceAccountThatIsNotAnAccountRefusesASaleWithoutPaymentRowsWithoutWritingThem(): void
+    {
+        $id = $this->sale(2, 99.99);
+        CharacterizationEnv::rows(self::$tenant, 'DELETE FROM pos_betalinger WHERE ordre_id = $1', [$id]);
+        $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
+        self::assertSame(self::invalidText('2720x', 2), $out['svar']);
+        $this->assertNothingWritten($id, 2, $out, 0);
+    }
+
+    public function testAValidDifferenceAccountPostsASaleWithoutPaymentRowsAsBefore(): void
+    {
+        $id = $this->sale(1, 99.99);
+        CharacterizationEnv::rows(self::$tenant, 'DELETE FROM pos_betalinger WHERE ordre_id = $1', [$id]);
+        $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
+        self::assertSame('OK', $out['svar']);
+        self::assertSame(4, $this->orderStatus($id));
+        self::assertSame(1, $this->rowCount('SELECT count(*) AS n FROM pos_betalinger WHERE ordre_id = $1', [$id]), 'the payment row is written');
+        self::assertSame(-0.01, $this->postings(1)[self::DIFFERENCE] ?? null);
+    }
+
+    public function testWithoutADifferenceAccountASaleWithAnOreDifferenceIsRefusedAndNothingIsWritten(): void
     {
         $id = $this->sale(4, 99.99);
         $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
         self::assertSame('Salget er ikke bogført: kasse 4 har ingen differencekonto til øredifferencen. Angiv kassens differencekonto under Kasser & konti.',
             $out['svar']);
-        self::assertSame(3, $this->orderStatus($id), 'the sale is not marked as posted');
-        self::assertArrayNotHasKey('plainAlerts', $out, 'no database error box');
+        $this->assertNothingWritten($id, 4, $out);
 
         // bogfor() posts a sale inside its transaction and rolls it back on the answer: nothing is saved.
-        CharacterizationEnv::rows(self::$tenant, 'DELETE FROM transaktioner');
-        CharacterizationEnv::rows(self::$tenant, 'UPDATE kontoplan SET saldo = 0 WHERE regnskabsaar = ' . self::$year);
         $out = $this->runner('post', (string)$id);
         self::assertStringStartsWith('Salget er ikke bogført: kasse 4 har ingen differencekonto', $out['svar']);
         $this->assertNothingWritten($id, 4, $out);
@@ -306,7 +332,9 @@ final class PosDifferenceAccountTest extends TestCase
         $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
         self::assertSame('Salget er ikke bogført: kontoen 999999 til øredifferencer findes ikke i kontoplanen for regnskabsåret.', $out['svar']);
         self::assertSame(0, $this->rowCount("SELECT count(*) AS n FROM transaktioner WHERE kontonr = '999999'"), 'nothing is posted on 999999');
-        self::assertArrayNotHasKey('plainAlerts', $out, 'no database error box');
+        // Only the stray row that was there before: the sale's rows, status and balances are rolled back.
+        $this->assertNothingWritten($id, 4, $out, 1, 1);
+        self::assertSame([self::TILL => 0.01], $this->postings(4), 'the row that was there before is untouched');
     }
 
     // ------------------------------------------------------------------ the day close (posbogfor())
