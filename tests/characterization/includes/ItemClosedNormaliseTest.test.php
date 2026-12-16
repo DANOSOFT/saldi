@@ -14,6 +14,7 @@
 // 20261215 CL/SS MB-222 'on' stays 'on': readers that check only lukket != 'on' would show those items again.
 //                A failed update leaves the step to the next login; an item inserted during the step gets '0'.
 //                '0 ' and '1 ' (trailing space) are normalised too.
+// 20261216 CL/SS MB-222 A failed update leaves no default behind, even when DROP DEFAULT would fail too.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -43,6 +44,8 @@ final class ItemClosedNormaliseTest extends CharacterizationTestCase
 
     protected function tearDown(): void
     {
+        self::rows('DROP EVENT TRIGGER IF EXISTS mb222_no_drop');
+        self::rows('DROP FUNCTION IF EXISTS mb222_no_drop()');
         self::rows('DROP TRIGGER IF EXISTS mb222_fail ON varer');
         self::rows('DROP TRIGGER IF EXISTS mb222_insert ON varer');
         self::rows('DROP FUNCTION IF EXISTS mb222_fail()');
@@ -103,6 +106,25 @@ final class ItemClosedNormaliseTest extends CharacterizationTestCase
         $this->assertFalse($this->login()['ran'], 'a login whose update fails does not report the step as run');
         $this->assertNull(self::columnDefault(), 'and does not mark it done');
 
+        self::rows('DROP TRIGGER mb222_fail ON varer');
+        $this->assertTrue($this->login()['ran'], 'the next login runs the step');
+        foreach ($this->items as $id => $stored) {
+            $this->assertSame(self::CASES[$stored], self::lukket($id), "lukket '$stored'");
+        }
+    }
+
+    public function test_a_failed_update_never_leaves_the_default_behind(): void
+    {
+        // Whatever stopped the update (a dropped connection, a timeout) can stop a DROP DEFAULT after it too.
+        self::rows("CREATE FUNCTION mb222_fail() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'mb222 update refused'; END \$\$");
+        self::rows('CREATE TRIGGER mb222_fail BEFORE UPDATE ON varer FOR EACH STATEMENT EXECUTE FUNCTION mb222_fail()');
+        self::rows("CREATE FUNCTION mb222_no_drop() RETURNS event_trigger LANGUAGE plpgsql AS \$\$ BEGIN IF current_query() ILIKE '%DROP DEFAULT%' THEN RAISE EXCEPTION 'mb222 drop refused'; END IF; END \$\$");
+        self::rows("CREATE EVENT TRIGGER mb222_no_drop ON ddl_command_start WHEN TAG IN ('ALTER TABLE') EXECUTE FUNCTION mb222_no_drop()");
+
+        $this->assertFalse($this->login()['ran']);
+        $this->assertNull(self::columnDefault(), 'the step is not marked done while the rows are unchanged');
+
+        self::rows('DROP EVENT TRIGGER mb222_no_drop');
         self::rows('DROP TRIGGER mb222_fail ON varer');
         $this->assertTrue($this->login()['ran'], 'the next login runs the step');
         foreach ($this->items as $id => $stored) {

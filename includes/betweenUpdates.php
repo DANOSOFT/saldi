@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.15
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.16
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -87,6 +87,7 @@
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 // 20261214 CL/SS MB-222 varer.lukket holds '0' or '1' for every known value and defaults to '0' (includes/opdat_func/normaliseItemClosed.php).
 // 20261215 CL/SS MB-222 'on' is left as it is in varer.lukket; only the empty and zero-like values become '0'. The default is set first; a failed update drops it again.
+// 20261216 CL/SS MB-222 The default is set after the updates, so a failed or stopped update never leaves the step marked done.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
