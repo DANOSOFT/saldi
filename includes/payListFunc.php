@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/payListFunc.php --- ver 5.1.1 --- 2026.11.18 ---
+// --- includes/payListFunc.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,9 @@
 // 20231213 MSC - Implementing new design
 // 20261118 CL/MMR SST-1036: «Se / gem betalingsfil» links get a new random token per export (payFileHref()).
 //                 The file name never changes, so the browser could show a cached older bank file after a new one was made.
+// 20261217 CL/MMR SST-1020 «Udlign modtagere» reads the customer account in «Afr: 10000 - ...» with all its digits (commissionSettlementAccount()), not 4.
+
+include_once(__DIR__ . '/commissionAccountNo.php');
 
 /**
  * Href for the «Se / gem betalingsfil» link. The bank file always gets the same name, so each export gets a link with
@@ -690,7 +693,7 @@ function alignAccounts($db_id,$bruger_id,$liste_id) {
 	$i = $sum = 0;
 	while ($r=db_fetch_array($q)) {
 		$linjeId[$i] 				= $r['id'];
-		$custAccountNo[$i] 	= substr($r['egen_ref'],5,4);
+		$custAccountNo[$i] 	= commissionSettlementAccount($r['egen_ref']);
 		$amount[$i]  				= usdecimal($r['belob']);
 		$alignDate[$i] 			= usdate($r['betalingsdato']);
 		$sum+= $amount[$i];

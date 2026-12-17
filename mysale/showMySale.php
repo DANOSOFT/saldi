@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/showMysale.php --- ver 5.1.1 --- 2026-11-16 ---
+// --- mysale/showMysale.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,7 +31,7 @@
 // 20260811 PHR Removed the routine that reversed the commission if it was less than 50%.
 // 20260827 PHR Fixed 'dvision by zero' error
 // 20260914 CDX/LH Port ssl3 commission reversal for pos_10 and pos_113 only.
-// 20261116 CL/MMR SST-1020 The customer's kommission items are found by kb___/kn___ + the account number, not by the number's ending, so account 1000 no longer sees the sales of kbsil11000.
+// 20261217 CL/MMR SST-1020 The customer's kommission items are found by kb___/kn___ + the account number, not by the number's ending, so account 1000 no longer sees the sales of kbsil11000.
 //
 if ($from) $from = usdate($from);
 if ($to) $to = usdate($to);

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.10 ---
+// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -63,6 +63,7 @@
 //                A rejected account number is printed through jsString() and htmlspecialchars() and escaped in the saved import settings.
 // 20261210 CL/LH A refused «Importér» shows the preview again, so vis_data() keeps only known column names (bank_import_column_names()) for the form and the saved import settings (Codex round 3 on PR #1246).
 //                vis_data() prints every bank text, the posted splitter, «Vend», file name and voucher number as text.
+// 20261217 CL/MMR SST-1020 A bank line «Afr: 10000 ...» goes to debitor 10000: the account is all digits after «Afr:» (commissionSettlementAccount()), not 4.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -79,6 +80,7 @@ include("../includes/std_func.php");
 include_once(__DIR__ . '/../includes/stdFunc/bankImportEncoding.php');
 include_once(__DIR__ . '/../includes/stdFunc/bankImportColumns.php');
 include_once(__DIR__ . '/../includes/stdFunc/bankImportFiscalYear.php');
+include_once(__DIR__ . '/../includes/commissionAccountNo.php');
 
 global $menu;
 
@@ -890,9 +892,9 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 						$faktura=$r['fakturanr'];
 						$debet=(int)$r['kontonr'];
 						$d_type='D';
-					} elseif (substr($beskrivelse,0,4)=='Afr:' && is_numeric(substr($beskrivelse,5,4))) { #20201107
+					} elseif (commissionSettlementAccount($beskrivelse) !== '') { #20201107, 20261217
 						$d_type='D';
-						$debet=substr($beskrivelse,5,4);
+						$debet=commissionSettlementAccount($beskrivelse);
 					} elseif (substr($beskrivelse,0,4)=='Afr:' && substr($beskrivelse,-8,1)=='-' && substr($beskrivelse,-5,1)=='-') { #20170608
 						list($tmp,$debet,$tmp)=explode(" ",$beskrivelse);
 						$d_type='D';

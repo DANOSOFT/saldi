@@ -4,7 +4,7 @@
 //                        \__ \/ _ \| |_| | | |
 //                        |___/_/ \_|___|__/|_|
 //
-// --- finans/bankReconcile.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- finans/bankReconcile.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -63,6 +63,7 @@
 //                instead of guessing one charset for the whole file, which turned æøå into '?'.
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CL/MMR SST-1020 A bank line «Afr: 10000 ...» goes to debitor 10000: the account is all digits after «Afr:» (commissionSettlementAccount()), not 4.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -77,6 +78,7 @@ include("../includes/online.php");
 include("../includes/settings.php");
 include("../includes/std_func.php");
 include_once(__DIR__ . '/../../includes/stdFunc/bankImportEncoding.php');
+include_once(__DIR__ . '/../../includes/commissionAccountNo.php');
 
 print "<div align=\"center\">";
 
@@ -705,9 +707,9 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 						$faktura=$r['fakturanr'];
 						$debet=$r['kontonr']*1;
 						$d_type='D';
-					} elseif (substr($beskrivelse,0,4)=='Afr:' && is_numeric(substr($beskrivelse,5,4))) { #20201107
+					} elseif (commissionSettlementAccount($beskrivelse) !== '') { #20201107, 20261217
 						$d_type='D';
-						$debet=substr($beskrivelse,5,4);
+						$debet=commissionSettlementAccount($beskrivelse);
 					} elseif (substr($beskrivelse,0,4)=='Afr:' && substr($beskrivelse,-8,1)=='-' && substr($beskrivelse,-5,1)=='-') { #20170608
 						list($tmp,$debet,$tmp)=explode(" ",$beskrivelse);
 						$d_type='D';

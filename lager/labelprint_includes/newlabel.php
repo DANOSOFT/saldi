@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----------/lager//labelprint_includes/newlabel.php--ver 5.1.1---2026-11-16	---
+// ----------/lager//labelprint_includes/newlabel.php--ver 5.1.1---2026-12-17	---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -51,7 +51,7 @@
 // 20260916 LOE SST-790: $dkkpris is blanked on a zero price too (review follow-up).
 // 20261009 CL/NTR $enhedspris/$enhed branch reads $r['salgspris'] instead of the non-existent
 //                 $r['pris'] (varer has no pris column), matching the sibling else branch.
-// 20261116 CL/MMR SST-1020 The account taken from a kommission item number or barcode is all digits after the shop code, not 4, so kbsil10000 gives 10000.
+// 20261217 CL/MMR SST-1020 The account taken from a kommission item number or barcode is all digits after the shop code, not 4, so kbsil10000 gives 10000.
 
 $line=explode("\n",$txt);
 $top=$txt='';
