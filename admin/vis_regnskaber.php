@@ -56,6 +56,7 @@
 // 20261217 CL/MMR SST-1058 Saving and Genberegn only run on a POST that carries the session's csrf_token (perm_require_post_csrf()) from an admin.
 //                 Genberegn is a form in its dialog instead of a beregn=1 link; afterwards the page redirects to the list (Post/Redirect/Get), so reloading does not run it again.
 //                 The update that turned lukket NULL into '' on every page load is gone; the list reads NULL as open instead.
+//                 In the two edited blocks, if_isset() lookups are now ifset()/if_array() and the reconnects include connect.php relative to this file.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -125,30 +126,30 @@ if (!$vr_isPost && !empty($_SESSION['vr_recalc_notes'])) {
 
 if ($vr_isPost && isset($_POST['submit']) && $admin) {
 	$rediger="on";
-	$db_antal = if_isset($_POST, NULL, 'db_antal');
-	$id = if_isset($_POST, NULL, 'id');
-	$gl_brugerantal = if_isset($_POST, NULL, 'gl_brugerantal');
-	$gl_posteringer = if_isset($_POST, NULL, 'gl_posteringer');
-	$brugerantal = if_isset($_POST, NULL, 'brugerantal');
-	$posteringer = if_isset($_POST, NULL, 'posteringer');
-	$gl_lukket = if_isset($_POST, NULL, 'gl_lukket');
-	$lukket = if_isset($_POST, array(), 'lukket');
-	$gl_lukkes = if_isset($_POST, NULL, 'gl_lukkes');
-	$lukkes = if_isset($_POST, NULL, 'lukkes');
-	$gl_betalt_til = if_isset($_POST, NULL, 'gl_betalt_til');
-	$betalt_til = if_isset($_POST, NULL, 'betalt_til');
-	$gl_logintekst = if_isset($_POST, NULL, 'gl_logintekst');
-	$logintekst = if_isset($_POST, NULL, 'logintekst');
+	$db_antal = ifset($_POST, 'db_antal');
+	$id = ifset($_POST, 'id');
+	$gl_brugerantal = ifset($_POST, 'gl_brugerantal');
+	$gl_posteringer = ifset($_POST, 'gl_posteringer');
+	$brugerantal = ifset($_POST, 'brugerantal');
+	$posteringer = ifset($_POST, 'posteringer');
+	$gl_lukket = ifset($_POST, 'gl_lukket');
+	$lukket = if_array($_POST, 'lukket');
+	$gl_lukkes = ifset($_POST, 'gl_lukkes');
+	$lukkes = ifset($_POST, 'lukkes');
+	$gl_betalt_til = ifset($_POST, 'gl_betalt_til');
+	$betalt_til = ifset($_POST, 'betalt_til');
+	$gl_logintekst = ifset($_POST, 'gl_logintekst');
+	$logintekst = ifset($_POST, 'logintekst');
 
 	$vr_saved = 0;
 	for ($x=1;$x<=$db_antal; $x++) {
 		if (!isset($id[$x])) continue;
-		$brugerantal[$x] = (int) preg_replace('/\D/', '', if_isset($brugerantal, 0, $x));
-		$posteringer[$x] = (int) preg_replace('/\D/', '', if_isset($posteringer, 0, $x));
+		$brugerantal[$x] = (int) preg_replace('/\D/', '', ifset($brugerantal, $x, 0));
+		$posteringer[$x] = (int) preg_replace('/\D/', '', ifset($posteringer, $x, 0));
 		$lukket[$x]      = (isset($lukket[$x]) && $lukket[$x]) ? 'on' : '';
-		$gl_brugerantal[$x] = (int) if_isset($gl_brugerantal, 0, $x);
-		$gl_posteringer[$x] = (int) if_isset($gl_posteringer, 0, $x);
-		$gl_lukket[$x]      = if_isset($gl_lukket, '', $x);
+		$gl_brugerantal[$x] = (int) ifset($gl_brugerantal, $x, 0);
+		$gl_posteringer[$x] = (int) ifset($gl_posteringer, $x, 0);
+		$gl_lukket[$x]      = ifset($gl_lukket, $x, '');
 		if (!isset($lukkes[$x]) || !$lukkes[$x]) $lukkes[$x]="2099-12-31";
 		else $lukkes[$x]=usdate($lukkes[$x]);
 		if (!isset($betalt_til[$x]) || !$betalt_til[$x]) $betalt_til[$x]="2099-12-31";
@@ -158,9 +159,9 @@ if ($vr_isPost && isset($_POST['submit']) && $admin) {
 			$gl_posteringer[$x]!=$posteringer[$x] ||
 			$gl_lukket[$x]!=$lukket[$x] ||
 			($saldiregnskab && (
-				if_isset($gl_lukkes, '', $x)!=$lukkes[$x] ||
-				if_isset($gl_betalt_til, '', $x)!=$betalt_til[$x] ||
-				if_isset($gl_logintekst, '', $x)!=if_isset($logintekst, '', $x)
+				ifset($gl_lukkes, $x, '')!=$lukkes[$x] ||
+				ifset($gl_betalt_til, $x, '')!=$betalt_til[$x] ||
+				ifset($gl_logintekst, $x, '')!=ifset($logintekst, $x, '')
 			))
 		){
 			$vr_id = (int) $id[$x];
@@ -316,16 +317,16 @@ if ($beregn && $admin) {
 						}
 					}
 				} else $sidst[$x]=NULL;
-				include("../includes/connect.php");
+				include(__DIR__ . "/../includes/connect.php");
 			} else {
 				$vr_notes[] = vr_t('Opretter database', 'Creating database')." $db_navn[$x]";
 				db_create($db_navn[$x]);
-				include("../includes/connect.php"); # db_create leaves the connection on the new database
+				include(__DIR__ . "/../includes/connect.php"); # db_create leaves the connection on the new database
 			}
 		} else {
 			$vr_notes[] = vr_t('Opretter database', 'Creating database')." $db_navn[$x]";
 			db_create($db_navn[$x]);
-			include("../includes/connect.php");
+			include(__DIR__ . "/../includes/connect.php");
 			$sidst[$x]=NULL;
 		}
 		if (!$sidst[$x]) $sidst[$x]=0;

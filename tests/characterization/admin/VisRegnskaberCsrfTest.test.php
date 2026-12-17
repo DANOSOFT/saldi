@@ -3,6 +3,7 @@
 //
 // History:
 // 20261217 CL/MMR SST-1058 Created.
+// 20261217 CL/MMR SST-1058 Codex round 1: the token comes from the session of the request's own cookie (it took the last session file of any test), and the restricted user's POSTs must answer 200 with the restricted list, not only write nothing.
 
 use PHPUnit\Framework\TestCase;
 
@@ -164,7 +165,7 @@ final class VisRegnskaberCsrfTest extends TestCase
 	public function testRecalculationWithTheTokenWritesThenRedirectsToTheListOnce(): void
 	{
 		[, $cookie, $page] = $this->request('GET', '/vis_regnskaber.php?sort=id&showClosed=on');
-		$token = $this->token($page);
+		$token = $this->token($page, $cookie);
 		self::assertMatchesRegularExpression('/<form class="vr-bs" method="post" action="vis_regnskaber\.php\?sort=id&amp;sort2=id&amp;showClosed=on">/', $page, 'Genberegn is a form that keeps the view');
 		self::assertStringNotContainsString('beregn=1', $page, 'no link starts the recalculation');
 
@@ -191,7 +192,7 @@ final class VisRegnskaberCsrfTest extends TestCase
 	public function testSaveWithTheTokenWritesOnlyTheChangedRow(): void
 	{
 		[, $cookie, $page] = $this->request('GET', '/vis_regnskaber.php?rediger=on');
-		$token = $this->token($page);
+		$token = $this->token($page, $cookie);
 		self::assertMatchesRegularExpression('/<form name="regnskaber" id="vrForm"[^>]*method="post"><input type="hidden" name="csrf_token" value="[0-9a-f]{64}">/', $page);
 		[$status, , $body] = $this->request('POST', '/vis_regnskaber.php', ['submit' => 'Opdatér', 'csrf_token' => $token, 'db_antal' => '2',
 			'id' => ['1' => '1', '2' => '2'], 'gl_brugerantal' => ['1' => '2', '2' => '1'], 'brugerantal' => ['1' => '9', '2' => '1'],
@@ -206,10 +207,23 @@ final class VisRegnskaberCsrfTest extends TestCase
 		$this->setRole(false);
 		[, $cookie, $page] = $this->request('GET', '/vis_regnskaber.php');
 		self::assertStringNotContainsString('id="vrDlgRecalc"', $page, 'no Genberegn for a non-admin');
-		$token = $this->token($page);
-		$this->request('POST', '/vis_regnskaber.php', ['beregn' => '1', 'csrf_token' => $token], $cookie);
-		$this->request('POST', '/vis_regnskaber.php', ['submit' => 'Opdatér', 'csrf_token' => $token, 'db_antal' => '1', 'id' => ['1' => '1'],
-			'gl_brugerantal' => ['1' => '2'], 'brugerantal' => ['1' => '9'], 'gl_posteringer' => ['1' => '1000'], 'posteringer' => ['1' => '1000']], $cookie);
+		self::assertStringContainsString('Demo Alfa', $page);
+		self::assertStringNotContainsString('Demo Beta', $page, 'the restricted user sees only the regnskab in adgang_til');
+		self::assertStringNotContainsString('name="csrf_token"', $page, 'no form on the read-only list');
+		$token = $this->token($page, $cookie);
+		$posts = [
+			'recalculation' => ['beregn' => '1', 'csrf_token' => $token],
+			'save' => ['submit' => 'Opdatér', 'csrf_token' => $token, 'db_antal' => '1', 'id' => ['1' => '1'], 'gl_brugerantal' => ['1' => '2'],
+				'brugerantal' => ['1' => '9'], 'gl_posteringer' => ['1' => '1000'], 'posteringer' => ['1' => '1000']],
+		];
+		foreach ($posts as $case => $fields) {
+			[$status, , $body] = $this->request('POST', '/vis_regnskaber.php', $fields, $cookie);
+			self::assertSame(200, $status, "$case: the token is accepted, so the refusal is the admin check, not the token");
+			self::assertStringContainsString('Demo Alfa', $body, $case);
+			self::assertStringNotContainsString('Demo Beta', $body, $case);
+			self::assertStringNotContainsString('genberegnet', $body, $case);
+			self::assertStringNotContainsString('opdateret', $body, $case);
+		}
 		self::assertSame([], $this->writes());
 	}
 
@@ -224,7 +238,7 @@ final class VisRegnskaberCsrfTest extends TestCase
 	private function setRole(bool $admin): void
 	{
 		// rettigheder: admin,oprette,slette,adgang_til...
-		file_put_contents(self::$fixture . '/role.txt', $admin ? '1,1,1,' : '0,0,0,1,2');
+		file_put_contents(self::$fixture . '/role.txt', $admin ? '1,1,1,' : '0,0,0,1'); # not admin, adgang_til = regnskab 1 only
 	}
 
 	/** @return list<string> */
@@ -240,16 +254,19 @@ final class VisRegnskaberCsrfTest extends TestCase
 		return is_file($file) ? array_values(array_filter(explode("\n", (string) file_get_contents($file)), 'strlen')) : [];
 	}
 
-	/** The session's token. The token is in the page only when it has a form (edit mode or the Genberegn dialog). */
-	private function token(string $page): string
+	/**
+	 * The csrf_token stored in the session of this cookie. When the page has a form (edit mode or the Genberegn dialog),
+	 * the token in the form must be that same token.
+	 */
+	private function token(string $page, string $cookie): string
 	{
-		if (preg_match('/name="csrf_token" value="([0-9a-f]{64})"/', $page, $m)) {
-			return $m[1];
+		self::assertSame(1, preg_match('/^PHPSESSID=([A-Za-z0-9,-]+)$/', $cookie, $c), 'the page started a session');
+		$file = self::$fixture . '/sess/sess_' . $c[1];
+		self::assertFileExists($file);
+		self::assertSame(1, preg_match('/csrf_token\|s:64:"([0-9a-f]{64})"/', (string) file_get_contents($file), $m), 'the page put a csrf_token in the session');
+		if (preg_match('/name="csrf_token" value="([0-9a-f]{64})"/', $page, $f)) {
+			self::assertSame($m[1], $f[1], 'the form carries the session token');
 		}
-		$sessions = glob(self::$fixture . '/sess/sess_*');
-		self::assertNotEmpty($sessions);
-		$data = (string) file_get_contents(end($sessions));
-		self::assertSame(1, preg_match('/csrf_token\|s:64:"([0-9a-f]{64})"/', $data, $m), 'the page put a csrf_token in the session');
 		return $m[1];
 	}
 
