@@ -7,14 +7,20 @@
 // With "get" in the case it runs the page's real skift_bruger GET block instead, with that query string,
 // and also reports every database write the request made.
 //
-// argv: 1 = JSON case {"users": [...], "active": "...", "preselect": "..."} or {"users": [...], "active": "...", "get": {...}}.
-// Prints one JSON line: the dialog's options in order, each with its name and whether it is selected
-// (and, for a GET case, the list of writes).
+// With "post" in the case it runs the page's real POST block for the dialog (SST-1128), with the password check answered by
+// "passwordOk"; the includes of connect.php and online.php in the switch are only recorded.
+//
+// argv: 1 = JSON case {"users": [...], "active": "...", "preselect": "..."}, {"users": [...], "active": "...", "get": {...}}
+//       or {"active": "...", "post": {...}, "passwordOk": true|false}.
+// Prints one JSON line: the dialog's options in order, each with its name and whether it is selected, its hidden
+// fields, the target of the page's refresh, whether an alert was shown, the active user afterwards and the list of writes.
 //
 // History:
 // 20261130 CL/MMR MB-162: created.
 // 20261203 CL/MMR MB-162: a "get" case runs the real GET block, with ifset() from includes/std_func.php, and records db_modify() calls.
 //                 With it, a test shows that the Ekspedient URL skift_bruger=2 writes nothing and only opens the dialog.
+// 20261217 CL/MMR SST-1128: a "post" case runs the real POST block of the dialog, and the report also has the dialog's
+//                 hidden fields, the refresh target, the alert and the active user afterwards.
 
 $case = json_decode($argv[1], true, 512, JSON_THROW_ON_ERROR);
 error_reporting(E_ALL);
@@ -25,13 +31,34 @@ $s_id = 'mb162test';
 $db = 'mb162test';
 $ifs = '12px';
 $sprog_id = 1;
-$rows = array_map(fn($name) => ['brugernavn' => $name], $case['users']);
+$rows = array_map(fn($name) => ['brugernavn' => $name], $case['users'] ?? []);
+$passwordOk = (bool)($case['passwordOk'] ?? false);
+$posNavigationQuery = '';
 $writes = [];
+$included = [];
 
 /** @return string */
-function db_select($qtxt, $spor) { return 'users'; }
-/** @return array<string, string>|false */
-function db_fetch_array($query) { global $rows; return $rows ? array_shift($rows) : false; }
+function db_select($qtxt, $spor) { return $qtxt; }
+/**
+ * The user list comes from the case, the user's id is always found, and the password check answers passwordOk.
+ *
+ * @return array<string, string>|false
+ */
+function db_fetch_array($query)
+{
+	global $rows, $passwordOk;
+	if (strpos($query, 'select brugernavn from brugere') === 0) {
+		return $rows ? array_shift($rows) : false;
+	}
+	if (strpos($query, ' and (kode = ') !== false) {
+		return $passwordOk ? ['id' => '7'] : false;
+	}
+	return ['id' => '7'];
+}
+/** @return string */
+function saldikrypt($id, $kode) { return 'krypt'; }
+/** @return string */
+function db_escape_string($text) { return str_replace("'", "''", $text); }
 /** @return bool */
 function db_modify($qtxt, $spor) { global $writes; $writes[] = $qtxt; return true; }
 /** @return string */
@@ -81,17 +108,43 @@ function extractBlock(string $file, string $marker): string
  */
 function report(string $html): void
 {
-	global $writes;
+	global $writes, $brugernavn, $included;
 	preg_match_all('/<option( selected)?>([^<]*)<\/option>/', $html, $matches, PREG_SET_ORDER);
 	$options = array_map(fn($m) => ['name' => $m[2], 'selected' => $m[1] !== ''], $matches);
-	echo json_encode(['options' => $options, 'writes' => $writes]) . "\n";
+	preg_match_all('/<input type="hidden" name="([^"]*)" value="([^"]*)">/', $html, $matches, PREG_SET_ORDER);
+	$hidden = [];
+	foreach ($matches as $m) {
+		$hidden[$m[1]] = $m[2];
+	}
+	$refresh = preg_match('/URL=([^"]*)"/', $html, $m) ? $m[1] : null;
+	$alert = strpos($html, 'alert(') !== false;
+	echo json_encode(['options' => $options, 'hidden' => $hidden, 'refresh' => $refresh, 'alert' => $alert,
+		'user' => $brugernavn, 'included' => $included, 'writes' => $writes]) . "\n";
 }
 
 $page = __DIR__ . '/../../../../debitor/pos_ordre.php';
-eval(extractBlock($page, 'function skift_bruger('));
+// the switch re-reads connect.php and online.php; here they are only recorded
+eval(str_replace(
+	["include(__DIR__ . '/../includes/connect.php');", "include(__DIR__ . '/../includes/online.php');"],
+	["\$GLOBALS['included'][] = 'connect.php';", "\$GLOBALS['included'][] = 'online.php';"],
+	extractBlock($page, 'function skift_bruger(')));
+if (isset($case['get']) || isset($case['post'])) {
+	eval(extractBlock(__DIR__ . '/../../../../includes/std_func.php', 'function ifset('));
+	eval(extractBlock(__DIR__ . '/../../../../includes/std_func.php', 'function ifset_resolve_default('));
+	eval(extractBlock($page, 'function posUserSwitchReturn('));
+}
+
+if (isset($case['post'])) {
+	$_GET = [];
+	$_POST = $case['post'];
+	ob_start();
+	// the POST block ends with exit, as the page does; the result is printed on shutdown
+	register_shutdown_function(function () { report((string)ob_get_clean()); });
+	eval(extractBlock($page, "if (isset(\$_POST['ny_bruger'])) {"));
+	exit;
+}
 
 if (isset($case['get'])) {
-	eval(extractBlock(__DIR__ . '/../../../../includes/std_func.php', 'function ifset('));
 	$_GET = $case['get'];
 	$_POST = [];
 	ob_start();
