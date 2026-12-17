@@ -22,6 +22,7 @@ use PHPUnit\Framework\TestCase;
  * 20261210 CL/MMR SST-913 Codex round 50: both link pages run over HTTP on a recording fixture: an id that is not one reads no booking and asks no provider; "5" and 5 read booking 5.
  * 20261210 CL/MMR SST-913 Codex round 51: the refusal gives the id as posted, null when there is none.
  * 20261217 CL/MMR SST-913 (master merge): the HTTP fixture has the visitor's session that master's SST-1045 check asks for, so an id that is not one is answered 403 before any booking is read.
+ * 20261217 CL/MMR SST-913 Codex round 53: a page without the SST-1045 check (live) is held to its own "No order id found" answer with the id as posted; the 403 is asserted with its HTTP status.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -308,6 +309,7 @@ PHP);
             fclose($socket);
             $site = proc_open([PHP_BINARY, '-d', "session.save_path=$root/sessions", '-d', 'session.serialize_handler=php', '-S', '127.0.0.1:' . $port, '-t', $root], [0 => ['pipe', 'r'], 1 => ['file', "$root/site.out", 'w'], 2 => ['file', "$root/site.out", 'a']], $pipes);
             $body = false;
+            $status = 0;
             try {
                 for ($i = 0; $i < 50 && $body === false; $i++) {
                     $request = curl_init("http://127.0.0.1:$port/$page/vibrantPaymentLink.php");
@@ -321,6 +323,7 @@ PHP);
                     curl_setopt($request, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
                     curl_setopt($request, CURLOPT_COOKIE, session_name() . '=' . $sessionId);
                     $body = curl_exec($request);
+                    $status = (int)curl_getinfo($request, CURLINFO_RESPONSE_CODE);
                     curl_close($request);
                     if ($body === false) {
                         usleep(100000);
@@ -341,8 +344,14 @@ PHP);
                 $this->assertSame(['url' => 'https://pay.example/bound5', 'id' => 'pi_bound5'], $answer, $page);
             } else {
                 $this->assertSame([], $rentalReads, "$page reads no booking for an id that is not one");
-                // master's SST-1045 check refuses it first: it is not a booking this session made
-                $this->assertSame(['error' => 'Unknown booking'], $answer, $page);
+                if (strpos((string)file_get_contents("$root/$page/vibrantPaymentLink.php"), 'rental_booking_session_read()') !== false) {
+                    // master's SST-1045 check refuses it first: it is not a booking this session made
+                    $this->assertSame([403, ['error' => 'Unknown booking']], [$status, $answer], $page);
+                } else {
+                    // without that check (live before SST-1045) the page's own whole-number check answers, with the id as
+                    // posted after json_encode() (the float 5.0 as 5), null when there is none
+                    $this->assertSame(['error' => 'No order id found', 'id' => json_decode(json_encode($id), true)], $answer, $page);
+                }
             }
             $this->assertSame([], $this->requests(), "$page asks the provider nothing");
         }
