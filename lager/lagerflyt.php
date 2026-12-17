@@ -43,7 +43,7 @@ uden uden ordre & linje_id, med det flyttede antal som antal & rest, snitprisen 
 // 20261217 CL/MMR A move no longer overwrites a stock change made while it runs.
 //                 It locks the item first, reads the batches locked and writes lagerstatus relative to the row instead of writing back the figure it read.
 //                 The form and the move use the warehouse's oldest stock row, and a move of more than that row holds now is refused without writing anything.
-//                 Antal with a decimal comma is moved as written, and an Antal that is not a figure is refused.
+//                 Antal with a decimal comma is moved as written, and an Antal that is not a figure or has more than 3 decimals is refused.
 
 @session_start();
 $s_id=session_id();
@@ -81,11 +81,12 @@ else {
 $variant_id = $_POST['variant_id'] ?? '0';
 if (!$variant_id) $variant_id = '0';
 
-# Antal is a whole figure with a decimal comma or point (1,5 and 1.5 are the same); anything else is refused, not cut to the number it starts with
+# Antal is a whole figure with a decimal comma or point (1,5 and 1.5 are the same) and at most 3 decimals, as the stock columns keep;
+# anything else is refused, not cut to the number it starts with or rounded differently on the two warehouses
 $antalText = trim((string)($_POST['antal'] ?? ''));
-$antalOk = (bool)preg_match('/^[0-9]+([.,][0-9]+)?$/', $antalText);
+$antalOk = (bool)preg_match('/^[0-9]+([.,][0-9]{1,3})?$/', $antalText);
 if (isset($_POST['opdater']) && !$antalOk) {
-	alert("Antal skal være et tal, fx 2 eller 1,5");
+	alert("Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5");
 }
 if (isset($_POST['opdater']) && $antalOk && (float)str_replace(',', '.', $antalText) >= 1) {
 	$opdater=$_POST['opdater'];
