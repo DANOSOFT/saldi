@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -285,6 +285,8 @@
 // 20261207 CL/MMR SST-1022 accountAutocomplete.js?v= bumped: picking an account in the lookup skips Moms and moves to the field Tab would reach.
 // 20261210 CL/LH The print view does not save a sort (kksort/kkdir) its URL carries, and prints a note "0" in its header (Codex on the PR #1243 merge).
 //                The print header escapes the note with htmlspecialchars() (a LATIN9 € no longer prints as ¤); a rejected amount leaves the balance line off the paper.
+// 20261217 CL/MMR SST-1055 The "Balance Diff", "u/m" and "Position" headers get padding and do not wrap, so they no longer run together in a narrow window.
+//                 The drag handle is centred under "Position".
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -3475,10 +3477,10 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 				print "<td align='center' width='30px'><b>".findtekst('1073|Saldo', $sprog_id)."<br>Bank</b></td>"; #<span title='".findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id)."'>
 			}
 			print "<td align='right' width='30px'><b><span></b></td>";
-			print "<td align='center' width='30px'><b><span>Balance Diff</span></b></td>"; // Need FindText
+			print "<td align='center' width='30px' style='padding:0 6px; white-space:nowrap;'><b><span>Balance Diff</span></b></td>"; // Need FindText
 		}
-		print "<td align='center' width='30px'><b> <span title= '" . findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id) . "'>".findtekst('2589|u/m', $sprog_id)."</b></td>";
-		print "<td align='center' width='60px' class='kk-print-off'><b>Position</b></td>";
+		print "<td align='center' width='30px' style='padding:0 6px; white-space:nowrap;'><b> <span title= '" . findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id) . "'>".findtekst('2589|u/m', $sprog_id)."</b></td>";
+		print "<td align='center' width='60px' class='kk-print-off' style='padding:0 6px; white-space:nowrap;'><b>Position</b></td>";
 		print "<td align='right' width='30px' class='kk-print-off'><b> <span></b></td>";
 		#print "<td align='right' width='30px'><b> <span title= 'Afm&aelig;rk her, hvis der ikke skal tr&aelig;kkes moms'></b></td>";
 		print "</tr>\n";
@@ -4080,7 +4082,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		#######
 		// Display row number ($y) as the visual line number - stored pos is used for ordering only
 		print "<td class='drag-handle'
-			style='cursor:move;'
+			style='cursor:move; text-align:center; white-space:nowrap;'
 			data-id='{$id[$y]}'
 			data-pos='" . (isset($pos[$y]) ? $pos[$y] : 0) . "'>
 			&#x2630; $y
