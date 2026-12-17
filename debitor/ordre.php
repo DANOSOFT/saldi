@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-15 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -270,6 +270,7 @@
 // 20261210 CL/MMR SST-1031 Merge of master (SST-967): the print/send handler takes the case card's email raw, as it does the form email, so its update escapes it once.
 //                 The redirect of a general copy of an OT on a case checks the posted order against the case the page was admitted for (sag_workflow_order_ok()) before it reads it.
 // 20261215 CL/SS SST-821 Print (inline) passes this order and its returside to the print, so Tilbage after printing comes back to the order and from there to where it was opened (e.g. Kassespor).
+// 20261217 CL/MMR SST-1177 The Porto line on a new order escapes the item's description: opret_ordrelinje() stores an item line's description as given, so an apostrophe lost the line.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -1233,7 +1234,8 @@ if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
 		# this request created - the order number is not unique - so the Porto line is skipped instead.
 		$query = db_select("select * from varer where varenr='$sku' or varenr_alias='$sku' or stregkode='$sku' limit 1", __FILE__ . " linje " . __LINE__);
 		$vare = db_fetch_array($query);
-		opret_ordrelinje($sst967_inserted_id, $vare["id"], $vare["varenr"], 1, $vare["beskrivelse"], $vare["salgspris"], 0, 0, "DO", "", "", "", "", "", "", "", "", "", "", "", "");
+		# SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given (callers escape it)
+		opret_ordrelinje($sst967_inserted_id, $vare["id"], $vare["varenr"], 1, db_escape_string((string) $vare["beskrivelse"]), $vare["salgspris"], 0, 0, "DO", "", "", "", "", "", "", "", "", "", "", "", "");
 	}
 
 	if ($sst967_inserted_id) {
@@ -2406,7 +2408,8 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			$ordre = db_fetch_array($query);
 			$query = db_select("select * from varer where varenr='$sku' or varenr_alias='$sku' or stregkode='$sku' limit 1", __FILE__ . " linje " . __LINE__);
 			$vare = db_fetch_array($query);
-			opret_ordrelinje($ordre["id"], $vare["id"], $vare["varenr"], 1, $vare["beskrivelse"], $vare["salgspris"], 0, 0, "DO", "", "", "", "", "", "", "", "", "", "", "", "");
+			# SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given (callers escape it)
+			opret_ordrelinje($ordre["id"], $vare["id"], $vare["varenr"], 1, db_escape_string((string) $vare["beskrivelse"]), $vare["salgspris"], 0, 0, "DO", "", "", "", "", "", "", "", "", "", "", "", "");
 		}
 
 		$query = db_select("select id from ordrer where kontonr='$kontonr' and ordredate='$ordredate' order by id desc", __FILE__ . " linje " . __LINE__);
