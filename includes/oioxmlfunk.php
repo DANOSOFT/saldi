@@ -1,5 +1,5 @@
 <?php
-// -------includes/oioxmlfunk.php-----patch 3.2.0-----2012-08-23--------
+// -------includes/oioxmlfunk.php-----ver 5.1.1-----2026-12-06--------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -18,11 +18,12 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.fundanemt.com/gpl_da.html
 //
-// Copyright (c) 2004-2011 DANOSOFT ApS
+// Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
-
+//
 // 2012-08-23 Indregner rabat i stykpris og 'remmet' rabatafsnit
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
+// 20261206 GEM/LH Removed unused oioxml_tlfnr() function.
 
 $oioxmlubl="OIOXML";
 
@@ -591,34 +592,6 @@ function oioxml_kontaktinfo ($l_id="", $l_type) { # $l_type = BuyerContact
 	}
 
 	$l_retur.="\t\t</com:$l_type>\n";
-
-	return $l_retur;
-}
-
-function oioxml_tlfnr($l_tlf="") {
-
-	if (!$l_tlf) return "";
-
-	$l_retur=trim($l_tlf);
-	
-	if (ereg("^(\+[0-9][0-9]*)", $l_retur, $l_regs)) {
-	        $l_prefix=$l_regs[1];
-	        $l_retur=substr($l_retur, strlen($l_prefix));
-	}
-	
-	$l_retur=ereg_replace("[. -]","",$l_retur);
-	
-	if ((strlen($l_retur)==8)&&(!$l_prefix)) {
-	        $l_prefix="+45";
-	} elseif (!$l_prefix) {
-	        if (ereg("^([0-9][0-9]*)", $l_tlf, $l_regs)) {
-	                $l_prefix="+".$l_regs[1];
-	                $l_retur=substr($l_tlf, strlen($l_regs[1]));
-	                $l_retur=ereg_replace("[. -]","",$l_retur);
-	        }
-	}
-
-	$l_retur="$l_prefix $l_retur";
 
 	return $l_retur;
 }

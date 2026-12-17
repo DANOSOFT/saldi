@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/operator_opret.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- admin/operator_opret.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //                 Company details posted with fra_formular are passed on, as admin/opret.php does, and the administrator's password is hashed as typed (an apostrophe was hashed escaped and the login failed).
 // 20261109 CL/ASR A requested panel login with a password under 6 characters is refused before the account is created, and an error from partner_create_for_ledger() is shown as a warning on the new account's card (review #785).
 // 20261214 CL/ASR The trial started from the form follows TR_DAYS (inc_proeve.php), now 14 days, and the form says the same number.
+// 20261216 CL/ASR TR_DAYS is 30 days again, so the form's trial and its text follow.
 
 @session_start();
 $s_id=session_id();

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- signup/opret.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- signup/opret.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 //                 A c/o address from the CVR register is kept as on a letter: addr1 "c/o <name>", the street in addr2 (as on the kreditor card).
 //                 The per-mailbox mail cap is claimed before the mail is sent.
 // 20261214 CL/ASR The form without JavaScript shows the trial length from the trial_days setting (14 days) instead of a fixed 30.
+// 20261216 CL/ASR The form without JavaScript falls back to 30 days again when the trial_days setting is missing.
 
 chdir(__DIR__);
 include(__DIR__ . "/../includes/signupIncludes/signupBootstrap.php");
@@ -190,7 +191,7 @@ function signup_fallback_form(array $in, array $errors) {
 	foreach (signup_packages() as $key => $p) {
 		$opts .= '<option value="' . $h($key) . '"' . ($key === $pakke ? ' selected' : '') . '>' . $h($p['name'] . ' – ' . $p['price'] . ' kr./md.') . '</option>';
 	}
-	$content = '<h1>Opret jeres Saldi-regnskab</h1><p class="lead">' . $h(signup_setting('trial_days', '14')) . ' dage gratis. Prøveperioden starter, når I aktiverer regnskabet fra mailen.</p>'
+	$content = '<h1>Opret jeres Saldi-regnskab</h1><p class="lead">' . $h(signup_setting('trial_days', '30')) . ' dage gratis. Prøveperioden starter, når I aktiverer regnskabet fra mailen.</p>'
 		. '<form method="post" action="opret.php" novalidate>'
 		. '<div class="field"><label for="name">Navn</label><div class="input"><input id="name" name="name" type="text" autocomplete="name" value="' . $val('name') . '"></div>' . $err('name') . '</div>'
 		. '<div class="field"><label for="cvr">CVR-nummer</label><div class="input"><input id="cvr" name="cvr" type="text" inputmode="numeric" value="' . $val('cvr') . '"></div>' . $err('cvr') . '</div>'
