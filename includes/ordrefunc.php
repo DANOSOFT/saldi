@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-15 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -236,6 +236,9 @@
 //                linjeopdat() does the same when a line's own delivery of an item without batch control is taken back.
 // 20261215 CL/SS SST-821 sidehoved() menu T: Tilbage follows the returside (e.g. Kassespor, popup luk.php) instead of always the order list; order-list and order targets keep the order list.
 //                The returside goes through nav_sanitize_returside() first: finans/ordre.php passes it straight from the request (review).
+// 20261217 CL/MMR SST-1171 batch_kob(): the order line's price is read with a quoted key, so PHP 8 no longer stops on the constant pris.
+//                 The stock lines take the order line's project, since batch_kob has no projekt column.
+//                 The unused reads of the missing serienr and batch_kob_id columns and the unused counter are gone, and $diff starts at 0 for each batch row.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
@@ -2429,18 +2432,16 @@ function batch_kob($id, $art)
 
 	$query = db_select("select * from batch_kob where ordre_id = '$id'", __FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($query)) {
-		$x++;
+		$diff = 0; # 20261217 no price difference carried over from the previous batch row (SST-1171)
 		$batch_id = $row['id'];
 		$vare_id = $row['vare_id'];
 		$antal = $row['antal'];
-		$projekt = $row['projekt'];
-		$serienr = $row['serienr'];
-		$batch_kob_id = $row['batch_kob_id'];
 		$query2 = db_select("select id, pris, rabat, projekt, bogf_konto from ordrelinjer where id = $row[linje_id]", __FILE__ . " linje " . __LINE__);
 		$row2 = db_fetch_array($query2);
 		$ordre_linje_id = $row2['id'];
 		$bogf_konto = $row2['bogf_konto'];
-		$pris = $row2[pris] - ($row2['pris'] * $row2['rabat'] / 100);
+		$projekt = db_escape_string((string)$row2['projekt']); # 20261217 batch_kob has no projekt column; only used in SQL (SST-1171)
+		$pris = $row2['pris'] - ($row2['pris'] * $row2['rabat'] / 100);
 		if ($row['pris']) {
 			$diff = $pris - $row['pris'];
 		}
