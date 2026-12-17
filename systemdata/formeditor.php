@@ -1508,7 +1508,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
   var LOGO_URL = <?php echo json_encode($fe_logo_url); ?>;
   var LOGO_TOKEN = '';   // this page's unsaved upload, sent with Gem & aktivér (SST-1112)
   var LOGO_OWN = <?php echo json_encode($fe_logo_own_tokens); ?>;   // the uploads this login made and did not save
-  var logoGen = 0;   // bumped by every upload, removal and save: a restore that started before one of them does nothing
+  var logoGen = 0;   // bumped by every change of this page's logo (upload, removal, restore): an answer to an older one changes nothing
   var LOGO_PENDING_BASE = <?php echo json_encode('../logolib/' . (int) $db_id . '/fe_logo_pending_'); ?>;
   var LOGO_NAT = { w: <?php echo (int) $fe_logo_w; ?>, h: <?php echo (int) $fe_logo_h; ?> };
   var LOGO_PLACE = <?php echo json_encode($fe_logo_place); ?>;
@@ -2381,16 +2381,19 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
   function removeLogo() {
     if (!LOGO_URL) { flashStatus(L.logoNone, '#b26a00'); return; }
     if (!window.confirm(L.logoRemoveConfirm)) return;
-    flashStatus(L.logoRemoving, '#444'); logoGen++;
+    flashStatus(L.logoRemoving, '#444'); var g = ++logoGen;
     fetch('formeditor.php?fe_action=logo_remove', {
       method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':FE_CSRF},
       body: JSON.stringify({ form_nr: formNr, sprog: sprog, logo_token: LOGO_TOKEN }), credentials:'same-origin'
     }).then(function(r){ return r.json(); }).then(function(j){
       if(j && j.ok){
+        LOGO_URL_LIVE='';
+        if (g !== logoGen) return;   // a newer upload since: it stays (its own file was not removed)
         LOGO_URL=''; LOGO_TOKEN=''; rememberLogoToken(''); LOGO_NAT={w:0,h:0}; refreshLogoBtn();
         render(); showProps();
         flashStatus(L.logoRemoved, '#2a7d2a');
-      } else if(j && j.error==='session'){ flashStatus(L.session,'#c00'); }
+      } else if (g !== logoGen) { return; }
+      else if(j && j.error==='session'){ flashStatus(L.session,'#c00'); }
       else { flashStatus(L.neterr,'#c00'); }
     }).catch(function(){ flashStatus(L.neterr,'#c00'); });
   }
@@ -2409,7 +2412,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
     if (!t) return;
     if (!/^[0-9a-f]{32}$/.test(t) || LOGO_OWN.indexOf(t) < 0) { rememberLogoToken(''); return; }   // saved, removed, or another login's
     var g = logoGen, url = LOGO_PENDING_BASE + t + '.png?t=' + Date.now(), img = new Image();
-    img.onload = function(){ if (g !== logoGen) return; LOGO_URL = url; LOGO_TOKEN = t; LOGO_NAT = { w: img.naturalWidth, h: img.naturalHeight }; refreshLogoBtn(); render(); };
+    img.onload = function(){ if (g !== logoGen) return; logoGen++; LOGO_URL = url; LOGO_TOKEN = t; LOGO_NAT = { w: img.naturalWidth, h: img.naturalHeight }; refreshLogoBtn(); render(); };
     img.onerror = function(){ if (g === logoGen) rememberLogoToken(''); };   // removed as older than a week
     img.src = url;
   }
@@ -2873,9 +2876,10 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       if(!fin.files || !fin.files[0]) return;
       var el=elById(selId); if(!el||el.kind!=='logo') return;
       flashStatus(<?php echo json_encode($T('Uploader logo…','Uploading logo…')); ?>, '#444');
-      var fd=new FormData(); fd.append('logo', fin.files[0]); logoGen++;
+      var fd=new FormData(); fd.append('logo', fin.files[0]); var g = ++logoGen;
       fetch('formeditor.php?fe_action=logo_upload', { method:'POST', headers:{'X-CSRF-Token':FE_CSRF}, body:fd, credentials:'same-origin' })
         .then(function(r){ return r.json(); }).then(function(j){
+          if (g !== logoGen) return;   // a newer upload or removal since: the newest one counts
           if(j && j.ok){
             LOGO_URL=j.url; LOGO_TOKEN=j.token||''; rememberLogoToken(LOGO_TOKEN); LOGO_NAT={w:j.w,h:j.h}; refreshLogoBtn();
             pushUndo();
@@ -2885,7 +2889,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
           } else if(j && j.error==='session'){ flashStatus(L.session,'#c00'); }
           else { flashStatus(LOGO_ERR[(j && j.error) || ''] || LOGO_ERR.badtype, '#c00'); }
           fin.value='';
-        }).catch(function(){ flashStatus(L.neterr,'#c00'); fin.value=''; });
+        }).catch(function(){ if (g === logoGen) { flashStatus(L.neterr,'#c00'); fin.value=''; } });
     });
     var rbtn=document.getElementById('fe-logo-remove');
     if(rbtn) rbtn.addEventListener('click', removeLogo);
@@ -2978,14 +2982,16 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       payload.push({ id: table.gen.id, art: 3, xa: table.gen.count, ya: table.gen.ya, xb: table.gen.spacing });
       table.cols.forEach(function(c){ payload.push({ id: c.id, art: 3, xa: c.xa, ya: c.ya, xb: c.xb, color: c.color, justering: c.just, fed: c.fed }); });
     }
-    var body = { form_nr: formNr, sprog: sprog, elements: payload, deleted: deletedIds, logo_token: LOGO_TOKEN }; logoGen++;
+    var body = { form_nr: formNr, sprog: sprog, elements: payload, deleted: deletedIds, logo_token: LOGO_TOKEN };
+    var sentGen = logoGen;   // an upload, removal or restore after this keeps its logo and stays unsaved
     fetch('formeditor.php?fe_action=save', {
       method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':FE_CSRF},
       body: JSON.stringify(body), credentials:'same-origin'
     }).then(function(r){ return r.json(); }).then(function(j){
       if (j && j.ok) {
+        var newer = logoGen !== sentGen;
         dirty=false; deletedIds=[]; clearAutosave();   // work is live now
-        LOGO_LIVE = logoKey(); LOGO_URL_LIVE = LOGO_URL;
+        LOGO_LIVE = logoKey(); if (!newer) LOGO_URL_LIVE = LOGO_URL;
         // patch newly-inserted elements with their real DB ids
         if (j.inserted) {
           elements.forEach(function(el){ if (el.id<=0 && j.inserted[el.id]!=null) el.id = j.inserted[el.id]; });
@@ -2994,11 +3000,12 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
         }
         // the history held temporary ids and deleted rows: an undo past the save could save them twice, so it starts afresh
         undoStack = []; redoStack = [];
-        if (j.logo_url || j.logo_lost) { LOGO_URL = j.logo_url || ''; LOGO_URL_LIVE = LOGO_URL; refreshLogoBtn(); render(); }
-        LOGO_TOKEN = ''; rememberLogoToken('');   // went live, or is gone
+        if (j.logo_url || j.logo_lost) { LOGO_URL_LIVE = j.logo_url || ''; if (!newer) { LOGO_URL = LOGO_URL_LIVE; refreshLogoBtn(); render(); } }
+        if (!newer) { LOGO_TOKEN = ''; rememberLogoToken(''); }   // went live, or is gone
         hideDraftBanner();   // activating supersedes the draft (server deleted it)
         statusEl.textContent=L.saved.replace('%s', j.updated); statusEl.style.color='#2a7d2a';
         if (j.logo_lost) { statusEl.textContent += ' ' + L.logoLost; statusEl.style.color='#b26a00'; }
+        if (newer) markDirty();   // the logo chosen meanwhile is not saved yet
       }
       else if (j && j.error==='session') { statusEl.textContent=L.session; statusEl.style.color='#c00'; }
       else if (j && j.error==='denied' && j.message) { statusEl.textContent=j.message; statusEl.style.color='#c00'; }
