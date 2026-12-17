@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 // 20261110 CDX/NTR Release 5.1.1: create tekst_key and its lookup index for new tenants.
 // 20261117 CL/ASR kassekladde gets ompost_id, the posted line a line written by Tilbagefør reverses, as includes/betweenUpdates.php adds it on existing accounts.
 // 20261214 CDX/NTR Create the stock-warning approval log in new tenants.
+// 20261217 CDX/NTR Restore the master connection and undo failed tenant builds, including schema exceptions.
 
 /**
  * Create a new regnskab: a master `regnskab` row plus a full dedicated tenant
@@ -75,7 +76,7 @@
  */
 if (!function_exists('create_regnskab')) {
 	function create_regnskab($regnskab, $brugernavn, $passwd, $email, $posteringer, $brugerantal, $std_kto_plan, $companyFields = array()) {
-		global $connection, $db, $db_id, $db_type;
+		global $connection, $db, $db_id, $db_type, $db_transaktion_depth, $non_global_connection;
 		global $sqdb, $sqhost, $squser, $sqpass;
 
 		// Expose the per-request values opret_build_tenant() reads as globals.
@@ -141,22 +142,31 @@ if (!function_exists('create_regnskab')) {
 		$GLOBALS['db_modify_fejl'] = false;
 
 		// --- tenant build: db_create() switches $connection to the new tenant ---
-		opret_build_tenant($sqhost, $squser, $sqpass, $db, $brugernavn, $passwd, $std_kto_plan);
-
-		$failed = !empty($GLOBALS['db_modify_fejl']);
+		$databaseCreated = false;
+		try {
+			opret_build_tenant($sqhost, $squser, $sqpass, $db, $brugernavn, $passwd, $std_kto_plan, $databaseCreated);
+			$failed = !empty($GLOBALS['db_modify_fejl']);
+		} catch (Throwable $error) {
+			$failed = true;
+			error_log('Tenant build failed for regnskab ID ' . (int)$db_id . ' (' . get_class($error) . ').');
+		}
 
 		// --- restore the master connection on every path ---
 		if (!empty($connection)) db_close($connection);
+		$non_global_connection = null;
 		$connection = db_connect($sqhost, $squser, $sqpass, $sqdb, __FILE__ . " linje " . __LINE__);
 		db_select_database($connection, $sqdb);
 		$db = $sqdb;
 		$GLOBALS['db'] = $sqdb;
+		$db_transaktion_depth = 0;
 
 		if ($failed) {
 			// Best-effort compensation: CREATE DATABASE is non-transactional, so a
 			// mid-build failure leaves an orphan row + partial db. Drop both so the
 			// caller sees a clean "nothing created" failure.
-			db_modify("DROP DATABASE IF EXISTS $tenantDb", __FILE__ . " linje " . __LINE__);
+			if ($databaseCreated) {
+				db_modify("DROP DATABASE IF EXISTS $tenantDb", __FILE__ . " linje " . __LINE__);
+			}
 			db_modify("delete from regnskab where id=" . (int) $db_id, __FILE__ . " linje " . __LINE__);
 			return array('ok' => false, 'db_id' => null, 'db' => null, 'error' => 'build_failed');
 		}
@@ -173,9 +183,10 @@ if (!function_exists('create_regnskab')) {
  * resolve from any entry script), and the trailing alert/redirect is gone (the
  * caller renders the outcome). db_create($db) switches the global $connection to
  * the new tenant database; everything below runs against that tenant.
+ * @param bool|null $databaseCreated Set once the build has created and connected to its tenant.
  */
 if (!function_exists('opret_build_tenant')) {
-	function opret_build_tenant ($sqhost,$squser,$sqpass,$db,$brugernavn,$passwd,$std_kto_plan) {
+	function opret_build_tenant ($sqhost,$squser,$sqpass,$db,$brugernavn,$passwd,$std_kto_plan, ?bool &$databaseCreated = null) {
 	global $bruger_id,$connection;
 	global $db_id,$db_encode,$db_type;
 	global $fra_formular,$regnskab;
@@ -189,9 +200,14 @@ if (!function_exists('opret_build_tenant')) {
 
 	$importBase = __DIR__ . '/../importfiler'; // anchor seed-file paths to this file, not the entry script's CWD
 
+	$databaseCreated = false;
 	db_create($db);
+	if (!empty($GLOBALS['db_modify_fejl'])) {
+		return;
+	}
+	$databaseCreated = true;
 	require_once __DIR__ . '/structure/stockWarningSchema.php';
-	stock_warning_log_schema();
+	db_with_exceptions('stock_warning_log_schema');
 
 
 
