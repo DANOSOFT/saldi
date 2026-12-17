@@ -427,7 +427,7 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn){
 	if (file_exists("../temp/$db/$ftpfilnavn")) {
 		rename("../temp/$db/$ftpfilnavn", "../temp/$db/$filnavn");
 	}
-	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=" . htmlspecialchars((string) $filnavn, ENT_QUOTES, $charset, false) . "&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=" . htmlspecialchars((string) $kilde, ENT_QUOTES, $charset) . "\"></iframe></td></tr>";
+	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=" . htmlspecialchars(rawurlencode((string) $filnavn), ENT_QUOTES, $charset) . "&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=" . htmlspecialchars(rawurlencode((string) $kilde), ENT_QUOTES, $charset) . "\"></iframe></td></tr>";
 }
 
 function ret_bilag() {
@@ -469,7 +469,7 @@ $r=db_fetch_array(db_select("select * from ansatmappebilag where id='$bilag_id'"
 	//$bilag_kategori=$r['kategori'];
 	
 print "<div class=\"maincontentLargeHolder\">\n";
-print "<form method=\"post\" action=\"bilag_ansatmappe.php?ansatmappe_id=$kilde_id&amp;kilde=\" . htmlspecialchars((string) $kilde, ENT_QUOTES, $charset) . \"&amp;kilde_id=$kilde_id&amp;bilag_id=$bilag_id\">\n";
+print "<form method=\"post\" action=\"bilag_ansatmappe.php?ansatmappe_id=$kilde_id&amp;kilde=" . htmlspecialchars(rawurlencode((string) $kilde), ENT_QUOTES, $charset) . "&amp;kilde_id=$kilde_id&amp;bilag_id=$bilag_id\">\n";
 print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
 print "<tbody>\n";
 print "<tr><td width=\"100%\" align=\"center\">\n";
