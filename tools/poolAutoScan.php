@@ -23,7 +23,11 @@
 //                A company whose documents a page's background run is reading is skipped (poolAutoScanLock()), and so is one not logged in to since the update (no scan columns yet).
 //                Each company runs in its own process (this script with --db), so one company's error does not stop the others.
 //                Options: --db=<database> one company only, --limit=<n> documents per company.
-if (php_sapi_name() !== 'cli') { header('HTTP/1.1 403 Forbidden'); print 'CLI only'; exit; }
+if (php_sapi_name() !== 'cli') {
+	header('HTTP/1.1 403 Forbidden');
+	print 'CLI only';
+	exit;
+}
 // db_query.php's get_relative()/logging read these; a depth-3 URI keeps temp/ at the install root.
 if (!isset($_SERVER['REQUEST_URI'])) $_SERVER['REQUEST_URI'] = '/install/tools/poolAutoScan.php';
 if (!isset($_SERVER['REMOTE_ADDR'])) $_SERVER['REMOTE_ADDR'] = 'cli';

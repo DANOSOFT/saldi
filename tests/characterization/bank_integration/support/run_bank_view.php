@@ -32,7 +32,9 @@ if ($view === 'settings') {
         if (($argv[6] ?? '') === 'same_tenant') {
             $_POST['eb_db'] = $db;
         }
-        register_shutdown_function(static function (): void { echo "\nHTTP_STATUS:" . http_response_code(); });
+        register_shutdown_function(static function (): void {
+            echo "\nHTTP_STATUS:" . http_response_code();
+        });
     }
     require_once __DIR__ . '/../../../../systemdata/diverseIncludes/bank_integration.php';
     if (($argv[5] ?? '') === 'csrf') {
@@ -59,7 +61,9 @@ if ($view === 'settings') {
         if (($argv[6] ?? '') === 'same_tenant') {
             $_POST['eb_db'] = getenv('SALDI_EB_TEST_DB');
         }
-        register_shutdown_function(static function (): void { echo "\nHTTP_STATUS:" . http_response_code(); });
+        register_shutdown_function(static function (): void {
+            echo "\nHTTP_STATUS:" . http_response_code();
+        });
     }
     chdir(__DIR__ . '/../../../../bank_integration');
     if ($view === 'search') {

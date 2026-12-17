@@ -284,7 +284,9 @@ final class EnableBankingBackendTest extends TestCase
     public function test_jwt_signature_claims_and_refresh_cache(): void
     {
         $now = 1700000000;
-        $client = new EnableBankingClient(EbTestKeys::config(), new EbFixtureTransport([]), static function () use (&$now): int { return $now; });
+        $client = new EnableBankingClient(EbTestKeys::config(), new EbFixtureTransport([]), static function () use (&$now): int {
+            return $now;
+        });
         $first = $client->jwt();
         [$h, $p, $s] = explode('.', $first);
         $decode = static fn(string $value): string => base64_decode(strtr($value, '-_', '+/'));

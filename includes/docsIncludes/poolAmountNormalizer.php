@@ -179,7 +179,9 @@ if (!function_exists('poolParseDate')) {
 			'august' => 8, 'aug' => 8, 'september' => 9, 'sept' => 9, 'sep' => 9, 'oktober' => 10, 'october' => 10, 'okt' => 10, 'oct' => 10,
 			'november' => 11, 'nov' => 11, 'december' => 12, 'dec' => 12,
 		);
-		$monthNames = implode('|', array_map(function ($name) { return preg_quote($name, '/'); }, array_keys($months)));
+		$monthNames = implode('|', array_map(function ($name) {
+			return preg_quote($name, '/');
+		}, array_keys($months)));
 		$tail = null;
 		if (preg_match('/^(\d{4})([-.\/])(\d{1,2})\2(\d{1,2})' . $time . '$/', $text, $m)) {
 			list($year, $month, $day, $tail) = array((int)$m[1], (int)$m[3], (int)$m[4], array_slice($m, 5));
