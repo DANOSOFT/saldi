@@ -19,6 +19,7 @@ use PHPUnit\Framework\TestCase;
 // 20261117 CL/MMR SST-1024 The lifted parse now runs to the end of «Modtag» and through opslagLineQuantities() (Saul's review), which gets its own cases.
 //                 It runs with the real ifset() and usdecimal() from includes/std_func.php, not stubs (Codex round 3).
 //                 The page round trip (Opslag, then Gem) is OpslagThenSaveRoundTripTest.
+// 20261217 CL/MMR SST-1042 The lifted «Opslag» insert reads $pickedVariant (null: no variant picked); a variant pick is CreditorOrderVariantPickTest.
 
 /** Stand-in for the real escape, which needs a database connection; quoting is not what is tested here. */
 function db_escape_string($value)
@@ -143,6 +144,7 @@ final class NewLineReceiveQuantityTest extends TestCase
 		$omvbet = [0 => ''];
 		$varemomssats = [0 => 25];
 		$lager = 3;
+		$pickedVariant = null; // SST-1042: a row without a variant
 		$qtxt = '';
 		eval($insert);
 		return self::columns($qtxt);
