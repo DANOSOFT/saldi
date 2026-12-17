@@ -1,4 +1,4 @@
-// --- tests/includes/ui/saldiHelpContent.test.mjs --- ver 5.1.0 --- 2026.11.24
+// --- tests/includes/ui/saldiHelpContent.test.mjs --- ver 5.1.1 --- 2026.12.17
 // Copyright (c) 2026 Danosoft ApS. Licensed under the GNU General Public License, version 2 or later.
 //
 // The help panel's page content (javascript/saldi-help-content.js and the module files, doc/hjaelp_saldi_ai.md §4.4):
