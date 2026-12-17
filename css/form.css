@@ -321,4 +321,5 @@
     float: none;
     width: auto;
     margin-left: 126px;
+    display: flow-root;
 }
