@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-16 ---
+// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -126,6 +126,8 @@
 //                The header is only deleted once its lines are, so a failed line delete leaves no lines pointing at a deleted order (CodeRabbit).
 // 20261216 CL/MJ SST-1145 create_credit_note(): the cleanup only deletes a credit note that is not invoiced (status 0), so two calls at once can't remove each other's (review).
 //                The answer then names the invoiced credit note it left instead of saying none was created.
+// 20261217 CL/MJ SST-1145 create_credit_note(): the order number and the original order are locked from the duplicate check until its credit note is inserted, so two calls at once make one credit note, and each call copies lines only to its own (CodeRabbit).
+//                The number's lock is taken before the original's, so two calls can't deadlock.
 
 
 date_default_timezone_set('Europe/Copenhagen');
@@ -1146,15 +1148,20 @@ function create_credit_note($shop_ordre_id) {
 	}
 
 	// 3. Duplicate check - only one credit note per original order
+	// the number's lock is taken first, then the original's, and both hold until the credit note exists, so a second call waits
+	// at the number and then finds this credit note (as SST-986); taking them in this order means two calls can't deadlock
+	transaktion('begin');
+	$new_ordrenr = get_next_order_number('DK', false);
+	db_select("SELECT id FROM ordrer WHERE id='$original_saldi_id' FOR UPDATE", __FILE__ . " linje " . __LINE__);
 	$dup = db_fetch_array(db_select("SELECT id FROM ordrer WHERE kred_ord_id='$original_saldi_id' AND art='DK'", __FILE__ . " linje " . __LINE__));
 	if ($dup['id']) {
+		transaktion('rollback');
 		fwrite($log, __line__ . " Credit note already exists (id=$dup[id]) for order $original_saldi_id\n");
 		fclose($log);
 		return "Credit note already exists for order $original_saldi_id";
 	}
 
-	// 4. Generate next order number for DK
-	$new_ordrenr = get_next_order_number('DK');
+	// 4. The next order number for the DK was taken above
 	fwrite($log, __line__ . " New credit note ordrenr: $new_ordrenr\n");
 
 	$today = date('Y-m-d');
@@ -1185,10 +1192,12 @@ function create_credit_note($shop_ordre_id) {
 	$r2 = db_fetch_array(db_select("SELECT id FROM ordrer WHERE ordrenr='$new_ordrenr' AND art='DK' AND kred_ord_id='$original_saldi_id'", __FILE__ . " linje " . __LINE__));
 	$credit_saldi_id = (int)$r2['id'];
 	if (!$credit_saldi_id) {
+		transaktion('rollback');
 		fwrite($log, __line__ . " Failed to retrieve credit note id after insert\n");
 		fclose($log);
 		return "Failed to create credit note order";
 	}
+	transaktion('commit');
 	fwrite($log, __line__ . " Credit note order id: $credit_saldi_id\n");
 
 	// 7. Copy order lines with negated antal

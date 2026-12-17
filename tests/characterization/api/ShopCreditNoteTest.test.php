@@ -12,6 +12,7 @@
 // 20261215 CL/MJ SST-1145 A failed cleanup after a failed line copy is named in the answer (CodeRabbit).
 //                A failed line delete keeps the header, so no copied line points at a deleted order (CodeRabbit).
 // 20261216 CL/MJ SST-1145 The cleanup leaves an invoiced credit note alone and names it in the answer (review).
+// 20261217 CL/MJ SST-1145 A call made while another call holds the original waits for that call's credit note and makes none of its own (CodeRabbit).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -201,6 +202,50 @@ final class ShopCreditNoteTest extends CharacterizationTestCase
 		$this->assertCount(1, self::rows("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]));
 	}
 
+	/** A call made while another call holds the original waits for that call's credit note and makes none of its own. */
+	public function testTwoCallsAtOnceMakeOneCreditNote(): void
+	{
+		[$shopId, $original] = $this->invoicedShopOrder();
+		// a second connection plays the first call: it holds the original and inserts its credit note
+		$first = CharacterizationEnv::connect(CharacterizationEnv::testDb());
+		CharacterizationEnv::rows($first, 'BEGIN');
+		CharacterizationEnv::rows($first, 'SELECT id FROM ordrer WHERE id = $1 FOR UPDATE', [$original['id']]);
+		$errFile = tmpfile();
+		$proc = proc_open(
+			[PHP_BINARY, __DIR__ . '/../support/run_rest_api.php', $this->creditRequest($shopId)],
+			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $errFile],
+			$pipes
+		);
+		$this->assertIsResource($proc, 'could not start child php');
+		fclose($pipes[0]);
+		usleep(1500000);
+		// then takes the number as get_next_order_number() does: with the original locked first, this deadlocked against the waiting call
+		CharacterizationEnv::rows($first, 'LOCK TABLE ordrer IN EXCLUSIVE MODE');
+		$firstDk = CharacterizationEnv::one(
+			$first,
+			"INSERT INTO ordrer (ordrenr, art, kred_ord_id, status, konto_id) SELECT 991145, 'DK', id, 0, konto_id FROM ordrer WHERE id = $1 RETURNING id",
+			[$original['id']]
+		);
+		CharacterizationEnv::rows($first, 'COMMIT');
+		pg_close($first);
+		$stdout = (string)stream_get_contents($pipes[1]);
+		fclose($pipes[1]);
+		proc_close($proc);
+		rewind($errFile);
+		$stderr = (string)stream_get_contents($errFile);
+		fclose($errFile);
+
+		$lines = array_values(array_filter(explode("\n", trim($stdout)), 'strlen'));
+		$answer = $lines !== [] ? json_decode(end($lines), true) : null;
+		$dks = self::rows("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
+		foreach ($dks as $dk) {
+			self::rows('DELETE FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]);
+			self::rows('DELETE FROM ordrer WHERE id = $1', [$dk['id']]);
+		}
+		$this->assertSame("Credit note already exists for order {$original['id']}", $answer, "stdout: $stdout\nstderr: $stderr");
+		$this->assertSame([(string)$firstDk['id']], array_map(static fn(array $r): string => (string)$r['id'], $dks), 'only the first call made a credit note');
+	}
+
 	/**
 	 * An invoiced webshop order with two item lines, linked to its shop order id in shop_ordrer.
 	 *
@@ -223,15 +268,21 @@ final class ShopCreditNoteTest extends CharacterizationTestCase
 	/** @return mixed The decoded JSON answer. */
 	private function credit(int $shopId)
 	{
-		$res = self::runChild('run_rest_api.php', [json_encode([
+		$res = self::runChild('run_rest_api.php', [$this->creditRequest($shopId)]);
+		$lines = array_values(array_filter(explode("\n", trim($res['stdout'])), 'strlen'));
+		$this->assertNotEmpty($lines, "rest_api.php gave no answer.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
+		return json_decode(end($lines), true);
+	}
+
+	/** The credit_shop_order request as the shop sends it, for run_rest_api.php. */
+	private function creditRequest(int $shopId): string
+	{
+		return (string)json_encode([
 			'db' => CharacterizationEnv::testDb(),
 			'saldiuser' => 'chartest',
 			'key' => self::$key,
 			'action' => 'credit_shop_order',
 			'shop_ordre_id' => (string)$shopId,
-		])]);
-		$lines = array_values(array_filter(explode("\n", trim($res['stdout'])), 'strlen'));
-		$this->assertNotEmpty($lines, "rest_api.php gave no answer.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
-		return json_decode(end($lines), true);
+		]);
 	}
 }
