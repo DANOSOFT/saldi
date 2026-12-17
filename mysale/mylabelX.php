@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/mylabel.php --- ver 5.1.1 --- 2026-11-16 ---
+// --- mysale/mylabel.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENS
 //
 // This program is free software. You can redistribute it and / or
@@ -42,7 +42,7 @@
 //                 so they render one cell each; the printSheet button still fills the page grid.
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-// 20261116 CL/MMR SST-1020 Same item check as mylabel.php: the customer number may have any number of digits (commissionItemNoAccount()).
+// 20261217 CL/MMR SST-1020 Same item check as mylabel.php: the customer number may have any number of digits (commissionItemNoAccount()).
 @session_start();
 $s_id=session_id();
 
@@ -259,8 +259,9 @@ $r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 $itemId=$r['id'];
 $itemNo=$r['varenr'];
 
-include_once(__DIR__ . '/../includes/commissionItemNo.php');
-if (commissionItemNoAccount($itemNo) !== (string)$account) {
+include_once(__DIR__ . '/../includes/commissionAccountNo.php');
+$itemAccount = commissionItemNoAccount($itemNo);
+if ($itemAccount === '' || $itemAccount !== (string)$account) {
 	echo "fejl i varenr ". strlen($itemNo);
 	exit;
 }

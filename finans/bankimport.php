@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankimport.php --- ver 5.1.1 --- 2026.11.30 ---
+// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -60,6 +60,7 @@
 //                The refusal names the lines by date, text and amount and shows the preview again.
 //                The preview marks the lines red and lists them, using that same first reading of the prepared file (flyt_data() with $scanOnly).
 //                The posting account must be digits or a shortcut; it is looked up in the active fiscal year only, and that account's number is the one imported.
+// 20261217 CL/MMR SST-1020 A bank line «Afr: 10000 ...» goes to debitor 10000: the account is all digits after «Afr:» (commissionSettlementAccount()), not 4.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -77,6 +78,7 @@ include_once(__DIR__ . '/../includes/stdFunc/bankImportEncoding.php');
 include_once(__DIR__ . '/../includes/stdFunc/bankImportColumns.php');
 require_once __DIR__ . '/../bank_integration/includes/ebCoverage.php';
 include_once(__DIR__ . '/../includes/stdFunc/bankImportFiscalYear.php');
+include_once(__DIR__ . '/../includes/commissionAccountNo.php');
 
 global $menu;
 
@@ -881,9 +883,9 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 							$faktura=$r['fakturanr'];
 							$debet=(int)$r['kontonr'];
 							$d_type='D';
-						} elseif (substr($beskrivelse,0,4)=='Afr:' && is_numeric(substr($beskrivelse,5,4))) { #20201107
+						} elseif (commissionSettlementAccount($beskrivelse) !== '') { #20201107, 20261217
 							$d_type='D';
-							$debet=substr($beskrivelse,5,4);
+							$debet=commissionSettlementAccount($beskrivelse);
 						} elseif (substr($beskrivelse,0,4)=='Afr:' && substr($beskrivelse,-8,1)=='-' && substr($beskrivelse,-5,1)=='-') { #20170608
 							list($tmp,$debet,$tmp)=explode(" ",$beskrivelse);
 							$d_type='D';
