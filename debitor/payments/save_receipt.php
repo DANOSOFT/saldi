@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- payments/save_receipt.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- payments/save_receipt.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,13 @@
 // 20261103 CL/ASR QA: $permission_key is 'pos.kasse|debitor.ordre', so a till user (pos.kasse) can pay by terminal once enforcement is 'deny'.
 //
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261214 CL/MMR SST-1142 A receipt that cannot be written (folder or file) is answered with HTTP 500 instead of 200.
+//                 The terminal pages then know the card receipt is missing, and the receipt data is printed back only after a saved receipt.
+//                 A write counts only when the whole file is written, and only this endpoint's output buffers are dropped on a failure.
+//                 The buffer starts before the includes, so the page frame online.php prints is dropped with the rest on a failure.
+ob_start(); // all the endpoint prints, online.php's page frame too, so save_receipt_failed() can answer 500 with only its message
+$save_receipt_ob_level = ob_get_level();
+
 @session_start();
 $s_id = session_id();
 
@@ -47,14 +54,31 @@ $type = $json["type"];
 $kasse = isset($json["kasse"]) ? $json["kasse"] : null;
 $terminal_id = isset($json["terminal_id"]) ? $json["terminal_id"] : null;
 
-echo "<pre>";
-print_r($data);
-echo "</pre>";
-
 $directory = "../../temp/$db";
 
+/**
+ * Answer that the receipt could not be saved, note it in the server's error log, and stop.
+ *
+ * @param string $why What could not be written.
+ *
+ * @return void
+ */
+function save_receipt_failed($why) {
+	error_log('save_receipt.php: ' . $why);
+	global $save_receipt_ob_level;
+	// A warning printed by the failed write must not send the 200 headers first; only this endpoint's buffers are dropped
+	while (ob_get_level() >= $save_receipt_ob_level && ob_get_level() > 0) {
+		ob_end_clean();
+	}
+	http_response_code(500);
+	print 'Receipt could not be saved';
+	exit;
+}
+
 // temp/$db is cleared daily, so recreate it if it is missing before writing
-if (!is_dir($directory)) mkdir($directory, 0777, true);
+if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
+	save_receipt_failed("could not create $directory");
+}
 
 // Set the initial filename
 $filename = "$directory/receipt_$id.txt";
@@ -67,7 +91,13 @@ while (file_exists($filename)) {
     $counter++;
 }
 
-file_put_contents($filename, json_encode($data));
+$receipt_json = json_encode($data);
+if ($receipt_json === false) {
+	save_receipt_failed('could not encode the terminal answer as JSON');
+}
+if (file_put_contents($filename, $receipt_json) !== strlen($receipt_json)) {
+	save_receipt_failed("could not write $filename");
+}
 
 // For flatpay transactions, also save a copy with terminal_id filename
 if (($type == 'flatpay' || $type == 'move3500') && $terminal_id) {
@@ -81,7 +111,13 @@ if (($type == 'flatpay' || $type == 'move3500') && $terminal_id) {
         $terminal_counter++;
     }
     
-    file_put_contents($terminal_filename, json_encode($data));
+    if (file_put_contents($terminal_filename, $receipt_json) !== strlen($receipt_json)) {
+        save_receipt_failed("could not write $terminal_filename");
+    }
 }
 $print_receipt = 1;
 if ($print_receipt) include_once("print_receipt.php");
+
+echo "<pre>";
+print_r($data);
+echo "</pre>";

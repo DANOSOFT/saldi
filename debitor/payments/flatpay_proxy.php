@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/payments/flatpay_proxy.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- debitor/payments/flatpay_proxy.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,8 +26,11 @@
 // 20261023 ASR Merge into redesign: $permission_key declared (roles & permissions, phase 3), as the pages that call this endpoint. flatpay.php calls this page instead of socket-api.flatpay.dk.
 // 20261103 CL/ASR QA: $permission_key is 'pos.kasse|debitor.ordre', so a till user (pos.kasse) can pay by terminal once enforcement is 'deny'.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261214 CL/MMR SST-1142 Every Flatpay answer that is not 2xx, and every call Flatpay did not answer, goes to the server's PHP error log.
+//                 The line names the regnskab, register, action and HTTP status, so a failed card payment can be traced.
 /**
  * Injected by ../../includes/online.php, included below:
+ * @var string $db
  * @var string $regnaar
  */
 
@@ -80,6 +83,23 @@ function flatpay_proxy_skjul_guid($value, $guid) {
 		return $value;
 	}
 	return is_string($value) ? str_ireplace($guid, '', $value) : $value;
+}
+
+/**
+ * Note a Flatpay call that did not succeed in the server's PHP error log (the page shows only a short message).
+ * The error log, not temp/<db>/, because temp/<db>/ is reachable from the web (the printed receipt is fetched from there).
+ *
+ * @param string $db        The regnskab's database, from online.php.
+ * @param int    $kasse     The register.
+ * @param string $action    start, response or cancel.
+ * @param int    $http_code Flatpay's status, or the proxy's own when Flatpay did not answer.
+ * @param string $svar      The answer's body, already without the GUID.
+ *
+ * @return void
+ */
+function flatpay_proxy_log($db, $kasse, $action, $http_code, $svar) {
+	$body = substr(trim(preg_replace('/\s+/', ' ', (string) $svar)), 0, 300);
+	error_log('Flatpay proxy: ' . $db . ' kasse ' . (int) $kasse . ' ' . $action . ' HTTP ' . (int) $http_code . ($body !== '' ? ': ' . $body : ' (empty answer)'));
 }
 
 if (ifset($_SERVER, 'REQUEST_METHOD', '') !== 'POST') {
@@ -185,7 +205,11 @@ $http_code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
 $curl_fejl = curl_error($ch);
 
 if ($svar === false || $http_code == 0) {
-	flatpay_proxy_fejl(502, 'Flatpay did not answer: ' . $curl_fejl);
+	flatpay_proxy_log($db, $kasse, $action, 502, 'Flatpay did not answer: ' . str_ireplace($guid, '', $curl_fejl));
+	flatpay_proxy_fejl(502, 'Flatpay did not answer: ' . str_ireplace($guid, '', $curl_fejl));
+}
+if ($http_code < 200 || $http_code > 299) {
+	flatpay_proxy_log($db, $kasse, $action, $http_code, str_ireplace($guid, '', $svar));
 }
 
 # Pass Flatpay's status and body through, so flatpay.php reads them as it did before.
