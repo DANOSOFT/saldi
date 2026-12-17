@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/purchaseInvoicePosting.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/purchaseInvoicePosting.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,8 @@
 // -------------------------------------------------------------------------
 // 20261113 CDX/NTR Extract supplier invoice posting from kreditor/bogfor.php (SD-599).
 // 20261113 CDX/NTR Select supplier invoice and credit-note descriptions through posting adapters.
+// 20261217 CL/MMR SST-1170 Order lines with no project (NULL) are posted like lines with an empty project, so the posting sum matches.
+//                 The order id is cast to an integer before it goes into SQL.
 
 require_once __DIR__ . '/invoicePosting.php';
 
@@ -46,6 +48,7 @@ function post_purchase_invoice($id) {
 	global $sprog_id;
 	global $valuta, $valutakurs;
 
+	$id = (int)$id; # 20261217 the order id goes into the SQL below (SST-1170)
 	$afd=$ansat=$d_kontrol=$k_kontrol=$linjesum=$fakturasum=$momssum=$smoms=0;
 
 	$logdate=date("Y-m-d");
@@ -133,7 +136,7 @@ function post_purchase_invoice($id) {
 		if ($valutakurs) $maxdif=2; #Der tillades 2 oeres afrundingsdiff
 		$p=0;
 		$projektliste='';
-		$q = db_select("select distinct(projekt) from ordrelinjer where ordre_id=$id and vare_id >	'0'",__FILE__ . " linje " . __LINE__);
+		$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where ordre_id=$id and vare_id >	'0'",__FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$p++;
 			$projekt[$p]=$r['projekt'];
@@ -147,9 +150,9 @@ function post_purchase_invoice($id) {
 				$y=0;
 				$bogf_konto = array();
 				if ($t==1) {
-					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr>=0 and projekt='$projekt[$p]'",__FILE__ . " linje " . __LINE__);
+					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr>=0 and coalesce(projekt,'')='$projekt[$p]'",__FILE__ . " linje " . __LINE__);
 				} else {
-					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr<0 and projekt='$projekt[$p]'",__FILE__ . " linje " . __LINE__);
+					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr<0 and coalesce(projekt,'')='$projekt[$p]'",__FILE__ . " linje " . __LINE__);
 				}
 				while ($r = db_fetch_array($q)) {
 					if ($valutakurs) $maxdif=$maxdif+2; #Og yderligere 2 pr ordrelinje.
