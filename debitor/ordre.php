@@ -273,6 +273,7 @@
 // 20261217 CL/MMR SST-1063 The new line gives opret_ordrelinje() the raw item number, which it escapes itself, so an item number with an apostrophe (ABC'1) is found and added.
 //                 An item picked in the lookup (?vare_id=) is escaped in the query that reads it and HTML-escaped in the Varenr field, so a quote no longer breaks either.
 //                 The alert for a line that could not be added is a JavaScript string (jsString()), so an apostrophe in its text no longer breaks it.
+//                 The item number, ialt, the picked item's lager and fast_db are read with ifset() instead of if_isset(), so a missing vare0 no longer warns.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -2015,8 +2016,9 @@ if ($b_submit) {
 			#      if ($x==0 && $posnr_ny[$x]) $posnr_ny[$x]*=100;  
 		}
 		$y = "vare" . $x;
-		$varenr[$x] = db_escape_string(trim(if_isset($_POST[$y])));
-		if (!$x) $varenr0Raw = trim(if_isset($_POST[$y])); // SST-1063 opret_ordrelinje() escapes the item number itself
+		$varenrInput = trim((string)ifset($_POST, $y, ''));
+		$varenr[$x] = db_escape_string($varenrInput);
+		if (!$x) $varenr0Raw = $varenrInput; // SST-1063 opret_ordrelinje() escapes the item number itself
 		#    if (!$x && !$varenr[$x])$y="vare_".$x;
 		#    $varenr[$x]=db_escape_string(trim(if_isset($_POST[$y])));
 		$y = "dkan" . $x;
@@ -2120,7 +2122,7 @@ if ($b_submit) {
 		$procent[$x] = usdecimal(if_isset($_POST[$y]), 2);
 		if (($x > 0) && (!$procent[$x])) $procent[$x] = 100;
 		$y = "ialt" . $x;
-		$ialt[$x] = if_isset($_POST, NULL, $y);
+		$ialt[$x] = ifset($_POST, $y);
 		if (($godkend == "on") && ($status == 0)) {
 			# if ($vis_saet) $fakturadato = date("d-m-Y");
 			$leveres[$x] = $antal[$x];
@@ -6745,7 +6747,7 @@ function ordreside($id, $regnskab)
 			$posnr[0] = $linjeantal + 1;
 			if ($varenr[0] && isset($_GET['vare_id']) || isset($_GET['varenr'])) { //20150407+20241229
 				$fokus = "dkan0"; #20150306 + value i dkan0
-				$lager[0] = (int)if_isset($_GET, NULL, 'lager', 0);
+				$lager[0] = (int)ifset($_GET, 'lager', 0);
 
 				if (isset($_GET['varenr'])) {
 					//+++++ Insert into varer table if not exist 
@@ -6802,7 +6804,7 @@ function ordreside($id, $regnskab)
 				}
 			}
 			if ($art != 'OT') { // ordrelinje til indtastning behøves ikke at vises ved 'Original tilbud' #20140716
-				$fast_db1 = if_isset(if_isset($fast_db, 0, 0), 0, 0);
+				$fast_db1 = ifset(ifset($fast_db, 0, 0), 0, 0);
 				// print "<tr class='ordrelinje'>\n";
 				print "<tr class='ordrelinje' data-line-id='$x'>\n";
 				#print "<td colspan = '2' valign = 'top'><input class = 'inputbox' type = 'text' style=\"text-align:right;width:50px;\" name=\"posn0\" value=\"$posnr[0]\"></td>\n";
