@@ -13,6 +13,7 @@
 // History:
 // 20261217 CL/SS SST-946 Created.
 // 20261217 CL/SS SST-946 CodeRabbit on PR #1400: a 4xx for one payment does not hold back the holds after it, and an order staff invoices while the clean-up runs keeps its hold and lines.
+// 20261217 CL/SS SST-946 CodeRabbit on PR #1400: the concurrency test fails when the staff request errors, not only when its rows change.
 
 declare(strict_types=1);
 
@@ -196,9 +197,15 @@ final class ExpiredHoldCleanupTest extends CharacterizationTestCase
             CharacterizationEnv::rows($staff, 'COMMIT');
             $out = (string)stream_get_contents($pipes[1]);
             fclose($pipes[1]);
-            proc_close($proc);
+            $exit = proc_close($proc);
+            rewind($err);
+            $stderr = (string)stream_get_contents($err);
             fclose($err);
-            $this->assertStringContainsString('"status"', $out, 'the staff request answered');
+            $lines = array_values(array_filter(explode("\n", trim($out))));
+            $res = $lines !== [] ? json_decode(end($lines), true) : null;
+            $this->assertSame(0, $exit, "the staff request finished without an error.\nstdout: $out\nstderr: $stderr");
+            $this->assertIsArray($res, "the staff request reported its answer.\nstdout: $out\nstderr: $stderr");
+            $this->assertIsString(json_decode((string)$res['body'], true), 'the staff page answered after its clean-up; it said: ' . $res['body'] . "\nstderr: $stderr");
         } finally {
             pg_close($staff);
             pg_close($observer);
