@@ -119,7 +119,7 @@ $vr_notes = array(); # messages from the recalculation
 if (empty($_SESSION['csrf_token'])) {
 	$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
-$vr_isPost = (if_isset($_SERVER, '', 'REQUEST_METHOD') === 'POST');
+$vr_isPost = (ifset($_SERVER, 'REQUEST_METHOD', '') === 'POST');
 $beregn = NULL;
 if ($vr_isPost && (isset($_POST['submit']) || isset($_POST['beregn']))) {
 	// The master database's pages do not get permissions.php from online.php.
@@ -346,7 +346,7 @@ if ($beregn && $admin) {
 	array_unshift($vr_notes, vr_t('Posteringer og seneste aktivitet er genberegnet for', 'Entries and latest activity recalculated for')." $vr_recalced ".vr_t('regnskaber', 'accounts'));
 	// Post/Redirect/Get: show the list again by GET, so a reload does not repeat the recalculation.
 	$_SESSION['vr_recalc_notes'] = $vr_notes;
-	vr_redirect(vr_url(['sort'=>if_isset($_GET, NULL, 'sort'), 'sort2'=>if_isset($_GET, NULL, 'sort2'), 'desc'=>if_isset($_GET, NULL, 'desc') ? 'on' : NULL, 'showClosed'=>$showClosed]));
+	vr_redirect(vr_url(['sort'=>ifset($_GET, 'sort'), 'sort2'=>ifset($_GET, 'sort2'), 'desc'=>ifset($_GET, 'desc') ? 'on' : NULL, 'showClosed'=>$showClosed]));
 }
 
 function vr_url($params) { # link to this page with the given state
