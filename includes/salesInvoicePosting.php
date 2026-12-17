@@ -151,9 +151,10 @@ function post_sales_invoice($id, $kilde) {
 		$momssats = $r['momssats'] * 1;
 		$valuta = $r['valuta'];
 		$kred_ord_id = $r['kred_ord_id'];
-		if (!$valuta)
+		if (!$valuta) {
 			$valuta = $baseCurrency;
-		$projekt[0] = db_escape_string($r['projekt']); # 20261217 Only used in SQL: a project number like P'1 no longer breaks the posting (SST-1037)
+		}
+		$projekt[0] = db_escape_string((string)$r['projekt']); # 20261217 Only used in SQL: a project number like P'1 no longer breaks the posting (SST-1037)
 		$betalingsbet = $r['betalingsbet'];
 		$betalingsdage = (int)$r['betalingsdage'];
 		$betalt = (float)$r['betalt'];
@@ -632,7 +633,7 @@ function post_sales_invoice($id, $kilde) {
 	$q = db_select("select distinct(projekt) from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$p++;
-		$projekt[$p] = db_escape_string(trim($r['projekt'])); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
+		$projekt[$p] = db_escape_string(trim((string)$r['projekt'])); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
 		($projektliste) ? $projektliste .= "<br>" . $projekt[$p] : $projektliste = $projekt[$p];
 	}
 	($p) ? $projektantal = $p : $projektantal = 1;

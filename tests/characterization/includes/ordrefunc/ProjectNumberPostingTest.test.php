@@ -11,6 +11,7 @@
 //
 // History:
 // 20261217 CL/MMR SST-1037 Created.
+// 20261217 CL/MMR SST-1037 No project (NULL or empty) posts as before and adds no null-to-string diagnostics (Codex).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -100,15 +101,61 @@ final class ProjectNumberPostingTest extends CharacterizationTestCase
         $this->assertSame(["P'1", "Q'2"], array_column($projects, 'projekt'), 'each revenue row carries its own line project');
     }
 
+    /** @return array<string, array{0: ?string}> No project: NULL as the fixtures leave it, and an empty text. */
+    public static function noProject(): array
+    {
+        return [
+            'NULL' => [null],
+            'empty' => [''],
+        ];
+    }
+
+    /**
+     * An order without a project is posted as before, and escaping the missing project adds no PHP diagnostics
+     * (db_escape_string(null) would pass null to str_replace() in includes/db_query.php).
+     */
+    #[DataProvider('noProject')]
+    public function test_a_sales_invoice_without_a_project_posts_without_new_diagnostics(?string $project): void
+    {
+        $item = self::$fx->item(['beholdning' => 10.0, 'salgspris' => 100.00, 'kostpris' => 40.00]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 2]]);
+        self::rows('UPDATE ordrer SET projekt = $1 WHERE id = $2', [$project, $sale['id']]);
+        self::rows('UPDATE ordrelinjer SET projekt = $1 WHERE ordre_id = $2', [$project, $sale['id']]);
+
+        $out = $this->runWithoutNullDiagnostics('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $rows = self::rows('SELECT debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$sale['id']]);
+        $this->assertNotEmpty($rows, 'the invoice is in the ledger');
+        $this->assertEqualsWithDelta(self::sumOf($rows, 'debet'), self::sumOf($rows, 'kredit'), 0.0001, 'the posting balances');
+        $this->assertSame([''], array_values(array_unique(array_map('strval', array_column($rows, 'projekt')))), 'the ledger rows have no project');
+        $open = self::one('SELECT amount FROM openpost WHERE refnr = $1', [$sale['id']]);
+        $this->assertEqualsWithDelta(250.0, (float)$open['amount'], 0.0001, 'the open item has the invoice total');
+    }
+
+    /**
+     * The purchase posting without a project on the header adds no PHP diagnostics either. The lines get an empty
+     * project: post_purchase_invoice() selects each project's lines with projekt='...', which a NULL line never
+     * matches, so NULL lines stop with a sum mismatch on master too (not this ticket).
+     */
+    #[DataProvider('noProject')]
+    public function test_a_purchase_invoice_without_a_project_posts_without_new_diagnostics(?string $project): void
+    {
+        $order = $this->receivedPurchase($project, '');
+
+        $out = $this->runWithoutNullDiagnostics('run_invoice_posting_adapter.php', [$order['id'], CharacterizationEnv::testDb(), self::$regnaar]);
+
+        $this->assertNull($out['result'], 'the purchase posting ran to its end');
+        $rows = self::rows('SELECT debet, kredit FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'debet'), 0.0001, '100 + 25 % VAT are debited');
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'kredit'), 0.0001, 'and credited to the supplier');
+    }
+
     /** A received purchase order whose header and line carry the project is posted through post_purchase_invoice(). */
     #[DataProvider('projects')]
     public function test_a_purchase_invoice_with_the_project_is_posted(string $project): void
     {
-        $item = self::$fx->item(['stocked' => false, 'salgspris' => 100.00, 'kostpris' => 0]);
-        $order = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 1]], ['status' => 3]);
-        [$purchaseAccount, $vatAccount] = self::$fx->vatPurchaseAccount();
-        self::rows("UPDATE ordrer SET fakturanr = 'K' || id, fakturadate = CURRENT_DATE, projekt = $2 WHERE id = $1", [$order['id'], $project]);
-        self::rows('UPDATE ordrelinjer SET bogf_konto = $2, vat_account = $3, leveret = antal, projekt = $4 WHERE ordre_id = $1', [$order['id'], $purchaseAccount, $vatAccount, $project]);
+        $order = $this->receivedPurchase($project);
 
         $out = $this->runChildJson('run_invoice_posting_adapter.php', [$order['id'], CharacterizationEnv::testDb(), self::$regnaar]);
 
@@ -121,5 +168,44 @@ final class ProjectNumberPostingTest extends CharacterizationTestCase
         $this->assertSame([$project], array_values(array_unique(array_column($rows, 'projekt'))), 'every ledger row has the project as typed');
         $open = self::one('SELECT projekt FROM openpost WHERE refnr = $1', [$order['id']]);
         $this->assertSame($project, $open['projekt'], 'the open item lists the project as typed');
+    }
+
+    /**
+     * A received purchase of 1 x 100 + 25 % VAT, ready for post_purchase_invoice(), with $project on the header and
+     * $lineProject (default: the same) on the line.
+     *
+     * @return array{id: int, ordrenr: int, sum: float, moms: float} The fixture order.
+     */
+    private function receivedPurchase(?string $project, ?string $lineProject = null): array
+    {
+        $lineProject ??= $project;
+        $item = self::$fx->item(['stocked' => false, 'salgspris' => 100.00, 'kostpris' => 0]);
+        $order = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 1]], ['status' => 3]);
+        [$purchaseAccount, $vatAccount] = self::$fx->vatPurchaseAccount();
+        self::rows("UPDATE ordrer SET fakturanr = 'K' || id, fakturadate = CURRENT_DATE, projekt = $2 WHERE id = $1", [$order['id'], $project]);
+        self::rows('UPDATE ordrelinjer SET bogf_konto = $2, vat_account = $3, leveret = antal, projekt = $4 WHERE ordre_id = $1', [$order['id'], $purchaseAccount, $vatAccount, $lineProject]);
+        return $order;
+    }
+
+    /**
+     * Run a JSON child runner and fail when its output has a null passed to a string parameter in db_query.php,
+     * where db_escape_string(null) would land (the posting code's older diagnostics are not this ticket's).
+     *
+     * @param list<int|string> $args
+     * @return array<string, mixed> The runner's JSON answer.
+     */
+    private function runWithoutNullDiagnostics(string $runner, array $args): array
+    {
+        $res = self::runChild($runner, $args);
+        $output = $res['stdout'] . "\n" . $res['stderr'];
+        $this->assertDoesNotMatchRegularExpression(
+            '/Passing null to parameter.*db_query\.php on line/',
+            $output,
+            "no null-to-string diagnostics from db_escape_string().\nstderr: {$res['stderr']}"
+        );
+        $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
+        $json = $lines !== [] ? json_decode(end($lines), true) : null;
+        $this->assertIsArray($json, "$runner must emit JSON on its last stdout line.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
+        return $json;
     }
 }

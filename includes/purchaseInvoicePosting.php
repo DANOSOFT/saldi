@@ -73,7 +73,7 @@ function post_purchase_invoice($id) {
 		$transdate=($r['fakturadate']);
 		$fakturanr=addslashes($r['fakturanr']);
 		$ordrenr=$r['ordrenr'];
-		$projekt[0]=db_escape_string($r['projekt']); # 20261217 Only used in SQL (SST-1037)
+		$projekt[0]=db_escape_string((string)$r['projekt']); # 20261217 Only used in SQL (SST-1037)
 		$valuta=$r['valuta'];
 		$valutakurs=$r['valutakurs']*1;
 		$moms = $r['moms']*1;
@@ -137,7 +137,7 @@ function post_purchase_invoice($id) {
 		$q = db_select("select distinct(projekt) from ordrelinjer where ordre_id=$id and vare_id >	'0'",__FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$p++;
-			$projekt[$p]=db_escape_string($r['projekt']); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
+			$projekt[$p]=db_escape_string((string)$r['projekt']); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
 			($projektliste)?$projektliste.="<br>".$projekt[$p]:$projektliste=$projekt[$p];
 		}
 		$projektantal=$p;

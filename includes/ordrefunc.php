@@ -236,7 +236,7 @@
 //                linjeopdat() does the same when a line's own delivery of an item without batch control is taken back.
 // 20261215 CL/SS SST-821 sidehoved() menu T: Tilbage follows the returside (e.g. Kassespor, popup luk.php) instead of always the order list; order-list and order targets keep the order list.
 //                The returside goes through nav_sanitize_returside() first: finans/ordre.php passes it straight from the request (review).
-// 20261217 CL/MMR SST-1037 batch_salg(), batch_kob() and bogfor_indbetaling() escape the project number before it goes into SQL, so P'1 posts.
+// 20261217 CL/MMR SST-1037 batch_salg() and bogfor_indbetaling() escape the project number before it goes into SQL, so P'1 posts.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
@@ -2190,10 +2190,11 @@ function batch_salg($id)
 		$ordre_linje_id = $row['id'];
 		$omvbet = ($row['omvbet'] && $art != 'PO'); # 20261119 a reverse-charge line on an invoice carries no VAT
 		$pris = $row['pris'] - ($row['pris'] * $row['rabat'] / 100);
-		if ($row['procent'] || $row['procent'] == '0')
+		if ($row['procent'] || $row['procent'] == '0') {
 			$pris *= $row['procent'] / 100; #20150817
+		}
 		$linjekostpris = $row['kostpris'] * 1;
-		$projekt = db_escape_string($row['projekt']); # 20261217 Only used in SQL (SST-1037)
+		$projekt = db_escape_string((string)$row['projekt']); # 20261217 Only used in SQL (SST-1037)
 		$bogf_konto = $row['bogf_konto'];
 		$fast_db = $row['fast_db'];
 		$samlevare = $row['samlevare'];
@@ -2434,7 +2435,7 @@ function batch_kob($id, $art)
 		$batch_id = $row['id'];
 		$vare_id = $row['vare_id'];
 		$antal = $row['antal'];
-		$projekt = db_escape_string($row['projekt']); # 20261217 Only used in SQL (SST-1037)
+		$projekt = $row['projekt'];
 		$serienr = $row['serienr'];
 		$batch_kob_id = $row['batch_kob_id'];
 		$query2 = db_select("select id, pris, rabat, projekt, bogf_konto from ordrelinjer where id = $row[linje_id]", __FILE__ . " linje " . __LINE__);
@@ -2516,9 +2517,10 @@ function bogfor_indbetaling($id, $webservice) {
 		$ordrenr = $r['ordrenr'];
 		$valuta = $r['valuta'];
 		$kred_ord_id = $r['kred_ord_id'];
-		if (!$valuta)
+		if (!$valuta) {
 			$valuta = $baseCurrency;
-		$projekt[0] = db_escape_string($r['projekt']); # 20261217 Only used in SQL (SST-1037)
+		}
+		$projekt[0] = db_escape_string((string)$r['projekt']); # 20261217 Only used in SQL (SST-1037)
 		$betalingsbet = $r['betalingsbet'];
 		$betalingsdage = $r['betalingsdage'] * 1;
 		$betalt = $r['betalt'] * 1;
