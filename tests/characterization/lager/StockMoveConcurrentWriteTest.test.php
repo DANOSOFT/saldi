@@ -14,6 +14,7 @@
 //
 // History:
 // 20261217 CL/MMR Created.
+// 20261217 CL/MMR Codex round 1: a warehouse with two rows, consecutive moves with the form's own values; a source sold out or removed while the move waits.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -75,6 +76,35 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
             }
         }
         return $stock;
+    }
+
+    /**
+     * Open the move page for warehouse 1 and return the Beh. figure the form posts as max_antal.
+     *
+     * @return string
+     */
+    private function formMax(): string
+    {
+        $html = $this->runChildJson('run_lagerflyt_page.php', [sprintf('lager=1&vare_id=%d', $this->itemId), '', CharacterizationEnv::sessionId()])['html'];
+        $this->assertSame(1, preg_match("/<input type=hidden name='max_antal' value='([^']*)'>/", $html, $m), 'the form carries max_antal');
+        return $m[1];
+    }
+
+    /**
+     * Post a move from warehouse 1 to 2 with the given max_antal, as the form does; returns the page's HTML.
+     *
+     * @return string
+     */
+    private function post(string $maxAntal, int $antal): string
+    {
+        $body = http_build_query(['vare_id' => $this->itemId, 'lager' => 1, 'max_antal' => $maxAntal, 'antal' => $antal, 'nyt_lager' => 2, 'opdater' => 'Opdater']);
+        return $this->runChildJson('run_lagerflyt_page.php', [sprintf('lager=1&vare_id=%d', $this->itemId), $body, CharacterizationEnv::sessionId()])['html'];
+    }
+
+    /** @return string sum of batch rest in $lager */
+    private function batchRest(int $lager): string
+    {
+        return (string)self::one('SELECT coalesce(sum(rest), 0) AS r FROM batch_kob WHERE vare_id = $1 AND lager = $2', [$this->itemId, $lager])['r'];
     }
 
     /**
@@ -180,6 +210,51 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
         $this->assertTrue($move['waited'], 'the move waits for the sale');
         $this->assertSame('3.000', self::one('SELECT sum(rest) AS r FROM batch_kob WHERE vare_id = $1 AND lager = 1', [$this->itemId])['r'],
             '6 - 2 sold - 1 moved; the sale is not lost');
+    }
+
+    public function test_a_warehouse_with_two_rows_moves_from_the_row_the_form_shows(): void
+    {
+        // Warehouse 1 has two rows (2 and 4, oldest first) and one batch of 6. The form shows and the move takes the oldest row.
+        self::rows('UPDATE lagerstatus SET beholdning = 2 WHERE vare_id = $1 AND lager = 1', [$this->itemId]);
+        self::rows('INSERT INTO lagerstatus (vare_id, lager, variant_id, beholdning) VALUES ($1, 1, 0, 4)', [$this->itemId]);
+
+        $this->assertSame('2.000', $this->formMax());
+        $this->assertStringContainsString("alert('1 flyttet fra lager 1 til lager 2')", $this->post('2.000', 1));
+        $this->assertSame([1 => [1.0, 4.0], 2 => 1.0], $this->stockByWarehouse());
+        $this->assertSame('1.000', $this->formMax(), 'the form shows the row the move took the stock from');
+
+        // A form drawn before the first move still says 4 (or was changed by hand): the row holds 1, so 3 is refused.
+        $this->assertStringContainsString("alert('Du kan maks flytte 1,00')", $this->post('4.000', 3));
+        $this->assertSame([1 => [1.0, 4.0], 2 => 1.0], $this->stockByWarehouse(), 'nothing is moved');
+        $this->assertSame('5.000', $this->batchRest(1));
+        $this->assertSame('1.000', $this->batchRest(2));
+    }
+
+    /**
+     * @return array<string, array{0: list<array{0: string, 1: list<int>}>}>
+     */
+    public static function sourceGoneWhileWaiting(): array
+    {
+        return [
+            'sold out' => [[['UPDATE lagerstatus SET beholdning = 0 WHERE vare_id = $1 AND lager = 1', []], ['UPDATE batch_kob SET rest = 0 WHERE vare_id = $1 AND lager = 1', []]]],
+            'row removed' => [[['DELETE FROM lagerstatus WHERE vare_id = $1 AND lager = 1', []]]],
+        ];
+    }
+
+    /**
+     * @param list<array{0: string, 1: list<int>}> $otherWrite
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('sourceGoneWhileWaiting')]
+    public function test_a_move_of_stock_that_is_gone_when_it_gets_the_row_writes_nothing(array $otherWrite): void
+    {
+        $otherWrite = array_map(fn (array $w): array => [$w[0], [$this->itemId]], $otherWrite);
+        $move = $this->moveDuring($otherWrite, 1);
+
+        $this->assertTrue($move['waited'], 'the move waits for the other change');
+        $this->assertStringContainsString("alert('Du kan maks flytte 0,00')", $move['html']);
+        $this->assertArrayNotHasKey(2, $this->stockByWarehouse(), 'no stock arrives in warehouse 2');
+        $this->assertSame('0', $this->batchRest(2));
+        $this->assertSame([], self::rows('SELECT id FROM batch_salg WHERE vare_id = $1', [$this->itemId]), 'no batch is taken off');
     }
 
     public function test_a_move_without_other_writes_moves_the_stock(): void

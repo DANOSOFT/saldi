@@ -42,6 +42,7 @@ uden uden ordre & linje_id, med det flyttede antal som antal & rest, snitprisen 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261217 CL/MMR A move no longer overwrites a stock change made while it runs.
 //                 It locks the item first, reads the batches locked and writes lagerstatus relative to the row instead of writing back the figure it read.
+//                 The form and the move use the warehouse's oldest stock row, and a move of more than that row holds now is refused without writing anything.
 
 @session_start();
 $s_id=session_id();
@@ -81,27 +82,39 @@ if (!$variant_id) $variant_id = '0';
 
 if (isset($_POST['opdater']) && $_POST['antal']>=1) {
 	$opdater=$_POST['opdater'];
-	$vare_id=$_POST['vare_id'];
-	$lager=$_POST['lager'];
-	$antal=$_POST['antal'];
-	$max_antal=$_POST['max_antal'];
-	$nyt_lager=$_POST['nyt_lager'];
+	# The form's values as numbers, once, so every statement below uses the same figures
+	$vare_id = (int)$_POST['vare_id'];
+	$lager = (int)$_POST['lager'];
+	$antal = (float)$_POST['antal'];
+	$max_antal = (float)$_POST['max_antal'];
+	$nyt_lager = (int)$_POST['nyt_lager'];
+	$variant_id = (int)$variant_id;
 	# what the move leaves unbalanced; a move of more than the stock moves nothing and leaves it 0
 	$reg = 0;
 
-transaktion("begin");  		
-	if ($antal<=$max_antal && $antal>0 && $_POST['opdater']){
+	transaktion("begin");
+	if ($antal<=$max_antal && $antal>0 && $_POST['opdater']) {
+		# The item is locked first, as lagerreguler() (includes/std_func.php) and lager/modtagelse.php lock it, so another
+		# stock change of this item waits for this move, and the stock rows and batches below are read after it is done
+		db_select("select id from varer where id='$vare_id' for update", __FILE__ . " linje " . __LINE__);
+		# The form showed the stock of the warehouse's oldest row, which may have changed since the form was drawn:
+		# the move is checked against that row as it is now, before anything is written
+		$qtxt = "select id, beholdning from lagerstatus where vare_id=$vare_id and lager=$lager and variant_id = '$variant_id' order by id for update";
+		$sourceRow = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+		$max_antal = $sourceRow ? (float)$sourceRow['beholdning'] : 0;
+		# The stock row moved to is locked now too: stock rows before batches, the order a sale (linjeopdat()) takes them in
+		$qtxt = "select id from lagerstatus where vare_id=$vare_id and lager=$nyt_lager and variant_id = '$variant_id' order by id for update";
+		$destRow = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+	}
+	if ($antal<=$max_antal && $antal>0 && $_POST['opdater']) {
 		$x=0;
 		$sum=0;
 		$nyt_antal=$antal;
 		$dd=date("Y-m-d");
-		# The item is locked first, as lagerreguler() (includes/std_func.php) and lager/modtagelse.php lock it, so another
-		# stock change of this item waits for this move, and the batches and stock rows below are read after it is done
-		db_select("select id from varer where id='" . (int)$vare_id . "' for update", __FILE__ . " linje " . __LINE__);
 		$qtxt="select * from batch_kob where vare_id = '$vare_id' and lager = '$lager' and rest > '0' order by id for update";
 		$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
-		if ((float)$nyt_antal){
+			if ((float)$nyt_antal) {
 				$bk_pris[$x]=(float)$r['pris'];
 				$bk_rest[$x]=(float)$r['rest'];
 				$bk_id[$x]=(int)$r['id'];
@@ -135,16 +148,16 @@ transaktion("begin");
 		}
 		$stkpris = $sum/$antal;
 		if (!$x) { #20260526
-				$qtxt = "select kostpris from varer where id = '$vare_id'";
-				$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-				$stkpris=(float)$r['kostpris'];
-				$qtxt = "insert into batch_salg ";
-				$qtxt.= "(salgsdate,fakturadate,batch_kob_id,vare_id,linje_id,ordre_id,pris,antal,lev_nr,lager,variant_id)";
-				$qtxt.= " values ";
-				$qtxt.= "('$dd','$dd','0','$vare_id','0','0','$stkpris','$antal','1','$lager','$variant_id')";
-				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-				$reg-= $antal;
-				$sum = $antal*$stkpris;
+			$qtxt = "select kostpris from varer where id = '$vare_id'";
+			$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			$stkpris=(float)$r['kostpris'];
+			$qtxt = "insert into batch_salg ";
+			$qtxt.= "(salgsdate,fakturadate,batch_kob_id,vare_id,linje_id,ordre_id,pris,antal,lev_nr,lager,variant_id)";
+			$qtxt.= " values ";
+			$qtxt.= "('$dd','$dd','0','$vare_id','0','0','$stkpris','$antal','1','$lager','$variant_id')";
+			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+			$reg-= $antal;
+			$sum = $antal*$stkpris;
 		}
 		$nyt_antal=$antal;
 		$x=0;
@@ -180,30 +193,22 @@ transaktion("begin");
 		}
 		$reg+= $nyt_antal;
 		# The stock is written relative to what the row holds, so a stock change committed after a read here is kept.
-		# One row per warehouse (the oldest) takes the move, so a warehouse with two rows does not get it twice.
-		$qVareId = (int)$vare_id;
-		$qVariantId = (int)$variant_id;
-		$qAntal = (float)$antal;
-		$qtxt = "select id from lagerstatus where vare_id=$qVareId and lager=" . (int)$lager . " and variant_id = '$qVariantId' order by id for update";
-		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		if ($r) {
-			$qtxt = "update lagerstatus set beholdning = coalesce(beholdning,0)-$qAntal where id=" . (int)$r['id'];
-			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-		}
-		$qtxt = "select id from lagerstatus where vare_id=$qVareId and lager=" . (int)$nyt_lager . " and variant_id = '$qVariantId' order by id for update";
-		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		if ($r) {
-			$qtxt = "update lagerstatus set beholdning = coalesce(beholdning,0)+$qAntal where id=" . (int)$r['id'];
+		# One row per warehouse (the oldest, the one the form shows) takes the move, so a warehouse with two rows does not get it twice.
+		$qtxt = "update lagerstatus set beholdning = coalesce(beholdning,0)-$antal where id=" . (int)$sourceRow['id'];
+		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+		if ($destRow) {
+			$qtxt = "update lagerstatus set beholdning = coalesce(beholdning,0)+$antal where id=" . (int)$destRow['id'];
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		} else {
 			$qtxt = "insert into lagerstatus (vare_id, beholdning, lager,variant_id) ";
-			$qtxt.= "values ('$qVareId', '$qAntal'," . (int)$nyt_lager . ",'$qVariantId')";
+			$qtxt.= "values ('$vare_id', '$antal',$nyt_lager,'$variant_id')";
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		}
 	}
 	if ($reg) {
 		if (!function_exists('saldi_error_box') || saldi_error_box(__FILE__ . " linje " . __LINE__, "lagerflyt: $reg kunne ikke registreres (vare_id $vare_id, variant $variant_id, lager $lager -> $nyt_lager, antal $antal)", '', false, 'app') === 'nosession') alert("Der er sket en fejl ved flytning mellem lagre - Ring til Danosoft på tlf 4690 2208 for opklaring");
 	} elseif ($antal > $max_antal) {
+		transaktion('rollback');
 		alert("Du kan maks flytte ". dkdecimal($max_antal) ."");
 	} else {
 		alert("$antal flyttet fra lager $lager til lager $nyt_lager");
@@ -227,9 +232,10 @@ ksort($warehouseNames, SORT_NUMERIC);
 $qtxt="select varenr from varer where id=$vare_id";
 $r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 $varenr=$r['varenr'];
-$qtxt="select beholdning from lagerstatus where vare_id=$vare_id and lager=$lager and variant_id = '$variant_id'";
+# The oldest row of the warehouse, the one a move takes the stock from; no row is no stock
+$qtxt="select beholdning from lagerstatus where vare_id=" . (int)$vare_id . " and lager=" . (int)$lager . " and variant_id = '" . (int)$variant_id . "' order by id";
 $r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-$max_antal=$r['beholdning'];
+$max_antal = $r ? $r['beholdning'] : 0;
 print "<table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" valign = \"top\" align=\"center\"><tbody>";
 print "<tr><td align=center colspan=4><b>Flyt vare $varenr fra lager $lager</td></tr>";
 if ($mb65_readonly) {
