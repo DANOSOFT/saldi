@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,7 @@
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
 // 20261217 CL/MMR SST-1091 hmlog.log and bfweb.log are opened in temp/<db>/ found from this file's folder, so posting also works from the REST API.
 //                 A log that cannot be opened no longer stops the posting.
+// 20261218 CL/MMR SST-1091 Append to writable logs in read-only folders; the folder's permission only matters for a new log.
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
