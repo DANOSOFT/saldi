@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.16 ---
+// --- debitor/pos_ordre.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -161,6 +161,7 @@
 //                 posCloseCarries() gets the same lower bound, so an old unposted sale no longer makes the close wait for the carry's lock.
 // 20261216 CL/MMR SST-1090: function posbogfor: a difference account (POS box9) that is not an account in the year's chart refuses the count before anything is posted.
 //                 A sale that bogfor_nu() refuses rolls the close back, so nothing is saved, not the POS event either.
+// 20261217 CL/MMR SST-1090: function posbogfor: a heading or sum account as the difference account is refused as well (review).
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -2749,12 +2750,13 @@ function posbogfor($kasse, $regnstart, $reportNumber, $cashCountSignature = null
 	$diffkonti = explode(chr(9), $r['box9']);
 	$diffkonto = trim((string) ($diffkonti[$kasse - 1] ?? ''));
 	# <-- 20140709
-	# 20261216 SST-1090 A difference account that is not an account in the year's chart refuses the count before anything is
-	# posted: the close's transaction is rolled back, so the POS event is not saved either (pos_account_in_chart() in ordrefunc.php).
+	# 20261216 SST-1090 A difference account that is not a posting account (D or S) in the year's chart refuses the count
+	# before anything is posted: the close's transaction is rolled back, so the POS event is not saved either
+	# (pos_account_in_chart() in ordrefunc.php).
 	if ($diffkonto !== '' && !pos_account_in_chart($diffkonto, $regnaar)) {
 		transaktion('rollback');
 		openingCarryUnlock();
-		$txt = "Kasseoptællingen er ikke bogført. Kasse $kasse: differencekontoen " . pos_account_display($diffkonto) . " findes ikke i kontoplanen for regnskabsåret.\nIntet er bogført. Ret kassens differencekonto under Kasser & konti, og godkend kasseoptællingen igen.";
+		$txt = "Kasseoptællingen er ikke bogført. Kasse $kasse: differencekontoen " . pos_account_display($diffkonto) . " er ikke en drifts- eller statuskonto i kontoplanen for regnskabsåret.\nIntet er bogført. Ret kassens differencekonto under Kasser & konti, og godkend kasseoptællingen igen.";
 		echo "<br>Svar " . nl2br(posTextHtml($txt)) . "<br>\n";
 		print "<script>alert(" . json_encode(posTextUtf8($txt), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ");</script>\n";
 		exit;

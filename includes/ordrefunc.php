@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-16 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -217,6 +217,7 @@
 //                 A value that is not an account in the year's chart refuses the sale with a message, without a database error.
 //                 A missing account refuses only a sale with an øre difference, before the sale is marked posted.
 //                 The closing øre correction of a POS sale is posted only on an account in the year's chart.
+// 20261217 CL/MMR SST-1090 pos_account_in_chart() accepts only a posting account (kontotype D or S), not a heading or sum account (review).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -3941,9 +3942,9 @@ function bogfor_nu_rows($id, $kilde) {
 				return ('Manglende kontonummer til &oslash;redifferencer - Se indstillinger -> diverse -> &oslash;rediff');
 			}
 		}
-		# 20261216 SST-1090 A POS sale's øre correction is posted only on an account in the year's chart.
+		# 20261216 SST-1090 A POS sale's øre correction is posted only on a posting account (D or S) in the year's chart.
 		if ($art == 'PO' && !pos_account_in_chart($difkto, $regnaar)) {
-			$txt = findtekst('pos.posting.rounding_account_invalid|Salget er ikke bogført: kontoen %s til øredifferencer findes ikke i kontoplanen for regnskabsåret.', $sprog_id);
+			$txt = findtekst('pos.posting.rounding_account_invalid|Salget er ikke bogført: kontoen %s til øredifferencer er ikke en drifts- eller statuskonto i kontoplanen for regnskabsåret.', $sprog_id);
 			return sprintf($txt, pos_account_display($difkto));
 		}
 		$qtxt = "insert into transaktioner (bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,";
@@ -3970,13 +3971,13 @@ function bogfor_nu_rows($id, $kilde) {
 
 /**
  * The till's difference account (POS setup, grupper art POS kodenr 2, box9, one account per till) for the fiscal year.
- * SST-1090: a value is used only when it is an account in the year's chart.
+ * SST-1090: a value is used only when it is a posting account (D or S) in the year's chart.
  *
  * @param int|string $kasse Till number (1 is the first till).
  * @param int|string $regnaar Fiscal year.
  * @param int|string $sprog_id Language of the message.
  * @return array{account: string, error: string} account: the account number, '' when the till has none or it is not usable;
- *         error: the message refusing the sale when the till has a value that is not an account in the year's chart, else ''.
+ *         error: the message refusing the sale when the till has a value that is not a posting account (D or S) in the year's chart, else ''.
  */
 function pos_till_difference_account($kasse, $regnaar, $sprog_id) {
 	$kasse = (int)$kasse;
@@ -3990,12 +3991,14 @@ function pos_till_difference_account($kasse, $regnaar, $sprog_id) {
 	if (pos_account_in_chart($account, $regnaar)) {
 		return array('account' => $account, 'error' => '');
 	}
-	$txt = findtekst('pos.posting.difference_account_invalid|Salget er ikke bogført: differencekontoen %s for kasse %s findes ikke i kontoplanen for regnskabsåret. Ret kassens differencekonto under Kasser & konti.', $sprog_id);
+	$txt = findtekst('pos.posting.difference_account_invalid|Salget er ikke bogført: differencekontoen %s for kasse %s er ikke en drifts- eller statuskonto i kontoplanen for regnskabsåret. Ret kassens differencekonto under Kasser & konti.', $sprog_id);
 	return array('account' => '', 'error' => sprintf($txt, pos_account_display($account), $kasse));
 }
 
 /**
- * Whether a value is an account number (digits only, as kontoplan.kontonr numeric(15,0) holds it) in the year's chart.
+ * Whether a value is the number (digits only, as kontoplan.kontonr numeric(15,0) holds it) of a posting account in the year's
+ * chart: an income statement (kontotype D) or balance sheet (S) account. Headings (H) and sum accounts (Z) are refused, as
+ * finans/regnskab.php reads transactions on D and S accounts only.
  *
  * @param mixed $account Account number as stored in a setting.
  * @param int|string $regnaar Fiscal year.
@@ -4008,7 +4011,7 @@ function pos_account_in_chart($account, $regnaar) {
 	}
 	$account = db_escape_string($account);
 	$regnaar = (int)$regnaar;
-	$qtxt = "select id from kontoplan where kontonr = '$account' and regnskabsaar = '$regnaar'";
+	$qtxt = "select id from kontoplan where kontonr = '$account' and regnskabsaar = '$regnaar' and (kontotype = 'D' or kontotype = 'S')";
 	return (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 }
 
