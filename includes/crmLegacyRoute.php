@@ -1,7 +1,9 @@
 <?php
-// --- includes/crmLegacyRoute.php --- ver 5.1.1 --- 2026.11.10 ---
+// --- includes/crmLegacyRoute.php --- ver 5.1.1 --- 2026.12.17 ---
 // Copyright (c) 2026 Danosoft ApS
 // 20261110 CDX/ASR Keep old CRM bookmarks usable without maintaining unprotected legacy mutation handlers.
+// 20261217 CL/MMR SST-1151 The redirect is left out of the navigation history, and so are earlier CRM visits, so the topbar's
+//                 came-from chip on the CRM leads back to the page the user came from (Historik on the customer card: the card).
 
 /** @var string $crmLegacyTab Fixed target tab supplied by the legacy entry script. */
 @session_start();
@@ -16,7 +18,19 @@ $crmLegacyWrites = !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', array('GET', '
     || ($_GET['handling'] ?? '') === 'slet' || ($_GET['action'] ?? '') === 'toggle';
 $permission_level = $crmLegacyWrites ? 'write' : 'read';
 include __DIR__ . '/connect.php';
+// SST-1151: online.php records every page in the navigation history, this redirect too, and crm.php then offered it
+// as the page the user came from: the chip led here and straight back to the CRM. Keep the history as it was before
+// this request, without earlier CRM visits: opening the CRM from here is a new visit after the page the user is on,
+// not a return that cuts the history back to the old visit (which hid the chip). A popup=1 window is not recorded at all.
+include_once __DIR__ . '/stdFunc/navStack.php';
+$crmLegacyNav = _nav_read();
 include __DIR__ . '/online.php';
+if (!$crmLegacyWrites && empty($_GET['popup'])) {
+    $crmLegacyNav = array_values(array_filter($crmLegacyNav, static function ($url) {
+        return substr(_nav_page((string) $url), -strlen('/debitor/crm.php')) !== '/debitor/crm.php';
+    }));
+    _nav_write($crmLegacyNav);
+}
 include_once __DIR__ . '/std_func.php';
 require_permission('crm.access', $permission_level);
 
