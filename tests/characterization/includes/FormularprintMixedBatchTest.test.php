@@ -81,6 +81,8 @@ final class FormularprintMixedBatchTest extends TestCase
     }
 
     /**
+     * Runs a batch print of $orderIds in a child process.
+     *
      * @param list<int> $orderIds
      * @return array{returned: mixed, printed: string, mails: list<array<string, mixed>>, print_files: array<string, string>} the runner's JSON
      */
@@ -97,7 +99,11 @@ final class FormularprintMixedBatchTest extends TestCase
         return $json;
     }
 
-    /** The udskriv.php URL the batch page refreshes to, or null when it doesn't go there. */
+    /**
+     * The query string of the udskriv.php URL the batch page refreshes to.
+     *
+     * @return string|null the decoded query string, or null when the page doesn't go to udskriv.php
+     */
     private static function printUrl(string $printed): ?string
     {
         return preg_match('~URL=\.\./includes/udskriv\.php\?([^"]+)"~', $printed, $m) ? html_entity_decode($m[1]) : null;
