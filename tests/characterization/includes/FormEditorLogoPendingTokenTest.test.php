@@ -12,6 +12,8 @@ use PHPUnit\Framework\TestCase;
  * live: a save from another tab or user, who had not uploaded it, put the unsaved logo on every document. Now each upload waits
  * as fe_logo_pending_<token>.png and the save makes only the one with the token the page sent live.
  *
+ * The login session lists the tokens it uploaded, so a token from another login is never made live or removed.
+ *
  * Runs in a temporary folder: logolib/1 (the ledger), with the page's working directory one level below, as systemdata/ is.
  *
  * History:
@@ -33,6 +35,7 @@ final class FormEditorLogoPendingTokenTest extends TestCase
         mkdir($this->root . '/systemdata', 0777, true);
         mkdir($this->dir, 0777, true);
         chdir($this->root . '/systemdata');
+        require_once dirname(__DIR__, 3) . '/includes/std_func.php';
         require_once dirname(__DIR__, 3) . '/includes/formEditorState.php';
     }
 
@@ -102,6 +105,30 @@ final class FormEditorLogoPendingTokenTest extends TestCase
         self::assertFileDoesNotExist($this->dir . '/fe_logo_pending.png', 'no page can make the shared file live any more');
         self::assertFileExists($fresh, 'an upload from this week waits for its save');
         self::assertFileExists($this->dir . '/fe_logo.png', 'the live logo stays');
+    }
+
+    public function testOnlyTheLoginThatUploadedMayUseItsToken(): void
+    {
+        $loginA = array();
+        $loginB = array('csrf_token' => 'x');
+        fe_logo_token_remember($loginA, 1, self::TOKEN_A);
+        fe_logo_token_remember($loginA, 1, '../7/x');   // not a token: never listed
+
+        self::assertSame(self::TOKEN_A, fe_logo_token_own($loginA, 1, self::TOKEN_A));
+        self::assertSame('', fe_logo_token_own($loginB, 1, self::TOKEN_A), "another login may not save or remove login A's upload");
+        self::assertSame('', fe_logo_token_own($loginA, 2, self::TOKEN_A), "the token belongs to ledger 1 only");
+        self::assertSame(array(self::TOKEN_A), $loginA['fe_logo_uploads'][1]);
+
+        fe_logo_token_forget($loginB, 1, self::TOKEN_A);
+        self::assertSame(array('csrf_token' => 'x'), $loginB, 'forgetting a token the login never had changes nothing');
+        fe_logo_token_forget($loginA, 1, self::TOKEN_A);
+        self::assertSame('', fe_logo_token_own($loginA, 1, self::TOKEN_A), 'saved or removed: the token is spent');
+
+        for ($i = 0; $i < 25; $i++) {
+            fe_logo_token_remember($loginA, 1, sprintf('%032x', $i));
+        }
+        self::assertCount(20, $loginA['fe_logo_uploads'][1], 'the session keeps the last 20 uploads');
+        self::assertSame(sprintf('%032x', 24), fe_logo_token_own($loginA, 1, sprintf('%032x', 24)));
     }
 
     public function testFjernLogoRemovesThePagesOwnUploadOnly(): void
