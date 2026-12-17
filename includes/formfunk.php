@@ -102,7 +102,7 @@
 #use PHPMailer\PHPMailer\Exception; 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261217 CL/SZ MB-150 A batch print skips an order with «Udskriv til» = Ingen instead of stopping the whole batch.
-//                Each mail now keeps its own order, subject, text, attachments and language.
+//                Each mail now keeps its own order, subject, text, attachments, language and background.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -1222,7 +1222,7 @@ if (!function_exists('formularprint')) {
 		}
 		$printBatchName = $printfilnavn ?? 'udskrift';
 		$printBatchDocuments = array();
-		$mail_ordre_id = $mail_subj_liste = $mail_text_liste = $mail_bilag_liste = array();
+		$mail_ordre_id = $mail_subj_liste = $mail_text_liste = $mail_bilag_liste = $mail_bgr_liste = $mail_logoart_liste = array();
 		$lastUdskrivTil = null;
 		unset($_SESSION['printBatch']);
 		for ($o = 0; $o < $ordre_antal; $o++) {
@@ -1674,12 +1674,14 @@ if (!function_exists('formularprint')) {
 				$printfilnavn = $filnavne[$formular] ? $filnavne[$formular] : $filnavne[1]; // Default to "tilbud"
 
 				$email[$mailantal] = $email[0];
-				# MB-150: each mail keeps its own order, subject, text and attachments. Mail $x was sent with
-				# order $x-1 (wrong once an order before it was skipped or printed) and the last order's texts.
+				# MB-150: each mail keeps its own order, subject, text, attachments and background. Mail $x was sent
+				# with order $x-1 (wrong once an order before it was skipped or printed) and the last order's texts.
 				$mail_ordre_id[$mailantal] = $ordre_id[$o];
 				$mail_subj_liste[$mailantal] = $mail_subj;
 				$mail_text_liste[$mailantal] = $mail_text;
 				$mail_bilag_liste[$mailantal] = $mail_bilag;
+				$mail_bgr_liste[$mailantal] = $background_pdf_path;
+				$mail_logoart_liste[$mailantal] = $logoart;
 				$mailsprog[$mailantal] = $formularsprog;
 				$form_nr[$mailantal] = $formular;
 				$pfliste[$mailantal] = $printfilnavn;
@@ -2386,9 +2388,10 @@ if (!function_exists('formularprint')) {
 				// 	#				print "--> \n";
 				// }
 
-				if ($logoart == 'PDF' && $background_pdf_path && file_exists($background_pdf_path)) {
+				# MB-150: each mail gets its own order's background, not the last order's.
+				if ($mail_logoart_liste[$x] == 'PDF' && $mail_bgr_liste[$x] && file_exists($mail_bgr_liste[$x])) {
 					$out = $mappe . "/" . $pfliste[$x] . "x.pdf";
-					system("$pdftk $mappe/$pfliste[$x].pdf background $background_pdf_path output $out");
+					system("$pdftk $mappe/$pfliste[$x].pdf background {$mail_bgr_liste[$x]} output $out");
 					system("mv $out $mappe/$pfliste[$x].pdf");
 				}
 				if ($inkasso) {
