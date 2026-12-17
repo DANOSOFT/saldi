@@ -13,24 +13,27 @@
 //       3 = its query string, e.g. "id=7&returside=debitorkort.php%3Fid%3D7"
 //       4 = the navigation history before the request, as a JSON list of request URIs
 //       5 = the CRM address the redirect leads to, from the repository root, e.g. debitor/crm.php?tab=cust&drawer=7
+//       6 = optional JSON object of request headers as $_SERVER keys, e.g. {"HTTP_X_REQUESTED_WITH":"XMLHttpRequest"};
+//           they stay set for the CRM request too (a background request follows the redirect with the same headers)
+// PHP warnings and notices go to stderr (display_errors=stderr), so the JSON stays the last stdout line.
 //
 // History:
 // 20261217 CL/MMR Created for CrmLegacyRouteBackChipTest (SST-1151).
+// 20261217 CL/MMR Codex round 1: request headers (fetch/XHR), warnings on stderr instead of a blanket handler, checked cleanup.
 
 if ($argc < 6) {
     fwrite(STDERR, "usage: php run_crm_legacy_route.php <session_id> <page> <query> <history json> <crm address>\n");
     exit(2);
 }
 [, $chartestSessionId, $chartestPage, $chartestQuery, $chartestStack, $chartestCrm] = $argv;
+$chartestHeaders = isset($argv[6]) ? (array) json_decode($argv[6], true) : [];
 if (!preg_match('#^debitor/[a-z_]+\.php$#', $chartestPage)) {
     fwrite(STDERR, "unknown page $chartestPage\n");
     exit(2);
 }
 
 error_reporting(E_ALL);
-set_error_handler(static function (): bool {
-    return true; // keep the legacy page's warnings off stdout; a fatal error does not come here
-});
+ini_set('display_errors', 'stderr'); // the legacy page's warnings stay visible on stderr, off the JSON on stdout
 
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['REQUEST_URI'] = "/saldi/$chartestPage" . ($chartestQuery === '' ? '' : '?' . $chartestQuery);
@@ -41,6 +44,11 @@ $_SERVER['HTTP_HOST'] = 'localhost';
 $_SERVER['SERVER_NAME'] = 'localhost';
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 $_SERVER['HTTP_USER_AGENT'] = 'chartest';
+foreach ($chartestHeaders as $chartestKey => $chartestValue) {
+    if (preg_match('/^HTTP_[A-Z_]+$/', (string) $chartestKey)) {
+        $_SERVER[(string) $chartestKey] = (string) $chartestValue;
+    }
+}
 parse_str($chartestQuery, $_GET);
 $_POST = [];
 $_REQUEST = $_GET;
@@ -63,7 +71,9 @@ register_shutdown_function(static function () use ($chartestCrm): void {
     require_once __DIR__ . '/../../../includes/stdFunc/pageChrome.php';
     $back = page_came_from(array(array('label' => 'Debitor'), array('label' => 'CRM')));
     echo "\n" . json_encode(array('after' => $after, 'crm' => _nav_read(), 'back' => $back)) . "\n";
-    @unlink(_nav_file());
+    if (is_file(_nav_file())) {
+        unlink(_nav_file());
+    }
 });
 
 chdir(dirname(__DIR__, 3) . '/debitor'); // the pages use ../includes/... relative includes

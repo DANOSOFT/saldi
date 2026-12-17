@@ -14,6 +14,7 @@
 //
 // History:
 // 20261217 CL/MMR Created (SST-1151).
+// 20261217 CL/MMR Codex round 1: the card's pop-up window and background requests (fetch, XHR) leave the history as before.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -25,10 +26,10 @@ final class CrmLegacyRouteBackChipTest extends CharacterizationTestCase
      * @param list<string> $history
      * @return array{after: list<string>, crm: list<string>, back: array{label: string, href: string}|false}
      */
-    private function route(string $page, string $query, array $history, string $crm): array
+    private function route(string $page, string $query, array $history, string $crm, array $headers = []): array
     {
         return $this->runChildJson('run_crm_legacy_route.php',
-            [CharacterizationEnv::sessionId(), $page, $query, json_encode($history), $crm]);
+            [CharacterizationEnv::sessionId(), $page, $query, json_encode($history), $crm, json_encode((object) $headers)]);
     }
 
     /** @return array<string, array{list<string>}> the history before Historik is clicked on the card */
@@ -60,6 +61,40 @@ final class CrmLegacyRouteBackChipTest extends CharacterizationTestCase
         $this->assertSame(['/saldi/debitor/debitor.php?sort=firmanavn'], $res['after'], 'the list keeps its own address in the history');
         $this->assertIsArray($res['back']);
         $this->assertSame('/debitor/debitor.php?sort=firmanavn', $res['back']['href']);
+    }
+
+    public function test_the_cards_popup_window_keeps_todays_history(): void
+    {
+        // A user with pop-ups: the card opens window.open('historikkort.php?id=7&returside=../includes/luk.php').
+        // Unchanged on purpose (SST-1151 leaves pop-ups as they are): the redirect is not recorded (its address holds
+        // luk.php, which the history never records), the earlier CRM visit stays, and the CRM visit in the window cuts
+        // the shared history back to it, exactly as before.
+        $history = ['/saldi/debitor/crm.php?tab=follow', '/saldi/debitor/debitorkort.php?id=7'];
+        $res = $this->route('debitor/historikkort.php', 'id=7&returside=' . rawurlencode('../includes/luk.php'), $history,
+            'debitor/crm.php?tab=cust&drawer=7');
+
+        $this->assertSame($history, $res['after'], 'the earlier CRM visit is not removed');
+        $this->assertSame(['/saldi/debitor/crm.php?tab=cust&drawer=7'], $res['crm'], 'the CRM visit cuts back to it, as before');
+    }
+
+    /** @return array<string, array{array<string, string>}> */
+    public static function backgroundRequests(): array
+    {
+        return [
+            'fetch' => [['HTTP_SEC_FETCH_DEST' => 'empty']],
+            'XHR' => [['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']],
+        ];
+    }
+
+    /** @param array<string, string> $headers */
+    #[DataProvider('backgroundRequests')]
+    public function test_a_background_request_leaves_the_history_alone(array $headers): void
+    {
+        $history = ['/saldi/debitor/crm.php?tab=follow', '/saldi/debitor/debitorkort.php?id=7'];
+        $res = $this->route('debitor/historikkort.php', 'id=7', $history, 'debitor/crm.php?tab=cust&drawer=7', $headers);
+
+        $this->assertSame($history, $res['after'], 'not a page visit: nothing recorded, the earlier CRM visit stays');
+        $this->assertSame($history, $res['crm'], 'the CRM request with the same headers records nothing either');
     }
 
     public function test_a_popup_window_does_not_touch_the_history(): void
