@@ -27,7 +27,6 @@ class AuthMiddleware {
                 $apiKey = $_SERVER[$headerKey];
             }
         }
-        
 
         if (!$apiKey) {
             $this->sendErrorResponse('API key is required', 401);

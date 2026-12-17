@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * api/v2 wrote every request's headers (the X-API-Key included), the key lookup query and the key row to the
  * PHP error log, so anyone who could read the log got working API keys (MB-248). No error_log() call under
- * api/v2 may log the key, the headers, a query or a database row.
+ * api/v2 may log the key, the headers (getallheaders() or $_SERVER), a query or a database row.
  */
 final class ApiV2NoSecretsInErrorLogTest extends TestCase
 {
@@ -27,7 +27,7 @@ final class ApiV2NoSecretsInErrorLogTest extends TestCase
                     continue;
                 }
                 $call = $this->callText($tokens, $i);
-                if (preg_match('/\$(apiKey|headers|query|row)\b|print_r|var_export|json_encode/i', $call)) {
+                if (preg_match('/\$(apiKey|headers|query|row|_SERVER)\b|getallheaders|print_r|var_export|json_encode/i', $call)) {
                     $found[] = basename($file->getPathname()) . ':' . $token[2] . ' ' . $call;
                 }
             }
