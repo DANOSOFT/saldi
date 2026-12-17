@@ -11,6 +11,7 @@
 //
 // History:
 // 20261217 CL/SZ MB-147: created.
+// 20261217 CL/SZ MB-147 review: the mail-last case also checks the order id udskriv.php gets.
 
 use PHPUnit\Framework\TestCase;
 
@@ -114,6 +115,7 @@ final class FormularprintMixedBatchTest extends TestCase
         parse_str($url, $query);
         $this->assertStringEndsWith("/fakt$cNr", $query['ps_fil']);
         $this->assertSame('PDF', $query['udskriv_til']);
+        $this->assertSame((string)$c, $query['id'], 'udskriv.php gets the printed order, not the mailed one after it');
     }
 
     public function testAMailInvoiceFirstStillPrintsTheOtherInvoicesPdf(): void
