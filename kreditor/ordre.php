@@ -135,6 +135,7 @@
 // 20261217 CL/MMR SST-1042 A variant picked in the search list (GET vare_id with variant_stregkode) gives the line the variant (variant_id) and its text in the description, as the variant barcode + Enter does.
 //                 The new function pickedItemVariant() takes the variant only when the barcode is a variant of the picked item.
 //                 Codex round 1: a barcode that matches one variant exactly is that variant, also when another variant's barcode differs only in case.
+//                 Codex round 2: the stored barcodes are compared trimmed, as the search list sends them, so a space at the end no longer hides the variant.
 @session_start();
 $s_id=session_id();
 
@@ -2074,10 +2075,11 @@ function noSupplierForItemAlert($itemNo) {
  * SST-1042: the variant of a picked item, from the variant barcode a variant row of the search list sends.
  *
  * The variant is taken only when the barcode is a variant of this item, so a barcode of another item's variant gives
- * the plain item. The search list sends the barcode exactly as stored, so a variant whose barcode matches exactly is the
- * one; two variants of one item can have barcodes that differ only in case (the item card allows it). Without an exact
- * match a barcode that matches one variant regardless of case is used, as item number + Enter matches it; one that
- * matches several gives the plain item rather than a guess (Codex round 1).
+ * the plain item. The search list sends the stored barcode trimmed (debitor/itemSearch.php), so the stored barcodes are
+ * compared trimmed (Codex round 2), and a variant whose barcode then matches exactly is the one: two variants of one
+ * item can have barcodes that differ only in case, as the item card allows (Codex round 1). Without an exact match a
+ * barcode that matches one variant regardless of case is used, as item number + Enter matches it; one that matches
+ * several, or two variants with the same barcode, give the plain item rather than a guess.
  * The text is what item number + Enter adds to the description, ", <variant>:<value>" per variant type.
  *
  * @param int|string $itemId the picked item (varer.id)
@@ -2090,13 +2092,16 @@ function noSupplierForItemAlert($itemNo) {
 function pickedItemVariant($itemId, $barcode) {
 	$barcode = is_scalar($barcode) ? trim((string) $barcode) : '';
 	if ($barcode === '' || !(int) $itemId) return null;
-	$qtxt = "select id, variant_type, variant_stregkode from variant_varer where vare_id = '" . (int) $itemId . "'";
-	$qtxt.= " and upper(variant_stregkode) = upper('" . db_escape_string($barcode) . "') order by id";
+	// Every variant of the item is compared in PHP, trimmed as debitor/itemSearch.php trims the barcode it sends:
+	// a stored barcode with a space at either end still matches (Codex round 2).
+	$qtxt = "select id, variant_type, variant_stregkode from variant_varer where vare_id = '" . (int) $itemId . "' order by id";
 	$exact = $anyCase = array();
 	$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($q)) {
+		$stored = trim((string) $row['variant_stregkode']);
+		if (strtoupper($stored) !== strtoupper($barcode)) continue;
 		$anyCase[] = $row;
-		if (trim((string) $row['variant_stregkode']) === $barcode) $exact[] = $row;
+		if ($stored === $barcode) $exact[] = $row;
 	}
 	if (count($exact) == 1) $r = $exact[0];
 	elseif (!$exact && count($anyCase) == 1) $r = $anyCase[0];
