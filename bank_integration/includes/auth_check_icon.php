@@ -6,7 +6,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/includes/auth_check_icon.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- bank_integration/includes/auth_check_icon.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,7 @@
 //                The link opens the feed on the account that needs the user most, for the journal on screen; with unsaved changes in the journal it goes through the Bankposteringer button, which saves first.
 //                Accounts are named ledger-first in the tooltip (ebAccountLabel()).
 // 20261118 CL/LH CodeRabbit: an action-required run (stored as failed) shows "forny adgang", not "fejl"; the link opens the account behind the most urgent problem shown (renew, error, late, renew soon), the first one on a tie.
+// 20261217 CL/MMR SST-1102 The icon is shown for a ledger opened from the admin list of ledgers (revisor, user id -1) too, when that login has switched it on (ebPersonalUserId()).
 
 include_once __DIR__ . '/enabled.php';
 
@@ -271,8 +272,8 @@ if (!function_exists('ebStatusIndicator')) {
 	 * @return bool
 	 */
 	function ebStatusIconWanted(): bool {
-		$userId = (int)($GLOBALS['bruger_id'] ?? 0);
-		return $userId > 0 && ebRow("SELECT id FROM settings WHERE var_grp='bank_integration' AND var_name='show_status' AND user_id="
+		$userId = ebPersonalUserId();
+		return $userId !== 0 && ebRow("SELECT id FROM settings WHERE var_grp='bank_integration' AND var_name='show_status' AND user_id="
 			. $userId . " AND var_value='1'") !== null;
 	}
 

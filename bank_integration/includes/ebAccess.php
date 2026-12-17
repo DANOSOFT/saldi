@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/includes/ebAccess.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- bank_integration/includes/ebAccess.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -41,6 +41,7 @@
 // 20261118 CL/LH UI pass: ebAccountLabel() (ledger-first account name), ebHolderName() (holder names joined with a comma, in ebNames.php), ebNoticeHtml() (support code in a title attribute, also for flash messages), ebParseDate() (dd-mm-åååå and friends).
 //                An unmapped account reads "Ikke i brug" (grey), a disconnected one "Fjernet"; the Tilbage button can name the journal; ebPageH() writes the ellipsis as three dots on ISO-8859-15 tenants.
 // 20261118 CL/LH CodeRabbit: ebConsentText() says "i dag", "i morgen" and "om N dage" by local calendar date; whether access has expired is still decided by the timestamp.
+// 20261217 CL/MMR SST-1102 ebPersonalUserId(): the user id the personal bank status switch is stored under, the revisor id -1 included (a ledger opened from the admin list of ledgers), so that login keeps the switch too.
 
 require_once __DIR__ . '/ebConfig.php';
 require_once __DIR__ . '/ebNames.php';
@@ -357,6 +358,19 @@ if (!function_exists('ebH')) {
 		global $rettigheder;
 		$rights = (string)($rettigheder ?? '');
 		return strlen($rights) > $position ? substr($rights, $position, 1) : '';
+	}
+
+	/**
+	 * The user id the personal switch Vis bankstatus i kassekladden (settings bank_integration/show_status) is stored and
+	 * read under: the logged-in user of the ledger, or -1 for a ledger opened from the admin list of ledgers
+	 * (revisor/administrator, includes/online.php), as Personlige indstillinger stores it (SettingsService::AUDITOR_USER_ID).
+	 * 0 when there is no user, such as a Mit Salg session: nothing is stored or shown then.
+	 *
+	 * @return int
+	 */
+	function ebPersonalUserId(): int {
+		$userId = (int)($GLOBALS['bruger_id'] ?? 0);
+		return ($userId > 0 || $userId === -1) ? $userId : 0;
 	}
 
 	/**
