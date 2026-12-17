@@ -2,8 +2,8 @@
 // --- includes/crmLegacyRoute.php --- ver 5.1.1 --- 2026.12.17 ---
 // Copyright (c) 2026 Danosoft ApS
 // 20261110 CDX/ASR Keep old CRM bookmarks usable without maintaining unprotected legacy mutation handlers.
-// 20261217 CL/MMR SST-1151 The redirect is left out of the navigation history, and so are earlier CRM visits, so the topbar's
-//                 came-from chip on the CRM leads back to the page the user came from (Historik on the customer card: the card).
+// 20261217 CL/MMR SST-1151 The redirect is left out of the navigation history, and so are earlier CRM visits.
+//                 The topbar's came-from chip on the CRM then leads back to the page the user came from (Historik on the customer card: the card).
 
 /** @var string $crmLegacyTab Fixed target tab supplied by the legacy entry script. */
 @session_start();
