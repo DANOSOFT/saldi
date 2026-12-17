@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-15 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -270,6 +270,9 @@
 // 20261210 CL/MMR SST-1031 Merge of master (SST-967): the print/send handler takes the case card's email raw, as it does the form email, so its update escapes it once.
 //                 The redirect of a general copy of an OT on a case checks the posted order against the case the page was admitted for (sag_workflow_order_ok()) before it reads it.
 // 20261215 CL/SS SST-821 Print (inline) passes this order and its returside to the print, so Tilbage after printing comes back to the order and from there to where it was opened (e.g. Kassespor).
+// 20261217 CL/MMR SST-1083 Opret fragtbrev til Danske Fragtmænd only runs on a POST, under a row lock on the order, and asks DFM nothing when the order already has a consignment.
+//                 fedex_label is set only when DFM saved a consignment (201), and the POST redirects (PRG) and shows the answer once after it.
+//                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -4103,8 +4106,16 @@ function ordreside($id, $regnskab)
 			gls_label($gls_user, $gls_pass, $gls_id, $gls_ctId, $ordrenr, $kundeordnr, $firmanavn, $addr1, $postnr, $bynavn, $land, $email, $lev_navn, $lev_addr1, $lev_postnr, $lev_bynavn, $lev_land, $kontakt, $tGrossWeight);
 		}
 		// Fedex label setup
-		if (isset($_REQUEST['dfm_go'])) {
-			db_modify("update ordrer set fedex_label = true where id = '$id'", __FILE__ . " linje " . __LINE__);
+		# 20261217 SST-1083 Only a POST asks Danske Fragtmænd (DFM) for a consignment, and only while the order, locked until
+		# the answer is saved, has none: a double click, a refresh or a second tab waits for the first and then asks nothing.
+		$dfm_post = ifset($_SERVER, 'REQUEST_METHOD') === 'POST' && isset($_POST['dfm_go']);
+		$dfm_has_consignment = false;
+		if ($dfm_post) {
+			transaktion('begin');
+			$dfm_lock = db_fetch_array(db_select("select consignmentid from ordrer where id = '$id' for update", __FILE__ . " linje " . __LINE__));
+			$dfm_has_consignment = trim((string) ifset($dfm_lock, 'consignmentid', '')) !== '';
+		}
+		if ($dfm_post && !$dfm_has_consignment) {
 			$tGrossWeight = 1;
 			
 			// Initialize pickup address variables
@@ -4243,16 +4254,9 @@ function ordreside($id, $regnskab)
 				$phoneSql = ($db_type == 'mysql' || $db_type == 'mysqli') ? 'update ordrer set phone = ? where id = ?' : 'update ordrer set phone = $1 where id = $2';
 				db_modify($phoneSql, __FILE__ . " linje " . __LINE__, false, array((string) $kontonr, (int) $id));
 			}
-			
-			// DEBUG: Log DFM credentials being used for this consignment
-			$debug_log = "/var/www/html/pblm/temp/debug_dfm_credentials.txt";
-			$log_msg = date('Y-m-d H:i:s') . " - Order ID: $id - Pickup Group: " . (isset($selected_pickup_group) ? $selected_pickup_group : 'Global/First') . "\n";
-			$log_msg .= "DFM ID: $dfm_id, User: $dfm_user, Pass: " . (!empty($dfm_pass) ? '***' : '') . ", Agree: $dfm_agree, Hub: $dfm_hub\n";
-			$log_msg .= "Pickup Addr: $dfm_pickup_addr, Name1: $dfm_pickup_name1, Town: $dfm_pickup_town\n";
-			$log_msg .= "--------------------------------------------------\n";
-			file_put_contents($debug_log, $log_msg, FILE_APPEND);
 
 			include "func/dfm_consignment.php";
+			ob_start(); # what dfm_consignment() prints is shown with its answer after the redirect below
 			$dfm_go = dfm_consignment(
 				$konto_id,
 				$firmanavn,
@@ -4297,6 +4301,28 @@ function ordreside($id, $regnskab)
 				$dfm_pickup_town,
 				$dfm_pickup_zipcode
 			);
+			$dfm_output = ob_get_clean();
+			# dfm_consignment() saves the consignment number only on DFM's 201 answer; only then is the label made
+			$dfm_saved = db_fetch_array(db_select("select consignmentid from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__));
+			if (trim((string) ifset($dfm_saved, 'consignmentid', '')) !== '') {
+				db_modify("update ordrer set fedex_label = true where id = '$id'", __FILE__ . " linje " . __LINE__);
+			}
+			$_SESSION['dfm_go'][$id] = array('output' => $dfm_output, 'result' => $dfm_go);
+		}
+		if ($dfm_post) {
+			transaktion('commit');
+			# Post/Redirect/Get: a refresh of the page that follows repeats the GET, not the POST
+			$dfm_back = "ordre.php?id=$id";
+			$dfm_returside = nav_sanitize_returside(ifset($_GET, 'returside'));
+			if ($dfm_returside) $dfm_back .= '&returside=' . urlencode($dfm_returside);
+			if ($isPopupRequest) $dfm_back .= '&popup=1';
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=" . htmlspecialchars($dfm_back, ENT_QUOTES) . "\">\n";
+			exit;
+		}
+		if (isset($_SESSION['dfm_go'][$id])) { # the answer to the POST above, shown once
+			print $_SESSION['dfm_go'][$id]['output'];
+			$dfm_go = $_SESSION['dfm_go'][$id]['result'];
+			unset($_SESSION['dfm_go'][$id]);
 		}
 
 		if (if_isset($row, false, 'nextfakt')) {
