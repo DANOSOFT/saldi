@@ -12,6 +12,7 @@
 // History:
 // 20261217 CL/MMR SST-1171 Created.
 // 20261217 CL/MMR SST-1171 The item group's box3 is restored too, and the restore is checked (Codex).
+// 20261217 CL/MMR SST-1171 Large quantities and prices on both stock paths are checked digit for digit (Codex).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -92,41 +93,8 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
             $this->restoreCostAccount = [(string)$item['gruppe'], $installed['box3']];
             self::rows("UPDATE grupper SET box3 = '' WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
         }
-        $group = self::one(
-            "SELECT box1, box2, box3 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
-            [(string)$item['gruppe'], self::$regnaar]
-        );
-        $this->assertNotNull($group, 'the item group exists');
-        $accounts = self::rows(
-            "SELECT kontonr FROM kontoplan WHERE regnskabsaar = $1 AND kontotype = 'D' ORDER BY kontonr LIMIT 2",
-            [self::$regnaar]
-        );
-        $this->assertCount(2, $accounts, 'the chart of accounts has two operating accounts');
-        $stockAccount = trim((string)$group['box2']) ?: $accounts[0]['kontonr'];
-        $costAccount = trim((string)$group['box3']) ?: $accounts[1]['kontonr'];
-        $ra = self::one("SELECT box2 FROM grupper WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
-        $groupBefore = self::one("SELECT box1, box2, box3, box8 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
-        try {
-            // batch_kob() leaves stock value to the newer stock posting from fiscal years starting 2015 or later.
-            self::rows("UPDATE grupper SET box2 = '2014' WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
-            self::rows(
-                "UPDATE grupper SET box1 = COALESCE(NULLIF(trim(box1), ''), $3), box2 = $4, box3 = $5, box8 = 'on'
-                 WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
-                [(string)$item['gruppe'], self::$regnaar, (string)$stockAccount, (string)$stockAccount, (string)$costAccount]
-            );
 
-            $out = $this->runChildJson('run_batch_kob.php', [$sale['id'], CharacterizationEnv::testDb(), 'DO']);
-        } finally {
-            self::rows("UPDATE grupper SET box2 = $2 WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar, $ra['box2']]);
-            self::rows(
-                "UPDATE grupper SET box1 = $3, box2 = $4, box3 = $5, box8 = $6 WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
-                [(string)$item['gruppe'], self::$regnaar, $groupBefore['box1'], $groupBefore['box2'], $groupBefore['box3'], $groupBefore['box8']]
-            );
-        }
-        $groupAfter = self::one("SELECT box1, box2, box3, box8 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
-        $this->assertSame($groupBefore, $groupAfter, 'the item group is restored exactly');
-        $raAfter = self::one("SELECT box2 FROM grupper WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
-        $this->assertSame($ra, $raAfter, 'the fiscal year is restored');
+        [$out, $stockAccount, $costAccount] = $this->runBatchKobBefore2015($sale['id'], $item, 'box8');
 
         $this->assertSame([], $out['diagnostics'], 'batch_kob() raises no PHP warnings or notices');
         $lines = self::rows('SELECT pris, bogf_konto, projekt FROM ordrelinjer WHERE ordre_id = $1 AND posnr = -1 ORDER BY pris', [$sale['id']]);
@@ -134,8 +102,93 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
         $this->assertSame([$project, $project], array_column($lines, 'projekt'), 'both stock lines have the order line project as typed');
         $this->assertEqualsWithDelta(-40.0, (float)$lines[0]['pris'], 0.0001, 'the stock account is credited the cost price');
         $this->assertEqualsWithDelta(40.0, (float)$lines[1]['pris'], 0.0001, 'the cost account is debited the cost price');
-        $this->assertSame((string)$stockAccount, trim((string)$lines[0]['bogf_konto']), 'the credit line goes to the stock account');
-        $this->assertSame((string)$costAccount, trim((string)$lines[1]['bogf_konto']), 'the debit line goes to the cost account');
+        $this->assertSame($stockAccount, trim((string)$lines[0]['bogf_konto']), 'the credit line goes to the stock account');
+        $this->assertSame($costAccount, trim((string)$lines[1]['bogf_konto']), 'the debit line goes to the cost account');
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: string}>
+     *         [stock path, quantity, line price, cost price, expected stock line price], amounts as numeric(15,3) text
+     */
+    public static function largeAmounts(): array
+    {
+        return [
+            'box8, largest quantity' => ['box8', '999999999999.999', '100.000', '40.000', '40.000'],
+            'box8, large cost price' => ['box8', '1.125', '100.000', '123456789012.345', '123456789012.345'],
+            'box9, large quantity and line price' => ['box9', '123456789012.345', '123456789012.345', '40.000', '123456789012.345'],
+            'box9, ordinary discount case' => ['box9', '2.000', '100.375', '40.000', '80.300'],
+        ];
+    }
+
+    /**
+     * Quantities and prices reach the stock lines and the batch row digit for digit, up to the columns' numeric(15,3)
+     * limits: the quantity is copied as stored and the prices are written with 3 decimals, not as a 14-digit float.
+     * The box9 case with a 20 % discount keeps the ordinary rounding (100.375 less 20 % = 80.300).
+     */
+    #[DataProvider('largeAmounts')]
+    public function test_large_amounts_keep_every_digit(string $path, string $quantity, string $linePrice, string $costPrice, string $stockPrice): void
+    {
+        [$sale, $lineId, $batchId, $item] = $this->saleWithBatchKobRow('P1');
+        $discount = $stockPrice === '80.300' ? '20' : '0';
+        self::rows('UPDATE ordrelinjer SET antal = $2, pris = $3, rabat = $4 WHERE id = $1', [$lineId, $quantity, $linePrice, $discount]);
+        self::rows('UPDATE batch_kob SET antal = $2, pris = NULL WHERE id = $1', [$batchId, $quantity]);
+        self::rows('UPDATE varer SET kostpris = $2 WHERE id = $1', [$item['id'], $costPrice]);
+
+        [$out] = $this->runBatchKobBefore2015($sale['id'], $item, $path);
+
+        $this->assertSame([], $out['diagnostics'], 'batch_kob() raises no PHP warnings or notices');
+        $lines = self::rows('SELECT antal::text AS antal, pris::text AS pris FROM ordrelinjer WHERE ordre_id = $1 AND posnr = -1 ORDER BY pris', [$sale['id']]);
+        $this->assertSame(
+            [['antal' => $quantity, 'pris' => '-' . $stockPrice], ['antal' => $quantity, 'pris' => $stockPrice]],
+            $lines,
+            'both stock lines carry the quantity and the price exactly'
+        );
+        $batch = self::one('SELECT pris::text AS pris FROM batch_kob WHERE id = $1', [$batchId]);
+        $netLinePrice = $discount === '0' ? $linePrice : '80.300';
+        $this->assertSame($netLinePrice, $batch['pris'], 'the batch row gets the net line price exactly');
+    }
+
+    /**
+     * Call batch_kob() for the order in a fiscal year starting 2014 with the item group carrying stock value through
+     * $path (box8: stock value, box9: batch control and stock value), then put the fiscal year and the item group
+     * back exactly and check that they are.
+     *
+     * @param array<string, mixed> $item
+     * @return array{0: array<string, mixed>, 1: string, 2: string} [runner answer, stock account, cost account]
+     */
+    private function runBatchKobBefore2015(int $orderId, array $item, string $path): array
+    {
+        $where = "art = 'VG' AND kodenr = $1 AND fiscal_year = $2";
+        $groupKey = [(string)$item['gruppe'], self::$regnaar];
+        $group = self::one("SELECT box1, box2, box3, box8, box9 FROM grupper WHERE $where", $groupKey);
+        $this->assertNotNull($group, 'the item group exists');
+        $accounts = self::rows(
+            "SELECT kontonr FROM kontoplan WHERE regnskabsaar = $1 AND kontotype = 'D' ORDER BY kontonr LIMIT 2",
+            [self::$regnaar]
+        );
+        $this->assertCount(2, $accounts, 'the chart of accounts has two operating accounts');
+        $stockAccount = trim((string)$group['box2']) ?: (string)$accounts[0]['kontonr'];
+        $costAccount = trim((string)$group['box3']) ?: (string)$accounts[1]['kontonr'];
+        $ra = self::one("SELECT box2 FROM grupper WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
+        try {
+            // batch_kob() leaves stock value to the newer stock posting from fiscal years starting 2015 or later.
+            self::rows("UPDATE grupper SET box2 = '2014' WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
+            self::rows(
+                "UPDATE grupper SET box1 = COALESCE(NULLIF(trim(box1), ''), $3), box2 = $4, box3 = $5, box8 = $6, box9 = $7 WHERE $where",
+                [...$groupKey, $stockAccount, $stockAccount, $costAccount, $path === 'box8' ? 'on' : '', $path === 'box9' ? 'on' : '']
+            );
+
+            $out = $this->runChildJson('run_batch_kob.php', [$orderId, CharacterizationEnv::testDb(), 'DO']);
+        } finally {
+            self::rows("UPDATE grupper SET box2 = $2 WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar, $ra['box2']]);
+            self::rows(
+                "UPDATE grupper SET box1 = $3, box2 = $4, box3 = $5, box8 = $6, box9 = $7 WHERE $where",
+                [...$groupKey, $group['box1'], $group['box2'], $group['box3'], $group['box8'], $group['box9']]
+            );
+        }
+        $this->assertSame($group, self::one("SELECT box1, box2, box3, box8, box9 FROM grupper WHERE $where", $groupKey), 'the item group is restored exactly');
+        $this->assertSame($ra, self::one("SELECT box2 FROM grupper WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]), 'the fiscal year is restored');
+        return [$out, $stockAccount, $costAccount];
     }
 
     /** @return array<string, array{0: bool}> Whether the item group's box3 is blank before the test fills it. */
