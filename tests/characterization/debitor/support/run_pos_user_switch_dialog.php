@@ -20,6 +20,7 @@
 // 20261203 CL/MMR MB-162: a "get" case runs the real GET block, with ifset() from includes/std_func.php, and records db_modify() calls.
 //                 With it, a test shows that the Ekspedient URL skift_bruger=2 writes nothing and only opens the dialog.
 // 20261217 CL/MMR SST-1128: a "post" case runs the real POST block of the dialog, and the report also has the dialog's hidden fields, the refresh target, the alert and the active user afterwards.
+//                 The helpers from includes/std_func.php are loaded once, before the case is read.
 
 $case = json_decode($argv[1], true, 512, JSON_THROW_ON_ERROR);
 error_reporting(E_ALL);
@@ -30,8 +31,13 @@ $s_id = 'mb162test';
 $db = 'mb162test';
 $ifs = '12px';
 $sprog_id = 1;
-$rows = array_map(fn($name) => ['brugernavn' => $name], $case['users'] ?? []);
-$passwordOk = (bool)($case['passwordOk'] ?? false);
+// the real lookup helpers from includes/std_func.php, loaded once before the case is read
+$stdFunc = __DIR__ . '/../../../../includes/std_func.php';
+foreach (['function ifset(', 'function ifset_resolve_default(', 'function if_array('] as $helper) {
+	eval(extractBlock($stdFunc, $helper));
+}
+$rows = array_map(fn($name) => ['brugernavn' => $name], if_array($case, 'users'));
+$passwordOk = (bool)ifset($case, 'passwordOk', false);
 $posNavigationQuery = '';
 $writes = [];
 $included = [];
@@ -128,8 +134,6 @@ eval(str_replace(
 	["\$GLOBALS['included'][] = 'connect.php';", "\$GLOBALS['included'][] = 'online.php';"],
 	extractBlock($page, 'function skift_bruger(')));
 if (isset($case['get']) || isset($case['post'])) {
-	eval(extractBlock(__DIR__ . '/../../../../includes/std_func.php', 'function ifset('));
-	eval(extractBlock(__DIR__ . '/../../../../includes/std_func.php', 'function ifset_resolve_default('));
 	eval(extractBlock($page, 'function posUserSwitchReturn('));
 }
 
