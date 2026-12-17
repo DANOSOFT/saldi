@@ -2391,7 +2391,7 @@ if (!function_exists('formularprint')) {
 				# MB-150: each mail gets its own order's background, not the last order's.
 				if ($mail_logoart_liste[$x] == 'PDF' && $mail_bgr_liste[$x] && file_exists($mail_bgr_liste[$x])) {
 					$out = $mappe . "/" . $pfliste[$x] . "x.pdf";
-					system("$pdftk $mappe/$pfliste[$x].pdf background {$mail_bgr_liste[$x]} output $out");
+					system("$pdftk $mappe/$pfliste[$x].pdf background " . escapeshellarg($mail_bgr_liste[$x]) . " output $out");
 					system("mv $out $mappe/$pfliste[$x].pdf");
 				}
 				if ($inkasso) {
