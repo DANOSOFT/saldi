@@ -26,8 +26,11 @@ $chartestCookie = $argv[3];
 $chartestPage = 'debitor/kassespor.php';
 
 error_reporting(E_ALL);
-set_error_handler(static function (): bool {
-    return true; // keep the legacy page's warnings off stdout; a fatal error does not come here
+// Diagnostics go to stderr, one line each ("chartest-diagnostic: <message> in <file>:<line>"), so they stay out of the
+// page's HTML but the test still sees them; a fatal error does not come here (it ends the child with exit 255).
+set_error_handler(static function (int $errno, string $errstr, string $errfile, int $errline): bool {
+    fwrite(STDERR, "chartest-diagnostic: $errstr in " . basename($errfile) . ":$errline\n");
+    return true;
 });
 
 $_SERVER['REQUEST_METHOD'] = 'GET';

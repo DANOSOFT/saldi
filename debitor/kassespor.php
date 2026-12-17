@@ -60,7 +60,7 @@
 //                 udskriv(): sort limited to known columns, table name and other SQL values escaped or cast (NULL as '').
 // 20261119 CL/MMR SST-1017: A set head is matched exactly as in PHP (NULL, '' or '0' is not a set), also on MySQL with a PAD SPACE collation.
 // 20261218 CL/MMR SST-1149: Opens with the newest receipt first (Bondato, Tidspkt, id, newest first); every sort gets a fixed tiebreak.
-//                 A tidspkt still holding Unix time gets the shown HH:MM before the sort, not after it.
+//                 Tidspkt sorts on the shown time, also when tidspkt still holds Unix time (the time of the last sale line).
 //                 The table fits the screen width without fixed column widths.
 //                 Every row has the same columns, so BA is under its title with and without the Rabat column.
 
@@ -578,9 +578,14 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 	$sort_desc = (substr($sort, -5) == ' desc') ? ' desc' : '';
 	$sort_column = ($sort_desc) ? substr($sort, 0, -5) : $sort;
 	$sort_tiebreak = array('fakturadate' => array('tidspkt'), 'tidspkt' => array('fakturadate'), 'logdate' => array('logtime'));
-	$order_by = $sort;
+	// Tidspkt is sorted on the time the page shows: a tidspkt that is not HH:MM (debitor/pos_ordre.php stores Unix
+	// time until the receipt is finished) is shown, and repaired further down, as the HH:MM of the last sale line
+	// (batch_salg.modtime). Read here without writing, so only the rows the page lists are repaired, as before.
+	$tidspkt_shown = "(CASE WHEN ordrer.tidspkt LIKE '_%:%' THEN ordrer.tidspkt ELSE COALESCE((SELECT SUBSTRING(CAST(MAX(batch_salg.modtime) AS CHAR(19)) FROM 12 FOR 5) FROM batch_salg WHERE batch_salg.ordre_id = ordrer.id), '') END)";
+	$sort_sql = array('tidspkt' => $tidspkt_shown);
+	$order_by = ifset($sort_sql, $sort_column, $sort_column) . $sort_desc;
 	foreach (if_array($sort_tiebreak, $sort_column) as $tiebreak_column) {
-		$order_by .= ", $tiebreak_column$sort_desc";
+		$order_by .= ", " . ifset($sort_sql, $tiebreak_column, $tiebreak_column) . $sort_desc;
 	}
 	if ($sort_column != 'id') {
 		$order_by .= ", id$sort_desc";
@@ -627,16 +632,6 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 	if (!$udvaelg) $udvaelg="where fakturadate = '".date("Y-m-d")."' and"; #20160929 Tilføjet alt efter where
 	else $udvaelg=$udvaelg." and";
 	$art_filter = ($vis_saet) ? "(art = 'PO' or art like 'D%')" : "(art = 'PO')";
-	// SST-1149: a receipt whose tidspkt is not HH:MM (Unix time, see kassespor_tidspkt()) gets the time the page shows
-	// before the sort, not after it, so the order within a day follows the shown Tidspkt.
-	$repair_ids = array();
-	$q = db_select("select id from ordrer $udvaelg $art_filter and (tidspkt is null or tidspkt not like '_%:%') limit 10000", __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) {
-		$repair_ids[] = (int)$r['id'];
-	}
-	foreach ($repair_ids as $repair_id) {
-		kassespor_tidspkt($repair_id);
-	}
 	$x=0;
 	$id=array();
 	$qtxt="select * from ordrer $udvaelg $art_filter order by $order_by limit 10000";
@@ -687,6 +682,16 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 		$x++;
 	}
 	for ($x=0;$x<count($id);$x++) {
+		if (!strpos($tidspkt[$x],":")) {
+			$qtxt = "SELECT MAX(modtime) AS modtime FROM batch_salg WHERE ordre_id = '" . (int)$id[$x] . "'";
+			if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+				$tidspkt[$x] = substr($r[0],11,5);
+				$qtxt = "UPDATE ordrer SET tidspkt = '" . db_escape_string((string)$tidspkt[$x]) . "' WHERE id = '" . (int)$id[$x] . "'";
+				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+			}
+
+		}
+
 		$udskriv=1;
 		if (($x>=$start)&&($x<$start+$linjeantal) && ($udskriv)){
 			$y++;
@@ -830,25 +835,6 @@ function udskriv($fakturadatoer,$logtimes,$afdelinger,$sort,$nysort,$idnumre,$fa
 	return ($y);
 } #endfunction udskriv()
 
-/**
- * SST-1149 (moved from udskriv(), quickfix 20260408): a receipt's tidspkt is HH:MM once it is finished
- * (settlePOS.php), but debitor/pos_ordre.php stores Unix time (date("U")) when the order is created, and other
- * orders may have none. Such a receipt gets the time of its last sale line (batch_salg.modtime) as HH:MM, the
- * time Kassespor shows, written back to ordrer.tidspkt.
- *
- * @param int $orderId ordrer.id
- * @return string the HH:MM written, or '' when the receipt has no sale line with a time
- */
-function kassespor_tidspkt($orderId) {
-	$time = '';
-	$qtxt = "SELECT MAX(modtime) AS modtime FROM batch_salg WHERE ordre_id = '" . (int)$orderId . "'";
-	if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-		$time = substr((string)$r[0],11,5);
-		$qtxt = "UPDATE ordrer SET tidspkt = '" . db_escape_string($time) . "' WHERE id = '" . (int)$orderId . "'";
-		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-	}
-	return $time;
-}
 ?>
 
 <?php

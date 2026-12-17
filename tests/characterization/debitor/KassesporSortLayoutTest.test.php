@@ -13,12 +13,15 @@
 //    rows and the sum rows had different numbers of cells: without the Rabat column the BA value stood in a
 //    column without a title. Now every row of the table has the same columns and BA is under its title,
 //    with and without Rabat, also on the extra line of a split payment.
+// 3. The page still writes the shown HH:MM back only for the rows it lists (at most 10000), as before; the sort
+//    reads the shown time without writing. Every page run fails on a PHP warning the page did not have before.
 //
 // The page runs in a child process (support/run_kassespor_page.php) on the test tenant with made-up POS
 // receipts in October 2026.
 //
 // History:
 // 20261218 CL/MMR SST-1149 Created.
+// 20261218 CL/MMR SST-1149 Codex round 1: no write-back beyond the listed rows; the runner's warnings are checked, not swallowed.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -28,6 +31,34 @@ final class KassesporSortLayoutTest extends CharacterizationTestCase
 {
     /** Unix time of 2026-10-29 07:00:00 UTC: what debitor/pos_ordre.php stores in tidspkt when an order is created. */
     private const UNIX_TIDSPKT = '1793257200';
+
+    /**
+     * The PHP diagnostics debitor/kassespor.php gives on origin/master for these requests (unset request keys, the
+     * NULL cookie fields, the table_plan lookup, $popup in the old layout); any other message fails the test.
+     */
+    private const LEGACY_DIAGNOSTICS = [
+        'explode(): Passing null to parameter #2 ($string) of type string is deprecated in kassespor.php',
+        'str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated in kassespor.php',
+        'trim(): Passing null to parameter #1 ($string) of type string is deprecated in kassespor.php',
+        // A receipt without a sale line: the tidspkt repair's substr() of a NULL MAX(modtime), unchanged from origin/master.
+        'substr(): Passing null to parameter #1 ($string) of type string is deprecated in kassespor.php',
+        'Undefined variable $popup in kassespor.php',
+        'Trying to access array offset on false in db_query.php',
+        'Trying to access array offset on false in kassespor.php',
+        'Undefined variable $editCashNo in kassespor.php',
+        'Undefined array key "afdelinger" in kassespor.php', 'Undefined array key "betalinger2" in kassespor.php',
+        'Undefined array key "betalinger" in kassespor.php', 'Undefined array key "borde" in kassespor.php',
+        'Undefined array key "changeCashNo" in kassespor.php', 'Undefined array key "fakturadatoer" in kassespor.php',
+        'Undefined array key "fakturanumre" in kassespor.php', 'Undefined array key "id" in kassespor.php',
+        'Undefined array key "idnumre" in kassespor.php', 'Undefined array key "kasser" in kassespor.php',
+        'Undefined array key "kontonumre" in kassespor.php', 'Undefined array key "logtimes" in kassespor.php',
+        'Undefined array key "modtagelser2" in kassespor.php', 'Undefined array key "modtagelser" in kassespor.php',
+        'Undefined array key "newCashNo" in kassespor.php', 'Undefined array key "nysort" in kassespor.php',
+        'Undefined array key "refs" in kassespor.php', 'Undefined array key "ret_bet_id" in kassespor.php',
+        'Undefined array key "sort" in kassespor.php', 'Undefined array key "start" in kassespor.php',
+        'Undefined array key "status" in kassespor.php', 'Undefined array key "submit" in kassespor.php',
+        'Undefined array key "summer" in kassespor.php',
+    ];
 
     /** @var array<string, int> receipt name => ordrer.id */
     private static array $receipts = [];
@@ -132,6 +163,51 @@ final class KassesporSortLayoutTest extends CharacterizationTestCase
         }
     }
 
+    /**
+     * Receipts beyond the page's 10000-row limit keep their tidspkt: only the listed rows get the shown HH:MM written
+     * back. 10000 newer receipts with higher ids fill the limit, for a sort on Id and for the default sort.
+     */
+    public function testReceiptsBeyondTheListLimitAreNotWritten(): void
+    {
+        $item = self::$fx->item();
+        $debtor = self::$fx->debtor();
+        $excluded = [];
+        foreach (['with_sale' => true, 'without_sale' => false] as $name => $withSale) {
+            $order = self::$fx->order($debtor, [['item' => $item, 'pris' => 100]], ['art' => 'PO', 'status' => 3, 'ordredate' => '2026-10-01']);
+            self::rows("UPDATE ordrer SET fakturadate = '2026-10-01', tidspkt = $1, fakturanr = $2, felt_5 = '1' WHERE id = $3",
+                [self::UNIX_TIDSPKT, (string)(5000 + $order['id']), $order['id']]);
+            if ($withSale) {
+                self::rows("INSERT INTO batch_salg (salgsdate, vare_id, ordre_id, pris, antal, modtime) VALUES ('2026-10-01', $1, $2, 100, 1, '2026-10-01 10:15:00')",
+                    [$item['id'], $order['id']]);
+            }
+            $excluded[$name] = $order['id'];
+        }
+        $columns = implode(', ', array_map(static fn ($r) => $r['column_name'], self::rows(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'ordrer' AND column_name <> 'id' ORDER BY ordinal_position"
+        )));
+        $source = self::$receipts['new_0905'];
+        $bulk = self::rows("INSERT INTO ordrer ($columns) SELECT $columns FROM ordrer CROSS JOIN generate_series(1, 10000) WHERE ordrer.id = $1 RETURNING id", [$source]);
+        $bulkIds = array_map(static fn ($r) => (int)$r['id'], $bulk);
+        try {
+            self::assertGreaterThan(max($excluded), min($bulkIds));
+            self::rows("UPDATE ordrer SET fakturadate = '2026-10-25', tidspkt = '12:00' WHERE id BETWEEN $1 AND $2", [min($bulkIds), max($bulkIds)]);
+            foreach (['sort=' . rawurlencode('id desc'), ''] as $query) {
+                $this->page($query, '-');
+                foreach ($excluded as $name => $id) {
+                    self::assertSame(self::UNIX_TIDSPKT, self::one('SELECT tidspkt FROM ordrer WHERE id = $1', [$id])['tidspkt'], "$name, query '$query'");
+                }
+            }
+            // Listed: sorted on Bondato ascending the two old receipts are inside the limit and get the shown time.
+            $this->page('nysort=fakturadate&sort=' . rawurlencode('fakturadate desc'), '-');
+            self::assertSame('10:15', self::one('SELECT tidspkt FROM ordrer WHERE id = $1', [$excluded['with_sale']])['tidspkt']);
+        } finally {
+            self::rows('DELETE FROM ordrer WHERE id BETWEEN $1 AND $2', [min($bulkIds), max($bulkIds)]);
+            self::rows('DELETE FROM batch_salg WHERE ordre_id = ANY($1::int[])', ['{' . implode(',', $excluded) . '}']);
+            self::rows('DELETE FROM ordrelinjer WHERE ordre_id = ANY($1::int[])', ['{' . implode(',', $excluded) . '}']);
+            self::rows('DELETE FROM ordrer WHERE id = ANY($1::int[])', ['{' . implode(',', $excluded) . '}']);
+        }
+    }
+
     /** @return array<string, array{string, bool}> layout (grupper USET box3) and whether the Rabat column is shown */
     public static function layouts(): array
     {
@@ -220,6 +296,11 @@ final class KassesporSortLayoutTest extends CharacterizationTestCase
     {
         $res = self::runChild('run_kassespor_page.php', [CharacterizationEnv::sessionId(), $query, $cookie]);
         $this->assertStringContainsString('ksGridTable', $res['stdout'], "the page is drawn.\nstderr: {$res['stderr']}");
+        foreach (explode("\n", $res['stderr']) as $line) {
+            if (preg_match('/^chartest-diagnostic: (.*) in ([\w.]+):\d+$/', $line, $m)) {
+                $this->assertContains("$m[1] in $m[2]", self::LEGACY_DIAGNOSTICS, "a PHP diagnostic the page did not have before: $line");
+            }
+        }
         $doc = new DOMDocument();
         libxml_use_internal_errors(true);
         $doc->loadHTML('<?xml encoding="UTF-8">' . $res['stdout']);
