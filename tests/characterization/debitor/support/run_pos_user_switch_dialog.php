@@ -24,8 +24,13 @@ $s_id = 'mb162test';
 $db = 'mb162test';
 $ifs = '12px';
 $sprog_id = 1;
-$rows = array_map(fn($name) => ['brugernavn' => $name], $case['users'] ?? []);
-$passwordOk = (bool)($case['passwordOk'] ?? false);
+// the real lookup helpers from includes/std_func.php, loaded once before the case is read
+$stdFunc = __DIR__ . '/../../../../includes/std_func.php';
+foreach (['function ifset(', 'function ifset_resolve_default(', 'function if_array('] as $helper) {
+	eval(extractBlock($stdFunc, $helper));
+}
+$rows = array_map(fn($name) => ['brugernavn' => $name], if_array($case, 'users'));
+$passwordOk = (bool)ifset($case, 'passwordOk', false);
 $posNavigationQuery = '';
 $writes = [];
 $included = [];
@@ -118,12 +123,10 @@ function report(string $html): void
 $page = __DIR__ . '/../../../../debitor/pos_ordre.php';
 // the switch re-reads connect.php and online.php; here they are only recorded
 eval(str_replace(
-	['include("../includes/connect.php");', 'include("../includes/online.php");'],
+	["include(__DIR__ . '/../includes/connect.php');", "include(__DIR__ . '/../includes/online.php');"],
 	["\$GLOBALS['included'][] = 'connect.php';", "\$GLOBALS['included'][] = 'online.php';"],
 	extractBlock($page, 'function skift_bruger(')));
 if (isset($case['get']) || isset($case['post'])) {
-	eval(extractBlock(__DIR__ . '/../../../../includes/std_func.php', 'function ifset('));
-	eval(extractBlock(__DIR__ . '/../../../../includes/std_func.php', 'function ifset_resolve_default('));
 	eval(extractBlock($page, 'function posUserSwitchReturn('));
 }
 

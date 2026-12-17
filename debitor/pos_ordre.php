@@ -162,7 +162,8 @@
 // 20261217 CL/MMR SST-1128: The user-switch dialog keeps the order, table and menu it was opened from, and the switch is handled before the order is chosen.
 //                 After the right password the till goes back to that order, table and menu; after a wrong one the user is unchanged and the till goes back to it too.
 //                 Without an order or table (the timeout switch) the till chooses the order as before, and a wrong password opens the dialog again.
-//                 The user name is escaped in the password check.
+//                 The user name is escaped in the password check and in the Ekspedient button's lookup, and the order id there is cast to a number.
+//                 The switch dialog compares user names as strings, so with the user 1 active the user 01 is still offered, and the other way round.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -370,10 +371,11 @@ if (!$projekt) {
 	($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) ? $projekt = $r['box9'] : $projekt = '';
 }
 if (isset($_GET['skift_bruger'])) {
-	if ($_GET['skift_bruger'] == 1)
+	if ($_GET['skift_bruger'] == 1) {
 		skift_bruger(null, null, 1, posUserSwitchReturn($_GET));
-	elseif ($_GET['skift_bruger'] == 2 && $_GET['brugernavn'])
+	} elseif ($_GET['skift_bruger'] == 2 && $_GET['brugernavn']) {
 		skift_bruger($_GET['brugernavn'], null, 2);
+	}
 	exit;
 }
 if (isset($_POST['ny_bruger'])) {
@@ -2141,8 +2143,10 @@ function skift_bruger($ny_bruger, $kode, $pwtjek, $retur = array()) {
 		print "<tr><td><big>" . findtekst('2252|Ekspedient', $sprog_id) . ": </big><select class=\"inputbox\" style=\"width:100px;font-size:$ifs;\" NAME=\"ny_bruger\">\n";
 		print "<option>$brugernavn</option>\n";
 		for ($x = 0; $x < count($loginnavn); $x++) {
-			if ($loginnavn[$x] != $brugernavn)
+			// strict: a loose != would treat the user names 01 and 1 as the same user and leave the other one out
+			if ((string) $loginnavn[$x] !== (string) $brugernavn) {
 				print "<option>$loginnavn[$x]</option>\n";
+			}
 		}
 		print "</option></td>\n";
 		print "<td><input class=\"inputbox\" type=\"password\" style=\"width:100px;font-size:$ifs;\" name=\"kode\" value=\"\"></td></tr>\n";
@@ -2157,18 +2161,20 @@ function skift_bruger($ny_bruger, $kode, $pwtjek, $retur = array()) {
 		print "</td></tr>\n";
 		print "</tbody></table>\n";
 	} elseif ($pwtjek == 2) {
-		$id = if_isset($_GET['id']);
-		$menu_id = if_isset($_GET['menu_id']);
-		$qtxt = "select brugernavn from brugere where brugernavn = '$ny_bruger' or lower(brugernavn) = '" . strtolower($ny_bruger) . "' or upper(brugernavn) = '" . strtoupper($ny_bruger) . "'";
+		$id = (int) ifset($_GET, 'id', 0);
+		$menu_id = ifset($_GET, 'menu_id');
+		$qtxt = "select brugernavn from brugere where brugernavn = '" . db_escape_string($ny_bruger) . "' or lower(brugernavn) = '" . db_escape_string(strtolower($ny_bruger)) . "'";
+		$qtxt .= " or upper(brugernavn) = '" . db_escape_string(strtoupper($ny_bruger)) . "'";
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 		if ($brugernavn = $r['brugernavn']) {
 			if ($id) { #20170417
 				$qtxt = "select status from ordrer where id = '$id'";
 				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-				if ($r['status'] >= 3)
+				if ($r['status'] >= 3) {
 					$id = 0;
+				}
 			}
-			include("../includes/connect.php");
+			include(__DIR__ . '/../includes/connect.php');
 			$qtxt = "update online set brugernavn='" . db_escape_string($brugernavn) . "' where session_id='$s_id' and db = '$db'";
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 			print "<meta http-equiv=\"refresh\" content=\"0;URL=pos_ordre.php?{$posNavigationQuery}id=$id&menu_id=$menu_id\">\n";
@@ -2183,11 +2189,11 @@ function skift_bruger($ny_bruger, $kode, $pwtjek, $retur = array()) {
 		$pw1 = md5($kode);
 		$pw2 = saldikrypt($r['id'], $kode);
 		if (db_fetch_array(db_select("select id from brugere where brugernavn ='$nyBrugerSql' and (kode = '$pw1' or kode ='$pw2')", __FILE__ . " linje " . __LINE__))) {
-			include("../includes/connect.php");
+			include(__DIR__ . '/../includes/connect.php');
 			db_modify("update online set brugernavn='$nyBrugerSql' where session_id='$s_id' and db = '$db'", __FILE__ . " linje " . __LINE__);
 			$brugernavn = $ny_bruger;
 			print "<input type=\"hidden\" name=\"brugernavn\" value=\"$brugernavn\">\n";
-			include("../includes/online.php");
+			include(__DIR__ . '/../includes/online.php');
 		} else {
 			$alert = findtekst(1868, $sprog_id);
 			print "<BODY onLoad=\"javascript:alert('$alert')\">\n";

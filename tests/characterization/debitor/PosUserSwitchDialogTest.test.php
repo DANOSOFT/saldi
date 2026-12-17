@@ -1,6 +1,7 @@
 <?php
 // 20261217 CL/MMR SST-1128 The dialog keeps the order, table and menu it was opened from, and the posted switch (the page's real POST block) goes back to them after a right and after a wrong password.
 //                 The timeout switch (id=0) keeps the usual choice of order.
+//                 With the user 1 active the dialog still offers the user 01, and the other way round.
 
 declare(strict_types=1);
 
@@ -127,5 +128,19 @@ final class PosUserSwitchDialogTest extends TestCase
             self::assertSame([], $result['writes']);
             self::assertSame('pos_ordre.php?id=12', $result['refresh']);
         }
+    }
+
+    /**
+     * The user names 1 and 01 are different users: with either one active, the dialog lists it first and still offers the other.
+     */
+    public function testTheDialogOffersTheOtherNumericUser(): void
+    {
+        $users = ['01', '1', 'anna'];
+        $result = self::runCase(['users' => $users, 'active' => '01', 'get' => ['skift_bruger' => '1']]);
+        self::assertSame(['01', '1', 'anna'], array_map(fn($o) => $o['name'], $result['options']));
+
+        $result = self::runCase(['users' => $users, 'active' => '1', 'get' => ['skift_bruger' => '1']]);
+        self::assertSame(['1', '01', 'anna'], array_map(fn($o) => $o['name'], $result['options']));
+        self::assertSame([], $result['writes']);
     }
 }
