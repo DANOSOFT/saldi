@@ -87,6 +87,7 @@
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 // 20261217 CL/MMR SST-1029 lagerstatus of items with batch control is set once to the rest of their batches per warehouse and variant (includes/opdat_func/repairBatchStockStatus.php).
 //                 Only where the batches' rest equals varer.beholdning; other items are left alone and listed in the flag system/batch_stock_status.
+//                 Review (PR #1413): the flag also names the repaired items with their figures before and after.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1092,7 +1093,8 @@ if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 // right all along: where the rest of an item's batches equals varer.beholdning, lagerstatus per warehouse and variant
 // becomes the rest there (no warehouse counts as warehouse 1, as in the stock count). Other items are left alone and
 // logged. Must only reach a server together with or after SST-960. Once, under a lock and in one transaction with the flag
-// system/batch_stock_status, whose description lists the items left alone.
+// system/batch_stock_status, whose description lists the items left alone and the repaired
+// ones with their figures before and after.
 require_once __DIR__ . '/opdat_func/repairBatchStockStatus.php';
 repairBatchStockStatus($db_type);
 

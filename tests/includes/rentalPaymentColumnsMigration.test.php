@@ -15,6 +15,8 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261202 CL/MMR Created (SST-841, review on PR #969).
  * 20261202 CL/MMR Codex round 31: the doubles keep their state in a class and read keys through ifset(), no $GLOBALS lookups.
+ * 20261217 CL/MMR SST-1029 review (PR #1413): the slice ends at the end of the rentalperiod block, not at the file's final ?>,
+ *                 so the blocks appended after it (SST-1029's require_once __DIR__ . '/opdat_func/...') are not run from tests/includes.
  */
 final class rentalPaymentColumnsDb
 {
@@ -86,7 +88,11 @@ final class rentalPaymentColumnsMigration extends TestCase
         $src = (string)file_get_contents(__DIR__ . '/../../includes/betweenUpdates.php');
         $start = strpos($src, '// 20261029 CL/MMR SST-841: rentalperiod.payment_id and payment_url hold');
         self::assertNotFalse($start, 'the rentalperiod block is in includes/betweenUpdates.php');
-        $block = substr($src, $start, strrpos($src, '?>') - $start);
+        // The block is one top-level statement: it ends at the first closing brace in column 0, not at the end of the
+        // file, so blocks appended after it (which may include files relative to includes/) are not run here.
+        $end = strpos($src, "\n}\n", $start);
+        self::assertNotFalse($end, 'the rentalperiod block ends with a closing brace in column 0');
+        $block = substr($src, $start, $end + 2 - $start);
         (static function (string $block, string $db_type): void {
             $db = 'saldi_1';
             eval($block);

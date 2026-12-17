@@ -14,6 +14,7 @@
 // History:
 // 20261217 CL/MMR SST-1029 Created.
 // 20261217 CL/MMR SST-1029 Codex round 1: a stock transfer committed while the repair reads (two connections, made deterministic with a table lock).
+// 20261217 CL/MMR SST-1029 Review (PR #1413): the flag names the repaired items with their figures before and after.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -128,6 +129,9 @@ final class BatchStockStatusRepairTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(6.0, self::stockOf($first), 0.001, 'warehouse 1: 5 + 1');
         $this->assertEqualsWithDelta(3.0, self::stockOf($second), 0.001, 'warehouse 2 was right and stays');
         $this->assertEqualsWithDelta(5.0, self::stockOf($variant), 0.001, 'warehouse 2, variant 7: 4 + 1');
+        $this->assertMatchesRegularExpression('/Repaired: (.*, )?' . preg_quote($item['varenr'], '/')
+            . ' \\(lager 1 2(\\.0+)? -> 6(\\.0+)?; lager 2 variant 7 -1(\\.0+)? -> 5(\\.0+)?\\)/', self::flagDescription(),
+            'the flag names the repaired item with its figures before and after, per warehouse');
     }
 
     public function test_no_warehouse_counts_as_warehouse_1_and_the_row_keeps_its_number(): void

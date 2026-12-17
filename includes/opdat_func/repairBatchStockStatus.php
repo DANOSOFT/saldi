@@ -28,6 +28,7 @@
 //                 Other items are left alone and listed.
 //                 Codex round 1: everything is read in one snapshot (REPEATABLE READ), so a stock transfer committed while the repair reads cannot mix two states.
 //                 A row changed since the snapshot rolls the whole repair back, and the next login tries again.
+//                 Review (PR #1413): the flag's description also names the repaired items with their figures before and after, per warehouse.
 
 if (!function_exists('batchStockStatusKey')) {
 	/**
@@ -171,7 +172,8 @@ if (!function_exists('repairBatchStockStatus')) {
 	 * that UPDATE (PostgreSQL: a serialization error; MySQL, whose UPDATE sees the newest row: the guard matches
 	 * nothing), and then the whole repair is rolled back without the flag and the next login tries again. Runs once: the flag settings system/batch_stock_status is written in the same transaction as the rows,
 	 * under a lock, and read again once the lock is held. Changed and listed items are logged with error_log(), and the
-	 * flag's description holds the counts and the item numbers of the listed items.
+	 * flag's description holds the counts, the item numbers of the listed items and the repaired items with their
+	 * figures before and after per warehouse (cut off with " ..." near 3900 bytes).
 	 *
 	 * @param string $dbType $db_type from includes/connect.php ('postgresql', 'mysql' or 'mysqli').
 	 * @return string 'done' when the repair is complete (now or earlier), 'busy' when the MySQL lock was not granted,
@@ -236,6 +238,7 @@ if (!function_exists('repairBatchStockStatus')) {
 			}
 			$plan = batchStockStatusPlan($items, $rests, $rows);
 			$log = array();
+			$repairedEntries = array();
 			foreach ($plan['changes'] as $vareId => $itemChanges) {
 				$set = $where = $done = array();
 				foreach ($itemChanges as $id => $change) {
@@ -257,6 +260,16 @@ if (!function_exists('repairBatchStockStatus')) {
 					return 'failed';
 				}
 				$log[] = 'item ' . $items[$vareId]['varenr'] . " (vare_id $vareId) " . implode(', ', $done);
+				// For the flag: the figures by warehouse (and variant), the way the stock pages show them.
+				$where = array();
+				foreach ($rows[$vareId] as $row) {
+					$where[(int) $row['id']] = 'lager ' . (int) $row['lager'] . ((int) $row['variant_id'] ? ' variant ' . (int) $row['variant_id'] : '');
+				}
+				$figures = array();
+				foreach ($itemChanges as $id => $change) {
+					$figures[] = $where[$id] . ' ' . ($change['old'] === null ? 'NULL' : $change['old']) . " -> $change[new]";
+				}
+				$repairedEntries[] = $items[$vareId]['varenr'] . ' (' . implode('; ', $figures) . ')';
 			}
 			$listedNumbers = array();
 			foreach ($plan['listed'] as $vareId => $reason) {
@@ -265,14 +278,20 @@ if (!function_exists('repairBatchStockStatus')) {
 			}
 			$summary = 'SST-1029 lagerstatus of items with batch control set to the rest of their batches: ' . count($plan['changes']) . ' items repaired, ';
 			$summary.= count($plan['listed']) . ' left alone for a manual check';
-			// The item numbers come from the database in its own encoding, so whole numbers are cut off, never bytes.
-			$description = $summary;
-			foreach ($listedNumbers as $i => $varenr) {
-				if (strlen($description) + strlen($varenr) > 3900) {
-					$description .= ' ...';
-					break;
+			// The flag says what changed, so support can answer why a figure moved without the server log: the items
+			// left alone first (they need a hand), then the repaired ones with their figures before and after. The item
+			// numbers come from the database in its own encoding, so whole entries are cut off, never bytes.
+			$description = $summary . '.';
+			$sections = array('Left alone' => $listedNumbers, 'Repaired' => $repairedEntries);
+			foreach ($sections as $label => $entries) {
+				foreach ($entries as $i => $entry) {
+					$piece = ($i ? ', ' : " $label: ") . $entry;
+					if (strlen($description) + strlen($piece) > 3900) {
+						$description .= ' ...';
+						break 2;
+					}
+					$description .= $piece;
 				}
-				$description .= ($i ? ', ' : ': ') . $varenr;
 			}
 			$qtxt = "INSERT INTO settings (var_name, var_grp, var_value, var_description, user_id) ";
 			$qtxt.= "VALUES ('batch_stock_status', 'system', '" . date('Ymd') . "', '" . db_escape_string($description, false) . "', 0)";
