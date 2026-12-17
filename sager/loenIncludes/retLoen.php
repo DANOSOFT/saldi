@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-12-15 ---
+// --- sager/loenIncludes/retLoen.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -62,11 +62,12 @@
 //                  Set refusal status codes while response headers are writable.
 // 20261211 CDX/NTR Preserve explicit case zero, require a fresh rejection reason, and redirect after committing a settlement.
 // 20261215 CDX/NTR SST-980 Share the Dyrtid roster and transfer rules, refuse stale rosters and confirm rejection and transfer commits.
+// 20261217 CDX/NTR Keep new slips owned by the current login and persist their first transfer.
 
 require_once(__DIR__ . '/loenAccess.php');
 
 function ret_loen() {
-	global $brugernavn;
+	global $bruger_id, $brugernavn;
 	global $charset;
 	global $db,$db_encode;
 	global $sag_rettigheder;
@@ -115,6 +116,13 @@ function ret_loen() {
 	$redirectAfterTransfer = false;
 	$datoMangler = loenDatoMangler($_POST); # 20261104 SST-943
 	transaktion('begin');
+	$creationOwner = $brugernavn;
+	if (!$id && !$datoMangler && in_array($request['action'], array('gem', 'afslut'), true) && (int)$bruger_id !== -1) {
+		// Both login editors lock this row before renaming its wage-slip owners.
+		$userId = (int)$bruger_id;
+		$login = db_fetch_array(db_select("select brugernavn from brugere where id='$userId' for update", __FILE__ . " linje " . __LINE__));
+		$creationOwner = $login ? db_escape_string((string)$login['brugernavn'], false) : '';
+	}
 	$targetCaseNumber = in_array($request['action'], array('gem', 'afslut'), true) ? ($_POST['sag_nr'] ?? null) : null;
 	$storedSlip = loenLockSlip($id, $targetCaseNumber, $lockedCases);
 	$owner = $storedSlip && db_escape_string((string)$storedSlip['oprettet_af']) === $brugernavn;
@@ -122,7 +130,7 @@ function ret_loen() {
 		&& loenMayChange($storedSlip, $owner, $approver, $request['action']);
 	$allowed = $id
 		? ($storedSlip && ($request['action'] === 'view' || $canWriteSlip))
-		: in_array($request['action'], array('view', 'gem', 'afslut'), true);
+		: ($request['action'] === 'view' || ($creationOwner !== '' && in_array($request['action'], array('gem', 'afslut'), true)));
 	if (!$allowed) {
 		transaktion('rollback');
 		if (!headers_sent()) {
@@ -298,7 +306,7 @@ function ret_loen() {
 		}
 		if ($afslut=isset($_POST['afslut']) && $afslut) {
 			$afsluttet    = date("U");
-			$afsluttet_af = $brugernavn;
+			$afsluttet_af = $id ? $brugernavn : $creationOwner;
 		} else $afsluttet_af = NULL;
 		for ($x=0;$x<count($medarb_nr);$x++) {
 			$skur1[$x] = if_isset($skur1[$x],0);
@@ -518,15 +526,22 @@ function ret_loen() {
 			}
 		}
 		if (!$id) {
-			$oprettet_af = $brugernavn;
+			$oprettet_af = $creationOwner;
 			$oprettet = date('U');
 			$r = db_fetch_array(db_select("select max(nummer) as nummer from loen",__FILE__ . " linje " . __LINE__));
 			$loen_nr = (int)$r['nummer'] + 1;
-			$qtxt = "insert into loen (art,kategori,nummer,hvem,sag_nr,sag_id,oprettet,afsluttet,godkendt,afregnet,oprettet_af,ansatte,datoer,fordeling,loen,timer,t50pct,t100pct,mentor,skur,sum,loendate,tekst,korsel,opg_id,opg_nr,sag_ref,afvist,afvist_af,afvist_pga,feriefra,ferietil) values ('$loen_art','$listevalg','$loen_nr','','$sag_nr','$sag_id','$oprettet','','','','$oprettet_af','$ansatte','$datoer','$fordeling','$loen','$timer','$t50pct','$t100pct','$mentor','$skur','$sum','$loendate','$loen_tekst','$korsel','$opg_id','$opg_nr','$sag_ref','','','$afvist_pga','$feriefra','$ferietil')";
-			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-			$r  = db_fetch_array(db_select("select max(id) as id from loen where nummer='$loen_nr'",__FILE__ . " linje " . __LINE__));
-			$id = $r['id'];
-			$transferSaved = (bool)($afslut && $id);
+			$qtxt = "insert into loen (art,kategori,nummer,hvem,sag_nr,sag_id,oprettet,afsluttet,afsluttet_af,godkendt,afregnet,oprettet_af,ansatte,datoer,fordeling,loen,timer,t50pct,t100pct,mentor,skur,sum,loendate,tekst,korsel,opg_id,opg_nr,sag_ref,afvist,afvist_af,afvist_pga,feriefra,ferietil) values ('$loen_art','$listevalg','$loen_nr','','$sag_nr','$sag_id','$oprettet','$afsluttet','$afsluttet_af','','','$oprettet_af','$ansatte','$datoer','$fordeling','$loen','$timer','$t50pct','$t100pct','$mentor','$skur','$sum','$loendate','$loen_tekst','$korsel','$opg_id','$opg_nr','$sag_ref','','','$afvist_pga','$feriefra','$ferietil')";
+			try {
+				$id = db_with_exceptions(fn() => db_insert_id($qtxt, __FILE__ . " linje " . __LINE__));
+			} catch (RuntimeException $error) {
+				$id = 0;
+			}
+			if (!$id) {
+				transaktion('rollback');
+				loenSaveError('salary.save_failed|Lønsedlen kunne ikke gemmes', $sprog_id, 500);
+				return;
+			}
+			$transferSaved = (bool)$afslut;
 		}
 		if ($transferSaved && $loen_art === 'akk_afr') {
 			akkDyrtidTransfer($id, $sag_id, $opg_id, $afsluttet, $afsluttet_af, $transferRoster);

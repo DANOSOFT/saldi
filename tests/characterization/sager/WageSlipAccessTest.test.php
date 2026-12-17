@@ -6,6 +6,7 @@
 // 20261211 CDX/NTR Cover read access after case deletion and blank-case saves.
 //                  Cover signed case numbers, explicit zero, full-width slip numbers and failed rejection copies.
 // 20261215 CDX/NTR Cover a failed rejection commit and refuse transfer when a Dyrtid roster changed.
+// 20261217 CDX/NTR Exercise first saves and transfers after a concurrent login rename.
 
 declare(strict_types=1);
 
@@ -25,6 +26,7 @@ final class WageSlipAccessTest extends TestCase {
 			'afsluttet_af' => '', 'godkendt_af' => '', 'afvist_af' => ''
 		), $changes);
 		$GLOBALS['brugernavn'] = 'installer';
+		$GLOBALS['bruger_id'] = 11;
 		$GLOBALS['sag_rettigheder'] = '0000000';
 		$GLOBALS['overtid_50pct'] = $GLOBALS['overtid_100pct'] = 0;
 		$GLOBALS['sprog_id'] = 1;
@@ -263,6 +265,44 @@ final class WageSlipAccessTest extends TestCase {
 			$form[$key] = array();
 		}
 		return $form;
+	}
+
+	public function testFirstSaveUsesTheLockedLoginNameAfterARename(): void {
+		$this->boot();
+		WageSlipHarness::$currentLogin = "new'name";
+		$form = $this->saveForm();
+		$form['id'] = '0';
+
+		try {
+			$this->request($form);
+			self::fail('The new slip did not reach rendering');
+		} catch (WageSlipRenderReached) {
+			self::assertSame("select brugernavn from brugere where id='11' for update", WageSlipHarness::$queries[0]);
+			self::assertStringContainsString("'','','','','new''name'", WageSlipHarness::$writes[0]);
+		}
+	}
+
+	public function testFirstSettlementTransferInsertsItsOwnTransferState(): void {
+		$this->boot();
+		WageSlipHarness::$currentLogin = 'renamed';
+		WageSlipHarness::$caseZero = 9;
+		$form = $this->saveForm();
+		unset($form['gem']);
+		$form['id'] = '0';
+		$form['afslut'] = 'Overfør';
+		$form['afs'] = '2';
+		$form['loen_art'] = 'akk_afr';
+		$form['sag_nr'] = '0';
+		$form['dyrtid_roster'] = akkDyrtidRosterRevision(9, 0, array());
+
+		try {
+			$this->request($form);
+			self::fail('The transferred settlement did not reach rendering');
+		} catch (WageSlipRenderReached) {
+			self::assertStringContainsString('oprettet,afsluttet,afsluttet_af', WageSlipHarness::$writes[0]);
+			self::assertMatchesRegularExpression("/'[0-9]+','renamed','','','renamed'/", WageSlipHarness::$writes[0]);
+			self::assertStringContainsString("master_id='99'", WageSlipHarness::$writes[1]);
+		}
 	}
 
 	public function testAnOwnerCanSaveButCannotInjectAnotherTargetThroughSum(): void {

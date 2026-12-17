@@ -5,6 +5,7 @@
 // 20261211 CDX/NTR Model a wage slip whose case was deleted.
 //                  Return the inserted slip ID and resolve a case numbered zero.
 // 20261215 CDX/NTR Model transaction outcomes so a failed commit can be exercised.
+// 20261217 CDX/NTR Supply the current name for the locked login during creation.
 
 final class WageSlipRenderReached extends RuntimeException {}
 
@@ -20,9 +21,16 @@ final class WageSlipHarness {
 	public static ?int $insertedSlipId = 99;
 	public static bool $stopBeforeRender = false;
 	public static bool $commitSucceeds = true;
+	public static ?string $currentLogin = null;
 
 	public static function select(string $sql): ArrayIterator {
 		self::$queries[] = $sql;
+		if ($sql === "select brugernavn from brugere where id='11' for update") {
+			return new ArrayIterator(self::$currentLogin === null ? array() : array(array('brugernavn' => self::$currentLogin)));
+		}
+		if ($sql === "select max(nummer) as nummer from loen") {
+			return new ArrayIterator(array(array('nummer' => 12)));
+		}
 		if (str_starts_with($sql, 'select sag_id from loen')) {
 			return new ArrayIterator(array(array('sag_id' => self::$initialCase ?? self::$slip['sag_id'])));
 		}
