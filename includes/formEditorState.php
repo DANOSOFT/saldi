@@ -1,5 +1,5 @@
 <?php
-// ---- includes/formEditorState.php --- ver 5.1.1 --- 2026.12.07 ---
+// ---- includes/formEditorState.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,9 @@
 // 20261207 CL/LH A language name with a folder separator never reaches a logo file name (fe_logo_lang_ok()): fe_composite_logo() stamps nothing and fe_logo_ground() finds no background for it.
 //                A posted sprog of '../7/faktura' stamped this ledger's logo onto ledger 7's faktura_bg.pdf (Saul on PR #1199).
 //                fe_logo_stamp_lang() refuses such a prefix too, so one an earlier save left in fe_logo_meta.json is not stamped again when a background is uploaded or deleted.
+// 20261217 CL/MMR Each logo upload waits under its own name, fe_logo_pending_<token>.png, and fe_logo_activate_pending() makes only the upload with the token the saving page sent live (SST-1112).
+//                 Before, one fe_logo_pending.png per ledger went live at any Gem & aktivér, also one from another tab or user that had not uploaded it.
+//                 An upload removes pending files older than a week and the old shared fe_logo_pending.png (fe_logo_pending_cleanup()); Fjern logo removes the page's own pending upload.
 if (!function_exists('fe_state_get')):
 
 function fe_state_get(string $name): string
@@ -86,15 +89,17 @@ function fe_draft_name(int $form, string $sprog): string
 }
 
 /**
- * Store an uploaded logo as logolib/<db_id>/fe_logo_pending.png (live as fe_logo.png at Gem & aktivér): png or jpg up to 5 MB, re-encoded to drop embedded scripts and
- * metadata (NR-8) and capped at 1500 px. It is placed on printed forms when a form is saved in the form editor.
+ * Store an uploaded logo as logolib/<db_id>/fe_logo_pending_<token>.png (live as fe_logo.png at Gem & aktivér with that token,
+ * fe_logo_activate_pending()): png or jpg up to 5 MB, re-encoded to drop embedded scripts and metadata (NR-8) and capped at
+ * 1500 px. It is placed on printed forms when a form is saved in the form editor. Each upload has its own token, so a save
+ * from another tab or user never makes this upload live (SST-1112).
  *
- * @return array{ok: bool, error: string, w: int, h: int, url: string}
+ * @return array{ok: bool, error: string, w: int, h: int, url: string, token: string}
  */
 function fe_logo_store($dbId, string $tmp, int $size): array
 {
 	$fail = function (string $e) {
-		return array('ok' => false, 'error' => $e, 'w' => 0, 'h' => 0, 'url' => '');
+		return array('ok' => false, 'error' => $e, 'w' => 0, 'h' => 0, 'url' => '', 'token' => '');
 	};
 	if ($tmp === '' || !is_uploaded_file($tmp)) return $fail('nofile');
 	if ($size > 5 * 1024 * 1024) return $fail('toobig');
@@ -105,8 +110,10 @@ function fe_logo_store($dbId, string $tmp, int $size): array
 
 	$dir = "../logolib/" . (int) $dbId;
 	if (!is_dir($dir)) @mkdir($dir, 0775, true);
-	$png = "$dir/fe_logo_pending.png";   // live (fe_logo.png) at Gem & aktivér, formeditor.php save
-	$new = "$dir/fe_logo_new.png";
+	fe_logo_pending_cleanup($dir);
+	$token = bin2hex(random_bytes(16));
+	$png = fe_logo_pending_path($dbId, $token);   // live (fe_logo.png) at Gem & aktivér with this token, formeditor.php save
+	$new = "$dir/fe_logo_new_$token.png";
 	@unlink($new);
 	$ok = false;
 	if (function_exists('shell_exec')) {
@@ -124,7 +131,42 @@ function fe_logo_store($dbId, string $tmp, int $size): array
 	@unlink("../logolib/logo_" . (int) $dbId . ".eps");
 	$ni = @getimagesize($png);
 	if ($ni) { $w = (int) $ni[0]; $h = (int) $ni[1]; }
-	return array('ok' => true, 'error' => '', 'w' => $w, 'h' => $h, 'url' => "../logolib/" . (int) $dbId . "/fe_logo_pending.png?t=" . time());
+	return array('ok' => true, 'error' => '', 'w' => $w, 'h' => $h, 'url' => $png . "?t=" . time(), 'token' => $token);
+}
+
+/**
+ * The file an upload with this token waits in, or '' for a token fe_logo_store() never gives (32 lower-case hex digits),
+ * so a posted token never reaches another file or folder.
+ */
+function fe_logo_pending_path($dbId, string $token): string
+{
+	if (!preg_match('/^[0-9a-f]{32}$/', $token)) return '';
+	return "../logolib/" . (int) $dbId . "/fe_logo_pending_$token.png";
+}
+
+/**
+ * Gem & aktivér: the upload with this token becomes the live logo (fe_logo.png). Uploads from other tabs or users wait on.
+ *
+ * @return string 'live' when it went live, 'none' without a token, 'missing' when the upload with the token is gone
+ *                (Fjern logo, or removed as older than a week) or could not be renamed
+ */
+function fe_logo_activate_pending($dbId, string $token): string
+{
+	if ($token === '') return 'none';
+	$pend = fe_logo_pending_path($dbId, $token);
+	if ($pend === '' || !file_exists($pend)) return 'missing';
+	return @rename($pend, "../logolib/" . (int) $dbId . "/fe_logo.png") ? 'live' : 'missing';
+}
+
+// Uploads nobody saved: pending files older than $maxAge seconds, and the shared fe_logo_pending.png from before SST-1112,
+// which no page can make live any more.
+function fe_logo_pending_cleanup(string $dir, int $maxAge = 604800): void
+{
+	@unlink("$dir/fe_logo_pending.png");
+	foreach (array_merge(glob("$dir/fe_logo_pending_*.png") ?: array(), glob("$dir/fe_logo_new_*.png") ?: array()) as $f) {
+		$t = @filemtime($f);
+		if ($t !== false && $t < time() - $maxAge) @unlink($f);
+	}
 }
 
 endif;
@@ -332,7 +374,8 @@ function fe_logo_background_changed($db_id, string $name, bool $deleted): void {
 }
 
 // Fjern logo: every stamp still in place gets the user's own file back, or goes when there was none; the kept copies go too.
-function fe_logo_remove_all($db_id): void {
+// The page's own pending upload ($pendingToken) goes too; one another tab or user uploaded waits for its own save.
+function fe_logo_remove_all($db_id, string $pendingToken = ''): void {
 	$dir = "../logolib/$db_id";
 	$m = fe_logo_meta_load($dir);
 	foreach ($m['out'] as $file => $rec) {
@@ -346,6 +389,8 @@ function fe_logo_remove_all($db_id): void {
 	@unlink("$dir/fe_logo_meta.json");
 	@unlink("$dir/fe_logo.png");
 	@unlink("$dir/fe_logo_pending.png");
+	$pend = fe_logo_pending_path($db_id, $pendingToken);
+	if ($pend !== '') @unlink($pend);
 	@unlink("$dir/fe_logors.png");
 	@array_map('unlink', glob("$dir/*_feprev.png") ?: array());
 }
