@@ -1,6 +1,8 @@
 <?php
 // 20261006 CL/LH SST-837: the legacy layout now also carries font-variant-ligatures:none.
 // 20260929 CDX/PHR Cover HTML typography and configurable rules through the form renderer.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 chdir(__DIR__ . '/../../debitor');
 set_error_handler(function ($severity, $message, $file, $line) {
     throw new ErrorException($message, 0, $severity, $file, $line);
