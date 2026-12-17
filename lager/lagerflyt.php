@@ -44,6 +44,8 @@ uden uden ordre & linje_id, med det flyttede antal som antal & rest, snitprisen 
 //                 It locks the item first, reads the batches locked and writes lagerstatus relative to the row instead of writing back the figure it read.
 //                 The form and the move use the warehouse's oldest stock row, and a move of more than that row holds now is refused without writing anything.
 //                 Antal with a decimal comma is moved as written, and an Antal that is not a figure or has more than 3 decimals is refused.
+//                 Review: a move of batches that balances at 3 decimals (0,7 + 0,6 for 1,3) is committed, and one that does not balance is rolled back.
+//                 An Antal under 1 is moved, and 0 gets a message.
 
 @session_start();
 $s_id=session_id();
@@ -87,8 +89,11 @@ $antalText = trim((string)($_POST['antal'] ?? ''));
 $antalOk = (bool)preg_match('/^[0-9]+([.,][0-9]{1,3})?$/', $antalText);
 if (isset($_POST['opdater']) && !$antalOk) {
 	alert("Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5");
+} elseif (isset($_POST['opdater']) && (float)str_replace(',', '.', $antalText) <= 0) {
+	alert("Skriv det antal, der skal flyttes, fx 2 eller 0,5");
 }
-if (isset($_POST['opdater']) && $antalOk && (float)str_replace(',', '.', $antalText) >= 1) {
+# Any Antal above 0 is moved, also one under 1 (0,5), as the stock keeps 3 decimals
+if (isset($_POST['opdater']) && $antalOk && (float)str_replace(',', '.', $antalText) > 0) {
 	$opdater=$_POST['opdater'];
 	# The form's values as numbers, once, so every statement below uses the same figures
 	$vare_id = (int)$_POST['vare_id'];
@@ -136,9 +141,10 @@ if (isset($_POST['opdater']) && $antalOk && (float)str_replace(',', '.', $antalT
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					$reg-= $bk_rest[$x];
 					$sum+= $bk_pris[$x]*$bk_rest[$x];
-					$nyt_antal-=$bk_rest[$x];
+					# Rounded to the 3 decimals the stock keeps, so 0,7 + 0,6 of 1,3 leaves 0 and not a float residue
+					$nyt_antal = round($nyt_antal - $bk_rest[$x], 3);
 				} else {
-					$ny_rest=$bk_rest[$x]-$nyt_antal;
+					$ny_rest = round($bk_rest[$x] - $nyt_antal, 3);
 					$qtxt="update batch_kob set  rest = '$ny_rest' where id='$bk_id[$x]'";
 					db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					$qtxt = "insert into batch_salg ";
@@ -189,7 +195,9 @@ if (isset($_POST['opdater']) && $antalOk && (float)str_replace(',', '.', $antalT
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		}
 	}
-	if ($reg) {
+	# The batches and the stock keep 3 decimals, so a balanced move is 0 at 3 decimals (0,7 + 0,6 - 1,3 is 2.2e-16 as floats)
+	if (round($reg, 3)) {
+		transaktion('rollback');
 		if (!function_exists('saldi_error_box') || saldi_error_box(__FILE__ . " linje " . __LINE__, "lagerflyt: $reg kunne ikke registreres (vare_id $vare_id, variant $variant_id, lager $lager -> $nyt_lager, antal $antal)", '', false, 'app') === 'nosession') alert("Der er sket en fejl ved flytning mellem lagre - Ring til Danosoft på tlf 4690 2208 for opklaring");
 	} elseif ($antal > $max_antal) {
 		transaktion('rollback');
@@ -213,7 +221,7 @@ while ($r = db_fetch_array($q)) {
 }
 ksort($warehouseNames, SORT_NUMERIC);
 
-$qtxt="select varenr from varer where id=$vare_id";
+$qtxt="select varenr from varer where id=" . (int)$vare_id;
 $r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 $varenr=$r['varenr'];
 # The oldest row of the warehouse, the one a move takes the stock from; no row is no stock

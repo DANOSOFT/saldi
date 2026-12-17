@@ -17,6 +17,7 @@
 // 20261217 CL/MMR Codex round 1: a warehouse with two rows, consecutive moves with the form's own values; a source sold out or removed while the move waits.
 // 20261217 CL/MMR Codex round 2: Antal with a decimal comma or point, over the stock and not a figure.
 // 20261217 CL/MMR Codex round 3: Antal with more than 3 decimals is refused; moves keep the warehouses' and batches' total at the item's stock.
+// 20261217 CL/MMR Review #1415/#1416: batches that add up to the move at 3 decimals (0,7 + 0,6 for 1,3) are moved; Antal 0,5 is moved, 0 gets a message.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -110,11 +111,11 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
     }
 
     /** Every warehouse row and every batch rest of the item adds up to the item card's 6, which a move does not change. */
-    private function assertTotalKept(string $when): void
+    private function assertTotalKept(string $when, string $total = '6.000'): void
     {
-        $this->assertSame('6.000', self::one('SELECT sum(beholdning) AS b FROM lagerstatus WHERE vare_id = $1', [$this->itemId])['b'], "stock rows $when");
-        $this->assertSame('6.000', self::one('SELECT sum(rest) AS r FROM batch_kob WHERE vare_id = $1', [$this->itemId])['r'], "batch rest $when");
-        $this->assertSame('6.000', self::one('SELECT beholdning FROM varer WHERE id = $1', [$this->itemId])['beholdning'], "the item card $when");
+        $this->assertSame($total, self::one('SELECT sum(beholdning) AS b FROM lagerstatus WHERE vare_id = $1', [$this->itemId])['b'], "stock rows $when");
+        $this->assertSame($total, self::one('SELECT sum(rest) AS r FROM batch_kob WHERE vare_id = $1', [$this->itemId])['r'], "batch rest $when");
+        $this->assertSame($total, self::one('SELECT beholdning FROM varer WHERE id = $1', [$this->itemId])['beholdning'], "the item card $when");
     }
 
     /**
@@ -282,6 +283,8 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
             'four decimals, comma' => ['1,2345', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
             'four decimals, point' => ['1.2345', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
             'four decimals, last one 5' => ['1,0005', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
+            'under 1' => ['0,5', "alert('0,5 flyttet fra lager 1 til lager 2')", '5.500'],
+            'nothing to move' => ['0', "alert('Skriv det antal, der skal flyttes, fx 2 eller 0,5')", '6.000'],
             'three decimals, comma' => ['1,125', "alert('1,125 flyttet fra lager 1 til lager 2')", '4.875'],
             'three decimals, point' => ['1.999', "alert('1.999 flyttet fra lager 1 til lager 2')", '4.001'],
         ];
@@ -321,6 +324,45 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
         $this->assertStringContainsString("alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", $this->post('1.751', '1,0005'));
         $this->assertSame([1 => 1.751, 2 => 4.249], $this->stockByWarehouse());
         $this->assertTotalKept('after the refused move');
+    }
+
+    /**
+     * @return array<string, array{0: list<string>, 1: string, 2: string}> batch rests in warehouse 1, Antal typed, their sum
+     */
+    public static function splitBatches(): array
+    {
+        return [
+            '0,7 and 0,6 for 1,3' => [['0.7', '0.6'], '1,3', '1.300'],
+            '0,001 and 1,001 for 1,002' => [['0.001', '1.001'], '1,002', '1.002'],
+            '0,7 and 0,6 for 1.3' => [['0.7', '0.6'], '1.3', '1.300'],
+        ];
+    }
+
+    /**
+     * Batches whose rests add up to the move only at 3 decimals (0.7 + 0.6 - 1.3 is 2.2e-16 as floats): the move is committed.
+     *
+     * @param list<string> $rests
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('splitBatches')]
+    public function test_batches_that_add_up_to_the_move_are_moved(array $rests, string $antal, string $total): void
+    {
+        self::rows('DELETE FROM batch_kob WHERE vare_id = $1', [$this->itemId]);
+        foreach ($rests as $rest) {
+            self::rows(
+                "INSERT INTO batch_kob (kobsdate, fakturadate, vare_id, variant_id, linje_id, ordre_id, pris, antal, rest, lager)
+                 VALUES ('2026-01-05', '2026-01-05', $1, 0, 0, 0, $2, $3, $3, 1)",
+                [$this->itemId, self::PRIS, $rest]
+            );
+        }
+        self::rows('UPDATE lagerstatus SET beholdning = $2 WHERE vare_id = $1 AND lager = 1', [$this->itemId, $total]);
+        self::rows('UPDATE varer SET beholdning = $2 WHERE id = $1', [$this->itemId, $total]);
+
+        $this->assertStringContainsString("alert('$antal flyttet fra lager 1 til lager 2')", $this->post($this->formMax(), $antal));
+        $this->assertSame([1 => 0.0, 2 => (float)$total], $this->stockByWarehouse());
+        $this->assertSame('0.000', $this->batchRest(1));
+        $this->assertSame($total, $this->batchRest(2));
+        $this->assertSame($total, self::one('SELECT sum(antal) AS a FROM batch_salg WHERE vare_id = $1', [$this->itemId])['a']);
+        $this->assertTotalKept("after moving $antal", $total);
     }
 
     public function test_a_move_without_other_writes_moves_the_stock(): void
