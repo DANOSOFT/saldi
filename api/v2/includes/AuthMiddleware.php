@@ -28,9 +28,6 @@ class AuthMiddleware {
             }
         }
         
-        // Debug output
-        error_log("Headers received: " . print_r($headers, true));
-        error_log("API Key found: " . ($apiKey ? 'Yes' : 'No'));
 
         if (!$apiKey) {
             $this->sendErrorResponse('API key is required', 401);
