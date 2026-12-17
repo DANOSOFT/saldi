@@ -19,6 +19,7 @@
 //
 // History:
 // 20261217 CL/MMR MB-86 (Lawrence) created.
+// 20261217 CL/MMR MB-86 (Codex round 14) The helpers' PHPDoc names their parameters and return values (refusedNewLine() had no @return).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -134,7 +135,13 @@ final class JournalAmountRefusedTotalsTest extends CharacterizationTestCase
         return $fields;
     }
 
-    /** The form row the page drew a stored line in (the n of id[n]). */
+    /**
+     * The form row the page drew a stored line in (the n of id[n]).
+     *
+     * @param array<string, string> $fields The journal form, field name => value.
+     * @param int                   $lineId The journal line (kassekladde.id).
+     * @return int
+     */
     private function rowOf(array $fields, int $lineId): int
     {
         foreach ($fields as $name => $value) {
@@ -145,7 +152,12 @@ final class JournalAmountRefusedTotalsTest extends CharacterizationTestCase
         $this->fail("the page drew no form row for journal line $lineId");
     }
 
-    /** The empty row the page draws for a new line: the highest Beløb field (belo<n>). */
+    /**
+     * The empty row the page draws for a new line: the highest Beløb field (belo<n>).
+     *
+     * @param array<string, string> $fields The journal form, field name => value.
+     * @return int
+     */
     private function newRow(array $fields): int
     {
         $rows = [];
@@ -163,6 +175,7 @@ final class JournalAmountRefusedTotalsTest extends CharacterizationTestCase
     /**
      * Posts the form as Gem and returns the page the save drew.
      *
+     * @param array<string, string> $fields The journal form, field name => value.
      * @return string The page's HTML.
      */
     private function save(array $fields): string
@@ -191,7 +204,12 @@ final class JournalAmountRefusedTotalsTest extends CharacterizationTestCase
         return [trim(strip_tags($m[3])), $m[2] !== ''];
     }
 
-    /** @return list<string> The stored amounts of the given lines, three decimals. */
+    /**
+     * The stored amounts of journal lines.
+     *
+     * @param list<int> $lineIds The journal lines (kassekladde.id).
+     * @return list<string> Their stored amounts with three decimals, in the order given.
+     */
     private function storedAmounts(array $lineIds): array
     {
         $amounts = [];
@@ -201,7 +219,20 @@ final class JournalAmountRefusedTotalsTest extends CharacterizationTestCase
         return $amounts;
     }
 
-    /** A new line the save refuses: its Beløb "1234.56" is not a Danish amount. */
+    /**
+     * The journal form with a new line in its empty row that makes the save refuse.
+     *
+     * By default the line's Beløb "1234.56" is not a Danish amount, so the amount is rejected. With a valid amount
+     * (e.g. "5,00") and an unknown debit account (e.g. "99999999") the save is refused for the account instead, and
+     * no amount is rejected.
+     *
+     * @param array<string, string> $fields   The journal form as the page rendered it, field name => value.
+     * @param array{0: int, 1: int} $accounts The debit and the credit account of the new line.
+     * @param string                $amount   The new line's Beløb text.
+     * @param string|null           $debit    A debit account to type instead of $accounts[0], or null.
+     * @return array<string, string> The whole form to post, field name => value: $fields with the new line's
+     *                               bila, dato, besk, d_ty, debe, k_ty, kred and belo fields filled in.
+     */
     private function refusedNewLine(array $fields, array $accounts, string $amount = '1234.56', ?string $debit = null): array
     {
         $n = $this->newRow($fields);
