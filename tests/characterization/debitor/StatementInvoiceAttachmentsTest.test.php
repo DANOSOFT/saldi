@@ -1,0 +1,250 @@
+<?php
+// tests/characterization/debitor/StatementInvoiceAttachmentsTest.test.php
+//
+// SD-916: «Mail kontoudtog» (debitor/mail_kontoudtog.php) can attach the open invoices and credit notes
+// of the statement. This covers what decides that:
+// - which invoices come along: open posts of the account in the period whose invoice number belongs to an
+//   invoiced order or credit note of the same account. A settled invoice, a payment that refers to an
+//   invoice number, an invoice before the period and another customer's invoice with the same number stay out;
+// - formularprint()'s mode 'kontoudtog' (new in SD-916) makes the invoice as for a mail and returns the PDF's path,
+//   while the inkasso mode that debitor/inkassoprint.php uses behaves exactly as before: it takes the print
+//   branch and returns 'OK' with a redirect to the print page;
+// - every open invoice ends up either as a PDF or in the list of invoices that could not be made;
+// - the size limit: invoices that would take the mail over it are left out and named, later smaller ones still fit.
+//
+// The database parts run in child processes (run_statement_invoices.php, run_formularprint.php).
+// Requires the characterization DB env - skips cleanly otherwise (the size limit test needs no database).
+//
+// History:
+// 20261217 CL/MMR SD-916: created.
+
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/../support/CharacterizationEnv.php';
+
+final class StatementInvoiceAttachmentsTest extends TestCase
+{
+    /** @var resource|\PgSql\Connection|null */
+    private static $tenant = null;
+    private static int $customerA;
+    private static int $customerB;
+    /** @var array<string, int> order ids by name */
+    private static array $orders = [];
+
+    private static function setUpDatabase(): void
+    {
+        if (self::$tenant !== null) {
+            return;
+        }
+        $reason = CharacterizationEnv::unavailableReason();
+        if ($reason !== null) {
+            self::markTestSkipped($reason);
+        }
+        CharacterizationEnv::bootstrapTenant(static::class);
+        self::$tenant = CharacterizationEnv::connect(CharacterizationEnv::testDb());
+        $dg = CharacterizationEnv::one(self::$tenant, "SELECT kodenr FROM grupper WHERE art = 'DG' ORDER BY kodenr LIMIT 1");
+        $group = $dg ? (int)$dg['kodenr'] : 1;
+        self::$customerA = self::customer(91601, 'Kontoudtog Kunde A', $group);
+        self::$customerB = self::customer(91602, 'Kontoudtog Kunde B', $group);
+
+        // Customer A: open invoice 916001, settled invoice 916002, open credit note 916003,
+        // open invoice 916004 dated before the period, and a payment that names invoice 916002.
+        self::$orders['open'] = self::order(self::$customerA, 91601, 'DO', '916001', '2026-10-05');
+        self::$orders['settled'] = self::order(self::$customerA, 91601, 'DO', '916002', '2026-10-06');
+        self::$orders['credit'] = self::order(self::$customerA, 91601, 'DK', '916003', '2026-10-07');
+        self::$orders['early'] = self::order(self::$customerA, 91601, 'DO', '916004', '2026-08-01');
+        self::post(self::$customerA, 91601, '916001', 312.50, '0', '2026-10-05', self::$orders['open']);
+        self::post(self::$customerA, 91601, '916002', 312.50, '1', '2026-10-06', self::$orders['settled']);
+        self::post(self::$customerA, 91601, '916003', -312.50, '0', '2026-10-07', self::$orders['credit']);
+        self::post(self::$customerA, 91601, '916004', 312.50, '0', '2026-08-01', self::$orders['early']);
+        self::post(self::$customerA, 91601, '916002', -100.00, '0', '2026-10-08', 0);
+        // Customer B has an invoice with the same number as A's open invoice.
+        self::$orders['otherCustomer'] = self::order(self::$customerB, 91602, 'DO', '916001', '2026-10-09');
+        self::post(self::$customerB, 91602, '916001', 312.50, '0', '2026-10-09', self::$orders['otherCustomer']);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$tenant) {
+            // The runners write the invoice prints and query logs under temp/<test tenant>/, a folder only this
+            // class's tenant uses; remove it with everything in it.
+            $dir = CharacterizationEnv::repoRoot() . '/temp/' . CharacterizationEnv::testDb();
+            if (is_dir($dir) && preg_match('/^[a-z0-9_]+$/', CharacterizationEnv::testDb())) {
+                $items = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+                    RecursiveIteratorIterator::CHILD_FIRST
+                );
+                foreach ($items as $item) {
+                    if ($item->isDir()) {
+                        rmdir($item->getPathname());
+                    } else {
+                        unlink($item->getPathname());
+                    }
+                }
+                rmdir($dir);
+            }
+            pg_close(self::$tenant);
+            self::$tenant = null;
+            CharacterizationEnv::teardownTenant();
+        }
+    }
+
+    private static function customer(int $accountNo, string $name, int $group): int
+    {
+        $row = CharacterizationEnv::one(
+            self::$tenant,
+            "INSERT INTO adresser (kontonr, firmanavn, addr1, postnr, bynavn, email, art, gruppe, betalingsbet, betalingsdage)
+             VALUES ($1, $2, 'Udtogsvej 1', '8000', 'Aarhus', 'kontoudtog@example.invalid', 'D', $3, 'Netto', 8) RETURNING id",
+            [$accountNo, $name, $group]
+        );
+        return (int)$row['id'];
+    }
+
+    /** An invoiced order or credit note of 2 x 125.00 at 25% VAT. */
+    private static function order(int $accountId, int $accountNo, string $type, string $invoiceNo, string $date): int
+    {
+        $sign = $type === 'DK' ? -1 : 1;
+        $row = CharacterizationEnv::one(
+            self::$tenant,
+            "INSERT INTO ordrer (firmanavn, addr1, postnr, bynavn, email, betalingsbet, betalingsdage, kontonr, art, valuta,
+                                 ordredate, levdate, fakturadate, ordrenr, fakturanr, sum, moms, momssats, status, konto_id,
+                                 udskriv_til, sprog)
+             VALUES ('Kontoudtog Kunde', 'Udtogsvej 1', '8000', 'Aarhus', 'kontoudtog@example.invalid', 'Netto', 8, $1, $2, 'DKK',
+                     $3, $3, $3, $4, $5, 250, 62.5, 25, 4, $6, 'PDF', 'Dansk') RETURNING id",
+            [$accountNo, $type, $date, (int)$invoiceNo, $invoiceNo, $accountId]
+        );
+        CharacterizationEnv::rows(
+            self::$tenant,
+            "INSERT INTO ordrelinjer (ordre_id, vare_id, varenr, beskrivelse, enhed, posnr, antal, pris, rabat, momssats, procent)
+             VALUES ($1, 0, 'U1', 'Udtogsvare', 'stk', 1, $2, 125.00, 0, 25, 100)",
+            [(int)$row['id'], 2 * $sign]
+        );
+        return (int)$row['id'];
+    }
+
+    private static function post(int $accountId, int $accountNo, string $invoiceNo, float $amount, string $settled, string $date, int $orderId): void
+    {
+        CharacterizationEnv::rows(
+            self::$tenant,
+            "INSERT INTO openpost (konto_id, konto_nr, faktnr, amount, beskrivelse, udlignet, transdate, uxtid, kladde_id, refnr, valuta, valutakurs)
+             VALUES ($1, $2, $3, $4, 'Kontoudtog test', $5, $6, '0', 0, $7, 'DKK', 100)",
+            [$accountId, (string)$accountNo, $invoiceNo, $amount, $settled, $date, $orderId]
+        );
+    }
+
+    /** @return array<string, mixed> the runner's JSON */
+    private function runner(string $mode, int $accountId, string $from = '2026-09-01', string $to = '2026-12-31'): array
+    {
+        $res = CharacterizationEnv::runChild(
+            __DIR__ . '/../support/run_statement_invoices.php',
+            [CharacterizationEnv::testDb(), $mode, $accountId, $from, $to]
+        );
+        $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
+        $json = $lines !== [] ? json_decode(end($lines), true) : null;
+        $this->assertIsArray($json, "the runner must finish (stdout: {$res['stdout']} stderr: {$res['stderr']})");
+        return $json;
+    }
+
+    public function testTheStatementAttachesItsOpenInvoicesAndCreditNotesOnly(): void
+    {
+        self::setUpDatabase();
+
+        $invoices = $this->runner('list', self::$customerA)['invoices'];
+
+        $this->assertSame([
+            ['ordre_id' => self::$orders['open'], 'fakturanr' => '916001', 'art' => 'DO'],
+            ['ordre_id' => self::$orders['credit'], 'fakturanr' => '916003', 'art' => 'DK'],
+        ], $invoices, 'settled, earlier and paid-against invoices and other customers\' invoices stay out');
+    }
+
+    public function testEachCustomerGetsOnlyItsOwnInvoiceWhenNumbersRepeat(): void
+    {
+        self::setUpDatabase();
+
+        $invoices = $this->runner('list', self::$customerB)['invoices'];
+
+        $this->assertSame([['ordre_id' => self::$orders['otherCustomer'], 'fakturanr' => '916001', 'art' => 'DO']], $invoices);
+    }
+
+    public function testTheStatementModeOfTheInvoicePrintReturnsThePdfPath(): void
+    {
+        self::setUpDatabase();
+
+        $res = CharacterizationEnv::runChild(
+            __DIR__ . '/../support/run_formularprint.php',
+            [self::$orders['open'], 4, CharacterizationEnv::testDb(), 'kontoudtog']
+        );
+        $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
+        $json = $lines !== [] ? json_decode(end($lines), true) : null;
+        $this->assertIsArray($json, "the print must finish (stdout: {$res['stdout']} stderr: {$res['stderr']})");
+
+        $this->assertIsString($json['returned']);
+        $this->assertStringEndsWith('/fakt916001.pdf', $json['returned'], 'the kontoudtog mode returns the invoice PDF, not OK');
+        $this->assertStringNotContainsString('udskriv.php', $json['printed'], 'no redirect to the print page');
+        $this->assertSame([], $json['mails'], 'making the attachment sends no mail');
+        $this->assertArrayHasKey('fakt916001.ps', $json['print_files']);
+        $this->assertStringContainsString('(Udtogsvare)', $json['print_files']['fakt916001.ps']);
+    }
+
+    public function testTheInkassoModeIsUnchanged(): void
+    {
+        self::setUpDatabase();
+
+        $res = CharacterizationEnv::runChild(
+            __DIR__ . '/../support/run_formularprint.php',
+            [self::$orders['open'], 4, CharacterizationEnv::testDb(), 'inkasso']
+        );
+        $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
+        $json = $lines !== [] ? json_decode(end($lines), true) : null;
+        $this->assertIsArray($json, "the print must finish (stdout: {$res['stdout']} stderr: {$res['stderr']})");
+
+        // As on origin/master before SD-916: the print branch, 'OK' and the redirect to the print page.
+        $this->assertSame('OK', $json['returned']);
+        $this->assertStringContainsString('udskriv.php?', $json['printed']);
+        $this->assertStringContainsString('udskriv_til=inkasso', $json['printed']);
+        $this->assertSame([], $json['mails']);
+        $this->assertArrayHasKey('fakt916001.ps', $json['print_files']);
+        $this->assertArrayNotHasKey('fakt916001.pdf', $json['print_files']);
+    }
+
+    public function testEveryOpenInvoiceIsMadeAsAPdfOrReportedAsMissing(): void
+    {
+        self::setUpDatabase();
+
+        $made = $this->runner('pdfs', self::$customerA);
+
+        $this->assertSame([], $made['mails']);
+        $this->assertTrue($made['folder_removed']);
+        $named = array_merge(array_column($made['files'], 'fakturanr'), $made['failed']);
+        sort($named);
+        $this->assertSame(['916001', '916003'], $named, 'nothing disappears without being named');
+        if (is_executable('/usr/bin/ps2pdf')) {
+            $this->assertSame([], $made['failed']);
+            $this->assertSame(['fakt916001.pdf', 'kn916003.pdf'], array_column($made['files'], 'name'));
+            $this->assertSame([true, true], array_column($made['files'], 'pdf'));
+        }
+    }
+
+    public function testInvoicesThatWouldMakeTheMailTooLargeAreLeftOutAndNamed(): void
+    {
+        require_once __DIR__ . '/../../../includes/formFuncIncludes/statementInvoices.php';
+        $dir = sys_get_temp_dir() . '/sd916_' . getmypid() . '_' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $files = [];
+        foreach ([['1', 150], ['2', 300], ['3', 40]] as [$invoiceNo, $size]) {
+            file_put_contents("$dir/f$invoiceNo.pdf", str_repeat('x', $size));
+            $files[] = ['path' => "$dir/f$invoiceNo.pdf", 'name' => "f$invoiceNo.pdf", 'fakturanr' => $invoiceNo];
+        }
+        $files[] = ['path' => "$dir/missing.pdf", 'name' => 'missing.pdf', 'fakturanr' => '4'];
+        try {
+            $fit = statementAttachmentsWithinLimit(200, $files, 400);
+        } finally {
+            array_map('unlink', glob("$dir/*") ?: []);
+            rmdir($dir);
+        }
+
+        $this->assertSame(['1', '3'], array_column($fit['included'], 'fakturanr'), '200 + 150 + 40 stays within 400');
+        $this->assertSame(['2', '4'], $fit['skipped'], 'the 300 byte invoice and the missing file are named as left out');
+        $this->assertSame(7 * 1024 * 1024, STATEMENT_MAIL_ATTACHMENT_LIMIT);
+    }
+}

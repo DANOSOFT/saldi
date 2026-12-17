@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,8 +38,15 @@
 // 20261111 CL/LH An order mail attaches every document on the order (documents table, or the old bilag_<id> files), not only the first.
 //                Ported from PHR's change on the Stillads install (5 Aug 2026).
 // 20261130 CL/MMR SST-1052 The old FTP fallback fetches the attachment with ncftpRun() (no shell) and renames it in PHP.
+// 20261217 CL/MMR SD-916 send_mails() takes further PDFs to attach, used for the open invoices sent with an account statement.
 
-function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr) {
+/**
+ * Sends a document by mail with PHPMailer.
+ *
+ * @param array<int, array{path: string, name: string}> $extraAttachments SD-916 further PDFs to attach,
+ *        such as the open invoices sent with an account statement.
+ */
+function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr,$extraAttachments = array()) {
 print "<!--function send_mails start-->";
 	global $charset;
 	global $db,$db_id,$deb_valuta,$deb_valutakurs;
@@ -376,6 +383,9 @@ print "<!--function send_mails start-->";
 	$mail->AddAttachment("$filnavn","$fakturanavn","base64","application/pdf");      // attachment
 	foreach ($documentAttachments as $documentAttachment) {
 		$mail->AddAttachment($documentAttachment['path'], $documentAttachment['name']);
+	}
+	foreach ($extraAttachments as $extraAttachment) {
+		$mail->AddAttachment($extraAttachment['path'], $extraAttachment['name'], 'base64', 'application/pdf');
 	}
 	if ($mailbilag) $mail->AddAttachment("../temp/$db/$mailbilag","$mailbilag","base64","application/pdf");      // attachment
 	if ($mail_bilag) $mail->AddAttachment("../logolib/$db_id/$bilag.pdf","$bilagnavn.pdf"); // kun hvis checkbox er 'on'.
