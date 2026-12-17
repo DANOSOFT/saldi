@@ -141,7 +141,9 @@ final class MySaleFiveDigitAccountTest extends CharacterizationTestCase
         $id = bin2hex($debtor['id'] . '|' . $debtor['kontonr'] . '@' . CharacterizationEnv::testDb() . '@localhost');
         $sid = 'chartest1020' . bin2hex(random_bytes(8));
         self::$sessions[] = $sid;
-        $res = $this->runChildJson('run_mysale_page.php', ["id=$id$extra", $sid, $page]);
+        $res = $page === 'mylabel.php'
+            ? $this->runChildJson('run_mylabel_page.php', ["id=$id$extra", $sid])
+            : $this->runChildJson('run_mysale_page.php', ["id=$id$extra", $sid]);
         return (string)$res['html'];
     }
 }
