@@ -11,13 +11,30 @@
 //
 // History:
 // 20261217 CL/MMR SST-1171 Created.
+// 20261217 CL/MMR SST-1171 The item group's box3 is restored too, and the restore is checked (Codex).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
+
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class BatchKobInvoiceTest extends CharacterizationTestCase
 {
     private static string $tempDir = '';
     private static bool $madeTempDir = false;
+    /** @var array{0: string, 1: ?string}|null Item group and its installed box3, put back after the blank-box3 case. */
+    private ?array $restoreCostAccount = null;
+
+    protected function tearDown(): void
+    {
+        if ($this->restoreCostAccount !== null) {
+            self::rows(
+                "UPDATE grupper SET box3 = $3 WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
+                [$this->restoreCostAccount[0], self::$regnaar, $this->restoreCostAccount[1]]
+            );
+            $this->restoreCostAccount = null;
+        }
+        parent::tearDown();
+    }
 
     public static function setUpBeforeClass(): void
     {
@@ -63,11 +80,18 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
     /**
      * Where batch_kob() makes stock lines (an item group that carries stock value, in a fiscal year before 2015),
      * they take the order line's project, as typed, and batch_kob() raises no PHP diagnostics.
+     * The test changes the fiscal year and the item group and puts them back exactly, also when box3 was blank.
      */
-    public function test_the_stock_lines_take_the_order_line_project(): void
+    #[DataProvider('costAccountBefore')]
+    public function test_the_stock_lines_take_the_order_line_project(bool $blankCostAccount): void
     {
         $project = "P'1";
         [$sale, $lineId, $batchId, $item] = $this->saleWithBatchKobRow($project);
+        if ($blankCostAccount) {
+            $installed = self::one("SELECT box3 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
+            $this->restoreCostAccount = [(string)$item['gruppe'], $installed['box3']];
+            self::rows("UPDATE grupper SET box3 = '' WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
+        }
         $group = self::one(
             "SELECT box1, box2, box3 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
             [(string)$item['gruppe'], self::$regnaar]
@@ -81,7 +105,7 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
         $stockAccount = trim((string)$group['box2']) ?: $accounts[0]['kontonr'];
         $costAccount = trim((string)$group['box3']) ?: $accounts[1]['kontonr'];
         $ra = self::one("SELECT box2 FROM grupper WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
-        $groupBefore = self::one("SELECT box1, box2, box8 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
+        $groupBefore = self::one("SELECT box1, box2, box3, box8 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
         try {
             // batch_kob() leaves stock value to the newer stock posting from fiscal years starting 2015 or later.
             self::rows("UPDATE grupper SET box2 = '2014' WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
@@ -95,10 +119,14 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
         } finally {
             self::rows("UPDATE grupper SET box2 = $2 WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar, $ra['box2']]);
             self::rows(
-                "UPDATE grupper SET box1 = $3, box2 = $4, box8 = $5 WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
-                [(string)$item['gruppe'], self::$regnaar, $groupBefore['box1'], $groupBefore['box2'], $groupBefore['box8']]
+                "UPDATE grupper SET box1 = $3, box2 = $4, box3 = $5, box8 = $6 WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
+                [(string)$item['gruppe'], self::$regnaar, $groupBefore['box1'], $groupBefore['box2'], $groupBefore['box3'], $groupBefore['box8']]
             );
         }
+        $groupAfter = self::one("SELECT box1, box2, box3, box8 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
+        $this->assertSame($groupBefore, $groupAfter, 'the item group is restored exactly');
+        $raAfter = self::one("SELECT box2 FROM grupper WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
+        $this->assertSame($ra, $raAfter, 'the fiscal year is restored');
 
         $this->assertSame([], $out['diagnostics'], 'batch_kob() raises no PHP warnings or notices');
         $lines = self::rows('SELECT pris, bogf_konto, projekt FROM ordrelinjer WHERE ordre_id = $1 AND posnr = -1 ORDER BY pris', [$sale['id']]);
@@ -108,6 +136,15 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(40.0, (float)$lines[1]['pris'], 0.0001, 'the cost account is debited the cost price');
         $this->assertSame((string)$stockAccount, trim((string)$lines[0]['bogf_konto']), 'the credit line goes to the stock account');
         $this->assertSame((string)$costAccount, trim((string)$lines[1]['bogf_konto']), 'the debit line goes to the cost account');
+    }
+
+    /** @return array<string, array{0: bool}> Whether the item group's box3 is blank before the test fills it. */
+    public static function costAccountBefore(): array
+    {
+        return [
+            'box3 as installed' => [false],
+            'box3 blank' => [true],
+        ];
     }
 
     /**
