@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- signup/aktiver.php --- ver 5.1.0 --- 2026-11-02 ---
+// --- signup/aktiver.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,8 @@
 // 20261102 CL/ASR Trims the password like index/login.php.
 //                 Activation attempts are claimed (recorded, then counted), and max_activations_per_day caps new accounts for the server (counted in signup_activate()).
 //                 A signup whose account build failed three times shows a "call us" page.
+// 20261214 CL/ASR The page says 14 days unless the trial_days setting says otherwise (was 30).
+// 20261216 CL/ASR The page says 30 days again unless the trial_days setting says otherwise.
 
 chdir(__DIR__);
 include(__DIR__ . "/../includes/signupIncludes/signupBootstrap.php");

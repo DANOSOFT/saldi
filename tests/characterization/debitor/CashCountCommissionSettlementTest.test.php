@@ -44,6 +44,7 @@ final class CashCountCommissionSettlementTest extends TestCase
         'The journal settlement leaves out only the lines settled at the cash count',
         "A journal post whose period isn't a date doesn't block the settlement",
         'A journal settlement with spaces in its dates still blocks its period',
+        'The payment list excludes prior-year pending sales and includes posted sales and sales at the cutoff',
     ];
 
     /** @var array{exit:int, stdout:string, stderr:string}|null */

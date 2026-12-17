@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/report/reportSetup.php --- ver 5.0.0 --- 2026.10.27 ---
+// --- debitor/pos_ordre_includes/report/reportSetup.php --- ver 5.1.1 --- 2026.12.06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 // 20261027 CL/MMR SST-897 The Z-report locks the register's proforma row before it reads the data and keeps the lock until the report is saved.
 //                 A second Z-report for the same register waits and reads the counter after the first one took its numbers off.
 //                 The register's counter row is created first when missing, so there is always a row to lock.
+// 20261206 GEM/LH Removed unused getReportType() and getReportId().
 
 
 include("pos_ordre_includes/report/rapportData.php"); #20190219
@@ -72,40 +73,6 @@ function retrieveReportData($kasse,$date) {
 					'cancelledOrderArray' => cancelledOrders($kasse),
 					'correctionArray' => correctionOrders($kasse),
 					'priceCorrectionArray' => priceCorrectionOrders($kasse,$date)];
-}
-
-function getReportType($key) {
-	switch($key) {
-		case "groupArray":            return "Item group description";
-		case "paymentArray":          return "Payment method";
-		case "vatArray":              return "Vat payment";
-		case "turnoverWithoutVat":    return "Turnover without vat";
-		case "receiptArray":          return "Receipt";
-		case "drawArray":             return "Draw opening";
-		case "copiedReceiptsArray":   return "Copied Receipt";
-		case "proformaReceiptsArray": return "Proforma receipt";
-		case "returnedReceiptsArray": return "Returned receipt";
-		case "discountArray":         return "Discount receipt";
-		case "cancelledOrderArray":   return "Cancelled receipt";
-		case "correctionArray":       return "Corrected receipt";
-		case "priceCorrectionArray":  return "Corrected price";
-		case "saleWithoutVatArray":   return "Sale without vat";
-	}
-}
-
-function getReportId() {
-	$id = 0;
-	$queryCheck = db_select("select id from report", __FILE__ . "linje" . __LINE__);
-	$reportCheck = db_fetch_array($queryCheck);
-	if (isset($reportCheck)) {
-		$reports = db_select("select id from report", __FILE__ . "linje" . __LINE__);
-		while ($report = db_fetch_array($reports)) {
-			$id = ($report['id'] > $id) ? $report['id'] : $id;
-		}
-		return $id + 1;
-	} else {
-		return 0;
-	}
 }
 
 function getReportNumber($header) {
