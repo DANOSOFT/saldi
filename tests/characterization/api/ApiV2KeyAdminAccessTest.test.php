@@ -114,6 +114,30 @@ final class ApiV2KeyAdminAccessTest extends CharacterizationTestCase
         ];
     }
 
+    /**
+     * A session of a closed ledger: online.php prints its "ledger closed" page and exits for those, so the
+     * refusal must come before it, as JSON.
+     */
+    public function testInsideAClosedLedgerTheAnswerIs403AsJson(): void
+    {
+        $sid = 'sd661closed' . bin2hex(random_bytes(8));
+        CharacterizationEnv::rows(self::$master,
+            'INSERT INTO online (session_id, brugernavn, db, dbuser, rettigheder, regnskabsaar, logtime, revisor, language_id)
+            VALUES ($1, $2, $3, $4, $5, 1, $6, NULL, 0)',
+            [$sid, 'chartest', CharacterizationEnv::testDb(), CharacterizationEnv::pgUser(), '1', (string)time()]);
+        self::$sessions[] = $sid;
+        $before = CharacterizationEnv::one(self::$master, 'SELECT lukket FROM regnskab WHERE db = $1', [CharacterizationEnv::testDb()]);
+        CharacterizationEnv::rows(self::$master, "UPDATE regnskab SET lukket = 'on' WHERE db = $1", [CharacterizationEnv::testDb()]);
+        try {
+            $response = $this->request($sid, ['method' => 'GET', 'get' => ['action' => 'list']]);
+        } finally {
+            CharacterizationEnv::rows(self::$master, 'UPDATE regnskab SET lukket = $1 WHERE db = $2',
+                [$before['lukket'] ?? null, CharacterizationEnv::testDb()]);
+        }
+        self::assertSame(403, $response['status']);
+        self::assertSame(['error' => true, 'message' => 'Access denied'], json_decode($response['body'], true));
+    }
+
     #[\PHPUnit\Framework\Attributes\DataProvider('rightsWithoutAdmin')]
     public function testMasterUserWithoutTheAdminFlagGets403(string $rights): void
     {
