@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ----------/lager/labelprint.php----------------ver 5.1.1---2026-11-13 ---
+// ----------/lager/labelprint.php----------------ver 5.1.1---2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,8 @@
 // 20261112 LOE SST-967 The Mit Salg session this page prints for keeps its own module gate lifted.
 // 20261112 LOE SST-967 Review 19 stopped this page minting the row; withdrawn, see 20261113.
 // 20261113 LOE SST-967 The row is minted here again as on master, because Mit Salg deletes its own (MB-157).
+// 20261217 CL/MMR SST-1020 $kundenr on an item-card label is the customer in the kommission item number with commissionItemNoAccount(), so a shop code with ø (kbsø110000) gives 10000.
+//                 Other item numbers keep the text from position 5, as before.
 
 @session_start();
 $s_id=session_id();
@@ -80,6 +82,7 @@ $mysale_label_page = true;
 
 include("../includes/online.php");
 include("../includes/std_func.php");
+include_once(__DIR__ . '/../includes/commissionAccountNo.php');
 
 $id        = (int) if_isset($_GET, 0, ['id']);
 $labelId   = if_isset($_GET, null, ['labelId']);
@@ -168,7 +171,8 @@ if (strpos($txt,'$kundenr')) {
 	if (!$account && !$varenr && $id) {
 		$r=db_fetch_array(db_select("select varenr from varer where id = '$id'",__FILE__ . " linje " . __LINE__));
 		$varenr = $r['varenr'];
-		$account=substr($varenr,5);
+		$itemAccount = commissionItemNoAccount($varenr);
+		$account = ($itemAccount !== '') ? $itemAccount : substr($varenr,5);
 	}
 	$txt = str_replace('$kundenr',$account,$txt);
 }
