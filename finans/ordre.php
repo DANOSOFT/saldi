@@ -1,5 +1,5 @@
 <?php
-// ----------finans/ordre.php---------ver 5.1.1------2026-11-05-------
+// ----------finans/ordre.php---------ver 5.1.1------2026-12-14-------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -40,6 +40,9 @@
 // 20261105 CL/LH Two users adding lines to one order no longer give lines the same posnr (testlab concurrent-posting DEVY-1, same code as debitor/ordre.php).
 //                The form carries the ids of the lines it was drawn with (order_lines_drawn), and its save puts a new line after the lines it did not show and keeps those off the positions it writes (includes/stdFunc/orderLinePositions.php).
 //                The save locks the order row first, so a second save reads the lines the first one wrote.
+// 20261214 CL/MMR SST-1100 The customer card's Bemærkning is shown as text (customerNotesHtml()), and the account number in its lookup is escaped.
+//                 It comes from the order row in the connection encoding, so it is escaped without encoding normalization.
+//                 Comments in the same block are indented with the code.
 
 @session_start();
 $s_id=session_id();
@@ -78,6 +81,7 @@ include("../includes/var2str.php");
 include("../includes/ordrefunc.php");
 require_once __DIR__ . '/../includes/stdFunc/unlockRecord.php';
 require_once __DIR__ . '/../includes/stdFunc/orderLinePositions.php';
+require_once __DIR__ . '/../includes/stdFunc/customerNotes.php';
 
 print "<script language=\"javascript\" type=\"text/javascript\" src=\"../javascript/confirmclose.js\"></script>";
 $tidspkt=date("U");
@@ -1307,7 +1311,7 @@ function ordreside($id,$regnskab)
 		$leveres_ialt=0; #10.10.2007
 		$tidl_lev_ialt=0; #10.10.2007
 
-##### pile ########	tilfoejet 20080210	
+		##### pile ########	tilfoejet 20080210
 		$alerttekst=findtekst(154,$sprog_id);
 		$spantekst=findtekst(198,$sprog_id);
 		print "<table cellpadding=\"1\" cellspacing=\"1\" border=\"0\" width=\"100%\" valign = \"top\"><tbody>";
@@ -1317,7 +1321,7 @@ function ordreside($id,$regnskab)
 		if ($next_id)	print "<td width=50% align=right><span title=\"$spantekst\"><a href=\"javascript:confirmClose('ordre.php?id=$next_id&returside=$returside','$alerttekst')\"><img src=../ikoner/right.png style=\"border: 0px solid; width: 15px; height: 15px;\"></a></span></td></tr>";
 		else print "<tr><td width=50%></td>";
 		print "</tbody></tabel>";
-##### pile ########		
+		##### pile ########
 		print "<table cellpadding=\"1\" cellspacing=\"5\" border=\"1\"	valign = \"top\"><tbody>";
 		$ordre_id=$id;
 		print "<tr><td width=31%><table cellpadding=0 cellspacing=0 border=0>";
@@ -1358,7 +1362,7 @@ function ordreside($id,$regnskab)
 			if ($tmp && $udskriv_til!="PBS_BS") print "<option title=\"Opkr&aelig;ves via PBS betalingsservice\">PBS_BS</option>";
 		}
 		print "</SELECT></td></tr>";
-/*		
+		/*
 		print "<tr><td colspan=2>Send pr. mail&nbsp;</td><td><input class=\"inputbox\" type=checkbox name=mail_fakt onchange=\"javascript:docChange = true;\" $mail_fakt></td>\n";
 		if ($lev_pbs_nr) {
 			if ($pbs == "FI") $pbs_fi='checked';
@@ -1371,7 +1375,7 @@ function ordreside($id,$regnskab)
 			$title="Opkr&aelig;ves via PBS betalingsservice";
 			if ($pbs_nr && !$pbs_fi) print "<td colspan=2 title=\"$title\">Opkr&aelig;v via PBS (BS)</td><td title=\"$title\"><input class=\"inputbox\" type=checkbox name=pbs_bs \"$pbs_bs\" onchange=\"javascript:docChange = true;\"></td></tr>\n";
 		} else print "</tr>";	
-*/		
+		*/
 		if (db_fetch_array(db_select("select distinct sprog from formularer where sprog != 'Dansk'",__FILE__ . " linje " . __LINE__))) {
 			print "<tr><td><span title='Sprog som skal anvendes p&aring; tilbud,ordrer mm.'>Sprog</span></font></td>";
 			print "<td><select class=\"inputbox\" NAME=sprog>";
@@ -1504,12 +1508,12 @@ function ordreside($id,$regnskab)
 			print "<input type=hidden name=lev_postnr value=\"$lev_postnr\"><input type=hidden name=lev_bynavn value=\"$lev_bynavn\">";
 			print "<input type=hidden name=lev_kontakt value=\"$lev_kontakt\">";
 		}
-#	 print "<tr><td><textarea style=\"font-family: helvetica,arial,sans-serif;\" name=lev_adr rows=5 cols=35>$lev_adr</textarea></td></tr>\n";
+		#print "<tr><td><textarea style=\"font-family: helvetica,arial,sans-serif;\" name=lev_adr rows=5 cols=35>$lev_adr</textarea></td></tr>\n";
 		print "</td></tr></tbody></table></td>";
 		print "</td></tr><tr><td align=center colspan=3><table cellpadding=0 cellspacing=0><tbody>";
-		$query = db_select("select notes from adresser where kontonr = '$kontonr'",__FILE__ . " linje " . __LINE__);
+		$query = db_select("select notes from adresser where kontonr = '" . db_escape_string((string)$kontonr, false) . "'",__FILE__ . " linje " . __LINE__); # SST-1100 read from ordrer, already in the connection encoding
 		if ($row2 = db_fetch_array($query)) {
-			$notes=str_replace("\n","<br>",$row2['notes']);
+			$notes = customerNotesHtml($row2['notes'], $charset); # SST-1100 shown as text, not as part of the page
 			print "<tr><td colspan=9 witdh=100%> <span style='color: rgb(255,0,0);'>$notes</td></tr><tr><td colspan=9 witdh=100%><hr></td></tr>\n";
 		}
 		if ($kontonr) {
@@ -1530,8 +1534,8 @@ function ordreside($id,$regnskab)
 		if (!$ordre_id) $ordre_id=0;
 		$kostpris[0]=0;
 		
-#		db_modify("update ordrer set valutakurs='$valutakurs' where ordre_id = '$ordre_id'");
-#		global $db;
+		#db_modify("update ordrer set valutakurs='$valutakurs' where ordre_id = '$ordre_id'");
+		#global $db;
 		$query = db_select("select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr",__FILE__ . " linje " . __LINE__);
 		while ($row = db_fetch_array($query)) {
 			if (($row['posnr']>0)&&($row['samlevare']<1)) {  #Hvis "samlevare" er numerisk,indgaar varen i den ordrelinje,der refereres til - hvis "on" er varen en samlevare.

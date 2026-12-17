@@ -1,5 +1,5 @@
 <?php
-// tests/characterization/support/run_account_card_page.php
+// tests/characterization/support/run_account_card_page.php --- 2026-12-14
 //
 // Child-process runner for the debtor and creditor cards, drawn and saved the
 // way a browser does: debitor/debitorkort.php, sager/kunder.php (its customer
@@ -20,9 +20,13 @@
 //       2 = query string, e.g. "id=12"
 //       3 = form-urlencoded body to POST, or "" for a GET
 //       4 = session id (must match the seeded online row)
+//       5 = optional: the installation's charset, e.g. "LATIN9", to run the
+//           page as on such an installation (support/ConnectEncodingStream.php);
+//           the caller encodes the body in the page's charset, as a browser posts it
 //
 // Prints one JSON line on stdout, also when the page ends in exit():
-//   html     - what the page printed
+//   html     - what the page printed, as UTF-8: on a LATIN9 installation it is
+//              read as the ISO-8859-1 the page declares (includes/online.php)
 //   alerts   - the texts of the page's alert() calls, in order
 //   warnings - every PHP warning and notice the request raised, as
 //              "path:line: message" (path from the repository root), without
@@ -32,16 +36,18 @@
 // History:
 // 20261105 CL/LH Created for AccountCardStaleSaveTest, after run_account_delete_page.php and run_kreditor_order_page.php.
 //                Reports the fields PHP kept of the post, for the forms longer than max_input_vars.
+// 20261214 CL/MMR SST-1100 A fifth argument runs the page as on a LATIN9 installation, for CustomerNotesEscapeTest.
 
 $chartestPages = ['debitor/debitorkort.php', 'sager/kunder.php', 'kreditor/kreditorkort.php', 'includes/kreditorkort.php'];
 if ($argc < 5 || !in_array($argv[1], $chartestPages, true)) {
-    fwrite(STDERR, "usage: php run_account_card_page.php <" . implode('|', $chartestPages) . "> <query string> <body or \"\"> <session_id>\n");
+    fwrite(STDERR, "usage: php run_account_card_page.php <" . implode('|', $chartestPages) . "> <query string> <body or \"\"> <session_id> [charset]\n");
     exit(2);
 }
 $chartestPage = $argv[1];
 $chartestQuery = $argv[2];
 $chartestBody = $argv[3];
 $chartestSessionId = $argv[4];
+$chartestEncode = $argv[5] ?? '';
 
 error_reporting(E_ALL);
 $chartestRoot = dirname(__DIR__, 3) . '/';
@@ -79,11 +85,14 @@ chdir($chartestRoot . dirname($chartestPage)); // the pages use ../includes/... 
 ob_start();
 $chartestLevel = ob_get_level();
 $chartestPosted = array_keys($_POST); // before the page sets or unsets anything in it
-$chartestReport = static function () use ($chartestLevel, &$chartestWarnings, $chartestPosted): void {
+$chartestReport = static function () use ($chartestLevel, &$chartestWarnings, $chartestPosted, $chartestEncode): void {
     while (ob_get_level() > $chartestLevel) {
         ob_end_flush();
     }
     $html = (string) ob_get_clean();
+    if ($chartestEncode !== '' && $chartestEncode !== 'UTF8') {
+        $html = mb_convert_encoding($html, 'UTF-8', 'ISO-8859-1'); // includes/online.php: the charset a non-UTF8 page declares
+    }
     if (getenv('SALDI_CHAR_DEBUG')) {
         fwrite(STDERR, $html . "\n" . implode("\n", $chartestWarnings) . "\n");
     }
@@ -99,4 +108,8 @@ $chartestReport = static function () use ($chartestLevel, &$chartestWarnings, $c
 register_shutdown_function(static function () use ($chartestReport): void {
     register_shutdown_function($chartestReport);
 });
+if ($chartestEncode !== '') {
+    require_once __DIR__ . '/ConnectEncodingStream.php';
+    ConnectEncodingStream::register($chartestRoot . 'includes/connect.php', $chartestEncode);
+}
 include $chartestRoot . $chartestPage;
