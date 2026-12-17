@@ -239,7 +239,7 @@
 // 20261217 CL/MMR SST-1004 batch_salg_lev(): units taken from a batch in another warehouse than the order line's move in lagerstatus from the line's warehouse to the batch's.
 //                 krediter() moves a return put back on such a batch the same way.
 //                 lagerstatus per warehouse then matches the batches' rest per warehouse; the total is unchanged.
-//                 Accounts without warehouses are left as they were (Codex).
+//                 Accounts without warehouses, and a batch of another variant than the line's, are left as they were (Codex).
 //                 batch_salg_lev(): braces on the one-line bodies.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
@@ -1036,7 +1036,7 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
 			}
 			// 20261110 CL/MJ SST-960 linjeopdat() has already taken the delivery off lagerstatus.
 			// 20261217 CL/MMR SST-1004 It took it off the line's warehouse; units from a batch in another warehouse move there.
-			batchSaleStockToBatchWarehouse($vare_id, $variant_id, $lineWarehouse, $lager, $res_antal[$x]);
+			batchSaleStockToBatchWarehouse($vare_id, $variant_id, $lineWarehouse, $lager, $row['variant_id'], $res_antal[$x]);
 			$rest = 0;
 		} else {
 			print "<BODY onLoad=\"javascript:alert('Hmm - Indkbsordre kan ikke findes - levering kan ikke foretages - Kontakt systemadministrator')\">";
@@ -1058,24 +1058,31 @@ function batch_salg_lev($id, $levdate, $fakturadate, $beholdning, $vare_id, $ant
  *
  * Nothing moves in an account without warehouses (no grupper art='LG'), when the batch has no warehouse
  * (0 or NULL, older data), or when it is in a warehouse that was taken out of use: SST-883 never posts
- * stock to one, as no warehouse column would show it.
+ * stock to one, as no warehouse column would show it. Nor when the batch belongs to another variant
+ * than the line: the batch window and batch() do not filter batches on the variant, and moving the
+ * line's variant to that batch's warehouse would leave it negative in a warehouse it was never in.
  *
  * @param int|string   $vare_id        The item.
  * @param int|string   $variant_id     The variant, 0 for none.
  * @param int          $lineWarehouse  The warehouse linjeopdat() posted the delivery to.
  * @param int|string   $batchWarehouse batch_kob.lager of the batch the units came from.
+ * @param int|string   $batchVariant   batch_kob.variant_id of that batch, 0 or NULL for none.
  * @param float|string $antal          The units taken from the batch: positive for a delivery, negative for a return.
  * @return bool True when the units were moved.
  */
-function batchSaleStockToBatchWarehouse($vare_id, $variant_id, $lineWarehouse, $batchWarehouse, $antal)
+function batchSaleStockToBatchWarehouse($vare_id, $variant_id, $lineWarehouse, $batchWarehouse, $batchVariant, $antal)
 {
 	$vare_id = (int)$vare_id;
 	$variant_id = (int)$variant_id;
 	$lineWarehouse = (int)$lineWarehouse;
 	$batchWarehouse = (int)$batchWarehouse;
+	$batchVariant = (int)$batchVariant;
 	$antal = (float)$antal;
 
 	if (!$antal || $lineWarehouse <= 0 || $batchWarehouse <= 0 || $batchWarehouse == $lineWarehouse) {
+		return false;
+	}
+	if ($batchVariant != $variant_id) {
 		return false;
 	}
 	if (!db_fetch_array(db_select("select id from grupper where art = 'LG' limit 1", __FILE__ . " linje " . __LINE__))) {
@@ -1160,8 +1167,8 @@ function krediter($id, $levdate, $beholdning, $vare_id, $antal, $pris, $linje_id
 		db_modify("update batch_kob set rest = rest+$antal where id = '$batch_kob_id'", __FILE__ . " linje " . __LINE__);
 		// 20261217 CL/MMR SST-1004 linjeopdat() put the return on the line's warehouse. A credited sale's batch can
 		//             be in another one (batch_salg_lev() moved the sale there), so the units follow the batch.
-		$r = db_fetch_array(db_select("select lager from batch_kob where id = '$batch_kob_id'", __FILE__ . " linje " . __LINE__));
-		batchSaleStockToBatchWarehouse($vare_id, $variant_id, $lager, (int)($r['lager'] ?? 0), $antal * -1);
+		$r = db_fetch_array(db_select("select lager, variant_id from batch_kob where id = '$batch_kob_id'", __FILE__ . " linje " . __LINE__));
+		batchSaleStockToBatchWarehouse($vare_id, $variant_id, $lager, $r['lager'] ?? 0, $r['variant_id'] ?? 0, $antal * -1);
 	} else {
 		// A batch of its own, as SST-910 gives a return without batch control: antal 0, because the
 		// negative batch_salg row below already counts the return in sum(batch_kob.antal) - sum(batch_salg.antal).
