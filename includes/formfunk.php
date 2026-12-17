@@ -105,6 +105,8 @@
 //                 formularprint() has its own mode 'kontoudtog' that makes the invoice PDF and returns its path; inkasso is unchanged.
 //                 In that mode it prints into the statement's own folder, keeps a waiting print batch and returns instead of exiting on a missing layout.
 //                 formularprint() uses ifset() for returside and kontotype, and the includes in the edited blocks use __DIR__, also the mailer choice.
+//                 In the 'kontoudtog' mode a failed conversion step (nonzero exit status) returns a failure instead of the PDF path.
+//                 kontoprint() escapes the single account, name pattern and account type, and the name search uses str_replace() again.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -2366,6 +2368,9 @@ if (!function_exists('formularprint')) {
 			$r = db_fetch_array(db_select("select box3 from grupper where art='PV' and kodenr='1'", __FILE__ . " linje " . __LINE__));
 			($r['box3']) ? $formgen = 'html' : $formgen = 'ps';
 			for ($x = 1; $x <= $mailantal; $x++) {
+				// SD-916 Any conversion step that fails makes the statement attachment fail; a converter can
+				// leave a blank PDF behind with a nonzero exit status, so the file alone proves nothing.
+				$conversionFailed = false;
 				#		print "<!-- kommentar for at skjule uddata til siden \n";
 				if ($formgen == 'html') {
 					rename($mappe . "/" . $pfliste[$x] . ".htm", $mappe . "/" . $pfliste[$x] . "_1.htm");
@@ -2374,18 +2379,22 @@ if (!function_exists('formularprint')) {
 					while (file_exists($mappe . "/" . $pfliste[$x] . "_" . $i . ".htm")) {
 						$indfil = $mappe . "/" . $pfliste[$x] . "_" . $i . ".htm";
 						$udfil = $mappe . "/" . $pfliste[$x] . "_" . $i . ".pdf";
-						system("weasyprint -e UTF-8 $indfil $udfil");
+						system("weasyprint -e UTF-8 $indfil $udfil", $commandStatus);
+						$conversionFailed = $conversionFailed || $commandStatus !== 0;
 						$sidepdf[] = escapeshellarg($udfil);
 						$i++;
 					}
 					// Merge in page order; the shell glob _*.pdf put _10.pdf before _2.pdf
-					system("$pdftk " . implode(' ', $sidepdf) . " output $mappe/$pfliste[$x].pdf");
-					if (file_exists($mappe . "/" . $pfliste[$x] . "_*.htm"))
+					system("$pdftk " . implode(' ', $sidepdf) . " output $mappe/$pfliste[$x].pdf", $commandStatus);
+					$conversionFailed = $conversionFailed || $commandStatus !== 0;
+					if (file_exists($mappe . "/" . $pfliste[$x] . "_*.htm")) {
 						unlink($mappe . "/" . $pfliste[$x] . "_*.htm");
+					}
 					#				unlink ($mappe."/".$pfliste[$x]."_*.pdf");
 				} else {
 
-					system("$ps2pdf $mappe/$pfliste[$x].ps $mappe/$pfliste[$x].pdf");
+					system("$ps2pdf $mappe/$pfliste[$x].ps $mappe/$pfliste[$x].pdf", $commandStatus);
+					$conversionFailed = $conversionFailed || $commandStatus !== 0;
 				}
 				#			print "--> \n";
 				// if ($logoart == 'PDF') {
@@ -2398,10 +2407,15 @@ if (!function_exists('formularprint')) {
 
 				if ($logoart == 'PDF' && $background_pdf_path && file_exists($background_pdf_path)) {
 					$out = $mappe . "/" . $pfliste[$x] . "x.pdf";
-					system("$pdftk $mappe/$pfliste[$x].pdf background $background_pdf_path output $out");
-					system("mv $out $mappe/$pfliste[$x].pdf");
+					system("$pdftk $mappe/$pfliste[$x].pdf background $background_pdf_path output $out", $commandStatus);
+					$conversionFailed = $conversionFailed || $commandStatus !== 0;
+					system("mv $out $mappe/$pfliste[$x].pdf", $commandStatus);
+					$conversionFailed = $conversionFailed || $commandStatus !== 0;
 				}
 				$o = $x - 1;
+				if ($statementAttachment && $conversionFailed) {
+					return ('PDF conversion failed');
+				}
 				if ($inkasso || $statementAttachment) {
 					return ("$mappe/$pfliste[$x].pdf");
 					exit;
@@ -3010,15 +3024,23 @@ if (!function_exists('kontoprint')) {
 				$kontoart_esc  = db_escape_string($kontoart);
 				$qtxt = "select id,gruppe from adresser where kontonr>='$konto_fra_esc' and kontonr<='$konto_til_esc' and art = '$kontoart_esc' and (lukket is null or lukket != 'on')";
 			} else {
-				$qtxt = "select id,gruppe from adresser where kontonr='$konto_fra' and art = '$kontoart'";
+				$konto_fra_esc = db_escape_string($konto_fra);
+				$kontoart_esc  = db_escape_string($kontoart);
+				$qtxt = "select id,gruppe from adresser where kontonr='$konto_fra_esc' and art = '$kontoart_esc'";
 			}
 		} elseif ($konto_fra && $konto_fra != '*') {
-			$konto_fra = str_beskrivelsreplace("*", "%", $konto_fra);
-			$tmp1 = strtolower($konto_fra);
-			$tmp2 = strtoupper($konto_fra);
-			$qtxt = "select id,gruppe from adresser where (firmanavn like '$konto_fra' or lower(firmanavn) like '$tmp1' or upper(firmanavn) like '$tmp2') and art = '$kontoart' order by firmanavn";
-		} else
-			$qtxt = "select id,gruppe from adresser where art = '$kontoart' order by firmanavn";
+			// SD-916 str_replace(): an earlier search/replace had turned it into str_beskrivelsreplace(), which
+			// does not exist. * is the user's wildcard and becomes SQL's %; the escaping keeps the % as a wildcard.
+			$konto_fra = str_replace("*", "%", $konto_fra);
+			$tmp1 = db_escape_string(strtolower($konto_fra));
+			$tmp2 = db_escape_string(strtoupper($konto_fra));
+			$konto_fra_esc = db_escape_string($konto_fra);
+			$kontoart_esc  = db_escape_string($kontoart);
+			$qtxt = "select id,gruppe from adresser where (firmanavn like '$konto_fra_esc' or lower(firmanavn) like '$tmp1' or upper(firmanavn) like '$tmp2') and art = '$kontoart_esc' order by firmanavn";
+		} else {
+			$kontoart_esc = db_escape_string($kontoart);
+			$qtxt = "select id,gruppe from adresser where art = '$kontoart_esc' order by firmanavn";
+		}
 		$q = db_select("$qtxt", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$konto_id[$x] = $r['id'];
@@ -3286,8 +3308,9 @@ if (!function_exists('kontoprint')) {
 		fclose($htmfp);
 		#if ($mailantal>0) include("mail_faktura.php");
 		if ($mailantal > 0) {
-			if (!isset($exec_path))
+			if (!isset($exec_path)) {
 				$exec_path = "/usr/bin";
+			}
 			#	$qtxt="select * from formularer where formular = '11' and art = '5' and sprog='Dansk' order by xa,id";
 			#	$r=db_fetch_array(db_select($qtxt",__FILE__ . " linje " . __LINE__));
 			// SST-819 review: this ran once per account. $printfilnavn is a single document
@@ -3301,8 +3324,9 @@ if (!function_exists('kontoprint')) {
 			if (file_exists($pdftk) && file_exists("../logolib/$db_id/bg.pdf")) {
 				$out = $printfilnavn . "x.pdf";
 				system("$pdftk $printfilnavn.pdf background ../logolib/$db_id/bg.pdf output $out");
-				if (file_exists("$printfilnavn.pdf"))
+				if (file_exists("$printfilnavn.pdf")) {
 					unlink("$printfilnavn.pdf");
+				}
 				system("mv $out $printfilnavn.pdf");
 				#		} else {
 				#			if (file_exists("$printfilnavn.pdf")) unlink ("$printfilnavn.pdf");
