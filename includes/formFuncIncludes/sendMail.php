@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,8 @@
 // 20261111 CL/LH An order mail attaches every document on the order (documents table, or the old bilag_<id> files), not only the first.
 //                Ported from PHR's change on the Stillads install (5 Aug 2026).
 // 20261130 CL/MMR SST-1052 The old FTP fallback fetches the attachment with ncftpRun() (no shell) and renames it in PHP.
+// 20261217 CL/SZ MB-250 The 30-second repeat-send check is kept as data in temp/<db>/mailchk.json (mailRepeatCheck.php).
+//                It was written as PHP source to mailchk.php and included on the next send, so a subject could run as code.
 
 function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr) {
 print "<!--function send_mails start-->";
@@ -300,23 +302,13 @@ print "<!--function send_mails start-->";
 		}
 	}
 	$tidspkt=date('U');
-	if (file_exists("../temp/$db/mailchk.php")) {
-		include ("../temp/$db/mailchk.php");
-		if ($ordre_id == $chkOid && $email == $chkMail && $subjekt == $chkSubj && $filnavn == $chkFil && $tidspkt < $chkTid+30) {
-			alert("Vent 30 sekunder inden du sender samme mail igen");
-			return;
-			exit;
-		}
+	// MB-250: the repeat-send check is kept as data (temp/<db>/mailchk.json); it was PHP source that the next send included.
+	include_once(__DIR__ . "/mailRepeatCheck.php");
+	if (mailRepeatTooSoon("../temp/$db", $ordre_id, $email, $subjekt, $filnavn, $tidspkt)) {
+		alert("Vent 30 sekunder inden du sender samme mail igen");
+		return;
 	}
-	$chkfil=fopen("../temp/$db/mailchk.php",'w');
-	fwrite ($chkfil, "<?php\n");
-	fwrite ($chkfil, "$"."chkOid='$ordre_id';\n");
-	fwrite ($chkfil, "$"."chkMail='$email';\n");
-	fwrite ($chkfil, "$"."chkSubj='$subjekt';\n");
-	fwrite ($chkfil, "$"."chkTid='$tidspkt';\n");
-	fwrite ($chkfil, "$"."chkFil='$filnavn';\n");
-	fwrite ($chkfil, "?>\n");
-	fclose($chkfil);	
+	mailRepeatRemember("../temp/$db", $ordre_id, $email, $subjekt, $filnavn, $tidspkt);
 	
 	if ($charset=="UTF-8" || $webservice) {
 #		$subjekt=mb_convert_encoding($subjekt, 'ISO-8859-1', 'UTF-8');
