@@ -28,6 +28,7 @@
 //
 // History:
 // 20261216 CL/MMR SST-1155 Created for ApiLogonEscapeTest.
+// 20261217 CL/MMR SST-1155 Review: the eval'ed functions get the page's own __DIR__ and __FILE__.
 
 if ($argc < 3) {
 	fwrite(STDERR, "usage: php run_api_logon.php <mode> <json> [account]\n");
@@ -122,6 +123,8 @@ function chartest_define(string $file, string $start, ?string $end): void {
 	}
 	$code = $to === false ? substr($source, $from) : substr($source, $from, $to - $from);
 	$code = (string)preg_replace('/\?>\s*$/', '', $code);
+	// eval() code has the runner's __DIR__ and __FILE__; give it the page's own, as when the page runs it.
+	$code = str_replace(array('__DIR__', '__FILE__'), array(var_export(dirname($file), true), var_export($file, true)), $code);
 	eval($code);
 }
 

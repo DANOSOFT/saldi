@@ -21,8 +21,11 @@
 //
 // History:
 // 20261216 CL/MMR SST-1155 Created.
+// 20261217 CL/MMR SST-1155 Review: the seeded users' password comes from TestCredentials.
+//                 The order id test runs with a missing, empty, zero, non-numeric and real id, and a real id must reach the order handling.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
+require_once __DIR__ . '/../../TestCredentials.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -32,27 +35,49 @@ final class ApiLogonEscapeTest extends CharacterizationTestCase
 	private const APOSTROPHE_USER = "kort'test";
 	private const PBS_USER = 'PBS_TILMELDING';
 
+	private const ORDER_NAME = 'Ordretest SST1155';
+
 	/** @var list<int> brugere rows this class created. */
 	private static array $users = array();
+
+	/** @var array<string, list<int>> ordrer and varer rows this class created. */
+	private static array $rows = array('ordrer' => array(), 'varer' => array());
+
+	/** The id of the order the order id test opens. */
+	private static int $orderId = 0;
 
 	public static function setUpBeforeClass(): void
 	{
 		parent::setUpBeforeClass();
 		foreach (array(self::APOSTROPHE_USER, self::PBS_USER) as $name) {
 			$row = self::one('INSERT INTO brugere (brugernavn, kode, rettigheder, regnskabsaar) VALUES ($1, $2, $3, $4) RETURNING id',
-				array($name, md5(bin2hex(random_bytes(8))), '0', self::$regnaar));
+				array($name, md5(TestCredentials::password('api_logon')), '0', self::$regnaar));
 			self::$users[] = (int)$row['id'];
 		}
+		// a published item for the page's item list, and an order for the order id test
+		$vare = self::one("INSERT INTO varer (varenr, beskrivelse, publiceret, lukket) VALUES ($1, $2, 'on', '') RETURNING id",
+			array('sst1155', 'Støtte SST1155'));
+		self::$rows['varer'][] = (int)$vare['id'];
+		$ordre = self::one("INSERT INTO ordrer (konto_id, firmanavn, art, status) VALUES (0, $1, 'DO', 0) RETURNING id",
+			array(self::ORDER_NAME));
+		self::$orderId = (int)$ordre['id'];
+		self::$rows['ordrer'][] = self::$orderId;
 	}
 
 	public static function tearDownAfterClass(): void
 	{
-		foreach (self::$users as $id) {
-			if (isset(self::$tenant) && self::$tenant) {
+		if (isset(self::$tenant) && self::$tenant) {
+			foreach (self::$users as $id) {
 				self::rows('DELETE FROM brugere WHERE id = $1', array($id));
+			}
+			foreach (self::$rows as $table => $ids) {
+				foreach ($ids as $id) {
+					self::rows("DELETE FROM $table WHERE id = $1", array($id));
+				}
 			}
 		}
 		self::$users = array();
+		self::$rows = array('ordrer' => array(), 'varer' => array());
 		parent::tearDownAfterClass();
 	}
 
@@ -156,14 +181,42 @@ final class ApiLogonEscapeTest extends CharacterizationTestCase
 		$this->assertCount(1, $prints, 'only the file\'s own redirect prints');
 	}
 
-	public function testAnOrderIdThatIsNotANumberDoesNotReachTheSql(): void
+	/** @return array<string, array{0: ?string}> the order id in the address, null for none */
+	public static function orderIds(): array
 	{
-		$ordreId = "1' x";
-		$result = $this->runApi('page', array('regnskab' => self::account(), 'ordre_id' => $ordreId));
+		return array(
+			'missing' => array(null),
+			'empty' => array(''),
+			'zero' => array('0'),
+			'not a number' => array("x' 1"),
+		);
+	}
 
-		// The page has other errors for an order that does not exist (it looks up the order's customer); this pins only
-		// that the order id from the address is read as a number and never reaches the SQL as typed.
+	#[DataProvider('orderIds')]
+	public function testAnOrderIdThatIsNotARealIdRaisesNoWarningAndNeverReachesTheSql(?string $ordreId): void
+	{
+		$get = array('regnskab' => self::account());
+		if ($ordreId !== null) {
+			$get['ordre_id'] = $ordreId;
+		}
+		$result = $this->runApi('page', $get);
+
 		$text = implode("\n", $result['warnings']) . "\n" . $result['output'] . "\n" . (string)$result['thrown'];
-		$this->assertStringNotContainsString($ordreId, $text, 'the order id is not in any SQL error: ' . self::why($result));
+		$this->assertStringNotContainsString('Undefined array key "ordre_id"', $text, 'no warning for the order id' . self::why($result));
+		if ($ordreId !== null && $ordreId !== '') {
+			$this->assertStringNotContainsString($ordreId === '0' ? "id = '0'" : $ordreId, $text, 'the order id is not in any SQL error' . self::why($result));
+		}
+		$this->assertNull($result['thrown'], self::why($result));
+		$this->assertStringContainsString('name="firmanavn" value=""', $result['output'], 'the form is shown without an order' . self::why($result));
+	}
+
+	public function testARealOrderIdOpensTheOrder(): void
+	{
+		$result = $this->runApi('page', array('regnskab' => self::account(), 'ordre_id' => (string)self::$orderId));
+
+		$this->assertNull($result['thrown'], self::why($result));
+		$this->assertStringContainsString('name="firmanavn" value="' . self::ORDER_NAME . '"', $result['output'],
+			'the page reached the order handling and shows the order' . self::why($result));
+		$this->assertDoesNotMatchRegularExpression('/invalid input syntax|syntax error/i', implode("\n", $result['warnings']), self::why($result));
 	}
 }

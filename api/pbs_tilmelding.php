@@ -1,6 +1,6 @@
 <?php
 //
-// -------- api/pbs_tilmelding.php----------ver 5.1.1 ----- 2026.12.16----------
+// -------- api/pbs_tilmelding.php----------ver 5.1.1 ----- 2026.12.17----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -25,6 +25,7 @@
 // 2013.10.13 Kontrol af cvr.nr.
 // 2014.03.15 Indsat ,100 (procent) før ,'DO' i opret_ordrelinje grundet ændring af funktion
 // 20261216 CL/MMR SST-1155 The account name from the address is escaped in the SQL in logon() and URL-encoded in the form address.
+// 20261217 CL/MMR SST-1155 Review: logon() includes db_query.php and connect.php from this file's own folder.
 
 
 @session_start();
@@ -187,8 +188,8 @@ print "</html>";
 function logon($s_id,$regnskab,$brugernavn,$password,$sqhost,$squser,$sqpass,$sqdb) {
 	$password=md5($password);
 	$unixtime=date("U");
-	include("../includes/db_query.php");
-	include ("../includes/connect.php");
+	include(__DIR__ . '/../includes/db_query.php');
+	include(__DIR__ . '/../includes/connect.php');
 #	db_modify("delete from online where  session_id = '$s_id'",__FILE__ . " linje " . __LINE__);
 	$regnskabSql = db_escape_string((string)$regnskab);
 	if ($r=db_fetch_array(db_select("select * from regnskab where regnskab = '$regnskabSql'",__FILE__ . " linje " . __LINE__))) {

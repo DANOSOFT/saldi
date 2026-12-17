@@ -1,6 +1,6 @@
 <?php
 //
-// -------- api/kortbetaling.php----------ver 5.1.1 ----- 2026.12.16----------
+// -------- api/kortbetaling.php----------ver 5.1.1 ----- 2026.12.17----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -25,6 +25,7 @@
 //	2014.04.26 Indsat ,$vare_id før ,$r['varenr'] i opret_ordrelinje grundet ændring af funktion
 //	2015.08.30 Konto oprettes kun hvis den ikke allerede eksisterer. Søg efter $konto_id
 // 20261216 CL/MMR SST-1155 The order id from the address is read as a number, and the account name is written into the generated payment file as a PHP string literal and URL-encoded in the form addresses.
+// 20261217 CL/MMR SST-1155 Review: A missing order id in the address no longer raises a PHP warning.
 
 @session_start();
 $s_id=session_id();
@@ -172,7 +173,7 @@ if (!$alert) {
 	$r = db_fetch_array(db_select("select * from grupper where art = 'DIV' and kodenr = '5'",__FILE__ . " linje " . __LINE__));
 	$merchant_id=trim($r['box4']);$md5secret=trim($r['box5']);
 
-	if ($ordre_id = (int)if_isset($_GET['ordre_id'])) {
+	if ($ordre_id = (int)ifset($_GET, 'ordre_id', 0)) {
 		$r = db_fetch_array(db_select("select * from ordrer where id = '$ordre_id'",__FILE__ . " linje " . __LINE__));
 		$konto_id=$r['konto_id'];
 		$kontonr=$r['kontonr'];
