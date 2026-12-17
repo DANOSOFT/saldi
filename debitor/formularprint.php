@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------debitor/formularprint-----ver 5.1.1---2026-11-13------
+// ---------debitor/formularprint-----ver 5.1.1---2026-12-17------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -39,6 +39,7 @@
 //                  to stop undefined array key warnings when those params are absent.
 // 20261109 CL/SZ SST-926: with kvittering=genfakt, tell the re-invoicing receipt in the opener how many invoices were actually e-mailed,
 //                 also when an SMTP error stops the page.
+// 20261217 CL/SZ MB-147: the receipt counts the invoices that weren't mailed as printed, also when others were mailed.
 
 
 session_start();
@@ -163,9 +164,10 @@ if (isset($_GET['id']) && $_GET['id']){
     // also sent when send_mails() stops the page with exit on an SMTP error; complete is false then.
     if (ifset($_GET, 'kvittering') == 'genfakt') {
         register_shutdown_function(function () {
-            global $svar, $mailantal, $mailSentCount;
+            global $svar, $mailSentCount, $nomailantal;
             $complete = (isset($svar) && $svar == 'OK');
-            $printed = ($complete && !$mailantal) ? count(array_filter(explode(',', (string)ifset($_GET, 'skriv')))) : 0;
+            // MB-147: the invoices that weren't mailed are printed, also when others in the batch were mailed.
+            $printed = $complete ? (int)$nomailantal : 0;
             $message = json_encode(array('type' => 'saldi-genfakt-print', 'mails' => (int)$mailSentCount, 'prints' => $printed, 'complete' => $complete));
             print "<script type='text/javascript'>if (window.opener) { window.opener.postMessage($message, window.location.origin); }</script>";
         });
