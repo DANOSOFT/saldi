@@ -12,6 +12,7 @@
 //
 // History:
 // 20261217 CL/MMR SST-1170 Created.
+// 20261217 CL/MMR SST-1170 A stock pair without a project, an explicit order project group and an apostrophe in the project (Codex).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -75,6 +76,122 @@ final class PurchaseInvoiceNullProjectTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(['' => 300.0, 'P1' => 100.0], $byProject, 0.0001, 'the NULL and empty lines post 300 without a project, the P1 line 100 on P1');
     }
 
+    /** @return array<string, array{0: ?string, 1: string}> Project key of the item line and the stock pair, and the order's project. */
+    public static function adjustmentPairs(): array
+    {
+        return [
+            'NULL lines, no order project' => [null, ''],
+            'empty lines, no order project' => ['', ''],
+            'NULL lines, order project H1' => [null, 'H1'],
+            'empty lines, order project H1' => ['', 'H1'],
+        ];
+    }
+
+    /**
+     * A received purchase of 1 x 100 + 25 % VAT with a stock pair (posnr -1, +40 and -40 on two accounts) whose
+     * lines have no project. Before, with an order project, the first pass replaced the empty project key by the
+     * order's project, so the second pass looked for the stock pair under that project, posted nothing for it and,
+     * as the pair nets to zero, the sum check let it through. Now both passes use the line key and every row posts
+     * on the order's project.
+     */
+    #[DataProvider('adjustmentPairs')]
+    public function test_a_stock_pair_without_a_project_is_posted_in_the_second_pass(?string $lineProject, string $orderProject): void
+    {
+        [$order, $purchaseAccount] = $this->receivedPurchase('KO', [[1, $lineProject]], $orderProject);
+        [$stockAccount, $costAccount] = $this->addStockPair($order['id'], $lineProject, 40.0);
+
+        $res = $this->postPurchase($order['id']);
+
+        $this->assertStringNotContainsString('uoverensstemmelse', $res['stdout'] . $res['stderr'], 'no posting sum mismatch');
+        $rows = self::rows('SELECT kontonr, debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertEqualsWithDelta(165.0, self::sumOf($rows, 'debet'), 0.0001, "100 + 25 VAT + 40 stock is debited.\nstdout: {$res['stdout']}");
+        $this->assertEqualsWithDelta(165.0, self::sumOf($rows, 'kredit'), 0.0001, '125 to the supplier + 40 stock is credited');
+        $this->assertSame([[$orderProject, 40.0, 0.0]], $this->postedOn($rows, $costAccount), 'the +40 stock line is posted once, on the order project');
+        $this->assertSame([[$orderProject, 0.0, 40.0]], $this->postedOn($rows, $stockAccount), 'the -40 stock line is posted once, on the order project');
+        $this->assertSame([[$orderProject, 100.0, 0.0]], $this->postedOn($rows, $purchaseAccount), 'the item line is posted once, on the order project');
+        $left = self::one('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1 AND posnr < 0', [$order['id']]);
+        $this->assertSame('0', (string)$left['n'], 'the stock pair is removed after posting');
+    }
+
+    /**
+     * Order project H1 with an item line on H1 and one without a project, plus a stock pair without a project: the
+     * H1 group is not counted twice and the stock pair is posted once.
+     */
+    public function test_an_explicit_order_project_group_is_not_counted_twice(): void
+    {
+        [$order, $purchaseAccount] = $this->receivedPurchase('KO', [[1, null], [1, 'H1']], 'H1');
+        [$stockAccount, $costAccount] = $this->addStockPair($order['id'], null, 40.0);
+
+        $res = $this->postPurchase($order['id']);
+
+        $this->assertStringNotContainsString('uoverensstemmelse', $res['stdout'] . $res['stderr'], 'no posting sum mismatch');
+        $rows = self::rows('SELECT kontonr, debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertEqualsWithDelta(290.0, self::sumOf($rows, 'debet'), 0.0001, "200 + 50 VAT + 40 stock is debited.\nstdout: {$res['stdout']}");
+        $this->assertEqualsWithDelta(290.0, self::sumOf($rows, 'kredit'), 0.0001, '250 to the supplier + 40 stock is credited');
+        $this->assertSame([['H1', 40.0, 0.0]], $this->postedOn($rows, $costAccount), 'the +40 stock line is posted once');
+        $this->assertSame([['H1', 0.0, 40.0]], $this->postedOn($rows, $stockAccount), 'the -40 stock line is posted once');
+        $purchase = $this->postedOn($rows, $purchaseAccount);
+        $this->assertEqualsWithDelta(200.0, array_sum(array_column($purchase, 1)) - array_sum(array_column($purchase, 2)), 0.0001, 'both item lines are posted once');
+        $this->assertSame(['H1'], array_values(array_unique(array_column($purchase, 0))), 'both item lines are posted on H1');
+    }
+
+    /** A project with an apostrophe on the order and the line posts and is stored as typed. */
+    public function test_a_project_with_an_apostrophe_is_posted_as_typed(): void
+    {
+        [$order, $purchaseAccount] = $this->receivedPurchase('KO', [[1, "P'1"]], "P'1");
+
+        $res = $this->postPurchase($order['id']);
+
+        $rows = self::rows('SELECT kontonr, debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'debet'), 0.0001, "125 is debited.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'kredit'), 0.0001, '125 is credited');
+        $this->assertSame(["P'1"], array_values(array_unique(array_column($rows, 'projekt'))), 'every ledger row has the project as typed');
+        $open = self::one('SELECT projekt FROM openpost WHERE refnr = $1', [$order['id']]);
+        $this->assertSame("P'1", $open['projekt'], 'the open item lists the project as typed');
+    }
+
+    /**
+     * Ledger rows on one account as [project, debet, kredit], sorted.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array{0: string, 1: float, 2: float}>
+     */
+    private function postedOn(array $rows, int $account): array
+    {
+        $out = [];
+        foreach ($rows as $r) {
+            if ((int)$r['kontonr'] === $account) {
+                $out[] = [(string)$r['projekt'], (float)$r['debet'], (float)$r['kredit']];
+            }
+        }
+        sort($out);
+        return $out;
+    }
+
+    /**
+     * Add a stock pair to the order as batch_kob() and the older stock posting leave it: two posnr -1 lines of
+     * +$amount and -$amount on two operating accounts other than the purchase account, with $project.
+     *
+     * @return array{0: int, 1: int} [stock account (credited), cost account (debited)]
+     */
+    private function addStockPair(int $orderId, ?string $project, float $amount): array
+    {
+        [$purchaseAccount] = self::$fx->vatPurchaseAccount();
+        $accounts = self::rows(
+            "SELECT kontonr FROM kontoplan WHERE regnskabsaar = $1 AND kontotype = 'D' AND kontonr <> $2 AND COALESCE(moms, '') = '' ORDER BY kontonr LIMIT 2",
+            [self::$regnaar, $purchaseAccount]
+        );
+        $this->assertCount(2, $accounts, 'the chart of accounts has two more operating accounts without VAT');
+        [$stockAccount, $costAccount] = [(int)$accounts[0]['kontonr'], (int)$accounts[1]['kontonr']];
+        foreach ([[$costAccount, $amount], [$stockAccount, -$amount]] as [$account, $price]) {
+            self::rows(
+                "INSERT INTO ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto, projekt, saet) VALUES (-1, 1, $1, 0, $2, $3, $4, 0)",
+                [$price, $orderId, $account, $project]
+            );
+        }
+        return [$stockAccount, $costAccount];
+    }
+
     /**
      * Post the order with post_purchase_invoice() through the kreditor runner (kreditor/bogfor.php's call), and fail
      * when the child crashed.
@@ -89,13 +206,14 @@ final class PurchaseInvoiceNullProjectTest extends CharacterizationTestCase
     }
 
     /**
-     * A received supplier order (KO) or credit note (KK) without a project on the header, one line per entry in
+     * A received supplier order (KO) or credit note (KK) with $orderProject on the header (default none), one line per entry in
      * $lines: [quantity, line project]. Each line is 100 + 25 % VAT on the template's purchase account.
      *
      * @param list<array{0: int, 1: ?string}> $lines
+     * @param string $orderProject The order header's project.
      * @return array{0: array{id: int, ordrenr: int, sum: float, moms: float}, 1: int} [order, purchase account]
      */
-    private function receivedPurchase(string $art, array $lines): array
+    private function receivedPurchase(string $art, array $lines, string $orderProject = ''): array
     {
         $item = self::$fx->item(['stocked' => false, 'salgspris' => 100.00, 'kostpris' => 0]);
         $order = self::$fx->order(
@@ -104,7 +222,7 @@ final class PurchaseInvoiceNullProjectTest extends CharacterizationTestCase
             ['art' => $art, 'status' => 3]
         );
         [$purchaseAccount, $vatAccount] = self::$fx->vatPurchaseAccount();
-        self::rows("UPDATE ordrer SET fakturanr = 'K' || id, fakturadate = CURRENT_DATE, projekt = '' WHERE id = $1", [$order['id']]);
+        self::rows("UPDATE ordrer SET fakturanr = 'K' || id, fakturadate = CURRENT_DATE, projekt = $2 WHERE id = $1", [$order['id'], $orderProject]);
         self::rows('UPDATE ordrelinjer SET bogf_konto = $2, vat_account = $3, leveret = antal WHERE ordre_id = $1', [$order['id'], $purchaseAccount, $vatAccount]);
         foreach ($lines as $i => $line) {
             self::rows('UPDATE ordrelinjer SET projekt = $3 WHERE ordre_id = $1 AND posnr = $2', [$order['id'], $i + 1, $line[1]]);
