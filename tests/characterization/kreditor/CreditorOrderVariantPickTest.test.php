@@ -17,6 +17,7 @@
 //
 // History:
 // 20261217 CL/MMR SST-1042 Created: variant pick on a draft, on an approved order with «Modtag», on a new order without a supplier, the barcode + Enter path for comparison, and a barcode that is not a variant of the item.
+// 20261217 CL/MMR SST-1042 Codex round 1: two variants of one item whose barcodes differ only in case; the picked one is stored and received, and a barcode matching both only regardless of case gives the plain item.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../support/PageForm.php';
@@ -229,6 +230,53 @@ final class CreditorOrderVariantPickTest extends CharacterizationTestCase
         $batch = self::one('SELECT variant_id FROM batch_kob WHERE ordre_id = $1 AND vare_id = $2', [$order, $v['item']['id']]);
         $this->assertNotNull($batch, 'the receipt wrote no batch_kob row');
         $this->assertSame((string)$v['red']['id'], (string)$batch['variant_id']);
+    }
+
+    /**
+     * Codex round 1: the item card lets two variants of one item have barcodes that differ only in case. The list shows
+     * both rows and sends the picked row's barcode as stored, so the exact match is the variant, received on its stock.
+     */
+    public function test_two_barcodes_that_differ_only_in_case_give_the_picked_variant(): void
+    {
+        $v = self::itemWithVariants('H');
+        $blueBarcode = strtolower($v['red']['barcode']); // the red barcode in lower case, on the blue variant (the higher id)
+        self::rows('UPDATE variant_varer SET variant_stregkode = $1 WHERE id = $2', [$blueBarcode, $v['blue']['id']]);
+        $creditor = self::$fx->creditor();
+        $draft = self::$fx->creditorOrder($creditor, [], ['status' => 0])['id'];
+        $approved = self::$fx->creditorOrder($creditor, [], ['status' => 1])['id'];
+
+        self::pick($draft, $v['item'], $v['red']['barcode']);
+        self::pick($approved, $v['item'], $blueBarcode);
+
+        $red = self::line($draft, $v['item']);
+        $this->assertSame((string)$v['red']['id'], $red['variant_id']);
+        $this->assertSame('Kuffert H, Farve:Rød', $red['beskrivelse']);
+        $blue = self::line($approved, $v['item']);
+        $this->assertSame((string)$v['blue']['id'], $blue['variant_id'], 'the lower-case barcode gave the other variant');
+        $this->assertSame('Kuffert H, Farve:Blå', $blue['beskrivelse']);
+
+        $this->assertSame(1.0, $blue['leveres'], 'precondition: ready to receive (SST-1024)');
+        self::runChild('run_modtag_page.php', [$approved, CharacterizationEnv::sessionId()]);
+
+        $this->assertSame(1.0, (float)self::one('SELECT variant_beholdning FROM variant_varer WHERE id = $1', [$v['blue']['id']])['variant_beholdning']);
+        $this->assertSame(0.0, (float)self::one('SELECT variant_beholdning FROM variant_varer WHERE id = $1', [$v['red']['id']])['variant_beholdning']);
+        $this->assertSame((string)$v['blue']['id'], (string)self::one('SELECT variant_id FROM batch_kob WHERE ordre_id = $1', [$approved])['variant_id']);
+        $this->assertSame((string)$v['blue']['id'], (string)self::one('SELECT variant_id FROM lagerstatus WHERE vare_id = $1 AND beholdning <> 0', [$v['item']['id']])['variant_id']);
+    }
+
+    /** A barcode that matches two variants of the item only regardless of case is not guessed: the plain item. */
+    public function test_a_barcode_matching_two_variants_only_regardless_of_case_gives_the_plain_item(): void
+    {
+        $v = self::itemWithVariants('I');
+        self::rows('UPDATE variant_varer SET variant_stregkode = $1 WHERE id = $2', ['VARIX', $v['red']['id']]);
+        self::rows('UPDATE variant_varer SET variant_stregkode = $1 WHERE id = $2', ['varix', $v['blue']['id']]);
+        $order = self::$fx->creditorOrder(self::$fx->creditor(), [], ['status' => 0])['id'];
+
+        self::pick($order, $v['item'], 'VarIx');
+
+        $line = self::line($order, $v['item']);
+        $this->assertNull($line['variant_id']);
+        $this->assertSame('Kuffert I', $line['beskrivelse']);
     }
 
     /** SST-1041: a pick on a new order without a supplier creates the order with the item's supplier; the variant comes along. */
