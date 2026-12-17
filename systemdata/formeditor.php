@@ -58,6 +58,7 @@
 //                 The page's history entry keeps the token (history.state), so a reload of that page still shows its unsaved upload, and a new tab, another form or a new navigation starts with the live logo.
 //                 The login session lists its own tokens, so a token from another login is never made live or removed; a save whose upload is gone says so.
 //                 Gem & aktivér pressed while a logo upload is on its way waits for it and then saves the newest logo; when that upload fails, nothing is saved and the page says so.
+//                 Fjern logo ends the wait: an upload started before it is ignored, and a Gem & aktivér waiting for it is not done (the page says so).
 //
 // New visual (drag & drop) form editor - phase 1, increment 1.
 //
@@ -2385,6 +2386,10 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
   function removeLogo() {
     if (!LOGO_URL) { flashStatus(L.logoNone, '#b26a00'); return; }
     if (!window.confirm(L.logoRemoveConfirm)) return;
+    // Fjern logo supersedes an upload still on its way and the Gem & aktivér waiting for it: that upload's answer is ignored
+    // (its generation is outdated) and can neither stop a later Gem nor run the earlier one.
+    var saveCancelled = saveQueued;
+    logoUploading = 0; saveQueued = false;
     flashStatus(L.logoRemoving, '#444'); var g = ++logoGen;
     fetch('formeditor.php?fe_action=logo_remove', {
       method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':FE_CSRF},
@@ -2395,7 +2400,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
         if (g !== logoGen) return;   // a newer upload since: it stays (its own file was not removed)
         LOGO_URL=''; LOGO_TOKEN=''; rememberLogoToken(''); LOGO_NAT={w:0,h:0}; refreshLogoBtn();
         render(); showProps();
-        flashStatus(L.logoRemoved, '#2a7d2a');
+        flashStatus(L.logoRemoved + (saveCancelled ? ' ' + L.saveNotRun : ''), saveCancelled ? '#b26a00' : '#2a7d2a');
       } else if (g !== logoGen) { return; }
       else if(j && j.error==='session'){ flashStatus(L.session,'#c00'); }
       else { flashStatus(L.neterr,'#c00'); }
