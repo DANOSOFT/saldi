@@ -100,9 +100,10 @@ if (!function_exists('statementInvoicePdfs')) {
 	 * Makes a PDF of each open invoice and credit note on an account statement.
 	 *
 	 * Each PDF comes from formularprint() in its mode 'kontoudtog', the same layout, language and
-	 * background as when the invoice is mailed. The files are copied into a folder of their own, so
-	 * a print in another tab, which empties the user's print folder, cannot remove them before the
-	 * mail is sent. Remove the folder with statementInvoiceCleanup() afterwards.
+	 * background as when the invoice is mailed. Every invoice is printed into a subfolder of one
+	 * folder of the statement's own (global $statementPrintFolder tells formularprint() where), so
+	 * the user's print folder and a print waiting in it are not touched, and a print in another tab
+	 * cannot remove the PDFs before the mail is sent. Remove the folder with statementInvoiceCleanup().
 	 *
 	 * @param int|string $accountId adresser.id of the customer.
 	 * @param string $fromDate First statement date, YYYY-MM-DD.
@@ -111,7 +112,7 @@ if (!function_exists('statementInvoicePdfs')) {
 	 *         files: the PDFs in statement order; failed: invoice numbers without a PDF.
 	 */
 	function statementInvoicePdfs($accountId, $fromDate, $toDate) {
-		global $bruger_id, $charset, $db, $formularsprog;
+		global $bruger_id, $charset, $db, $formularsprog, $statementPrintFolder;
 
 		$result = array('folder' => null, 'files' => array(), 'failed' => array());
 		$invoices = statementOpenInvoices($accountId, $fromDate, $toDate);
@@ -131,17 +132,23 @@ if (!function_exists('statementInvoicePdfs')) {
 		$result['folder'] = $folder;
 		// formularprint() sets the customer's language in this global; the statement keeps its own.
 		$statementLanguage = $formularsprog;
-		foreach ($invoices as $invoice) {
+		foreach ($invoices as $index => $invoice) {
+			$printFolder = "$folder/p$index";
+			$statementPrintFolder = $printFolder;
+			$bufferLevel = ob_get_level();
 			ob_start();
 			$pdf = formularprint($invoice['ordre_id'], 4, 0, $charset, 'kontoudtog');
-			ob_end_clean();
-			$name = is_string($pdf) ? basename($pdf) : '';
-			if ($name && substr($name, -4) == '.pdf' && is_file($pdf) && filesize($pdf) > 0 && copy($pdf, "$folder/$name")) {
-				$result['files'][] = array('path' => "$folder/$name", 'name' => $name, 'fakturanr' => $invoice['fakturanr']);
+			while (ob_get_level() > $bufferLevel) {
+				ob_end_clean();
+			}
+			$made = is_string($pdf) && substr($pdf, -4) == '.pdf' && dirname($pdf) === $printFolder && is_file($pdf) && filesize($pdf) > 0;
+			if ($made) {
+				$result['files'][] = array('path' => $pdf, 'name' => basename($pdf), 'fakturanr' => $invoice['fakturanr']);
 			} else {
 				$result['failed'][] = $invoice['fakturanr'];
 			}
 		}
+		$statementPrintFolder = null;
 		$formularsprog = $statementLanguage;
 		return $result;
 	}
@@ -149,15 +156,17 @@ if (!function_exists('statementInvoicePdfs')) {
 
 if (!function_exists('statementAttachmentsWithinLimit')) {
 	/**
-	 * Picks the invoice PDFs that fit in the mail next to what it already carries.
+	 * Picks the invoice PDFs that fit in the mail next to the statement.
 	 *
-	 * The PDFs are taken in statement order. One that would take the mail over the limit is left
+	 * A statement that alone passes the limit is reported, and nothing is attached to it. Otherwise
+	 * the PDFs are taken in statement order. One that would take the mail over the limit is left
 	 * out, and the next ones are still tried, so a smaller invoice later on can still come along.
+	 * Exactly the limit still fits.
 	 *
 	 * @param int $usedBytes Bytes the mail already carries (the statement itself).
 	 * @param array<int, array{path: string, name: string, fakturanr: string}> $attachments
 	 * @param int|null $limitBytes Defaults to STATEMENT_MAIL_ATTACHMENT_LIMIT.
-	 * @return array{included: array<int, array{path: string, name: string, fakturanr: string}>, skipped: array<int, string>}
+	 * @return array{statementTooLarge: bool, included: array<int, array{path: string, name: string, fakturanr: string}>, skipped: array<int, string>}
 	 *         skipped: invoice numbers left out because of the size.
 	 */
 	function statementAttachmentsWithinLimit($usedBytes, array $attachments, $limitBytes = null) {
@@ -165,10 +174,10 @@ if (!function_exists('statementAttachmentsWithinLimit')) {
 			$limitBytes = STATEMENT_MAIL_ATTACHMENT_LIMIT;
 		}
 		$total = (int)$usedBytes;
-		$result = array('included' => array(), 'skipped' => array());
+		$result = array('statementTooLarge' => $total > $limitBytes, 'included' => array(), 'skipped' => array());
 		foreach ($attachments as $attachment) {
 			$size = is_file($attachment['path']) ? (int)filesize($attachment['path']) : 0;
-			if ($size > 0 && $total + $size <= $limitBytes) {
+			if (!$result['statementTooLarge'] && $size > 0 && $total + $size <= $limitBytes) {
 				$total += $size;
 				$result['included'][] = $attachment;
 			} else {
@@ -209,19 +218,44 @@ if (!function_exists('statementInvoiceNotice')) {
 	}
 }
 
+if (!function_exists('statementTooLargeNotice')) {
+	/**
+	 * Tells the user that a statement was not sent because it alone passes the mail size limit.
+	 *
+	 * @param string $email The recipient the statement was for.
+	 * @return string HTML.
+	 */
+	function statementTooLargeNotice($email) {
+		global $sprog_id;
+
+		$text = findtekst('statement.too_large_not_sent|Kontoudtoget til %s er ikke sendt, fordi det alene fylder mere end mailens grænse på %s MB.', $sprog_id);
+		return "<b style='color:#b00000'>" . sprintf($text, htmlspecialchars((string)$email, ENT_QUOTES), statementMailLimitMegabytes()) . '</b>';
+	}
+}
+
 if (!function_exists('statementInvoiceCleanup')) {
 	/**
-	 * Removes the folder statementInvoicePdfs() made, once the mail has gone.
+	 * Removes the folder statementInvoicePdfs() made, with the prints in it, once the mail has gone.
+	 *
+	 * Only a folder named kontoudtog_* is removed, so nothing else can be deleted by mistake.
 	 *
 	 * @param string|null $folder The folder from statementInvoicePdfs().
 	 * @return void
 	 */
 	function statementInvoiceCleanup($folder) {
-		if (!$folder || !is_dir($folder) || strpos(basename($folder), 'kontoudtog_') !== 0) {
+		if (!$folder || !is_dir($folder) || is_link($folder) || strpos(basename($folder), 'kontoudtog_') !== 0) {
 			return;
 		}
-		foreach (glob("$folder/*.pdf") ?: array() as $file) {
-			unlink($file);
+		$items = new RecursiveIteratorIterator(
+			new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS),
+			RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ($items as $item) {
+			if ($item->isDir() && !$item->isLink()) {
+				rmdir($item->getPathname());
+			} else {
+				unlink($item->getPathname());
+			}
 		}
 		rmdir($folder);
 	}

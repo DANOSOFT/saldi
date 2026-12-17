@@ -13,10 +13,11 @@
 // Usage: php run_statement_invoices.php <tenant_db> <list|pdfs> <konto_id> <from YYYY-MM-DD> <to YYYY-MM-DD>
 //
 // Prints a single JSON object on the LAST line of stdout:
-//   list: {"invoices": [...]}  pdfs: {"files": [{name, fakturanr, pdf}], "failed": [...], "mails": [...]}
+//   list: {"invoices": [...]}  pdfs: {"files": [{name, fakturanr, pdf}], "failed": [...], "mails": [...], what was kept and left}
 //
 // History:
 // 20261217 CL/MMR SD-916: created.
+// 20261217 CL/MMR SD-916 Codex round 1: pdfs mode also reports a waiting print, the session print batch, the language and leftover folders.
 
 if ($argc < 6) {
     fwrite(STDERR, "usage: php run_statement_invoices.php <tenant_db> <list|pdfs> <konto_id> <from> <to>\n");
@@ -51,12 +52,25 @@ if (!is_dir("../temp/$db")) {
 $r = db_fetch_array(db_select("select var_value from settings where var_name='ps2pdf'", __FILE__ . " linje " . __LINE__));
 $ps2pdf = ($r && trim($r['var_value'])) ? trim($r['var_value']) : '/usr/bin/ps2pdf';
 $charset = 'UTF-8';
+$formularsprog = 'runner-language';
 
 ob_start();
 if ($mode === 'list') {
     $result = array('invoices' => statementOpenInvoices($accountId, $fromDate, $toDate));
 } else {
+    // A print waiting in the user's print folder and a print batch in the session must survive (Codex round 1).
+    $printDir = "../temp/$db/" . abs($bruger_id);
+    if (!is_dir($printDir)) {
+        mkdir($printDir, 0700, true);
+    }
+    file_put_contents("$printDir/pending-batch.ps", "%!PS pending\n");
+    $_SESSION['printBatch'] = array('file' => 'pending', 'documents' => array());
     $made = statementInvoicePdfs($accountId, $fromDate, $toDate);
+    $pendingKept = is_file("$printDir/pending-batch.ps");
+    $batchKept = isset($_SESSION['printBatch']['file']) && $_SESSION['printBatch']['file'] === 'pending';
+    if ($pendingKept) {
+        unlink("$printDir/pending-batch.ps");
+    }
     $files = array();
     foreach ($made['files'] as $file) {
         $files[] = array(
@@ -70,6 +84,10 @@ if ($mode === 'list') {
         'files' => $files,
         'failed' => $made['failed'],
         'folder_removed' => $made['folder'] === null || !is_dir($made['folder']),
+        'pending_print_kept' => $pendingKept,
+        'print_batch_kept' => $batchKept,
+        'statement_folders_left' => count(glob("../temp/$db/kontoudtog_*") ?: array()),
+        'language_kept' => $formularsprog === 'runner-language',
         'mails' => $sentMails,
     );
 }

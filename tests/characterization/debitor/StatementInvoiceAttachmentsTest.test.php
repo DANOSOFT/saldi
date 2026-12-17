@@ -10,13 +10,17 @@
 //   while the inkasso mode that debitor/inkassoprint.php uses behaves exactly as before: it takes the print
 //   branch and returns 'OK' with a redirect to the print page;
 // - every open invoice ends up either as a PDF or in the list of invoices that could not be made;
-// - the size limit: invoices that would take the mail over it are left out and named, later smaller ones still fit.
+// - the size limit: invoices that would take the mail over it are left out and named, later smaller ones still fit,
+//   and a statement that alone passes it is reported (the page then does not send it);
+// - a print waiting in the user's print folder, the session print batch and the statement's language survive,
+//   and an invoice without a layout is named as not made instead of stopping the request.
 //
 // The database parts run in child processes (run_statement_invoices.php, run_formularprint.php).
 // Requires the characterization DB env - skips cleanly otherwise (the size limit test needs no database).
 //
 // History:
 // 20261217 CL/MMR SD-916: created.
+// 20261217 CL/MMR SD-916 Codex round 1: statement over the limit, missing layout, waiting print and print batch kept.
 
 use PHPUnit\Framework\TestCase;
 
@@ -182,8 +186,18 @@ final class StatementInvoiceAttachmentsTest extends TestCase
         $this->assertStringEndsWith('/fakt916001.pdf', $json['returned'], 'the kontoudtog mode returns the invoice PDF, not OK');
         $this->assertStringNotContainsString('udskriv.php', $json['printed'], 'no redirect to the print page');
         $this->assertSame([], $json['mails'], 'making the attachment sends no mail');
-        $this->assertArrayHasKey('fakt916001.ps', $json['print_files']);
-        $this->assertStringContainsString('(Udtogsvare)', $json['print_files']['fakt916001.ps']);
+        // Printed into a kontoudtog_* folder of its own, not into the user's print folder.
+        $this->assertArrayNotHasKey('fakt916001.ps', $json['print_files']);
+        $folder = CharacterizationEnv::repoRoot() . '/temp/' . CharacterizationEnv::testDb() . '/' . basename(dirname($json['returned']));
+        $this->assertStringStartsWith('kontoudtog_', basename($folder));
+        $ps = is_file("$folder/fakt916001.ps") ? (string)file_get_contents("$folder/fakt916001.ps") : '';
+        foreach (glob("$folder/*") ?: [] as $file) {
+            unlink($file);
+        }
+        if (is_dir($folder)) {
+            rmdir($folder);
+        }
+        $this->assertStringContainsString('(Udtogsvare)', $ps);
     }
 
     public function testTheInkassoModeIsUnchanged(): void
@@ -215,6 +229,10 @@ final class StatementInvoiceAttachmentsTest extends TestCase
 
         $this->assertSame([], $made['mails']);
         $this->assertTrue($made['folder_removed']);
+        $this->assertSame(0, $made['statement_folders_left'], 'no kontoudtog_* folder is left behind');
+        $this->assertTrue($made['pending_print_kept'], 'a print waiting in the user\'s print folder is not deleted');
+        $this->assertTrue($made['print_batch_kept'], 'the print batch in the session is kept');
+        $this->assertTrue($made['language_kept'], 'the statement keeps its own language');
         $named = array_merge(array_column($made['files'], 'fakturanr'), $made['failed']);
         sort($named);
         $this->assertSame(['916001', '916003'], $named, 'nothing disappears without being named');
@@ -223,6 +241,56 @@ final class StatementInvoiceAttachmentsTest extends TestCase
             $this->assertSame(['fakt916001.pdf', 'kn916003.pdf'], array_column($made['files'], 'name'));
             $this->assertSame([true, true], array_column($made['files'], 'pdf'));
         }
+    }
+
+    public function testAnInvoiceWithoutALayoutIsNamedAndTheRunGoesOn(): void
+    {
+        self::setUpDatabase();
+        // Without an invoice, credit note or delivery note layout formularprint() used to exit the whole request.
+        CharacterizationEnv::rows(self::$tenant, 'DROP TABLE IF EXISTS sd916_layout_backup');
+        CharacterizationEnv::rows(
+            self::$tenant,
+            'CREATE TABLE sd916_layout_backup AS SELECT * FROM formularer WHERE art = 3 AND formular IN (3, 4, 5)'
+        );
+        try {
+            CharacterizationEnv::rows(self::$tenant, 'DELETE FROM formularer WHERE art = 3 AND formular IN (3, 4, 5)');
+            $first = $this->runner('pdfs', self::$customerA);
+            $second = $this->runner('pdfs', self::$customerB);
+        } finally {
+            CharacterizationEnv::rows(self::$tenant, 'INSERT INTO formularer SELECT * FROM sd916_layout_backup');
+            CharacterizationEnv::rows(self::$tenant, 'DROP TABLE sd916_layout_backup');
+        }
+
+        $this->assertSame([], $first['files']);
+        $this->assertSame(['916001', '916003'], $first['failed']);
+        $this->assertSame(['916001'], $second['failed'], 'the next customer is handled too');
+        foreach ([$first, $second] as $made) {
+            $this->assertTrue($made['folder_removed']);
+            $this->assertSame(0, $made['statement_folders_left']);
+            $this->assertTrue($made['pending_print_kept']);
+            $this->assertTrue($made['language_kept']);
+            $this->assertSame([], $made['mails']);
+        }
+    }
+
+    public function testAStatementThatAlonePassesTheLimitIsReported(): void
+    {
+        require_once __DIR__ . '/../../../includes/formFuncIncludes/statementInvoices.php';
+        $this->assertFalse(statementAttachmentsWithinLimit(399, [], 400)['statementTooLarge'], 'below');
+        $this->assertFalse(statementAttachmentsWithinLimit(400, [], 400)['statementTooLarge'], 'exactly the limit fits');
+        $this->assertTrue(statementAttachmentsWithinLimit(401, [], 400)['statementTooLarge'], 'above');
+
+        $dir = sys_get_temp_dir() . '/sd916_' . getmypid() . '_' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        file_put_contents("$dir/f1.pdf", 'x');
+        try {
+            $fit = statementAttachmentsWithinLimit(401, [['path' => "$dir/f1.pdf", 'name' => 'f1.pdf', 'fakturanr' => '1']], 400);
+        } finally {
+            unlink("$dir/f1.pdf");
+            rmdir($dir);
+        }
+        $this->assertSame([], $fit['included'], 'nothing is attached to a statement that is already too large');
+        $this->assertSame(['1'], $fit['skipped']);
     }
 
     public function testInvoicesThatWouldMakeTheMailTooLargeAreLeftOutAndNamed(): void
