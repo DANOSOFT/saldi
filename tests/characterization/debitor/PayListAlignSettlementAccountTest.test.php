@@ -86,6 +86,15 @@ final class PayListAlignSettlementAccountTest extends CharacterizationTestCase
             ]),
         ]);
 
+        $this->assertSame(1, preg_match('/^CHARTEST_DIAGNOSTICS (.*)$/m', $run['stdout'], $m), 'the runner reports its diagnostics');
+        $diagnostics = (array)json_decode($m[1], true);
+        $new = array_values(array_filter(
+            $diagnostics,
+            static fn (string $d): bool => stripos($d, 'pg_query') !== false || str_contains($d, 'commissionAccountNo.php')
+                || str_contains($d, 'custAccountNo')
+        ));
+        $this->assertSame([], $new, "query errors or diagnostics from the changed code.\nAll diagnostics:\n" . implode("\n", $diagnostics));
+
         $posts = self::rows(
             "SELECT konto_id, konto_nr, beskrivelse FROM openpost WHERE beskrivelse LIKE 'Overførsel konto %' ORDER BY id"
         );

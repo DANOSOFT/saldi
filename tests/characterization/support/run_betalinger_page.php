@@ -10,7 +10,9 @@
 //
 // argv: 1 = session id (must match the seeded online row)
 //       2 = JSON object {"get": {...}, "post": {...}}
-// stdout: the page output.
+// stdout: the page output, then one line "CHARTEST_DIAGNOSTICS <JSON list>" with every PHP warning, notice and
+//         deprecation the run raised, as "<type> <message> at <file>:<line>" (the test tells new ones from the legacy
+//         page's own).
 //
 // History:
 // 20261217 CL/MMR Created for PayListAlignSettlementAccountTest (SST-1020).
@@ -26,7 +28,19 @@ if (!is_array($request)) {
     exit(2);
 }
 
-error_reporting(E_ERROR | E_PARSE); // the legacy page is warning-noisy; keep child output usable
+error_reporting(E_ALL);
+$chartestDiagnostics = [];
+set_error_handler(static function (int $type, string $message, string $file = '', int $line = 0) use (&$chartestDiagnostics): bool {
+    $chartestDiagnostics[] = $type . ' ' . $message . ' at ' . $file . ':' . $line;
+    return true; // reported on the last line instead of in the page output
+});
+// Printed last, also when the page ends with exit(); the page's session file is removed again.
+register_shutdown_function(static function () use (&$chartestDiagnostics): void {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_destroy();
+    }
+    echo "\nCHARTEST_DIAGNOSTICS " . json_encode($chartestDiagnostics, JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+});
 
 $_SERVER['REQUEST_URI'] = '/saldi/debitor/betalinger.php';
 $_SERVER['PHP_SELF'] = '/saldi/debitor/betalinger.php';
