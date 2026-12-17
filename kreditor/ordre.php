@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- kreditor/ordre.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -123,6 +123,8 @@
 //                Saving the header escapes postnr, bynavn, lev_postnr, lev_bynavn, cvrnr and kundeordnr, so an apostrophe in them no longer breaks update ordrer or insert into ordrer.
 //                postnr and bynavn are escaped where the SQL is built, so the account lookup still gets them unescaped; filling them from the supplier card no longer escapes bynavn early.
 //                Filling the header from the supplier card escapes cvrnr.
+// 20261217 CL/MMR SST-1042 A variant picked in the search list (GET vare_id with variant_stregkode) gives the line the variant (variant_id) and its text in the description, as the variant barcode + Enter does.
+//                 The new function pickedItemVariant() takes the variant only when the barcode is a variant of the picked item.
 @session_start();
 $s_id=session_id();
 
@@ -347,6 +349,10 @@ if(isset($_GET['vare_id']) && $_GET['vare_id']) { #20210716
 		if (!$pris[0])        $pris[0]        = $row['kostpris'];
 		if (!$rabat)         $rabat           = $row['rabat'];
 	}
+	// SST-1042 A variant row picked in the search list sends the variant's barcode. The line gets the variant, and its
+	// text in the description, as item number + Enter gives it. A barcode that is not a variant of this item is ignored.
+	$pickedVariant = pickedItemVariant($vare_id[0], ifset($_GET, 'variant_stregkode', ''));
+	if ($pickedVariant) $beskrivelse[0] .= $pickedVariant['text'];
 	if (!$id && !$konto_id) {
 		// SST-1041 An item picked in the search list on a new order without a supplier gets the item's supplier no. 1,
 		// as typing the item number and pressing Enter does. A pick from the Lev. varenr. search sends the supplier row
@@ -436,10 +442,12 @@ if(isset($_GET['vare_id']) && $_GET['vare_id']) { #20210716
 			} else {
 				($omlev && $omvare[0])?$omvbet[0]='on':$omvbet[0]='';
 				$lager = (int)$lager;
-				$qtxt = "insert into ordrelinjer (ordre_id,posnr,varenr,vare_id,beskrivelse,enhed,pris,lev_varenr,serienr,antal,momsfri,samlevare,omvbet,momssats,lager) values ";
+				$qtxt = "insert into ordrelinjer (ordre_id,posnr,varenr,vare_id,beskrivelse,enhed,pris,lev_varenr,serienr,antal,momsfri,samlevare,omvbet,momssats,lager";
+				$qtxt.= ($pickedVariant ? ",variant_id" : "") . ") values "; # SST-1042
 				$qtxt.= "('$id','$posnr[0]','".db_escape_string($varenr[0])."','$vare_id[0]','".db_escape_string($beskrivelse[0])."',";
 				$qtxt.= "'$enhed[0]','$pris[0]','".db_escape_string($lev_varenr[0])."','".db_escape_string($serienr[0])."','$antal[0]',";
-				$qtxt.= "'$momsfri[0]','".db_escape_string($samlevare[0])."','$omvbet[0]','$varemomssats[0]','$lager')";
+				$qtxt.= "'$momsfri[0]','".db_escape_string($samlevare[0])."','$omvbet[0]','$varemomssats[0]','$lager'";
+				$qtxt.= ($pickedVariant ? ",'" . (int) $pickedVariant['id'] . "'" : "") . ")"; # SST-1042
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 			}
 		}
@@ -1986,6 +1994,37 @@ function noSupplierForItemAlert($itemNo) {
 	$txt = findtekst('creditor.order.no_supplier_for_item|Der blev ikke fundet en leverandør til varenummer %s. Vælg leverandøren under Kontonr. først.', $sprog_id);
 	$msg = json_encode(sprintf($txt, $itemNo), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
 	print "<script type=\"text/javascript\">alert($msg);</script>";
+}
+######################################################################################################################################
+/**
+ * SST-1042: the variant of a picked item, from the variant barcode a variant row of the search list sends.
+ *
+ * The variant is taken only when the barcode is a variant of this item, so a barcode of another item's variant gives
+ * the plain item. The text is what item number + Enter adds to the description, ", <variant>:<value>" per variant type.
+ *
+ * @param int|string $itemId the picked item (varer.id)
+ * @param mixed $barcode the variant barcode from the link, empty for a row without a variant
+ * @return array{
+ *   id: int,      variant_varer.id, stored as the line's variant_id.
+ *   text: string, appended to the line's description.
+ * }|null null when there is no barcode or it is not a variant of this item
+ */
+function pickedItemVariant($itemId, $barcode) {
+	$barcode = is_scalar($barcode) ? trim((string) $barcode) : '';
+	if ($barcode === '' || !(int) $itemId) return null;
+	$qtxt = "select id, variant_type from variant_varer where vare_id = '" . (int) $itemId . "'";
+	$qtxt.= " and upper(variant_stregkode) = upper('" . db_escape_string($barcode) . "') order by id limit 1";
+	if (!$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) return null;
+	$text = '';
+	foreach (explode(chr(9), (string) $r['variant_type']) as $typeId) {
+		if (!(int) $typeId) continue;
+		$qtxt = "select variant_typer.beskrivelse as vt_besk, varianter.beskrivelse as var_besk from variant_typer, varianter";
+		$qtxt.= " where variant_typer.id = '" . (int) $typeId . "' and variant_typer.variant_id = varianter.id";
+		if ($r1 = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+			$text .= ", " . $r1['var_besk'] . ":" . $r1['vt_besk'];
+		}
+	}
+	return array('id' => (int) $r['id'], 'text' => $text);
 }
 ######################################################################################################################################
 function samlevare($id,$art,$v_id,$leveres) {
