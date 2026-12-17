@@ -61,9 +61,9 @@ if (!function_exists('mailRepeatTooSoon')) {
 	function mailRepeatTooSoon($tempDir, $ordreId, $email, $subjekt, $filnavn, $now)
 	{
 		if (is_file("$tempDir/mailchk.php")) {
-			@unlink("$tempDir/mailchk.php");
+			unlink("$tempDir/mailchk.php");
 		}
-		$raw = is_file("$tempDir/mailchk.json") ? @file_get_contents("$tempDir/mailchk.json") : false;
+		$raw = is_file("$tempDir/mailchk.json") ? file_get_contents("$tempDir/mailchk.json") : false;
 		$last = is_string($raw) ? json_decode($raw, true) : null;
 		if (!is_array($last)) {
 			return false;
@@ -88,6 +88,6 @@ if (!function_exists('mailRepeatRemember')) {
 	function mailRepeatRemember($tempDir, $ordreId, $email, $subjekt, $filnavn, $now)
 	{
 		$data = json_encode(array('key' => mailRepeatKey($ordreId, $email, $subjekt, $filnavn), 'tid' => (int)$now));
-		@file_put_contents("$tempDir/mailchk.json", $data, LOCK_EX);
+		file_put_contents("$tempDir/mailchk.json", $data, LOCK_EX);
 	}
 }
