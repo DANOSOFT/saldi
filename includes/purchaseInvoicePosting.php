@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/purchaseInvoicePosting.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/purchaseInvoicePosting.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,7 @@
 // -------------------------------------------------------------------------
 // 20261113 CDX/NTR Extract supplier invoice posting from kreditor/bogfor.php (SD-599).
 // 20261113 CDX/NTR Select supplier invoice and credit-note descriptions through posting adapters.
+// 20261217 CL/MMR SST-1037 The order's and the lines' project numbers are escaped before they go into the posting SQL.
 
 require_once __DIR__ . '/invoicePosting.php';
 
@@ -72,7 +73,7 @@ function post_purchase_invoice($id) {
 		$transdate=($r['fakturadate']);
 		$fakturanr=addslashes($r['fakturanr']);
 		$ordrenr=$r['ordrenr'];
-		$projekt[0]=$r['projekt'];
+		$projekt[0]=db_escape_string($r['projekt']); # 20261217 Only used in SQL (SST-1037)
 		$valuta=$r['valuta'];
 		$valutakurs=$r['valutakurs']*1;
 		$moms = $r['moms']*1;
@@ -136,7 +137,7 @@ function post_purchase_invoice($id) {
 		$q = db_select("select distinct(projekt) from ordrelinjer where ordre_id=$id and vare_id >	'0'",__FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$p++;
-			$projekt[$p]=$r['projekt'];
+			$projekt[$p]=db_escape_string($r['projekt']); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
 			($projektliste)?$projektliste.="<br>".$projekt[$p]:$projektliste=$projekt[$p];
 		}
 		$projektantal=$p;

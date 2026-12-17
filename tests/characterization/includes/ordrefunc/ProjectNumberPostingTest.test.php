@@ -1,0 +1,125 @@
+<?php
+// tests/characterization/includes/ordrefunc/ProjectNumberPostingTest.test.php
+//
+// SST-1037: a project number is free text (Indstillinger > Projekter), so it can hold an apostrophe, like P'1.
+// The invoice posting put the project into its SQL without escaping it, so invoicing an order with such a project
+// stopped with «Uforudset hændelse» (PostgreSQL: syntax error at or near "1") and nothing was posted.
+// Now batch_salg(), post_sales_invoice(), sales_invoice_balance_difference() and post_purchase_invoice() escape
+// the project number where they read it, and the ledger rows and the open item carry it as typed.
+//
+// Requires the docker-compose stack (or a local PostgreSQL through SALDI_CHAR_*) - skips cleanly otherwise.
+//
+// History:
+// 20261217 CL/MMR SST-1037 Created.
+
+require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
+
+use PHPUnit\Framework\Attributes\DataProvider;
+
+final class ProjectNumberPostingTest extends CharacterizationTestCase
+{
+    private static string $tempDir = '';
+    private static bool $madeTempDir = false;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        // post_sales_invoice() appends to ../temp/<tenant db>/hmlog.log; this fixture never receives goods, so no
+        // other page has made that folder. The test makes it, and removes it again if it was not there.
+        self::$tempDir = dirname(__DIR__, 4) . '/temp/' . CharacterizationEnv::testDb();
+        self::$madeTempDir = !is_dir(self::$tempDir) && mkdir(self::$tempDir, 0700, true);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$madeTempDir) {
+            // The logs written there include hidden ones (.ht_select.log), so not glob('*').
+            foreach (array_diff(scandir(self::$tempDir) ?: [], ['.', '..']) as $name) {
+                if (is_file(self::$tempDir . '/' . $name)) {
+                    unlink(self::$tempDir . '/' . $name);
+                }
+            }
+            rmdir(self::$tempDir);
+        }
+        parent::tearDownAfterClass();
+    }
+
+    /** @return array<string, array{0: string}> Project numbers as a user can type them. */
+    public static function projects(): array
+    {
+        return [
+            'apostrophe' => ["P'1"],
+            'Danish letters and an apostrophe' => ["Æblø'å 2"],
+            'Danish letters' => ['Projekt æøå'],
+        ];
+    }
+
+    /**
+     * A debtor order whose header and line carry the project is invoiced as remoteBooking does it
+     * (levering() + bogfor()), so batch_salg() and post_sales_invoice() both see the project.
+     */
+    #[DataProvider('projects')]
+    public function test_a_sales_invoice_with_the_project_is_posted(string $project): void
+    {
+        $item = self::$fx->item(['beholdning' => 10.0, 'salgspris' => 100.00, 'kostpris' => 40.00]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 2]]);
+        self::rows('UPDATE ordrer SET projekt = $1 WHERE id = $2', [$project, $sale['id']]);
+        self::rows('UPDATE ordrelinjer SET projekt = $1 WHERE ordre_id = $2', [$project, $sale['id']]);
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $order = self::one('SELECT status FROM ordrer WHERE id = $1', [$sale['id']]);
+        $this->assertSame('4', (string)$order['status'], 'the order is an invoice');
+        $rows = self::rows('SELECT debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$sale['id']]);
+        $this->assertNotEmpty($rows, 'the invoice is in the ledger');
+        $this->assertEqualsWithDelta(self::sumOf($rows, 'debet'), self::sumOf($rows, 'kredit'), 0.0001, 'the posting balances');
+        $this->assertSame([$project], array_values(array_unique(array_column($rows, 'projekt'))), 'every ledger row has the project as typed');
+        $line = self::one('SELECT projekt FROM ordrelinjer WHERE ordre_id = $1 AND posnr > 0', [$sale['id']]);
+        $this->assertSame($project, $line['projekt'], 'batch_salg() keeps the project on the line');
+        $open = self::one('SELECT amount, projekt FROM openpost WHERE refnr = $1', [$sale['id']]);
+        $this->assertEqualsWithDelta(250.0, (float)$open['amount'], 0.0001, 'the open item has the invoice total');
+        $this->assertSame($project, $open['projekt'], 'the open item lists the project as typed');
+    }
+
+    /** Two lines with different projects: the open item lists both, joined by <br>, each as typed. */
+    public function test_the_open_item_lists_two_projects_with_apostrophes(): void
+    {
+        $item = self::$fx->item(['beholdning' => 10.0, 'salgspris' => 100.00, 'kostpris' => 40.00]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 1], ['item' => $item, 'antal' => 1]]);
+        self::rows("UPDATE ordrelinjer SET projekt = CASE WHEN posnr = 1 THEN 'P''1' ELSE 'Q''2' END WHERE ordre_id = $1", [$sale['id']]);
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $open = self::one('SELECT projekt FROM openpost WHERE refnr = $1', [$sale['id']]);
+        $listed = explode('<br>', (string)$open['projekt']);
+        sort($listed);
+        $this->assertSame(["P'1", "Q'2"], $listed, 'both projects are on the open item as typed');
+        $projects = self::rows("SELECT DISTINCT projekt FROM transaktioner WHERE ordre_id = $1 AND projekt <> '' ORDER BY projekt", [$sale['id']]);
+        $this->assertSame(["P'1", "Q'2"], array_column($projects, 'projekt'), 'each revenue row carries its own line project');
+    }
+
+    /** A received purchase order whose header and line carry the project is posted through post_purchase_invoice(). */
+    #[DataProvider('projects')]
+    public function test_a_purchase_invoice_with_the_project_is_posted(string $project): void
+    {
+        $item = self::$fx->item(['stocked' => false, 'salgspris' => 100.00, 'kostpris' => 0]);
+        $order = self::$fx->creditorOrder(self::$fx->creditor(), [['item' => $item, 'antal' => 1]], ['status' => 3]);
+        [$purchaseAccount, $vatAccount] = self::$fx->vatPurchaseAccount();
+        self::rows("UPDATE ordrer SET fakturanr = 'K' || id, fakturadate = CURRENT_DATE, projekt = $2 WHERE id = $1", [$order['id'], $project]);
+        self::rows('UPDATE ordrelinjer SET bogf_konto = $2, vat_account = $3, leveret = antal, projekt = $4 WHERE ordre_id = $1', [$order['id'], $purchaseAccount, $vatAccount, $project]);
+
+        $out = $this->runChildJson('run_invoice_posting_adapter.php', [$order['id'], CharacterizationEnv::testDb(), self::$regnaar]);
+
+        // post_purchase_invoice() returns nothing; a failed write would leave no ledger rows (the runner commits).
+        $this->assertNull($out['result'], 'the purchase posting ran to its end');
+        $rows = self::rows('SELECT debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertNotEmpty($rows, 'the purchase is in the ledger');
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'debet'), 0.0001, '100 + 25 % VAT are debited');
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'kredit'), 0.0001, 'and credited to the supplier');
+        $this->assertSame([$project], array_values(array_unique(array_column($rows, 'projekt'))), 'every ledger row has the project as typed');
+        $open = self::one('SELECT projekt FROM openpost WHERE refnr = $1', [$order['id']]);
+        $this->assertSame($project, $open['projekt'], 'the open item lists the project as typed');
+    }
+}
