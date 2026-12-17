@@ -273,6 +273,7 @@
 // 20261217 CL/MMR SST-1083 Opret fragtbrev til Danske Fragtmænd only runs on a POST, under a row lock on the order, and asks DFM nothing when the order already has a consignment.
 //                 fedex_label is set only when DFM saved a consignment (201), and the POST redirects (PRG) and shows the answer once after it.
 //                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
+//                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -4127,7 +4128,7 @@ function ordreside($id, $regnskab)
 			while ($r = db_fetch_array($q)) {
 				if (!isset($r['var_name'])) continue;
 				$var_name = $r['var_name'];
-				$var_value = if_isset($r, NULL, 'var_value');
+				$var_value = ifset($r, 'var_value');
 
 				switch ($var_name) {
 					case 'dfm_id':
@@ -4170,7 +4171,7 @@ function ordreside($id, $regnskab)
 			}
 			
 			// Fetch pickup address based on selected group_id (new multi-address system)
-			$selected_pickup_group = if_isset($_POST['dfm_pickup_group_id'], 0);
+			$selected_pickup_group = intval(ifset($_POST, 'dfm_pickup_group_id', 0));
 			if ($selected_pickup_group > 0) {
 				$qtxt = "select var_name, var_value from settings where var_grp='DFM_Pickup' and group_id='$selected_pickup_group'";
 				$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
@@ -4230,8 +4231,8 @@ function ordreside($id, $regnskab)
 			}
 
 
-			$form_prodcode = if_isset($_POST['form_prodcode']);
-			$form_gooddes = if_isset($_POST['form_gooddes']);
+			$form_prodcode = ifset($_POST, 'form_prodcode'); # an unchecked checkbox (private delivery) posts no key
+			$form_gooddes = ifset($_POST, 'form_gooddes');
 
 			if (empty($form_prodcode)) {
 				$dfm_prodcode = "DayB";
@@ -4255,7 +4256,7 @@ function ordreside($id, $regnskab)
 				db_modify($phoneSql, __FILE__ . " linje " . __LINE__, false, array((string) $kontonr, (int) $id));
 			}
 
-			include "func/dfm_consignment.php";
+			include __DIR__ . '/func/dfm_consignment.php';
 			ob_start(); # what dfm_consignment() prints is shown with its answer after the redirect below
 			$dfm_go = dfm_consignment(
 				$konto_id,

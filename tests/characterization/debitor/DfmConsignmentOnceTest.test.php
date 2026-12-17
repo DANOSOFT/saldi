@@ -13,6 +13,7 @@
 //
 // History:
 // 20261217 CL/MMR SST-1083 Created.
+// 20261217 CL/MMR SST-1083 An unchecked private delivery and absent optional fields raise no warning (Codex round 1).
 
 declare(strict_types=1);
 
@@ -23,6 +24,8 @@ final class DfmConsignmentOnceTest extends CharacterizationTestCase
     /** The transport dir of the fake DFM (answer, delay, calls.log). */
     private string $dfm = '';
     private bool $sessionB = false;
+    /** @var list<string> the PHP warnings of the last request finish() waited for */
+    private array $warnings = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -129,6 +132,7 @@ final class DfmConsignmentOnceTest extends CharacterizationTestCase
         $debugFiles = array_values(array_filter($res['warnings'], static fn(string $w): bool =>
             str_contains($w, 'pblm/temp') || str_contains($w, 'dfm_api_temp') || str_contains($w, 'debug_dfm')));
         $this->assertSame([], $debugFiles, "{$request['what']} writes no fixed debug file");
+        $this->warnings = $res['warnings'];
         return (string)$res['html'];
     }
 
@@ -244,6 +248,20 @@ final class DfmConsignmentOnceTest extends CharacterizationTestCase
 
         self::assertCount(1, $this->consignmentCalls(), 'two overlapping POSTs ask DFM for one consignment');
         self::assertNotSame('', trim((string)self::order($id)['consignmentid']));
+    }
+
+    public function testAnUncheckedPrivateDeliveryAndNoDescriptionRaiseNoWarning(): void
+    {
+        $id = $this->invoicedOrder();
+        $post = self::dfmForm();
+        unset($post['form_prodcode'], $post['form_gooddes'], $post['dfm_pickup_group_id']); // an unchecked checkbox posts no key
+
+        self::assertRedirectsToTheOrder($id, $this->page("id=$id", $post));
+
+        self::assertCount(1, $this->consignmentCalls());
+        $own = array_values(array_filter($this->warnings, static fn(string $w): bool =>
+            str_contains($w, 'form_prodcode') || str_contains($w, 'form_gooddes') || str_contains($w, 'dfm_pickup_group_id')));
+        self::assertSame([], $own, 'the optional fields of the DFM form are read without warnings');
     }
 
     public function testTheReturnToTheOrderKeepsItsWayBack(): void
