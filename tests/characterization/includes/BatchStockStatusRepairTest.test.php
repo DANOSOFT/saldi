@@ -13,6 +13,7 @@
 //
 // History:
 // 20261217 CL/MMR SST-1029 Created.
+// 20261217 CL/MMR SST-1029 Codex round 1: a stock transfer committed while the repair reads (two connections, made deterministic with a table lock).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -232,6 +233,93 @@ final class BatchStockStatusRepairTest extends CharacterizationTestCase
         $this->assertSame('done', $this->repair());
         $this->assertEqualsWithDelta(5.0, self::stockOf($row), 0.001);
         $this->assertStringNotContainsString("item {$item['varenr']} ", (string)file_get_contents($this->log), 'nothing to log for the item');
+    }
+
+    /**
+     * Moves 1 of the item from warehouse 1 to warehouse 2 in one transaction on a second connection, as a stock transfer
+     * (lager/lagerflyt.php) does, while a login runs the repair. The transfer holds lagerstatus locked, so the repair
+     * has read varer and batch_kob before the transfer commits and reads lagerstatus after it.
+     *
+     * @return string The repair's result.
+     */
+    private function repairDuringTransfer(array $item, int $batchId, int $statusId): string
+    {
+        self::rows("DELETE FROM settings WHERE var_grp = 'system' AND var_name = 'batch_stock_status'");
+        $transfer = CharacterizationEnv::connect(CharacterizationEnv::testDb());
+        $watch = CharacterizationEnv::connect(CharacterizationEnv::testDb());
+        try {
+            CharacterizationEnv::rows($transfer, 'BEGIN');
+            CharacterizationEnv::rows($transfer, 'LOCK TABLE lagerstatus IN ACCESS EXCLUSIVE MODE');
+            CharacterizationEnv::rows($transfer, 'UPDATE batch_kob SET rest = rest - 1 WHERE id = $1', [$batchId]);
+            CharacterizationEnv::rows($transfer, 'INSERT INTO batch_kob (vare_id, variant_id, lager, antal, rest, kobsdate) VALUES ($1, 0, 2, 1, 1, now())', [$item['id']]);
+            CharacterizationEnv::rows($transfer, 'UPDATE lagerstatus SET beholdning = beholdning - 1 WHERE id = $1', [$statusId]);
+            CharacterizationEnv::rows($transfer, 'INSERT INTO lagerstatus (vare_id, variant_id, lager, beholdning) VALUES ($1, 0, 2, 1)', [$item['id']]);
+
+            $errFile = tmpfile();
+            $child = proc_open([PHP_BINARY, __DIR__ . '/../support/run_batch_stock_repair.php', $this->log, CharacterizationEnv::testDb()],
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $errFile], $pipes);
+            $this->assertIsResource($child);
+            fclose($pipes[0]);
+            $waiting = false;
+            for ($i = 0; $i < 200 && !$waiting; $i++) {
+                usleep(50000);
+                $waiting = CharacterizationEnv::one($watch, "SELECT pid FROM pg_stat_activity WHERE datname = current_database()
+                    AND wait_event_type = 'Lock' AND query LIKE '%FROM lagerstatus WHERE vare_id IN%'") !== null;
+            }
+            CharacterizationEnv::rows($transfer, 'COMMIT');
+            $stdout = (string)stream_get_contents($pipes[1]);
+            fclose($pipes[1]);
+            proc_close($child);
+            rewind($errFile);
+            $stderr = (string)stream_get_contents($errFile);
+            fclose($errFile);
+            $this->assertTrue($waiting, "the repair waits on the transfer's lock after reading the batches.\nstdout: $stdout\nstderr: $stderr");
+            $lines = array_values(array_filter(explode("\n", trim($stdout))));
+            $json = $lines !== [] ? json_decode(end($lines), true) : null;
+            $this->assertIsArray($json, "stdout: $stdout\nstderr: $stderr");
+            return $json['result'];
+        } finally {
+            pg_close($transfer);
+            pg_close($watch);
+        }
+    }
+
+    /** @return array<int, float> lagerstatus by warehouse */
+    private static function split(array $item): array
+    {
+        $out = [];
+        foreach (self::rows('SELECT lager, sum(beholdning) AS b FROM lagerstatus WHERE vare_id = $1 GROUP BY lager ORDER BY lager', [$item['id']]) as $r) {
+            $out[(int)$r['lager']] = (float)$r['b'];
+        }
+        return $out;
+    }
+
+    public function test_a_transfer_committed_while_the_repair_reads_leaves_a_right_split_alone(): void
+    {
+        $item = $this->batchItem(6.0);
+        self::batch($item, 6.0, 1);
+        $batchId = (int)self::one('SELECT max(id) AS id FROM batch_kob WHERE vare_id = $1', [$item['id']])['id'];
+        $row = self::statusRow($item, 6.0, 1);
+
+        $this->assertSame('done', $this->repairDuringTransfer($item, $batchId, $row));
+
+        $this->assertEquals([1 => 5.0, 2 => 1.0], self::split($item), 'the transfer stands: 5 and 1, as the batches say');
+    }
+
+    public function test_a_transfer_on_a_row_the_repair_writes_rolls_it_back_and_the_next_login_repairs_it(): void
+    {
+        $item = $this->batchItem(6.0);
+        self::batch($item, 6.0, 1);
+        $batchId = (int)self::one('SELECT max(id) AS id FROM batch_kob WHERE vare_id = $1', [$item['id']])['id'];
+        $row = self::statusRow($item, 2.0, 1);
+
+        $this->assertSame('failed', $this->repairDuringTransfer($item, $batchId, $row));
+
+        $this->assertEquals([1 => 1.0, 2 => 1.0], self::split($item), 'nothing of the repair is kept');
+        $this->assertNull(self::one("SELECT id FROM settings WHERE var_grp = 'system' AND var_name = 'batch_stock_status'"), 'no flag: the next login tries again');
+
+        $this->assertSame('done', $this->repair());
+        $this->assertEquals([1 => 5.0, 2 => 1.0], self::split($item), 'the next login repairs it from the batches');
     }
 
     public function test_a_login_that_finds_the_flag_does_not_wait_for_the_lock(): void

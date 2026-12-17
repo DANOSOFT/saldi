@@ -26,6 +26,8 @@
 //                 Before SST-960 a sale of such an item was taken off lagerstatus twice, so lagerstatus is too low.
 //                 lagerstatus per warehouse and variant becomes the rest of the item's batches there, only where the batches' rest equals varer.beholdning.
 //                 Other items are left alone and listed.
+//                 Codex round 1: everything is read in one snapshot (REPEATABLE READ), so a stock transfer committed while the repair reads cannot mix two states.
+//                 A row changed since the snapshot rolls the whole repair back, and the next login tries again.
 
 if (!function_exists('batchStockStatusKey')) {
 	/**
@@ -75,7 +77,7 @@ if (!function_exists('batchStockStatusPlan')) {
 	 * @param array<int, list<array{id: mixed, variant_id: mixed, lager: mixed, beholdning: mixed}>> $rows The
 	 *        lagerstatus rows by vare_id.
 	 * @return array{
-	 *   changes: array<int, array<int, array{old: string, new: string}>>,  The new beholdning by vare_id and lagerstatus id, with the old one.
+	 *   changes: array<int, array<int, array{old: string|null, new: string}>>,  The new beholdning by vare_id and lagerstatus id, with the old one (null where it is NULL).
 	 *   listed: array<int, string>,  Why an item was left alone, by vare_id.
 	 * }
 	 */
@@ -84,8 +86,8 @@ if (!function_exists('batchStockStatusPlan')) {
 		$listed = array();
 		foreach ($items as $vareId => $item) {
 			$cardStock = batchStockStatusNumber($item['beholdning']);
-			$itemRests = isset($rests[$vareId]) ? $rests[$vareId] : array();
-			$itemRows = isset($rows[$vareId]) ? $rows[$vareId] : array();
+			$itemRests = if_array($rests, $vareId);
+			$itemRows = if_array($rows, $vareId);
 			$restTotal = 0.0;
 			$unreadable = $cardStock === null;
 			foreach ($itemRests as $rest) {
@@ -116,7 +118,7 @@ if (!function_exists('batchStockStatusPlan')) {
 			sort($keys);
 			foreach ($keys as $key) {
 				$target = isset($itemRests[$key]) ? batchStockStatusNumber($itemRests[$key]) : '0';
-				$keyRows = isset($byKey[$key]) ? $byKey[$key] : array();
+				$keyRows = if_array($byKey, $key);
 				list($variant, $warehouse) = explode(':', $key);
 				$where = "warehouse $warehouse" . ($variant !== '0' ? " variant $variant" : '');
 				$hasStock = abs((float) $target) >= 0.0005;
@@ -162,10 +164,12 @@ if (!function_exists('repairBatchStockStatus')) {
 	 * has SST-960, or new sales skew it again.
 	 *
 	 * The items are those in an item group (grupper art 'VG') with batch control (box9 'on') in any fiscal year. What
-	 * changes is decided by batchStockStatusPlan(). Each item is written by one UPDATE that only takes rows still holding
-	 * the figure that was read, and only while varer.beholdning is still the figure that was read, which every sale,
-	 * return and receipt changes; if a row was changed meanwhile, the whole repair is rolled back and the next login
-	 * tries again. Runs once: the flag settings system/batch_stock_status is written in the same transaction as the rows,
+	 * changes is decided by batchStockStatusPlan(). The items, the batches and lagerstatus are read in one snapshot
+	 * (REPEATABLE READ), so a sale, receipt or stock transfer committed while the repair reads is either wholly in what
+	 * it reads or not at all. Each item is written by one UPDATE that only takes rows still holding the figure that was
+	 * read, and only while varer.beholdning is still the figure that was read. A row changed since the snapshot fails
+	 * that UPDATE (PostgreSQL: a serialization error; MySQL, whose UPDATE sees the newest row: the guard matches
+	 * nothing), and then the whole repair is rolled back without the flag and the next login tries again. Runs once: the flag settings system/batch_stock_status is written in the same transaction as the rows,
 	 * under a lock, and read again once the lock is held. Changed and listed items are logged with error_log(), and the
 	 * flag's description holds the counts and the item numbers of the listed items.
 	 *
@@ -179,7 +183,8 @@ if (!function_exists('repairBatchStockStatus')) {
 			return 'done';
 		}
 		$db = isset($GLOBALS['db']) ? (string) $GLOBALS['db'] : '';
-		if (in_array($dbType, array('mysql', 'mysqli'), true)) {
+		$isMysql = in_array($dbType, array('mysql', 'mysqli'), true);
+		if ($isMysql) {
 			// GET_LOCK is server-wide, so the name carries the database.
 			$lockName = 'saldi_batchstock_' . substr(md5($db), 0, 16);
 			$locked = db_fetch_array(db_select("SELECT GET_LOCK('$lockName', 30) AS acquired", __FILE__ . " linje " . __LINE__));
@@ -191,12 +196,21 @@ if (!function_exists('repairBatchStockStatus')) {
 			db_select("SELECT pg_advisory_lock(hashtext('saldi_batch_stock_status'))", __FILE__ . " linje " . __LINE__);
 			$unlock = "SELECT pg_advisory_unlock(hashtext('saldi_batch_stock_status'))";
 		}
+		$open = false; // whether this function's transaction is still open
 		try {
 			// Another login may have finished it while this one waited for the lock.
 			if (db_fetch_array(db_select($flagQuery, __FILE__ . " linje " . __LINE__))) {
 				return 'done';
 			}
-			transaktion('begin');
+			// One snapshot for every read below. MySQL takes the level for the next transaction, PostgreSQL inside it.
+			if ($isMysql) {
+				db_modify("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", __FILE__ . " linje " . __LINE__);
+				transaktion('begin');
+			} else {
+				transaktion('begin');
+				db_modify("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", __FILE__ . " linje " . __LINE__);
+			}
+			$open = true;
 			$batchItems = "SELECT id FROM varer WHERE gruppe IN (SELECT kodenr FROM grupper WHERE art = 'VG' AND trim(box9) = 'on')";
 			$items = array();
 			$q = db_select("SELECT id, varenr, beholdning FROM varer WHERE id IN ($batchItems) ORDER BY id", __FILE__ . " linje " . __LINE__);
@@ -235,8 +249,9 @@ if (!function_exists('repairBatchStockStatus')) {
 				$qtxt.= " AND (" . implode(' OR ', $where) . ")";
 				$qtxt.= " AND vare_id IN (SELECT id FROM varer WHERE id = " . (int) $vareId . " AND $cardCheck)";
 				$written = db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true);
-				if ((int) $written !== count($itemChanges)) {
-					// A sale, return or receipt changed the item while it was read: try again at the next login.
+				if (!is_int($written) || $written !== count($itemChanges)) {
+					// A sale, return, receipt or transfer changed the item since the snapshot: try again at the next login.
+					$open = false;
 					transaktion('rollback');
 					error_log("Saldi $db: SST-1029 lagerstatus repair of item " . $items[$vareId]['varenr'] . " (vare_id $vareId) found it changed; rolled back, the next login tries again");
 					return 'failed';
@@ -262,6 +277,7 @@ if (!function_exists('repairBatchStockStatus')) {
 			$qtxt = "INSERT INTO settings (var_name, var_grp, var_value, var_description, user_id) ";
 			$qtxt.= "VALUES ('batch_stock_status', 'system', '" . date('Ymd') . "', '" . db_escape_string($description, false) . "', 0)";
 			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+			$open = false;
 			transaktion('commit');
 			// A failed statement rolls the whole transaction back on Postgres, the flag with it.
 			if (!db_fetch_array(db_select($flagQuery, __FILE__ . " linje " . __LINE__))) {
@@ -272,6 +288,13 @@ if (!function_exists('repairBatchStockStatus')) {
 				error_log("Saldi $db: $summary (" . implode('; ', $log) . ')');
 			}
 			return 'done';
+		} catch (Throwable $e) {
+			// db_modify() throws instead of returning when $GLOBALS['db_throw_errors'] is set.
+			if ($open) {
+				transaktion('rollback');
+			}
+			error_log("Saldi $db: SST-1029 lagerstatus repair stopped (" . $e->getMessage() . "); rolled back, the next login tries again");
+			return 'failed';
 		} finally {
 			db_select($unlock, __FILE__ . " linje " . __LINE__);
 		}
