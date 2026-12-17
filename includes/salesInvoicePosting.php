@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,6 +26,7 @@
 // 20261113 CDX/NTR Extract debtor invoice ledger posting from ordrefunc.php (SD-599).
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
+// 20261217 CL/MMR SST-1162 A line's VAT is calculated on its invoiced share (procent) in the posting and in the balance check before it.
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
@@ -677,10 +678,15 @@ function post_sales_invoice($id, $kilde) {
 					} else {
 						$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100); #20140424b
 						($r['procent'] || $r['procent'] != '') ? $pris[$y] = $linjesum * $r['procent'] / 100 : $pris[$y] = $linjesum; #20140424b
-						if ($art == 'PO')
+						if ($art == 'PO') {
 							$pris[$y] = afrund($pris[$y], 3);
-						else
+						} else {
 							$pris[$y] = afrund($pris[$y], 3); #Afrunding tilfoejet 20090126 grundet diff i ordre 98 i saldi_104 -- 20110207 ændret til 2 decimaler ordre_id 1325 saldi_329
+						}
+					}
+					# 20261217 SST-1162 The VAT is calculated on the invoiced share of the line (procent), as the revenue and momsupdat() are.
+					if ($r['procent'] || $r['procent'] != '') {
+						$linjesum = $linjesum * $r['procent'] / 100;
 					}
 					# 20261119 A reverse-charge (omvbet) line of an invoice is posted without VAT; a POS sale posts as before.
 					($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO')) ? $linjemoms[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $linjemoms[$y] = 0; #20191127
@@ -694,10 +700,15 @@ function post_sales_invoice($id, $kilde) {
 								$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100); #20140424b
 							}
 							($r['procent'] || $r['procent'] != '') ? $pris[$a] += $linjesum * $r['procent'] / 100 : $pris[$a] += $linjesum; #20140424b
-							if ($art == 'PO')
+							if ($art == 'PO') {
 								$pris[$a] = afrund($pris[$a], 3);
-							else
+							} else {
 								$pris[$a] = afrund($pris[$a], 3); #Afrunding tilfoejet 20090126 grundet diff i ordre 98 i saldi_104 -- 20110207 ændret til 2 decimaler ordre_id 1325 saldi_329
+							}
+							# 20261217 SST-1162 VAT on the invoiced share of the line, as above.
+							if ($r['procent'] || $r['procent'] != '') {
+								$linjesum = $linjesum * $r['procent'] / 100;
+							}
 							if ($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO')) {
 								$linjemoms[$a] += afrund($linjesum / 100 * $r['momssats'], 3);
 							}
@@ -1274,17 +1285,26 @@ function sales_invoice_balance_difference($id, $headerTotal, $valuta, $valutakur
 						($r['procent'] || $r['procent'] != '') ? $net[$y] = $linjesum * $r['procent'] / 100 : $net[$y] = $linjesum;
 						$net[$y] = afrund($net[$y], 3);
 					}
+					# 20261217 SST-1162 The VAT is calculated on the invoiced share of the line (procent), as the posting does.
+					if ($r['procent'] || $r['procent'] != '') {
+						$linjesum = $linjesum * $r['procent'] / 100;
+					}
 					# 20261119 A reverse-charge (omvbet) line carries no VAT, as bogfor_nu() posts it.
 					($r['momssats'] && !$r['momsfri'] && !$r['omvbet']) ? $vat[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $vat[$y] = 0;
 				} else {
 					for ($a = 1; $a <= $y; $a++) {
 						if ($konto[$a] == $r['bogf_konto'] && $vatkonto[$a] == $r['vat_account']) {
-							if ($r['rabatart'] == 'amount')
+							if ($r['rabatart'] == 'amount') {
 								$linjesum = $r['pris'] * $r['antal'] - ($r['rabat'] * $r['antal']);
-							else
+							} else {
 								$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
+							}
 							($r['procent'] || $r['procent'] != '') ? $net[$a] += $linjesum * $r['procent'] / 100 : $net[$a] += $linjesum;
 							$net[$a] = afrund($net[$a], 3);
+							# 20261217 SST-1162 VAT on the invoiced share of the line, as above.
+							if ($r['procent'] || $r['procent'] != '') {
+								$linjesum = $linjesum * $r['procent'] / 100;
+							}
 							if ($r['momssats'] && !$r['momsfri'] && !$r['omvbet']) {
 								$vat[$a] += afrund($linjesum / 100 * $r['momssats'], 3);
 							}
