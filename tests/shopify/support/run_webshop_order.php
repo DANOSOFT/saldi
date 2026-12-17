@@ -6,15 +6,19 @@
 // file and prints a JSON list with the answer for each order id.
 //   php run_webshop_order.php <test_db> <uuid> '<order ids json>'
 //   php run_webshop_order.php <test_db> <uuid> ensure_schema
+//   php run_webshop_order.php <test_db> <uuid> '<order ids json>' web
+// With "web" it answers with orderIsShopifyWebOrder() instead, the check includes/formfunk.php prints by.
 //
 // History:
 // 20261202 CL/SZ SD-892: created.
+// 20261205 CL/SZ SD-901: the "web" mode runs orderIsShopifyWebOrder().
 
 if ($argc < 4) {
-    fwrite(STDERR, "usage: php run_webshop_order.php <test_db> <uuid> '<order ids json>'|ensure_schema\n");
+    fwrite(STDERR, "usage: php run_webshop_order.php <test_db> <uuid> '<order ids json>' [web]|ensure_schema\n");
     exit(2);
 }
 [, $testDb, $uuid, $arg] = $argv;
+$check = ($argv[4] ?? '') === 'web' ? 'orderIsShopifyWebOrder' : 'orderIsWebshopOrder';
 
 require_once __DIR__ . '/../../characterization/support/database/TestDatabase.php';
 if (!preg_match('/^t[a-f0-9]{22}_1$/', $testDb)) {
@@ -59,6 +63,6 @@ if ($arg === 'ensure_schema') {
 require_once $repoRoot . '/debitor/orderIncludes/webshopOrder.php';
 $out = [];
 foreach (json_decode($arg, true, 512, JSON_THROW_ON_ERROR) as $orderId) {
-    $out[] = orderIsWebshopOrder($orderId);
+    $out[] = $check($orderId);
 }
 echo json_encode($out);
