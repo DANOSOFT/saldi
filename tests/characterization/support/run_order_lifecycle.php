@@ -38,8 +38,8 @@
 // 20261110 CL/MJ SST-959 addline takes what was typed as an optional last scenario argument, and an empty price as ''.
 // 20261204 CL/MMR SST-1093 addtext scenario: a pure text line through opret_ordrelinje().
 //                 It passes the order id and position on as the strings given.
-// 20261217 CL/MMR SST-1094 addtext passes the description unescaped, as soapserver/addorderline.php does,
-//                 and returns the warnings opret_ordrelinje() raised.
+// 20261217 CL/MMR SST-1094 addtext passes the description unescaped, as soapserver/addorderline.php does.
+//                 It returns the warnings opret_ordrelinje() raised.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_order_lifecycle.php <scenario> <args...> <tenant_db>\n");
