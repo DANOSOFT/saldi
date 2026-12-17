@@ -9,6 +9,7 @@ When an emergency fix merges into `live`, [Forward-port live fixes](../.github/w
 3. Register a GitHub App and install it on this repository with **Contents** and **Pull requests** set to **Read and write**. Keep the App out of the branch ruleset bypass lists. Under **Settings → Secrets and variables → Actions**, add the App's client ID as the repository variable `FORWARD_PORT_APP_CLIENT_ID` and its private key as the repository secret `FORWARD_PORT_APP_PRIVATE_KEY`. The installation token lets CI start when the App opens the PR. [App token setup](https://github.com/actions/create-github-app-token#usage) · [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
 4. Ensure the repository allows auto-merge and `master` allows merge commits. The workflow uses a GitHub-hosted runner and checks out the workflow revision. It uses Git objects to read and apply the source patch.
 5. Create the `live-only` repository label for changes that should stay on `live`.
+6. Before enabling the workflow for emergency fixes, the PR author coordinates an end-to-end run with the installed App and verifies the generated PR, required checks and merge-commit auto-merge.
 
 ## Use it
 
@@ -20,6 +21,6 @@ When an emergency fix merges into `live`, [Forward-port live fixes](../.github/w
 
 ## Recover a failed run
 
-Open **Actions → Forward-port live fixes** for the failure. If the patch conflicts, the landed range cannot be verified, or the fix changes an Actions workflow, create the forward-port manually from `master` and link to the live PR. An already-applied patch can finish without a new PR.
+When forwarding fails, the App comments on the live PR, mentions its author and links to the Actions run. If the patch conflicts, the landed range cannot be verified, or the fix changes an Actions workflow, create the forward-port manually from `master` and link to the live PR. An already-applied patch can finish without a new PR.
 
-After correcting a policy, credential, or transient GitHub error, rerun the failed job. The workflow can resume from its own branch or open PR. If a maintainer modifies the generated branch, closes the PR, or converts it to a draft, review the PR manually. If enabling auto-merge fails, check the PR's status and enable **Create a merge commit** auto-merge there once the issue is resolved.
+After correcting a policy, credential, or transient GitHub error, rerun the failed job. The workflow can resume from its own branch or open PR. If a maintainer modifies the generated branch, closes the PR, or converts it to a draft, review the PR manually. Auto-merge is enabled only when the workflow creates the PR. A rerun preserves the PR’s current setting. If the first attempt to enable auto-merge fails, check the PR’s status and enable **Create a merge commit** auto-merge there once the issue is resolved.

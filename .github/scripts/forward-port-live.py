@@ -138,17 +138,32 @@ def enable_auto_merge(pr):
       }) { pullRequest { autoMergeRequest { mergeMethod } } }
     }
     """
-    state_query = """
-    query($id: ID!) {
-      node(id: $id) { ... on PullRequest { autoMergeRequest { mergeMethod } } }
-    }
-    """
-    variables = {"id": pr["node_id"]}
-    existing = api("graphql", method="POST", data={"query": state_query, "variables": variables})
-    if existing["data"]["node"]["autoMergeRequest"] == {"mergeMethod": "MERGE"}:
-        return
-    variables["head"] = pr["head"]["sha"]
+    variables = {"id": pr["node_id"], "head": pr["head"]["sha"]}
     api("graphql", method="POST", data={"query": query, "variables": variables})
+
+
+def notify_source_author(repo, number, source):
+    path = f"repos/{repo}/issues/{number}/comments"
+    marker = "<!-- saldi-forward-port-manual -->"
+    comments = api(f"{path}?per_page=100", paginate=True)
+    if any(
+        marker in (comment.get("body") or "") and (comment.get("user") or {}).get("type") == "Bot"
+        for page in comments
+        for comment in page
+    ):
+        return
+    author = (source.get("user") or {}).get("login", "")
+    mention = f"@{author}, " if re.fullmatch(r"[a-zA-Z0-9-]+", author) else ""
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    actions = f"https://github.com/{repo}/actions"
+    if run.isdecimal():
+        actions += f"/runs/{run}"
+    body = (
+        f"{marker}\n{mention}the automatic forward-port needs attention. "
+        f"See the [Actions log]({actions}) to decide whether to rerun the job or finish the "
+        "forward-port manually. Link the corresponding `master` PR here if you finish it manually."
+    )
+    api(path, method="POST", data={"body": body})
 
 
 def main(index_env):
@@ -166,6 +181,17 @@ def main(index_env):
         print(f"Skipping live PR #{number} because it is a release or marked live-only.")
         return
 
+    try:
+        forward_source(index_env, repo, number, pulls, pull, source)
+    except (RuntimeError, subprocess.CalledProcessError):
+        try:
+            notify_source_author(repo, number, source)
+        except subprocess.CalledProcessError:
+            print(f"Could not notify the author of live PR #{number}.")
+        raise
+
+
+def forward_source(index_env, repo, number, pulls, pull, source):
     landing = source["merge_commit_sha"]
     if not re.fullmatch(r"[a-f0-9]{40}", landing):
         raise RuntimeError("The live PR has no valid landing commit.")
@@ -303,7 +329,8 @@ See #{number} for the original verification. Review and required checks run on t
             raise RuntimeError("The forward-port branch changed while opening the PR.")
 
     print(f"Forward-port PR #{pr['number']} targets master.", flush=True)
-    enable_auto_merge(pr)
+    if not existing:
+        enable_auto_merge(pr)
 
 
 if __name__ == "__main__":
