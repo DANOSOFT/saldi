@@ -44,7 +44,7 @@ final class BordplanSubPlanTest extends CharacterizationTestCase
         $file = (string)tempnam(sys_get_temp_dir(), 'mb202-');
         file_put_contents($file, $marker);
         try {
-            foreach ([$file, '../AGENTS.md'] as $value) {
+            foreach ([$file, '../AGENTS.md', 'style.css'] as $value) {
                 $html = $this->page(['bordplan' => $value]);
                 self::assertStringNotContainsString($marker, $html, $value);
                 self::assertStringNotContainsString('Agent Instructions', $html, $value);
