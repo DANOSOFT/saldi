@@ -27,9 +27,17 @@ final class LabelprintCustomerNumberTest extends CharacterizationTestCase
     /** @var array<string, int> item number => varer.id */
     private static array $items = [];
 
+    /** The regnskab's temp directory, when this class made it (an installation has it; a fresh checkout may not). */
+    private static ?string $madeTemp = null;
+
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
+        $temp = dirname(__DIR__, 3) . '/temp/' . CharacterizationEnv::testDb();
+        if (!is_dir($temp)) {
+            mkdir($temp, 0700, true);
+            self::$madeTemp = $temp;
+        }
         self::$fx->debtor(['kontonr' => '10000', 'firmanavn' => 'Kommissionskunde 10000']);
         foreach (['kbsil10000', 'knsil10000', 'kbsø110000', 'kbsøl10000', 'VARE12345'] as $varenr) {
             $item = self::$fx->item(['varenr' => $varenr, 'salgspris' => 0, 'kostpris' => 0.6, 'stocked' => false]);
@@ -46,6 +54,9 @@ final class LabelprintCustomerNumberTest extends CharacterizationTestCase
         // The page leaves each printed label in ../temp/<db>/label<n>html.
         foreach (glob(dirname(__DIR__, 3) . '/temp/' . CharacterizationEnv::testDb() . '/label*html') ?: [] as $file) {
             unlink($file);
+        }
+        if (self::$madeTemp !== null && is_dir(self::$madeTemp) && (scandir(self::$madeTemp) ?: []) === ['.', '..']) {
+            rmdir(self::$madeTemp);
         }
         parent::tearDownAfterClass();
     }
