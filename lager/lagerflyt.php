@@ -43,6 +43,7 @@ uden uden ordre & linje_id, med det flyttede antal som antal & rest, snitprisen 
 // 20261217 CL/MMR A move no longer overwrites a stock change made while it runs.
 //                 It locks the item first, reads the batches locked and writes lagerstatus relative to the row instead of writing back the figure it read.
 //                 The form and the move use the warehouse's oldest stock row, and a move of more than that row holds now is refused without writing anything.
+//                 Antal with a decimal comma is moved as written, and an Antal that is not a figure is refused.
 
 @session_start();
 $s_id=session_id();
@@ -80,12 +81,18 @@ else {
 $variant_id = $_POST['variant_id'] ?? '0';
 if (!$variant_id) $variant_id = '0';
 
-if (isset($_POST['opdater']) && $_POST['antal']>=1) {
+# Antal is a whole figure with a decimal comma or point (1,5 and 1.5 are the same); anything else is refused, not cut to the number it starts with
+$antalText = trim((string)($_POST['antal'] ?? ''));
+$antalOk = (bool)preg_match('/^[0-9]+([.,][0-9]+)?$/', $antalText);
+if (isset($_POST['opdater']) && !$antalOk) {
+	alert("Antal skal være et tal, fx 2 eller 1,5");
+}
+if (isset($_POST['opdater']) && $antalOk && (float)str_replace(',', '.', $antalText) >= 1) {
 	$opdater=$_POST['opdater'];
 	# The form's values as numbers, once, so every statement below uses the same figures
 	$vare_id = (int)$_POST['vare_id'];
 	$lager = (int)$_POST['lager'];
-	$antal = (float)$_POST['antal'];
+	$antal = (float)str_replace(',', '.', $antalText);
 	$max_antal = (float)$_POST['max_antal'];
 	$nyt_lager = (int)$_POST['nyt_lager'];
 	$variant_id = (int)$variant_id;
@@ -211,7 +218,7 @@ if (isset($_POST['opdater']) && $_POST['antal']>=1) {
 		transaktion('rollback');
 		alert("Du kan maks flytte ". dkdecimal($max_antal) ."");
 	} else {
-		alert("$antal flyttet fra lager $lager til lager $nyt_lager");
+		alert("$antalText flyttet fra lager $lager til lager $nyt_lager");
 		transaktion('commit');
 	}
 }

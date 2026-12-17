@@ -15,6 +15,7 @@
 // History:
 // 20261217 CL/MMR Created.
 // 20261217 CL/MMR Codex round 1: a warehouse with two rows, consecutive moves with the form's own values; a source sold out or removed while the move waits.
+// 20261217 CL/MMR Codex round 2: Antal with a decimal comma or point, over the stock and not a figure.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -95,7 +96,7 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
      *
      * @return string
      */
-    private function post(string $maxAntal, int $antal): string
+    private function post(string $maxAntal, int|string $antal): string
     {
         $body = http_build_query(['vare_id' => $this->itemId, 'lager' => 1, 'max_antal' => $maxAntal, 'antal' => $antal, 'nyt_lager' => 2, 'opdater' => 'Opdater']);
         return $this->runChildJson('run_lagerflyt_page.php', [sprintf('lager=1&vare_id=%d', $this->itemId), $body, CharacterizationEnv::sessionId()])['html'];
@@ -255,6 +256,40 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
         $this->assertArrayNotHasKey(2, $this->stockByWarehouse(), 'no stock arrives in warehouse 2');
         $this->assertSame('0', $this->batchRest(2));
         $this->assertSame([], self::rows('SELECT id FROM batch_salg WHERE vare_id = $1', [$this->itemId]), 'no batch is taken off');
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string}> Antal typed, the alert, what warehouse 1 holds after
+     */
+    public static function quantities(): array
+    {
+        return [
+            'decimal comma' => ['1,5', "alert('1,5 flyttet fra lager 1 til lager 2')", '4.500'],
+            'decimal point' => ['1.5', "alert('1.5 flyttet fra lager 1 til lager 2')", '4.500'],
+            'over the stock' => ['6,5', "alert('Du kan maks flytte 6,00')", '6.000'],
+            'not a figure' => ['abc', "alert('Antal skal være et tal, fx 2 eller 1,5')", '6.000'],
+            'two separators' => ['1.000,5', "alert('Antal skal være et tal, fx 2 eller 1,5')", '6.000'],
+            'figure then text' => ['2 stk', "alert('Antal skal være et tal, fx 2 eller 1,5')", '6.000'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('quantities')]
+    public function test_antal_is_moved_as_typed_or_refused(string $antal, string $alert, string $left): void
+    {
+        $html = $this->post($this->formMax(), $antal);
+
+        $this->assertStringContainsString($alert, $html);
+        $this->assertSame($left, $this->batchRest(1));
+        $this->assertSame((string)self::one('SELECT beholdning FROM lagerstatus WHERE vare_id = $1 AND lager = 1', [$this->itemId])['beholdning'], $left);
+        $moved = number_format(6 - (float)$left, 3, '.', '');
+        $this->assertSame($moved === '0.000' ? '0' : $moved, $this->batchRest(2));
+        $sold = self::one('SELECT coalesce(sum(antal), 0) AS a FROM batch_salg WHERE vare_id = $1', [$this->itemId])['a'];
+        $this->assertSame($moved === '0.000' ? 0.0 : (float)$moved, (float)$sold, 'the batches give up what is moved, nothing when refused');
+        if ($moved === '0.000') {
+            $this->assertArrayNotHasKey(2, $this->stockByWarehouse());
+        } else {
+            $this->assertSame([1 => (float)$left, 2 => (float)$moved], $this->stockByWarehouse());
+        }
     }
 
     public function test_a_move_without_other_writes_moves_the_stock(): void
