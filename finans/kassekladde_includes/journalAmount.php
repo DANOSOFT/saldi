@@ -1,5 +1,5 @@
 <?php
-// --- finans/kassekladde_includes/journalAmount.php --- 20261125 CL/MMR MB-86 ---
+// --- finans/kassekladde_includes/journalAmount.php --- 20261217 CL/MMR MB-86 ---
 //
 // The amount a cash journal line is saved with, and whether a saved line was changed at all.
 //
@@ -31,6 +31,7 @@
 // 20261203 CL/MMR MB-86 (Codex round 7) journalLineUnchanged() tells a line without a voucher number (NULL) from voucher 0, so a 0 typed over it is saved (SST-934).
 // 20261210 CL/MMR MB-86 (Codex round 11) journalLineUnchanged() takes a side without an account as unchanged whether its type is NULL, empty or F (journalSideIsEmpty()).
 //                 Hent ordrer stores such a side as NULL/NULL and kontroller() posts it as F/0, so deleting one line of a fetched invoice wrote its untouched lines again.
+// 20261217 CL/MMR MB-86 (Lawrence, CodeRabbit) journalAmountRedrawn() counts a refused save's amounts the way the save stores them: rounded to whole øre, and a stored amount left as drawn at its exact value.
 //
 // usdecimal() itself is not changed: it is used all over Saldi, also where three decimals are wanted
 // (quantities, prices). Only the journal's save path rounds to øre.
@@ -153,12 +154,13 @@ function journalAmountToSave($typed, $storedAmount = null) {
  * on what the user typed. Drawn with two decimals, 0,006 typed over a stored 0.005 came back as 0,01, the stored
  * amount's own text, and the retry kept 0.005. An empty field is drawn from the amount, as on any page.
  *
- * The totals count a valid text as usdecimal() reads it, and a stored amount left as drawn as the stored amount
- * (1.000.000.000.000,00 for a stored 999999999999.995 is valid only with it). Any other text counts as 0.
+ * The totals count each line as the save would store it: a stored amount left as drawn as the stored amount, exactly
+ * (0,01 drawn for a stored 0.005 counts 0.005, and 1.000.000.000.000,00 for a stored 999999999999.995 is valid only
+ * with it), and any other valid text rounded to whole øre (journalAmountFromInput()), so 0,006 counts 0.01 and the
+ * balance line agrees with what the retry saves. Any other text counts as 0.
  *
  * @param string|null           $staged       The field's text as staged in tmpkassekl.
- * @param string|int|float|null $storedAmount The line's amount in the database; only needed when the text is not
- *                                            valid on its own, null for a new line.
+ * @param string|int|float|null $storedAmount The line's amount in the database, or null for a new line.
  * @return array{
  *   0: float,        The amount the totals count.
  *   1: string|null,  The text the field is drawn with, or null to draw it from the amount.
@@ -166,8 +168,8 @@ function journalAmountToSave($typed, $storedAmount = null) {
  */
 function journalAmountRedrawn($staged, $storedAmount = null) {
 	$text = trim((string)$staged) === '' ? null : (string)$staged;
-	if (journalAmountIsValid($staged)) return array((float)usdecimal($staged), $text);
 	if (journalAmountDrawn($storedAmount, $staged)) return array((float)trim((string)$storedAmount), $text);
+	if (journalAmountIsValid($staged)) return array(journalAmountFromInput($staged), $text);
 	return array(0.0, $text);
 }
 

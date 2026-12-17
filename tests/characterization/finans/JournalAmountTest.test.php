@@ -22,6 +22,7 @@
 // 20261130 CL/MMR MB-86 (CodeRabbit) A refused save draws the Beløb field again as typed (journalAmountRedrawn()); the retry of an edited legacy amount saves the edit.
 // 20261203 CL/MMR MB-86 (Codex round 7) A 0 typed over a voucher stored without a number (NULL) is a change; a voucher number compares as a number.
 // 20261210 CL/MMR MB-86 (Codex round 11) A side without an account is unchanged whether its type is NULL, empty or F; an account or a D/K type on it is a change.
+// 20261217 CL/MMR MB-86 (Lawrence, CodeRabbit) A refused save counts each amount as the save stores it: sub-øre text rounded to whole øre, a legacy amount left as drawn at its stored value.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -267,7 +268,7 @@ final class JournalAmountTest extends TestCase
         // The user types 0,006 over a stored 0.005 (shown 0,01), and another field of the save is refused.
         list($counted, $shown) = journalAmountRedrawn('0,006', '0.005');
         $this->assertSame('0,006', $shown);
-        $this->assertSame(0.006, $counted);
+        $this->assertSame(0.01, $counted, 'counted as the retry saves it');
         // Drawn with two decimals it was the stored amount's own text, and the retry kept 0.005.
         $this->assertSame(array('0.005', true, false), self::saveLine('0.005', journalAmountShown('0.005')));
         // The user corrects the refused field and saves again: the field posts what it was drawn with.
@@ -281,7 +282,11 @@ final class JournalAmountTest extends TestCase
     {
         return array(
             'a valid amount keeps its text'                => array('100', null, 100.0, '100'),
-            'three decimals are counted as typed'          => array('-12,345', null, -12.345, '-12,345'),
+            'three decimals count as the save rounds them' => array('-12,345', null, -12.35, '-12,345'),
+            'a sub-øre amount counts as whole øre'         => array('0,006', null, 0.01, '0,006'),
+            'sub-øre typed over a stored amount'           => array('0,006', '0.005', 0.01, '0,006'),
+            'a legacy amount left as drawn counts exactly' => array('0,01', '0.005', 0.005, '0,01'),
+            'a negative legacy one left as drawn'          => array('-0,01', '-0.005', -0.005, '-0,01'),
             'a refused text counts as 0'                   => array('1234.56', null, 0.0, '1234.56'),
             'an empty field is drawn from the amount'      => array('', null, 0.0, null),
             'past the range, typed on a new line'          => array('1.000.000.000.000,00', null, 0.0, '1.000.000.000.000,00'),
@@ -295,6 +300,22 @@ final class JournalAmountTest extends TestCase
     public function testARefusedSaveDrawsTheFieldAsTypedAndCountsTheAmount(string $staged, ?string $stored, float $counted, ?string $shown): void
     {
         $this->assertSame(array($counted, $shown), journalAmountRedrawn($staged, $stored));
+    }
+
+    public function testARefusedSaveCountsTheTotalsTheRetrySaves(): void
+    {
+        // Lawrence's case: 0,006 + 0,006 on the debit side against 0,012 on the credit side, and another field refused.
+        // Counted as typed it balanced, but the retry saves 0.01 + 0.01 against 0.01.
+        $debit = journalAmountRedrawn('0,006')[0] + journalAmountRedrawn('0,006')[0];
+        $credit = journalAmountRedrawn('0,012')[0];
+        $saved = array(journalAmountToSave('0,006')[0], journalAmountToSave('0,006')[0], journalAmountToSave('0,012')[0]);
+        $this->assertSame(array(0.01, 0.01, 0.01), $saved);
+        $this->assertEqualsWithDelta($saved[0] + $saved[1], $debit, 0.0000001);
+        $this->assertEqualsWithDelta($saved[2], $credit, 0.0000001);
+        $this->assertGreaterThanOrEqual(0.005, abs($debit - $credit), 'the balance line shows the difference the saved lines have');
+        // Untouched legacy lines (0.005 + 0.005 against 0.010, each drawn as 0,01) count what the save keeps.
+        $this->assertEqualsWithDelta(0.0, journalAmountRedrawn('0,01', '0.005')[0] * 2 - journalAmountRedrawn('0,01', '0.010')[0], 0.0000001);
+        $this->assertSame(array('0.005', true, false), self::saveLine('0.005', '0,01'), 'kept, and the line is not written');
     }
 
     /**

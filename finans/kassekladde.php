@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- finans/kassekladde.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -298,6 +298,8 @@
 // 20261207 CL/MMR SST-1022 accountAutocomplete.js?v= bumped: picking an account in the lookup skips Moms and moves to the field Tab would reach.
 // 20261210 CL/LH The print view does not save a sort (kksort/kkdir) its URL carries, and prints a note "0" in its header (Codex on the PR #1243 merge).
 //                The print header escapes the note with htmlspecialchars() (a LATIN9 € no longer prints as ¤); a rejected amount leaves the balance line off the paper.
+// 20261217 CL/MMR MB-86 (Lawrence) A refused save loads every line's stored amount once, so an untouched 0.005 drawn as 0,01 counts 0.005 in the totals, as the save keeps it.
+//                 The print balance line is left off for a rejected amount only (belobAfvist), not for every amount a refused save draws as typed.
 
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
@@ -3531,6 +3533,8 @@ if ($kladde_id) {
 	$faktura = array();
 	$belob = array();
 	$belobRaw = array();
+	$belobAfvist = array();
+	$kk_gemte_belob = null;
 	$afd = array();
 	$ansat = array();
 	$ansat_id = array();
@@ -3681,12 +3685,18 @@ if ($kladde_id) {
 			// "1234.56" into 123456 and the field would come back as 123.456,00, which then passes validation.
 			# MB-86 (CodeRabbit) every amount is shown as typed, see journalAmountRedrawn(): drawn with two decimals,
 			# 0,006 over a stored 0.005 came back as 0,01 and the retry kept 0.005
-			$kk_gemt_belob = null;
-			if (!journalAmountIsValid($row['amount']) && (int)$row['id'] > 0) {
-				$kk_gemt = db_fetch_array(db_select("select amount from kassekladde where id = '" . (int)$row['id'] . "' and kladde_id = '" . (int)$kladde_id . "'", __FILE__ . " linje " . __LINE__));
-				$kk_gemt_belob = $kk_gemt ? $kk_gemt['amount'] : null;
+			# MB-86 (Lawrence) every line's stored amount, also when its text is valid: 0,01 drawn for a stored 0.005
+			# counts 0.005 in the totals, the amount the save keeps
+			if ($kk_gemte_belob === null) {
+				$kk_gemte_belob = array();
+				$q_gemt = db_select("select id, amount from kassekladde where kladde_id = '" . (int)$kladde_id . "'", __FILE__ . " linje " . __LINE__);
+				while ($r_gemt = db_fetch_array($q_gemt)) {
+					$kk_gemte_belob[(int)$r_gemt['id']] = $r_gemt['amount'];
+				}
 			}
+			$kk_gemt_belob = (int)$row['id'] > 0 ? ($kk_gemte_belob[(int)$row['id']] ?? null) : null;
 			list($amount[$x], $belobRaw[$x]) = journalAmountRedrawn($row['amount'], $kk_gemt_belob);
+			$belobAfvist[$x] = $belobRaw[$x] !== null && !journalAmountIsValid($row['amount'], $kk_gemt_belob);
 		} else {
 			$transdate[$x] = $row['transdate'];
 			$dato[$x] = dkdato($row['transdate']);
@@ -5642,7 +5652,8 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		print "<style>@media print{#kk-balance-status{display:none;}}</style>";
 		# Paa papir staar status som en almindelig linje under kladden
 		// A rejected amount shown as typed counts as 0 above, so the status would not match the form on paper
-		$balanceStale = !empty(array_filter(isset($belobRaw) ? (array)$belobRaw : array(), 'strlen'));
+		# MB-86 a refused save draws every amount as typed, so only the rejected ones (belobAfvist) count as 0
+		$balanceStale = !empty(array_filter(isset($belobAfvist) ? (array)$belobAfvist : array()));
 		print "<div class='kk-print-balance" . ($balanceStale ? " kk-print-stale' data-rejected='1'" : "'") . " style='display:none;'>$balance_txt</div>";
 		print "<script>var kkBalEl=document.getElementById('kk-balance-status');if(kkBalEl){kkBalEl.innerHTML=" . json_encode($balance_pill) . ";}</script>";
 	}
