@@ -169,6 +169,7 @@
 // 20261209 CL/MMR SST-1116: function posbogfor: only sales from the active fiscal year are posted again (fakturadate >= regnstart), as before 20261117.
 //                 Unposted sales from earlier years were posted into those years without a warning, and the opening-balance carry then rewrote the primo of every following year up to the active one.
 //                 posCloseCarries() gets the same lower bound, so an old unposted sale no longer makes the close wait for the carry's lock.
+// 20261207 CL/MJ SD-878 Splitting every line of a sale to another table takes its delivery choice and wished date along, and the emptied sale starts again as "taget med" without the previous customer's email and phone.
 @session_start();
 $s_id = session_id();
 ob_start();
@@ -539,6 +540,7 @@ if (isset($_GET['flyt_til']) && $id) { #20140508
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 			}
 		}
+		pos_split_sale_delivery((int) $id, (int) $ny_id); # 20261207 CL/MJ SD-878 a split that empties the sale takes the delivery along and clears the contact, as a table move does
 		transaktion('commit');
 		print "<meta http-equiv=\"refresh\" content=\"0;URL=pos_ordre.php?{$posNavigationQuery}id=$ny_id\">\n";
 	} else {

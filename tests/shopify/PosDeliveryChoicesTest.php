@@ -11,6 +11,7 @@
 // History:
 // 20261120 CL/LH K33/K34: created.
 // 20261126 CDX/NTR Use a UUID-owned installed tenant and cover review regressions in delivery saves.
+// 20261207 CL/MJ SD-878 A move never touches a posted table sale, and a split that empties the sale takes its delivery along and clears its contact.
 
 use PHPUnit\Framework\TestCase;
 
@@ -53,6 +54,7 @@ final class PosDeliveryChoicesTest extends TestCase
             $this->markTestSkipped(self::$skip);
         }
         $this->conn = TestDatabase::connect(self::$db);
+        $this->sql("DELETE FROM ordrelinjer WHERE varenr = 'k33test'");
         $this->sql("DELETE FROM ordrer WHERE art = 'PO' AND ref = 'k33test'");
         $this->sql('DELETE FROM pos_leveringsvalg');
     }
@@ -105,6 +107,16 @@ final class PosDeliveryChoicesTest extends TestCase
             VALUES ('PO', $1, 'k33test', 'k33test', 0, CURRENT_DATE, $2, $3) RETURNING id", [$status, $valg, $dato])[0]['id'];
     }
 
+    private function line(int $orderId, int $posnr = 1): void
+    {
+        $this->sql("INSERT INTO ordrelinjer (ordre_id, vare_id, varenr, antal, posnr) VALUES ($1, 1, 'k33test', 1, $2)", [$orderId, $posnr]);
+    }
+
+    private function contact(int $orderId): void
+    {
+        $this->sql("UPDATE ordrer SET email = 'k33@example.test', phone = '12345678' WHERE id = $1", [$orderId]);
+    }
+
     private function order(int $id): array
     {
         return $this->sql('SELECT leveringsvalg_id, leveringsmaade, oensket_levdato FROM ordrer WHERE id = $1', [$id])[0];
@@ -138,7 +150,8 @@ final class PosDeliveryChoicesTest extends TestCase
         // The runner has no database connection in mysqli mode, and php has no mysqli extension
         // here, so any query would end the child with a fatal error.
         $r = $this->steps([['enabled'], ['render_sale', 1, 0], ['sale_save', 1, '3', $this->future()], ['reset_sql'],
-            ['render_settings'], ['save_choices', ['leveringsvalg_ny' => ['navn' => 'Levering', 'type' => 'levering']]]], 'UTF8', 'mysqli');
+            ['render_settings'], ['save_choices', ['leveringsvalg_ny' => ['navn' => 'Levering', 'type' => 'levering']]],
+            ['move_delivery', 1, 2], ['split_delivery', 1, 2]], 'UTF8', 'mysqli');
         self::assertFalse($r[0]['result']);
         self::assertSame('', $r[1]['result']);
         self::assertFalse($r[2]['result']);
@@ -360,7 +373,7 @@ final class PosDeliveryChoicesTest extends TestCase
             self::assertNull($this->order($order)['oensket_levdato']);
             $r = $this->steps([['sale_response', ['id' => $order, 'leveringsvalg_id' => (string)$valg, 'oensket_levdato' => '2000-01-01']]]);
             self::assertFalse($r[0]['result']['ok']);
-            self::assertStringContainsString('før i dag', $r[0]['result']['error']);
+            self::assertStringContainsString('Vælg en ny dato', $r[0]['result']['error']);
         } finally {
             $this->sql('DELETE FROM ordrer WHERE id = $1', [$invoice]);
         }
@@ -414,6 +427,18 @@ final class PosDeliveryChoicesTest extends TestCase
             self::assertIsString($step['result'], 'the cashier is told why');
         }
         self::assertSame($date, $this->order($order)['oensket_levdato']);
+    }
+
+    public function testASaleWhoseWishedDateHasPassedAsksTheCashierForANewDate(): void
+    {
+        // The payment posts the sale's stored date with the form; once that date has passed, the
+        // payment is refused, and the cashier is told what to do rather than only what is wrong.
+        $valg = $this->choice('Levering', 'levering');
+        $passed = date('Y-m-d', strtotime('-1 day'));
+        $order = $this->sale(0, $valg, $passed);
+        $r = $this->steps([['sale_save', $order, (string)$valg, $passed]]);
+        self::assertSame('Ønsket leveringsdato er passeret. Vælg en ny dato, før salget betales.', $r[0]['result']);
+        self::assertSame($passed, $this->order($order)['oensket_levdato']);
     }
 
     public function testARefusedDateKeepsTheDeliveryThatWasPicked(): void
@@ -504,6 +529,16 @@ final class PosDeliveryChoicesTest extends TestCase
         self::assertStringNotContainsString('submit(', $html);
     }
 
+    public function testTheSaleCarriesTheTextForASaveThatFailedAndSavesTheDateWhenItIsLeft(): void
+    {
+        // The browser behaviour is exercised in e2e/pos-delivery.spec.mjs; this pins what it reads.
+        $valg = $this->choice('Levering', 'levering');
+        $html = $this->steps([['render_sale', $this->sale(0, $valg, $this->future()), 0]])[0]['result'];
+        self::assertStringContainsString("<span class='pos-levering' data-fejl='Leveringen blev ikke gemt. Genindlæs siden, og vælg den igen.'>", $html);
+        self::assertMatchesRegularExpression("/name='oensket_levdato'[^>]* onchange='posLeveringGem\\(this\\)' onblur='posLeveringGem\\(this\\)'>/", $html);
+        self::assertStringContainsString('keepalive: true', $html);
+    }
+
     public function testATakenAlongPickNeitherAttachesNorCreatesASale(): void
     {
         $taget = $this->choice('Taget med', 'taget_med');
@@ -587,6 +622,68 @@ final class PosDeliveryChoicesTest extends TestCase
         $this->steps([['move_delivery', $from, $to]]);
         self::assertSame((string)$afhentning, $this->order($to)['leveringsvalg_id']);
         self::assertSame('2027-02-01', $this->order($to)['oensket_levdato']);
+    }
+
+    public function testMovingASaleOntoATableWhoseSaleWasJustPostedLeavesThePostedSaleAlone(): void
+    {
+        $valg = $this->choice('Levering', 'levering');
+        $from = $this->sale(0, $valg, '2027-01-12');
+        $to = $this->sale(3);
+        $this->steps([['move_delivery', $from, $to]]);
+        self::assertSame(['leveringsvalg_id' => null, 'leveringsmaade' => null, 'oensket_levdato' => null], $this->order($to));
+    }
+
+    public function testSplittingEveryLineToAnotherTableTakesTheDeliveryAlongAndClearsTheEmptiedSale(): void
+    {
+        $valg = $this->choice('Levering', 'levering');
+        $from = $this->sale(0, $valg, '2027-01-12');
+        $to = $this->sale();
+        $this->contact($from);
+        $this->steps([['split_delivery', $from, $to]]);
+        self::assertSame(['leveringsvalg_id' => (string)$valg, 'leveringsmaade' => null, 'oensket_levdato' => '2027-01-12'], $this->order($to));
+        self::assertSame(['leveringsvalg_id' => null, 'leveringsmaade' => null, 'oensket_levdato' => null], $this->order($from));
+        // As after a whole-table move (SD-844 K61): the table's next customer must not pass the
+        // contact rule with this customer's email or phone.
+        self::assertSame(['email' => '', 'phone' => ''], $this->sql('SELECT email, phone FROM ordrer WHERE id = $1', [$from])[0]);
+    }
+
+    public function testASplitInAShopWithoutAnActiveDeliveryChoiceKeepsTheContact(): void
+    {
+        // The contact rule only applies where the cashier can pick a delivery; the delivery a sale
+        // still has from a deactivated choice goes along all the same.
+        $valg = $this->choice('Levering', 'levering', null, 0, false);
+        $from = $this->sale(0, $valg, '2027-01-12');
+        $to = $this->sale();
+        $this->contact($from);
+        $this->steps([['split_delivery', $from, $to]]);
+        self::assertSame((string)$valg, $this->order($to)['leveringsvalg_id']);
+        self::assertNull($this->order($from)['leveringsvalg_id']);
+        self::assertSame(['email' => 'k33@example.test', 'phone' => '12345678'], $this->sql('SELECT email, phone FROM ordrer WHERE id = $1', [$from])[0]);
+    }
+
+    public function testAPartPaymentLeftBehindDoesNotKeepTheDeliveryOnTheEmptiedSale(): void
+    {
+        // The till neither shows nor splits a part payment (posnr -99), so the sale looks empty.
+        $valg = $this->choice('Levering', 'levering');
+        $from = $this->sale(0, $valg, '2027-01-12');
+        $to = $this->sale();
+        $this->line($from, -99);
+        $this->steps([['split_delivery', $from, $to]]);
+        self::assertSame((string)$valg, $this->order($to)['leveringsvalg_id']);
+        self::assertNull($this->order($from)['leveringsvalg_id']);
+    }
+
+    public function testSplittingSomeLinesKeepsTheDeliveryOnTheSaleThatStillHasLines(): void
+    {
+        $valg = $this->choice('Levering', 'levering');
+        $from = $this->sale(0, $valg, '2027-01-12');
+        $to = $this->sale();
+        $this->line($from);
+        $this->contact($from);
+        $this->steps([['split_delivery', $from, $to]]);
+        self::assertSame((string)$valg, $this->order($from)['leveringsvalg_id']);
+        self::assertNull($this->order($to)['leveringsvalg_id']);
+        self::assertSame(['email' => 'k33@example.test', 'phone' => '12345678'], $this->sql('SELECT email, phone FROM ordrer WHERE id = $1', [$from])[0]);
     }
 
     public function testANewSaleIsResetToTakenAlong(): void
