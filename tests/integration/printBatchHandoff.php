@@ -2,6 +2,7 @@
 // 20260914 CDX/LH SST-789: Characterize generator-to-converter session handoff without a database.
 // 20261023 CL/LH MB-58: Define $bulkPrint, which formularprint() sets before the excerpted output branch.
 // 20261206 GEM/LH Restrict test script to CLI execution.
+// 20261217 CL/SZ MB-147 review: find the print branch by its new opening line and give it the last printed order's $print_* values.
 // Run: php tests/integration/printBatchHandoff.php
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
@@ -14,10 +15,10 @@ function checkHandoff($condition, $message) {
 function if_isset($array, $default, $key) { return $array[$key] ?? $default; }
 
 $source = file_get_contents(__DIR__ . '/../../includes/formfunk.php');
-$start = strpos($source, "\t\t} elseif (\$nomailantal > 0) {");
+$start = strpos($source, "\t\tif (\$nomailantal > 0) {");
 checkHandoff($start !== false, 'Cannot locate non-email output branch');
 $start = strpos($source, "\n", $start) + 1;
-$end = strpos($source, "\t\t} elseif (\$popup)", $start);
+$end = strpos($source, "\t\t} elseif (\$popup && !\$mailantal)", $start);
 checkHandoff($end !== false, 'Cannot locate output branch end');
 $outputBranch = substr($source, $start, $end - $start);
 $converter = file_get_contents(__DIR__ . '/../../includes/udskriv.php');
@@ -39,6 +40,11 @@ foreach (array(1, 4) as $count) {
     $udskriv_til = 'PDF';
     $art = 'DO';
     $background_pdf_path = '';
+    $print_filnavn = $printfilnavn;
+    $print_id = $id;
+    $print_udskriv_til = $udskriv_til;
+    $print_art = $art;
+    $print_bgr = $background_pdf_path;
     $returside = '../debitor/ordreliste.php?valg=faktura&search=test';
     ob_start();
     eval($outputBranch);
