@@ -404,8 +404,8 @@ function poolUploadIngest($sourcePath, $filename, $poolDir, $autoExtract, $renam
 		}
 		$contentHash = poolContentHashForFile($storedPath);
 		$baseName = poolUploadSanitizeFilename(preg_replace('/\.pdf$/i', '', pathinfo($filename, PATHINFO_FILENAME)));
-		$nameFromInvoice = $renameFromInvoice && is_array($extracted) && poolFilenameIsGeneric(pathinfo($filename, PATHINFO_FILENAME));
-		if ($nameFromInvoice) {
+		$genericName = poolFilenameIsGeneric(pathinfo($filename, PATHINFO_FILENAME));
+		if ($renameFromInvoice && is_array($extracted) && $genericName) {
 			$vendor = poolUploadSanitizeFilename((string)(ifset($extracted, 'vendor', '')));
 			$date = poolUploadSanitizeFilename(normalizeDateFormat((string)(ifset($extracted, 'date', ''))));
 			$baseName = $vendor !== '' && $date !== '' ? $vendor . '_' . $date : ($vendor !== '' ? $vendor : ($date !== '' ? $date : $baseName));
@@ -432,7 +432,7 @@ function poolUploadIngest($sourcePath, $filename, $poolDir, $autoExtract, $renam
 			if (!copy($storedPath, $reservation->path())) {
 				throw new RuntimeException('Kunne ikke gemme bilaget i puljen.');
 			}
-			poolUploadRegisterFile($reservation->path(), $sourceHash, $extracted, $nameFromInvoice || !is_array($extracted));
+			poolUploadRegisterFile($reservation->path(), $sourceHash, $extracted, $genericName);
 			$registered = true;
 		} finally {
 			fclose($lock);

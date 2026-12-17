@@ -7,17 +7,20 @@
 //       2 = the uploaded file's own name, e.g. "DanlonFaktura-12514206.pdf"
 //       3 = the pool folder (created when missing)
 //       4 = what the extraction answers, as JSON: {"vendor": ..., "invoice_date": ...}; "off" for AI scan off
+//       5 = optional "form": the page's form upload, which documents.php sends without renaming (renameFromInvoice false)
 // Prints one JSON line on stdout:
 //   result - what poolUploadIngest() returned
 //   row    - the pool_files row it registered (filename, subject), or null
 // History:
 // 20261217 CL/SS Created for PoolUploadKeepsFilenameTest (SST-854).
+// 20261217 CL/SS An optional fifth argument "form" runs the page's form upload, which does not rename.
 
 if ($argc < 5) {
     fwrite(STDERR, "usage: php run_pool_upload.php <tenant db> <file name> <pool dir> <extraction json|off>\n");
     exit(2);
 }
 [$chartestSelf, $tenantDb, $chartestName, $chartestPoolDir, $chartestAnswer] = $argv;
+$chartestForm = ($argv[5] ?? '') === 'form';
 
 error_reporting(E_ERROR | E_PARSE);
 $_SERVER['REQUEST_URI'] = '/saldi/includes/documents.php';
@@ -49,7 +52,7 @@ $invoiceExtractionApiDependencies = array(
 
 $source = sys_get_temp_dir() . '/chartest_pool_' . bin2hex(random_bytes(8)) . '.pdf';
 file_put_contents($source, "%PDF-1.4\n% chartest " . bin2hex(random_bytes(16)) . "\n%%EOF\n");
-$result = poolUploadIngest($source, $chartestName, $chartestPoolDir, $chartestAnswer !== 'off');
+$result = poolUploadIngest($source, $chartestName, $chartestPoolDir, $chartestAnswer !== 'off', !$chartestForm);
 unlink($source);
 $row = null;
 if (!empty($result['filename'])) {

@@ -28,10 +28,13 @@ function poolFilenameIsGeneric($name) {
 		return true;
 	}
 	$rest = '[\s_\-.()\d]*(?:(?:at|kl)[\s_\-.()\d]+)?';
-	$words = 'scan|scanned|scanning|skan|img|image|dsc|dscn|pxl|photo|foto|billede|screenshot|skærmbillede|'
+	// Danish words also in the spelling an upload stores them in (poolUploadSanitizeFilename(): æ to ae).
+	$words = 'scan|scanned|scanning|skan|img|image|dsc|dscn|pxl|photo|foto|billede|screenshot|skærmbillede|skaermbillede|'
 		. 'whatsapp[\s_]image|document|dokument|doc|file|fil|faktura|invoice|bilag|kvittering|receipt|attachment|'
-		. 'vedhæftning|untitled|unavngivet|udskrift|print';
-	return (bool)preg_match('/^(?:(?:' . $words . ')' . $rest . '|[\s_\-.()\d]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u', $name);
+		. 'vedhæftning|vedhaeftning|untitled|unavngivet|udskrift|print';
+	// A UUID may carry the _N a second upload of the same name gets (FileReservation::reserve()).
+	$uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:_\d+)?';
+	return (bool)preg_match('/^(?:(?:' . $words . ')' . $rest . '|[\s_\-.()\d]+|' . $uuid . ')$/u', $name);
 }
 
 /** @return bool Whether the metadata was explicitly accepted or corrected by a user. */

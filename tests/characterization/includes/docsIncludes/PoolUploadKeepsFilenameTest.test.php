@@ -8,6 +8,7 @@
 // Requires the docker-compose stack - skips cleanly otherwise.
 // History:
 // 20261217 CL/SS Created (SST-854).
+// 20261217 CL/SS CodeRabbit on PR #1433: a form upload of a generic name gets the vendor as subject, as before.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -77,6 +78,15 @@ final class PoolUploadKeepsFilenameTest extends CharacterizationTestCase
         $this->assertSame('Paychex Europe Denmark ApS', $up['row']['subject']);
     }
 
+    /** CodeRabbit on PR #1433: the form upload (not AJAX) never renames, but a generic name still gets the vendor as subject. */
+    public function test_a_form_upload_of_a_name_that_says_nothing_keeps_the_file_name_and_gets_the_vendor_as_subject(): void
+    {
+        $up = $this->upload('scan0001.pdf', self::EXTRACTED, 'form');
+
+        $this->assertSame('scan0001.pdf', $up['result']['filename']);
+        $this->assertSame('Paychex Europe Denmark ApS', $up['row']['subject']);
+    }
+
     public function test_with_ai_scan_off_the_name_is_kept_as_before(): void
     {
         $up = $this->upload('DanlonFaktura-12514206.pdf', 'off');
@@ -86,9 +96,9 @@ final class PoolUploadKeepsFilenameTest extends CharacterizationTestCase
     }
 
     /** @return array{result: array, row: ?array} */
-    private function upload(string $name, string $answer): array
+    private function upload(string $name, string $answer, string $how = 'ajax'): array
     {
-        $res = $this->runChildJson('run_pool_upload.php', [CharacterizationEnv::testDb(), $name, $this->poolDir, $answer]);
+        $res = $this->runChildJson('run_pool_upload.php', [CharacterizationEnv::testDb(), $name, $this->poolDir, $answer, $how]);
         $this->assertTrue($res['result']['success'] ?? false, 'the upload succeeded: ' . json_encode($res['result']));
         $this->files[] = $res['result']['filename'];
         $this->assertNotNull($res['row'], 'the upload registered a pool row');
