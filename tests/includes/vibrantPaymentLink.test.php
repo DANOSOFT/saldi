@@ -21,6 +21,7 @@ use PHPUnit\Framework\TestCase;
  * 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): a direct read followed by ?? is allowed, as the test says; the booking id must pass the whole-number check.
  * 20261210 CL/MMR SST-913 Codex round 50: both link pages run over HTTP on a recording fixture: an id that is not one reads no booking and asks no provider; "5" and 5 read booking 5.
  * 20261210 CL/MMR SST-913 Codex round 51: the refusal gives the id as posted, null when there is none.
+ * 20261217 CL/MMR SST-913 (master merge): the HTTP fixture has the visitor's session that master's SST-1045 check asks for, so an id that is not one is answered 403 before any booking is read.
  */
 #[RunTestsInSeparateProcesses]
 final class vibrantPaymentLink extends TestCase
@@ -260,15 +261,30 @@ PHP);
     {
         // Codex round 50: an id that is not one must be answered before any booking is read. Each page runs under php -S in a
         // copy of its tree whose includes/connect.php records every query (booking_query_quiet() and db_select() doubles).
+        // The visitor's session has made booking 5 through the page (master's SST-1045 check; Mit salg is signed in as its
+        // customer), so only the posted id decides.
         $root = $this->dir . '/site';
         foreach (['mysale', 'remoteBooking'] as $page) {
             exec('rm -rf ' . escapeshellarg($root));
-            mkdir($root . '/includes', 0700, true);
+            mkdir($root . '/includes/stdFunc', 0700, true);
             mkdir($root . '/' . $page, 0700);
+            mkdir($root . '/sessions', 0700);
             copy(__DIR__ . "/../../$page/vibrantPaymentLink.php", "$root/$page/vibrantPaymentLink.php");
-            foreach (['std_func.php', 'publicTenantDb.php', 'vibrantPayment.php'] as $file) {
+            foreach (['std_func.php', 'publicTenantDb.php', 'vibrantPayment.php', 'stdFunc/rentalBookingCustomer.php'] as $file) {
                 symlink(realpath(__DIR__ . '/../../includes/' . $file), "$root/includes/$file");
             }
+            if ($page === 'mysale') {
+                symlink(realpath(__DIR__ . '/../../mysale/shopLookup.php'), "$root/mysale/shopLookup.php");
+            }
+            $sessionId = 'fixture' . bin2hex(random_bytes(8));
+            $session = $page === 'mysale'
+                ? ['rentalBookings' => ['mysale:fixture_1' => [5]], 'mySalePw' => $sessionId, 'mySaleAcId' => 7, 'mySaleDb' => 'fixture_1']
+                : ['rentalBookings' => ['fixture_1' => [5]]];
+            $sessionData = '';
+            foreach ($session as $key => $value) {
+                $sessionData .= $key . '|' . serialize($value); // PHP's default session format
+            }
+            file_put_contents("$root/sessions/sess_$sessionId", $sessionData);
             file_put_contents("$root/includes/ordrefunc.php", "<?php\n");
             file_put_contents("$root/includes/connect.php", <<<'PHP'
 <?php
@@ -290,7 +306,7 @@ PHP);
             $socket = stream_socket_server('tcp://127.0.0.1:0');
             $port = (int)substr(strrchr(stream_socket_get_name($socket, false), ':'), 1);
             fclose($socket);
-            $site = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root], [0 => ['pipe', 'r'], 1 => ['file', "$root/site.out", 'w'], 2 => ['file', "$root/site.out", 'a']], $pipes);
+            $site = proc_open([PHP_BINARY, '-d', "session.save_path=$root/sessions", '-d', 'session.serialize_handler=php', '-S', '127.0.0.1:' . $port, '-t', $root], [0 => ['pipe', 'r'], 1 => ['file', "$root/site.out", 'w'], 2 => ['file', "$root/site.out", 'a']], $pipes);
             $body = false;
             try {
                 for ($i = 0; $i < 50 && $body === false; $i++) {
@@ -303,6 +319,7 @@ PHP);
                     }
                     curl_setopt($request, CURLOPT_POSTFIELDS, json_encode($posted, JSON_PRESERVE_ZERO_FRACTION));
                     curl_setopt($request, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                    curl_setopt($request, CURLOPT_COOKIE, session_name() . '=' . $sessionId);
                     $body = curl_exec($request);
                     curl_close($request);
                     if ($body === false) {
@@ -317,16 +334,15 @@ PHP);
             $answer = json_decode($body, true);
             $this->assertIsArray($answer, "$page answers one JSON document: $body");
             $queries = file_exists("$root/queries.log") ? file("$root/queries.log", FILE_IGNORE_NEW_LINES) : [];
-            $bookingReads = array_values(array_filter($queries, static fn ($q) => strpos($q, 'FROM rentalperiod WHERE id') !== false));
+            $rentalReads = array_values(array_filter($queries, static fn ($q) => stripos($q, 'FROM rentalperiod') !== false));
+            $bookingReads = array_values(array_filter($rentalReads, static fn ($q) => strpos($q, 'SELECT * FROM rentalperiod WHERE id') !== false));
             if ($readsBooking5) {
                 $this->assertSame(['SELECT * FROM rentalperiod WHERE id = 5'], $bookingReads, $page);
                 $this->assertSame(['url' => 'https://pay.example/bound5', 'id' => 'pi_bound5'], $answer, $page);
             } else {
-                $this->assertSame([], $bookingReads, "$page reads no booking for an id that is not one");
-                $this->assertSame('No order id found', ifset($answer, 'error'), $page);
-                $this->assertTrue(array_key_exists('id', $answer), "$page answers with the id");
-                // as posted, after the page's json_encode() (which writes the float 5.0 as 5, as it always did)
-                $this->assertSame(json_decode(json_encode($id), true), $answer['id'], "$page gives the id as posted, null when there is none");
+                $this->assertSame([], $rentalReads, "$page reads no booking for an id that is not one");
+                // master's SST-1045 check refuses it first: it is not a booking this session made
+                $this->assertSame(['error' => 'Unknown booking'], $answer, $page);
             }
             $this->assertSame([], $this->requests(), "$page asks the provider nothing");
         }
