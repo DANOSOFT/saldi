@@ -336,12 +336,16 @@ function post_sales_invoice($id, $kilde) {
 	# 20261217 SST-1091 temp/<db>/ is found from this file's folder, not from the caller's working directory
 	# (the REST API runs posting from restapi/endpoints/v1/...). A log that cannot be opened goes to memory, so it never stops the posting.
 	$postingLogDir = dirname(__DIR__) . "/temp/$db";
-	$hmlog = (is_dir($postingLogDir) && is_writable($postingLogDir)) ? fopen("$postingLogDir/hmlog.log", "a") : false;
-	if (!$hmlog) {
-		$hmlog = fopen('php://memory', 'a');
-	}
-	if (is_numeric($id))
+	$openPostingLog = static function ($logFile) {
+		// An existing log only needs to be writable itself; a new one needs a writable folder.
+		$canWrite = file_exists($logFile) ? is_writable($logFile) : (is_dir(dirname($logFile)) && is_writable(dirname($logFile)));
+		$stream = $canWrite ? fopen($logFile, 'a') : false;
+		return $stream ?: fopen('php://memory', 'a');
+	};
+	$hmlog = $openPostingLog("$postingLogDir/hmlog.log");
+	if (is_numeric($id)) {
 		$id *= 1;
+	}
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
 	# 20261117 A POS sale paid partly on Konto and partly with another tender: only the Konto part is the
 	# customer's receivable (open post and debtor account, or the DIV box10 account for Kreditkort terms).
@@ -398,18 +402,17 @@ function post_sales_invoice($id, $kilde) {
 	}
 	#	fwrite($log, __line__." if ($webservice)\n");
 	if ($webservice) { # 20181128
-		$log = (is_dir($postingLogDir) && is_writable($postingLogDir)) ? fopen("$postingLogDir/bfweb.log", "a") : false; # 20261217 SST-1091
-		if (!$log) {
-			$log = fopen('php://memory', 'a');
-		}
+		$log = $openPostingLog("$postingLogDir/bfweb.log"); # 20261217 SST-1091
 		fwrite($log, "\n" . date("H:s:i") . "\n");
 		$qtxt = "select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
 		fwrite($log, __LINE__ . " $qtxt\n");
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		if ($r['box5'])
+		if ($r['box5']) {
 			$korttyper = explode(chr(9), $r['box5']);
-		if ($r['box6'])
+		}
+		if ($r['box6']) {
 			$kortkonti = explode(chr(9), $r['box6']);
+		}
 		$txt = "if (";
 		$txt .= count($korttyper);
 		$txt .= " && ";

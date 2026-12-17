@@ -8,6 +8,8 @@
 //
 // History:
 // 20261217 CL/MMR SST-1091 Created.
+// 20261218 CL/MMR SST-1091 One log read-only at a time, and a read-only folder with writable logs.
+//                 The runner leaves a temp/<db>/ it did not create alone.
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -63,12 +65,55 @@ final class ExternalPaidPostingWorkingDirectoryTest extends CharacterizationTest
         self::assertTrue($out['bfweb']);
     }
 
-    public function test_a_log_that_cannot_be_opened_does_not_stop_the_posting(): void
+    /** @return array<string, array{string, string, bool, bool}> working directory, temp mode, hmlog written, bfweb written */
+    public static function unavailableLogs(): array
+    {
+        return [
+            'both logs read-only, endpoint folder' => ['rest', 'readonly', false, false],
+            'hmlog.log read-only, page folder' => ['remoteBooking', 'hmlog-readonly', false, true],
+            'bfweb.log read-only, page folder' => ['remoteBooking', 'bfweb-readonly', true, false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unavailableLogs')]
+    public function test_a_log_that_cannot_be_opened_does_not_stop_the_posting(string $cwd, string $temp, bool $hmlog, bool $bfweb): void
     {
         $orderId = self::openOrder();
-        $out = $this->post($orderId, 'rest', 'readonly');
+        $out = $this->post($orderId, $cwd, $temp);
         self::assertPosted($out, $orderId);
-        self::assertFalse($out['hmlog']);
-        self::assertFalse($out['bfweb']);
+        self::assertSame($hmlog, $out['hmlog'], json_encode($out));
+        self::assertSame($bfweb, $out['bfweb'], json_encode($out));
+        self::assertTrue($out['hmlogSeedKept']);
+        self::assertTrue($out['bfwebSeedKept']);
+    }
+
+    public function test_existing_writable_logs_in_a_read_only_folder_are_appended_to(): void
+    {
+        $orderId = self::openOrder();
+        $out = $this->post($orderId, 'remoteBooking', 'dir-readonly');
+        self::assertPosted($out, $orderId);
+        self::assertTrue($out['hmlog'], 'appending needs only the file to be writable');
+        self::assertTrue($out['bfweb']);
+        self::assertTrue($out['hmlogSeedKept'], 'what the log held before is kept');
+        self::assertTrue($out['bfwebSeedKept']);
+    }
+
+    public function test_the_runner_leaves_a_temp_db_folder_it_did_not_create_alone(): void
+    {
+        $orderId = self::openOrder();
+        $tempDir = dirname(__DIR__, 4) . '/temp/' . CharacterizationEnv::testDb();
+        mkdir($tempDir, 0700, true);
+        file_put_contents("$tempDir/unrelated.txt", "keep\n");
+        try {
+            $res = CharacterizationEnv::runChild(dirname(__DIR__, 2) . '/support/run_external_paid_posting.php',
+                [$orderId, CharacterizationEnv::testDb(), 'rest', 'present']);
+            self::assertSame(3, $res['exit'], $res['stdout'] . $res['stderr']);
+            self::assertSame("keep\n", file_get_contents("$tempDir/unrelated.txt"));
+            self::assertSame(['unrelated.txt'], array_values(array_diff(scandir($tempDir), ['.', '..'])));
+            self::assertSame('1', (string)self::one('SELECT status FROM ordrer WHERE id=$1', [$orderId])['status']);
+        } finally {
+            unlink("$tempDir/unrelated.txt");
+            rmdir($tempDir);
+        }
     }
 }
