@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- signup/opret.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- signup/opret.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -57,6 +57,7 @@
 // 20261120 CL/PS The signup keeps where it came from (signup_kilde(): utm_*, Google Ads click ids, referrer, landing page).
 // 20261214 CL/PS The fallback form keeps where the signup came from when it asks for a correction (hidden fields, signup_kilde()).
 // 20261214 CL/ASR The form without JavaScript shows the trial length from the trial_days setting (14 days) instead of a fixed 30.
+// 20261216 CL/ASR The form without JavaScript falls back to 30 days again when the trial_days setting is missing.
 
 chdir(__DIR__);
 include(__DIR__ . "/../includes/signupIncludes/signupBootstrap.php");
@@ -225,7 +226,7 @@ function signup_fallback_form(array $in, array $errors) {
 			$kilde .= '<input type="hidden" name="' . $h($col) . '" value="' . $h($value) . '">';
 		}
 	}
-	$content = '<h1>Opret jeres Saldi-regnskab</h1><p class="lead">' . $h(signup_setting('trial_days', '14')) . ' dage gratis. Prøveperioden starter, når I aktiverer regnskabet fra mailen.</p>'
+	$content = '<h1>Opret jeres Saldi-regnskab</h1><p class="lead">' . $h(signup_setting('trial_days', '30')) . ' dage gratis. Prøveperioden starter, når I aktiverer regnskabet fra mailen.</p>'
 		. '<form method="post" action="opret.php" novalidate>'
 		. '<div class="field"><label for="name">Navn</label><div class="input"><input id="name" name="name" type="text" autocomplete="name" value="' . $val('name') . '"></div>' . $err('name') . '</div>'
 		. '<div class="field"><label for="cvr">CVR-nummer</label><div class="input"><input id="cvr" name="cvr" type="text" inputmode="numeric" value="' . $val('cvr') . '"></div>' . $err('cvr') . '</div>'

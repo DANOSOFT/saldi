@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/signupIncludes/signupMail.php --- ver 5.1.1 --- 2026-12-14 ---
+// --- includes/signupIncludes/signupMail.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,6 +44,7 @@
 // 20261120 CL/PS The new-customer mail says where the signup came from (Kilde, Landingsside), and which form was used (Formular).
 // 20261214 CL/PS SMTP: each reply from the mail server is also waited for at most 15 seconds (Timelimit; Timeout covers the connection and each read).
 // 20261214 CL/ASR The mails say 14 days unless the trial_days setting says otherwise (was 30).
+// 20261216 CL/ASR The mails say 30 days again unless the trial_days setting says otherwise.
 
 if (!function_exists('signup_mail_vars')) {
 	/**
@@ -78,7 +79,7 @@ if (!function_exists('signup_mail_vars')) {
 			'assets_url' => $urls['assets'],
 			'support_phone' => signup_setting('support_phone', '46 90 22 08'),
 			'support_email' => signup_setting('support_email', 'info@saldi.dk'),
-			'trial_days' => signup_setting('trial_days', '14'),
+			'trial_days' => signup_setting('trial_days', '30'),
 			'footer' => 'Saldi · Danosoft ApS · Østergade 24B, 3200 Helsinge',
 		);
 	}
