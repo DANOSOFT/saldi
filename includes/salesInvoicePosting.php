@@ -27,6 +27,7 @@
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
 // 20261217 CL/MMR SST-1162 A line's VAT is calculated on its invoiced share (procent) in the posting and in the balance check before it.
+// 20261217 CL/MMR SST-1162 The VAT comparison before posting counts a line like the posting (amount discount, invoiced share), so the step to the header VAT stays a few øre (Codex).
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
@@ -235,13 +236,23 @@ function post_sales_invoice($id, $kilde) {
 		else
 			$bilag = trim($fakturanr);
 		$udlign = 0;
-		$qtxt = "select pris,vat_price,antal,rabat,momssats,momsfri,omvbet,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
+		$qtxt = "select pris,vat_price,antal,rabat,rabatart,procent,momssats,momsfri,omvbet,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
 		$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r2 = db_fetch_array($q2)) {
 			if ($r2['momssats'] && !$r2['momsfri'] && !($r2['omvbet'] && $art != 'PO')) { # 20261119 no VAT on a reverse-charge line of an invoice
-				if (!$r2['vat_account'])
+				if (!$r2['vat_account']) {
 					$r2['vat_account'] = $vatAccount[0]; # kan fjernes fra ver 3.7.6
-				$lineTotal = afrund($r2['pris'] * $r2['antal'] - $r2['pris'] * $r2['antal'] * $r2['rabat'] / 100, 2);
+				}
+				# 20261217 SST-1162 The line is counted as the posting counts it: an amount discount per unit, and only the invoiced share (procent).
+				if ($r2['rabatart'] == 'amount') {
+					$lineTotal = $r2['pris'] * $r2['antal'] - $r2['rabat'] * $r2['antal'];
+				} else {
+					$lineTotal = $r2['pris'] * $r2['antal'] - $r2['pris'] * $r2['antal'] * $r2['rabat'] / 100;
+				}
+				if ($r2['procent'] || $r2['procent'] != '') {
+					$lineTotal = $lineTotal * $r2['procent'] / 100;
+				}
+				$lineTotal = afrund($lineTotal, 2);
 				$lineVat = afrund($lineTotal * $r2['momssats'] / 100, 2);
 				for ($v = 0; $v < count($vatAccount); $v++) {
 					if ($r2['vat_account'] == $vatAccount[$v]) {
