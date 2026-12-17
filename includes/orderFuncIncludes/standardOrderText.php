@@ -4,6 +4,8 @@
 // 20261118 CDX/NTR Bind saved text and preserve comparisons and LATIN9 glyphs in the lookup.
 // 20261118 CDX/NTR Reject lossy text saves and preserve incomplete markup as lookup text.
 // 20261118 CDX/NTR Report missing templates separately and accept unchanged MySQL saves.
+// 20261126 CDX/NTR Live port: carried the page's POST/CSRF check here, as live had no includes/permissions.php yet.
+// 20261208 CL/LH Release merge into live: master's version; orderTextRequirePostCsrf() is gone (perm_require_post_csrf()).
 
 /**
  * Escape database text for the UTF-8 order-text editor.

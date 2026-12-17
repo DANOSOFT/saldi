@@ -234,6 +234,7 @@
 // 20261112 CL/MJ SST-924 krediter(): a credited sale whose batch is not received yet (rest NULL) goes back on another batch of the item instead (CodeRabbit).
 // 20261215 CL/MJ SST-883 krediter(): a credited sale's batch in a warehouse that was taken out of use is skipped, and the return takes a batch in the warehouse linjeopdat() posts it to (CodeRabbit).
 //                linjeopdat() does the same when a line's own delivery of an item without batch control is taken back.
+// 20261127 CDX/NTR Keep the VAT diagnostic log in this installation's database folder with a location-only check.
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
@@ -242,6 +243,7 @@ require_once __DIR__ . '/orderFuncIncludes/commissionSettlement.php';
 require_once __DIR__ . '/orderFuncIncludes/cardPayment.php';
 require_once __DIR__ . '/orderFuncIncludes/glsLabel.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
+require_once __DIR__ . '/applicationLog.php';
 
 /**
  * Check whether a delivery date invalidly precedes its order date.
@@ -3515,7 +3517,7 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 		# exit;
 		($webservice) ? $leveres = $antal : $leveres = 0;
 		if ($id && is_numeric($posnr)) {
-			sharedFilePutContents("../temp/$db/momslog.log", "varenr $varenr - Varemoms $varemomssats Momskto $vatAccount\n", true);
+			applicationLogPutContents('momslog.log', "varenr $varenr - Varemoms $varemomssats Momskto $vatAccount\n", true, (string)$db);
 			if ($varemomssats && !$vatAccount) {
 				$alerttxt = __LINE__ . " Manglende konto for salgsmoms (Varenr: $varenr indsat uden moms)";
 				alert($alerttxt);

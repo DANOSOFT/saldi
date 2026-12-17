@@ -1,5 +1,5 @@
 <?php
-// #----------------- soapserver/logon.php -----ver 5.1.1---- 2026.12.16 ----------
+// #----------------- soapserver/logon.php -----ver 5.1.1---- 2026.12.17 ----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -26,6 +26,7 @@
 // 20261216 CL/MMR MB-232 Review: a closed account, a closed user and a client address outside the user's IP limit are refused before the session row is written, with an error answer.
 //                 A password stored with saldikrypt() is accepted too, as on the web and REST logins.
 //                 $db_type from connect.php is global, as the database helpers read it.
+// 20261217 CDX/NTR Keep successful SOAP login audit entries in the private tenant log.
 ini_set("soap.wsdl_cache_enabled", "1");
 
 function logon($string) {
@@ -34,6 +35,7 @@ function logon($string) {
 	list($regnskab,$brugernavn,$password)=array_pad(explode(chr(9),(string)$string),3,'');
 	$unixtime=date("U");
 	include(__DIR__ . '/../includes/db_query.php');
+	require_once __DIR__ . '/../includes/applicationLog.php';
 	// Set by includes/connect.php below. The database helpers in includes/db_query.php read the engine as a global,
 	// so it is global here too; the connection settings stay local.
 	global $db_type;
@@ -81,9 +83,12 @@ function logon($string) {
 					$permission_key = 'any';
 					include(__DIR__ . '/../includes/online.php');
 					include(__DIR__ . '/../includes/connect.php');
-					$fp=fopen("../temp/.ht_$db.log","a");
-					fwrite($fp,"-- ".$brugernavn." ".date("Y-m-d H:i:s").": OK jeg er inde ".$s_id."\n");
-					fclose($fp);
+					applicationLogPutContents(
+						'.ht_' . rawurlencode((string)$db) . '.log',
+						"-- " . $brugernavn . " " . date("Y-m-d H:i:s") . ": OK jeg er inde " . $s_id . "\n",
+						true,
+						(string)$db
+					);
 					$return='0'.chr(9).$s_id;
 				}	
 			} else $return="1".chr(9)."Connection to database failed";

@@ -26,6 +26,10 @@
 //           the default.
 //       5 = optional: file the page's HTML is written to (an alert the page
 //           shows), also when a branch ends the request with exit().
+//           'print' instead writes the page output to stdout before the marker, so a test can
+//           read a refusal message (live #1247).
+//       6 = optional journal note (default 'chartest'; '' posts without one, so posting takes no
+//           header row lock of its own: live #1140's bank import lock test).
 //
 // Prints CHARTEST_PAGE_DONE on stdout if the include ran to completion.
 // (Some page branches exit() before that - the test asserts on DB state,
@@ -33,17 +37,21 @@
 //
 // History:
 // 20260723 CL/LH SD-601: created.
+// 20261116 CL/LH Optional 4th argument for the journal note: without a note posting takes no header row lock on its own.
 // 20261117 CL/ASR Optional 4th argument: the session save path, for concurrent postings of one journal.
 // 20261119 CL/ASR Optional 5th argument: the page's HTML is written to that file, also when the page ends with exit(); an empty 4th argument is the default session save path. Modes preview-simuler and preview-bogfor open the preview without a POST.
+// 20261130 CL/LH Optional argv 5 'print' writes the page output to stdout, so a test can read a refusal message.
+// 20261208 CL/LH Release merge into live: live's journal note (20261116) is the 6th argument, since #1199's 4th is the session save path; 'print' as the 5th writes the page output to stdout (20261130).
 
 if ($argc < 4) {
-    fwrite(STDERR, "usage: php run_bogfor_page.php <simuler|bogfor|preview-simuler|preview-bogfor> <kladde_id> <session_id> [<session_save_path> [<html file>]]\n");
+    fwrite(STDERR, "usage: php run_bogfor_page.php <simuler|bogfor|preview-simuler|preview-bogfor> <kladde_id> <session_id> [<session_save_path> [<html file>|print [<journal note>]]]\n");
     exit(2);
 }
 $mode = $argv[1];
 $kladdeId = (int)$argv[2];
 $sessionId = $argv[3];
-$htmlFile = $argv[5] ?? '';
+$printOutput = ($argv[5] ?? '') === 'print'; // live: the page output goes to stdout instead of a file
+$htmlFile = $printOutput ? '' : ($argv[5] ?? '');
 $preview = str_starts_with($mode, 'preview-');
 $funktion = $preview ? substr($mode, strlen('preview-')) : $mode;
 if ($funktion !== 'simuler' && $funktion !== 'bogfor') {
@@ -63,7 +71,7 @@ $_GET['funktion'] = $funktion;
 if (!$preview) {
     $_POST['kladde_id'] = (string)$kladdeId;
     $_POST[$mode] = 'on';
-    $_POST['kladdenote'] = 'chartest';
+    $_POST['kladdenote'] = $argc > 6 ? $argv[6] : 'chartest';
 }
 
 ini_set('session.save_path', ($argv[4] ?? '') !== '' ? $argv[4] : sys_get_temp_dir());
@@ -88,6 +96,9 @@ if ($htmlFile !== '') {
 }
 if (getenv('SALDI_CHAR_DEBUG')) {
     fwrite(STDERR, $pageOutput . "\n");
+}
+if ($printOutput) {
+    fwrite(STDOUT, $pageOutput . "\n");
 }
 
 fwrite(STDOUT, "CHARTEST_PAGE_DONE\n");

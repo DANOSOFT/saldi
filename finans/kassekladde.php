@@ -238,11 +238,20 @@
 // 20261114 CL/ASR The button of the first-time gear hint says Ok (text 8795) instead of Forstået (5148).
 // 20261114 CL/ASR The first-time hint bubble at the gear is gone (owner's wish); texts 5147 and 8795 are no longer used here.
 // 20261114 CL/ASR Instead a small amber dot on the gear says there is something new, until the user first opens the panel (the bubble's old storage key).
+// 20261116 CL/LH Replaced the commented-out Aiia "Bank Import" button with a "Bankforbindelse" button (shown when Enable Banking is on for the company); it saves like Import and then opens the bank feed page.
+//                Both save replay guards apply to Bankforbindelse, and a replay is sent on to the feed.
+//                Back from the feed, the journal shows once what was put into it (eb_journal_notice).
+//                The feed opens only after opdater() saved every line, so a partly refused save stays in the journal with its error.
+// 20261116 CL/LH A resend of a partially saved Bankforbindelse request stays in the journal instead of opening the feed.
 // 20261117 CL/ASR ompost() (Tilbagefør postering) read the non-existent column valutakode, so a reversal of a foreign-currency line was written in DKK.
 //                 It now copies valuta and valutakurs from the line, casts the request ids and escapes faktura and projekt.
 // 20261117 CL/ASR Deleting the last journal line of an invoice that Hent ordrer moved here sets the invoice back to status 3, when nothing of it is in the ledger, so it can be fetched again.
 // 20261117 CL/ASR The reversal from ompost() names the line it reverses (ompost_id); posting and the DKK amount shown take the rate that line was posted at (journalLineInBaseCurrency() in bogfor_includes/postingRules.php).
 //                 A rate corrected in the rate table after the original was posted no longer leaves a remainder on the accounts.
+// 20261118 CL/LH The bank button is "Bankposteringer" (bank.journal.button_postings) and sits right after Importér.
+// 20261118 CL/LH The bank button's title and label are escaped (htmlspecialchars ENT_QUOTES), so a translation with an apostrophe cannot end the attribute.
+//                Back from the feed, what was put into the journal shows once as a notice under the balance instead of an alert().
+//                The empty contra field of lines from the bank (active bank_import_links rows) is pale yellow until filled, and after an import the first one has the focus.
 // 20261119 CL/SS SST-895 While the highest voucher does not balance, the blank line continues it with the same number and date.
 //                It posts no proposal, so the save keeps that number instead of treating it as taken.
 // 20261120 CL/ASR Hent shows whenever an order that Hent ordrer lists waits (orders_waiting_for_hent()), also with Omgående bogføring of sales and purchases on (owner's decision 20 Nov 2026: "Vis Hent ved efterladte").
@@ -262,6 +271,10 @@
 // 20261126 CL/SS SST-895 review: the open-voucher check also gets each line's amount in its own currency and its difference account.
 // 20261126 CL/MMR SST-1039 The help link's title and aria-label are escaped with the page charset, so a Danish help text on an ISO-8859-1 tenant no longer comes out empty (CodeRabbit on PR #1171).
 // 20261127 LOE SST-906 (review) A taken-proposal replacement is only kept out of the series while a line still stores under it, and its notice is suppressed exactly when the year pass freed it.
+// 20261127 CDX/NTR Use the displayed journal's column gates for the header and every row type.
+// 20261127 CDX/NTR Read row VAT codes through ifset() so unsaved rows with missing keys render without warnings.
+// 20261127 CDX/NTR Default an unlocked journal's missing timestamp seconds through ifset().
+// 20261127 CDX/NTR Convert the parsed timestamp fraction to a number before decrementing an empty value.
 // 20261130 LOE SST-906 (review) The "<bilag>+N" lines this save inserted take the number the row they belong to moves onto, and a refused row takes them with it instead of leaving them behind as a voucher of their own.
 //              The ids of those lines are handed to the allocators, so a save that has already inserted them reads the journal's and the year's series where they really stand.
 // 20261130 CL/MMR SST-1039 The text link «Genveje til Kassekladden» stays next to the «?» icon (Morten).
@@ -286,6 +299,7 @@
 // 20261210 CL/LH The print view does not save a sort (kksort/kkdir) its URL carries, and prints a note "0" in its header (Codex on the PR #1243 merge).
 //                The print header escapes the note with htmlspecialchars() (a LATIN9 € no longer prints as ¤); a rejected amount leaves the balance line off the paper.
 
+require_once __DIR__ . '/kassekladde_includes/columnLayout.php';
 
 require_once __DIR__ . '/kassekladde_includes/journalHistory.php';
 require_once __DIR__ . '/kassekladde_includes/invoiceReuse.php';
@@ -402,7 +416,7 @@ $kk_request_key = journalSaveRequestKey($_POST ?? [], (string)$db, (string)$brug
 $kk_form_key = $kk_request_key !== null ? journalSaveFormKey($_POST ?? [], (string)$db, (string)$brugernavn) : null;
 $kk_saved_journal = journalSavedRequest($_SESSION, $kk_request_key);
 if ($kk_saved_journal !== null) {
-	header('Location: kassekladde.php?kladde_id=' . $kk_saved_journal . '&tjek=' . $kk_saved_journal, true, 303);
+	header('Location: ' . journalSaveReplayLocation($_POST, $kk_saved_journal), true, 303);
 	exit;
 }
 include("../includes/std_func.php");
@@ -949,7 +963,9 @@ if ($tjek = ($udskriv ? null : if_isset($_GET, null, 'tjek'))) {
 	$query = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	$row = db_fetch_array($query);
 	if (isset($row['tidspkt'])) {
-		list($a, $c) = explode(" ", $row['tidspkt']);
+			$lockTimeParts = explode(" ", $row['tidspkt'], 2);
+			$a = (float)ifset($lockTimeParts, 0, 0);
+			$c = ifset($lockTimeParts, 1, 0);
 		if (($b - $c < 3600) && ($row['hvem'] != $brugernavn)) {
 			$alert1 = findtekst('1577|Kladden er i brug af', $sprog_id); //Kladden er i brug af
 			print "<body onLoad=\"javascript:alert('$alert1 $row[hvem]')\">"; #20210720
@@ -1186,6 +1202,7 @@ if ($_GET) {
 if ($_POST) {
 	if (isset($_POST['copy2new']) && $_POST['copy2new'])     $submit = 'copy2new';
 	elseif (isset($_POST['import']) && $_POST['import'])     $submit = 'import';
+	elseif (isset($_POST['bankfeed']) && $_POST['bankfeed']) $submit = 'bankfeed';
 	elseif (isset($_POST['lookup']) && $_POST['lookup'])     $submit = 'lookup';
 	elseif (isset($_POST['doPost']) && $_POST['doPost'])     $submit = 'doPost';
 	elseif (isset($_POST['revert']) && $_POST['revert'])     $submit = 'revert';
@@ -1202,7 +1219,7 @@ if ($_POST) {
 	# SST-888 (review) the payload is computed for every save: the journal a first save creates has no id
 	# yet, and without the payload a resend of that save was not recognised at all. The comparison needs
 	# the id, which journalSaveTarget() resolves from the session for exactly that resend.
-	if ($submit == 'save') {
+	if (in_array($submit, ['save', 'bankfeed'], true)) {
 		$kk_payload = md5(serialize($_POST));
 		if ($kladde_id && isset($_SESSION['kk_last_save'][$kladde_id]) && $_SESSION['kk_last_save'][$kladde_id] === $kk_payload) {
 			$kk_replay = true;
@@ -2115,6 +2132,10 @@ if (!$fejl && $kladde_id) {
 			// After the journal has loaded, so its pagehide handler releases the lock as on a normal click
 			print "<script>document.addEventListener('DOMContentLoaded', function () { window.location.replace(" . json_encode($kkPoolUrl, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . "); });</script>";
 		}
+	}
+	// Bankforbindelse opens the bank feed only once opdater() has saved every line; a refused line, or a resend of a partial save, keeps the user here
+	if (!$fejl && empty($kk_replay) && $submit == 'bankfeed') {
+		print "<meta http-equiv='refresh' content='0;URL=../bank_integration/feed.php?kladde_id=" . (int)$kladde_id . "'>";
 	}
 }
 /*
@@ -3211,6 +3232,13 @@ if ($bogfort == "-") {
 // SD-706: every saved line of the journal as a CSV file, next to the printer
 print journalCsvExportCell($kladde_id, $sprog_id, $charset, $db);
 
+$help_icon  = '<svg xmlns="http://www.w3.org/2000/svg" height="20px" viewBox="0 -960 960 960" width="20px" style="vertical-align: middle;"><path d="M478-240q21 0 35.5-14.5T528-290q0-21-14.5-35.5T478-340q-21 0-35.5 14.5T428-290q0 21 14.5 35.5T478-240Zm-36-154h74q0-33 7.5-52t42.5-52q26-26 41-49.5t15-56.5q0-56-41-86t-97-30q-57 0-92.5 30T342-618l66 26q5-18 22.5-39t53.5-21q32 0 48 17.5t16 38.5q0 20-12 37.5T506-526q-44 39-54 59t-10 73Zm38 314q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z"/></svg>';
+$help_txt   = findtekst('3354|Genveje til Kassekladden', $sprog_id);
+$help_title = findtekst('3355|Hjælp til Kassekladden',   $sprog_id);
+// SST-1039: the text link stays; the «?» icon also carries the name as aria-label for screen readers
+$help_link  = "'https://saldi.dk/dok/ledgerGuide.pdf' target='_blank' title='" . htmlspecialchars($help_title, ENT_QUOTES, $charset) . "'";
+$help_icon_link = $help_link . " aria-label='" . htmlspecialchars($help_txt, ENT_QUOTES, $charset) . "'";
+
 // A posted journal shows one page of the grid on screen, so its print opens the print view with every line
 if ($bogfort && $bogfort != '-') {
 	$printLink = "href='../finans/kassekladde.php?kladde_id=" . (int)$kladde_id . "&amp;udskriv=1' target='_blank'";
@@ -3219,8 +3247,18 @@ if ($bogfort && $bogfort != '-') {
 }
 print "<td align='center' style='padding-left: 20px; vertical-align: middle;'>
     <a $printLink>
-    <img src='../ikoner/print.png' style='border: 0px solid; vertical-align: middle;' title='Print'></a></td></tr>\n";
+    <img src='../ikoner/print.png' style='border: 0px solid; vertical-align: middle;' title='Print'></a></td>
+    <td align='center' style='padding-left: 20px; padding-right: 10px; vertical-align: middle; white-space: nowrap;'><a href=$help_link>$help_txt</a> <a href=$help_icon_link>$help_icon</a></td></tr>\n";
 print "</tbody></table>"; # Tabel 1.2 <- bemærkningstekst
+// What "Læg valgte i kladde" on the bank feed put into this journal, shown once under the balance (UTF-8, ebJournalNotice() in bank_integration/includes/ebAccess.php)
+$ebJournalNotice = '';
+if ($kladde_id && isset($_SESSION['eb_journal_notice'][(int)$kladde_id])) {
+	include_once(__DIR__ . '/../bank_integration/includes/enabled.php');
+	$ebJournalNotice = (string)$_SESSION['eb_journal_notice'][(int)$kladde_id];
+	unset($_SESSION['eb_journal_notice'][(int)$kladde_id]);
+	print "<div id='eb-journal-notice' role='status' style='text-align:left;padding:3px 0 0 6px;'><span style='display:inline-block;background:#fff6cc;border:1px solid #e8cf7a;border-radius:4px;padding:2px 10px;font-size:12px;'>"
+		. ebPageH($ebJournalNotice) . ' ' . htmlspecialchars(findtekst('bank.journal.fill_contra|Udfyld modkonto i de gule felter.', $sprog_id), ENT_QUOTES, $charset) . "</span></div>";
+}
 	#}
 
 }
@@ -3429,62 +3467,6 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		})();
 		</script>";
 
-		$kk_editable_view = true;
-		print "<div class='kassekladde-scroll-container'>";
-		print "<center><table cellpadding='0' cellspacing='0' border='0' align = 'center' class='formnavi dataTableForm'>";
-
-		print "<thead class='kassekladde-thead'>"; # Tabel 1.3 -> kladdelinjer
-		print "<tr class='table-krow'><td colspan='24' style='padding: 10px 0;'></td></tr>";
-		$_next_dir   = ($kkdir == 'asc') ? 'desc' : 'asc';
-		$_bilag_dir  = $_next_dir;
-		$_date_dir   = $_next_dir;
-		$_amount_dir = $_next_dir;
-		print "<tr>";
-		if ($vis_bilag && !$fejl && !$udskriv)
-			print "<td class='kk-print-off'></td>";
-		print "<td align = center><b><span title= '" . findtekst('1562|Skriv - (minus) for at slette en linje', $sprog_id) . "'><a href=../finans/kassekladde.php?kladde_id=$kladde_id&kksort=bilag,transdate&kkdir=$_bilag_dir&tjek=$kladde_id>" . findtekst('671|Bilag', $sprog_id) . "</a></b></td>";
-		print "<td align = center><b> <span title= '" . findtekst('1563|Angiv dato som ddmmyy (f.eks 241205)', $sprog_id) . "'><a href=../finans/kassekladde.php?kladde_id=$kladde_id&kksort=transdate,bilag&kkdir=$_date_dir&tjek=$kladde_id>" . findtekst('635|Dato', $sprog_id) . "</a></b></td>";
-		print "<td align = center class='kk-besk'><b> " . findtekst('1068|Bilagstekst', $sprog_id) . "</b></td>";
-		print "<td align = center><b> <span title= '" . findtekst('1564|Angiv D for debitor, K for kreditor eller F for finanspostering', $sprog_id) . "'>D/K</b></td>";
-		print "<td align = center><b> <span title= '" . findtekst('1565|Skriv D eller K og klik på [Opslag] for opslag i hhv, debitor- eller kreditorkartotek', $sprog_id) . "'>" . ucfirst(findtekst('1000|Debet', $sprog_id)) . "</b></td>";
-		print "<td align = center class='kk-col-vat_d'><b>" . findtekst('770|Moms', $sprog_id) . "</b></td>";
-		print "<td align = center><b> <span title= '" . findtekst('1564|Angiv D for debitor, K for kreditor eller F for finanspostering', $sprog_id) . "'>D/K</b></td>";
-		print "<td align = center><b> <span title= '" . findtekst('1565|Skriv D eller K og klik på [Opslag] for opslag i hhv, debitor- eller kreditorkartotek', $sprog_id) . "'>" . ucfirst(findtekst('1001|Kredit', $sprog_id)) . "</b></td>";
-		print "<td align = center class='kk-col-vat_k'><b>" . findtekst('770|Moms', $sprog_id) . "</b></td>";
-		print "<td align = center><b> <span title= '" . findtekst('1566|Angiv fakturanummer - klik på opslag for at slå op i åbne poster. Skriv et minus her for at undertrykke automatisk udligning', $sprog_id) . ".'>" . findtekst('828|Fakturanr.', $sprog_id) . "</b></td>";
-		print "<td align = center><b> <span title= '" . findtekst('1543|Angiv beløb - klik på opslag for at slå op i åbne poster', $sprog_id) . "'><a href=../finans/kassekladde.php?kladde_id=$kladde_id&kksort=amount&kkdir=$_amount_dir&tjek=$kladde_id>" . findtekst('934|Beløb', $sprog_id) . "</a></b></td>"; #20210720
-
-		if ($vis_afd)
-			print "<td align = left class='kk-col-afd'><b> <span title= '" . findtekst('1567|Angiv hvilken afdeling posteringen hører under', $sprog_id) . "'>".findtekst('2464|Afd.', $sprog_id)."</b></td>";
-		if ($vis_ansat)
-			print "<td align = left  class='kk-col-ansat'><b> <span title= '" . findtekst('1568|Angiv hvilken ansat posteringen hører under', $sprog_id) . "'>" . findtekst('589|Ansat', $sprog_id) . "</b></td>";
-		if ($vis_projekt)
-			print "<td align = left><b> <span title= '" . findtekst('1569|Angiv hvilket projekt posteringen hører under', $sprog_id) . "'>Proj.</b></td>";
-		if ($vis_valuta)
-			print "<td align = left><b> <span title= '" . findtekst('1570|Angiv valuta for posteringen', $sprog_id) . "'>" . findtekst('1069|Valuta', $sprog_id) . "</b></td>";
-		if (db_fetch_array(db_select("select id from kassekladde where kladde_id = '$kladde_id' and (k_type = 'K' or d_type = 'D')", __FILE__ . " linje " . __LINE__))) {
-			print "<td  align='center'><b> <span title= '" . findtekst('1571|Betalingsdato for debitor- eller kreditorfaktura', $sprog_id) . "'>" . findtekst('1070|Forfald', $sprog_id) . "</b></td>";
-			if ($vis_bet_id)
-				print "<td  align='center'><b> <span title= '" . findtekst('1572|Betalings-ID fra girokort - kun nummeret skal skrives', $sprog_id) . "'>" . findtekst('2534|Betalings-ID', $sprog_id) . "</b></td>";
-		}
-		if ($kontrolkonto) {
-			print "<td align='center' width='30px'><b>".findtekst('1073|Saldo', $sprog_id)."<br>".findtekst('2595|Regnskab', $sprog_id)."</b></td>"; #<span title='".findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id)."'>
-			$qtxt = "select id from kassekladde where saldo != 0 and kladde_id = '$kladde_id'";
-			if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-				print "<td style = 'width:20px'></td>";
-				print "<td align='center' width='30px'><b>".findtekst('1073|Saldo', $sprog_id)."<br>Bank</b></td>"; #<span title='".findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id)."'>
-			}
-			print "<td align='right' width='30px'><b><span></b></td>";
-			print "<td align='center' width='30px'><b><span>Balance Diff</span></b></td>"; // Need FindText
-		}
-		print "<td align='center' width='30px'><b> <span title= '" . findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id) . "'>".findtekst('2589|u/m', $sprog_id)."</b></td>";
-		print "<td align='center' width='60px' class='kk-print-off'><b>Position</b></td>";
-		print "<td align='right' width='30px' class='kk-print-off'><b> <span></b></td>";
-		#print "<td align='right' width='30px'><b> <span title= 'Afm&aelig;rk her, hvis der ikke skal tr&aelig;kkes moms'></b></td>";
-		print "</tr>\n";
-
-		print "</thead>";
-		print "<tbody id='kassekladde-tbody'>"; # Tabel 1.3 -> kladdelinjer
 
 
     }
@@ -3794,6 +3776,84 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 	#now uses grid
 } else { ################################ Kladden er ikke bogfort ########################################
 
+	$kk_columns = kkJournalColumns(
+		array(
+			'attachments' => (bool)($vis_bilag && !$fejl && !$udskriv),
+			'department' => (bool)$vis_afd,
+			'employee' => (bool)$vis_ansat,
+			'project' => (bool)$vis_projekt,
+			'currency' => (bool)$vis_valuta,
+			'payment' => (bool)$vis_bet_id
+		),
+		$d_type ?? array(),
+		$k_type ?? array(),
+		$saldo ?? array(),
+		(bool)$kontrolkonto
+	);
+
+	$kk_editable_view = true;
+	print "<div class='kassekladde-scroll-container'>";
+	print "<center><table cellpadding='0' cellspacing='0' border='0' align = 'center' class='formnavi dataTableForm'>";
+
+	print "<thead class='kassekladde-thead'>"; # Tabel 1.3 -> kladdelinjer
+	$kk_column_count = 14 + count(array_filter($kk_columns)) + (int)$kk_columns['bank'] + (int)$kk_columns['difference'];
+	print "<tr class='table-krow'><td colspan='$kk_column_count' style='padding: 10px 0;'></td></tr>";
+	$_next_dir   = ($kkdir == 'asc') ? 'desc' : 'asc';
+	$_bilag_dir  = $_next_dir;
+	$_date_dir   = $_next_dir;
+	$_amount_dir = $_next_dir;
+	print "<tr>";
+	if ($kk_columns['attachments']) {
+		print "<td class='kk-print-off'></td>";
+	}
+	print "<td align = center><b><span title= '" . findtekst('1562|Skriv - (minus) for at slette en linje', $sprog_id) . "'><a href=../finans/kassekladde.php?kladde_id=$kladde_id&kksort=bilag,transdate&kkdir=$_bilag_dir&tjek=$kladde_id>" . findtekst('671|Bilag', $sprog_id) . "</a></b></td>";
+	print "<td align = center><b> <span title= '" . findtekst('1563|Angiv dato som ddmmåå (f.eks 241205)', $sprog_id) . "'><a href=../finans/kassekladde.php?kladde_id=$kladde_id&kksort=transdate,bilag&kkdir=$_date_dir&tjek=$kladde_id>" . findtekst('635|Dato', $sprog_id) . "</a></b></td>";
+	print "<td align = center class='kk-besk'><b> " . findtekst('1068|Bilagstekst', $sprog_id) . "</b></td>";
+	print "<td align = center><b> <span title= '" . findtekst('1564|Angiv D for debitor, K for kreditor eller F for finanspostering', $sprog_id) . "'>D/K</b></td>";
+	print "<td align = center><b> <span title= '" . findtekst('1565|Skriv D eller K, og klik på [Opslag] for opslag i hhv. debitor- eller kreditorkartotek', $sprog_id) . "'>" . ucfirst(findtekst('1000|Debet', $sprog_id)) . "</b></td>";
+	print "<td align = center class='kk-col-vat_d'><b>" . findtekst('770|Moms', $sprog_id) . "</b></td>";
+	print "<td align = center><b> <span title= '" . findtekst('1564|Angiv D for debitor, K for kreditor eller F for finanspostering', $sprog_id) . "'>D/K</b></td>";
+	print "<td align = center><b> <span title= '" . findtekst('1565|Skriv D eller K, og klik på [Opslag] for opslag i hhv. debitor- eller kreditorkartotek', $sprog_id) . "'>" . ucfirst(findtekst('1001|Kredit', $sprog_id)) . "</b></td>";
+	print "<td align = center class='kk-col-vat_k'><b>" . findtekst('770|Moms', $sprog_id) . "</b></td>";
+	print "<td align = center><b> <span title= '" . findtekst('1566|Angiv fakturanummer - klik på [Opslag] for at slå op i åbne poster. Skriv et minus her for at undertrykke automatisk udligning', $sprog_id) . ".'>" . findtekst('828|Fakturanr.', $sprog_id) . "</b></td>";
+	print "<td align = center><b> <span title= '" . findtekst('1543|Angiv beløb - klik på opslag for at slå op i åbne poster', $sprog_id) . "'><a href=../finans/kassekladde.php?kladde_id=$kladde_id&kksort=amount&kkdir=$_amount_dir&tjek=$kladde_id>" . findtekst('934|Beløb', $sprog_id) . "</a></b></td>"; #20210720
+
+	if ($kk_columns['department']) {
+		print "<td align = left class='kk-col-afd'><b> <span title= '" . findtekst('1567|Angiv hvilken afdeling posteringen hører under', $sprog_id) . "'>".findtekst('2464|Afd.', $sprog_id)."</b></td>";
+	}
+	if ($kk_columns['employee']) {
+		print "<td align = left  class='kk-col-ansat'><b> <span title= '" . findtekst('1568|Angiv hvilken ansat posteringen hører under', $sprog_id) . "'>" . findtekst('589|Ansat', $sprog_id) . "</b></td>";
+	}
+	if ($kk_columns['project']) {
+		print "<td align = left><b> <span title= '" . findtekst('1569|Angiv hvilket projekt posteringen hører under', $sprog_id) . "'>Proj.</b></td>";
+	}
+	if ($kk_columns['currency']) {
+		print "<td align = left><b> <span title= '" . findtekst('1570|Angiv valuta for posteringen', $sprog_id) . "'>" . findtekst('1069|Valuta', $sprog_id) . "</b></td>";
+	}
+	if ($kk_columns['due']) {
+		print "<td  align='center'><b> <span title= '" . findtekst('1571|Betalingsdato for debitor- eller kreditorfaktura', $sprog_id) . "'>" . findtekst('1070|Forfald', $sprog_id) . "</b></td>";
+		if ($kk_columns['payment']) {
+			print "<td  align='center'><b> <span title= '" . findtekst('1572|Betalings-ID fra girokort - kun nummeret skal skrives', $sprog_id) . "'>" . findtekst('2534|Betalings-ID', $sprog_id) . "</b></td>";
+		}
+	}
+	if ($kk_columns['ledger']) {
+		print "<td align='center' width='30px'><b>".findtekst('1073|Saldo', $sprog_id)."<br>".findtekst('2595|Regnskab', $sprog_id)."</b></td>"; #<span title='".findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id)."'>
+		if ($kk_columns['bank']) {
+			print "<td style = 'width:20px'></td>";
+			print "<td align='center' width='30px'><b>".findtekst('1073|Saldo', $sprog_id)."<br>Bank</b></td>"; #<span title='".findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id)."'>
+		}
+		print "<td align='right' width='30px'><b><span></b></td>";
+		print "<td align='center' width='30px'><b><span>Balance Diff</span></b></td>"; // Need FindText
+	}
+	print "<td align='center' width='30px'><b> <span title= '" . findtekst('1573|Afmærk her, hvis der ikke skal trækkes moms', $sprog_id) . "'>".findtekst('2589|u/m', $sprog_id)."</b></td>";
+	print "<td align='center' width='60px' class='kk-print-off'><b>Position</b></td>";
+	print "<td align='right' width='30px' class='kk-print-off'><b> <span></b></td>";
+	#print "<td align='right' width='30px'><b> <span title= 'Afm&aelig;rk her, hvis der ikke skal tr&aelig;kkes moms'></b></td>";
+	print "</tr>\n";
+
+	print "</thead>";
+	print "<tbody id='kassekladde-tbody'>"; # Tabel 1.3 -> kladdelinjer
+
 	$kontrolmoms = $kontrolsaldo = 0;
 	$kladde_debetsum = $kladde_kreditsum = 0; # samlet debet/kredit (basisvaluta) til balance-status
 	$kk_lines = array(); # SST-895 the lines as shown, for bilagOpenVoucher()
@@ -3919,7 +3979,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 			));
 		}
 		print "<tr>";
-		if ($vis_bilag && !$fejl && isset($id[$y])) { #### use
+		if ($kk_columns['attachments']) { #### use
 			$hasDoc = (($dokument[$y] ?? null) || isset($kk_doc_source_ids[(int)$id[$y]])) ? true : false;
 			if ($hasDoc) {
 				$clip = 'paper.png';
@@ -3999,7 +4059,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		} else {
 			print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;' name='debe$y' $de_fok value =\"$debet[$y]\" title='$debettext[$y]' onchange='javascript:docChange = true;'></td>\n";
 		}
-		print "<td class='kk-col-vat_d'>" . render_vat_select("dvat$y", if_isset($debetvat[$y], ''), $vat_codes, $charset, lookup_account_vat_code($debet[$y], $d_type[$y], $regnaar, $vat_codes)) . "</td>\n";
+		print "<td class='kk-col-vat_d'>" . render_vat_select("dvat$y", ifset($debetvat, $y, ''), $vat_codes, $charset, lookup_account_vat_code($debet[$y], $d_type[$y], $regnaar, $vat_codes)) . "</td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:25px;' name='k_ty$y' $de_fok value =\"$k_type[$y]\" onchange='javascript:docChange = true;'></td>\n";
 		if (($d_type[$y] == 'D' || $d_type[$y] == 'K' || $d_type[$y] == 'F' || !$d_type[$y]) && $debet[$y] && !$kredit[$y]) {
 			$lastPostingsAttr = sidste_5_forslag_attr($debet[$y], $d_type[$y], 'K', $charset, $kladde_id, $sprog_id);
@@ -4007,7 +4067,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		} else {
 			print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;' name='kred$y' $de_fok value =\"$kredit[$y]\" title= '$kredittext[$y]' onchange='javascript:docChange = true;'></td>\n";
 		}
-		print "<td class='kk-col-vat_k'>" . render_vat_select("kvat$y", if_isset($kreditvat[$y], ''), $vat_codes, $charset, lookup_account_vat_code($kredit[$y], $k_type[$y], $regnaar, $vat_codes)) . "</td>\n";
+		print "<td class='kk-col-vat_k'>" . render_vat_select("kvat$y", ifset($kreditvat, $y, ''), $vat_codes, $charset, lookup_account_vat_code($kredit[$y], $k_type[$y], $regnaar, $vat_codes)) . "</td>\n";
 		if (!empty($invoiceReuseHits[$y])) {
 			$poolLinkBase = "../includes/documents.php?source=kassekladde&sourceId=$id[$y]&kladde_id=$kladde_id&bilag=" . rawurlencode($bilag[$y]);
 			print "<td class='invoice-reuse-cell'><input class='inputbox invoice-reuse-field' type='text' style='text-align:right;width:75px;' name='fakt$y' $de_fok value =\"$faktura[$y]\" onchange='javascript:docChange = true;'>";
@@ -4026,49 +4086,37 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		}
 		print "<td title='$title'><input class='inputbox' type='text' style='text-align:right;width:100px;' name='belo$y'
 		$de_fok value ='$belobVis' onchange='javascript:docChange = true;'></td>\n";
-		if ($vis_afd) {
+		if ($kk_columns['department']) {
 			print "<td class='kk-col-afd'><input class='inputbox' type='text' style='text-align:right;width:50px;' name='afd_$y' 
 			$de_fok value =\"$afd[$y]\" onchange='javascript:docChange = true;'></td>\n";
 		}
-		if ($vis_ansat) {
+		if ($kk_columns['employee']) {
 			print "<td class='kk-col-ansat'><input class='inputbox' type='text' style='text-align:right;width:50px;' name='meda$y' 
 			$de_fok value =\"$ansat[$y]\" onchange='javascript:docChange = true;'></td>\n";
 		}
-		if ($vis_projekt) {
+		if ($kk_columns['project']) {
 			print "<td><input class='inputbox' type='text' style='text-align:right;width:50px;' name='proj$y'
 			$de_fok value =\"$projekt[$y]\" onchange='javascript:docChange = true;'></td>\n";
 		}
-		if ($vis_valuta) {
+		if ($kk_columns['currency']) {
 			print "<td><input class='inputbox' type='text' style='text-align:left;width:40px;' name='valu$y' $de_fok value =\"$valuta[$y]\" onchange='javascript:docChange = true;'></td>\n";
 		}
-		if ($k_type[$y] == 'K' || $d_type[$y] == 'D') {
-			print "<td><input class='inputbox' type='text' style='text-align:left;width:85px;' name='forf$y' $de_fok value =\"$forfaldsdato[$y]\" onchange='javascript:docChange = true;'></td>\n";
-			if ($vis_bet_id) {
-				print "<td><input class='inputbox' type='text' style='text-align:left;width:100px;' name='b_id$y' $de_fok value =\"$betal_id[$y]\" onchange='javascript:docChange = true;'></td>\n";
-			}
-		} elseif ($vis_forfald) {
-			print "<td><input class='inputbox' style='text-align:left;width:85px;' readonly='readonly'></td>\n";
-			if ($vis_bet_id) {
-				print "<td><input class='inputbox' style='text-align:left;width:100px;' readonly='readonly'></td>\n";
-			}
-		}
+		print kkJournalPaymentCells(
+			$kk_columns,
+			$y,
+			$k_type[$y] == 'K' || $d_type[$y] == 'D',
+			(string)$forfaldsdato[$y],
+			(string)$betal_id[$y],
+			$de_fok,
+			$charset
+		);
+		$controlTitle = '';
 		if ($control_bal_fetched) {
-			$titletxt = findtekst("Kontrolsaldo er nu beregnet fra ", $sprog_id); # "The control balance is calculated from "
-			$titletxt .= $control_record_date;
-			$titletxt .= findtekst(", fordi der blev bogført på kontrolkontoen denne dato!", $sprog_id); # " because there was transactions on the control account this date!"
-			print "<td style='text-align:right;font-weight:bold' title='" . $titletxt . "'>" . dkdecimal($kontrolsaldo, 2) . "</td>\n";
-			//$control_bal_fetched = FALSE;
-		} elseif ($kontrolkonto && $kontrolsaldo) {
-			print "<td align=right>" . dkdecimal($kontrolsaldo, 2) . "</td>\n";
+			$controlTitle = findtekst("Kontrolsaldo er nu beregnet fra ", $sprog_id) . $control_record_date;
+			$controlTitle .= findtekst(", fordi der blev bogført på kontrolkontoen denne dato!", $sprog_id);
 		}
-		if ($kontrolkonto && abs((float)$saldo[$y]) > 0) {
-			$saldoDiff = afrund($saldo[$y], 2) - afrund($kontrolsaldo, 2);
-			($saldoDiff) ? $color = "style='color:red'" : $color = "style='color:black'";
-			print "<td>&nbsp;</td><td align='right'><div $color>" . dkdecimal($saldo[$y]) . "</div></td>\n";
-			if ($saldoDiff) {
-				print "<td>&nbsp;</td><td align='right'><div $color>(" . dkdecimal($saldoDiff) . ")</div></td>\n";
-			}
-		}
+		$bankBalance = abs((float)$saldo[$y]) > 0 ? (float)$saldo[$y] : null;
+		print kkJournalBalanceCells($kk_columns, (float)$kontrolsaldo, $bankBalance, htmlspecialchars($controlTitle, ENT_QUOTES, $charset));
 
 		if ($momsfri[$y] == 'on') {
 			print "<td align='center'><input class='inputbox' type=checkbox name=moms$y checked onchange='handleVatExempt(this);' ></td>\n";
@@ -4146,7 +4194,6 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 	if ($submit == 'save' && !$fejl && preg_match('/^[a-z_]{3,4}\d+$/', $kkNavFocus)) {
 		$fokus = $kkNavFocus;
 	}
-	print "</tr>\n";
 
 	if (!isset($dato[$y]))         $dato[$y]        = NULL;
 	if (!isset($beskrivelse[$y]))  $beskrivelse[$y] = NULL;
@@ -4230,7 +4277,7 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 
 		#################
 
-		if ($vis_bilag && !$fejl) { #20140425
+		if ($kk_columns['attachments']) { #20140425
 			#if ($kladde_id && $intern_bilag) print "<td title='".findtekst('1455|klik her for at vedhæfte et bilag', $sprog_id)."'><a href='../includes/bilag.php?kilde=kassekladde&bilag_id=$id[$x]&bilag=$bilag[$x]&ny=ja&kilde_id=$kladde_id&fokus=bila$x'><img  style='border: 0px solid' src='../ikoner/clip.png'></a></td>\n";
 			if ($intern_bilag) {
 				$id[$y]        = (int)($id[$y] ?? 0);
@@ -4285,61 +4332,50 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		name='d_ty$x' $de_fok value =\"$d_type[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;'
 		name='debe$x' $de_fok value =\"$debet[$x]\" onchange='javascript:docChange = true;'></td>\n";
-		print "<td class='kk-col-vat_d'>" . render_vat_select("dvat$x", if_isset($debetvat[$x], ''), $vat_codes, $charset, lookup_account_vat_code($debet[$x], $d_type[$x], $regnaar, $vat_codes)) . "</td>\n";
+		print "<td class='kk-col-vat_d'>" . render_vat_select("dvat$x", ifset($debetvat, $x, ''), $vat_codes, $charset, lookup_account_vat_code($debet[$x], $d_type[$x], $regnaar, $vat_codes)) . "</td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:25px;'
 		name='k_ty$x' $de_fok value =\"$k_type[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		print "<td><input class='inputbox' type='text' autocomplete='off' style='text-align:right;width:75px;'
 		name='kred$x' $de_fok value=\"$kredit[$x]\" onchange='javascript:docChange = true;'></td>\n";
-		print "<td class='kk-col-vat_k'>" . render_vat_select("kvat$x", if_isset($kreditvat[$x], ''), $vat_codes, $charset, lookup_account_vat_code($kredit[$x], $k_type[$x], $regnaar, $vat_codes)) . "</td>\n";
+		print "<td class='kk-col-vat_k'>" . render_vat_select("kvat$x", ifset($kreditvat, $x, ''), $vat_codes, $charset, lookup_account_vat_code($kredit[$x], $k_type[$x], $regnaar, $vat_codes)) . "</td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:right;width:75px;'
 		name='fakt$x' $de_fok value=\"$faktura[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:right;width:100px;'
 		name='belo$x' $de_fok value=\"$belob\" onchange='javascript:docChange = true;'></td>\n";
-		if ($vis_afd) {
+		if ($kk_columns['department']) {
 			print "<td class='kk-col-afd'><input class='inputbox' type='text' style='text-align:right;width:50px;'
 			name='afd_$x' $de_fok value=\"$afd[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		}
-		if ($vis_ansat) {
+		if ($kk_columns['employee']) {
 			print "<td class='kk-col-ansat'><input class='inputbox' type='text' style='text-align:right;width:50px;'
 			name='meda$x' $de_fok value =\"$ansat[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		}
-		if ($vis_projekt) {
+		if ($kk_columns['project']) {
 			print "<td><input class='inputbox' type='text' style='text-align:right;width:50px;'
 			name='proj$x' $de_fok value =\"$projekt[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		}
-		if ($vis_valuta) {
+		if ($kk_columns['currency']) {
 			print "<td><input class='inputbox' type='text' style='text-align:left;width:40px;'
 			name='valu$x' $de_fok value =\"$valuta[$x]\" onchange='javascript:docChange = true;'></td>\n";
 		}
-		if (!isset($k_type[$y])) $k_type[$y] = NULL;
-		if (!isset($d_type[$y])) $d_type[$y] = NULL;
-		if ($k_type[$y] == 'K' || $d_type[$y] == 'D') {
-			print "<td><input class='inputbox' type='text' style='text-align:left;width:85px;'
-			name='forf$x' $de_fok value =\"$forfaldsdato[$x]\" onchange='javascript:docChange = true;'></td>\n";
-			print "<td><input class='inputbox' type='text' style='text-align:left;width:75px;'
-			name='b_id$x' $de_fok value =\"$betal_id[$x]\" onchange='javascript:docChange = true;'></td>\n";
-		} elseif ($vis_forfald) {
-			print "<td><input  class='inputbox' style='text-align:left;width:85px;' readonly='readonly'></td>\n";
-			if ($vis_bet_id)
-				print "<td><input  class='inputbox' style='text-align:left;width:100px;' readonly='readonly'></td>\n";
-		}
-		if ($control_bal_fetched || ($kontrolkonto && $kontrolsaldo)) {
-			print "<td></td>\n";
-		}
-		if ($kontrolkonto) {
-			print "<td></td>\n";
-			print "<td></td>\n";
-			if ($saldoDiff){
-				print "<td></td>\n";
-				print "<td></td>\n";
-			}
-		}
+		print kkJournalPaymentCells(
+			$kk_columns,
+			$x,
+			$k_type[$x] == 'K' || $d_type[$x] == 'D',
+			(string)($forfaldsdato[$x] ?? ''),
+			(string)($betal_id[$x] ?? ''),
+			$de_fok,
+			$charset
+		);
+		print kkJournalBalanceCells($kk_columns, null, null);
 		if ($momsfri[$x] == 'on') {
 			print "<td align='center'><input class='inputbox' type='checkbox' name='moms$x' checked onchange='handleVatExempt(this);'></td>\n";
 		} else {
 			print "<td align='center'><input class='inputbox' type='checkbox' name='moms$x' onchange='handleVatExempt(this);'></td>\n";
 		}
+		print "<td class='kk-print-off'></td><td class='kk-print-off'></td></tr>\n";
 	}
+
 	#cho __line__." X $x<br>";
 	if ($x != 1 || $bilag[$x])
 		$bilagsnr = $bilag[$x];
@@ -4372,8 +4408,9 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 	for ($z = $x; $z <= $y; $z++) {
 		print "<tr>";
 
-		if ($vis_bilag && !$fejl)
+		if ($kk_columns['attachments']) {
 			print "<td class='kk-print-off'><br></td>\n";
+		}
 
 		print "<td><input class='inputbox' type='text' style='text-align:right;width:80px;' name='bila$z' $de_fok onchange='javascript:docChange = true;'></td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:left;width:85px;' name='dato$z' $de_fok onchange='javascript:docChange = true;'></td>\n";
@@ -4386,34 +4423,23 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		print "<td class='kk-col-vat_k'>" . render_vat_select("kvat$z", '', $vat_codes, $charset) . "</td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:right;width:75px;' name='fakt$z' $de_fok onchange='javascript:docChange = true;'></td>\n";
 		print "<td><input class='inputbox' type='text' style='text-align:right;width:100px;' name='belo$z' $de_fok onchange='javascript:docChange = true;'></td>\n";
-		if ($vis_afd)
+		if ($kk_columns['department']) {
 			print "<td class='kk-col-afd'><input class='inputbox' type='text' style='text-align:right;width:50px;' name='afd_$z' $de_fok onchange='javascript:docChange = true;'></td>\n";
-		if ($vis_ansat)
+		}
+		if ($kk_columns['employee']) {
 			print "<td class='kk-col-ansat'><input class='inputbox' type='text' style='text-align:right;width:50px;' name='meda$z' $de_fok onchange='javascript:docChange = true;'></td>\n";
-		if ($vis_projekt)
+		}
+		if ($kk_columns['project']) {
 			print "<td><input class='inputbox' type='text' style='text-align:right;width:50px;' name='proj$z' $de_fok onchange='javascript:docChange = true;'></td>\n";
-		if ($vis_valuta)
+		}
+		if ($kk_columns['currency']) {
 			print "<td><input class='inputbox' type='text' style='text-align:left;width:40px;' name='valu$z' $de_fok onchange='javascript:docChange = true;'></td>\n";
-		#print "<td><input class='inputbox' type='text' style='text-align:left;width:75px;' name=forf$z $de_fok onchange='javascript:docChange = true;'></td>\n";
-		#print "<td><input class='inputbox' type='text' style='text-align:left;width:75px;' name=b_id$z $de_fok onchange='javascript:docChange = true;'></td>\n";
-		if ($vis_forfald) {
-			print "<td><input  class='inputbox' style='text-align:left;width:85px;' readonly='readonly'></td>\n";
-			if ($vis_bet_id)
-				print "<td><input  class='inputbox' style='text-align:left;width:100px;' readonly='readonly'></td>\n";
 		}
-		if ($control_bal_fetched || ($kontrolkonto && $kontrolsaldo)) {
-			print "<td></td>\n";
-		}
-		if ($kontrolkonto) {
-			print "<td></td>\n";
-			print "<td></td>\n";
-			if ($saldoDiff){
-				print "<td></td>\n";
-				print "<td></td>\n";
-			}
-		}
+		print kkJournalPaymentCells($kk_columns, $z, false, '', '', $de_fok, $charset);
+		print kkJournalBalanceCells($kk_columns, null, null);
 		print "<td align='center'><input class='inputbox' type='checkbox' name='moms$z' onchange='handleVatExempt(this);'></td>\n";
 
+		print "<td class='kk-print-off'></td><td class='kk-print-off'></td>\n";
 		print "</tr>\n";
 	}
 	#	if (count($bilag)<10) print "<tr><td align='center' colspan='8'>".findtekst('598|-', $sprog_id)."</td></tr>";
@@ -4541,14 +4567,11 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 					print "<td align='center'><input type='submit' style='width:120px;float:left' accesskey='d' value='DocuBizz' name='submit' onclick='javascript:docChange = false;' onclick=\"return confirm('$confirm1')\"></td>"; #20210720
 				}
 				print "<td align='center'><span title='" . findtekst('1549|Importerer bankposteringer eller andre data fra .csv-fil (kommasepareret fil)', $sprog_id) . "'><input type='submit' class='button gray medium' style='width:120px;' accesskey='i' value='" . findtekst('1356|Importér', $sprog_id) . "' name='import' onclick='javascript:docChange = false;'></span></td>";
+				include_once(__DIR__ . '/../bank_integration/includes/enabled.php');
+				if (bankIntegrationEnabled()) {
+					print "<td align='center'><span title='" . htmlspecialchars(findtekst('bank.journal.button_title|Gemmer kladden og åbner bankposteringerne, hvor du vælger, hvilke der skal i kladden', $sprog_id), ENT_QUOTES, $charset) . "'><input type='submit' class='button gray medium' style='width:120px;' accesskey='z' value='" . htmlspecialchars(findtekst('bank.journal.button_postings|Bankposteringer', $sprog_id), ENT_QUOTES, $charset) . "' name='bankfeed' onclick='javascript:docChange = false;'></span></td>";
+				}
 				print "<td align='center'><span title='" . findtekst('1550|Finder åbne poster, som modsvarer beløb og fakturanummer', $sprog_id) . "'><input type='submit' class='button gray medium' style='width:120px;' accesskey='u' value='" . findtekst('1066|Udlign', $sprog_id) . "' name='offset' onclick='javascript:docChange = false;'></span></td>";
-				/*
-				// Temporarily commented out
-				?>
-
-				<td align='center'><span title='<?= "Importer bankposteringer via Aiia" ?>'><button id='Aiia_Import' type='button' class='menu_button button' style='width:120px;' accesskey='z' onclick='window.location.href="../bank_integration/aiia_import.php?kladde_id=<?= intval($kladde_id) ?>"'><?= "Bank Import"	// findtekst('????|Bank Import', $sprog_id) ?></button></span></td>
-
-				<?php */
 			}
 		}
 		print "</form>";
@@ -5576,6 +5599,21 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 		print "<div class='kk-print-balance" . ($balanceStale ? " kk-print-stale' data-rejected='1'" : "'") . " style='display:none;'>$balance_txt</div>";
 		print "<script>var kkBalEl=document.getElementById('kk-balance-status');if(kkBalEl){kkBalEl.innerHTML=" . json_encode($balance_pill) . ";}</script>";
 	}
+	// Lines the bank feed put into this journal (active bank_import_links rows): their empty contra field is pale yellow until it is filled
+	$ebBankLineIds = array();
+	if (!empty($kk_editable_view) && $kladde_id) {
+		include_once(__DIR__ . '/../bank_integration/includes/enabled.php');
+		if (bankIntegrationEnabled()) {
+			try {
+				$ebBankLineIds = array_map('intval', array_column(ebRows('SELECT kassekladde_id FROM bank_import_links WHERE kladde_id=' . (int)$kladde_id . " AND disposition='active'"), 'kassekladde_id'));
+			} catch (Throwable $e) {
+				$ebBankLineIds = array(); // Only a help: a failed lookup never stops the journal.
+			}
+		}
+		if ($ebBankLineIds) {
+			print "<style>@media screen{input.eb-contra-empty{background-color:#fff3b0 !important;}}</style>";
+		}
+	}
 	print "<script language=\"javascript\">";
 	print "var savedFocus = " . json_encode((string)$fokus) . ";";
 	print "var savedFocusField = savedFocus && document.forms[0] ? document.forms[0].elements[savedFocus] : null;";
@@ -5585,6 +5623,30 @@ if (($bogfort && $bogfort != '-') || $udskriv) {
 	print "if (savedFocusField) savedFocusField.focus({preventScroll: true});";
 	if ($vat_reset_notice) {
 		print "alert(" . json_encode($vat_reset_notice) . ");";
+	}
+	// The empty contra field of each bank line (the one of Debet/Kredit that is empty) is marked; right after "Læg valgte i kladde"
+	// (the notice above the lines) the first of them gets the focus.
+	if ($ebBankLineIds) {
+		print "(function () {
+			var ids = " . json_encode($ebBankLineIds) . ", focusFirst = " . json_encode(!empty($ebJournalNotice)) . ";
+			var form = document.forms['kassekladde'] || document.forms[0], first = null;
+			if (!form) return;
+			var lines = form.querySelectorAll(\"input[name^='id[']\");
+			for (var i = 0; i < lines.length; i++) {
+				var m = /^id\\[(\\d+)\\]$/.exec(lines[i].name);
+				if (!m || ids.indexOf(parseInt(lines[i].value, 10)) < 0) continue;
+				var d = form.elements['debe' + m[1]], k = form.elements['kred' + m[1]];
+				if (!d || !k || !d.tagName || !k.tagName || !d.value.trim() === !k.value.trim()) continue;
+				var field = d.value.trim() ? k : d;
+				field.classList.add('eb-contra-empty');
+				field.addEventListener('input', function () { this.classList.toggle('eb-contra-empty', !this.value.trim()); });
+				first = first || field;
+			}
+			if (!first || !focusFirst) return;
+			// The page's DOMContentLoaded handler (MB-41) focuses savedFocus and scrolls it into view.
+			savedFocus = first.name;
+			first.focus({preventScroll: true});
+		})();";
 	}
 	print "</script>";
 	// if ($menu == 'T') {

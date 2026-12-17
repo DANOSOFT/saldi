@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-14 ----
+// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-12-08 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -44,8 +44,7 @@
 //   searchHideIf     optional - a permission group: the entry is left out of search results when the user may open that group
 //                    (another entry of the same name is shown there instead)
 //   searchGroup      optional - a text id: the group search shows the entry under, in place of its permission group's name
-//   visibilityRule    null | 'posModule' | 'masterDb' - re-checked live in settingsSearch.php
-//   visibilityRule    null | 'posModule' | 'docubizz' | 'masterDb' - re-checked live in settingsSearch.php
+//   visibilityRule    null | 'posModule' | 'masterDb' | 'bankFeature' - re-checked live in settingsSearch.php
 //                    ('masterDb' => only shown when $db == $sqdb, i.e. logged in to the master database,
 //                    for pages such as admin/admin_settings.php that log everyone else out)
 //   keywords         array of extra search terms describing what's actually configurable on that
@@ -102,6 +101,8 @@
 // 20261110 CDX/ASR Improve role search aliases and name the shared people list and activity log clearly.
 // 20261114 CL/ASR Abonnement & konto is no longer found by 'nulstil regnskab' and 'reset': the reset moved to the admin panel.
 // 20261114 CL/ASR Integration: nor is the old kontoindstillinger page, which no longer offers Nulstil either.
+// 20261208 CL/LH Release merge: the bankFeature rule also offers Bankforbindelse once Enable Banking is configured (bankIntegrationAvailable()), as live does, so a company can switch it on.
+// 20261118 CL/LH Bank Integration is Bankforbindelse (Enable Banking); search words follow the new section.
 
 if (!function_exists('getSettingsRegistry')) {
 	function getSettingsRegistry() {
@@ -202,7 +203,7 @@ if (!function_exists('getSettingsRegistry')) {
 			array('key' => 'cash_journal',          'group' => 'finance', 'url' => 'settingsSection.php?s=finance.cash_journal', 'section' => 'finance.cash_journal', 'category' => 'finance', 'textId' => 5983,
 				'keywords' => array('rounding difference account','penny difference','cash rounding','rounding account','øredifferencer','øreforskjeller', 'payment terms','credit terms','payment due days','default payment days','invoice due date settings','betalingsfrist','betalingsdato', 'payment lists','betalingslister','different dates same voucher','forskellige datoer','bilagsnummer')),
 			array('key' => 'bank_integration',      'group' => 'finance', 'url' => 'diverse.php?sektion=bank_integration',     'category' => 'integrations', 'visibilityRule' => 'bankFeature', 'textId' => 6141, 'renamedFrom' => array('da' => 'Bank Integration', 'en' => 'Bank integration', 'no' => 'Bankintegrasjon'),
-				'keywords' => array('bank integration', 'bankintegration', 'bankintegrasjon', 'bank feed','bank transaction import','bank statement import','show bank status','show status kassekladde','default date range bank import','date method','last quarter','this quarter','bank connection status')),
+				'keywords' => array('bank integration', 'bankintegration', 'bankintegrasjon', 'enable banking', 'connect bank account', 'open banking', 'psd2', 'renew bank access', 'bank account ledger mapping', 'bankforbindelse', 'bankkonto', 'forny adgang', 'bank feed','bank transaction import','bank statement import','show bank status','show status kassekladde','default date range bank import','date method','last quarter','this quarter','bank connection status')),
 			array('key' => 'barcodescan',           'group' => 'integrations', 'url' => 'settingsSection.php?s=integrations.connections&item=app', 'section' => 'integrations.connections', 'category' => 'pos', 'labelDa' => 'App Barcode', 'labelEn' => 'Barcode scanning app', 'labelNo' => 'App-strekkode',
 				'keywords' => array('qr code login','app login','mobile app authentication','one time access qr','saldi app login','scan to login')),
 			array('key' => 'sprog',                 'group' => 'company', 'url' => 'settingsSection.php?s=company.localisation', 'section' => 'company.localisation', 'category' => 'company', 'textId' => 7736,
@@ -748,7 +749,8 @@ if (!function_exists('getSettingsGroups')) {
 					}
 					break;
 				case 'bankFeature':
-					if (!settings_feature_enabled('bank')) {
+					// Offered once Enable Banking is configured on the server, as on live: the section is where the company switches it on.
+					if (!settings_feature_enabled('bank') && !(function_exists('bankIntegrationAvailable') && bankIntegrationAvailable())) {
 						return false;
 					}
 					break;

@@ -72,6 +72,7 @@
 // 20261014 Sawaneh Review: the landing page without Se Oversigt is a page the role's own key allows.
 // 20261016 Sawaneh Tester feedback (PR #803): the sidebar mark follows the page in the frame, not only sidebar clicks.
 // 20261028 CL/LH SALDI Assist Guide is the default widget; SALDI_ASSIST_GUIDE=off brings back v1.
+// 20261127 LH Operations notice: a driftsbesked.txt next to the installations shows as a popup (includes/driftsbesked.php).
 // 20261030 LOE MB-62 Read-only (2) counts as access in the menu, as it already does on the pages.
 // 20261031 CL/ASR The sidebar mark changes on sidebar clicks only, as on master: sidebarFollow() and the Indstillinger mark on frame load are gone.
 // 20261031 CL/ASR The Assist widget keeps its own sidebar entry, as on master (the sidebar differs from master only by the Indstillinger item).
@@ -1470,4 +1471,8 @@ $assistWidgetUrl = saldi_assist_widget_url((string)getenv('SALDI_ASSIST_WIDGET_U
 <script src="../javascript/saldi-help.js?v=14"></script>
 <script src="../javascript/saldi-help-qmark.js?v=3"></script>
 <?php } ?>
+<?php
+require_once __DIR__ . '/../includes/driftsbesked.php';
+echo driftsbeskedHtml(driftsbeskedText());
+?>
 </html>

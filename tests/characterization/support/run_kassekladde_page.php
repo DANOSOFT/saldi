@@ -23,6 +23,8 @@
 // History:
 // 20261105 CL/LH Created for KassekladdeHentButtonTest.
 // 20261117 CL/ASR Optional 4th argument: POST fields, for "Kopier til ny" in JournalReversalTest.
+// 20261130 CL/LH Live: created for the cash journal print checks; that runner is run_kassekladde_print_page.php since the release merge.
+// 20261208 CL/LH Release merge into live: #1199's runner (query string, HTML file); live's print runner of this name moved to run_kassekladde_print_page.php.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_kassekladde_page.php <query string> <session_id> <html file> [post fields]\n");
