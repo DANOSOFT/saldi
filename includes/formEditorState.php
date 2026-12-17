@@ -140,7 +140,7 @@ function fe_logo_store($dbId, string $tmp, int $size): array
  */
 function fe_logo_pending_path($dbId, string $token): string
 {
-	if (!preg_match('/^[0-9a-f]{32}$/', $token)) return '';
+	if (!preg_match('/^[0-9a-f]{32}\z/', $token)) return '';
 	return "../logolib/" . (int) $dbId . "/fe_logo_pending_$token.png";
 }
 

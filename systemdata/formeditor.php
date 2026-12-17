@@ -55,7 +55,7 @@
 //                The save inserted rows with any posted sprog, so it could make the LOGO row whose language became part of a logo file name.
 // 20261217 CL/MMR Gem & aktivér makes only the logo this page uploaded live: the upload answers a token (fe_logo_pending_<token>.png), the page sends it with the save and with Fjern logo (SST-1112).
 //                 Before, any save made the ledger's one pending upload live, also when another tab or user had uploaded it and not saved.
-//                 The browser session keeps the token, so a reload still shows the unsaved upload, and a save whose upload is gone says so.
+//                 The tab keeps the token (sessionStorage), so a reload of that tab still shows its unsaved upload and a new tab starts with the live logo; a save whose upload is gone says so.
 //
 // New visual (drag & drop) form editor - phase 1, increment 1.
 //
@@ -268,14 +268,11 @@ if ($fe_action === 'save') {
 	// The logo this page uploaded goes live now (it waited as fe_logo_pending_<token>.png), then it is stamped. An upload from
 	// another tab or user waits for its own save (SST-1112).
 	$logo_url_live = '';
-	$logoToken = isset($payload['logo_token']) && is_string($payload['logo_token']) ? $payload['logo_token'] : '';
-	$logoState = fe_logo_activate_pending($db_id, $logoToken);
+	$logoToken = ifset($payload, 'logo_token', '');
+	$logoState = fe_logo_activate_pending($db_id, is_string($logoToken) ? $logoToken : '');
 	// Gone (Fjern logo, or removed as old): the page gets the live logo back, if there is one.
 	if ($logoState === 'live' || ($logoState === 'missing' && file_exists("../logolib/$db_id/fe_logo.png"))) {
 		$logo_url_live = "../logolib/$db_id/fe_logo.png?t=" . time();
-	}
-	if ($logoToken !== '' && ifset(ifset($_SESSION, 'fe_logo_pending', array()), (int) $db_id, '') === $logoToken) {
-		unset($_SESSION['fe_logo_pending'][(int) $db_id]);
 	}
 	// Stamp the placed logo onto the print background (if any logo uploaded).
 	fe_composite_logo($db_id, $form_nr, $sprog_raw);
@@ -399,8 +396,7 @@ if ($fe_action === 'logo_upload') {
 		if ($res['error'] === 'nofile') http_response_code(400);
 		print json_encode(array('ok'=>false,'error'=>$res['error'])); exit;
 	}
-	// The browser session keeps the token, so this user's reload still shows the upload (and can save it); no other session can.
-	$_SESSION['fe_logo_pending'][(int) $db_id] = $res['token'];
+	// The token goes back to the page that uploaded: only that page (tab) sends it with Gem & aktivér.
 	print json_encode(array('ok'=>true, 'w'=>$res['w'], 'h'=>$res['h'], 'url'=>$res['url'], 'token'=>$res['token']));
 	exit;
 }
@@ -419,9 +415,8 @@ if ($fe_action === 'logo_remove') {
 
 	// Every stamp gets the user's own background back (or goes when there was none), and the uploaded logo goes
 	// (includes/formEditorState.php fe_logo_remove_all()).
-	$logoToken = isset($payload['logo_token']) && is_string($payload['logo_token']) ? $payload['logo_token'] : '';
-	fe_logo_remove_all($db_id, $logoToken);
-	unset($_SESSION['fe_logo_pending'][(int) $db_id]);
+	$logoToken = ifset($payload, 'logo_token', '');
+	fe_logo_remove_all($db_id, is_string($logoToken) ? $logoToken : '');
 
 	print json_encode(array('ok'=>true));
 	exit;
@@ -841,17 +836,9 @@ if (file_exists($logo_png)) {
 	if ($li) { $fe_logo_w = (int) $li[0]; $fe_logo_h = (int) $li[1]; }
 	$fe_logo_url = "../logolib/$db_id/fe_logo.png?t=" . filemtime($logo_png);
 }
-// A logo this browser session uploaded but did not save (Gem & aktivér with its token makes it live): the editor shows it, as
-// an unsaved change. Another tab's or user's upload is not shown and not saved from here (SST-1112).
+// The page opens with the live logo. A logo this tab uploaded but did not save is shown again by the page itself (its token
+// is in the tab's sessionStorage); another tab's or user's upload is not shown and not saved from here (SST-1112).
 $fe_logo_live_url = $fe_logo_url;
-$fe_logo_token = (string) ifset(ifset($_SESSION, 'fe_logo_pending', array()), (int) $db_id, '');
-$logo_pend = fe_logo_pending_path($db_id, $fe_logo_token);
-if ($logo_pend === '' || !file_exists($logo_pend)) $fe_logo_token = '';
-if ($fe_logo_token !== '') {
-	$li = @getimagesize($logo_pend);
-	if ($li) { $fe_logo_w = (int) $li[0]; $fe_logo_h = (int) $li[1]; }
-	$fe_logo_url = $logo_pend . "?t=" . filemtime($logo_pend);
-}
 
 // existing draft for this form + variant (working state not yet activated)
 $fe_draft = null;
@@ -1510,7 +1497,8 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
   var tableGroupInit = [];   // pristine geometry of the table's headers/border lines (filled at init)
   var VAR_MAP  = <?php echo json_encode(fe_var_map()); ?> || {};
   var LOGO_URL = <?php echo json_encode($fe_logo_url); ?>;
-  var LOGO_TOKEN = <?php echo json_encode($fe_logo_token); ?>;   // this page's unsaved upload, sent with Gem & aktivér (SST-1112)
+  var LOGO_TOKEN = '';   // this tab's unsaved upload, sent with Gem & aktivér (SST-1112)
+  var LOGO_PENDING_BASE = <?php echo json_encode('../logolib/' . (int) $db_id . '/fe_logo_pending_'); ?>;
   var LOGO_NAT = { w: <?php echo (int) $fe_logo_w; ?>, h: <?php echo (int) $fe_logo_h; ?> };
   var LOGO_PLACE = <?php echo json_encode($fe_logo_place); ?>;
   // why an upload failed (includes/formEditorState.php fe_logo_store()), instead of one message for every cause
@@ -2388,7 +2376,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       body: JSON.stringify({ form_nr: formNr, sprog: sprog, logo_token: LOGO_TOKEN }), credentials:'same-origin'
     }).then(function(r){ return r.json(); }).then(function(j){
       if(j && j.ok){
-        LOGO_URL=''; LOGO_TOKEN=''; LOGO_NAT={w:0,h:0}; refreshLogoBtn();
+        LOGO_URL=''; LOGO_TOKEN=''; rememberLogoToken(''); LOGO_NAT={w:0,h:0}; refreshLogoBtn();
         render(); showProps();
         flashStatus(L.logoRemoved, '#2a7d2a');
       } else if(j && j.error==='session'){ flashStatus(L.session,'#c00'); }
@@ -2396,6 +2384,16 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
     }).catch(function(){ flashStatus(L.neterr,'#c00'); });
   }
   function flashStatus(msg, col) { statusEl.textContent = msg; statusEl.style.color = col || '#444'; }
+  // The tab keeps its unsaved upload's token in sessionStorage (one per tab, kept on reload); a new tab starts with the live logo.
+  function rememberLogoToken(t) { try { if (t) sessionStorage.setItem('fe_logo_pending_' + FE_DB, t); else sessionStorage.removeItem('fe_logo_pending_' + FE_DB); } catch(e){} }
+  function restoreLogoUpload() {
+    var t = ''; try { t = sessionStorage.getItem('fe_logo_pending_' + FE_DB) || ''; } catch(e){}
+    if (!/^[0-9a-f]{32}$/.test(t)) { if (t) rememberLogoToken(''); return; }
+    var url = LOGO_PENDING_BASE + t + '.png?t=' + Date.now(), img = new Image();
+    img.onload = function(){ LOGO_URL = url; LOGO_TOKEN = t; LOGO_NAT = { w: img.naturalWidth, h: img.naturalHeight }; refreshLogoBtn(); render(); };
+    img.onerror = function(){ rememberLogoToken(''); };   // saved or removed since, or removed as older than a week
+    img.src = url;
+  }
   function refreshLogoBtn() { var b = document.getElementById('fe-add-logo'); if (b && b.lastChild) b.lastChild.textContent = LOGO_URL ? L.logoChange : L.logoAdd; }
 
   // ---- add new elements ---------------------------------------------------
@@ -2860,7 +2858,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       fetch('formeditor.php?fe_action=logo_upload', { method:'POST', headers:{'X-CSRF-Token':FE_CSRF}, body:fd, credentials:'same-origin' })
         .then(function(r){ return r.json(); }).then(function(j){
           if(j && j.ok){
-            LOGO_URL=j.url; LOGO_TOKEN=j.token||''; LOGO_NAT={w:j.w,h:j.h}; refreshLogoBtn();
+            LOGO_URL=j.url; LOGO_TOKEN=j.token||''; rememberLogoToken(LOGO_TOKEN); LOGO_NAT={w:j.w,h:j.h}; refreshLogoBtn();
             pushUndo();
             if(!(el.xb>0)){ el.xb=35; el.yb=Math.round((35*j.h/j.w)*10)/10; }
             render(); showProps(); markDirty();
@@ -2978,7 +2976,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
         // the history held temporary ids and deleted rows: an undo past the save could save them twice, so it starts afresh
         undoStack = []; redoStack = [];
         if (j.logo_url || j.logo_lost) { LOGO_URL = j.logo_url || ''; LOGO_URL_LIVE = LOGO_URL; refreshLogoBtn(); render(); }
-        LOGO_TOKEN = '';   // went live, or is gone
+        LOGO_TOKEN = ''; rememberLogoToken('');   // went live, or is gone
         hideDraftBanner();   // activating supersedes the draft (server deleted it)
         statusEl.textContent=L.saved.replace('%s', j.updated); statusEl.style.color='#2a7d2a';
         if (j.logo_lost) { statusEl.textContent += ' ' + L.logoLost; statusEl.style.color='#b26a00'; }
@@ -4126,6 +4124,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
   if (table) tableGroupInit = tableGroup().map(function(el){ return {id:el.id, xa:el.xa, ya:el.ya, xb:el.xb, yb:el.yb}; });
   var _autoTr = applyTranslation();
   render();
+  restoreLogoUpload();
   if (_autoTr > 0) { undoStack.push(_preTr); markDirty(); flashStatus(AUTO_TR_MSG, '#b26a00'); }
   feCurLang = feDetectLang(); updateLangToggle();
   if (!elements.length) { statusEl.textContent=L.noel; }
