@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formfunk.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- includes/formfunk.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -101,6 +101,7 @@
 #use PHPMailer\PHPMailer\PHPMailer;
 #use PHPMailer\PHPMailer\Exception; 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261216 CL/MMR SST-1144 formularprint() prints no quantity discount line under a line priced 0, whose percentage divided by 0 and stopped the print.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -2018,7 +2019,8 @@ if (!function_exists('formularprint')) {
 				}
 				*/
 					$tmp = (float) $row['rabat'];
-					if ($x > 0 && $formular < 4 && !$tmp && $m_rabat[$x] && $status < 3) {
+					// SST-1144: a line priced 0 gets no quantity discount line (bogfor() skips it too); its percentage divided by 0 and stopped the print.
+					if ($x > 0 && $formular < 4 && !$tmp && $m_rabat[$x] && $status < 3 && (float)usdecimal($pris[$x])) {
 						$y = $x;
 						$x++;
 						$posnr[$x] = $posnr[$y];
