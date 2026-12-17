@@ -1,6 +1,6 @@
 <?php
-// 20261217 CL/MMR SST-1128 The dialog keeps the order, table and menu it was opened from, and the posted switch (the page's real POST block)
-//                 goes back to them after a right and after a wrong password; the timeout switch (id=0) keeps the usual choice of order.
+// 20261217 CL/MMR SST-1128 The dialog keeps the order, table and menu it was opened from, and the posted switch (the page's real POST block) goes back to them after a right and after a wrong password.
+//                 The timeout switch (id=0) keeps the usual choice of order.
 
 declare(strict_types=1);
 

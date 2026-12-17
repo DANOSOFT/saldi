@@ -132,7 +132,9 @@ if (isset($case['post'])) {
 	$_POST = $case['post'];
 	ob_start();
 	// the POST block ends with exit, as the page does; the result is printed on shutdown
-	register_shutdown_function(function () { report((string)ob_get_clean()); });
+	register_shutdown_function(function () {
+		report((string)ob_get_clean());
+	});
 	eval(extractBlock($page, "if (isset(\$_POST['ny_bruger'])) {"));
 	exit;
 }
