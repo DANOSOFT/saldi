@@ -10,6 +10,7 @@
 // so a test sees every mail the print would have sent and nothing leaves the machine.
 //
 // Usage: php run_formularprint.php <ordre_id> <formular> <tenant_db> [udskriv_alle_til] [headless]
+//   ordre_id: one id, or a comma list for a batch print (id -1 with ?skriv=<list>, as the invoice list sends it).
 //   udskriv_alle_til: passed as is; '-' for an empty value (take ordrer.udskriv_til). Default 'PDF'.
 //   headless: 1 runs formularprint() with a fresh work directory under temp/<db>/.
 //
@@ -19,12 +20,18 @@
 // History:
 // 20261029 CL/SZ SD-751: created.
 // 20261115 CL/ASR Integration: formfunk.php is included by __DIR__, not by a path the bootstrap's chdir() resolves (include-paths guardrail).
+// 20261217 CL/SZ MB-150: a comma list of order ids runs a batch print.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_formularprint.php <ordre_id> <formular> <tenant_db> [udskriv_alle_til] [headless]\n");
     exit(2);
 }
-$ordreId = (int)$argv[1];
+$ordreIds = array_map('intval', explode(',', $argv[1]));
+$ordreId = count($ordreIds) > 1 ? -1 : $ordreIds[0];
+if ($ordreId === -1) {
+    $_GET['skriv'] = implode(',', $ordreIds);
+    $_GET['ordre_antal'] = count($ordreIds);
+}
 $formular = (int)$argv[2];
 $tenantDb = $argv[3];
 $udskrivAlleTil = ($argv[4] ?? 'PDF') === '-' ? '' : ($argv[4] ?? 'PDF');
@@ -34,7 +41,7 @@ $sentMails = array();
 function send_mails($ordre_id, $filnavn, $email, $mailsprog, $form_nr, $subjekt, $mailtext, $mailbilag, $mailnr)
 {
     global $sentMails;
-    $sentMails[] = array('ordre_id' => $ordre_id, 'email' => $email, 'file' => basename($filnavn));
+    $sentMails[] = array('ordre_id' => $ordre_id, 'email' => $email, 'file' => basename($filnavn), 'subject' => $subjekt);
     return 'OK';
 }
 

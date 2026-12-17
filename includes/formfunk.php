@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formfunk.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- includes/formfunk.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -101,6 +101,8 @@
 #use PHPMailer\PHPMailer\PHPMailer;
 #use PHPMailer\PHPMailer\Exception; 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CL/SZ MB-150 A batch print skips an order with «Udskriv til» = Ingen instead of stopping the whole batch.
+//                Each mail now keeps its own order, subject, text and attachments.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -1220,6 +1222,8 @@ if (!function_exists('formularprint')) {
 		}
 		$printBatchName = $printfilnavn ?? 'udskrift';
 		$printBatchDocuments = array();
+		$mail_ordre_id = $mail_subj_liste = $mail_text_liste = $mail_bilag_liste = array();
+		$lastUdskrivTil = null;
 		unset($_SESSION['printBatch']);
 		for ($o = 0; $o < $ordre_antal; $o++) {
 			$printBatchIndex = null;
@@ -1284,8 +1288,10 @@ if (!function_exists('formularprint')) {
 					}
 				}
 				if ($udskriv_til == 'ingen') { #20170501
-					return 'OK';
-					exit;
+					# MB-150: skip this order only; the rest of a batch is still made and mailed. The print
+					# after the loop keeps the udskriv_til of the last order that was made.
+					$udskriv_til = $lastUdskrivTil;
+					continue;
 				}
 				$fakturanr = $row['fakturanr'];
 				($inkasso) ? $mail_fakt = 'on' : $mail_fakt = $row['mail_fakt'];
@@ -1668,6 +1674,12 @@ if (!function_exists('formularprint')) {
 				$printfilnavn = $filnavne[$formular] ? $filnavne[$formular] : $filnavne[1]; // Default to "tilbud"
 
 				$email[$mailantal] = $email[0];
+				# MB-150: each mail keeps its own order, subject, text and attachments. Mail $x was sent with
+				# order $x-1 (wrong once an order before it was skipped or printed) and the last order's texts.
+				$mail_ordre_id[$mailantal] = $ordre_id[$o];
+				$mail_subj_liste[$mailantal] = $mail_subj;
+				$mail_text_liste[$mailantal] = $mail_text;
+				$mail_bilag_liste[$mailantal] = $mail_bilag;
 				$mailsprog[$mailantal] = $formularsprog;
 				$form_nr[$mailantal] = $formular;
 				$pfliste[$mailantal] = $printfilnavn;
@@ -2337,6 +2349,7 @@ if (!function_exists('formularprint')) {
 			if ($printBatchIndex !== null) {
 				$printBatchDocuments[$printBatchIndex]['pages'] = max(1, (int)$side - 1);
 			}
+			$lastUdskrivTil = $udskriv_til;
 		}
 		// UDSKRIVNING
 		if ($mailantal > 0) {
@@ -2378,12 +2391,11 @@ if (!function_exists('formularprint')) {
 					system("$pdftk $mappe/$pfliste[$x].pdf background $background_pdf_path output $out");
 					system("mv $out $mappe/$pfliste[$x].pdf");
 				}
-				$o = $x - 1;
 				if ($inkasso) {
 					return ("$mappe/$pfliste[$x].pdf");
 					exit;
 				}
-				$svar = send_mails("$ordre_id[$o]", "$mappe/$pfliste[$x].pdf", $email[$x], $mailsprog[$x], $form_nr[$x], "$mail_subj", "$mail_text", "$mail_bilag", $x);
+				$svar = send_mails("$mail_ordre_id[$x]", "$mappe/$pfliste[$x].pdf", $email[$x], $mailsprog[$x], $form_nr[$x], "$mail_subj_liste[$x]", "$mail_text_liste[$x]", "$mail_bilag_liste[$x]", $x);
 				// send_mails() returns "Mail sent to ..." only when the mail went out; a rejected address,
 				// a missing sender or the 30-second repeat guard return without sending.
 				if (is_string($svar) && strpos($svar, 'Mail sent to') === 0) {
