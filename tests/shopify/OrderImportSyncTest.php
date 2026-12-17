@@ -16,6 +16,11 @@
 // 20261104 CL/SS SD-743 review 2: an øre difference of the posting goes on OreDif; without a valid OreDif account on every row the order is not created.
 // 20261104 CL/SS SD-743 review 2: a debtor group without its VAT group refuses a Kreditkort order before it is created.
 // 20261113 CL/SS SD-841 (input for SD-760): the created link stores the allocation per Shopify line (flags.allocation_v1).
+// 20261124 CL/LH HML: an order authorized but not captured is imported on its card type, and the capture posts nothing.
+//                An order seen before any payment waits quietly; a partial authorization is listed and resolved once authorized in full.
+//                End to end on the fake store (support/run_authorized.php): created, captured and voided through the webhooks.
+// 20261208 CL/LH HML review: a refused order keeps a refused link: no later update or capture imports it, only a deliberate replay.
+//                A payment refusal is not final. An order from before the go-live is skipped in a shop without a legacy slot too.
 
 use PHPUnit\Framework\TestCase;
 
@@ -71,7 +76,7 @@ final class OrderImportSyncTest extends TestCase
             'shopify_shipping_map', 'shopify_payment_map', 'shopify_location_map', 'shopify_brands', 'shopify_lager', 'shopify_shops'] as $table) {
             $this->sql("DELETE FROM $table");
         }
-        $this->sql("DELETE FROM settings WHERE var_grp = 'shopify' AND var_name IN ('split_set_lager', 'virtual_lager')");
+        $this->sql("DELETE FROM settings WHERE (var_grp = 'shopify' AND var_name IN ('split_set_lager', 'virtual_lager')) OR var_grp = 'shopify_legacy:4'");
         $this->sql("DELETE FROM transaktioner WHERE ordre_id IN (SELECT id FROM ordrer WHERE kundeordnr LIKE '#SD743%')");
         $this->sql("DELETE FROM pos_betalinger WHERE ordre_id IN (SELECT id FROM ordrer WHERE kundeordnr LIKE '#SD743%')");
         $this->sql("DELETE FROM batch_salg WHERE ordre_id IN (SELECT id FROM ordrer WHERE kundeordnr LIKE '#SD743%')");
@@ -179,21 +184,27 @@ final class OrderImportSyncTest extends TestCase
             'assigned_location' => $location, 'assigned_locations' => [$location]];
     }
 
-    private function job(array $order): array
+    private function job(array $order, ?string $topic = null): array
     {
-        return ['id' => 0, 'shop_id' => $this->shopId(), 'payload' => ['order_gid' => $order['gid']]];
+        return ['id' => 0, 'shop_id' => $this->shopId(), 'payload' => ['order_gid' => $order['gid']] + ($topic === null ? [] : ['topic' => $topic])];
     }
 
     /** @return array{exit: int, result: ?array, stderr: string, stdout: string} */
-    private function runChild(array $order, string $crash = '', int $hold = 0, bool $wait = true)
+    private function runChild(array $order, string $crash = '', int $hold = 0, bool $wait = true, ?string $topic = null)
     {
-        $child = ShopifyEnv::startChild('run_import.php', [self::$db, json_encode($this->job($order)), json_encode($order), $crash, $hold]);
+        $child = ShopifyEnv::startChild('run_import.php', [self::$db, json_encode($this->job($order, $topic)), json_encode($order), $crash, $hold]);
         return $wait ? ShopifyEnv::waitChild($child) : $child;
     }
 
-    private function import(array $order): array
+    /** The deliberate replay of a refused order once its cause is fixed: its refused link is deleted by hand. */
+    private function clearRefusal(array $order): void
     {
-        $run = $this->runChild($order);
+        $this->sql("DELETE FROM shopify_order_links WHERE order_gid = $1 AND state = 'refused'", [$order['gid']]);
+    }
+
+    private function import(array $order, ?string $topic = null): array
+    {
+        $run = $this->runChild($order, '', 0, true, $topic);
         $this->assertSame(0, $run['exit'], $run['stderr'] . $run['stdout']);
         $this->assertArrayHasKey('result', $run['result'] ?? [], $run['stdout'] . $run['stderr']);
         return $run['result']['result'];
@@ -259,6 +270,210 @@ final class OrderImportSyncTest extends TestCase
         $again = $this->import($order);
         $this->assertSame('invoiced', $again['result']['state'] ?? null);
         $this->assertSame($o, $this->outcome($order));
+    }
+
+    /** An order whose card is only authorized, as a shop that captures at fulfilment has it until the order ships. */
+    private function authorized(array $order, string $amount, ?string $expires = '+7 days'): array
+    {
+        $auth = $order['transactions'][0]['gid'];
+        $order['financial_status'] = 'AUTHORIZED';
+        $order['transactions'] = [['gid' => $auth, 'kind' => 'AUTHORIZATION', 'status' => 'SUCCESS', 'gateway' => 'shopify_payments', 'amount' => $amount, 'card' => 'Visa',
+            'parent_gid' => null, 'expires_at' => $expires === null ? null : gmdate('Y-m-d\TH:i:s\Z', strtotime($expires))]];
+        return $order;
+    }
+
+    /** The same order once the shop captured the authorization at fulfilment. */
+    private static function captured(array $order): array
+    {
+        $auth = $order['transactions'][0];
+        $order['financial_status'] = 'PAID';
+        $order['transactions'][] = ['gid' => $auth['gid'] . '1', 'kind' => 'CAPTURE', 'status' => 'SUCCESS', 'gateway' => 'shopify_payments', 'amount' => $auth['amount'],
+            'card' => 'Visa', 'parent_gid' => $auth['gid'], 'expires_at' => null];
+        return $order;
+    }
+
+    public function testAnAuthorizedOrderIsInvoicedAsPaidOnItsCardAndItsCaptureAddsNothing(): void
+    {
+        $a = $this->item('A');
+        $this->stock($a, 1, 10);
+        $order = $this->order([self::line('A', 2, '250.00')]);
+        $order = $this->authorized($order, $order['total']);
+
+        $result = $this->import($order, 'ORDERS_CREATE');
+        $this->assertSame('invoiced', $result['result']['state'] ?? null, json_encode($result));
+        $o = $this->outcome($order);
+        $this->assertSame([1, 4, 'Kreditkort', 'Kort', '289.00', 0.0, 0], [$o['orders'], $o['status'], $o['order']['betalingsbet'], $o['order']['felt_1'],
+            $o['order']['felt_2'], $o['balance'], $o['open_posts']], 'K20: invoiced and posted on the card type with no open post, as a captured order is');
+        $this->assertSame(substr($order['transactions'][0]['gid'], strlen('gid://shopify/OrderTransaction/')),
+            (string)$this->sql('SELECT betalings_id FROM ordrer WHERE id = $1', [$o['order']['id']])[0]['betalings_id'], 'the payment id is the authorization\'s');
+        $this->assertSame(8.0, (float)$this->sql('SELECT beholdning FROM lagerstatus WHERE vare_id = $1', [$a])[0]['beholdning'], 'drawn at the import, before the parcel ships');
+        $this->assertSame([], $this->sql("SELECT kind FROM shopify_errors WHERE resolved_at IS NULL AND severity = 'error'"));
+
+        // the warehouse ships, the shop captures, ORDERS_PAID and ORDERS_UPDATED bring the order back
+        foreach (['ORDERS_PAID', 'ORDERS_UPDATED', 'ORDERS_CREATE'] as $topic) {
+            $again = $this->import(self::captured($order), $topic);
+            $this->assertSame('invoiced', $again['result']['state'] ?? null, "$topic: " . json_encode($again));
+            $this->assertSame($o, $this->outcome($order), "$topic after the capture: one order, one posting, nothing re-posted");
+        }
+        $this->assertSame(8.0, (float)$this->sql('SELECT beholdning FROM lagerstatus WHERE vare_id = $1', [$a])[0]['beholdning'], 'drawn once');
+    }
+
+    public function testAnOrderSeenBeforeAnyPaymentWaitsQuietlyForItsPayment(): void
+    {
+        $a = $this->item('A');
+        $this->stock($a, 1, 10);
+        $order = $this->order([self::line('A', 1, '125.00')]);
+        $pending = ['financial_status' => 'PENDING', 'transactions' => [['gid' => 'gid://shopify/OrderTransaction/77', 'kind' => 'SALE', 'status' => 'PENDING',
+            'gateway' => 'bank_transfer', 'amount' => $order['total'], 'card' => '', 'parent_gid' => null, 'expires_at' => null]]] + $order;
+        $voided = $this->authorized($order, $order['total']);
+        $voided['transactions'][] = ['gid' => 'gid://shopify/OrderTransaction/78', 'kind' => 'VOID', 'status' => 'SUCCESS', 'gateway' => 'shopify_payments',
+            'amount' => $order['total'], 'card' => 'Visa', 'parent_gid' => $voided['transactions'][0]['gid'], 'expires_at' => null];
+        $expired = $this->authorized($order, $order['total'], '-1 hour');
+
+        foreach (['pending bank transfer' => $pending, 'voided' => $voided, 'expired' => $expired] as $what => $o) {
+            foreach (['ORDERS_CREATE', 'ORDERS_UPDATED'] as $topic) {
+                $this->assertSame(['skipped' => 'no payment yet'], $this->import($o, $topic)['result'] ?? null, "$what, $topic");
+            }
+        }
+        $this->assertSame([0, null], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'nothing written, no link: ORDERS_PAID may still import it');
+        $this->assertSame([], $this->sql('SELECT kind FROM shopify_errors WHERE resolved_at IS NULL'), 'and nothing listed');
+
+        $this->assertSame(['order.payment'], $this->import($pending, 'ORDERS_PAID')['result']['refused'] ?? null, 'ORDERS_PAID without a payment is refused as before');
+        $paidWithout = ['financial_status' => 'PAID', 'transactions' => []] + $order;
+        $this->assertSame(['order.payment'], $this->import($paidWithout, 'ORDERS_CREATE')['result']['refused'] ?? null, 'and so is an order Shopify calls paid without a payment');
+    }
+
+    public function testACreatedOrUpdatedOrderFromBeforeTheGoLiveIsNotImported(): void
+    {
+        $a = $this->item('A');
+        $this->stock($a, 1, 10);
+        $order = $this->authorized($this->order([self::line('A', 1, '125.00')]), '164.00');
+        // a shop without a legacy integration: Saldi never saw the order, and an update must not import it either
+        $this->sql("UPDATE shopify_shops SET legacy_slot = NULL, go_live_at = now() + interval '1 day'");
+        foreach (['ORDERS_UPDATED', 'ORDERS_CREATE'] as $topic) {
+            $this->assertSame(['skipped' => 'created before the go-live'], $this->import($order, $topic)['result'] ?? null, "$topic, no legacy slot");
+        }
+        $this->assertSame(0, $this->outcome($order)['orders']);
+        // slot 4 is cut over: its intake is closed, so the Shopify intake is admitted (K06)
+        $this->sql("DELETE FROM settings WHERE var_grp = 'shopify_legacy:4'");
+        $this->sql("INSERT INTO settings (var_grp, var_name, var_value) VALUES ('shopify_legacy:4', 'intake_enabled', '0')");
+        $this->sql("UPDATE shopify_shops SET legacy_slot = 4, go_live_at = now() + interval '1 day'");
+
+        foreach (['ORDERS_UPDATED', 'ORDERS_CREATE'] as $topic) {
+            $this->assertSame(['skipped' => 'created before the go-live'], $this->import($order, $topic)['result'] ?? null,
+                "$topic: the legacy intake may have it; an update after the cut-over must not import it again");
+        }
+        $this->sql("UPDATE shopify_shops SET go_live_at = NULL");
+        $this->assertSame('created before the go-live', $this->import($order, 'ORDERS_UPDATED')['result']['skipped'] ?? null, 'a legacy shop without a go-live: no telling');
+        $this->assertSame(0, $this->outcome($order)['orders']);
+
+        $this->sql("UPDATE shopify_shops SET go_live_at = now() - interval '1 day'");
+        $this->assertSame('invoiced', $this->import($order, 'ORDERS_UPDATED')['result']['state'] ?? null, 'created after the go-live');
+    }
+
+    public function testAPartialAuthorizationIsListedAndResolvedOnceTheOrderIsAuthorizedInFull(): void
+    {
+        $a = $this->item('A');
+        $this->stock($a, 1, 10);
+        $order = $this->order([self::line('A', 1, '125.00')]);
+
+        $this->assertSame(['order.payment'], $this->import($this->authorized($order, '100.00'), 'ORDERS_CREATE')['result']['refused'] ?? null);
+        $this->assertNull($this->outcome($order)['link'], 'not final: no refused link');
+        $listed = $this->sql('SELECT kind, severity, message FROM shopify_errors WHERE resolved_at IS NULL');
+        $this->assertSame([['order.payment', 'error', "order {$order['name']} is paid 100.00 of 164.00"]], array_map('array_values', $listed));
+        $this->assertSame(0, $this->outcome($order)['orders']);
+
+        $this->assertSame('invoiced', $this->import($this->authorized($order, $order['total']), 'ORDERS_UPDATED')['result']['state'] ?? null,
+            'a payment refusal is not final: the update that brings the full authorization imports it');
+        $this->assertSame([], $this->sql('SELECT kind FROM shopify_errors WHERE resolved_at IS NULL'), 'the payment error is resolved by the import');
+        $this->assertSame(substr($order['transactions'][0]['gid'], strlen('gid://shopify/OrderTransaction/')),
+            (string)$this->sql('SELECT betalings_id FROM ordrer WHERE kundeordnr = $1', [$order['name']])[0]['betalings_id']);
+        $this->assertSame([1, 4], [$this->outcome($order)['orders'], $this->outcome($order)['status']]);
+    }
+
+    public function testARefusedOrderIsNotImportedByALaterUpdateOrCaptureOnlyByADeliberateReplay(): void
+    {
+        $order = $this->order([self::line('NY', 2, '250.00')]);
+        $order = $this->authorized($order, $order['total']);
+        $this->assertSame(['refused' => ['order.sku']], $this->import($order, 'ORDERS_CREATE')['result'] ?? null);
+        $this->assertSame([0, 'refused'], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'no order; the refusal is kept on the link');
+        $ny = $this->item('NY');
+        $this->stock($ny, 1, 10); // the cause is fixed; staff may have entered the order by hand meanwhile
+
+        $later = ['skipped' => "the order's link is in state refused without an order"];
+        $this->assertSame($later, $this->import($order, 'ORDERS_UPDATED')['result'] ?? null, 'a tag: orders/updated');
+        foreach (['ORDERS_UPDATED', 'ORDERS_PAID'] as $topic) {
+            $this->assertSame($later, $this->import(self::captured($order), $topic)['result'] ?? null, "the capture at fulfilment: $topic");
+        }
+        $o = $this->outcome($order);
+        $this->assertSame([0, 'refused', 10.0], [$o['orders'], $o['link'], (float)$this->sql('SELECT beholdning FROM lagerstatus WHERE vare_id = $1', [$ny])[0]['beholdning']],
+            'nothing created, posted or drawn');
+
+        $this->clearRefusal($order);
+        $this->assertSame('invoiced', $this->import(self::captured($order), 'ORDERS_PAID')['result']['state'] ?? null, 'a deliberate replay imports it');
+        $this->assertSame([1, 4], [$this->outcome($order)['orders'], $this->outcome($order)['status']]);
+    }
+
+    public function testARunStoppedAfterValidationThatIsRefusedOnItsRetryKeepsTheRefusal(): void
+    {
+        $order = $this->order([self::line('NY', 1, '125.00')]);
+        // the run that stopped had validated the order; the item has since gone
+        $this->sql("INSERT INTO shopify_order_links (shop_id, order_gid, order_name, direction, state) VALUES ($1, $2, $3, 'web', 'validated')",
+            [$this->shopId(), $order['gid'], $order['name']]);
+        $this->assertSame(['refused' => ['order.sku']], $this->import($order)['result'] ?? null);
+        $this->assertSame([0, 'refused'], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'the validated link becomes the refusal');
+
+        $this->stock($this->item('NY'), 1, 1);
+        $this->assertSame(['skipped' => "the order's link is in state refused without an order"], $this->import($order)['result'] ?? null, 'not imported by a later ORDERS_PAID');
+        $this->assertSame(0, $this->outcome($order)['orders']);
+    }
+
+    public function testOnTheFakeStoreAnAuthorizedOrderIsImportedOnceItsCapturePostsNothingAndAVoidIsListed(): void
+    {
+        $a = $this->item('A', ['salgspris' => 100]);
+        $this->stock($a, 1, 10);
+        $run = ShopifyEnv::waitChild(ShopifyEnv::startChild('run_authorized.php', [self::$db, 'SD743A', '1']));
+        $this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
+        ['phases' => $p, 'orders' => [$first, $second, $third]] = $run['result'];
+        $rows = fn(array $phase, string $part): array => array_map('array_values', $phase[$part]);
+
+        $authorized = $p['authorized'];
+        $this->assertSame(['customers/create', 'orders/create'], $authorized['day']['topics'], 'B41: no orders/paid while the card is only authorized');
+        $this->assertSame([['#1001', '4', 'Kort', '250.00', '250.00']], array_map(fn(array $o): array => [$o['kundeordnr'], (string)$o['status'], $o['felt_1'],
+            number_format((float)$o['felt_2'], 2, '.', ''), $o['total']], $authorized['orders']), 'imported, invoiced and posted on the card type from ORDERS_CREATE: ' . json_encode($authorized));
+        $this->assertGreaterThan(0, (int)$authorized['orders'][0]['postings']);
+        $this->assertSame([[$first, 'invoiced']], $rows($authorized, 'links'));
+        $this->assertSame([["hml:$first", 'done']], $rows($authorized, 'imports'), 'two deliveries of each webhook, one import');
+        $this->assertSame([], $authorized['errors']);
+        $this->assertSame(8.0, (float)$authorized['stock'], 'drawn before the parcel ships');
+
+        $captured = $p['captured'];
+        $this->assertSame(['orders/updated', 'orders/paid'], $captured['day']['topics'], 'B42: the shop captures at fulfilment');
+        $this->assertSame($authorized['orders'], $captured['orders'], 'the capture posts nothing: same order, status and number of postings');
+        $this->assertSame([["hml:$first", 'done'], ["hml:$first", 'done']], $rows($captured, 'imports'), 'ORDERS_PAID runs the import, which finds the order invoiced');
+        $this->assertSame([], $captured['errors']);
+        $this->assertSame(8.0, (float)$captured['stock']);
+
+        $this->assertCount(2, $p['second_authorized']['orders']);
+        $voided = $p['voided'];
+        $this->assertSame(['orders/updated'], $voided['day']['topics'], 'B43');
+        $this->assertSame($p['second_authorized']['orders'], $voided['orders'], 'nothing is posted or re-posted on the void');
+        $this->assertSame([['order.authorization', $second, 'error', '1']], $rows($voided, 'errors'), 'a person makes the credit note (lav kreditnota)');
+        $this->assertSame(6.0, (float)$voided['stock']);
+
+        // refused at its intake, the item restored, then a tag and the capture: no order until a replay of the refused event
+        $refusal = fn(array $phase): array => array_values(array_filter($rows($phase, 'errors'), fn(array $e): bool => $e[1] === $third));
+        $this->assertSame([['order.sku', $third, 'error', '1']], $refusal($p['third_refused']), json_encode($p['third_refused']));
+        $this->assertSame(['orders/updated'], $p['third_tagged']['day']['topics']);
+        $this->assertSame(['orders/updated', 'orders/paid'], $p['third_captured']['day']['topics']);
+        $this->assertSame([$third, 'refused'], array_values($p['third_captured']['links'][2]), 'the refusal is kept on the link');
+        foreach (['third_refused', 'third_tagged', 'third_captured'] as $phase) {
+            $this->assertSame($voided['orders'], $p[$phase]['orders'], "$phase: a refused order is not imported by a later event: " . json_encode($p[$phase]['day']['jobs']));
+            $this->assertSame(6.0, (float)$p[$phase]['stock'], "$phase: nothing drawn");
+        }
+        $this->assertSame(['#1003', '4'], [$p['third_replayed']['orders'][2]['kundeordnr'] ?? null, (string)($p['third_replayed']['orders'][2]['status'] ?? '')],
+            'a deliberate replay imports it: ' . json_encode($p['third_replayed']['day']['jobs']));
+        $this->assertSame(4.0, (float)$p['third_replayed']['stock']);
     }
 
     public function testARunKilledAtEveryStageIsResumedToOneOrderAndOneInvoice(): void
@@ -348,7 +563,7 @@ final class OrderImportSyncTest extends TestCase
         $this->stock($a, 1, 10);
         $order = $this->order([self::line('A', 1, '125.00')], ['customer_gid' => null]);
         $this->assertSame(['refused' => ['order.customer']], $this->import($order)['result'] ?? null);
-        $this->assertSame([0, null], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'nothing is written');
+        $this->assertSame([0, 'refused'], [$this->outcome($order)['orders'], $this->outcome($order)['link']], 'nothing is written but the refusal');
     }
 
     public function testAPostingThatDoesNotReachStatus4IsRefused(): void
@@ -488,10 +703,11 @@ final class OrderImportSyncTest extends TestCase
         $order = $this->order([self::line('NY', 1, '125.00')]);
         $this->assertSame(['refused' => ['order.sku']], $this->import($order)['result'] ?? null);
         $o = $this->outcome($order);
-        $this->assertSame([0, null], [$o['orders'], $o['link']], 'no order, no link');
+        $this->assertSame([0, 'refused'], [$o['orders'], $o['link']], 'no order; the refusal is kept on the link');
         $this->assertSame(1, (int)$this->sql("SELECT count(*) AS n FROM shopify_errors WHERE kind = 'order.sku' AND resolved_at IS NULL")[0]['n']);
 
         $this->stock($this->item('NY'), 1, 1);
+        $this->clearRefusal($order);
         $this->assertSame('invoiced', $this->import($order)['result']['state'] ?? null);
         $this->assertSame([1, 4], [$this->outcome($order)['orders'], $this->outcome($order)['status']]);
         $this->assertSame(0, (int)$this->sql("SELECT count(*) AS n FROM shopify_errors WHERE severity = 'error' AND resolved_at IS NULL")[0]['n'], 'the K25 error is resolved');
