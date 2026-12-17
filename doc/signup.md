@@ -71,7 +71,7 @@ mail transport also reads the docker stack's `SMTP_HOST`, `SMTP_PORT`, `SMTP_USE
 | `locator_url`, `locator_check` | `https://ssl3.saldi.dk/locator/locator.php`, `on` | Cross-server name check, the same locator as `index/login.php`. Asked before the `regnskab` table is locked. The locator only answers allow-listed servers; otherwise the check is skipped and logged once. |
 | `hibp_check` | `on` | Reject passwords known from breaches (k-anonymity: 5 hash characters leave the server). |
 | `billing_api_base` | - | REST api base (e.g. `https://ssl3.saldi.dk/finans/restapi/endpoints/v1`) of the account that bills; empty = no order. Uses the `internal_api` settings. `billing_sku_<pakke>` overrides the item numbers FINANS/PROFESSIONEL/BUSINESS. Off until the billing integration has been reviewed and tested end to end (it is not part of the launch); the api finds the customer by phone number, so without a phone number no order is created. |
-| `trial_days`, `trial_grace_days` | 14, 14 | Trial length; the account closes (`lukkes`) this many days after the trial. |
+| `trial_days`, `trial_grace_days` | 30, 14 | Trial length; the account closes (`lukkes`) this many days after the trial. |
 | `brugere_<pakke>`, `posteringer_<pakke>` | from the package | Override the included users/postings (never 0 = unlimited). |
 | `token_days`, `cleanup_days`, `max_mails` | 7, 14, 5 | Link validity, cleanup, activation mails per signup. |
 | `max_mails_per_day` | 5 | Signup and new-link mails per mailbox per day. |

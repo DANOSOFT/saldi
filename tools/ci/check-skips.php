@@ -11,7 +11,8 @@
 //
 // 20261119 CL/MMR SST-1017 Allow the Kassespor MySQL/MariaDB test to skip in CI, which has no MySQL server.
 // 20261207 CL/LH Allow DbEscapeStringMysqlTest to skip: since master's Dockerfile installs mysqli (#1054) it no longer stands in for mysqli_real_escape_string() and needs a MySQL/MariaDB server, which CI has none of (review #1199, ZaynSaul).
-// 20261209 CL/LH SST-1116: allow the POS cases that post a sale from before the active fiscal year to skip.
+//
+// 20261211 CDX/NTR SST-1116 Allow only the POS cases retained for the superseded prior-year day close.
 //
 // Entries are Class::method for one test, or Class for a class skipped as a whole.
 $allowed = [
@@ -22,7 +23,8 @@ $allowed = [
 	// CI has no MySQL/MariaDB server; the test runs where SALDI_TEST_MYSQL_SOCKET points at one (SST-1017).
 	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
 	// Same reason, since mysqli is in the image (#1054): the test runs where SALDI_CHAR_MYSQL_HOST, _USER and _PASS name a server.
-	'DbEscapeStringMysqlTest::test_escapes_on_the_mysqli_connection_db_connect_opened',	// SST-1116: the POS day close no longer posts sales from before the active fiscal year; these cases need it back.
+	'DbEscapeStringMysqlTest::test_escapes_on_the_mysqli_connection_db_connect_opened',
+	// SST-1116 keeps these cases for reference after removing prior-year posting from the day close.
 	'PosTenderDayCloseTest::testWithoutASideskiftAccountASaleFromBeforeTheYearSwitchMovesTheOpeningByTheChange',
 	'PosTenderDayCloseTest::testWithoutAnAccountForLastYearsResultASaleFromBeforeTheYearSwitchIsPostedAndListedForTheBookkeeper',
 	'PosTenderDayCloseTest::testASideskiftAccountWhoseOverforTilIsNotInTheActiveYearsChartLetsTheCountThroughWithAWarning',
@@ -41,8 +43,6 @@ $allowed = [
 	'PosTenderDayCloseTest::testANewFiscalYearWhoseCarryLockIsRefusedCreatesNothingAndSaysSo',
 	'PosTenderDayCloseTest::testASaleFromLastYearThatComesAfterTheClosesCheckIsNotCarriedWithoutTheLock',
 	'PosTenderDayCloseTest::testAPostingIntoTheActiveYearDuringACloseThatCarriesALastYearSaleAsksTheClerkToApproveAgain',
-	'CommissionYearConfigTest::testTheCommissionOfASaleFromBeforeTheYearSwitchIsMovedWithThatYearsItemGroup',
-	'CommissionYearConfigTest::testWithoutARowOfItsOwnAnEarlierYearComesBeforeALaterYear',
 ];
 
 $file = $argv[1] ?? '';
