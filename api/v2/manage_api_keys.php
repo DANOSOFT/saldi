@@ -1,5 +1,14 @@
 <?php
 // API keys give access to a ledger's data, so only a logged-in administrator of the master database may manage them (SD-661).
+
+/**
+ * Injected by ../../includes/connect.php, included below:
+ * @var string $sqdb
+ * Injected by ../../includes/online.php, included below:
+ * @var string $db
+ * @var string $brugernavn_raw
+ */
+
 @session_start();
 $s_id = session_id();
 $webservice = true; // online.php returns 'Session expired' instead of printing its login redirect
