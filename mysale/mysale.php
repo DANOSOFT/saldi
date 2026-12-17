@@ -47,6 +47,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261217 CL/SS SST-816 A customer's logout returns to the link they came in on, which asks for the password again; staff still go to customer-number entry.
 //                The «Log af» form carries the link's id.
+// 20261217 CL/SS SST-816 With loggedout=1 (after a logout) a customer without a password sees «Du er logget ud.» instead of being signed straight back in.
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
@@ -294,6 +295,10 @@ if ($account && !$resetPW) {
 					$askPW = 1;
 					$_SESSION['mySaleDb'] = $_SESSION['mySaleAcId'] = $_SESSION['mySalePw'] = NULL;
 				}
+			} elseif (($_GET['loggedout'] ?? '') === '1') {
+				$askPW = 0;
+				mySaleLoggedOutNotice($id);
+				$editProfile = $showMySale = NULL;
 			} else {
 				$askPW = 0;
 				mySaleSignIn($_SESSION, $s_id, $accountId, $db);

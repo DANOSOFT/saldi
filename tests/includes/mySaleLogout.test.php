@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 //                back to the link they came in on, staff to customer-number entry. The «Log af» form on mysale.php and the
 //                «Logud» entry of the side menu (mysale/sidemenu.php) post the link's id along. Before, both went to
 //                mysale.php without it, which sends anyone without a staff login to the staff login (index/index.php).
+// 20261217 CL/SS SST-816 The customer's target carries loggedout=1 (see MySaleLoggedOutTest).
 
 require_once __DIR__ . '/../../includes/std_func.php';
 require_once __DIR__ . '/../../mysale/shopLookup.php';
@@ -22,7 +23,7 @@ final class mySaleLogout extends TestCase
 
     public function test_a_customer_goes_back_to_their_own_link(): void
     {
-        $this->assertSame('mysale.php?id=' . self::LINK, mySaleLogoutTarget(false, self::LINK));
+        $this->assertSame('mysale.php?id=' . self::LINK . '&loggedout=1', mySaleLogoutTarget(false, self::LINK));
     }
 
     public function test_staff_still_go_to_customer_number_entry(): void

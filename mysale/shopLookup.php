@@ -9,6 +9,8 @@
 // 20261217 CL/SS SST-816 Logging out of a customer's own Mit salg link returns to that link (which asks for the password), not to the staff login.
 //                The logout form carries the link's id (mySaleInviteId()); mySaleLogoutTarget() sends staff to customer-number entry as before, everyone else back to the link.
 //                mySaleStaffLogin() is the staff-session check mySaleShopLookup() already made.
+// 20261217 CL/SS SST-816 A customer's logout lands on the link with loggedout=1, so the link does not sign a customer without a password straight back in.
+//                mySaleLoggedOutNotice() says so and links to the link again.
 
 require_once __DIR__ . '/../includes/stdFunc/rentalBookingCustomer.php';
 
@@ -77,7 +79,8 @@ function mySaleInviteId($value) {
 
 /**
  * Where a Mit salg logout goes: staff (a Saldi login in this session) to customer-number entry, a customer back to the
- * link they came in on, which asks for the password again. Without a link it is customer-number entry, as before.
+ * link they came in on, marked loggedout=1: it asks for the password again, or for a customer without one says they
+ * are logged out (mySaleLoggedOutNotice()). Without a link it is customer-number entry, as before.
  *
  * @param bool  $staff    Whether the session has a Saldi staff login (mySaleStaffLogin()).
  * @param mixed $inviteId The link's id the logout form sent.
@@ -85,7 +88,23 @@ function mySaleInviteId($value) {
  */
 function mySaleLogoutTarget($staff, $inviteId) {
 	$id = mySaleInviteId($inviteId);
-	return (!$staff && $id !== '') ? 'mysale.php?id=' . $id : 'mysale.php';
+	return (!$staff && $id !== '') ? 'mysale.php?id=' . $id . '&loggedout=1' : 'mysale.php';
+}
+
+/**
+ * What mysale.php shows a customer without a password who has just logged out: opening the link alone signs such a
+ * customer in, so after a logout the page says they are logged out and links to the link again instead.
+ *
+ * @param mixed $inviteId The link's id.
+ * @return void
+ */
+function mySaleLoggedOutNotice($inviteId) {
+	$id = mySaleInviteId($inviteId);
+	print "<center><p>" . htmlspecialchars(findtekst('9510|Du er logget ud.', 1), ENT_QUOTES, 'UTF-8') . "</p>";
+	if ($id !== '') {
+		print "<p><a href='mysale.php?id=$id'>" . htmlspecialchars(findtekst('9511|Åbn Mit salg igen', 1), ENT_QUOTES, 'UTF-8') . "</a></p>";
+	}
+	print "</center>";
 }
 
 /**
