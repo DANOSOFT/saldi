@@ -9,13 +9,14 @@
 // A sale whose total is 100.00 + 25.00 VAT, paid 125.00 in cash, with a line of 99.99 posts 125.00 on the till, 99.99 on sales
 // and 25.00 VAT: the 0.01 left goes to the till's difference account (a line of 100.01 leaves -0.01).
 // - A valid account takes the difference as before, in both directions.
-// - A value that is not an account in the year's chart (not digits, or digits not in the chart) refuses the sale before
-//   anything is written, also when bogfor_nu() is called without a transaction around it, and without a database error.
+// - A value that is not a posting account (D or S) in the year's chart (not digits, digits not in the chart, a heading or a
+//   sum account) refuses the sale before anything is written, also when bogfor_nu() is called without a transaction around
+//   it, and without a database error.
 // - An empty value is only needed for a sale with an øre difference: such a sale is refused before it is marked posted,
 //   and a sale without a difference is posted as before.
 // - The day close refuses the count for a till whose value is not an account, and rolls back when bogfor_nu() refuses a
 //   sale, so nothing is saved, not the POS event either.
-// - The closing øre correction (# 201701004) of a POS sale is posted only on an account in the year's chart.
+// - The closing øre correction (# 201701004) of a POS sale is posted only on a D or S account in the year's chart.
 // - bogfor_nu() called without a transaction of the caller's own posts in one of its own: a refusal at any point leaves the
 //   sale, its payment rows (also those it writes for a sale without them), the postings and the balances as they were. A
 //   failed write is reported instead of OK, and an exception rolls back and leaves the connection usable.
@@ -26,6 +27,7 @@
 // 20261216 CL/MMR A sale without payment rows, and a refusal after the sale's rows were written leaves nothing (Codex round 1).
 // 20261216 CL/MMR Batches from one and from several tills, a failed write and an exception in a direct call (Codex round 2).
 // 20261216 CL/MMR A COMMIT the database refuses (Codex round 3).
+// 20261217 CL/MMR A heading (H) or sum account (Z) as the difference or øre account is refused (review on PR #1404).
 
 declare(strict_types=1);
 
@@ -45,8 +47,13 @@ final class PosDifferenceAccountTest extends TestCase
     private const DIFFERENCE = 59104;
     private const SALES = 59110;
     private const ORE = 59120;
-    /** Till 1: valid difference account. Till 2: not digits. Till 3: digits, not in the chart. Till 4: none. */
-    private const BOX9 = [self::DIFFERENCE, '2720x', '59199', ''];
+    private const HEADING = 59100;
+    private const SUM = 59190;
+    /**
+     * Till 1: valid difference account. Till 2: not digits. Till 3: digits, not in the chart. Till 4: none.
+     * Till 5: a heading (kontotype H). Till 6: a sum account (kontotype Z).
+     */
+    private const BOX9 = [self::DIFFERENCE, '2720x', '59199', '', self::HEADING, self::SUM];
 
     /** @var resource|\PgSql\Connection */
     private static $tenant;
@@ -87,6 +94,9 @@ final class PosDifferenceAccountTest extends TestCase
         CharacterizationEnv::rows($t, "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, moms, regnskabsaar, primo, saldo) VALUES
             (" . self::TILL . ", 'Kasse', 'S', '', $y, 0, 0), (" . self::DANKORT . ", 'Dankort', 'S', '', $y, 0, 0), (" . self::DIFFERENCE . ", 'Kassedifference', 'S', '', $y, 0, 0),
             (" . self::SALES . ", 'Salg', 'D', 'S{$sm['kodenr']}', $y, 0, 0), (" . self::ORE . ", 'Øredifferencer', 'D', '', $y, 0, 0)");
+        CharacterizationEnv::rows($t, "INSERT INTO kontoplan (kontonr, beskrivelse, kontotype, moms, fra_kto, til_kto, regnskabsaar, primo, saldo) VALUES
+            (" . self::HEADING . ", 'Kasser', 'H', '', 0, 0, $y, 0, 0),
+            (" . self::SUM . ", 'Kasser i alt', 'Z', '', " . self::TILL . ", " . self::DIFFERENCE . ", $y, 0, 0)");
         CharacterizationEnv::rows($t, "UPDATE kontoplan SET saldo = 0 WHERE regnskabsaar = $y AND saldo IS NULL");
         CharacterizationEnv::rows($t, "DELETE FROM grupper WHERE art = 'OreDif'");
         CharacterizationEnv::rows($t, "INSERT INTO grupper (beskrivelse, kode, kodenr, art, box1, box2) VALUES ('Oredifferencer', '', 1, 'OreDif', '0.05', $1)",
@@ -214,7 +224,7 @@ final class PosDifferenceAccountTest extends TestCase
 
     private static function invalidText(string $account, int $till): string
     {
-        return "Salget er ikke bogført: differencekontoen $account for kasse $till findes ikke i kontoplanen for regnskabsåret. "
+        return "Salget er ikke bogført: differencekontoen $account for kasse $till er ikke en drifts- eller statuskonto i kontoplanen for regnskabsåret. "
             . 'Ret kassens differencekonto under Kasser & konti.';
     }
 
@@ -248,6 +258,10 @@ final class PosDifferenceAccountTest extends TestCase
             'not in the chart, 0.01 debit' => [3, '59199', 99.99],
             'not in the chart, 0.01 credit' => [3, '59199', 100.01],
             'not digits, no difference' => [2, '2720x', 100.00],
+            'a heading, 0.01 debit' => [5, (string)self::HEADING, 99.99],
+            'a heading, no difference' => [5, (string)self::HEADING, 100.00],
+            'a sum account, 0.01 credit' => [6, (string)self::SUM, 100.01],
+            'a sum account, no difference' => [6, (string)self::SUM, 100.00],
         ];
     }
 
@@ -446,9 +460,28 @@ final class PosDifferenceAccountTest extends TestCase
         $id = $this->sale(4, 100.00);
         $this->strayRow(4);
         $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
-        self::assertSame('Salget er ikke bogført: kontoen 999999 til øredifferencer findes ikke i kontoplanen for regnskabsåret.', $out['svar']);
+        self::assertSame('Salget er ikke bogført: kontoen 999999 til øredifferencer er ikke en drifts- eller statuskonto i kontoplanen for regnskabsåret.', $out['svar']);
         self::assertSame(0, $this->rowCount("SELECT count(*) AS n FROM transaktioner WHERE kontonr = '999999'"), 'nothing is posted on 999999');
         // Only the stray row that was there before: the sale's rows, status and balances are rolled back.
+        $this->assertNothingWritten($id, 4, $out, 1, 1);
+        self::assertSame([self::TILL => 0.01], $this->postings(4), 'the row that was there before is untouched');
+    }
+
+    /** @return array<string, array{0: int}> */
+    public static function nonPostingAccounts(): array
+    {
+        return ['a heading' => [self::HEADING], 'a sum account' => [self::SUM]];
+    }
+
+    #[DataProvider('nonPostingAccounts')]
+    public function testTheClosingOreCorrectionOfAPosSaleIsRefusedOnAHeadingOrSumAccount(int $account): void
+    {
+        CharacterizationEnv::rows(self::$tenant, "UPDATE grupper SET box2 = $1 WHERE art = 'OreDif'", [(string)$account]);
+        $id = $this->sale(4, 100.00);
+        $this->strayRow(4);
+        $out = $this->runner('direct', (string)$id, 'Dagsafslutning');
+        self::assertSame("Salget er ikke bogført: kontoen $account til øredifferencer er ikke en drifts- eller statuskonto i kontoplanen for regnskabsåret.", $out['svar']);
+        self::assertSame(0, $this->rowCount('SELECT count(*) AS n FROM transaktioner WHERE kontonr = $1', [$account]), 'nothing is posted on the account');
         $this->assertNothingWritten($id, 4, $out, 1, 1);
         self::assertSame([self::TILL => 0.01], $this->postings(4), 'the row that was there before is untouched');
     }
@@ -468,7 +501,7 @@ final class PosDifferenceAccountTest extends TestCase
     /** @return array<string, array{0: int, 1: string}> */
     public static function invalidTills(): array
     {
-        return ['not digits' => [2, '2720x'], 'not in the chart' => [3, '59199']];
+        return ['not digits' => [2, '2720x'], 'not in the chart' => [3, '59199'], 'a heading' => [5, (string)self::HEADING], 'a sum account' => [6, (string)self::SUM]];
     }
 
     #[DataProvider('invalidTills')]
@@ -477,7 +510,7 @@ final class PosDifferenceAccountTest extends TestCase
         $id = $this->sale($till, 100.00);
         $close = $this->runner('close', (string)$till, $this->regnstart(), '0');
         self::assertTrue($close['exit'], 'the close stops with a message');
-        self::assertSame(["Kasseoptællingen er ikke bogført. Kasse $till: differencekontoen $account findes ikke i kontoplanen for regnskabsåret.\n"
+        self::assertSame(["Kasseoptællingen er ikke bogført. Kasse $till: differencekontoen $account er ikke en drifts- eller statuskonto i kontoplanen for regnskabsåret.\n"
             . 'Intet er bogført. Ret kassens differencekonto under Kasser & konti, og godkend kasseoptællingen igen.'], $close['alerts'] ?? null);
         $this->assertNothingWritten($id, $till, $close);
         self::assertSame(0, $this->rowCount('SELECT count(*) AS n FROM pos_events'), 'not the POS event either');
