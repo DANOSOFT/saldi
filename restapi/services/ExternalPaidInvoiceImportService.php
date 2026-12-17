@@ -1,6 +1,7 @@
 <?php
 // 20260716 CL/LH Added atomic, idempotent Stripe paid-invoice import service.
 // 20261027 CDX/MJ SST-876 Drain webshop retry updates after the caller-owned import transaction commits.
+// 20261217 CL/MMR SST-1177 insertOrderLines() escapes the line description: opret_ordrelinje() stores an item line's description as given, so an apostrophe stopped the import.
 
 require_once __DIR__ . '/../core/ApiException.php';
 
@@ -599,12 +600,13 @@ class ExternalPaidInvoiceImportService
     {
         for ($index = 0; $index < count($lines); $index++) {
             $line = $lines[$index];
+            # SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given (callers escape it)
             $result = opret_ordrelinje(
                 $orderId,
                 $line['productId'],
                 $line['sku'],
                 $line['quantity'],
-                $line['description'],
+                $this->escape($line['description']),
                 $line['unitPrice'],
                 0,
                 100,
