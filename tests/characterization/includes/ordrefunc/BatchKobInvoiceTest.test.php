@@ -1,0 +1,133 @@
+<?php
+// tests/characterization/includes/ordrefunc/BatchKobInvoiceTest.test.php
+//
+// SST-1171: bogfor() calls batch_kob() when an order is invoiced. batch_kob() goes through the batch_kob rows whose
+// ordre_id is the order's id. For such a row it read the order line's price as $row2[pris] (no quotes), which stops
+// PHP 8 with the fatal error Undefined constant "pris", so the invoice was never posted. It also read the project
+// from the batch_kob row, which has no projekt column, so the stock lines it makes had no project.
+// Now the price is read with a quoted key and the stock lines take the order line's project.
+//
+// Requires the docker-compose stack (or a local PostgreSQL through SALDI_CHAR_*) - skips cleanly otherwise.
+//
+// History:
+// 20261217 CL/MMR SST-1171 Created.
+
+require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
+
+final class BatchKobInvoiceTest extends CharacterizationTestCase
+{
+    private static string $tempDir = '';
+    private static bool $madeTempDir = false;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        // The invoice posting appends to ../temp/<tenant db>/hmlog.log; the test makes that folder if it is missing,
+        // and removes it again afterwards.
+        self::$tempDir = dirname(__DIR__, 4) . '/temp/' . CharacterizationEnv::testDb();
+        self::$madeTempDir = !is_dir(self::$tempDir) && mkdir(self::$tempDir, 0700, true);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$madeTempDir) {
+            foreach (array_diff(scandir(self::$tempDir) ?: [], ['.', '..']) as $name) {
+                if (is_file(self::$tempDir . '/' . $name)) {
+                    unlink(self::$tempDir . '/' . $name);
+                }
+            }
+            rmdir(self::$tempDir);
+        }
+        parent::tearDownAfterClass();
+    }
+
+    /**
+     * A sales order with a batch_kob row on its own id is invoiced as remoteBooking does it (levering() + bogfor()).
+     * Before the fix the child stopped with the fatal error and printed no JSON.
+     */
+    public function test_an_order_with_a_batch_kob_row_on_it_is_invoiced(): void
+    {
+        [$sale, $lineId, $batchId] = $this->saleWithBatchKobRow('P1');
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb()]);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $this->assertSame('4', (string)$out['status'], 'the order is an invoice');
+        $rows = self::rows('SELECT debet, kredit FROM transaktioner WHERE ordre_id = $1', [$sale['id']]);
+        $this->assertNotEmpty($rows, 'the invoice is in the ledger');
+        $this->assertEqualsWithDelta(self::sumOf($rows, 'debet'), self::sumOf($rows, 'kredit'), 0.0001, 'the posting balances');
+        $batch = self::one('SELECT pris FROM batch_kob WHERE id = $1', [$batchId]);
+        $this->assertEqualsWithDelta(100.0, (float)$batch['pris'], 0.0001, 'batch_kob() stored the order line price on the batch row');
+    }
+
+    /**
+     * Where batch_kob() makes stock lines (an item group that carries stock value, in a fiscal year before 2015),
+     * they take the order line's project, as typed, and batch_kob() raises no PHP diagnostics.
+     */
+    public function test_the_stock_lines_take_the_order_line_project(): void
+    {
+        $project = "P'1";
+        [$sale, $lineId, $batchId, $item] = $this->saleWithBatchKobRow($project);
+        $group = self::one(
+            "SELECT box1, box2, box3 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
+            [(string)$item['gruppe'], self::$regnaar]
+        );
+        $this->assertNotNull($group, 'the item group exists');
+        $accounts = self::rows(
+            "SELECT kontonr FROM kontoplan WHERE regnskabsaar = $1 AND kontotype = 'D' ORDER BY kontonr LIMIT 2",
+            [self::$regnaar]
+        );
+        $this->assertCount(2, $accounts, 'the chart of accounts has two operating accounts');
+        $stockAccount = trim((string)$group['box2']) ?: $accounts[0]['kontonr'];
+        $costAccount = trim((string)$group['box3']) ?: $accounts[1]['kontonr'];
+        $ra = self::one("SELECT box2 FROM grupper WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
+        $groupBefore = self::one("SELECT box1, box2, box8 FROM grupper WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2", [(string)$item['gruppe'], self::$regnaar]);
+        try {
+            // batch_kob() leaves stock value to the newer stock posting from fiscal years starting 2015 or later.
+            self::rows("UPDATE grupper SET box2 = '2014' WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar]);
+            self::rows(
+                "UPDATE grupper SET box1 = COALESCE(NULLIF(trim(box1), ''), $3), box2 = $4, box3 = $5, box8 = 'on'
+                 WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
+                [(string)$item['gruppe'], self::$regnaar, (string)$stockAccount, (string)$stockAccount, (string)$costAccount]
+            );
+
+            $out = $this->runChildJson('run_batch_kob.php', [$sale['id'], CharacterizationEnv::testDb(), 'DO']);
+        } finally {
+            self::rows("UPDATE grupper SET box2 = $2 WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar, $ra['box2']]);
+            self::rows(
+                "UPDATE grupper SET box1 = $3, box2 = $4, box8 = $5 WHERE art = 'VG' AND kodenr = $1 AND fiscal_year = $2",
+                [(string)$item['gruppe'], self::$regnaar, $groupBefore['box1'], $groupBefore['box2'], $groupBefore['box8']]
+            );
+        }
+
+        $this->assertSame([], $out['diagnostics'], 'batch_kob() raises no PHP warnings or notices');
+        $lines = self::rows('SELECT pris, bogf_konto, projekt FROM ordrelinjer WHERE ordre_id = $1 AND posnr = -1 ORDER BY pris', [$sale['id']]);
+        $this->assertCount(2, $lines, 'batch_kob() made the two stock lines');
+        $this->assertSame([$project, $project], array_column($lines, 'projekt'), 'both stock lines have the order line project as typed');
+        $this->assertEqualsWithDelta(-40.0, (float)$lines[0]['pris'], 0.0001, 'the stock account is credited the cost price');
+        $this->assertEqualsWithDelta(40.0, (float)$lines[1]['pris'], 0.0001, 'the cost account is debited the cost price');
+        $this->assertSame((string)$stockAccount, trim((string)$lines[0]['bogf_konto']), 'the credit line goes to the stock account');
+        $this->assertSame((string)$costAccount, trim((string)$lines[1]['bogf_konto']), 'the debit line goes to the cost account');
+    }
+
+    /**
+     * A sales order with one stocked item line (1 x 100, cost price 40) whose line carries $project, and a batch_kob
+     * row that points at the order and its line.
+     *
+     * @return array{0: array{id: int, ordrenr: int, sum: float, moms: float}, 1: int, 2: int, 3: array<string, mixed>}
+     *         [order, order line id, batch_kob id, item]
+     */
+    private function saleWithBatchKobRow(string $project): array
+    {
+        $item = self::$fx->item(['beholdning' => 10.0, 'salgspris' => 100.00, 'kostpris' => 40.00]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 1]]);
+        self::rows('UPDATE ordrelinjer SET projekt = $1 WHERE ordre_id = $2', [$project, $sale['id']]);
+        $line = self::one('SELECT id FROM ordrelinjer WHERE ordre_id = $1 AND posnr = 1', [$sale['id']]);
+        $batch = self::one(
+            'INSERT INTO batch_kob (vare_id, linje_id, ordre_id, kobsdate, fakturadate, antal, rest, pris, lager)
+             VALUES ($1, $2, $3, CURRENT_DATE, CURRENT_DATE, 1, 0, 40, 0) RETURNING id',
+            [$item['id'], $line['id'], $sale['id']]
+        );
+        return [$sale, (int)$line['id'], (int)$batch['id'], $item];
+    }
+}
