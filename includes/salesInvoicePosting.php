@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,6 +26,8 @@
 // 20261113 CDX/NTR Extract debtor invoice ledger posting from ordrefunc.php (SD-599).
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
+// 20261217 CL/MMR SST-1091 hmlog.log and bfweb.log are opened in temp/<db>/ found from this file's folder, so posting also works from the REST API.
+//                 A log that cannot be opened no longer stops the posting.
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
@@ -331,7 +333,13 @@ function post_sales_invoice($id, $kilde) {
 		return ($tekst);
 	}
 	$postedRows = 0;
-	$hmlog = fopen("../temp/$db/hmlog.log", "a");
+	# 20261217 SST-1091 temp/<db>/ is found from this file's folder, not from the caller's working directory
+	# (the REST API runs posting from restapi/endpoints/v1/...). A log that cannot be opened goes to memory, so it never stops the posting.
+	$postingLogDir = dirname(__DIR__) . "/temp/$db";
+	$hmlog = (is_dir($postingLogDir) && is_writable($postingLogDir)) ? fopen("$postingLogDir/hmlog.log", "a") : false;
+	if (!$hmlog) {
+		$hmlog = fopen('php://memory', 'a');
+	}
 	if (is_numeric($id))
 		$id *= 1;
 	fwrite($hmlog, __LINE__ . " $kontonr && $konto_id && $openpost && " . is_integer($id) . "\n");
@@ -390,7 +398,10 @@ function post_sales_invoice($id, $kilde) {
 	}
 	#	fwrite($log, __line__." if ($webservice)\n");
 	if ($webservice) { # 20181128
-		$log = fopen("../temp/$db/bfweb.log", "a");
+		$log = (is_dir($postingLogDir) && is_writable($postingLogDir)) ? fopen("$postingLogDir/bfweb.log", "a") : false; # 20261217 SST-1091
+		if (!$log) {
+			$log = fopen('php://memory', 'a');
+		}
 		fwrite($log, "\n" . date("H:s:i") . "\n");
 		$qtxt = "select * from grupper where art = 'POS' and kodenr = '1' and fiscal_year = '$regnaar'";
 		fwrite($log, __LINE__ . " $qtxt\n");
