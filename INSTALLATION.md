@@ -271,6 +271,39 @@ docker compose up --build     # Rebuild after Dockerfile changes
 
 ---
 
+## Set up the MobilePay webhook
+
+Before a new account uses **Settings → Integrations → MobilePay → Connect webhook**, the installation operator must set the public HTTPS address of that Saldi installation in the account's own database. Include the installation path if Saldi is served from a subdirectory, for example `https://ledger.example.com/saldi`. Saldi appends the MobilePay callback path and account database name. Use the same address each time, including when opening Settings through a different hostname.
+
+1. Connect your SQL client to the account database (the ledger), and look up its current setting.
+
+   ```sql
+   SELECT id, var_value
+   FROM settings
+   WHERE var_grp = 'mobilepay' AND var_name = 'webhook_base_url';
+   ```
+
+2. Replace `https://ledger.example.com/saldi` below with the installation's public HTTPS base URL. Leave out credentials, query parameters, and fragments. If the lookup returned zero rows, insert the setting.
+
+   ```sql
+   INSERT INTO settings (var_grp, var_name, var_value, var_description, user_id)
+   VALUES ('mobilepay', 'webhook_base_url', 'https://ledger.example.com/saldi', 'Public HTTPS base URL for MobilePay webhooks', 0);
+   ```
+
+   If the lookup returned one row and you need to change its address, update that setting instead.
+
+   ```sql
+   UPDATE settings
+   SET var_value = 'https://ledger.example.com/saldi'
+   WHERE var_grp = 'mobilepay' AND var_name = 'webhook_base_url';
+   ```
+
+   If the lookup returned multiple rows, have the database operator reconcile them to a single setting before continuing.
+
+3. Rerun the lookup and confirm it returns one row with the intended address. Save the account's MobilePay agreement details in Settings and click **Connect webhook**. If the address is missing or invalid, Saldi reports the configuration error before requesting a Vipps access token.
+
+---
+
 *© Saldi.dk ApS — https://saldi.dk/*
 
 ---

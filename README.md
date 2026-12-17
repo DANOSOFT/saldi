@@ -26,6 +26,7 @@ To use SALDI, clone the repository:
 
 ## Installation 
 - [INSTALLATION/](INSTALLATION.txt): INSTALLATION.txt
+- [MobilePay webhook setup](INSTALLATION.md#set-up-the-mobilepay-webhook)
 
 
 ```bash
