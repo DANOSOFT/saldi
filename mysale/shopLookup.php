@@ -120,7 +120,7 @@ function mySaleCustomerLogoutButton($token, $inviteId = null) {
 		<input type="hidden" name="action" value="logout_customer">
 		<input type="hidden" name="logoutToken" value="<?= htmlspecialchars($token, ENT_QUOTES, 'UTF-8') ?>">
 <?php if ($id !== '') { ?>
-		<input type="hidden" name="id" value="<?= $id ?>">
+		<input type="hidden" name="id" value="<?= htmlspecialchars($id, ENT_QUOTES, 'UTF-8') ?>">
 <?php } ?>
 		<button type="submit" style="padding:10px 20px;cursor:pointer;"><?= 'Log af' ?></button>
 	</form>

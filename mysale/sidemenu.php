@@ -12,6 +12,7 @@ require_once __DIR__ . '/shopLookup.php';
 if (empty($_SESSION['mySaleLogoutToken'])) {
 	$_SESSION['mySaleLogoutToken'] = bin2hex(random_bytes(32));
 }
+$logoutInviteId = mySaleInviteId($newId);
 ?>
 <button data-drawer-target="default-sidebar" data-drawer-toggle="default-sidebar" aria-controls="default-sidebar" type="button" class="inline-flex items-center p-2 mt-2 ms-3 text-sm text-gray-500 rounded-lg lg:hidden hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:text-gray-400 dark:hover:bg-gray-700 dark:focus:ring-gray-600">
    <span class="sr-only">Åben sidebar</span>
@@ -68,8 +69,8 @@ if (empty($_SESSION['mySaleLogoutToken'])) {
             <form method="post" action="mysale.php">
                <input type="hidden" name="action" value="logout_customer">
                <input type="hidden" name="logoutToken" value="<?php echo htmlspecialchars($_SESSION['mySaleLogoutToken'], ENT_QUOTES, 'UTF-8') ?>">
-<?php if (mySaleInviteId($newId) !== '') { ?>
-               <input type="hidden" name="id" value="<?php echo mySaleInviteId($newId) ?>">
+<?php if ($logoutInviteId !== '') { ?>
+               <input type="hidden" name="id" value="<?php echo htmlspecialchars($logoutInviteId, ENT_QUOTES, 'UTF-8') ?>">
 <?php } ?>
                <button type="submit" class="flex w-full items-center p-2 text-left text-gray-900 rounded-lg dark:text-white hover:bg-gray-100 dark:hover:bg-gray-700 group">
 				<svg class="w-16 h-16 lg:w-6 lg:h-6 text-gray-800 dark:text-white" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24">
