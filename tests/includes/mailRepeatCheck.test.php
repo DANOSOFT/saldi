@@ -9,7 +9,7 @@ require_once __DIR__ . '/../../includes/formFuncIncludes/mailRepeatCheck.php';
 /**
  * The 30-second repeat-send check of send_mails() (MB-250). It kept the last mail in temp/<db>/mailchk.php as PHP
  * source and included that file on the next send, so a subject with a quote in it ran as PHP code. The check is now
- * kept as data in mailchk.json; an old mailchk.php is deleted without being included.
+ * kept as data in mailchk.json (a hash of the mail and the time); an old mailchk.php is deleted without being included.
  *
  * History:
  * 20261217 CL/SZ MB-250: created.
@@ -60,7 +60,16 @@ final class mailRepeatCheck extends TestCase
 
         $this->assertTrue(mailRepeatTooSoon($this->dir, 7, 'kunde@example.invalid', $subject, 'fakt12.pdf', 1001));
         $this->assertArrayNotHasKey('mb250_ran', $GLOBALS);
-        $this->assertSame($subject, json_decode((string)file_get_contents($this->dir . '/mailchk.json'), true)['subj']);
+        $this->assertStringNotContainsString('Rykker', (string)file_get_contents($this->dir . '/mailchk.json'));
+    }
+
+    public function testALatin9SubjectIsStillARepeat(): void
+    {
+        $subject = "P\xe5mindelse"; // «Påmindelse» on a LATIN9 install: not valid UTF-8
+        mailRepeatRemember($this->dir, 7, 'kunde@example.invalid', $subject, 'fakt12.pdf', 1000);
+
+        $this->assertTrue(mailRepeatTooSoon($this->dir, 7, 'kunde@example.invalid', $subject, 'fakt12.pdf', 1001));
+        $this->assertFalse(mailRepeatTooSoon($this->dir, 7, 'kunde@example.invalid', "P\xe6mindelse", 'fakt12.pdf', 1001));
     }
 
     public function testAnOldMailchkPhpIsDeletedWithoutRunning(): void

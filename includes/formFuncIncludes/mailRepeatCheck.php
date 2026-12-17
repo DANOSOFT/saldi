@@ -25,6 +25,23 @@
 // ----------------------------------------------------------------------
 // 20261217 CL/SZ MB-250 Created: the 30-second repeat-send check of sendMail.php and oldSendMail.php, kept as data.
 //                The old check wrote the last mail into temp/<db>/mailchk.php as PHP source and included it on the next send.
+//                The file keeps a hash of the mail, not its text, so the bytes compare alike in any charset (LATIN9 too).
+
+if (!function_exists('mailRepeatKey')) {
+	/**
+	 * A hash of the order, address, subject and file of a mail, compared byte for byte whatever their charset.
+	 *
+	 * @param mixed $ordreId the order id
+	 * @param string $email the recipient address
+	 * @param string $subjekt the subject
+	 * @param string $filnavn the attached file
+	 * @return string the hash, as 64 hex characters
+	 */
+	function mailRepeatKey($ordreId, $email, $subjekt, $filnavn)
+	{
+		return hash('sha256', serialize(array((string)$ordreId, (string)$email, (string)$subjekt, (string)$filnavn)));
+	}
+}
 
 if (!function_exists('mailRepeatTooSoon')) {
 	/**
@@ -51,10 +68,7 @@ if (!function_exists('mailRepeatTooSoon')) {
 		if (!is_array($last)) {
 			return false;
 		}
-		return (string)($last['oid'] ?? '') === (string)$ordreId
-			&& (string)($last['mail'] ?? '') === (string)$email
-			&& (string)($last['subj'] ?? '') === (string)$subjekt
-			&& (string)($last['fil'] ?? '') === (string)$filnavn
+		return ($last['key'] ?? '') === mailRepeatKey($ordreId, $email, $subjekt, $filnavn)
 			&& (int)$now < (int)($last['tid'] ?? 0) + 30;
 	}
 }
@@ -73,12 +87,7 @@ if (!function_exists('mailRepeatRemember')) {
 	 */
 	function mailRepeatRemember($tempDir, $ordreId, $email, $subjekt, $filnavn, $now)
 	{
-		$data = json_encode(
-			array('oid' => (string)$ordreId, 'mail' => (string)$email, 'subj' => (string)$subjekt, 'fil' => (string)$filnavn, 'tid' => (int)$now),
-			JSON_INVALID_UTF8_SUBSTITUTE
-		);
-		if ($data !== false) {
-			@file_put_contents("$tempDir/mailchk.json", $data, LOCK_EX);
-		}
+		$data = json_encode(array('key' => mailRepeatKey($ordreId, $email, $subjekt, $filnavn), 'tid' => (int)$now));
+		@file_put_contents("$tempDir/mailchk.json", $data, LOCK_EX);
 	}
 }
