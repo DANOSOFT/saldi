@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
 // 20261116 CL/ASR The card's questions on a changed Salgspris, Kostpris and Beskrivelse: an answer No only puts the old value back and holds the submit an Enter in the field or Gem's accesskey starts, and OK saves (testlab, pos-tenders-accounts: Kostpris could not be changed with Saldi's message box).
 //                 Saldi's message box cancels a click the browser makes under an open question (an accesskey), and the card holds the submit while that question is open.
 // 20261116 CL/ASR OK on those questions clicks Gem only when the card has it, as a user who may only read items gets no Gem (MB-62).
+// 20261214 CL/MMR SST-1138 A % offer of 0 from the database ("0.000") shows the volume discount fields, and a real % offer still hides them.
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
 final class ProductCardIncludesWarningsTest extends TestCase
@@ -107,12 +108,13 @@ final class ProductCardIncludesWarningsTest extends TestCase
     /**
      * @param array<int, string> $rabat
      * @param array<int, string> $antal
+     * @param int|string $specialPrice The Tilbud value as varekort.php hands it over: varer.special_price unchanged for a % offer.
      * @return array{0: string, 1: array<int, string>}
      */
-    private static function quantityDiscounts(array $rabat, array $antal): array
+    private static function quantityDiscounts(array $rabat, array $antal, $specialPrice = 0, string $specialType = ''): array
     {
         return self::render('showQtyDiscounts.php', array(
-            'sprog_id' => 1, 'special_price' => 0, 'specialType' => '', 'm_type' => 'percent',
+            'sprog_id' => 1, 'special_price' => $specialPrice, 'specialType' => $specialType, 'm_type' => 'percent',
             'm_rabat_array' => $rabat, 'm_antal_array' => $antal, 'incl_moms' => 0, 'rabatgruppe' => 0,
         ));
     }
@@ -137,6 +139,29 @@ final class ProductCardIncludesWarningsTest extends TestCase
         self::assertStringContainsString('name="m_rabat_array[1]" value=2,25>', $html);
         self::assertStringContainsString('name="m_antal_array[1]" value="25,5"', $html);
         self::assertStringContainsString("name='m_rabat_array[2]'value='0'", $html);
+    }
+
+    public function testAPercentOfferOfZeroShowsTheQuantityDiscountFields(): void
+    {
+        // An item saved with Tilbud «% Rabat» and 0,00: varer.special_price is numeric(15,3), so the card gets the string "0.000".
+        [$html, $problems] = self::quantityDiscounts(array(''), array(''), '0.000', 'percent');
+
+        self::assertSame(array(), $problems);
+        self::assertStringNotContainsString('T2043', $html);
+        self::assertStringContainsString('NAME=m_type', $html);
+        self::assertStringContainsString("name='m_rabat_array[1]'value='0'", $html);
+        self::assertStringContainsString("name='m_antal_array[1]'value='0'", $html);
+    }
+
+    public function testARealPercentOfferStillHidesTheQuantityDiscountFields(): void
+    {
+        // A volume discount cannot be combined with a % offer, so the box only says so (text 2043).
+        [$html, $problems] = self::quantityDiscounts(array(''), array(''), '10.000', 'percent');
+
+        self::assertSame(array(), $problems);
+        self::assertStringContainsString('<tr><td>T2043</td></tr>', $html);
+        self::assertStringNotContainsString('m_rabat_array', $html);
+        self::assertStringNotContainsString('NAME=m_type', $html);
     }
 
     public function testAWarehouseWithoutAStockRowShowsAnEmptyLocationWithoutWarnings(): void

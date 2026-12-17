@@ -32,16 +32,27 @@
 // 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): the booking id is a whole number or digits only; a list or a float no longer casts to another booking's id.
 // 20261210 CL/MMR SST-913 Codex round 50: an id that is not one (or 0) is answered "No order id found" before any booking is read.
 // 20261210 CL/MMR SST-913 Codex round 51: that answer gives the id as posted (null when there is none), as before.
+// 20261210 CL/MMR SST-1045: Only a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at this regnskab, gets a payment link, as updateBooking in api.php asks; any other id is answered 403 before the booking is read.
 require_once __DIR__ . "/../includes/connect.php";
 include_once(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
+include_once(__DIR__ . "/shopLookup.php"); // mySaleBookingAccess(); it loads includes/stdFunc/rentalBookingCustomer.php
 $customerData = json_decode(file_get_contents("php://input"), true);
 
 $db = public_tenant_db(ifset($customerData, "db", ''));
 // momsupdat() for booking_invoice_preview(), loaded as api.php loads it, after $db is set
 include_once(__DIR__ . "/../includes/ordrefunc.php");
 $connection = db_connect($sqhost, $squser, $sqpass, $db);
+// Only a booking this visitor's session made through Mit salg, while Mit salg has the booking's customer signed in at this
+// regnskab, as updateBooking in api.php asks (mySaleBookingAccess()). The id is asked about as the request sent it, so a
+// list, a float or text such as '41abc' is answered 403.
+$access = mySaleBookingAccess(rental_booking_session_read(), session_id(), ifset($customerData, "id", 0), $db, 'rental_booking_cust_id');
+if ($access !== 'ok') {
+    http_response_code(403);
+    echo json_encode(["error" => $access === 'unknown' ? "Unknown booking" : "Not signed in"]);
+    exit;
+}
 if (!rental_payment_ready($db)) {
     // the payment columns come with the login update; never alter the schema from this public page
     echo json_encode(["error" => "Booking payments need the latest Saldi update: log in to Saldi once", "id" => ifset($customerData, "id")]);

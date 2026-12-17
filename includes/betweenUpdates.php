@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.03
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.17
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -55,6 +55,7 @@
 // 20261110 CDX/ASR Keep CRM DDL and one-time follow-up conversion in the updater instead of ordinary page requests.
 // 20261110 CDX/NTR Release 5.1.1: move pending migrations into opdat_5.1.php and retain the bounded backfill continuation.
 // 20261111 CL/ASR SD-731: the operator panel's master-database tables (includes/structure/operatorPanelSchema.php), last in the file.
+// 20261111 CL/ASR SD-816: the accountant panel's master-database tables (includes/structure/partnerPanelSchema.php), after the operator panel's, last in the file.
 // 20261112 ASR help.sansat.name (the help panel's name for Indstillinger > Brugere) follows the hub row: Brugere og ansatte; the cached old wording is removed.
 // 20261113 CL/ASR The CRM page help's CR2 step 2, Q3 step 3 and Sager text are reworded (til only with employees, the empty board); the cached old wording is removed.
 // 20261113 CL/ASR The VAT report range seeded as 6780..7740 (grupper MR, a digit swap of 7680) becomes 7680..7830 once, per fiscal year, on the standard chart of accounts (includes/opdat_func/fixVatReportRange.php).
@@ -83,8 +84,10 @@
 // 20261202 CL/MMR SST-841 Review (PR #969): the rentalperiod column lookup names its column (AS column_name), as MySQL 8.0 returns COLUMN_NAME in upper case.
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
+// 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
 // 20261203 CL/MMR SST-913: rentalperiod.payment_amount (the amount the bound payment link charges), as the last entry.
 // 20261203 CL/MMR SST-913 Codex round 17: the payment_amount entry reads the column names through ifset().
+// 20261217 CL/MMR SST-913 (master merge): the payment_amount entry stays the last entry, after the administrator fallback and SD-816 entries.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1062,6 +1065,27 @@ if (isset($db) && is_string($db) && $db !== '') {
 			}
 		}
 	}
+}
+
+// 20261210 CL/MMR A company the migration left without an Administrator (nobody held every old right) gets one once: the active
+// users whose role may manage users and roles (perm_ensure_an_administrator(), which also writes the permissions/admin_fallback
+// marker, under the role lock). Also repairs companies migrated before this. A failure rolls back, is logged and is tried again at the next login.
+// Last in the file, so it runs after perm_migrate_users() above.
+$qtxt = "select id from settings where var_grp = 'permissions' and var_name = 'admin_fallback'";
+if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+	try {
+		perm_ensure_an_administrator();
+	} catch (Throwable $e) {
+		error_log('perm_ensure_an_administrator: ' . $e->getMessage());
+	}
+}
+
+// 20261111 CL/ASR SD-816 accountant panel (admin/bogholder_*.php): its tables live in the master database next to the operator
+// panel's (further up, which must run first). partner_panel_schema() uses the master connection and runs once per master,
+// only in a real login and only on PostgreSQL.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
+	include_once(__DIR__ . '/structure/partnerPanelSchema.php');
+	partner_panel_schema();
 }
 
 // 20261203 CL/MMR SST-913: rentalperiod.payment_amount is the amount in øre the bound payment link charges, written with the

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/kontokort.php -----ver 5.1.1 ----2026-11-19------
+// --- systemdata/kontokort.php -----ver 5.1.1 ----2026-12-06------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -50,25 +50,12 @@
 // 20261113 CL/LH SST-1012 The refusal alerts for a delete are translated and shown correctly on a LATIN9 regnskab.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261119 CL/LH SST-1012 An edited refusal text with two %s or a stray % no longer stops the page: sprintf() falls back to str_replace().
+// 20261206 GEM/LH Removed unused confirmSlet() inline JavaScript function.
 @session_start();
 $s_id = session_id();
 $title = "Kontokort";
 $css = "../css/standard.css";
 
-?>
-	<script LANGUAGE="JavaScript">
-	<!--
-	function confirmSlet()
-	{
-		var agree=confirm("Slet?");
-		if (agree)
-	   return true ;
-		else
-	   return false ;
-		}
-	// -->
-	</script>
-<?php
 include("../includes/connect.php");
 $permission_key = 'system.kontoplan';
 include("../includes/online.php");

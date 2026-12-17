@@ -1,5 +1,5 @@
 <?php
-// --- includes/partnerScope.php --- ver 5.1.1 --- 2026.11.24 ---
+// --- includes/partnerScope.php --- ver 5.1.1 --- 2026.12.11 ---
 // LICENSE: GNU GPL v2 or later; see admin/vis_regnskaber.php for the full notice.
 // Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
@@ -10,11 +10,13 @@
 //                 Columns are added to the layer's own tables only (partner_cols_ensure).
 // 20261029 CL/ASR No tables are created here any more: they come from the update chain (operatorPanelSchema.php). partner_layer_ready() lets pages treat everyone as a non-partner user until the tables exist.
 // 20261109 CL/ASR partner_layer_ready() asks operator_panel_ready() (the schema flag, PostgreSQL only) instead of information_schema, so a MySQL/MariaDB master never reads the layer's tables (review #785).
+// 20261109 CL/ASR partner_mail_host() gives the host for links in the panels' mails: SERVER_NAME only when it is saldi.dk, a saldi.dk subdomain or the host in the setting admin/public_host, otherwise that setting or saldi.dk, never a host taken from the request's Host header (review #960).
 // 20261116 CL/ASR New partner_revoke_legacy(): when a partner's link to an account ends, the account also leaves the adgang_til list of the partner's users, because vis_regnskaber.php and aaben_regnskab.php still decide access by that list (review #785).
 //                 partner_move_ledger() calls it for the partner the account leaves.
 // 20261116 CL/ASR MySQL/MariaDB masters are supported too (review #785, SirRolin).
 //                 New ids come from db_insert_id() instead of INSERT … RETURNING, and partner_can() reads can_create through db_bool().
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
+// 20261211 CDX/NTR Use the configured mail host and revoke signed account IDs in legacy access lists.
 
 if (!function_exists('partner_tables_ensure')) {
 include_once(__DIR__ . '/database/compatibility.php');
@@ -73,6 +75,19 @@ function partner_move_ledger($rid, $from_pid, $to_pid, $access, $note) {
 	return '';
 }
 
+/** Read a signed regnskab row ID in the database's integer range. */
+function partner_regnskab_id($value): ?int {
+	if (!is_string($value) || !preg_match('/\A(-?)0*([0-9]+)\z/', $value, $parts)) {
+		return null;
+	}
+	$id = filter_var(
+		$parts[1] . $parts[2],
+		FILTER_VALIDATE_INT,
+		array('options' => array('min_range' => -2147483648, 'max_range' => 2147483647))
+	);
+	return $id === false ? null : $id;
+}
+
 // 20261116 CL/ASR The legacy access list (the fourth field of brugere.rettigheder) still decides access in vis_regnskaber.php and
 //                  aaben_regnskab.php, and partner_migrate_adgang_til() copied it into the partner without clearing it. When a
 //                  partner's link to an account ends, the account leaves the list of each of the partner's users, so they can no
@@ -86,7 +101,7 @@ function partner_revoke_legacy($pid, $rids) {
 	while ($r = db_fetch_array($q)) {
 		list($a, $o, $s, $tmp) = array_pad(explode(",", (string)$r['rettigheder'], 4), 4, '');
 		$list = array_values(array_filter(array_map('trim', explode(",", $tmp)), 'strlen'));
-		$left = array_values(array_filter($list, fn($x) => !(ctype_digit($x) && in_array((int)$x, $rids, true))));
+		$left = array_values(array_filter($list, fn($x) => !in_array(partner_regnskab_id($x), $rids, true)));
 		if ($a == 'on' || in_array('*', $list, true)) $kept[] = $r['brugernavn'];
 		if (count($left) == count($list)) continue;
 		db_modify("update brugere set rettigheder = '" . db_escape_string("$a,$o,$s," . implode(",", $left)) . "' where id = '" . (int)$r['id'] . "'", __FILE__ . " linje " . __LINE__);
@@ -107,6 +122,20 @@ function partner_kept_note($kept) {
 function partner_layer_ready() {
 	include_once(__DIR__ . '/structure/operatorPanelSchema.php');
 	return operator_panel_ready();
+}
+
+// Use the configured host on self-hosted installations. Otherwise accept only Saldi-hosted names.
+function partner_mail_host() {
+	static $h = null;
+	if ($h !== null) return $h;
+	$r = db_fetch_array(db_select("select var_value from settings where var_grp = 'admin' and var_name = 'public_host'", __FILE__ . " linje " . __LINE__, true)); # the master's settings
+	$conf = strtolower(trim((string)($r ? $r['var_value'] : '')));
+	$ok = '/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/';
+	if (preg_match($ok, $conf)) {
+		return $h = $conf;
+	}
+	$sn = strtolower((string)($_SERVER['SERVER_NAME'] ?? ''));
+	return $h = (preg_match($ok, $sn) && ($sn === 'saldi.dk' || str_ends_with($sn, '.saldi.dk'))) ? $sn : 'saldi.dk';
 }
 
 // The master user row of the current session.
