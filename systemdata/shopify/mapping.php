@@ -26,12 +26,14 @@
 // mapping marks the listed items, so the new location gets its stock on the next push.
 //
 // 20261123 CL/MJ SD-865: created, with the location mapping.
+// 20261123 CL/MJ SD-865: the shipping-rate, payment and brand maps (mappingTables.php); each form posts its name in 'form'.
 
 $title = 'Shopify mapping';
 require __DIR__ . '/adminBootstrap.php';
 require_once __DIR__ . '/../../includes/shopify/queue.php';
 require_once __DIR__ . '/../../includes/shopify/services/locations.php';
 require_once __DIR__ . '/../../includes/shopify/services/stock.php';
+require_once __DIR__ . '/mappingTables.php';
 
 $shops = shopify_shops();
 if (!$shops) {
@@ -69,6 +71,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$shopFound) {
 			// the fetch the user asked for did not happen: say so, and save nothing from the same form
 			$errors['form'] = 'shopify.admin.mapping.error.fetch|Lokationerne kunne ikke hentes. Prøv igen.';
 		}
+	} elseif ((string)($_POST['form'] ?? '') !== 'locations') {
+		$errors = shopify_admin_mapping_tables_post((string)($_POST['form'] ?? ''), $shopId, $self, $lagre);
 	} else {
 		$posted = is_array($_POST['location'] ?? null) ? $_POST['location'] : array();
 		foreach ($lagre as $row) {
@@ -122,7 +126,7 @@ if ($canWrite) {
 print "</form>\n";
 
 print "<form method='post' action='" . shopify_admin_h($self) . "' style='margin:8px'>\n" . shopify_admin_form_fields();
-print "<input type='hidden' name='shop' value='$shopId'>";
+print "<input type='hidden' name='shop' value='$shopId'><input type='hidden' name='form' value='locations'>";
 if (isset($errors['form'])) {
 	print '<p>' . shopify_admin_error($errors['form']) . "</p>\n";
 }
@@ -158,3 +162,5 @@ if ($canWrite) {
 	print "<p><input type='submit' value='" . shopify_admin_t('shopify.admin.save|Gem') . "'></p>\n";
 }
 print "</form>\n";
+
+shopify_admin_mapping_tables_render($shopId, $self, $lagre, $errors, $canWrite);

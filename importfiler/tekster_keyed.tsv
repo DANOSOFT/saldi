@@ -10155,6 +10155,26 @@ shopify.admin.error.save	Ændringen kunne ikke gemmes. Prøv igen.	The change co
 shopify.admin.error.shop_key	Kortnavnet skal være 1-40 tegn: a-z, 0-9, _ eller -.	The short name must be 1-40 characters: a-z, 0-9, _ or -.	Kortnavnet må være 1-40 tegn: a-z, 0-9, _ eller -.
 shopify.admin.error.shop_key_taken	En anden shop har allerede dette kortnavn.	Another shop already has this short name.	En annen nettbutikk har allerede dette kortnavnet.
 shopify.admin.error.udstilling_af	Vælg det salgbare lager, udstillingen hører til.	Choose the sellable warehouse the display belongs to.	Velg det salgbare lageret utstillingen hører til.
+shopify.admin.errors.all	Alle	All	Alle
+shopify.admin.errors.count	Antal	Count	Antall
+shopify.admin.errors.kind	Type	Kind	Type
+shopify.admin.errors.last	Senest	Latest	Sist
+shopify.admin.errors.message	Besked	Message	Melding
+shopify.admin.errors.none	Ingen fejl.	No errors.	Ingen feil.
+shopify.admin.errors.open	Åbne	Open	Åpne
+shopify.admin.errors.ref	Hvad	What	Hva
+shopify.admin.errors.rerun	Kør igen	Run again	Kjør igjen
+shopify.admin.errors.rerun_none	Fejlen peger ikke på et job, der kan køres igen.	The error does not point to a job that can be run again.	Feilen peker ikke på en jobb som kan kjøres igjen.
+shopify.admin.errors.rerun_queued	Jobbet køres igen om lidt.	The job will run again shortly.	Jobben kjøres igjen om litt.
+shopify.admin.errors.rerun_running	Jobbet kører allerede.	The job is already running.	Jobben kjører allerede.
+shopify.admin.errors.resolve	Markér som løst	Mark as resolved	Merk som løst
+shopify.admin.errors.resolved	Fejlen er markeret som løst.	The error is marked as resolved.	Feilen er merket som løst.
+shopify.admin.errors.resolved_at	Løst	Resolved	Løst
+shopify.admin.errors.resolved_filter	Løste	Resolved	Løste
+shopify.admin.errors.shop	Shop	Shop	Nettbutikk
+shopify.admin.errors.show	Vis	Show	Vis
+shopify.admin.errors.title	Shopify-fejlliste	Shopify error list	Shopify-feilliste
+shopify.admin.errors.trace	Spor	Trace	Spor
 shopify.admin.flow.customers	Kunder	Customers	Kunder
 shopify.admin.flow.orders	Ordrer	Orders	Ordrer
 shopify.admin.flow.prices	Priser	Prices	Priser
@@ -10173,21 +10193,43 @@ shopify.admin.lager.udstilling_af	Hører til lager	Belongs to warehouse	Hører t
 shopify.admin.lagre.help	Har en webordre intet lager fra Shopify, trækkes den fra de salgbare lagre i prioriteret rækkefølge (1 først). Der sælges aldrig fra et udstillingslager.	When a web order has no warehouse from Shopify, it is taken from the sellable warehouses in order of priority (1 first). A display warehouse is never sold from.	Har en nettordre ikke noe lager fra Shopify, trekkes den fra de salgbare lagrene i prioritert rekkefølge (1 først). Det selges aldri fra et utstillingslager.
 shopify.admin.lagre.none	Der er ingen lagre. Opret dem under Indstillinger → Lager.	There are no warehouses. Create them under Settings → Inventory.	Det finnes ingen lagre. Opprett dem under Innstillinger → Lager.
 shopify.admin.lagre.title	Shopify-lagre	Shopify warehouses	Shopify-lagre
+shopify.admin.mapping.betalingstype	Betalingstype i Saldi	Payment type in Saldi	Betalingstype i Saldi
+shopify.admin.mapping.brand_other	en anden shop	another shop	en annen nettbutikk
+shopify.admin.mapping.brands	Brands	Brands	Merker
+shopify.admin.mapping.brands_help	De formularvarianter (ordrens sprog), shoppen sælger under. Et brand kan kun høre til én shop.	The form variants (the order's language) the shop sells under. A brand can only belong to one shop.	Formularvariantene (ordrens språk) nettbutikken selger under. Et merke kan bare høre til én nettbutikk.
+shopify.admin.mapping.card_brand	Korttype	Card type	Korttype
+shopify.admin.mapping.delete	Slet	Delete	Slett
+shopify.admin.mapping.error.betalingstype	Vælg betalingstypen i Saldi.	Choose the payment type in Saldi.	Velg betalingstypen i Saldi.
+shopify.admin.mapping.error.brand_taken	Brandet sælges allerede af en anden shop.	The brand is already sold by another shop.	Merket selges allerede av en annen nettbutikk.
 shopify.admin.mapping.error.fetch	Lokationerne kunne ikke hentes. Prøv igen.	The locations could not be fetched. Try again.	Lokasjonene kunne ikke hentes. Prøv igjen.
+shopify.admin.mapping.error.gateway	Skriv betalingsudbyderen fra Shopify.	Enter the payment gateway from Shopify.	Skriv betalingsleverandøren fra Shopify.
+shopify.admin.mapping.error.lager	Vælg et lager.	Choose a warehouse.	Velg et lager.
+shopify.admin.mapping.error.payment_taken	Udbyder og korttype står der allerede.	The gateway and card type are already listed.	Leverandør og korttype står der allerede.
+shopify.admin.mapping.error.rate_name	Skriv fragtmetodens navn, som det står i Shopify.	Enter the shipping rate's name as Shopify shows it.	Skriv fraktmetodens navn slik det står i Shopify.
+shopify.admin.mapping.error.rate_taken	Fragtmetoden står der allerede.	The shipping rate is already listed.	Fraktmetoden står der allerede.
 shopify.admin.mapping.error.remap	En lokation skiftes med worker-kommandoen remap, så lageret i den gamle lokation nulstilles først.	A location is changed with the worker command remap, so the stock at the old location is zeroed first.	En lokasjon endres med worker-kommandoen remap, slik at lageret i den gamle lokasjonen nullstilles først.
 shopify.admin.mapping.error.shop	Shoppen findes ikke længere. Vælg shoppen igen.	The shop no longer exists. Choose the shop again.	Nettbutikken finnes ikke lenger. Velg nettbutikken på nytt.
 shopify.admin.mapping.error.taken	Lokationen bruges allerede af et andet lager.	The location is already used by another warehouse.	Lokasjonen brukes allerede av et annet lager.
 shopify.admin.mapping.error.unknown	Lokationen findes ikke i shoppen. Hent lokationer igen.	The location does not exist in the shop. Fetch the locations again.	Lokasjonen finnes ikke i nettbutikken. Hent lokasjonene på nytt.
+shopify.admin.mapping.error.vare	Vælg fragtvaren.	Choose the freight item.	Velg fraktvaren.
 shopify.admin.mapping.fetch	Hent lokationer	Fetch locations	Hent lokasjoner
 shopify.admin.mapping.fetch_queued	Lokationerne hentes fra Shopify. Genindlæs siden om et øjeblik.	The locations are being fetched from Shopify. Reload the page in a moment.	Lokasjonene hentes fra Shopify. Last inn siden på nytt om et øyeblikk.
 shopify.admin.mapping.fetched_at	Lokationer hentet	Locations fetched	Lokasjoner hentet
+shopify.admin.mapping.gateway	Udbyder i Shopify	Gateway in Shopify	Leverandør i Shopify
 shopify.admin.mapping.help	Vælg den Shopify-lokation, hvert lager svarer til. En lokation kan kun bruges af ét lager.	Choose the Shopify location each warehouse corresponds to. A location can only be used by one warehouse.	Velg Shopify-lokasjonen hvert lager tilsvarer. En lokasjon kan bare brukes av ett lager.
 shopify.admin.mapping.location	Lokation i Shopify	Location in Shopify	Lokasjon i Shopify
 shopify.admin.mapping.missing	Salgbart lager uden lokation: lagertallet sendes ikke til shoppen.	Sellable warehouse without a location: its stock is not sent to the shop.	Salgbart lager uten lokasjon: lagertallet sendes ikke til nettbutikken.
 shopify.admin.mapping.never_fetched	Lokationerne er ikke hentet endnu.	The locations have not been fetched yet.	Lokasjonene er ikke hentet ennå.
 shopify.admin.mapping.no_shops	Der er ingen shops endnu.	There are no shops yet.	Det finnes ingen nettbutikker ennå.
+shopify.admin.mapping.payment	Betalinger	Payments	Betalinger
+shopify.admin.mapping.payment_help	Betalingsudbyderen og korttypen fra Shopify og den betalingstype, betalingen bogføres som. Uden korttype gælder linjen alle kort fra udbyderen. Uden en linje bogføres betalingen som Ukendt kort, og der gives en alarm.	The payment gateway and card type from Shopify and the payment type the payment is posted as. Without a card type the line covers every card from the gateway. Without a line the payment is posted as Unknown card and an alarm is raised.	Betalingsleverandøren og korttypen fra Shopify og betalingstypen betalingen bokføres som. Uten korttype gjelder linjen alle kort fra leverandøren. Uten en linje bokføres betalingen som Ukjent kort, og det gis en alarm.
+shopify.admin.mapping.pickup_lager	Afhentningslager	Pickup warehouse	Hentelager
+shopify.admin.mapping.rate_name	Fragtmetode i Shopify	Shipping rate in Shopify	Fraktmetode i Shopify
 shopify.admin.mapping.remap_note	En lokation, der er valgt, skiftes eller fjernes af Danosoft med worker-kommandoen remap, så lageret i den gamle lokation nulstilles først.	A location that has been chosen is changed or removed by Danosoft with the worker command remap, so the stock at the old location is zeroed first.	En lokasjon som er valgt, endres eller fjernes av Danosoft med worker-kommandoen remap, slik at lageret i den gamle lokasjonen nullstilles først.
+shopify.admin.mapping.shipping	Fragtmetoder	Shipping rates	Fraktmetoder
+shopify.admin.mapping.shipping_help	Fragtmetoden fra Shopify og den fragtvare, ordren får. Uden en linje her bruges shoppens standardfragtvare, og der gives en alarm. Afhentningslager bruges, når kunden henter selv.	The shipping rate from Shopify and the freight item the order gets. Without a line here the shop's default freight item is used and an alarm is raised. The pickup warehouse is used when the customer collects the order.	Fraktmetoden fra Shopify og fraktvaren ordren får. Uten en linje her brukes nettbutikkens standard fraktvare, og det gis en alarm. Hentelager brukes når kunden henter selv.
 shopify.admin.mapping.title	Shopify-mapping	Shopify mapping	Shopify-mapping
+shopify.admin.mapping.varenr	Fragtvare (varenr.)	Freight item (item no.)	Fraktvare (varenr.)
 shopify.admin.menu	Shopify	Shopify	Shopify
 shopify.admin.no_access	Du har ikke adgang til Shopify-opsætningen.	You do not have access to the Shopify setup.	Du har ikke tilgang til Shopify-oppsettet.
 shopify.admin.not_installed	Shopify-modulet er ikke installeret på dette regnskab.	The Shopify module is not installed on this account.	Shopify-modulen er ikke installert på dette regnskapet.
@@ -10212,9 +10254,22 @@ shopify.admin.shop.primary	Primær	Primary	Primær
 shopify.admin.shop.web_kasse	Webkasse	Web register	Webkasse
 shopify.admin.shop.webhook_secret	Webhook-hemmelighed	Webhook secret	Webhook-hemmelighet
 shopify.admin.shops.title	Shopify-shops	Shopify shops	Shopify-nettbutikker
+shopify.admin.tab.errors	Fejlliste	Error list	Feilliste
 shopify.admin.tab.lagre	Lagre	Warehouses	Lagre
 shopify.admin.tab.mapping	Mapping	Mapping	Mapping
 shopify.admin.tab.shops	Shops	Shops	Nettbutikker
+shopify.admin.tab.trace	Spor	Trace	Spor
+shopify.admin.trace.at	Tid	Time	Tid
+shopify.admin.trace.body	Indhold	Content	Innhold
+shopify.admin.trace.choose	Flere ordrer har det nummer. Vælg ordren:	Several orders have that number. Choose the order:	Flere ordrer har det nummeret. Velg ordren:
+shopify.admin.trace.detail	Detaljer	Details	Detaljer
+shopify.admin.trace.gid	Shopify-ordre (GID eller nummer)	Shopify order (GID or number)	Shopify-ordre (GID eller nummer)
+shopify.admin.trace.invalid	Skriv et Shopify-ordre-GID, et ordrenummer fra Shopify eller et Saldi-ordre-id.	Enter a Shopify order GID, an order number from Shopify or a Saldi order id.	Skriv en Shopify-ordre-GID, et ordrenummer fra Shopify eller en Saldi-ordre-id.
+shopify.admin.trace.none	Intet registreret for ordren.	Nothing recorded for the order.	Ingenting registrert for ordren.
+shopify.admin.trace.ordre	eller Saldi-ordre-id	or Saldi order id	eller Saldi-ordre-id
+shopify.admin.trace.source	Kilde	Source	Kilde
+shopify.admin.trace.title	Shopify-spor	Shopify trace	Shopify-spor
+shopify.admin.trace.what	Hvad	What	Hva
 shopify.movelist.all	Alle	All	Alle
 shopify.movelist.bad_date	Ugyldig dato.	Invalid date.	Ugyldig dato.
 shopify.movelist.day	Dato	Date	Dato
