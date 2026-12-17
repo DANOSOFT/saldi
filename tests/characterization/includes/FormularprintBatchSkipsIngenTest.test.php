@@ -76,7 +76,12 @@ final class FormularprintBatchSkipsIngenTest extends TestCase
         return (int)$order['id'];
     }
 
-    /** @param list<int> $orderIds @return array<string, mixed> the runner's JSON */
+    /**
+     * Runs a batch print of $orderIds in a child process.
+     *
+     * @param list<int> $orderIds
+     * @return array{returned: string, printed: string, mails: list<array{ordre_id: string, email: string, file: string, subject: string}>, print_files: mixed, work_files: mixed} the runner's JSON
+     */
     private function batch(array $orderIds): array
     {
         $res = CharacterizationEnv::runChild(
@@ -90,7 +95,12 @@ final class FormularprintBatchSkipsIngenTest extends TestCase
         return $json;
     }
 
-    /** @param array<string, mixed> $json @return list<array{int, string, string}> order id, address, subject per mail */
+    /**
+     * The mails the runner caught, as order id, address and subject.
+     *
+     * @param array<string, mixed> $json
+     * @return list<array{int, string, string}>
+     */
     private static function mails(array $json): array
     {
         return array_map(fn(array $m): array => [(int)$m['ordre_id'], $m['email'], $m['subject']], $json['mails']);
