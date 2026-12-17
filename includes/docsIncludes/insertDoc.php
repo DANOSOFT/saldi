@@ -686,22 +686,4 @@ print findtekst(1414, $sprog_id).":<br><br><input class='inputbox' name='uploade
 print "<input type='submit' value='".findtekst(1078, $sprog_id)."'>";
 print "</form>";
 #*******************
-/*
-$queryParameters = 
-	"sourceId=$sourceId"."&".
-	"kladde_id=$kladde_id"."&".
-	"source=$source"."&".
-	"bilag=$bilag"."&".
-	"fokus=$fokus"."&".
-	"bilag_id=$sourceId";
-
-
-// Generate the URL with the query parameters
-$targetPage = "docsIncludes/emailDoc.php?" . $queryParameters;
-
-
-print "<button id=\"emailD\">Email files</button>";
-#****************
-print "</td></tr>";
-*/
 ?>
