@@ -13,6 +13,7 @@
 // History:
 // 20261217 CL/MMR SST-1170 Created.
 // 20261217 CL/MMR SST-1170 A stock pair without a project, an explicit order project group and an apostrophe in the project (Codex).
+// 20261217 CL/MMR SST-1170 Item and stock pair projects vary independently, two stock pairs, and an apostrophe in the invoice number (Codex).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -76,29 +77,37 @@ final class PurchaseInvoiceNullProjectTest extends CharacterizationTestCase
         $this->assertEqualsWithDelta(['' => 300.0, 'P1' => 100.0], $byProject, 0.0001, 'the NULL and empty lines post 300 without a project, the P1 line 100 on P1');
     }
 
-    /** @return array<string, array{0: ?string, 1: string}> Project key of the item line and the stock pair, and the order's project. */
+    /**
+     * @return array<string, array{0: ?string, 1: ?string, 2: string}> Project of the item line, of the stock pair, and of the order.
+     */
     public static function adjustmentPairs(): array
     {
         return [
-            'NULL lines, no order project' => [null, ''],
-            'empty lines, no order project' => ['', ''],
-            'NULL lines, order project H1' => [null, 'H1'],
-            'empty lines, order project H1' => ['', 'H1'],
+            'NULL item and pair, no order project' => [null, null, ''],
+            'empty item and pair, no order project' => ['', '', ''],
+            'NULL item and pair, order project H1' => [null, null, 'H1'],
+            'empty item and pair, order project H1' => ['', '', 'H1'],
+            'empty item, pair on H1, order project H1' => ['', 'H1', 'H1'],
+            'NULL item, pair on H1, order project H1' => [null, 'H1', 'H1'],
+            'item on H1, NULL pair, order project H1' => ['H1', null, 'H1'],
+            'NULL item, pair on P2, no order project' => [null, 'P2', ''],
         ];
     }
 
     /**
-     * A received purchase of 1 x 100 + 25 % VAT with a stock pair (posnr -1, +40 and -40 on two accounts) whose
-     * lines have no project. Before, with an order project, the first pass replaced the empty project key by the
-     * order's project, so the second pass looked for the stock pair under that project, posted nothing for it and,
-     * as the pair nets to zero, the sum check let it through. Now both passes use the line key and every row posts
-     * on the order's project.
+     * A received purchase of 1 x 100 + 25 % VAT with a stock pair (posnr -1, +40 and -40 on two accounts, no item).
+     * Before, the second pass only looked for the stock pair under the item lines' projects (after the first pass had
+     * replaced an empty one by the order's project). A pair under another project was not posted, and, as it nets to
+     * zero, the sum check let the invoice through and the pair was deleted. Now the second pass groups the pair by
+     * its own project, every row is posted once, and a row without a project posts on the order's project.
      */
     #[DataProvider('adjustmentPairs')]
-    public function test_a_stock_pair_without_a_project_is_posted_in_the_second_pass(?string $lineProject, string $orderProject): void
+    public function test_a_stock_pair_is_posted_in_the_second_pass(?string $itemProject, ?string $pairProject, string $orderProject): void
     {
-        [$order, $purchaseAccount] = $this->receivedPurchase('KO', [[1, $lineProject]], $orderProject);
-        [$stockAccount, $costAccount] = $this->addStockPair($order['id'], $lineProject, 40.0);
+        [$order, $purchaseAccount] = $this->receivedPurchase('KO', [[1, $itemProject]], $orderProject);
+        [$stockAccount, $costAccount] = $this->addStockPair($order['id'], $pairProject, 40.0);
+        $itemLedger = ($itemProject ?? '') !== '' ? $itemProject : $orderProject;
+        $pairLedger = ($pairProject ?? '') !== '' ? $pairProject : $orderProject;
 
         $res = $this->postPurchase($order['id']);
 
@@ -106,11 +115,49 @@ final class PurchaseInvoiceNullProjectTest extends CharacterizationTestCase
         $rows = self::rows('SELECT kontonr, debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
         $this->assertEqualsWithDelta(165.0, self::sumOf($rows, 'debet'), 0.0001, "100 + 25 VAT + 40 stock is debited.\nstdout: {$res['stdout']}");
         $this->assertEqualsWithDelta(165.0, self::sumOf($rows, 'kredit'), 0.0001, '125 to the supplier + 40 stock is credited');
-        $this->assertSame([[$orderProject, 40.0, 0.0]], $this->postedOn($rows, $costAccount), 'the +40 stock line is posted once, on the order project');
-        $this->assertSame([[$orderProject, 0.0, 40.0]], $this->postedOn($rows, $stockAccount), 'the -40 stock line is posted once, on the order project');
-        $this->assertSame([[$orderProject, 100.0, 0.0]], $this->postedOn($rows, $purchaseAccount), 'the item line is posted once, on the order project');
+        $this->assertSame([[$pairLedger, 40.0, 0.0]], $this->postedOn($rows, $costAccount), 'the +40 stock line is posted once');
+        $this->assertSame([[$pairLedger, 0.0, 40.0]], $this->postedOn($rows, $stockAccount), 'the -40 stock line is posted once');
+        $this->assertSame([[$itemLedger, 100.0, 0.0]], $this->postedOn($rows, $purchaseAccount), 'the item line is posted once');
+        $this->assertSame('4', (string)self::one('SELECT status FROM ordrer WHERE id = $1', [$order['id']])['status'], 'the order is posted');
         $left = self::one('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1 AND posnr < 0', [$order['id']]);
         $this->assertSame('0', (string)$left['n'], 'the stock pair is removed after posting');
+    }
+
+    /** Two stock pairs, one without a project (±40) and one on H1 (±30), order project H1: each row posts once on H1. */
+    public function test_a_blank_and_a_project_stock_pair_are_both_posted(): void
+    {
+        [$order, $purchaseAccount] = $this->receivedPurchase('KO', [[1, '']], 'H1');
+        [$stockAccount, $costAccount] = $this->addStockPair($order['id'], null, 40.0);
+        $this->addStockPair($order['id'], 'H1', 30.0);
+
+        $res = $this->postPurchase($order['id']);
+
+        $this->assertStringNotContainsString('uoverensstemmelse', $res['stdout'] . $res['stderr'], 'no posting sum mismatch');
+        $rows = self::rows('SELECT kontonr, debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertEqualsWithDelta(195.0, self::sumOf($rows, 'debet'), 0.0001, "100 + 25 VAT + 40 + 30 stock is debited.\nstdout: {$res['stdout']}");
+        $this->assertEqualsWithDelta(195.0, self::sumOf($rows, 'kredit'), 0.0001, '125 to the supplier + 40 + 30 stock is credited');
+        $this->assertSame([['H1', 30.0, 0.0], ['H1', 40.0, 0.0]], $this->postedOn($rows, $costAccount), 'both + stock lines are posted once on H1');
+        $this->assertSame([['H1', 0.0, 30.0], ['H1', 0.0, 40.0]], $this->postedOn($rows, $stockAccount), 'both - stock lines are posted once on H1');
+        $left = self::one('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1 AND posnr < 0', [$order['id']]);
+        $this->assertSame('0', (string)$left['n'], 'both stock pairs are removed after posting');
+    }
+
+    /** A supplier invoice number with an apostrophe posts and is stored as typed in the open item and the ledger. */
+    public function test_an_invoice_number_with_an_apostrophe_is_posted_as_typed(): void
+    {
+        [$order] = $this->receivedPurchase('KO', [[1, null]]);
+        self::rows("UPDATE ordrer SET fakturanr = 'INV''42', modtagelse = 7 WHERE id = $1", [$order['id']]);
+
+        $res = $this->postPurchase($order['id']);
+
+        $rows = self::rows('SELECT debet, kredit, faktura, beskrivelse FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'debet'), 0.0001, "125 is debited.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'kredit'), 0.0001, '125 is credited');
+        $this->assertSame(["INV'42"], array_values(array_unique(array_column($rows, 'faktura'))), 'every ledger row has the invoice number as typed');
+        $this->assertSame(["Lev. fakt.nr:INV'42, modt.nr: 7"], array_values(array_unique(array_column($rows, 'beskrivelse'))), 'the description has the invoice number as typed');
+        $open = self::one('SELECT faktnr, beskrivelse FROM openpost WHERE refnr = $1', [$order['id']]);
+        $this->assertSame("INV'42", $open['faktnr'], 'the open item has the invoice number as typed');
+        $this->assertSame("Lev. fakt.nr:INV'42, modt.nr: 7", $open['beskrivelse'], 'the open item description has it as typed');
     }
 
     /**
