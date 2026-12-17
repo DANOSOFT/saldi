@@ -1,9 +1,24 @@
 <?php
+// API keys give access to a ledger's data, so only a logged-in administrator of the master database may manage them (SD-661).
+@session_start();
+$s_id = session_id();
+$webservice = true; // online.php returns 'Session expired' instead of printing its login redirect
+
+ob_start(); // online.php may print page output; this page answers JSON only
 require_once('../../includes/connect.php');
 require_once('../../includes/db_query.php');
+$online_result = include(__DIR__ . '/../../includes/online.php');
+require_once __DIR__ . '/../../includes/stdFunc/masterAdminRight.php';
+while (ob_get_level()) { ob_end_clean(); }
 
 // Set headers
 header('Content-Type: application/json');
+
+if ($online_result === 'Session expired' || $db != $sqdb || !masterUserHasAdminRights($brugernavn_raw)) {
+    http_response_code($online_result === 'Session expired' ? 401 : 403);
+    echo json_encode(['error' => true, 'message' => 'Access denied']);
+    exit;
+}
 
 // Helper function to generate a secure API key
 function generateApiKey() {
