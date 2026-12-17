@@ -30,6 +30,7 @@
 //                 The id comes from sagerBilagIndsaet(); when the insert fails (id 0) no file is stored and no row is deleted.
 //                 The upload error redraws the form with the description too (upload() takes nine arguments; eight stopped the page).
 // 20261217 LOE SST-941 upload() is called with all nine arguments on the "Nyt bilag" page, and ret_bilag() reads ansatmappebilag and saves back to this page.
+// 20261217 LOE SST-941 (review) Escape the form values and the voucher iframe URL, cast the ids as they are read, and handle the edit POST before the form is drawn.
 @session_start();
 $s_id=session_id();
 
@@ -108,9 +109,9 @@ $filnavn = NULL;
 
 if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 	if ($_GET['kilde_id']) {
-		$kilde_id    = if_isset($_GET['kilde_id']);
+		$kilde_id    = (int) if_isset($_GET['kilde_id']);
 		$kilde       = if_isset($_GET['kilde']);
-		$bilag_id    = if_isset($_GET['bilag_id']);
+		$bilag_id    = (int) if_isset($_GET['bilag_id']);
 		$bilag       = if_isset($_GET['bilag']);
 		$fokus       = if_isset($_GET['fokus']);
 		$ny          = if_isset($_GET['ny']);
@@ -119,9 +120,9 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 		$fase        = if_isset($_GET['fase']);
 	} else {
 		$submit      = $_POST['submit'];
-		$kilde_id    = $_POST['kilde_id'];
+		$kilde_id    = (int) $_POST['kilde_id'];
 		$kilde       = $_POST['kilde'];
-		$bilag_id    = $_POST['bilag_id'];
+		$bilag_id    = (int) $_POST['bilag_id'];
 		$bilag       = $_POST['bilag'];
 		$fokus       = $_POST['fokus'];
 		$kategori    = trim(if_isset($_POST['ny_kategori']));
@@ -132,7 +133,13 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 	} 
 	
 	
-	if ($bilag_id) {
+	if (isset($_POST['ret_bilag']) && $bilag_id) {
+		if (isset($_POST['beskrivelse'])) {
+			$bilag_beskrivelse=db_escape_string($_POST['beskrivelse']);
+			db_modify("update ansatmappebilag set beskrivelse='$bilag_beskrivelse' where id = '" . (int) $bilag_id . "'",__FILE__ . " linje " . __LINE__);
+		}
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=medarbejdermappe.php?funktion=vis_ansatmappe&amp;ansatmappe_id=$kilde_id\">";
+	} elseif ($bilag_id) {
 		ret_bilag($bilag_id);
 	} elseif ($filnavn) { 
 		vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn);
@@ -224,16 +231,6 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 		}
 	} else upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,'','');
 }
-// Her updateres fase, kategori og bilag til bilag
-if (isset($_POST['ret_bilag']) && $bilag_id) {
-		$bilag_beskrivelse=db_escape_string($_POST['beskrivelse']);
-		/*$bilag_fase=db_escape_string($_POST['bilag_fase']);
-		$bilag_kategori=trim(if_isset($_POST['ny_kategori']));
-		if (!$bilag_kategori) $bilag_kategori=if_isset($_POST['kategori']);
-		*/
-		db_modify("update ansatmappebilag set beskrivelse='$bilag_beskrivelse' where id = '" . (int) $bilag_id . "'",__FILE__ . " linje " . __LINE__);
-				print "<meta http-equiv=\"refresh\" content=\"0;URL=medarbejdermappe.php?funktion=vis_ansatmappe&amp;ansatmappe_id=$kilde_id\">";
-	}
 ################################################################################################################
 function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$messages,$beskrivelse){
 
@@ -242,7 +239,7 @@ function upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,$message
 	global $sprog_id;
 		
 	$ans_id = $_SESSION['ans_id'];
-	$ansatmappe_id=if_isset($_GET['ansatmappe_id']);
+	$ansatmappe_id=(int)if_isset($_GET['ansatmappe_id']);
 	
 	if(!$ans_id) $ans_id=$ansat_id;
 	
@@ -296,15 +293,15 @@ print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
 print "<input type=\"hidden\" name=\"MAX_FILE_SIZE\" value=\"100000000\">\n";
 print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"$kilde\">\n";
+print "<input type=\"hidden\" name=\"kilde\" value=\"" . htmlspecialchars((string) $kilde, ENT_QUOTES, $charset) . "\">\n";
 print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
-print "<input type=\"hidden\" name=\"bilag\" value=\"$bilag\">\n";
-print "<input type=\"hidden\" name=\"fokus\" value=\"$fokus\">\n";
-print "<input type=\"hidden\" name=\"fase\" value=\"$fase\">\n";
+print "<input type=\"hidden\" name=\"bilag\" value=\"" . htmlspecialchars((string) $bilag, ENT_QUOTES, $charset) . "\">\n";
+print "<input type=\"hidden\" name=\"fokus\" value=\"" . htmlspecialchars((string) $fokus, ENT_QUOTES, $charset) . "\">\n";
+print "<input type=\"hidden\" name=\"fase\" value=\"" . htmlspecialchars((string) $fase, ENT_QUOTES, $charset) . "\">\n";
 
 print "</td></tr>\n";
 print "<tr><td>".findtekst('3121|Mappenavn', $sprog_id).":</td><td><b>$ansatmappebeskrivelse</b></td></tr>\n";
-print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id).":</td><td><input style=\"width:380px\" type=\"text\" name=\"beskrivelse\" value=\"$beskrivelse\"></td></tr>\n";
+print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id).":</td><td><input style=\"width:380px\" type=\"text\" name=\"beskrivelse\" value=\"" . htmlspecialchars((string) $beskrivelse, ENT_QUOTES, $charset) . "\"></td></tr>\n";
 /*
 print "<tr><td>Fase</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
 for($y=0;$y<=count($tjek_id);$y++) {
@@ -430,7 +427,7 @@ function vis_bilag($kilde_id,$kilde,$bilag_id,$fokus,$filnavn){
 	if (file_exists("../temp/$db/$ftpfilnavn")) {
 		rename("../temp/$db/$ftpfilnavn", "../temp/$db/$filnavn");
 	}
-	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=$filnavn&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=$kilde\"></iframe></td></tr>";
+	print "<tr><td width=100% height=100% align=\"center\" valign=\"middle\"><iframe frameborder=\"no\" width=\"100%\" height=\"100%\" scrolling=\"auto\" src=\"vis_bilag.php?filnavn=" . htmlspecialchars((string) $filnavn, ENT_QUOTES, $charset, false) . "&db=$db&bilag_id=$bilag_id&kilde_id=$kilde_id&kilde=" . htmlspecialchars((string) $kilde, ENT_QUOTES, $charset) . "\"></iframe></td></tr>";
 }
 
 function ret_bilag() {
@@ -467,12 +464,12 @@ if ($kilde=='sager') {
 }
 */
 $r=db_fetch_array(db_select("select * from ansatmappebilag where id='$bilag_id'",__FILE__ . " linje " . __LINE__));
-	$bilag_beskrivelse=$r['beskrivelse'];
+	$bilag_beskrivelse=$r['beskrivelse'] ?? '';
 	//$bilag_fase=$r['bilag_fase'];
 	//$bilag_kategori=$r['kategori'];
 	
 print "<div class=\"maincontentLargeHolder\">\n";
-print "<form method=\"post\" action=\"bilag_ansatmappe.php?ansatmappe_id=$kilde_id&amp;kilde=$kilde&amp;kilde_id=$kilde_id&amp;bilag_id=$bilag_id\">\n";
+print "<form method=\"post\" action=\"bilag_ansatmappe.php?ansatmappe_id=$kilde_id&amp;kilde=\" . htmlspecialchars((string) $kilde, ENT_QUOTES, $charset) . \"&amp;kilde_id=$kilde_id&amp;bilag_id=$bilag_id\">\n";
 print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
 print "<tbody>\n";
 print "<tr><td width=\"100%\" align=\"center\">\n";
@@ -482,12 +479,12 @@ print "<tr><td colspan=\"2\" width=\"100%\" align=\"center\">".findtekst('3151|R
 print "<tr><td colspan=\"2\" width=\"100%\" align=center><br>\n";
 
 print "<input type=\"hidden\" name=\"kilde_id\" value=\"$kilde_id\">\n";
-print "<input type=\"hidden\" name=\"kilde\" value=\"$kilde\">\n";
+print "<input type=\"hidden\" name=\"kilde\" value=\"" . htmlspecialchars((string) $kilde, ENT_QUOTES, $charset) . "\">\n";
 print "<input type=\"hidden\" name=\"bilag_id\" value=\"$bilag_id\">\n";
 
 print "</td></tr>\n";
 if ($kilde=='sager') {
-	print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"$bilag_beskrivelse\"></td></tr>\n";
+	print "<tr><td>".findtekst('914|Beskrivelse', $sprog_id)."</td><td><input style=\"width:400px\" type=\"text\" name=\"beskrivelse\" value=\"".htmlspecialchars($bilag_beskrivelse, ENT_QUOTES, $charset)."\"></td></tr>\n";
 	//print "<tr><td>Beskrivelse</td><td><b>$bilag_beskrivelse</b></td></tr>\n";
 	/*
 	print "<tr><td>Fase</td><td><select style=\"width:400px\" name=\"bilag_fase\">\n";
