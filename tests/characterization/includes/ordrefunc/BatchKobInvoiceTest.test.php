@@ -12,7 +12,7 @@
 // History:
 // 20261217 CL/MMR SST-1171 Created.
 // 20261217 CL/MMR SST-1171 The item group's box3 is restored too, and the restore is checked (Codex).
-// 20261217 CL/MMR SST-1171 Large quantities and prices on both stock paths are checked digit for digit (Codex).
+// 20261217 CL/MMR SST-1171 Large quantities on both stock paths are checked digit for digit; prices as before the fix, also at a half step (Codex, Morten).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -107,29 +107,29 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
     }
 
     /**
-     * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: string}>
-     *         [stock path, quantity, line price, cost price, expected stock line price], amounts as numeric(15,3) text
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}>
+     *         [stock path, quantity, line price, discount %, cost price, expected stock line and batch price], as numeric(15,3) text
      */
-    public static function largeAmounts(): array
+    public static function quantitiesAndPrices(): array
     {
         return [
-            'box8, largest quantity' => ['box8', '999999999999.999', '100.000', '40.000', '40.000'],
-            'box8, large cost price' => ['box8', '1.125', '100.000', '123456789012.345', '123456789012.345'],
-            'box9, large quantity and line price' => ['box9', '123456789012.345', '123456789012.345', '40.000', '123456789012.345'],
-            'box9, ordinary discount case' => ['box9', '2.000', '100.375', '40.000', '80.300'],
+            'box8, largest quantity' => ['box8', '999999999999.999', '100.000', '0', '40.000', '40.000'],
+            'box9, large quantity' => ['box9', '123456789012.345', '100.000', '0', '40.000', '100.000'],
+            'box9, 100.375 less 20 %' => ['box9', '2.000', '100.375', '20', '40.000', '80.300'],
+            'box9, 5.050 less 85 % (half step)' => ['box9', '1.000', '5.050', '85', '40.000', '0.758'],
+            'box9, -5.050 less 85 % (half step)' => ['box9', '1.000', '-5.050', '85', '40.000', '-0.758'],
         ];
     }
 
     /**
-     * Quantities and prices reach the stock lines and the batch row digit for digit, up to the columns' numeric(15,3)
-     * limits: the quantity is copied as stored and the prices are written with 3 decimals, not as a 14-digit float.
-     * The box9 case with a 20 % discount keeps the ordinary rounding (100.375 less 20 % = 80.300).
+     * The quantity reaches both stock lines exactly as stored, up to the column's numeric(15,3) limit. The prices are
+     * computed as before the fix (Morten 17/12): the net line price, rounded by the database to 3 decimals, also at a
+     * half step.
      */
-    #[DataProvider('largeAmounts')]
-    public function test_large_amounts_keep_every_digit(string $path, string $quantity, string $linePrice, string $costPrice, string $stockPrice): void
+    #[DataProvider('quantitiesAndPrices')]
+    public function test_the_quantity_is_copied_as_stored_and_prices_as_before(string $path, string $quantity, string $linePrice, string $discount, string $costPrice, string $price): void
     {
         [$sale, $lineId, $batchId, $item] = $this->saleWithBatchKobRow('P1');
-        $discount = $stockPrice === '80.300' ? '20' : '0';
         self::rows('UPDATE ordrelinjer SET antal = $2, pris = $3, rabat = $4 WHERE id = $1', [$lineId, $quantity, $linePrice, $discount]);
         self::rows('UPDATE batch_kob SET antal = $2, pris = NULL WHERE id = $1', [$batchId, $quantity]);
         self::rows('UPDATE varer SET kostpris = $2 WHERE id = $1', [$item['id'], $costPrice]);
@@ -137,15 +137,14 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
         [$out] = $this->runBatchKobBefore2015($sale['id'], $item, $path);
 
         $this->assertSame([], $out['diagnostics'], 'batch_kob() raises no PHP warnings or notices');
-        $lines = self::rows('SELECT antal::text AS antal, pris::text AS pris FROM ordrelinjer WHERE ordre_id = $1 AND posnr = -1 ORDER BY pris', [$sale['id']]);
-        $this->assertSame(
-            [['antal' => $quantity, 'pris' => '-' . $stockPrice], ['antal' => $quantity, 'pris' => $stockPrice]],
-            $lines,
-            'both stock lines carry the quantity and the price exactly'
-        );
+        $lines = self::rows('SELECT antal::text AS antal, pris::text AS pris FROM ordrelinjer WHERE ordre_id = $1 AND posnr = -1 ORDER BY pris::numeric', [$sale['id']]);
+        $stockPrice = $path === 'box8' ? $costPrice : $price;
+        $negative = str_starts_with($stockPrice, '-') ? substr($stockPrice, 1) : '-' . $stockPrice;
+        $expected = [['antal' => $quantity, 'pris' => $negative], ['antal' => $quantity, 'pris' => $stockPrice]];
+        usort($expected, static fn($x, $y) => (float)$x['pris'] <=> (float)$y['pris']);
+        $this->assertSame($expected, $lines, 'both stock lines carry the quantity exactly and the price');
         $batch = self::one('SELECT pris::text AS pris FROM batch_kob WHERE id = $1', [$batchId]);
-        $netLinePrice = $discount === '0' ? $linePrice : '80.300';
-        $this->assertSame($netLinePrice, $batch['pris'], 'the batch row gets the net line price exactly');
+        $this->assertSame($path === 'box8' ? $linePrice : $price, $batch['pris'], 'the batch row gets the net line price');
     }
 
     /**

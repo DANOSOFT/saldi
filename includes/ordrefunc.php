@@ -238,9 +238,9 @@
 //                The returside goes through nav_sanitize_returside() first: finans/ordre.php passes it straight from the request (review).
 // 20261217 CL/MMR SST-1171 batch_kob(): the order line's price is read with a quoted key, so PHP 8 no longer stops on the constant pris.
 //                 The stock lines take the order line's project, since batch_kob has no projekt column.
-//                 The unused reads of the missing serienr and batch_kob_id columns and the unused counter are gone, and $diff starts at 0 for each batch row.
+//                 The unused reads of the missing serienr and batch_kob_id columns and the unused counter are gone, and $diff starts at 0.
 //                 Its ids and fiscal year are cast and its text values escaped before they go into SQL, and its one-line if bodies have braces (Codex).
-//                 The quantity is copied as stored and the prices are written with 3 decimals, so large amounts keep every digit (Codex).
+//                 The quantity is copied as stored; the price calculation is unchanged (Morten 17/12).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
@@ -2429,19 +2429,17 @@ function batch_kob($id, $art)
 	global $valutakurs;
 	global $regnaar;
 
-	# 20261217 ids, quantities, prices and the fiscal year are cast, text values escaped before they go into SQL (SST-1171)
+	# 20261217 ids and the fiscal year are cast, text values escaped before they go into SQL; prices are computed as before (SST-1171)
 	$id = (int)$id;
 	$regnaarSql = (int)$regnaar;
 	$fakturadateSql = db_escape_string((string)$fakturadate);
-	# Prices go into numeric(15,3) columns: written with 3 decimals, so large amounts keep every digit.
-	$sqlDecimal = static fn($value): string => sprintf('%.3F', round((float)$value, 3));
 
 	$r = db_fetch_array(db_select("select box6 from grupper where art = 'DIV' and kodenr = '3'", __FILE__ . " linje " . __LINE__));
 	$fifo = $r['box6'];
 
+	$diff = 0; # 20261217 was undefined until a batch row had a price; the price calculation is otherwise as before (SST-1171)
 	$query = db_select("select * from batch_kob where ordre_id = '$id'", __FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($query)) {
-		$diff = 0; # 20261217 no price difference carried over from the previous batch row (SST-1171)
 		$batch_id = (int)$row['id'];
 		$vare_id = (int)$row['vare_id'];
 		$antal = db_escape_string((string)$row['antal']); # copied as stored (numeric text), not through a float
@@ -2451,11 +2449,11 @@ function batch_kob($id, $art)
 		$ordre_linje_id = (int)$row2['id'];
 		$bogf_konto = $row2['bogf_konto'];
 		$projekt = db_escape_string((string)$row2['projekt']); # 20261217 batch_kob has no projekt column; only used in SQL (SST-1171)
-		$pris = (float)$row2['pris'] - ((float)$row2['pris'] * (float)$row2['rabat'] / 100);
+		$pris = $row2['pris'] - ($row2['pris'] * $row2['rabat'] / 100);
 		if ($row['pris']) {
-			$diff = $pris - (float)$row['pris'];
+			$diff = $pris - $row['pris'];
 		}
-		db_modify("update batch_kob set pris=" . $sqlDecimal($pris) . ", fakturadate='$fakturadateSql' where id=$batch_id", __FILE__ . " linje " . __LINE__);
+		db_modify("update batch_kob set pris=$pris, fakturadate='$fakturadateSql' where id=$batch_id", __FILE__ . " linje " . __LINE__);
 		$query2 = db_select("select gruppe from varer where id = $vare_id", __FILE__ . " linje " . __LINE__);
 		$row2 = db_fetch_array($query2);
 		$gruppe = db_escape_string((string)$row2['gruppe']);
@@ -2490,18 +2488,18 @@ function batch_kob($id, $art)
 			if ($valutakurs && $pris) {
 				$pris = $pris * 100 / $valutakurs;
 			}
-			db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto,projekt,saet) values ('-1','$antal','" . $sqlDecimal($pris) . "','0','$id','$box3','$projekt','0')", __FILE__ . " linje " . __LINE__);
+			db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto,projekt,saet) values ('-1','$antal','$pris','0','$id','$box3','$projekt','0')", __FILE__ . " linje " . __LINE__);
 			$pris = $pris * -1;
-			db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto,projekt,saet) values ('-1','$antal','" . $sqlDecimal($pris) . "','0','$id','$box2','$projekt','0')", __FILE__ . " linje " . __LINE__);
+			db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto,projekt,saet) values ('-1','$antal','$pris','0','$id','$box2','$projekt','0')", __FILE__ . " linje " . __LINE__);
 		} elseif ($box8 == 'on' && $box1 && $box2) { # lagerværdi føres. Tilføjet 20120613 lager blev kun reguleret ved kreditering hvis batch var aktiv  !!!  
 			$r = db_fetch_array(db_select("select kostpris from varer where id = $vare_id", __FILE__ . " linje " . __LINE__));
 			$kostpris = $r['kostpris'] * 1;
 			if ($valutakurs && $kostpris) {
 				$kostpris = $kostpris * 100 / $valutakurs;
 			}
-			db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto,projekt,saet) values ('-1','$antal','" . $sqlDecimal($kostpris) . "','0','$id','$box3','$projekt','0')", __FILE__ . " linje " . __LINE__);
+			db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto,projekt,saet) values ('-1','$antal','$kostpris','0','$id','$box3','$projekt','0')", __FILE__ . " linje " . __LINE__);
 			$kostpris *= -1;
-			db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto,projekt,saet) values ('-1','$antal','" . $sqlDecimal($kostpris) . "','0','$id','$box2','$projekt','0')", __FILE__ . " linje " . __LINE__);
+			db_modify("insert into ordrelinjer (posnr, antal, pris, rabat, ordre_id, bogf_konto,projekt,saet) values ('-1','$antal','$kostpris','0','$id','$box2','$projekt','0')", __FILE__ . " linje " . __LINE__);
 		}
 	}
 } # endfunc batch_kob
