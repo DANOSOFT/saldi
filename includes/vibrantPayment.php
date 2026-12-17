@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -79,6 +79,9 @@
 // 20261204 CL/MMR SST-913 Codex round 46: booking_closed_period_error(); booking_invoice_preview() answers period_error when the order date is in a closed VAT period, so no link is made for an order bogfor() would refuse.
 // 20261204 CL/MMR SST-913 Codex round 47: the period query escapes the date with db_escape_string(); the preview's documentation names the period check.
 // 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): booking_header_matches_lines() applies a line's invoice percentage (procent) as momsupdat() does, also an explicit 0.
+// 20261217 CL/MMR SST-913 Review (PR #971): booking_invoice_preview() waits at most 5 seconds for the order's lock (lock_timeout), and then gives no preview.
+// 20261217 CL/MMR SST-913 Review (PR #971): no link for an order with a percentage surcharge (procenttillag) or on an account whose base currency is not DKK (booking_surcharge_error(), booking_base_currency_error()).
+// 20261217 CL/MMR SST-913 Review (PR #971): booking_invoice_matches_payment() refuses an order with a percentage surcharge, as bogfor() adds it after the check.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -290,6 +293,44 @@ function booking_currency_error($currency) {
 		return '';
 	}
 	return "the order is in $currency, the payment in DKK";
+}
+}
+
+if (!function_exists('booking_surcharge_error')) {
+/**
+ * bogfor() (includes/ordrefunc.php) adds an order's percentage surcharge (ordrer.procenttillag) as a line and raises the
+ * header after the payment check, so the invoice would come to more than the customer paid. CreateOrder() never sets one;
+ * an order that has one gets no payment link and is not invoiced automatically.
+ *
+ * @param float|string|null $surcharge  ordrer.procenttillag.
+ * @return string  '' without a surcharge, otherwise why it is refused.
+ */
+function booking_surcharge_error($surcharge) {
+	return ((float)$surcharge != 0) ? 'the order has a percentage surcharge, which the payment does not include' : '';
+}
+}
+
+if (!function_exists('booking_base_currency_error')) {
+/**
+ * The payment link charges Danish kroner and the preview checks the posting at rate 100 (DKK). On an account whose base
+ * currency is another, posting the DKK order needs that day's exchange rate, which the preview does not check, so such an
+ * account gets no payment link.
+ *
+ * @param string|null $baseCurrency  The account's base currency as api.php sets it (settings baseCurrency, else DKK);
+ *                                   null or '': read here quietly the same way.
+ * @return string|null  '' for DKK, the reason for another, null when the setting could not be read (logged).
+ */
+function booking_base_currency_error($baseCurrency) {
+	$baseCurrency = strtoupper(trim((string)$baseCurrency));
+	if ($baseCurrency === '') {
+		$q = booking_query_quiet("SELECT var_value FROM settings WHERE var_name = 'baseCurrency' AND var_grp = 'globals'");
+		if (!$q) {
+			return null;
+		}
+		$setting = db_fetch_array($q);
+		$baseCurrency = strtoupper(trim((string)ifset($setting, 'var_value', ''))) ?: 'DKK';
+	}
+	return $baseCurrency === 'DKK' ? '' : "the account's base currency is $baseCurrency, the payment in DKK";
 }
 }
 
@@ -531,7 +572,7 @@ if (!function_exists('booking_invoice_preview')) {
 /**
  * What invoicing the booking's order would charge and how it would post, worked out before a payment link is made, on the
  * order as stored and locked. Inside a transaction that is always rolled back (nothing is changed): first the order's row
- * and lines are locked (FOR UPDATE), so a change another session commits meanwhile is either seen here or waits until
+ * and lines are locked (FOR UPDATE, waiting at most 5 seconds for another session's lock), so a change another session commits meanwhile is either seen here or waits until
  * after the preview; then fakturer_ordre()'s own check (booking_header_matches_lines()) on that locked order, so an order
  * it would refuse gets no preview; then the locked header's currency and amount, which is what the link charges; then
  * whether its order date (the invoice date) is in a closed VAT period (booking_closed_period_error()); then
@@ -542,7 +583,9 @@ if (!function_exists('booking_invoice_preview')) {
  * @param int $orderId  ordrer.id of the booking.
  * @return array{
  *   charge: int,             The locked header's sum + moms in øre, what the link asks for.
- *   currency_error: string,  booking_currency_error() of the locked header: '' for DKK; when set, momsupdat() is not run.
+ *   currency_error: string,  booking_currency_error() of the locked header, else booking_base_currency_error(), else
+ *                            booking_surcharge_error() of its procenttillag: '' when the link can charge it in DKK; when
+ *                            set, momsupdat() is not run.
  *   period_error: string,    booking_closed_period_error() of the locked order date: '' when open; when set, momsupdat() is not run.
  *   amount: int|null,        The invoice amount in øre after momsupdat(), or null when currency_error or period_error is set.
  *   posting: string|null,    booking_posting_check(): "ok", "rounding", "unbalanced" or "failed"; null when currency_error or
@@ -574,7 +617,10 @@ function booking_invoice_preview($orderId) {
 		// Lock the order's row and lines first, quietly: a lock that cannot be had is answered here; once held, a change
 		// another session commits meanwhile is seen by the checks below, and no other session can take a table lock that
 		// would make momsupdat()'s own db_select() reads fail and print. momsupdat() locks the same rows when it writes them.
-		if (!booking_query_quiet("SELECT id FROM ordrer WHERE id = $orderId FOR UPDATE")
+		// The wait for a lock another session holds ends after 5 seconds (only inside this transaction), so the link page
+		// answers instead of hanging; a lock that is not had in time gives no preview.
+		if (!booking_query_quiet("SET LOCAL lock_timeout = '5s'")
+			|| !booking_query_quiet("SELECT id FROM ordrer WHERE id = $orderId FOR UPDATE")
 			|| !booking_query_quiet("SELECT id FROM ordrelinjer WHERE ordre_id = $orderId FOR UPDATE")) {
 			error_log("booking_invoice_preview: order $orderId could not be locked for the preview");
 			return null;
@@ -584,13 +630,20 @@ function booking_invoice_preview($orderId) {
 			error_log("booking_invoice_preview: order $orderId would not be invoiced: $check");
 			return null;
 		}
-		$q = booking_query_quiet("SELECT sum, moms, valuta, ordredate FROM ordrer WHERE id = $orderId");
+		$q = booking_query_quiet("SELECT sum, moms, valuta, ordredate, procenttillag FROM ordrer WHERE id = $orderId");
 		$stored = $q ? db_fetch_array($q) : false;
 		if (!$stored) {
 			return null;
 		}
 		$charge = booking_payment_amount(ifset($stored, 'sum'), ifset($stored, 'moms'));
 		$currencyError = booking_currency_error(ifset($stored, 'valuta', ''));
+		if ($currencyError === '') {
+			// a base currency that cannot be read is answered below, where the posting engine's dry run needs it
+			$currencyError = (string)booking_base_currency_error($baseCurrency);
+		}
+		if ($currencyError === '') {
+			$currencyError = booking_surcharge_error(ifset($stored, 'procenttillag'));
+		}
 		if ($currencyError !== '') {
 			return array('charge' => $charge, 'currency_error' => $currencyError, 'period_error' => '', 'amount' => null, 'posting' => null);
 		}
@@ -688,7 +741,8 @@ if (!function_exists('booking_invoice_matches_payment')) {
  * the invoice may only be posted when it comes to exactly that amount. momsupdat() (includes/ordrefunc.php) sets the
  * header the invoice posts; this runs it inside fakturer_ordre()'s transaction and compares, so an order changed after the
  * link was made is caught too. The amount is in Danish kroner (CreateOrder() writes the booking order in DKK), so an
- * order whose currency was changed is not invoiced either. Nor is a binding without a stored amount (made before the
+ * order whose currency was changed is not invoiced either, nor one with a percentage surcharge (procenttillag), which
+ * bogfor() would add after this check. Nor is a binding without a stored amount (made before the
  * column existed), as there is nothing to compare with. Not invoiced means: fakturer_ordre() rolls back, nothing is posted, the
  * booking keeps its binding and answers invoice_failed, and the order stays open in Saldi, where it can be checked
  * against the payment and invoiced by hand. A later call then finds the invoice number and answers approved, so no
@@ -714,12 +768,16 @@ function booking_invoice_matches_payment($orderId) {
 	if ($svar != 'OK') {
 		return $svar;
 	}
-	$q = booking_query_quiet("SELECT sum, moms, valuta FROM ordrer WHERE id = $orderId");
+	$q = booking_query_quiet("SELECT sum, moms, valuta, procenttillag FROM ordrer WHERE id = $orderId");
 	$r = $q ? db_fetch_array($q) : false;
 	if (!$r) {
 		return "Error reading order $orderId: its header could not be read";
 	}
 	$currencyError = booking_currency_error(ifset($r, 'valuta', ''));
+	if ($currencyError === '') {
+		// bogfor() adds the surcharge after this check, so the invoice would come to more than the paid amount
+		$currencyError = booking_surcharge_error(ifset($r, 'procenttillag'));
+	}
 	if ($currencyError !== '') {
 		return "Error in amount: $currencyError";
 	}

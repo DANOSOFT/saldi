@@ -29,6 +29,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR Codex round 32: a project with a backslash is posted as it is.
  * 20261204 CL/MMR Codex round 46: an order dated in a closed VAT period gets period_error and no momsupdat(); open, no table, no date or an unreadable period.
  * 20261210 CL/MMR SST-913 Review (CodeRabbit, PR #971): the header check applies a line's invoice percentage (procent), also 0; an unset one counts in full.
+ * 20261217 CL/MMR SST-913 Review (PR #971): the preview sets its lock timeout before the locks; a surcharge or a base currency other than DKK gives no link, and a surcharge is not invoiced.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentAmount extends TestCase
@@ -378,7 +379,8 @@ final class bookingPaymentAmount extends TestCase
         $firstLock = array_search('SELECT id FROM ordrer WHERE id = 7 FOR UPDATE', $sql, true);
         $linesLock = array_search('SELECT id FROM ordrelinjer WHERE ordre_id = 7 FOR UPDATE', $sql, true);
         $check = array_search('SELECT antal, pris, rabat, rabatart, procent, momssats FROM ordrelinjer WHERE ordre_id = 7 AND vare_id > 0', $sql, true);
-        $this->assertSame([1, 2], [$firstLock, $linesLock], 'the locks come right after begin');
+        $this->assertSame("SET LOCAL lock_timeout = '5s'", $sql[1], 'the lock wait is bounded first, inside the transaction');
+        $this->assertSame([2, 3], [$firstLock, $linesLock], 'the locks come right after begin and the lock timeout');
         $this->assertGreaterThan($linesLock, $check, 'the header-vs-lines check reads the locked order');
     }
 
@@ -393,6 +395,66 @@ final class bookingPaymentAmount extends TestCase
         $preview = booking_invoice_preview(7);
         $this->assertSame(['charge' => 15625, 'currency_error' => 'the order is in EUR, the payment in DKK', 'period_error' => '', 'amount' => null, 'posting' => null], $preview);
         $this->assertNotContains('momsupdat:7', $GLOBALS['__sql'], 'momsupdat() is not run for it');
+    }
+
+    public function testALockNotHadInTimeGivesNoPreview(): void
+    {
+        // Review (PR #971): the lock timeout ends the wait; booking_query_quiet() logs it and answers false
+        self::boot([
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25']],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+        ], ['FROM ordrer WHERE id = 7 FOR UPDATE']);
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        $this->assertNull(booking_invoice_preview(7));
+        $this->assertNotContains('momsupdat:7', $GLOBALS['__sql']);
+        $this->assertSame('transaktion:rollback', end($GLOBALS['__sql']));
+    }
+
+    /** @return array<string, array{array<string, string>, string|null, string}> */
+    public static function ordersTheLinkCannotCharge(): array
+    {
+        return [
+            'a percentage surcharge' => [['procenttillag' => '10'], 'DKK', 'the order has a percentage surcharge, which the payment does not include'],
+            'a base currency other than DKK (api.php)' => [[], 'EUR', "the account's base currency is EUR, the payment in DKK"],
+            'a base currency other than DKK (settings)' => [[], null, "the account's base currency is SEK, the payment in DKK"],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $header
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('ordersTheLinkCannotCharge')]
+    public function testAnOrderTheLinkCannotChargeGetsNoLink(array $header, ?string $baseCurrency, string $expected): void
+    {
+        // Review (PR #971): bogfor() adds the surcharge after the payment check; another base currency needs a rate the preview does not check
+        self::boot([
+            'FROM ordrer WHERE' => [array_merge(['sum' => '125', 'moms' => '31.25', 'valuta' => 'DKK'], $header)],
+            'FROM ordrelinjer' => self::lines(125, 0, '', 25),
+            'FROM settings' => [['var_value' => 'SEK']],
+        ]);
+        $GLOBALS['baseCurrency'] = $baseCurrency;
+        eval('function transaktion($q) { $GLOBALS["__sql"][] = "transaktion:" . $q; }
+              function momsupdat($id) { $GLOBALS["__sql"][] = "momsupdat:" . $id; return "OK"; }');
+        $preview = booking_invoice_preview(7);
+        $this->assertSame(['charge' => 15625, 'currency_error' => $expected, 'period_error' => '', 'amount' => null, 'posting' => null], $preview);
+        $this->assertNotContains('momsupdat:7', $GLOBALS['__sql'], 'momsupdat() is not run for it');
+    }
+
+    public function testNoSurchargeAndADanishBaseCurrencyAreNoError(): void
+    {
+        self::boot(['FROM settings' => []]);
+        $this->assertSame('', booking_surcharge_error(null));
+        $this->assertSame('', booking_surcharge_error('0'));
+        $this->assertSame('', booking_surcharge_error(0.0));
+        $this->assertSame('', booking_base_currency_error('dkk'));
+        $this->assertSame('', booking_base_currency_error(null), 'no setting is DKK, as api.php reads it');
+    }
+
+    public function testABaseCurrencyThatCannotBeReadIsNoAnswer(): void
+    {
+        self::boot([], ['FROM settings']);
+        $this->assertNull(booking_base_currency_error(''));
     }
 
     public function testAnOrderDatedInAClosedVatPeriodGetsItsPeriodErrorAndNoMomsupdat(): void
@@ -605,6 +667,17 @@ final class bookingPaymentAmount extends TestCase
         ]);
         eval('function momsupdat($id) { return "OK"; }');
         $this->assertSame('OK', booking_invoice_matches_payment(7));
+    }
+
+    public function testAnOrderWithASurchargeIsNotInvoiced(): void
+    {
+        // Review (PR #971): bogfor() would add 10 % after this check and post 171.88 for a payment of 156.25
+        self::boot([
+            'FROM rentalperiod' => [['payment_amount' => '15625']],
+            'FROM ordrer WHERE' => [['sum' => '125', 'moms' => '31.25', 'valuta' => 'DKK', 'procenttillag' => '10']],
+        ]);
+        eval('function momsupdat($id) { return "OK"; }');
+        $this->assertSame('Error in amount: the order has a percentage surcharge, which the payment does not include', booking_invoice_matches_payment(7));
     }
 
     /** @return array<string, array{list<array<string, mixed>>}> */

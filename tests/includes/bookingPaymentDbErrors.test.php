@@ -32,6 +32,7 @@ use PHPUnit\Framework\TestCase;
  * 20261204 CL/MMR SST-913 Codex round 27: a VAT change another session commits while the preview waits for its lock is seen by the check.
  * 20261204 CL/MMR SST-913 Codex round 30: two VAT accounts on one sales account: the real posting dry run makes the preview unbalanced.
  * 20261204 CL/MMR SST-913 Codex round 46: booking_invoice_preview() with a real moms_periode_luk: a closed month gives period_error and changes nothing; reopened, the preview works.
+ * 20261217 CL/MMR SST-913 Review (PR #971): the fixture order has procenttillag (ordrer has it since 3.3); without a session lock timeout the preview stops waiting for another session's row lock by itself after 5 seconds.
  */
 #[RunTestsInSeparateProcesses]
 final class bookingPaymentDbErrors extends TestCase
@@ -311,7 +312,7 @@ final class bookingPaymentDbErrors extends TestCase
     private static function previewFixture(): void
     {
         $main = ifset($GLOBALS, 'connection');
-        pg_query($main, "ALTER TABLE ordrer ADD COLUMN art varchar(2), ADD COLUMN momssats numeric(15,3), ADD COLUMN sum numeric(15,3), ADD COLUMN moms numeric(15,3), ADD COLUMN valuta varchar(3), ADD COLUMN ordredate date");
+        pg_query($main, "ALTER TABLE ordrer ADD COLUMN art varchar(2), ADD COLUMN momssats numeric(15,3), ADD COLUMN sum numeric(15,3), ADD COLUMN moms numeric(15,3), ADD COLUMN valuta varchar(3), ADD COLUMN ordredate date, ADD COLUMN procenttillag numeric(15,3) DEFAULT 0");
         pg_query($main, "UPDATE ordrer SET art = 'DO', momssats = 25, sum = 125, moms = 31.25, valuta = 'DKK' WHERE id = 7");
         pg_query($main, "CREATE TABLE ordrelinjer (id serial PRIMARY KEY, ordre_id integer, posnr integer, vare_id integer, bogf_konto integer, vat_account integer,"
             . " antal numeric(15,3), pris numeric(15,3), rabat numeric(15,3), rabatart varchar(10), procent numeric(15,3), momssats numeric(15,3),"
@@ -424,12 +425,17 @@ final class bookingPaymentDbErrors extends TestCase
         $main = ifset($GLOBALS, 'connection');
         pg_query($this->holder, "BEGIN");
         pg_query($this->holder, "SELECT id FROM ordrer WHERE id = 7 FOR UPDATE");
-        pg_query($main, "SET lock_timeout = '500ms'");
+        // no lock timeout on the session (PostgreSQL's default waits for ever): the preview sets its own, 5 seconds
+        pg_query($main, "SET lock_timeout = 0");
         try {
             for ($i = 1; $i <= 2; $i++) {
+                $started = microtime(true);
                 [$out, $preview, $warnings] = self::preview(7);
+                $waited = microtime(true) - $started;
                 $this->assertSame([null, '', []], [$preview, $out, $warnings], "refused quietly (attempt $i)");
                 $this->assertSame(PGSQL_TRANSACTION_IDLE, pg_transaction_status($main), "rolled back (attempt $i)");
+                $this->assertGreaterThanOrEqual(4.5, $waited, "it waited for the lock (attempt $i)");
+                $this->assertLessThan(15.0, $waited, "it stopped waiting by itself (attempt $i)");
             }
         } finally {
             pg_query($this->holder, "ROLLBACK");

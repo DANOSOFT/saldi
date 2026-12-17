@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/api.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- mysale/api.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -81,6 +81,7 @@
 // 20261210 CL/MMR SST-998: getAllDates sends the time zone the booking days are checked in (header X-Booking-Timezone), so the booking calendar reads the reservations' days the same way.
 // 20261210 CL/MMR SST-999 createBooking moves the end one day on for every closed day in the period (rental_extend_for_closed_days()), before the stand is checked.
 //                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted; here the loop also ran over an earlier query, not rentalclosed.
+// 20261217 CL/MMR SST-913 Review (CodeRabbit, PR #971): createBooking answers an error, and removes the hold and the order it made, when CreateOrder() wrote no item line (opret_ordrelinje() writes none when the item's group has no sales account).
 
 $header = "nix";
 $bg = "nix";
@@ -273,7 +274,13 @@ if(isset($_GET["createBooking"])){
     }
     $data["fromDate"] = date("Y-m-d", $from);
     $data["toDate"] = date("Y-m-d", $to);
-    CreateOrder($data);
+    if (CreateOrder($data) === false) {
+        // no item line, so the order could neither be paid nor invoiced: the hold (no order, no payment yet) goes again, and the stand is free
+        db_modify("DELETE FROM rentalperiod WHERE id = " . (int)$data["booking_id"] . " AND COALESCE(order_id, 0) = 0 AND COALESCE(payment_id, '') = ''", __FILE__ . " linje " . __LINE__);
+        http_response_code(500);
+        echo json_encode(["error" => "The booking could not be created"]);
+        exit;
+    }
     echo json_encode(["id" => $data["booking_id"]]);
 }
 
@@ -401,6 +408,12 @@ if(isset($_GET["getTerms"])){
     echo json_encode(["terms" => $terms]);
 }
 
+/**
+ * Writes the booking's order (header, item line and text lines) and links it to the booking's hold.
+ *
+ * @param array<string, mixed> $data  createBooking's request, with booking_id, days, fromDate and toDate added.
+ * @return bool  false when no item line could be written (the order is removed again), true otherwise.
+ */
 function CreateOrder($data){
     global $regnaar;
     $query = db_select("SELECT box1, box2, box3, box4, kodenr FROM grupper WHERE art = 'RA'", __FILE__ . " linje " . __LINE__);
@@ -585,6 +598,15 @@ function CreateOrder($data){
     if ($printed !== '') {
         error_log("CreateOrder: opret_ordrelinje() for order $order_id printed: " . strip_tags($printed));
     }
+    // opret_ordrelinje() writes no item line when the item's group has no sales account (what it printed says why); the order
+    // could then neither be paid nor invoiced, so it is removed again and createBooking answers an error
+    $itemLine = db_fetch_array(db_select("SELECT id FROM ordrelinjer WHERE ordre_id = " . (int)$order_id . " AND vare_id > 0", __FILE__ . " linje " . __LINE__));
+    if (!$itemLine) {
+        error_log("CreateOrder: order $order_id got no item line; the order is removed and the booking is not made");
+        db_modify("DELETE FROM ordrelinjer WHERE ordre_id = " . (int)$order_id, __FILE__ . " linje " . __LINE__);
+        db_modify("DELETE FROM ordrer WHERE id = " . (int)$order_id . " AND status < 3", __FILE__ . " linje " . __LINE__);
+        return false;
+    }
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 2, 0, 0, 0, $order_id, '" . db_escape_string("Stand: " . $product["name"]) . "')", __FILE__ . " linje " . __LINE__);
     db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 3, 0, 0, 0, $order_id, 'Udlejning: Fra $data[fromDate] til $data[toDate]')", __FILE__ . " linje " . __LINE__);
     if($discountAmount > 0){
@@ -595,6 +617,7 @@ function CreateOrder($data){
         db_modify("INSERT INTO ordrelinjer (antal, posnr, pris, rabat, momssats, ordre_id, beskrivelse) VALUES (1, 4, 0, 0, 0, $order_id, 'Rabat $discountAmount kr.')", __FILE__ . " linje " . __LINE__);
     }
     db_modify("UPDATE rentalperiod SET order_id = " . (int)$order_id . " WHERE id = " . (int)$data["booking_id"], __FILE__ . " linje " . __LINE__);
+    return true;
 }
 
 function fakturer_ordre($saldi_id,$udskriv_til,$pos_betaling) {
