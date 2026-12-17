@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/posmenufunc.php --- ver 5.1.1 --- 2026.12.01 ---
+//--- includes/posmenufunc.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -61,6 +61,7 @@
 // 20261117 CL/MMR MB-162 The Ekspedient button opens the password dialog with the user preselected (skift_bruger=1) instead of switching user without a password.
 // 20261130 CL/MMR MB-162 The active Ekspedient button is matched as a string, so the user 01 does not also light up the button for 1.
 // 20261201 CDX/NTR Pass the sale, register and window context from both POS delivery-note buttons.
+// 20261215 CL/SS SD-882 System button 49 opens Retur af webordre (debitor/pos_webReturn.php).
 
 include(__DIR__ . "/posmenufunc_includes/buttonFunc.php");
 require_once __DIR__ . '/stdFunc/navStack.php';
@@ -595,6 +596,13 @@ if (!function_exists('menubuttons')) {
 							$txt = findtekst('2257|Afstemning', $sprog_id);
 							$tmp = str_replace("background-color: ;", "background-color: $b;", $stil);
 							$knap = "<input type=\"button\" name=\"scanner\" onclick=\"window.location.href='payments/lane3000_afstemning.php'\" $disabled $tmp value=\"$txt\">\n";
+							$knap = str_replace("setcolor: ;", "color: $b_font;", $knap);
+							$knap = str_replace("background-color: ;", "background-color: $b;", $knap);
+							print "<td>" . $knap;
+						} elseif ($c == '49') { # SD-882
+							$txt = findtekst('8070|Retur af webordre', $sprog_id);
+							$tmp = str_replace("background-color: ;", "background-color: $b;", $stil);
+							$knap = "<input type=\"button\" name=\"webReturn\" onclick=\"window.location.href='pos_webReturn.php'\" $disabled $tmp value=\"$txt\">\n";
 							$knap = str_replace("setcolor: ;", "color: $b_font;", $knap);
 							$knap = str_replace("background-color: ;", "background-color: $b;", $knap);
 							print "<td>" . $knap;

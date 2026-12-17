@@ -1,5 +1,5 @@
 <?php
-// --- systemdata/posmenuer_includes/systemButtons.php --- ver 5.0.0 -- 2026-10-05 --
+// --- systemdata/posmenuer_includes/systemButtons.php --- ver 5.1.1 -- 2026-12-15 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -22,7 +22,9 @@
 // 20191128 PHR	Set $country to 'Denmark' if not set.
 // 20220209	PHR enabled udskriv_sidste for Norway.
 // 20261005 LOE SST-849 Removed a duplicate "Sæt" option; value 47 is the terminal reconciliation's.
+// 20261215 CL/SS SD-882 Option 49, Retur af webordre, for companies with the Shopify integration.
 
+include_once(__DIR__ . '/../../includes/database/compatibility.php'); # db_table_exists()
 
 $country = db_fetch_array(db_select("select land from adresser where art = 'S'",__FILE__ . " linje " . __LINE__))['land'];
 if (!$country) {
@@ -94,7 +96,8 @@ if ($d==6 && $menutype!='U') {
     print "<OPTION value='46'".($c==46?" selected":"").">Åben scannermodul</OPTION>\n"; # MMK 20242208
     print "<OPTION value='47'".($c==47?" selected":"").">Lane3000 afstemning</OPTION>\n"; # MMK 20242208
     print "<OPTION value='48'".($c==48?" selected":"").">KDS status</OPTION>\n"; # MMK 20242208
-    # Latest id: 48 next id: 49
+    if (db_table_exists('shopify_order_links')) print "<OPTION value='49'".($c==49?" selected":"").">" . findtekst('8070|Retur af webordre', $sprog_id) . "</OPTION>\n"; # SD-882
+    # Latest id: 49 next id: 50
 
 
     print	"</SELECT>\n";

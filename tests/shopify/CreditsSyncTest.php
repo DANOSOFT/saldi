@@ -9,6 +9,7 @@
 // 20261125 CL/SS SD-834: created.
 // 20261204 CL/SS SD-834 review: a scan leaves a failing credit.publish in its backoff.
 // 20261209 CL/SS SD-834 review: an older credit note's retry keeps the newest link; waiting credit notes don't block newer ones; a refund scan out of time yields.
+// 20261215 CL/SS SD-882: a store return gets the store's note and tag.
 
 use PHPUnit\Framework\TestCase;
 
@@ -141,6 +142,20 @@ final class CreditsSyncTest extends TestCase
         $again = $this->steps(['scan'], ['pass']);
         $this->assertSame(0, $again['results'][0]['queued'], 'a published credit note is not queued again');
         $this->assertSame([], self::mutations($again));
+    }
+
+    public function testAStoreReturnSaysWhereItWasReturnedAndRefundedAndGetsTheStoreTag(): void
+    {
+        $gid = $this->steps(['order'])['results'][0];
+        $credit = $this->credit($this->webOrder($gid), '5004', '-1000.00', '-250.00');
+        $this->sql("UPDATE shopify_order_links SET flags = jsonb_build_object('store_returns_v1', jsonb_build_object($1::text, jsonb_build_object('kasse', 1, 'butik', 'Ballerup'))) WHERE order_gid = $2",
+            [(string)$credit, $gid]);
+
+        $run = $this->steps(['scan'], ['pass']);
+        $this->assertSame([['credit.publish', 'done']], $run['results'][1], json_encode($run));
+        $order = $run['orders'][$gid];
+        $this->assertMatchesRegularExpression('/\n\d{4}-\d{2}-\d{2} Returneret i butik Ballerup: kreditnota 5004, 1\.250 kr\., refunderet i butik \[saldi:[0-9a-f]+\]$/', $order['note'], 'SD-882 / K39');
+        $this->assertSame(['saldi-krediteret', 'saldi-returneret-i-butik'], $order['tags']);
     }
 
     public function testAReplayAfterALostCheckpointAppendsNoSecondNoteLine(): void

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/shopify/services/credits.php --- ver 5.1.1 --- 2026.12.09
+// --- includes/shopify/services/credits.php --- ver 5.1.1 --- 2026.12.15
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,6 +33,7 @@
 // 20261125 CL/SS SD-834: created (WP14-2).
 // 20261204 CL/SS SD-834 review: the scan queues credit.publish without bringing a waiting job forward, so a failing credit note keeps its retry backoff.
 // 20261209 CL/SS SD-834 review: the link is always the newest credit note's, so an older note's retry can't put its own back; the scan skips credit notes whose job is waiting, and the refund matching yields with a cursor when time runs out.
+// 20261215 CL/SS SD-882: a till return ("Retur af webordre") gets the store's note line and the tag saldi-returneret-i-butik.
 
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../links.php';
@@ -44,6 +45,10 @@ const SHOPIFY_CREDIT_NAMESPACE = 'credits_v1';
 /** The tag a web order gets once one of its credit notes is published. */
 const SHOPIFY_CREDIT_TAG = 'saldi-krediteret';
 const SHOPIFY_CREDIT_METAFIELD_KEY = 'kreditnota_url';
+/** shopify_order_links.flags namespace of the till's returns ("Retur af webordre", SD-882): credit note id => kasse, butik. */
+const SHOPIFY_STORE_RETURN_NAMESPACE = 'store_returns_v1';
+/** The extra tag a web order gets once a store return of it is published. */
+const SHOPIFY_STORE_RETURN_TAG = 'saldi-returneret-i-butik';
 /** Credit notes queued by one scan; the next scan takes the rest. */
 const SHOPIFY_CREDIT_SCAN_LIMIT = 200;
 /** shopify_refunds.state once matched, and once found to have no credit note (the alarm is raised on that step only). */
@@ -133,9 +138,25 @@ function shopify_credit_kroner(int $minor, string $currency = 'DKK'): string {
 	return number_format($minor / 100, $decimals, ',', '.') . " $unit";
 }
 
-/** K48: the note line of a credit note, "Kreditnota 12345, 1.250 kr." (shopify_append_note() dates it). */
+/** The store a till return was made in, when credit note $credit is one (SD-882); null for the office's credit notes. */
+function shopify_credit_store_return(array $credit): ?array {
+	$flags = json_decode((string)($credit['flags'] ?? ''), true);
+	$return = $flags[SHOPIFY_STORE_RETURN_NAMESPACE][(string)$credit['id']] ?? null;
+	return is_array($return) ? $return : null;
+}
+
+/**
+ * K48: the note line of a credit note, "Kreditnota 12345, 1.250 kr." (shopify_append_note() dates it).
+ * K39: a till return says where it was returned and that it was refunded there, so customer service refunds nothing:
+ * "Returneret i butik Ballerup: kreditnota 5004, 1.250 kr., refunderet i butik".
+ */
 function shopify_build_credit_note(array $credit): string {
-	return 'Kreditnota ' . trim((string)$credit['fakturanr']) . ', ' . shopify_credit_kroner(shopify_credit_amount_minor($credit), (string)($credit['valuta'] ?? ''));
+	$credited = trim((string)$credit['fakturanr']) . ', ' . shopify_credit_kroner(shopify_credit_amount_minor($credit), (string)($credit['valuta'] ?? ''));
+	$store = shopify_credit_store_return($credit);
+	if ($store !== null) {
+		return 'Returneret i butik ' . trim((string)($store['butik'] ?? '')) . ': kreditnota ' . $credited . ', refunderet i butik';
+	}
+	return 'Kreditnota ' . $credited;
 }
 
 /** The op_key of a credit note's note line, stable across replays. */
@@ -175,7 +196,8 @@ function shopify_publish_credit(array $job, float $deadline, callable $heartbeat
 		$save();
 	}
 	if (empty($checkpoint['tag'])) {
-		$tags = shopify_add_tags($shopId, (string)$credit['order_gid'], array(SHOPIFY_CREDIT_TAG), $rt);
+		$tagList = shopify_credit_store_return($credit) !== null ? array(SHOPIFY_CREDIT_TAG, SHOPIFY_STORE_RETURN_TAG) : array(SHOPIFY_CREDIT_TAG);
+		$tags = shopify_add_tags($shopId, (string)$credit['order_gid'], $tagList, $rt);
 		if ($tags['status'] === 'failed') {
 			throw new ShopifyCreditPublishError("credit note $creditId: the tag was not added: " . implode('; ', $tags['errors']));
 		}
