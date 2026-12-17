@@ -250,6 +250,7 @@
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
 // 20261215 CDX/NTR Sort order lines with equal positions by ID, including when Kredit copies a posted invoice.
 // 20261217 CL/MMR SST-1177 The Porto line on a new order escapes the item's description: opret_ordrelinje() stores an item line's description as given, so an apostrophe lost the line.
+//                 The Porto item number from the settings is escaped before the item lookup (Codex review).
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -1211,6 +1212,7 @@ if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
 	if ($sku != null && $sst967_inserted_id) {
 		# SST-967 the line goes on the order the insert returned. Without that id there is no proof which order
 		# this request created - the order number is not unique - so the Porto line is skipped instead.
+		$sku = db_escape_string((string) $sku); # SST-1177 the setting is stored text
 		$query = db_select("select * from varer where varenr='$sku' or varenr_alias='$sku' or stregkode='$sku' limit 1", __FILE__ . " linje " . __LINE__);
 		$vare = db_fetch_array($query);
 		# SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given (callers escape it)
@@ -2358,6 +2360,7 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 		if ($sku != null) {
 			$query = db_select("select id from ordrer where ordrenr='$ordrenr' and art='DO' limit 1", __FILE__ . " linje " . __LINE__);
 			$ordre = db_fetch_array($query);
+			$sku = db_escape_string((string) $sku); # SST-1177 the setting is stored text
 			$query = db_select("select * from varer where varenr='$sku' or varenr_alias='$sku' or stregkode='$sku' limit 1", __FILE__ . " linje " . __LINE__);
 			$vare = db_fetch_array($query);
 			# SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given (callers escape it)
