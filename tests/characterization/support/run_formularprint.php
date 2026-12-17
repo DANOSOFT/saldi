@@ -41,7 +41,9 @@ $sentMails = array();
 function send_mails($ordre_id, $filnavn, $email, $mailsprog, $form_nr, $subjekt, $mailtext, $mailbilag, $mailnr)
 {
     global $sentMails;
-    $sentMails[] = array('ordre_id' => $ordre_id, 'email' => $email, 'file' => basename($filnavn), 'subject' => $subjekt);
+    $sentMails[] = array('ordre_id' => $ordre_id, 'email' => $email, 'file' => basename($filnavn), 'subject' => $subjekt,
+        // the real send_mails() takes the language from this global, not from $mailsprog
+        'language' => $GLOBALS['formularsprog'] ?? null);
     return 'OK';
 }
 

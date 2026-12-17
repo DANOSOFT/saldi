@@ -102,7 +102,7 @@
 #use PHPMailer\PHPMailer\Exception; 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261217 CL/SZ MB-150 A batch print skips an order with «Udskriv til» = Ingen instead of stopping the whole batch.
-//                Each mail now keeps its own order, subject, text and attachments.
+//                Each mail now keeps its own order, subject, text, attachments and language.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -2395,6 +2395,7 @@ if (!function_exists('formularprint')) {
 					return ("$mappe/$pfliste[$x].pdf");
 					exit;
 				}
+				$formularsprog = $mailsprog[$x]; # MB-150: send_mails() reads the language from this global, not from $mailsprog
 				$svar = send_mails("$mail_ordre_id[$x]", "$mappe/$pfliste[$x].pdf", $email[$x], $mailsprog[$x], $form_nr[$x], "$mail_subj_liste[$x]", "$mail_text_liste[$x]", "$mail_bilag_liste[$x]", $x);
 				// send_mails() returns "Mail sent to ..." only when the mail went out; a rejected address,
 				// a missing sender or the 30-second repeat guard return without sending.

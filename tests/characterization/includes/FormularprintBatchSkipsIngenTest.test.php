@@ -52,8 +52,8 @@ final class FormularprintBatchSkipsIngenTest extends TestCase
         }
     }
 
-    /** A posted invoice of 100.00 + 25% VAT, printed to $udskrivTil, mailed to <name>@example.invalid with subject "Emne <name>". */
-    private function invoice(string $name, string $udskrivTil): int
+    /** A posted invoice of 100.00 + 25% VAT in $sprog, printed to $udskrivTil, mailed to <name>@example.invalid with subject "Emne <name>". */
+    private function invoice(string $name, string $udskrivTil, string $sprog = 'Dansk'): int
     {
         $nr = ++self::$next;
         $order = CharacterizationEnv::one(
@@ -63,9 +63,9 @@ final class FormularprintBatchSkipsIngenTest extends TestCase
                                  konto_id, udskriv_til, sprog)
              VALUES ('Batch Kunde', 'Batchvej 1', '8000', 'Aarhus', $1, 'on', $2, 'Netto', 8, 91150,
                      'DO', 'DKK', '2026-10-01', '2026-10-01', '2026-10-01', $3, $4, 100, 25, 25, 3,
-                     $5, $6, 'Dansk')
+                     $5, $6, $7)
              RETURNING id",
-            ["$name@example.invalid", "Emne $name", $nr, (string)$nr, self::$debtorId, $udskrivTil]
+            ["$name@example.invalid", "Emne $name", $nr, (string)$nr, self::$debtorId, $udskrivTil, $sprog]
         );
         CharacterizationEnv::rows(
             self::$tenant,
@@ -139,6 +139,18 @@ final class FormularprintBatchSkipsIngenTest extends TestCase
         $this->assertSame([], $json['mails']);
         $this->assertStringContainsString('udskriv_til=PDF&amp;', $json['printed']);
         $this->assertSame(2, count(array_filter(array_keys($json['print_files']), fn(string $f): bool => str_ends_with($f, '.ps'))));
+    }
+
+    public function testEachMailIsSentInItsOwnOrdersLanguage(): void
+    {
+        $b = $this->invoice('bee', 'email');
+        $c = $this->invoice('cee', 'email', 'English');
+        $json = $this->batch([$b, $c]);
+
+        $this->assertSame(
+            [[$b, 'dansk'], [$c, 'english']],
+            array_map(fn(array $m): array => [(int)$m['ordre_id'], $m['language']], $json['mails'])
+        );
     }
 
     public function testABatchOfOnlyIngenInvoicesMakesNothing(): void
