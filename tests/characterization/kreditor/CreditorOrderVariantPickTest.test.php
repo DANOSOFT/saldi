@@ -20,6 +20,7 @@
 //                 Live twin: live has no SST-1024, so a line added to an approved order starts with «Modtag» empty.
 //                 The Modtag test fills it in as the user does before it receives.
 // 20261217 CL/MMR SST-1042 Codex round 1: two variants of one item whose barcodes differ only in case; the picked one is stored and received, and a barcode matching both only regardless of case gives the plain item.
+// 20261217 CL/MMR SST-1042 Codex round 2: a stored barcode with a space at the end, alone or beside a barcode that differs only in case, and two barcodes that are the same once trimmed.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../support/PageForm.php';
@@ -280,6 +281,54 @@ final class CreditorOrderVariantPickTest extends CharacterizationTestCase
         $line = self::line($order, $v['item']);
         $this->assertNull($line['variant_id']);
         $this->assertSame('Kuffert I', $line['beskrivelse']);
+    }
+
+    /**
+     * Codex round 2: the item card can store a barcode with a space at the end. The search list trims it before it shows
+     * and sends it (debitor/itemSearch.php), so the variant is found with the trimmed barcode, also beside another variant
+     * whose barcode differs only in case; the picked one is stored and received.
+     */
+    public function test_a_stored_barcode_with_a_trailing_space_gives_its_variant(): void
+    {
+        $v = self::itemWithVariants('J');
+        self::rows('UPDATE variant_varer SET variant_stregkode = $1 WHERE id = $2', ['VARJBLUE ', $v['blue']['id']]);
+        $w = self::itemWithVariants('K');
+        self::rows('UPDATE variant_varer SET variant_stregkode = $1 WHERE id = $2', ['VARKRED', $w['red']['id']]);
+        self::rows('UPDATE variant_varer SET variant_stregkode = $1 WHERE id = $2', ['varkred ', $w['blue']['id']]);
+        $creditor = self::$fx->creditor();
+        $unique = self::$fx->creditorOrder($creditor, [], ['status' => 0])['id'];
+        $approved = self::$fx->creditorOrder($creditor, [], ['status' => 1])['id'];
+
+        self::pick($unique, $v['item'], 'VARJBLUE');
+        self::pick($approved, $w['item'], 'varkred');
+
+        $this->assertSame((string)$v['blue']['id'], self::line($unique, $v['item'])['variant_id'], 'a unique barcode with a trailing space gave no variant');
+        $blue = self::line($approved, $w['item']);
+        $this->assertSame((string)$w['blue']['id'], $blue['variant_id'], 'the padded lower-case barcode gave the other variant');
+        $this->assertSame('Kuffert K, Farve:Blå', $blue['beskrivelse']);
+
+        self::rows('UPDATE ordrelinjer SET leveres = antal WHERE ordre_id = $1', [$approved]); // live has no SST-1024: the user types «Modtag»
+        self::runChild('run_modtag_page.php', [$approved, CharacterizationEnv::sessionId()]);
+
+        $this->assertSame(1.0, (float)self::one('SELECT variant_beholdning FROM variant_varer WHERE id = $1', [$w['blue']['id']])['variant_beholdning']);
+        $this->assertSame(0.0, (float)self::one('SELECT variant_beholdning FROM variant_varer WHERE id = $1', [$w['red']['id']])['variant_beholdning']);
+        $this->assertSame((string)$w['blue']['id'], (string)self::one('SELECT variant_id FROM batch_kob WHERE ordre_id = $1', [$approved])['variant_id']);
+        $this->assertSame((string)$w['blue']['id'], (string)self::one('SELECT variant_id FROM lagerstatus WHERE vare_id = $1 AND beholdning <> 0', [$w['item']['id']])['variant_id']);
+    }
+
+    /** Two variants of one item whose barcodes are the same once trimmed cannot be told apart: the plain item, not a guess. */
+    public function test_two_barcodes_that_are_the_same_once_trimmed_give_the_plain_item(): void
+    {
+        $v = self::itemWithVariants('L');
+        self::rows('UPDATE variant_varer SET variant_stregkode = $1 WHERE id = $2', ['VARL', $v['red']['id']]);
+        self::rows('UPDATE variant_varer SET variant_stregkode = $1 WHERE id = $2', ['VARL ', $v['blue']['id']]);
+        $order = self::$fx->creditorOrder(self::$fx->creditor(), [], ['status' => 0])['id'];
+
+        self::pick($order, $v['item'], 'VARL');
+
+        $line = self::line($order, $v['item']);
+        $this->assertNull($line['variant_id']);
+        $this->assertSame('Kuffert L', $line['beskrivelse']);
     }
 
     /** SST-1041: a pick on a new order without a supplier creates the order with the item's supplier; the variant comes along. */
