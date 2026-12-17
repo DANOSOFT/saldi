@@ -34,6 +34,7 @@
 //                  and offers the ASCII suggestion via emailLookalike.php.
 // 20261130 CL/MMR SST-1052 The FTP attachment is fetched with ncftpRun() (no shell) and renamed in PHP.
 // 20261217 CL/MMR SD-916 send_mails() takes further PDFs to attach, used for the open invoices sent with an account statement.
+//                 The mail check file, the PHPMailer autoloader and the old phpmailer class are included through __DIR__ (same files as before).
 //
 /*if(!class_exists('phpmailer')) {
 	ini_set("include_path", ".:../phpmailer");
@@ -229,7 +230,7 @@ print "<!--function send_mails start-->";
 	}
 	$tidspkt=date('U');
 	if (file_exists("../temp/$db/mailchk.php")) {
-		include ("../temp/$db/mailchk.php");
+		include (__DIR__ . "/../../temp/$db/mailchk.php");
 		if ($ordre_id == $chkOid && $email == $chkMail && $subjekt == $chkSubj && $filnavn == $chkFil && $tidspkt < $chkTid+30) {
 			alert("Vent 30 sekunder inden du sender samme mail igen");
 			return;
@@ -259,8 +260,8 @@ print "<!--function send_mails start-->";
 		}
 	}
 #	echo "XX<br>";
-	if (file_exists("../../vendor/autoload.php")) {
-		require_once "../../vendor/autoload.php"; //PHPMailer Object
+	if (file_exists(__DIR__ . "/../../../vendor/autoload.php")) {
+		require_once __DIR__ . "/../../../vendor/autoload.php"; //PHPMailer Object
 		$mail = new  PHPMailer\PHPMailer\PHPMailer();
 		$mail->SMTPOptions = array( 
 			'ssl' => array( 
@@ -270,14 +271,14 @@ print "<!--function send_mails start-->";
 			) 
 		);
 	} elseif(!class_exists('phpmailer')) {
-		if (file_exists('../phpmailer/class.phpmailer.php')) {
+		if (file_exists(__DIR__ . '/../../phpmailer/class.phpmailer.php')) {
 			ini_set("include_path", ".:../phpmailer");
-			require_once("class.phpmailer.php");
+			require_once(__DIR__ . '/../../phpmailer/class.phpmailer.php');
 		}
 	}
 
 	$mail->CharSet = 'UTF-8';
-	if (file_exists("../../vendor/autoload.php")) $mail->IsSMTP(); // send via SMTP
+	if (file_exists(__DIR__ . "/../../../vendor/autoload.php")) $mail->IsSMTP(); // send via SMTP
 	$mail->SMTPDebug  = 2;
 	$mail->Host  = $smtp; // SMTP servers 
 	if ($smtp!='localhost') {

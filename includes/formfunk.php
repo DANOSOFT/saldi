@@ -103,6 +103,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261217 CL/MMR SD-916 kontoprint() can mail the open invoices' PDFs with the statement, within a size limit.
 //                 formularprint() has its own mode 'kontoudtog' that makes the invoice PDF and returns its path; inkasso is unchanged.
+//                 In that mode it prints into the statement's own folder, keeps a waiting print batch and returns instead of exiting on a missing layout.
+//                 formularprint() uses ifset() for returside and kontotype, and the includes in the edited blocks use __DIR__, also the mailer choice.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -1081,11 +1083,12 @@ if (!function_exists('formularprint')) {
 		// so an account statement mail can carry it. The inkasso mode above is left as it was.
 		$statementAttachment = ($udskriv_alle_til == 'kontoudtog');
 
-		include("../includes/std_func.php");
-		include("../includes/var2str.php");
-		include_once("../includes/stdFunc/getKontaktEmail.php");
+		include(__DIR__ . "/std_func.php");
+		include(__DIR__ . "/var2str.php");
+		include_once(__DIR__ . "/stdFunc/getKontaktEmail.php");
 
 		global $bruger_id, $brugsamletpris;
+		global $statementPrintFolder;
 		global $charset;
 		global $db, $db_id, $dkdato;
 		global $exec_path;
@@ -1112,7 +1115,7 @@ if (!function_exists('formularprint')) {
 		$side_y = afrund($side_y * 2.86, 0);
 
 		$preview = NULL;
-		if(!$returside) $returside = if_isset($_GET, NULL, 'returside');
+		if(!$returside) $returside = ifset($_GET, 'returside', NULL);
 		$ps_ini = "%!\n%%Creator: Saldi\n%%Pages: 1\n%%BoundingBox: 0 0 $side_x $side_y\n%%EndComments\n<< /PageSize [$side_x $side_y] >> setpagedevice\n";
 		#$ps_ini="%!\n%%Creator: Saldi\n%%Pages: 1\n%%EndComments\n";
 
@@ -1174,7 +1177,7 @@ if (!function_exists('formularprint')) {
 		if ($id) {
 			$qtxt = "SELECT adresser.kontotype FROM ordrer,adresser WHERE ordrer.id = '$id' AND adresser.id=ordrer.konto_id";
 			$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			$kontotype = if_isset($r, 0, 'kontotype');
+			$kontotype = ifset($r, 'kontotype', 0);
 			if ($kontotype == 'erhverv') {
 				$incl_moms = $vatBusinessCustomers; // Use business customer VAT setting for business customers
 			} else {
@@ -1198,9 +1201,16 @@ if (!function_exists('formularprint')) {
 		if (!file_exists("../temp/$db"))
 			mkdir("../temp/$db", 0775);
 
-		$mappe = "../temp/$db/" . abs($bruger_id);
-		if (!$inkasso)
-			system("rm -r $mappe");
+		if ($statementAttachment) {
+			// SD-916 A folder of the statement's own (statementInvoicePdfs() names it), so the user's print
+			// folder and a print waiting in it stay as they are.
+			$mappe = $statementPrintFolder ? $statementPrintFolder : "../temp/$db/kontoudtog_" . abs((int)$bruger_id) . '_' . date('Ymd_His') . '_' . bin2hex(random_bytes(6));
+		} else {
+			$mappe = "../temp/$db/" . abs($bruger_id);
+			if (!$inkasso) {
+				system("rm -r $mappe");
+			}
+		}
 		mkdir("$mappe", 0775);
 		if ($ordre_antal > 1) {
 			$printfilnavn = 'udskrift';
@@ -1225,7 +1235,10 @@ if (!function_exists('formularprint')) {
 		}
 		$printBatchName = $printfilnavn ?? 'udskrift';
 		$printBatchDocuments = array();
-		unset($_SESSION['printBatch']);
+		if (!$statementAttachment) {
+			// A statement attachment is no print, so a print batch waiting in the session stays.
+			unset($_SESSION['printBatch']);
+		}
 		for ($o = 0; $o < $ordre_antal; $o++) {
 			$printBatchIndex = null;
 			#		$psfp=$psfp1;
@@ -1631,6 +1644,10 @@ if (!function_exists('formularprint')) {
 			}
 
 			if (!$found || $var_antal == 0) {
+				if ($statementAttachment) {
+					// SD-916 The statement is still sent; the caller names this invoice as not attached.
+					return ('Background values not set for this form');
+				}
 				echo "<script>alert('Background values not set for this form');</script>";
 				echo "<button onclick='window.history.go(-3)'>Go Back</button>";
 				exit;
@@ -1641,8 +1658,9 @@ if (!function_exists('formularprint')) {
 				$r2 = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				$lev_nr = (int) $r2['lev_nr'];
 			}  
-			if ($formular == 3 || $formular == 9)
+			if ($formular == 3 || $formular == 9) {
 				$udskriv_til = 'PDF';
+			}
 			if (($mail_fakt && $formular != 3 && $udskriv_til == 'email') || ($statementAttachment && $formular != 3)) {
 				$mailantal++;
 				$filnavne = [
@@ -2528,10 +2546,12 @@ if (!function_exists('bundtekst')) {
 	}
 }
 if (!function_exists('send_mails')) {
-	if (file_exists("../../vendor/autoload.php"))
-		include("../includes/formFuncIncludes/sendMail.php");
-	else
-		include("../includes/formFuncIncludes/oldSendMail.php");
+	// The same vendor folder (beside the installation) that sendMail.php loads PHPMailer from.
+	if (file_exists(__DIR__ . "/../../vendor/autoload.php")) {
+		include(__DIR__ . "/formFuncIncludes/sendMail.php");
+	} else {
+		include(__DIR__ . "/formFuncIncludes/oldSendMail.php");
+	}
 }
 if (!function_exists('find_saldo')) {
 	function find_saldo($ordre_id)
@@ -2902,13 +2922,14 @@ if (!function_exists('kontoprint')) {
 	 * @param string $kontoart Account type, D or K.
 	 * @param string $email Recipient(s); empty prints instead of mailing.
 	 * @param string $lang Not used.
-	 * @param array<int, array{path: string, name: string, fakturanr: string}> $invoiceAttachments
-	 *        SD-916 invoice PDFs from statementInvoicePdfs() to mail with the statement; the ones
-	 *        that would take the mail over STATEMENT_MAIL_ATTACHMENT_LIMIT are left out.
-	 * @return array{included: array<int, array{path: string, name: string, fakturanr: string}>, skipped: array<int, string>, sent: bool}|null
+	 * @param array<int, array{path: string, name: string, fakturanr: string}>|null $invoiceAttachments
+	 *        SD-916 null: as before. An array (also an empty one) means «Vedhæft åbne fakturaer» is ticked: the
+	 *        invoice PDFs from statementInvoicePdfs() go with the statement as far as STATEMENT_MAIL_ATTACHMENT_LIMIT
+	 *        allows, and a statement that alone passes the limit is not sent.
+	 * @return array{statementTooLarge: bool, included: array<int, array{path: string, name: string, fakturanr: string}>, skipped: array<int, string>, sent: bool}|null
 	 *         With $invoiceAttachments and a mail made: their split and whether the mail went out; otherwise null.
 	 */
-	function kontoprint($konto_fra, $konto_til, $dato_fra, $dato_til, $kontoart, $email, $lang = 'Dansk', $invoiceAttachments = array())
+	function kontoprint($konto_fra, $konto_til, $dato_fra, $dato_til, $kontoart, $email, $lang = 'Dansk', $invoiceAttachments = null)
 	{
 		global $bruger_id;
 		global $db, $db_id;
@@ -2944,7 +2965,7 @@ if (!function_exists('kontoprint')) {
 			$formularsprog = 'dansk';
 		$r = db_fetch_array(db_select("select count(id) as antal from formularer where formular = '$formular' and lower(sprog)='$formularsprog'", __FILE__ . " linje " . __LINE__));
 		if ($r['antal'] < 5) {
-			include("../includes/formularimport.php");
+			include(__DIR__ . "/formularimport.php");
 			formularimport("../importfiler/formular.txt", '11');
 		}
 		// Each print request keeps its own files so another tab cannot delete them.
@@ -3288,10 +3309,15 @@ if (!function_exists('kontoprint')) {
 				#			system ("mv ../temp/$db/$printfilnavn.pdf $printfilnavn.pdf");
 			}
 			$attachmentResult = null;
-			if ($invoiceAttachments) {
+			if (is_array($invoiceAttachments)) {
 				include_once(__DIR__ . '/formFuncIncludes/statementInvoices.php');
 				$statementBytes = file_exists("$printfilnavn.pdf") ? filesize("$printfilnavn.pdf") : 0;
 				$attachmentResult = statementAttachmentsWithinLimit($statementBytes, $invoiceAttachments);
+				if ($attachmentResult['statementTooLarge']) {
+					// SD-916 The statement alone passes the mail size limit: it is not sent, the caller says so.
+					$attachmentResult['sent'] = false;
+					return $attachmentResult;
+				}
 			}
 			$svar = send_mails(0, "$printfilnavn.pdf", $email, $mailsprog, $formular, '', '', '', 0, $attachmentResult ? $attachmentResult['included'] : array());
 			if ($attachmentResult) {

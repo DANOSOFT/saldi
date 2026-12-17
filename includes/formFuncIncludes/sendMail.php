@@ -39,6 +39,7 @@
 //                Ported from PHR's change on the Stillads install (5 Aug 2026).
 // 20261130 CL/MMR SST-1052 The old FTP fallback fetches the attachment with ncftpRun() (no shell) and renames it in PHP.
 // 20261217 CL/MMR SD-916 send_mails() takes further PDFs to attach, used for the open invoices sent with an account statement.
+//                 The mail check file and the PHPMailer autoloader are included through __DIR__ (same files as before).
 
 /**
  * Sends a document by mail with PHPMailer.
@@ -308,7 +309,7 @@ print "<!--function send_mails start-->";
 	}
 	$tidspkt=date('U');
 	if (file_exists("../temp/$db/mailchk.php")) {
-		include ("../temp/$db/mailchk.php");
+		include (__DIR__ . "/../../temp/$db/mailchk.php");
 		if ($ordre_id == $chkOid && $email == $chkMail && $subjekt == $chkSubj && $filnavn == $chkFil && $tidspkt < $chkTid+30) {
 			alert("Vent 30 sekunder inden du sender samme mail igen");
 			return;
@@ -337,7 +338,7 @@ print "<!--function send_mails start-->";
 			$chk[$x]=$line;
 		}
 	}
-	require_once "../../vendor/autoload.php"; //PHPMailer Object
+	require_once __DIR__ . "/../../../vendor/autoload.php"; //PHPMailer Object
 	$mail = new  PHPMailer\PHPMailer\PHPMailer();
 	$mail->SMTPOptions = array( 
 	'ssl' => array( 

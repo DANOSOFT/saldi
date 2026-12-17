@@ -51,6 +51,7 @@
 //                saldo then covers those posts only. A NULL udlignet counts as open.
 // 20261217 CL/MMR SD-916 Checkbox «Vedhæft åbne fakturaer»: both send buttons attach a PDF of each open invoice and credit note on the statement.
 //                 The mail stays under a size limit, and the page lists what was attached and what was left out.
+//                 A statement that alone passes the limit is not sent when the box is ticked; posted account ids are cast to whole numbers.
 
 @session_start();
 $s_id=session_id();
@@ -87,7 +88,8 @@ if (isset($_POST['retur']) && $_POST['retur']) {
 	$dato_fra=$_POST['dato_fra'];
 	$dato_til=$_POST['dato_til'];
 	#	$regnaar=$_POST['regnaar'];
-	$konto_id=$_POST['konto_id'];
+	// SD-916 Account ids are whole numbers before any query uses them.
+	$konto_id=array_map('intval', if_array($_POST, 'konto_id'));
 	$email=$_POST['email'];
 	$fra=$_POST['fra'];
 	$til=$_POST['til'];
@@ -110,16 +112,17 @@ else {
 if ($send_mails) {
 	$sent_emails = send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde, $attachInvoices);
 	print "<div style=\"text-align: center;\"><br>";
-	if ($sent_emails) {
-		$senttxt = findtekst('3370|Mail sendt til', $sprog_id);
-		foreach ($sent_emails as $sent_email) {
-			print $senttxt." ".htmlspecialchars($sent_email['email'], ENT_QUOTES)."<br>";
-			if ($sent_email['notice']) {
-				print $sent_email['notice']."<br><br>";
-			}
-		}
-	} else {
+	if (!array_filter(array_column($sent_emails, 'sent'))) {
 		print findtekst('3371|Ingen mails afsendt', $sprog_id)."<br>";
+	}
+	$senttxt = findtekst('3370|Mail sendt til', $sprog_id);
+	foreach ($sent_emails as $sent_email) {
+		if ($sent_email['sent']) {
+			print $senttxt." ".htmlspecialchars($sent_email['email'], ENT_QUOTES)."<br>";
+		}
+		if ($sent_email['notice']) {
+			print $sent_email['notice']."<br><br>";
+		}
 	}
 	print "<form name=luk action=../includes/luk.php method=post>";
 	print "<br><input type=submit value=\"Luk\" name=\"luk\">";
@@ -134,10 +137,12 @@ if ($send_mails) {
 		if ($attachInvoices && $email[$x]) {
 			$invoicePdfs = statementInvoicePdfs($konto_id[$x], ($fra[$x] ? usdate($fra[$x]) : '1970-01-01'), usdate($til[$x]));
 		}
-		$attachmentResult = kontoprint($r['kontonr'],$r['kontonr'],$fra[$x],$til[$x],$r['art'],$email[$x],'Dansk',($invoicePdfs ? $invoicePdfs['files'] : array()));
+		$attachmentResult = kontoprint($r['kontonr'],$r['kontonr'],$fra[$x],$til[$x],$r['art'],$email[$x],'Dansk',($invoicePdfs ? $invoicePdfs['files'] : NULL));
 		if ($invoicePdfs) {
 			$notice = '';
-			if ($attachmentResult && $attachmentResult['sent']) {
+			if ($attachmentResult && $attachmentResult['statementTooLarge']) {
+				$notice = statementTooLargeNotice($email[$x]);
+			} elseif ($attachmentResult && $attachmentResult['sent']) {
 				$notice = statementInvoiceNotice(array_column($attachmentResult['included'], 'fakturanr'), $attachmentResult['skipped'], $invoicePdfs['failed']);
 			} elseif (!$attachmentResult) {
 				// No invoice PDF to attach: none in the period, or none could be made.
@@ -421,8 +426,9 @@ print "</form>\n";
  *
  * @param bool $attachInvoices SD-916 also attach a PDF of each open invoice and credit note on the
  *        statement, as many as STATEMENT_MAIL_ATTACHMENT_LIMIT allows.
- * @return array<int, array{email: string, notice: string}> One entry per mail sent; notice tells which
- *         invoices were attached or left out (empty without $attachInvoices).
+ * @return array<int, array{email: string, sent: bool, notice: string}> One entry per statement: sent is false when
+ *         the statement alone passes STATEMENT_MAIL_ATTACHMENT_LIMIT with $attachInvoices; notice tells which
+ *         invoices were attached or left out, or why the statement was not sent (empty without $attachInvoices).
  */
 function send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde = NULL, $attachInvoices = false) {
 
@@ -450,9 +456,11 @@ function send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde = NUL
 	}
 
 	for($x=1; $x<=$kontoantal; $x++) {
+		// SD-916 Whole-number account id and escaped dates before they go into the queries below.
+		$konto_id[$x]=(int)ifset($konto_id, $x, 0);
 		if (($konto_id[$x])&&($email[$x])&&($fra[$x])&&($til[$x])&&(strpos($email[$x], '@'))) {
-			$fromdate[$x]= usdate($fra[$x]);
-			$todate[$x]=usdate($til[$x]);
+			$fromdate[$x]=db_escape_string(usdate($fra[$x]));
+			$todate[$x]=db_escape_string(usdate($til[$x]));
 			$mailtext = "<!DOCTYPE html PUBLIC '-//W3C//DTD HTMP 4.01 Transitional//EN'>\n";
 			$mailtext .= "<html><head><meta content='text/html; charset=ISO-8859-15' http-equiv='content-type'>\n";
 			$mailtext .= "<title>".findtekst('1802|Kontoudtog fra', $sprog_id)." $afsendernavn</title></head>\n";
@@ -637,6 +645,11 @@ function send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde = NUL
 			$mime_body .= chunk_split(base64_encode($attachment_content)) . "\r\n";
 			$invoicePdfs = NULL;
 			$notice = '';
+			if ($attachInvoices && statementAttachmentsWithinLimit(strlen($attachment_content), array())['statementTooLarge']) {
+				// The statement alone passes the mail size limit: not sent, and the page says so.
+				$sent_emails[] = array('email' => $email[$x], 'sent' => false, 'notice' => statementTooLargeNotice($email[$x]));
+				continue;
+			}
 			if ($attachInvoices) {
 				$invoicePdfs = statementInvoicePdfs($konto_id[$x], $fromdate[$x], $todate[$x]);
 				$fit = statementAttachmentsWithinLimit(strlen($attachment_content), $invoicePdfs['files']);
@@ -682,7 +695,7 @@ function send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde = NUL
 				echo "Fejl i afsendelse til $email[$x]<p>";
 				exit;
 			}
-			$sent_emails[] = array('email' => $email[$x], 'notice' => $notice);
+			$sent_emails[] = array('email' => $email[$x], 'sent' => true, 'notice' => $notice);
 		}
 	}
 	return $sent_emails;
