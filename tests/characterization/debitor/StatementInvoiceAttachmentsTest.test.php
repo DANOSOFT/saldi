@@ -22,6 +22,8 @@
 // 20261217 CL/MMR SD-916: created.
 // 20261217 CL/MMR SD-916 Codex round 1: statement over the limit, missing layout, waiting print and print batch kept.
 // 20261217 CL/MMR SD-916 Codex round 2: a failed conversion that leaves a file, cleanup when the request ends with exit.
+// 20261217 CL/MMR SD-916 Codex round 3: a statement PDF that fails (no file, or a blank file with exit 1) sends nothing for that recipient.
+//                 The next recipient is still sent (run_kontoprint_statement.php), and unticked is as before.
 
 use PHPUnit\Framework\TestCase;
 
@@ -312,6 +314,89 @@ final class StatementInvoiceAttachmentsTest extends TestCase
 
         $this->assertNotNull($left['folder'], 'the run made a statement folder');
         $this->assertDirectoryDoesNotExist($left['folder'], 'the shutdown cleanup removed it after exit');
+    }
+
+    /**
+     * A ps2pdf double whose first call (the first statement) fails, the way the variant says; later calls use
+     * the real ps2pdf.
+     *
+     * @return array{0: string, 1: string} the double and its folder
+     */
+    private static function failingFirstConverter(string $variant): array
+    {
+        $dir = sys_get_temp_dir() . '/sd916_stmt_' . getmypid() . '_' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $failure = $variant === 'blank'
+            ? "printf '%%PDF-1.4 blank' > \"\$2\"; exit 1"
+            : 'exit 1';
+        file_put_contents("$dir/ps2pdf", "#!/bin/sh\n"
+            . "if [ ! -e \"$dir/used\" ]; then : > \"$dir/used\"; $failure; fi\n"
+            . "exec /usr/bin/ps2pdf \"\$@\"\n");
+        chmod("$dir/ps2pdf", 0755);
+        return ["$dir/ps2pdf", $dir];
+    }
+
+    /** @return array<string, mixed> the runner's JSON */
+    private function statementRun(string $mode, string $converter): array
+    {
+        $res = CharacterizationEnv::runChild(
+            __DIR__ . '/../support/run_kontoprint_statement.php',
+            [CharacterizationEnv::testDb(), $mode, $converter, 'kontoudtog@example.invalid', '91601', '91602']
+        );
+        $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
+        $json = $lines !== [] ? json_decode(end($lines), true) : null;
+        $this->assertIsArray($json, "the runner must finish (stdout: {$res['stdout']} stderr: {$res['stderr']})");
+        return $json;
+    }
+
+    /** @return array<string, array{string}> */
+    public static function statementFailures(): array
+    {
+        return ['no file' => ['absent'], 'blank file with exit 1' => ['blank']];
+    }
+
+    #[PHPUnit\Framework\Attributes\DataProvider('statementFailures')]
+    public function testAStatementThatCannotBeMadeSendsNothingAndTheNextRecipientGoesOn(string $variant): void
+    {
+        self::setUpDatabase();
+        [$converter, $dir] = self::failingFirstConverter($variant);
+        try {
+            $run = $this->statementRun('ticked', $converter);
+        } finally {
+            array_map('unlink', glob("$dir/*") ?: []);
+            rmdir($dir);
+        }
+
+        [$first, $second] = $run['accounts'];
+        $this->assertSame([], $first['mails'], 'no invoices go out without the statement');
+        $this->assertTrue($first['returned']['statementFailed']);
+        $this->assertFalse($first['returned']['sent']);
+        if (is_executable('/usr/bin/ps2pdf')) {
+            $this->assertCount(1, $second['mails'], 'the next recipient is sent as normal');
+            $this->assertSame('kontoudtog.pdf', $second['mails'][0]['file']);
+            $this->assertGreaterThan(0, $second['mails'][0]['file_bytes']);
+            $this->assertSame(['fakt1.pdf'], $second['mails'][0]['extra']);
+            $this->assertFalse($second['returned']['statementFailed']);
+            $this->assertTrue($second['returned']['sent']);
+        }
+    }
+
+    public function testAnUntickedStatementIsSentAsBeforeEvenWhenTheConversionFails(): void
+    {
+        self::setUpDatabase();
+        [$converter, $dir] = self::failingFirstConverter('absent');
+        try {
+            $run = $this->statementRun('plain', $converter);
+        } finally {
+            array_map('unlink', glob("$dir/*") ?: []);
+            rmdir($dir);
+        }
+
+        // Unchanged behaviour without the box: kontoprint() hands the statement to send_mails() and returns null.
+        $this->assertCount(1, $run['accounts'][0]['mails']);
+        $this->assertSame([], $run['accounts'][0]['mails'][0]['extra']);
+        $this->assertNull($run['accounts'][0]['returned']);
+        $this->assertCount(1, $run['accounts'][1]['mails']);
     }
 
     public function testAStatementThatAlonePassesTheLimitIsReported(): void

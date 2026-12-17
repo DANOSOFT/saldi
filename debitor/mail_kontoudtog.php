@@ -53,6 +53,7 @@
 //                 The mail stays under a size limit, and the page lists what was attached and what was left out.
 //                 A statement that alone passes the limit is not sent when the box is ticked; posted account ids are cast to whole numbers.
 //                 Where only the old mailer exists, «Send som PDF» sends the statement as before and says the invoices need «Send mail(s)».
+//                 When the statement PDF cannot be made or attached, nothing goes to that recipient and the page says so.
 
 @session_start();
 $s_id=session_id();
@@ -146,7 +147,9 @@ if ($send_mails) {
 		$attachmentResult = kontoprint($r['kontonr'],$r['kontonr'],$fra[$x],$til[$x],$r['art'],$email[$x],'Dansk',($invoicePdfs ? $invoicePdfs['files'] : NULL));
 		if ($invoicePdfs) {
 			$notice = '';
-			if ($attachmentResult && $attachmentResult['statementTooLarge']) {
+			if ($attachmentResult && $attachmentResult['statementFailed']) {
+				$notice = statementNotCreatedNotice($email[$x]);
+			} elseif ($attachmentResult && $attachmentResult['statementTooLarge']) {
 				$notice = statementTooLargeNotice($email[$x]);
 			} elseif ($attachmentResult && $attachmentResult['sent']) {
 				$notice = statementInvoiceNotice(array_column($attachmentResult['included'], 'fakturanr'), $attachmentResult['skipped'], $invoicePdfs['failed']);
