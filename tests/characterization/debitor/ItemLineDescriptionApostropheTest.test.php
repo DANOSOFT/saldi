@@ -13,7 +13,8 @@
 //    porto_varnr), on an order opened from the customer (ordre.php?konto_id=) and on an order saved from the
 //    customer form. The line was not stored.
 //
-// Both now escape the description, and the line is stored exactly as the item or the request has it. An item
+// Both now escape the description, and the line is stored exactly as the item or the request has it. The Porto
+// item number from the settings is escaped too, so an alias with an apostrophe finds its item. An item
 // line typed on the order page, a caller that already escapes, still stores one apostrophe, not two.
 //
 // The import runs in a child process (support/run_external_paid_invoice.php), the order page through
@@ -23,6 +24,7 @@
 //
 // History:
 // 20261217 CL/MMR SST-1177 Created.
+//                 «Varenr. for porto» with an apostrophe (an item alias) finds its item on both Porto paths (Codex review).
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -114,20 +116,19 @@ final class ItemLineDescriptionApostropheTest extends CharacterizationTestCase
     }
 
     /**
-     * An order saved from the customer form without an order id (debitor/ordre.php's second Porto caller) gets the
-     * Porto line too.
+     * The order form as the page draws it for the customer, saved without an order id (debitor/ordre.php's second
+     * Porto caller), with «Varenr. for porto» set to $setting only for the save.
+     *
+     * @param array{id:int, kontonr:string} $debtor
+     * @return int the order the save made
      */
-    public function test_the_porto_line_of_an_order_saved_from_the_form_keeps_the_description(): void
+    private function orderSavedFromTheForm(array $debtor, string $setting): int
     {
-        $item = self::$fx->item(['beskrivelse' => "D'Angelo porto", 'stocked' => false]);
-        $debtor = self::$fx->debtor(['firmanavn' => 'Chartest Form ApS']);
-
-        // The order form as the page draws it for the customer; the order that drawing made is removed again, so the
-        // save below has no order id and creates the order itself.
+        // The order that drawing the form made is removed again, so the save has no order id and creates the order.
         $form = PageForm::fields($this->page("konto_id={$debtor['id']}"), 'ordre');
         self::rows('DELETE FROM ordrelinjer WHERE ordre_id IN (SELECT id FROM ordrer WHERE konto_id = $1)', [$debtor['id']]);
         self::rows('DELETE FROM ordrer WHERE konto_id = $1', [$debtor['id']]);
-        $this->portoItem($item['varenr']);
+        $this->portoItem($setting);
         unset($form['id']);
         $form['konto_id'] = (string)$debtor['id'];
         $form['kontonr'] = $debtor['kontonr'];
@@ -137,7 +138,54 @@ final class ItemLineDescriptionApostropheTest extends CharacterizationTestCase
 
         $orderId = self::newestOrderFor($debtor['id']);
         $this->assertGreaterThan(0, $orderId, 'saving the form made an order for the customer');
+        return $orderId;
+    }
+
+    /**
+     * An order saved from the customer form without an order id (debitor/ordre.php's second Porto caller) gets the
+     * Porto line too.
+     */
+    public function test_the_porto_line_of_an_order_saved_from_the_form_keeps_the_description(): void
+    {
+        $item = self::$fx->item(['beskrivelse' => "D'Angelo porto", 'stocked' => false]);
+        $debtor = self::$fx->debtor(['firmanavn' => 'Chartest Form ApS']);
+
+        $orderId = $this->orderSavedFromTheForm($debtor, $item['varenr']);
+
         $this->assertSame(["D'Angelo porto"], self::descriptions($orderId), 'the Porto line is stored with the item description, once');
+    }
+
+    /** An item whose alias (varenr_alias) has an apostrophe, for «Varenr. for porto». */
+    private function itemWithQuotedAlias(string $description): string
+    {
+        $item = self::$fx->item(['beskrivelse' => $description, 'stocked' => false]);
+        $alias = "O'Porto " . $item['id'];
+        self::rows('UPDATE varer SET varenr_alias = $1 WHERE id = $2', [$alias, $item['id']]);
+        return $alias;
+    }
+
+    /** «Varenr. for porto» with an apostrophe finds its item on an order opened from the customer. */
+    public function test_a_porto_item_number_with_an_apostrophe_finds_the_item_on_an_order_opened_from_the_customer(): void
+    {
+        $this->portoItem($this->itemWithQuotedAlias('Alias porto'));
+        $debtor = self::$fx->debtor();
+
+        $this->page("konto_id={$debtor['id']}");
+
+        $orderId = self::newestOrderFor($debtor['id']);
+        $this->assertGreaterThan(0, $orderId, 'the order page made an order for the customer');
+        $this->assertSame(['Alias porto'], self::descriptions($orderId), 'the Porto item is found by its quoted alias');
+    }
+
+    /** «Varenr. for porto» with an apostrophe finds its item on an order saved from the form. */
+    public function test_a_porto_item_number_with_an_apostrophe_finds_the_item_on_an_order_saved_from_the_form(): void
+    {
+        $alias = $this->itemWithQuotedAlias("Men's alias porto");
+        $debtor = self::$fx->debtor(['firmanavn' => 'Chartest Form ApS']);
+
+        $orderId = $this->orderSavedFromTheForm($debtor, $alias);
+
+        $this->assertSame(["Men's alias porto"], self::descriptions($orderId), 'the Porto item is found by its quoted alias');
     }
 
     /**
