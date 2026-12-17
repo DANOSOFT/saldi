@@ -10,7 +10,7 @@
 //
 // History:
 // 20261208 CL/LH Created for the merge of master into #1199: the approvals of BookingOrderVatTest and RemoteBookingRejectTest pay through it.
-// 20261217 CL/SS SST-946 A payment intent id holding _failed_ answers failed, _unpaid_ requires_payment_method, and _down_ HTTP 503 (the expiry cleanup's cases).
+// 20261217 CL/SS SST-946 A payment intent id holding _failed_ answers failed, _unpaid_ requires_payment_method, _down_ HTTP 503 and _gone_ HTTP 404 (the expiry cleanup's cases).
 //                Every other id still answers succeeded.
 
 final class VibrantMock
@@ -40,6 +40,11 @@ header('Content-Type: application/json');
 if (preg_match('#^/pos/v1/payment_intents/[^/]+$#', $uri)) {
     if (strpos($uri, '_down_') !== false) {
         http_response_code(503);
+        echo '{}';
+        return true;
+    }
+    if (strpos($uri, '_gone_') !== false) {
+        http_response_code(404);
         echo '{}';
         return true;
     }

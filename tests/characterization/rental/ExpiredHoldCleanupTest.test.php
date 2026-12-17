@@ -12,6 +12,7 @@
 //
 // History:
 // 20261217 CL/SS SST-946 Created.
+// 20261217 CL/SS SST-946 CodeRabbit on PR #1400: a 4xx for one payment does not hold back the holds after it, and an order staff invoices while the clean-up runs keeps its hold and lines.
 
 declare(strict_types=1);
 
@@ -157,6 +158,54 @@ final class ExpiredHoldCleanupTest extends CharacterizationTestCase
         $this->staffRequest();
         $this->assertKept($down, true, 'Vibrant did not answer');
         $this->assertKept($failed, true, 'not asked about while Vibrant does not answer; a later request asks');
+    }
+
+    public function test_a_payment_vibrant_refuses_does_not_hold_back_the_holds_after_it(): void
+    {
+        $gone = $this->hold('-3 hours', 'pi_gone_1');
+        $failed = $this->hold('-2 hours', 'pi_failed_7');
+        $this->staffRequest();
+        $this->assertKept($gone, true, 'Vibrant answers 404 for its payment, which decides nothing');
+        $this->assertGone($failed, 'the 404 was an answer, so the next hold is asked about');
+    }
+
+    /**
+     * Staff invoices the hold's order while the clean-up runs: the order row is updated in a transaction that has not
+     * committed yet. The clean-up waits for it, then sees the order invoiced and keeps the hold, the order and its lines.
+     */
+    public function test_an_order_staff_invoices_while_the_cleanup_runs_keeps_its_hold_and_lines(): void
+    {
+        $made = $this->hold('-20 minutes');
+        $staff = CharacterizationEnv::connect(CharacterizationEnv::testDb());
+        $observer = CharacterizationEnv::connect(CharacterizationEnv::testDb());
+        try {
+            CharacterizationEnv::rows($staff, 'BEGIN');
+            CharacterizationEnv::rows($staff, "UPDATE ordrer SET status = 3, fakturanr = 'T946' WHERE id = $1", [$made['order']]);
+            $err = tmpfile();
+            $cmd = [PHP_BINARY, dirname(__DIR__) . '/support/run_rental_api.php', 'getRemoteLink', CharacterizationEnv::sessionId(), 'localhost:5000', 'http'];
+            $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $err], $pipes);
+            $this->assertIsResource($proc, 'could not start the staff request');
+            fclose($pipes[0]);
+            $deadline = microtime(true) + 30;
+            $waits = "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'";
+            while ((int)CharacterizationEnv::one($observer, $waits, [CharacterizationEnv::testDb()])['n'] < 1) {
+                $this->assertTrue(proc_get_status($proc)['running'], 'the clean-up went ahead without waiting for the order being invoiced');
+                $this->assertLessThan($deadline, microtime(true), 'the staff request never waited for the order');
+                usleep(20000);
+            }
+            CharacterizationEnv::rows($staff, 'COMMIT');
+            $out = (string)stream_get_contents($pipes[1]);
+            fclose($pipes[1]);
+            proc_close($proc);
+            fclose($err);
+            $this->assertStringContainsString('"status"', $out, 'the staff request answered');
+        } finally {
+            pg_close($staff);
+            pg_close($observer);
+        }
+        $this->assertSame(1, self::rowCount('SELECT count(*) AS n FROM rentalperiod WHERE id = $1', $made['hold']), 'the hold of the invoiced order stays');
+        $this->assertSame(2, self::rowCount('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1', $made['order']), 'the invoiced order keeps its lines');
+        $this->assertSame('3', self::one('SELECT status FROM ordrer WHERE id = $1', [$made['order']])['status']);
     }
 
     public function test_a_hold_that_has_not_expired_stays_as_it_is(): void

@@ -52,6 +52,8 @@
 //                An expired hold with a payment bound is no longer deleted unasked: Vibrant decides (paid: kept; failed or cancelled: deleted; unpaid: deleted an hour after the expiry; no answer: kept).
 //                A deleted hold takes its order and the order's lines.
 //                vibrant_payment_state() takes the number of tries and the timeout, so the cleanup asks once with a short timeout.
+//                CodeRabbit on PR #1400: a deleted hold locks the hold and then its order first, so an order staff invoices at the same moment keeps its lines.
+//                Only no answer (or 5xx) stops the cleanup's lookups; vibrant_payment_state() says whether Vibrant answered, so a 4xx for one payment no longer holds back the holds after it.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -122,10 +124,13 @@ if (!function_exists('vibrant_payment_state')) {
  * @param string $paymentId  rentalperiod.payment_id, stored when the server created the payment link.
  * @param int    $tries      Attempts on a transport error; the expiry cleanup asks once.
  * @param int    $timeout    Seconds each attempt may take.
+ * @param bool   $answered   Set to true when Vibrant answered with an HTTP status (2xx or 4xx), false when it did not
+ *                           answer or answered 5xx.
  * @return string|null       Vibrant's status, e.g. "succeeded" or "failed"; null when there is no key or id, or
  *                           Vibrant gave no usable answer.
  */
-function vibrant_payment_state($apiKey, $paymentId, $tries = 3, $timeout = 15) {
+function vibrant_payment_state($apiKey, $paymentId, $tries = 3, $timeout = 15, &$answered = null) {
+	$answered = false;
 	if ($apiKey === '' || $paymentId === '') {
 		return null;
 	}
@@ -139,10 +144,12 @@ function vibrant_payment_state($apiKey, $paymentId, $tries = 3, $timeout = 15) {
 		$code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
 		curl_close($ch);
 		if ($body !== false && $code >= 200 && $code < 300) {
+			$answered = true;
 			$result = json_decode($body);
 			return (is_object($result) && isset($result->status) && is_string($result->status)) ? $result->status : null;
 		}
 		if ($body !== false && $code >= 400 && $code < 500) {
+			$answered = true;
 			return null;
 		}
 		if ($try < $tries) {
@@ -446,6 +453,16 @@ function booking_delete_expired_hold($bookingId, $paymentId) {
 	$bookingId = (int)$bookingId;
 	$guard = $paymentId === null ? '' : " AND COALESCE(payment_id, '') = '" . db_escape_string((string)$paymentId) . "'";
 	transaktion('begin');
+	// The hold and then its order are locked before anything is deleted, as updateBooking locks them. Staff invoicing the
+	// order at the same moment (bogfor() updates the order row) is then either seen as invoiced by the statements below,
+	// which keep the hold, the order and its lines, or comes after them.
+	$locked = booking_query_quiet("SELECT order_id FROM rentalperiod WHERE id = $bookingId FOR UPDATE");
+	$row = $locked ? db_fetch_array($locked) : false;
+	$lockedOrder = $row ? (int)$row['order_id'] : 0;
+	if (!$locked || ($lockedOrder > 0 && !booking_query_quiet("SELECT id FROM ordrer WHERE id = $lockedOrder FOR UPDATE"))) {
+		transaktion('rollback');
+		return false;
+	}
 	$qtxt = "DELETE FROM rentalperiod WHERE id = $bookingId AND expiry_time IS NOT NULL AND NOT " . booking_invoiced_sql() . "$guard RETURNING order_id";
 	$result = booking_query_quiet($qtxt);
 	if (!$result) {
@@ -478,7 +495,7 @@ if (!function_exists('booking_cleanup_expired_holds')) {
  *   but not invoiced here; a failed or cancelled one goes with its order, and so does one still unpaid an hour after
  *   it expired. Without an answer from Vibrant it stays and is asked about again by a later call.
  * Vibrant is asked about at most $lookups holds per call, once each with a 5 second timeout, and no more in the call
- * after one gets no answer, so a staff page does not wait long on it. TO_TIMESTAMP() is PostgreSQL's, as before: on MariaDB before 10.10 the bare timestamp column
+ * after one gets no answer (no HTTP status, or 5xx), so a staff page does not wait long on it. TO_TIMESTAMP() is PostgreSQL's, as before: on MariaDB before 10.10 the bare timestamp column
  * (includes/opretfunc.php) gets the time of each insert and update, so a comparison MariaDB also runs would remove the
  * staff bookings there.
  *
@@ -513,9 +530,11 @@ function booking_cleanup_expired_holds($db, $now, $lookups = 2) {
 			$r = db_fetch_array(db_select("SELECT apikey FROM rentalpayment WHERE id = 1", __FILE__ . " linje " . __LINE__));
 			$apiKey = $r ? (string)$r['apikey'] : '';
 		}
-		$state = vibrant_payment_state($apiKey, $paymentId, 1, 5);
-		if ($state === null) {
-			$lookups = 0; // Vibrant is not answering: the rest wait for a later call instead of each waiting out the timeout
+		$state = vibrant_payment_state($apiKey, $paymentId, 1, 5, $answered);
+		if (!$answered) {
+			// Vibrant is not answering: the rest wait for a later call instead of each waiting out the timeout. A 4xx for one
+			// payment is an answer and stops nothing, so a hold Vibrant keeps refusing does not hold back the ones after it.
+			$lookups = 0;
 		}
 		$decision = booking_expired_hold_decision($state, (int)$now - (int)strtotime((string)$hold['expiry_time']));
 		if ($decision === 'approve') {
