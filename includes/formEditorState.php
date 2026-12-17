@@ -33,6 +33,7 @@
 // 20261217 CL/MMR Each logo upload waits under its own name, fe_logo_pending_<token>.png, and fe_logo_activate_pending() makes only the upload with the token the saving page sent live (SST-1112).
 //                 Before, one fe_logo_pending.png per ledger went live at any Gem & aktivér, also one from another tab or user that had not uploaded it.
 //                 An upload removes pending files older than a week and the old shared fe_logo_pending.png (fe_logo_pending_cleanup()); Fjern logo removes the page's own pending upload.
+//                 The login session lists the tokens it uploaded (fe_logo_token_remember()/fe_logo_token_own()/fe_logo_token_forget()), so a token from another login is never made live or removed.
 if (!function_exists('fe_state_get')):
 
 function fe_state_get(string $name): string
@@ -156,6 +157,27 @@ function fe_logo_activate_pending($dbId, string $token): string
 	$pend = fe_logo_pending_path($dbId, $token);
 	if ($pend === '' || !file_exists($pend)) return 'missing';
 	return @rename($pend, "../logolib/" . (int) $dbId . "/fe_logo.png") ? 'live' : 'missing';
+}
+
+// The tokens this login session uploaded for the ledger (the last 20), kept in the session array the caller passes ($_SESSION).
+function fe_logo_token_remember(array &$session, $dbId, string $token): void
+{
+	if (fe_logo_pending_path($dbId, $token) === '') return;
+	$list = array_values(array_diff(if_array($session, array('fe_logo_uploads', (int) $dbId)), array($token)));
+	$list[] = $token;
+	$session['fe_logo_uploads'][(int) $dbId] = array_slice($list, -20);
+}
+
+// $token when this login session uploaded it, else '' (a token from another login, user or session is not ours to save or remove).
+function fe_logo_token_own(array $session, $dbId, string $token): string
+{
+	return ($token !== '' && in_array($token, if_array($session, array('fe_logo_uploads', (int) $dbId)), true)) ? $token : '';
+}
+
+function fe_logo_token_forget(array &$session, $dbId, string $token): void
+{
+	if ($token === '' || fe_logo_token_own($session, $dbId, $token) === '') return;
+	$session['fe_logo_uploads'][(int) $dbId] = array_values(array_diff($session['fe_logo_uploads'][(int) $dbId], array($token)));
 }
 
 // Uploads nobody saved: pending files older than $maxAge seconds, and the shared fe_logo_pending.png from before SST-1112,
