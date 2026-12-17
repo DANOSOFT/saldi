@@ -14,8 +14,8 @@
 //
 // argv: 1 = query string, e.g. "tmpcode=<hex of email|code>"
 //       2 = the session id, sent as the session cookie
-//       3 = optional page in mysale/, mysale.php (the default),
-//           mybooking.php or mylabel.php
+//       3 = optional page in mysale/, mysale.php (the default) or
+//           mybooking.php
 //
 // Prints one JSON line on stdout:
 //   html    - what the page printed
@@ -26,10 +26,9 @@
 // History:
 // 20261105 CL/LH Created for PublicBookingReadsTest (the temporary-code sign-in).
 // 20261105 CL/LH An optional third argument runs mysale/mybooking.php instead, and the output has the page's $db (PublicBookingReadsTest: a quote in the link).
-// 20261217 CL/MMR The third argument may also be mylabel.php, the customer's «Mine labels» page (SST-1020).
 
-if ($argc < 3 || $argv[2] === '' || !in_array($argv[3] ?? 'mysale.php', ['mysale.php', 'mybooking.php', 'mylabel.php'], true)) {
-    fwrite(STDERR, "usage: php run_mysale_page.php <query string> <session id> [mysale.php|mybooking.php|mylabel.php]\n");
+if ($argc < 3 || $argv[2] === '' || !in_array($argv[3] ?? 'mysale.php', ['mysale.php', 'mybooking.php'], true)) {
+    fwrite(STDERR, "usage: php run_mysale_page.php <query string> <session id> [mysale.php|mybooking.php]\n");
     exit(2);
 }
 $chartestQuery = $argv[1];
