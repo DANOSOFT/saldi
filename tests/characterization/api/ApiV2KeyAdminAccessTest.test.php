@@ -14,6 +14,55 @@ final class ApiV2KeyAdminAccessTest extends CharacterizationTestCase
 {
     private const ROOT = __DIR__ . '/../../..';
 
+    /** @var resource|\PgSql\Connection|null */
+    private static $master = null;
+
+    /** @var list<int> master brugere rows this class created */
+    private static array $users = [];
+
+    /** @var list<string> master online rows this class created */
+    private static array $sessions = [];
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        self::$master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$master) {
+            foreach (self::$sessions as $sid) {
+                CharacterizationEnv::rows(self::$master, 'DELETE FROM online WHERE session_id = $1', [$sid]);
+            }
+            foreach (self::$users as $id) {
+                CharacterizationEnv::rows(self::$master, 'DELETE FROM brugere WHERE id = $1', [$id]);
+            }
+            pg_close(self::$master);
+            self::$master = null;
+        }
+        parent::tearDownAfterClass();
+    }
+
+    /**
+     * A user of the master database with the given rights, logged in to the master database.
+     * @return string The session id.
+     */
+    private function masterSession(string $rights): string
+    {
+        $name = 'sd661_' . bin2hex(random_bytes(4));
+        $row = CharacterizationEnv::one(self::$master,
+            'INSERT INTO brugere (brugernavn, kode, rettigheder) VALUES ($1, $2, $3) RETURNING id', [$name, '', $rights]);
+        self::$users[] = (int)$row['id'];
+        $sid = 'sd661master' . bin2hex(random_bytes(8));
+        CharacterizationEnv::rows(self::$master,
+            'INSERT INTO online (session_id, brugernavn, db, dbuser, rettigheder, regnskabsaar, logtime, revisor, language_id)
+            VALUES ($1, $2, $3, $4, $5, 1, $6, NULL, 0)',
+            [$sid, $name, CharacterizationEnv::masterDb(), CharacterizationEnv::pgUser(), $rights, (string)time()]);
+        self::$sessions[] = $sid;
+        return $sid;
+    }
+
     /** @return array{status: int|false, body: string} */
     private function request(string $sessionId, array $request): array
     {
@@ -54,6 +103,31 @@ final class ApiV2KeyAdminAccessTest extends CharacterizationTestCase
         $response = $this->request(CharacterizationEnv::sessionId(), $request);
         self::assertSame(403, $response['status']);
         self::assertSame(['error' => true, 'message' => 'Access denied'], json_decode($response['body'], true));
+    }
+
+    /** @return array<string, array{string}> rights => [brugere.rettigheder of a master user without the admin flag] */
+    public static function rightsWithoutAdmin(): array
+    {
+        return [
+            'empty rights' => [''],
+            'other rights but no admin flag' => [',on,on,'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('rightsWithoutAdmin')]
+    public function testMasterUserWithoutTheAdminFlagGets403(string $rights): void
+    {
+        $response = $this->request($this->masterSession($rights), ['method' => 'GET', 'get' => ['action' => 'list']]);
+        self::assertSame(403, $response['status']);
+        self::assertSame(['error' => true, 'message' => 'Access denied'], json_decode($response['body'], true));
+    }
+
+    /** A master administrator passes the check; without an action the page answers before it reads api_keys. */
+    public function testMasterAdministratorGetsThrough(): void
+    {
+        $response = $this->request($this->masterSession('on,on,on,'), ['method' => 'GET', 'get' => []]);
+        self::assertNotContains($response['status'], [401, 403]);
+        self::assertSame(['error' => true, 'message' => 'Invalid request'], json_decode($response['body'], true));
     }
 
     public function testDebugScriptsWithAFixedKeyAreGone(): void
