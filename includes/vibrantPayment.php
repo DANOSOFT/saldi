@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-02 ---
+// --- includes/vibrantPayment.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,6 +48,10 @@
 //                 Only a 2xx answer with a payment intent id and a link, both non-empty strings, counts.
 // 20261202 CL/MMR SST-841 Codex round 34: a payment intent id over 100 or a link over 500 bytes (the rentalperiod columns) gives no link.
 //                 booking_bind_payment_link() binds the link through booking_query_quiet(), so a failed write answers "No payment link" in JSON.
+// 20261217 CL/SS SST-946 booking_cleanup_expired_holds() is the expiry cleanup of rental/rental.php.
+//                An expired hold with a payment bound is no longer deleted unasked: Vibrant decides (paid: kept; failed or cancelled: deleted; unpaid: deleted an hour after the expiry; no answer: kept).
+//                A deleted hold takes its order and the order's lines.
+//                vibrant_payment_state() takes the number of tries and the timeout, so the cleanup asks once with a short timeout.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -116,18 +120,20 @@ if (!function_exists('vibrant_payment_state')) {
  *
  * @param string $apiKey     rentalpayment.apikey of the account.
  * @param string $paymentId  rentalperiod.payment_id, stored when the server created the payment link.
+ * @param int    $tries      Attempts on a transport error; the expiry cleanup asks once.
+ * @param int    $timeout    Seconds each attempt may take.
  * @return string|null       Vibrant's status, e.g. "succeeded" or "failed"; null when there is no key or id, or
  *                           Vibrant gave no usable answer.
  */
-function vibrant_payment_state($apiKey, $paymentId) {
+function vibrant_payment_state($apiKey, $paymentId, $tries = 3, $timeout = 15) {
 	if ($apiKey === '' || $paymentId === '') {
 		return null;
 	}
 	$base = getenv('SALDI_VIBRANT_API_BASE') ?: 'https://pos.api.vibrant.app';
-	for ($try = 1; $try <= 3; $try++) {
+	for ($try = 1; $try <= $tries; $try++) {
 		$ch = curl_init(rtrim($base, '/') . '/pos/v1/payment_intents/' . rawurlencode($paymentId));
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-		curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+		curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
 		curl_setopt($ch, CURLOPT_HTTPHEADER, array('Accept: application/json', 'Apikey: ' . $apiKey, 'Content-Type: application/json'));
 		$body = curl_exec($ch);
 		$code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -139,7 +145,7 @@ function vibrant_payment_state($apiKey, $paymentId) {
 		if ($body !== false && $code >= 400 && $code < 500) {
 			return null;
 		}
-		if ($try < 3) {
+		if ($try < $tries) {
 			sleep(1);
 		}
 	}
@@ -392,5 +398,133 @@ function update_booking_payment($db, $data, $invoice) {
 		return array('status' => 'deleted');
 	}
 	return array('status' => $decision);
+}
+}
+
+if (!function_exists('booking_expired_hold_decision')) {
+/**
+ * What the expiry cleanup does with an expired hold that has a payment bound (SST-946). The link is bound when the
+ * customer reaches Vibrant's page, before paying, so an unpaid payment is given an hour past the expiry before its hold
+ * goes; a customer who closed the page must not keep the stand for good.
+ *
+ * @param string|null $paymentState    vibrant_payment_state() for the bound payment, null without an answer.
+ * @param int         $expiredSeconds  How long ago the hold expired.
+ * @param int         $grace           How long an unpaid payment keeps its hold after the expiry.
+ * @return string  "approve" (paid), "delete" (failed, cancelled, or unpaid past the grace) or "keep".
+ */
+function booking_expired_hold_decision($paymentState, $expiredSeconds, $grace = 3600) {
+	if ($paymentState === 'succeeded') {
+		return 'approve';
+	}
+	if ($paymentState === null) {
+		return 'keep';
+	}
+	if (in_array($paymentState, array('failed', 'canceled', 'cancelled'), true)) {
+		return 'delete';
+	}
+	return $expiredSeconds >= $grace ? 'delete' : 'keep';
+}
+}
+
+if (!function_exists('booking_invoiced_sql')) {
+/** SQL true when the order of the rentalperiod row in the statement is invoiced (status 3 or more, or an invoice number). */
+function booking_invoiced_sql() {
+	return "EXISTS (SELECT 1 FROM ordrer WHERE ordrer.id = rentalperiod.order_id AND rentalperiod.order_id > 0"
+		. " AND (ordrer.status >= 3 OR TRIM(ordrer.fakturanr) <> ''))"; // ordrer.fakturanr is a text column
+}
+}
+
+if (!function_exists('booking_delete_expired_hold')) {
+/**
+ * Deletes an expired hold that is still pending, with its order and the order's lines, in one transaction, as a
+ * rejection does. The order goes only when it is not invoiced and no other booking points at it. With $paymentId the
+ * hold goes only while it still has that payment bound; null is an account without the payment columns.
+ *
+ * @return bool  true when the hold was deleted.
+ */
+function booking_delete_expired_hold($bookingId, $paymentId) {
+	$bookingId = (int)$bookingId;
+	$guard = $paymentId === null ? '' : " AND COALESCE(payment_id, '') = '" . db_escape_string((string)$paymentId) . "'";
+	transaktion('begin');
+	$qtxt = "DELETE FROM rentalperiod WHERE id = $bookingId AND expiry_time IS NOT NULL AND NOT " . booking_invoiced_sql() . "$guard RETURNING order_id";
+	$result = booking_query_quiet($qtxt);
+	if (!$result) {
+		transaktion('rollback');
+		return false;
+	}
+	$deleted = db_fetch_array($result);
+	$orderId = $deleted ? (int)$deleted['order_id'] : 0;
+	if ($orderId > 0) {
+		$kept = "EXISTS (SELECT 1 FROM rentalperiod WHERE order_id = $orderId)"
+			. " OR EXISTS (SELECT 1 FROM ordrer WHERE id = $orderId AND (status >= 3 OR TRIM(fakturanr) <> ''))";
+		if (!booking_query_quiet("DELETE FROM ordrelinjer WHERE ordre_id = $orderId AND NOT ($kept)")
+			|| !booking_query_quiet("DELETE FROM ordrer WHERE id = $orderId AND NOT ($kept)")) {
+			transaktion('rollback');
+			return false;
+		}
+	}
+	transaktion($deleted ? 'commit' : 'rollback');
+	return (bool)$deleted;
+}
+}
+
+if (!function_exists('booking_cleanup_expired_holds')) {
+/**
+ * The expiry cleanup of the booking pages' holds, for rental/rental.php cleanUpExpiredBookings(). A hold is a
+ * rentalperiod row with expiry_time set. Once that time has passed:
+ * - a hold whose order is invoiced is a booking: it is kept and no longer expires (expiry_time NULL);
+ * - a hold without a payment goes, with its order and the order's lines;
+ * - a hold with a payment bound is decided by booking_expired_hold_decision(). A paid one is kept for good and logged,
+ *   but not invoiced here; a failed or cancelled one goes with its order, and so does one still unpaid an hour after
+ *   it expired. Without an answer from Vibrant it stays and is asked about again by a later call.
+ * Vibrant is asked about at most $lookups holds per call, once each with a 5 second timeout, and no more in the call
+ * after one gets no answer, so a staff page does not wait long on it. TO_TIMESTAMP() is PostgreSQL's, as before: on MariaDB before 10.10 the bare timestamp column
+ * (includes/opretfunc.php) gets the time of each insert and update, so a comparison MariaDB also runs would remove the
+ * staff bookings there.
+ *
+ * @param string $db       The account database.
+ * @param int    $now      The time to compare the expiry with.
+ * @param int    $lookups  How many holds with a payment Vibrant is asked about.
+ */
+function booking_cleanup_expired_holds($db, $now, $lookups = 2) {
+	$nowSql = date('Y-m-d H:i:s', (int)$now);
+	$expired = "expiry_time < TO_TIMESTAMP('$nowSql', 'YYYY-MM-DD HH24:MI:SS')";
+	db_modify("UPDATE rentalperiod SET expiry_time = NULL WHERE $expired AND " . booking_invoiced_sql(), __FILE__ . " linje " . __LINE__);
+	$withPayment = rental_payment_ready($db);
+	$columns = $withPayment ? ', payment_id' : '';
+	$q = db_select("SELECT id, expiry_time$columns FROM rentalperiod WHERE $expired AND NOT " . booking_invoiced_sql() . " ORDER BY expiry_time, id", __FILE__ . " linje " . __LINE__);
+	$holds = array();
+	while ($r = db_fetch_array($q)) {
+		$holds[] = $r;
+	}
+	$apiKey = null;
+	foreach ($holds as $hold) {
+		$bookingId = (int)$hold['id'];
+		$paymentId = $withPayment ? (string)$hold['payment_id'] : '';
+		if ($paymentId === '') {
+			booking_delete_expired_hold($bookingId, $withPayment ? '' : null);
+			continue;
+		}
+		if ($lookups < 1) {
+			continue;
+		}
+		$lookups--;
+		if ($apiKey === null) {
+			$r = db_fetch_array(db_select("SELECT apikey FROM rentalpayment WHERE id = 1", __FILE__ . " linje " . __LINE__));
+			$apiKey = $r ? (string)$r['apikey'] : '';
+		}
+		$state = vibrant_payment_state($apiKey, $paymentId, 1, 5);
+		if ($state === null) {
+			$lookups = 0; // Vibrant is not answering: the rest wait for a later call instead of each waiting out the timeout
+		}
+		$decision = booking_expired_hold_decision($state, (int)$now - (int)strtotime((string)$hold['expiry_time']));
+		if ($decision === 'approve') {
+			$checked = db_escape_string($paymentId);
+			booking_query_quiet("UPDATE rentalperiod SET expiry_time = NULL WHERE id = $bookingId AND expiry_time IS NOT NULL AND payment_id = '$checked'");
+			error_log("SST-946 expiry cleanup: booking $bookingId was paid ($paymentId) after its hold expired; kept, not invoiced");
+		} elseif ($decision === 'delete' && booking_delete_expired_hold($bookingId, $paymentId)) {
+			error_log("SST-946 expiry cleanup: booking $bookingId deleted with its order, payment $paymentId is " . $state);
+		}
+	}
 }
 }

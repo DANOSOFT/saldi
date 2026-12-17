@@ -1,0 +1,168 @@
+<?php
+// tests/characterization/rental/ExpiredHoldCleanupTest.test.php
+//
+// SST-946: rental/rental.php removes the expired holds of the booking pages on every staff request
+// (cleanUpExpiredBookings(), booking_cleanup_expired_holds() in includes/vibrantPayment.php). A hold gets its payment
+// bound (rentalperiod.payment_id) when the customer reaches Vibrant's page, before paying, so an expired hold with a
+// payment is decided by Vibrant: paid is kept (no longer expires, not invoiced here); failed or cancelled goes; unpaid
+// goes an hour after the expiry; without an answer it stays. A hold that goes takes its order and the order's lines.
+// Vibrant is the loopback mock (support/VibrantMock.php), which answers by the payment id.
+//
+// Requires the docker-compose stack - skips cleanly otherwise.
+//
+// History:
+// 20261217 CL/SS SST-946 Created.
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/../support/CharacterizationTestCase.php';
+require_once __DIR__ . '/support/VibrantMock.php';
+
+final class ExpiredHoldCleanupTest extends CharacterizationTestCase
+{
+    private static int $from = 0;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        // includes/betweenUpdates.php adds them at login, includes/opretfunc.php for a new account
+        self::rows('ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS payment_id varchar(100), ADD COLUMN IF NOT EXISTS payment_url varchar(500)');
+        self::rows("INSERT INTO rentalpayment (id, apikey) VALUES (1, 'chartest') ON CONFLICT (id) DO UPDATE SET apikey = 'chartest'");
+        VibrantMock::start();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        VibrantMock::stop();
+        parent::tearDownAfterClass();
+    }
+
+    protected function setUp(): void
+    {
+        self::rows('DELETE FROM rentalperiod');
+    }
+
+    /** The staff page in the Danish time the page compares the expiry in (includes/online.php). */
+    private static function at(string $when): string
+    {
+        return (new DateTime($when, new DateTimeZone('Europe/Copenhagen')))->format('Y-m-d H:i:s');
+    }
+
+    /** A hold that expired (or expires) at $expiry, with an order of 2 lines unless $order is given, and $payment bound. */
+    private function hold(string $expiry, ?string $payment = null, ?int $order = null): array
+    {
+        if ($order === null) {
+            $item = self::$fx->item();
+            $order = (int)self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 1, 'pris' => 100.00], ['item' => $item, 'antal' => 1, 'pris' => 50.00]])['id'];
+        }
+        self::$from += 7 * 86400;
+        $id = (int)self::one(
+            'INSERT INTO rentalperiod (item_id, cust_id, rt_from, rt_to, order_id, expiry_time, payment_id, payment_url)
+             VALUES (1, 1, $1, $2, $3, $4, $5, $6) RETURNING id',
+            [1900000000 + self::$from, 1900000000 + self::$from + 6 * 86400, $order, self::at($expiry), $payment, $payment === null ? null : 'https://pay.example/' . $payment]
+        )['id'];
+        return ['hold' => $id, 'order' => $order];
+    }
+
+    private function staffRequest(): void
+    {
+        $res = $this->runChildJson('run_rental_api.php', ['getRemoteLink', CharacterizationEnv::sessionId(), 'localhost:5000', 'http']);
+        $this->assertIsString(json_decode((string)$res['body'], true), 'the staff page answered after its clean-up; it said: ' . $res['body']);
+    }
+
+    private static function rowCount(string $sql, int $id): int
+    {
+        return (int)self::one($sql, [$id])['n'];
+    }
+
+    private function assertGone(array $made, string $why): void
+    {
+        $this->assertSame(0, self::rowCount('SELECT count(*) AS n FROM rentalperiod WHERE id = $1', $made['hold']), "the hold goes: $why");
+        $this->assertSame(0, self::rowCount('SELECT count(*) AS n FROM ordrer WHERE id = $1', $made['order']), "its order goes: $why");
+        $this->assertSame(0, self::rowCount('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1', $made['order']), "and its lines: $why");
+    }
+
+    private function assertKept(array $made, bool $expires, string $why): void
+    {
+        $row = self::one('SELECT expiry_time FROM rentalperiod WHERE id = $1', [$made['hold']]);
+        $this->assertNotNull($row, "the hold stays: $why");
+        $this->assertSame($expires, $row['expiry_time'] !== null, $expires ? "it still expires: $why" : "it no longer expires: $why");
+        $this->assertSame(2, self::rowCount('SELECT count(*) AS n FROM ordrelinjer WHERE ordre_id = $1', $made['order']), "its order and lines stay: $why");
+    }
+
+    public function test_an_expired_hold_without_a_payment_goes_with_its_order(): void
+    {
+        $made = $this->hold('-20 minutes');
+        $this->staffRequest();
+        $this->assertGone($made, 'no payment was bound');
+    }
+
+    public function test_a_hold_whose_payment_failed_goes_with_its_order(): void
+    {
+        $made = $this->hold('-20 minutes', 'pi_failed_1');
+        $this->staffRequest();
+        $this->assertGone($made, 'Vibrant says the payment failed');
+    }
+
+    public function test_an_unpaid_payment_keeps_its_hold_for_an_hour_after_the_expiry(): void
+    {
+        $recent = $this->hold('-20 minutes', 'pi_unpaid_1');
+        $old = $this->hold('-3 hours', 'pi_unpaid_2');
+        $this->staffRequest();
+        $this->assertKept($recent, true, 'the customer may still be paying');
+        $this->assertGone($old, 'still unpaid an hour after the expiry: the customer left the payment page');
+    }
+
+    public function test_a_payment_that_succeeded_after_the_expiry_keeps_its_hold_and_does_not_invoice(): void
+    {
+        $made = $this->hold('-3 hours', 'pi_paid_1');
+        $this->staffRequest();
+        $this->assertKept($made, false, 'the customer paid');
+        $order = self::one('SELECT status, fakturanr FROM ordrer WHERE id = $1', [$made['order']]);
+        $this->assertLessThan(3, (int)$order['status'], 'not invoiced by the clean-up');
+        $this->assertSame('', trim((string)$order['fakturanr']), 'no invoice number');
+    }
+
+    public function test_without_an_answer_from_vibrant_the_hold_stays(): void
+    {
+        $made = $this->hold('-3 hours', 'pi_down_1');
+        $this->staffRequest();
+        $this->assertKept($made, true, 'Vibrant did not answer; a later request asks again');
+    }
+
+    public function test_an_order_another_booking_points_at_stays(): void
+    {
+        $made = $this->hold('-20 minutes');
+        $other = $this->hold('+2 days', null, $made['order']);
+        $this->staffRequest();
+        $this->assertSame(0, self::rowCount('SELECT count(*) AS n FROM rentalperiod WHERE id = $1', $made['hold']), 'the expired hold goes');
+        $this->assertKept($other, true, 'the order belongs to another booking too');
+    }
+
+    public function test_vibrant_is_asked_about_at_most_two_holds_per_request(): void
+    {
+        $holds = [$this->hold('-30 minutes', 'pi_failed_2'), $this->hold('-25 minutes', 'pi_failed_3'), $this->hold('-20 minutes', 'pi_failed_4')];
+        $this->staffRequest();
+        $this->assertSame(1, (int)self::one('SELECT count(*) AS n FROM rentalperiod')['n'], 'two asked about and gone, the newest waits');
+        $this->staffRequest();
+        foreach ($holds as $made) {
+            $this->assertGone($made, 'asked about by the next request');
+        }
+    }
+
+    public function test_after_a_hold_vibrant_did_not_answer_for_the_rest_wait(): void
+    {
+        $down = $this->hold('-3 hours', 'pi_down_2');
+        $failed = $this->hold('-2 hours', 'pi_failed_6');
+        $this->staffRequest();
+        $this->assertKept($down, true, 'Vibrant did not answer');
+        $this->assertKept($failed, true, 'not asked about while Vibrant does not answer; a later request asks');
+    }
+
+    public function test_a_hold_that_has_not_expired_stays_as_it_is(): void
+    {
+        $made = $this->hold('+2 days', 'pi_failed_5');
+        $this->staffRequest();
+        $this->assertKept($made, true, 'it has not expired');
+    }
+}
