@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_ansatmappe.php------------ver 5.1.1-----2026.12.11-----------
+// ----------sager/bilag_ansatmappe.php------------ver 5.1.1-----2026.12.17-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -29,6 +29,7 @@
 //                 The insert casts the id and escapes the uploader's name (sagerBilagUploader()).
 //                 The id comes from sagerBilagIndsaet(); when the insert fails (id 0) no file is stored and no row is deleted.
 //                 The upload error redraws the form with the description too (upload() takes nine arguments; eight stopped the page).
+// 20261217 LOE SST-941 upload() is called with all nine arguments on the "Nyt bilag" page, and ret_bilag() reads ansatmappebilag and saves back to this page.
 @session_start();
 $s_id=session_id();
 
@@ -62,7 +63,7 @@ include_once(__DIR__ . '/sagerIncludes/bilagUpload.php');
 		global $ansat_id;
 		
 		$ans_id        = $_SESSION['ans_id'];
-		$ansatmappe_id = if_isset($_GET['ansatmappe_id']);
+		$ansatmappe_id = (int) if_isset($_GET['ansatmappe_id']);
 		
 		if(!$ans_id) $ans_id=$ansat_id;
 	
@@ -221,7 +222,7 @@ if(($_GET['kilde_id'])||($_POST['kilde_id'])) {
 				}
 			}// her slutter løkke til opload 
 		}
-	} else upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase);
+	} else upload($kilde_id,$kilde,$bilag_id,$bilag,$fokus,$filnavn,$fase,'','');
 }
 // Her updateres fase, kategori og bilag til bilag
 if (isset($_POST['ret_bilag']) && $bilag_id) {
@@ -230,7 +231,7 @@ if (isset($_POST['ret_bilag']) && $bilag_id) {
 		$bilag_kategori=trim(if_isset($_POST['ny_kategori']));
 		if (!$bilag_kategori) $bilag_kategori=if_isset($_POST['kategori']);
 		*/
-		db_modify("update ansatmappebilag set beskrivelse='$bilag_beskrivelse' where id = '$bilag_id'",__FILE__ . " linje " . __LINE__);
+		db_modify("update ansatmappebilag set beskrivelse='$bilag_beskrivelse' where id = '" . (int) $bilag_id . "'",__FILE__ . " linje " . __LINE__);
 				print "<meta http-equiv=\"refresh\" content=\"0;URL=medarbejdermappe.php?funktion=vis_ansatmappe&amp;ansatmappe_id=$kilde_id\">";
 	}
 ################################################################################################################
@@ -436,9 +437,9 @@ function ret_bilag() {
 	global $charset;
 	global $sprog_id;
 	
-	$bilag_id=if_isset($_GET['bilag_id']);
+	$bilag_id=(int)if_isset($_GET['bilag_id']);
 	$kilde=if_isset($_GET['kilde']);
-	$kilde_id=if_isset($_GET['kilde_id']);
+	$kilde_id=(int)if_isset($_GET['kilde_id']);
 	/*
 // Query til kategori
 	if ($kilde=='sager') {
@@ -465,13 +466,13 @@ if ($kilde=='sager') {
 	}
 }
 */
-$r=db_fetch_array(db_select("select * from mappebilag where id='$bilag_id'",__FILE__ . " linje " . __LINE__));
+$r=db_fetch_array(db_select("select * from ansatmappebilag where id='$bilag_id'",__FILE__ . " linje " . __LINE__));
 	$bilag_beskrivelse=$r['beskrivelse'];
 	//$bilag_fase=$r['bilag_fase'];
 	//$bilag_kategori=$r['kategori'];
 	
 print "<div class=\"maincontentLargeHolder\">\n";
-print "<form method=\"post\" action=\"bilag_mappe.php?mappe_id=$kilde_id&amp;bilag_id=$bilag_id\">\n";
+print "<form method=\"post\" action=\"bilag_ansatmappe.php?ansatmappe_id=$kilde_id&amp;kilde=$kilde&amp;kilde_id=$kilde_id&amp;bilag_id=$bilag_id\">\n";
 print "<table border=\"0\" cellspacing=\"0\" id=\"dataTable\" class=\"dataTable\">\n";
 print "<tbody>\n";
 print "<tr><td width=\"100%\" align=\"center\">\n";
