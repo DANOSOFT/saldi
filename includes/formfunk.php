@@ -107,6 +107,7 @@
 //                 formularprint() uses ifset() for returside and kontotype, and the includes in the edited blocks use __DIR__, also the mailer choice.
 //                 In the 'kontoudtog' mode a failed conversion step (nonzero exit status) returns a failure instead of the PDF path.
 //                 kontoprint() escapes the single account, name pattern and account type, and the name search uses str_replace() again.
+//                 With the box ticked kontoprint() sends nothing when the statement PDF failed (exit status, missing or empty file) or could not be attached.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -2940,8 +2941,10 @@ if (!function_exists('kontoprint')) {
 	 *        SD-916 null: as before. An array (also an empty one) means «Vedhæft åbne fakturaer» is ticked: the
 	 *        invoice PDFs from statementInvoicePdfs() go with the statement as far as STATEMENT_MAIL_ATTACHMENT_LIMIT
 	 *        allows, and a statement that alone passes the limit is not sent.
-	 * @return array{statementTooLarge: bool, included: array<int, array{path: string, name: string, fakturanr: string}>, skipped: array<int, string>, sent: bool}|null
-	 *         With $invoiceAttachments and a mail made: their split and whether the mail went out; otherwise null.
+	 * @return array{statementFailed: bool, statementTooLarge: bool, included: array<int, array{path: string, name: string, fakturanr: string}>, skipped: array<int, string>, sent: bool}|null
+	 *         With $invoiceAttachments and a mail made: their split and whether the mail went out; statementFailed when the
+	 *         statement PDF could not be made (a conversion step failed or the file is missing or empty) or attached,
+	 *         and then nothing is sent; otherwise null.
 	 */
 	function kontoprint($konto_fra, $konto_til, $dato_fra, $dato_til, $kontoart, $email, $lang = 'Dansk', $invoiceAttachments = null)
 	{
@@ -3320,14 +3323,19 @@ if (!function_exists('kontoprint')) {
 			// account; a visible regression once it works. Send it once.
 
 			#		print "<!-- kommentar for at skjule uddata til siden \n";$db/$printfilnavn
-			system("$ps2pdf $printfilnavn.ps $printfilnavn.pdf");
+			// SD-916 Each step's exit status is kept; only the ticked «Vedhæft åbne fakturaer» acts on it below.
+			$statementFailed = false;
+			system("$ps2pdf $printfilnavn.ps $printfilnavn.pdf", $commandStatus);
+			$statementFailed = $statementFailed || $commandStatus !== 0;
 			if (file_exists($pdftk) && file_exists("../logolib/$db_id/bg.pdf")) {
 				$out = $printfilnavn . "x.pdf";
-				system("$pdftk $printfilnavn.pdf background ../logolib/$db_id/bg.pdf output $out");
+				system("$pdftk $printfilnavn.pdf background ../logolib/$db_id/bg.pdf output $out", $commandStatus);
+				$statementFailed = $statementFailed || $commandStatus !== 0;
 				if (file_exists("$printfilnavn.pdf")) {
 					unlink("$printfilnavn.pdf");
 				}
-				system("mv $out $printfilnavn.pdf");
+				system("mv $out $printfilnavn.pdf", $commandStatus);
+				$statementFailed = $statementFailed || $commandStatus !== 0;
 				#		} else {
 				#			if (file_exists("$printfilnavn.pdf")) unlink ("$printfilnavn.pdf");
 				#			system ("mv ../temp/$db/$printfilnavn.pdf $printfilnavn.pdf");
@@ -3335,18 +3343,26 @@ if (!function_exists('kontoprint')) {
 			$attachmentResult = null;
 			if (is_array($invoiceAttachments)) {
 				include_once(__DIR__ . '/formFuncIncludes/statementInvoices.php');
-				$statementBytes = file_exists("$printfilnavn.pdf") ? filesize("$printfilnavn.pdf") : 0;
+				$statementFailed = $statementFailed || !is_file("$printfilnavn.pdf") || !is_readable("$printfilnavn.pdf") || !filesize("$printfilnavn.pdf");
+				if ($statementFailed) {
+					// SD-916 No usable statement PDF: the invoices are not sent on their own, the caller says so.
+					return array('statementFailed' => true, 'statementTooLarge' => false, 'included' => array(), 'skipped' => array(), 'sent' => false);
+				}
+				$statementBytes = filesize("$printfilnavn.pdf");
 				$attachmentResult = statementAttachmentsWithinLimit($statementBytes, $invoiceAttachments);
+				$attachmentResult['statementFailed'] = false;
 				if ($attachmentResult['statementTooLarge']) {
 					// SD-916 The statement alone passes the mail size limit: it is not sent, the caller says so.
 					$attachmentResult['sent'] = false;
 					return $attachmentResult;
 				}
 			}
-			$svar = send_mails(0, "$printfilnavn.pdf", $email, $mailsprog, $formular, '', '', '', 0, $attachmentResult ? $attachmentResult['included'] : array());
+			$svar = send_mails(0, "$printfilnavn.pdf", $email, $mailsprog, $formular, '', '', '', 0, $attachmentResult ? $attachmentResult['included'] : NULL);
 			if ($attachmentResult) {
-				// send_mails() returns "Mail sent to ..." only when the mail went out.
+				// send_mails() returns "Mail sent to ..." only when the mail went out, and STATEMENT_NOT_ATTACHED
+				// when it could not attach the statement itself (nothing sent).
 				$attachmentResult['sent'] = is_string($svar) && strpos($svar, 'Mail sent to') === 0;
+				$attachmentResult['statementFailed'] = ($svar === 'STATEMENT_NOT_ATTACHED');
 			}
 			return $attachmentResult;
 		}

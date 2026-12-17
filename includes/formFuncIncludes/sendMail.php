@@ -40,14 +40,16 @@
 // 20261130 CL/MMR SST-1052 The old FTP fallback fetches the attachment with ncftpRun() (no shell) and renames it in PHP.
 // 20261217 CL/MMR SD-916 send_mails() takes further PDFs to attach, used for the open invoices sent with an account statement.
 //                 The mail check file and the PHPMailer autoloader are included through __DIR__ (same files as before).
+//                 With further attachments it sends nothing and returns STATEMENT_NOT_ATTACHED when the main document cannot be attached.
 
 /**
  * Sends a document by mail with PHPMailer.
  *
- * @param array<int, array{path: string, name: string}> $extraAttachments SD-916 further PDFs to attach,
- *        such as the open invoices sent with an account statement.
+ * @param array<int, array{path: string, name: string}>|null $extraAttachments SD-916 further PDFs to attach,
+ *        such as the open invoices sent with an account statement. An array (also an empty one) also means the
+ *        document in $filnavn must be attached: if it cannot be, nothing is sent and 'STATEMENT_NOT_ATTACHED' returned.
  */
-function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr,$extraAttachments = array()) {
+function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr,$extraAttachments = NULL) {
 print "<!--function send_mails start-->";
 	global $charset;
 	global $db,$db_id,$deb_valuta,$deb_valutakurs;
@@ -381,11 +383,15 @@ print "<!--function send_mails start-->";
 
 	$mail->WordWrap = 50;  // set word wrap
 #	$mail->AddAttachment("$mappe/mailtext.html");
-	$mail->AddAttachment("$filnavn","$fakturanavn","base64","application/pdf");      // attachment
+	$primaryAttached = $mail->AddAttachment("$filnavn","$fakturanavn","base64","application/pdf");      // attachment
+	if (is_array($extraAttachments) && !$primaryAttached) {
+		// SD-916 A statement with invoices: without the statement itself nothing is sent; the caller says so.
+		return('STATEMENT_NOT_ATTACHED');
+	}
 	foreach ($documentAttachments as $documentAttachment) {
 		$mail->AddAttachment($documentAttachment['path'], $documentAttachment['name']);
 	}
-	foreach ($extraAttachments as $extraAttachment) {
+	foreach ((array)$extraAttachments as $extraAttachment) {
 		$mail->AddAttachment($extraAttachment['path'], $extraAttachment['name'], 'base64', 'application/pdf');
 	}
 	if ($mailbilag) $mail->AddAttachment("../temp/$db/$mailbilag","$mailbilag","base64","application/pdf");      // attachment

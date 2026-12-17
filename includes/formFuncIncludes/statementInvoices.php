@@ -24,6 +24,7 @@
 // ----------------------------------------------------------------------
 // 20261217 CL/MMR SD-916 Open invoices and credit notes attached to an account statement mail: find them, make their PDFs like an invoice mail does.
 //                 The mail is kept under a size limit, and what is left out is named. The temporary folder is also removed at shutdown.
+//                 statementNotCreatedNotice() names a recipient who got nothing because the statement PDF failed.
 
 if (!defined('STATEMENT_MAIL_ATTACHMENT_LIMIT')) {
 	/**
@@ -253,6 +254,21 @@ if (!function_exists('statementTooLargeNotice')) {
 
 		$text = findtekst('statement.too_large_not_sent|Kontoudtoget til %s er ikke sendt, fordi det alene fylder mere end mailens grænse på %s MB.', $sprog_id);
 		return "<b style='color:#b00000'>" . sprintf($text, htmlspecialchars((string)$email, ENT_QUOTES), statementMailLimitMegabytes()) . '</b>';
+	}
+}
+
+if (!function_exists('statementNotCreatedNotice')) {
+	/**
+	 * Tells the user that nothing was sent to a recipient because the statement PDF could not be made or attached.
+	 *
+	 * @param string $email The recipient the statement was for.
+	 * @return string HTML.
+	 */
+	function statementNotCreatedNotice($email) {
+		global $sprog_id;
+
+		$text = findtekst('statement.not_created_not_sent|Kontoudtoget til %s kunne ikke laves eller vedhæftes, så mailen er ikke sendt.', $sprog_id);
+		return "<b style='color:#b00000'>" . sprintf($text, htmlspecialchars((string)$email, ENT_QUOTES)) . '</b>';
 	}
 }
 
