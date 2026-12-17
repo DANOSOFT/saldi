@@ -20,6 +20,7 @@
 //                On a LATIN9 regnskab the UTF-8 fallback came back as is, so findtekst_utf8() and jsString() converted it twice (Ã¥ for å).
 // 20261217 CL/MMR SST-1062 On a LATIN9 regnskab a text is converted to Windows-1252, not ISO-8859-1, as db_escape_string() and the browser read it there.
 //                 € Š š Ž ž Œ œ Ÿ and signs such as – and ’ were stored and shown as "?".
+//                 Review (Codex): a converted text that is also valid UTF-8 (ÅŠ is C5 8A) is stored as it is, findtekst_escape_stored().
 
 if (!function_exists('findtekst_session_var')) {
 	/**
@@ -93,6 +94,26 @@ if (!function_exists('findtekst_keyed_seed')) {
 			}
 		}
 		return null;
+	}
+}
+
+if (!function_exists('findtekst_escape_stored')) {
+	/**
+	 * db_escape_string() for a text findtekst() is about to store in tekster.
+	 *
+	 * On a LATIN9 regnskab the text is converted to Windows-1252 first. A few byte pairs of such a text are also
+	 * valid UTF-8 (Å followed by Š is C5 8A, "Ŋ"), and db_escape_string() would convert that text a second time,
+	 * so both letters were stored as "?". A converted text that is valid UTF-8 is therefore escaped as it is.
+	 * Any other text keeps db_escape_string()'s normal handling, which on a UTF8 connection still reads a
+	 * Windows-1252 text as such.
+	 *
+	 * @param string $text      The text, UTF-8 or (when $converted) Windows-1252.
+	 * @param bool   $converted Whether findtekst() converted the text to Windows-1252.
+	 * @return string The escaped text.
+	 */
+	function findtekst_escape_stored($text, $converted) {
+		$normalize = !$converted || !mb_check_encoding((string)$text, 'UTF-8');
+		return db_escape_string($text, $normalize);
 	}
 }
 
@@ -237,7 +258,7 @@ if (!function_exists('findtekst')) {
 					$candidate = mb_convert_encoding($candidate, 'Windows-1252', 'UTF-8');
 				}
 				$keyEsc = db_escape_string($textId);
-				$candEsc = db_escape_string($candidate);
+				$candEsc = findtekst_escape_stored($candidate, $db_encode != "UTF8");
 				if ($placeholderId) {
 					// Only upgrade a placeholder once we have something better than the key itself.
 					if ($candidate !== $textId) {
@@ -330,7 +351,7 @@ if (!function_exists('findtekst')) {
 				$newTxt = mb_convert_encoding($newTxt, 'Windows-1252', 'UTF-8');
 			}
 			$newTxt = str_replace('\n\n', "\n\n", $newTxt);
-			$tmp = db_escape_string($newTxt); #20140505
+			$tmp = findtekst_escape_stored($newTxt, $db_encode != "UTF8"); #20140505
 			if ($id) {
 				$qtxt = "update tekster set tekst='$tmp' where id=$id";
 			} else {
