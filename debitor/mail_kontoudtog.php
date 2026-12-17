@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/mail_kontoudtog.php --- patch 5.1.0 --- 2026-11-03 ---
+// --- debitor/mail_kontoudtog.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -49,6 +49,8 @@
 // 20260908 CDX/LH Initialize statement date before sending, compare ISO dates and close spans.
 // 20261103 LOE SST-908 kilde=openpost limits the statement to the open posts, and the
 //                saldo then covers those posts only. A NULL udlignet counts as open.
+// 20261217 CL/MMR SD-916 Checkbox «Vedhæft åbne fakturaer»: both send buttons attach a PDF of each open invoice and credit note on the statement.
+//                 The mail stays under a size limit, and the page lists what was attached and what was left out.
 
 @session_start();
 $s_id=session_id();
@@ -63,12 +65,14 @@ include("../includes/std_func.php");
 include("../includes/forfaldsdag.php");
 include("../includes/formfunk.php");
 include_once("../includes/stdFunc/getKontaktEmail.php");
+include_once(__DIR__ . "/../includes/formFuncIncludes/statementInvoices.php");
 
 $dato_fra=$dato_til=NULL;
 $email=NULL;
 $forfaldsum=$fra=$fromdate=NULL;
 $konto_id=$kontoantal=$kontoliste=NULL;
 $send_mails=$send_pdfs=NULL;
+$attachInvoices=false;
 $til=NULL;
 $currentdate=date("Y-m-d");
 
@@ -88,6 +92,7 @@ if (isset($_POST['retur']) && $_POST['retur']) {
 	$fra=$_POST['fra'];
 	$til=$_POST['til'];
 	$kilde=ifset($_POST, 'kilde', NULL);
+	$attachInvoices=(ifset($_POST, 'vedhaeft_fakturaer', '') == 'on');
 }
 else {
 	$kontoliste=if_isset($_GET['kontoliste']);
@@ -103,12 +108,15 @@ else {
 }
 
 if ($send_mails) {
-	$sent_emails = send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde);
+	$sent_emails = send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde, $attachInvoices);
 	print "<div style=\"text-align: center;\"><br>";
 	if ($sent_emails) {
 		$senttxt = findtekst('3370|Mail sendt til', $sprog_id);
 		foreach ($sent_emails as $sent_email) {
-			print $senttxt." ".htmlspecialchars($sent_email, ENT_QUOTES)."<br>";
+			print $senttxt." ".htmlspecialchars($sent_email['email'], ENT_QUOTES)."<br>";
+			if ($sent_email['notice']) {
+				print $sent_email['notice']."<br><br>";
+			}
 		}
 	} else {
 		print findtekst('3371|Ingen mails afsendt', $sprog_id)."<br>";
@@ -122,7 +130,24 @@ if ($send_mails) {
 		$qtxt="select kontonr,art from adresser where id='$konto_id[$x]'";
 		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 		#		echo "kontoprint($r[kontonr],$r[kontonr],$fra[$x],$til[$x],$r[art],$email[$x])<br>";
-		kontoprint($r['kontonr'],$r['kontonr'],$fra[$x],$til[$x],$r['art'],$email[$x]);
+		$invoicePdfs = NULL;
+		if ($attachInvoices && $email[$x]) {
+			$invoicePdfs = statementInvoicePdfs($konto_id[$x], ($fra[$x] ? usdate($fra[$x]) : '1970-01-01'), usdate($til[$x]));
+		}
+		$attachmentResult = kontoprint($r['kontonr'],$r['kontonr'],$fra[$x],$til[$x],$r['art'],$email[$x],'Dansk',($invoicePdfs ? $invoicePdfs['files'] : array()));
+		if ($invoicePdfs) {
+			$notice = '';
+			if ($attachmentResult && $attachmentResult['sent']) {
+				$notice = statementInvoiceNotice(array_column($attachmentResult['included'], 'fakturanr'), $attachmentResult['skipped'], $invoicePdfs['failed']);
+			} elseif (!$attachmentResult) {
+				// No invoice PDF to attach: none in the period, or none could be made.
+				$notice = statementInvoiceNotice(array(), array(), $invoicePdfs['failed']);
+			}
+			if ($notice) {
+				print "<div style=\"text-align: center;\">$notice</div>";
+			}
+			statementInvoiceCleanup($invoicePdfs['folder']);
+		}
 	}
 	print "<form name=luk action=../includes/luk.php method=post>";
 	print "<div style=\"text-align: center;\"><br><br><input type=submit value=\"Luk\" name=\"luk\">";
@@ -365,6 +390,9 @@ print "<input type = hidden name=dato_fra value=$dato_fra>";
 print "<input type = hidden name=dato_til value=$dato_til>";
 #print "<input type = hidden name=regnaar value=$regnaar>";
 print "<tr><td colspan=10 align=center>";
+$spantxt=htmlspecialchars(sprintf(findtekst('statement.attach_open_invoices_help|Vedhæfter en PDF af hver åben faktura og kreditnota på kontoudtoget. Mailens vedhæftninger holdes under %s MB i alt.', $sprog_id), statementMailLimitMegabytes()), ENT_QUOTES);
+$checked=($attachInvoices) ? 'checked' : '';
+print "<label title='$spantxt'><input type=\"checkbox\" name=\"vedhaeft_fakturaer\" value=\"on\" $checked> ".findtekst('statement.attach_open_invoices|Vedhæft åbne fakturaer', $sprog_id)."</label>&nbsp;&nbsp;";
 $spantxt=findtekst(1797, $sprog_id); #20210805
 print "<span title='$spantxt'><input type=\"submit\" style=\"width:110px;\" value=\"Opdat&eacute;r\" name=\"update\">&nbsp;</span>";
 $spantxt=findtekst(1798, $sprog_id);
@@ -388,7 +416,15 @@ $spantxt=findtekst(1801, $sprog_id);
 print "<span title='$spantxt'><input type=\"submit\" style=\"width:110px;\" value=\"Retur\" name=\"retur\"></td></span>";
 print "</form>\n";
 
-function send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde = NULL) {
+/**
+ * Mails each account its statement as an HTML file.
+ *
+ * @param bool $attachInvoices SD-916 also attach a PDF of each open invoice and credit note on the
+ *        statement, as many as STATEMENT_MAIL_ATTACHMENT_LIMIT allows.
+ * @return array<int, array{email: string, notice: string}> One entry per mail sent; notice tells which
+ *         invoices were attached or left out (empty without $attachInvoices).
+ */
+function send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde = NULL, $attachInvoices = false) {
 
 	global $bgcolor,$bgcolor5,$brugernavn;
 	global $charset,$currentdate;
@@ -599,6 +635,20 @@ function send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde = NUL
 			$mime_body .= "Content-Transfer-Encoding: base64\r\n";
 			$mime_body .= "Content-Disposition: attachment; filename=\"kontoudtog.html\"\r\n\r\n";
 			$mime_body .= chunk_split(base64_encode($attachment_content)) . "\r\n";
+			$invoicePdfs = NULL;
+			$notice = '';
+			if ($attachInvoices) {
+				$invoicePdfs = statementInvoicePdfs($konto_id[$x], $fromdate[$x], $todate[$x]);
+				$fit = statementAttachmentsWithinLimit(strlen($attachment_content), $invoicePdfs['files']);
+				foreach ($fit['included'] as $invoiceFile) {
+					$mime_body .= "--$boundary\r\n";
+					$mime_body .= "Content-Type: application/pdf; name=\"".$invoiceFile['name']."\"\r\n";
+					$mime_body .= "Content-Transfer-Encoding: base64\r\n";
+					$mime_body .= "Content-Disposition: attachment; filename=\"".$invoiceFile['name']."\"\r\n\r\n";
+					$mime_body .= chunk_split(base64_encode(file_get_contents($invoiceFile['path']))) . "\r\n";
+				}
+				$notice = statementInvoiceNotice(array_column($fit['included'], 'fakturanr'), $fit['skipped'], $invoicePdfs['failed']);
+			}
 			$mime_body .= "--$boundary--\r\n";
 
 			// Build recipients list
@@ -624,11 +674,15 @@ function send_htmlmails($kontoantal, $konto_id, $email, $fra, $til, $kilde = NUL
 			$headers .= "MIME-Version: 1.0\r\n";
 			$headers .= "Content-Type: multipart/mixed; boundary=\"$boundary\"\r\n";
 
-			if(!mail($to, $mail_subject, $mime_body, $headers)){
+			$mailSent = mail($to, $mail_subject, $mime_body, $headers);
+			if ($invoicePdfs) {
+				statementInvoiceCleanup($invoicePdfs['folder']);
+			}
+			if (!$mailSent) {
 				echo "Fejl i afsendelse til $email[$x]<p>";
 				exit;
 			}
-			$sent_emails[] = $email[$x];
+			$sent_emails[] = array('email' => $email[$x], 'notice' => $notice);
 		}
 	}
 	return $sent_emails;

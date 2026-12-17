@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formfunk.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- includes/formfunk.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -101,6 +101,8 @@
 #use PHPMailer\PHPMailer\PHPMailer;
 #use PHPMailer\PHPMailer\Exception; 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CL/MMR SD-916 kontoprint() can mail the open invoices' PDFs with the statement, within a size limit.
+//                 formularprint() has its own mode 'kontoudtog' that makes the invoice PDF and returns its path; inkasso is unchanged.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -1075,6 +1077,9 @@ if (!function_exists('formularprint')) {
 		print "<!--function formularprint start-->";
 
 		($udskriv_alle_til == 'inkasso') ? $inkasso = 'on' : $inkasso = NULL;
+		// SD-916 'kontoudtog' makes the invoice PDF as for a mail and returns its path instead of sending it,
+		// so an account statement mail can carry it. The inkasso mode above is left as it was.
+		$statementAttachment = ($udskriv_alle_til == 'kontoudtog');
 
 		include("../includes/std_func.php");
 		include("../includes/var2str.php");
@@ -1638,7 +1643,7 @@ if (!function_exists('formularprint')) {
 			}  
 			if ($formular == 3 || $formular == 9)
 				$udskriv_til = 'PDF';
-			if ($mail_fakt && $formular != 3 && $udskriv_til == 'email') {
+			if (($mail_fakt && $formular != 3 && $udskriv_til == 'email') || ($statementAttachment && $formular != 3)) {
 				$mailantal++;
 				$filnavne = [
 					1 => "tilbud$ordrenr",
@@ -2379,7 +2384,7 @@ if (!function_exists('formularprint')) {
 					system("mv $out $mappe/$pfliste[$x].pdf");
 				}
 				$o = $x - 1;
-				if ($inkasso) {
+				if ($inkasso || $statementAttachment) {
 					return ("$mappe/$pfliste[$x].pdf");
 					exit;
 				}
@@ -2887,7 +2892,23 @@ if (!function_exists('rykkerprint')) {
 } #endfunc rykkerprint
 #######################################################################################################
 if (!function_exists('kontoprint')) {
-	function kontoprint($konto_fra, $konto_til, $dato_fra, $dato_til, $kontoart, $email, $lang = 'Dansk')
+	/**
+	 * Prints account statements, or mails them as one PDF when an address is given.
+	 *
+	 * @param int|string $konto_fra First account number (or a name pattern).
+	 * @param int|string $konto_til Last account number.
+	 * @param string $dato_fra First date, dd-mm-yyyy; empty means from the start.
+	 * @param string $dato_til Last date, dd-mm-yyyy.
+	 * @param string $kontoart Account type, D or K.
+	 * @param string $email Recipient(s); empty prints instead of mailing.
+	 * @param string $lang Not used.
+	 * @param array<int, array{path: string, name: string, fakturanr: string}> $invoiceAttachments
+	 *        SD-916 invoice PDFs from statementInvoicePdfs() to mail with the statement; the ones
+	 *        that would take the mail over STATEMENT_MAIL_ATTACHMENT_LIMIT are left out.
+	 * @return array{included: array<int, array{path: string, name: string, fakturanr: string}>, skipped: array<int, string>, sent: bool}|null
+	 *         With $invoiceAttachments and a mail made: their split and whether the mail went out; otherwise null.
+	 */
+	function kontoprint($konto_fra, $konto_til, $dato_fra, $dato_til, $kontoart, $email, $lang = 'Dansk', $invoiceAttachments = array())
 	{
 		global $bruger_id;
 		global $db, $db_id;
@@ -3266,7 +3287,18 @@ if (!function_exists('kontoprint')) {
 				#			if (file_exists("$printfilnavn.pdf")) unlink ("$printfilnavn.pdf");
 				#			system ("mv ../temp/$db/$printfilnavn.pdf $printfilnavn.pdf");
 			}
-			send_mails(0, "$printfilnavn.pdf", $email, $mailsprog, $formular, '', '', '', 0);
+			$attachmentResult = null;
+			if ($invoiceAttachments) {
+				include_once(__DIR__ . '/formFuncIncludes/statementInvoices.php');
+				$statementBytes = file_exists("$printfilnavn.pdf") ? filesize("$printfilnavn.pdf") : 0;
+				$attachmentResult = statementAttachmentsWithinLimit($statementBytes, $invoiceAttachments);
+			}
+			$svar = send_mails(0, "$printfilnavn.pdf", $email, $mailsprog, $formular, '', '', '', 0, $attachmentResult ? $attachmentResult['included'] : array());
+			if ($attachmentResult) {
+				// send_mails() returns "Mail sent to ..." only when the mail went out.
+				$attachmentResult['sent'] = is_string($svar) && strpos($svar, 'Mail sent to') === 0;
+			}
+			return $attachmentResult;
 		}
 		if ($nomailantal > 0) {
 			print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/udskriv.php?ps_fil=$printfilnavn&udskriv_til=PDF&udskrift=kontokort\">";

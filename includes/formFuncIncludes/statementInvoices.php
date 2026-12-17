@@ -1,0 +1,228 @@
+<?php
+//                ___   _   _   ___  _     ___  _ _
+//               / __| / \ | | |   \| |   |   \| / /
+//               \__ \/ _ \| |_| |) | | _ | |) |  <
+//               |___/_/ \_|___|___/|_||_||___/|_\_\
+//
+// --- includes/formFuncIncludes/statementInvoices.php --- ver 5.1.1 --- 2026-12-17 ---
+// LICENSE
+//
+// This program is free software. You can redistribute it and / or
+// modify it under the terms of the GNU General Public License (GPL)
+// which is published by The Free Software Foundation; either in version 2
+// of this license or later version of your choice.
+// However, respect the following:
+//
+// It is forbidden to use this program in competition with Saldi.DK ApS
+// or other proprietor of the program without prior written agreement.
+//
+// The program is published with the hope that it will be beneficial,
+// but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
+// See GNU General Public License for more details.
+//
+// Copyright (c) 2003-2026 Danosoft ApS
+// ----------------------------------------------------------------------
+// 20261217 CL/MMR SD-916 Open invoices and credit notes attached to an account statement mail: find them, make their PDFs like an invoice mail does.
+//                 The mail is kept under a size limit, and what is left out is named.
+
+if (!defined('STATEMENT_MAIL_ATTACHMENT_LIMIT')) {
+	/**
+	 * Most bytes of attachments, statement included, one account statement mail may carry.
+	 *
+	 * Attachments grow by a third when they are base64 encoded in the mail, so 7 MB of files
+	 * make a mail of about 9.5 MB. That stays under 10 MB, the smallest message size limit
+	 * still common at receiving mail servers.
+	 */
+	define('STATEMENT_MAIL_ATTACHMENT_LIMIT', 7 * 1024 * 1024);
+}
+
+if (!function_exists('statementMailLimitMegabytes')) {
+	/**
+	 * The attachment limit in megabytes as the user reads it, e.g. "7" or "0,5".
+	 *
+	 * @return string
+	 */
+	function statementMailLimitMegabytes() {
+		return str_replace('.', ',', (string)round(STATEMENT_MAIL_ATTACHMENT_LIMIT / 1024 / 1024, 1));
+	}
+}
+
+if (!function_exists('statementOpenInvoices')) {
+	/**
+	 * Finds the invoices and credit notes that stand open on an account statement.
+	 *
+	 * A row counts when it is an open post (udlignet is not '1') of the account dated inside the
+	 * statement period, and an invoiced order (art DO) or credit note (art DK) of the same account
+	 * carries its invoice number. The sign must match the order type, so a payment row that refers
+	 * to an invoice number does not bring the invoice along on its own.
+	 *
+	 * @param int|string $accountId adresser.id of the customer.
+	 * @param string $fromDate First statement date, YYYY-MM-DD.
+	 * @param string $toDate Last statement date, YYYY-MM-DD.
+	 * @return array<int, array{ordre_id: int, fakturanr: string, art: string}> In statement order, each order once.
+	 */
+	function statementOpenInvoices($accountId, $fromDate, $toDate) {
+		$accountId = (int)$accountId;
+		$fromDate = db_escape_string((string)$fromDate);
+		$toDate = db_escape_string((string)$toDate);
+		$invoices = array();
+		$seenOrders = array();
+		if (!$accountId || !$fromDate || !$toDate) {
+			return $invoices;
+		}
+		$qtxt = "select faktnr, amount from openpost where konto_id = '$accountId'";
+		$qtxt .= " and transdate >= '$fromDate' and transdate <= '$toDate'";
+		$qtxt .= " and (udlignet != '1' or udlignet is null) and faktnr is not null and faktnr != ''";
+		$qtxt .= " order by transdate, faktnr, id";
+		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
+		while ($post = db_fetch_array($q)) {
+			$orderType = ((float)$post['amount'] < 0) ? 'DK' : 'DO';
+			$invoiceNo = db_escape_string(trim($post['faktnr']));
+			$qtxt = "select id, fakturanr, art from ordrer where fakturanr = '$invoiceNo' and konto_id = '$accountId'";
+			$qtxt .= " and art = '$orderType' and status >= 3 order by id limit 1";
+			$order = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+			if (!$order || isset($seenOrders[$order['id']])) {
+				continue;
+			}
+			$seenOrders[$order['id']] = true;
+			$invoices[] = array(
+				'ordre_id' => (int)$order['id'],
+				'fakturanr' => (string)$order['fakturanr'],
+				'art' => (string)$order['art'],
+			);
+		}
+		return $invoices;
+	}
+}
+
+if (!function_exists('statementInvoicePdfs')) {
+	/**
+	 * Makes a PDF of each open invoice and credit note on an account statement.
+	 *
+	 * Each PDF comes from formularprint() in its mode 'kontoudtog', the same layout, language and
+	 * background as when the invoice is mailed. The files are copied into a folder of their own, so
+	 * a print in another tab, which empties the user's print folder, cannot remove them before the
+	 * mail is sent. Remove the folder with statementInvoiceCleanup() afterwards.
+	 *
+	 * @param int|string $accountId adresser.id of the customer.
+	 * @param string $fromDate First statement date, YYYY-MM-DD.
+	 * @param string $toDate Last statement date, YYYY-MM-DD.
+	 * @return array{folder: string|null, files: array<int, array{path: string, name: string, fakturanr: string}>, failed: array<int, string>}
+	 *         files: the PDFs in statement order; failed: invoice numbers without a PDF.
+	 */
+	function statementInvoicePdfs($accountId, $fromDate, $toDate) {
+		global $bruger_id, $charset, $db, $formularsprog;
+
+		$result = array('folder' => null, 'files' => array(), 'failed' => array());
+		$invoices = statementOpenInvoices($accountId, $fromDate, $toDate);
+		if (!$invoices) {
+			return $result;
+		}
+		$folder = "../temp/$db/kontoudtog_" . abs((int)$bruger_id) . '_' . date('Ymd_His') . '_' . bin2hex(random_bytes(6));
+		if (!is_dir("../temp/$db")) {
+			mkdir("../temp/$db", 0775);
+		}
+		if (!mkdir($folder, 0775)) {
+			foreach ($invoices as $invoice) {
+				$result['failed'][] = $invoice['fakturanr'];
+			}
+			return $result;
+		}
+		$result['folder'] = $folder;
+		// formularprint() sets the customer's language in this global; the statement keeps its own.
+		$statementLanguage = $formularsprog;
+		foreach ($invoices as $invoice) {
+			ob_start();
+			$pdf = formularprint($invoice['ordre_id'], 4, 0, $charset, 'kontoudtog');
+			ob_end_clean();
+			$name = is_string($pdf) ? basename($pdf) : '';
+			if ($name && substr($name, -4) == '.pdf' && is_file($pdf) && filesize($pdf) > 0 && copy($pdf, "$folder/$name")) {
+				$result['files'][] = array('path' => "$folder/$name", 'name' => $name, 'fakturanr' => $invoice['fakturanr']);
+			} else {
+				$result['failed'][] = $invoice['fakturanr'];
+			}
+		}
+		$formularsprog = $statementLanguage;
+		return $result;
+	}
+}
+
+if (!function_exists('statementAttachmentsWithinLimit')) {
+	/**
+	 * Picks the invoice PDFs that fit in the mail next to what it already carries.
+	 *
+	 * The PDFs are taken in statement order. One that would take the mail over the limit is left
+	 * out, and the next ones are still tried, so a smaller invoice later on can still come along.
+	 *
+	 * @param int $usedBytes Bytes the mail already carries (the statement itself).
+	 * @param array<int, array{path: string, name: string, fakturanr: string}> $attachments
+	 * @param int|null $limitBytes Defaults to STATEMENT_MAIL_ATTACHMENT_LIMIT.
+	 * @return array{included: array<int, array{path: string, name: string, fakturanr: string}>, skipped: array<int, string>}
+	 *         skipped: invoice numbers left out because of the size.
+	 */
+	function statementAttachmentsWithinLimit($usedBytes, array $attachments, $limitBytes = null) {
+		if ($limitBytes === null) {
+			$limitBytes = STATEMENT_MAIL_ATTACHMENT_LIMIT;
+		}
+		$total = (int)$usedBytes;
+		$result = array('included' => array(), 'skipped' => array());
+		foreach ($attachments as $attachment) {
+			$size = is_file($attachment['path']) ? (int)filesize($attachment['path']) : 0;
+			if ($size > 0 && $total + $size <= $limitBytes) {
+				$total += $size;
+				$result['included'][] = $attachment;
+			} else {
+				$result['skipped'][] = $attachment['fakturanr'];
+			}
+		}
+		return $result;
+	}
+}
+
+if (!function_exists('statementInvoiceNotice')) {
+	/**
+	 * Tells the user which invoices went with the statement and which were left out, and why.
+	 *
+	 * @param array<int, string> $attached Invoice numbers attached.
+	 * @param array<int, string> $tooLarge Invoice numbers left out because of the mail size.
+	 * @param array<int, string> $failed Invoice numbers whose PDF could not be made.
+	 * @return string HTML; empty when there is nothing to tell.
+	 */
+	function statementInvoiceNotice(array $attached, array $tooLarge, array $failed) {
+		global $sprog_id;
+
+		$lines = array();
+		if ($attached) {
+			$lines[] = findtekst('statement.invoices_attached|Vedhæftede fakturaer:', $sprog_id) . ' ' . htmlspecialchars(implode(', ', $attached), ENT_QUOTES);
+		} elseif (!$tooLarge && !$failed) {
+			$lines[] = findtekst('statement.no_open_invoices|Der var ingen åbne fakturaer i perioden at vedhæfte.', $sprog_id);
+		}
+		if ($tooLarge) {
+			$text = sprintf(findtekst('statement.invoices_too_large|Ikke vedhæftet, fordi mailen ellers ville blive for stor (over %s MB):', $sprog_id), statementMailLimitMegabytes());
+			$lines[] = "<b style='color:#b00000'>" . $text . ' ' . htmlspecialchars(implode(', ', $tooLarge), ENT_QUOTES) . '</b>';
+		}
+		if ($failed) {
+			$text = findtekst('statement.invoices_not_created|Ikke vedhæftet, fordi PDF-filen ikke kunne dannes:', $sprog_id);
+			$lines[] = "<b style='color:#b00000'>" . $text . ' ' . htmlspecialchars(implode(', ', $failed), ENT_QUOTES) . '</b>';
+		}
+		return implode('<br>', $lines);
+	}
+}
+
+if (!function_exists('statementInvoiceCleanup')) {
+	/**
+	 * Removes the folder statementInvoicePdfs() made, once the mail has gone.
+	 *
+	 * @param string|null $folder The folder from statementInvoicePdfs().
+	 * @return void
+	 */
+	function statementInvoiceCleanup($folder) {
+		if (!$folder || !is_dir($folder) || strpos(basename($folder), 'kontoudtog_') !== 0) {
+			return;
+		}
+		foreach (glob("$folder/*.pdf") ?: array() as $file) {
+			unlink($file);
+		}
+		rmdir($folder);
+	}
+}
