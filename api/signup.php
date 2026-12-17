@@ -1,6 +1,6 @@
 <?php
-
-// --- mysale/signup.php --- lap 4.0.6 --- 2022.08.19---
+//
+// --- api/signup.php --- ver 5.1.1 --- 2026.12.16---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -16,9 +16,10 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2022 saldi.dk aps
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20220819 phr copied from/api/kortbetaling.php
+// 20261216 CL/MMR SST-1155 The order id from the address is read as a number.
 
 $afd=$alert=$betingelser=$brugernavn=$medlemsnr=$ordre_id=$password=$posnr='';
 
@@ -186,7 +187,7 @@ if (!$alert) {
 	$r=db_fetch_array(db_select("select * from adresser where art='S'",__FILE__ . " linje " . __LINE__));
 	$eget_firmanavn=$r['firmanavn'];
 		
-	if ($ordre_id=if_isset($_GET['ordre_id'])) {
+	if ($ordre_id = (int)if_isset($_GET['ordre_id'])) {
 		$r = db_fetch_array(db_select("select * from ordrer where id = '$ordre_id'",__FILE__ . " linje " . __LINE__));
 		$konto_id=$r['konto_id'];
 		$kontonr=$r['kontonr'];
