@@ -23,7 +23,7 @@
 // Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261217 CL/MMR SD-916 Open invoices and credit notes attached to an account statement mail: find them, make their PDFs like an invoice mail does.
-//                 The mail is kept under a size limit, and what is left out is named.
+//                 The mail is kept under a size limit, and what is left out is named. The temporary folder is also removed at shutdown.
 
 if (!defined('STATEMENT_MAIL_ATTACHMENT_LIMIT')) {
 	/**
@@ -44,6 +44,22 @@ if (!function_exists('statementMailLimitMegabytes')) {
 	 */
 	function statementMailLimitMegabytes() {
 		return str_replace('.', ',', (string)round(STATEMENT_MAIL_ATTACHMENT_LIMIT / 1024 / 1024, 1));
+	}
+}
+
+if (!function_exists('statementPdfMailCanAttach')) {
+	/**
+	 * Whether «Send som PDF» can carry the invoice PDFs on this installation.
+	 *
+	 * includes/formfunk.php picks the mailer with the same check: with the vendor folder beside the
+	 * installation it is sendMail.php (current PHPMailer), otherwise oldSendMail.php. The old mailer
+	 * (PHPMailer 5) cannot attach files on PHP 8, and that is not changed here, so the invoices are then
+	 * left out of «Send som PDF» and the page says so. «Send mail(s)» uses mail() and attaches them anyway.
+	 *
+	 * @return bool
+	 */
+	function statementPdfMailCanAttach() {
+		return file_exists(__DIR__ . '/../../../vendor/autoload.php');
 	}
 }
 
@@ -109,7 +125,8 @@ if (!function_exists('statementInvoicePdfs')) {
 	 * @param string $fromDate First statement date, YYYY-MM-DD.
 	 * @param string $toDate Last statement date, YYYY-MM-DD.
 	 * @return array{folder: string|null, files: array<int, array{path: string, name: string, fakturanr: string}>, failed: array<int, string>}
-	 *         files: the PDFs in statement order; failed: invoice numbers without a PDF.
+	 *         files: the PDFs in statement order; failed: invoice numbers without a PDF (formularprint() returned no
+	 *         path, for example after a failed conversion step or without a layout).
 	 */
 	function statementInvoicePdfs($accountId, $fromDate, $toDate) {
 		global $bruger_id, $charset, $db, $formularsprog, $statementPrintFolder;
@@ -130,6 +147,12 @@ if (!function_exists('statementInvoicePdfs')) {
 			return $result;
 		}
 		$result['folder'] = $folder;
+		// The caller removes the folder after sending. A mailer that ends the request (exit) on a failed
+		// delivery skips that, so the same cleanup also runs at shutdown; it does nothing once the folder is gone.
+		$absoluteFolder = realpath($folder);
+		if ($absoluteFolder) {
+			register_shutdown_function('statementInvoiceCleanup', $absoluteFolder);
+		}
 		// formularprint() sets the customer's language in this global; the statement keeps its own.
 		$statementLanguage = $formularsprog;
 		foreach ($invoices as $index => $invoice) {

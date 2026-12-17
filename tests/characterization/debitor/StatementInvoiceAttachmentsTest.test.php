@@ -21,6 +21,7 @@
 // History:
 // 20261217 CL/MMR SD-916: created.
 // 20261217 CL/MMR SD-916 Codex round 1: statement over the limit, missing layout, waiting print and print batch kept.
+// 20261217 CL/MMR SD-916 Codex round 2: a failed conversion that leaves a file, cleanup when the request ends with exit.
 
 use PHPUnit\Framework\TestCase;
 
@@ -137,11 +138,11 @@ final class StatementInvoiceAttachmentsTest extends TestCase
     }
 
     /** @return array<string, mixed> the runner's JSON */
-    private function runner(string $mode, int $accountId, string $from = '2026-09-01', string $to = '2026-12-31'): array
+    private function runner(string $mode, int $accountId, string $from = '2026-09-01', string $to = '2026-12-31', string $ps2pdf = ''): array
     {
         $res = CharacterizationEnv::runChild(
             __DIR__ . '/../support/run_statement_invoices.php',
-            [CharacterizationEnv::testDb(), $mode, $accountId, $from, $to]
+            [CharacterizationEnv::testDb(), $mode, $accountId, $from, $to, $ps2pdf]
         );
         $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
         $json = $lines !== [] ? json_decode(end($lines), true) : null;
@@ -172,11 +173,14 @@ final class StatementInvoiceAttachmentsTest extends TestCase
 
     public function testTheStatementModeOfTheInvoicePrintReturnsThePdfPath(): void
     {
+        if (!is_executable('/usr/bin/ps2pdf')) {
+            $this->markTestSkipped('needs /usr/bin/ps2pdf: the mode returns a failure when the conversion fails');
+        }
         self::setUpDatabase();
 
         $res = CharacterizationEnv::runChild(
             __DIR__ . '/../support/run_formularprint.php',
-            [self::$orders['open'], 4, CharacterizationEnv::testDb(), 'kontoudtog']
+            [self::$orders['open'], 4, CharacterizationEnv::testDb(), 'kontoudtog', '', '/usr/bin/ps2pdf']
         );
         $lines = array_values(array_filter(explode("\n", trim($res['stdout']))));
         $json = $lines !== [] ? json_decode(end($lines), true) : null;
@@ -271,6 +275,43 @@ final class StatementInvoiceAttachmentsTest extends TestCase
             $this->assertTrue($made['language_kept']);
             $this->assertSame([], $made['mails']);
         }
+    }
+
+    public function testAFailedConversionIsNamedEvenWhenItLeavesAFile(): void
+    {
+        self::setUpDatabase();
+        // A converter that exits 1 for invoice 916001 but still writes a small blank PDF, as Ghostscript can.
+        $dir = sys_get_temp_dir() . '/sd916_conv_' . getmypid() . '_' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $wrapper = "$dir/ps2pdf";
+        file_put_contents($wrapper, "#!/bin/sh\n"
+            . "case \"\$1\" in *fakt916001.ps) printf '%%PDF-1.4 blank' > \"\$2\"; exit 1;; esac\n"
+            . "exec /usr/bin/ps2pdf \"\$@\"\n");
+        chmod($wrapper, 0755);
+        try {
+            $made = $this->runner('pdfs', self::$customerA, '2026-09-01', '2026-12-31', $wrapper);
+        } finally {
+            unlink($wrapper);
+            rmdir($dir);
+        }
+
+        $this->assertContains('916001', $made['failed'], 'a nonzero exit status fails the invoice even with a file left');
+        $this->assertNotContains('916001', array_column($made['files'], 'fakturanr'));
+        $this->assertTrue($made['folder_removed']);
+        $this->assertSame(0, $made['statement_folders_left']);
+        if (is_executable('/usr/bin/ps2pdf')) {
+            $this->assertSame(['916003'], array_column($made['files'], 'fakturanr'), 'the other invoices still come along');
+        }
+    }
+
+    public function testTheStatementFolderGoesEvenWhenTheRequestEndsEarly(): void
+    {
+        self::setUpDatabase();
+
+        $left = $this->runner('pdfs-exit', self::$customerA);
+
+        $this->assertNotNull($left['folder'], 'the run made a statement folder');
+        $this->assertDirectoryDoesNotExist($left['folder'], 'the shutdown cleanup removed it after exit');
     }
 
     public function testAStatementThatAlonePassesTheLimitIsReported(): void

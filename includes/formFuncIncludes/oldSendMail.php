@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formFuncIncludes/oldSendMail.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- includes/formFuncIncludes/oldSendMail.php --- ver 5.1.1 --- 2026-11-30 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,21 +33,13 @@
 // 20260909 Sawaneh SST-759: Rejected recipient feedback names the offending character
 //                  and offers the ASCII suggestion via emailLookalike.php.
 // 20261130 CL/MMR SST-1052 The FTP attachment is fetched with ncftpRun() (no shell) and renamed in PHP.
-// 20261217 CL/MMR SD-916 send_mails() takes further PDFs to attach, used for the open invoices sent with an account statement.
-//                 The mail check file, the PHPMailer autoloader and the old phpmailer class are included through __DIR__ (same files as before).
 //
 /*if(!class_exists('phpmailer')) {
 	ini_set("include_path", ".:../phpmailer");
 	require_once("class.phpmailer.php");
 }*/
 
-/**
- * Sends a document by mail with the old PHPMailer, used when vendor/autoload.php is missing.
- *
- * @param array<int, array{path: string, name: string}> $extraAttachments SD-916 further PDFs to attach,
- *        such as the open invoices sent with an account statement.
- */
-function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr,$extraAttachments = array()) {
+function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr) {
 print "<!--function send_mails start-->";
 	global $charset;
 	global $db,$db_id,$deb_valuta,$deb_valutakurs;
@@ -230,7 +222,7 @@ print "<!--function send_mails start-->";
 	}
 	$tidspkt=date('U');
 	if (file_exists("../temp/$db/mailchk.php")) {
-		include (__DIR__ . "/../../temp/$db/mailchk.php");
+		include ("../temp/$db/mailchk.php");
 		if ($ordre_id == $chkOid && $email == $chkMail && $subjekt == $chkSubj && $filnavn == $chkFil && $tidspkt < $chkTid+30) {
 			alert("Vent 30 sekunder inden du sender samme mail igen");
 			return;
@@ -260,8 +252,8 @@ print "<!--function send_mails start-->";
 		}
 	}
 #	echo "XX<br>";
-	if (file_exists(__DIR__ . "/../../../vendor/autoload.php")) {
-		require_once __DIR__ . "/../../../vendor/autoload.php"; //PHPMailer Object
+	if (file_exists("../../vendor/autoload.php")) {
+		require_once "../../vendor/autoload.php"; //PHPMailer Object
 		$mail = new  PHPMailer\PHPMailer\PHPMailer();
 		$mail->SMTPOptions = array( 
 			'ssl' => array( 
@@ -271,14 +263,14 @@ print "<!--function send_mails start-->";
 			) 
 		);
 	} elseif(!class_exists('phpmailer')) {
-		if (file_exists(__DIR__ . '/../../phpmailer/class.phpmailer.php')) {
+		if (file_exists('../phpmailer/class.phpmailer.php')) {
 			ini_set("include_path", ".:../phpmailer");
-			require_once(__DIR__ . '/../../phpmailer/class.phpmailer.php');
+			require_once("class.phpmailer.php");
 		}
 	}
 
 	$mail->CharSet = 'UTF-8';
-	if (file_exists(__DIR__ . "/../../../vendor/autoload.php")) $mail->IsSMTP(); // send via SMTP
+	if (file_exists("../../vendor/autoload.php")) $mail->IsSMTP(); // send via SMTP
 	$mail->SMTPDebug  = 2;
 	$mail->Host  = $smtp; // SMTP servers 
 	if ($smtp!='localhost') {
@@ -313,9 +305,6 @@ print "<!--function send_mails start-->";
 	$mail->WordWrap = 50;  // set word wrap
 #	$mail->AddAttachment("$mappe/mailtext.html");
 	$mail->AddAttachment("$filnavn","$fakturanavn","base64","application/pdf");      // attachment
-	foreach ($extraAttachments as $extraAttachment) {
-		$mail->AddAttachment($extraAttachment['path'], $extraAttachment['name'], 'base64', 'application/pdf');
-	}
 	if ($mailbilag) $mail->AddAttachment("../temp/$db/$mailbilag","$mailbilag","base64","application/pdf");      // attachment
 	if ($mail_bilag) $mail->AddAttachment("../logolib/$db_id/$bilag.pdf","$bilagnavn.pdf"); // kun hvis checkbox er 'on'.
 	#	$mail->AddAttachment("/tmp/image.jpg", "new.jpg");

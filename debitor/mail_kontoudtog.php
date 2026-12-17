@@ -52,6 +52,7 @@
 // 20261217 CL/MMR SD-916 Checkbox «Vedhæft åbne fakturaer»: both send buttons attach a PDF of each open invoice and credit note on the statement.
 //                 The mail stays under a size limit, and the page lists what was attached and what was left out.
 //                 A statement that alone passes the limit is not sent when the box is ticked; posted account ids are cast to whole numbers.
+//                 Where only the old mailer exists, «Send som PDF» sends the statement as before and says the invoices need «Send mail(s)».
 
 @session_start();
 $s_id=session_id();
@@ -129,13 +130,18 @@ if ($send_mails) {
 	print "</form></div>";
 	exit;
 } elseif ($send_pdfs) {
+	$oldMailerNoticeShown = false;
 	for ($x=1;$x<=count($konto_id);$x++) {
 		$qtxt="select kontonr,art from adresser where id='$konto_id[$x]'";
 		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 		#		echo "kontoprint($r[kontonr],$r[kontonr],$fra[$x],$til[$x],$r[art],$email[$x])<br>";
 		$invoicePdfs = NULL;
-		if ($attachInvoices && $email[$x]) {
+		if ($attachInvoices && $email[$x] && statementPdfMailCanAttach()) {
 			$invoicePdfs = statementInvoicePdfs($konto_id[$x], ($fra[$x] ? usdate($fra[$x]) : '1970-01-01'), usdate($til[$x]));
+		} elseif ($attachInvoices && $email[$x] && !$oldMailerNoticeShown) {
+			// The old mailer cannot attach files on PHP 8: the statement goes as before, and the page says why.
+			print "<div style=\"text-align: center;\"><b style='color:#b00000'>".findtekst('statement.invoices_need_html_mail|Fakturaerne er ikke vedhæftet, fordi «Send som PDF» ikke kan vedhæfte dem på denne server. Brug «Send mail(s)».', $sprog_id)."</b></div>";
+			$oldMailerNoticeShown = true;
 		}
 		$attachmentResult = kontoprint($r['kontonr'],$r['kontonr'],$fra[$x],$til[$x],$r['art'],$email[$x],'Dansk',($invoicePdfs ? $invoicePdfs['files'] : NULL));
 		if ($invoicePdfs) {
