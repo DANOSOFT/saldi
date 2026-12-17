@@ -92,6 +92,7 @@ function mySaleLogoutTarget($staff, $inviteId) {
  * The session's Saldi staff login from the master's online table, or false. Customer portal rows share the session_id
  * but carry rights '0', and a login older than a day does not count.
  *
+ * @param string $sessionId The PHP session id.
  * @return array{db: string, rettigheder: string, logtime: string}|false
  */
 function mySaleStaffLogin($sessionId) {
@@ -108,6 +109,8 @@ function mySaleStaffLogin($sessionId) {
  * The «Log af» form. It posts the logout with its token, and the id of the link the page was opened with, so the
  * logout can return a customer to it (mySaleLogoutTarget()).
  *
+ * @param string $token    The session's logout token (mySaleLogoutToken).
+ * @param mixed  $inviteId The link's id the page was opened with; left out when it is not one (mySaleInviteId()).
  * @return void
  */
 function mySaleCustomerLogoutButton($token, $inviteId = null) {
