@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ------------------lager/lagerflyt.php-----------ver 5.1.1-------2026-11-13------
+// ------------------lager/lagerflyt.php-----------ver 5.1.1-------2026-12-17------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -40,6 +40,8 @@ der oprettes et tilsvarende antal batch_salg linjer uden ordre & linje_id og der
 uden uden ordre & linje_id, med det flyttede antal som antal & rest, snitprisen for de flyttede varer samt nyt lager.
 */ 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CL/MMR A move no longer overwrites a stock change made while it runs.
+//                 It locks the item first, reads the batches locked and writes lagerstatus relative to the row instead of writing back the figure it read.
 
 @session_start();
 $s_id=session_id();
@@ -93,7 +95,10 @@ transaktion("begin");
 		$sum=0;
 		$nyt_antal=$antal;
 		$dd=date("Y-m-d");
-		$qtxt="select * from batch_kob where vare_id = '$vare_id' and lager = '$lager' and rest > '0' order by id";
+		# The item is locked first, as lagerreguler() (includes/std_func.php) and lager/modtagelse.php lock it, so another
+		# stock change of this item waits for this move, and the batches and stock rows below are read after it is done
+		db_select("select id from varer where id='" . (int)$vare_id . "' for update", __FILE__ . " linje " . __LINE__);
+		$qtxt="select * from batch_kob where vare_id = '$vare_id' and lager = '$lager' and rest > '0' order by id for update";
 		$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 		if ((float)$nyt_antal){
@@ -174,20 +179,25 @@ transaktion("begin");
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		}
 		$reg+= $nyt_antal;
-		$qtxt="select beholdning from lagerstatus where vare_id=$vare_id and lager=$lager and variant_id = '$variant_id'";
-		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		$qtxt = "update lagerstatus set beholdning = $r[beholdning]-$antal ";
-		$qtxt.= "where vare_id=$vare_id and lager=$lager and variant_id = '$variant_id'";
-		db_modify($qtxt,__FILE__ . " linje " . __LINE__);
-		$qtxt="select beholdning from lagerstatus where vare_id=$vare_id and lager=$nyt_lager and variant_id = '$variant_id'";
-		$q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
-		if ($r=db_fetch_array($q)) {
-			$qtxt = "update lagerstatus set beholdning = $r[beholdning]+$antal ";
-			$qtxt.= "where vare_id=$vare_id and lager=$nyt_lager and variant_id = '$variant_id'";
+		# The stock is written relative to what the row holds, so a stock change committed after a read here is kept.
+		# One row per warehouse (the oldest) takes the move, so a warehouse with two rows does not get it twice.
+		$qVareId = (int)$vare_id;
+		$qVariantId = (int)$variant_id;
+		$qAntal = (float)$antal;
+		$qtxt = "select id from lagerstatus where vare_id=$qVareId and lager=" . (int)$lager . " and variant_id = '$qVariantId' order by id for update";
+		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+		if ($r) {
+			$qtxt = "update lagerstatus set beholdning = coalesce(beholdning,0)-$qAntal where id=" . (int)$r['id'];
+			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+		}
+		$qtxt = "select id from lagerstatus where vare_id=$qVareId and lager=" . (int)$nyt_lager . " and variant_id = '$qVariantId' order by id for update";
+		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+		if ($r) {
+			$qtxt = "update lagerstatus set beholdning = coalesce(beholdning,0)+$qAntal where id=" . (int)$r['id'];
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		} else {
-		$qtxt = "insert into lagerstatus (vare_id, beholdning, lager,variant_id) ";
-		$qtxt.= "values ('$vare_id', '$antal',$nyt_lager,'$variant_id')";
+			$qtxt = "insert into lagerstatus (vare_id, beholdning, lager,variant_id) ";
+			$qtxt.= "values ('$qVareId', '$qAntal'," . (int)$nyt_lager . ",'$qVariantId')";
 			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 		}
 	}
