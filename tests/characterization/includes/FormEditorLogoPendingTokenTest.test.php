@@ -79,6 +79,7 @@ final class FormEditorLogoPendingTokenTest extends TestCase
 
         self::assertSame('', fe_logo_pending_path(1, '../7/fe_logo_pending_' . self::TOKEN_A));
         self::assertSame('', fe_logo_pending_path(1, strtoupper(self::TOKEN_A)));
+        self::assertSame('', fe_logo_pending_path(1, self::TOKEN_A . "\n"), 'a token with a final newline is not one of ours');
         self::assertSame('missing', fe_logo_activate_pending(1, '../7/fe_logo_pending_' . self::TOKEN_A));
         self::assertSame('missing', fe_logo_activate_pending(1, self::TOKEN_B), 'an upload that is gone did not go live');
         self::assertFileDoesNotExist($this->dir . '/fe_logo.png');
