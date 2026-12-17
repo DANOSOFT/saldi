@@ -1,6 +1,7 @@
 // 20261217 CL/MMR SST-1042 The purchase order's «Varenr.» and «Lev. varenr.» search lists show a variant row's text and send its barcode.
 // Self-contained: the order form is a stub page and itemSearch.php is answered by page.route, so it needs neither the
 // docker stack nor the seeded login, and it runs with the rest of e2e/ in CI. The script is the real kreditorOrdreAutocomplete.js.
+// 20261217 CL/MMR SST-1042 Codex round 1: the barcode is sent exactly as stored, lower case included, so ordre.php can tell two variants apart whose barcodes differ only in case.
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -10,7 +11,7 @@ const script = fileURLToPath(new URL('../javascript/kreditorOrdreAutocomplete.js
 const rows = [
     { id: 10, varenr: 'PLAIN', lev_varenr: 'L-PLAIN', vare_lev_id: 0, beskrivelse: 'Plain item', kostpris: 5, vv_stregkode: null, vv_variant_text: null, lev_id: 0 },
     { id: 20, varenr: 'CASE', lev_varenr: 'L-CASE', vare_lev_id: 0, beskrivelse: 'Case', kostpris: 7, vv_stregkode: 'VAR20RED', vv_variant_text: 'Rød <b>', lev_id: 0 },
-    { id: 20, varenr: 'CASE', lev_varenr: 'L-CASE', vare_lev_id: 0, beskrivelse: 'Case', kostpris: 7, vv_stregkode: 'VAR20 B&LUE', vv_variant_text: null, lev_id: 0 },
+    { id: 20, varenr: 'CASE', lev_varenr: 'L-CASE', vare_lev_id: 0, beskrivelse: 'Case', kostpris: 7, vv_stregkode: 'var20 B&Lue', vv_variant_text: null, lev_id: 0 },
 ];
 
 /** A purchase order form with the fields the script reads; returns the list of ordre.php links it opened. */
@@ -42,7 +43,7 @@ test('a variant row shows its text, or its barcode when it has none', async ({ p
     await expect(items.nth(0)).toContainText('Plain item');
     await expect(items.nth(0)).not.toContainText('(');
     await expect(items.nth(1)).toContainText('Case (Rød <b>)');
-    await expect(items.nth(2)).toContainText('Case (VAR20 B&LUE)');
+    await expect(items.nth(2)).toContainText('Case (var20 B&Lue)');
 });
 
 test('a click on a variant row sends the variant barcode with the item', async ({ page }) => {
@@ -52,7 +53,7 @@ test('a click on a variant row sends the variant barcode with the item', async (
     await expect.poll(() => opened.length).toBe(1);
     expect(opened[0].searchParams.get('id')).toBe('7');
     expect(opened[0].searchParams.get('vare_id')).toBe('20');
-    expect(opened[0].searchParams.get('variant_stregkode')).toBe('VAR20 B&LUE');
+    expect(opened[0].searchParams.get('variant_stregkode')).toBe('var20 B&Lue');
 });
 
 test('arrow down and Enter on a variant row send the variant barcode', async ({ page }) => {
