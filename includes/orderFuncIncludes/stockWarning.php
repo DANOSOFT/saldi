@@ -162,7 +162,8 @@ function log_stock_warning($ordre_id, $vare_id, $note, $linje_id = null)
 	$beholdning  = is_numeric($info['beholdning']) ? $info['beholdning'] : 0;
 	$min_lager   = is_numeric($info['min_lager']) ? $info['min_lager'] : 0;
 	$note_esc    = db_escape_string(trim($note));
-	$emp_id = 0; $emp_name = '';
+	$emp_id = 0;
+	$emp_name = '';
 	if (isset($brugernavn) && $brugernavn) {
 		$emp_name = db_escape_string($brugernavn);
 		$r = db_fetch_array(db_select("select ansat_id from brugere where brugernavn = '$emp_name'", __FILE__ . " linje " . __LINE__));
