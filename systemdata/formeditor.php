@@ -57,6 +57,7 @@
 //                 Before, any save made the ledger's one pending upload live, also when another tab or user had uploaded it and not saved.
 //                 The page's history entry keeps the token (history.state), so a reload of that page still shows its unsaved upload, and a new tab, another form or a new navigation starts with the live logo.
 //                 The login session lists its own tokens, so a token from another login is never made live or removed; a save whose upload is gone says so.
+//                 Gem & aktivér pressed while a logo upload is on its way waits for it and then saves the newest logo; when that upload fails, nothing is saved and the page says so.
 //
 // New visual (drag & drop) form editor - phase 1, increment 1.
 //
@@ -1509,6 +1510,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
   var LOGO_TOKEN = '';   // this page's unsaved upload, sent with Gem & aktivér (SST-1112)
   var LOGO_OWN = <?php echo json_encode($fe_logo_own_tokens); ?>;   // the uploads this login made and did not save
   var logoGen = 0;   // bumped by every change of this page's logo (upload, removal, restore): an answer to an older one changes nothing
+  var logoUploading = 0, saveQueued = false;   // the generation of the upload on its way; Gem & aktivér pressed meanwhile waits for it
   var LOGO_PENDING_BASE = <?php echo json_encode('../logolib/' . (int) $db_id . '/fe_logo_pending_'); ?>;
   var LOGO_NAT = { w: <?php echo (int) $fe_logo_w; ?>, h: <?php echo (int) $fe_logo_h; ?> };
   var LOGO_PLACE = <?php echo json_encode($fe_logo_place); ?>;
@@ -1561,6 +1563,8 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
     logoRemoving: <?php echo json_encode($T('Fjerner logo…','Removing logo…')); ?>,
     logoRemoved: <?php echo json_encode($T('Logo fjernet','Logo removed')); ?>,
     logoNone: <?php echo json_encode($T('Der er intet logo at fjerne','There is no logo to remove')); ?>,
+    saveWaitUpload: <?php echo json_encode($T('Venter på logo-upload – gemmer bagefter…','Waiting for the logo upload – saving afterwards…')); ?>,
+    saveNotRun: <?php echo json_encode($T('Gem & aktivér blev ikke udført – tryk Gem igen','Save & activate was not done – press Save again')); ?>,
     logoLost: <?php echo json_encode($T('Det uploadede logo blev ikke fundet og gik ikke live – upload det igen','The uploaded logo was not found and did not go live – upload it again')); ?>,
     logoPlaceholder: <?php echo json_encode($T('+ logo','+ logo')); ?>,
     logoAdd: <?php echo json_encode($T(' Tilføj logo',' Add logo')); ?>,
@@ -2395,7 +2399,16 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       } else if (g !== logoGen) { return; }
       else if(j && j.error==='session'){ flashStatus(L.session,'#c00'); }
       else { flashStatus(L.neterr,'#c00'); }
-    }).catch(function(){ flashStatus(L.neterr,'#c00'); });
+    }).catch(function(){ if (g === logoGen) flashStatus(L.neterr,'#c00'); });
+  }
+  // The newest upload is answered: a Gem & aktivér pressed meanwhile runs now (with that logo), or not at all when it failed.
+  function logoUploadDone(g, ok) {
+    if (logoUploading !== g) return;   // an older upload: the newest one decides
+    logoUploading = 0;
+    if (!saveQueued) return;
+    saveQueued = false;
+    if (ok) document.getElementById('fe-save').click();
+    else { statusEl.textContent += ' ' + L.saveNotRun; statusEl.style.color = '#c00'; }
   }
   function flashStatus(msg, col) { statusEl.textContent = msg; statusEl.style.color = col || '#444'; }
   // The unsaved upload belongs to this page's history entry (history.state): a reload of the page (or Back to it) shows it
@@ -2876,11 +2889,12 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       if(!fin.files || !fin.files[0]) return;
       var el=elById(selId); if(!el||el.kind!=='logo') return;
       flashStatus(<?php echo json_encode($T('Uploader logo…','Uploading logo…')); ?>, '#444');
-      var fd=new FormData(); fd.append('logo', fin.files[0]); var g = ++logoGen;
+      var fd=new FormData(); fd.append('logo', fin.files[0]); var g = ++logoGen; logoUploading = g;
       fetch('formeditor.php?fe_action=logo_upload', { method:'POST', headers:{'X-CSRF-Token':FE_CSRF}, body:fd, credentials:'same-origin' })
         .then(function(r){ return r.json(); }).then(function(j){
-          if (g !== logoGen) return;   // a newer upload or removal since: the newest one counts
+          if (g !== logoGen) { logoUploadDone(g, false); return; }   // a newer upload or removal since: the newest one counts
           if(j && j.ok){
+            logoGen++;   // the page's logo changed: a save sent before this does not clear it
             LOGO_URL=j.url; LOGO_TOKEN=j.token||''; rememberLogoToken(LOGO_TOKEN); LOGO_NAT={w:j.w,h:j.h}; refreshLogoBtn();
             pushUndo();
             if(!(el.xb>0)){ el.xb=35; el.yb=Math.round((35*j.h/j.w)*10)/10; }
@@ -2889,7 +2903,8 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
           } else if(j && j.error==='session'){ flashStatus(L.session,'#c00'); }
           else { flashStatus(LOGO_ERR[(j && j.error) || ''] || LOGO_ERR.badtype, '#c00'); }
           fin.value='';
-        }).catch(function(){ if (g === logoGen) { flashStatus(L.neterr,'#c00'); fin.value=''; } });
+          logoUploadDone(g, !!(j && j.ok));
+        }).catch(function(){ if (g === logoGen) { flashStatus(L.neterr,'#c00'); fin.value=''; } logoUploadDone(g, false); });
     });
     var rbtn=document.getElementById('fe-logo-remove');
     if(rbtn) rbtn.addEventListener('click', removeLogo);
@@ -2962,6 +2977,8 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
   window.addEventListener('beforeunload', function(e){ if (dirty){ e.preventDefault(); e.returnValue=''; } });
 
   document.getElementById('fe-save').addEventListener('click', function(){
+    // a logo upload on its way: save when it is answered, so the newest logo chosen is the one that goes live
+    if (logoUploading) { saveQueued = true; flashStatus(L.saveWaitUpload, '#444'); return; }
     // quality guard: warn about unedited "New text" / empty placeholders going live
     var ph = elements.filter(function(el){ return el.kind==='text' && (el.besk===NEW_TEXT || !String(el.besk||'').trim()); }).length;
     if (ph > 0 && !window.confirm(ph + (DK_UI ? ' tomme/uredigerede tekstfelter (fx “Ny tekst”) kommer med på udskriften. Gem & aktivér alligevel?'
@@ -2983,13 +3000,13 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       table.cols.forEach(function(c){ payload.push({ id: c.id, art: 3, xa: c.xa, ya: c.ya, xb: c.xb, color: c.color, justering: c.just, fed: c.fed }); });
     }
     var body = { form_nr: formNr, sprog: sprog, elements: payload, deleted: deletedIds, logo_token: LOGO_TOKEN };
-    var sentGen = logoGen;   // an upload, removal or restore after this keeps its logo and stays unsaved
+    var sentGen = logoGen, sentToken = LOGO_TOKEN;   // an upload, removal or restore after this keeps its logo and stays unsaved
     fetch('formeditor.php?fe_action=save', {
       method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':FE_CSRF},
       body: JSON.stringify(body), credentials:'same-origin'
     }).then(function(r){ return r.json(); }).then(function(j){
       if (j && j.ok) {
-        var newer = logoGen !== sentGen;
+        var newer = logoGen !== sentGen || LOGO_TOKEN !== sentToken;
         dirty=false; deletedIds=[]; clearAutosave();   // work is live now
         LOGO_LIVE = logoKey(); if (!newer) LOGO_URL_LIVE = LOGO_URL;
         // patch newly-inserted elements with their real DB ids
