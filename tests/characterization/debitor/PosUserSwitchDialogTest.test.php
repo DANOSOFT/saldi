@@ -5,8 +5,8 @@
 // 20261203 CL/MMR MB-162 The Ekspedient URL skift_bruger=2 runs the page's real GET block and writes nothing (no update of online).
 //                 It only opens the dialog with that user preselected; skift_bruger=1 and a malformed brugernavn behave the same.
 // 20261203 CL/MMR MB-162 runCase() fails the test when the runner exits with a nonzero code, also when it printed valid JSON.
-// 20261217 CL/MMR SST-1128 The dialog keeps the order, table and menu it was opened from, and the posted switch (the page's real POST block)
-//                 goes back to them after a right and after a wrong password; the timeout switch (id=0) keeps the usual choice of order.
+// 20261217 CL/MMR SST-1128 The dialog keeps the order, table and menu it was opened from, and the posted switch (the page's real POST block) goes back to them after a right and after a wrong password.
+//                 The timeout switch (id=0) keeps the usual choice of order.
 
 declare(strict_types=1);
 

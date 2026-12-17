@@ -19,8 +19,7 @@
 // 20261130 CL/MMR MB-162: created.
 // 20261203 CL/MMR MB-162: a "get" case runs the real GET block, with ifset() from includes/std_func.php, and records db_modify() calls.
 //                 With it, a test shows that the Ekspedient URL skift_bruger=2 writes nothing and only opens the dialog.
-// 20261217 CL/MMR SST-1128: a "post" case runs the real POST block of the dialog, and the report also has the dialog's
-//                 hidden fields, the refresh target, the alert and the active user afterwards.
+// 20261217 CL/MMR SST-1128: a "post" case runs the real POST block of the dialog, and the report also has the dialog's hidden fields, the refresh target, the alert and the active user afterwards.
 
 $case = json_decode($argv[1], true, 512, JSON_THROW_ON_ERROR);
 error_reporting(E_ALL);
@@ -139,7 +138,9 @@ if (isset($case['post'])) {
 	$_POST = $case['post'];
 	ob_start();
 	// the POST block ends with exit, as the page does; the result is printed on shutdown
-	register_shutdown_function(function () { report((string)ob_get_clean()); });
+	register_shutdown_function(function () {
+		report((string)ob_get_clean());
+	});
 	eval(extractBlock($page, "if (isset(\$_POST['ny_bruger'])) {"));
 	exit;
 }
