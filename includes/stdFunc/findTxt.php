@@ -18,6 +18,8 @@
 //                A page two folders deep (systemdata/shopify/) missed them and cached the fallback text for every language.
 // 20261119 CL/LH A key whose row is '-' returns its fallback in the database encoding, as the other paths do.
 //                On a LATIN9 regnskab the UTF-8 fallback came back as is, so findtekst_utf8() and jsString() converted it twice (Ã¥ for å).
+// 20261217 CL/MMR SST-1062 On a LATIN9 regnskab a text is converted to Windows-1252, not ISO-8859-1, as db_escape_string() and the browser read it there.
+//                 € Š š Ž ž Œ œ Ÿ and signs such as – and ’ were stored and shown as "?".
 
 if (!function_exists('findtekst_session_var')) {
 	/**
@@ -111,7 +113,7 @@ if (!function_exists('findtekst')) {
 	 *
 	 * @param string|int $textId    Numeric tekst_id, a tekst_key, or either with a '|fallback' suffix.
 	 * @param int        $languageID Language id ($sprog_id); 1=da, 2=en, 3=no. Out-of-range falls back to 1.
-	 * @return string The text in the database encoding (use findtekst_utf8() when UTF-8 is required).
+	 * @return string The text in the database encoding, Windows-1252 when $db_encode isn't 'UTF8' (use findtekst_utf8() when UTF-8 is required).
 	 */
 	function findtekst($textId, $languageID) {
 		global $bruger_id;
@@ -179,7 +181,7 @@ if (!function_exists('findtekst')) {
 					if ($r['tekst'] === '-') {
 						// The fallback is UTF-8 source text: return it in the database encoding like the other paths
 						$fallback = ($b !== null && $b !== '') ? $b : $textId;
-						return ($db_encode != 'UTF8') ? mb_convert_encoding($fallback, 'ISO-8859-1', 'UTF-8') : $fallback;
+						return ($db_encode != 'UTF8') ? mb_convert_encoding($fallback, 'Windows-1252', 'UTF-8') : $fallback;
 					}
 					if ($r['tekst'] !== '' && $r['tekst'] !== null && $r['tekst'] !== $textId) {
 						$_SESSION[$sessionVar] = $r['tekst'];
@@ -232,7 +234,7 @@ if (!function_exists('findtekst')) {
 			if ($hasKeyColumn && $db != $sqdb && !ctype_digit((string)$textId) && preg_match('/^[a-z0-9][a-z0-9_.-]{0,189}$/', $textId)) {
 				$candidate = $keyedText ?? (($b !== null && $b !== '') ? $b : $textId);
 				if ($db_encode != "UTF8") {
-					$candidate = mb_convert_encoding($candidate, 'ISO-8859-1', 'UTF-8');
+					$candidate = mb_convert_encoding($candidate, 'Windows-1252', 'UTF-8');
 				}
 				$keyEsc = db_escape_string($textId);
 				$candEsc = db_escape_string($candidate);
@@ -254,7 +256,7 @@ if (!function_exists('findtekst')) {
 			$candidate = $keyedText ?? $b;
 			if ($candidate !== null && $candidate !== '') {
 				if ($db_encode != 'UTF8') {
-					$candidate = mb_convert_encoding($candidate, 'ISO-8859-1', 'UTF-8');
+					$candidate = mb_convert_encoding($candidate, 'Windows-1252', 'UTF-8');
 				}
 				return ($candidate === '-') ? '' : $candidate;
 			}
@@ -325,7 +327,7 @@ if (!function_exists('findtekst')) {
 		}
 		if ($db != $sqdb && $newTxt !== null && $newTxt !== '' && $newTxt !== '-') {
 			if ($db_encode != "UTF8") {
-				$newTxt = mb_convert_encoding($newTxt, 'ISO-8859-1', 'UTF-8');
+				$newTxt = mb_convert_encoding($newTxt, 'Windows-1252', 'UTF-8');
 			}
 			$newTxt = str_replace('\n\n', "\n\n", $newTxt);
 			$tmp = db_escape_string($newTxt); #20140505
@@ -349,7 +351,7 @@ if (!function_exists('findtekst')) {
 			$tekst = $defaultText;
 			$isFallback = true;
 			if ($db != $sqdb && $db_encode != "UTF8") {
-				$tekst = mb_convert_encoding($tekst, 'ISO-8859-1', 'UTF-8');
+				$tekst = mb_convert_encoding($tekst, 'Windows-1252', 'UTF-8');
 			}
 		}
 		if ($tekst === null || $tekst === '') {

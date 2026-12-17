@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/stdFunc/findTxtUtf8.php --- ver 5.0.0 --- 2026-10-22 ---
+// --- includes/stdFunc/findTxtUtf8.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,12 +25,13 @@
 // 20261002 CL/NTR Created from autoudlign.php's local helper so any page can get UTF-8 text from findtekst().
 //                 Accepts a string, a list or a keyed array of text ids.
 // 20261022 CL/NTR Text ids may now also be descriptive string keys (tekst_key); they flow through unchanged.
+// 20261217 CL/MMR SST-1062 A LATIN9 text is read as Windows-1252, as findtekst() now stores it, so € (0x80) becomes € and not a control character.
 
 if (!function_exists('findtekst_utf8')) {
 	/**
 	 * findtekst() that always returns UTF-8, for output that requires it (json_encode(), htmlspecialchars(..., 'UTF-8')).
 	 *
-	 * findtekst() returns text in the database encoding, which is ISO-8859-1 compatible when $db_encode isn't 'UTF8'.
+	 * findtekst() returns text in the database encoding, which is Windows-1252 when $db_encode isn't 'UTF8'.
 	 * json_encode() returns false and htmlspecialchars(..., 'UTF-8') returns '' for invalid UTF-8 input.
 	 *
 	 * Accepts a single text id, a list of text ids, or a keyed array of text ids. In a keyed array a purely numeric
@@ -56,7 +57,7 @@ if (!function_exists('findtekst_utf8')) {
 		}
 		$text = findtekst($textId, $languageID);
 		if ($db_encode != 'UTF8') {
-			$text = mb_convert_encoding($text, 'UTF-8', 'ISO-8859-1');
+			$text = mb_convert_encoding($text, 'UTF-8', 'Windows-1252');
 		}
 		return $text;
 	}
