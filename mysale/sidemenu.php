@@ -3,6 +3,11 @@
 // The side menu of Mit salg's booking pages (mybooking.php, remoteBooking.php), which set $newId to the customer's link id.
 // History:
 // 20261217 CL/SS SST-816 «Logud» logs the customer out (the same form as «Log af» on mysale.php) and returns to their link, instead of opening mysale.php without it, which sent a customer to the staff login.
+/**
+ * Set by the entry page that includes this file (mysale/mybooking.php, mysale/remoteBooking.php):
+ * @var string $newId
+ * @var string $condition
+ */
 require_once __DIR__ . '/shopLookup.php';
 if (empty($_SESSION['mySaleLogoutToken'])) {
 	$_SESSION['mySaleLogoutToken'] = bin2hex(random_bytes(32));
