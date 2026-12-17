@@ -311,3 +311,14 @@
 /* YOUR CUSTOM STYLE */
 
 }
+
+/* SST-947: the left menu and the main content stay side by side at any browser zoom.
+   #leftmenuholder floats at 118 + 8 px and .maincontent floated at 852 + 2 px border
+   = 854; 126 + 854 = 980 exactly, so a rounded border below 100 % zoom pushed the
+   content under the menu. As a block with a left margin it cannot wrap under the menu. */
+#leftmenuholder + .maincontent
+{
+    float: none;
+    width: auto;
+    margin-left: 126px;
+}
