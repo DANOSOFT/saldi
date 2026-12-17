@@ -43,6 +43,7 @@
 // 20261006 CL/SZ SD-717 (CodeRabbit) $brugernavn was escaped here and again by audit_log_write(), which double-escaped a name
 //             with an apostrophe (audit_log.brugernavn stored '' where the name had a single '). Kept raw; only escaped at the query below.
 // 20261124 CL/LH A refused save answers with the field it was refused for (poolMetadataErrorText()), not the general text.
+// 20261217 CL/SS SST-854 A save from a scan (vendorScan=1) tells poolMetadataSave() so, which keeps a subject that is the user's own file name.
 //
 // Set JSON response header FIRST
 header('Content-Type: application/json');
@@ -325,7 +326,7 @@ if ($action === 'save') {
 			}
 		}
 
-		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar);
+		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar, ($_POST['vendorScan'] ?? '') === '1');
 
 		// Vendor identity is only (re)matched when the caller is one of the scanning paths
 		// (vendorScan=1); a plain metadata save/correction leaves the vendor_* columns
