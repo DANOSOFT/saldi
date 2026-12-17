@@ -265,9 +265,10 @@ function page_came_from(array $items)
 }
 
 /**
- * The central page map (pageRoutes.php): 'modules' key => [l, href, shortcut], 'pages' 'dir/file.php' => [m, l, p].
+ * The central page map (pageRoutes.php): 'modules' key => [l, href, shortcut], 'pages' 'dir/file.php' => [m, l, p],
+ * 'dirs' folder => module.
  *
- * @return array{modules: array<string, array<string, string>>, pages: array<string, array<string, mixed>>}
+ * @return array{modules: array<string, array{l: string, href: string, shortcut?: bool}>, pages: array<string, array<string, mixed>>, dirs: array<string, string>}
  */
 function page_routes(): array
 {
