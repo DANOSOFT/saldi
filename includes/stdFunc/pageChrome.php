@@ -1,5 +1,5 @@
 <?php
-// ---- includes/stdFunc/pageChrome.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/stdFunc/pageChrome.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,8 @@
 // 20261010 SS systemdata/labels.php prints the settings breadcrumb itself, like settingsSection.php.
 // 20261031 CL/ASR The breadcrumb only feeds the topbar: no page's Luk/Tilbage is hidden in the shell. javascript/pageChrome.js (v=20261031) has no Alt+L handler.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CL/MMR SST-1152 A module marked 'shortcut' in pageRoutes.php (Debitor) links to its landing page on every page but that page itself.
+//                 The came-from chip ignores that level, so it is shown on the same debitor pages as before (CRM and Debitorkort are not siblings).
 if (!function_exists('page_breadcrumb')):
 
 /**
@@ -43,9 +45,10 @@ function page_help(array $items): void
  * Print the page's breadcrumb for the shell. $levels: [['label' => 'Finans'], ['label' => 'Kassekladder',
  * 'href' => '../finans/kladdeliste.php'], ['label' => 'Kassekladde 2877']]; the company name is added by the shell.
  * An href is relative to the page or starts with '/' for a path from the Saldi root. $back overrides the
- * came-from chip: ['label' => 'Ordre 1234', 'href' => '...'], or false for none.
+ * came-from chip: ['label' => 'Ordre 1234', 'href' => '...'], or false for none. A level with 'shortcut' => true (the
+ * module level of a 'shortcut' module) is a link that the came-from chip ignores (page_remember(), page_came_from()).
  *
- * @param array<int, array{label: string, href?: string}> $levels
+ * @param array<int, array{label: string, href?: string, shortcut?: bool}> $levels
  * @param array{label: string, href: string}|false|null    $back
  */
 function page_breadcrumb(array $levels, ?string $tag = null, $back = null, string $charset = 'UTF-8'): string
@@ -58,6 +61,9 @@ function page_breadcrumb(array $levels, ?string $tag = null, $back = null, strin
 		$item = array('label' => page_chrome_text((string) $level['label'], $charset));
 		if (!empty($level['href'])) {
 			$item['href'] = (string) $level['href'];
+			if (!empty($level['shortcut'])) {
+				$item['shortcut'] = true;
+			}
 		}
 		$items[] = $item;
 	}
@@ -67,7 +73,12 @@ function page_breadcrumb(array $levels, ?string $tag = null, $back = null, strin
 	page_remember($items);
 	$GLOBALS['page_chrome_items'] = $items;
 	$GLOBALS['page_chrome_charset'] = $charset;
-	$msg = array('type' => 'saldi:breadcrumb', 'items' => $items);
+	$shown = array();
+	foreach ($items as $item) {
+		unset($item['shortcut']);
+		$shown[] = $item;
+	}
+	$msg = array('type' => 'saldi:breadcrumb', 'items' => $shown);
 	if ($tag !== null && $tag !== '') {
 		$msg['tag'] = page_chrome_text($tag, $charset);
 	}
@@ -177,7 +188,7 @@ function page_remember(array $items): void
 	}
 	$parent = '';
 	for ($i = count($items) - 2; $i >= 0; $i--) {
-		if (!empty($items[$i]['href'])) {
+		if (!empty($items[$i]['href']) && empty($items[$i]['shortcut'])) {
 			$parent = page_chrome_path($items[$i]['href']);
 			break;
 		}
@@ -225,7 +236,7 @@ function page_came_from(array $items)
 	}
 	$parent = '';
 	foreach ($items as $i => $item) {
-		if (!empty($item['href'])) {
+		if (!empty($item['href']) && empty($item['shortcut'])) {
 			if (page_chrome_path($item['href']) === $prevPath) {
 				return false;
 			}
@@ -254,7 +265,7 @@ function page_came_from(array $items)
 }
 
 /**
- * The central page map (pageRoutes.php): 'modules' key => [l, href], 'pages' 'dir/file.php' => [m, l, p].
+ * The central page map (pageRoutes.php): 'modules' key => [l, href, shortcut], 'pages' 'dir/file.php' => [m, l, p].
  *
  * @return array{modules: array<string, array<string, string>>, pages: array<string, array<string, mixed>>}
  */
@@ -397,7 +408,16 @@ function page_auto_breadcrumb(string $title, int $sprogId, string $charset): str
 		$landing = isset($m['href']) ? (string) $m['href'] : '';
 		$first = isset($levels[0]['href']) ? ltrim((string) parse_url($levels[0]['href'], PHP_URL_PATH), '/') : $key;
 		$isLanding = $landing !== '' && ltrim((string) parse_url($landing, PHP_URL_PATH), '/') === $first;
-		array_unshift($levels, array('label' => $tx((string) $m['l'])) + (($landing !== '' && !$isLanding) ? array('href' => $landing) : array()));
+		$shortcut = !empty($m['shortcut']);
+		if ($isLanding && $shortcut && isset($levels[0]['href'])) {
+			// "Debitor / Konti / Debitorkort": Konti links to the landing page under its own name, so Debitor stays a link.
+			$isLanding = false;
+		}
+		$moduleLevel = array('label' => $tx((string) $m['l']));
+		if ($landing !== '' && !$isLanding) {
+			$moduleLevel += array('href' => $landing) + ($shortcut ? array('shortcut' => true) : array());
+		}
+		array_unshift($levels, $moduleLevel);
 	}
 	return page_breadcrumb($levels, null, null, $charset);
 }

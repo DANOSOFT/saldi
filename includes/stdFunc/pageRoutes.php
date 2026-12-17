@@ -1,5 +1,5 @@
 <?php
-// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,10 +27,13 @@
 //                 Import & eksport also holds importer_debitor, exporter_debitor, importer_kreditor and exporter_kreditor; the import pages are named as the section links them.
 // 20261110 CDX/ASR Include the current CRM page in the shared breadcrumb map.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261217 CL/MMR SST-1152 The module level Debitor links to Debitor > Konti (debitor/debitor.php), also above Konti on the card pages ('shortcut').
 return array(
 	'modules' => array(
 		'finans'     => array('l' => '600|Finans', 'href' => ''),
-		'debitor'    => array('l' => '604|Debitor', 'href' => ''),
+		// 'shortcut' => true: the module level links to 'href' on every page but that page itself, also where the first level
+		// already links there under its own name ("Debitor / Konti / Debitorkort"); the came-from chip ignores it.
+		'debitor'    => array('l' => '604|Debitor', 'href' => '/debitor/debitor.php', 'shortcut' => true),
 		'booking'    => array('l' => '1116|Booking', 'href' => ''),
 		'kreditor'   => array('l' => '607|Kreditorer', 'href' => ''),
 		'lager'      => array('l' => '608|Lager', 'href' => ''),
