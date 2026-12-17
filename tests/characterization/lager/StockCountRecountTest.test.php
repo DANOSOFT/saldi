@@ -4,6 +4,7 @@
 // 20261105 CL/LH Pins that opening the final posting link again, with nothing left to post, writes nothing and does not die with a TypeError.
 // 20261105 CL/LH Pins that zeroing an item with two lagerstatus rows for one variant and warehouse sets both to 0 and keeps their shelf locations.
 //                A variant's count ends on one row through both bogfor() and opdat_behold(), also with a second warehouse, and the import sets one row.
+// 20261217 CL/MMR SST-1104 Pins that the list of one item ends with «Optalt ialt» also when its last variant's counts add up to 0.
 
 namespace Saldi\Tests\StockCountRecount;
 
@@ -706,5 +707,38 @@ final class StockCountRecountTest extends TestCase
         $none = $this->render("O'RING");
         self::assertSame(0, $none['count']);
         self::assertSame([], self::itemCells($none['output']));
+    }
+
+    /**
+     * SST-1104: the list of one item adds up a variant's rows that follow each other. Counts of 0 add up to
+     * the number 0, which PHP takes as false, so the last row went into the branch for counts of 0, which
+     * never printed the item's «Optalt ialt» line. The line is printed after either branch now.
+     */
+    public function testTheListOfOneItemEndsWithItsTotalWhenTheLastVariantIsCountedZero(): void
+    {
+        self::counted([[1, 50, 8, 5, 3], [2, 50, 7, 4, 0], [3, 50, 7, 4, 0]]);
+
+        $output = $this->render('VAR-50')['output'];
+
+        self::assertStringContainsString('VAR-50-8', $output);
+        self::assertStringContainsString('VAR-50-7', $output);
+        self::assertSame(1, substr_count($output, 'Optalt ialt'), 'the item ends with one total line');
+        self::assertMatchesRegularExpression(
+            '#<td><b>Optalt ialt</b></td><td><br></td><td><br></td><td><br></td><td align="right"><b>9,00</b></td>'
+            . '<td align="right"><b>3,00</b></td><td align="right"><b>10,00</b></td><td align="right"><b>30,00</b></td>'
+            . '<td align="right"><b>30,00</b></td>#',
+            $output,
+            'stock 5 + 4 once per variant, counted 3 + 0 + 0, unit cost 10, value 30, running value 30'
+        );
+    }
+
+    public function testTheListOfOneItemStillEndsWithOneTotalWhenItsLastVariantIsCounted(): void
+    {
+        self::counted([[1, 50, 7, 4, 0], [2, 50, 7, 4, 0], [3, 50, 8, 5, 3]]);
+
+        $output = $this->render('VAR-50')['output'];
+
+        self::assertSame(1, substr_count($output, 'Optalt ialt'), 'the item ends with one total line');
+        self::assertStringContainsString('<td align="right"><b>9,00</b></td><td align="right"><b>3,00</b></td>', $output);
     }
 }

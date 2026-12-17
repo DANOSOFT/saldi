@@ -1,6 +1,6 @@
 <?php
 //
-// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-08 --
+// -- lager/optalling.php ------------------- ver 5.1.1 -- 2026-12-17 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -73,6 +73,7 @@
 // 20261208 CL/MMR SST-1068 The escaped item number in the count form, the red X links and the uncounted-list link use the page charset, so an item number with æøå is no longer emptied on a LATIN9 regnskab.
 // 20261208 CL/LH Merge of master into #1199: SST-1069's summed counts run on this branch's key per item and variant (variant 0 and NULL alike), its recount list and set_warehouse_stock(), which write the summed count on the warehouse's own row.
 //                vis_optalling() takes master's escaped item number and keeps this branch's NULL test, so an item numbered 0 is still looked up alone.
+// 20261217 CL/MMR SST-1104 The «Optalt ialt» line is printed after the item's last row also when that row is a count of 0 (in the list of one item a variant's rows of 0 add up to 0), so it no longer goes missing.
 
 /**
  * Injected by ../includes/connect.php (through includes/settings.php) and ../includes/online.php, included below:
@@ -589,9 +590,6 @@ function vis_optalling($lager, $vnr, $gentael)
 			#}
 			$kostsum = $kostpris[$x] * $sum;
 			$lagervalue += $kostsum;
-			if ($vare_id[$x] != $vare_id[$x + 1]) {
-				print "<tr bgcolor=\"$baggrund\"><td><b>Optalt ialt</b></td><td><br></td><td><br></td><td><br></td><td align=\"right\"><b>" . dkdecimal($behold, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($opt, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kpris, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kpris * $opt, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
-			}
 			#			$x++;
 		} else {
 			$aar = substr($tidspkt[$x], 0, 4);
@@ -610,6 +608,10 @@ function vis_optalling($lager, $vnr, $gentael)
 			} else {
 				print "<tr bgcolor=\"$baggrund\"><td><b>$varenr[$x]</b></td><td><b>$beskrivelse[$x]</b></td><td><b>" . $lager . "</b></td><td align=\"center\">$dag.$md.$aar&nbsp;$time:$minut</td><td align=\"right\"><b>" . dkdecimal($beholdning[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($optalt[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostpris[$x], 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kostsum, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><td title=\"Klik her for at slette denne vare fra opt&aelig;llingen.\"><a  style=\"text-decoration:none\" href=\"" . htmlspecialchars('optalling.php?' . http_build_query(array('vare_id' => (int)$vare_id[$x], 'varenr' => $varenr[$x], 'slet' => 'y', 'lager' => (int)$lager)), ENT_QUOTES, $charset) . "\" onclick=\"return confirm('Vil du slette denne vare fra liste og opt&aelig;lle den igen?')\"><font color=\"#ff0000\"><b>X</b></font></a></td><tr>\n";
 			}
+		}
+		// 20261217 the item's total line is printed after both branches, so it also ends an item whose last row is a count of 0 ($lagervalue is added up in both); the last row has no next row
+		if ($vare_id[$x] != ($vare_id[$x + 1] ?? NULL)) {
+			print "<tr bgcolor=\"$baggrund\"><td><b>Optalt ialt</b></td><td><br></td><td><br></td><td><br></td><td align=\"right\"><b>" . dkdecimal($behold, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($opt, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kpris, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($kpris * $opt, 2) . "</b></td><td align=\"right\"><b>" . dkdecimal($lagervalue, 2) . "</b></td><tr>\n";
 		}
 		#		if (!$vnr) print "<tr><td colspan=\"8\"><hr></td></tr>";
 	}
