@@ -16,6 +16,7 @@
 // 20261217 CL/MMR Created.
 // 20261217 CL/MMR Codex round 1: a warehouse with two rows, consecutive moves with the form's own values; a source sold out or removed while the move waits.
 // 20261217 CL/MMR Codex round 2: Antal with a decimal comma or point, over the stock and not a figure.
+// 20261217 CL/MMR Codex round 3: Antal with more than 3 decimals is refused; moves keep the warehouses' and batches' total at the item's stock.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -106,6 +107,14 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
     private function batchRest(int $lager): string
     {
         return (string)self::one('SELECT coalesce(sum(rest), 0) AS r FROM batch_kob WHERE vare_id = $1 AND lager = $2', [$this->itemId, $lager])['r'];
+    }
+
+    /** Every warehouse row and every batch rest of the item adds up to the item card's 6, which a move does not change. */
+    private function assertTotalKept(string $when): void
+    {
+        $this->assertSame('6.000', self::one('SELECT sum(beholdning) AS b FROM lagerstatus WHERE vare_id = $1', [$this->itemId])['b'], "stock rows $when");
+        $this->assertSame('6.000', self::one('SELECT sum(rest) AS r FROM batch_kob WHERE vare_id = $1', [$this->itemId])['r'], "batch rest $when");
+        $this->assertSame('6.000', self::one('SELECT beholdning FROM varer WHERE id = $1', [$this->itemId])['beholdning'], "the item card $when");
     }
 
     /**
@@ -267,9 +276,14 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
             'decimal comma' => ['1,5', "alert('1,5 flyttet fra lager 1 til lager 2')", '4.500'],
             'decimal point' => ['1.5', "alert('1.5 flyttet fra lager 1 til lager 2')", '4.500'],
             'over the stock' => ['6,5', "alert('Du kan maks flytte 6,00')", '6.000'],
-            'not a figure' => ['abc', "alert('Antal skal være et tal, fx 2 eller 1,5')", '6.000'],
-            'two separators' => ['1.000,5', "alert('Antal skal være et tal, fx 2 eller 1,5')", '6.000'],
-            'figure then text' => ['2 stk', "alert('Antal skal være et tal, fx 2 eller 1,5')", '6.000'],
+            'not a figure' => ['abc', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
+            'two separators' => ['1.000,5', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
+            'figure then text' => ['2 stk', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
+            'four decimals, comma' => ['1,2345', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
+            'four decimals, point' => ['1.2345', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
+            'four decimals, last one 5' => ['1,0005', "alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", '6.000'],
+            'three decimals, comma' => ['1,125', "alert('1,125 flyttet fra lager 1 til lager 2')", '4.875'],
+            'three decimals, point' => ['1.999', "alert('1.999 flyttet fra lager 1 til lager 2')", '4.001'],
         ];
     }
 
@@ -290,6 +304,23 @@ final class StockMoveConcurrentWriteTest extends CharacterizationTestCase
         } else {
             $this->assertSame([1 => (float)$left, 2 => (float)$moved], $this->stockByWarehouse());
         }
+        $this->assertTotalKept("after Antal $antal");
+    }
+
+    public function test_moves_with_three_decimals_keep_the_total(): void
+    {
+        // Three moves with three decimals, comma and point; the second and third go onto the row the first made.
+        foreach (['1,125', '1.999', '1,125'] as $n => $antal) {
+            $this->assertStringContainsString("alert('$antal flyttet fra lager 1 til lager 2')", $this->post($this->formMax(), $antal));
+            $this->assertTotalKept('after move ' . ($n + 1));
+        }
+        $this->assertSame([1 => 1.751, 2 => 4.249], $this->stockByWarehouse());
+        $this->assertSame('1.751', $this->formMax(), 'the form offers what is left');
+
+        // Four decimals onto the existing row is refused too, and nothing changes.
+        $this->assertStringContainsString("alert('Antal skal være et tal med højst 3 decimaler, fx 2 eller 1,5')", $this->post('1.751', '1,0005'));
+        $this->assertSame([1 => 1.751, 2 => 4.249], $this->stockByWarehouse());
+        $this->assertTotalKept('after the refused move');
     }
 
     public function test_a_move_without_other_writes_moves_the_stock(): void
