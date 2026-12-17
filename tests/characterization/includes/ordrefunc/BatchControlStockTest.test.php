@@ -15,6 +15,7 @@
 // 20261112 CL/MJ SST-924 A credit note against a sale from a batch not received yet; "Opret som indkøb" names the new batch (CodeRabbit).
 // 20261215 CL/MJ SST-883 A credit note against a sale from a warehouse taken out of use goes back on a batch in the warehouse it is posted to (CodeRabbit).
 // 20261217 CL/MMR SST-1004 A delivery from a batch in another warehouse than the line's takes the stock off the batch's warehouse in lagerstatus.
+//                 A credit note against such a sale puts it back there, and an account without warehouses is left as it was (Codex).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -293,9 +294,9 @@ final class BatchControlStockTest extends CharacterizationTestCase
     /**
      * SST-1004: an item with batch control in two warehouses. Batch one holds 5 in warehouse 1, batch two
      * holds 4 in warehouse 2, and lagerstatus says the same. Warehouses 1 and 2 exist (art='LG') while
-     * $test runs, which gets the item and the two batch ids.
+     * $test runs, which gets the item and the two batch ids. Without $defined the account has no warehouses.
      */
-    private function inTwoWarehouses(callable $test): void
+    private function inTwoWarehouses(callable $test, bool $defined = true): void
     {
         $item = $this->batchItem();
         self::rows('UPDATE varer SET beholdning = 9 WHERE id = $1', [$item['id']]);
@@ -306,7 +307,9 @@ final class BatchControlStockTest extends CharacterizationTestCase
                 [$item['id'], date('Y-m-d', strtotime($lager === 1 ? '-2 days' : '-1 day')), $qty, $lager]
             )['id'];
             self::rows('INSERT INTO lagerstatus (vare_id, variant_id, beholdning, lager) VALUES ($1, 0, $2, $3)', [$item['id'], $qty, $lager]);
-            self::rows("INSERT INTO grupper (beskrivelse, kodenr, art, box1, fiscal_year) VALUES ($1, $2, 'LG', '', $3)", ["Lager $lager (SST-1004 test)", $lager, self::$regnaar]);
+            if ($defined) {
+                self::rows("INSERT INTO grupper (beskrivelse, kodenr, art, box1, fiscal_year) VALUES ($1, $2, 'LG', '', $3)", ["Lager $lager (SST-1004 test)", $lager, self::$regnaar]);
+            }
         }
         try {
             $test($item, $batch[1], $batch[2]);
@@ -327,6 +330,14 @@ final class BatchControlStockTest extends CharacterizationTestCase
         }
         $this->deliver($sale['id'], $qty);
         return $sale['id'];
+    }
+
+    /** A credit note of $qty on warehouse 1 against the sale's line (Kreditér). */
+    private function creditOnWarehouseOne(array $item, int $saleId, float $qty): void
+    {
+        $note = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => -$qty]], ['art' => 'DK']);
+        self::rows('UPDATE ordrelinjer SET kred_linje_id = $1, lager = 1 WHERE ordre_id = $2', [self::lineId($saleId), $note['id']]);
+        $this->deliver($note['id'], -$qty);
     }
 
     private static function stockIn(array $item, int $lager): float
@@ -402,5 +413,48 @@ final class BatchControlStockTest extends CharacterizationTestCase
             $this->assertEqualsWithDelta(4.0, self::stockIn($item, 7), 0.001, 'nothing is posted to warehouse 7');
             $this->assertEqualsWithDelta(1.0, self::rest($two), 0.001);
         });
+    }
+
+    public function test_a_credit_note_against_a_sale_from_a_batch_in_another_warehouse_puts_the_stock_back_there(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $sale = $this->saleOnWarehouseOne($item, 3, [$two => 3]);
+
+            $this->creditOnWarehouseOne($item, $sale, 3);
+
+            $this->assertEqualsWithDelta(5.0, self::rest($one), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::rest($two), 0.001, 'the batch in warehouse 2 takes the three back');
+            $this->assertEqualsWithDelta(5.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::stockIn($item, 2), 0.001, 'warehouse 2 follows its batch');
+            $this->assertStockAgrees($item, 9.0);
+        });
+    }
+
+    public function test_a_partial_credit_note_against_a_sale_from_a_batch_in_another_warehouse_puts_the_part_back_there(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $sale = $this->saleOnWarehouseOne($item, 3, [$two => 3]);
+
+            $this->creditOnWarehouseOne($item, $sale, 1);
+
+            $this->assertEqualsWithDelta(2.0, self::rest($two), 0.001);
+            $this->assertEqualsWithDelta(5.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(2.0, self::stockIn($item, 2), 0.001);
+            $this->assertStockAgrees($item, 7.0);
+        });
+    }
+
+    /** No art='LG' rows: the stock stays on the line's warehouse, as before SST-1004. */
+    public function test_an_account_without_warehouses_keeps_the_stock_on_the_lines_warehouse(): void
+    {
+        $this->inTwoWarehouses(function (array $item, int $one, int $two): void {
+            $this->assertNull(self::one("SELECT id FROM grupper WHERE art = 'LG' LIMIT 1"), 'the template has no warehouses');
+
+            $this->saleOnWarehouseOne($item, 3, [$two => 3]);
+
+            $this->assertEqualsWithDelta(1.0, self::rest($two), 0.001);
+            $this->assertEqualsWithDelta(2.0, self::stockIn($item, 1), 0.001);
+            $this->assertEqualsWithDelta(4.0, self::stockIn($item, 2), 0.001);
+        }, false);
     }
 }
