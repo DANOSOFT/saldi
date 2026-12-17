@@ -54,6 +54,11 @@ final class BankImportSettlementAccountTest extends TestCase
 
     public static function tearDownAfterClass(): void
     {
+        // The page's session (the runner starts it with the seeded session id) is this run's.
+        $session = rtrim(sys_get_temp_dir(), '/') . '/sess_' . CharacterizationEnv::sessionId();
+        if (file_exists($session)) {
+            unlink($session);
+        }
         if (isset(self::$tenant) && self::$tenant) {
             pg_close(self::$tenant);
             self::$tenant = null;
@@ -107,14 +112,26 @@ final class BankImportSettlementAccountTest extends TestCase
     /** «Vis» then «Importér», as a user does. */
     private function import(int $kladdeId, string $content): void
     {
-        $path = tempnam(sys_get_temp_dir(), 'bankimport') . '.csv';
+        // The page reads the file type from the name, so the file tempnam() made is renamed to *.csv.
+        $made = tempnam(sys_get_temp_dir(), 'bankimport');
+        $path = $made . '.csv';
+        rename($made, $path);
         file_put_contents($path, $content);
-        foreach (['show', 'import'] as $mode) {
-            $run = CharacterizationEnv::runChild(self::RUNNER, [
-                CharacterizationEnv::sessionId(), $mode, $kladdeId, $path, (string)self::$bankAccount,
-            ]);
-            $this->assertSame(0, $run['exit'], $run['stderr'] . $run['stdout']);
-            $this->assertStringContainsString('CHARTEST_PAGE_DONE', $run['stdout'], $run['stderr']);
+        try {
+            foreach (['show', 'import'] as $mode) {
+                $run = CharacterizationEnv::runChild(self::RUNNER, [
+                    CharacterizationEnv::sessionId(), $mode, $kladdeId, $path, (string)self::$bankAccount,
+                ]);
+                $this->assertSame(0, $run['exit'], $run['stderr'] . $run['stdout']);
+                $this->assertStringContainsString('CHARTEST_PAGE_DONE', $run['stdout'], $run['stderr']);
+            }
+        } finally {
+            // «Importér» removes the file and the preview's copy (<file>2); a failed run may leave them.
+            foreach ([$path, $path . '2'] as $file) {
+                if (file_exists($file)) {
+                    unlink($file);
+                }
+            }
         }
     }
 }

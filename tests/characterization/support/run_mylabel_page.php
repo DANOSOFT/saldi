@@ -9,7 +9,9 @@
 //       2 = the session id, sent as the session cookie
 //
 // Prints one JSON line on stdout:
-//   html - what the page printed
+//   html        - what the page printed
+//   diagnostics - every PHP warning, notice and deprecation the run raised, as "<type> <message> at <file>:<line>"
+//                 (kept off the page output, so the test can tell new ones from the legacy page's own)
 //
 // History:
 // 20261217 CL/MMR Created for MySaleFiveDigitAccountTest (SST-1020).
@@ -22,8 +24,10 @@ $chartestQuery = $argv[1];
 $chartestSessionId = $argv[2];
 
 error_reporting(E_ALL);
-set_error_handler(static function (): bool {
-    return true; // keep the legacy page's warnings off stdout
+$chartestDiagnostics = [];
+set_error_handler(static function (int $type, string $message, string $file = '', int $line = 0) use (&$chartestDiagnostics): bool {
+    $chartestDiagnostics[] = $type . ' ' . $message . ' at ' . $file . ':' . $line;
+    return true; // reported in the JSON instead of on the page output
 });
 
 $_SERVER['REQUEST_METHOD'] = 'GET';
@@ -45,17 +49,17 @@ chdir(dirname(__DIR__, 3) . '/mysale'); // the page uses ../includes/... relativ
 
 ob_start();
 $chartestLevel = ob_get_level();
-$chartestReport = static function () use ($chartestLevel, $chartestSessionId): void {
+$chartestReport = static function () use ($chartestLevel, $chartestSessionId, &$chartestDiagnostics): void {
     while (ob_get_level() > $chartestLevel) {
         ob_end_flush();
     }
     $html = (string) ob_get_clean();
-    fwrite(STDOUT, "\n" . json_encode(['html' => $html], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
     if (session_status() !== PHP_SESSION_ACTIVE) {
         session_id($chartestSessionId);
-        @session_start();
+        session_start();
     }
     session_destroy(); // leave no session file behind
+    fwrite(STDOUT, "\n" . json_encode(['html' => $html, 'diagnostics' => $chartestDiagnostics], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
 };
 // Registered from a shutdown function, so it runs after any the page's includes register.
 register_shutdown_function(static function () use ($chartestReport): void {

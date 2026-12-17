@@ -51,7 +51,9 @@
 // 20260916 LOE SST-790: $dkkpris is blanked on a zero price too (review follow-up).
 // 20261009 CL/NTR $enhedspris/$enhed branch reads $r['salgspris'] instead of the non-existent
 //                 $r['pris'] (varer has no pris column), matching the sibling else branch.
-// 20261217 CL/MMR SST-1020 The account taken from a kommission item number or barcode is all digits after the shop code, not 4, so kbsil10000 gives 10000.
+// 20261217 CL/MMR SST-1020 The account taken from a kommission item number or barcode is all digits after the 3-character shop code (commissionItemNoAccount()), not 4, so kbsil10000 gives 10000.
+
+include_once(__DIR__ . '/../../includes/commissionAccountNo.php');
 
 $line=explode("\n",$txt);
 $top=$txt='';
@@ -101,16 +103,11 @@ if ($printIds) {
 } else $labels[0]=$labelId;
 
 if (($varenr || $stregkode) && (!$account || !$condition)) {
-	if ($varenr) {
-		$a = substr($varenr,1,1);
-		$b = (string)substr($varenr,5);
-	} else {
-		$a = substr($stregkode,1,1);
-		$b = (string)substr($stregkode,5);
-	}
-	if (($a == 'b' || $a == 'n')  && ctype_digit($b)) {
-		$condition=$a;
-		$account=$b;
+	$itemNo = $varenr ? $varenr : $stregkode;
+	$itemAccount = commissionItemNoAccount($itemNo);
+	if ($itemAccount !== '') {
+		$condition = substr($itemNo,1,1);
+		$account = $itemAccount;
 	}
 }
 $fp=fopen($filename,'w');
