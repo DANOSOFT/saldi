@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/formeditor.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- systemdata/formeditor.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -53,6 +53,9 @@
 //                 The JSON endpoints answer POST only, as the page's write permission assumes; beskrivelse NULL no longer gives PHP 8 deprecation notices.
 // 20261207 CL/LH Gem & aktivér refuses a language the ledger does not already have in formularer, before it writes anything (Saul on PR #1199).
 //                The save inserted rows with any posted sprog, so it could make the LOGO row whose language became part of a logo file name.
+// 20261217 CL/MMR Gem & aktivér makes only the logo this page uploaded live: the upload answers a token (fe_logo_pending_<token>.png), the page sends it with the save and with Fjern logo (SST-1112).
+//                 Before, any save made the ledger's one pending upload live, also when another tab or user had uploaded it and not saved.
+//                 The browser session keeps the token, so a reload still shows the unsaved upload, and a save whose upload is gone says so.
 //
 // New visual (drag & drop) form editor - phase 1, increment 1.
 //
@@ -262,14 +265,22 @@ if ($fe_action === 'save') {
 	fe_state_delete(fe_draft_name($form_nr, $sprog_raw));
 	@unlink("../logolib/$db_id/fe_draft_{$form_nr}_" . preg_replace('/[^A-Za-z0-9_]/', '_', $sprog_raw) . ".json");
 
-	// A logo uploaded in the editor goes live now (it waited as fe_logo_pending.png), then it is stamped.
+	// The logo this page uploaded goes live now (it waited as fe_logo_pending_<token>.png), then it is stamped. An upload from
+	// another tab or user waits for its own save (SST-1112).
 	$logo_url_live = '';
-	$pend = "../logolib/$db_id/fe_logo_pending.png";
-	if (file_exists($pend) && @rename($pend, "../logolib/$db_id/fe_logo.png")) $logo_url_live = "../logolib/$db_id/fe_logo.png?t=" . time();
+	$logoToken = isset($payload['logo_token']) && is_string($payload['logo_token']) ? $payload['logo_token'] : '';
+	$logoState = fe_logo_activate_pending($db_id, $logoToken);
+	// Gone (Fjern logo, or removed as old): the page gets the live logo back, if there is one.
+	if ($logoState === 'live' || ($logoState === 'missing' && file_exists("../logolib/$db_id/fe_logo.png"))) {
+		$logo_url_live = "../logolib/$db_id/fe_logo.png?t=" . time();
+	}
+	if ($logoToken !== '' && ifset(ifset($_SESSION, 'fe_logo_pending', array()), (int) $db_id, '') === $logoToken) {
+		unset($_SESSION['fe_logo_pending'][(int) $db_id]);
+	}
 	// Stamp the placed logo onto the print background (if any logo uploaded).
 	fe_composite_logo($db_id, $form_nr, $sprog_raw);
 
-	print json_encode(array('ok' => true, 'updated' => $updated, 'deleted' => $deleted, 'inserted' => $inserted, 'logo_url' => $logo_url_live));
+	print json_encode(array('ok' => true, 'updated' => $updated, 'deleted' => $deleted, 'inserted' => $inserted, 'logo_url' => $logo_url_live, 'logo_lost' => $logoState === 'missing'));
 	exit;
 }
 
@@ -388,7 +399,9 @@ if ($fe_action === 'logo_upload') {
 		if ($res['error'] === 'nofile') http_response_code(400);
 		print json_encode(array('ok'=>false,'error'=>$res['error'])); exit;
 	}
-	print json_encode(array('ok'=>true, 'w'=>$res['w'], 'h'=>$res['h'], 'url'=>$res['url']));
+	// The browser session keeps the token, so this user's reload still shows the upload (and can save it); no other session can.
+	$_SESSION['fe_logo_pending'][(int) $db_id] = $res['token'];
+	print json_encode(array('ok'=>true, 'w'=>$res['w'], 'h'=>$res['h'], 'url'=>$res['url'], 'token'=>$res['token']));
 	exit;
 }
 
@@ -406,7 +419,9 @@ if ($fe_action === 'logo_remove') {
 
 	// Every stamp gets the user's own background back (or goes when there was none), and the uploaded logo goes
 	// (includes/formEditorState.php fe_logo_remove_all()).
-	fe_logo_remove_all($db_id);
+	$logoToken = isset($payload['logo_token']) && is_string($payload['logo_token']) ? $payload['logo_token'] : '';
+	fe_logo_remove_all($db_id, $logoToken);
+	unset($_SESSION['fe_logo_pending'][(int) $db_id]);
 
 	print json_encode(array('ok'=>true));
 	exit;
@@ -826,13 +841,16 @@ if (file_exists($logo_png)) {
 	if ($li) { $fe_logo_w = (int) $li[0]; $fe_logo_h = (int) $li[1]; }
 	$fe_logo_url = "../logolib/$db_id/fe_logo.png?t=" . filemtime($logo_png);
 }
-// A logo uploaded but not yet saved (Gem & aktivér makes it live): the editor shows it, as an unsaved change.
+// A logo this browser session uploaded but did not save (Gem & aktivér with its token makes it live): the editor shows it, as
+// an unsaved change. Another tab's or user's upload is not shown and not saved from here (SST-1112).
 $fe_logo_live_url = $fe_logo_url;
-$logo_pend = "../logolib/$db_id/fe_logo_pending.png";
-if (file_exists($logo_pend)) {
+$fe_logo_token = (string) ifset(ifset($_SESSION, 'fe_logo_pending', array()), (int) $db_id, '');
+$logo_pend = fe_logo_pending_path($db_id, $fe_logo_token);
+if ($logo_pend === '' || !file_exists($logo_pend)) $fe_logo_token = '';
+if ($fe_logo_token !== '') {
 	$li = @getimagesize($logo_pend);
 	if ($li) { $fe_logo_w = (int) $li[0]; $fe_logo_h = (int) $li[1]; }
-	$fe_logo_url = "../logolib/$db_id/fe_logo_pending.png?t=" . filemtime($logo_pend);
+	$fe_logo_url = $logo_pend . "?t=" . filemtime($logo_pend);
 }
 
 // existing draft for this form + variant (working state not yet activated)
@@ -1492,6 +1510,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
   var tableGroupInit = [];   // pristine geometry of the table's headers/border lines (filled at init)
   var VAR_MAP  = <?php echo json_encode(fe_var_map()); ?> || {};
   var LOGO_URL = <?php echo json_encode($fe_logo_url); ?>;
+  var LOGO_TOKEN = <?php echo json_encode($fe_logo_token); ?>;   // this page's unsaved upload, sent with Gem & aktivér (SST-1112)
   var LOGO_NAT = { w: <?php echo (int) $fe_logo_w; ?>, h: <?php echo (int) $fe_logo_h; ?> };
   var LOGO_PLACE = <?php echo json_encode($fe_logo_place); ?>;
   // why an upload failed (includes/formEditorState.php fe_logo_store()), instead of one message for every cause
@@ -1543,6 +1562,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
     logoRemoving: <?php echo json_encode($T('Fjerner logo…','Removing logo…')); ?>,
     logoRemoved: <?php echo json_encode($T('Logo fjernet','Logo removed')); ?>,
     logoNone: <?php echo json_encode($T('Der er intet logo at fjerne','There is no logo to remove')); ?>,
+    logoLost: <?php echo json_encode($T('Det uploadede logo blev ikke fundet og gik ikke live – upload det igen','The uploaded logo was not found and did not go live – upload it again')); ?>,
     logoPlaceholder: <?php echo json_encode($T('+ logo','+ logo')); ?>,
     logoAdd: <?php echo json_encode($T(' Tilføj logo',' Add logo')); ?>,
     logoChange: <?php echo json_encode($T(' Skift logo',' Change logo')); ?>,
@@ -2365,10 +2385,10 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
     flashStatus(L.logoRemoving, '#444');
     fetch('formeditor.php?fe_action=logo_remove', {
       method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':FE_CSRF},
-      body: JSON.stringify({ form_nr: formNr, sprog: sprog }), credentials:'same-origin'
+      body: JSON.stringify({ form_nr: formNr, sprog: sprog, logo_token: LOGO_TOKEN }), credentials:'same-origin'
     }).then(function(r){ return r.json(); }).then(function(j){
       if(j && j.ok){
-        LOGO_URL=''; LOGO_NAT={w:0,h:0}; refreshLogoBtn();
+        LOGO_URL=''; LOGO_TOKEN=''; LOGO_NAT={w:0,h:0}; refreshLogoBtn();
         render(); showProps();
         flashStatus(L.logoRemoved, '#2a7d2a');
       } else if(j && j.error==='session'){ flashStatus(L.session,'#c00'); }
@@ -2840,7 +2860,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       fetch('formeditor.php?fe_action=logo_upload', { method:'POST', headers:{'X-CSRF-Token':FE_CSRF}, body:fd, credentials:'same-origin' })
         .then(function(r){ return r.json(); }).then(function(j){
           if(j && j.ok){
-            LOGO_URL=j.url; LOGO_NAT={w:j.w,h:j.h}; refreshLogoBtn();
+            LOGO_URL=j.url; LOGO_TOKEN=j.token||''; LOGO_NAT={w:j.w,h:j.h}; refreshLogoBtn();
             pushUndo();
             if(!(el.xb>0)){ el.xb=35; el.yb=Math.round((35*j.h/j.w)*10)/10; }
             render(); showProps(); markDirty();
@@ -2941,7 +2961,7 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
       payload.push({ id: table.gen.id, art: 3, xa: table.gen.count, ya: table.gen.ya, xb: table.gen.spacing });
       table.cols.forEach(function(c){ payload.push({ id: c.id, art: 3, xa: c.xa, ya: c.ya, xb: c.xb, color: c.color, justering: c.just, fed: c.fed }); });
     }
-    var body = { form_nr: formNr, sprog: sprog, elements: payload, deleted: deletedIds };
+    var body = { form_nr: formNr, sprog: sprog, elements: payload, deleted: deletedIds, logo_token: LOGO_TOKEN };
     fetch('formeditor.php?fe_action=save', {
       method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':FE_CSRF},
       body: JSON.stringify(body), credentials:'same-origin'
@@ -2957,9 +2977,11 @@ settings_layout_open(array('title' => $title, 'back' => $returside, 'legacy' => 
         }
         // the history held temporary ids and deleted rows: an undo past the save could save them twice, so it starts afresh
         undoStack = []; redoStack = [];
-        if (j.logo_url) { LOGO_URL = j.logo_url; LOGO_URL_LIVE = LOGO_URL; render(); }
+        if (j.logo_url || j.logo_lost) { LOGO_URL = j.logo_url || ''; LOGO_URL_LIVE = LOGO_URL; refreshLogoBtn(); render(); }
+        LOGO_TOKEN = '';   // went live, or is gone
         hideDraftBanner();   // activating supersedes the draft (server deleted it)
         statusEl.textContent=L.saved.replace('%s', j.updated); statusEl.style.color='#2a7d2a';
+        if (j.logo_lost) { statusEl.textContent += ' ' + L.logoLost; statusEl.style.color='#b26a00'; }
       }
       else if (j && j.error==='session') { statusEl.textContent=L.session; statusEl.style.color='#c00'; }
       else if (j && j.error==='denied' && j.message) { statusEl.textContent=j.message; statusEl.style.color='#c00'; }
