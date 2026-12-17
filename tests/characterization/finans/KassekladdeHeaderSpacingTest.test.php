@@ -3,12 +3,16 @@
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261217 CL/MMR SST-1055 Pin the spacing of the "Balance Diff", "u/m" and "Position" headers and the centred drag handle.
+//                 The temporary page file is checked and removed without hiding errors (Codex round 1).
 //
 // CHARACTERIZATION suite for the right-hand header cells of an open cash journal (finans/kassekladde.php), rendered
 // by a child process the way a browser GET renders it:
 //
 //   - "Balance Diff", "u/m" and "Position" have horizontal padding and do not wrap, so they stay apart in a narrow window;
 //   - the drag handle on an existing line is centred under "Position".
+//
+// Screen only: on paper the generic @media print rule (td, th { white-space: normal !important }) still lets the
+// headers wrap so the grid fits the page; that is unchanged.
 
 declare(strict_types=1);
 
@@ -42,7 +46,8 @@ final class KassekladdeHeaderSpacingTest extends CharacterizationTestCase
 
     private function page(int $kladdeId, string $query = ''): \DOMXPath
     {
-        $htmlFile = (string)tempnam(sys_get_temp_dir(), 'chartest-kassekladde-');
+        $htmlFile = tempnam(sys_get_temp_dir(), 'chartest-kassekladde-');
+        $this->assertIsString($htmlFile, 'a temporary file for the page HTML');
         try {
             $res = CharacterizationEnv::runChild(
                 dirname(__DIR__) . '/support/run_kassekladde_page.php',
@@ -50,7 +55,9 @@ final class KassekladdeHeaderSpacingTest extends CharacterizationTestCase
             );
             $html = (string)file_get_contents($htmlFile);
         } finally {
-            @unlink($htmlFile);
+            if (is_file($htmlFile)) {
+                unlink($htmlFile);
+            }
         }
         $this->assertStringContainsString('CHARTEST_PAGE_DONE', $res['stdout'], "the page ran to its end.\nstderr: {$res['stderr']}");
         $this->assertStringContainsString('kladde_id', $html, "the page must render.\nstderr: {$res['stderr']}");
