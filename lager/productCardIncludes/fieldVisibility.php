@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- lager/productCardIncludes/fieldVisibility.php --- ver 5.1.1 --- 2026-11-14 ---
+// --- lager/productCardIncludes/fieldVisibility.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -50,6 +50,8 @@
 // 20261114 CL/ASR The first-time hint bubble at the gear is gone (owner's wish); texts 3383 and 8795 are no longer used here.
 // 20261114 CL/ASR Instead a small amber dot on the gear says there is something new, until the user first opens the panel.
 // 20261114 CL/ASR The dot uses the bubble's old storage key, so a user who dismissed the bubble does not get it.
+// 20261216 CL/MMR No section is hidden for a user who has not chosen yet, as before 20261114.
+//                 The stored choice has a new key (saldiPcHiddenV2_), so every choice stored before is reset once.
 
 /**
  * @var string $db         company database name (includes/connect.php)
@@ -76,7 +78,8 @@ $pcVisSections = array(
 if (empty($batchExpiryEnabled) || trim((string) ($batchItem ?? '')) != 'on') {
 	unset($pcVisSections['pcSecExpiry']);
 }
-$pcVisStoreKey = 'saldiPcHidden_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $db . '_' . $bruger_id . '_' . $brugernavn);
+// V2: the old key (saldiPcHidden_) held choices made from the 20261114 default list; renaming it resets them all once
+$pcVisStoreKey = 'saldiPcHiddenV2_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $db . '_' . $bruger_id . '_' . $brugernavn);
 $pcVisTitle    = findtekst('3380|Tilpas visning', $sprog_id);
 // Small dot on the gear until the panel has been opened once (key of the former first-time bubble)
 $pcVisNewKey   = 'saldiPcHint_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $db . '_' . $bruger_id . '_' . $brugernavn);
@@ -90,12 +93,12 @@ if (!function_exists('perm_can') || perm_can('settings.items', 'read')) {
 }
 $pcVisMore     = findtekst('items.card.more_settings|Se flere lagerindstillinger', $sprog_id);
 $pcVisLeave    = findtekst('items.card.leave_unsaved|Varekortet har ændringer, der ikke er gemt. Vil du gå videre uden at gemme?', $sprog_id);
-// Sections hidden for a user who has not chosen yet
 // Boxes that only stock-managed items have (Lagerført on the item group): shown greyed out with a note when missing
 $pcVisStockOnly = array('pcSecStock', 'pcSecLocation');
 $pcVisStockNote = findtekst('items.card.stock_only|Kun for lagerførte varer', $sprog_id);
 $pcVisStockTip  = findtekst('items.card.stock_only_tip|Sæt flueben i Lagerført på varens varegruppe. Det gøres under Varegrupper i Indstillinger.', $sprog_id);
-$pcVisDefaultHidden = array('pcSecColli', 'pcSecUnits', 'pcSecQtyDiscounts', 'pcSecStock', 'pcSecLocation', 'pcSecSales', 'pcSecCategories', 'pcSecVariants');
+// Sections hidden for a user who has not chosen yet: none, every section the item has is shown
+$pcVisDefaultHidden = array();
 ?>
 <style>
 .pcVisHidden { display: none !important; }

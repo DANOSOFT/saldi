@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/formularkort --- ver 5.1.0 --- 2026-11-14 ---
+// --- systemdata/formularkort --- ver 5.1.1 --- 2026-12-06 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -77,6 +77,7 @@
 // 20261113 CDX/NTR Normalize the file header for guardrail checks.
 // 20261114 ASR Formularer opens the visual editor (owner, 14 Nov 2026): the hub's and the menu's link (?valg=formularer) goes on to formeditor.php (Faktura, Standard).
 //              The editor's Klassisk editor button opens this page with ?klassisk=1, and its own posts and links carry no valg, so the classic editor works as before.
+// 20261206 GEM/LH Removed unused get_background_file() function.
 @session_start();
 $s_id=session_id();
 
@@ -1237,25 +1238,3 @@ print "</tbody></table>\n";
   # 20150331
 settings_layout_close();
 print "</body></html>\n";
-
-function get_background_file($form_type, $sprog) {
-    global $db_id;
-    
-    $sprog_prefix = ($sprog != 'Dansk') ? $sprog . "_" : "";
-    $background_file = "../logolib/$db_id/{$sprog_prefix}{$form_type}_bg.pdf";
-    
-    // If background-specific file doesn't exist, try default
-    if (!file_exists($background_file)) {
-        $background_file = "../logolib/$db_id/{$form_type}_bg.pdf";
-    }
-    
-    // If form-specific doesn't exist, try general background
-    if (!file_exists($background_file)) {
-        $background_file = "../logolib/$db_id/{$sprog_prefix}bg.pdf";
-        if (!file_exists($background_file)) {
-            $background_file = "../logolib/$db_id/bg.pdf";
-        }
-    }
-    
-    return file_exists($background_file) ? $background_file : null;
-}

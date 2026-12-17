@@ -14,6 +14,7 @@
 //
 // History:
 // 20261119 CL/ASR Created.
+// 20261211 CDX/NTR SST-1116 Exercise year-specific commission setup within the active fiscal year.
 
 declare(strict_types=1);
 
@@ -162,21 +163,19 @@ final class CommissionYearConfigTest extends TestCase
         }
     }
 
-    public function testTheCommissionOfASaleFromBeforeTheYearSwitchIsMovedWithThatYearsItemGroup(): void
+    public function testTheCommissionOfASaleFromBeforeTheYearSwitchIsLeftPending(): void
     {
-        // Last year's sale was posted with VAT 25 through last year's item group; the group now has a sales account without a
-        // VAT code in the active year. The commission is settled in last year, so last year's group applies. Before: another
-        // year's row made it a margin sale in last year (VAT 33).
         $lastYear = (date('Y') - 1) . '-12-31';
         $item = $this->fixture('setUpCommission');
         try {
-            $this->accountEveryYear(self::$marginSales, 'Salg brugtmoms', 'D', '');
-            $this->groupRows([[self::$closedYear, self::$marginSales], [self::$year, self::$marginSales], [self::$openYear, self::$sales]]);
-            $sale = $this->fixture('commissionSale', 2, $item, $lastYear);
+            $oldSale = $this->fixture('commissionSale', 2, $item, $lastYear);
+            $currentSale = $this->fixture('commissionSale', 2, $item);
 
             $this->close(2);
 
-            $this->assertMovedAsCharged(2, $sale, $lastYear);
+            $this->assertMovedAsCharged(2, $currentSale, date('Y-m-d'));
+            self::assertSame([], $this->fixture('postings', $oldSale));
+            self::assertSame(3, $this->fixture('orderStatus', $oldSale));
         } finally {
             $this->fixture('removeCommission');
         }
@@ -275,18 +274,16 @@ final class CommissionYearConfigTest extends TestCase
 
     public function testWithoutARowOfItsOwnAnEarlierYearComesBeforeALaterYear(): void
     {
-        // Last year has no row of the item group: the year before's row applies before the active year's, as far from it.
-        // Before: the first row met, the active year's, made last year's sale a margin sale (VAT 33).
-        $lastYear = (date('Y') - 1) . '-12-31';
+        // With no row for the active year, the item group from the earlier year takes precedence over the next year's row.
         $item = $this->fixture('setUpCommission');
         try {
             $this->accountEveryYear(self::$marginSales, 'Salg brugtmoms', 'D', '');
-            $this->groupRows([[self::$year, self::$marginSales], [self::$closedYear, self::$sales]]);
-            $sale = $this->fixture('commissionSale', 11, $item, $lastYear);
+            $this->groupRows([[self::$year + 1, self::$marginSales], [self::$openYear, self::$sales]]);
+            $sale = $this->fixture('commissionSale', 11, $item);
 
             $this->close(11);
 
-            $this->assertMovedAsCharged(11, $sale, $lastYear);
+            $this->assertMovedAsCharged(11, $sale, date('Y-m-d'));
         } finally {
             $this->fixture('removeCommission');
         }

@@ -2,12 +2,14 @@
 /**
  * Kontakt Emails - Integration Test
  *
- * Run from browser: https://your-domain/pblm/tests/test_kontakt_emails.php
- * Or CLI: php /var/www/html/pblm/tests/test_kontakt_emails.php
+ * Run from the CLI only, inside tests/: cd tests && php test_kontakt_emails.php
+ * (It writes to the database in includes/connect.php, so a web request gets a 404.)
  *
  * Tests the full kontakt_emails implementation against the real database.
  * Creates a temporary test customer, runs all tests, then cleans up.
  */
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 // Bootstrap
 include("../includes/connect.php");

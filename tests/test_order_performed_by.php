@@ -1,8 +1,10 @@
 <?php
-// tests/test_order_performed_by.php --- 2026-09-18
+// tests/test_order_performed_by.php --- 2026-12-06
 // Copyright (c) 2026 Danosoft ApS
 // 20260918 CDX/PHR Verify the order page's actual employee-save statements using temporary rows.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 $root = dirname(__DIR__);
 chdir($root . '/debitor');
