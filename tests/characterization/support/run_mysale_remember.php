@@ -8,6 +8,7 @@
 // Prints one JSON line on stdout: {"result": what the function returned}
 // History:
 // 20261218 CL/SS Created for MySaleRememberTest (SST-815).
+//                Claude review: warnings from mysale/mySaleRemember.php go to stderr instead of being turned off.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_mysale_remember.php <tenant db> <issue|valid|forget|ensure> [customer id] [password hash] [cookie] [now]\n");
@@ -16,7 +17,9 @@ if ($argc < 3) {
 $tenantDb = $argv[1];
 $chartestAction = $argv[2];
 
-error_reporting(E_ERROR | E_PARSE);
+error_reporting(E_ALL); // to stderr, so a warning from mysale/mySaleRemember.php is seen in the test's output
+ini_set('display_errors', 'stderr');
+ini_set('log_errors', '0');
 $_SERVER['REQUEST_URI'] = '/saldi/mysale/mysale.php';
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 chdir(dirname(__DIR__, 3) . '/mysale');
