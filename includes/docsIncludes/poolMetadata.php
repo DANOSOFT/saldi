@@ -10,6 +10,7 @@
 //                poolMetadataErrorText() says which field a refused save was refused for.
 // 20261217 CL/SS SST-854 A scan (AI scan, «Opdatér alle», the row's scan icon) no longer writes the vendor over a subject that is the user's own file name.
 //                poolFilenameIsGeneric() decides which names say nothing, for the upload's naming as well.
+//                Claude review: Scanned Document (iOS), IMG-…-WA… (WhatsApp on Android) and a screenshot time ending in AM/PM count too.
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
 
@@ -27,14 +28,17 @@ function poolFilenameIsGeneric($name) {
 	if ($name === '') {
 		return true;
 	}
-	$rest = '[\s_\-.()\d]*(?:(?:at|kl)[\s_\-.()\d]+)?';
+	// Numbers and separators after the word; a time may read "at 10.15.00", "kl. 10.15.00" and end in AM/PM.
+	$rest = '[\s_\-.()\d]*(?:(?:at|kl)[\s_\-.()\d]+)?(?:[ap]m)?';
 	// Danish words also in the spelling an upload stores them in (poolUploadSanitizeFilename(): æ to ae).
-	$words = 'scan|scanned|scanning|skan|img|image|dsc|dscn|pxl|photo|foto|billede|screenshot|skærmbillede|skaermbillede|'
+	$words = 'scanned[\s_]document|scan|scanned|scanning|skan|img|image|dsc|dscn|pxl|photo|foto|billede|screenshot|skærmbillede|skaermbillede|'
 		. 'whatsapp[\s_]image|document|dokument|doc|file|fil|faktura|invoice|bilag|kvittering|receipt|attachment|'
 		. 'vedhæftning|vedhaeftning|untitled|unavngivet|udskrift|print';
 	// A UUID may carry the _N a second upload of the same name gets (FileReservation::reserve()).
 	$uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:_\d+)?';
-	return (bool)preg_match('/^(?:(?:' . $words . ')' . $rest . '|[\s_\-.()\d]+|' . $uuid . ')$/u', $name);
+	// WhatsApp on Android: IMG-20260130-WA0001.
+	$whatsapp = 'img-\d{8}-wa\d+';
+	return (bool)preg_match('/^(?:(?:' . $words . ')' . $rest . '|[\s_\-.()\d]+|' . $uuid . '|' . $whatsapp . ')$/u', $name);
 }
 
 /** @return bool Whether the metadata was explicitly accepted or corrected by a user. */

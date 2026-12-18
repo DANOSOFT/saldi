@@ -4,6 +4,7 @@
 //                Only a changed account is checked now.
 // 20261217 CL/SS SST-854 A scan's vendor does not replace a subject that is the user's own file name; poolFilenameIsGeneric() says which names say nothing.
 //                CodeRabbit on PR #1433: the names as an upload stores them (æ as ae, a UUID's _1) count too.
+//                Claude review: an iOS scan, WhatsApp on Android and a screenshot ending in AM/PM.
 
 declare(strict_types=1);
 
@@ -207,6 +208,10 @@ final class poolMetadataSave extends TestCase
             'a UUID with words' => ['3f2a1c9e-8b7d-4e21-9a6f-0c5d2e1b7a44_kontrakt', false],
             'a screenshot as an upload stores it' => ['Skaermbillede_2026-01-30_kl._10.15.00', true],
             'an attachment as an upload stores it' => ['vedhaeftning_2', true],
+            'an iOS scan' => ['Scanned_Document_2', true],
+            'WhatsApp on Android' => ['IMG-20260130-WA0001', true],
+            'a macOS screenshot' => ['Screenshot_2026-01-30_at_10.15.00_AM', true],
+            'a name with pm in it' => ['pm-referat-2026', false],
             'empty' => ['', true],
         ];
     }
