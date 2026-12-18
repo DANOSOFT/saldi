@@ -273,21 +273,29 @@ docker compose up --build     # Rebuild after Dockerfile changes
 
 ## Set up the MobilePay webhook
 
-Before a new account uses **Settings → Integrations → MobilePay → Connect webhook**, the installation operator must set the public HTTPS address of that Saldi installation in the account's own database. Include the installation path if Saldi is served from a subdirectory, for example `https://ledger.example.com/saldi`. Saldi appends the MobilePay callback path and account database name. Use the same address each time, including when opening Settings through a different hostname.
+Before a new account uses **Settings → Integrations → MobilePay → Connect webhook**, the installation operator sets `webhook_installation_url` in the account database (the ledger). Use the installation's public HTTPS URL, including its subdirectory if it has one. Saldi appends `/debitor/payments/mobilepay/webhook_recive.php?db=<account database>`. For an account with database name `example_1`, the URLs are:
+
+| Installation URL | Callback sent to Vipps |
+| --- | --- |
+| `https://ledger.example.com` | `https://ledger.example.com/debitor/payments/mobilepay/webhook_recive.php?db=example_1` |
+| `https://ledger.example.com/saldi` | `https://ledger.example.com/saldi/debitor/payments/mobilepay/webhook_recive.php?db=example_1` |
+| `https://ledger.example.com/pos` | `https://ledger.example.com/pos/debitor/payments/mobilepay/webhook_recive.php?db=example_1` |
+
+Existing accounts can keep their working `webhook_base_url`. When `webhook_installation_url` is empty or absent, the legacy setting still appends `/pos/debitor/payments/mobilepay/webhook_recive.php`. For example, a legacy base of `https://ledger.example.com` produces the same callback as an installation URL of `https://ledger.example.com/pos`. The 5.0-to-5.1 upgrade step uses the legacy setting. Provision `webhook_installation_url` after that upgrade, then connect from Settings.
 
 1. Connect your SQL client to the account database (the ledger), and look up its current setting.
 
    ```sql
    SELECT id, var_value
    FROM settings
-   WHERE var_grp = 'mobilepay' AND var_name = 'webhook_base_url';
+   WHERE var_grp = 'mobilepay' AND var_name = 'webhook_installation_url';
    ```
 
 2. Replace `https://ledger.example.com/saldi` below with the installation's public HTTPS base URL. Leave out credentials, query parameters, and fragments. If the lookup returned zero rows, insert the setting.
 
    ```sql
    INSERT INTO settings (var_grp, var_name, var_value, var_description, user_id)
-   VALUES ('mobilepay', 'webhook_base_url', 'https://ledger.example.com/saldi', 'Public HTTPS base URL for MobilePay webhooks', 0);
+   VALUES ('mobilepay', 'webhook_installation_url', 'https://ledger.example.com/saldi', 'Public HTTPS installation URL for MobilePay webhooks', 0);
    ```
 
    If the lookup returned one row and you need to change its address, update that setting instead.
@@ -295,7 +303,7 @@ Before a new account uses **Settings → Integrations → MobilePay → Connect 
    ```sql
    UPDATE settings
    SET var_value = 'https://ledger.example.com/saldi'
-   WHERE var_grp = 'mobilepay' AND var_name = 'webhook_base_url';
+   WHERE var_grp = 'mobilepay' AND var_name = 'webhook_installation_url';
    ```
 
    If the lookup returned multiple rows, have the database operator reconcile them to a single setting before continuing.

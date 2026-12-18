@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/sys_div_func_includes/setup_mobilepay_webhook.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- systemdata/sys_div_func_includes/setup_mobilepay_webhook.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //             The commented-out list/delete experiments and the stray blank line before <?php are gone.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261217 CDX/NTR SST-1060 Register the configured MobilePay callback URL and reject missing or invalid configuration before contacting Vipps.
+// 20261218 CDX/NTR SST-1060 Let installation operators configure the actual public path of the webhook receiver.
 /** @var string $db Current account database, set by ../../includes/online.php. */
 @session_start();
 $s_id = session_id();
@@ -67,10 +68,10 @@ $cfg = settings_mobilepay_config();
 if ($cfg['client_id'] === '') {
 	mobilepay_webhook_fail('client_id', $back);
 }
-$q = db_select("select var_value from settings where var_grp = 'mobilepay' and var_name = 'webhook_base_url'", __FILE__ . " linje " . __LINE__);
-$callbackUrl = mobilepay_webhook_expected_url((string) (db_fetch_array($q)['var_value'] ?? ''), $db);
+$urls = mobilepay_webhook_configured_urls();
+$callbackUrl = mobilepay_webhook_expected_url($urls['baseUrl'], $db, $urls['installationUrl']);
 if ($callbackUrl === null) {
-	mobilepay_webhook_fail(st_txt('settings.mobilepay_webhook.setup_needs_base_url|Angiv en gyldig HTTPS-adresse i indstillingen webhook_base_url, før du tilslutter MobilePay-webhooken.'), $back);
+	mobilepay_webhook_fail(st_txt('settings.mobilepay_webhook.setup_needs_installation_url|Bed installationsadministratoren om at konfigurere en gyldig HTTPS-adresse til MobilePay-webhooken (webhook_installation_url eller webhook_base_url).'), $back);
 }
 $accessToken = settings_mobilepay_token($cfg);
 if ($accessToken === '') {

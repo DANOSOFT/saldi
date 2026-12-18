@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/sys_div_func_includes/delete_mobilepay_webhook.php --- ver 5.1.1 --- 2026-12-16 ---
+// --- systemdata/sys_div_func_includes/delete_mobilepay_webhook.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -33,6 +33,7 @@
 // 20261216 CL/MMR SST-1060 Deletes only this account's own webhook, not the first one in the agreement's list, which can be another account's (mobilepay_webhook_delete_own()).
 //                 Ownership comes from the configured webhook_base_url, as in the login reconciliation, never from the request's host.
 //                 Without that setting, with an empty list, no match or a failed call nothing is deleted and the page says why; the result is shown after every call is done.
+// 20261218 CDX/NTR SST-1060 Match the configured installation URL as well as the legacy base URL.
 /**
  * Injected by ../../includes/connect.php (and includes/version.php through it), included below:
  * @var string $db_encode
@@ -71,11 +72,7 @@ $q=db_select("select var_value from settings where var_name = 'MSN' AND var_grp 
 $MSN = db_fetch_array($q)[0];
 
 
-$q = db_select("select var_value from settings where var_name = 'webhook_base_url' AND var_grp = 'mobilepay'",__FILE__ . " linje " . __LINE__);
-$webhookBaseUrl = (string)(db_fetch_array($q)['var_value'] ?? '');
-
-$result = mobilepay_webhook_delete_own(array(
-	'baseUrl'         => $webhookBaseUrl,
+$result = mobilepay_webhook_delete_own(mobilepay_webhook_configured_urls() + array(
 	'db'              => $db,
 	'clientId'        => $client_id,
 	'clientSecret'    => $client_secret,
@@ -92,7 +89,7 @@ $result = mobilepay_webhook_delete_own(array(
 # Every call is done; only the result is shown from here
 $messages = array();
 if ($result['status'] === 'not_configured') {
-	$messages[] = findtekst('settings.mobilepay_webhook.not_configured|Der er ikke angivet en webadresse til MobilePay-webhooken for dette regnskab (indstillingen webhook_base_url), så det kan ikke afgøres, hvilken webhook der er regnskabets egen. Der er ikke slettet noget.', $sprog_id);
+	$messages[] = findtekst('settings.mobilepay_webhook.delete_needs_installation_url|Der er ikke angivet en gyldig HTTPS-adresse til MobilePay-webhooken (webhook_installation_url eller webhook_base_url). Der er ikke slettet noget.', $sprog_id);
 } elseif ($result['status'] === 'not_reached') {
 	$messages[] = sprintf(findtekst('settings.mobilepay_webhook.not_reached|MobilePay kunne ikke nås, eller listen over webhooks kunne ikke hentes (svar %s). Der er ikke slettet noget.', $sprog_id), $result['httpCode']);
 } elseif ($result['status'] === 'none') {
