@@ -74,35 +74,122 @@ final class DagbogFindPersonTest extends CharacterizationTestCase
     }
 
     /**
-     * A note, with a case on a customer that has one contact when $withCase.
+     * A note, on a case when $withCase; the case customer gets one contact with e-mail when $withContact.
+     * The note starts with a recipient in «Besked til», so a test can see whether Ok changed it.
      *
      * @return array{int, int} note id, case id (0 without a case)
      */
-    private function note(bool $withCase): array
+    private function note(bool $withCase, bool $withContact = true): array
     {
         $sagId = 0;
         if ($withCase) {
             $customer = $this->insert('adresser', ['firmanavn' => 'Kunde SST1186', 'art' => 'D', 'kontonr' => 'sst1186d']);
-            $this->insert('ansatte', ['konto_id' => $customer, 'navn' => 'Kundekontakt Test', 'email' => 'kontakt@example.invalid', 'lukket' => '']);
+            if ($withContact) {
+                $this->insert('ansatte', ['konto_id' => $customer, 'navn' => 'Kundekontakt Test', 'email' => 'kontakt@example.invalid', 'lukket' => '']);
+            }
             $sagId = $this->insert('sager', ['konto_id' => $customer, 'firmanavn' => 'Kunde SST1186', 'beskrivelse' => 'Testsag']);
         }
-        $noteId = $this->insert('noter', ['notat' => 'Testnotat', 'beskrivelse' => 'Test', 'hvem' => 'test', 'assign_id' => $sagId, 'status' => 0]);
+        $noteId = $this->insert('noter', ['notat' => 'Testnotat', 'beskrivelse' => 'Test', 'hvem' => 'test', 'assign_id' => $sagId, 'status' => 0, 'besked_til' => self::BEFORE]);
         return [$noteId, $sagId];
     }
 
-    /** The page find_person prints, with the checks that it did not stop. */
+    /** «Besked til» of a note before Ok. */
+    private const BEFORE = 'tidligere@example.invalid';
+
+    /**
+     * The lines of sager/notat.php this ticket is about: find_person() and the Ok handler at the top
+     * of ret_note(). A diagnostic on one of them fails the test; the page's other legacy notices do not.
+     *
+     * @return list<array{int, int}> first and last line of each range
+     */
+    private static function ownLines(): array
+    {
+        $lines = file(CharacterizationEnv::repoRoot() . '/sager/notat.php');
+        $find = static function (string $needle, int $from = 0) use ($lines): int {
+            for ($i = $from; $i < count($lines); $i++) {
+                if (str_contains($lines[$i], $needle)) {
+                    return $i + 1;
+                }
+            }
+            throw new RuntimeException("notat.php has no line with $needle");
+        };
+        $findPerson = $find('function find_person(');
+        $retNote = $find('function ret_note(');
+        $ok = $find("if (isset(\$_POST['mail_til'])", $retNote);
+        return [[$findPerson, $retNote - 1], [$ok, $find('if (!$sag_id && $sag_nr)', $ok) - 1]];
+    }
+
+    /**
+     * Open sager/notat.php with $query (and $post) and check that it did not stop and raised no
+     * diagnostic on this ticket's lines.
+     */
+    private function page(string $query, ?array $post, string $marker): string
+    {
+        $args = [CharacterizationEnv::sessionId(), $query];
+        if ($post !== null) {
+            $args[] = http_build_query($post);
+        }
+        $res = CharacterizationEnv::runChild(__DIR__ . '/../support/run_notat_page.php', $args);
+        $out = $res['stdout'] . $res['stderr'];
+        $this->assertStringNotContainsString('Noget gik galt', $out, 'the error page is not shown');
+        $this->assertStringNotContainsString('Fatal error', $out, "the page does not stop:\n" . substr($out, -3000));
+        $this->assertNotSame(255, $res['exit'], 'the page does not stop');
+        $this->assertSame(1, preg_match('/CHARTEST_DIAGNOSTICS (\[.*\])\s*$/', $res['stderr'], $m), "the runner reports its diagnostics:\n" . substr($res['stderr'], -2000));
+        $diagnostics = json_decode($m[1], true);
+        $own = [];
+        foreach ($diagnostics as $diagnostic) {
+            if (preg_match('/ at notat\.php:(\d+)$/', $diagnostic, $d)) {
+                foreach (self::ownLines() as [$first, $last]) {
+                    if ((int)$d[1] >= $first && (int)$d[1] <= $last) {
+                        $own[] = $diagnostic;
+                    }
+                }
+            }
+        }
+        $this->assertSame([], $own, "no diagnostic on find_person() or the Ok handler (all: " . implode(' | ', $diagnostics) . ')');
+        $this->assertStringContainsString($marker, $res['stdout'], 'the page is printed to the end of its content');
+        return $res['stdout'];
+    }
+
+    /** The page find_person prints. */
     private function findPerson(int $noteId, int $sagId): string
     {
         $query = http_build_query(['funktion' => 'find_person', 'id' => $noteId, 'sag_id' => $sagId ?: '', 'sag_fase' => '']);
-        $res = CharacterizationEnv::runChild(__DIR__ . '/../support/run_notat_page.php', [CharacterizationEnv::sessionId(), $query]);
-        $out = $res['stdout'] . $res['stderr'];
-        $this->assertStringNotContainsString('count()', $out, 'no TypeError from count()');
-        $this->assertStringNotContainsString('Noget gik galt', $out, 'the error page is not shown');
-        $this->assertStringNotContainsString('Fatal error', $out, "the page does not stop:\n" . substr($out, 0, 3000));
-        $this->assertNotSame(255, $res['exit'], 'the page does not stop');
-        $this->assertStringContainsString('name="space"', $res['stdout'], 'the person form is printed');
-        $this->assertStringContainsString('end of maincontent', $res['stdout'], 'the page is printed to the end of its content');
-        return $res['stdout'];
+        $html = $this->page($query, null, 'end of maincontent');
+        $this->assertStringContainsString('name="space"', $html, 'the person form is printed');
+        $this->assertStringContainsString('name="mail_til" value="Ok"', $html, 'the form has its Ok button');
+        return $html;
+    }
+
+    /**
+     * Press Ok in the find_person form as the browser does: its action, every hidden field it printed,
+     * the ticked checkboxes, and the button.
+     *
+     * @param list<int> $ticked mailvalg indexes to tick
+     */
+    private function pressOk(string $html, array $ticked): string
+    {
+        $this->assertSame(1, preg_match('/<form action="[^"?]*\?([^"]*)" method="post">/', $html, $m), 'the form has its action');
+        $query = html_entity_decode($m[1], ENT_QUOTES);
+        $post = [];
+        preg_match_all('/<input type="hidden" name="([^"]+)" value="([^"]*)">/', $html, $hidden, PREG_SET_ORDER);
+        $fields = [];
+        foreach ($hidden as [, $name, $value]) {
+            $fields[] = rawurlencode($name) . '=' . rawurlencode(html_entity_decode($value, ENT_QUOTES));
+        }
+        foreach ($ticked as $x) {
+            $this->assertStringContainsString("name=\"mailvalg[$x]\"", $html, "checkbox $x is on the form");
+            $fields[] = rawurlencode("mailvalg[$x]") . '=on';
+        }
+        $fields[] = 'mail_til=Ok';
+        parse_str(implode('&', $fields), $post);
+        return $this->page($query, $post, 'end of maincontent');
+    }
+
+    /** «Besked til» of the note in the database. */
+    private static function recipients(int $noteId): ?string
+    {
+        return self::one('SELECT besked_til FROM noter WHERE id = $1', [$noteId])['besked_til'];
     }
 
     /** @return array<string, array{bool}> note on a case or not */
@@ -136,5 +223,40 @@ final class DagbogFindPersonTest extends CharacterizationTestCase
         $this->assertStringContainsString('name="e_mail[0]" value="medarbejder@example.invalid"', $html, "the employee's e-mail is the first hidden field");
         $this->assertSame($withCase, str_contains($html, 'name="e_mail[1]" value="kontakt@example.invalid"'), "the contact's e-mail follows the employee's");
         $this->assertSame($withCase, str_contains($html, 'Kundekontakt Test'), $withCase ? "the case customer's contact is offered" : 'no customer contact without a case');
+    }
+
+    /**
+     * Ok in the picker, back to the note: case or not, a customer contact or not, an own employee or
+     * not, which checkboxes are ticked, and what «Besked til» holds afterwards.
+     *
+     * @return array<string, array{bool, bool, bool, list<int>, string}>
+     */
+    public static function okCases(): array
+    {
+        $before = self::BEFORE;
+        return [
+            'no case, no one to tick' => [false, false, false, [], $before],
+            'case without contacts, no one to tick' => [true, false, false, [], $before],
+            'case with a contact, nothing ticked' => [true, true, false, [], $before],
+            'case with a contact, contact ticked' => [true, true, false, [0], 'kontakt@example.invalid'],
+            'own employee, nothing ticked' => [false, false, true, [], $before],
+            'own employee and contact, both ticked' => [true, true, true, [0, 1], 'medarbejder@example.invalid;kontakt@example.invalid'],
+        ];
+    }
+
+    /** @param list<int> $ticked */
+    #[DataProvider('okCases')]
+    public function test_ok_returns_to_the_note(bool $withCase, bool $withContact, bool $withEmployee, array $ticked, string $expected): void
+    {
+        $own = $this->ownCompany();
+        $this->noOwnEmployees($own);
+        if ($withEmployee) {
+            $this->insert('ansatte', ['konto_id' => $own, 'navn' => 'Medarbejder Test', 'email' => 'medarbejder@example.invalid', 'lukket' => '']);
+        }
+        [$noteId, $sagId] = $this->note($withCase, $withContact);
+        $html = $this->findPerson($noteId, $sagId);
+        $this->assertSame(($withContact ? 1 : 0) + ($withEmployee ? 1 : 0), substr_count($html, 'name="mailvalg['), 'the picker offers who it should');
+        $this->pressOk($html, $ticked);
+        $this->assertSame($expected, self::recipients($noteId), '«Besked til» after Ok');
     }
 }

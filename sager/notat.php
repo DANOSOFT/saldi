@@ -39,6 +39,7 @@
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
 // 20261110 CDX/NTR SST-968 Restrict funktion to the page routes and ignore unknown request values.
 // 20261218 CL/MMR SST-1186 find_person() starts $s_navn/$s_email as empty arrays, so «Find person» opens when the own company has no employee to pick.
+//                 Its Ok (ret_note) reads mailvalg/e_mail with if_array(), so Ok with no one to tick or nothing ticked no longer stops the page; besked_til is escaped.
 
 @session_start();
 $s_id = session_id();
@@ -470,14 +471,14 @@ function ret_note($id,$sag_id,$sag_fase) {
 // kommer fra 'find_person', som indsætter email(s) i db
 	if (isset($_POST['mail_til']) && $_POST['mail_til']=='Ok'){
 		$besked_til = '';
-		$mailvalg   = $_POST['mailvalg'];
-		$e_mail     = $_POST['e_mail'];
+		$mailvalg   = if_array($_POST, 'mailvalg'); // SST-1186 absent when the picker had no one to tick
+		$e_mail     = if_array($_POST, 'e_mail');
 		for($x=0;$x<count($e_mail);$x++) {
-			if ($mailvalg[$x]=='on') {
+			if (ifset($mailvalg, $x) == 'on') {
 		($besked_til)?$besked_til.=";".$e_mail[$x]:$besked_til=$e_mail[$x];
 			}
 		}
-		if ($besked_til && $id) db_modify("update noter set besked_til='$besked_til' where id='$id'",__FILE__ . " linje " . __LINE__);
+		if ($besked_til && $id) db_modify("update noter set besked_til='" . db_escape_string($besked_til) . "' where id='" . (int)$id . "'",__FILE__ . " linje " . __LINE__);
 	}
 	if (!$sag_id && $sag_nr) { 
 		$r        = db_fetch_array(db_select("select id,status from sager where sagsnr='$sag_nr'",__FILE__ . " linje " . __LINE__));
