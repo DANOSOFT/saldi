@@ -20,7 +20,8 @@ final class EnhedssumRemovedTest extends TestCase
     }
 
     /**
-     * No PHP or JavaScript code (PHP comments aside) links, redirects to or includes the page.
+     * No PHP or JavaScript code (PHP comments aside) links, redirects to or includes the page. The protected update file
+     * includes/betweenUpdates2.php is skipped without being read.
      */
     public function testNoCodePointsAtEnhedssum(): void
     {
@@ -38,12 +39,16 @@ final class EnhedssumRemovedTest extends TestCase
             )
         );
         foreach ($files as $file) {
+            $relative = substr($file->getPathname(), strlen(self::ROOT) + 1);
+            if ($relative === 'includes/betweenUpdates2.php') {
+                continue; // protected update file, never opened (doc/ai/feedback_protected_update_files.md)
+            }
             $source = (string) file_get_contents($file->getPathname());
             if (stripos($source, 'enhedssum.php') === false) {
                 continue;
             }
             if ($file->getExtension() === 'js') {
-                $found[] = substr($file->getPathname(), strlen(self::ROOT) + 1);
+                $found[] = $relative;
                 continue;
             }
             foreach (token_get_all($source) as $token) {
@@ -52,7 +57,7 @@ final class EnhedssumRemovedTest extends TestCase
                 }
                 $text = is_array($token) ? $token[1] : $token;
                 if (stripos($text, 'enhedssum.php') !== false) {
-                    $found[] = substr($file->getPathname(), strlen(self::ROOT) + 1);
+                    $found[] = $relative;
                     break;
                 }
             }
