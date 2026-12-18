@@ -1,5 +1,5 @@
 <?php
-// --- /debitor/serienummer.php --- ver 5.1.1 --- 2026.12.15 ---
+// --- /debitor/serienummer.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,7 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261215 CL/MMR SST-1148 A minus line on an ordinary order (no invoice line to credit) shows a note about the credit note instead of every unsold serial number in the account; the return list is limited to the line's item (serialNumbersToReturn()), and optional posted arrays are read with if_array()/ifset().
+// 20261218 CDX/NTR Use a descriptive translation key for the serial return guidance.
 /**
  * Injected by ../includes/online.php, included below:
  * @var int $sprog_id
@@ -270,7 +271,7 @@ echo "$qtxt<br>";
 		$checkCount = $sn_antal = 0;
 		$returnRows = serialNumbersToReturn($kred_linje_id, $vare_id);
 		if ($returnRows === null) {
-			print "<tr><td colspan=\"2\">" . findtekst('9504|Serienumre tages retur på en kreditnota. Åbn fakturaen, varen er solgt på, og klik på Kredit.', $sprog_id) . "</td></tr>";
+			print "<tr><td colspan=\"2\">" . findtekst('debtor.order.serial_return_requires_credit_note|Serienumre tages retur på en kreditnota. Åbn fakturaen, varen er solgt på, og klik på Kredit.', $sprog_id) . "</td></tr>";
 		} else {
 			foreach ($returnRows as $r) {
 				$sn_antal++;
