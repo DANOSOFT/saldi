@@ -1,0 +1,43 @@
+{
+  "result": "passed",
+  "local_test_only": true,
+  "steps": [
+    {
+      "at_seconds": 0.3,
+      "name": "default_booking_hidden_commission_accessible"
+    },
+    {
+      "at_seconds": 3.6,
+      "name": "admin_default_checkbox_unchecked"
+    },
+    {
+      "at_seconds": 6.9,
+      "name": "admin_enabled_booking"
+    },
+    {
+      "at_seconds": 9,
+      "name": "booking_visible_after_admin_enable"
+    },
+    {
+      "at_seconds": 14.1,
+      "name": "booking_page_opened"
+    },
+    {
+      "at_seconds": 18.5,
+      "name": "admin_disabled_booking"
+    },
+    {
+      "at_seconds": 20.5,
+      "name": "booking_hidden_again_commission_still_accessible"
+    }
+  ],
+  "known_legacy_warnings_visible": true,
+  "checks": [
+    "Booking absent with no license row",
+    "Admin checkbox unchecked by default",
+    "Admin saves enabled booking",
+    "Booking appears and its actual page opens",
+    "Admin saves disabled booking",
+    "Booking disappears and commission seller grid still loads"
+  ]
+}
