@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/purchaseInvoicePosting.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- includes/purchaseInvoicePosting.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,13 @@
 // Copyright (c) 2003-2026 Danosoft ApS
 // -------------------------------------------------------------------------
 // 20261113 CDX/NTR Extract supplier invoice posting from kreditor/bogfor.php (SD-599).
+// 20261217 CL/MMR SST-1170 Order lines with no project (NULL) are posted like lines with an empty project, so the posting sum matches.
+//                 The order id is cast to an integer before it goes into SQL.
+//                 Lines without a project post on the order's project without changing the project key (Codex).
+//                 The second pass groups the posnr < 0 lines by their own projects, so each one is posted before the lines are deleted (Codex).
+//                 The supplier invoice number is escaped for the database instead of addslashes(), and the description is built from it as typed (Codex).
+//                 The project numbers are escaped where they are read, as in SST-1037, and so is the order's reference in the employee lookup (Codex).
+// 20261218 CL/MMR SST-1170 The values read from the database (invoice number, description, reference, projects) are escaped with db_escape_string(..., false), so a LATIN9 ledger keeps their bytes (Saul's review on #1447).
 
 /**
  * Post an eligible supplier invoice or credit note using the caller's transaction.
@@ -43,6 +50,7 @@ function post_purchase_invoice($id) {
 	global $sprog_id;
 	global $valuta, $valutakurs;
 
+	$id = (int)$id; # 20261217 the order id goes into the SQL below (SST-1170)
 	$afd=$ansat=$d_kontrol=$k_kontrol=$linjesum=$fakturasum=$momssum=$smoms=0;
 
 	$logdate=date("Y-m-d");
@@ -67,9 +75,10 @@ function post_purchase_invoice($id) {
 		$firmanavn=addslashes(trim($r['firmanavn']));
 		$modtagelse=$r['modtagelse'];
 		$transdate=($r['fakturadate']);
-		$fakturanr=addslashes($r['fakturanr']);
+		$fakturanrTekst=(string)$r['fakturanr']; # 20261217 as typed, for the description (SST-1170)
+		$fakturanr=db_escape_string($fakturanrTekst, false); # 20261217 only used in SQL; addslashes() does not escape for PostgreSQL (SST-1170)
 		$ordrenr=$r['ordrenr'];
-		$projekt[0]=$r['projekt'];
+		$projekt[0]=db_escape_string((string)$r['projekt'], false); # 20261217 Only used in SQL (SST-1037)
 		$valuta=$r['valuta'];
 		$valutakurs=$r['valutakurs']*1;
 		$moms = $r['moms']*1;
@@ -77,7 +86,7 @@ function post_purchase_invoice($id) {
 		$sum=$r['sum'];
 		$omlev=$r['omvbet'];
 		$ordreantal=$x;
-		$qtxt = "select id,afd from ansatte where navn = '$r[ref]'";
+		$qtxt = "select id,afd from ansatte where navn = '" . db_escape_string((string)$r['ref'], false) . "'"; # 20261217 SST-1170
 		if ($r= db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 			$afd=$r['afd'];
 			$ansat=$r['id'];
@@ -93,8 +102,9 @@ function post_purchase_invoice($id) {
 		$box1=substr(trim($r['box1']),0,1);
 		if ($box1 && ($box1!='E' || $box1!='Y')) $sum=$sum+$moms;	#moms tillaegges summen der ikke er eu moms.
 ########### OPENPOST	->
-		if (substr($art,1,1)=='K') $beskrivelse ="Lev. kn.nr: ".$fakturanr.", modt. nr ".$modtagelse;
-		else $beskrivelse ="Lev. fakt.nr:".$fakturanr.", modt.nr: ".$modtagelse;
+		if (substr($art,1,1)=='K') $beskrivelse ="Lev. kn.nr: ".$fakturanrTekst.", modt. nr ".$modtagelse;
+		else $beskrivelse ="Lev. fakt.nr:".$fakturanrTekst.", modt.nr: ".$modtagelse;
+		$beskrivelse = db_escape_string($beskrivelse, false); # 20261217 only used in SQL (SST-1170)
 		db_modify("insert into openpost (konto_id, konto_nr, faktnr, amount, beskrivelse, udlignet, transdate, kladde_id, refnr, valuta, valutakurs,projekt) values ('$konto_id', '$lev_kontonr', '$fakturanr', $sum*-1, '$beskrivelse', '0', '$transdate', '0', '$id', '$valuta', '$valutakurs','$projekt[0]')",__FILE__ . " linje " . __LINE__);
 		$r = db_fetch_array(db_select("select max(id) as id from openpost where konto_id = '$konto_id' and faktnr = '$fakturanr' and refnr='$id'",__FILE__ . " linje " . __LINE__));
 		$openpost_id=$r['id'];
@@ -129,23 +139,30 @@ function post_purchase_invoice($id) {
 		if ($valutakurs) $maxdif=2; #Der tillades 2 oeres afrundingsdiff
 		$p=0;
 		$projektliste='';
-		$q = db_select("select distinct(projekt) from ordrelinjer where ordre_id=$id and vare_id >	'0'",__FILE__ . " linje " . __LINE__);
+		$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where ordre_id=$id and vare_id >	'0'",__FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$p++;
-			$projekt[$p]=$r['projekt'];
+			$projekt[$p]=db_escape_string((string)$r['projekt'], false); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
 			($projektliste)?$projektliste.="<br>".$projekt[$p]:$projektliste=$projekt[$p];
 		}
 		$projektantal=$p;
 		if ($projektantal) db_modify("update openpost set projekt='$projektliste' where id='$openpost_id'",__FILE__ . " linje " . __LINE__);
 
+		# 20261217 Each pass groups by its own projects: the item lines' projects (as in the open item list) for posnr >= 0,
+		# and the projects of all posnr < 0 lines for the second pass, so every such line is posted before it is deleted (SST-1170)
+		$passProjekter = array(1 => array_slice($projekt, 1, $projektantal), 2 => array());
+		$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where ordre_id=$id and posnr<0",__FILE__ . " linje " . __LINE__);
+		while ($r = db_fetch_array($q)) {
+			$passProjekter[2][] = db_escape_string((string)$r['projekt'], false);
+		}
 		for ($t=1;$t<=2;$t++)	{
-			for ($p=1;$p<=$projektantal;$p++) {
+			foreach ($passProjekter[$t] as $gruppeProjekt) {
 				$y=0;
 				$bogf_konto = array();
 				if ($t==1) {
-					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr>=0 and projekt='$projekt[$p]'",__FILE__ . " linje " . __LINE__);
+					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr>=0 and coalesce(projekt,'')='$gruppeProjekt'",__FILE__ . " linje " . __LINE__);
 				} else {
-					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr<0 and projekt='$projekt[$p]'",__FILE__ . " linje " . __LINE__);
+					$q = db_select("select * from ordrelinjer where ordre_id=$id and posnr<0 and coalesce(projekt,'')='$gruppeProjekt'",__FILE__ . " linje " . __LINE__);
 				}
 				while ($r = db_fetch_array($q)) {
 					if ($valutakurs) $maxdif=$maxdif+2; #Og yderligere 2 pr ordrelinje.
@@ -160,11 +177,12 @@ function post_purchase_invoice($id) {
 							if ($bogf_konto[$a]==$r['bogf_konto']) {
 								$tmp= afrund($r['pris']*$r['antal']-$r['pris']*$r['antal']*$r['rabat']/100,2);  #20110124 afrund dec aendret fra 3 til 2 saldi_205 ordre_id 997
 								$pris[$a]+=$tmp;
-						}
+							}
 						}
 					}
 				}
-				if ($projekt[0] && !$projekt[$p]) $projekt[$p]=$projekt[0];
+				# 20261217 Lines without a project post on the order's project (SST-1170)
+				$ledgerProjekt = ($projekt[0] && !$gruppeProjekt) ? $projekt[0] : $gruppeProjekt;
 				$ordrelinjer=$y;
 				for ($y=1;$y<=$ordrelinjer;$y++) {
 					if ($bogf_konto[$y]) {
@@ -180,12 +198,13 @@ function post_purchase_invoice($id) {
 						$qtxt.= "(bilag,transdate,beskrivelse,kontonr,faktura,debet,kredit,kladde_id,";
 						$qtxt.= "afd,logdate,logtime,projekt,ansat,ordre_id) values ";
 						$qtxt.= "('$bilag','$transdate','$beskrivelse','$bogf_konto[$y]','$fakturanr','$debet','$kredit','0',";
-						$qtxt.= "'$afd','$logdate','$logtime','$projekt[$p]','$ansat','$id')";
+						$qtxt.= "'$afd','$logdate','$logtime','$ledgerProjekt','$ansat','$id')";
 						if ($pris[$y]) db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 					}
 				}
 			}
 		}
+		$p = $projektantal + 1; # 20261217 the EU VAT rows below read $projekt[$p] one past the last project, as they did after the old loop (SST-1170)
 		$r = db_fetch_array(db_select("select gruppe from adresser where id='$konto_id'",__FILE__ . " linje " . __LINE__));
 		$qtxt = "select box1,box6 from grupper where art='KG' and kodenr='$r[gruppe]' and fiscal_year = '$regnaar'";
 		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
@@ -195,8 +214,8 @@ function post_purchase_invoice($id) {
 
 #################### EU varekoeb moms ################
 		if (substr(trim($r['box1']),0,1)=='E') {
-		$qtxt = "select box1,box2,box3 from grupper where art='EM' and kodenr='$box1' and fiscal_year = '$regnaar'";
-		$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+			$qtxt = "select box1,box2,box3 from grupper where art='EM' and kodenr='$box1' and fiscal_year = '$regnaar'";
+			$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 			$kmomskto=trim($r['box3']); # Ser lidt forvirrende ud,men den er go nok - fordi koebsmomsen ligger i box 3 v. udenlandsmoms.
 			$emomskto=$r['box1'];
 			$moms=$sum/100*$r['box2']; #moms af varekoeb i udland beregnes
