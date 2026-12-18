@@ -25,6 +25,7 @@
 // 20261218 CL/MMR SST-1190 Created: the Kontonr search of Kreditor > Ordrer without a ::numeric cast on ordrer.kontonr.
 //                 A range compares the numbers digit by digit, so long account numbers are not rounded (Codex r1).
 //                 A range rounds a stored decimal or exponent account to a whole number first, as round(kontonr::numeric, 0) did, and the order codes come from SupplierOrderArt (Codex r2).
+//                 An exponent with leading zeros (1e00003) counts as its value in a range (Codex r3).
 
 require_once __DIR__ . '/../constants/SupplierOrderArt.php';
 
@@ -33,7 +34,7 @@ if (!function_exists('creditorOrderKontonrNumber')) {
 	 * Reads a kontonr as an exact decimal number without float, or null when it is not a number.
 	 *
 	 * Accepts what PostgreSQL's numeric accepted for the old search: optional spaces, a sign, digits with a
-	 * decimal point and an exponent (1500.5, -5, 1e3). Bounds typed in the search use Danish number format
+	 * decimal point and an exponent (1500.5, -5, 1e3, 1e00003; exponents up to 5 digits). Bounds typed in the search use Danish number format
 	 * like the old usdecimal(): '.' groups thousands and ',' is the decimal sign.
 	 *
 	 * @param string $text          The account number or search bound.
@@ -46,11 +47,17 @@ if (!function_exists('creditorOrderKontonrNumber')) {
 		if ($danishDecimal) {
 			$text = str_replace(',', '.', str_replace('.', '', $text));
 		}
-		if (!preg_match('/^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d{1,4}))?$/', $text, $parts) || $parts[2] . ($parts[3] ?? '') === '') {
+		if (!preg_match('/^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?)(\d+))?$/', $text, $parts) || $parts[2] . ($parts[3] ?? '') === '') {
+			return null;
+		}
+		// Leading zeros of the exponent do not count (1e00003 is 1000); a longer exponent than 5 digits is refused, so
+		// the zeros added below stay bounded.
+		$exponent = ltrim($parts[5] ?? '', '0');
+		if (strlen($exponent) > 5) {
 			return null;
 		}
 		$digits = $parts[2] . ($parts[3] ?? '');
-		$point = strlen($parts[2]) + (int) ($parts[4] ?? 0);
+		$point = strlen($parts[2]) + (($parts[4] ?? '') === '-' ? -1 : 1) * (int) $exponent;
 		if ($point <= 0) {
 			$integer = '';
 			$fraction = str_repeat('0', -$point) . $digits;

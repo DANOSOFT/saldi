@@ -2,6 +2,7 @@
 // 20261218 CL/MMR SST-1190 Kreditor > Ordrer: the Kontonr search runs against real PostgreSQL tables with a supplier order whose kontonr is empty or has letters.
 //                 Ranges with account numbers above float precision and of 30 digits keep their bounds (Codex r1).
 //                 Ranges round decimal and exponent accounts like the old search, and 0 is searched through the grid's real row and count queries (Codex r2).
+//                 Exponents with leading zeros and a tiny 1e-10000 compare like PostgreSQL's numeric (Codex r3).
 //
 // Before, the fixed column was type number, so the grid searched round(ordrer.kontonr::numeric, 0) and the first such order stopped the whole search.
 // ordrer is built in a private schema on the shared SQL fixture database, with kontonr as text as in a customer database.
@@ -76,7 +77,8 @@ namespace Saldi\Tests\CreditorOrderKontonrSearch {
                 (6, 'KO', 2, '20001'), (7, 'KO', 1, NULL), (8, 'DO', 1, '1500'), (9, 'KO', 1, 'O''Hara'), (10, 'KO', 1, ' 1500 '),
                 (11, 'KO', 1, '9007199254740992'), (12, 'KO', 1, '9007199254740993'), (13, 'KO', 1, '02000'),
                 (14, 'KO', 1, '100000000000000000000000000000'), (15, 'KO', 1, '100000000000000000000000000001'), (16, 'KO', 1, '-5'), (17, 'KO', 1, '1500.5'),
-                (18, 'KO', 1, '0'), (19, 'KO', 1, '1e3'), (20, 'KO', 1, '1999.5'), (21, 'KO', 1, '1000.4')");
+                (18, 'KO', 1, '0'), (19, 'KO', 1, '1e3'), (20, 'KO', 1, '1999.5'), (21, 'KO', 1, '1000.4'),
+                (22, 'KK', 2, '1e00003'), (23, 'KK', 2, '1e+00003'), (24, 'KK', 2, '1500e00000'), (25, 'KK', 2, '1e-10000')");
             Rec::$connection = $connection;
             if (!function_exists('\\' . self::FIXTURE . '\\creditorOrderKontonrSearch')) {
                 $helper = file_get_contents(self::HELPER);
@@ -139,16 +141,18 @@ namespace Saldi\Tests\CreditorOrderKontonrSearch {
                 'no near matches' => array('12000', array(2)),
                 'letters' => array('K-77', array(3)),
                 'apostrophe' => array("O'Hara", array(9)),
-                'range: leading zeros, decimals and exponents rounded as round(kontonr::numeric, 0)' => array('1000:2000', array(1, 5, 10, 13, 17, 19, 20, 21)),
+                'range: leading zeros, decimals and exponents rounded as round(kontonr::numeric, 0)' => array('1000:2000', array(1, 5, 10, 13, 17, 19, 20, 21, 22, 23, 24)),
                 'range with semicolon (1999.5 rounds to 2000)' => array('2000;12000', array(1, 2, 5, 13, 20)),
-                'range stops below a rounded-up decimal' => array('1000:1500', array(10, 19, 21)),
+                'range stops below a rounded-up decimal' => array('1000:1500', array(10, 19, 21, 22, 23, 24)),
                 'range with a Danish decimal bound' => array('1500,5:1501', array(17)),
                 'negative range' => array('-10:-1', array(16)),
                 'exact zero' => array('0', array(18)),
+                'exponent with leading zeros (Codex r3)' => array('1000:1000', array(19, 21, 22, 23)),
+                'exact search stays text for an exponent' => array('1e00003', array(22)),
                 'range above float precision (Codex r1)' => array('9007199254740991:9007199254740992', array(11)),
                 'range above float precision, semicolon' => array('9007199254740993;9007199254740999', array(12)),
                 'range of 30 digits' => array('100000000000000000000000000001:100000000000000000000000000009', array(15)),
-                'range from zero' => array('0:1', array(18)),
+                'range from zero (1e-10000 rounds to 0)' => array('0:1', array(18, 25)),
                 'leading zeros are kept for an exact search' => array('02000', array(13)),
                 'range with spaces' => array(' 12000 : 20001 ', array(2, 6)),
                 'no match' => array('99', array()),
@@ -204,8 +208,8 @@ namespace Saldi\Tests\CreditorOrderKontonrSearch {
         public function testAnEmptyKontonrSearchLeavesTheListUnfiltered(): void
         {
             $got = self::gridSearch(array('kontonr' => '', 'firmanavn' => ''));
-            self::assertCount(20, $got['rows'], 'all KO/KK orders with status 1 or 2');
-            self::assertSame(20, $got['count']);
+            self::assertCount(24, $got['rows'], 'all KO/KK orders with status 1 or 2');
+            self::assertSame(24, $got['count']);
         }
 
         public function testANonMatchingKontonrFindsNothingInBothQueries(): void
