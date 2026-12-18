@@ -56,6 +56,8 @@
 //                Only no answer (or 5xx) stops the cleanup's lookups; vibrant_payment_state() says whether Vibrant answered, so a 4xx for one payment no longer holds back the holds after it.
 //                momocoder14 on PR #1400: a 4xx answer uses none of the two lookups (up to 8 a call), so several payments Vibrant keeps refusing don't hold back the holds after them.
 //                Without a Vibrant key a hold with a payment counts as unpaid and goes an hour after it expired, instead of staying for good.
+//                CodeRabbit on PR #1400: each lookup stamps rentalperiod.payment_checked, and the cleanup asks about the holds asked least recently first.
+//                Holds Vibrant keeps refusing, doesn't answer for, or that are still inside the hour can no longer keep the others from being asked about.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -116,10 +118,25 @@ function rental_payment_ready($db) {
 }
 }
 
+if (!function_exists('rental_payment_checked_ready')) {
+/**
+ * Whether rentalperiod in the active schema has payment_checked (includes/structure/rentalPaymentCheckedSchema.php).
+ *
+ * @param string $db  The account database.
+ * @return bool
+ */
+function rental_payment_checked_ready($db) {
+	global $db_type;
+	$schema = in_array($db_type, ['mysql', 'mysqli'], true) ? "'" . db_escape_string($db) . "'" : "current_schema()";
+	$qtxt = "SELECT 1 FROM information_schema.columns WHERE table_schema = $schema AND table_name = 'rentalperiod' AND column_name = 'payment_checked'";
+	return (bool)db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
+}
+}
+
 if (!function_exists('vibrant_payment_state')) {
 /**
  * Asks Vibrant (production API, the account's own key) for the state of a payment intent, so a booking is
- * approved or dropped on the server's own word and never on the browser's. Transport errors are retried twice.
+ * approved or dropped on the server's own word and never on the browser's. A transport error is tried again up to $tries times in all.
  * SALDI_VIBRANT_API_BASE may point the call at a local mock in tests; it defaults to Vibrant's production API.
  *
  * @param string $apiKey     rentalpayment.apikey of the account.
@@ -498,15 +515,17 @@ if (!function_exists('booking_cleanup_expired_holds')) {
  *   it expired. Without an answer from Vibrant it stays and is asked about again by a later call. A 4xx for its payment
  *   (gone, or the key changed) also keeps it. Without a key at all no payment can be confirmed, so it is treated as
  *   unpaid and goes an hour after it expired.
- * Vibrant is asked about at most $lookups holds per call, once each with a 5 second timeout, and no more in the call
- * after one gets no answer (no HTTP status, or 5xx), so a staff page does not wait long on it. A 4xx answer uses none of
- * the $lookups (up to 8 a call), so payments Vibrant keeps refusing don't hold back the holds after them. TO_TIMESTAMP() is PostgreSQL's, as before: on MariaDB before 10.10 the bare timestamp column
- * (includes/opretfunc.php) gets the time of each insert and update, so a comparison MariaDB also runs would remove the
- * staff bookings there.
+ * Vibrant is asked about at most $lookups holds per call that it answers with a state, once each with a 5 second
+ * timeout, and no more in the call after one gets no answer (no HTTP status, or 5xx), so a staff page does not wait long
+ * on it. A 4xx answer uses none of the $lookups; 8 of them end the call. Each lookup stamps rentalperiod.payment_checked,
+ * and the holds asked about least recently come first, so the next call goes on with the ones this call didn't reach.
+ *
+ * TO_TIMESTAMP() is PostgreSQL's, as before: on MariaDB before 10.10 the bare timestamp column (includes/opretfunc.php)
+ * gets the time of each insert and update, so a comparison MariaDB also runs would remove the staff bookings there.
  *
  * @param string $db       The account database.
  * @param int    $now      The time to compare the expiry with.
- * @param int    $lookups  How many holds with a payment Vibrant is asked about.
+ * @param int    $lookups  How many holds with a payment Vibrant is asked about and answers with a state.
  */
 function booking_cleanup_expired_holds($db, $now, $lookups = 2) {
 	$nowSql = date('Y-m-d H:i:s', (int)$now);
@@ -514,7 +533,10 @@ function booking_cleanup_expired_holds($db, $now, $lookups = 2) {
 	db_modify("UPDATE rentalperiod SET expiry_time = NULL WHERE $expired AND " . booking_invoiced_sql(), __FILE__ . " linje " . __LINE__);
 	$withPayment = rental_payment_ready($db);
 	$columns = $withPayment ? ', payment_id' : '';
-	$q = db_select("SELECT id, expiry_time$columns FROM rentalperiod WHERE $expired AND NOT " . booking_invoiced_sql() . " ORDER BY expiry_time, id", __FILE__ . " linje " . __LINE__);
+	// The holds Vibrant was asked about least recently come first, once the account has payment_checked (betweenUpdates.php).
+	$stamped = $withPayment && rental_payment_checked_ready($db);
+	$order = $stamped ? 'COALESCE(payment_checked, 0), expiry_time, id' : 'expiry_time, id';
+	$q = db_select("SELECT id, expiry_time$columns FROM rentalperiod WHERE $expired AND NOT " . booking_invoiced_sql() . " ORDER BY $order", __FILE__ . " linje " . __LINE__);
 	$holds = array();
 	while ($r = db_fetch_array($q)) {
 		$holds[] = $r;
@@ -541,6 +563,9 @@ function booking_cleanup_expired_holds($db, $now, $lookups = 2) {
 				continue;
 			}
 			$state = vibrant_payment_state($apiKey, $paymentId, 1, 5, $answered);
+			if ($stamped) {
+				booking_query_quiet("UPDATE rentalperiod SET payment_checked = " . (int)$now . " WHERE id = $bookingId");
+			}
 			if (!$answered) {
 				// Vibrant is not answering: the rest wait for a later call instead of each waiting out the timeout.
 				$lookups = 0;

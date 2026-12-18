@@ -15,6 +15,7 @@
 // 20261217 CL/SS SST-946 CodeRabbit on PR #1400: a 4xx for one payment does not hold back the holds after it, and an order staff invoices while the clean-up runs keeps its hold and lines.
 // 20261217 CL/SS SST-946 CodeRabbit on PR #1400: the concurrency test fails when the staff request errors, not only when its rows change.
 // 20261217 CL/SS SST-946 momocoder14 on PR #1400: several payments Vibrant refuses don't hold back the holds after them, and without a key a hold with a payment goes after the hour.
+// 20261218 CL/SS SST-946 CodeRabbit and a Claude review on PR #1400: a later request reaches the holds that 8 refusals or an unanswered hold kept the first one from (payment_checked).
 
 declare(strict_types=1);
 
@@ -29,7 +30,7 @@ final class ExpiredHoldCleanupTest extends CharacterizationTestCase
     {
         parent::setUpBeforeClass();
         // includes/betweenUpdates.php adds them at login, includes/opretfunc.php for a new account
-        self::rows('ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS payment_id varchar(100), ADD COLUMN IF NOT EXISTS payment_url varchar(500)');
+        self::rows('ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS payment_id varchar(100), ADD COLUMN IF NOT EXISTS payment_url varchar(500), ADD COLUMN IF NOT EXISTS payment_checked bigint');
         self::rows("INSERT INTO rentalpayment (id, apikey) VALUES (1, 'chartest') ON CONFLICT (id) DO UPDATE SET apikey = 'chartest'");
         VibrantMock::start();
     }
@@ -194,6 +195,70 @@ final class ExpiredHoldCleanupTest extends CharacterizationTestCase
         } finally {
             self::rows("UPDATE rentalpayment SET apikey = 'chartest' WHERE id = 1");
         }
+    }
+
+    /** CodeRabbit on PR #1400: more refused payments than one request takes (8) used to keep the holds behind them from ever being asked about. */
+    public function test_more_refused_payments_than_one_request_takes_still_let_a_later_request_reach_the_rest(): void
+    {
+        $gone = [];
+        for ($i = 0; $i < 9; $i++) {
+            $gone[] = $this->hold('-' . (5 * 60 - $i) . ' minutes', 'pi_gone_many_' . $i);
+        }
+        $failed = $this->hold('-2 hours', 'pi_failed_9');
+        $this->staffRequest();
+        $this->assertKept($failed, true, 'the first request stops after 8 refusals, before it');
+        $this->staffRequest();
+        $this->assertGone($failed, 'the next request starts with the holds not asked about yet');
+        foreach ($gone as $made) {
+            $this->assertKept($made, true, 'a refused payment decides nothing');
+        }
+    }
+
+    /** The Claude review: a hold Vibrant never answers for used to stop every request before the holds after it. */
+    public function test_a_hold_vibrant_never_answers_for_does_not_stop_the_next_request_at_it(): void
+    {
+        $down = $this->hold('-3 hours', 'pi_down_3');
+        $failed = $this->hold('-2 hours', 'pi_failed_10');
+        $this->staffRequest();
+        $this->assertKept($failed, true, 'the first request stops after the unanswered hold');
+        $this->staffRequest();
+        $this->assertGone($failed, 'the next request asks about it first, as it was asked about least recently');
+        $this->assertKept($down, true, 'still no answer for it');
+    }
+
+    public function test_before_the_update_has_added_payment_checked_the_cleanup_works_as_before(): void
+    {
+        self::rows('ALTER TABLE rentalperiod DROP COLUMN payment_checked');
+        try {
+            $failed = $this->hold('-2 hours', 'pi_failed_11');
+            $this->staffRequest();
+            $this->assertGone($failed, 'asked about oldest first, as before');
+        } finally {
+            self::rows('ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS payment_checked bigint');
+        }
+    }
+
+    public function test_the_update_step_adds_payment_checked_once_and_only_where_rentalperiod_is(): void
+    {
+        self::rows('ALTER TABLE rentalperiod DROP COLUMN IF EXISTS payment_checked');
+        try {
+            $this->assertTrue($this->schemaStep(), 'added');
+            $this->assertFalse($this->schemaStep(), 'no change on a repeat');
+            self::rows('ALTER TABLE rentalperiod RENAME TO rentalperiod_away');
+            try {
+                $this->assertFalse($this->schemaStep(), 'an account without rental gets nothing');
+                $this->assertNull(self::one("SELECT 1 AS x FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'rentalperiod'"), 'and no rentalperiod table');
+            } finally {
+                self::rows('ALTER TABLE rentalperiod_away RENAME TO rentalperiod');
+            }
+        } finally {
+            self::rows('ALTER TABLE rentalperiod ADD COLUMN IF NOT EXISTS payment_checked bigint');
+        }
+    }
+
+    private function schemaStep(): bool
+    {
+        return (bool)$this->runChildJson('run_rental_payment_checked_schema.php', [CharacterizationEnv::testDb()])['result'];
     }
 
     /**

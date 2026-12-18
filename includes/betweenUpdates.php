@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.18
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -85,6 +85,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261218 CL/SS SST-946 rentalperiod.payment_checked, so the booking expiry cleanup asks Vibrant about the least recently checked holds first.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1083,6 +1084,19 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	include_once(__DIR__ . '/structure/partnerPanelSchema.php');
 	partner_panel_schema();
+}
+
+// 20261218 CL/SS SST-946 The booking expiry cleanup (booking_cleanup_expired_holds()) asks Vibrant about a few holds per
+// staff request. rentalperiod.payment_checked records when it last asked about each, so the next request starts with the
+// holds asked least recently and a few that Vibrant keeps refusing can't keep the others from ever being asked about.
+// Only in a real login to a regnskab with rentalperiod; no change on a repeat. Until it has run, the cleanup asks oldest first.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb']) && $GLOBALS['db'] !== $GLOBALS['sqdb']) {
+	include_once __DIR__ . '/structure/rentalPaymentCheckedSchema.php';
+	try {
+		rental_payment_checked_schema();
+	} catch (Throwable $e) {
+		error_log('rentalperiod.payment_checked: ' . $e->getMessage());
+	}
 }
 
 ?>
