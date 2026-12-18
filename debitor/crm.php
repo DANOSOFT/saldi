@@ -34,6 +34,7 @@
 // 20261218 CDX/ASR Load case-based boards and explain their separation from the customer status.
 // 20261218 CDX/ASR Refresh CRM assets for guarded case outcomes and board search corrections.
 // 20261218 CDX/ASR Refresh CRM assets for delayed case-dialog focus handling.
+// 20261218 CDX/ASR Refresh CRM assets for creating contact people on customers and leads.
 
 /**
  * Injected by ../includes/connect.php and ../includes/online.php:
@@ -114,5 +115,5 @@ $data['api'] = 'crmApi.php';
   <div class="sk-toast crm-toast" id="toast" role="status" aria-live="polite"><span id="toastT"></span><button type="button" class="sk-link" id="toastX"></button><button type="button" class="sk-link" id="toastU"><?= crm_h('Fortryd') ?></button></div>
 </div>
 <script type="application/json" id="crm-data"><?= json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
-<script src="../javascript/crm.js?v=35" charset="utf-8"></script>
+<script src="../javascript/crm.js?v=36" charset="utf-8"></script>
 </body></html>

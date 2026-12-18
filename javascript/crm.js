@@ -35,6 +35,8 @@
 // 20261218 CDX/ASR Show and move individual cases on boards independently of customer status, with stages selectable across boards.
 // 20261218 CDX/ASR Keep case search and board suggestions consistent; serialize dialog saves and close with the selected stage atomically.
 // 20261218 CDX/ASR Skip delayed case-title focus when the editor has been closed or replaced.
+// 20261218 CDX/ASR Create customer and lead contact people directly in CRM with guarded saves and cached-customer refresh.
+
 (function () {
 'use strict';
 
@@ -242,6 +244,8 @@ const ERR = () => ({noaccess: t('Du har ikke rettighed til at ændre i CRM.'), s
 	lead_duplicate: t('CVR-nummeret findes allerede på en kunde. Find kunden via søgningen i CRM.'),
 	lead_changed: t('Dette lead er allerede oprettet som debitor. Genindlæs siden for at se debitorkortet.'),
 	lead_name: t('Skriv et navn på kunden.'), lead_email: t('Skriv en gyldig e-mailadresse.'),
+	contact_name: t('Skriv et navn på kontaktpersonen.'), contact_email: t('Skriv en gyldig e-mailadresse.'),
+	contact_length: t('Et felt indeholder for mange tegn. Forkort teksten og prøv igen.'),
 	lead_length: t('Et felt indeholder for mange tegn. Forkort teksten og prøv igen.'),
 	quick: t('Tilbud kan ikke oprettes, fordi »Anvend hurtigfakturering« er slået til (Indstillinger → Ordrer).'),
 	linked: t('Sagen har allerede et tilbud eller en ordre. Genindlæs siden for at åbne det.'),
@@ -271,7 +275,16 @@ async function api(action, payload) {
 			if (j.error === 'csrf') loggedOut(); else { redraw(); toast(ERR()[j.error] || t('Kunne ikke gemme (%s). Prøv igen.', j.error || res.status)); }
 			throw shown(j.error);
 		}
-		if (j.data && my > applied) { applied = my; load(j.data); redraw(); }
+		if (j.data && my > applied) {
+			applied = my;
+			// A searched customer may be outside the dataset limit. Update its cached contacts before redraw.
+			if (action === 'add_contact' && j.result && j.result.customer) {
+				const customer = j.result.customer;
+				EXTRA[customer.id] = customer;
+				if (FULL[customer.id]) FULL[customer.id].customer = customer;
+			}
+			load(j.data); redraw();
+		}
 		if (S.drawer && FULL[S.drawer]) { const cid = S.drawer; refreshFull(cid).then(ok => { if (ok && S.drawer === cid) { mergeFull(); redraw(); } }); }
 		return j.result;
 	} finally { busy = false; }
@@ -648,7 +661,7 @@ function renderDrawer() {
 			<button type="button" class="sk-btn sk-btn-ghost sk-btn-icon" id="dClose" aria-label="${t('Luk (Esc)')}" title="${t('Luk (Esc)')}">${SV.x}</button>
 		</div>
 		<div class="crm-dtop">
-			<div class="crm-links">${c.tlf ? `<a href="tel:${esc(c.tlf.replace(/ /g, ''))}">${ICON.opkald}${esc(c.tlf)}</a>` : ''}${c.mail ? `<a href="mailto:${esc(c.mail)}">${ICON.mail}${esc(c.mail)}</a>` : ''}${DATA.canWrite ? `<a href="#" data-addmeet="" data-cid="${c.id}">${ICON.moede}${t('Book møde')}</a><a href="#" data-adddeal="" data-cid="${c.id}">${ICON.deal}${t('Opret sag')}</a>` : ''}${canDocument(c) ? `${DATA.quick ? '' : `<a data-mkdoc="0" data-cid="${c.id}" href="${documentHref(c, false)}">${ICON.note}${t('Opret tilbud')}</a>`}<a data-mkdoc="1" data-cid="${c.id}" href="${documentHref(c, true)}">${ICON.note}${t('Opret ordre')}</a>` : ''}${c.lead ? (DATA.canWrite ? `<a href="#" data-editlead="${c.id}">${SV.edit}${t('Ret lead')}</a>` : '') : DATA.canDebtorRead ? `<a href="debitorkort.php?id=${c.id}&returside=${ret}">${SV.ext}${t('Debitorkort')}</a>${DATA.jobs ? `<a href="jobliste.php?kontonr=${encodeURIComponent(c.nr)}&konto_id=${c.id}&returside=${ret}">${SV.ext}${t('Jobkort')}</a>` : ''}` : ''}</div>
+			<div class="crm-links">${c.tlf ? `<a href="tel:${esc(c.tlf.replace(/ /g, ''))}">${ICON.opkald}${esc(c.tlf)}</a>` : ''}${c.mail ? `<a href="mailto:${esc(c.mail)}">${ICON.mail}${esc(c.mail)}</a>` : ''}${DATA.canWrite ? `<a href="#" data-addmeet="" data-cid="${c.id}">${ICON.moede}${t('Book møde')}</a><a href="#" data-adddeal="" data-cid="${c.id}">${ICON.deal}${t('Opret sag')}</a>` : ''}${canDocument(c) ? `${DATA.quick ? '' : `<a data-mkdoc="0" data-cid="${c.id}" href="${documentHref(c, false)}">${ICON.note}${t('Opret tilbud')}</a>`}<a data-mkdoc="1" data-cid="${c.id}" href="${documentHref(c, true)}">${ICON.note}${t('Opret ordre')}</a>` : ''}${DATA.canWrite && !c.closed ? `<a href="#" data-addcontact="${c.id}">${SV.plus}${t('Tilføj kontaktperson')}</a>` : ''}${c.lead ? (DATA.canWrite ? `<a href="#" data-editlead="${c.id}">${SV.edit}${t('Ret lead')}</a>` : '') : DATA.canDebtorRead ? `<a href="debitorkort.php?id=${c.id}&returside=${ret}">${SV.ext}${t('Debitorkort')}</a>${DATA.jobs ? `<a href="jobliste.php?kontonr=${encodeURIComponent(c.nr)}&konto_id=${c.id}&returside=${ret}">${SV.ext}${t('Jobkort')}</a>` : ''}` : ''}</div>
 			<div class="crm-kv"><div><span>${c.lead ? t('Oprettet') : t('Kunde siden')}</span><b>${c.since ? fmtY(c.since) : '–'}</b></div><div><span>${t('Seneste kontakt')}</span><b>${lc ? rel(lc) : '–'}</b></div>${DATA.canRevenueRead ? `<div><span>${t('Omsætning i år')} <small class="sk-faint">${t('ekskl. moms')}</small></span><b>${kr(c.rev || 0)}</b></div>` : ''}${DATA.canBalanceRead ? `<div><span>${t('Åbne poster')}</span><b class="${c.late ? 'crm-late' : ''}">${c.bal ? kr(c.bal) + (c.late ? ' · ' + t('%s forfalden', c.late) : '') : '0'}</b></div>` : ''}</div>
 			<div class="sk-tabs crm-dtabs" role="tablist" aria-label="${t('Kunde')}">${tab('tl', t('Historik'), hist.length)}${tab('deals', t(DATA.canOrderRead ? 'Sager og ordrer' : 'Sager'), deals.length + (DATA.canOrderRead ? c.docs.length : 0))}${tab('ppl', t('Kontaktpersoner'), c.ppl.length)}</div>
 		</div>
@@ -659,7 +672,7 @@ function renderDrawer() {
 			<div class="crm-tl">${hist.map(h => itemHtml(h, false, true)).join('') || `<div class="sk-empty"><b>${t('Ingen historik endnu')}</b>${DATA.canWrite ? t('Skriv den første note ovenfor.') : ''}</div>`}</div>` : `
 			<div class="sk-panel crm-box">${c.ppl.map(p => `<div class="crm-p"><div class="crm-p1"><b>${esc(p.n)}</b>${DATA.canWrite ? `<button type="button" class="sk-btn sk-btn-ghost sk-btn-sm" data-call="${p.id}">${t('Ny note')}</button>` : ''}</div>
 				<div class="crm-pl">${p.tlf ? `<a href="tel:${esc(p.tlf.replace(/ /g, ''))}">${esc(p.tlf)}</a>` : ''}${p.mail ? `<a href="mailto:${esc(p.mail)}">${esc(p.mail)}</a>` : ''}</div></div>`).join('') || `<div class="sk-empty"><b>${t('Ingen kontaktpersoner')}</b></div>`}</div>
-			${!c.lead && DATA.canDebtorWrite ? `<div class="crm-btns"><a class="sk-btn sk-btn-sm" href="debitorkort.php?id=${c.id}&returside=${ret}">${t('+ Tilføj kontaktperson på debitorkortet')}</a></div>` : ''}`}
+			${DATA.canWrite && !c.closed ? `<div class="crm-btns"><button type="button" class="sk-btn sk-btn-sm" data-addcontact="${c.id}">${SV.plus}${t('Tilføj kontaktperson')}</button></div>` : !c.lead && DATA.canDebtorWrite ? `<div class="crm-btns"><a class="sk-btn sk-btn-sm" href="debitorkort.php?id=${c.id}&returside=${ret}">${t('+ Tilføj kontaktperson på debitorkortet')}</a></div>` : ''}`}
 		</div>`;
 	if (S.dtab === 'tl' && DATA.canWrite) wireComposer('c', c);
 	if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { if (keep.a != null) el.setSelectionRange(keep.a, keep.b); } catch (e) { /* not a text field */ } } }
@@ -795,6 +808,44 @@ function leadDialog(c, options = {}) {
 		} catch (err) {
 			error.textContent = ERR()[err.message] || t('Kunne ikke gemme. Prøv igen.'); error.hidden = false;
 		} finally { saving = false; controls.forEach(([el, disabled]) => { el.disabled = disabled; }); }
+	};
+	form.elements.n.focus();
+}
+
+function contactDialog(c) {
+	if (!DATA.canWrite || !c || c.closed) return;
+	const field = (name, label, type, max, required = false) => `<label class="sk-field"><span class="sk-field-lbl">${label}${required ? ' *' : ''}</span><input class="sk-input" name="${name}" type="${type}" maxlength="${max}"${required ? ' required' : ''}></label>`;
+	openDlg(`<h3 class="sk-dialog-t">${t('Tilføj kontaktperson')}</h3>
+		<p class="sk-dialog-b">${esc(c.n)}</p>
+		<form id="contactForm" class="crm-lead-form">
+			${field('n', t('Navn'), 'text', 60, true)}
+			<div class="sk-fields-2">${field('tlf', t('Telefon'), 'tel', 60)}${field('mail', t('E-mail'), 'email', 254)}</div>
+			<p class="sk-note sk-bad crm-form-error" id="contactError" role="alert" hidden></p>
+			<div class="sk-dialog-f"><button type="button" class="sk-btn" id="contactCancel">${t('Annullér')}</button><button type="submit" class="sk-btn sk-btn-primary" id="contactSave">${t('Tilføj kontaktperson')}</button></div>
+		</form>`, 'crm-dlg-w');
+	const form = $('#contactForm'), error = $('#contactError');
+	const values = () => Object.assign({cid: c.id}, Object.fromEntries(new FormData(form).entries()));
+	const initial = JSON.stringify(values()); let saving = false;
+	dialogGuard = () => !saving && (JSON.stringify(values()) === initial || window.confirm(t('Forlad uden at gemme ændringerne?')));
+	$('#contactCancel').onclick = closeDlg;
+	form.onsubmit = async e => {
+		e.preventDefault();
+		if (saving || !form.reportValidity()) return;
+		const payload = values();
+		if (!payload.n.trim()) {
+			error.textContent = t('Skriv et navn på kontaktpersonen.'); error.hidden = false;
+			form.elements.n.focus(); return;
+		}
+		const controls = Array.from(form.elements);
+		saving = true; controls.forEach(el => { el.disabled = true; }); error.hidden = true;
+		try {
+			await api('add_contact', payload);
+			dialogGuard = null; closeDlg();
+			openDrawer(c.id, 'ppl');
+			toast(t('Kontaktperson oprettet'));
+		} catch (err) {
+			error.textContent = ERR()[err.message] || t('Kunne ikke gemme. Prøv igen.'); error.hidden = false;
+		} finally { saving = false; controls.forEach(el => { el.disabled = false; }); }
 	};
 	form.elements.n.focus();
 }
@@ -1447,6 +1498,7 @@ document.addEventListener('click', e => {
 	if ((b = t.closest('[data-newmeet]'))) { e.stopPropagation(); meetingDialog(null, null, b.dataset.newmeet); return; }
 	if (t.closest('#calSub')) { icalDialog(); return; }
 	if ((b = t.closest('[data-editlead]'))) { e.preventDefault(); leadDialog(cust(+b.dataset.editlead)); return; }
+	if ((b = t.closest('[data-addcontact]'))) { e.preventDefault(); contactDialog(cust(+b.dataset.addcontact)); return; }
 	if ((b = t.closest('[data-adddeal]'))) { e.stopPropagation(); e.preventDefault(); dealDialog(null, b.dataset.cid ? +b.dataset.cid : null, b.dataset.adddeal || null); return; }
 	if ((b = t.closest('[data-editdeal]'))) { const d = DEALS.find(x => x.id === +b.dataset.editdeal); if (d) dealDialog(d, d.cid); return; }
 	if ((b = t.closest('[data-mode]'))) { S.calMode = b.dataset.mode; if (S.calMode === 'week') S.weekStart = mondayOf(S.calY === TODAY.getFullYear() && S.calM === TODAY.getMonth() ? DATA.today : key(new Date(S.calY, S.calM, 1))); renderCal(); return; }
