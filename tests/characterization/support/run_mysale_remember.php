@@ -3,7 +3,7 @@
 // Child-process runner for Mit salg's remembered sign-ins (mysale/mySaleRemember.php) on a tenant's connection, as
 // mysale.php calls them once it is connected to the regnskab of the link.
 // argv: 1 = tenant database
-//       2 = issue | valid | forget | ensure (mysale_remember_schema(), the betweenUpdates.php step)
+//       2 = issue | valid | forget | ensure (mysale_remember_schema(), the betweenUpdates.php step) | krypt (saldikrypt(id, password))
 //       3 = customer id, 4 = password hash, 5 = cookie value (valid and forget), 6 = the time to use
 // Prints one JSON line on stdout: {"result": what the function returned}
 // History:
@@ -42,6 +42,9 @@ switch ($chartestAction) {
     case 'ensure':
         require_once __DIR__ . '/../../../includes/structure/mySaleRememberSchema.php';
         $result = mysale_remember_schema();
+        break;
+    case 'krypt':
+        $result = saldikrypt((int)$argv[3], $argv[4]);
         break;
     default:
         fwrite(STDERR, "unknown action $chartestAction\n");

@@ -10,6 +10,7 @@
 // Requires the docker-compose stack - skips cleanly otherwise.
 // History:
 // 20261218 CL/SS Created (SST-815).
+// 20261218 CL/SS Claude review: the page's own password sign-in and «Log af» are run too, also «Log af» from a page whose session has ended.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../mysale/shopLookup.php';
@@ -123,6 +124,47 @@ final class MySaleRememberTest extends CharacterizationTestCase
         $this->assertFalse(mySaleSignedInAs($page['session'] ?? [], $page['sid'], $this->debtor['id'], CharacterizationEnv::testDb()));
     }
 
+    public function test_a_password_sign_in_on_the_page_is_remembered(): void
+    {
+        $this->remember('ensure');
+        $this->setPassword('Test1234');
+
+        $page = $this->openMySale(null, 'pw=Test1234');
+
+        $this->assertTrue(mySaleSignedInAs($page['session'] ?? [], $page['sid'], $this->debtor['id'], CharacterizationEnv::testDb()));
+        $this->assertSame(1, (int)self::one('SELECT count(*) AS n FROM mysale_remember WHERE deb_id = $1', [$this->debtor['id']])['n']);
+    }
+
+    public function test_a_new_password_sign_in_replaces_the_browsers_earlier_one(): void
+    {
+        $this->remember('ensure');
+        $this->setPassword('Test1234');
+        $old = $this->remember('issue', [$this->debtor['id'], $this->password]);
+
+        $this->openMySale($old, 'pw=Test1234');
+
+        $this->assertSame(1, (int)self::one('SELECT count(*) AS n FROM mysale_remember')['n'], 'one remembered sign-in, the new one');
+        $this->assertFalse($this->remember('valid', [$this->debtor['id'], $this->password, $old]), 'the earlier cookie no longer signs in');
+    }
+
+    public function test_log_af_forgets_the_remembered_sign_in(): void
+    {
+        $this->remember('ensure');
+        $cookie = $this->remember('issue', [$this->debtor['id'], $this->password]);
+
+        // A page whose session has ended has no logout token any more; «Log af» answers 403 but still forgets.
+        $this->openMySale($cookie, 'action=logout_customer&logoutToken=' . str_repeat('0', 64), '');
+
+        $this->assertSame(0, (int)self::one('SELECT count(*) AS n FROM mysale_remember')['n']);
+        $this->assertFalse($this->remember('valid', [$this->debtor['id'], $this->password, $cookie]));
+    }
+
+    private function setPassword(string $plain): void
+    {
+        $this->password = (string)$this->remember('krypt', [$this->debtor['id'], $plain]);
+        self::rows('UPDATE adresser SET password = $1 WHERE id = $2', [$this->password, $this->debtor['id']]);
+    }
+
     /** @param list<int|string> $args customer id, password hash, cookie, now */
     private function remember(string $action, array $args = []): mixed
     {
@@ -131,12 +173,12 @@ final class MySaleRememberTest extends CharacterizationTestCase
     }
 
     /** @return array{html:string, session:?array, sid:string} */
-    private function openMySale(?string $cookie): array
+    private function openMySale(?string $cookie, string $post = '', ?string $query = null): array
     {
         $sid = 'chartest815' . bin2hex(random_bytes(8));
         $this->sessions[] = $sid;
         $id = bin2hex($this->debtor['id'] . '|' . $this->debtor['kontonr'] . '@' . CharacterizationEnv::testDb() . '@localhost');
-        $res = $this->runChildJson('run_mysale_page.php', ['id=' . $id, $sid, 'mysale.php', $cookie === null ? '' : http_build_query(['mySaleRemember' => $cookie])]);
+        $res = $this->runChildJson('run_mysale_page.php', [$query ?? 'id=' . $id, $sid, 'mysale.php', $cookie === null ? '' : http_build_query(['mySaleRemember' => $cookie]), $post]);
         return ['html' => (string) $res['html'], 'session' => $res['session'], 'sid' => $sid];
     }
 }

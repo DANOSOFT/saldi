@@ -1088,8 +1088,8 @@ if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 
 // 20261218 CL/SS SST-815 Mit salg remembers a customer's password sign-in for 30 days on that browser (mysale/mySaleRemember.php),
 // in the regnskab's mysale_remember table (includes/structure/mySaleRememberSchema.php). No change on a repeat. Until this has
-// run, Mit salg remembers nothing and signs in per session as before. Only in a real login, as the step above.
-if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
+// run, Mit salg remembers nothing and signs in per session as before. Only in a real login to a regnskab, not the master.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb']) && $GLOBALS['db'] !== $GLOBALS['sqdb']) {
 	include_once __DIR__ . '/structure/mySaleRememberSchema.php';
 	try {
 		mysale_remember_schema();

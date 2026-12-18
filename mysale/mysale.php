@@ -48,6 +48,7 @@
 // 20261218 CL/SS SST-815 A customer who signs in with their password is remembered on that browser for 30 days (mysale/mySaleRemember.php).
 //                Coming back after the session ended (idle, or a phone that closed the browser) no longer asks for the password; «Log af» forgets it.
 //                The page's output is buffered, so the cookie can be sent after the page has started printing.
+//                Claude review: «Log af» from a page whose session has ended forgets the remembered sign-in too, before it answers 403.
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
@@ -58,18 +59,17 @@ require_once(__DIR__ . '/mySaleRemember.php');
 if (($_POST['action'] ?? '') === 'logout_customer') {
 	$logoutToken = $_POST['logoutToken'] ?? null;
 	if (!mySaleCustomerLogout($_SESSION, $logoutToken)) {
+		// The session (and its token) may have ended while the page was open, the case the remembered sign-in is for:
+		// «Log af» still forgets it. A cross-site POST doesn't carry the SameSite=Lax cookie, so it can forget nothing.
+		include(__DIR__ . '/../includes/connect.php');
+		mySaleRememberLogout($_COOKIE[mySaleRememberCookieName()] ?? null, $sqhost, $squser, $sqpass);
 		http_response_code(403);
 		echo 'Sessionen er ændret. Genindlæs siden og prøv igen.';
 		exit;
 	}
 	include(__DIR__ . '/../includes/connect.php');
 	mySaleRemoveCustomerSession($s_id);
-	$remembered = mySaleRememberParse($_COOKIE[mySaleRememberCookieName()] ?? null);
-	if ($remembered && db_fetch_array(db_select("SELECT id FROM regnskab WHERE db = '" . db_escape_string($remembered['db']) . "'", __FILE__ . ' ' . __LINE__))) {
-		$connection = db_connect($sqhost, $squser, $sqpass, $remembered['db']);
-		mySaleRememberForget($_COOKIE[mySaleRememberCookieName()]);
-	}
-	mySaleRememberSendCookie('', time() - 3600);
+	mySaleRememberLogout($_COOKIE[mySaleRememberCookieName()] ?? null, $sqhost, $squser, $sqpass);
 	setcookie('mylabel', '', time() - 3600, '/');
 	header('Location: mysale.php', true, 303);
 	exit;
@@ -298,6 +298,7 @@ if ($account && !$resetPW) {
 			if ($acPw) {
 				if ($pw && saldikrypt($accountId,$pw) == $acPw) {
 					mySaleSignIn($_SESSION, $s_id, $accountId, $db);
+					mySaleRememberForget($_COOKIE[mySaleRememberCookieName()] ?? null);
 					$remember = mySaleRememberIssue($accountId, $db, $acPw, time());
 					if ($remember !== null) {
 						mySaleRememberSendCookie($remember, time() + mySaleRememberLifetime());

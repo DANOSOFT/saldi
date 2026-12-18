@@ -9,6 +9,8 @@
 // valid only for that customer of that regnskab, until it expires, while the password is unchanged, and until «Log af».
 // History:
 // 20261218 CL/SS SST-815 Created.
+//                Claude review: «Log af» forgets the sign-in also from a page whose session has ended, and selects the regnskab's database first (MySQL).
+//                A new password sign-in replaces the browser's earlier remembered sign-in.
 
 require_once __DIR__ . '/../includes/database/compatibility.php'; // db_table_exists()
 
@@ -89,6 +91,29 @@ function mySaleRememberForget($cookie) {
 	if ($parsed && db_table_exists('mysale_remember')) {
 		db_modify("DELETE FROM mysale_remember WHERE token_hash = '" . hash('sha256', $parsed['token']) . "'", __FILE__ . " linje " . __LINE__);
 	}
+}
+
+/**
+ * «Log af»: forget the browser's remembered sign-in in the regnskab its cookie names, and remove the cookie. Runs on the
+ * master connection (includes/connect.php) and connects to that regnskab only when the master knows it. db_connect()
+ * doesn't select the database on MySQL, so it is selected before the delete.
+ *
+ * @param mixed  $cookie the cookie's value
+ * @param string $sqhost
+ * @param string $squser
+ * @param string $sqpass
+ * @return void
+ */
+function mySaleRememberLogout($cookie, $sqhost, $squser, $sqpass) {
+	$parsed = mySaleRememberParse($cookie);
+	if ($parsed && db_fetch_array(db_select("SELECT id FROM regnskab WHERE db = '" . db_escape_string($parsed['db']) . "'", __FILE__ . " linje " . __LINE__))) {
+		$connection = db_connect($sqhost, $squser, $sqpass, $parsed['db']);
+		if ($connection && db_select_database($connection, $parsed['db'])) {
+			$GLOBALS['connection'] = $connection;
+			mySaleRememberForget($cookie);
+		}
+	}
+	mySaleRememberSendCookie('', time() - 3600);
 }
 
 /**
