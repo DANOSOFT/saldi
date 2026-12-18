@@ -103,7 +103,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261218 CL/MMR SST-1178 A layout variable whose field is no column of its table (e.g. $eget_Ordre) no longer stops the print with a database error.
 //                 The lookup is skipped, and the text prints as before (form_variable_column_exists() in formFuncIncludes/formVariableColumn.php).
-//                 Each variable starts without a lookup result, so it never reads the one before it.
+//                 Each variable starts without a lookup result, so it never reads the one before it; $afdeling_note is blank without a department note.
+//                 The employee lookups ($ansat_...) escape the order's reference, so an apostrophe in it no longer gives a database error.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -314,10 +315,12 @@ if (!function_exists('skriv')) {
 									$qtxt = "kred_ord_id from ordrer where id=$id";
 									exit;
 								}
-								if ($variabel == "rykkerdate")
+								if ($variabel == "rykkerdate") {
 									$variabel = "fakturadate";
-								if ($variabel == "tlf")
+								}
+								if ($variabel == "tlf") {
 									$variabel = "phone";
+								}
 								$qtxt = "select $variabel from ordrer where id=$id";
 								$q2 = form_variable_column_exists('ordrer', $variabel) ? db_select($qtxt, __FILE__ . " linje " . __LINE__) : NULL;
 							} elseif ($tabel == "eget" || $tabel == "egen") {
@@ -328,7 +331,9 @@ if (!function_exists('skriv')) {
 								$q2 = form_variable_column_exists('adresser', $db_variabel) ? db_select("select $db_variabel as $variabel from adresser where id='$id'", __FILE__ . " linje " . __LINE__) : NULL;
 							} elseif ($tabel == "ansat" && $ref) {
 								$r2 = db_fetch_array(db_select("select id from adresser where art='S'", __FILE__ . " linje " . __LINE__));
-								$q2 = form_variable_column_exists('ansatte', $variabel) ? db_select("select $variabel from ansatte where konto_id=$r2[id] and navn = '$ref'", __FILE__ . " linje " . __LINE__) : NULL;
+								$ownId = $r2 ? (int)$r2['id'] : 0;
+								$refSql = db_escape_string((string)$ref);
+								$q2 = form_variable_column_exists('ansatte', $variabel) ? db_select("select $variabel from ansatte where konto_id=$ownId and navn = '$refSql'", __FILE__ . " linje " . __LINE__) : NULL;
 							}
 							if ($tabel != "formular") {
 								$r2 = $q2 ? db_fetch_array($q2) : false;
@@ -672,6 +677,7 @@ if (!function_exists('find_form_tekst')) {
 						$variabel = tjek_lev_addr($variabel, $id, $formular);
 					}
 					if ($tabel == "afdeling" && $variabel == "note") {
+						$streng[$x] = ''; // blank unless the order's department has a note
 						$qtxt = "select afd from ordrer where id=$id";
 						if ($tmp = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))[0]) {
 							$qtxt = "select box2 from grupper where art = 'AFD' and kodenr='$tmp'";
@@ -686,10 +692,12 @@ if (!function_exists('find_form_tekst')) {
 								$streng[$x] = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))[0];
 								$q2 = $variabel = NULL;
 							}
-						} elseif ($variabel == "rykkerdate")
+						} elseif ($variabel == "rykkerdate") {
 							$variabel = "fakturadate";
-						if ($variabel == "tlf")
+						}
+						if ($variabel == "tlf") {
 							$variabel = "phone";
+						}
 						if ($variabel && form_variable_column_exists('ordrer', $variabel)) {
 							$qtxt = "select $variabel from ordrer where id=$id";
 							$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
@@ -741,10 +749,13 @@ if (!function_exists('find_form_tekst')) {
 						$db_variabel = ($variabel == 'cvr') ? 'cvrnr' : (($variabel == 'fax') ? 'mobile' : $variabel);
 						$q2 = form_variable_column_exists('adresser', $db_variabel) ? db_select("select $db_variabel as $variabel from adresser where art='D' and id=$id", __FILE__ . " linje " . __LINE__) : NULL;
 					} elseif ($tabel == "levering") {
-						$q2 = form_variable_column_exists('batch_salg', $variabel) ? db_select("select $variabel from batch_salg where ordre_id=$id and lev_nr=$lev_nr", __FILE__ . " linje " . __LINE__) : NULL;
+						$levNr = (int)$lev_nr;
+						$q2 = form_variable_column_exists('batch_salg', $variabel) ? db_select("select $variabel from batch_salg where ordre_id=$id and lev_nr=$levNr", __FILE__ . " linje " . __LINE__) : NULL;
 					} elseif ($tabel == "ansat") {
 						$r2 = db_fetch_array(db_select("select id from adresser where art='S'", __FILE__ . " linje " . __LINE__));
-						$q2 = form_variable_column_exists('ansatte', $variabel) ? db_select("select $variabel from ansatte where konto_id=$r2[id] and navn='$ref'", __FILE__ . " linje " . __LINE__) : NULL;
+						$ownId = $r2 ? (int)$r2['id'] : 0;
+						$refSql = db_escape_string((string)$ref);
+						$q2 = form_variable_column_exists('ansatte', $variabel) ? db_select("select $variabel from ansatte where konto_id=$ownId and navn='$refSql'", __FILE__ . " linje " . __LINE__) : NULL;
 					} elseif ($formular == 11 && ($tabel == "forfalden" || $tabel == "skyldig")) { #20191107 finder forfalden_sum / skyldig_sum på kontokort
 						$opensum = 0;
 						$dd = date("Y-m-d");
