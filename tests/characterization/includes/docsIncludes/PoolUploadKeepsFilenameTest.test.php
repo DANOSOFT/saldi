@@ -9,6 +9,7 @@
 // History:
 // 20261217 CL/SS Created (SST-854).
 // 20261217 CL/SS CodeRabbit on PR #1433: a form upload of a generic name gets the vendor as subject, as before.
+//                A scanner's encoded name and a doubled .pdf count as generic too.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -66,6 +67,8 @@ final class PoolUploadKeepsFilenameTest extends CharacterizationTestCase
             'faktura and a number' => ['faktura-12514206.pdf'],
             'invoice and a number' => ['Invoice_2026_001.pdf'],
             'a UUID' => ['3f2a1c9e-8b7d-4e21-9a6f-0c5d2e1b7a44.pdf'],
+            'a scanner\'s encoded name' => ['_UTF-8_Q_scan0001.pdf'],
+            'a doubled extension' => ['scan0001.pdf.pdf'],
         ];
     }
 

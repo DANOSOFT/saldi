@@ -29,6 +29,7 @@
 //                 (poolUploadRestoreIfArchived(), poolArchiveRestoreOnArrival(), kilde 'upload').
 // 20261217 CL/SS SST-854 AI scan names an upload <vendor>_<date> only when the file's own name says nothing (poolFilenameIsGeneric()).
 //                Any other file keeps its name, and its subject is that name, not the vendor.
+//                CodeRabbit on PR #1433: the name is judged as the pool stores it (a scanner's encoding and a doubled .pdf removed).
 
 require_once __DIR__ . '/../std_func.php';
 require_once __DIR__ . '/FileReservation.php';
@@ -404,7 +405,7 @@ function poolUploadIngest($sourcePath, $filename, $poolDir, $autoExtract, $renam
 		}
 		$contentHash = poolContentHashForFile($storedPath);
 		$baseName = poolUploadSanitizeFilename(preg_replace('/\.pdf$/i', '', pathinfo($filename, PATHINFO_FILENAME)));
-		$genericName = poolFilenameIsGeneric(pathinfo($filename, PATHINFO_FILENAME));
+		$genericName = poolFilenameIsGeneric($baseName);
 		if ($renameFromInvoice && is_array($extracted) && $genericName) {
 			$vendor = poolUploadSanitizeFilename((string)(ifset($extracted, 'vendor', '')));
 			$date = poolUploadSanitizeFilename(normalizeDateFormat((string)(ifset($extracted, 'date', ''))));
