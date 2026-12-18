@@ -54,6 +54,8 @@
 //                vibrant_payment_state() takes the number of tries and the timeout, so the cleanup asks once with a short timeout.
 //                CodeRabbit on PR #1400: a deleted hold locks the hold and then its order first, so an order staff invoices at the same moment keeps its lines.
 //                Only no answer (or 5xx) stops the cleanup's lookups; vibrant_payment_state() says whether Vibrant answered, so a 4xx for one payment no longer holds back the holds after it.
+//                momocoder14 on PR #1400: a 4xx answer uses none of the two lookups (up to 8 a call), so several payments Vibrant keeps refusing don't hold back the holds after them.
+//                Without a Vibrant key a hold with a payment counts as unpaid and goes an hour after it expired, instead of staying for good.
 //
 
 if (!function_exists('booking_query_quiet')) {
@@ -493,9 +495,12 @@ if (!function_exists('booking_cleanup_expired_holds')) {
  * - a hold without a payment goes, with its order and the order's lines;
  * - a hold with a payment bound is decided by booking_expired_hold_decision(). A paid one is kept for good and logged,
  *   but not invoiced here; a failed or cancelled one goes with its order, and so does one still unpaid an hour after
- *   it expired. Without an answer from Vibrant it stays and is asked about again by a later call.
+ *   it expired. Without an answer from Vibrant it stays and is asked about again by a later call. A 4xx for its payment
+ *   (gone, or the key changed) also keeps it. Without a key at all no payment can be confirmed, so it is treated as
+ *   unpaid and goes an hour after it expired.
  * Vibrant is asked about at most $lookups holds per call, once each with a 5 second timeout, and no more in the call
- * after one gets no answer (no HTTP status, or 5xx), so a staff page does not wait long on it. TO_TIMESTAMP() is PostgreSQL's, as before: on MariaDB before 10.10 the bare timestamp column
+ * after one gets no answer (no HTTP status, or 5xx), so a staff page does not wait long on it. A 4xx answer uses none of
+ * the $lookups (up to 8 a call), so payments Vibrant keeps refusing don't hold back the holds after them. TO_TIMESTAMP() is PostgreSQL's, as before: on MariaDB before 10.10 the bare timestamp column
  * (includes/opretfunc.php) gets the time of each insert and update, so a comparison MariaDB also runs would remove the
  * staff bookings there.
  *
@@ -515,6 +520,7 @@ function booking_cleanup_expired_holds($db, $now, $lookups = 2) {
 		$holds[] = $r;
 	}
 	$apiKey = null;
+	$refusals = 8;
 	foreach ($holds as $hold) {
 		$bookingId = (int)$hold['id'];
 		$paymentId = $withPayment ? (string)$hold['payment_id'] : '';
@@ -522,19 +528,29 @@ function booking_cleanup_expired_holds($db, $now, $lookups = 2) {
 			booking_delete_expired_hold($bookingId, $withPayment ? '' : null);
 			continue;
 		}
-		if ($lookups < 1) {
-			continue;
-		}
-		$lookups--;
 		if ($apiKey === null) {
 			$r = db_fetch_array(db_select("SELECT apikey FROM rentalpayment WHERE id = 1", __FILE__ . " linje " . __LINE__));
 			$apiKey = $r ? (string)$r['apikey'] : '';
 		}
-		$state = vibrant_payment_state($apiKey, $paymentId, 1, 5, $answered);
-		if (!$answered) {
-			// Vibrant is not answering: the rest wait for a later call instead of each waiting out the timeout. A 4xx for one
-			// payment is an answer and stops nothing, so a hold Vibrant keeps refusing does not hold back the ones after it.
-			$lookups = 0;
+		if ($apiKey === '') {
+			// Without a key no payment can be confirmed, by this cleanup or by the booking pages, so the hold is treated as
+			// unpaid: kept for the grace hour, then deleted with its order.
+			$state = 'no key';
+		} else {
+			if ($lookups < 1 || $refusals < 1) {
+				continue;
+			}
+			$state = vibrant_payment_state($apiKey, $paymentId, 1, 5, $answered);
+			if (!$answered) {
+				// Vibrant is not answering: the rest wait for a later call instead of each waiting out the timeout.
+				$lookups = 0;
+			} elseif ($state === null) {
+				// A 4xx for this payment (gone, or the key changed) decides nothing and keeps the hold. It does not use one of
+				// the lookups, so holds Vibrant keeps refusing don't hold back the ones after them; their own count caps the calls.
+				$refusals--;
+			} else {
+				$lookups--;
+			}
 		}
 		$decision = booking_expired_hold_decision($state, (int)$now - (int)strtotime((string)$hold['expiry_time']));
 		if ($decision === 'approve') {

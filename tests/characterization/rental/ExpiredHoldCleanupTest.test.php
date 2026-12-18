@@ -14,6 +14,7 @@
 // 20261217 CL/SS SST-946 Created.
 // 20261217 CL/SS SST-946 CodeRabbit on PR #1400: a 4xx for one payment does not hold back the holds after it, and an order staff invoices while the clean-up runs keeps its hold and lines.
 // 20261217 CL/SS SST-946 CodeRabbit on PR #1400: the concurrency test fails when the staff request errors, not only when its rows change.
+// 20261217 CL/SS SST-946 momocoder14 on PR #1400: several payments Vibrant refuses don't hold back the holds after them, and without a key a hold with a payment goes after the hour.
 
 declare(strict_types=1);
 
@@ -168,6 +169,31 @@ final class ExpiredHoldCleanupTest extends CharacterizationTestCase
         $this->staffRequest();
         $this->assertKept($gone, true, 'Vibrant answers 404 for its payment, which decides nothing');
         $this->assertGone($failed, 'the 404 was an answer, so the next hold is asked about');
+    }
+
+    public function test_payments_vibrant_keeps_refusing_do_not_hold_back_the_holds_after_them(): void
+    {
+        $gone = [$this->hold('-4 hours', 'pi_gone_2'), $this->hold('-3 hours', 'pi_gone_3'), $this->hold('-170 minutes', 'pi_gone_4')];
+        $failed = $this->hold('-2 hours', 'pi_failed_8');
+        $this->staffRequest();
+        foreach ($gone as $made) {
+            $this->assertKept($made, true, 'Vibrant answers 404 for its payment, which decides nothing');
+        }
+        $this->assertGone($failed, 'refused payments use none of the two lookups, so the hold after them is asked about');
+    }
+
+    public function test_without_a_vibrant_key_a_hold_with_a_payment_goes_an_hour_after_its_expiry(): void
+    {
+        self::rows("UPDATE rentalpayment SET apikey = '' WHERE id = 1");
+        try {
+            $recent = $this->hold('-20 minutes', 'pi_succeeded_nokey_1');
+            $old = $this->hold('-3 hours', 'pi_succeeded_nokey_2');
+            $this->staffRequest();
+            $this->assertKept($recent, true, 'no key to ask Vibrant with: kept for the hour, as an unpaid one');
+            $this->assertGone($old, 'without a key no payment can be confirmed, so the hold goes after the hour as before this PR at expiry');
+        } finally {
+            self::rows("UPDATE rentalpayment SET apikey = 'chartest' WHERE id = 1");
+        }
     }
 
     /**
