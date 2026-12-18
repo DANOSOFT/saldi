@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -----------------lager/lagerstatus.php--- ver 5.1.1 --- 2026-11-13 ----
+// -----------------lager/lagerstatus.php--- ver 5.1.1 --- 2026-12-18 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -75,11 +75,11 @@
 // 20261104 CL/ASR Final QA: the page is opened from Varerapport (lager/rapport.php, right 15), so reading it needs lager.rapporter instead of lager.varer; Ret skæve lagertal (ret_behold=2) still needs write on lager.varer.
 // 20261105 CL/LH The CSV link carries the Dato select's choice (dateType) and a GET request reads it, so the CSV, the page links and the Print view keep Fakturadato; they counted by Leveringsdato.
 // 20261110 CDX/ASR Allow known report filters with read access and gate every stock repair with item write.
-// 20261218 CL/MMR SST-1184 $lagervare/$batchvare start as empty arrays, so the report opens (empty) when no item group is stock-tracked instead of stopping with a TypeError.
 //
 // MB-31 - one <input> per grid search column (see $lsSFields further down); every such box uses this
 // same markup.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261218 CL/MMR SST-1184 $lagervare/$batchvare start as empty arrays, so the report opens (empty) when no item group is stock-tracked instead of stopping with a TypeError.
 function lsSearchInput($name, $value) {
 	return "<input class='inputbox' type='text' name='lss_$name' value='" . htmlspecialchars((string)$value, ENT_QUOTES) . "' style='width:95%;box-sizing:border-box;'>";
 }
