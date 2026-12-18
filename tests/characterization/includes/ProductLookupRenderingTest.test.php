@@ -4,6 +4,7 @@
 // 20261126 CDX/NTR Cover LATIN9 search text in the actual automatic-search script.
 // 20261126 CDX/NTR Decode both browser search fields as Windows-1252 on legacy pages while preserving database-encoded fallbacks.
 // 20261130 CL/MMR SST-1051 Post the item-number field under its rendered name (vare0) and check that an item number with an apostrophe or æøå reaches the lookup as typed.
+// 20261218 CL/MMR SST-1163 The automatic search gets the search term's charset: ISO-8859-15 from the browser path, Windows-1252 from the database path.
 
 use PHPUnit\Framework\TestCase;
 
@@ -79,7 +80,10 @@ final class ProductLookupRenderingTest extends TestCase
         $GLOBALS['db_encode'] = 'LATIN9';
         try {
             $find = mb_convert_encoding('Pære €', 'ISO-8859-15', 'UTF-8');
-            self::assertSame('Pære €', self::submitGrid('beskrivelse', $find)['search[productLookup11][beskrivelse]']);
+            self::assertSame('Pære €', self::submitGrid('beskrivelse', $find, 'ISO-8859-15')['search[productLookup11][beskrivelse]']);
+            // The order's database fallback (find_encoding=database): text the browser saved, € is 0x80.
+            $find = mb_convert_encoding('Pære € – ’', 'Windows-1252', 'UTF-8');
+            self::assertSame('Pære € – ’', self::submitGrid('beskrivelse', $find)['search[productLookup11][beskrivelse]']);
         } finally {
             $GLOBALS['db_encode'] = $previous;
         }
@@ -130,7 +134,8 @@ final class ProductLookupRenderingTest extends TestCase
                 self::assertSame('browser', $_GET['find_encoding']);
                 self::assertSame($browserText, $_GET['find']);
                 eval($decode);
-                self::assertSame($text, self::submitGrid($_GET['fokus'], $find)['search[productLookup11][' . $_GET['fokus'] . ']']);
+                self::assertSame('ISO-8859-15', $findEncoding);
+                self::assertSame($text, self::submitGrid($_GET['fokus'], $find, $findEncoding)['search[productLookup11][' . $_GET['fokus'] . ']']);
                 $csv = "varenr;beskrivelse;kostpris;salgspris\n$text;$text;1;2\n";
                 $rows = self::externalMatches([], $_GET['fokus'], $find, $csv, 'LATIN9');
                 self::assertSame([$text], array_column($rows, 'varenr'));
@@ -192,7 +197,7 @@ final class ProductLookupRenderingTest extends TestCase
                     self::assertSame($browserText, $_GET['find'], $label);
                     eval($decode);
                     self::assertSame($databaseText, $find, $label);
-                    self::assertSame($text, self::submitGrid('varenr', $find)['search[productLookup11][varenr]'], $label);
+                    self::assertSame($text, self::submitGrid('varenr', $find, $findEncoding)['search[productLookup11][varenr]'], $label);
                     $csv = "varenr;beskrivelse;kostpris;salgspris\n$text;Item;1;2\n";
                     self::assertSame([$text], array_column(self::externalMatches([], 'varenr', $find, $csv, $encoding), 'varenr'), $label);
                 }
@@ -205,7 +210,7 @@ final class ProductLookupRenderingTest extends TestCase
     }
 
     /** @return array<string, string> Fields submitted by the actual page JavaScript. */
-    private static function submitGrid(string $fokus, string $find): array
+    private static function submitGrid(string $fokus, string $find, string $findEncoding = 'Windows-1252'): array
     {
         $id = 11;
         $art = 'DO';
