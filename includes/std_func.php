@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/std_func.php --- ver 5.1.1 --- 2026-12-07 ---
+// --- includes/std_func.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -149,6 +149,7 @@
 // 20261207 CL/LH lagerreguler() books the lagerstatus rows stock_rows_condition() finds, as its batches and the readers do (review #1199, Loe4g).
 //                An item whose only row had warehouse 0 or NULL or variant NULL got a second row, and the readers counted both.
 //                As set_warehouse_stock() in lager/optalling.php, the stock is what those rows hold together, the first gets the new stock and the warehouse and variant set, and the others 0.
+// 20261218 CL/MMR SST-1183 Stop get_next_invoice_number() from printing debug output for revisor logins.
 include(__DIR__ . '/stdFunc/dkDecimal.php');
 include(__DIR__ . '/stdFunc/nrCast.php');
 include(__DIR__ . '/stdFunc/strStartsWith.php');
@@ -3076,9 +3077,9 @@ if (!function_exists('get_next_invoice_number')) {
 		 * @throws Exception - If unable to generate unique invoice number after maximum attempts.
 		 */
 		
-		global $connection, $db, $db_type, $bruger_id;
+		global $connection, $db, $db_type;
 
-		$debug = ($bruger_id == -1);
+		$debug = false; # SST-1183: was ($bruger_id == -1), which showed the lines to every admin/revisor login
 		$max_attempts = 10;
 		$attempt = 0;
 		$fakturanr = null;
