@@ -270,6 +270,7 @@
 // 20261210 CL/MMR SST-1031 Merge of master (SST-967): the print/send handler takes the case card's email raw, as it does the form email, so its update escapes it once.
 //                 The redirect of a general copy of an OT on a case checks the posted order against the case the page was admitted for (sag_workflow_order_ok()) before it reads it.
 // 20261215 CL/SS SST-821 Print (inline) passes this order and its returside to the print, so Tilbage after printing comes back to the order and from there to where it was opened (e.g. Kassespor).
+// 20261215 CL/SZ MB-233 Order lines are listed and copied by posnr, id: a quantity-discount line shares its item line's posnr and now always follows it.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -4919,7 +4920,7 @@ function ordreside($id, $regnskab)
 		if (!$ordre_id) $ordre_id = 0;
 		$kostpris[0] = 0;
 
-		$query = db_select("select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr", __FILE__ . " linje " . __LINE__);
+		$query = db_select("select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr, id", __FILE__ . " linje " . __LINE__);
 		while ($row = db_fetch_array($query)) {
 			if (($row['posnr'] > 0)) {
 				$x++;
@@ -5275,7 +5276,7 @@ function ordreside($id, $regnskab)
 					$x++;
 				}
 			}
-			$qtxt = "select * from ordrelinjer where ordre_id = '$id' order by posnr";
+			$qtxt = "select * from ordrelinjer where ordre_id = '$id' order by posnr, id";
 			$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 			while ($r = db_fetch_array($q)) {
 				if (!in_array($r['id'], $linje_id)) {
@@ -5288,7 +5289,7 @@ function ordreside($id, $regnskab)
 				$qtxt = "select id,varenr from ordrelinjer where ordre_id = '$id' and vare_id > '0' and varenr='$rvnr'";
 				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				if ($linje_id[$x] = $r['id']) $x++;
-				$qtxt = "select * from ordrelinjer where ordre_id = '$id' order by posnr";
+				$qtxt = "select * from ordrelinjer where ordre_id = '$id' order by posnr, id";
 				$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 				while ($r = db_fetch_array($q)) {
 					if ((!$r['saet'] && $r['rabat'] * 1 == 0 && $r['varenr'] != $rvnr) || !$r['varenr']) {
@@ -6373,7 +6374,7 @@ function ordreside($id, $regnskab)
 		$kostpris[0] = $kostsum = 0;
 		$blandet_moms = $lagervarer = $tGrossWeight = $tNetWeight = $tVolume = 0;
 		$fast_db=array();
-		$qtxt = "select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr";
+		$qtxt = "select * from ordrelinjer where ordre_id = '$ordre_id' order by posnr, id";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		$lines_found = 0;
 		$lines_with_posnr_gt_0 = 0;

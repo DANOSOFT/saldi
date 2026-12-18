@@ -232,6 +232,7 @@
 //                "Opret som indkøb" in the batch window gives a new batch.
 // 20261111 CL/MJ SST-924 krediter(): a typed return skips the batch of a purchase that is not received yet (rest NULL), where its units would be lost.
 // 20261112 CL/MJ SST-924 krediter(): a credited sale whose batch is not received yet (rest NULL) goes back on another batch of the item instead (CodeRabbit).
+// 20261215 CL/SZ MB-233 levering(), krediter_pos(), bogfor() and batch_salg() read order lines by posnr, id, so a quantity-discount line (same posnr) follows its item line.
 // 20261215 CL/MJ SST-883 krediter(): a credited sale's batch in a warehouse that was taken out of use is skipped, and the return takes a batch in the warehouse linjeopdat() posts it to (CodeRabbit).
 //                linjeopdat() does the same when a line's own delivery of an item without batch control is taken back.
 // 20261215 CL/SS SST-821 sidehoved() menu T: Tilbage follows the returside (e.g. Kassespor, popup luk.php) instead of always the order list; order-list and order targets keep the order list.
@@ -376,7 +377,7 @@ function levering($id,$hurtigfakt,$genfakt,$webservice=false) {
 
 	db_modify("update variant_varer set variant_beholdning=0 where variant_beholdning is NULL", __FILE__ . " linje " . __LINE__);
 
-	$q = db_select("select id,lager from ordrelinjer where ordre_id = '$id' and posnr > '0' order by posnr", __FILE__ . " linje " . __LINE__);
+	$q = db_select("select id,lager from ordrelinjer where ordre_id = '$id' and posnr > '0' order by posnr, id", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$x++;
 		db_modify("update ordrelinjer set posnr='$x' where id='$r[id]'", __FILE__ . " linje " . __LINE__);
@@ -1274,7 +1275,7 @@ function krediter_pos($id)
 	$r = db_fetch_array(db_select("select max(id) as id from ordrer where ref = '$brugernavn'", __FILE__ . " linje " . __LINE__));
 	$ny_id = $r['id'];
 	$x = 0;
-	$qtxt = "select * from ordrelinjer where ordre_id='$id' and posnr >= '0' and vare_id != '0' order by posnr"; # 20220331
+	$qtxt = "select * from ordrelinjer where ordre_id='$id' and posnr >= '0' and vare_id != '0' order by posnr, id"; # 20220331
 	$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 	$projekt = array();
 	while ($r = db_fetch_array($q)) {
@@ -1585,7 +1586,7 @@ function bogfor($id, $webservice=false, $genfakt=false, $callerOwnsTransaction=f
 	   */
 	if ($procenttillag) {
 		$sum = 0;
-		$q = db_select("select * from ordrelinjer where ordre_id='$id' order by posnr", __FILE__ . " linje " . __LINE__);
+		$q = db_select("select * from ordrelinjer where ordre_id='$id' order by posnr, id", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			if ($r['vare_id']) {
 				$linjesum = $r['antal'] * $r['pris'];
@@ -2403,7 +2404,7 @@ function batch_salg($id)
 		}
 	}
 	if ($art == 'PO') { #201810112
-		$qtxt = "select * from ordrelinjer where ordre_id='$id' and m_rabat>0 order by posnr";
+		$qtxt = "select * from ordrelinjer where ordre_id='$id' and m_rabat>0 order by posnr, id";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$pris = afrund($r['pris'] * $r['antal'] * $r['m_rabat'] / 100, 2);
