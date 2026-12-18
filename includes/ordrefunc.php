@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-08 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -210,6 +210,10 @@
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
 // 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
+// 20261216 CL/MMR SST-1131 opret_ordrelinje(): the lookup of the line a new line is added to has its own variable for the where clause.
+//                 A new line that skipped the VAT code and stock warning blocks gave «Undefined variable $tmp», which the booking pages printed before their JSON answer.
+//                 The line id and order id in it are cast to integers.
+// 20261217 CL/MMR SST-1131 opret_ordrelinje(): the lookup of the line a new POS line is added to escapes the add-on selection (tilfravalg) (Codex).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -4635,14 +4639,17 @@ function opret_ordrelinje($id, $vare_id, $varenr, $antal, $beskrivelse, $pris, $
 			alert($alerttxt);
 		}
 	}
-	if ($linje_id && $art == 'DO')
-		$tmp = "id='$linje_id'";
-	elseif ($art == 'PO') {
-		$tmp = "vare_id = '$vare_id' and ordre_id='$id' and pris='$pris' and rabat='$rabat_ny' and variant_id='$variant_id' ";
-		$tmp .= "and beskrivelse = '" . db_escape_string($beskrivelse) . "' and tilfravalg='$tilfravalgNy' and barcode = '$barcodeNew'";
+	// The line this one is added to: the edited line on a debtor order, or an identical line on a POS order.
+	// The query below only runs in those two cases.
+	$existingLineWhere = '';
+	if ($linje_id && $art == 'DO') {
+		$existingLineWhere = "id='" . (int)$linje_id . "'";
+	} elseif ($art == 'PO') {
+		$existingLineWhere = "vare_id = '$vare_id' and ordre_id='" . (int)$id . "' and pris='$pris' and rabat='$rabat_ny' and variant_id='$variant_id' ";
+		$existingLineWhere .= "and beskrivelse = '" . db_escape_string($beskrivelse) . "' and tilfravalg='" . db_escape_string((string)$tilfravalgNy) . "' and barcode = '$barcodeNew'";
 	}
-	#	fwrite ($log,__line__." $tmp\n");
-	$qtxt = "select rabat,posnr,id,antal from ordrelinjer where $tmp";
+	#	fwrite ($log,__line__." $existingLineWhere\n");
+	$qtxt = "select rabat,posnr,id,antal from ordrelinjer where $existingLineWhere";
 	#	fwrite($log,__line__." $qtxt\n");
 	if (!$folger && !$saet && ((!$kopi && $linje_id && $art == 'DO') || $art == 'PO') && $r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) { #20200109
 		$antaldiff = $antal;
