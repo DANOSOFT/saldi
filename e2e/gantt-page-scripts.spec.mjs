@@ -11,7 +11,7 @@ const pages = ['planlaeg_sag.php', 'planlaeg_sager.php', 'planlaeg_opgaver.php']
 
 /** @return {string[]} the local javascript/ files the page loads, in order, without the cache-busting query */
 function pageScripts(name) {
-    const source = readFileSync(asset(`../../sager/${name}`), 'utf8');
+    const source = readFileSync(asset(`../sager/${name}`), 'utf8');
     return [...source.matchAll(/<script type="text\/javascript" src="\.\.\/javascript\/([^"?]+)(?:\?[^"]*)?"><\/script>/g)]
         .map(match => match[1]);
 }
@@ -29,7 +29,7 @@ for (const name of pages) {
             + '</div>'
         );
         for (const script of scripts) {
-            await page.addScriptTag({ path: asset(`../../javascript/${script}`) });
+            await page.addScriptTag({ path: asset(`../javascript/${script}`) });
         }
         expect(errors).toEqual([]);
         // The page scrolls the chart to today's column with scrollTo; that still works on jQuery 1.4.2.
