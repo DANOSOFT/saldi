@@ -30,6 +30,12 @@
 // 20261120 CL/MMR MB-158 «funktion» only selects one of the page's own views; any other value shows the list.
 // 20261218 CL/MMR SST-973 A user without the case right gets a no-access message instead of an empty page.
 
+/**
+ * Injected by ../includes/online.php, included below:
+ * @var string|null $sag_rettigheder
+ * @var int $sprog_id
+ */
+
 	$bg     = "nix";
 	$header = 'nix';
 
@@ -114,12 +120,9 @@ print "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http:/
 			include ("../includes/sagsmenu.php");
 			
 			
-			if (substr($sag_rettigheder,2,1)) {
-				$funktion($skema_id);
-			} else {
-				// Uden rettigheden får brugeren en forklaring i stedet for en tom side
-				print "<div class=\"maincontent\"><p><i>".findtekst('5548|Du har ikke adgang til denne funktion. Kontakt din administrator.', $sprog_id)."</i></p>\n";
-			}
+			// Uden rettigheden får brugeren en forklaring i stedet for en tom side
+			if (!substr((string)$sag_rettigheder,2,1)) print "<div class=\"maincontent\"><p><i>".findtekst('5548|Du har ikke adgang til denne funktion. Kontakt din administrator.', $sprog_id)."</i></p>\n";
+			if (substr($sag_rettigheder,2,1)) $funktion($skema_id);
 			print "</div><!-- end of maincontent -->
 			</div><!-- end of wrapper -->  
 		<!-- <div id=\"footer\"><p>Pluder | Pluder</p></div> -->
