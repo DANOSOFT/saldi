@@ -1,6 +1,6 @@
 <?php
-
-// -------- api/kortbetaling.php----------lap 3.5.8 ----- 2015.08.30----------
+//
+// -------- api/kortbetaling.php----------ver 5.1.1 ----- 2026.12.17----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -19,11 +19,13 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.fundanemt.com/gpl_da.html
 //
-// Copyright (c) 2004-2015 DANOSOFT ApS
+// Copyright (c) 2004-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 //	2014.03.15 Indsat ,100 (procent) før ,'DO' i opret_ordrelinje grundet ændring af funktion
 //	2014.04.26 Indsat ,$vare_id før ,$r['varenr'] i opret_ordrelinje grundet ændring af funktion
 //	2015.08.30 Konto oprettes kun hvis den ikke allerede eksisterer. Søg efter $konto_id
+// 20261216 CL/MMR SST-1155 The order id from the address is read as a number, and the account name is written into the generated payment file as a PHP string literal and URL-encoded in the form addresses.
+// 20261217 CL/MMR SST-1155 Review: A missing order id in the address no longer raises a PHP warning.
 
 @session_start();
 $s_id=session_id();
@@ -171,7 +173,7 @@ if (!$alert) {
 	$r = db_fetch_array(db_select("select * from grupper where art = 'DIV' and kodenr = '5'",__FILE__ . " linje " . __LINE__));
 	$merchant_id=trim($r['box4']);$md5secret=trim($r['box5']);
 
-	if ($ordre_id=if_isset($_GET['ordre_id'])) {
+	if ($ordre_id = (int)ifset($_GET, 'ordre_id', 0)) {
 		$r = db_fetch_array(db_select("select * from ordrer where id = '$ordre_id'",__FILE__ . " linje " . __LINE__));
 		$konto_id=$r['konto_id'];
 		$kontonr=$r['kontonr'];
@@ -198,7 +200,7 @@ if (!$alert) {
 		$x++;
 	}
 	print "<table><tbody>";
-	print "<form name=\"kortbetaling\" action=\"kortbetaling.php?regnskab=$regnskab\" method=\"post\">";
+	print "<form name=\"kortbetaling\" action=\"kortbetaling.php?regnskab=" . urlencode((string)$regnskab) . "\" method=\"post\">";
 	print "<tr><td colspan=\"2\"><big><b>Udfyld personlige oplysninger</b></big></td></tr>\n";
 	if ($metode=='PBS') print "<tr><td colspan=\"2\"><b>Tilmelding til fast støtte via betalingsservice</b></td></tr>\n";
 	else print "<tr><td colspan=\"2\"><b>Tilmelding til støtte en gang</b></td></tr>\n";
@@ -299,7 +301,7 @@ function kortbetaling($regnskab,$ordernumber,$ordre_id,$sum,$kontakt,$cvrnr,$fir
 	fwrite($fp, "include(\"../includes/connect.php\");\n");
 	fwrite($fp, "include(\"../includes/std_func.php\");\n");
 	fwrite($fp, "include(\"bet_func.php\");\n");
-	fwrite($fp, "$"."svar=logon("."$"."s_id,'".$regnskab."',"."$"."brugernavn,"."$"."password,"."$"."sqhost,"."$"."squser,"."$"."sqpass,"."$"."sqdb);\n");
+	fwrite($fp, "$"."svar=logon("."$"."s_id,".var_export((string)$regnskab, true).","."$"."brugernavn,"."$"."password,"."$"."sqhost,"."$"."squser,"."$"."sqpass,"."$"."sqdb);\n");
 	$txt="Betalt med kreditkort";
 	$txt=db_escape_string($txt);
 	fwrite($fp, "db_modify(".'"'."update ordrelinjer set beskrivelse = '".$txt."' where vare_id = '0' and ordre_id = '".$ordre_id."' and beskrivelse = '$korttxt'\",__FILE__ . \" linje \" . __LINE__);\n");
@@ -365,7 +367,7 @@ function kortbetaling($regnskab,$ordernumber,$ordre_id,$sum,$kontakt,$cvrnr,$fir
 	print "<tr><td>Accepterer <span onmouseover=\"return overlib('$spantekst', WIDTH=800);\" onmouseout=\"return nd();\"><a onMouseOver=\"this.style.cursor = 'pointer'\" onClick=\"javascript:betingelser=window.open('betingelser.html','betingelser','left=10,top=10,width=400,height=400,scrollbars=1,resizable=1');betingelser.focus();\"><u>betingelser</u></a></span></td>\n";
 	print "<td colspan= \"1\" align=\"right\"><input type=\"checkbox\" name=\"betingelser\" $betingelser></td></tr>";
 	print "<tr><td colspan=\"2\"><input style=\"width:100%\" type=\"submit\" value=\"Gå til betaling\" /><td></tr></form>";
-	print "<form action=\"kortbetaling.php?regnskab=$regnskab&ordre_id=$ordre_id&ordernumber=$ordernumber\" method=\"post\">";#
+	print "<form action=\"kortbetaling.php?regnskab=" . urlencode((string)$regnskab) . "&ordre_id=$ordre_id&ordernumber=$ordernumber\" method=\"post\">";#
 	print "<tr><td colspan=\"2\"><input style=\"width:100%\" type=\"submit\" value=\"Fortryd\" /><td></tr></form>";
 	print "</tbody></table>";
 #	<input type=\"submit\" value=\"Open Quickpay payment window\" />";

@@ -2,14 +2,16 @@
 function logon($s_id,$regnskab,$brugernavn,$password,$sqhost,$squser,$sqpass,$sqdb) {
 	$password=md5($password);
 	$unixtime=date("U");
-	include("../includes/db_query.php");
-	include ("../includes/connect.php");
+	include(__DIR__ . '/../includes/db_query.php');
+	include(__DIR__ . '/../includes/connect.php');
 #	db_modify("delete from online where  session_id = '$s_id'",__FILE__ . " linje " . __LINE__);
-	if ($r=db_fetch_array(db_select("select * from regnskab where regnskab = '$regnskab'",__FILE__ . " linje " . __LINE__))) {
+	$regnskabSql = db_escape_string((string)$regnskab);
+	if ($r=db_fetch_array(db_select("select * from regnskab where regnskab = '$regnskabSql'",__FILE__ . " linje " . __LINE__))) {
 		if ($db = trim($r['db'])) {
 			$connection = db_connect ($sqhost,$squser,$sqpass,$db);
 			if ($connection) {
-				$r=db_fetch_array(db_select("select id from brugere where brugernavn='$brugernavn'",__FILE__ . " linje " . __LINE__));
+				$brugernavnSql = db_escape_string((string)$brugernavn);
+				$r=db_fetch_array(db_select("select id from brugere where brugernavn='$brugernavnSql'",__FILE__ . " linje " . __LINE__));
 				if ($r['id']) {
 				#				db_modify("insert into online (session_id, brugernavn, db, dbuser) values ('$s_id', '$brugernavn', '$db', '$squser')",__FILE__ . " linje " . __LINE__);
 #				include ("../includes/online.php");
