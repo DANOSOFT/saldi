@@ -24,8 +24,8 @@
 // 20261101 CL/ASR The list holds the oldest invoices of each due group (at most $limit per group, oldest first), so a group picked on the card shows its own invoices (prototype D); the page shows the first $limit of them unfiltered.
 // 20261103 CL/ASR QA: a foreign-currency invoice with the placeholder rate is converted posting by posting (each at its own date's rate, or its own rate when it has one) before the postings are netted, not the net at the first posting's rate.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
-// 20261218 CL/MMR SST-1157 Items are grouped on the invoice field and, for an item without an invoice number, its own id (item_faktnr, item_id), so an invoice
-//                 numbered r<n> is no longer merged with the item without an invoice number that has id <n>; dash_unpaid_convert() finds the postings by those two.
+// 20261218 CL/MMR SST-1157 Items are grouped on the invoice field and, for an item without an invoice number, its own id (item_faktnr, item_id), so an invoice numbered r<n> is no longer merged with the item without an invoice number that has id <n>.
+//                 dash_unpaid_convert() finds the postings by those two columns instead of reading an r<n> key as an id.
 include_once(__DIR__ . "/../../includes/forfaldsdag.php");
 
 /**
