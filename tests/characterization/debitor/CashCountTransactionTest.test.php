@@ -12,6 +12,7 @@
 // 20261117 CL/ASR POS-F2: three checks for euro cash on a kroner POS order.
 // 20261117 CL/ASR Expects the check that with box9 an unposted account sale is counted.
 // 20261118 CL/ASR Expects the checks for euro cash on a box9 account sale and on a sale from before the fiscal year, and for a sale without a fiscal year.
+// 20261209 CL/MMR SST-1116: Expects the two checks that sales from before the fiscal year are not counted.
 
 declare(strict_types=1);
 
@@ -45,8 +46,8 @@ final class CashCountTransactionTest extends TestCase
         'Deferred posting counts euro cash on a kroner order as euro takings, not as a card',
         'Immediate posting moves euro cash taken since the last count from the kroner to the euro takings',
         'With box9 euro cash on an account sale the close posts is euro takings, not a card, and its Konto part is on account',
-        'A sale from before the fiscal year paid in euro is counted as euro takings, not as a card',
-        'A sale dated in a deleted fiscal year or in no fiscal year is not counted, with or without box9',
+        'SST-1116: a sale from before the fiscal year paid in euro is not counted',
+        'SST-1116: no sale from before the fiscal year is counted, whatever its fiscal year, with or without box9',
     ];
 
     /** @var array{exit:int, stdout:string, stderr:string}|null */

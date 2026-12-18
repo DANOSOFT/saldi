@@ -11,6 +11,7 @@
 // History:
 // 20261101 CL/MJ SST-910 Created.
 // 20261111 CDX/NTR Isolate the test class database and session.
+// 20261215 CL/MJ SST-883 Taking back a delivery from a warehouse taken out of use gives a batch in the warehouse the stock goes to.
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -261,6 +262,35 @@ final class ReturnPurchaseBatchTest extends CharacterizationTestCase
         $this->assertCount(1, $batches);
         $this->assertEqualsWithDelta(0.0, (float)$batches[0]['rest'], 0.001);
         $this->assertEqualsWithDelta(0.0, self::stockOf($item), 0.001);
+        $this->assertEqualsWithDelta(self::stockOf($item), self::stockFromBatches($item), 0.001);
+    }
+
+    /**
+     * SST-883: the sale was delivered from warehouse 7, which has since been taken out of use, and part of the
+     * delivery is taken back on the same line. The stock goes to warehouse 1, so the batch for it is made there
+     * and the empty batch in warehouse 7 stays empty.
+     */
+    public function test_taking_back_a_delivery_from_a_removed_warehouse_gives_a_batch_in_the_warehouse_the_stock_goes_to(): void
+    {
+        $item = self::$fx->item(['beholdning' => 0.0, 'kostpris' => 50.00]);
+        ['sale' => $sale, 'batch' => $batch] = $this->boughtAndSold($item);
+        self::rows('UPDATE batch_kob SET lager = 7 WHERE id = $1', [$batch['id']]);
+        self::rows('UPDATE batch_salg SET lager = 7 WHERE batch_kob_id = $1', [$batch['id']]);
+        self::rows('UPDATE ordrelinjer SET lager = 7 WHERE id = $1', [self::lineId($sale['id'])]);
+        # Warehouse 1 is the only one left; 7 has no art='LG' row any more.
+        self::rows("INSERT INTO grupper (beskrivelse, kodenr, art, box1, fiscal_year) VALUES ('Lager 1 (test)', '1', 'LG', '', $1)", [self::$regnaar]);
+
+        try {
+            $this->deliver($sale['id'], -2);
+        } finally {
+            self::rows("DELETE FROM grupper WHERE art = 'LG' AND beskrivelse = 'Lager 1 (test)'");
+        }
+
+        $batches = self::batches($item);
+        $this->assertCount(2, $batches);
+        $this->assertEqualsWithDelta(0.0, (float)$batches[0]['rest'], 0.001, 'the batch in the removed warehouse stays empty');
+        $this->assertSame(1, (int)self::one('SELECT lager FROM batch_kob WHERE id = $1', [$batches[1]['id']])['lager']);
+        $this->assertEqualsWithDelta(2.0, (float)$batches[1]['rest'], 0.001);
         $this->assertEqualsWithDelta(self::stockOf($item), self::stockFromBatches($item), 0.001);
     }
 }

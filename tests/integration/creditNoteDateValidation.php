@@ -1,6 +1,8 @@
 <?php
 // 20260914 CDX/LH Exercise credit-note classification and the actual approval/delivery/posting guards.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run: php tests/integration/creditNoteDateValidation.php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../../includes/ordrefunc.php';
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) {

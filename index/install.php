@@ -50,6 +50,7 @@
 // 20261023 CL/NTR Added tekst_key to tekster table, and added an index on (sprog_id, tekst_key) for faster lookups. This is needed for the new translation system to work properly.
 // 20261110 CDX/NTR Release 5.1.1: include the signup schema and trial columns on fresh installs.
 // 20261111 CL/ASR SD-731: a new install also creates the operator panel's master tables (operator_panel_schema()).
+// 20261111 CL/ASR SD-816: a new install also creates the accountant panel's master tables (partner_panel_schema()).
 // 20261116 CL/MMR SST-984 regnskab gets the e-invoice counter invoices on fresh installs, so a webhook before the first login still counts.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261130 CL/MMR SST-984 The invoices column uses DEFAULT 0 instead of DEFAULT(0), which older MySQL and MariaDB versions do not accept.
@@ -342,6 +343,8 @@ if (isset($_POST['opret'])){
 	// End of 5.1.1 signup schema.
 	include_once(__DIR__ . "/../includes/structure/operatorPanelSchema.php"); # the operator panel's master tables (SD-731)
 	operator_panel_schema();
+	include_once(__DIR__ . "/../includes/structure/partnerPanelSchema.php"); # the accountant panel's master tables (SD-816)
+	partner_panel_schema();
 	$qtxt = "insert into settings(var_name,var_grp,var_value,var_description,user_id) values ";
 	$qtxt.= "('timezone','globals','Europe/Copenhagen','Global Timezone','0')";
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);

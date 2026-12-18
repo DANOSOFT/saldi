@@ -1,5 +1,5 @@
 <?php	
-// ------------- debitor/massefakt.php ----- (modul nr 6)------ ver 5.1.1----2026-11-19-------
+// ------------- debitor/massefakt.php ----- (modul nr 6)------ ver 5.1.1----2026-12-06-------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -33,6 +33,7 @@
 //                 A negative line is never split.
 //                 The remainder order keeps the order's reverse charge (omvbet), department (afd), PBS, e-mail, phone, extra fields and performed_by, as Del ordre copies them.
 //                 Without omvbet a credit note of the remainder credited VAT the invoice never charged, and a remainder saved or invoiced on the order page was charged VAT.
+// 20261206 GEM/LH Removed commented-out legacy momsupdat() block.
 
 @session_start();
 $s_id=session_id();
@@ -426,41 +427,4 @@ $tmp=array($ordre_id,$leveres);
 return $tmp;
 } #endfunc findnext
 
-/*
-function momsupdat($ordre_id){
-	$linje_id=array();
-	$linjesum=array();
-	$projekt=array(); #nodlosninig til initiering af projektfelt hvis ikke sat.
-	$momsgrundlag=0;
-	$ordresum=0;
-	$x=0;
-# echo "select status, projekt, momssats from ordrer where id='$ordre_id' and status < '4'<br>";	
-	if ($r=db_fetch_array(db_select("select status, projekt, momssats from ordrer where id='$ordre_id' and status < '4'",__FILE__ . " linje " . __LINE__))) {
-		$momssats=(float)$r['momssats'];
-		$projekt[0]=(int)$r['projekt'];
-		$q=db_select("select * from ordrelinjer where ordre_id='$ordre_id'");
-		while ($r=db_fetch_array($q)) {
-			$x++;
-			$linje_id[$x]=$r['id'];
-			if ($r['bilag']>=0) {
-				if ($projekt[0]) $projekt[$x]=$projekt[0];
-				else $projekt[$x]=(int)$r['projekt'];
-				$linjesum[$x]=round(($r['pris']*$r['antal']-($r['pris']*$r['antal']*$r['rabat']/100))+0.0001,2); #Afrunding tilfoejet 2009.01.26 grundet diff i ordre 98 i saldi_104
-				$ordresum+=$linjesum[$x];
-				if ($r['momsfri']!='on') {
-					$momsgrundlag+=$linjesum[$x];
-				} 
-			}
-		}
-		$linjeantal=$x;
-		$moms=round(($momsgrundlag*$momssats/100)+0.0001,2);
-# echo "update ordrer set sum='$ordresum', moms='$moms' where id='$ordre_id'<br>";		
-		db_modify("update ordrer set sum='$ordresum',moms='$moms' where id='$ordre_id'",__FILE__ . " linje " . __LINE__);
-		for ($x=1;$x<=$linjeantal;$x++) {
-# echo "update ordrelinjer set projekt=$projekt[$x] where id = $linje_id[$x]<br>";		
-			db_modify("update ordrelinjer set projekt=$projekt[$x] where id = $linje_id[$x]");
-			}
-	}
-}
-*/
 ?>

@@ -17,6 +17,7 @@
 // 20261022 CL/NTR Removed the stale "six stock pages" defect note; SD-619 fixed them and they are in PAGES.
 // 20261027 CL/LH The stock balance list no longer ends the session on first open (MB-99, SD-623); its
 //                test now asserts that both opens stay on the page instead of pinning the bounce.
+// 20261211 CDX/NTR Keep the page smoke test independent of the remote Assist widget.
 
 import { test, expect } from "@playwright/test";
 import { login, logout, captureDialogs, expectNoPhpFailure } from "./support/app.mjs";
@@ -64,6 +65,11 @@ test.describe("module pages load", () => {
 
   test.beforeAll(async ({ browser }) => {
     page = await browser.newPage();
+    // A deferred widget can delay DOMContentLoaded even after the PHP page responds.
+    await page.route(
+      (url) => url.hostname === "wuweiworkai.com" && /^\/chaty-(v2|guide)\/widget\.js$/.test(url.pathname),
+      (route) => route.abort(),
+    );
     captureDialogs(page);
     await login(page);
   });
