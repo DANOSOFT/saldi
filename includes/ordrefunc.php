@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-17 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -238,6 +238,7 @@
 //                The returside goes through nav_sanitize_returside() first: finans/ordre.php passes it straight from the request (review).
 // 20261217 CL/MMR SST-1037 batch_salg() and bogfor_indbetaling() escape the project number before it goes into SQL, so P'1 posts.
 //                 Their includes of version.php, genberegn.php and forfaldsdag.php go through __DIR__.
+// 20261218 CL/MMR SST-1037 The stored project numbers are escaped with db_escape_string(..., false), so a LATIN9 ledger keeps their bytes (Saul's review).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 include_once(__DIR__ . '/stdFunc/warehouse.php'); # warehouseIsDefined() - used when posting stock
@@ -2195,7 +2196,7 @@ function batch_salg($id)
 			$pris *= $row['procent'] / 100; #20150817
 		}
 		$linjekostpris = $row['kostpris'] * 1;
-		$projekt = db_escape_string((string)$row['projekt']); # 20261217 Only used in SQL (SST-1037)
+		$projekt = db_escape_string((string)$row['projekt'], false); # 20261217 Only used in SQL (SST-1037)
 		$bogf_konto = $row['bogf_konto'];
 		$fast_db = $row['fast_db'];
 		$samlevare = $row['samlevare'];
@@ -2524,7 +2525,7 @@ function bogfor_indbetaling($id, $webservice) {
 		if (!$valuta) {
 			$valuta = $baseCurrency;
 		}
-		$projekt[0] = db_escape_string((string)$r['projekt']); # 20261217 Only used in SQL (SST-1037)
+		$projekt[0] = db_escape_string((string)$r['projekt'], false); # 20261217 Only used in SQL (SST-1037)
 		$betalingsbet = $r['betalingsbet'];
 		$betalingsdage = $r['betalingsdage'] * 1;
 		$betalt = $r['betalt'] * 1;

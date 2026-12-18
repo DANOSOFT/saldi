@@ -28,6 +28,9 @@
 //                         ending the page. Like remoteBooking/api.php, the runner then rolls back its own
 //                         transaction itself, and reports transactionDepth and connectionIdle.
 //
+// argv 4 (optional): the installation's charset, e.g. "LATIN9", to run as on such an installation
+// (support/ConnectEncodingStream.php); without it the stack's own includes/connect.php decides.
+//
 // Prints a single JSON object on the LAST line of stdout.
 //
 // History:
@@ -41,14 +44,20 @@
 // 20261118 CL/MMR SST-1008 Scenario invoice-webservice.
 // 20261201 CL/MMR SST-1008 invoice-webservice closes its own transaction on an error answer, as remoteBooking does (CodeRabbit).
 //                 It reports the transaction depth and whether the connection is idle.
+// 20261218 CL/MMR SST-1037 Optional argv 4: the installation's charset (LATIN9 project numbers, Saul's review).
 
 if ($argc < 4) {
-    fwrite(STDERR, "usage: php run_order_invoice.php <invoice|invoice_dated|invoice-webservice|reinvoice> <ordre_id> <tenant_db>\n");
+    fwrite(STDERR, "usage: php run_order_invoice.php <invoice|invoice_dated|invoice-webservice|reinvoice> <ordre_id> <tenant_db> [charset]\n");
     exit(2);
 }
 $scenario = $argv[1];
 $ordreId = (int)$argv[2];
 $tenantDb = $argv[3];
+$chartestEncode = $argv[4] ?? '';
+if ($chartestEncode !== '') {
+    require_once __DIR__ . '/ConnectEncodingStream.php';
+    ConnectEncodingStream::register(dirname(__DIR__, 3) . '/includes/connect.php', $chartestEncode);
+}
 
 require __DIR__ . '/bootstrap_ordrefunc.php';
 error_reporting(E_ALL);

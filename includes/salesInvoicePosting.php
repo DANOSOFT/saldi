@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- includes/salesInvoicePosting.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 // 20261201 CDX/NTR Preserve MB-49 refusal checks for POS card payments that write no ledger rows.
 // 20261210 CDX/NTR Carry master's reverse-charge VAT rules and mixed Konto tender posting into the sales engine.
 // 20261217 CL/MMR SST-1037 The order's and the lines' project numbers are escaped before they go into the posting SQL, so P'1 posts.
+// 20261218 CL/MMR SST-1037 The stored project numbers are escaped with db_escape_string(..., false), so a LATIN9 ledger keeps their bytes (Saul's review).
 
 require_once __DIR__ . '/invoicePosting.php';
 require_once __DIR__ . '/orderFuncIncludes/posPaymentType.php';
@@ -155,7 +156,7 @@ function post_sales_invoice($id, $kilde) {
 		if (!$valuta) {
 			$valuta = $baseCurrency;
 		}
-		$projekt[0] = db_escape_string((string)$r['projekt']); # 20261217 Only used in SQL: a project number like P'1 no longer breaks the posting (SST-1037)
+		$projekt[0] = db_escape_string((string)$r['projekt'], false); # 20261217 Only used in SQL: a project number like P'1 no longer breaks the posting (SST-1037)
 		$betalingsbet = $r['betalingsbet'];
 		$betalingsdage = (int)$r['betalingsdage'];
 		$betalt = (float)$r['betalt'];
@@ -639,7 +640,7 @@ function post_sales_invoice($id, $kilde) {
 	$q = db_select("select distinct(projekt) from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$p++;
-		$projekt[$p] = db_escape_string(trim((string)$r['projekt'])); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
+		$projekt[$p] = db_escape_string(trim((string)$r['projekt']), false); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
 		($projektliste) ? $projektliste .= "<br>" . $projekt[$p] : $projektliste = $projekt[$p];
 	}
 	($p) ? $projektantal = $p : $projektantal = 1;
@@ -1252,7 +1253,7 @@ function sales_invoice_balance_difference($id, $headerTotal, $valuta, $valutakur
 	$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where $tmp and vare_id >'0'", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		$p++;
-		$projekt[$p] = db_escape_string(trim($r['projekt'])); # 20261217 Only used in SQL (SST-1037)
+		$projekt[$p] = db_escape_string(trim($r['projekt']), false); # 20261217 Only used in SQL (SST-1037)
 	}
 	$projektantal = ($p) ? $p : 1;
 	if (!$p)

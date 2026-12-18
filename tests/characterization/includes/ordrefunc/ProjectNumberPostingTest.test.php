@@ -12,6 +12,7 @@
 // History:
 // 20261217 CL/MMR SST-1037 Created.
 // 20261217 CL/MMR SST-1037 No project (NULL or empty) posts as before and adds no null-to-string diagnostics (Codex).
+// 20261218 CL/MMR SST-1037 LATIN9 installation: stored project numbers whose bytes are also valid UTF-8 keep them (Saul's review).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -168,6 +169,62 @@ final class ProjectNumberPostingTest extends CharacterizationTestCase
         $this->assertSame([$project], array_values(array_unique(array_column($rows, 'projekt'))), 'every ledger row has the project as typed');
         $open = self::one('SELECT projekt FROM openpost WHERE refnr = $1', [$order['id']]);
         $this->assertSame($project, $open['projekt'], 'the open item lists the project as typed');
+    }
+
+    /**
+     * @return array<string, array{0: string}> Project numbers whose LATIN9 bytes are also valid UTF-8: Æ§1 is C6 A7 31
+     *                                         (U+01A7 in UTF-8) and ÃŠble is C3 A6 62 6C 65 ("æble" in UTF-8).
+     */
+    public static function latin9ProjectsThatLookLikeUtf8(): array
+    {
+        return [
+            'C6 A7' => ['Æ§1'],
+            'C3 A6' => ['ÃŠble'],
+        ];
+    }
+
+    /**
+     * On a LATIN9 installation the project read from the database is already in the connection's encoding. Escaped as
+     * typed input (db_escape_string() without false) it would be converted to Windows-1252 and stop matching its own
+     * lines; escaped with false the sales invoice posts and every row keeps the project as stored.
+     */
+    #[DataProvider('latin9ProjectsThatLookLikeUtf8')]
+    public function test_a_sales_invoice_on_a_latin9_installation_keeps_the_stored_project(string $project): void
+    {
+        $item = self::$fx->item(['beholdning' => 10.0, 'salgspris' => 100.00, 'kostpris' => 40.00]);
+        $sale = self::$fx->order(self::$fx->debtor(), [['item' => $item, 'antal' => 2]]);
+        self::rows('UPDATE ordrer SET projekt = $1 WHERE id = $2', [$project, $sale['id']]);
+        self::rows('UPDATE ordrelinjer SET projekt = $1 WHERE ordre_id = $2', [$project, $sale['id']]);
+
+        $out = $this->runChildJson('run_order_invoice.php', ['invoice', $sale['id'], CharacterizationEnv::testDb(), 'LATIN9']);
+
+        $this->assertSame('OK', $out['bogfor'], 'the invoice is booked');
+        $rows = self::rows('SELECT debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$sale['id']]);
+        $this->assertNotEmpty($rows, 'the invoice is in the ledger');
+        $this->assertEqualsWithDelta(self::sumOf($rows, 'debet'), self::sumOf($rows, 'kredit'), 0.0001, 'the posting balances');
+        $this->assertSame([$project], array_values(array_unique(array_column($rows, 'projekt'))), 'every ledger row has the project as stored');
+        $line = self::one('SELECT projekt FROM ordrelinjer WHERE ordre_id = $1 AND posnr > 0', [$sale['id']]);
+        $this->assertSame($project, $line['projekt'], 'batch_salg() keeps the project on the line');
+        $open = self::one('SELECT amount, projekt FROM openpost WHERE refnr = $1', [$sale['id']]);
+        $this->assertEqualsWithDelta(250.0, (float)$open['amount'], 0.0001, 'the open item has the invoice total');
+        $this->assertSame($project, $open['projekt'], 'the open item lists the project as stored');
+    }
+
+    /** The same stored LATIN9 projects on a purchase invoice: post_purchase_invoice() still finds the project's lines. */
+    #[DataProvider('latin9ProjectsThatLookLikeUtf8')]
+    public function test_a_purchase_invoice_on_a_latin9_installation_keeps_the_stored_project(string $project): void
+    {
+        $order = $this->receivedPurchase($project);
+
+        $out = $this->runChildJson('run_invoice_posting_adapter.php', [$order['id'], CharacterizationEnv::testDb(), self::$regnaar, 'LATIN9']);
+
+        $this->assertNull($out['result'], 'the purchase posting ran to its end');
+        $rows = self::rows('SELECT debet, kredit, projekt FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'debet'), 0.0001, '100 + 25 % VAT are debited');
+        $this->assertEqualsWithDelta(125.0, self::sumOf($rows, 'kredit'), 0.0001, 'and credited to the supplier');
+        $this->assertSame([$project], array_values(array_unique(array_column($rows, 'projekt'))), 'every ledger row has the project as stored');
+        $open = self::one('SELECT projekt FROM openpost WHERE refnr = $1', [$order['id']]);
+        $this->assertSame($project, $open['projekt'], 'the open item lists the project as stored');
     }
 
     /**
