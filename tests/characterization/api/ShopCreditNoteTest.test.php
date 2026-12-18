@@ -13,6 +13,8 @@
 //                A failed line delete keeps the header, so no copied line points at a deleted order (CodeRabbit).
 // 20261216 CL/MJ SST-1145 The cleanup leaves an invoiced credit note alone and names it in the answer (review).
 // 20261217 CL/MJ SST-1145 A call made while another call holds the original waits for that call's credit note and makes none of its own (CodeRabbit).
+// 20261218 CL/MJ SST-1145 The credit note is not visible to others before its lines are copied (CodeRabbit).
+//                The three tests of the cleanup are gone with the cleanup itself: a failed copy is rolled back.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -37,12 +39,7 @@ final class ShopCreditNoteTest extends CharacterizationTestCase
 	protected function tearDown(): void
 	{
 		self::rows('DROP TRIGGER IF EXISTS sst1145_refuse_line ON ordrelinjer');
-		self::rows('DROP TRIGGER IF EXISTS sst1145_refuse_line_delete ON ordrelinjer');
 		self::rows('DROP FUNCTION IF EXISTS sst1145_refuse_line()');
-		self::rows('DROP TRIGGER IF EXISTS sst1145_invoiced_header ON ordrer');
-		self::rows('DROP FUNCTION IF EXISTS sst1145_invoiced_header()');
-		self::rows('DROP TRIGGER IF EXISTS sst1145_refuse_delete ON ordrer');
-		self::rows('DROP FUNCTION IF EXISTS sst1145_refuse_delete()');
 	}
 
 	/** The reported case: the credit note gets the original lines with negative quantities and is invoiced. */
@@ -88,67 +85,43 @@ final class ShopCreditNoteTest extends CharacterizationTestCase
 		$this->assertSame((int)$dk['id'], (int)$retry);
 	}
 
-	/** The credit note cannot be removed again either: the answer says it is still there instead of "no credit note created". */
-	public function testACreditNoteThatCannotBeRemovedIsNamedInTheAnswer(): void
+	/** While the lines are being copied, other connections can't see the credit note, so no one can invoice it half copied. */
+	public function testACreditNoteIsNotVisibleBeforeItsLinesAreCopied(): void
 	{
 		[$shopId, $original] = $this->invoicedShopOrder();
-		self::rows("CREATE FUNCTION sst1145_refuse_line() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'refused by the test'; END \$\$");
-		self::rows('CREATE TRIGGER sst1145_refuse_line BEFORE INSERT ON ordrelinjer FOR EACH ROW WHEN (NEW.kred_linje_id > 0 AND NEW.posnr = 2) EXECUTE FUNCTION sst1145_refuse_line()');
-		self::rows("CREATE FUNCTION sst1145_refuse_delete() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'refused by the test'; END \$\$");
-		self::rows("CREATE TRIGGER sst1145_refuse_delete BEFORE DELETE ON ordrer FOR EACH ROW WHEN (OLD.art = 'DK') EXECUTE FUNCTION sst1145_refuse_delete()");
+		// a second connection holds back every insert into ordrelinjer, so the call stops after its header
+		$other = CharacterizationEnv::connect(CharacterizationEnv::testDb());
+		CharacterizationEnv::rows($other, 'BEGIN');
+		CharacterizationEnv::rows($other, 'LOCK TABLE ordrelinjer IN SHARE MODE');
+		$errFile = tmpfile();
+		$proc = proc_open(
+			[PHP_BINARY, __DIR__ . '/../support/run_rest_api.php', $this->creditRequest($shopId)],
+			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $errFile],
+			$pipes
+		);
+		$this->assertIsResource($proc, 'could not start child php');
+		fclose($pipes[0]);
+		$waiting = [];
+		for ($i = 0; $i < 100 && $waiting === []; $i++) {
+			usleep(100000);
+			$waiting = self::rows("SELECT pid FROM pg_locks WHERE relation = 'ordrelinjer'::regclass AND NOT granted");
+		}
+		$seen = self::rows("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
+		CharacterizationEnv::rows($other, 'COMMIT');
+		pg_close($other);
+		$stdout = (string)stream_get_contents($pipes[1]);
+		fclose($pipes[1]);
+		proc_close($proc);
+		rewind($errFile);
+		$stderr = (string)stream_get_contents($errFile);
+		fclose($errFile);
 
-		$answer = $this->credit($shopId);
-
-		$dk = self::one("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
-		$this->assertNotNull($dk, 'the credit note is still there');
-		$this->assertIsString($answer);
-		$this->assertStringNotContainsString('no credit note', $answer);
-		$this->assertStringContainsString("cleanup of credit note {$dk['id']} failed", $answer);
-
-		$this->tearDown();
-		self::rows('DELETE FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]);
-		self::rows('DELETE FROM ordrer WHERE id = $1', [$dk['id']]);
-	}
-
-	/** The copied line cannot be deleted: the header is kept too, so no line is left pointing at a deleted order. */
-	public function testAFailedLineDeleteKeepsTheHeader(): void
-	{
-		[$shopId, $original] = $this->invoicedShopOrder();
-		self::rows("CREATE FUNCTION sst1145_refuse_line() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'refused by the test'; END \$\$");
-		self::rows('CREATE TRIGGER sst1145_refuse_line BEFORE INSERT ON ordrelinjer FOR EACH ROW WHEN (NEW.kred_linje_id > 0 AND NEW.posnr = 2) EXECUTE FUNCTION sst1145_refuse_line()');
-		self::rows('CREATE TRIGGER sst1145_refuse_line_delete BEFORE DELETE ON ordrelinjer FOR EACH ROW WHEN (OLD.kred_linje_id > 0) EXECUTE FUNCTION sst1145_refuse_line()');
-
-		$answer = $this->credit($shopId);
-
-		$dk = self::one("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
-		$this->assertNotNull($dk, 'the header is kept');
-		$this->assertCount(1, self::rows('SELECT id FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]), 'the copied line still has its header');
-		$this->assertStringContainsString("cleanup of credit note {$dk['id']} failed", (string)$answer);
-
-		$this->tearDown();
-		self::rows('DELETE FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]);
-		self::rows('DELETE FROM ordrer WHERE id = $1', [$dk['id']]);
-	}
-
-	/** The credit note the lookup returns is already invoiced (another call's, made at the same moment): the cleanup leaves it and its lines alone. */
-	public function testTheCleanupLeavesAnInvoicedCreditNoteAlone(): void
-	{
-		[$shopId, $original] = $this->invoicedShopOrder();
-		self::rows("CREATE FUNCTION sst1145_refuse_line() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'refused by the test'; END \$\$");
-		self::rows('CREATE TRIGGER sst1145_refuse_line BEFORE INSERT ON ordrelinjer FOR EACH ROW WHEN (NEW.kred_linje_id > 0 AND NEW.posnr = 2) EXECUTE FUNCTION sst1145_refuse_line()');
-		self::rows("CREATE FUNCTION sst1145_invoiced_header() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN NEW.status := 3; RETURN NEW; END \$\$");
-		self::rows("CREATE TRIGGER sst1145_invoiced_header BEFORE INSERT ON ordrer FOR EACH ROW WHEN (NEW.art = 'DK') EXECUTE FUNCTION sst1145_invoiced_header()");
-
-		$answer = $this->credit($shopId);
-
-		$dk = self::one("SELECT id FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
-		$this->assertNotNull($dk, 'the invoiced credit note is kept');
-		$this->assertStringContainsString("credit note {$dk['id']} is already invoiced", (string)$answer);
-		$this->assertCount(1, self::rows('SELECT id FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]), 'and so is its line');
-
-		$this->tearDown();
-		self::rows('DELETE FROM ordrelinjer WHERE ordre_id = $1', [$dk['id']]);
-		self::rows('DELETE FROM ordrer WHERE id = $1', [$dk['id']]);
+		$this->assertNotSame([], $waiting, "the call reached the line copy\nstdout: $stdout\nstderr: $stderr");
+		$this->assertSame([], $seen, 'the credit note is not visible while its lines are missing');
+		$dk = self::one("SELECT id, status FROM ordrer WHERE art = 'DK' AND kred_ord_id = $1", [$original['id']]);
+		$this->assertNotNull($dk, "the credit note is made once the copy can go on\nstdout: $stdout\nstderr: $stderr");
+		$this->assertGreaterThanOrEqual(3, (int)$dk['status']);
+		$this->assertCount(2, self::rows('SELECT id FROM ordrelinjer WHERE ordre_id = $1 AND vare_id > 0', [$dk['id']]));
 	}
 
 	/** A purchase order that already has the credit note's order number gets no lines, and the credit note is found by itself. */

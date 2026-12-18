@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- api/rest_api.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -128,6 +128,8 @@
 //                The answer then names the invoiced credit note it left instead of saying none was created.
 // 20261217 CL/MJ SST-1145 create_credit_note(): the order number and the original order are locked from the duplicate check until its credit note is inserted, so two calls at once make one credit note, and each call copies lines only to its own (CodeRabbit).
 //                The number's lock is taken before the original's, so two calls can't deadlock.
+// 20261218 CL/MJ SST-1145 create_credit_note(): the lines are copied in the same transaction as the credit note's header, so a failed copy rolls both back and no one can invoice a partly copied credit note (CodeRabbit).
+//                This replaces the cleanup of 20261215 and 20261216, which could delete lines of a credit note invoiced at the same moment.
 
 
 date_default_timezone_set('Europe/Copenhagen');
@@ -1197,10 +1199,9 @@ function create_credit_note($shop_ordre_id) {
 		fclose($log);
 		return "Failed to create credit note order";
 	}
-	transaktion('commit');
 	fwrite($log, __line__ . " Credit note order id: $credit_saldi_id\n");
 
-	// 7. Copy order lines with negated antal
+	// 7. Copy order lines with negated antal, in the header's transaction, so nothing can see or invoice a partly copied credit note
 	global $db_modify_fejl;
 	$db_modify_fejl = false; // set by db_modify() in webservice mode when a write fails
 	$q = db_select("SELECT * FROM ordrelinjer WHERE ordre_id='$original_saldi_id'", __FILE__ . " linje " . __LINE__);
@@ -1223,30 +1224,13 @@ function create_credit_note($shop_ordre_id) {
 	}
 	fwrite($log, __line__ . " Copied $line_count order lines\n");
 	if ($db_modify_fejl || !$line_count) {
-		// An empty or partial credit note would be refused at invoicing and would block the next try (step 3), so it is removed again.
-		$db_modify_fejl = false;
-		// only a credit note that is not invoiced: with two calls at once the lookup can return the other call's finished one
-		db_modify("DELETE FROM ordrelinjer WHERE ordre_id='$credit_saldi_id' AND ordre_id IN (SELECT id FROM ordrer WHERE id='$credit_saldi_id' AND art='DK' AND status='0')", __FILE__ . " linje " . __LINE__);
-		if (!$db_modify_fejl) {
-			// the header stays while lines still point at it
-			db_modify("DELETE FROM ordrer WHERE id='$credit_saldi_id' AND art='DK' AND status='0'", __FILE__ . " linje " . __LINE__);
-		}
-		if ($db_modify_fejl) {
-			$db_modify_fejl = false;
-			fwrite($log, __line__ . " Lines not copied; cleanup of credit note $credit_saldi_id failed\n");
-			fclose($log);
-			return "Order lines of order $original_saldi_id could not be copied, and the cleanup of credit note $credit_saldi_id failed; check it in Saldi before trying again";
-		}
-		if (db_fetch_array(db_select("SELECT id FROM ordrer WHERE id='$credit_saldi_id'", __FILE__ . " linje " . __LINE__))) {
-			// left alone because it is already invoiced
-			fwrite($log, __line__ . " Lines not copied; credit note $credit_saldi_id is invoiced and was left as it is\n");
-			fclose($log);
-			return "Order lines of order $original_saldi_id could not be copied; credit note $credit_saldi_id is already invoiced and was left as it is";
-		}
-		fwrite($log, __line__ . " Lines not copied; credit note $credit_saldi_id removed\n");
+		// an empty or partial credit note would be refused at invoicing and would block the next try (step 3)
+		transaktion('rollback');
+		fwrite($log, __line__ . " Lines not copied; credit note $credit_saldi_id rolled back\n");
 		fclose($log);
 		return "Order lines of order $original_saldi_id could not be copied; no credit note created";
 	}
+	transaktion('commit');
 
 	// 8. Invoice the credit note
 	fclose($log);
