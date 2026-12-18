@@ -1,5 +1,5 @@
 <?php
-// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.11.17 ---
+// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -53,6 +53,10 @@
 // 20261113 CL/ASR Ids, the posting limit, hints and closed rows use --text-2 instead of --text-3, so they are readable in the light theme.
 //                 The off switch and the closed-status dot use --text-3 instead of --text-4. The design-system token values are unchanged.
 // 20261117 CDX/NTR Show the Admin Panel link only to master users with admin rights.
+// 20261217 CL/MMR SST-1058 Saving and Genberegn only run on a POST that carries the session's csrf_token (perm_require_post_csrf()) from an admin.
+//                 Genberegn is a form in its dialog instead of a beregn=1 link; afterwards the page redirects to the list (Post/Redirect/Get), so reloading does not run it again.
+//                 The update that turned lukket NULL into '' on every page load is gone; the list reads NULL as open instead.
+//                 In the two edited blocks, if_isset() lookups are now ifset()/if_array() and the reconnects include connect.php relative to this file.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -77,7 +81,6 @@ $lukket=array();
 
 $rediger    = if_isset($_GET, NULL, 'rediger');
 $showClosed = if_isset($_GET, NULL, 'showClosed');
-$beregn     = if_isset($_GET, NULL, 'beregn');
 $sort       = if_isset($_GET, NULL, 'sort');
 $sort2      = if_isset($_GET, NULL, 'sort2');
 $desc       = if_isset($_GET, NULL, 'desc');
@@ -102,32 +105,51 @@ if (!$admin) $rediger = NULL;
 $vr_saved = NULL; # number of regnskaber written by the last POST
 $vr_notes = array(); # messages from the recalculation
 
-if (isset($_POST['submit']) && $admin) {
+// 20261217 CL/MMR SST-1058 Saving (submit) and recalculation (beregn) change the registry, so they need a POST with the
+//                 session's csrf_token, refused with 403 before anything is written. A GET never starts either of them.
+if (empty($_SESSION['csrf_token'])) {
+	$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$vr_isPost = (ifset($_SERVER, 'REQUEST_METHOD', '') === 'POST');
+$beregn = NULL;
+if ($vr_isPost && (isset($_POST['submit']) || isset($_POST['beregn']))) {
+	// The master database's pages do not get permissions.php from online.php.
+	include_once(__DIR__ . "/../includes/permissions.php");
+	perm_require_post_csrf(false);
+	if (!isset($_POST['submit']) && $admin) $beregn = 1;
+}
+// Notes from a recalculation that redirected back to the list (see vr_redirect() below).
+if (!$vr_isPost && !empty($_SESSION['vr_recalc_notes'])) {
+	$vr_notes = (array) $_SESSION['vr_recalc_notes'];
+	unset($_SESSION['vr_recalc_notes']);
+}
+
+if ($vr_isPost && isset($_POST['submit']) && $admin) {
 	$rediger="on";
-	$db_antal = if_isset($_POST, NULL, 'db_antal');
-	$id = if_isset($_POST, NULL, 'id');
-	$gl_brugerantal = if_isset($_POST, NULL, 'gl_brugerantal');
-	$gl_posteringer = if_isset($_POST, NULL, 'gl_posteringer');
-	$brugerantal = if_isset($_POST, NULL, 'brugerantal');
-	$posteringer = if_isset($_POST, NULL, 'posteringer');
-	$gl_lukket = if_isset($_POST, NULL, 'gl_lukket');
-	$lukket = if_isset($_POST, array(), 'lukket');
-	$gl_lukkes = if_isset($_POST, NULL, 'gl_lukkes');
-	$lukkes = if_isset($_POST, NULL, 'lukkes');
-	$gl_betalt_til = if_isset($_POST, NULL, 'gl_betalt_til');
-	$betalt_til = if_isset($_POST, NULL, 'betalt_til');
-	$gl_logintekst = if_isset($_POST, NULL, 'gl_logintekst');
-	$logintekst = if_isset($_POST, NULL, 'logintekst');
+	$db_antal = ifset($_POST, 'db_antal');
+	$id = ifset($_POST, 'id');
+	$gl_brugerantal = ifset($_POST, 'gl_brugerantal');
+	$gl_posteringer = ifset($_POST, 'gl_posteringer');
+	$brugerantal = ifset($_POST, 'brugerantal');
+	$posteringer = ifset($_POST, 'posteringer');
+	$gl_lukket = ifset($_POST, 'gl_lukket');
+	$lukket = if_array($_POST, 'lukket');
+	$gl_lukkes = ifset($_POST, 'gl_lukkes');
+	$lukkes = ifset($_POST, 'lukkes');
+	$gl_betalt_til = ifset($_POST, 'gl_betalt_til');
+	$betalt_til = ifset($_POST, 'betalt_til');
+	$gl_logintekst = ifset($_POST, 'gl_logintekst');
+	$logintekst = ifset($_POST, 'logintekst');
 
 	$vr_saved = 0;
 	for ($x=1;$x<=$db_antal; $x++) {
 		if (!isset($id[$x])) continue;
-		$brugerantal[$x] = (int) preg_replace('/\D/', '', if_isset($brugerantal, 0, $x));
-		$posteringer[$x] = (int) preg_replace('/\D/', '', if_isset($posteringer, 0, $x));
+		$brugerantal[$x] = (int) preg_replace('/\D/', '', ifset($brugerantal, $x, 0));
+		$posteringer[$x] = (int) preg_replace('/\D/', '', ifset($posteringer, $x, 0));
 		$lukket[$x]      = (isset($lukket[$x]) && $lukket[$x]) ? 'on' : '';
-		$gl_brugerantal[$x] = (int) if_isset($gl_brugerantal, 0, $x);
-		$gl_posteringer[$x] = (int) if_isset($gl_posteringer, 0, $x);
-		$gl_lukket[$x]      = if_isset($gl_lukket, '', $x);
+		$gl_brugerantal[$x] = (int) ifset($gl_brugerantal, $x, 0);
+		$gl_posteringer[$x] = (int) ifset($gl_posteringer, $x, 0);
+		$gl_lukket[$x]      = ifset($gl_lukket, $x, '');
 		if (!isset($lukkes[$x]) || !$lukkes[$x]) $lukkes[$x]="2099-12-31";
 		else $lukkes[$x]=usdate($lukkes[$x]);
 		if (!isset($betalt_til[$x]) || !$betalt_til[$x]) $betalt_til[$x]="2099-12-31";
@@ -137,9 +159,9 @@ if (isset($_POST['submit']) && $admin) {
 			$gl_posteringer[$x]!=$posteringer[$x] ||
 			$gl_lukket[$x]!=$lukket[$x] ||
 			($saldiregnskab && (
-				if_isset($gl_lukkes, '', $x)!=$lukkes[$x] ||
-				if_isset($gl_betalt_til, '', $x)!=$betalt_til[$x] ||
-				if_isset($gl_logintekst, '', $x)!=if_isset($logintekst, '', $x)
+				ifset($gl_lukkes, $x, '')!=$lukkes[$x] ||
+				ifset($gl_betalt_til, $x, '')!=$betalt_til[$x] ||
+				ifset($gl_logintekst, $x, '')!=ifset($logintekst, $x, '')
 			))
 		){
 			$vr_id = (int) $id[$x];
@@ -151,9 +173,6 @@ if (isset($_POST['submit']) && $admin) {
 			}
 		}
 	}
-} else { # 2020090 can be removed
-	$qtxt="update regnskab set lukket='' where lukket is NULL";
-	db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 }
 
 $r_ap = db_fetch_array(db_select("select var_value from settings where var_name='useAdminPanel'", __FILE__ . " linje " . __LINE__));
@@ -227,7 +246,7 @@ if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 	$qtxt = "select regnskab.*, 'on' as booking from regnskab";
 }
 $qtxt.= " where regnskab.db != '$sqdb'";
-if (!$showClosed) $qtxt.= " and lukket != 'on'";
+if (!$showClosed) $qtxt.= " and coalesce(lukket, '') != 'on'"; # NULL counts as open (SST-1058: no longer rewritten to '' on every page load)
 $qtxt.= " $order";
 $q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 while ($r=db_fetch_array($q)) {
@@ -298,16 +317,16 @@ if ($beregn && $admin) {
 						}
 					}
 				} else $sidst[$x]=NULL;
-				include("../includes/connect.php");
+				include(__DIR__ . "/../includes/connect.php");
 			} else {
 				$vr_notes[] = vr_t('Opretter database', 'Creating database')." $db_navn[$x]";
 				db_create($db_navn[$x]);
-				include("../includes/connect.php"); # db_create leaves the connection on the new database
+				include(__DIR__ . "/../includes/connect.php"); # db_create leaves the connection on the new database
 			}
 		} else {
 			$vr_notes[] = vr_t('Opretter database', 'Creating database')." $db_navn[$x]";
 			db_create($db_navn[$x]);
-			include("../includes/connect.php");
+			include(__DIR__ . "/../includes/connect.php");
 			$sidst[$x]=NULL;
 		}
 		if (!$sidst[$x]) $sidst[$x]=0;
@@ -316,11 +335,23 @@ if ($beregn && $admin) {
 		$vr_recalced++;
 	}
 	array_unshift($vr_notes, vr_t('Posteringer og seneste aktivitet er genberegnet for', 'Entries and latest activity recalculated for')." $vr_recalced ".vr_t('regnskaber', 'accounts'));
+	// Post/Redirect/Get: show the list again by GET, so a reload does not repeat the recalculation.
+	$_SESSION['vr_recalc_notes'] = $vr_notes;
+	vr_redirect(vr_url(['sort'=>ifset($_GET, 'sort'), 'sort2'=>ifset($_GET, 'sort2'), 'desc'=>ifset($_GET, 'desc') ? 'on' : NULL, 'showClosed'=>$showClosed]));
 }
 
 function vr_url($params) { # link to this page with the given state
 	$params = array_filter($params, fn($v) => isset($v) && $v !== '' && $v !== false);
 	return 'vis_regnskaber.php'.($params ? '?'.http_build_query($params) : '');
+}
+function vr_redirect($url) { # 303 to a GET of this page; the page head is usually printed already, then the browser replaces the entry
+	if (!headers_sent()) {
+		header('Location: '.$url, true, 303);
+	} else {
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=".vr_h($url)."\">";
+		print "<script>window.location.replace(".json_encode($url).");</script>";
+	}
+	exit;
 }
 function vr_sort_th($col, $label, $title='', $cls='') {
 	global $sort, $sort2, $desc, $rediger, $showClosed;
@@ -340,7 +371,8 @@ $vr_closedLabel = vr_t('Vis lukkede', 'Show closed');
 $vr_desc0 = if_isset($_GET, NULL, 'desc') ? 'on' : NULL;
 $vr_toggleClosed = vr_url(['sort'=>$sort, 'sort2'=>$sort2, 'desc'=>$vr_desc0, 'rediger'=>$rediger, 'showClosed'=>$showClosed ? NULL : 'on']);
 $vr_toggleEdit   = vr_url(['sort'=>$sort, 'sort2'=>$sort2, 'desc'=>$vr_desc0, 'showClosed'=>$showClosed, 'rediger'=>$rediger ? NULL : 'on']);
-$vr_recalcUrl    = vr_url(['sort'=>$sort, 'sort2'=>$sort2, 'desc'=>$vr_desc0, 'showClosed'=>$showClosed, 'beregn'=>1]);
+$vr_recalcUrl    = vr_url(['sort'=>$sort, 'sort2'=>$sort2, 'desc'=>$vr_desc0, 'showClosed'=>$showClosed]); # the recalculation form posts beregn here
+$vr_csrfInput    = "<input type=\"hidden\" name=\"csrf_token\" value=\"".vr_h($_SESSION['csrf_token'])."\">";
 
 print "<link rel=\"stylesheet\" href=\"../css/vis_regnskaber.css?v=20261029\">\n";
 print "<div class=\"vr\" style=\"--vr-user:".vr_h($buttonColor).";--vr-user-text:".vr_h($buttonTxtColor).";\">\n";
@@ -374,7 +406,7 @@ print "<div class=\"vr-card\">\n";
 print "<div class=\"vr-bar\"><label class=\"vr-search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-3.5-3.5\"/></svg><input type=\"search\" id=\"vrQ\" placeholder=\"".vr_t('Søg på navn, database eller e-mail', 'Search by name, database or e-mail')."\" autocomplete=\"off\" aria-label=\"".findtekst('913|Søg', $sprog_id)."\"></label>";
 print "<span class=\"vr-hint\">".($rediger ? vr_t('Ret tallene direkte i listen. Kun ændrede rækker gemmes.', 'Edit the numbers directly in the list. Only changed rows are saved.') : vr_t('Klik på et regnskab for at åbne det', 'Click an account to open it'))."</span></div>\n";
 
-if ($rediger) print "<form name=\"regnskaber\" id=\"vrForm\" action=\"".vr_h(vr_url(array_intersect_key($_GET, array_flip(['sort','sort2','desc','showClosed']))))."\" method=\"post\">\n"; # the same state the page was opened with (sort toggles direction, so the computed values would flip it)
+if ($rediger) print "<form name=\"regnskaber\" id=\"vrForm\" action=\"".vr_h(vr_url(array_intersect_key($_GET, array_flip(['sort','sort2','desc','showClosed']))))."\" method=\"post\">$vr_csrfInput\n"; # the same state the page was opened with (sort toggles direction, so the computed values would flip it)
 
 print "<div class=\"vr-table-scroll\">\n<table class=\"vr-t".($rediger ? " vr-edit" : "")."\" id=\"vrTable\">\n<thead><tr>"; # scrolls sideways on narrow windows (the card clips); vr-edit = no pointer cursor on rows, a click opens nothing in edit mode
 print vr_sort_th('id', 'Id', '', 'vr-r vr-id');
@@ -438,7 +470,7 @@ print "</div>\n</section>\n";
 // ---------- dialogs and toast ----------
 print "<div class=\"vr-scrim\" id=\"vrScrim\"></div>\n";
 if ($admin && !$rediger) {
-	print "<div class=\"vr-dlg\" id=\"vrDlgRecalc\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"vrDlgRecalcT\"><h3 id=\"vrDlgRecalcT\">".vr_t('Genberegn posteringer for alle regnskaber på listen?', 'Recalculate entries for all accounts in the list?')."</h3><p>".vr_t('Saldi tæller posteringer de seneste 12 måneder og finder seneste aktivitet i hvert regnskabs database. Det kan tage et øjeblik, og regnskaber uden database bliver oprettet undervejs. Søgefeltet afgrænser ikke genberegningen, og lukkede regnskaber kommer kun med, når Vis lukkede er slået til.', 'Saldi counts entries in the last 12 months and finds the latest activity in each account database. It may take a moment, and accounts without a database are created on the way. The search box does not narrow the recalculation, and closed accounts are only included when Show closed is on.')."</p><div class=\"vr-bs\"><button type=\"button\" class=\"vr-btn\" data-close>".findtekst('5|Annullér', $sprog_id)."</button><a class=\"vr-btn vr-primary\" href=\"".vr_h($vr_recalcUrl)."\">".vr_t('Genberegn', 'Recalculate')."</a></div></div>\n";
+	print "<div class=\"vr-dlg\" id=\"vrDlgRecalc\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"vrDlgRecalcT\"><h3 id=\"vrDlgRecalcT\">".vr_t('Genberegn posteringer for alle regnskaber på listen?', 'Recalculate entries for all accounts in the list?')."</h3><p>".vr_t('Saldi tæller posteringer de seneste 12 måneder og finder seneste aktivitet i hvert regnskabs database. Det kan tage et øjeblik, og regnskaber uden database bliver oprettet undervejs. Søgefeltet afgrænser ikke genberegningen, og lukkede regnskaber kommer kun med, når Vis lukkede er slået til.', 'Saldi counts entries in the last 12 months and finds the latest activity in each account database. It may take a moment, and accounts without a database are created on the way. The search box does not narrow the recalculation, and closed accounts are only included when Show closed is on.')."</p><form class=\"vr-bs\" method=\"post\" action=\"".vr_h($vr_recalcUrl)."\">$vr_csrfInput<button type=\"button\" class=\"vr-btn\" data-close>".findtekst('5|Annullér', $sprog_id)."</button><button type=\"submit\" class=\"vr-btn vr-primary\" name=\"beregn\" value=\"1\">".vr_t('Genberegn', 'Recalculate')."</button></form></div>\n";
 }
 if ($vr_warnOpen) {
 	print mb_convert_encoding("<div class=\"vr-dlg\" id=\"vrDlgWarn\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"vrDlgWarnT\"><h3 id=\"vrDlgWarnT\">Du er ved at åbne et live-regnskab fra master</h3><div class=\"vr-ls\" id=\"vrWarnList\"></div><p id=\"vrWarnText\">Åbner du et live-regnskab fra master, kan du ændre databasestrukturen, så den bliver inkompatibel med live-versionen, eller forhindre at fremtidige opdateringer migrerer korrekt.</p><div class=\"vr-bs\"><button type=\"button\" class=\"vr-btn\" data-close>Annullér</button><a class=\"vr-btn vr-primary\" id=\"vrWarnGo\" href=\"#\">Åbn alligevel</a></div></div>\n", vr_cs(), 'UTF-8'); # literal Danish text: the page is ISO-8859-1 on LATIN9 installs
