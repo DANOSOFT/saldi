@@ -81,6 +81,12 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261218 CL/MMR SST-923 The CSV link gets the CSV itself as a download (UTF-8 with BOM, so Excel shows æøå).
 //                 It used to be written to temp and opened with window.open() on load, which pop-up blockers stop.
+
+/**
+ * Injected by ../includes/connect.php, included below:
+ * @var string $db_encode
+ */
+
 function lsSearchInput($name, $value) {
 	return "<input class='inputbox' type='text' name='lss_$name' value='" . htmlspecialchars((string)$value, ENT_QUOTES) . "' style='width:95%;box-sizing:border-box;'>";
 }
