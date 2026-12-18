@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.18
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -85,6 +85,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261218 CL/SS SST-815 Mit salg's remembered sign-ins (mysale_remember, mysale/mySaleRemember.php).
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1083,6 +1084,18 @@ if (perm_tables_ready() && !db_fetch_array(db_select($qtxt, __FILE__ . " linje "
 if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	include_once(__DIR__ . '/structure/partnerPanelSchema.php');
 	partner_panel_schema();
+}
+
+// 20261218 CL/SS SST-815 Mit salg remembers a customer's password sign-in for 30 days on that browser (mysale/mySaleRemember.php),
+// in the regnskab's mysale_remember table (includes/structure/mySaleRememberSchema.php). No change on a repeat. Until this has
+// run, Mit salg remembers nothing and signs in per session as before. Only in a real login, as the step above.
+if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
+	include_once __DIR__ . '/structure/mySaleRememberSchema.php';
+	try {
+		mysale_remember_schema();
+	} catch (Throwable $e) {
+		error_log('mysale_remember: ' . $e->getMessage());
+	}
 }
 
 ?>

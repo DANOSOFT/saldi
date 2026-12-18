@@ -1,0 +1,105 @@
+<?php
+// --- mysale/mySaleRemember.php --- ver 5.1.1 --- 2026-12-18 ---
+// LICENSE: GNU GPL v2 or later. Copyright (c) 2026 Danosoft ApS
+// ----------------------------------------------------------------------
+// Mit salg's «remember me»: a customer who signed in with their password stays signed in on that browser for 30 days,
+// also after the PHP session has ended (the server removes idle sessions after about 24 minutes, and a phone drops the
+// session cookie when it closes the browser). The cookie holds the regnskab and a random token; the regnskab's
+// mysale_remember table holds the token's SHA-256 with the customer and their password hash at sign-in. A token is
+// valid only for that customer of that regnskab, until it expires, while the password is unchanged, and until «Log af».
+// History:
+// 20261218 CL/SS SST-815 Created.
+
+require_once __DIR__ . '/../includes/database/compatibility.php'; // db_table_exists()
+
+/** @return string */
+function mySaleRememberCookieName() {
+	return 'mySaleRemember';
+}
+
+/** @return int seconds a sign-in is remembered */
+function mySaleRememberLifetime() {
+	return 30 * 86400;
+}
+
+/**
+ * The regnskab and token in a remember cookie, or null when the value is not one.
+ *
+ * @param mixed $cookie
+ * @return array{db: string, token: string}|null
+ */
+function mySaleRememberParse($cookie) {
+	if (!is_string($cookie) || !preg_match('/\A([A-Za-z0-9_]{1,63})\|([0-9a-f]{64})\z/', $cookie, $m)) {
+		return null;
+	}
+	return array('db' => $m[1], 'token' => $m[2]);
+}
+
+/**
+ * Store a new remembered sign-in in the regnskab the connection is on, and return the cookie value for it.
+ * Expired rows go at the same time. Null when the regnskab doesn't have the table yet (betweenUpdates.php adds it
+ * at the next staff login); the customer is then signed in for the session only, as before.
+ *
+ * @param int    $accountId    adresser.id of the customer
+ * @param string $db           the regnskab's database
+ * @param string $passwordHash adresser.password the customer signed in with
+ * @param int    $now
+ * @return string|null
+ */
+function mySaleRememberIssue($accountId, $db, $passwordHash, $now) {
+	if ((int)$accountId < 1 || (string)$passwordHash === '' || !mySaleRememberParse("$db|" . str_repeat('0', 64)) || !db_table_exists('mysale_remember')) {
+		return null;
+	}
+	$token = bin2hex(random_bytes(32));
+	db_modify("DELETE FROM mysale_remember WHERE expires < " . (int)$now, __FILE__ . " linje " . __LINE__);
+	db_modify("INSERT INTO mysale_remember (token_hash, deb_id, pw_hash, expires) VALUES ('" . hash('sha256', $token) . "', "
+		. (int)$accountId . ", '" . db_escape_string((string)$passwordHash) . "', " . ((int)$now + mySaleRememberLifetime()) . ")", __FILE__ . " linje " . __LINE__);
+	return "$db|$token";
+}
+
+/**
+ * Whether a remember cookie signs this customer of this regnskab in: the token is stored for them, has not expired,
+ * and was issued with the password they have now. Runs on the regnskab's connection.
+ *
+ * @param mixed  $cookie       the cookie's value
+ * @param int    $accountId    adresser.id the link is for
+ * @param string $db           the link's regnskab
+ * @param string $passwordHash the customer's adresser.password now
+ * @param int    $now
+ * @return bool
+ */
+function mySaleRememberValid($cookie, $accountId, $db, $passwordHash, $now) {
+	$parsed = mySaleRememberParse($cookie);
+	if (!$parsed || $parsed['db'] !== (string)$db || (int)$accountId < 1 || (string)$passwordHash === '' || !db_table_exists('mysale_remember')) {
+		return false;
+	}
+	$row = db_fetch_array(db_select("SELECT deb_id, pw_hash, expires FROM mysale_remember WHERE token_hash = '" . hash('sha256', $parsed['token']) . "'", __FILE__ . " linje " . __LINE__));
+	return $row && (int)$row['deb_id'] === (int)$accountId && (int)$row['expires'] >= (int)$now
+		&& hash_equals((string)$row['pw_hash'], (string)$passwordHash);
+}
+
+/**
+ * Forget the remembered sign-in in a cookie («Log af»), on the regnskab's connection.
+ *
+ * @param mixed $cookie
+ * @return void
+ */
+function mySaleRememberForget($cookie) {
+	$parsed = mySaleRememberParse($cookie);
+	if ($parsed && db_table_exists('mysale_remember')) {
+		db_modify("DELETE FROM mysale_remember WHERE token_hash = '" . hash('sha256', $parsed['token']) . "'", __FILE__ . " linje " . __LINE__);
+	}
+}
+
+/**
+ * Send the remember cookie, or remove it with $value ''. HttpOnly, SameSite=Lax, Secure on HTTPS, for Mit salg's folder.
+ *
+ * @param string $value
+ * @param int    $expires
+ * @return void
+ */
+function mySaleRememberSendCookie($value, $expires) {
+	$https = !empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off';
+	$path = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/mysale/mysale.php'))), '/') . '/';
+	setcookie(mySaleRememberCookieName(), $value, array('expires' => $expires, 'path' => $path, 'secure' => $https, 'httponly' => true, 'samesite' => 'Lax'));
+}

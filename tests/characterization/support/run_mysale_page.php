@@ -16,6 +16,8 @@
 //       2 = the session id, sent as the session cookie
 //       3 = optional page in mysale/, mysale.php (the default) or
 //           mybooking.php
+//       4 = optional further cookies the browser sends, as a query string
+//           (e.g. "mySaleRemember=<db>|<token>")
 //
 // Prints one JSON line on stdout:
 //   html    - what the page printed
@@ -26,6 +28,7 @@
 // History:
 // 20261105 CL/LH Created for PublicBookingReadsTest (the temporary-code sign-in).
 // 20261105 CL/LH An optional third argument runs mysale/mybooking.php instead, and the output has the page's $db (PublicBookingReadsTest: a quote in the link).
+// 20261218 CL/SS An optional fourth argument adds cookies (MySaleRememberTest, SST-815).
 
 if ($argc < 3 || $argv[2] === '' || !in_array($argv[3] ?? 'mysale.php', ['mysale.php', 'mybooking.php'], true)) {
     fwrite(STDERR, "usage: php run_mysale_page.php <query string> <session id> [mysale.php|mybooking.php]\n");
@@ -54,6 +57,10 @@ $_POST = [];
 $_REQUEST = $_GET;
 session_id($chartestSessionId); // the page's own session_start() opens this session
 $_COOKIE[session_name()] = $chartestSessionId;
+if (($argv[4] ?? '') !== '') {
+    parse_str($argv[4], $chartestCookies);
+    $_COOKIE += $chartestCookies;
+}
 
 chdir(dirname(__DIR__, 3) . '/mysale'); // the page uses ../includes/... and ../temp/... relative paths
 

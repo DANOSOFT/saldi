@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/mysale.php -----ver 5.1.1 ----2026-11-13--------------
+// --- mysale/mysale.php -----ver 5.1.1 ----2026-12-18--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -45,10 +45,15 @@
 //                The password is skipped only for a session signed in as that customer of that regnskab (mySaleSignedInAs()), not for the same customer id at another shop.
 //                A temporary code signs in the customer number and regnskab of the recovery row it matches, not the regnskab of the file's last row or another customer with the same e-mail.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261218 CL/SS SST-815 A customer who signs in with their password is remembered on that browser for 30 days (mysale/mySaleRemember.php).
+//                Coming back after the session ended (idle, or a phone that closed the browser) no longer asks for the password; «Log af» forgets it.
+//                The page's output is buffered, so the cookie can be sent after the page has started printing.
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
+ob_start();
 require_once(__DIR__ . '/shopLookup.php');
+require_once(__DIR__ . '/mySaleRemember.php');
 
 if (($_POST['action'] ?? '') === 'logout_customer') {
 	$logoutToken = $_POST['logoutToken'] ?? null;
@@ -59,6 +64,12 @@ if (($_POST['action'] ?? '') === 'logout_customer') {
 	}
 	include(__DIR__ . '/../includes/connect.php');
 	mySaleRemoveCustomerSession($s_id);
+	$remembered = mySaleRememberParse($_COOKIE[mySaleRememberCookieName()] ?? null);
+	if ($remembered && db_fetch_array(db_select("SELECT id FROM regnskab WHERE db = '" . db_escape_string($remembered['db']) . "'", __FILE__ . ' ' . __LINE__))) {
+		$connection = db_connect($sqhost, $squser, $sqpass, $remembered['db']);
+		mySaleRememberForget($_COOKIE[mySaleRememberCookieName()]);
+	}
+	mySaleRememberSendCookie('', time() - 3600);
 	setcookie('mylabel', '', time() - 3600, '/');
 	header('Location: mysale.php', true, 303);
 	exit;
@@ -287,7 +298,14 @@ if ($account && !$resetPW) {
 			if ($acPw) {
 				if ($pw && saldikrypt($accountId,$pw) == $acPw) {
 					mySaleSignIn($_SESSION, $s_id, $accountId, $db);
+					$remember = mySaleRememberIssue($accountId, $db, $acPw, time());
+					if ($remember !== null) {
+						mySaleRememberSendCookie($remember, time() + mySaleRememberLifetime());
+					}
 					print "<meta http-equiv=\"refresh\" content=\"0;URL='mysale.php?id=$id'\">";
+				} elseif (!$pw && mySaleRememberValid($_COOKIE[mySaleRememberCookieName()] ?? null, $accountId, $db, $acPw, time())) {
+					$askPW = 0;
+					mySaleSignIn($_SESSION, $s_id, $accountId, $db);
 				} else {
 					$askPW = 1;
 					$_SESSION['mySaleDb'] = $_SESSION['mySaleAcId'] = $_SESSION['mySalePw'] = NULL;
