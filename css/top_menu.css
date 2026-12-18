@@ -7,17 +7,9 @@
 
     20261027 LOE MB-62 a disabled button is dimmed, so a read-only user can see it.
     20261218 CL/MMR SST-1188 text inputs and selects use the existing ../sager/media/textinputbg.gif (img/ has no such file).
+    20261218 CL/MMR SST-1191 the Montserrat @font-face (fonts/topmenu/ does not exist) and the check_mark icons (exist nowhere) are gone; the font stacks start at the fallback the browser used anyway.
 */
   
-/* Insert font family Montserrat */
-@font-face {
-  font-family: 'Montserrat';
-  src: url(../fonts/topmenu/montserrat-medium-webfont.woff2) format('woff2'),
-       url(../fonts/topmenu/montserrat-medium-webfont.woff) format('woff'),
-       url(../fonts/topmenu/Montserrat-Medium.ttf) format('tff');
-  font-weight: normal;
-  font-style: normal;
-}
 
 *
 {
@@ -652,7 +644,7 @@ input[type="checkbox"]{/* rykker alle checkbox 2px ned */
     color: #444;
     text-indent: 3px;
     padding: 3px 0;  
-    font-family: 'Montserrat', Tahoma, sans-serif;
+    font-family: Tahoma, sans-serif;
     font-size: 14px;
 }
 
@@ -710,7 +702,7 @@ noindex:-o-prefocus, .selectinputSmall {/* opera hack */
     cursor: pointer;
     text-align: center;
     text-decoration: none;
-    font-family: 'Montserrat', Arial, Helvetica, sans-serif;
+    font-family: Arial, Helvetica, sans-serif;
     font-size: 12px;
     padding: 6px 10px;
     border-radius: 5px;
@@ -1021,13 +1013,6 @@ noindex:-o-prefocus, .selectinputSmall {/* opera hack */
     height: 16px;
     float: left;
     background-repeat: no-repeat;
-    background-image: url('../img/check_mark.png');
-}
-.checkmark:hover{
-    background-image: url('../img/check_mark_hover.png');
-}
-.checkmark:active{
-    background-image: url('../img/check_mark_active.png');
 }
 .xmark{
     display:block;
