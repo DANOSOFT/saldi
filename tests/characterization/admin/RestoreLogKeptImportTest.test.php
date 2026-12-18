@@ -1,0 +1,214 @@
+<?php
+//
+// strict_types is off on purpose: the functions run as on the page.
+
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * SST-1113: a restore whose backup is older than the activity log keeps the replaced database's log rows in
+ * temp/<db>/audit_log_kept_*.json (admin/restore.php restore_log_putback()). Before, nothing read the file back. Now the
+ * next login imports it once includes/betweenUpdates.php has made audit_log (includes/restoreLogKept.php
+ * restore_log_import_kept(), called from index/login.php).
+ *
+ * Pins, on a real Postgres (a TEMP audit_log, so nothing in the shared SQL fixture database is read or changed):
+ * no table, nothing happens and the file stays; with the table the rows go in with their own ids and the file is renamed
+ * *.imported; a second import of the same rows (a stop before the rename) puts nothing in twice; a file that is not a list
+ * of rows is renamed *.unreadable; a file another request has locked is left to it; a failed insert leaves the file for the
+ * next login and does not end the request.
+ *
+ * History:
+ * 20261218 CL/MMR SST-1113 Created.
+ */
+#[RunTestsInSeparateProcesses]
+final class RestoreLogKeptImportTest extends TestCase
+{
+    /** @var \PgSql\Connection|null */
+    private static $conn = null;
+
+    private string $dir = '';
+
+    protected function setUp(): void
+    {
+        if (!extension_loaded('pgsql')) {
+            self::markTestSkipped('the pgsql extension is required to run the activity log SQL.');
+        }
+        require_once __DIR__ . '/../support/database/TestDatabase.php';
+        $reason = TestDatabase::unavailableReason();
+        if ($reason !== null) {
+            self::markTestSkipped($reason);
+        }
+        self::$conn = TestDatabase::connect(TestDatabase::sqlFixture(static::class)->name());
+        $GLOBALS['__rlk_conn'] = self::$conn;
+        $GLOBALS['db_type'] = 'postgresql';
+        $GLOBALS['db'] = 'chartest';
+        eval('
+            function db_escape_string($s) { return pg_escape_string($GLOBALS["__rlk_conn"], (string) $s); }
+            function db_select($q, $where = "") {
+                $r = @pg_query($GLOBALS["__rlk_conn"], $q);
+                if ($r === false) {
+                    // On the page a failed statement shows the error box and ends the request, unless db_throw_errors is set.
+                    if (empty($GLOBALS["db_throw_errors"])) {
+                        $GLOBALS["__rlk_request_ended"] = true;
+                    }
+                    throw new \RuntimeException(pg_last_error($GLOBALS["__rlk_conn"]) . " in: " . $q);
+                }
+                return $r;
+            }
+            function db_fetch_array($r) { return pg_fetch_assoc($r); }
+            function db_modify($q, $where = "") { db_select($q, $where); return "0"; }
+            function ifset($a, $key = null, $default = null) { return (is_array($a) && isset($a[$key])) ? $a[$key] : $default; }
+            function saldi_schema_filter() { return " and table_schema = (select nspname from pg_namespace where oid = pg_my_temp_schema())"; }
+        ');
+        require_once __DIR__ . '/../../../includes/restoreLogKept.php';
+        self::exec("SET search_path TO pg_temp, public");
+
+        $this->dir = sys_get_temp_dir() . '/sst1113_' . bin2hex(random_bytes(6));
+        mkdir($this->dir, 0700);
+        ini_set('error_log', $this->dir . '/php-error.log');   // the server log lines, read by the tests
+    }
+
+    private function serverLog(): string
+    {
+        return (string) @file_get_contents($this->dir . '/php-error.log');
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->dir !== '' && is_dir($this->dir)) {
+            foreach (glob($this->dir . '/*') ?: [] as $f) {
+                unlink($f);
+            }
+            rmdir($this->dir);
+        }
+    }
+
+    private static function exec(string $sql): void
+    {
+        if (@pg_query(self::$conn, $sql) === false) {
+            throw new \RuntimeException(pg_last_error(self::$conn) . " in: " . $sql);
+        }
+    }
+
+    /** audit_log as includes/betweenUpdates.php makes it at the login after the restore: empty. */
+    private static function tableMadeByUpdate(): void
+    {
+        self::exec("CREATE TEMP TABLE audit_log (id serial PRIMARY KEY, tidspunkt timestamp NOT NULL DEFAULT now(), bruger_id integer, "
+            . "brugernavn varchar(80), handling varchar(60) NOT NULL, objekt_type varchar(30), objekt_id varchar(60), detaljer text, ip varchar(45), kilde varchar(30))");
+    }
+
+    private static function row(int $id, string $time, ?string $handling): array
+    {
+        return ['id' => (string) $id, 'tidspunkt' => $time, 'bruger_id' => '1', 'brugernavn' => 'kept', 'handling' => $handling,
+            'objekt_type' => 'indstilling', 'objekt_id' => 'x', 'detaljer' => '{"a":1}', 'ip' => '10.0.0.1', 'kilde' => 'ui'];
+    }
+
+    /** A file as restore_log_putback() writes it. */
+    private function keptFile(array $rows, string $stamp = '20261201_100000_0a0b0c0d'): string
+    {
+        $file = $this->dir . "/audit_log_kept_$stamp.json";
+        file_put_contents($file, json_encode($rows));
+        return $file;
+    }
+
+    /** @return array<int, string> handling by id */
+    private static function log(): array
+    {
+        $out = [];
+        $q = pg_query(self::$conn, "SELECT id, handling FROM audit_log ORDER BY id");
+        while ($r = pg_fetch_assoc($q)) {
+            $out[(int) $r['id']] = $r['handling'];
+        }
+        return $out;
+    }
+
+    public function test_without_the_table_nothing_happens_and_the_file_stays(): void
+    {
+        $file = $this->keptFile([self::row(1, '2026-11-20 09:00:00', 'kept.1')]);
+
+        self::assertSame(0, restore_log_import_kept($this->dir));
+        self::assertFileExists($file);
+    }
+
+    public function test_the_kept_rows_go_in_once_the_table_is_there_and_the_file_is_marked(): void
+    {
+        $file = $this->keptFile([
+            self::row(1, '2026-11-20 09:00:00', 'kept.1'),
+            self::row(2, '2026-11-20 09:00:01', 'kept.2'),
+            self::row(7, '2026-11-20 09:00:02', 'kept.7'),
+        ]);
+        self::tableMadeByUpdate();
+
+        self::assertSame(3, restore_log_import_kept($this->dir));
+        self::assertSame([1 => 'kept.1', 2 => 'kept.2', 7 => 'kept.7'], self::log(), 'every row with its own id');
+        self::assertFileDoesNotExist($file);
+        self::assertFileExists($file . '.imported');
+        $next = (int) pg_fetch_result(pg_query(self::$conn, "SELECT nextval(pg_get_serial_sequence('audit_log', 'id'))"), 0, 0);
+        self::assertSame(8, $next, 'the next activity log row comes after the imported ones');
+
+        self::assertStringContainsString('3 of 3 kept activity log rows imported', $this->serverLog());
+        self::assertSame(0, restore_log_import_kept($this->dir), 'a marked file is not read again');
+        self::assertSame(3, count(self::log()));
+    }
+
+    public function test_reading_the_same_rows_again_puts_nothing_in_twice(): void
+    {
+        // The login wrote a row before the import (id 1), so row 1 of the file needs a new id. Then the request stopped
+        // before the file was renamed: the next login reads the same file again.
+        self::tableMadeByUpdate();
+        self::exec("INSERT INTO audit_log (tidspunkt, brugernavn, handling) VALUES ('2026-12-18 08:00:00', 'login', 'login.ok')");
+        $rows = [self::row(1, '2026-11-20 09:00:00', 'kept.1'), self::row(2, '2026-11-20 09:00:01', 'kept.2')];
+        $file = $this->keptFile($rows);
+
+        self::assertSame(2, restore_log_import_kept($this->dir));
+        rename($file . '.imported', $file);
+        self::assertSame(0, restore_log_import_kept($this->dir), 'every row is there already');
+        self::assertSame([1 => 'login.ok', 2 => 'kept.2', 3 => 'kept.1'], self::log());
+        self::assertFileExists($file . '.imported');
+    }
+
+    public function test_a_file_that_is_not_a_list_of_rows_is_set_aside(): void
+    {
+        self::tableMadeByUpdate();
+        $file = $this->dir . '/audit_log_kept_20261201_100000_00000000.json';
+        file_put_contents($file, '{"broken"');
+        $file2 = $this->keptFile(['not a row']);
+
+        self::assertSame(0, restore_log_import_kept($this->dir));
+        self::assertFileExists($file . '.unreadable');
+        self::assertFileExists($file2 . '.unreadable');
+        self::assertSame([], self::log());
+        self::assertStringContainsString('is not a list of activity log rows', $this->serverLog());
+    }
+
+    public function test_a_file_another_request_reads_is_left_to_it(): void
+    {
+        self::tableMadeByUpdate();
+        $file = $this->keptFile([self::row(1, '2026-11-20 09:00:00', 'kept.1')]);
+        $other = fopen($file, 'r');
+        self::assertTrue(flock($other, LOCK_EX | LOCK_NB));
+
+        self::assertSame(0, restore_log_import_kept($this->dir));
+        self::assertFileExists($file);
+        self::assertSame([], self::log());
+
+        flock($other, LOCK_UN);
+        fclose($other);
+        self::assertSame(1, restore_log_import_kept($this->dir));
+    }
+
+    public function test_a_failed_insert_leaves_the_file_for_the_next_login_and_does_not_end_the_request(): void
+    {
+        self::tableMadeByUpdate();
+        // handling is NOT NULL: the second row's insert fails
+        $file = $this->keptFile([self::row(1, '2026-11-20 09:00:00', 'kept.1'), self::row(2, '2026-11-20 09:00:01', null)]);
+        $GLOBALS['db_throw_errors'] = null;
+
+        self::assertSame(0, restore_log_import_kept($this->dir));
+        self::assertFalse(!empty($GLOBALS['__rlk_request_ended']), 'the failure did not reach the error box that ends the login');
+        self::assertNull($GLOBALS['db_throw_errors'], 'db_throw_errors is set back');
+        self::assertFileExists($file, 'the file stays and is read again');
+        self::assertStringContainsString('tried again at the next login', $this->serverLog());
+        self::assertSame([1 => 'kept.1'], self::log(), 'the row before the failure is in; the next read does not put it in twice');
+    }
+}
