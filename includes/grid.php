@@ -48,8 +48,10 @@ Regards:) 20260220 LOE
 //                The print view ignores the saved search and renders no form, search row, sorting or pager (render_print_datagrid()).
 //                The user's saved search, page size, offset and sorting stay as they are.
 //                A print view also ignores clear_grid, menu and search requests and saves or resets no scroll position.
+// 20261218 CL/MJ SST-1166 The print rules come from grid/printStyle.php, so a printed list has all the rows of the page shown.
 ######################### >>>>>>>EndNotice<<<<<<<<<<<<##############################
 include_once(__DIR__ . '/grid/text.php');
+include_once(__DIR__ . '/grid/printStyle.php');
 
 /**
  * Extracts values from a specific column in a multi-dimensional array.
@@ -2366,6 +2368,7 @@ function render_search_style() {
 
     </style>
 STYLE;
+    echo grid_print_style();
 }
 
 /**

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/orderFuncIncludes/grid_account_lookup.php --- rel. 5.0.0 --- 20260513
+//--- includes/orderFuncIncludes/grid_account_lookup.php --- ver 5.1.1 --- 20261218
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,9 @@
 // 20260911 LOE SD-685: filter selections are keyed, column setup follows the code.
 // 20260916 LOE SD-685: a legacy stored header is kept as a rename unless the code produces it.
 // 20260923 LOE SD-685 review: a setup saved before the visibility flags is normalised when the grid loads.
+// 20261218 CL/MJ SST-1166 The print rules come from grid/printStyle.php, so a printed list has all the rows of the page shown.
+
+include_once(__DIR__ . '/../grid/printStyle.php');
 
 /**
  * Extracts values from a specific column in a multi-dimensional array.
@@ -1556,6 +1559,7 @@ function render_search_style() {
 
     </style>
 STYLE;
+    echo grid_print_style();
 }
 
 /**
