@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/pos_ordre_includes/showPosLines/ordrelinjerDataII.php --- lap 4.1.1 --- 2025.04.09 ---
+// --- debitor/pos_ordre_includes/showPosLines/ordrelinjerDataII.php --- ver 5.1.1 --- 2026.12.16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,7 +20,7 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2019-2025 saldi.dk aps
+// Copyright (c) 2019-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 //
 // LN 20190508 Move function vis-pos_linjer here
@@ -29,6 +29,8 @@
 // 20230216 PHR - Nettosum was miscalculated as m_rabat was treaded as percent.
 // 20231009 PHR - Added && !$rabatrguppe as m_rabat was calculated twice
 // 20250409 PHR - Added 'if ($status < 3)' after else as discount was counted twice after invoicing
+// 20261216 CL/MMR SST-1115 A rabatgruppe line's amount discount gets its VAT also when the line has a quantity discount (m_rabat).
+//                 A return of a receipt with a group discount refunded too much, because the discount came off without VAT.
 
 	$linjebg=$bgcolor;
 	$x=0;
@@ -81,7 +83,8 @@
 			if ($varemomssats[$x]) {
 				$pris[$x]=$vatPrice[$x];
 				if ($m_rabat[$x]) $m_rabat[$x]=$m_rabat[$x]+$m_rabat[$x]/100*$varemomssats[$x];
-				elseif ($rabatart[$x] == 'amount' && $rabat[$x]) $rabat[$x]=$rabat[$x]+$rabat[$x]/100*$varemomssats[$x];
+				// A rabatgruppe's amount discount is stored without VAT (settlePOS.php) even when the line has a quantity discount too
+				if ($rabatart[$x] == 'amount' && $rabat[$x] && (!$m_rabat[$x] || $rabatgruppe[$x])) $rabat[$x]=$rabat[$x]+$rabat[$x]/100*$varemomssats[$x];
 			} else $pris[$x]=afrund($nettopris[$x],2);
 			$nettopris[$x]=afrund($nettopris[$x],2);
 			$kostsum+=$kostpris[$x]*$antal[$x];

@@ -23,6 +23,10 @@ forms before querying rather than casting them into a different account number.
 The database-free `poolCapture` tests cover rejection in both journal-history
 lookups; `JournalHistoryRegressionTest` covers accepted integer/string accounts.
 
+`regnskab.id` is a signed row ID. Accept a leading minus for the negative IDs
+reserved for test accounts, and validate the signed integer range before using
+the same value for access checks and database lookups.
+
 **SQL normalization (user feedback, 2026-11-18):** Converting PostgreSQL `LIKE`
 to `ILIKE` must only change SQL operators. Never replace text inside string
 literals, quoted identifiers, dollar-quoted bodies or comments. Both

@@ -1,5 +1,6 @@
 <?php
 // 20261001 MJ SST-825: the POS X-report must reach the print server, like the Z-report.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 
 /**
  * Run with: php tests/test_pos_x_report_print.php
@@ -27,6 +28,7 @@
  * inside the include just as it is in production.
  */
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 if (($argv[1] ?? '') === '--case') {
     $case    = json_decode($argv[2], true, 512, JSON_THROW_ON_ERROR);
     $fixture = $argv[3];

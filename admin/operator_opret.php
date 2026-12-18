@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/operator_opret.php --- ver 5.1.1 --- 2026-11-09 ---
+// --- admin/operator_opret.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,8 @@
 // 20261029 CL/ASR The account is now created by create_regnskab() from includes/opretfunc.php instead of a copy of opret(), so the page keeps only the form, the account type, plan/trial and partner choices.
 //                 Company details posted with fra_formular are passed on, as admin/opret.php does, and the administrator's password is hashed as typed (an apostrophe was hashed escaped and the login failed).
 // 20261109 CL/ASR A requested panel login with a password under 6 characters is refused before the account is created, and an error from partner_create_for_ledger() is shown as a warning on the new account's card (review #785).
+// 20261214 CL/ASR The trial started from the form follows TR_DAYS (inc_proeve.php), now 14 days, and the form says the same number.
+// 20261216 CL/ASR TR_DAYS is 30 days again, so the form's trial and its text follow.
 
 @session_start();
 $s_id=session_id();
@@ -152,7 +154,7 @@ if ($_POST){
 		db_modify("update regnskab set lukket = '' where id = '$db_id' and lukket is null", __FILE__ . " linje " . __LINE__); # NULL hid new accounts from "lukket != 'on'" lists and the nightly job
 		// 20261011 CL/ASR plan/trial and partner link chosen on the form (entitlements spec §6.5, panels spec D6); trial follow-up (inc_proeve.php)
 		$vr_trial = (string)if_isset($_POST, '', 'trial'); $vr_partner = (int)if_isset($_POST, 0, 'partner_id');
-		if (in_array($vr_trial, array('professionel','business'), true)) ent_start_trial($db_id, $vr_trial, 30);
+		if (in_array($vr_trial, array('professionel','business'), true)) ent_start_trial($db_id, $vr_trial, TR_DAYS);
 		elseif ($vr_trial === 'finans') ent_write_plan($db_id, 'finans', date('Y-m-d'), 'manual');
 		tr_register($db_id);
 		$vr_perr = '';
@@ -187,7 +189,7 @@ function forside($regnskab,$brugernavn) {
 	print "<label>".findtekst('2687|Administrators adgangskode', $sprog_id)."<input class=\"vr-inp\" type=\"password\" name=\"passwd\" required></label>";
 	print "<label>".findtekst('2688|Gentag adgangskode', $sprog_id)."<input class=\"vr-inp\" type=\"password\" name=\"passwd2\" required></label>";
 	print "<label class=\"vr-chk\"><input type=\"checkbox\" name=\"std_kto_plan\" checked> ".findtekst('2689|Opret standardkontoplan', $sprog_id)."</label>";
-	print "<label>".vr_t('Pakke og prøveperiode','Plan and trial')."<select name=\"trial\" class=\"vr-sel\"><option value=\"\">".vr_t('Ingen pakke endnu','No plan yet')."</option><option value=\"finans\">Finans</option><option value=\"professionel\" selected>".vr_t('30 dages prøve på Professionel, derefter Finans','30-day trial of Professionel, then Finans')."</option><option value=\"business\">".vr_t('30 dages prøve på Business, derefter Finans','30-day trial of Business, then Finans')."</option></select></label>";
+	print "<label>".vr_t('Pakke og prøveperiode','Plan and trial')."<select name=\"trial\" class=\"vr-sel\"><option value=\"\">".vr_t('Ingen pakke endnu','No plan yet')."</option><option value=\"finans\">Finans</option><option value=\"professionel\" selected>".vr_t(TR_DAYS.' dages prøve på Professionel, derefter Finans',TR_DAYS.'-day trial of Professionel, then Finans')."</option><option value=\"business\">".vr_t(TR_DAYS.' dages prøve på Business, derefter Finans',TR_DAYS.'-day trial of Business, then Finans')."</option></select></label>";
 	print "<label id=\"vrLinkPartner\">".vr_t('Tilknyt bogholder, revisor eller koncern (valgfrit)','Link bookkeeper, auditor or group (optional)')."<select name=\"partner_id\" class=\"vr-sel\"><option value=\"0\">–</option>"; foreach (partner_all() as $vp) print "<option value=\"".(int)$vp['id']."\">".vr_h($vp['name'])." · ".vr_h(vr_kind($vp['kind']))."</option>"; print "</select></label>";
 	print "<div id=\"vrPartnerFields\" class=\"vr-form\" style=\"padding:14px 16px;margin:2px 0;background:var(--surface-2);border-radius:10px;max-width:none\">";
 	print "<label>CVR<input class=\"vr-inp\" name=\"cvr\" value=\"".vr_h((string)if_isset($_POST, '', 'cvr'))."\" maxlength=\"20\"></label>";

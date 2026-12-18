@@ -65,31 +65,6 @@ if ($_POST['submit']) {
         $valgt_antal=$valgt_antal+$valg[$x];
         $rest_antal=$rest_antal+$rest[$x];
       }
-/*      
-      else {
-        if ($valg[$x]<$rest[$x]) {$max_antal[$x]=$rest[$x];}
-        else {$max_antal[$x]=$valg[$x];}
-        if ($valg[$x] < $max_antal[$x])  {print "<BODY onLoad=\"javascript:alert('Ordrenr: $ordrenr[$x] - Der kan ikke v&aelig;lges fÃŠrre end $max_antal[$x]!')\">";}
-        $valgt_antal=$valgt_antal-$valg[$x];
-        $rest_antal=$rest_antal-$rest[$x];
-      }
-    
-    if ($leveres >= 0) {
-      if ($leveres>$rest_antal) {$max_antal=$rest_antal;}
-      else {$max_antal=$leveres;}
-      if ($valgt_antal > $max_antal)  {print "<BODY onLoad=\"javascript:alert('Der kan ikke v&aelig;lges flere end $max_antal !')\">";}
-      else {
-         db_modify("delete from reservation where linje_id=$linje_id");
-         $temp=$linje_id*-1;
-         db_modify("delete from reservation where batch_salg_id=$temp");
-         for ($x=1; $x<=$batch_antal; $x++)  {
-           if (($valg[$x]>0)&&(!$res_linje_id[$x])) {db_modify("insert into reservation (linje_id, vare_id, batch_kob_id, antal) values  ($linje_id, $vare_id, $batch_kob_id[$x], $valg[$x])");}
-           elseif (($valg[$x]>0)&&($res_linje_id[$x])) {db_modify("insert into reservation (linje_id, vare_id, batch_salg_id, antal) values  ($res_linje_id[$x], $vare_id, $temp, $valg[$x])");}
-       } 
-     }
-    }  
-    else {
-*/
       if ($valg[1]==$batch_antal+1){
         db_modify("update ordrelinjer set kred_linje_id=-1 where id=$linje_id");
       }

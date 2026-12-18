@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/docsIncludes/poolListData.php --- ver 5.0.0 --- 2026-10-29 ---
+// --- includes/docsIncludes/poolListData.php --- ver 5.1.1 --- 2026-12-08 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,8 @@
 // 20261007 CL/SZ SD-727 An archived document carries the date it will be deleted (deletes), as _docPoolData.php sent it.
 // 20261029 CL/LH filesOnly with unscanned=1 lists only the files "Opdatér alle" still has to scan: never read by the extraction
 //                (no captured snapshot), no amount and not corrected by hand. It used to scan every file in the pool again.
+// 20261130 CL/MMR SST-930 (CodeRabbit) A fakturanr. "0" is listed as 0; NULL is listed blank.
+// 20261208 CL/MMR SST-930 (Codex) The row fields are read with ifset().
 
 require_once __DIR__ . '/poolVendorMatcher.php';
 require_once __DIR__ . '/poolDuplicateMarker.php';
@@ -78,20 +80,20 @@ function poolListData(array $q) {
     $result = db_select($qtxt, __FILE__ . " line " . __LINE__);
 
     while ($row = db_fetch_array($result)) {
-        $file = $row['filename'];
+        $file = ifset($row, 'filename');
         $base = pathinfo($file, PATHINFO_FILENAME);
 
-        $subject = $row['subject'] ?: $base;
-        $account = $row['account'] ?: '';
-        $amount = $row['amount'] ?? '';
-        $modDate = $row['file_date'] ?: '';
-        $invoiceNumber = $row['invoice_number'] ?: '';
-        $description = $row['description'] ?: '';
-        $currency = $row['currency'] ?: '';
+        $subject = ifset($row, 'subject') ?: $base;
+        $account = ifset($row, 'account') ?: '';
+        $amount = (string)ifset($row, 'amount', '');
+        $modDate = ifset($row, 'file_date') ?: '';
+        $invoiceNumber = (string)ifset($row, 'invoice_number', ''); // SST-930 (CodeRabbit): "0" is kept, NULL is blank
+        $description = ifset($row, 'description') ?: '';
+        $currency = ifset($row, 'currency') ?: '';
 
         // Vendor contract (kravspec afsnit 5), null for files scanned before vendor support.
         $vendor = null;
-        if ($vendorColumnsExist && trim((string) ($row['vendor_match'] ?? '')) !== '') {
+        if ($vendorColumnsExist && trim((string) ifset($row, 'vendor_match', '')) !== '') {
             try {
                 if ($vendorIndex === null) $vendorIndex = poolVendorLoadIndex();
                 if (poolVendorNeedsRematch($row, $vendorIndex)) {
@@ -125,7 +127,7 @@ function poolListData(array $q) {
         }
 
         $fil_nr++;
-        if (empty($row['captured']) && trim((string) $amount) === '' && !poolMetadataIsManual($row)) {
+        if (empty(ifset($row, 'captured')) && trim((string) $amount) === '' && !poolMetadataIsManual($row)) {
             $unscanned[] = $file;
         }
 
@@ -148,8 +150,8 @@ function poolListData(array $q) {
             'fil_nr' => $fil_nr,
             'version' => poolMetadataVersion($row),
             'manuallyEdited' => poolMetadataIsManual($row),
-            'archived' => $row['archived'] ?? null,
-            'deletes' => !empty($row['archived']) ? poolArchiveDeleteDate($row['archived']) : null,
+            'archived' => ifset($row, 'archived'),
+            'deletes' => !empty(ifset($row, 'archived')) ? poolArchiveDeleteDate(ifset($row, 'archived')) : null,
         ];
     }
 
