@@ -11,19 +11,27 @@
 //
 // argv: 1 = tenant database
 //       2 = the request body, JSON
+//       3 = optional: the installation's charset, e.g. "LATIN9", to import as on such an installation
+//           (support/ConnectEncodingStream.php); without it the stack's own includes/connect.php decides
 //
 // Prints one JSON line on stdout: ok, and the service's answer or the
 // ApiException's status and message.
 //
 // History:
 // 20261217 CL/MMR SST-1177 Created for ItemLineDescriptionApostropheTest.
+// 20261218 CL/MMR SST-1177 Optional third argument: the installation's charset (Saul's review).
 
 if ($argc < 3) {
-    fwrite(STDERR, "usage: php run_external_paid_invoice.php <tenant_db> <json body>\n");
+    fwrite(STDERR, "usage: php run_external_paid_invoice.php <tenant_db> <json body> [charset]\n");
     exit(2);
 }
 $tenantDb = $argv[1];
 $body = json_decode($argv[2], true);
+$chartestEncode = $argv[3] ?? '';
+if ($chartestEncode !== '') {
+    require_once __DIR__ . '/ConnectEncodingStream.php';
+    ConnectEncodingStream::register(dirname(__DIR__, 3) . '/includes/connect.php', $chartestEncode);
+}
 
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_SERVER['REQUEST_URI'] = '/saldi/restapi/endpoints/v1/debitor/external-paid-invoices/';

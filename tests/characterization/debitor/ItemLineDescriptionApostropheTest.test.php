@@ -25,6 +25,7 @@
 // History:
 // 20261217 CL/MMR SST-1177 Created.
 //                 «Varenr. for porto» with an apostrophe (an item alias) finds its item on both Porto paths (Codex review).
+// 20261218 CL/MMR SST-1177 LATIN9 installation: stored text whose bytes are also valid UTF-8 (C6 A7) keeps them on both Porto paths and in the import's fallback to the item's description (Saul's review).
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -53,12 +54,14 @@ final class ItemLineDescriptionApostropheTest extends CharacterizationTestCase
         $this->restore = [];
     }
 
-    private function page(string $query, array $post = []): string
+    /** @param string $charset The installation's charset (e.g. LATIN9), or '' for the stack's own. */
+    private function page(string $query, array $post = [], string $charset = ''): string
     {
-        $res = $this->runChildJson(
-            'run_debitor_order_page.php',
-            [$query, CharacterizationEnv::sessionId(), $post === [] ? '' : http_build_query($post), 'debitor/ordre.php']
-        );
+        $args = [$query, CharacterizationEnv::sessionId(), $post === [] ? '' : http_build_query($post), 'debitor/ordre.php'];
+        if ($charset !== '') {
+            $args[] = $charset;
+        }
+        $res = $this->runChildJson('run_debitor_order_page.php', $args);
         $this->assertStringNotContainsString('Fatal error', $res['html'], "debitor/ordre.php?$query crashed");
         return $res['html'];
     }
@@ -120,12 +123,13 @@ final class ItemLineDescriptionApostropheTest extends CharacterizationTestCase
      * Porto caller), with «Varenr. for porto» set to $setting only for the save.
      *
      * @param array{id:int, kontonr:string} $debtor
+     * @param string $charset The installation's charset (e.g. LATIN9), or '' for the stack's own.
      * @return int the order the save made
      */
-    private function orderSavedFromTheForm(array $debtor, string $setting): int
+    private function orderSavedFromTheForm(array $debtor, string $setting, string $charset = ''): int
     {
         // The order that drawing the form made is removed again, so the save has no order id and creates the order.
-        $form = PageForm::fields($this->page("konto_id={$debtor['id']}"), 'ordre');
+        $form = PageForm::fields($this->page("konto_id={$debtor['id']}", [], $charset), 'ordre');
         self::rows('DELETE FROM ordrelinjer WHERE ordre_id IN (SELECT id FROM ordrer WHERE konto_id = $1)', [$debtor['id']]);
         self::rows('DELETE FROM ordrer WHERE konto_id = $1', [$debtor['id']]);
         $this->portoItem($setting);
@@ -134,7 +138,7 @@ final class ItemLineDescriptionApostropheTest extends CharacterizationTestCase
         $form['kontonr'] = $debtor['kontonr'];
         $form['firmanavn'] = 'Chartest Form ApS';
         $form['save'] = 'Gem';
-        $this->page('', $form);
+        $this->page('', $form, $charset);
 
         $orderId = self::newestOrderFor($debtor['id']);
         $this->assertGreaterThan(0, $orderId, 'saving the form made an order for the customer');
@@ -186,6 +190,41 @@ final class ItemLineDescriptionApostropheTest extends CharacterizationTestCase
         $orderId = $this->orderSavedFromTheForm($debtor, $alias);
 
         $this->assertSame(["Men's alias porto"], self::descriptions($orderId), 'the Porto item is found by its quoted alias');
+    }
+
+    /** @return array<string, array{0:string}> the two Porto paths: an order opened from the customer, an order saved from the form */
+    public static function portoPaths(): array
+    {
+        return [
+            'order opened from the customer' => ['opened'],
+            'order saved from the form' => ['saved'],
+        ];
+    }
+
+    /**
+     * On a LATIN9 installation the Porto item number (an alias) and the item's description are read from the database
+     * in the connection's encoding. Their bytes can also be valid UTF-8: Æ§ is C6 A7 (U+01A7). Escaped as typed input
+     * (db_escape_string() without false) they were converted to Windows-1252: the description was stored as «Gebyr ?2»
+     * and the alias found no item. Escaped with false, the line keeps the description exactly, apostrophe included.
+     */
+    #[DataProvider('portoPaths')]
+    public function test_the_porto_line_on_a_latin9_installation_keeps_the_stored_text(string $path): void
+    {
+        $item = self::$fx->item(['beskrivelse' => "Gebyr Æ§2 D'Angelo", 'stocked' => false]);
+        $alias = 'Æ§porto' . $item['id'];
+        self::rows('UPDATE varer SET varenr_alias = $1 WHERE id = $2', [$alias, $item['id']]);
+        $debtor = self::$fx->debtor(['firmanavn' => 'Chartest Form ApS']);
+
+        if ($path === 'opened') {
+            $this->portoItem($alias);
+            $this->page("konto_id={$debtor['id']}", [], 'LATIN9');
+            $orderId = self::newestOrderFor($debtor['id']);
+            $this->assertGreaterThan(0, $orderId, 'the order page made an order for the customer');
+        } else {
+            $orderId = $this->orderSavedFromTheForm($debtor, $alias, 'LATIN9');
+        }
+
+        $this->assertSame(["Gebyr Æ§2 D'Angelo"], self::descriptions($orderId), 'the Porto item is found by its alias and its description is stored exactly');
     }
 
     /**
@@ -291,6 +330,36 @@ final class ItemLineDescriptionApostropheTest extends CharacterizationTestCase
 
         $this->assertTrue($answer['ok'], 'the import is accepted: ' . json_encode($answer));
         $order = self::one("SELECT id, status FROM ordrer WHERE kundeordnr = $1 AND shop_status = 'stripe_paid_bridge'", [$externalId]);
+        $this->assertNotNull($order, 'the imported invoice is stored');
+        $this->assertSame([$stored], self::descriptions((int)$order['id']), 'the line keeps the description exactly');
+    }
+
+    /** @return array<string, array{0:?string, 1:string}> on a LATIN9 installation: the description sent (null: the item's own), and what the line must store */
+    public static function latin9ImportDescriptions(): array
+    {
+        return [
+            "the item's stored description with C6 A7" => [null, "Gebyr Æ§2 D'Angelo"],
+            'a sent description with Danish letters' => ["Æble D'Angelo", "Æble D'Angelo"],
+        ];
+    }
+
+    /**
+     * On a LATIN9 installation the import escapes the request's text as typed input (UTF-8 from the API, converted to
+     * the connection's encoding) and the item's own description, read from the database, with false. Both lines keep
+     * the text exactly.
+     */
+    #[DataProvider('latin9ImportDescriptions')]
+    public function test_the_stripe_import_on_a_latin9_installation_keeps_the_description(?string $sent, string $stored): void
+    {
+        $this->cardClearingAccount();
+        $item = self::$fx->item(['beskrivelse' => "Gebyr Æ§2 D'Angelo", 'stocked' => false, 'salgspris' => 100.00]);
+        $externalId = 'in_chartest' . bin2hex(random_bytes(6));
+
+        $answer = $this->runChildJson('run_external_paid_invoice.php',
+            [CharacterizationEnv::testDb(), json_encode(self::payload($externalId, $item, $sent)), 'LATIN9']);
+
+        $this->assertTrue($answer['ok'], 'the import is accepted: ' . json_encode($answer));
+        $order = self::one("SELECT id FROM ordrer WHERE kundeordnr = $1 AND shop_status = 'stripe_paid_bridge'", [$externalId]);
         $this->assertNotNull($order, 'the imported invoice is stored');
         $this->assertSame([$stored], self::descriptions((int)$order['id']), 'the line keeps the description exactly');
     }
