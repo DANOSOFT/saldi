@@ -4,6 +4,8 @@
     Author     : per kringelbach
     Description:
         Purpose of the stylesheet follows.
+
+    20261218 CL/MMR SST-1188 text inputs and selects use the existing ../sager/media/textinputbg.gif (img/ has no such file).
 */
 
 *
@@ -1799,7 +1801,7 @@ span.email {display: inline-block; width: 250px; #background-color: lightgreen; 
 {
     width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff url('../sager/media/textinputbg.gif') repeat-x;
     color: #444;
     #text-indent: 3px;
     padding: 3px 3px;  
@@ -1811,7 +1813,7 @@ span.email {display: inline-block; width: 250px; #background-color: lightgreen; 
 {
 		width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff url('../sager/media/textinputbg.gif') repeat-x;
     color: #444;
 		line-height:15px;
 }
@@ -1819,7 +1821,7 @@ span.email {display: inline-block; width: 250px; #background-color: lightgreen; 
 {
     width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff url('../sager/media/textinputbg.gif') repeat-x;
     color: #444;
     text-indent: 3px;
     line-height: 15px;
@@ -1834,7 +1836,7 @@ span.email {display: inline-block; width: 250px; #background-color: lightgreen; 
 			border-left:1px solid #7E7E7E;
 			border-right:1px solid #AEAEAE;
 			border-radius:3px;
-			background:#fff url('../img/textinputbg.gif') repeat-x;
+			background:#fff url('../sager/media/textinputbg.gif') repeat-x;
 			color: #444;
 			text-indent: 3px;
 			line-height: 15px;
@@ -1849,7 +1851,7 @@ noindex:-o-prefocus, .selectinput {/* opera hack */
 {
     #width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff url('../sager/media/textinputbg.gif') repeat-x;
     color: #444;
     text-indent: 3px;
     padding: 2px 0;  
@@ -1859,7 +1861,7 @@ noindex:-o-prefocus, .selectinput {/* opera hack */
 {
     #width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff url('../sager/media/textinputbg.gif') repeat-x;
     color: #444;
     text-indent: 3px;
     line-height: 15px;
@@ -1874,7 +1876,7 @@ noindex:-o-prefocus, .selectinput {/* opera hack */
 			border-left:1px solid #7E7E7E;
 			border-right:1px solid #AEAEAE;
 			border-radius:3px;
-			background:#fff url('../img/textinputbg.gif') repeat-x;
+			background:#fff url('../sager/media/textinputbg.gif') repeat-x;
 			color: #444;
 			text-indent: 3px;
 			line-height: 15px;
@@ -1889,7 +1891,7 @@ noindex:-o-prefocus, .selectinputloen {/* opera hack */
 {
     width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff url('../sager/media/textinputbg.gif') repeat-x;
     color: #444;
     #text-indent: 3px;
     line-height: 15px;
@@ -1905,7 +1907,7 @@ noindex:-o-prefocus, .selectinputloen {/* opera hack */
 			border-left:1px solid #7E7E7E;
 			border-right:1px solid #AEAEAE;
 			border-radius:3px;
-			background:#fff url('../img/textinputbg.gif') repeat-x;
+			background:#fff url('../sager/media/textinputbg.gif') repeat-x;
 			color: #444;
 			#text-indent: 3px;
 			line-height: 15px;

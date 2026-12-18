@@ -6,6 +6,7 @@
         Purpose of the stylesheet follows.
 
     20261027 LOE MB-62 a disabled button is dimmed, so a read-only user can see it.
+    20261218 CL/MMR SST-1188 text inputs and selects use the existing ../sager/media/textinputbg.gif (img/ has no such file).
 */
   
 /* Insert font family Montserrat */
@@ -638,7 +639,7 @@ input[type="checkbox"]{/* rykker alle checkbox 2px ned */
 {
     width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff url('../sager/media/textinputbg.gif') repeat-x;
     color: #444;
     text-indent: 3px;
     padding: 3px 0;  
@@ -659,7 +660,7 @@ input[type="checkbox"]{/* rykker alle checkbox 2px ned */
 {
     width:100%;
     border: 1px solid lightgray;
-    background:#fff url('../img/textinputbg.gif') repeat-x;
+    background:#fff url('../sager/media/textinputbg.gif') repeat-x;
     color: #444;
     text-indent: 3px;
     line-height: 15px;
