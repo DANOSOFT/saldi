@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/crmFunctions.php --- ver 5.1.1 --- 2026.12.07 ---
+// --- includes/crmFunctions.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -36,6 +36,7 @@
 //                It restores the copy delete_entry kept in the session, once, and takes only the id from the browser; a legacy follow-up comes back open or done as it was.
 //                A restored meeting keeps the SEQUENCE its cancellation had, as it keeps its calendar UID, so the invitation sent again replaces the cancellation.
 //                send_invites reads the meeting under its row locks and sends only the invitations it has; with none left it sends nothing.
+// 20261218 CDX/ASR Translate case-board guidance and invalidate cached CRM texts when keyed wording changes.
 //
 // Data model (existing unless marked new):
 //   historik     konto_id (customer), ansat_id (our employee = owner), kontakt_id (customer's contact person, ansatte),
@@ -586,8 +587,14 @@ function crm_texts(?int $lang = null): array
 		return $cache[$lang];
 	}
 	$ids = crm_text_ids();
+	$keyed = array(
+		'crm.board.customers_notice' => 'Tavlen viser sager. Kunder uden åbne sager findes under Kunder.',
+		'crm.board.groups_help' => 'Hver gruppe bliver en tavle under Sager. Flytning og afslutning ændrer kun den valgte sag. Kundens status ændres kun, hvis du vælger det særskilt.',
+		'crm.board.starter_help' => 'Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling. Sager afsluttes som Vundet eller Tabt.',
+		'crm.board.stages_help' => 'Statusnavnene bruges også på debitorkortet, men sagens stadie og kundens status gemmes hver for sig. Rækkefølgen her er rækkefølgen på tavlen.',
+	);
 	// The Danish texts are part of the key, so a reworded text is picked up without logging in again.
-	$cacheKey = 'crm_txt_permissions_' . $lang . '_' . md5(implode("\n", $ids));
+	$cacheKey = 'crm_txt_permissions_' . $lang . '_' . md5(implode("\n", $ids) . "\n" . implode("\n", $keyed));
 	if (isset($_SESSION[$cacheKey]) && is_array($_SESSION[$cacheKey])) {
 		return $cache[$lang] = $_SESSION[$cacheKey];
 	}
@@ -617,6 +624,9 @@ function crm_texts(?int $lang = null): array
 		$out[$da] = isset($have[$id]) ? $have[$id] : $da;
 	}
 	$out['Du kan se CRM, men ændringer kræver skriveadgang til CRM.'] = crm_out(findtekst('crm.access.read_only|Du kan se CRM, men ændringer kræver skriveadgang til CRM.', $lang));
+	foreach ($keyed as $textKey => $danish) {
+		$out[$danish] = crm_out(findtekst($textKey . '|' . $danish, $lang));
+	}
 	$_SESSION[$cacheKey] = $out;
 	return $cache[$lang] = $out;
 }

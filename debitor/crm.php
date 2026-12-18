@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/crm.php --- ver 5.1.1 --- 2026.12.07 ---
+// --- debitor/crm.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,7 @@
 // 20261113 CL/ASR crm.js ?v=31: the drawer says "crmdrawer" when it opens, for the page help.
 // 20261113 CL/ASR css/saldi-kit.css ?v=20261113 (side margin 16 px, the same as the top).
 // 20261207 CL/LH crm.js ?v=32: undo of a meeting whose contact person changed invites the first contact again (review #1199).
+// 20261218 CDX/ASR Load case-based boards and explain their separation from the customer status.
 
 /**
  * Injected by ../includes/connect.php and ../includes/online.php:
@@ -86,11 +87,11 @@ $data['api'] = 'crmApi.php';
           <div class="crm-gear-t"><?= crm_h('Tilpas CRM') ?></div>
           <p class="crm-gear-n"><?= crm_h('Statusgrupper styrer filteret, statuslinjen under Kunder og tavlerne under Sager (én tavle pr. gruppe). Gælder hele firmaet.') ?></p>
           <h4 class="sk-form-sub"><?= crm_h('Statusser') ?></h4>
-          <p class="crm-gear-n"><?= crm_h('Statusserne er de samme som feltet Status på debitorkortet. Rækkefølgen her er rækkefølgen på tavlen.') ?></p>
+          <p class="crm-gear-n"><?= crm_h('Statusnavnene bruges også på debitorkortet, men sagens stadie og kundens status gemmes hver for sig. Rækkefølgen her er rækkefølgen på tavlen.') ?></p>
           <div id="stList"></div>
           <button type="button" class="sk-link crm-gear-add" id="stAdd"><?= crm_h('+ Tilføj status') ?></button>
           <h4 class="sk-form-sub"><?= crm_h('Statusgrupper') ?></h4>
-          <p class="crm-gear-n"><?= crm_h('Hver gruppe bliver en tavle under Sager. Vundet → og Tabt → er den status, kunden får, når kortet trækkes til Vundet eller Tabt.') ?></p>
+          <p class="crm-gear-n"><?= crm_h('Hver gruppe bliver en tavle under Sager. Flytning og afslutning ændrer kun den valgte sag. Kundens status ændres kun, hvis du vælger det særskilt.') ?></p>
           <div id="sgList"></div>
           <button type="button" class="sk-link crm-gear-add" id="sgAdd"><?= crm_h('+ Tilføj statusgruppe') ?></button>
           <div class="crm-gear-f"><button type="button" id="sgCancel" class="sk-btn"><?= crm_h('Annullér') ?></button><button type="button" id="sgSave" class="sk-btn sk-btn-primary"><?= crm_h('Gem') ?></button></div>
@@ -111,5 +112,5 @@ $data['api'] = 'crmApi.php';
   <div class="sk-toast crm-toast" id="toast" role="status" aria-live="polite"><span id="toastT"></span><button type="button" class="sk-link" id="toastX"></button><button type="button" class="sk-link" id="toastU"><?= crm_h('Fortryd') ?></button></div>
 </div>
 <script type="application/json" id="crm-data"><?= json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
-<script src="../javascript/crm.js?v=32" charset="utf-8"></script>
+<script src="../javascript/crm.js?v=33" charset="utf-8"></script>
 </body></html>
