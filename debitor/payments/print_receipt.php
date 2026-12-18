@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- payments/print_receipt.php --- ver 5.1.1 --- 2026.12.14 ---
+// ---- payments/print_receipt.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,6 +26,8 @@
 // 20260720 NTR Guard against direct access; relies on scope from save_receipt.php
 // 20261214 CL/MMR SST-1142 When the till's print file cannot be written, save_receipt.php answers HTTP 500 instead of 200.
 //                 Characters outside the printer code page are transliterated, so the print file is never written empty.
+// 20261218 CL/MMR SST-1143 Flatpay card receipt: Total is the sale plus the card fee, both in øre (the fee in øre was added to the sale in kroner).
+//                 A response without amountSurcharge prints no fee lines and no longer warns.
 //
 // This file is only ever include()d from save_receipt.php and relies on its
 // scope ($type, $filename, $directory, $db, ...). Refuse direct HTTP access.
@@ -116,9 +118,12 @@ if ($type == 'flatpay') {
     $bon.= "DKK ".number_format($data['amount']/100, 2, ',', '.')."\n";
     
     // added surcharge functionality
-    if($data["amountSurcharge"]){
-      $bon.= "Kort gebyr: ".number_format($data['amountSurcharge']/100, 2, ',', '.')."\n";
-      $bon.= "Total: ".number_format($data['amountSurcharge']+$data["amount"]/100, 2, ',', '.')."\n";
+    // Flatpay sends both amounts in øre: amount is the sale (the DKK line above) and amountSurcharge the card fee on top.
+    // A response without the key (no surcharge on the contract) prints no fee lines.
+    $surcharge = (int) ifset($data, 'amountSurcharge', 0);
+    if ($surcharge) {
+      $bon.= "Kort gebyr: ".number_format($surcharge/100, 2, ',', '.')."\n";
+      $bon.= "Total: ".number_format(($data['amount'] + $surcharge)/100, 2, ',', '.')."\n";
     }
 
     $txt = strtoupper($data['status']);
