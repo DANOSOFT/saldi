@@ -6,19 +6,26 @@
 // left to PHP.
 // A fatal error ends the child without JSON, which the calling test reports.
 //
-// Usage: run_batch_kob.php <order_id> <tenant_db> <art>
+// Usage: run_batch_kob.php <order_id> <tenant_db> <art> [charset]
+//   charset: optional, the installation's charset (e.g. LATIN9), served through support/ConnectEncodingStream.php
 //
 // History:
 // 20261217 CL/MMR SST-1171 Created.
 // 20261217 CL/MMR SST-1171 Diagnostics from other files go to PHP's own handler instead of being dropped (Codex).
+// 20261218 CL/MMR SST-1171 Optional argv 4: the installation's charset (Saul's review on #1447).
 
-if ($argc !== 4) {
-    fwrite(STDERR, "usage: run_batch_kob.php <order_id> <tenant_db> <art>\n");
+if ($argc !== 4 && $argc !== 5) {
+    fwrite(STDERR, "usage: run_batch_kob.php <order_id> <tenant_db> <art> [charset]\n");
     exit(2);
 }
 $ordreId = (int)$argv[1];
 $tenantDb = $argv[2];
 $art = $argv[3];
+$chartestEncode = $argv[4] ?? '';
+if ($chartestEncode !== '') {
+    require_once __DIR__ . '/ConnectEncodingStream.php';
+    ConnectEncodingStream::register(dirname(__DIR__, 3) . '/includes/connect.php', $chartestEncode);
+}
 
 require __DIR__ . '/bootstrap_ordrefunc.php';
 
