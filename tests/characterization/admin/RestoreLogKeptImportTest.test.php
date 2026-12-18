@@ -189,6 +189,33 @@ final class RestoreLogKeptImportTest extends TestCase
         self::assertSame(0, restore_log_import_kept($this->dir), 'a third read puts nothing in');
     }
 
+    public function test_values_that_would_run_into_the_next_column_are_another_entry(): void
+    {
+        // Codex SST-1113 r2: with the content joined with byte 0x1F the kept row read as the one the login table has.
+        self::tableMadeByUpdate();
+        self::exec("INSERT INTO audit_log (id, tidspunkt, bruger_id, brugernavn, handling, objekt_type, objekt_id, detaljer, ip, kilde) "
+            . "VALUES (1, '2026-11-20 09:00:00', 1, 'kept', 'kept.1', 'indstilling', 'x', '{\"a\":1}', E'u\\x1fkilde=vb', 'c')");
+        self::exec("SELECT setval(pg_get_serial_sequence('audit_log', 'id'), 1)");
+        $row = self::row(1, '2026-11-20 09:00:00', 'kept.1');
+        $row['ip'] = 'u';
+        $row['kilde'] = "b\x1fkilde=vc";
+        $file = $this->keptFile([$row]);
+
+        self::assertSame(1, restore_log_import_kept($this->dir));
+        self::assertSame([1 => 'kept.1', 2 => 'kept.1'], self::log(), 'the kept row goes in with a new id');
+        rename($file . '.imported', $file);
+        self::assertSame(0, restore_log_import_kept($this->dir), 'and once');
+    }
+
+    public function test_a_valid_list_still_goes_in(): void
+    {
+        self::tableMadeByUpdate();
+        file_put_contents($this->dir . '/audit_log_kept_20261201_100000_77777777.json', '[{"handling":"only.action"}]');
+
+        self::assertSame(1, restore_log_import_kept($this->dir));
+        self::assertSame([2 => 'only.action'], self::log(), 'a row without an id gets one after setval(max or 1)');
+    }
+
     public function test_a_file_that_is_not_a_list_of_rows_is_set_aside(): void
     {
         self::tableMadeByUpdate();
@@ -198,11 +225,25 @@ final class RestoreLogKeptImportTest extends TestCase
         $file3 = $this->keptFile([['bogus' => 1]], '20261201_100000_11111111');   // Codex SST-1113 r1: was marked .imported with nothing in
         $file4 = $this->keptFile([self::row(1, '2026-11-20 09:00:00', 'kept.1'), ['handling' => 'x', 'detaljer' => ['a list']]], '20261201_100000_22222222');
 
+        // Codex SST-1113 r2: a JSON object is no list, also when its values are rows or it is empty
+        $objects = [
+            '{"entry":{"handling":"object.event"}}' => '33333333',
+            '{}' => '44444444',
+            '{"0":{"handling":"numeric.key"}}' => '55555555',
+            '[{"handling":"fine"},["handling"]]' => '66666666',
+        ];
+        foreach ($objects as $json => $stamp) {
+            $f = $this->dir . "/audit_log_kept_20261201_100000_$stamp.json";
+            file_put_contents($f, $json);
+        }
         self::assertSame(0, restore_log_import_kept($this->dir));
         self::assertFileExists($file . '.unreadable');
         self::assertFileExists($file2 . '.unreadable');
         self::assertFileExists($file3 . '.unreadable');
         self::assertFileExists($file4 . '.unreadable', 'one unusable row: nothing of the file goes in');
+        foreach ($objects as $json => $stamp) {
+            self::assertFileExists($this->dir . "/audit_log_kept_20261201_100000_$stamp.json.unreadable", $json);
+        }
         self::assertSame([], self::log());
         self::assertStringContainsString('is not a list of activity log rows', $this->serverLog());
     }

@@ -22,6 +22,7 @@
 //                 A row counts as there only with the same content, and each row of audit_log stands for one row of the file, so a file can be read again after a stop half way and equal entries go in once each.
 //                 A read file is renamed *.imported, one that is not a list of activity log rows *.unreadable, and two logins at the same time do not both read the same file.
 //                 The columns are read through an alias (restore_log_columns()), as MySQL 8 answers information_schema in capitals.
+//                 The content is compared column by column, and a kept file must be a JSON list of objects (restore_log_json_rows()).
 
 if (!function_exists('restore_log_insert_rows')) {
 	/**
@@ -42,10 +43,10 @@ if (!function_exists('restore_log_insert_rows')) {
 
 	/**
 	 * Whether $rows is a list of activity log rows restore_log_insert_rows() can put in: each a map from column name to a
-	 * text, number or NULL, with an action (handling).
+	 * text, number or NULL, with an action (handling). A kept file is checked first with restore_log_json_rows().
 	 */
 	function restore_log_rows_valid($rows) {
-		if (!is_array($rows)) return false;
+		if (!is_array($rows) || !array_is_list($rows)) return false;
 		foreach ($rows as $row) {
 			if (!is_array($row) || !isset($row['handling']) || !is_scalar($row['handling']) || (string) $row['handling'] === '') return false;
 			foreach ($row as $col => $value) {
@@ -53,6 +54,23 @@ if (!function_exists('restore_log_insert_rows')) {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * The rows of a kept file: a JSON list (not an object) of JSON objects, as restore_log_putback() writes it.
+	 * Decoded to arrays the difference between a list and an object (also {} and an object with numeric keys) is gone, so
+	 * it is read from the objects first.
+	 *
+	 * @return array<int, array<string, mixed>>|null null when the text is not such a list
+	 */
+	function restore_log_json_rows($json) {
+		$top = json_decode((string) $json);
+		if (!is_array($top)) return null;
+		foreach ($top as $row) {
+			if (!is_object($row)) return null;
+		}
+		$rows = json_decode((string) $json, true);
+		return (is_array($rows) && array_is_list($rows)) ? $rows : null;
 	}
 
 	/**
@@ -76,15 +94,16 @@ if (!function_exists('restore_log_insert_rows')) {
 		if (!restore_log_rows_valid($rows)) throw new RuntimeException('restore_log_insert_rows: not a list of activity log rows');
 		$cols = restore_log_columns();
 		if (empty($cols['id']) || empty($cols['handling'])) throw new RuntimeException('restore_log_insert_rows: audit_log has no id or handling column');
-		// The row's content as one text: its columns the table has, the id left out or not.
+		// The row's content, column by column: its columns the table has, the id left out or not, each value a text or NULL.
+		// Compared with === as a whole, so no value can run into the next column's.
 		$content = function (array $row, array $keys, bool $withId) {
 			$parts = array();
 			foreach ($keys as $col) {
 				if ($col === 'id' && !$withId) continue;
 				$value = array_key_exists($col, $row) ? $row[$col] : null;
-				$parts[] = $col . '=' . ($value === null ? "\0" : 'v' . (string) $value);
+				$parts[$col] = ($value === null) ? null : (string) $value;
 			}
-			return implode("\x1f", $parts);
+			return $parts;
 		};
 		$insert = function (array $row, bool $withId) use ($cols) {
 			$names = array();
@@ -208,8 +227,8 @@ if (!function_exists('restore_log_import_kept')) {
 				fclose($fh);
 				continue;
 			}
-			$rows = json_decode((string) stream_get_contents($fh), true);
-			if (!restore_log_rows_valid($rows)) {
+			$rows = restore_log_json_rows((string) stream_get_contents($fh));
+			if ($rows === null || !restore_log_rows_valid($rows)) {
 				if (rename($file, $file . '.unreadable')) {
 					error_log("restoreLogKept.php: $file is not a list of activity log rows; renamed .unreadable, nothing imported");
 				} else {

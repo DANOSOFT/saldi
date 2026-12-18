@@ -219,6 +219,22 @@ final class RestoreLogPutbackTest extends TestCase
         self::assertSame(0, restore_log_putback([$other]), 'and only once');
     }
 
+    public function test_values_that_would_run_into_the_next_column_are_another_entry(): void
+    {
+        // Codex SST-1113 r2: the content was one text joined with byte 0x1F, so these two rows read the same.
+        self::boot();
+        self::restoredBackup(3);
+        self::exec("UPDATE audit_log SET detaljer = E'a\\x1fip=vb', ip = 'c' WHERE id = 2");
+        $kept = self::backupRow(2);
+        $kept['detaljer'] = 'a';
+        $kept['ip'] = "b\x1fip=vc";
+
+        self::assertSame(1, restore_log_putback([$kept]), 'another entry: it goes back with a new id');
+        self::assertSame(0, restore_log_putback([$kept]));
+        $q = pg_query(self::$conn, "SELECT detaljer, ip FROM audit_log WHERE id IN (2, 4) ORDER BY id");
+        self::assertSame([['detaljer' => "a\x1fip=vb", 'ip' => 'c'], ['detaljer' => 'a', 'ip' => "b\x1fip=vc"]], pg_fetch_all($q), 'both intact');
+    }
+
     public function test_a_stop_half_way_puts_equal_entries_back_one_for_one(): void
     {
         // Codex SST-1113 r1: two equal entries whose ids are taken; the second insert fails, the rows are put back again.
