@@ -103,6 +103,8 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261217 CL/SZ MB-150 A batch print skips an order with «Udskriv til» = Ingen instead of stopping the whole batch.
 //                Each mail now keeps its own order, subject, text, attachments, language and background.
+// 20261217 CL/SZ MB-147 A batch with both mailed and printed orders sends the mails and prints the others too.
+//                The print takes its file, «Udskriv til», art and order from the last printed order.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -1092,7 +1094,7 @@ if (!function_exists('formularprint')) {
 		global $ialt;
 		#	global $id;
 		global $lev_nr, $linjeafstand, $logo, $logoart;
-		global $mailantal, $mailSentCount, $mappe, $moms, $momsgrundlag, $momssats;
+		global $mailantal, $mailSentCount, $mappe, $moms, $momsgrundlag, $momssats, $nomailantal;
 		global $nextside;
 		global $pdftk, $ps2pdf, $printerid, $printfilnavn;
 		global $ref, $hvem, $regnaar, $returside;
@@ -1735,6 +1737,13 @@ if (!function_exists('formularprint')) {
 				$printBatchBackground = is_file($background_pdf_path ?? '') ? $background_pdf_path : '';
 				$printBatchDocuments[] = array('name' => $printfilnavn, 'background' => $printBatchBackground, 'pages' => 1);
 				$printBatchIndex = count($printBatchDocuments) - 1;
+				# MB-147: the print after the loop takes these from the last printed order, not from the last order,
+				# which may have been mailed.
+				$print_filnavn = $printfilnavn;
+				$print_udskriv_til = $udskriv_til;
+				$print_art = $art;
+				$print_id = $ordre_id[$o] ? $ordre_id[$o] : $id; # a preview has no order id and keeps its own $id
+				$print_bgr = $background_pdf_path;
 				#		} else {
 				#			fclose ($htmfp);
 				#			$pfnavn=$mappe."/".$printfilnavn.".".$ordrenr;
@@ -2406,9 +2415,13 @@ if (!function_exists('formularprint')) {
 					$mailSentCount++;
 				}
 			}
-		} elseif ($nomailantal > 0) {
+		}
+		// MB-147: the orders that weren't mailed are printed too when others in the batch were mailed. send_mails()'s
+		// «mails sendt» message, still open when the page moves on, is shown again on udskriv.php (javascript/saldi-dialog.js).
+		if ($nomailantal > 0) {
 			print "<big><b>Vent - Udskrift genereres</b></big><br>";
 			$mappe = str_replace('../temp/', '', $mappe);
+			$printfilnavn = $print_filnavn;
 			if (count($printBatchDocuments) > 1) {
 				$printfilnavn = $printBatchName . '-batch';
 				$_SESSION['printBatch'] = array(
@@ -2418,8 +2431,8 @@ if (!function_exists('formularprint')) {
 			}
 			// 20260807 MJ urlencode returside saa search-parametre ikke laekaer som separate GET-parametre i udskriv.php
 			// 20260812 MJ Brug is_string-guard saa array-input ikke giver PHP-advarsel (null/array -> tom streng)
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/udskriv.php?locat=$locat&ps_fil=$mappe/$printfilnavn&amp;id=$id&amp;udskriv_til=$udskriv_til&amp;art=$art" . ($bulkPrint ? '&amp;bulk=1' : '') . "&amp;bgr=" . urlencode($background_pdf_path) . "&returside=" . urlencode(is_string($returside ?? null) ? $returside : '') . "\">";
-		} elseif ($popup)
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/udskriv.php?locat=$locat&ps_fil=$mappe/$printfilnavn&amp;id=$print_id&amp;udskriv_til=$print_udskriv_til&amp;art=$print_art" . ($bulkPrint ? '&amp;bulk=1' : '') . "&amp;bgr=" . urlencode($print_bgr) . "&returside=" . urlencode(is_string($returside ?? null) ? $returside : '') . "\">";
+		} elseif ($popup && !$mailantal)
 			print "<meta http-equiv=\"refresh\" content=\"0;URL=../includes/luk.php\">";
 		#else print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id\">";
 		return ('OK');
