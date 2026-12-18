@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- payments/print_receipt.php --- lap 4.1.1 --- 2025.10.07 ---
+// ---- payments/print_receipt.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -20,11 +20,13 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2024-2025 saldi.dk aps
+// Copyright (c) 2024-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20251005 PHR some cleanup.
 // 20260720 NTR Guard against direct access; relies on scope from save_receipt.php
-
+// 20261218 CL/MMR SST-1143 Flatpay card receipt: Total is the sale plus the card fee, both in øre (the fee in øre was added to the sale in kroner).
+//                 A response without amountSurcharge prints no fee lines and no longer warns.
+//
 // This file is only ever include()d from save_receipt.php and relies on its
 // scope ($type, $filename, $directory, $db, ...). Refuse direct HTTP access.
 if (realpath(__FILE__) == realpath($_SERVER['SCRIPT_FILENAME'])) {
@@ -114,9 +116,12 @@ if ($type == 'flatpay') {
     $bon.= "DKK ".number_format($data['amount']/100, 2, ',', '.')."\n";
     
     // added surcharge functionality
-    if($data["amountSurcharge"]){
-      $bon.= "Kort gebyr: ".number_format($data['amountSurcharge']/100, 2, ',', '.')."\n";
-      $bon.= "Total: ".number_format($data['amountSurcharge']+$data["amount"]/100, 2, ',', '.')."\n";
+    // Flatpay sends both amounts in øre: amount is the sale (the DKK line above) and amountSurcharge the card fee on top.
+    // A response without the key (no surcharge on the contract) prints no fee lines.
+    $surcharge = (int) ifset($data, 'amountSurcharge', 0);
+    if ($surcharge) {
+      $bon.= "Kort gebyr: ".number_format($surcharge/100, 2, ',', '.')."\n";
+      $bon.= "Total: ".number_format(($data['amount'] + $surcharge)/100, 2, ',', '.')."\n";
     }
 
     $txt = strtoupper($data['status']);
