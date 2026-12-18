@@ -21,6 +21,7 @@ const PAGES = {
   Debitorer: "/saldi/debitor/debitor.php",
   Debitorordrer: "/saldi/debitor/ordreliste.php",
   Kreditorordrer: "/saldi/kreditor/ordreliste.php",
+  Kontospecifikation: "/saldi/finans/kontospec.php?kontonr=1000&kontonavn=x",
 };
 
 /** Replace the grid's rows with ROWS rows of a known height. */
@@ -45,6 +46,7 @@ async function hidesRows(page) {
     for (let el = document.querySelector(".datatable"); el; el = el.parentElement) {
       if (getComputedStyle(el).overflowY !== "visible" && el.scrollHeight > el.clientHeight + 1) found.push(`cut off by ${label(el)}`);
     }
+    if (getComputedStyle(document.querySelector(".datatable tbody")).maxHeight !== "none") found.push("cut off by tbody's max-height");
     for (const el of document.querySelectorAll("body *")) {
       if (getComputedStyle(el).position === "fixed" && el.getClientRects().length) found.push(`covered by ${label(el)}`);
     }

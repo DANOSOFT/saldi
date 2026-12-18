@@ -24,6 +24,11 @@ function grid_print_style(): string
             .datatable {
                 height: auto !important;
             }
+            /* finans/kontospec.php limits tbody's height, so the pager landed on top of rows */
+            .datatable tbody {
+                max-height: none !important;
+                overflow: visible !important;
+            }
             .datatable thead {
                 position: static !important;
             }
