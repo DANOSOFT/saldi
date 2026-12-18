@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/notat.php --- ver 5.1.0 -- 2026-11-10 --
+// --- sager/notat.php --- ver 5.1.1 -- 2026-12-18 --
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -22,7 +22,7 @@
 //
 // Copyright (c) 2009-2026 Danosoft ApS
 // --------------------------------------------------------------------------
-
+//
 // Har lagt javascript i en separat fil ved navn 'jquery.notat.js' 
 // Har rettet diverse html fejl
 // 20141803 email ved 'gem og afslut' er fjernet. søg 20141803-1
@@ -38,6 +38,7 @@
 // 20261104 CL/MMR SD-799 The project status, the "by" labels, the search suggestion labels and the list counter follow the user's language.
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
 // 20261110 CDX/NTR SST-968 Restrict funktion to the page routes and ignore unknown request values.
+// 20261218 CL/MMR SST-1186 find_person() starts $s_navn/$s_email as empty arrays, so «Find person» opens when the own company has no employee to pick.
 
 @session_start();
 $s_id = session_id();
@@ -344,6 +345,8 @@ function find_person($id,$sag_id,$sag_fase) {
 	$konto_id = $r['id'] * 1;
 	// Finder egne ansatte 
 	$x = 0;
+	$s_navn  = array(); // SST-1186 stays empty without own employees; count() below needs an array
+	$s_email = array();
 	$q = db_select("select navn,email from ansatte where konto_id = '$konto_id' and email > '' and lukket < '0'",__FILE__ . " linje " . __LINE__); #20160107
 	while ($r = db_fetch_array($q)) {
 		$s_navn[$x]  = $r['navn'];
