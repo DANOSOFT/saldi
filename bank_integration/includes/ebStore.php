@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/includes/ebStore.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- bank_integration/includes/ebStore.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -31,6 +31,7 @@
 // 20261116 CL/LH changed_payload is stored as ASCII-escaped JSON, so a LATIN9 tenant keeps characters outside ISO-8859-15 and the change hash stays stable.
 // 20261117 CL/LH Reference "0" is valid; a pre-cutover line the bank re-dates past the start date becomes pending.
 // 20261119 CL/LH Stores the bank's balance after each line and numbers each fetched day in the bank's own order (ebOrderDays()).
+// 20261218 LOE SST-1158 ebMarkMissingReferences() moves a reference line the bank no longer sends from Nye to review (not_seen) and marks an imported one; a seen reference clears the mark and returns a not_seen line to Nye.
 
 require_once __DIR__ . '/ebNormalize.php';
 
@@ -77,7 +78,7 @@ function ebPersistTransactionsChecked(int $accountId, array $normalizedWithRef, 
                         ebStoreNew($account, $n, $key, $runId, false, $counts);
                         continue;
                     }
-                    $fields = ['last_seen_at' => ebNow()] + ($n['balance_after'] === null ? [] : ['balance_after' => $n['balance_after']]);
+                    $fields = ['last_seen_at' => ebNow(), 'not_seen_at' => null] + ($n['balance_after'] === null ? [] : ['balance_after' => $n['balance_after']]);
                     if ($row['payload_hash'] !== ebPayloadHash($n)) {
                         $counts['changed']++;
                         if ($row['review_state'] === 'imported' || $row['review_reason'] === 'changed_after_import') {
@@ -105,6 +106,11 @@ function ebPersistTransactionsChecked(int $accountId, array $normalizedWithRef, 
                                 }
                             }
                         }
+                    }
+                    if ($row['payload_hash'] === ebPayloadHash($n) && $row['review_state'] === 'review'
+                        && $row['review_reason'] === 'not_seen' && $row['link_id'] === null) {
+                        // The bank sends the reference again: the line is back under Nye.
+                        $fields += ['review_state' => 'pending', 'review_reason' => null];
                     }
                     ebUpdate('bank_transactions', (int)$row['id'], $fields);
                 }
@@ -151,6 +157,44 @@ function ebPersistTransactionsChecked(int $accountId, array $normalizedWithRef, 
         }
     }
     throw new EbDbException();
+}
+
+/**
+ * Handles the reference-bearing lines of the fetch window that the bank did not send in the completed attempt.
+ *
+ * @param list<string> $seenKeys Dedup keys (r:<sha256>) of the references in the completed attempt's pages.
+ * @return array{pending:int, imported:int} Lines moved to review and imported lines marked.
+ */
+function ebMarkMissingReferences(int $accountId, string $from, string $to, array $seenKeys, ?string $leaseOwner = null, ?int $connectionId = null): array
+{
+    return ebAtomic(function () use ($accountId, $from, $to, $seenKeys, $leaseOwner, $connectionId): array {
+        $account = ebRow('SELECT * FROM bank_accounts WHERE id=' . (int)$accountId . ' FOR UPDATE');
+        if (!$account) {
+            throw new EbUserError(ebT(findtekst('bank.account.missing|Bankkontoen findes ikke.', ebLang())));
+        }
+        if ($leaseOwner !== null && ($account['lease_owner'] !== $leaseOwner || (int)$account['connection_id'] !== $connectionId)) {
+            throw new EbLeaseLostException();
+        }
+        $seen = array_fill_keys($seenKeys, true);
+        $counts = ['pending' => 0, 'imported' => 0];
+        // Rows with booking_date = today are left alone: the bank can still send lines for the current day.
+        $rows = ebRows('SELECT id, dedup_key, review_state, link_id FROM bank_transactions'
+            . ' WHERE account_id=' . (int)$accountId . " AND dedup_key LIKE 'r:%'"
+            . ' AND booking_date >= ' . ebSql($from) . ' AND booking_date < ' . ebSql($to) . ' FOR UPDATE');
+        foreach ($rows as $row) {
+            if (isset($seen[$row['dedup_key']])) {
+                continue;
+            }
+            if ($row['review_state'] === 'pending' && $row['link_id'] === null) {
+                ebUpdate('bank_transactions', (int)$row['id'], ['review_state' => 'review', 'review_reason' => 'not_seen']);
+                $counts['pending']++;
+            } elseif ($row['review_state'] === 'imported' || $row['link_id'] !== null) {
+                ebUpdate('bank_transactions', (int)$row['id'], ['not_seen_at' => ebNow()]);
+                $counts['imported']++;
+            }
+        }
+        return $counts;
+    });
 }
 
 /**

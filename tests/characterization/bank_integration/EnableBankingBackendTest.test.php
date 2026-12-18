@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- tests/characterization/bank_integration/EnableBankingBackendTest.test.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- tests/characterization/bank_integration/EnableBankingBackendTest.test.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -49,6 +49,7 @@
 // 20261119 CL/LH Marian's Nordea test: the payee name shows once in the text, and each day is listed and picked in the bank's own order from its balances.
 //                Switching the company on says "henter igen" only with an account in use, and survives a failing lookup; disconnect also clears last_error.
 // 20261210 CL/LH Posting without a journal note passes the note as run_bogfor_page.php's 6th argument (master's 4th is the session save path).
+// 20261218 LOE SST-1158 Reference lines the bank no longer sends in a complete fetch move from Nye to review (not_seen) or get the not_seen_at hint when already imported; a continuity restart uses the completed attempt's references only, and a failed run marks nothing.
 
 use PHPUnit\Framework\TestCase;
 
@@ -467,6 +468,118 @@ final class EnableBankingBackendTest extends TestCase
         $this->assertSame(ebToday(), ebRow('SELECT fetched_through FROM bank_accounts WHERE id=' . $this->accountId)['fetched_through']);
         $this->assertCount(3, ebRows('SELECT id FROM bank_transactions'));
         $this->assertCount(0, ebRows('SELECT id FROM kassekladde'));
+    }
+
+    /** @return void */
+    public function test_a_reference_line_the_bank_stops_sending_moves_to_review_and_returns_to_new(): void
+    {
+        [$early, $late] = $this->twoReferenceLines('fixture-early', 'fixture-late', date('Y-m-d', strtotime('-1 day')));
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early, $late], 'continuation_key' => null])]))['status']);
+        $this->assertSame('pending', $this->line('fixture-early')['review_state']);
+        // The complete fetch no longer includes the early line.
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$late], 'continuation_key' => null])]))['status']);
+        $row = $this->line('fixture-early');
+        $this->assertSame('review', $row['review_state']);
+        $this->assertSame('not_seen', $row['review_reason']);
+        $this->assertNull($row['not_seen_at']);
+        $this->assertSame('pending', $this->line('fixture-late')['review_state']);
+        // The bank sends it again: the line is back under Nye.
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early, $late], 'continuation_key' => null])]))['status']);
+        $row = $this->line('fixture-early');
+        $this->assertSame('pending', $row['review_state']);
+        $this->assertNull($row['review_reason']);
+    }
+
+    /** @return void */
+    public function test_the_continuation_restart_counts_only_the_completed_attempts_references(): void
+    {
+        [$first, $second] = $this->twoReferenceLines('fixture-first-attempt', 'fixture-second-attempt', date('Y-m-d', strtotime('-1 day')));
+        $client = $this->client([
+            $this->step(['transactions' => [$first], 'continuation_key' => 'fixture-next']),
+            $this->step(['error' => 'WRONG_CONTINUATION_KEY'], 400),
+            $this->step(['transactions' => [$second], 'continuation_key' => null]),
+        ]);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $client)['status']);
+        // The first attempt's line is not part of the attempt that completed the window.
+        $row = $this->line('fixture-first-attempt');
+        $this->assertSame('review', $row['review_state']);
+        $this->assertSame('not_seen', $row['review_reason']);
+        $this->assertSame('pending', $this->line('fixture-second-attempt')['review_state']);
+    }
+
+    /** @return void */
+    public function test_a_failed_run_marks_no_line(): void
+    {
+        [$early, $late] = $this->twoReferenceLines('fixture-still-there', 'fixture-failing-page', date('Y-m-d', strtotime('-1 day')));
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early], 'continuation_key' => null])]))['status']);
+        $failed = ebSyncAccount($this->accountId, 'schedule', [], $this->client([
+            $this->step(['transactions' => [$late], 'continuation_key' => 'fixture-next']),
+            $this->step(['error' => 'ASPSP_TIMEOUT'], 500),
+        ]));
+        $this->assertSame('failed', $failed['status']);
+        $row = $this->line('fixture-still-there');
+        $this->assertSame('pending', $row['review_state']);
+        $this->assertNull($row['review_reason']);
+    }
+
+    /** @return void */
+    public function test_two_identical_reference_payments_sent_again_stay_under_new(): void
+    {
+        $day = date('Y-m-d', strtotime('-1 day'));
+        [$one, $two] = $this->twoReferenceLines('fixture-identical-one', 'fixture-identical-two', $day);
+        $two = $one;
+        $two['entry_reference'] = 'fixture-identical-two';
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$one, $two], 'continuation_key' => null])]))['status']);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$two, $one], 'continuation_key' => null])]))['status']);
+        foreach (['fixture-identical-one', 'fixture-identical-two'] as $reference) {
+            $row = $this->line($reference);
+            $this->assertSame('pending', $row['review_state']);
+            $this->assertNull($row['review_reason']);
+            $this->assertSame(1, (int)$row['identical_group']);
+        }
+    }
+
+    /** @return void */
+    public function test_an_imported_line_the_bank_stops_sending_gets_the_not_seen_mark(): void
+    {
+        [$early, $late] = $this->twoReferenceLines('fixture-imported', 'fixture-other', date('Y-m-d', strtotime('-1 day')));
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early], 'continuation_key' => null])]))['status']);
+        $this->assertSame(1, $this->importPending()['imported']);
+        $this->assertSame('imported', $this->line('fixture-imported')['review_state']);
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$late], 'continuation_key' => null])]))['status']);
+        $row = $this->line('fixture-imported');
+        $this->assertSame('imported', $row['review_state']);
+        $this->assertNotNull($row['not_seen_at']);
+        $listed = ebListTransactions($this->accountId, 'imported');
+        $this->assertSame($row['not_seen_at'], $listed[0]['not_seen_at']);
+        // Sent again: the mark is cleared.
+        $this->assertSame('ok', ebSyncAccount($this->accountId, 'schedule', [], $this->client([$this->step(['transactions' => [$early], 'continuation_key' => null])]))['status']);
+        $this->assertNull($this->line('fixture-imported')['not_seen_at']);
+    }
+
+    /** @return array<string, string> The reference line with the given entry reference and booking date. */
+    private function line(string $reference): array
+    {
+        $row = ebRow('SELECT id, review_state, review_reason, identical_group, not_seen_at FROM bank_transactions WHERE account_id='
+            . (int)$this->accountId . ' AND entry_reference=' . ebSql($reference));
+        $this->assertNotEmpty($row, "the line $reference is stored");
+        return $row;
+    }
+
+    /** @return array{0: array<string, mixed>, 1: array<string, mixed>} Two lines on the same day with distinct references. */
+    private function twoReferenceLines(string $first, string $second, string $day): array
+    {
+        $raw = $this->page()['transactions'];
+        $one = $raw[0];
+        $two = $raw[1];
+        foreach ([&$one, &$two] as &$line) {
+            $line['booking_date'] = $day;
+            $line['value_date'] = $day;
+        }
+        unset($line);
+        $one['entry_reference'] = $first;
+        $two['entry_reference'] = $second;
+        return [$one, $two];
     }
 
     /** @return void */
