@@ -75,6 +75,7 @@
 // 20261104 CL/ASR Final QA: the page is opened from Varerapport (lager/rapport.php, right 15), so reading it needs lager.rapporter instead of lager.varer; Ret skæve lagertal (ret_behold=2) still needs write on lager.varer.
 // 20261105 CL/LH The CSV link carries the Dato select's choice (dateType) and a GET request reads it, so the CSV, the page links and the Print view keep Fakturadato; they counted by Leveringsdato.
 // 20261110 CDX/ASR Allow known report filters with read access and gate every stock repair with item write.
+// 20261218 CL/MMR SST-1184 $lagervare/$batchvare start as empty arrays, so the report opens (empty) when no item group is stock-tracked instead of stopping with a TypeError.
 //
 // MB-31 - one <input> per grid search column (see $lsSFields further down); every such box uses this
 // same markup.
@@ -219,6 +220,7 @@ $lsPrintZStock = $zStock;
 $lsPrintShowClosed = $showClosed;
 
 $x=0;
+$lagervare = $batchvare = array(); // SST-1184 stays empty when no item group is stock-tracked; in_array() below needs an array
 $qtxt = "select kodenr, box9 from grupper where art = 'VG' and box8 = 'on' and fiscal_year = '$regnaar'";
 $q1= db_select($qtxt,__FILE__ . " linje " . __LINE__);
 while ($r1=db_fetch_array($q1)) {
