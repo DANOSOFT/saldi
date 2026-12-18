@@ -16,7 +16,8 @@
 //       2 = query string for $_GET, e.g. "kilde=sager&ny=ja&kilde_id=12"
 //       3 = form fields for $_POST as a query string; empty for a GET request
 //       4 = session id (must match the seeded online row)
-//       5 = optional JSON list of files for uploadedfile[]: [{"name": "a.pdf", "tmp_name": "/path"}]
+//       5 = optional JSON list of files for uploadedfile[]: [{"name": "a.pdf", "tmp_name": "/path"}]; a name that is not
+//           valid UTF-8 (JSON cannot carry it) is sent as "name_base64" instead of "name"
 //
 // Uploads: move_uploaded_file() refuses every file in the CLI, because PHP did not receive it as an upload. When at
 // least one listed file exists, the runner therefore starts PHP's built-in server (php -S) with itself as the router
@@ -43,6 +44,7 @@
 // 20261211 CL/MMR SST-1076 Uploads with real files go through php -S, since move_uploaded_file() works only there.
 //                 SST-1134 deletes a row whose file was not stored, and diagnostics in sagerIncludes/bilagUpload.php are recorded too.
 //                 The readiness probe's empty connection is not reported as server stderr.
+// 20261218 CL/MMR SST-1076 Review: a file name may come as name_base64, so a test can post a name with an invalid UTF-8 byte.
 
 $chartestServer = (PHP_SAPI === 'cli-server');
 $chartestErr = $chartestServer ? fopen('php://stderr', 'w') : STDERR; // STDERR/STDOUT exist only in the CLI
@@ -80,6 +82,18 @@ if (!$chartestServer) {
 	if ($chartestUpload) {
 		exit(chartestPostUpload($chartestPage, $chartestQuery, (string) $chartestFields, $chartestSessionId, $chartestFiles));
 	}
+}
+
+/**
+ * The name of a file in the files list: "name_base64" decoded when it is there (a name JSON cannot carry), else "name".
+ *
+ * @param mixed $file One entry of the files list.
+ * @return string The name, '' when the entry has none.
+ */
+function chartestFileName($file): string {
+	if (!is_array($file)) return '';
+	if (isset($file['name_base64'])) return (string) base64_decode((string) $file['name_base64'], true);
+	return (string) ($file['name'] ?? '');
 }
 
 /**
@@ -124,7 +138,7 @@ function chartestPostUpload(string $page, string $query, string $fields, string 
 		$body .= "--$boundary\r\nContent-Disposition: form-data; name=\"" . urldecode($key) . "\"\r\n\r\n" . urldecode($value) . "\r\n";
 	}
 	foreach ($files as $file) {
-		$name = is_array($file) ? (string) ($file['name'] ?? '') : '';
+		$name = chartestFileName($file);
 		$tmp = is_array($file) ? (string) ($file['tmp_name'] ?? '') : '';
 		$content = ($tmp !== '' && is_file($tmp)) ? (string) file_get_contents($tmp) : '';
 		$body .= "--$boundary\r\nContent-Disposition: form-data; name=\"uploadedfile[]\"; filename=\"" . str_replace('"', '%22', $name) . "\"\r\n"
@@ -210,8 +224,8 @@ if (!$chartestServer) { // under php -S PHP has built $_GET, $_POST and $_FILES 
 		$_FILES['uploadedfile'] = array('name' => array(), 'type' => array(), 'tmp_name' => array(), 'error' => array(), 'size' => array());
 		foreach ($chartestFiles as $chartestFile) {
 			// Every field gets a default first, so a fixture without one raises nothing here (ifset() cannot be loaded yet).
-			list('name' => $chartestName, 'tmp_name' => $chartestTmp) = array_replace(array('name' => '', 'tmp_name' => ''), is_array($chartestFile) ? $chartestFile : array());
-			$_FILES['uploadedfile']['name'][] = (string) $chartestName;
+			list('tmp_name' => $chartestTmp) = array_replace(array('tmp_name' => ''), is_array($chartestFile) ? $chartestFile : array());
+			$_FILES['uploadedfile']['name'][] = chartestFileName($chartestFile);
 			$_FILES['uploadedfile']['type'][] = 'application/pdf';
 			$_FILES['uploadedfile']['tmp_name'][] = (string) $chartestTmp;
 			$_FILES['uploadedfile']['error'][] = 0;

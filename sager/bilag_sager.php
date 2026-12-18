@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-12-11-----------
+// ----------sager/bilag_sager.php------------ver 5.1.1-----2026-12-18-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -48,6 +48,7 @@
 //                 The upload error redraws the form with the description too (upload() takes nine arguments; eight stopped the page).
 // 20261211 CL/MMR SST-1076 Merged with SST-1134: the upload uses the type list, own id and uploader from bilagUpload.php.
 //                 A refused file type stores nothing and shows the message.
+// 20261218 CL/MMR SST-1076 Review: the upload reads the file type from the name as posted and escapes the name with ENT_SUBSTITUTE, so a name with an invalid byte is stored, not skipped; a text field sent as a list stops the upload with a message.
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -115,10 +116,16 @@ $ansatId = isset($ansat_id) ? (int) $ansat_id : 0;
 $uploaderNavn = sagerBilagUploader($ansatId, isset($ansat_navn) ? $ansat_navn : '', $brugernavn_raw);
 
 // Her gemmes de valgte filer (upload): before anything is drawn, then back to the case (Post/Redirect/Get). A missing
-// file or description, or a file that could not be stored, comes back as a message on the form below.
+// file or description, or a file that could not be stored, comes back as a message on the form below. As for the
+// voucher form above, a text field sent as a list (ny_kategori[]=..., bilag_fase[]=...) stores nothing: the form shows
+// the upload error instead.
 $uploadBesked = '';
 if ($kilde_id > 0 && !$bilag_id && $uploadNavne) {
-	$uploadBesked = bilagGemUpload($kilde_id, $uploadFiler, $beskrivelse, $valgtKategori, $fase, $bilag_fase, $uploaderNavn, $db, $charset, $sprog_id);
+	if ($gemTekster) {
+		$uploadBesked = bilagGemUpload($kilde_id, $uploadFiler, $beskrivelse, $valgtKategori, $fase, $bilag_fase, $uploaderNavn, $db, $charset, $sprog_id);
+	} else {
+		$uploadBesked = findtekst('3152|Der er sket en fejl under upload, prøv venligst igen', $sprog_id);
+	}
 	if ($uploadBesked === '') {
 		ob_end_clean();
 		header("Location: sager.php?sag_id=$kilde_id&funktion=vis_sag");
@@ -241,9 +248,10 @@ function bilagGemUpload($kildeId, array $uploadFiler, $beskrivelse, $kategori, $
 	$besked = '';
 	$count = count($navne);
 	for ($x = 0; $x < $count; $x++) {
-		$filnavn = htmlentities(basename(bilagRequestText($navne, $x)), ENT_COMPAT, $charset);
-		$filtype = sagerBilagFiltype($filnavn); // only a type on the list, in lower case
+		$postetNavn = basename(bilagRequestText($navne, $x));
+		$filtype = sagerBilagFiltype($postetNavn); // only a type on the list, in lower case, read from the name as posted
 		if ($filtype === '') continue; // an empty file field
+		$filnavn = htmlentities($postetNavn, ENT_COMPAT | ENT_SUBSTITUTE, $charset); // ENT_SUBSTITUTE replaces a byte that is invalid in the charset, so the name is never ''
 		// Hvis der er flere end 1 fil får filerne et nr foran navnet
 		$nyfilnavn = ($count > 1) ? ($x + 1) . "_" . $filnavn : $filnavn;
 		$datotid = date('U');

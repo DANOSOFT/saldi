@@ -1,5 +1,5 @@
 <?php
-// ----------sager/bilag_ansatmappe.php------------ver 5.1.1-----2026.12.11-----------
+// ----------sager/bilag_ansatmappe.php------------ver 5.1.1-----2026.12.18-----------
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -45,6 +45,7 @@
 //                 The upload error redraws the form with the description too (upload() takes nine arguments; eight stopped the page).
 // 20261211 CL/MMR SST-1076 Merged with SST-1134: the upload uses the type list, own id and uploader from bilagUpload.php.
 //                 A refused file type stores nothing and shows the message.
+// 20261218 CL/MMR SST-1076 Review: the upload reads the file type from the name as posted and escapes the name with ENT_SUBSTITUTE, so a name with an invalid byte is stored, not skipped.
 /**
  * Set by ../includes/online.php, included below:
  * @var string $db
@@ -237,9 +238,10 @@ function ansatmappeGemUpload($kildeId, $ansId, array $uploadFiler, $beskrivelse,
 	$besked = '';
 	$count = count($navne);
 	for ($x = 0; $x < $count; $x++) {
-		$filnavn = htmlentities(basename(bilagRequestText($navne, $x)), ENT_COMPAT, $charset);
-		$filtype = sagerBilagFiltype($filnavn); // only a type on the list, in lower case
+		$postetNavn = basename(bilagRequestText($navne, $x));
+		$filtype = sagerBilagFiltype($postetNavn); // only a type on the list, in lower case, read from the name as posted
 		if ($filtype === '') continue; // an empty file field
+		$filnavn = htmlentities($postetNavn, ENT_COMPAT | ENT_SUBSTITUTE, $charset); // ENT_SUBSTITUTE replaces a byte that is invalid in the charset, so the name is never ''
 		// Hvis der er flere end 1 fil får filerne et nr foran navnet
 		$nyfilnavn = ($count > 1) ? ($x + 1) . "_" . $filnavn : $filnavn;
 		$datotid = date('U');

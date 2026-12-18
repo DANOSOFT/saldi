@@ -16,6 +16,9 @@
 // - an auditor (revisor) session, for which includes/online.php sets no $ansat_id, uploads without a PHP diagnostic.
 // - SST-1134 in the handlers: a file type not on the list stores nothing (also not the allowed files of the same post);
 //   two uploads at the same time each keep their own file, named after their own row's id.
+// - a file name with a byte that is not valid UTF-8 is stored (the byte replaced), or named in the refusal message; it is
+//   never skipped behind a redirect that looks like success. On the case page a text field sent as a list stops the
+//   upload with a message, as it stops the voucher form's save.
 //
 // Same as master, not part of SST-1076 (SST-941): the plain "Nyt bilag" view of sager/bilag_ansatmappe.php calls
 // upload(), the function that draws the upload form, with too few arguments, so that page stops with an
@@ -41,6 +44,7 @@
 // 20261211 CL/MMR SST-1076 Merged with SST-1134: a type not on the list stores nothing; two uploads at once keep their own files.
 //                 Uploads with real files run through php -S (the runner), so the files are really stored.
 //                 Review: the two uploads use two sessions (one session serialises them) and a test-only trigger proves the overlap.
+// 20261218 CL/MMR SST-1076 Review: a file name with an invalid UTF-8 byte is stored or named in the message; a list as category or phase stops the upload.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/../../../includes/std_func.php'; // ifset()
@@ -558,6 +562,66 @@ final class SagerBilagRequestTest extends CharacterizationTestCase
 		$this->assertStringContainsString('Filtypen er ikke tilladt: side.PHTML', ifset($mixed, 'html'));
 		$this->assertNull(self::one("SELECT id FROM $table WHERE beskrivelse IN ('Forbudt type', 'Blandet post')"), 'no row, also not for the allowed file of the same post');
 		$this->assertSame([], self::tree("$root/" . CharacterizationEnv::testDb()), 'and no file or folder is stored');
+	}
+
+	#[DataProvider('pages')]
+	public function test_a_file_name_with_an_invalid_byte_is_stored_or_named_in_the_message(string $page, string $idField, string $root, string $table): void
+	{
+		self::asSagerUser();
+		$id = self::idFor($page);
+		$fields = ['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'fase' => '0'];
+		$pdf = tempnam(sys_get_temp_dir(), 'sst1076');
+		$php = tempnam(sys_get_temp_dir(), 'sst1076');
+		$this->assertNotFalse($pdf);
+		$this->assertNotFalse($php);
+		file_put_contents($pdf, "%PDF-1.4 ugyldigt tegn\n");
+		file_put_contents($php, "<?php echo 'x';\n");
+		try {
+			// \xFF is not valid UTF-8; JSON cannot carry it, so the runner gets the name as name_base64.
+			$stored = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'Ugyldigt tegn'],
+				[['name_base64' => base64_encode("bilag_\xFF.pdf"), 'tmp_name' => $pdf]]);
+			$refused = $this->request($page, [$idField => $id], $fields + ['beskrivelse' => 'Ugyldigt tegn afvist'],
+				[['name_base64' => base64_encode("skript_\xFF.php"), 'tmp_name' => $php]]);
+		} finally {
+			self::removeFile($pdf);
+			self::removeFile($php);
+		}
+		$this->assertSame(302, ifset($stored, 'status'), 'the allowed file is stored and the page redirects');
+		$row = self::one("SELECT id, navn, filtype FROM $table WHERE beskrivelse = 'Ugyldigt tegn' ORDER BY id DESC LIMIT 1");
+		$this->assertNotNull($row, 'the redirect is no silent skip: the row is written');
+		$this->assertSame(["bilag_\u{FFFD}.pdf", 'pdf'], [ifset($row, 'navn'), ifset($row, 'filtype')], 'the invalid byte is replaced in the stored name');
+		$file = CharacterizationEnv::repoRoot() . '/' . self::uploadParent($page, $root) . "/$id/" . ifset($row, 'id') . '.pdf';
+		$this->assertFileExists($file, 'and the file is stored under the row\'s id');
+		$this->assertSame("%PDF-1.4 ugyldigt tegn\n", file_get_contents($file));
+
+		$this->assertSame(200, ifset($refused, 'status'), 'a refused type is no redirect');
+		$this->assertStringContainsString("Filtypen er ikke tilladt: skript_\u{FFFD}.php.", ifset($refused, 'html'), 'the message names the refused file, the byte replaced');
+		$this->assertNull(self::one("SELECT id FROM $table WHERE beskrivelse = 'Ugyldigt tegn afvist'"), 'and nothing is stored for it');
+	}
+
+	public function test_a_list_as_category_or_phase_stops_the_upload_with_a_message(): void
+	{
+		self::asSagerUser();
+		$id = self::idFor('bilag_sager.php');
+		$fields = ['kilde_id' => (string)$id, 'kilde' => 'sager', 'bilag_id' => '', 'fase' => '0'];
+		$pdf = tempnam(sys_get_temp_dir(), 'sst1076');
+		$this->assertNotFalse($pdf);
+		file_put_contents($pdf, "%PDF-1.4 liste\n");
+		$out = [];
+		try {
+			foreach (['ny_kategori' => 'Liste som kategori', 'bilag_fase' => 'Liste som fase'] as $field => $beskrivelse) {
+				$out[$field] = $this->request('bilag_sager.php', ['sag_id' => $id], $fields + ['beskrivelse' => $beskrivelse, $field => ['x']],
+					[['name' => 'kvittering.pdf', 'tmp_name' => $pdf]]);
+			}
+		} finally {
+			self::removeFile($pdf);
+		}
+		foreach ($out as $field => $res) {
+			$this->assertSame(200, ifset($res, 'status'), "{$field}[] is no redirect");
+			$this->assertStringContainsString('Der er sket en fejl under upload, prøv venligst igen', ifset($res, 'html'), "{$field}[] shows the upload error");
+		}
+		$this->assertNull(self::one("SELECT id FROM bilag WHERE beskrivelse IN ('Liste som kategori', 'Liste som fase')"), 'no row');
+		$this->assertSame([], self::tree('bilag/' . CharacterizationEnv::testDb()), 'and no file or folder is stored');
 	}
 
 	#[DataProvider('pages')]
