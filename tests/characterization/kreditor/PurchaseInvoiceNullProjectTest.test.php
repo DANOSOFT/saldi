@@ -14,6 +14,7 @@
 // 20261217 CL/MMR SST-1170 Created.
 // 20261217 CL/MMR SST-1170 A stock pair without a project, an explicit order project group and an apostrophe in the project (Codex).
 // 20261217 CL/MMR SST-1170 Item and stock pair projects vary independently, two stock pairs, and an apostrophe in the invoice number (Codex).
+// 20261218 CL/MMR SST-1170 LATIN9 installation: stored values whose bytes are also valid UTF-8 keep them (Saul's review on #1447).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -198,6 +199,34 @@ final class PurchaseInvoiceNullProjectTest extends CharacterizationTestCase
     }
 
     /**
+     * On a LATIN9 installation the values read from the database are already in the connection's encoding. Their
+     * bytes can also be valid UTF-8: Æ§1 is C6 A7 31 (U+01A7) and ÃŠble is C3 A6 ... ("æble"). Escaped as typed input
+     * (db_escape_string() without false) they were converted to Windows-1252 and stopped matching their own lines;
+     * now the invoice posts and every row keeps the invoice number and the projects as stored.
+     */
+    public function test_a_latin9_installation_keeps_the_stored_values(): void
+    {
+        [$order, $purchaseAccount] = $this->receivedPurchase('KO', [[1, 'Æ§1']], 'Æ§1');
+        [$stockAccount, $costAccount] = $this->addStockPair($order['id'], 'ÃŠble', 40.0);
+        self::rows("UPDATE ordrer SET fakturanr = 'Æ§42', modtagelse = 7 WHERE id = $1", [$order['id']]);
+
+        $res = $this->postPurchase($order['id'], 'LATIN9');
+
+        $this->assertStringNotContainsString('uoverensstemmelse', $res['stdout'] . $res['stderr'], 'no posting sum mismatch');
+        $rows = self::rows('SELECT kontonr, debet, kredit, projekt, faktura, beskrivelse FROM transaktioner WHERE ordre_id = $1', [$order['id']]);
+        $this->assertEqualsWithDelta(165.0, self::sumOf($rows, 'debet'), 0.0001, "100 + 25 VAT + 40 stock is debited.\nstdout: {$res['stdout']}\nstderr: {$res['stderr']}");
+        $this->assertEqualsWithDelta(165.0, self::sumOf($rows, 'kredit'), 0.0001, '125 to the supplier + 40 stock is credited');
+        $this->assertSame([['Æ§1', 100.0, 0.0]], $this->postedOn($rows, $purchaseAccount), 'the item line is posted once on its project');
+        $this->assertSame([['ÃŠble', 40.0, 0.0]], $this->postedOn($rows, $costAccount), 'the +40 stock line is posted once on its project');
+        $this->assertSame([['ÃŠble', 0.0, 40.0]], $this->postedOn($rows, $stockAccount), 'the -40 stock line is posted once on its project');
+        $this->assertSame(['Æ§42'], array_values(array_unique(array_column($rows, 'faktura'))), 'every ledger row has the invoice number as stored');
+        $open = self::one('SELECT faktnr, beskrivelse, projekt FROM openpost WHERE refnr = $1', [$order['id']]);
+        $this->assertSame('Æ§42', $open['faktnr'], 'the open item has the invoice number as stored');
+        $this->assertSame('Lev. fakt.nr:Æ§42, modt.nr: 7', $open['beskrivelse'], 'the open item description has it as stored');
+        $this->assertSame('Æ§1', $open['projekt'], 'the open item lists the project as stored');
+    }
+
+    /**
      * Ledger rows on one account as [project, debet, kredit], sorted.
      *
      * @param list<array<string, mixed>> $rows
@@ -243,11 +272,16 @@ final class PurchaseInvoiceNullProjectTest extends CharacterizationTestCase
      * Post the order with post_purchase_invoice() through the kreditor runner (kreditor/bogfor.php's call), and fail
      * when the child crashed.
      *
+     * @param string $charset The installation's charset (e.g. LATIN9), or '' for the stack's own.
      * @return array{exit: int, stdout: string, stderr: string}
      */
-    private function postPurchase(int $orderId): array
+    private function postPurchase(int $orderId, string $charset = ''): array
     {
-        $res = CharacterizationEnv::runChild(__DIR__ . '/support/run_purchase_posting.php', [$orderId, CharacterizationEnv::testDb(), self::$regnaar]);
+        $args = [$orderId, CharacterizationEnv::testDb(), self::$regnaar];
+        if ($charset !== '') {
+            $args[] = $charset;
+        }
+        $res = CharacterizationEnv::runChild(__DIR__ . '/support/run_purchase_posting.php', $args);
         $this->assertStringNotContainsString('Fatal error', $res['stdout'] . $res['stderr'], "the posting did not crash.\nstderr: {$res['stderr']}");
         return $res;
     }

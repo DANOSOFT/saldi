@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/purchaseInvoicePosting.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- includes/purchaseInvoicePosting.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,6 +30,7 @@
 //                 The second pass groups the posnr < 0 lines by their own projects, so each one is posted before the lines are deleted (Codex).
 //                 The supplier invoice number is escaped for the database instead of addslashes(), and the description is built from it as typed (Codex).
 //                 The project numbers are escaped where they are read, as in SST-1037, and so is the order's reference in the employee lookup (Codex).
+// 20261218 CL/MMR SST-1170 The values read from the database (invoice number, description, reference, projects) are escaped with db_escape_string(..., false), so a LATIN9 ledger keeps their bytes (Saul's review on #1447).
 
 /**
  * Post an eligible supplier invoice or credit note using the caller's transaction.
@@ -75,9 +76,9 @@ function post_purchase_invoice($id) {
 		$modtagelse=$r['modtagelse'];
 		$transdate=($r['fakturadate']);
 		$fakturanrTekst=(string)$r['fakturanr']; # 20261217 as typed, for the description (SST-1170)
-		$fakturanr=db_escape_string($fakturanrTekst); # 20261217 only used in SQL; addslashes() does not escape for PostgreSQL (SST-1170)
+		$fakturanr=db_escape_string($fakturanrTekst, false); # 20261217 only used in SQL; addslashes() does not escape for PostgreSQL (SST-1170)
 		$ordrenr=$r['ordrenr'];
-		$projekt[0]=db_escape_string((string)$r['projekt']); # 20261217 Only used in SQL (SST-1037)
+		$projekt[0]=db_escape_string((string)$r['projekt'], false); # 20261217 Only used in SQL (SST-1037)
 		$valuta=$r['valuta'];
 		$valutakurs=$r['valutakurs']*1;
 		$moms = $r['moms']*1;
@@ -85,7 +86,7 @@ function post_purchase_invoice($id) {
 		$sum=$r['sum'];
 		$omlev=$r['omvbet'];
 		$ordreantal=$x;
-		$qtxt = "select id,afd from ansatte where navn = '" . db_escape_string((string)$r['ref']) . "'"; # 20261217 SST-1170
+		$qtxt = "select id,afd from ansatte where navn = '" . db_escape_string((string)$r['ref'], false) . "'"; # 20261217 SST-1170
 		if ($r= db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
 			$afd=$r['afd'];
 			$ansat=$r['id'];
@@ -103,7 +104,7 @@ function post_purchase_invoice($id) {
 ########### OPENPOST	->
 		if (substr($art,1,1)=='K') $beskrivelse ="Lev. kn.nr: ".$fakturanrTekst.", modt. nr ".$modtagelse;
 		else $beskrivelse ="Lev. fakt.nr:".$fakturanrTekst.", modt.nr: ".$modtagelse;
-		$beskrivelse = db_escape_string($beskrivelse); # 20261217 only used in SQL (SST-1170)
+		$beskrivelse = db_escape_string($beskrivelse, false); # 20261217 only used in SQL (SST-1170)
 		db_modify("insert into openpost (konto_id, konto_nr, faktnr, amount, beskrivelse, udlignet, transdate, kladde_id, refnr, valuta, valutakurs,projekt) values ('$konto_id', '$lev_kontonr', '$fakturanr', $sum*-1, '$beskrivelse', '0', '$transdate', '0', '$id', '$valuta', '$valutakurs','$projekt[0]')",__FILE__ . " linje " . __LINE__);
 		$r = db_fetch_array(db_select("select max(id) as id from openpost where konto_id = '$konto_id' and faktnr = '$fakturanr' and refnr='$id'",__FILE__ . " linje " . __LINE__));
 		$openpost_id=$r['id'];
@@ -141,7 +142,7 @@ function post_purchase_invoice($id) {
 		$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where ordre_id=$id and vare_id >	'0'",__FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
 			$p++;
-			$projekt[$p]=db_escape_string((string)$r['projekt']); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
+			$projekt[$p]=db_escape_string((string)$r['projekt'], false); # 20261217 Only used in SQL, also via $projektliste (SST-1037)
 			($projektliste)?$projektliste.="<br>".$projekt[$p]:$projektliste=$projekt[$p];
 		}
 		$projektantal=$p;
@@ -152,7 +153,7 @@ function post_purchase_invoice($id) {
 		$passProjekter = array(1 => array_slice($projekt, 1, $projektantal), 2 => array());
 		$q = db_select("select distinct(coalesce(projekt,'')) as projekt from ordrelinjer where ordre_id=$id and posnr<0",__FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
-			$passProjekter[2][] = db_escape_string((string)$r['projekt']);
+			$passProjekter[2][] = db_escape_string((string)$r['projekt'], false);
 		}
 		for ($t=1;$t<=2;$t++)	{
 			foreach ($passProjekter[$t] as $gruppeProjekt) {
