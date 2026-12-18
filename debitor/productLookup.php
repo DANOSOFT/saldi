@@ -46,7 +46,7 @@
 // 20261126 CDX/NTR Render UTF-8 catalogue strings as entities on legacy pages and submit item numbers explicitly as UTF-8.
 // 20261126 CDX/NTR Keep creation responses free of classic-menu and stale-tenant output before status headers.
 // 20261126 CDX/NTR Decode browser search fields in their submitted charset and retain database-encoded order fallbacks.
-// 20261218 CL/MMR SST-1163 The search term handed back to the grid tells jsString() it is ISO-8859-15 when it came from the browser, so a € still shows as €.
+// 20261218 CL/MMR SST-1163 The automatic search tells jsString() that the search term is ISO-8859-15, as before, now that jsString() reads other LATIN9 text as Windows-1252.
 @session_start();
 $s_id = session_id();
 $priceListPost = $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['plVarenr']);
@@ -100,11 +100,9 @@ $fokus = if_isset($_GET, NULL, 'fokus');
 $vis_kost = if_isset($_GET, NULL, 'vis_kost');
 $ref = if_isset($_GET, NULL, 'ref');
 $find = if_isset($_GET, NULL, 'find');
-$findEncoding = 'Windows-1252'; // A database text on a LATIN9 regnskab, as the order page sent it
 if (($_GET['find_encoding'] ?? '') === 'browser') {
     require_once(__DIR__ . '/../includes/orderFuncIncludes/externalPriceList.php');
     $find = externalPriceListDatabaseText(externalPriceListSearchTerm(['find' => (string) $find], 'find')) ?? '';
-    $findEncoding = 'ISO-8859-15'; // externalPriceListDatabaseText() stores € as 0xA4
 }
 $bordnr = if_isset($_GET, NULL, 'bordnr');
 $afd_lager = if_isset($_GET, NULL, 'lager');
@@ -776,7 +774,9 @@ print "<script type=\"text/javascript\">
             }
         }
         // Match the order's item-number or description lookup, including its automatic grid search.
-        var findParam = " . (jsString(array((string) $find), $findEncoding) ?: '""') . ";
+        // On LATIN9 the term is ISO-8859-15 on both paths: externalPriceListDatabaseText() for browser input, and the
+        // database fallback holds item text that the catalogue stores as ISO-8859-15 (€ is 0xA4).
+        var findParam = " . (jsString(array((string) $find), 'ISO-8859-15') ?: '""') . ";
         if (findParam) {
             var searchInput = $('input[name=\"search[productLookup" . $id . "][" . ($fokus === 'beskrivelse' ? 'beskrivelse' : 'varenr') . "]\"]');
             if (searchInput.length && !searchInput.val()) {
