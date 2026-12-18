@@ -51,6 +51,7 @@
 // 20261113 CL/LH The wage slip type options escape their value, so a stored loen.art cannot add markup to the page.
 //                The kept type's label is escaped in the page charset, so a LATIN9 type is not shown blank.
 // 20261218 LOE SST-937 The created/transferred/approved/rejected dates go through datotidTilDatoOgTid(), so a text value cannot stop the slip page with a date() TypeError.
+// 20261218 LOE SST-937 (review) The four slip dates are trimmed before the date rows are drawn, so a space-only value omits the row and does not hide the approved date.
 
 function ret_loen() {
 	global $brugernavn;
@@ -1235,6 +1236,10 @@ if ($brugernavn == 'saldi') echo "$r[loendate]<br>";
 					// ----------------------------------
 					print "</div><!-- end of contentA -->";
 
+				$oprettet  = trim((string)$oprettet);
+				$afsluttet = trim((string)$afsluttet);
+				$godkendt  = trim((string)$godkendt);
+				$afvist    = trim((string)$afvist);
 				if ($oprettet) {
 						print "<table border=\"0\" cellspacing=\"0\" width=\"780\" style=\"font-size: 12px\">
 						<tr>

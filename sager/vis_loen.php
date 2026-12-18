@@ -3,6 +3,7 @@
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
 // 20261103 CL/MMR SD-799 The created/transferred/approved/rejected "by" labels use the author text.
 // 20261218 LOE SST-937 The created/transferred/approved/rejected dates go through datotidTilDatoOgTid(), so a text value cannot stop the slip page with a date() TypeError.
+// 20261218 LOE SST-937 (review) The four slip dates are trimmed before the date rows are drawn, so a space-only value omits the row and does not hide the approved date.
 
 function vis_loen($id) {
 	global $charset;
@@ -439,6 +440,10 @@ function vis_loen($id) {
 					}
 					print "</div><!-- end of contentA -->";
 
+				$oprettet  = trim((string)$oprettet);
+				$afsluttet = trim((string)$afsluttet);
+				$godkendt  = trim((string)$godkendt);
+				$afvist    = trim((string)$afvist);
 				if ($oprettet) {
 						print "<table border=\"0\" cellspacing=\"0\" width=\"780\">
 						<tr>
