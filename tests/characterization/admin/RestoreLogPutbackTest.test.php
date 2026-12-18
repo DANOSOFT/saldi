@@ -24,6 +24,8 @@ use PHPUnit\Framework\TestCase;
  * History:
  * 20261124 CL/ASR Created.
  * 20261125 CL/ASR $db_type 'postgres'.
+ * 20261218 CL/MMR SST-1113 The rows go in through restore_log_insert_rows() (includes/restoreLogKept.php); a second putback of
+ *                 the same rows puts nothing in twice, also a row that got a new id the first time.
  */
 #[RunTestsInSeparateProcesses]
 final class RestoreLogPutbackTest extends TestCase
@@ -63,6 +65,7 @@ final class RestoreLogPutbackTest extends TestCase
             // This session\'s TEMP schema only, as saldi_schema_filter() names the ledger\'s schema on the page.
             function saldi_schema_filter() { return " and table_schema = (select nspname from pg_namespace where oid = pg_my_temp_schema())"; }
         ');
+        require_once __DIR__ . '/../../../includes/restoreLogKept.php';
         eval(self::functionSource('restore_log_putback'));
 
         // audit_log as includes/permissions.php creates it, in this session's TEMP schema; pg_temp comes first in the search path.
@@ -165,6 +168,35 @@ final class RestoreLogPutbackTest extends TestCase
 
         self::assertSame(1, $n);
         self::assertSame([1 => 'backup.1', 2 => 'backup.2', 3 => 'backup.3', 4 => 'kept.4'], self::log());
+    }
+
+    public function test_putting_the_same_rows_back_twice_puts_nothing_in_twice(): void
+    {
+        // SST-1113: the kept rows of a restore can be read again (a stop half way); a row that got a new id is there already.
+        self::boot();
+        self::restoredBackup(3);
+        $rows = [
+            self::kept(2, '2026-11-20 09:00:00', 'other.2'),
+            self::kept(4, '2026-11-20 09:00:01', 'kept.4'),
+        ];
+
+        self::assertSame(2, restore_log_putback($rows));
+        self::assertSame(0, restore_log_putback($rows), 'the second time every row is there');
+        self::assertSame([1 => 'backup.1', 2 => 'backup.2', 3 => 'backup.3', 4 => 'kept.4', 5 => 'other.2'], self::log());
+    }
+
+    public function test_two_equal_rows_that_both_need_a_new_id_both_go_in_the_first_time(): void
+    {
+        self::boot();
+        self::restoredBackup(3);
+        $rows = [
+            self::kept(2, '2026-11-20 09:00:00', 'same'),
+            self::kept(3, '2026-11-20 09:00:00', 'same'),
+        ];
+
+        self::assertSame(2, restore_log_putback($rows), 'two entries of the replaced log, not one twice');
+        self::assertSame(0, restore_log_putback($rows));
+        self::assertSame([1 => 'backup.1', 2 => 'backup.2', 3 => 'backup.3', 4 => 'same', 5 => 'same'], self::log());
     }
 
     /**
