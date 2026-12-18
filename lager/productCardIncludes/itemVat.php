@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- /lager/varekort_includes/itemVat.php --- lap 4.0.7 --- 2023-04-25 ---
+// --- /lager/productCardIncludes/itemVat.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -23,38 +23,33 @@
 // En dansk oversaettelse af licensen kan laeses her:
 // http://www.saldi.dk/dok/GNU_GPL_v2.html
 //
-// Copyright (c) 2019-2023 saldi.dk aps
+// Copyright (c) 2019-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20230425 PHR Extracting vatType and vatCode for use in query.
+// 20261218 CL/ASR Reads the item group, its sales account and the VAT rate of the fiscal year in use ($regnaar).
+//                 Without the year, the item group came from the first fiscal year and the account from the newest.
+//                 A ledger whose chart of accounts changed between two years showed and saved prices on the card without VAT, while the item list and orders added it.
+//                 A VAT-free group (box7) gives 0 also when box7 is NULL, and a missing group or rate gives 0 instead of NULL.
 
 function vatPercent($group) {
-	$group=(int)$group;
-	$qtxt="select box4,box7 from grupper where art='VG' and kodenr='$group' and box7!='on'";
-	if ($r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-		$accountNo = $r['box4'];
-		$qtxt="select moms from kontoplan where kontonr='$accountNo' order by id desc limit 1";
-		$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-		$vatType=substr($r['moms'],0,1).'M';  #20230425
-		$vatCode=substr($r['moms'],1);
-		if ($vatType && $vatCode) {
-			$qtxt="select box2 from grupper where art='$vatType' and kodenr = '$vatCode'";
-			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			$vatIncl=$r['box2']*1;
-		} else $vatIncl = 0;
-		return($vatIncl);
-	} 
+	global $regnaar;
+	$group = (int)$group;
+	$year = (int)$regnaar;
+	$qtxt = "select box4,box7 from grupper where art='VG' and kodenr='$group' ";
+	$qtxt.= "order by case when fiscal_year='$year' then 0 else 1 end, fiscal_year desc, id desc limit 1";
+	$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+	if (!$r || $r['box7'] == 'on') return 0;
+	$accountNo = (int)$r['box4'];
+	$qtxt = "select moms from kontoplan where kontonr='$accountNo' ";
+	$qtxt.= "order by case when regnskabsaar='$year' then 0 else 1 end, id desc limit 1";
+	$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+	$vatType = substr($r['moms'] ?? '',0,1).'M';  #20230425
+	$vatCode = substr($r['moms'] ?? '',1);
+	if (!ctype_alpha($vatType) || !ctype_digit($vatCode)) return 0;
+	$qtxt = "select box2 from grupper where art='$vatType' and kodenr='$vatCode' ";
+	$qtxt.= "order by case when fiscal_year='$year' then 0 else 1 end, fiscal_year desc, id desc limit 1";
+	$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
+	$rate = str_replace(',','.',trim($r['box2'] ?? ''));
+	return is_numeric($rate) ? $rate*1 : 0;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
 ?>
