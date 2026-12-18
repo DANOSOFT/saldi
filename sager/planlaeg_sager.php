@@ -1,5 +1,6 @@
 <?php
 // 20261110 CDX/NTR Use one Gantt save callback for valid identifiers and visible failed-save recovery.
+// 20261218 CL/MMR SST-954 Load jquery.scrollTo.js with a new version query, so browsers fetch the copy that works with jQuery 1.4.2.
 	@session_start();	# Skal angives oeverst i filen??!!
 	$s_id=session_id();
 	
@@ -291,7 +292,7 @@
 	<script type="text/javascript" src="../javascript/jquery-ui-1.8.4.js"></script>
 	<script type="text/javascript" src="../javascript/jquery.ganttView.js?v=20261103"></script>
 	<script type="text/javascript" src="../javascript/saveGanttPlanDates.js?v=20261110"></script>
-	<script type="text/javascript" src="../javascript/jquery.scrollTo.js"></script>
+	<script type="text/javascript" src="../javascript/jquery.scrollTo.js?v=20261218"></script>
 	<script type="text/javascript" src="../javascript/dragscrollable.js"></script>
 	<script type="text/javascript">
 		$(function () {
