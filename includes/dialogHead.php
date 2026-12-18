@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/dialogHead.php --- ver 5.1.1 --- 2026.12.07 ---
+// ---- includes/dialogHead.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -28,6 +28,7 @@
 // 20261116 CL/ASR The box's script is linked as saldi-dialog.js?v=3, so a browser loads the changed file (a question holds a click the browser makes under it) instead of its cached copy.
 // 20261119 CL/ASR The box's script is linked as saldi-dialog.js?v=4, so a browser loads the changed file (a form OK sends by its button's click asks prompt() again) instead of its cached copy.
 // 20261207 CL/LH The box's script is linked as saldi-dialog.js?v=5, so a browser loads the changed file (OK no longer answers the same question yes for 5 seconds, review #1199) instead of its cached copy.
+// 20261218 CDX/NTR Load the shared hidden questions for external administrator and auditor sessions.
 
 if (!function_exists('saldi_dialog_head')):
 
@@ -47,8 +48,9 @@ function saldi_dialog_head(string $javaPath, string $prefUrl): string
 		return mb_check_encoding($s, 'UTF-8') ? $s : mb_convert_encoding($s, 'UTF-8', 'ISO-8859-1');
 	};
 	$hidden = array();
-	if (isset($bruger_id) && (int) $bruger_id > 0 && function_exists('db_select')) {
-		$q = db_select("select var_name from settings where var_grp = 'dialogs' and user_id = " . (int) $bruger_id, __FILE__ . " linje " . __LINE__);
+	$brugerId = (int) ($bruger_id ?? 0);
+	if (($brugerId > 0 || $brugerId === -1) && function_exists('db_select')) {
+		$q = db_select("select var_name from settings where var_grp = 'dialogs' and user_id = $brugerId", __FILE__ . " linje " . __LINE__);
 		while ($q && ($r = db_fetch_array($q))) $hidden[] = $u8($r['var_name']);
 	}
 	if (session_status() === PHP_SESSION_ACTIVE && empty($_SESSION['csrf_token'])) $_SESSION['csrf_token'] = bin2hex(random_bytes(32));

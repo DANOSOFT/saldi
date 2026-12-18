@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- systemdata/personalSettings.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- systemdata/personalSettings.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -55,6 +55,7 @@
 // 20261114 ASR css/saldi-theme.css linked before the kit, so css/personalSettings.css's dark values have the theme's tokens to read; light unchanged.
 // 20261114 CL/ASR Profil has a card Skjulte spørgsmål: the questions this user answered with Vis ikke igen in Saldi's message box (settings var_grp 'dialogs'), each with Vis igen, saved with Gem (owner, 14 Nov 2026).
 // 20261114 CL/ASR Sikkerhed: two-factor login is one choice of Slået fra, Kode på SMS and Kode på e-mail (it was a tick box, and SMS won whenever there was a phone number). The choice is kept by includes/twoFactor.php.
+// 20261218 CDX/NTR Let external administrators and auditors restore their shared hidden questions.
 /**
  * Injected by ../includes/connect.php and ../includes/online.php, included below:
  * @var string $brugernavn
@@ -368,7 +369,7 @@ function personal_settings_save_security(array $post, int $brugerId, string $bru
 function personal_settings_hidden_dialogs(int $brugerId): array
 {
 	$keys = array();
-	if ($brugerId <= 0) return $keys;
+	if ($brugerId <= 0 && $brugerId !== -1) return $keys;
 	$q = db_select("select var_name from settings where var_grp = 'dialogs' and user_id = $brugerId order by var_name", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) $keys[] = (string) $r['var_name'];
 	return $keys;
