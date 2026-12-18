@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -16,7 +17,10 @@ use PHPUnit\Framework\TestCase;
  *
  * History:
  * 20261218 CL/MMR Created.
+ * 20261218 CL/MMR Each test runs in its own process, so the findtekst_utf8() stand-in is used even when an earlier test
+ *                 in the same run has loaded the real one (CI: pg_parameter_status() ArgumentCountError).
  */
+#[RunTestsInSeparateProcesses]
 final class AkkordDatepickerScriptTest extends TestCase
 {
     private const MARKER = '/* function til valg af start og slut dato til stillads op planlægning med datepicker */';
