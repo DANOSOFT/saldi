@@ -11,8 +11,10 @@
 //                 open on focus as well as hover (same change as includes/grid.php).
 // 20261125 CDX/NTR Escape text and dropdown cells with the shared grid text helper before rendering.
 // 20261126 CDX/NTR Pass LATIN9 text through the shared encoding-aware grid text preparation.
+// 20261218 CL/MJ SST-1166 The print rules come from grid/printStyle.php, so a printed list has all the rows of the page shown.
 
 include_once(__DIR__ . '/../grid/text.php');
+include_once(__DIR__ . '/../grid/printStyle.php');
 
 function is_ajax_request() {
     return isset($_SERVER['HTTP_X_REQUESTED_WITH']) && 
@@ -2197,6 +2199,7 @@ function render_search_style() {
 
     </style>
 STYLE;
+    echo grid_print_style();
 }
 
 /**
