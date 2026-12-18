@@ -15,12 +15,15 @@
 // than delivery date, posts the form with each date basis, then opens the
 // links the page printed the way the browser does, and reads the item's row
 // on each page and its line in the CSV (see support/run_lagerstatus_page.php).
+// Since SST-923 the CSV link's response is the CSV itself (a download), not the
+// page again with the CSV in temp/.
 //
 // Requires the docker-compose stack - skips cleanly otherwise.
 //
 // History:
 // 20261105 CL/LH Created.
 // 20261115 CL/ASR Integration: the session id comes from CharacterizationEnv::sessionId(), master's per-class test database (2bd490c6) replaced SESSION_ID.
+// 20261218 CL/MMR SST-923 The CSV link answers with the CSV itself: read it from the response, not from temp/.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -72,16 +75,6 @@ final class LagerstatusDateTypeTest extends CharacterizationTestCase
     {
         parent::setUpBeforeClass();
         CharacterizationEnv::resyncSequences(self::$tenant);
-        // The report writes its CSV to temp/<db>/, which the login creates; these requests skip the login.
-        if (!is_dir(dirname(self::csvPath()))) {
-            mkdir(dirname(self::csvPath()), 0770, true);
-        }
-    }
-
-    /** Where the report writes its CSV (lager/lagerstatus.php: ../temp/$db/lagerstatus.csv). */
-    private static function csvPath(): string
-    {
-        return CharacterizationEnv::repoRoot() . '/temp/' . CharacterizationEnv::testDb() . '/lagerstatus.csv';
     }
 
     protected function setUp(): void
@@ -155,9 +148,6 @@ final class LagerstatusDateTypeTest extends CharacterizationTestCase
     private function follow(string $href): string
     {
         $this->assertStringStartsWith('lagerstatus.php?', $href, 'the link opens the report itself');
-        if (is_file(self::csvPath())) {
-            unlink(self::csvPath()); // so a CSV read after this is this request's
-        }
         $query = substr($href, strlen('lagerstatus.php?'));
         return self::runChild('run_lagerstatus_page.php', [CharacterizationEnv::sessionId(), $query])['stdout'];
     }
@@ -233,13 +223,14 @@ final class LagerstatusDateTypeTest extends CharacterizationTestCase
         $this->assertRow($dateType, $html, 'the posted report');
 
         $this->assertSame(1, preg_match("/<a href='(lagerstatus\\.php\\?[^']*&csv=1[^']*)'/", $html, $m), 'the page has its CSV link');
-        $page = $this->follow(html_entity_decode($m[1], ENT_QUOTES));
-        $this->assertRow($dateType, $page, 'the report behind the CSV link');
-        $this->assertSame($dateType, self::selectedDateType($page), 'the Dato select shows the date basis after the CSV link');
+        $csv = $this->follow(html_entity_decode($m[1], ENT_QUOTES));
+        $this->assertStringStartsWith("\xEF\xBB\xBFVarenr;Enhed;Beskrivelse;Købt;Solgt;Antal;Købspris;Kostpris;Salgspris\n", $csv,
+            'the CSV link answers with the CSV itself, UTF-8 with a byte order mark');
+        $this->assertStringNotContainsString('<html', $csv, 'none of the page is sent with the CSV');
+        $this->assertStringNotContainsString('window.open', $csv, 'no window is opened for the CSV');
 
-        $this->assertFileExists(self::csvPath(), 'the CSV link wrote the CSV');
         $line = null;
-        foreach (preg_split('/\r?\n/', (string)file_get_contents(self::csvPath())) as $csvLine) {
+        foreach (preg_split('/\r?\n/', $csv) as $csvLine) {
             if (str_starts_with($csvLine, $this->varenr . ';')) {
                 $line = explode(';', $csvLine);
             }

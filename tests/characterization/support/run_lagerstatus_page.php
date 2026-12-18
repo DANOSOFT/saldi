@@ -10,8 +10,8 @@
 // browser does for the report's OK form (a POST) and for its CSV, page and
 // Print links (GETs). It includes the page with the fabricated session
 // CharacterizationEnv seeded in the `online` table. The page's HTML goes to
-// stdout. The CSV it writes lands in temp/<tenant db>/lagerstatus.csv, as in
-// production.
+// stdout. With csv=1 the page sends the CSV itself instead (SST-923), so stdout
+// is the CSV.
 //
 // argv: 1 = session id (must match the seeded online row)
 //       2 = query string, e.g. "dato=30-11-2025&dateType=fakturadate&csv=1"
@@ -20,6 +20,7 @@
 // History:
 // 20261105 CL/LH Created for LagerstatusDateTypeTest.
 // 20261115 CL/ASR Integration: the page is included by __DIR__, not by a path the chdir() resolves (include-paths guardrail).
+// 20261218 CL/MMR SST-923 With csv=1 stdout is the CSV itself.
 
 if ($argc < 3) {
     fwrite(STDERR, "usage: php run_lagerstatus_page.php <session_id> <query string> [post string]\n");

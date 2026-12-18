@@ -16,13 +16,16 @@
 // Vis skjulte produkter) and has 8 in stock. It posts the form, follows the
 // links the page printed the way the browser does, and reads the column titles
 // and the item's row on each page and in the CSV (see
-// support/run_pricelist_page.php).
+// support/run_pricelist_page.php). Since SST-923 the CSV link's response is
+// the CSV itself (a download): the browser stays on the page the link was
+// clicked on, so there is no page behind the CSV link any more.
 //
 // Requires the docker-compose stack - skips cleanly otherwise.
 //
 // History:
 // 20261105 CL/LH Created.
 // 20261115 CL/ASR Integration: the session id comes from CharacterizationEnv::sessionId(), master's per-class test database (2bd490c6) replaced SESSION_ID.
+// 20261218 CL/MMR SST-923 The CSV link answers with the CSV itself: read it from the response, not from temp/.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -52,16 +55,6 @@ final class PricelistLinksTest extends CharacterizationTestCase
     {
         parent::setUpBeforeClass();
         CharacterizationEnv::resyncSequences(self::$tenant);
-        // The report writes its CSV to temp/<db>/, which the login creates; these requests skip the login.
-        if (!is_dir(dirname(self::csvPath()))) {
-            mkdir(dirname(self::csvPath()), 0770, true);
-        }
-    }
-
-    /** Where the report writes its CSV (lager/pricelist.php: ../temp/$db/pricelist.csv). */
-    private static function csvPath(): string
-    {
-        return CharacterizationEnv::repoRoot() . '/temp/' . CharacterizationEnv::testDb() . '/pricelist.csv';
     }
 
     protected function setUp(): void
@@ -123,13 +116,10 @@ final class PricelistLinksTest extends CharacterizationTestCase
         return self::runChild('run_pricelist_page.php', [CharacterizationEnv::sessionId(), '', http_build_query($form)])['stdout'];
     }
 
-    /** The page a link the report printed opens: $href is pricelist.php?... as the browser follows it. */
+    /** The response to a link the report printed: $href is pricelist.php?... as the browser follows it. */
     private function follow(string $href): string
     {
         $this->assertStringStartsWith('pricelist.php?', $href, 'the link opens the report itself');
-        if (is_file(self::csvPath())) {
-            unlink(self::csvPath()); // so a CSV read after this is this request's
-        }
         $query = substr($href, strlen('pricelist.php?'));
         return self::runChild('run_pricelist_page.php', [CharacterizationEnv::sessionId(), $query])['stdout'];
     }
@@ -201,11 +191,12 @@ final class PricelistLinksTest extends CharacterizationTestCase
         $this->assertSame((string)self::ANTAL, $item['Antal'], "$where shows the item's Antal");
     }
 
-    /** Assert the CSV the last request wrote has the columns $titles, and the item's Antal under Antal. */
-    private function assertCsv(array $titles): void
+    /** Assert the CSV link's response is the CSV with the columns $titles, and the item's Antal under Antal. */
+    private function assertCsv(array $titles, string $csv): void
     {
-        $this->assertFileExists(self::csvPath(), 'the CSV link wrote the CSV');
-        $lines = preg_split('/\r?\n/', (string)file_get_contents(self::csvPath()));
+        $this->assertStringNotContainsString('<html', $csv, 'none of the page is sent with the CSV');
+        $this->assertStringNotContainsString('window.open', $csv, 'no window is opened for the CSV');
+        $lines = preg_split('/\r?\n/', $csv);
         $header = explode(';', rtrim($lines[0], ';'));
         $this->assertSame($titles, $header, 'the CSV has the chosen columns');
         $item = null;
@@ -256,10 +247,7 @@ final class PricelistLinksTest extends CharacterizationTestCase
         $this->assertPage($titles, $all, 'the price list after Linjer pr. side Alle');
         $this->assertSame(self::ALLE, self::pageSize($all), 'Linjer pr. side shows Alle');
 
-        $csvPage = $this->follow($this->link($all, 'csv'));
-        $this->assertCsv($csvTitles);
-        $this->assertPage($titles, $csvPage, 'the price list behind the CSV link');
-        $this->assertSame(self::ALLE, self::pageSize($csvPage), 'Linjer pr. side still shows Alle behind the CSV link');
+        $this->assertCsv($csvTitles, $this->follow($this->link($all, 'csv')));
 
         $print = $this->follow($this->link($all, 'autoprint'));
         $this->assertPage($titles, $print, 'the Printvenlig view');
@@ -273,12 +261,10 @@ final class PricelistLinksTest extends CharacterizationTestCase
         $this->assertStringNotContainsString("id='plGridTable'", $html, 'the classic layout is used');
         $this->assertPage($titles, $html, 'the posted price list');
 
-        $csvPage = $this->follow($this->link($html, 'csv'));
-        $this->assertCsv($csvTitles);
-        $this->assertPage($titles, $csvPage, 'the price list behind the CSV link');
+        $this->assertCsv($csvTitles, $this->follow($this->link($html, 'csv')));
 
-        // The page behind the CSV link was a GET too; its Printvenlig link keeps the choices.
-        $print = $this->follow($this->link($csvPage, 'autoprint'));
+        // The browser stays on the posted price list; its Printvenlig link keeps the choices.
+        $print = $this->follow($this->link($html, 'autoprint'));
         $this->assertPage($titles, $print, 'the Printvenlig view');
     }
 }

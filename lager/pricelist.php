@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -----------------lager/pricelist.php--- ver 5.1.1 --- 2026-11-13 ----
+// -----------------lager/pricelist.php--- ver 5.1.1 --- 2026-12-18 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -32,6 +32,8 @@
 // 20261105 CL/LH The CSV, Printvenlig and page links send the filter URL-encoded, with an unticked box as 0, so after a page link they keep Vis antal and every other choice.
 //                The grid's CSV link keeps the page and Linjer pr. side.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261218 CL/MMR SST-923 The CSV link gets the CSV itself as a download.
+//                 It used to be written to temp and opened with window.open() on load, which pop-up blockers stop.
  
 @session_start();
 $s_id=session_id();
@@ -40,12 +42,15 @@ $css="../css/standard.css";
 $title="Prisliste";
 
 $linjebg=NULL;
+// SST-923 The CSV link's response is the CSV itself (send_csv_download() below), so hold back what the page prints.
+if (!empty($_GET['csv'])) ob_start();
 
 include("../includes/connect.php");
 $permission_key = 'lager.varer';
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/topline_settings.php");
+include_once(__DIR__ . '/../includes/stdFunc/csvDownload.php');
 
 $returside="rapport.php";
 
@@ -369,7 +374,7 @@ if ($show_retail_price) print "<td align=right width=8%>".findtekst(2085, $sprog
 print "</tr>";
 
 if ($csv) {
-	$fp=fopen("../temp/$db/pricelist.csv","w");
+	$fp=fopen('php://temp', 'w+');
 	$linje =	"Varenr".";".
 				(($show_enhed)?"Enhed".";":"").
 				"Beskrivelse".";".
@@ -433,8 +438,7 @@ for($x=1; $x<=$vareantal; $x++) {
 	} 
 }
 if ($csv){
-	fclose($fp);
-	print "<BODY onLoad=\"JavaScript:window.open('../temp/$db/pricelist.csv' ,'' ,'$jsvars');\">\n";
+	send_csv_download($fp, 'prisliste_' . date('Y-m-d') . '.csv', 'ISO-8859-1');
 }
 print "<tr><td colspan=9><hr></td></tr>";
 
