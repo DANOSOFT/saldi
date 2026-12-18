@@ -165,37 +165,6 @@ if ($menu=='T') {
 } else {
 	print "<tr><td colspan=6><hr></td></tr>";
 }
-/*
- *	$qtxt = "select * from betalingsliste where bogfort = '!' ";
- *	if ($vis != 'alle') $qtxt.="and oprettet_af = '".$brugernavn."' ";
- *	$qtxt.= "order by $sort $rf";
- *	$q = db_select($qtxt,__FILE__ . " linje " . __LINE__);
- *	while ($r = db_fetch_array($q)) {
- *		$liste="liste".$r['id'];
- *		if ($linjebg!=$bgcolor){$linjebg=$bgcolor; $color='#000000';}
- *		else {$linjebg=$bgcolor5; $color='#000000';}
- *		print "<tr bgcolor=\"$linjebg\">";
- *		if (($tidspkt-($r['tidspkt'])>3600)||($r[hvem]==$brugernavn)) {
- *			print "<td><a href=\"betalinger.php?liste_id=$r[id]&returside=betalingsliste.php\">$r[id]</a></td>";
- *		}
- *		else print "<td><span title= 'liste er l&aring;st af $r[hvem]'>$r[id]</span></td>";
- * #		print "<tr>";
- * #		print "<td> $r[id]<br></td>";
- *		$listedato=dkdato($r['listedate']);
- *		print "<td>$listedato<br></td>";
- *    print "<td>".htmlentities(stripslashes($r['oprettet_af']),ENT_QUOTES,$charset)."<br></td>";
- *    print "<td>".htmlentities(stripslashes($r['kladdenote']),ENT_QUOTES,$charset)."<br></td>";
- *		print "<td align = center>$r[bogfort]<br></td>";
- *		$txt = "betalingsliste.php?sort=$sort&rf=$rf&vis=";
- *		($vis)?$txt.= $vis:$txt.= 'alle';
- *		$txt.= "&deleteList=$r[id]";
- * #		$txt = str_replace("'",$txt);
- *		$txt = htmlentities($txt);
- *		print "<td><span onclick = \"location.href = '$txt'\">";
- *		print "<img src=\"../ikoner/delete.png\" style=\"border: 0px solid; width: 13px; height: 13px;\"></span><br></td>";
- *		print "</tr>";
- *	}
- */
 if ($r)print "<tr><td colspan=6><hr></td></tr>";
 $qtxt = "select * from betalingsliste where bogfort = 'V' ";
 if ($vis != 'alle') $qtxt.="and oprettet_af = '".$brugernavn."' ";

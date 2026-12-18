@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/aaben_regnskab.php --- ver 5.1.1 --- 2026-11-13 ---
+// --- admin/aaben_regnskab.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,9 +35,20 @@
 // 20260930 SS Roles stage 2 (§7.1): opening a company from the admin panel is written to its audit log (session.revisor_open).
 // 20260930 SS Declared permission key 'any' (the page checks the master database itself); unguarded pages are refused in Deny mode.
 // 20261012 CL/ASR Access check, same rule as the account list (see below).
+// 20261012 CL/ASR Accountant panel: users who belong to a bookkeeper/auditor/group are checked through the partner layer (partner_can + the employee right "work").
+//                 A read-only link does not open the ledger (Saldi has no read-only rights level, '2' passes the module check); it is shown in the panel only.
+//                 ?goto= opens the ledger at the journal or the document pool instead of the menu.
 // 20261109 CL/ASR The global_id column check looks only in the current schema (DATABASE() on MySQL/MariaDB, current_schema() on PostgreSQL) (review #785).
 //                 A user whose access list holds '*' (all accounts) may open any numeric account id again, as on master (review #785).
+//                 Partner users are checked through the partner layer only when the accountant panel is ready (partner_panel_ready()); until then, and on MySQL/MariaDB, they keep the account list's own rule, as vis_regnskaber.php then shows them that list (review #960).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261205 ASR Only a plain numeric db_id is accepted, so the partner check, which compares the id as an integer, and the queries below see the same account (review #960).
+//              An array in ?goto[]= no longer throws a TypeError.
+// 20261205 ASR A closed account is not opened through the accountant panel (CodeRabbit on #960).
+// 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
+// 20261211 CDX/NTR Allow signed account row IDs, including the negative IDs reserved for test accounts.
+// 20261211 CDX/NTR Use the shared signed account ID parser.
+
 @session_start();
 $s_id=session_id();
 
@@ -58,18 +69,49 @@ if ($db != $sqdb) {
 	exit;
 }
 
-$tmp_db_id=if_isset($_GET,NULL,'db_id');
+include(__DIR__ . '/../includes/partnerScope.php');
+$tmp_db_id = (string)partner_regnskab_id(ifset($_GET, 'db_id', ''));
 
 // 20261012 CL/ASR Access check (none existed): the same rule as the account list in vis_regnskaber.php – the admin flag
 //                  or the account in the user's access list – so everything the list shows can still be opened, and
 //                  nothing else can be opened by typing an id in the address.
 $r = db_fetch_array(db_select("select rettigheder from brugere where brugernavn = '".db_escape_string($brugernavn)."'", __FILE__ . " linje " . __LINE__));
 list($admin, , , $tmp) = array_pad(explode(",", (string)($r ? $r['rettigheder'] : ''), 4), 4, '');
+partner_tables_ensure();
+$vr_pu = partner_current_user();
+$vr_readonly = false;
+include_once(__DIR__ . "/../includes/structure/partnerPanelSchema.php"); # partner_panel_ready() (20261109 CL/ASR)
 $adgang_til = explode(",", $tmp);
 // 20261111 CL/ASR '*' in the list means every account (help text 334 in the user dialog, partner_ledgers()); such a user may
 //                  open any account by its numeric id, as before this check existed, but nothing that is not a plain id.
-$alle_regnskaber = in_array('*', array_map('trim', $adgang_til), true) && is_string($tmp_db_id) && ctype_digit($tmp_db_id);
-if (!$admin && !$alle_regnskaber && !in_array($tmp_db_id, $adgang_til)) {
+$alle_regnskaber = $tmp_db_id !== '' && in_array('*', array_map('trim', $adgang_til), true);
+if ($vr_pu['partner'] && partner_panel_ready()) {
+	$vr_ok = partner_can($tmp_db_id, 'open') && partner_user_can('work');
+	if ($vr_ok) {
+		$vr_lk = partner_link($tmp_db_id);
+		$vr_readonly = ($vr_lk && $vr_lk['access'] == 'readonly');
+		if ($vr_readonly) {
+			$vr_ok = false;
+		}
+	}
+} else {
+	$vr_ok = ($admin || $alle_regnskaber || in_array($tmp_db_id, $adgang_til));
+}
+
+// 20261205 ASR A closed account is not opened through the panel (CodeRabbit on #960).
+if (
+	$vr_ok
+	&& $vr_pu['partner']
+	&& partner_panel_ready()
+	&& ($vr_lu = db_fetch_array(db_select(
+		"select lukket from regnskab where id = '".(int)$tmp_db_id."'",
+		__FILE__ . " linje " . __LINE__
+	)))
+	&& $vr_lu['lukket'] == 'on'
+) {
+	$vr_ok = false;
+}
+if (!$vr_ok || $tmp_db_id === '') {
 	print "<center><br><br>".findtekst('1905|Hmm du har vist ikke noget at gøre her! Dit IP nummer, brugernavn og regnskab er registreret!', $sprog_id)."<br><br>";
 	print "<a href='vis_regnskaber.php'>".findtekst('2692|Tilbage til oversigt', $sprog_id)."</a></center>";
 	exit;
@@ -173,7 +215,9 @@ include_once("../includes/permissions.php");
 if (function_exists('audit_log')) {
 	audit_log('session.revisor_open', 'db_id ' . (int) $tmp_db_id . ', ' . $brugernavn, 'session', (string) (int) $tmp_db_id, 'admin');
 }
-print "<meta http-equiv=\"refresh\" content=\"1;URL=../index/menu.php\">";
+$vr_goto = array('kassekladde' => '../finans/kassekladde.php', 'pulje' => '../finans/pulje_review.php'); # deep links from the accountant panel
+$vr_g = is_string($_GET['goto'] ?? null) ? $_GET['goto'] : '';
+print "<meta http-equiv=\"refresh\" content=\"1;URL=".($vr_goto[$vr_g] ?? '../index/menu.php')."\">";
 
 ?>
 </tbody></table>

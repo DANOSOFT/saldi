@@ -1,6 +1,8 @@
 <?php
 // Copyright (c) 2026 Danosoft ApS
 // 20261005 CDX/PHR Verify total quantities, nested sets, endpoint outcomes and resumable retries.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once(__DIR__ . '/../includes/std_func.php');
 require_once(__DIR__ . '/../lager/shopStockIncludes/sync.php');
 set_error_handler(function ($severity, $message, $file, $line) {
