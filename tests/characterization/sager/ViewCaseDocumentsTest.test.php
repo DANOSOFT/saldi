@@ -11,22 +11,24 @@ use PHPUnit\Framework\TestCase;
  * count($bilag_id) got null and PHP 8 threw a TypeError.
  *
  * Pins: a case without documents gets the whole page with «Der er ingen bilag»; a case with documents still gets one
- * slide per document and no empty-list text. The page is run from its first statement after the includes
+ * slide per document and no empty-list text; the case id reaches the query and the file paths as an integer (SQL
+ * escaping convention for the edited block). The page is run from its first statement after the includes
  * (session, connect.php, online.php) against fixture rows.
  *
  * History:
  * 20261218 CL/MMR Created.
+ * 20261218 CL/MMR The case id is read as an integer.
  */
 #[RunTestsInSeparateProcesses]
 final class ViewCaseDocumentsTest extends TestCase
 {
     /** @param array<int, array<string, string>> $documents bilag rows for the case */
-    private static function render(array $documents): string
+    private static function render(array $documents, string $caseId = '12'): string
     {
         $GLOBALS['__documents'] = $documents;
         eval('
             function db_escape_string($s) { return addslashes((string) $s); }
-            function db_select($q, $where = "") { return new ArrayIterator(strpos($q, "from bilag") !== false ? $GLOBALS["__documents"] : []); }
+            function db_select($q, $where = "") { $GLOBALS["__queries"][] = $q; return new ArrayIterator(strpos($q, "from bilag") !== false ? $GLOBALS["__documents"] : []); }
             function db_fetch_array($r) {
                 if (!$r instanceof ArrayIterator || !$r->valid()) { return false; }
                 $row = $r->current();
@@ -38,10 +40,13 @@ final class ViewCaseDocumentsTest extends TestCase
         require_once dirname(__DIR__, 3) . '/includes/std_func.php';
 
         $src = str_replace("\r\n", "\n", (string) file_get_contents(dirname(__DIR__, 3) . '/sager/view_bilag_sager.php'));
-        $start = strpos($src, '$id=if_isset($_GET[\'sag_id\']);');
+        $includes = 'include("../includes/std_func.php");';
+        $start = strpos($src, $includes);
         self::assertNotFalse($start, 'the page start is gone from sager/view_bilag_sager.php');
+        $start += strlen($includes);
 
-        $_GET = ['sag_id' => '12'];
+        $GLOBALS['__queries'] = [];
+        $_GET = ['sag_id' => $caseId];
         $_SERVER['SERVER_NAME'] = 'localhost';
         $_SERVER['REQUEST_URI'] = '/saldi/sager/view_bilag_sager.php?sag_id=12';
         $GLOBALS['db'] = 'test_1';
@@ -64,6 +69,14 @@ final class ViewCaseDocumentsTest extends TestCase
         self::assertStringContainsString('Der er ingen bilag', $html);
         self::assertSame(1, substr_count($html, '<div class="swiper-slide">'));
         self::assertStringContainsString('</html>', $html, 'the page is drawn to the end');
+    }
+
+    public function test_the_case_id_is_read_as_an_integer(): void
+    {
+        $html = self::render([['id' => '6', 'navn' => 'Foto', 'filtype' => 'jpg']], "12' OR '1'='1");
+
+        self::assertSame(["select * from bilag where assign_to='sager' and assign_id='12' order by datotid asc"], $GLOBALS['__queries']);
+        self::assertStringContainsString('<object data="../bilag/test_1/12/6.jpg" class="image_style">', $html);
     }
 
     public function test_a_case_with_documents_gets_one_slide_per_document(): void

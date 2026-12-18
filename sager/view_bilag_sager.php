@@ -7,7 +7,7 @@ $permission_key = 'any';
 include("../includes/online.php");
 include("../includes/std_func.php");
 
-$id=if_isset($_GET['sag_id']);
+$id = (int)ifset($_GET, 'sag_id', 0);
 
 global $db;
 
