@@ -33,6 +33,7 @@
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
 // 20261218 CL/MMR SST-1179 kontrolskema() starts the case's task lists empty, so a case without tasks no longer stops the control form with a count() TypeError.
 //                 Both task menus (control form and work sheet) list the case's tasks and one empty choice, without reading past the last task.
+//                 A new form starts with no chosen task ($opg_navn = '').
 
 @session_start();
 $s_id = session_id();
@@ -305,6 +306,7 @@ function kontrolskema() {
 	}
 	
 	// Visning af tjekskema, hvis tjekskema_id er sat
+	$opg_navn = ''; // a new form has no task yet
 	if ($tjekskema_id) {
 		$r                      = db_fetch_array(db_select("select * from tjekskema where sag_id='$sag_id' and tjekliste_id='$tjekpunkt_id' and id='$tjekskema_id'",__FILE__ . " linje " . __LINE__));
 		$tjekskema_id           = $r['id']*1;
@@ -911,6 +913,7 @@ function arbejdsseddel() {
 	}
 	
 	// Visning af tjekskema, hvis tjekskema_id er sat
+	$opg_navn = ''; // a new form has no task yet
 	if ($tjekskema_id) {
 		$r                      = db_fetch_array(db_select("select * from tjekskema where sag_id='$sag_id' and tjekliste_id='$tjekpunkt_id' and id='$tjekskema_id'",__FILE__ . " linje " . __LINE__));
 		$tjekskema_id           = $r['id']*1;
