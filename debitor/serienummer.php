@@ -230,7 +230,6 @@ echo "$qtxt<br>";
 				print "<td onClick=\"window.open('../kreditor/ordre.php?id=$kobsordre_id')\"; align=\"center\"><u>$kobsordre</u></td>";
 				print "<td><input type=\"checkbox\" name=\"valg[$sn_antal]\" $tmp></td></tr>";
 				print "<input type=\"hidden\" name=\"sn_id[$sn_antal]\" value=\"$r[id]\">";
-#				print "<input type=\"hidden\" name=\"serienr[$sn_antal]\" value='$r[serienr]'>";
 			} else {
 				if ($r['salgslinje_id']>0){print "<tr><td>$r[serienr]</td></tr>";}
 			}
@@ -260,23 +259,15 @@ echo "$qtxt<br>";
 			print "<tr><td>$row[serienr]</td><td><input type=\"checkbox\" name=\"valg[$sn_antal]\" $tmp></td></tr> ";
 			print "<input type=\"hidden\" name=\"sn_id[$sn_antal]\" value=\"$row[id]\">";
 			print "<input type=\"hidden\" name=\"serienr[$sn_antal]\" value=\"$row[serienr]\">";
-		} else {
-			if ($row['salgslinje_id'] < 0) print "<tr><td>$row[serienr]</td></tr>";
+			} else {
+				if ($row['salgslinje_id'] < 0) print "<tr><td>$row[serienr]</td></tr>";
+			}
 		}
-	}
 	} else {
 		$qtxt = "select kred_ord_id from ordrer where id = '$ordre_id'";
 		if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) $orgOrdId = $r['kred_ord_id'];
 		else $orgOrdId = 0;
 		$checkCount = $sn_antal = 0;
-/*
-		$qtxt = "select serienr.salgslinje_id,serienr.id,serienr.serienr,ordrelinjer.kred_linje_id ";
-		$qtxt.= "from serienr,ordrer,ordrelinjer where ordrer.art='DO'";
-		$qtxt.= " and ordrer.status>='3' and ordrer.konto_id='$konto_id' ";
-		if ($orgOrdId) $qtxt.= "and ordrer.id = '$orgOrdId' ";
-		$qtxt.= "and ordrelinjer.ordre_id=ordrer.id and ordrelinjer.vare_id='$vare_id'";
-		$qtxt.=" and abs(serienr.salgslinje_id)=ordrelinjer.id";
-*/
 		$returnRows = serialNumbersToReturn($kred_linje_id, $vare_id);
 		if ($returnRows === null) {
 			print "<tr><td colspan=\"2\">" . findtekst('9504|Serienumre tages retur på en kreditnota. Åbn fakturaen, varen er solgt på, og klik på Kredit.', $sprog_id) . "</td></tr>";
