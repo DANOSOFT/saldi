@@ -1,5 +1,5 @@
 <?php
-// --- includes/saftImport/SaftImporter.php --- ver 5.1.1 --- 2026-12-12 ---
+// --- includes/saftImport/SaftImporter.php --- ver 5.1.1 --- 2026-12-18 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261128 CL/LH Implement transactional Danish SAF-T importer (master data + unposted opening and journal kladder).
@@ -9,6 +9,7 @@
 // 20261129 CL/LH Start imported bilag numbering after the fiscal year's highest existing kassekladde bilag via bilagNextNumberForJournal().
 // 20261129 CL/LH Substitute invalid UTF-8 bytes when JSON-encoding SAF-T import settings metadata so non-UTF-8 usernames do not fail.
 // 20261212 CDX/AST Always stage transaction kladder; the planner now refuses files over the volume cap instead of skipping them.
+// 20261218 CL/SZ Date the opening balance lines at the file's period start (SelectionStartDate), not the fiscal year start.
 
 require_once __DIR__ . '/SaftReader.php';
 require_once __DIR__ . '/SaftImportPlan.php';
@@ -224,7 +225,14 @@ final class SaftImporter
                 . ' - '
                 . trim((string) ($plan['period']['end'] ?? $fyEnd));
 
-            // 3. Opening balance kladde (ONE unposted kladde, all lines share the first allocated bilag and transdate = fyStart).
+            // 3. Opening balance kladde (ONE unposted kladde, all lines share the first allocated bilag and transdate = period start).
+            // Only a SelectionStartDate from the file header is used; the planner's other period sources (first transaction
+            // date, PeriodYear) are guesses, so those files keep $fyStart. The planner only matches a period inside one
+            // fiscal year, so the selection start is inside $fyStart..$fyEnd.
+            $openingDate = $fyStart;
+            if (($plan['period']['source'] ?? null) === 'SelectionCriteria' && trim((string) ($plan['period']['start'] ?? '')) !== '') {
+                $openingDate = trim((string) $plan['period']['start']);
+            }
             $openingLines = $plan['opening_balance']['lines'];
             if ($openingLines !== array()) {
                 $kladdeId = $nextKladdeId++;
@@ -241,7 +249,7 @@ final class SaftImporter
                     $this->insertKassekladdeLine(
                         $kladdeId,
                         $openingBilag,
-                        $fyStart,
+                        $openingDate,
                         $descUtf8,
                         $line['side'],
                         $line['kontonr'],

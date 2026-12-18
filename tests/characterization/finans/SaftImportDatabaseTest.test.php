@@ -1,5 +1,5 @@
 <?php
-// --- tests/characterization/finans/SaftImportDatabaseTest.test.php --- ver 5.1.1 --- 2026-12-12 ---
+// --- tests/characterization/finans/SaftImportDatabaseTest.test.php --- ver 5.1.1 --- 2026-12-18 ---
 // Copyright (c) 2026 Danosoft ApS
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 20261128 CL/LH Add DB-backed PHPUnit tests (Tests 3 & 4) for SAF-T import, zero-sum opening kladde, momsfri, double-import refusal, and non-empty transaktioner refusal.
@@ -10,6 +10,7 @@
 // 20261129 CL/LH Add B5 regression test verifying imported bilag numbers start after existing unposted kladder in the matched fiscal year.
 // 20261129 CL/LH Add B1 follow-up regression test verifying non-UTF-8 (LATIN9) usernames still persist a valid ASCII JSON import record.
 // 20261212 CDX/AST finans/bogfor.php stays as on master: a file with texts it prints unescaped is refused before any write; the kassekladde escaping test seeds its payload after a clean import.
+// 20261218 CL/SZ Add regression test: opening balance lines are dated at the file's SelectionStartDate, not the fiscal year start.
 
 use PHPUnit\Framework\TestCase;
 
@@ -707,6 +708,45 @@ final class SaftImportDatabaseTest extends TestCase
         self::assertSame(4, min($importedBilags), 'Imported vouchers must start at 4 (after existing bilag 1-3 in 2026).');
         self::assertSame(array(), array_values(array_intersect(array(1, 2, 3), $importedBilags)));
         self::assertSame(array(4, 5, 6, 7), $importedBilags);
+    }
+
+    /**
+     * A file whose SelectionStartDate lies after the fiscal year start gets its opening balance lines
+     * dated at the selection start, so the balance is not booked before the period the file covers.
+     */
+    public function testOpeningBalanceIsDatedAtSelectionStartNotFiscalYearStart(): void
+    {
+        $this->resetLedgerTables();
+        $this->setSessionFiscalYear(self::$fy2026);
+
+        $fixturePath = saft_test_write_balanced_v21_copy(__DIR__ . '/fixtures/saft/saft_v2_1.xml');
+        $this->tempFiles[] = $fixturePath;
+        $xml = (string) file_get_contents($fixturePath);
+        $replaced = 0;
+        $xml = str_replace(
+            '<SelectionStartDate>2026-01-01</SelectionStartDate>',
+            '<SelectionStartDate>2026-02-01</SelectionStartDate>',
+            $xml,
+            $replaced
+        );
+        self::assertSame(1, $replaced);
+        file_put_contents($fixturePath, $xml);
+
+        $res = $this->runService('import', $fixturePath);
+        self::assertTrue($res['success'], 'Import failed: ' . (string) ($res['error'] ?? ''));
+
+        $openingKladde = CharacterizationEnv::one(
+            self::$tenant,
+            "SELECT id FROM kladdeliste WHERE kladdenote LIKE 'SAF-T import: Åbningsbalance%' LIMIT 1"
+        );
+        self::assertNotNull($openingKladde);
+        $dates = CharacterizationEnv::rows(
+            self::$tenant,
+            'SELECT DISTINCT transdate FROM kassekladde WHERE kladde_id = $1',
+            array((int) $openingKladde['id'])
+        );
+        self::assertCount(1, $dates);
+        self::assertSame('2026-02-01', trim((string) $dates[0]['transdate']));
     }
 
     /**
