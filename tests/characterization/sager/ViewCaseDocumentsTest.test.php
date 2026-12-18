@@ -49,7 +49,8 @@ final class ViewCaseDocumentsTest extends TestCase
         $_GET = ['sag_id' => $caseId];
         $_SERVER['SERVER_NAME'] = 'localhost';
         $_SERVER['REQUEST_URI'] = '/saldi/sager/view_bilag_sager.php?sag_id=12';
-        $GLOBALS['db'] = 'test_1';
+        // the page runs at top level, where online.php has set $db and $sprog_id
+        $db = 'test_1';
         $GLOBALS['sprog_id'] = 1;
         $sprog_id = 1;
 
