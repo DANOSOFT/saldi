@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/dashboard.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- index/dashboard.php --- ver 5.1.1 --- 2026.12.16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -80,13 +80,16 @@
 //                 Rediger oversigt lists Momsangivelse only when the VAT figure is shown (VAT registered and a usable VAT report range), not for every VAT registered company.
 //                 css v11, js v11.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261216 CL/MMR SST-1140 Ubetalte salgsfakturaer: the first column is headed Fakturanr./Bilag (dashboard.unpaid.number_heading), and an item from a cash journal whose invoice field is empty or holds the voucher number shows Bilag <voucher no.> (dashboard.unpaid.voucher), also in the row's Åbn title.
+//                 css/dashboard.css ?v=13: the column is wide enough for the heading and Bilag with a six-digit number.
+//                 The list sits in .db-inv-scroll, which scrolls sideways in a narrow card while the footer links stay put.
 @session_start();
 $s_id = session_id();
 ob_start();
 
 global $sprog_id;
 
-$css = "../css/dashboard.css?v=12";
+$css = "../css/dashboard.css?v=13";
 print "<title>Overblik</title>";
 
 include ("../includes/std_func.php");
@@ -434,20 +437,21 @@ $blocks['unpaid_invoices'] = function () use ($unpaid, $widgets, $tx, $h, $num, 
 		. "<div class='db-val'><span>" . $num($unpaid['total'], 2) . " kr</span><small>" . $h($count === 1 ? $tx('7049|1 faktura') : sprintf($tx('7048|%s fakturaer'), $count)) . "</small></div>"
 		. "<div class='db-stack' aria-hidden='true'>$stack</div>"
 		. "<table class='dt db-grp' id='unpGrp'><thead><tr><th>" . $h($tx('7701|Forfaldsgruppe')) . "</th><th class='dt-num'>" . $h($tx('916|Antal')) . "</th><th class='dt-num'>" . $h($tx('934|Beløb')) . "</th></tr></thead><tbody>$rows</tbody></table></div>";
-	print "<div class='db-unp-r'><table class='dt dt-fixed db-inv' id='unpTbl'><colgroup><col class='c-nr'><col><col class='c-due'><col class='c-amt'><col class='c-st'></colgroup>"
-		. "<thead><tr><th>" . $h($tx('828|Fakturanr.')) . "</th><th>" . $h($tx('35|Kunde')) . "</th><th>" . $h($tx('1070|Forfald')) . "</th><th class='dt-num'>" . $h($tx('934|Beløb')) . "</th><th>" . $h($tx('494|Status')) . "</th></tr></thead><tbody>";
+	print "<div class='db-unp-r'><div class='db-inv-scroll'><table class='dt dt-fixed db-inv' id='unpTbl'><colgroup><col class='c-nr'><col><col class='c-due'><col class='c-amt'><col class='c-st'></colgroup>"
+		. "<thead><tr><th>" . $h($tx('dashboard.unpaid.number_heading|Fakturanr./Bilag')) . "</th><th>" . $h($tx('35|Kunde')) . "</th><th>" . $h($tx('1070|Forfald')) . "</th><th class='dt-num'>" . $h($tx('934|Beløb')) . "</th><th>" . $h($tx('494|Status')) . "</th></tr></thead><tbody>";
 	foreach ($unpaid['list'] as $i => $o) {   // the oldest of each due group; the first 8 show until a group is picked
 		$over = (int) $o['over'];
 		$age = $over > 0 ? ($over === 1 ? $tx('7063|1 dag over') : sprintf($tx('7042|%s dage over'), $over)) : ($over === 0 ? $tx('7043|forfalder i dag') : ($over === -1 ? $tx('7064|om 1 dag') : sprintf($tx('7044|om %s dage'), -$over)));
 		$href = $h($o['href']);
 		$nr = (string) $o['nr'];
+		$nrText = ($nr !== '' && !empty($o['voucher'])) ? sprintf($tx('dashboard.unpaid.voucher|Bilag %s'), $nr) : $nr;
 		$due = substr((string) $o['due'], 0, 10);
 		$due = preg_match('/^\d{4}-\d{2}-\d{2}$/', $due) ? substr($due, 8, 2) . '-' . substr($due, 5, 2) . '-' . substr($due, 0, 4) : $due;
-		print "<tr data-g='" . $h($o['g']) . "' data-href='$href' title='" . $h(sprintf($tx('7065|Åbn %s'), $nr !== '' ? $nr : $o['kunde'])) . "'" . ($nr === '' ? " tabindex='0'" : '') . ($i >= 8 ? ' hidden' : '') . ">"
-			. "<td>" . ($nr !== '' ? "<a href='$href'>" . $h($nr) . "</a>" : '') . "</td><td>" . $h($o['kunde']) . "</td><td>" . $h($due) . "</td>"
+		print "<tr data-g='" . $h($o['g']) . "' data-href='$href' title='" . $h(sprintf($tx('7065|Åbn %s'), $nr !== '' ? $nrText : $o['kunde'])) . "'" . ($nr === '' ? " tabindex='0'" : '') . ($i >= 8 ? ' hidden' : '') . ">"
+			. "<td>" . ($nr !== '' ? "<a href='$href'>" . $h($nrText) . "</a>" : '') . "</td><td>" . $h($o['kunde']) . "</td><td>" . $h($due) . "</td>"
 			. "<td class='dt-num'>" . $num($o['amount'], 2) . "</td><td><i class='db-dot sw-" . $h($o['g']) . "'></i><span class='db-age'>" . $h($age) . "</span></td></tr>";
 	}
-	print "</tbody></table><div class='db-unp-f'><a class='db-link' href='../debitor/rapport.php?rapportart=openpost'>" . $h(sprintf($tx('7037|Vis alle (%s)'), $count)) . "</a><span class='db-grow'></span>";
+	print "</tbody></table></div><div class='db-unp-f'><a class='db-link' href='../debitor/rapport.php?rapportart=openpost'>" . $h(sprintf($tx('7037|Vis alle (%s)'), $count)) . "</a><span class='db-grow'></span>";
 	if ((float) $unpaid['unapplied'] != 0) {
 		$parts = explode('%s', $tx('7045|Ikke-udlignede indbetalinger og kreditnotaer: %s'), 2);
 		print "<span>" . $h($parts[0]) . "<b>" . $num($unpaid['unapplied'], 2) . " kr</b>" . (isset($parts[1]) ? $h($parts[1]) : '') . "</span>"

@@ -3,7 +3,7 @@
    Ubetalte salgsfakturaer, key-figure lists, the website gradient on the CTA card.
    20261009 Sawaneh Font sizes in rem with a 12 px floor, Saldi Grotesk for card titles and drawer headings, Inter for content,
    axis text at a fixed 0.78rem (--axis set by dashboard.js). Front-page addendum 3 §3 and §5.1.
-/* ---- css/dashboard.css --- ver 5.1.0 --- 2026.11.13 ---
+/* ---- css/dashboard.css --- ver 5.1.1 --- 2026.12.16 ---
    20261114 ASR    --db-border-field, --db-border-field-hover, --db-hover, --db-row-hover and --db-switch-off read css/saldi-theme.css,
                    which holds their light and dark values; this file's dark blocks are gone. Light values unchanged.
    20261113 CL/ASR .dash side margin 16 px (was 28), the same as its top margin and the kit's --sk-page-x.
@@ -21,7 +21,9 @@
                    gets the frame only (owner, 9 Nov 2026, variant B). This replaces the 'no shadow' of addendum 3.
    20261112 CL/ASR A panel and the notice have the corner --db-r-mod (theme --r-mod, 6 px; owner, 12 Nov 2026). Fields and buttons keep --db-r.
    20261113 CL/ASR A block's subtitle (.db-sub, "ekskl. moms") has the KPI cells' subtitle colour, --text-2 at weight 400, so both read the same.
-                   --text-3 on the band (--surface-2) has 2.8:1 in light and 3.5:1 in dark, under the 4.5:1 that 12 px text needs; --text-2 has 5.1:1 and 5.9:1. */
+                   --text-3 on the band (--surface-2) has 2.8:1 in light and 3.5:1 in dark, under the 4.5:1 that 12 px text needs; --text-2 has 5.1:1 and 5.9:1.
+   20261216 CL/MMR SST-1140 Ubetalte salgsfakturaer: the number column is 8.5rem (was 5.25rem), so Fakturanr./Bilag and Bilag with a six-digit number fit.
+                   The list is at least 37rem wide and scrolls sideways in a narrower card (.db-inv-scroll, the footer stays put), so the customer and the whole amount stay readable. */
 /* Tokens: css/saldi-theme.css (same names as the prototype kit). The kit's own controls, row and radius tokens are not in the app
    theme, so they are scoped here with a db- prefix. Font sizes in rem (13 px = .8125rem) so the text-size choice still works. */
 :root {
@@ -155,6 +157,7 @@ select.db-fld:focus-visible { border-color: var(--db-focus); box-shadow: var(--d
 .db-unp { display: grid; grid-template-columns: minmax(20rem, max-content) minmax(0, 1fr); }   /* wider when large sums need it */
 .db-unp-l { min-width: 0; padding: 10px 16px 12px 12px; border-right: 1px solid var(--border); }
 .db-unp-r { min-width: 0; padding: 10px 12px 10px 16px; }
+.db-inv-scroll { overflow-x: auto; }   /* a narrow card scrolls the list sideways (see .db-inv); the footer below stays put */
 @media (max-width: 1100px) {
 	.db-unp { grid-template-columns: minmax(0, 1fr); }
 	.db-unp-l { border-right: 0; border-bottom: 1px solid var(--border); }
@@ -169,7 +172,8 @@ select.db-fld:focus-visible { border-color: var(--db-focus); box-shadow: var(--d
 .db-grp tbody tr { cursor: pointer; }
 .db-grp tbody tr.sel > td { font-weight: 600; }
 .db-grp.filtering tbody tr:not(.sel) > td { color: var(--text-3); }
-.db-inv col.c-nr { width: 5.25rem; } .db-inv col.c-due { width: 6.5rem; } .db-inv col.c-amt { width: 6.875rem; } .db-inv col.c-st { width: 8.25rem; }
+.dash .dt.db-inv { min-width: 37rem; }   /* the fixed columns (30.125rem) and 7rem for the customer */
+.db-inv col.c-nr { width: 8.5rem; } .db-inv col.c-due { width: 6.5rem; } .db-inv col.c-amt { width: 6.875rem; } .db-inv col.c-st { width: 8.25rem; }
 .db-inv tbody tr[data-href] { cursor: pointer; }
 /* rows are hidden while a due group is picked, so the zebra counts the visible rows only */
 .dash .dt.db-inv tbody tr:nth-child(n) > td { background: var(--surface); }
