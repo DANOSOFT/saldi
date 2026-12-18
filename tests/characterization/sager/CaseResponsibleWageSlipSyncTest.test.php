@@ -5,7 +5,7 @@
 // «update loen set sag_ref ... where sag_id» once for every slip on the case, so a case with N slips gave N statements
 // that each updated all N slips, also when nothing had changed; on large cases the save took many seconds and kept the
 // slips locked. Pins: one statement per save, only slips whose sag_ref differs are written (NULL counts as
-// different), slips on other cases are untouched, and an escaped name with an apostrophe is stored as typed.
+// different, also when Ansvarlig is cleared; Codex round 1), slips on other cases are untouched, and an escaped name with an apostrophe is stored as typed.
 // The case, customer and contact ids are read as integers (Codex round 1 on the sister ticket SST-942: the SQL escaping
 // convention covers every query of the edited function).
 // sager.php is a page script, so the save block (from «update sager» to the end of the save branch) is lifted out and
@@ -193,6 +193,34 @@ namespace Saldi\Tests\CaseResponsibleWageSlipSync {
             self::assertSame(array(12, 7), $run());
             $_POST = array('konto_id' => "8'--");
             self::assertSame(array(12, 8), $run());
+        }
+
+        /** Clearing Ansvarlig writes '' on NULL and named slips, as the old code did; a second save writes nothing. */
+        public function testAClearedResponsibleIsWrittenOnNullSlipsToo(): void
+        {
+            self::slips('INSERT INTO loen (sag_id, sag_ref) VALUES ($1, $2)', array(
+                array(12, null), array(12, ''), array(12, 'Anne'), array(13, null),
+            ));
+
+            $statements = self::save(12, '');
+
+            self::assertCount(1, $statements);
+            self::assertSame(2, $statements[0]['rows'], 'the NULL and the named slip');
+            self::assertSame(array(1 => '', 2 => '', 3 => '', 4 => null), self::refs(), 'the other case keeps its NULL');
+            self::assertSame(0, array_sum(array_column(self::save(12, ''), 'rows')), 'nothing left to write');
+        }
+
+        /** A contact's position number is stored as an integer. */
+        public function testAContactPositionIsStoredAsAnInteger(): void
+        {
+            pg_query(Rec::$connection, 'CREATE TABLE ansatte (id integer PRIMARY KEY, posnr integer)');
+            pg_query(Rec::$connection, 'INSERT INTO ansatte (id, posnr) VALUES (5, 1)');
+
+            $statements = self::save(12, 'Anne', 'ansatte set posnr', array(1 => ' 3 '), array(1 => '5'));
+
+            self::assertCount(1, $statements);
+            self::assertStringContainsString("posnr = '3' where id = '5'", $statements[0]['sql']);
+            self::assertSame('3', pg_fetch_result(pg_query(Rec::$connection, 'SELECT posnr FROM ansatte WHERE id = 5'), 0, 0));
         }
 
         public function testACaseWithoutSlipsSavesWithoutError(): void

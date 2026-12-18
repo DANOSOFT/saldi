@@ -58,7 +58,7 @@
 // 20261105 CL/LH sagsliste() and ret_sag(): the Ansvarlig and Beregner lists start empty, so a tenant without case responsibles gets an empty dropdown instead of a count() TypeError.
 //                Without a user group with the create/edit-case right, the responsible query is skipped instead of failing in implode().
 // 20261218 CL/MMR SST-982 ret_sag(): «Opdatér» writes the case's Ansvarlig on its wage slips with one statement, and only on slips where it differs, instead of updating every slip once per slip.
-//                 The case, customer and contact ids are read as integers before they reach the queries.
+//                 The case, customer and contact ids and the contact position are read as integers before they reach the queries.
 
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
@@ -2759,7 +2759,7 @@ function ret_sag() {
 		$kunde_ref_nr=db_escape_string($_POST['kunde_ref_nr']);
 		$posnr=$_POST['posnr'];
  		$ans_id=$_POST['ans_id'];
- 		$ans_ant=(int)ifset($_POST, 'ans_ant', 0);
+		$ans_ant=(int)ifset($_POST, 'ans_ant', 0);
  		$sag_planfraop=$_POST['planfraop']; 
  		$sag_plantilop=$_POST['plantilop'];
  		($sag_planfraop)?$planfraop=usdate($sag_planfraop):$planfraop=NULL;
@@ -2801,16 +2801,19 @@ function ret_sag() {
 			for ($x=1; $x<=$ans_ant; $x++) {
 				$y=trim($posnr[$x]);
 				$ansatId = (int)ifset($ans_id, $x, 0);
-				if ($y && is_numeric($y) && $ansatId) db_modify("update ansatte set posnr = '$y' where id = '$ansatId'",__FILE__ . " linje " . __LINE__);
-				elseif (($y=="-")&&($ansatId)){db_modify("delete from ansatte 	where id = '$ansatId'",__FILE__ . " linje " . __LINE__);}
-				else {
+				if ($y && is_numeric($y) && $ansatId) {
+					$nytPosnr = (int)$y;
+					db_modify("update ansatte set posnr = '$nytPosnr' where id = '$ansatId'",__FILE__ . " linje " . __LINE__);
+				} elseif (($y=="-")&&($ansatId)) {
+					db_modify("delete from ansatte 	where id = '$ansatId'",__FILE__ . " linje " . __LINE__);
+				} else {
 					$alerttekst=findtekst('352|Hint! Du skal sætte et - (minus) som pos.-nr. for at slette en kontaktperson',$sprog_id);
 					print "<BODY onLoad=\"javascript:alert('$alerttekst')\"><!--tekst 352-->\n";
 				}
 			}
- 	 	 	
+
 			// Sagens ansvarlige skrives på sagens lønsedler: én sætning, og kun på de sedler, hvor den er en anden
-			db_modify("update loen set sag_ref = '$ref' where sag_id = '$id' and coalesce(sag_ref, '') != '$ref'",__FILE__ . " linje " . __LINE__);
+			db_modify("update loen set sag_ref = '$ref' where sag_id = '$id' and (sag_ref is null or sag_ref != '$ref')",__FILE__ . " linje " . __LINE__);
 		}
 	} elseif (isset($_POST['slet_sag']) && $id) {
 		db_modify("delete from sager where id = '$id'",__FILE__ . " linje " . __LINE__);
