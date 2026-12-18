@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/sager.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- sager/sager.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,7 @@
 //                Without a user group with the create/edit-case right, the responsible query is skipped instead of failing in implode().
 // 20261120 CL/MMR MB-158 «funktion» only selects one of the page's own views; any other value shows the case list.
 // 20261125 CL/MMR MB-158 «kontrolskema» is not a view: its function is commented out, so the value shows the case list instead of a fatal error.
+// 20261218 CL/MMR SST-942 akkordliste(): a case or task without approved wage slips shows «Ingen akkordliste» instead of a blank page (min() on an unset date list).
 
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
@@ -3934,6 +3935,7 @@ function akkordliste() {
 	
 	// Start og slut dato på lønsedler i sagen
 	$z=0;
+	$loendate = $nummerAll = $artAll = array();
 	$q = db_select("SELECT * FROM loen WHERE sag_id = '$id' AND godkendt >= '1' AND afvist = '' $where ORDER BY id",__FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
 		//$loen_id[$y]=$r['id'];
@@ -3942,17 +3944,22 @@ function akkordliste() {
 		$artAll[$z]=$r['art'];
 		$z++;
 	}
-	$akkordfra1=dkdato(min($loendate));
-	$akkordtil1=dkdato(max($loendate));
-	$akkordfra2=dkdato(min($loendate));
-	$akkordtil2=dkdato(max($loendate));
+	// Uden godkendte lønsedler er der intet datointerval, og siden viser «Ingen akkordliste»
+	$akkordfra1 = $akkordtil1 = $akkordfra2 = $akkordtil2 = '';
+	if ($loendate) {
+		$akkordfra1=dkdato(min($loendate));
+		$akkordtil1=dkdato(max($loendate));
+		$akkordfra2=dkdato(min($loendate));
+		$akkordtil2=dkdato(max($loendate));
+	}
 	
 	if ($akkordfraSoeg!=NULL) $akkordfra2=$akkordfraSoeg; // Sætter minDate i Datepicker (Til)
 	if ($akkordtilSoeg!=NULL) $akkordtil1=$akkordtilSoeg; // Sætter maxDate i Datepicker (Fra)
 	
 	$uniqueLoendate = array_values(array_unique($loendate)); // Her fjernes dato-duplikater og der sættes nye keys i array
 	
-	$uniqueDateString = NULL;
+	$uniqueDateString = '';
+	$newUniqueLoendate = array();
 	for ($x=0;$x<count($uniqueLoendate);$x++) {
 		$newUniqueLoendate[$x] = str_replace('-', '/', $uniqueLoendate[$x]); // Her ændres datoformat fra '2017-04-05' til '2017/04/05'
 		$uniqueDateString .= $newUniqueLoendate[$x].","; // Datoer sættes i en streng delt med ','
