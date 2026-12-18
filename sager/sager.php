@@ -59,6 +59,7 @@
 //                Without a user group with the create/edit-case right, the responsible query is skipped instead of failing in implode().
 // 20261218 CL/MMR SST-982 ret_sag(): «Opdatér» writes the case's Ansvarlig on its wage slips with one statement, and only on slips where it differs, instead of updating every slip once per slip.
 //                 The case, customer and contact ids and the contact position are read as integers before they reach the queries.
+//                 On MySQL the comparison is binary, so a correction of letter case or accents also reaches the slips.
 
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
@@ -2727,7 +2728,7 @@ function ret_opgave($sag_id) {
 
 function ret_sag() {
 	global $brugernavn;
-	global $db, $sprog_id;
+	global $db, $db_type, $sprog_id;
 
 	$id = (int)ifset($_GET, 'sag_id', 0);
 	$konto_id = (int)ifset($_GET, 'konto_id', 0);
@@ -2813,7 +2814,9 @@ function ret_sag() {
 			}
 
 			// Sagens ansvarlige skrives på sagens lønsedler: én sætning, og kun på de sedler, hvor den er en anden
-			db_modify("update loen set sag_ref = '$ref' where sag_id = '$id' and (sag_ref is null or sag_ref != '$ref')",__FILE__ . " linje " . __LINE__);
+			// MySQL sammenligner uden forskel på store/små bogstaver og accenter, så der sammenlignes binært dér
+			$refForskellig = ($db_type == 'mysql' || $db_type == 'mysqli') ? "cast(sag_ref as binary) != cast('$ref' as binary)" : "sag_ref != '$ref'";
+			db_modify("update loen set sag_ref = '$ref' where sag_id = '$id' and (sag_ref is null or $refForskellig)",__FILE__ . " linje " . __LINE__);
 		}
 	} elseif (isset($_POST['slet_sag']) && $id) {
 		db_modify("delete from sager where id = '$id'",__FILE__ . " linje " . __LINE__);
