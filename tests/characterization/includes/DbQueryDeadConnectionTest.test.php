@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
  *
  * History:
  * 20261210 CL/LH Created.
+ * 20261218 CL/SZ transaktion() throws in exception mode before it changes the transaction depth.
  */
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
@@ -112,6 +113,25 @@ final class DbQueryDeadConnectionTest extends TestCase
         transaktion('begin');
         $this->expectOutputString("No database connection\n");
         db_error();
+    }
+
+    #[DataProvider('drivers')]
+    public function testATransactionThrowsInExceptionModeBeforeChangingTheDepth(string $dbType): void
+    {
+        $this->deadConnection($dbType);
+        $GLOBALS['db_throw_errors'] = true;
+        $GLOBALS['db_transaktion_depth'] = 0;
+        $GLOBALS['db_modify_fejl'] = true;
+        $thrown = null;
+        try {
+            transaktion('begin');
+        } catch (RuntimeException $e) {
+            $thrown = $e;
+        }
+        self::assertNotNull($thrown, 'transaktion() returned without a connection in exception mode');
+        self::assertStringContainsString('no database connection', $thrown->getMessage());
+        self::assertSame(0, $GLOBALS['db_transaktion_depth']);
+        self::assertTrue($GLOBALS['db_modify_fejl']);
     }
 
     public function testEscapingForPostgresDoublesQuotesAndKeepsTheConnectionEncoding(): void

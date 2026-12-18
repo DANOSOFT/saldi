@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-12-15--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-18--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -109,6 +109,7 @@
 //                db_escape_string() escapes without the driver then, by $db_encode, as the driver would.
 //                An includes/opdat write without a connection throws, also in webservice mode, so the update cannot go on and record its version.
 // 20261215 CDX/NTR Clarify and clear the LIKE scanner's token context after quoted SQL operands.
+// 20261218 CL/SZ transaktion() throws before changing the transaction depth when there is no connection and $db_throw_errors is set (CodeRabbit on #1327).
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -805,6 +806,9 @@ if (!function_exists('transaktion')) {
 			"-- ".$brugernavn." ".date("Y-m-d H:i:s").": ".$qtext."\n",
 			$qtext.";\n",
 		]);
+		if (!$connection && !empty($GLOBALS['db_throw_errors'])) { # 20261218 SZ throw mode: fail this call before the depth and failure flag change
+			throw new RuntimeException('Database transaction failed: no database connection.');
+		}
 		$qtext_trim = strtolower(trim($qtext));
 		if ($qtext_trim == 'begin') {
 			if (!$db_transaktion_depth) $db_modify_fejl = false; #20260729 SZ reset the write-failure flag only when opening the outermost transaction (SD-595)
