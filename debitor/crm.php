@@ -32,6 +32,7 @@
 // 20261113 CL/ASR css/saldi-kit.css ?v=20261113 (side margin 16 px, the same as the top).
 // 20261207 CL/LH crm.js ?v=32: undo of a meeting whose contact person changed invites the first contact again (review #1199).
 // 20261218 CDX/ASR Load case-based boards and explain their separation from the customer status.
+// 20261218 CDX/ASR Refresh CRM assets for guarded case outcomes and board search corrections.
 
 /**
  * Injected by ../includes/connect.php and ../includes/online.php:
@@ -112,5 +113,5 @@ $data['api'] = 'crmApi.php';
   <div class="sk-toast crm-toast" id="toast" role="status" aria-live="polite"><span id="toastT"></span><button type="button" class="sk-link" id="toastX"></button><button type="button" class="sk-link" id="toastU"><?= crm_h('Fortryd') ?></button></div>
 </div>
 <script type="application/json" id="crm-data"><?= json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
-<script src="../javascript/crm.js?v=33" charset="utf-8"></script>
+<script src="../javascript/crm.js?v=34" charset="utf-8"></script>
 </body></html>

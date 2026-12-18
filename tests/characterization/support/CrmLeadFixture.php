@@ -3,6 +3,7 @@
 // 20261110 CDX/ASR Exercise CRM lead SQL against temporary PostgreSQL tables, isolated from all tenant data.
 // 20261124 CL/ASR The fixture connects to the empty database the test class gets from TestDatabase::sqlFixture().
 //                 CI runs the CRM tests without SALDI_CHAR_PG_DSN, which it never sets.
+// 20261218 CDX/ASR Include temporary settings for persistent case transition revision counters.
 
 require_once __DIR__ . '/database/TestDatabase.php';
 
@@ -84,6 +85,7 @@ final class CrmLeadFixture
             seq integer, invite_team integer, invite_contact integer
         )');
         $this->query('CREATE TEMPORARY TABLE brugere (id serial PRIMARY KEY, ansat_id integer, email text)');
+        $this->query('CREATE TEMPORARY TABLE settings (id serial PRIMARY KEY, var_grp text, var_name text, var_value text, user_id integer)');
         $this->query("INSERT INTO adresser (id, art, firmanavn) VALUES (1, 'S', 'Fixture company')");
         $this->query("INSERT INTO adresser (id, art, kontonr, firmanavn, cvrnr) VALUES
             (2, 'D', '1000', 'Existing debtor', '87654321'), (3, 'D', '1002', 'Other debtor', ''),

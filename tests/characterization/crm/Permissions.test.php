@@ -1,6 +1,7 @@
 <?php
 // 20261110 CDX/ASR Verify independent CRM rights, action denial, cross-module data isolation and calendar revocation.
 // 20261124 CL/ASR The tests get their database from TestDatabase (sqlFixture, TEMP tables only), so CI runs them without SALDI_CHAR_PG_DSN.
+// 20261218 CDX/ASR Reuse the shared fixture's temporary settings table.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -26,7 +27,6 @@ final class Permissions extends TestCase
         $this->fixture->query('CREATE TEMPORARY TABLE roles (id integer PRIMARY KEY)');
         $this->fixture->query('CREATE TEMPORARY TABLE role_permissions (role_id integer, permission_key text, level text)');
         $this->fixture->query('ALTER TABLE brugere ADD COLUMN role_id integer, ADD COLUMN rettigheder text, ADD COLUMN status boolean');
-        $this->fixture->query('CREATE TEMPORARY TABLE settings (id serial PRIMARY KEY, var_grp text, var_name text, var_value text, user_id integer)');
         $this->fixture->query('CREATE TEMPORARY TABLE crm_ical (bruger_id integer PRIMARY KEY, token text, created date)');
         $this->fixture->query("INSERT INTO roles VALUES (1)");
         $this->fixture->query("INSERT INTO brugere (id, ansat_id, role_id, rettigheder, status) VALUES (1,11,1,'1111111111111111',TRUE)");

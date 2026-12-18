@@ -1,4 +1,5 @@
 // 20261218 CDX/ASR Cases on separate CRM boards keep their own stages and never move sibling cases or customer status.
+// 20261218 CDX/ASR Cover filtered keyboard navigation, outcome retries, cancellation and atomic stage/outcome undo.
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -59,7 +60,7 @@ function documentHtml(data) {
   <script id="crm-data" type="application/json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
 }
 
-async function fixture(page, overrides = {}) {
+async function fixture(page, overrides = {}, control = {}) {
   const data = dataset(overrides), requests = [], errors = [], externalRequests = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
@@ -75,6 +76,13 @@ async function fixture(page, overrides = {}) {
     }
     const payload = request.postDataJSON();
     requests.push(payload);
+    if (control.beforeRequest) {
+      const response = await control.beforeRequest(payload);
+      if (response) {
+        await route.fulfill({ json: response });
+        return;
+      }
+    }
     let result = {}, includeData = false;
     const item = data.deals.find(row => row.id === payload.id);
     switch (payload.action) {
@@ -84,22 +92,40 @@ async function fixture(page, overrides = {}) {
       case 'customer':
         result = { customer: data.customers.find(row => row.id === payload.id), hist: [], deals: data.deals.filter(row => row.cid === payload.id) };
         break;
-      case 'move_deal':
+      case 'move_deal': {
+        const sameStage = payload.st === undefined || payload.st === item.st;
+        const sameState = !payload.state || payload.state === item.state;
+        if (sameStage && sameState) {
+          result = { id: item.id, unchanged: true };
+          includeData = true;
+          break;
+        }
         result = { id: item.id, hid: requests.length, before: { stage: item.st, state: item.state, stage_since: item.since, closed: item.closed, lost_reason: item.reason } };
-        // Match the existing API contract: a state transition does not also save a stage.
+        // The API applies a stage and outcome together and returns one snapshot for undo.
+        if (payload.st !== undefined && payload.st !== item.st) {
+          item.st = payload.st;
+          item.since = data.today;
+        }
         if (payload.state) {
           item.state = payload.state;
           item.closed = payload.state === 'open' ? '' : data.today;
           item.reason = payload.reason || '';
-        } else {
-          item.st = payload.st;
-          item.since = data.today;
         }
         includeData = true;
         break;
+      }
       case 'restore_deal':
         Object.assign(item, { st: payload.before.stage, state: payload.before.state, since: payload.before.stage_since, closed: payload.before.closed, reason: payload.before.lost_reason });
         result = { id: item.id };
+        includeData = true;
+        break;
+      case 'delete_deal':
+        if (item.state === 'deleted') result = { id: item.id, unchanged: true };
+        else {
+          result = { id: item.id, hid: requests.length, before: { stage: item.st, state: item.state, stage_since: item.since, closed: item.closed, lost_reason: item.reason } };
+          item.state = 'deleted';
+          item.closed = data.today;
+        }
         includeData = true;
         break;
       case 'save_deal': {
@@ -130,6 +156,7 @@ async function fixture(page, overrides = {}) {
   expect(errors).toEqual([]);
   return {
     data,
+    requests,
     mutations: () => requests.filter(row => !['place', 'search', 'data', 'customer'].includes(row.action)),
     healthy: () => { expect(errors).toEqual([]); expect(externalRequests).toEqual([]); }
   };
@@ -146,7 +173,7 @@ async function drag(page, id, target) {
 function expectOnlySelectedChanged(harness, before, id) {
   expect(harness.data.customers).toEqual(before.customers);
   expect(harness.data.deals.filter(row => row.id !== id)).toEqual(before.deals.filter(row => row.id !== id));
-  expect(harness.mutations().every(row => ['move_deal', 'restore_deal', 'save_deal'].includes(row.action) && row.id === id)).toBe(true);
+  expect(harness.mutations().every(row => ['move_deal', 'restore_deal', 'save_deal', 'delete_deal'].includes(row.action) && row.id === id)).toBe(true);
 }
 
 test('one customer has independent sales and support cases with board-specific totals', async ({ page }) => {
@@ -263,23 +290,30 @@ test('opening a card edits that case and can move it to a stage on another board
   harness.healthy();
 });
 
-test('changing only the stage before Vundet persists the chosen stage before closing', async ({ page }) => {
-  const harness = await fixture(page), before = clone(harness.data);
-  await card(page, 101).click();
-  await page.locator('#dS').selectOption('support2');
-  await page.locator('#dWon').click();
-  await expect(card(page, 101)).toHaveCount(0);
-  expect(harness.mutations().filter(row => row.action === 'move_deal')).toEqual([
-    { action: 'move_deal', id: 101, st: 'support2' },
-    { action: 'move_deal', id: 101, state: 'won' }
-  ]);
-  expect(harness.data.deals.find(row => row.id === 101)).toMatchObject({ st: 'support2', state: 'won' });
-  expectOnlySelectedChanged(harness, before, 101);
-  await page.locator('#toastU').click();
-  await expect.poll(() => harness.data.deals.find(row => row.id === 101).state).toBe('open');
-  expect(harness.data.deals.find(row => row.id === 101).st).toBe('support2');
-  harness.healthy();
-});
+for (const state of ['won', 'lost']) {
+  test(`changing stage and marking ${state} is one move; undo restores both original values`, async ({ page }) => {
+    const harness = await fixture(page), before = clone(harness.data);
+    await card(page, 101).click();
+    await page.locator('#dS').selectOption('support2');
+    await page.locator(state === 'won' ? '#dWon' : '#dLost').click();
+    if (state === 'lost') {
+      expect(harness.mutations()).toEqual([]);
+      await page.locator('#rTxt').fill('No longer needed');
+      await page.locator('#rOk').click();
+    }
+    await expect.poll(() => harness.data.deals.find(row => row.id === 101).state).toBe(state);
+    const expected = { action: 'move_deal', id: 101, st: 'support2', state };
+    if (state === 'lost') expected.reason = 'No longer needed';
+    expect(harness.mutations()).toHaveLength(1);
+    expect(harness.mutations()[0]).toMatchObject(expected);
+    expect(harness.data.deals.find(row => row.id === 101)).toMatchObject({ st: 'support2', state });
+    expectOnlySelectedChanged(harness, before, 101);
+    await page.locator('#toastU').click();
+    await expect.poll(() => harness.data.deals.find(row => row.id === 101).state).toBe('open');
+    expect(harness.data).toEqual(before);
+    harness.healthy();
+  });
+}
 
 test('read-only CRM shows cases without draggable cards or writable case controls', async ({ page }) => {
   const harness = await fixture(page, { canWrite: false });
@@ -325,6 +359,287 @@ test('editing a historical case preserves its stage when that stage is outside e
   expect(harness.mutations()).toHaveLength(1);
   expect(harness.mutations()[0]).toMatchObject({ action: 'save_deal', id: 101, st: 'retired-stage' });
   expect(harness.data.deals.find(row => row.id === 101)).toMatchObject({ st: 'retired-stage', t: 'Renamed historical case' });
+  expectOnlySelectedChanged(harness, before, 101);
+  harness.healthy();
+});
+
+test('Enter on Sager opens the single case matching its title', async ({ page }) => {
+  const harness = await fixture(page);
+  await page.locator('#q').fill('training');
+  expect(await caseIds(page)).toEqual([104]);
+  await page.locator('#q').press('Enter');
+  await expect(page.locator('#dT')).toHaveValue('Sales training');
+  expect(harness.requests.filter(row => row.action === 'search')).toEqual([]);
+  expect(harness.mutations()).toEqual([]);
+  harness.healthy();
+});
+
+for (const filter of ['Mine', 'board', 'no follow-up', 'multiple matches']) {
+  test(`Enter on Sager respects ${filter} and never falls back to customer search`, async ({ page }) => {
+    const data = dataset();
+    if (filter === 'no follow-up') {
+      data.hist = [{ id: 901, cid: 10, by: 2, to: 0, date: '2026-12-18', due: '2026-12-19', done: false, type: 'note', note: 'Scheduled call', with: [] }];
+      data.deals.push({ ...data.deals[0], id: 107, cid: 30, t: 'Unrelated case' });
+    }
+    const harness = await fixture(page, data);
+    let query = 'Sales';
+    if (filter === 'Mine') {
+      await page.locator('[data-scope="mine"]').click();
+      query = 'Sales upgrade';
+    } else if (filter === 'board') {
+      await page.locator('[data-bgrp="2"]').click();
+      query = 'Sales installation';
+    } else if (filter === 'no follow-up') {
+      await page.locator('[data-nofu]').click();
+      query = 'Shared customer';
+    }
+    await page.locator('#q').fill(query);
+    expect(await caseIds(page)).toEqual(filter === 'multiple matches' ? [101, 103, 104] : []);
+    await page.locator('#q').press('Enter');
+    await expect(page.locator('#scrim')).not.toHaveClass(/open/);
+    await expect(page.locator('#drawer')).not.toHaveClass(/open/);
+    expect(harness.requests.filter(row => ['search', 'customer'].includes(row.action))).toEqual([]);
+    expect(harness.mutations()).toEqual([]);
+    harness.healthy();
+  });
+}
+
+test('Enter on Kunder still opens a matching customer and searches remotely when none match', async ({ page }) => {
+  const harness = await fixture(page);
+  await page.locator('#tabs [data-tab="cust"]').click();
+  await page.locator('#q').fill('Shared customer');
+  await page.locator('#q').press('Enter');
+  await expect(page.locator('#drawer')).toHaveClass(/open/);
+  await expect(page.locator('#drawer')).toContainText('Shared customer');
+  await page.keyboard.press('Escape');
+  await page.locator('#q').fill('Missing company');
+  await page.locator('#q').press('Enter');
+  await expect(page.locator('#dq')).toHaveValue('Missing company');
+  await expect.poll(() => harness.requests.filter(row => row.action === 'search').length).toBe(1);
+  expect(harness.mutations()).toEqual([]);
+  harness.healthy();
+});
+
+for (const entry of ['board', 'editor']) {
+  test(`winning a shared-stage case from the Support ${entry} suggests Support's customer status`, async ({ page }) => {
+    const data = dataset();
+    data.statuses.push({ id: 'shared', n: 'Shared stage' }, { id: 'supportWon', n: 'Support resolved' });
+    data.groups.forEach(group => group.s.push('shared'));
+    data.groups[1].won = 'supportWon';
+    data.deals.find(row => row.id === 102).st = 'shared';
+    const harness = await fixture(page, data), before = clone(harness.data);
+    await page.locator('[data-bgrp="2"]').click();
+    if (entry === 'board') await drag(page, 102, '[data-end="won"]');
+    else {
+      await card(page, 102).click();
+      await page.locator('#dWon').click();
+    }
+    await expect(page.locator('#toastX')).toContainText('Support resolved');
+    expect(harness.data.customers).toEqual(before.customers);
+    expect(harness.mutations().filter(row => row.action === 'set_status')).toEqual([]);
+    await page.locator('#toastX').click();
+    await expect.poll(() => harness.data.customers[0].st).toBe('supportWon');
+    expect(harness.mutations().filter(row => row.action === 'set_status')).toEqual([
+      { action: 'set_status', cid: 10, status: 'supportWon', how: 'vundet sag' }
+    ]);
+    expect(harness.data.deals.filter(row => row.id !== 102)).toEqual(before.deals.filter(row => row.id !== 102));
+    harness.healthy();
+  });
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+for (const outcome of ['won', 'invoiced won', 'lost']) {
+  test(`a delayed save prevents duplicate ${outcome} actions and competing editor buttons`, async ({ page }) => {
+    const entered = deferred(), release = deferred(), data = dataset();
+    data.canOrderRead = true;
+    data.deals[0].doc = { id: 90, nr: '90001', st: 3, sum: 100 };
+    let held = false;
+    const harness = await fixture(page, data, { beforeRequest: async payload => {
+      if (payload.action === 'save_deal' && !held) {
+        held = true;
+        entered.resolve();
+        await release.promise;
+      }
+    } });
+    await card(page, 101).click();
+    await page.locator('#dT').fill('Edited before closing');
+    const first = outcome === 'lost' ? '#dLost' : outcome === 'invoiced won' ? '#dWonDoc' : '#dWon';
+    try {
+      await page.locator(first).click();
+      if (outcome === 'lost') {
+        expect(harness.mutations()).toEqual([]);
+        await page.locator('#rOk').click();
+      }
+      await entered.promise;
+      const buttons = outcome === 'lost' ? ['#rOk', '#rSkip', '#rCancel'] : ['#dYes', '#dWon', '#dLost', '#dWonDoc'];
+      for (const selector of buttons) await expect(page.locator(selector)).toBeDisabled();
+      await page.evaluate(selectors => selectors.forEach(selector => document.querySelector(selector).click()), buttons);
+      if (outcome !== 'lost') {
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#scrim')).toHaveClass(/open/);
+      }
+    } finally {
+      release.resolve();
+    }
+    await expect.poll(() => harness.data.deals.find(row => row.id === 101).state).toBe(outcome === 'lost' ? 'lost' : 'won');
+    await expect(page.locator('#scrim')).not.toHaveClass(/open/);
+    expect(harness.mutations().filter(row => row.action === 'save_deal')).toHaveLength(1);
+    expect(harness.mutations().filter(row => row.action === 'move_deal')).toHaveLength(1);
+    expect(harness.mutations().every(row => row.id === 101)).toBe(true);
+    harness.healthy();
+  });
+}
+
+test('invalid outcome fields do not write and can be corrected before retrying', async ({ page }) => {
+  const harness = await fixture(page);
+  await card(page, 101).click();
+  await page.locator('#dT').fill('');
+  await page.locator('#dWon').click();
+  await expect(page.locator('#dT')).toBeFocused();
+  await expect(page.locator('#dWon')).toBeEnabled();
+  expect(harness.mutations()).toEqual([]);
+  await page.locator('#dT').fill('Sales installation');
+  await page.locator('#dV').fill('invalid amount');
+  await page.locator('#dWon').click();
+  await expect(page.locator('#dV')).toBeFocused();
+  await expect(page.locator('#dWon')).toBeEnabled();
+  expect(harness.mutations()).toEqual([]);
+  await page.locator('#dV').fill('100');
+  await page.locator('#dWon').click();
+  await expect.poll(() => harness.data.deals.find(row => row.id === 101).state).toBe('won');
+  expect(harness.mutations()).toHaveLength(1);
+  expect(harness.mutations()[0]).toMatchObject({ action: 'move_deal', id: 101, state: 'won' });
+  harness.healthy();
+});
+
+for (const failedAction of ['save_deal', 'move_deal']) {
+  test(`an outcome failure in ${failedAction} leaves the editor retryable`, async ({ page }) => {
+    let failed = false;
+    const harness = await fixture(page, {}, { beforeRequest: payload => {
+      if (payload.action === failedAction && !failed) {
+        failed = true;
+        return { ok: false, error: 'fields' };
+      }
+    } });
+    await card(page, 101).click();
+    await page.locator('#dT').fill('Retry outcome');
+    await page.locator('#dWon').click();
+    await expect(page.locator('#toastT')).toContainText('Kunne ikke gemme');
+    await expect(page.locator('#dWon')).toBeEnabled();
+    await expect(page.locator('#dT')).toHaveValue('Retry outcome');
+    await expect(page.locator('#scrim')).toHaveClass(/open/);
+    expect(harness.data.deals.find(row => row.id === 101).state).toBe('open');
+    await page.locator('#dWon').click();
+    await expect.poll(() => harness.data.deals.find(row => row.id === 101).state).toBe('won');
+    await expect(page.locator('#scrim')).not.toHaveClass(/open/);
+    expect(harness.mutations().filter(row => row.action === failedAction)).toHaveLength(2);
+    harness.healthy();
+  });
+}
+
+test('cancelling the Lost prompt keeps edited fields and sends no mutation', async ({ page }) => {
+  const harness = await fixture(page), before = clone(harness.data);
+  await card(page, 101).click();
+  await page.locator('#dT').fill('Unsaved case edits');
+  await page.locator('#dS').selectOption('support2');
+  for (const cancel of ['button', 'Escape']) {
+    await page.locator('#dLost').click();
+    await expect(page.locator('#rTxt')).toBeVisible();
+    expect(harness.mutations()).toEqual([]);
+    if (cancel === 'button') await page.locator('#rCancel').click();
+    else await page.keyboard.press('Escape');
+    await expect(page.locator('#dT')).toHaveValue('Unsaved case edits');
+    await expect(page.locator('#dS')).toHaveValue('support2');
+    expect(harness.mutations()).toEqual([]);
+    expect(harness.data).toEqual(before);
+  }
+  harness.healthy();
+});
+
+test('a failed Lost confirmation preserves the reason and permits retry', async ({ page }) => {
+  let failed = false;
+  const harness = await fixture(page, {}, { beforeRequest: payload => {
+    if (payload.action === 'move_deal' && !failed) {
+      failed = true;
+      return { ok: false, error: 'fields' };
+    }
+  } });
+  await card(page, 101).click();
+  await page.locator('#dS').selectOption('support2');
+  await page.locator('#dLost').click();
+  await page.locator('#rTxt').fill('Reason retained after failure');
+  await page.locator('#rOk').click();
+  await expect(page.locator('#toastT')).toContainText('Kunne ikke gemme');
+  await expect(page.locator('#rOk')).toBeEnabled();
+  await expect(page.locator('#rTxt')).toHaveValue('Reason retained after failure');
+  expect(harness.data.deals.find(row => row.id === 101)).toMatchObject({ st: 'sales1', state: 'open' });
+  await page.locator('#rOk').click();
+  await expect.poll(() => harness.data.deals.find(row => row.id === 101).state).toBe('lost');
+  await expect(page.locator('#scrim')).not.toHaveClass(/open/);
+  expect(harness.mutations()).toEqual(Array(2).fill({ action: 'move_deal', id: 101, st: 'support2', state: 'lost', reason: 'Reason retained after failure' }));
+  harness.healthy();
+});
+
+test('a concurrent outcome already applied by the server does not offer a misleading undo', async ({ page }) => {
+  const harness = await fixture(page, {}, { beforeRequest: payload => {
+    if (payload.action === 'move_deal' && payload.state === 'won') {
+      harness.data.deals.find(row => row.id === 101).state = 'won';
+    }
+  } });
+  await drag(page, 101, '[data-col="sales2"]');
+  await expect(page.locator('#toastU')).toBeVisible();
+  await drag(page, 101, '[data-end="won"]');
+  await expect(card(page, 101)).toHaveCount(0);
+  await expect(page.locator('#toastU')).toBeHidden();
+  expect(harness.mutations().filter(row => row.action === 'restore_deal')).toEqual([]);
+  harness.healthy();
+});
+
+test('deleting from the case editor requires confirmation and undo restores only that case', async ({ page }) => {
+  const data = dataset();
+  data.deals[0].rev = randomUUID();
+  data.deals[0].doc = { id: 90, nr: '90001', st: 1, sum: 100 };
+  const harness = await fixture(page, data), before = clone(harness.data);
+  await card(page, 101).click();
+  await page.locator('#dDel').click();
+  await expect(page.locator('#dlg')).toContainText('Sales installation');
+  expect(harness.mutations()).toEqual([]);
+  await page.locator('#cNo').click();
+  await expect(page.locator('#dT')).toHaveValue('Sales installation');
+  expect(harness.mutations()).toEqual([]);
+  await page.locator('#dDel').click();
+  await page.locator('#cYes').click();
+  await expect(card(page, 101)).toHaveCount(0);
+  expect(harness.mutations()).toEqual([{ action: 'delete_deal', id: 101, expected: before.deals[0].rev }]);
+  expectOnlySelectedChanged(harness, before, 101);
+  await page.locator('#toastU').click();
+  await expect(card(page, 101)).toBeVisible();
+  expect(harness.mutations()[1]).toMatchObject({ action: 'restore_deal', id: 101, before: { stage: 'sales1', state: 'open' } });
+  expect(harness.data).toEqual(before);
+  harness.healthy();
+});
+
+test('a case already deleted by another user does not offer undo for that other deletion', async ({ page }) => {
+  const data = dataset();
+  data.deals[0].rev = randomUUID();
+  const harness = await fixture(page, data, { beforeRequest: payload => {
+    if (payload.action === 'delete_deal') {
+      Object.assign(harness.data.deals.find(row => row.id === 101), { state: 'deleted', closed: harness.data.today });
+    }
+  } });
+  const before = clone(harness.data);
+  await card(page, 101).click();
+  await page.locator('#dDel').click();
+  await page.locator('#cYes').click();
+  await expect(card(page, 101)).toHaveCount(0);
+  await expect(page.locator('#toastT')).toContainText('slettet');
+  await expect(page.locator('#toastU')).toBeHidden();
+  expect(harness.mutations()).toEqual([{ action: 'delete_deal', id: 101, expected: before.deals[0].rev }]);
   expectOnlySelectedChanged(harness, before, 101);
   harness.healthy();
 });

@@ -33,6 +33,7 @@
 // 20261207 CL/LH Undo of a meeting whose contact person was changed invites the first contact again when it was invited, since the change cancelled it (review #1199, ZaynSaul).
 //                The undo invites the colleagues only when the save did, not for a cancellation the contact change sent.
 // 20261218 CDX/ASR Show and move individual cases on boards independently of customer status, with stages selectable across boards.
+// 20261218 CDX/ASR Keep case search and board suggestions consistent; serialize dialog saves and close with the selected stage atomically.
 (function () {
 'use strict';
 
@@ -244,6 +245,8 @@ const ERR = () => ({noaccess: t('Du har ikke rettighed til at ændre i CRM.'), s
 	quick: t('Tilbud kan ikke oprettes, fordi »Anvend hurtigfakturering« er slået til (Indstillinger → Ordrer).'),
 	linked: t('Sagen har allerede et tilbud eller en ordre. Genindlæs siden for at åbne det.'),
 	customer: t('Kunden eller sagen er ændret. Genindlæs siden og prøv igen.'),
+	conflict: t('Kunden eller sagen er ændret. Genindlæs siden og prøv igen.'),
+	gone: t('Kunden eller sagen er ændret. Genindlæs siden og prøv igen.'),
 	amount: t('Beløbet kunne ikke læses – skriv fx 12.500,50.'), fields: t('Kunne ikke gemme. Prøv igen.'), date: t('Kunne ikke gemme. Prøv igen.')});
 function redraw() { renderAll(); if (S.drawer) renderDrawer(); }
 function loggedOut() { redraw(); toast(t('Du er logget ud – genindlæs siden og prøv igen.'), null, {label: t('Genindlæs'), fn: () => location.reload()}); }
@@ -397,6 +400,13 @@ function cardSort(a, b) {
 	if (da) return -1; if (db) return 1;
 	return cust(a.cid).n.localeCompare(cust(b.cid).n, LOC) || a.t.localeCompare(b.t, LOC) || a.id - b.id;
 }
+function boardCases(g = boardGroup()) {
+	return DEALS.filter(d => {
+		const c = cust(d.cid);
+		return d.state === 'open' && c && !c.closed && g.s.includes(d.st) && (!S.mine || dealMine(d))
+			&& (custMatch(c) || d.t.toLowerCase().includes(S.q.toLowerCase())) && (!S.noFu || !openFor(c.id).length);
+	});
+}
 
 function dealCard(d) {
 	const c = cust(d.cid), nx = openFor(c.id)[0], n = nx ? diff(nx.due) : null, age = ageDays(d.since);
@@ -419,11 +429,7 @@ function renderPipe() {
 		$('#v-pipe').innerHTML = (GROUPS.length > 1 ? `<div class="crm-pipebar">${boardSeg(g)}</div>` : '') + `<div class="sk-panel"><div class="sk-empty"><b>${t('Ingen statusser at vise')}</b>${t('Opsæt statusser og statusgrupper under tandhjulet.')}${starter ? `<br>${t('Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling. Sager afsluttes som Vundet eller Tabt.')}<br>${starter}` : ''}</div></div>`;
 		return;
 	}
-	const base = DEALS.filter(d => {
-		const c = cust(d.cid);
-		return d.state === 'open' && c && !c.closed && g.s.includes(d.st) && (!S.mine || dealMine(d))
-			&& (custMatch(c) || d.t.toLowerCase().includes(S.q.toLowerCase())) && (!S.noFu || !openFor(c.id).length);
-	});
+	const base = boardCases(g);
 	const late = base.filter(d => { const nx = openFor(d.cid)[0]; return nx && diff(nx.due) < 0; }).length;
 	const none = base.filter(d => !openFor(d.cid).length).length;
 	const dealSum = base.reduce((a, d) => a + d.v, 0);
@@ -1040,18 +1046,34 @@ function dealDialog(deal, cid, stage) {
 		$('#dO').addEventListener('change', drawW);
 		const fields = () => ({t: $('#dT').value.trim(), v: parseAmt($('#dV').value), st: $('#dS').value, close: $('#dC').value, own: +$('#dO').value, with: W.filter(x => x !== +$('#dO').value)});
 		const initialFields = JSON.stringify(fields());
-		dialogDocumentGuard = () => JSON.stringify(fields()) === initialFields || window.confirm(t('Forlad uden at gemme ændringerne?'));
+		let saving = false;
+		const controls = new Map(Array.from($('#dlg').querySelectorAll('input,select,button'), el => [el, el.disabled]));
+		const setSaving = value => { saving = value; controls.forEach((disabled, el) => { el.disabled = value || disabled; }); };
+		dialogGuard = () => !saving;
+		dialogDocumentGuard = () => !saving && (JSON.stringify(fields()) === initialFields || window.confirm(t('Forlad uden at gemme ændringerne?')));
 		const badAmount = () => { toast(t('Beløbet kunne ikke læses – skriv fx 12.500,50.')); $('#dV').focus(); };
-		// Vundet/Tabt/markér vundet first save what was edited in the dialog, incl. "Brug beløbet" (R29)
-		const saveIfChanged = async () => {
+		const validFields = () => {
 			const f = fields();
-			if (!f.t) { $('#dT').focus(); return false; }
-			if (f.v === null) { badAmount(); return false; }
+			if (!f.t) { $('#dT').focus(); return null; }
+			if (f.v === null) { badAmount(); return null; }
+			return f;
+		};
+		// Save edited details first; the chosen stage and outcome are one server transition.
+		const saveIfChanged = async f => {
 			if (f.t !== deal.t || +f.v !== +deal.v || f.close !== (deal.close || '') || f.own !== deal.own || f.with.join() !== (deal.with || []).join()) {
 				await api('save_deal', {id: deal.id, cid: c.id, t: f.t, v: f.v, st: f.st, close: f.close, own: f.own, with: f.with});
 			}
-			if (deal.state === 'open' && f.st !== deal.st) await api('move_deal', {id: deal.id, st: f.st});
-			return true;
+		};
+		const finish = async (state, f, reason = '') => {
+			if (saving) return false;
+			setSaving(true);
+			try {
+				await saveIfChanged(f);
+				const selected = S.tab === 'pipe' && boardGroup().s.includes(f.st) ? boardGroup() : null;
+				await moveDeal({...deal, t: f.t, st: f.st}, {st: f.st, state, reason}, t(state === 'won' ? 'vundet' : 'tabt') + (reason ? ' – ' + reason : ''), selected);
+				return true;
+			} catch (e) { return false; }
+			finally { setSaving(false); }
 		};
 		if ($('#back')) $('#back').onclick = () => dealDialog(null, null, stage);
 		$('#dNo').onclick = closeDlg;
@@ -1059,24 +1081,32 @@ function dealDialog(deal, cid, stage) {
 			// confirmed, undoable and logged (R30)
 			openDlg(`<h3 class="sk-dialog-t">${t('Slet sagen »%s«?', esc(deal.t))}</h3><p class="sk-dialog-b">${t('Sagen, dens beløb og koblingen til tilbud eller ordre forsvinder fra CRM. Du kan fortryde fra beskeden nederst.')}</p><div class="sk-dialog-f"><button type="button" class="sk-btn" id="cNo">${t('Annullér')}</button><button type="button" class="sk-btn sk-btn-danger" id="cYes">${t('Slet')}</button></div>`);
 			$('#cNo').onclick = () => dealDialog(deal, cid, stage);
-			$('#cYes').onclick = async () => { const r = await api('delete_deal', {id: deal.id}); closeDlg(); toast(t('Sag »%s« slettet', deal.t), () => api('restore_deal', {id: deal.id, before: r.before, remove: r.hid})); };
+			$('#cYes').onclick = async () => { const r = await api('delete_deal', {id: deal.id, expected: deal.rev}); closeDlg(); toast(t('Sag »%s« slettet', deal.t), r.unchanged ? null : () => api('restore_deal', {id: deal.id, before: r.before, remove: r.hid})); };
 		};
-		const won = async () => { if (!(await saveIfChanged())) return; closeDlg(); moveDeal(DEALS.find(x => x.id === deal.id) || deal, {state: 'won'}, t('vundet')); };
+		const won = async () => {
+			if (saving) return;
+			const f = validFields();
+			if (f && await finish('won', f)) closeDlg();
+		};
 		if ($('#dWon')) $('#dWon').onclick = won;
 		if ($('#dWonDoc')) $('#dWonDoc').onclick = won;
 		if ($('#dReopen')) $('#dReopen').onclick = () => { closeDlg(); moveDeal(deal, {state: 'open'}, t('genåbnet')); };
 		if ($('#dUseSum')) $('#dUseSum').onclick = () => { $('#dV').value = $('#dUseSum').dataset.v; $('#dUseSum').remove(); $('#dV').focus(); };
-		if ($('#dLost')) $('#dLost').onclick = async () => { if (!(await saveIfChanged())) return; lostDialog(deal, reason => moveDeal(DEALS.find(x => x.id === deal.id) || deal, {state: 'lost', reason}, t('tabt') + (reason ? ' – ' + reason : ''))); };
+		if ($('#dLost')) $('#dLost').onclick = () => {
+			if (saving) return;
+			const f = validFields();
+			if (f) lostDialog({...deal, t: f.t}, reason => finish('lost', f, reason), rememberDialog());
+		};
 		$('#dYes').onclick = async () => {
-			const btn = $('#dYes'); if (btn.disabled) return;   // no duplicates from a double click (R76)
-			const f = fields();
-			if (!f.t) { $('#dT').focus(); return; }
-			if (f.v === null) { badAmount(); return; }
-			btn.disabled = true;
+			if (saving) return;
+			const f = validFields();
+			if (!f) return;
+			setSaving(true);
 			try {
 				await api('save_deal', {id: deal ? deal.id : 0, cid: c.id, t: f.t, v: f.v, st: f.st, close: f.close, own: f.own, with: f.with});
-				if (deal && deal.state === 'open' && f.st !== deal.st) await api('move_deal', {id: deal.id, st: f.st});
-			} catch (e) { btn.disabled = false; return; }
+				if (deal && deal.state === 'open' && f.st !== deal.st) await api('move_deal', {id: deal.id, st: f.st, expected: deal.rev});
+			} catch (e) { return; }
+			finally { setSaving(false); }
 			closeDlg();
 			toast(deal ? t('Sagen er gemt') : t('Sag oprettet i %s', stName(f.st)));
 		};
@@ -1085,16 +1115,31 @@ function dealDialog(deal, cid, stage) {
 	if (cid) go(cust(cid)); else customerPicker(t('Ny sag'), t('Vælg en eksisterende kunde, eller opret en ny.'), go, '', true);
 }
 
-function lostDialog(d, done) {
+function lostDialog(d, done, cancel) {
 	const reasons = [t('Pris'), t('Valgte en konkurrent'), t('Intet behov'), t('Forkert tidspunkt'), t('Ingen svar')];
 	openDlg(`<h3 class="sk-dialog-t">${t('Hvorfor blev »%s« tabt?', esc(d.t))}</h3><p class="sk-dialog-b">${t('Valgfrit. Over tid viser det, hvorfor I taber sager.')}</p>
 		<div class="crm-reasons">${reasons.map(r => `<button type="button" class="sk-btn sk-btn-sm crm-choice" data-r="${esc(r)}" aria-pressed="false">${esc(r)}</button>`).join('')}</div>
 		<label class="sk-field"><span class="sk-field-lbl">${t('Bemærkning')}</span><input class="sk-input" id="rTxt" maxlength="200"></label>
-		<div class="sk-dialog-f"><button type="button" class="sk-btn" id="rSkip">${t('Spring over')}</button><button type="button" class="sk-btn sk-btn-primary" id="rOk">${t('Markér som tabt')}</button></div>`);
+		<div class="sk-dialog-f"><button type="button" class="sk-btn" id="rCancel">${t('Annullér')}</button><button type="button" class="sk-btn" id="rSkip">${t('Spring over')}</button><button type="button" class="sk-btn sk-btn-primary" id="rOk">${t('Markér som tabt')}</button></div>`);
 	let pick = '';
+	let saving = false;
+	dialogGuard = () => !saving;
+	dialogAfterClose = cancel || null;
+	const controls = Array.from($('#dlg').querySelectorAll('input,button'));
+	const submit = async reason => {
+		if (saving) return;
+		saving = true; controls.forEach(el => { el.disabled = true; });
+		try {
+			if (await done(reason) === false) return;
+			dialogGuard = dialogAfterClose = null;
+			closeDlg();
+		} catch (e) { /* The API already displays the error; keep the reason for retry. */ }
+		finally { saving = false; controls.forEach(el => { el.disabled = false; }); }
+	};
 	$('#dlg').querySelectorAll('[data-r]').forEach(b => b.onclick = () => { pick = pick === b.dataset.r ? '' : b.dataset.r; $('#dlg').querySelectorAll('[data-r]').forEach(x => { x.classList.toggle('on', x.dataset.r === pick); x.setAttribute('aria-pressed', String(x.dataset.r === pick)); }); });
-	$('#rSkip').onclick = () => { closeDlg(); done(''); };
-	$('#rOk').onclick = () => { const note = $('#rTxt').value.trim(); closeDlg(); done([pick, note].filter(Boolean).join(': ')); };
+	$('#rCancel').onclick = closeDlg;
+	$('#rSkip').onclick = () => submit('');
+	$('#rOk').onclick = () => submit([pick, $('#rTxt').value.trim()].filter(Boolean).join(': '));
 }
 
 function editDialog(hid) {
@@ -1283,18 +1328,18 @@ async function setStatus(c, to, how) {
 // A drop changes only this case; customer status and the customer's other cases remain independent.
 function dropOnBoard(d, g, col, end) {
 	if (!DATA.canWrite || d.state !== 'open' || !g.s.includes(d.st)) return;
-	if (end === 'won') return moveDeal(d, {state: 'won'}, t('vundet'));
+	if (end === 'won') return moveDeal(d, {state: 'won'}, t('vundet'), g);
 	if (end === 'lost') {
 		lostDialog(d, reason => moveDeal(d, {state: 'lost', reason}, t('tabt') + (reason ? ' – ' + reason : '')));
 		return;
 	}
 	if (col !== d.st && g.s.includes(col)) return moveDeal(d, {st: col}, stName(col));
 }
-async function moveDeal(d, patch, label) {
-	const r = await api('move_deal', Object.assign({id: d.id}, patch));
-	const g = dealGroup(d.st), c = cust(d.cid);
+async function moveDeal(d, patch, label, group) {
+	const r = await api('move_deal', Object.assign({id: d.id, expected: d.rev}, patch));
+	const g = group || dealGroup(d.st), c = cust(d.cid);
 	const suggestWon = patch.state === 'won' && g.won && c && c.st !== g.won;
-	toast(`${d.t}: ${label}`, () => api('restore_deal', {id: d.id, before: r.before, remove: r.hid}),
+	toast(`${d.t}: ${label}`, r.unchanged ? null : () => api('restore_deal', {id: d.id, before: r.before, remove: r.hid}),
 		suggestWon ? {label: t('Sæt %s som %s', c.n, stName(g.won)), fn: () => setStatus(c, g.won, t('vundet sag'))} : null);
 }
 
@@ -1469,6 +1514,11 @@ $('#q').oninput = e => { S.q = e.target.value.trim(); renderAll(); };
 // Enter: one hit opens it; no hit searches all customers on the server (R77)
 $('#q').onkeydown = e => {
 	if (e.key !== 'Enter' || !S.q) return;
+	if (S.tab === 'pipe') {
+		const hits = boardCases();
+		if (hits.length === 1) dealDialog(hits[0], hits[0].cid);
+		return;
+	}
 	const hits = C.filter(c => custMatch(c));
 	if (hits.length === 1) openDrawer(hits[0].id);
 	else if (!hits.length) customerPicker(t('Søg blandt alle kunder'), t('Fundet uden for listen'), c => { closeDlg(); openOutside(c.id); }, S.q);
