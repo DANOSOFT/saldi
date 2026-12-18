@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -----------index/menu.php------ ver 5.1.1 --- 2026-11-13 ---
+// -----------index/menu.php------ ver 5.1.1 --- 2026-12-16 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -40,6 +40,16 @@
 // 20260930 SS Every user passes this page right after login: open to all, or Deny mode would refuse users without Kontoplan.
 // 20261030 LOE MB-62 The Items button accepts read-only (2); the employee stock-list button stays for it.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261216 CL/MMR SST-1153 An admin session (master database, no ledger open) goes to the admin menu, not to the ledger's user settings and front page.
+
+/**
+ * Injected by ../includes/connect.php, included below:
+ * @var string $sqdb
+ */
+/**
+ * Injected by ../includes/online.php, included below:
+ * @var string $db
+ */
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
 (isset($_COOKIE['saldi_std']))?$regnskab = $_COOKIE['saldi_std']:$regnskab = NULL;
@@ -60,9 +70,27 @@ if(!isset($regnskab)){
 }
 $modulnr=0;
 $permission_key = 'any';
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
+include(__DIR__ . "/../includes/connect.php");
+include(__DIR__ . "/../includes/online.php");
+include(__DIR__ . "/../includes/std_func.php");
+
+/**
+ * Whether the session is an admin session (Administrationspanel): on the master database, with no ledger open. Such a
+ * session has no grupper table to save the user setting in and no user id, and main.php is the ledger's front page, so
+ * it goes to the admin menu instead. Same test as index/admin_menu.php.
+ *
+ * @param string|null $db the session's database (online.db, set by includes/online.php)
+ * @param string|null $sqdb the master database (includes/connect.php)
+ * @return bool
+ */
+function menu_is_admin_session($db, $sqdb) {
+	return (string) $db !== '' && (string) $db === (string) $sqdb;
+}
+
+if (menu_is_admin_session($db, $sqdb)) {
+	print "<script>try {parent.location.href = '../index/admin_menu.php'} catch {window.location.href = '../index/admin_menu.php'}</script>";
+	exit;
+}
 $menu = 'S';
 $qtxt = "update grupper set box3 ='$menu' where  art = 'USET' and kodenr = '$bruger_id'"; 
 db_modify($qtxt,__FILE__ . " linje " . __LINE__);
