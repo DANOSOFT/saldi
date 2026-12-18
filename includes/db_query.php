@@ -110,7 +110,11 @@
 // 20261210 CDX/NTR Keep live database error handling and route query logs and markers through the scoped logger.
 // 20261210 CDX/NTR Create tenant runtime directories independently of the application log location check.
 // 20261210 CDX/NTR Use shared runtime directory creation as a fallback for external temp storage.
-
+// 20261210 CL/LH db_select(), db_modify(), transaktion(), db_error() and db_escape_string() check for a connection that db_connect() could not open (false).
+//                PostgreSQL refusing a connection ("too many clients") ended the request with a TypeError or ArgumentCountError from the driver functions (ssl3, 9-10 Dec 2026).
+//                A query now fails through the usual error handling with "No database connection": a RuntimeException with $db_throw_errors, else the log, the webservice return value or the error box.
+//                db_escape_string() escapes without the driver then, by $db_encode, as the driver would.
+//                An includes/opdat write without a connection throws, also in webservice mode, so the update cannot go on and record its version.
 require_once __DIR__ . '/sharedFile.php';
 require_once __DIR__ . '/applicationLog.php';
 
@@ -297,7 +301,9 @@ if (!function_exists('db_query_connection')) {
 if (!function_exists('db_error')) {
 	function db_error() {
 		global $db_type, $connection;
-		if ($db_type=='mysql' || $db_type=='mysqli') {
+		if (!$connection) {
+			echo "No database connection\n"; # 20261210 db_connect() failed; the driver functions take no false
+		} elseif ($db_type=='mysql' || $db_type=='mysqli') {
 			echo mysqli_error($connection). "\n";
 		} else {
 			echo pg_last_error($connection). "\n";
@@ -447,13 +453,16 @@ if (!function_exists('db_modify')) {
 
 		// 20261114 the activity log of master data (includes/dataAudit.php): only for a write in the company's own database
 		$dataAudit = null;
-		if (!$global && $params === null && preg_match('/^\s*(update|insert|delete)\b/i', $qtext)) {
+		if ($use_connection && !$global && $params === null && preg_match('/^\s*(update|insert|delete)\b/i', $qtext)) {
 			if (!function_exists('data_audit_before')) include_once(__DIR__ . '/dataAudit.php');
 			$dataAudit = data_audit_before((string) $qtext, false, $use_connection);
 		}
 
 		#20190704 START
-		if ($db_type == "mysql" || $db_type == "mysqli") {
+		if (!$use_connection) { # 20261210 db_connect() failed (e.g. "too many clients"): the driver functions below would end the request with a TypeError
+			$db_query = false;
+			error_log("db_modify: no database connection | $spor | $qtext");
+		} elseif ($db_type == "mysql" || $db_type == "mysqli") {
 
 			$db_query = $params === null
 				? mysqli_query($use_connection, $qtext)
@@ -489,7 +498,8 @@ if (!function_exists('db_modify')) {
 		}
 		if (!$db_query) { #20190704
 			#if ($db_type=="mysql")       $errtxt = mysql_error($connection);
-			if ($db_type=="mysqli") $errtxt = mysqli_error($use_connection); #20190704
+			if (!$use_connection) $errtxt = 'No database connection';
+			elseif ($db_type=="mysqli") $errtxt = mysqli_error($use_connection); #20190704
 			else $errtxt=pg_last_error($use_connection);
 			applicationLogAppend("$temp/.ht_modify.log", [
 				"-- ".$brugernavn." ".date("Y-m-d H:i:s").": ".$spor."\n",
@@ -498,6 +508,9 @@ if (!function_exists('db_modify')) {
 			$message=$db." | ".$qtext." | ".$spor." | ".$brugernavn." ".date("Y-m-d H:i:s")." | $errtxt";
 			if (!empty($GLOBALS['db_throw_errors'])) {
 				throw new RuntimeException('Database write failed.');
+			}
+			if (!$use_connection && strstr($spor,"includes/opdat")) { # 20261210 an update must stop here, also in webservice mode, so it cannot go on and record its version
+				throw new RuntimeException('Database update stopped: no database connection.');
 			}
 			if (strstr($spor,"includes/opdat")) {
 				if (applicationLogPathAllowed("$temp/opdatfejl.txt") && file_exists("$temp/opdatfejl.txt")) {
@@ -591,7 +604,11 @@ if (!function_exists('db_select')) {
 			$onlineTxt = date("Y-m-d")." ".date("H:i:s")." ".($_SERVER['REMOTE_ADDR'] ?? '')." ".$s_id." ".$db." ".$brugernavn."\n";
 			applicationLogPutContents('.ht_online.log', $onlineTxt, true, (string)$db);
 		}
-		if ($db_type == "mysql" || $db_type == "mysqli") {
+		if (!$use_connection) { # 20261210 db_connect() failed (e.g. "too many clients"): report it as a failed query instead of a TypeError
+			$query = false;
+			$errtxt = 'No database connection';
+			error_log("db_select: no database connection | $spor | $qtext");
+		} elseif ($db_type == "mysql" || $db_type == "mysqli") {
 			// Use mysqli for MySQL as mysql_query() is deprecated
 			$query = $params === null
 				? mysqli_query($use_connection, $qtext)
@@ -806,7 +823,9 @@ if (!function_exists('transaktion')) {
 		} elseif (($qtext_trim == 'commit' || $qtext_trim == 'rollback') && $db_transaktion_depth) {
 			$db_transaktion_depth--;
 		}
-		if ($db_type == "mysql" || $db_type == "mysqli") {
+		if (!$connection) {
+			error_log("transaktion: no database connection | $qtext"); # 20261210 db_connect() failed; the next db_modify()/db_select() reports it
+		} elseif ($db_type == "mysql" || $db_type == "mysqli") {
 			$query = mysqli_query($connection, $qtext);
 		} else {
 			$query = pg_query($connection, $qtext);
@@ -828,8 +847,8 @@ if (!function_exists('db_escape_string')) {
 		global $db_encode;
 		$qtext = str_replace("\0", "", $qtext);
 		if ($normalizeEncoding) {
-			if ($db_type == "mysql" || $db_type == "mysqli") {
-				$utf8Connection = ($db_encode == 'UTF8'); # db_connect() sets the MySQL charset from $db_encode
+			if ($db_type == "mysql" || $db_type == "mysqli" || !$connection) {
+				$utf8Connection = ($db_encode == 'UTF8'); # db_connect() sets the MySQL charset (and the Postgres client encoding) from $db_encode
 			} else {
 				$utf8Connection = (pg_client_encoding($connection) == 'UTF8'); #20261113 the connection's real encoding, also when $db_encode is unset (MB-135)
 			}
@@ -840,6 +859,12 @@ if (!function_exists('db_escape_string')) {
 			} elseif (is_string($qtext) && preg_match('/[\x80-\xFF]/', $qtext) && mb_check_encoding($qtext, 'UTF-8')) { #20261109 LATIN9 connection: UTF-8 input becomes Windows-1252, like the browser posts (MB-135)
 				$qtext = mb_convert_encoding($qtext, 'Windows-1252', 'UTF-8');
 			}
+		}
+		if (!$connection) { # 20261210 no connection (db_connect() failed): escape as the driver would, so the caller gets its error from the query
+			if ($db_type=="mysql" || $db_type=="mysqli") {
+				return strtr("$qtext", array("\\" => "\\\\", "'" => "\\'", '"' => '\\"', "\n" => "\\n", "\r" => "\\r", "\x1a" => "\\Z"));
+			}
+			return str_replace("'", "''", "$qtext"); # standard_conforming_strings is on (the PostgreSQL default)
 		}
 		if ($db_type=="mysql" || $db_type=="mysqli") return mysqli_real_escape_string($connection, "$qtext"); #20261125 'mysql' has a mysqli connection too (db_connect())
 		else return pg_escape_string($connection, "$qtext");
