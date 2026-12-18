@@ -43,6 +43,7 @@
 //                 Codex review 2: a base url with a query, fragment or credentials is not valid either.
 // 20261217 CL/MMR SST-1060 Reject embedded whitespace and control characters in webhook_base_url before contacting Vipps.
 // 20261218 CDX/NTR SST-1060 Support the installation URL in manual webhook setup and deletion while preserving legacy callback addresses.
+// 20261218 CDX/NTR SST-1060 Reject backslashes in configured webhook URLs before contacting Vipps.
 
 if (!function_exists('mobilepay_webhook_call')) {
 	/**
@@ -117,7 +118,7 @@ if (!function_exists('mobilepay_webhook_expected_url')) {
 	 * @param string $db              The account's database name.
 	 * @param string $installationUrl The mobilepay/webhook_installation_url, including the installation path.
 	 * @return string|null The url, or null when the selected url is not a plain https url with a host (no query, fragment,
-	 *                     credentials, whitespace or control characters) or db is empty.
+	 *                     credentials, backslashes, whitespace or control characters) or db is empty.
 	 */
 	function mobilepay_webhook_expected_url($baseUrl, $db, $installationUrl = '')
 	{
@@ -130,9 +131,9 @@ if (!function_exists('mobilepay_webhook_expected_url')) {
 		}
 		// The callback path and db are appended to the base, so a query, fragment or credentials in it would put them
 		// after a '?' or '#' and make another page on the host (e.g. other.php?db=...) look like this account's callback.
-		// parse_url() also accepts embedded spaces and control characters, which no real callback url contains.
+		// parse_url() also accepts backslashes, embedded spaces and control characters.
 		if (isset($parts['query']) || isset($parts['fragment']) || isset($parts['user']) || isset($parts['pass'])
-			|| strpbrk($url, '?#@') !== false || preg_match('/[\x00-\x20\x7F]/', $url)) {
+			|| strpbrk($url, '?#@\\') !== false || preg_match('/[\x00-\x20\x7F]/', $url)) {
 			return null;
 		}
 		$installationPath = $legacy ? '/pos' : '';

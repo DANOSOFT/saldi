@@ -19,6 +19,7 @@ require_once __DIR__ . '/../support/CharacterizationTestCase.php';
  *                 Codex review 1: ownership from webhook_base_url, not the request's host; results shown after every call.
  *                 Codex review 2: a base url with a query, fragment or credentials sends nothing either.
  * 20261218 CDX/NTR SST-1060 Cover the configured installation URL for root and subdirectory installs.
+ * 20261218 CDX/NTR SST-1060 Verify that a backslash in either URL setting stops all Vipps calls.
  */
 final class DeleteMobilepayWebhookTest extends CharacterizationTestCase
 {
@@ -162,6 +163,7 @@ final class DeleteMobilepayWebhookTest extends CharacterizationTestCase
 		return [[null], [''], ['http://' . self::HOST], ['https://'], ['pos.example.test'],
 			['https://' . self::HOST . '/other.php?view=1'], ['https://' . self::HOST . '/other.php#info'], ['https://user@' . self::HOST],
 			['https://' . self::HOST . ' bad'], ['https://' . self::HOST . '/bad path'], ["https://" . self::HOST . "/sh\top"],
+			['https://' . self::HOST . '\\shop'],
 			["https://" . self::HOST . "\x01/shop"], ["https://" . self::HOST . "/sh\x7Fop"]];
 	}
 
@@ -213,9 +215,19 @@ final class DeleteMobilepayWebhookTest extends CharacterizationTestCase
 		self::assertSame([self::API . '/configured'], self::deletes($page['calls']));
 	}
 
-	public function testInvalidInstallationUrlDoesNotFallBackToLegacyUrl(): void
+	/** @return list<array{string}> */
+	public static function unusableInstallationUrls(): array
 	{
-		self::configureUrl('http://merchant.example.test/saldi', 'webhook_installation_url');
+		return [
+			['http://merchant.example.test/saldi'],
+			['https://merchant.example.test/saldi\\pos'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('unusableInstallationUrls')]
+	public function testInvalidInstallationUrlDoesNotFallBackToLegacyUrl(string $installationUrl): void
+	{
+		self::configureUrl($installationUrl, 'webhook_installation_url');
 		$page = self::openPage([['id' => 'legacy', 'url' => self::callbackUrl(self::HOST, self::tenantDb())]]);
 		self::assertSame([], $page['calls']);
 		self::assertStringContainsString('webhook_installation_url', $page['html']);
