@@ -1,5 +1,6 @@
 <?php
 // 20261218 CL/MMR SST-1190 Kreditor > Ordrer: the Kontonr search runs against real PostgreSQL tables with a supplier order whose kontonr is empty or has letters.
+//                 Ranges with account numbers above float precision and of 30 digits keep their bounds (Codex r1).
 //
 // Before, the fixed column was type number, so the grid searched round(ordrer.kontonr::numeric, 0) and the first such order stopped the whole search.
 // ordrer is built in a private schema on the shared SQL fixture database, with kontonr as text as in a customer database.
@@ -65,7 +66,9 @@ namespace Saldi\Tests\CreditorOrderKontonrSearch {
             pg_query($connection, 'CREATE TABLE ordrer (id serial PRIMARY KEY, ordrenr integer, art varchar(2), status integer, kontonr varchar(30))');
             pg_query($connection, "INSERT INTO ordrer (ordrenr, art, status, kontonr) VALUES
                 (1, 'KO', 1, '2000'), (2, 'KO', 1, '12000'), (3, 'KO', 1, 'K-77'), (4, 'KO', 1, ''), (5, 'KK', 2, '2000'),
-                (6, 'KO', 2, '20001'), (7, 'KO', 1, NULL), (8, 'DO', 1, '1500'), (9, 'KO', 1, 'O''Hara'), (10, 'KO', 1, ' 1500 ')");
+                (6, 'KO', 2, '20001'), (7, 'KO', 1, NULL), (8, 'DO', 1, '1500'), (9, 'KO', 1, 'O''Hara'), (10, 'KO', 1, ' 1500 '),
+                (11, 'KO', 1, '9007199254740992'), (12, 'KO', 1, '9007199254740993'), (13, 'KO', 1, '02000'),
+                (14, 'KO', 1, '100000000000000000000000000000'), (15, 'KO', 1, '100000000000000000000000000001'), (16, 'KO', 1, '-5'), (17, 'KO', 1, '1500.5')");
             Rec::$connection = $connection;
             if (!function_exists('\\' . self::FIXTURE . '\\creditorOrderKontonrSearch')) {
                 $helper = file_get_contents(self::HELPER);
@@ -117,8 +120,13 @@ namespace Saldi\Tests\CreditorOrderKontonrSearch {
                 'no near matches' => array('12000', array(2)),
                 'letters' => array('K-77', array(3)),
                 'apostrophe' => array("O'Hara", array(9)),
-                'range' => array('1000:2000', array(1, 5, 10)),
-                'range with semicolon' => array('2000;12000', array(1, 2, 5)),
+                'range, leading zeros compare as the number' => array('1000:2000', array(1, 5, 10, 13)),
+                'range with semicolon' => array('2000;12000', array(1, 2, 5, 13)),
+                'range above float precision (Codex r1)' => array('9007199254740991:9007199254740992', array(11)),
+                'range above float precision, semicolon' => array('9007199254740993;9007199254740999', array(12)),
+                'range of 30 digits' => array('100000000000000000000000000001:100000000000000000000000000009', array(15)),
+                'range from zero' => array('0:1', array()),
+                'leading zeros are kept for an exact search' => array('02000', array(13)),
                 'range with spaces' => array(' 12000 : 20001 ', array(2, 6)),
                 'no match' => array('99', array()),
                 'range without a match' => array('3:4', array()),

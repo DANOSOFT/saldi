@@ -23,6 +23,38 @@
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20261218 CL/MMR SST-1190 Created: the Kontonr search of Kreditor > Ordrer without a ::numeric cast on ordrer.kontonr.
+//                 A range compares whole numbers digit by digit, so long account numbers are not rounded (Codex r1).
+
+if (!function_exists('creditorOrderKontonrDigits')) {
+	/**
+	 * A kontonr as a plain whole number for comparing, or null when it is not one (empty, letters, a sign or decimals).
+	 * Leading zeros are dropped and no float is used, so long account numbers keep every digit.
+	 *
+	 * @param string $kontonr The account number.
+	 * @return string|null Its digits without leading zeros ('0' for zero), or null.
+	 */
+	function creditorOrderKontonrDigits($kontonr) {
+		$kontonr = trim((string) $kontonr);
+		if ($kontonr === '' || !ctype_digit($kontonr)) {
+			return null;
+		}
+		$digits = ltrim($kontonr, '0');
+		return $digits === '' ? '0' : $digits;
+	}
+}
+
+if (!function_exists('creditorOrderKontonrCompare')) {
+	/**
+	 * Compares two results of creditorOrderKontonrDigits() as whole numbers: first by length, then digit by digit.
+	 *
+	 * @param string $a Digits without leading zeros.
+	 * @param string $b Digits without leading zeros.
+	 * @return int Below 0, 0 or above 0, like strcmp().
+	 */
+	function creditorOrderKontonrCompare($a, $b) {
+		return (strlen($a) == strlen($b)) ? strcmp($a, $b) : strlen($a) - strlen($b);
+	}
+}
 
 if (!function_exists('creditorOrderKontonrSearch')) {
 	/**
@@ -31,8 +63,8 @@ if (!function_exists('creditorOrderKontonrSearch')) {
 	 * ordrer.kontonr is text, and one supplier order with an empty kontonr or letters in it made the old
 	 * `round(ordrer.kontonr::numeric, 0)` search fail for the whole list. A single term is matched exactly
 	 * (as the creditor card's link pre-fills it, so 2000 does not also find 12000 or 20001). A range
-	 * «1000:2000» (or «1000;2000») of two numbers is compared as numbers in PHP over the supplier orders'
-	 * kontonr values, so SQL never casts; kontonr values that are not numbers are left out of a range.
+	 * «1000:2000» (or «1000;2000») of two whole numbers is compared digit by digit in PHP over the supplier
+	 * orders' kontonr values, so SQL never casts; kontonr values that are not whole numbers are left out of a range.
 	 *
 	 * @param string $term The search term as the grid passes it (already through addslashes()).
 	 * @return string SQL condition on ordrer.kontonr.
@@ -40,15 +72,15 @@ if (!function_exists('creditorOrderKontonrSearch')) {
 	function creditorOrderKontonrSearch($term) {
 		$term = trim(stripslashes((string) $term));
 		$range = explode(':', str_replace(';', ':', $term), 2);
-		if (count($range) == 2 && is_numeric(trim($range[0])) && is_numeric(trim($range[1]))) {
-			$from = (float) trim($range[0]);
-			$to = (float) trim($range[1]);
+		$from = (count($range) == 2) ? creditorOrderKontonrDigits($range[0]) : null;
+		$to = (count($range) == 2) ? creditorOrderKontonrDigits($range[1]) : null;
+		if ($from !== null && $to !== null) {
 			$matches = array();
 			$qtxt = "SELECT DISTINCT kontonr FROM ordrer WHERE (art = 'KO' OR art = 'KK') AND kontonr IS NOT NULL";
 			$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 			while ($r = db_fetch_array($q)) {
-				$kontonr = trim((string) $r['kontonr']);
-				if (is_numeric($kontonr) && (float) $kontonr >= $from && (float) $kontonr <= $to) {
+				$kontonr = creditorOrderKontonrDigits($r['kontonr']);
+				if ($kontonr !== null && creditorOrderKontonrCompare($kontonr, $from) >= 0 && creditorOrderKontonrCompare($kontonr, $to) <= 0) {
 					$matches[] = db_escape_string($r['kontonr']);
 				}
 			}
