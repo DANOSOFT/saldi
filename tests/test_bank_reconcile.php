@@ -1,6 +1,7 @@
 <?php
 // 20260916 CDX/LH Reproduce decimal parsing, skipped-line alignment and unmatched ledger rendering.
 // 20261206 GEM/LH Restrict test script to CLI execution.
+// 20261218 CL/SZ SST-880: load the page's functions up to its closing tag (the focus script went with the arrows).
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message, $file, $line) { throw new ErrorException($message, 0, $severity, $file, $line); });
@@ -8,7 +9,7 @@ require_once __DIR__ . '/../includes/stdFunc/bankImportEncoding.php'; // bankRec
 $source = file_get_contents(__DIR__ . '/../finans/bankReconcile.php');
 // Load real functions while bypassing the authenticated page controller.
 $functions = substr($source, strpos($source, 'function reconcile('));
-eval(substr($functions, 0, strpos($functions, 'print "<script')));
+eval(substr($functions, 0, strrpos($functions, '?>')));
 function usdecimal($value) { return (float)str_replace(',', '.', str_replace('.', '', $value)); }
 function if_isset($array, $default = null, $key = null) { return $array[$key] ?? $default; }
 function dkdecimal($value) { return number_format((float)$value, 2, ',', '.'); }
