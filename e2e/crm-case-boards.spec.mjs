@@ -643,3 +643,40 @@ test('a case already deleted by another user does not offer undo for that other 
   expectOnlySelectedChanged(harness, before, 101);
   harness.healthy();
 });
+
+for (const destination of ['delete confirmation', 'Lost prompt', 'closed editor', 'another case']) {
+  test(`delayed case-title focus is safe after switching to ${destination}`, async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-18T12:00:00Z') });
+    await page.clock.pauseAt(new Date('2026-12-18T12:00:01Z'));
+    const harness = await fixture(page);
+    // Dispatch without actionability waits so all transitions precede the 30 ms focus timer.
+    await card(page, 101).dispatchEvent('click');
+    let active;
+    if (destination === 'delete confirmation') {
+      await page.locator('#dDel').dispatchEvent('click');
+      active = page.locator('#cNo');
+    } else if (destination === 'Lost prompt') {
+      await page.locator('#dLost').dispatchEvent('click');
+      active = page.locator('#rTxt');
+    } else if (destination === 'closed editor') {
+      await page.locator('#dNo').dispatchEvent('click');
+      active = page.locator('#q');
+    } else {
+      await page.clock.runFor(15);
+      await page.locator('#dNo').dispatchEvent('click');
+      await card(page, 104).dispatchEvent('click');
+      active = page.locator('#dV');
+    }
+    await active.focus();
+    await page.clock.runFor(destination === 'another case' ? 16 : 31);
+    await expect(active).toBeFocused();
+    harness.healthy();
+    if (destination === 'another case') {
+      await page.clock.runFor(15);
+      await expect(page.locator('#dT')).toHaveValue('Sales training');
+      await expect(page.locator('#dT')).toBeFocused();
+    }
+    expect(harness.mutations()).toEqual([]);
+    harness.healthy();
+  });
+}

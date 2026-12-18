@@ -34,6 +34,7 @@
 //                The undo invites the colleagues only when the save did, not for a cancellation the contact change sent.
 // 20261218 CDX/ASR Show and move individual cases on boards independently of customer status, with stages selectable across boards.
 // 20261218 CDX/ASR Keep case search and board suggestions consistent; serialize dialog saves and close with the selected stage atomically.
+// 20261218 CDX/ASR Skip delayed case-title focus when the editor has been closed or replaced.
 (function () {
 'use strict';
 
@@ -1110,7 +1111,10 @@ function dealDialog(deal, cid, stage) {
 			closeDlg();
 			toast(deal ? t('Sagen er gemt') : t('Sag oprettet i %s', stName(f.st)));
 		};
-		setTimeout(() => $('#dT').focus(), 30);
+		const titleInput = $('#dT');
+		setTimeout(() => {
+			if (titleInput.isConnected && $('#scrim').classList.contains('open')) titleInput.focus();
+		}, 30);
 	};
 	if (cid) go(cust(cid)); else customerPicker(t('Ny sag'), t('Vælg en eksisterende kunde, eller opret en ny.'), go, '', true);
 }
