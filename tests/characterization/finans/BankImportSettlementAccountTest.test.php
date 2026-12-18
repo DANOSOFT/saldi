@@ -18,6 +18,7 @@
 // History:
 // 20261217 CL/MMR Created (SST-1020).
 // 20261218 CL/MMR SST-1020 The debtors exist; debtor and creditor with the same number, and no such debtor (CodeRabbit).
+//                 A rejected line stays unmatched (no older date rule, no type from the line before), and a period needs both dates (Codex).
 
 use PHPUnit\Framework\TestCase;
 
@@ -54,10 +55,10 @@ final class BankImportSettlementAccountTest extends TestCase
         );
         self::assertNotNull($account, 'the installed tenant has a plain finance account');
         self::$bankAccount = (int)$account['kontonr'];
-        foreach (['999', '1000', '9999', '10000', '11000', '19999', '12', '13', '14', '16'] as $debtor) {
+        foreach (['999', '1000', '9999', '10000', '11000', '19999', '12', '13', '14', '16', '18', '19'] as $debtor) {
             self::address('D', $debtor);
         }
-        foreach (['12', '14', '15'] as $creditor) {
+        foreach (['12', '14', '15', '18', '19'] as $creditor) {
             self::address('K', $creditor);
         }
     }
@@ -158,6 +159,54 @@ final class BankImportSettlementAccountTest extends TestCase
                 $this->assertSame($expected, (string)(int)$line['debet'], $line['beskrivelse']);
             }
             $this->assertSame(self::$bankAccount, (int)$line['kredit'], $line['beskrivelse']);
+        }
+    }
+
+    /**
+     * Once «Afr: N ...» is recognised, commissionSettlementDebtor() alone decides: a rejected line is not matched by the
+     * older date rule (hyphens at the end of the text) and keeps no debtor type from the line before. Only a whole
+     * period, with both dates as Afregn kommission or a dashed date writes them, counts as a debtor-only text. Rejected
+     * lines come right after matched ones, so a type carried over would show.
+     */
+    public function test_a_rejected_reference_stays_unmatched_and_a_period_needs_both_dates(): void
+    {
+        $y = self::$year;
+        $texts = [
+            'Afr: 13 - Kunde E'                     => '13',
+            'Afr: 12 - Leverandør 31-12-2026'       => null,   // older rule: hyphens at -8 and -5
+            'Afr: 14 01112026 - 30112026'           => '14',   // Afregn kommission's own form, shared number
+            'Afr: 12 - ABC-DE-FGHI'                 => null,
+            'Afr: 14 01-11-2026 - 30-11-2026'       => '14',
+            'Afr: 15 01-11-2026 - 30-11-2026'       => null,   // creditor 15 only
+            'Afr: 16'                               => '16',
+            'Afr: 17 01-11-2026 - 30-11-2026'       => null,   // neither
+            'Afr: 19 01-11-26 - 30-11-26'           => '19',
+            'Afr: 12 3M'                            => null,   // one digit is no period
+            'Afr: 18 - Kunde F'                     => null,   // debtor and creditor 18
+            'Afr: 12 1'                             => null,
+            'Afr: 19 - Leverandør 31-12-2026'       => null,
+            'Afr: 12 2026 invoice'                  => null,   // a year alone is no period
+        ];
+        $file = "Dato;Tekst;Beløb\n";
+        foreach (array_keys($texts) as $text) {
+            $file .= "02-01-$y;$text;-100,00\n";
+        }
+
+        $kladdeId = $this->kladde();
+        $this->import($kladdeId, $file);
+
+        $lines = CharacterizationEnv::rows(
+            self::$tenant,
+            'SELECT beskrivelse, d_type, debet, kredit, amount FROM kassekladde WHERE kladde_id = $1 ORDER BY id',
+            [$kladdeId]
+        );
+        $this->assertSame(array_keys($texts), array_column($lines, 'beskrivelse'));
+        foreach ($lines as $line) {
+            $expected = $texts[$line['beskrivelse']];
+            $this->assertSame($expected === null ? '' : 'D', (string)$line['d_type'], $line['beskrivelse']);
+            $this->assertSame($expected ?? '0', (string)(int)$line['debet'], $line['beskrivelse']);
+            $this->assertSame(self::$bankAccount, (int)$line['kredit'], $line['beskrivelse']);
+            $this->assertEqualsWithDelta(100.0, (float)$line['amount'], 0.001, $line['beskrivelse']);
         }
     }
 

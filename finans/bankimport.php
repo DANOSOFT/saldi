@@ -65,6 +65,7 @@
 //                vis_data() prints every bank text, the posted splitter, «Vend», file name and voucher number as text.
 // 20261217 CL/MMR SST-1020 A bank line «Afr: 10000 ...» goes to debitor 10000: the account is all digits after «Afr:» (commissionSettlementAccount()), not 4.
 // 20261218 CL/MMR SST-1020 That debtor must exist, and «Afr: N - Name», which a creditor payment also has, is left unmatched when creditor N exists too (commissionSettlementDebtor(), CodeRabbit).
+//                 A line commissionSettlementDebtor() leaves unmatched is not matched by the older «Afr:» date rule either, and every line starts unmatched instead of keeping the previous line's type (Codex).
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -884,7 +885,8 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 						$bilag++; #20170630 Flyttet fra over db_mod...
 					}
 				} elseif ($amount < 0) {
-						$dtype=$ktype='F';
+						$d_type=''; # 20261218 each line starts unmatched; was $dtype, so a line no rule matched kept the previous line's type (SST-1020)
+						$ktype='F';
 						$debet=0;
 						$amount=(float)$amount;
 					if (strlen($beskrivelse)==30 && substr($beskrivelse,0,2)=='DK' && is_numeric(substr($beskrivelse,4,7)) && is_numeric(substr($beskrivelse,12,9)) && is_numeric(substr($beskrivelse,25,5))) { # Dankort betaling 20150904 
@@ -893,9 +895,12 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 						$faktura=$r['fakturanr'];
 						$debet=(int)$r['kontonr'];
 						$d_type='D';
-					} elseif (commissionSettlementDebtor($beskrivelse) !== '') { #20201107, 20261217, 20261218
-						$d_type='D';
-						$debet=commissionSettlementDebtor($beskrivelse);
+					} elseif (commissionSettlementAccount($beskrivelse) !== '') { #20201107, 20261217, 20261218 «Afr: N ...»: commissionSettlementDebtor() decides, no older rule after it
+						$settlementDebtor = commissionSettlementDebtor($beskrivelse);
+						if ($settlementDebtor !== '') {
+							$d_type='D';
+							$debet=$settlementDebtor;
+						}
 					} elseif (substr($beskrivelse,0,4)=='Afr:' && substr($beskrivelse,-8,1)=='-' && substr($beskrivelse,-5,1)=='-') { #20170608
 						list($tmp,$debet,$tmp)=explode(" ",$beskrivelse);
 						$d_type='D';
