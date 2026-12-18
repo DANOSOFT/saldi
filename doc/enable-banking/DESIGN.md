@@ -197,6 +197,7 @@ account is set active=0.
 | changed_payload | text null | JSON of the newer provider values when changed after import |
 | link_id | int null | current bank_import_links.id |
 | first_seen_at, last_seen_at | timestamp | |
+| not_seen_at | timestamp null | a reference line the bank did not send in the last completed fetch window; a seen reference clears it |
 | first_run_id | int null | bank_sync_runs.id |
 Unique: (account_id, dedup_key). Index: (account_id, review_state), (account_id, booking_date).
 
@@ -309,6 +310,15 @@ Dedup key (per local account):
    is complete, so counts are comparable across overlapping windows.
 3. Rows with status other than BOOK are not stored (counted in the run as skipped). Pending (PDNG)
    transactions therefore never reach a journal; the later booked version is a new row.
+4. Lines the bank no longer sends: after a run that fetched the whole window without error and without the
+   page cap, the references of the completed attempt (the pages of that attempt; a continuation restart drops
+   the earlier pages) are compared with the account's reference rows whose booking_date is in the window
+   through yesterday (booking_date < date_to; today is still open at the bank). `ebMarkMissingReferences()`
+   (ebStore.php) acts on the rows whose reference is not in that set: a `pending` row moves to `review` with
+   review_reason `not_seen` (nothing is deleted; the reason of a row already in review is kept), an imported
+   row gets `not_seen_at` set, which the feed shows as a hint on the line. A reference that comes back clears
+   `not_seen_at`, and a `not_seen` row without an import link returns to `pending`. A failed run or a run that
+   hit the page cap marks nothing.
 
 Initial review_state for a new row, in order: bad amount -> review/bad_amount; currency != 'DKK' ->
 review/unsupported_currency; booking_date null -> review/missing_date; account.import_from set and
@@ -338,9 +348,10 @@ Escape every string with `db_escape_string`, cast every number.
    After each page persist the rows WITH entry_reference immediately (ebPersistTransactions with an
    empty no-ref list); buffer the no-ref rows; after the last page persist the buffered no-ref rows.
    WRONG_CONTINUATION_KEY: restart the window once from the first page; second time -> failed.
-5. Only after all pages are persisted: fetched_through = date_to, last_fetch_at = now, fail_count 0,
+5. Only after all pages are persisted: ebMarkMissingReferences() with the references of the completed attempt
+   (see section 5 point 4), then fetched_through = date_to, last_fetch_at = now, fail_count 0,
    last_error NULL. If a page failed: fetched_through unchanged (rows already persisted stay;
-   reprocessing is idempotent).
+   reprocessing is idempotent) and no row is marked.
 6. `ebReconcileLinks` marks links whose journal line was deleted or posted. Nothing is put into a
    journal: a fetch only stores lines.
 7. Scheduling (4 background cycles per day max): success -> next_fetch_at = now + 6 h.

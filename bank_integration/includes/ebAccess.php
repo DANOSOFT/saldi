@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/includes/ebAccess.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- bank_integration/includes/ebAccess.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -41,6 +41,7 @@
 // 20261118 CL/LH UI pass: ebAccountLabel() (ledger-first account name), ebHolderName() (holder names joined with a comma, in ebNames.php), ebNoticeHtml() (support code in a title attribute, also for flash messages), ebParseDate() (dd-mm-åååå and friends).
 //                An unmapped account reads "Ikke i brug" (grey), a disconnected one "Fjernet"; the Tilbage button can name the journal; ebPageH() writes the ellipsis as three dots on ISO-8859-15 tenants.
 // 20261118 CL/LH CodeRabbit: ebConsentText() says "i dag", "i morgen" and "om N dage" by local calendar date; whether access has expired is still decided by the timestamp.
+// 20261218 LOE SST-1158 The new review reason not_seen reads "Ikke set ved seneste fulde hentning".
 
 require_once __DIR__ . '/ebConfig.php';
 require_once __DIR__ . '/ebNames.php';
@@ -620,6 +621,7 @@ if (!function_exists('ebH')) {
 			'after_review'         => findtekst('bank.reason.after_review|Kontrollér, at posteringen ikke allerede er bogført, før du lægger den i kassekladden', ebLang()),
 			'base_currency'        => findtekst('bank.reason.base_currency|Regnskabets basisvaluta skal være DKK før bankimport', ebLang()),
 			'not_pending'          => findtekst('bank.reason.not_pending|Posteringen ligger ikke længere under Nye', ebLang()),
+			'not_seen'             => findtekst('bank.reason.not_seen|Ikke set ved seneste fulde hentning', ebLang()),
 		);
 		return isset($labels[(string)$reason]) ? ebT($labels[(string)$reason]) : (string)$reason;
 	}

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/feed.php --- ver 5.1.1 --- 2026-11-20 ---
+// --- bank_integration/feed.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,7 @@
 //                Fetch feedback with the time and the number of new lines, the time Hent nu can be used again, support codes in a title attribute; dd-mm-åååå date filter; Tilbage til kladde N.
 // 20261118 CL/LH CodeRabbit: Hent nu counts the new lines from the run itself (new_count), and the "hent igen kl." notice only shows when the 5-minute limit refused the fetch; a running fetch or a lost lease shows the run's own message.
 // 20261120 CL/LH A "Vælg alle" button in the pick bar next to the actions (Adam missed the header checkbox); it turns into "Fravælg alle" when every row is ticked, and says "på siden" when there is more than one page.
+// 20261218 LOE SST-1158 An imported line the bank did not send in the last complete fetch shows the hint bank.feed.not_seen in its text cell.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -145,6 +146,9 @@ function ebFeedTextCell(array $tx): string {
 	}
 	if (!empty($tx['identical_group']) && (int)$tx['identical_group'] === 1) {
 		$html .= "<span class='eb-hint'>" . ebHT(findtekst('bank.feed.identical|Der findes en ens postering samme dag - begge er hentet fra banken.', ebLang())) . "</span>";
+	}
+	if (!empty($tx['not_seen_at'])) {
+		$html .= "<span class='eb-hint'>" . ebHT(findtekst('bank.feed.not_seen|Ikke set ved seneste fulde hentning - kontrollér mod kontoudtoget', ebLang())) . "</span>";
 	}
 	return $html;
 }
