@@ -13,7 +13,7 @@ Owner rules that every builder must follow:
 - Green only for "balances" and "saved". Red only for errors. The Klar dot is blue, never green.
 - Classic pages keep their classic look. The shell (sidebar, topbar colours, fonts) changes only in the Assist slot.
 - Tours never auto-start. Vis mig is a ring, never a scrim.
-- Code comments and docs in English. UI text in Danish, with English and Norwegian rows in `importfiler/tekster.csv` (numeric ids, chrome and tours, §8.1) or `importfiler/tekster_keyed.tsv` (descriptive keys `help.*`, the page help content, §8.2), always read through `$t('id|Dansk')` / `findtekst('id|Dansk', $sprog_id)` / `findtekst_utf8('help.…', $sprog_id)`. Never `findtekst()` with plain text (it is uncached and slow).
+- Code comments and docs in English. Seed new UI texts for the panel, tours and page help in Danish, English and Norwegian in `importfiler/tekster_keyed.tsv`. Follow the [translation convention](ai/convention_findtekst_keys.md), reusing shared keys where applicable and using descriptive `help.*` keys for feature-specific text. Resolve them through `findtekst()` or `findtekst_utf8()`. See §8.1 for the existing numeric IDs used by the panel and tours.
 - Text never reaches the DOM as HTML. One helper, `md()`, turns `**x**` into `<strong>`; everything else is `textContent` (§1.14).
 - The names in the UI are "Hjælp" (the place and the button) and "Saldi AI" (the helper). "SALDI Assist", "Assist" and "Sally" never appear in new UI text.
 
@@ -761,7 +761,7 @@ Messages from the frame to `window.parent` (`postMessage(msg, location.origin)`)
 
 ### 3.5 Text ids
 
-The table in §8.1 is the contract for numeric ids. SHELL writes `'NNNN|Dansk'` exactly as listed; TOURS adds the rows to `tekster.csv` with exactly the same Danish text. The key scheme in §8.2 is the contract between the content JS and the TSV; both are CONTENT's.
+The table in §8.1 records the numeric IDs used by the original shell and tours. Their `'NNNN|Dansk'` lookups match the Danish text in `tekster.csv`. The key scheme in §8.2 is the contract between the content JS and the TSV.
 
 
 ---
@@ -1466,11 +1466,11 @@ Symbol states `thinking` and `answering` stay reserved until the engine sends si
 
 ## 8. Text ids
 
-### 8.1 Numeric ids in `importfiler/tekster.csv` (chrome and tours)
+### 8.1 Existing numeric IDs in `importfiler/tekster.csv` (chrome and tours)
 
-Range 8700–8799 is free: checked on 7 Nov 2026 with `git for-each-ref refs/heads refs/remotes` in a full clone (706 refs) and `git grep` of each ref for `^87NN\t` in `importfiler/tekster.csv` and `87NN|` in `*.php`/`*.js`/`*.inc`: no hits; also no hits in the local working copies. Re-run the check before the PR. 8778 is used since review round 2; 8779–8799 stay reserved for this feature.
-
-TOURS appends these rows at the end of `importfiler/tekster.csv` in ascending order (8700–8778 without 8711; 8778 since review round 2): `id<TAB>Dansk<TAB>English<TAB>Norsk`, exactly four columns, no quotes, no trailing tab or space (guardrail `tekster`). `%s` is replaced in order by the code. 8711 is not used.
+The rows below document translations seeded for the original panel and tours.
+The code replaces `%s` placeholders in order. Seed new strings with descriptive
+keys as described in the [translation convention](ai/convention_findtekst_keys.md).
 
 | id | Dansk | English | Norsk | used by |
 |---|---|---|---|---|

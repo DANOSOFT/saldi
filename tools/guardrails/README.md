@@ -94,10 +94,11 @@ between sections of code.
 |---|---|---|
 | Every PHP file a change touches parses under PHP 8.2 (production's version) | guardrails `php-syntax` | |
 | JavaScript a change touches still parses, including JS inside PHP (heredocs, `<script>` blocks) | guardrails `js-syntax` | |
-| `importfiler/tekster.csv` rows are `id<TAB>Dansk<TAB>English<TAB>Norsk`: numeric unique id, no CSV quoting, no empty language | guardrails `tekster` | |
+| New standard translations use descriptive keys in `importfiler/tekster_keyed.tsv` | review | [convention_findtekst_keys](../../doc/ai/convention_findtekst_keys.md) |
+| Legacy `importfiler/tekster.csv` rows are `id<TAB>Dansk<TAB>English<TAB>Norsk`: numeric unique id, no CSV quoting, no empty language | guardrails `tekster` | |
 | `importfiler/tekster_keyed.tsv` rows are `tekst_key<TAB>Dansk<TAB>English<TAB>Norsk`: valid unique sorted key, no TSV quoting, no empty language | guardrails `tekster` | [convention_findtekst_keys](../../doc/ai/convention_findtekst_keys.md) |
 | `importfiler/egne_tekster_keyed.tsv` uses the same validated format and overrides matching standard keys; a new overlap purges the cached standard text with `deleteStaleTekst()`, while absent keys fall through | guardrails `tekster` | [convention_findtekst_keys](../../doc/ai/convention_findtekst_keys.md) |
-| New wording for an existing text id or key: use a new id/key, or purge the cached rows with `deleteStaleTekst()` at the end of `includes/betweenUpdates.php` | guardrails `tekster` | `includes/opdat_func/deleteStaleTekst.php` |
+| To update wording under an existing ID or key, purge the cached rows with `deleteStaleTekst()` at the end of `includes/betweenUpdates.php`. For a distinct translation, use a new descriptive key. | guardrails `tekster` checks cache invalidation | `includes/opdat_func/deleteStaleTekst.php` |
 | `findtekst('NNNN\|fallback')`: the fallback is id NNNN's text in one of the languages | guardrails `tekster` | |
 | `findtekst('descriptive.key\|fallback')`: the key exists in a keyed TSV and the fallback matches the effective custom-or-standard row | guardrails `tekster` | [convention_findtekst_keys](../../doc/ai/convention_findtekst_keys.md) |
 | Schema changes (DDL, `ensureTableAndColumns()`, `db_ensure_table()`) go at the end of `includes/betweenUpdates.php`; reusable structure builders live in `includes/structure/`; `admin/opret.php` and `includes/opretfunc.php` may define the initial schema when creating a new regnskab | guardrails `migrations` | [convention_database_changes](../../doc/ai/convention_database_changes.md), [schema helper usage](../../doc/database-schema.md) |
