@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/sager.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- sager/sager.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,8 @@
 //                Without a user group with the create/edit-case right, the responsible query is skipped instead of failing in implode().
 // 20261120 CL/MMR MB-158 «funktion» only selects one of the page's own views; any other value shows the case list.
 // 20261125 CL/MMR MB-158 «kontrolskema» is not a view: its function is commented out, so the value shows the case list instead of a fatal error.
+// 20261218 CL/MMR SST-982 ret_sag(): «Opdatér» writes the case's Ansvarlig on its wage slips with one statement, and only on slips where it differs, instead of updating every slip once per slip.
+//                 The case, customer and contact ids are read as integers before they reach the queries.
 
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
@@ -2729,9 +2731,9 @@ function ret_sag() {
 	global $brugernavn;
 	global $db, $sprog_id;
 
-	$id=if_isset($_GET['sag_id']);
-	$konto_id=if_isset($_GET['konto_id']);
-	if(isset($_POST['konto_id'])) $konto_id = $_POST['konto_id'];
+	$id = (int)ifset($_GET, 'sag_id', 0);
+	$konto_id = (int)ifset($_GET, 'konto_id', 0);
+	if(isset($_POST['konto_id'])) $konto_id = (int)$_POST['konto_id'];
 	if (!$konto_id) { header("location:sager.php?funktion=opret_sag"); exit(); }
 #	$ret_sag=if_isset($_GET['ret_sag']);
 	if (!$id && $konto_id) {
@@ -2759,7 +2761,7 @@ function ret_sag() {
 		$kunde_ref_nr=db_escape_string($_POST['kunde_ref_nr']);
 		$posnr=$_POST['posnr'];
  		$ans_id=$_POST['ans_id'];
- 		$ans_ant=$_POST['ans_ant'];
+ 		$ans_ant=(int)ifset($_POST, 'ans_ant', 0);
  		$sag_planfraop=$_POST['planfraop']; 
  		$sag_plantilop=$_POST['plantilop'];
  		($sag_planfraop)?$planfraop=usdate($sag_planfraop):$planfraop=NULL;
@@ -2799,33 +2801,18 @@ function ret_sag() {
 			db_modify("update sager set sagsnr='$sagsnr',beskrivelse='$beskrivelse',omfang='$omfang',udf_firmanavn='$udf_firmanavn',udf_addr1='$udf_addr1',udf_addr2='$udf_addr2',udf_postnr='$udf_postnr',udf_bynavn='$udf_bynavn',kontakt='$kontakt',status='$status',ref='$ref',kunde_ref_nr='$kunde_ref_nr',planfraop='$planfraop',plantilop='$plantilop',planfraned='$planfraned',plantilned='$plantilned',beregn_opret='$beregnopret',beregn_tilbud='$beregntilbud',beregner='$beregner',beregn_beskrivelse='$beregn_beskrivelse' where id = '$id'",__FILE__ . " linje " . __LINE__);
 			
 			for ($x=1; $x<=$ans_ant; $x++) {
- 	 	 	 	$y=trim($posnr[$x]);
- 	 	 	 	if ($y && is_numeric($y) && $ans_id[$x]) db_modify("update ansatte set posnr = '$y' where id = '$ans_id[$x]'",__FILE__ . " linje " . __LINE__);
- 	 	 	 	elseif (($y=="-")&&($ans_id[$x])){db_modify("delete from ansatte 	where id = '$ans_id[$x]'",__FILE__ . " linje " . __LINE__);}
- 	 	 	 	else {
+				$y=trim($posnr[$x]);
+				$ansatId = (int)ifset($ans_id, $x, 0);
+				if ($y && is_numeric($y) && $ansatId) db_modify("update ansatte set posnr = '$y' where id = '$ansatId'",__FILE__ . " linje " . __LINE__);
+				elseif (($y=="-")&&($ansatId)){db_modify("delete from ansatte 	where id = '$ansatId'",__FILE__ . " linje " . __LINE__);}
+				else {
 					$alerttekst=findtekst('352|Hint! Du skal sætte et - (minus) som pos.-nr. for at slette en kontaktperson',$sprog_id);
 					print "<BODY onLoad=\"javascript:alert('$alerttekst')\"><!--tekst 352-->\n";
 				}
- 	 	 	}
- 	 	 	
-			// Her tjekker vi om 'sag_id' er i loen
-			if($r=db_fetch_array(db_select("select sag_id from loen where sag_id='$id'",__FILE__ . " linje " . __LINE__))) {
-			
-				// Her finder vi ud af hvor mange id'er i tabellen 'loen', som har den samme 'sag_id'
-				$x=0;
-				$q = db_select("select id from loen where sag_id='$id'",__FILE__ . " linje " . __LINE__);
-				while ($r = db_fetch_array($q)) {
-					$loenid[$x]=$r['id'];
-					$x++;
-				}
-				
-				// Her tæller vi id'erne, og opdatere 'loen' antal gange med 'ref'
-				for ($x=1;$x<=count($loenid);$x++) { 
-					//if (!$sagid[$x]==NULL) {
-						db_modify("update loen set sag_ref = '$ref' where sag_id = '$id'",__FILE__ . " linje " . __LINE__);
-					//}
-				}
 			}
+ 	 	 	
+			// Sagens ansvarlige skrives på sagens lønsedler: én sætning, og kun på de sedler, hvor den er en anden
+			db_modify("update loen set sag_ref = '$ref' where sag_id = '$id' and coalesce(sag_ref, '') != '$ref'",__FILE__ . " linje " . __LINE__);
 		}
 	} elseif (isset($_POST['slet_sag']) && $id) {
 		db_modify("delete from sager where id = '$id'",__FILE__ . " linje " . __LINE__);
