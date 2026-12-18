@@ -12,7 +12,6 @@
 // 20261119 CL/MMR SST-1017 Allow the Kassespor MySQL/MariaDB test to skip in CI, which has no MySQL server.
 // 20261207 CL/LH Allow DbEscapeStringMysqlTest to skip: since master's Dockerfile installs mysqli (#1054) it no longer stands in for mysqli_real_escape_string() and needs a MySQL/MariaDB server, which CI has none of (review #1199, ZaynSaul).
 // 20261209 CL/LH SST-1116: allow the POS cases that post a sale from before the active fiscal year to skip.
-// 20261218 CL/MMR SD-916 Allow StatementInvoiceAttachmentsTest's unmakeable-subfolder case to skip as root, which ignores the folder's missing write access.
 //
 // Entries are Class::method for one test, or Class for a class skipped as a whole.
 $allowed = [
@@ -20,8 +19,6 @@ $allowed = [
 	'FileReservationTest::testReturnsNullForUnwritableDirectory',
 	// Same reason: as root, chmod 0555 does not make the journal folder unwritable (SST-929).
 	'JournalDocumentsDeleteRegressionTest::testDocumentInAFolderThatCanNotBeWrittenKeepsItsRow',
-	// Same reason: as root, umask 0277 does not stop the statement's invoice subfolder from being made (SD-916).
-	'StatementInvoiceAttachmentsTest::testInvoicesWhoseFolderCannotBeMadeAreNamedAndTheRunGoesOn',
 	// CI has no MySQL/MariaDB server; the test runs where SALDI_TEST_MYSQL_SOCKET points at one (SST-1017).
 	'KassesporSetCostTest::testSetHeadIsMatchedAsPhpDoesOnMysqlPadSpace',
 	// Same reason, since mysqli is in the image (#1054): the test runs where SALDI_CHAR_MYSQL_HOST, _USER and _PASS name a server.

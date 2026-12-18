@@ -25,8 +25,7 @@
 // 20261217 CL/MMR SD-916 Codex round 3: a statement PDF that fails (no file, or a blank file with exit 1) sends nothing for that recipient.
 //                 The next recipient is still sent (run_kontoprint_statement.php), and unticked is as before.
 // 20261218 CL/MMR SD-916 CodeRabbit: a DO with a negative open post comes along, and a payment row naming a settled credit note does not.
-//                 Invoices whose subfolder cannot be made are named while the statement goes on.
-//                 That test skips as root (the CI container), which ignores the folder's missing write access.
+//                 An invoice whose subfolder cannot be made (a file is in its place, which stops root too) is named while the statement goes on (Saul).
 
 use PHPUnit\Framework\TestCase;
 
@@ -201,21 +200,31 @@ final class StatementInvoiceAttachmentsTest extends TestCase
     }
 
     /**
-     * When no invoice's subfolder can be made, every invoice is named as not made and the run ends normally.
-     * The runner takes away write access with umask; root (the CI container) ignores it, so the test skips there.
+     * An invoice whose subfolder cannot be made is named as not made, and the run goes on. While the first invoice is
+     * converted, a converter test double puts a regular file where the second invoice's subfolder (p1) goes, so
+     * mkdir() fails for every user, root included (CI runs PHPUnit as root). The double writes a small PDF itself, so
+     * the test needs no Ghostscript.
      */
     public function testInvoicesWhoseFolderCannotBeMadeAreNamedAndTheRunGoesOn(): void
     {
-        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
-            $this->markTestSkipped('root can write into a folder without write access, so the subfolder cannot be made to fail');
-        }
         self::setUpDatabase();
+        $dir = sys_get_temp_dir() . '/sd916_conv_' . getmypid() . '_' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $wrapper = "$dir/ps2pdf";
+        file_put_contents($wrapper, "#!/bin/sh\n"
+            . "case \"\$1\" in */p0/*) printf 'not a folder' > \"\$(dirname \"\$(dirname \"\$1\")\")/p1\";; esac\n"
+            . "printf '%%PDF-1.4 test' > \"\$2\"\n");
+        chmod($wrapper, 0755);
+        try {
+            $made = $this->runner('pdfs', self::$customerA, '2026-09-01', '2026-12-31', $wrapper);
+        } finally {
+            unlink($wrapper);
+            rmdir($dir);
+        }
 
-        $made = $this->runner('pdfs-readonly', self::$customerA);
-
-        $this->assertSame([], $made['files']);
-        $this->assertSame(['916001', '916003'], $made['failed'], 'both invoices are named as not made');
-        $this->assertTrue($made['folder_removed']);
+        $this->assertSame(['916001'], array_column($made['files'], 'fakturanr'), 'the first invoice is made');
+        $this->assertSame(['916003'], $made['failed'], 'the invoice whose folder cannot be made is named');
+        $this->assertTrue($made['folder_removed'], 'the statement folder, file in it included, is removed');
         $this->assertSame(0, $made['statement_folders_left'], 'no kontoudtog_* folder is left behind');
         $this->assertSame([], $made['mails']);
     }
