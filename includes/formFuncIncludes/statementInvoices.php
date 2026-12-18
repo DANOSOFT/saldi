@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formFuncIncludes/statementInvoices.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- includes/formFuncIncludes/statementInvoices.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -25,6 +25,9 @@
 // 20261217 CL/MMR SD-916 Open invoices and credit notes attached to an account statement mail: find them, make their PDFs like an invoice mail does.
 //                 The mail is kept under a size limit, and what is left out is named. The temporary folder is also removed at shutdown.
 //                 statementNotCreatedNotice() names a recipient who got nothing because the statement PDF failed.
+// 20261218 CL/MMR SD-916 An open post brings its invoice along only when it is the invoice's own open post (refnr is the order, no kassekladde), not by the sign of its amount (CodeRabbit).
+//                 A DO with a negative amount is found as a DO, and a payment row that names a settled credit note no longer brings it along.
+//                 Each invoice's subfolder is made and checked before its print, and an error inside its print names that invoice as not made instead of stopping the statement (CodeRabbit).
 
 if (!defined('STATEMENT_MAIL_ATTACHMENT_LIMIT')) {
 	/**
@@ -69,9 +72,11 @@ if (!function_exists('statementOpenInvoices')) {
 	 * Finds the invoices and credit notes that stand open on an account statement.
 	 *
 	 * A row counts when it is an open post (udlignet is not '1') of the account dated inside the
-	 * statement period, and an invoiced order (art DO) or credit note (art DK) of the same account
-	 * carries its invoice number. The sign must match the order type, so a payment row that refers
-	 * to an invoice number does not bring the invoice along on its own.
+	 * statement period that the invoice posting wrote for an invoiced order (art DO) or credit note
+	 * (art DK) of the same account: its refnr is the order's id, its invoice number the order's, and
+	 * it has no kassekladde (kladde_id 0), as includes/openpost.php tells invoice rows from payments.
+	 * The order type is the order's own, not the sign of the amount, so a DO with a negative amount
+	 * comes along, and a payment row that names an invoice or a settled credit note does not.
 	 *
 	 * @param int|string $accountId adresser.id of the customer.
 	 * @param string $fromDate First statement date, YYYY-MM-DD.
@@ -87,18 +92,16 @@ if (!function_exists('statementOpenInvoices')) {
 		if (!$accountId || !$fromDate || !$toDate) {
 			return $invoices;
 		}
-		$qtxt = "select faktnr, amount from openpost where konto_id = '$accountId'";
-		$qtxt .= " and transdate >= '$fromDate' and transdate <= '$toDate'";
-		$qtxt .= " and (udlignet != '1' or udlignet is null) and faktnr is not null and faktnr != ''";
-		$qtxt .= " order by transdate, faktnr, id";
+		$qtxt = "select o.id, o.fakturanr, o.art from openpost p, ordrer o where p.konto_id = '$accountId'";
+		$qtxt .= " and p.transdate >= '$fromDate' and p.transdate <= '$toDate'";
+		$qtxt .= " and (p.udlignet != '1' or p.udlignet is null) and p.faktnr is not null and p.faktnr != ''";
+		$qtxt .= " and (p.kladde_id = 0 or p.kladde_id is null)";
+		$qtxt .= " and o.id = p.refnr and o.konto_id = '$accountId' and o.fakturanr = trim(p.faktnr)";
+		$qtxt .= " and o.art in ('DO', 'DK') and o.status >= 3";
+		$qtxt .= " order by p.transdate, p.faktnr, p.id";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
-		while ($post = db_fetch_array($q)) {
-			$orderType = ((float)$post['amount'] < 0) ? 'DK' : 'DO';
-			$invoiceNo = db_escape_string(trim($post['faktnr']));
-			$qtxt = "select id, fakturanr, art from ordrer where fakturanr = '$invoiceNo' and konto_id = '$accountId'";
-			$qtxt .= " and art = '$orderType' and status >= 3 order by id limit 1";
-			$order = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-			if (!$order || isset($seenOrders[$order['id']])) {
+		while ($order = db_fetch_array($q)) {
+			if (isset($seenOrders[$order['id']])) {
 				continue;
 			}
 			$seenOrders[$order['id']] = true;
@@ -158,10 +161,21 @@ if (!function_exists('statementInvoicePdfs')) {
 		$statementLanguage = $formularsprog;
 		foreach ($invoices as $index => $invoice) {
 			$printFolder = "$folder/p$index";
+			// Made here, so a folder that cannot be made names the invoice instead of failing inside formularprint().
+			if (!mkdir($printFolder, 0775)) {
+				$result['failed'][] = $invoice['fakturanr'];
+				continue;
+			}
 			$statementPrintFolder = $printFolder;
 			$bufferLevel = ob_get_level();
 			ob_start();
-			$pdf = formularprint($invoice['ordre_id'], 4, 0, $charset, 'kontoudtog');
+			try {
+				$pdf = formularprint($invoice['ordre_id'], 4, 0, $charset, 'kontoudtog');
+			} catch (\Throwable $printError) {
+				// E.g. fwrite() on a file that could not be opened (a full disk) throws a TypeError on PHP 8:
+				// this invoice is named as not made, and the statement and the other invoices go on.
+				$pdf = null;
+			}
 			while (ob_get_level() > $bufferLevel) {
 				ob_end_clean();
 			}

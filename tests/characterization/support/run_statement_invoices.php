@@ -10,9 +10,10 @@
 // mail can leave the machine. $ps2pdf is the installation's program when the PHPUnit master has the
 // setting, otherwise /usr/bin/ps2pdf.
 //
-// Usage: php run_statement_invoices.php <tenant_db> <list|pdfs|pdfs-exit> <konto_id> <from YYYY-MM-DD> <to YYYY-MM-DD> [ps2pdf]
+// Usage: php run_statement_invoices.php <tenant_db> <list|pdfs|pdfs-exit|pdfs-readonly> <konto_id> <from YYYY-MM-DD> <to YYYY-MM-DD> [ps2pdf]
 //   pdfs-exit makes the PDFs and ends the request with exit, as a mailer does on a failed delivery, and prints
-//   the folder it left to the shutdown cleanup. [ps2pdf] replaces the converter (a test double).
+//   the folder it left to the shutdown cleanup. pdfs-readonly is pdfs with umask 0277, so the statement's folder
+//   is made without write access and no invoice's subfolder can be made in it. [ps2pdf] replaces the converter (a test double).
 //
 // Prints a single JSON object on the LAST line of stdout:
 //   list: {"invoices": [...]}  pdfs: {"files": [{name, fakturanr, pdf}], "failed": [...], "mails": [...], what was kept and left}
@@ -21,6 +22,7 @@
 // 20261217 CL/MMR SD-916: created.
 // 20261217 CL/MMR SD-916 Codex round 1: pdfs mode also reports a waiting print, the session print batch, the language and leftover folders.
 // 20261217 CL/MMR SD-916 Codex round 2: mode pdfs-exit and a converter test double.
+// 20261218 CL/MMR SD-916 Mode pdfs-readonly: the invoices' subfolders cannot be made (CodeRabbit).
 
 if ($argc < 6) {
     fwrite(STDERR, "usage: php run_statement_invoices.php <tenant_db> <list|pdfs> <konto_id> <from> <to>\n");
@@ -31,7 +33,7 @@ $mode = $argv[2];
 $accountId = (int)$argv[3];
 $fromDate = $argv[4];
 $toDate = $argv[5];
-if (!preg_match('/^[a-z0-9_]+$/', $tenantDb) || !in_array($mode, array('list', 'pdfs', 'pdfs-exit'), true)) {
+if (!preg_match('/^[a-z0-9_]+$/', $tenantDb) || !in_array($mode, array('list', 'pdfs', 'pdfs-exit', 'pdfs-readonly'), true)) {
     fwrite(STDERR, "unknown tenant name or mode\n");
     exit(2);
 }
@@ -79,7 +81,11 @@ if ($mode === 'list') {
     }
     file_put_contents("$printDir/pending-batch.ps", "%!PS pending\n");
     $_SESSION['printBatch'] = array('file' => 'pending', 'documents' => array());
+    $previousUmask = ($mode === 'pdfs-readonly') ? umask(0277) : null;
     $made = statementInvoicePdfs($accountId, $fromDate, $toDate);
+    if ($previousUmask !== null) {
+        umask($previousUmask);
+    }
     $pendingKept = is_file("$printDir/pending-batch.ps");
     $batchKept = isset($_SESSION['printBatch']['file']) && $_SESSION['printBatch']['file'] === 'pending';
     if ($pendingKept) {

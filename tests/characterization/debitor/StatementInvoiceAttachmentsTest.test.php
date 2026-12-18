@@ -24,6 +24,8 @@
 // 20261217 CL/MMR SD-916 Codex round 2: a failed conversion that leaves a file, cleanup when the request ends with exit.
 // 20261217 CL/MMR SD-916 Codex round 3: a statement PDF that fails (no file, or a blank file with exit 1) sends nothing for that recipient.
 //                 The next recipient is still sent (run_kontoprint_statement.php), and unticked is as before.
+// 20261218 CL/MMR SD-916 CodeRabbit: a DO with a negative open post comes along, and a payment row naming a settled credit note does not.
+//                 Invoices whose subfolder cannot be made are named while the statement goes on.
 
 use PHPUnit\Framework\TestCase;
 
@@ -35,6 +37,7 @@ final class StatementInvoiceAttachmentsTest extends TestCase
     private static $tenant = null;
     private static int $customerA;
     private static int $customerB;
+    private static int $customerC;
     /** @var array<string, int> order ids by name */
     private static array $orders = [];
 
@@ -68,6 +71,14 @@ final class StatementInvoiceAttachmentsTest extends TestCase
         // Customer B has an invoice with the same number as A's open invoice.
         self::$orders['otherCustomer'] = self::order(self::$customerB, 91602, 'DO', '916001', '2026-10-09');
         self::post(self::$customerB, 91602, '916001', 312.50, '0', '2026-10-09', self::$orders['otherCustomer']);
+        // Customer C: an invoice (DO) whose open post is negative (a line at a negative price), a settled credit note,
+        // and a kassekladde payment row (kladde_id, refnr = voucher) that names the settled credit note and stands open.
+        self::$customerC = self::customer(91603, 'Kontoudtog Kunde C', $group);
+        self::$orders['negativeInvoice'] = self::order(self::$customerC, 91603, 'DO', '916005', '2026-10-10');
+        self::$orders['settledCredit'] = self::order(self::$customerC, 91603, 'DK', '916006', '2026-10-11');
+        self::post(self::$customerC, 91603, '916005', -50.00, '0', '2026-10-10', self::$orders['negativeInvoice']);
+        self::post(self::$customerC, 91603, '916006', -312.50, '1', '2026-10-11', self::$orders['settledCredit']);
+        self::post(self::$customerC, 91603, '916006', -40.00, '0', '2026-10-12', 77, 5);
     }
 
     public static function tearDownAfterClass(): void
@@ -129,13 +140,14 @@ final class StatementInvoiceAttachmentsTest extends TestCase
         return (int)$row['id'];
     }
 
-    private static function post(int $accountId, int $accountNo, string $invoiceNo, float $amount, string $settled, string $date, int $orderId): void
+    /** An open post; $orderId is its refnr (the order, or a voucher number for a kassekladde row with $journalId). */
+    private static function post(int $accountId, int $accountNo, string $invoiceNo, float $amount, string $settled, string $date, int $orderId, int $journalId = 0): void
     {
         CharacterizationEnv::rows(
             self::$tenant,
             "INSERT INTO openpost (konto_id, konto_nr, faktnr, amount, beskrivelse, udlignet, transdate, uxtid, kladde_id, refnr, valuta, valutakurs)
-             VALUES ($1, $2, $3, $4, 'Kontoudtog test', $5, $6, '0', 0, $7, 'DKK', 100)",
-            [$accountId, (string)$accountNo, $invoiceNo, $amount, $settled, $date, $orderId]
+             VALUES ($1, $2, $3, $4, 'Kontoudtog test', $5, $6, '0', $8, $7, 'DKK', 100)",
+            [$accountId, (string)$accountNo, $invoiceNo, $amount, $settled, $date, $orderId, $journalId]
         );
     }
 
@@ -171,6 +183,34 @@ final class StatementInvoiceAttachmentsTest extends TestCase
         $invoices = $this->runner('list', self::$customerB)['invoices'];
 
         $this->assertSame([['ordre_id' => self::$orders['otherCustomer'], 'fakturanr' => '916001', 'art' => 'DO']], $invoices);
+    }
+
+    /**
+     * The order type is the order's own, not the sign of the open post: a DO with a negative open post comes along.
+     * A kassekladde payment row that names a settled credit note is not the credit note's open post, so the credit
+     * note stays out.
+     */
+    public function testTheInvoicesOwnOpenPostDecidesNotTheSignOfTheAmount(): void
+    {
+        self::setUpDatabase();
+
+        $invoices = $this->runner('list', self::$customerC)['invoices'];
+
+        $this->assertSame([['ordre_id' => self::$orders['negativeInvoice'], 'fakturanr' => '916005', 'art' => 'DO']], $invoices);
+    }
+
+    /** When no invoice's subfolder can be made, every invoice is named as not made and the run ends normally. */
+    public function testInvoicesWhoseFolderCannotBeMadeAreNamedAndTheRunGoesOn(): void
+    {
+        self::setUpDatabase();
+
+        $made = $this->runner('pdfs-readonly', self::$customerA);
+
+        $this->assertSame([], $made['files']);
+        $this->assertSame(['916001', '916003'], $made['failed'], 'both invoices are named as not made');
+        $this->assertTrue($made['folder_removed']);
+        $this->assertSame(0, $made['statement_folders_left'], 'no kontoudtog_* folder is left behind');
+        $this->assertSame([], $made['mails']);
     }
 
     public function testTheStatementModeOfTheInvoicePrintReturnsThePdfPath(): void
