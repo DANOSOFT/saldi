@@ -9,9 +9,10 @@
 // replaced by a recorder before formfunk.php loads (formfunk.php only defines it when missing),
 // so a test sees every mail the print would have sent and nothing leaves the machine.
 //
-// Usage: php run_formularprint.php <ordre_id> <formular> <tenant_db> [udskriv_alle_til] [headless]
+// Usage: php run_formularprint.php <ordre_id> <formular> <tenant_db> [udskriv_alle_til] [headless] [ps2pdf]
 //   udskriv_alle_til: passed as is; '-' for an empty value (take ordrer.udskriv_til). Default 'PDF'.
 //   headless: 1 runs formularprint() with a fresh work directory under temp/<db>/.
+//   ps2pdf: the converter for the modes that make a PDF (default none, as before).
 //
 // Prints a single JSON object on the LAST line of stdout: the return value, the printed output,
 // the recorded mails and every file in temp/<db>/<bruger_id>/ and in the work directory.
@@ -19,6 +20,7 @@
 // History:
 // 20261029 CL/SZ SD-751: created.
 // 20261115 CL/ASR Integration: formfunk.php is included by __DIR__, not by a path the bootstrap's chdir() resolves (include-paths guardrail).
+// 20261217 CL/MMR SD-916 Optional sixth argument: the ps2pdf converter.
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_formularprint.php <ordre_id> <formular> <tenant_db> [udskriv_alle_til] [headless]\n");
@@ -29,6 +31,7 @@ $formular = (int)$argv[2];
 $tenantDb = $argv[3];
 $udskrivAlleTil = ($argv[4] ?? 'PDF') === '-' ? '' : ($argv[4] ?? 'PDF');
 $headless = ($argv[5] ?? '') === '1';
+$converter = $argv[6] ?? '';
 
 $sentMails = array();
 function send_mails($ordre_id, $filnavn, $email, $mailsprog, $form_nr, $subjekt, $mailtext, $mailbilag, $mailnr)
@@ -41,6 +44,9 @@ function send_mails($ordre_id, $filnavn, $email, $mailsprog, $form_nr, $subjekt,
 require __DIR__ . '/bootstrap_ordrefunc.php';
 include __DIR__ . '/../../../includes/formfunk.php';
 error_reporting(E_ALL);
+if ($converter !== '') {
+    $ps2pdf = $converter;
+}
 
 /** @return array<string, string> file name => contents */
 function run_formularprint_files(string $dir): array
