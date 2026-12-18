@@ -9,11 +9,15 @@
 // 1000 and «Afr: 11000 ...» to debtor 1100. It now reads all digits after «Afr:».
 //
 // The test imports a file with outgoing payments for neighbouring accounts and checks each journal line's debtor.
+// kreditor/betalinger.php writes the same «Afr: <account> - <name>» for a creditor payment, so a line in that form is
+// left unmatched when a creditor has the same account number, and a line for a debtor that does not exist is too.
+// Only the settlement's period form is written for debtors alone, so it still goes to the debtor (CodeRabbit).
 //
 // Requires the local test database - skips cleanly otherwise.
 //
 // History:
 // 20261217 CL/MMR Created (SST-1020).
+// 20261218 CL/MMR SST-1020 The debtors exist; debtor and creditor with the same number, and no such debtor (CodeRabbit).
 
 use PHPUnit\Framework\TestCase;
 
@@ -50,6 +54,23 @@ final class BankImportSettlementAccountTest extends TestCase
         );
         self::assertNotNull($account, 'the installed tenant has a plain finance account');
         self::$bankAccount = (int)$account['kontonr'];
+        foreach (['999', '1000', '9999', '10000', '11000', '19999', '12', '13', '14', '16'] as $debtor) {
+            self::address('D', $debtor);
+        }
+        foreach (['12', '14', '15'] as $creditor) {
+            self::address('K', $creditor);
+        }
+    }
+
+    /** A made-up debtor (D) or creditor (K) with the account number $accountNo. */
+    private static function address(string $art, string $accountNo): void
+    {
+        $group = CharacterizationEnv::one(self::$tenant, 'SELECT kodenr FROM grupper WHERE art = $1 ORDER BY kodenr LIMIT 1', [$art . 'G']);
+        CharacterizationEnv::rows(
+            self::$tenant,
+            'INSERT INTO adresser (kontonr, firmanavn, art, gruppe) VALUES ($1, $2, $3, $4)',
+            [$accountNo, "Chartest $art $accountNo", $art, $group ? (int)$group['kodenr'] : 1]
+        );
     }
 
     public static function tearDownAfterClass(): void
@@ -94,6 +115,48 @@ final class BankImportSettlementAccountTest extends TestCase
         foreach ($lines as $line) {
             $this->assertSame('D', $line['d_type'], $line['beskrivelse']);
             $this->assertSame($texts[$line['beskrivelse']], (string)(int)$line['debet'], $line['beskrivelse']);
+            $this->assertSame(self::$bankAccount, (int)$line['kredit'], $line['beskrivelse']);
+        }
+    }
+
+    /**
+     * «Afr: N - Name» is what both payment lists write. With a creditor N as well as a debtor N the line is left
+     * unmatched; with only a creditor N or no debtor N too. The settlement's period form goes to the debtor even when
+     * a creditor has the number, and «Afr: N - Name» goes to the debtor when no creditor has it.
+     */
+    public function test_a_reference_a_creditor_payment_also_has_is_not_matched_to_a_debtor(): void
+    {
+        $y = self::$year;
+        $texts = [
+            'Afr: 12 - Leverandør A'         => null,   // debtor 12 and creditor 12
+            'Afr: 13 - Kunde E'              => '13',   // debtor 13 only
+            'Afr: 14 01-11-26 - 30-11-26'    => '14',   // debtor 14 and creditor 14, settlement period form
+            'Afr: 15 - Leverandør B'         => null,   // creditor 15 only
+            'Afr: 17 - Ingen'                => null,   // neither
+            'Afr: 16'                        => '16',   // debtor 16 only, text cut after the number
+        ];
+        $file = "Dato;Tekst;Beløb\n";
+        foreach (array_keys($texts) as $text) {
+            $file .= "02-01-$y;$text;-500,00\n";
+        }
+
+        $kladdeId = $this->kladde();
+        $this->import($kladdeId, $file);
+
+        $lines = CharacterizationEnv::rows(
+            self::$tenant,
+            'SELECT beskrivelse, d_type, debet, kredit FROM kassekladde WHERE kladde_id = $1 ORDER BY id',
+            [$kladdeId]
+        );
+        $this->assertSame(array_keys($texts), array_column($lines, 'beskrivelse'));
+        foreach ($lines as $line) {
+            $expected = $texts[$line['beskrivelse']];
+            if ($expected === null) {
+                $this->assertSame(0, (int)$line['debet'], $line['beskrivelse'] . ' is left for the user to match');
+            } else {
+                $this->assertSame('D', $line['d_type'], $line['beskrivelse']);
+                $this->assertSame($expected, (string)(int)$line['debet'], $line['beskrivelse']);
+            }
             $this->assertSame(self::$bankAccount, (int)$line['kredit'], $line['beskrivelse']);
         }
     }
