@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //                                      
-// -- debitor/func/dfm_consignment.php -------- ver 4.0.0 -- 2021-03-03 --
+// -- debitor/func/dfm_consignment.php -------- ver 5.1.1 -- 2026-12-17 --
 // LICENSE                              
 //                                      
 // This program is free software. You can redistribute it and / or
@@ -20,10 +20,12 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY. See
 // GNU General Public License for more details.
 //
-// Copyright (c) 2003-2021 Saldi.DK ApS
+// Copyright (c) 2003-2026 Danosoft ApS
 // -----------------------------------------------------------------------
 // 20210302 CA  Function to handle consignment for Danske Fragtmænd (dfm)
 // 20260223 Sawaneh SD-335 fixed duplicate prefix on pickup variable names
+// 20261217 CL/MMR SST-1083 The consignment JSON is no longer written to a fixed debug file outside the regnskab (/var/www/html/pblm/temp).
+//                 Nor is cURL's verbose log of the request, with its Authorization header (../../temp/dfm_api_temp, outside the installation).
 
 
 if (!function_exists('dfm_consignment')) {
@@ -282,8 +284,6 @@ $json_send = array(
 
 $json_send=json_encode($json_send);
 
-file_put_contents("/var/www/html/pblm/temp/dfm_consignment.json", $json_send);
-
 if ( strtolower($dfm_gooddes)==="catest" ) {
 	print "\n\n<p style='font-size:80%'>".var_dump($json_send)."</p>\n\n";
 	return "CaTesting";
@@ -351,10 +351,6 @@ $url = $dfm_url."/v1/Consignments";
         curl_setopt($ch, CURLOPT_HTTPHEADER, $header);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "POST");
         curl_setopt($ch, CURLOPT_ENCODING, 'gzip,deflate,br');
-
-curl_setopt ($ch, CURLOPT_VERBOSE, true);
-$verbose = fopen('../../temp/dfm_api_temp', 'w+');
-curl_setopt($ch, CURLOPT_STDERR, $verbose);
 
         $json_res = curl_exec($ch);
 

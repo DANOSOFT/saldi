@@ -40,6 +40,7 @@
 // 20261124 CL/ASR A reverse-charge line without a VAT rate of its own has no VAT, as the order screen draws it.
 // 20261207 CL/LH vatFree is stored as Saldi's 'on' (and false as ''), so a VAT-free line on a purchase order has no VAT, as the purchase order screen draws it.
 //                Only true, 1 and 'on' make a line VAT-free, not any other number (Codex on PR #1199).
+// 20261216 CL/MMR SST-1115 A returned POS rabatgruppe line with a quantity discount counts its amount discount with VAT, as the POS screen does.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -453,6 +454,24 @@ final class RestOrderLineTotalsTest extends CharacterizationTestCase
 
         $this->assertSame($expected, $this->totals($orderId));
         $this->assertThePosScreenStoresTheSameTotals($orderId, $this->totals($orderId));
+    }
+
+    public function test_a_returned_pos_rabatgruppe_line_counts_its_amount_discount_with_vat_as_the_pos_screen_does(): void
+    {
+        // SST-1115: the return of a closed sale («Korrektion») carries the group's discount as rabat 40 without VAT,
+        // rabatart 'amount', next to the item's own quantity discount (m_rabat 50) and its rabatgruppe
+        $orderId = self::$fx->order($this->debtor, [], ['art' => 'PO', 'status' => 0, 'momssats' => 25])['id'];
+        $group = $this->discountGroup(10);
+        $toy = $this->extraItem(103.96, 50);
+        $this->storedLine($orderId, $toy, ['posnr' => 1, 'antal' => -1, 'vat_price' => 129.95, 'rabat' => 40, 'rabatart' => 'amount',
+            'm_rabat' => 50, 'rabatgruppe' => $group]);
+
+        $this->addLine(['orderId' => $orderId, 'productId' => $this->item['id'], 'quantity' => 1, 'price' => 100]);
+
+        // Gross: -(129.95 - 50.00) + 125.00 = 45.05; the API took 40 off the gross price and stored 35.05
+        $totals = $this->totals($orderId);
+        $this->assertSame('45.05', number_format((float)$totals['sum'] + (float)$totals['moms'], 2, '.', ''));
+        $this->assertThePosScreenStoresTheSameTotals($orderId, $totals);
     }
 
     public function test_a_pos_folgevare_has_its_vat_in_a_book_no_fiscal_year_covers_today(): void

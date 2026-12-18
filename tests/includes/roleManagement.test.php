@@ -2,6 +2,7 @@
 // 20261110 CDX/ASR Database-backed role rollback, concurrent edits, transfer preflight and privilege regression tests.
 // 20261114 CL/ASR The fixture's roles table names the built-in flag is_built_in, as roles.system is renamed (master d7cdeb81).
 // 20261124 CL/ASR The tests get their database from TestDatabase (sqlFixture, private random schema), so CI runs them without SALDI_ROLE_TEST_DSN.
+// 20261210 CL/MMR perm_ensure_an_administrator(): a company left without an active Administrator gives the role to the users managing users and roles.
 
 declare(strict_types=1);
 
@@ -38,7 +39,7 @@ final class roleManagement extends TestCase
 		$this->db->exec("create table roles (id serial primary key, role_key text, navn text, beskrivelse text, is_built_in boolean);
 			create table role_permissions (role_id int, permission_key text, level text, primary key (role_id, permission_key));
 			create table brugere (id serial primary key, brugernavn text, role_id int, rettigheder text, status boolean, ansat_id int default 0, kode text, regnskabsaar int, ip_address text, tlf text, twofactor boolean, email text);
-			create table settings (id serial primary key, user_id int, var_grp text, var_name text, var_value text);
+			create table settings (id serial primary key, user_id int, var_grp text, var_name text, var_value text, var_description text);
 			create table audit_log (id serial primary key, bruger_id int, brugernavn text, handling text, detaljer text, ip text, objekt_type text, objekt_id text, kilde text);");
 		$GLOBALS['role_test_db'] = $this->db;
 		$GLOBALS['bruger_id'] = 1;
@@ -277,5 +278,74 @@ final class roleManagement extends TestCase
 		});
 		$other->exec("update roles set navn='Concurrent' where id=2");
 		self::assertSame('Concurrent', $this->db->query('select navn from roles where id=2')->fetchColumn());
+	}
+
+	/** A custom role like the migration makes from 1111100000010000: Indstillinger (users and roles) but no debitor, kreditor or lager. */
+	private function seedUserManagerRole(): void
+	{
+		$this->db->exec("insert into roles (id, role_key, navn, beskrivelse, is_built_in) values (4,'migrated_1111100000010000','Tilpasset rolle 1','Migrated',false)");
+		$this->seedLevels(4, array('finans.kassekladde' => 'write', 'system.indstillinger' => 'write', 'settings.users.manage' => 'write', 'settings.roles.manage' => 'write'));
+	}
+
+	public function testEnsureAnAdministratorPromotesUserManagersWhenNoActiveAdministratorIsLeft(): void
+	{
+		$this->seedUserManagerRole();
+		$this->db->exec("update brugere set role_id = 4, rettigheder = '1111100000010000' where id = 1;
+			update brugere set status = false where id = 3;
+			insert into brugere (id, brugernavn, role_id, rettigheder, status) values (4, 'second-manager', 4, '1111100000010000', null), (5, 'closed-manager', 4, '1111100000010000', false);
+			insert into settings (user_id, var_grp, var_name, var_value) values (1, 'permissions', 'review', '1111100000010000'), (2, 'permissions', 'review', '0000000000000000')");
+		$GLOBALS['rettigheder'] = '1111100000010000';
+		perm_current_levels(true);
+		self::assertFalse(perm_within_own(perm_levels_from_role(1)), 'Precondition: the user manager cannot hand out Administrator');
+
+		self::assertSame(2, perm_ensure_an_administrator());
+
+		$rows = $this->db->query('select id, role_id, rettigheder from brugere order by id')->fetchAll(PDO::FETCH_ASSOC);
+		$byId = array_column($rows, null, 'id');
+		self::assertSame(1, (int) $byId[1]['role_id']);
+		self::assertSame(perm_legacy_string(perm_levels_from_role(1)), $byId[1]['rettigheder'], 'The rights string follows the Administrator role');
+		self::assertSame(1, (int) $byId[4]['role_id'], 'A user with a null status is active');
+		self::assertSame(2, (int) $byId[2]['role_id'], 'A user without users and roles is left alone');
+		self::assertSame(4, (int) $byId[5]['role_id'], 'A closed user is left alone');
+		self::assertSame(1, (int) $byId[3]['role_id'], 'The closed Administrator keeps the role');
+		self::assertSame('2', (string) $this->db->query("select string_agg(user_id::text, ',') from settings where var_name = 'review'")->fetchColumn(), 'Only the promoted users leave the review');
+		self::assertSame(2, (int) $this->db->query("select count(*) from audit_log where handling = 'user.role_changed' and kilde = 'migrering' and detaljer like '%Tilpasset rolle 1 -> Administrator'")->fetchColumn());
+		self::assertStringEndsWith(';2', (string) $this->db->query("select var_value from settings where var_grp = 'permissions' and var_name = 'admin_fallback'")->fetchColumn());
+
+		$this->db->exec("update brugere set role_id = 4 where id in (1, 4)");
+		self::assertSame(0, perm_ensure_an_administrator(), 'The check runs once per company');
+		self::assertSame(0, (int) $this->db->query('select count(*) from brugere where role_id = 1 and status is distinct from false')->fetchColumn());
+	}
+
+	public function testEnsureAnAdministratorChangesNothingWithAnActiveAdministratorOrWithoutACandidate(): void
+	{
+		$this->seedUserManagerRole();
+		$this->db->exec("insert into brugere (id, brugernavn, role_id, rettigheder, status) values (4, 'manager', 4, '1111100000010000', true)");
+		self::assertSame(0, perm_ensure_an_administrator());
+		self::assertSame(4, (int) $this->db->query('select role_id from brugere where id = 4')->fetchColumn());
+		self::assertStringEndsWith(';0', (string) $this->db->query("select var_value from settings where var_name = 'admin_fallback'")->fetchColumn());
+
+		$this->db->exec("delete from settings where var_name = 'admin_fallback'; update brugere set role_id = 2 where id in (1, 3, 4)");
+		self::assertSame(0, perm_ensure_an_administrator());
+		self::assertSame(0, (int) $this->db->query('select count(*) from brugere where role_id = 1')->fetchColumn());
+		self::assertSame(0, (int) $this->db->query('select count(*) from audit_log')->fetchColumn());
+	}
+
+	public function testEnsureAnAdministratorRollsBackEverythingWhenAWriteFails(): void
+	{
+		$this->seedUserManagerRole();
+		$this->db->exec("update brugere set role_id = 4, rettigheder = '1111100000010000' where id in (1, 3)");
+		$GLOBALS['role_test_fail'] = "set rettigheder";
+		try {
+			perm_ensure_an_administrator();
+			self::fail('The injected write failure must surface');
+		} catch (RuntimeException $error) {
+			self::assertSame('Injected write failure', $error->getMessage());
+		}
+		$GLOBALS['role_test_fail'] = '';
+		self::assertSame(0, (int) $this->db->query('select count(*) from brugere where role_id = 1')->fetchColumn());
+		self::assertSame(0, (int) $this->db->query("select count(*) from settings where var_name = 'admin_fallback'")->fetchColumn(), 'No marker: the next login tries again');
+		self::assertSame(0, (int) $this->db->query('select count(*) from audit_log')->fetchColumn());
+		self::assertSame(2, perm_ensure_an_administrator());
 	}
 }

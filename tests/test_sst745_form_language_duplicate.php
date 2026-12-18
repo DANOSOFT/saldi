@@ -5,6 +5,7 @@
 //                Without it the first new language died on an undefined function and 6 of the 8 checks never ran.
 //                A read-only user is checked to insert no row, while an existing language still resolves.
 //                tests/characterization/systemdata/FormLanguageDuplicateTest.test.php runs this script in CI.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 //
 // The test does not assert on the SQL string. It lifts the real sprog_id block out of
 // systemdata/formularkort.php, runs it against an in-memory SQLite database standing in for
@@ -14,6 +15,7 @@
 //
 // Run: php tests/test_sst745_form_language_duplicate.php
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 
 $source = __DIR__ . '/../systemdata/formularkort.php';
