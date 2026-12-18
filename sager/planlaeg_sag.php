@@ -1,5 +1,6 @@
 <?php
 // 20261110 CDX/NTR Use one Gantt save callback for valid identifiers and visible failed-save recovery.
+// 20261218 CL/MMR SST-956 A case without plan dates gets no bar instead of the invalid script new Date(,-1,).
 	@session_start();	# Skal angives oeverst i filen??!!
 	$s_id=session_id();
 	
@@ -48,11 +49,6 @@
 	//$planfraned=$r['planfraned'];
 	//$plantilned=$r['plantilned'];
 	
-	list($daystartop, $monthstartop,  $yearstartop) = explode("-",$planfraop);
-	$newmonthstartop = sprintf('%02d',$monthstartop-1);
-	
-	list($dayendop, $monthendop,  $yearendop) = explode("-",$plantilop);
-	$newmonthendop = sprintf('%02d',$monthendop-1);
 	/*
 	list($daystartned, $monthstartned,  $yearstartned) = explode("-",$planfraned);
 	$newmonthstartned = sprintf('%02d',$monthstartned-1);
@@ -74,7 +70,18 @@
 	$titlesag = "$udf_addr1, $udf_postnr $udf_bynavn";
 	$titlesagtrim = trim($titlesag);
 	$titlesagrtrim = rtrim($titlesagtrim, ",");
-	$itemsag = "{ name: \"<span style='color:#078585;'>".findtekst('3229|Løbetid', $sprog_id)."<\/span>\", title: \"".findtekst('3216|Planlagt', $sprog_id)."\", start: new Date($yearstartop,$newmonthstartop,$daystartop), end: new Date($yearendop,$newmonthendop,$dayendop)}";
+	// The case's own bar only when both plan dates are real dates; a case without them gets an empty series
+	// (it used to print new Date(,-1,), which stopped the page's script).
+	$itemsag = '';
+	$startop = explode('-', (string)$planfraop);
+	$endop = explode('-', (string)$plantilop);
+	if (count($startop) == 3 && count($endop) == 3 && checkdate((int)$startop[1], (int)$startop[0], (int)$startop[2]) && checkdate((int)$endop[1], (int)$endop[0], (int)$endop[2])) {
+		list($daystartop, $monthstartop, $yearstartop) = array_map('intval', $startop);
+		list($dayendop, $monthendop, $yearendop) = array_map('intval', $endop);
+		$newmonthstartop = $monthstartop - 1;
+		$newmonthendop = $monthendop - 1;
+		$itemsag = "{ name: \"<span style='color:#078585;'>".findtekst('3229|Løbetid', $sprog_id)."<\/span>\", title: \"".findtekst('3216|Planlagt', $sprog_id)."\", start: new Date($yearstartop,$newmonthstartop,$daystartop), end: new Date($yearendop,$newmonthendop,$dayendop)}";
+	}
 	
 	$items = "{ id: \"$sag_id\", opg_id: \"0\", name: \"<a href='sager.php?funktion=ret_sag&sag_id=$sag_id&konto_id=$konto_id' title='$titlesagrtrim'>$udf_addr1<\/a>\", title: \"".findtekst('3216|Planlagt', $sprog_id)."\", series: [$itemsag]},";
 	
