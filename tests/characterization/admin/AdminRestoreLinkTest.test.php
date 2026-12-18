@@ -16,7 +16,10 @@
 // The admin panel runs in the master database, so the test adds its own
 // master user with the admin flag and an `online` row for it (db = the master
 // database), plus a regnskab row whose database does not exist. tearDown()
-// removes all three. The ledger with a database is the class's own tenant.
+// removes all three (rows only: the missing ledger's database is never created
+// or dropped by the test, and a page that created it fails the test). The admin
+// user gets a process-random password (tests/TestCredentials.php). The ledger
+// with a database is the class's own tenant, released by TestDatabase.
 //
 // Requires the docker-compose stack (or SALDI_CHAR_* for a host install) -
 // skips cleanly otherwise.
@@ -25,6 +28,7 @@
 // 20261218 CL/MMR Created (SST-1061).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
+require_once __DIR__ . '/../../TestCredentials.php';
 
 final class AdminRestoreLinkTest extends CharacterizationTestCase
 {
@@ -45,12 +49,13 @@ final class AdminRestoreLinkTest extends CharacterizationTestCase
         // Same shape as a test tenant's name (varchar(25)), never created.
         $this->missingDb = 't' . $hex . '_9';
 
+        $this->assertMissingDatabaseAbsent('the name for the missing ledger is not in use (nothing is registered or dropped for it)');
         $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
         try {
             $this->userId = (int) CharacterizationEnv::one(
                 $master,
-                "INSERT INTO brugere (brugernavn, kode, rettigheder) VALUES ($1, '', 'on,on,on,*') RETURNING id",
-                [$this->user]
+                "INSERT INTO brugere (brugernavn, kode, rettigheder) VALUES ($1, $2, 'on,on,on,*') RETURNING id",
+                [$this->user, md5(TestCredentials::password('admin_restore_link'))]
             )['id'];
             CharacterizationEnv::rows(
                 $master,
@@ -70,8 +75,6 @@ final class AdminRestoreLinkTest extends CharacterizationTestCase
             $tenant = CharacterizationEnv::one($master, 'SELECT id FROM regnskab WHERE db = $1', [CharacterizationEnv::testDb()]);
             $this->assertNotNull($tenant, 'the class tenant has a regnskab row');
             $this->tenantId = (int) $tenant['id'];
-            $exists = CharacterizationEnv::one($master, 'SELECT 1 AS x FROM pg_database WHERE datname = $1', [$this->missingDb]);
-            $this->assertNull($exists, 'the missing ledger has no database');
         } finally {
             pg_close($master);
         }
@@ -88,11 +91,21 @@ final class AdminRestoreLinkTest extends CharacterizationTestCase
             if ($this->missingId !== null) {
                 CharacterizationEnv::rows($master, 'DELETE FROM regnskab WHERE id = $1 AND db = $2', [$this->missingId, $this->missingDb]);
             }
-            // The page must not create the missing database; drop it if it did, so a failure leaves nothing behind.
-            CharacterizationEnv::rows($master, 'DROP DATABASE IF EXISTS ' . pg_escape_identifier($master, $this->missingDb));
         } finally {
             pg_close($master);
         }
+    }
+
+    /** The test never creates or drops the missing ledger's database; a page that created it fails the test. */
+    private function assertMissingDatabaseAbsent(string $message): void
+    {
+        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
+        try {
+            $exists = CharacterizationEnv::one($master, 'SELECT 1 AS x FROM pg_database WHERE datname = $1', [$this->missingDb]);
+        } finally {
+            pg_close($master);
+        }
+        $this->assertNull($exists, $message);
     }
 
     /**
@@ -121,6 +134,7 @@ final class AdminRestoreLinkTest extends CharacterizationTestCase
         $this->assertStringContainsString(self::MISSING_DB_TEXT, $res['html']);
         $this->assertStringContainsString("href='vis_regnskaber.php'", $res['html'], 'the way back to the list stays');
         $this->assertSame([], $res['warnings']);
+        $this->assertMissingDatabaseAbsent('the page created no database');
     }
 
     public function test_the_restore_page_still_refuses_a_ledger_without_a_database(): void
@@ -129,6 +143,7 @@ final class AdminRestoreLinkTest extends CharacterizationTestCase
 
         $this->assertSame(403, $res['status']);
         $this->assertStringContainsString(self::MISSING_DB_TEXT, $res['html']);
+        $this->assertMissingDatabaseAbsent('the refusal created no database');
     }
 
     public function test_a_db_value_that_is_not_a_string_is_refused_without_a_warning(): void
