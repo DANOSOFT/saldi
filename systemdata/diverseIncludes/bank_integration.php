@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- systemdata/diverseIncludes/bank_integration.php --- ver 5.1.1 --- 2026-11-18 ---
+// --- systemdata/diverseIncludes/bank_integration.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,6 +35,7 @@
 //                Accounts are named ledger-first (ebAccountLabel()) with the holders joined (ebHolderName()), an unmapped one reads "Ikke i brug", a removed connection says so once, and no stale fetch errors.
 // 20261118 CL/LH Switching the feed back on with a bank still connected says that fetching resumes, not "Forbind en bank".
 // 20261118 CL/LH CodeRabbit: "henter igen" only when a connected bank has an account in use, a neutral "Bankforbindelse er slået til." when its accounts are all paused or unused (bankIntegrationEnabledMessage()); a failing lookup after the committed switch no longer reports an error.
+// 20261217 CL/MMR SST-1102 A ledger opened from the admin list of ledgers (revisor, user id -1) keeps Vis bankstatus i kassekladden: it is stored and read under ebPersonalUserId(), not skipped.
 global $bgcolor, $bgcolor5, $bruger_id, $sprog_id;
 
 require_once __DIR__ . '/../../bank_integration/includes/ebAccess.php';
@@ -54,8 +55,8 @@ function bankIntegrationSave(): never {
 	$savedPersonal = false;
 	if (isset($_POST['eb_show_status_form'])) {
 		// Personal choice of the logged-in user (live has no Personlige indstillinger page); read by ebStatusIconWanted().
-		$userId = (int)($GLOBALS['bruger_id'] ?? 0);
-		if ($userId > 0) {
+		$userId = ebPersonalUserId();
+		if ($userId !== 0) {
 			$value = empty($_POST['eb_show_status']) ? '0' : '1';
 			$row = ebRow("SELECT id FROM settings WHERE var_grp='bank_integration' AND var_name='show_status' AND user_id=" . $userId);
 			if ($row) {
@@ -226,7 +227,7 @@ function bankIntegrationSettings(): void {
 	if ($enabled) {
 		// The same per-user row ebStatusIconWanted() (bank_integration/includes/auth_check_icon.php) reads.
 		$showStatus = ebRow("SELECT id FROM settings WHERE var_grp='bank_integration' AND var_name='show_status' AND user_id="
-			. (int)($GLOBALS['bruger_id'] ?? 0) . " AND var_value='1'") !== null;
+			. ebPersonalUserId() . " AND var_value='1'") !== null;
 		print "<label><input type='checkbox' name='eb_show_status' value='1'" . ($showStatus ? ' checked' : '') . "> "
 			. $t(findtekst('bank.settings.show_status|Vis bankstatus i kassekladden (kun for dig)', ebLang())) . "</label>";
 		print "<input type='hidden' name='eb_show_status_form' value='1'>";
