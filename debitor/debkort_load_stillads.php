@@ -1,8 +1,9 @@
 <?php
-// debitor/debkort_load_stillads.php
+// debitor/debkort_load_stillads.php --- 2026-12-14
 //
 // History:
 // 20261105 CL/LH Keeps the adresser row the card is drawn from in $accountCard, so sager/kunder.php draws the form's version from the values its fields show (account_card_version_field()).
+// 20261214 CL/MMR SST-1100 The hidden notes field is escaped with ENT_QUOTES in double quotes, so a ' in the Bemærkning no longer ends its value.
 $slet=NULL;
 $accountCard=array();
 
@@ -42,7 +43,7 @@ if ($id > 0){
 	$cvrnr=trim($r['cvrnr']);
 	$ean=trim($r['ean']);
 	$institution=htmlentities(trim($r['institution']),ENT_COMPAT,$charset);
-	$notes=htmlentities(trim($r['notes']),ENT_COMPAT,$charset);
+	$notes=htmlspecialchars(trim($r['notes']),ENT_QUOTES|ENT_SUBSTITUTE,$charset); # SST-1100 a ' no longer ends the hidden field's value; the bytes stay as stored, so Gem posts them back unchanged
 	$gruppe=trim($r['gruppe']);
 	$rabatgruppe=$r['rabatgruppe']*1;
 	$bank_konto=trim($r['bank_konto']);
@@ -165,7 +166,7 @@ print "<input type=hidden name=\"lev_land\" value='$lev_land'>\n";
 print "<input type=hidden name=\"lev_postnr\" value='$lev_postnr'>\n";
 print "<input type=hidden name=\"lev_tlf\" value='$lev_tlf'>\n";
 print "<input type=hidden name=\"mailfakt\" value='$mailfakt'>\n";
-print "<input type=hidden name=\"notes\" value='$notes'>\n";
+print "<input type=hidden name=\"notes\" value=\"$notes\">\n";
 print "<input type=hidden name=\"pbs_date\" value='$pbs_date'>\n";
 print "<input type=hidden name=\"pbs_nr\" value='$pbs_nr'>\n";
 print "<input type=hidden name=\"postnr\" value='$postnr'>\n";

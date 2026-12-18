@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ret_genfakt.php --- ver 5.1.1 --- 2026-12-03 ---
+// --- debitor/ret_genfakt.php --- ver 5.1.1 --- 2026-12-14 ---
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -58,6 +58,8 @@
 // 20261126 CL/SZ SST-927 A name with a byte that isn't UTF-8 no longer blanks the message: json_encode() substitutes it.
 // 20261130 CL/MMR SST-1052 The OIOUBL file is sent and checked with ncftpPutVerified() (no shell); the XML is only removed after a verified transfer.
 // 20261203 CL/MMR SST-1052 A send that could not be confirmed (not sent, or not checked by downloading it again) says so and asks the user to check with ebConnect before sending again, instead of "fejlet".
+// 20261214 CL/MMR SST-1100 The OBS! hover shows the customer card's Bemærkning as text (customerNotesOverlib()): a ' no longer ends the JavaScript string, and a \ is kept.
+//                 Commented-out lines in the same blocks are indented with the code.
 print "<script>
 	function fokuser(that, fgcolor, bgcolor){
 	that.style.color = fgcolor;
@@ -78,6 +80,7 @@ include("../includes/connect.php");
 $permission_key = 'debitor.ordre';
 include("../includes/online.php");
 include("../includes/std_func.php");
+include_once(__DIR__ . '/../includes/stdFunc/customerNotes.php');
 include("../includes/ordrefunc.php");
 include("../includes/var2str.php");
 include("../includes/forfaldsdag.php");
@@ -452,7 +455,7 @@ $y=-1;
 for ($x=0;$x<$ordreantal;$x++) {
 		if ($r=db_fetch_array(db_select("select * from ordrer where id = '$ordreliste[$x]' and status<'3'",__FILE__ . " linje " . __LINE__))) {
 		$y++;
-#		$pbs[$y] = NULL;
+		#$pbs[$y] = NULL;
 		$id[$y]=(int)$r['id'];
 		$konto_id[$y]=(int)$r['konto_id'];
 		$kontonr[$y]=$r['kontonr'];
@@ -485,7 +488,7 @@ for ($x=0;$x<$ordreantal;$x++) {
 		$stam_email[$y]=stripslashes(htmlentities(trim($r['email']),ENT_COMPAT,$charset));
 		$stam_pbs[$y]=stripslashes(htmlentities(trim($r['pbs']),ENT_COMPAT,$charset));
 		$stam_pbs_nr[$y]=stripslashes(htmlentities(trim($r['pbs_nr']),ENT_COMPAT,$charset));
-		$stam_notes[$y]=stripslashes(htmlentities(trim($r['notes']),ENT_COMPAT,$charset));
+		$stam_notes[$y]=trim((string)ifset($r, 'notes', '')); # SST-1100 as stored; escaped where it is shown
 		if (!empty($sync_stamdata[$x])) { #20140422
 			db_modify("update ordrer set firmanavn='".db_escape_string($r['firmanavn'])."',addr1='".db_escape_string($r['addr1'])."',addr2='".db_escape_string($r['addr2'])."',postnr='".db_escape_string($r['postnr'])."',bynavn='".db_escape_string($r['bynavn'])."',procenttillag='$procenttillag[$y]' where id='$id[$y]'",__FILE__ . " linje " . __LINE__);
 			$firmanavn[$y]=$stam_firmanavn[$y];
@@ -509,11 +512,11 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 	$spantekst1="$firmanavn[$x]<br>$addr1[$x]<br>";
 	if ($addr2[$x]) $spantekst1.="$addr2[$x]<br>";
 	$spantekst1.="$postnr[$x] $bynavn[$x]";
-#	if ($email[$x]) $spantekst1.="<br>$email[$x]";
+	#if ($email[$x]) $spantekst1.="<br>$email[$x]";
 	$spantekst2="$stam_firmanavn[$x]<br>$stam_addr1[$x]<br>";
 	if ($stam_addr2[$x]) $spantekst2.="$stam_addr2[$x]<br>";
 	$spantekst2.="$stam_postnr[$x] $stam_bynavn[$x]";
-#	if ($stam_email[$x]) $spantekst2.="<br>$stam_email[$x]";
+	#if ($stam_email[$x]) $spantekst2.="<br>$stam_email[$x]";
 
 	print "<input type=\"hidden\" name=\"ordreliste[$x]\" value=\"$id[$x]\">";
 	// The ids of the order's lines, read before they are drawn below and printed before the fields each line repeats.
@@ -553,7 +556,7 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 	print "<input class=\"inputbox\" $onfocus type=\"text\" style=\"text-align:center;width:90px\" name=\"fakturadato_$x\" value=\"$fakturadato[$x]\">";
 	print "</span></td>";
 	$spantekst="Du kan rette alle med samme genfaktureringsdato ved at sætte en * til sidst<br>";
-#	$spantekst.="F.eks. ".date("dmy")."	*";
+	#$spantekst.="F.eks. ".date("dmy")."	*";
 	print "<td><span onmouseover=\"return overlib('$spantekst', WIDTH=800);\" onmouseout=\"return nd();\">";
 	$genfaktStil="text-align:center;width:90px";
 	if (isset($ugyldigGenfakt[$id[$x]])) $genfaktStil.=";border:2px solid #FF0000";
@@ -574,12 +577,12 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 	if ($betalingsbet[$x]!='Lb. md.') print "<option>Lb. md.</option>\n";
 	if (($betalingsbet[$x]=='Kontant')||($betalingsbet[$x]=='Efterkrav')||($betalingsbet[$x]=='Forud')) $betalingsdage[$x]='0';
 	elseif (!$betalingsdage[$x]) $betalingsdage[$x]='0';
-#	if ($betalingsdage[$x])	{
-		(int)$betalingsdage[$x]; #20170517
-		print "</SELECT>+";
-		print "<input class=\"inputbox\" $onfocus type=\"text\" size=\"1\" style=\"text-align:right\" name=\"betalingsdage_$x\" value=\"$betalingsdage[$x]\">";
-		print "</span></td>\n";	
-#}
+	#if ($betalingsdage[$x])	{
+	(int)$betalingsdage[$x]; #20170517
+	print "</SELECT>+";
+	print "<input class=\"inputbox\" $onfocus type=\"text\" size=\"1\" style=\"text-align:right\" name=\"betalingsdage_$x\" value=\"$betalingsdage[$x]\">";
+	print "</span></td>\n";
+	#}
 	if ($email[$x] != $stam_email[$x]) {
 		$spantekst="Email på ordre er forskellig fra email i stamdata ($stam_email[$x])<br>Afmærk feltet til højre for at synkronisere med email fra stamdata";
 		print "<td><span onmouseover=\"return overlib('$spantekst', WIDTH=800);\" onmouseout=\"return nd();\" style=\"color:#ff0000;\"><input class=\"inputbox\" $onfocus type=\"text\" style=\" text-align:center;width:90px;color:#ff0000\" name=\"email_$x\" value=\"$email[$x]\"></span>";
@@ -608,10 +611,8 @@ for ($x=0 ; $x<=$ordreantal ; $x++) {
 	if ($udskriv_til[$x]!="oioxml" && strlen($ean)==13) print "<option title=\"Kun ved fakturering/kreditering.\">oioxml</option>\n";
 	print "</select</span></td>";
 	if ($procentvare) print "<td align=\"center\"><input class=\"inputbox\" $onfocus type=\"text\" style=\"text-align:center;width:50px\" name=\"procenttillag_$x\" value=\"".dkdecimal($procenttillag[$x])."\"></td>";
-	if ($stam_notes[$x]) {
-		$tmp=str_replace("\n","<br>",$stam_notes[$x]);
-		$tmp=str_replace("\r","",$tmp);
-		$obs="<span onmouseover=\"return overlib('$tmp', WIDTH=800);\" onmouseout=\"return nd();\">OBS!</span>";
+	if ((string)ifset($stam_notes, $x, '') !== '') {
+		$obs="<span onmouseover=\"" . customerNotesOverlib($stam_notes[$x], $charset) . "\" onmouseout=\"return nd();\">OBS!</span>";
 	} else $obs=NULL;
 	print "<td style=\"text-align:center;width:80px;color:ff0000\">$obs</td>";
 	print "</tbody></table></td></tr>";
