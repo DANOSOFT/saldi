@@ -39,6 +39,8 @@
 //                A day booked in the reverse order of the bank file no longer pairs debits with credits.
 //                Removed the up/down arrows and the pos numbering: the page no longer writes transaktioner.pos.
 //                Both text columns are escaped in the tenant's charset, so æøå no longer empties a cell on a LATIN9 tenant.
+//                CodeRabbit: Saldi's running balance adds the booked amounts (3 decimals); only the matching uses the amount in øre.
+//                A date's unmatched ledger rows follow its last bank row also when the bank file has that date twice, apart.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -700,7 +702,8 @@ function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 		$ledger[] = array(
 			'date' => $r['transdate'],
 			'text' => $r['beskrivelse'],
-			'amount' => afrund($r['debet'] - $r['kredit'], 2),
+			'amount' => afrund($r['debet'] - $r['kredit'], 2),   // shown and matched in øre
+			'booked' => (float)$r['debet'] - (float)$r['kredit'],   // added to the balance as booked (3 decimals)
 		);
 	}
 	$transSaldo = $primo;
@@ -723,7 +726,7 @@ function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 			print "<td colspan = '4'></td>";
 		}
 		if ($trans) {
-			$transSaldo += $trans['amount'];
+			$transSaldo += $trans['booked'];
 			print "<td style='color:$txtcolor'>" . $trans['date'] . "</td>";
 			print "<td style='color:$txtcolor'>" . htmlspecialchars((string)$trans['text'], ENT_QUOTES, $charset) . "</td>";
 			print "<td align = 'right' style='color:$txtcolor'>" . dkdecimal($trans['amount']) . "</td>";
@@ -746,7 +749,7 @@ function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
  * before the next later bank date, and after the last one at the end. Each ledger row is shown once.
  *
  * @param array<int, array{date: string, amount: float, saldo: float, text: string}> $rows Bank rows (bankReconcileRows()).
- * @param array<int, array{date: string, text: string, amount: float}> $ledger Ledger rows in booking order.
+ * @param array<int, array{date: string, text: string, amount: float, booked: float}> $ledger Ledger rows in booking order.
  * @return array<int, array{bank: ?array, ledger: ?array, saldo: ?float}> saldo: the bank balance the ledger row is checked against.
  */
 function bankReconcilePairs(array $rows, array $ledger)
@@ -754,6 +757,10 @@ function bankReconcilePairs(array $rows, array $ledger)
 	$pairs = $used = array();
 	$bankDates = array_flip(array_column($rows, 'date'));
 	$bankRows = array_values($rows);
+	$lastOfDate = array();   // the index of each date's last bank row, also when the file has the date twice, apart
+	foreach ($bankRows as $n => $bank) {
+		$lastOfDate[$bank['date']] = $n;
+	}
 	// $mode 'before': ledger-only dates before $date; 'on': $date; 'all': whatever is left.
 	$leftovers = function ($mode, $date, $saldo) use ($ledger, $bankDates, &$used, &$pairs) {
 		foreach ($ledger as $x => $trans) {
@@ -784,7 +791,7 @@ function bankReconcilePairs(array $rows, array $ledger)
 			}
 		}
 		$pairs[] = array('bank' => $bank, 'ledger' => $partner, 'saldo' => $partner ? $bank['saldo'] : null);
-		if (!isset($bankRows[$n + 1]) || $bankRows[$n + 1]['date'] != $date) {
+		if ($lastOfDate[$date] === $n) {
 			$leftovers('on', $date, $bank['saldo']);
 		}
 	}

@@ -2,6 +2,7 @@
 // 20261218 CL/SZ Created (SST-880): Afstem bank shows each bank row next to the ledger row with the same date and amount, whatever order the ledger rows were booked in.
 //                The ledger rows that match nothing are still shown, and the page writes nothing.
 //                On a LATIN9 tenant, æøå in either text column still shows (htmlspecialchars() needs the tenant's charset).
+// 20261218 CL/SZ CodeRabbit: the running balance adds the booked amounts at 3 decimals, and a date the bank file has twice, apart, keeps its partner.
 
 declare(strict_types=1);
 
@@ -73,6 +74,44 @@ final class bankReconcilePairing extends TestCase
 			$rows[] = $row;
 		}
 		return $rows;
+	}
+
+	/** Two postings of 1,005 add up to 2,01 in Saldi's balance, as booked, not to 2,02 from amounts rounded to øre first. */
+	public function testTheBalanceAddsTheBookedAmounts(): void
+	{
+		$GLOBALS['primo'] = 0;
+		$GLOBALS['ledger'] = [
+			$this->ledgerRow(1, 1, '2026-09-23', 'Half A', 1.005),
+			$this->ledgerRow(2, 2, '2026-09-23', 'Half B', 1.005),
+		];
+		$rows = $this->reconcileRows([
+			'23-09-2026;Half A;1,01;1,01',
+			'23-09-2026;Half B;1,01;2,01',
+		]);
+		$last = current(array_filter($rows, fn ($row) => strpos($row, '>Half B<') !== false));
+		$this->assertSame(2, substr_count($last, '>Half B<'), 'Half B is paired');
+		$this->assertStringContainsString("<td align = 'right' style='color:black'>2,01</td>", $last, "Saldi's balance is the booked sum");
+		$this->assertStringNotContainsString('(', $last, 'no balance difference against the bank 2,01');
+	}
+
+	/** A date the bank file has twice, apart (23, 24, 23), keeps its ledger rows until its last bank row. */
+	public function testADateTheBankFileHasTwiceKeepsItsPartner(): void
+	{
+		$GLOBALS['primo'] = 0;
+		$GLOBALS['ledger'] = [
+			$this->ledgerRow(1, 1, '2026-09-23', 'Ten', 10),
+			$this->ledgerRow(2, 2, '2026-09-23', 'Thirty', 30),
+			$this->ledgerRow(3, 1, '2026-09-24', 'Twenty', 20),
+		];
+		$rows = $this->reconcileRows([
+			'23-09-2026;Ten;10,00;10,00',
+			'24-09-2026;Twenty;20,00;30,00',
+			'23-09-2026;Thirty;30,00;60,00',
+		]);
+		$thirty = array_values(array_filter($rows, fn ($row) => strpos($row, '>Thirty<') !== false));
+		$this->assertCount(1, $thirty, 'Thirty is one row, bank and ledger side by side');
+		$this->assertSame(2, substr_count($thirty[0], '>Thirty<'));
+		$this->assertStringNotContainsString('color:red', $thirty[0]);
 	}
 
 	private function ledgerRow(int $id, int $pos, string $date, string $text, float $amount): array

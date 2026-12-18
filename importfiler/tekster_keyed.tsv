@@ -185,11 +185,6 @@ help.ba.task.ba7.step3	Står bankens **Saldo** som 0,00 på alle linjer, er der 
 help.ba.task.ba7.step4	Er der en forskel allerede på første linje, så afstem primo og posteringerne før perioden.	If there is a difference already on the first line, reconcile the opening balance and the entries before the period.	Er det en forskjell allerede på første linje, avstemmer du primo og posteringene før perioden.
 help.ba.task.ba7.title	Find ud af, hvor saldoen afviger	Find where the balance differs	Finn ut hvor saldoen avviker
 help.ba.task.ba7.why	Et rødt beløb i parentes er forskellen mellem bankens saldo og saldoen i Saldi.	A red amount in brackets is the difference between the bank's balance and the balance in Saldi.	Et rødt beløp i parentes er forskjellen mellom bankens saldo og saldoen i Saldi.
-help.ba.task.ba8.show	Pil	Arrow	Pil
-help.ba.task.ba8.step1	Klik pilen op eller ned ud for posteringen til højre.	Click the up or down arrow next to the entry on the right.	Klikk pilen opp eller ned ved posteringen til høyre.
-help.ba.task.ba8.step2	Rækkefølgen gemmes på posteringerne i Saldi.	The order is saved on the entries in Saldi.	Rekkefølgen lagres på posteringene i Saldi.
-help.ba.task.ba8.title	Ret rækkefølgen af posteringer på samme dag	Change the order of entries on the same day	Endre rekkefølgen på posteringer samme dag
-help.ba.task.ba8.why	Saldoen sammenlignes linje for linje, så rækkefølgen på en dag har betydning.	The balance is compared line by line, so the order within a day matters.	Saldoen sammenlignes linje for linje, så rekkefølgen på en dag har betydning.
 help.ba.task.ba9.show	Fejl	Error	Feil
 help.ba.task.ba9.step1	Kontrollér, at det er den rigtige kolonne, der er valgt som **Dato**.	Check that the right column is chosen as **Date**.	Kontroller at det er riktig kolonne som er valgt som **Dato**.
 help.ba.task.ba9.step2	Datoerne skal ligge i et regnskabsår, der er oprettet i Saldi.	The dates must be in a financial year that exists in Saldi.	Datoene må ligge i et regnskapsår som er opprettet i Saldi.
