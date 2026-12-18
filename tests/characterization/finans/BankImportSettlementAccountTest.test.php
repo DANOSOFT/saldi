@@ -19,6 +19,7 @@
 // 20261217 CL/MMR Created (SST-1020).
 // 20261218 CL/MMR SST-1020 The debtors exist; debtor and creditor with the same number, and no such debtor (CodeRabbit).
 //                 A rejected line stays unmatched (no older date rule, no type from the line before), and a period needs both dates (Codex).
+//                 Both dates must be real dates (Codex).
 
 use PHPUnit\Framework\TestCase;
 
@@ -186,6 +187,12 @@ final class BankImportSettlementAccountTest extends TestCase
             'Afr: 12 1'                             => null,
             'Afr: 19 - Leverandør 31-12-2026'       => null,
             'Afr: 12 2026 invoice'                  => null,   // a year alone is no period
+            'Afr: 12 123456 - 654321'               => null,   // numbers that are no dates
+            'Afr: 12 01022026 - 29022026'           => null,   // no 29 February in 2026
+            'Afr: 12 01022024 - 29022024'           => '12',   // leap day 2024
+            'Afr: 12 01-11-26 - 31-11-26'           => null,   // no 31 November
+            'Afr: 12 01-11-26 - 30-11-26'           => '12',
+            'Afr: 12 31-04-2026 - 01-05-2026'       => null,   // no 31 April
         ];
         $file = "Dato;Tekst;Beløb\n";
         foreach (array_keys($texts) as $text) {

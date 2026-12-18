@@ -16,6 +16,7 @@ require_once __DIR__ . '/../../includes/commissionAccountNo.php';
  *
  * History:
  * 20261217 CL/MMR Created (SST-1020).
+ * 20261218 CL/MMR SST-1020 A settlement period needs two real dates, the first not after the second (Codex).
  */
 final class commissionAccountNo extends TestCase
 {
@@ -76,5 +77,36 @@ final class commissionAccountNo extends TestCase
     public function test_the_account_in_a_settlement_text(mixed $text, string $account): void
     {
         $this->assertSame($account, commissionSettlementAccount($text));
+    }
+
+    /**
+     * @return array<string, array{mixed, bool}>
+     */
+    public static function settlementPeriods(): array
+    {
+        return [
+            'Afregn kommission, 8 digits'   => ['Afr: 12 01112026 - 30112026', true],
+            'dashed, 2-digit year'          => ['Afr: 12 01-11-26 - 30-11-26', true],
+            'dashed, 4-digit year'          => ['Afr: 12 01-11-2026 - 30-11-2026', true],
+            '6 digits'                      => ['Afr: 12 011126 - 301126', true],
+            'with a share after it'         => ['Afr: 12 01-11-2026 - 30-11-2026 (60%)', true],
+            'leap day 2024'                 => ['Afr: 12 01022024 - 29022024', true],
+            'no leap day 2026'              => ['Afr: 12 01022026 - 29022026', false],
+            '31 November'                   => ['Afr: 12 01-11-26 - 31-11-26', false],
+            '31 April as the start'         => ['Afr: 12 31-04-2026 - 01-05-2026', false],
+            'numbers that are no dates'     => ['Afr: 12 123456 - 654321', false],
+            'start after the end'           => ['Afr: 12 30112026 - 01112026', false],
+            'end date cut off'              => ['Afr: 12 01112026 - 3011', false],
+            'one digit'                     => ['Afr: 12 1', false],
+            'a year alone'                  => ['Afr: 12 2026 invoice', false],
+            'payment list'                  => ['Afr: 12 - Leverandør 31-12-2026', false],
+            'null'                          => [null, false],
+        ];
+    }
+
+    #[DataProvider('settlementPeriods')]
+    public function test_a_settlement_period_needs_two_real_dates(mixed $text, bool $period): void
+    {
+        $this->assertSame($period, commissionSettlementHasPeriod($text));
     }
 }

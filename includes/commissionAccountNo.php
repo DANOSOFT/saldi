@@ -26,6 +26,7 @@
 //                 5-digit customers work, and customer 1000 is never read from kbsil10000 or «Afr: 10000».
 // 20261218 CL/MMR SST-1020 commissionSettlementDebtor(): a bank line «Afr: N - Name» goes to debtor N only when that debtor exists and no creditor N could have been paid with it (CodeRabbit).
 //                 Only a whole settlement period (both dates) counts as written for debtors alone (Codex).
+//                 Both dates of that period must be real dates, the first not after the second (commissionSettlementHasPeriod(), Codex).
 
 if (!function_exists('commissionItemNoAccount')) {
 	/**
@@ -67,6 +68,48 @@ if (!function_exists('commissionSettlementAccount')) {
 	}
 }
 
+if (!function_exists('commissionSettlementPeriodDate')) {
+	/**
+	 * A date as a kommission settlement period writes it, as Y-m-d, or '' when it is not a real date.
+	 *
+	 * Accepts 01-11-26, 1-11-2026 (dashed, 2- or 4-digit year) and 011126, 01112026 (Afregn kommission writes the dates
+	 * without dashes); a 2-digit year is 20yy. 29-02-2026 or 31-04-2026 is no date.
+	 *
+	 * @param string $token One date of the period.
+	 * @return string The date as Y-m-d, or ''.
+	 */
+	function commissionSettlementPeriodDate($token) {
+		if (!preg_match('/^([0-9]{1,2})-([0-9]{1,2})-([0-9]{4}|[0-9]{2})$/', (string)$token, $m)
+			&& !preg_match('/^([0-9]{2})([0-9]{2})([0-9]{4}|[0-9]{2})$/', (string)$token, $m)) {
+			return '';
+		}
+		[$day, $month, $year] = [(int)$m[1], (int)$m[2], (int)$m[3]];
+		if (strlen($m[3]) == 2) {
+			$year += 2000;
+		}
+		return checkdate($month, $day, $year) ? sprintf('%04d-%02d-%02d', $year, $month, $day) : '';
+	}
+}
+
+if (!function_exists('commissionSettlementHasPeriod')) {
+	/**
+	 * Whether a kommission settlement text has a whole settlement period after the account number, as only the
+	 * settlement for debtors writes it: «Afr: 10000 01112026 - 30112026» (Afregn kommission) or «Afr: 10000 01-11-26 -
+	 * 30-11-26». Both dates must be real dates, and the first not after the second.
+	 *
+	 * @param string|null $text Bank text.
+	 * @return bool
+	 */
+	function commissionSettlementHasPeriod($text) {
+		if (!preg_match('/^Afr:\s*[0-9]+\s+([0-9-]+)\s+-\s+([0-9-]+)(?:\s|\(|$)/', (string)$text, $m)) {
+			return false;
+		}
+		$from = commissionSettlementPeriodDate($m[1]);
+		$to = commissionSettlementPeriodDate($m[2]);
+		return $from !== '' && $to !== '' && $from <= $to;
+	}
+}
+
 if (!function_exists('commissionSettlementDebtor')) {
 	/**
 	 * The debtor a bank line with a kommission settlement text pays, for the bank import's automatic match.
@@ -91,11 +134,8 @@ if (!function_exists('commissionSettlementDebtor')) {
 		if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 			return '';
 		}
-		// A whole settlement period after the number (01-11-26 - 30-11-26, 01-11-2026 - 30-11-2026, or 01112026 - 30112026
-		// as Afregn kommission writes it): only debtors get it. A single digit or a year alone is not a period.
-		$date = '(?:[0-9]{1,2}-[0-9]{1,2}-(?:[0-9]{4}|[0-9]{2})|[0-9]{8}|[0-9]{6})';
-		if (preg_match('/^Afr:\s*[0-9]+\s+' . $date . '\s+-\s+' . $date . '(?:\s|\(|$)/', (string)$text)) {
-			return $account;
+		if (commissionSettlementHasPeriod($text)) {
+			return $account; # the settlement period follows the number: only debtors get it
 		}
 		$qtxt = "select id from adresser where art = 'K' and kontonr = '$accountSql'";
 		if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
