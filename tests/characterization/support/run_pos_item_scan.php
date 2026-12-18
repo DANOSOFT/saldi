@@ -32,6 +32,13 @@
 // History:
 // 20261218 CL/MMR Created for PosZeroPriceLabelDiscountTest (SST-886).
 
+/**
+ * Injected by ../../../includes/connect.php, included below:
+ * @var string $sqhost
+ * @var string $squser
+ * @var string $sqpass
+ */
+
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_pos_item_scan.php <tenant_db> <order id> <json>\n");
     exit(2);

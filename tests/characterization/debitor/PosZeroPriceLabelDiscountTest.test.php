@@ -21,6 +21,19 @@
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
+/**
+ * What support/run_pos_item_scan.php reports for one varescan() call.
+ *
+ * @phpstan-type ScanResult array{
+ *   fokus: string,  The field the screen puts the focus on (antal_ny, pris_ny, rabat_ny ...).
+ *   fields: array<string, array{
+ *     type: string,          The input's type: text or hidden.
+ *     value: string,         Its value.
+ *     placeholder: ?string,  Its placeholder, or null when it has none.
+ *   }>,  Every input on the entry line by name, the last one for a name that occurs twice (what PHP reads).
+ *   returned: list<string>,  What varescan() returned: varenr, price and status.
+ * }
+ */
 final class PosZeroPriceLabelDiscountTest extends CharacterizationTestCase
 {
     /** @var array{id:int, kontonr:string} the seller who owns the labels */
@@ -90,7 +103,7 @@ final class PosZeroPriceLabelDiscountTest extends CharacterizationTestCase
      * Calls varescan() with the state pos_ordre.php hands it and returns the focus and the entry line's inputs.
      *
      * @param array<string, string> $post the submitted form
-     * @return array{fokus:string, fields:array<string, array{type:string, value:string, placeholder:?string}>}
+     * @return ScanResult
      */
     private function scan(string $fokus, string $varenr, string $antal, string $pris, array $post): array
     {
@@ -99,7 +112,11 @@ final class PosZeroPriceLabelDiscountTest extends CharacterizationTestCase
         ])]);
     }
 
-    /** The first scan, as the empty POS screen submits it */
+    /**
+     * The first scan, as the empty POS screen submits it.
+     *
+     * @return ScanResult
+     */
     private function firstScan(string $barcode): array
     {
         return $this->scan('varenr_ny', $barcode, '', '', ['fokus' => 'varenr_ny', 'varenr_ny' => $barcode, 'pris_old' => '0', 'sum' => '0']);
@@ -107,7 +124,10 @@ final class PosZeroPriceLabelDiscountTest extends CharacterizationTestCase
 
     /**
      * The submit after the first scan: the form the first scan drew, with $price typed in the price field and
-     * $qty (fx «r» or «2r») in the quantity field. Returns the state pos_ordre.php then hands varescan().
+     * $qty (fx «r» or «2r») in the quantity field, passed on in the state pos_ordre.php then hands varescan().
+     *
+     * @param ScanResult $first the first scan
+     * @return ScanResult
      */
     private function discountAfterTypedPrice(array $first, string $varenr, string $price, string $qty): array
     {
@@ -122,6 +142,7 @@ final class PosZeroPriceLabelDiscountTest extends CharacterizationTestCase
         return $this->scan('rabat_ny', $varenr, $antal, $price, $post);
     }
 
+    /** @param ScanResult $res */
     private function assertDiscountFieldOpen(array $res, string $price, string $qty): void
     {
         $this->assertSame('rabat_ny', $res['fokus'], 'the focus goes to the discount field');
