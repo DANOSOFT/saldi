@@ -81,7 +81,9 @@
 //                 Drawn first, a new id could be one a row still to come had, and its insert stopped the page before the restore was done.
 // 20261125 CL/ASR The activity log's id sequence is set on every $db_type but mysql/mysqli: includes/online.php sets 'postgres' where connect.php names none, and the rows that get a new id collided there.
 // 20261218 CL/MMR SST-1113 The rows kept in temp/<db>/audit_log_kept_*.json, when the restored ledger has no audit_log, are imported at the next login (includes/restoreLogKept.php, index/login.php).
-//                 Putting the rows back moved to restore_log_insert_rows() there; a row put back with a new id before is not put in twice. The file name has a random part, and a file that cannot be written is logged as such.
+//                 Putting the rows back moved to restore_log_insert_rows() there: a row counts as there only with the same content, the id included, and a row put back with a new id before is not put in twice.
+//                 The file name has a random part, and a file that cannot be written is logged as such.
+//                 The audit_log columns are read through an alias (restore_log_columns()), also in restore_audit_done(): MySQL 8 names the column COLUMN_NAME, so no column was found there.
 @session_start();
 $s_id=session_id();
 ini_set('display_errors',0);
@@ -416,9 +418,8 @@ function restore_log_putback(array $rows) {
 	if (!$exists) {
 		// a backup from before the table: the rows are kept in a file next to the ledger's other files (the table itself comes with the next login's update)
 		$dir = "../temp/$db";
-		if (!is_dir($dir)) @mkdir($dir, 0770, true);
 		$file = "$dir/audit_log_kept_" . date('Ymd_His') . "_" . bin2hex(random_bytes(4)) . ".json";   // two restores in the same second keep a file each
-		if (@file_put_contents($file, json_encode($rows, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE)) === false) {
+		if ((!is_dir($dir) && !mkdir($dir, 0770, true)) || file_put_contents($file, json_encode($rows, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE)) === false) {
 			error_log("restore.php: the restored $db has no audit_log, and the " . count($rows) . " rows could not be written to $file");
 		} else {
 			error_log("restore.php: the restored $db has no audit_log; " . count($rows) . " rows kept in $file until the next login");
@@ -845,9 +846,7 @@ function restore_audit_done(array $p, array $keptLog = array()) {
 	$detail = restore_audit_detail('restore_done', $p);
 	error_log("restore.php import_export.backup.restore setting.action $db $detail");
 	if (!$connection) return;
-	$cols = array();
-	$q = db_select("select column_name from information_schema.columns where table_name = 'audit_log' " . saldi_schema_filter(), __FILE__ . " linje " . __LINE__);
-	while ($r = db_fetch_array($q)) $cols[(string) $r['column_name']] = true;
+	$cols = restore_log_columns();   // also on MySQL 8, which names the column COLUMN_NAME
 	if (!empty($cols['handling']) && !empty($cols['detaljer']) && !empty($cols['bruger_id']) && !empty($cols['brugernavn'])) {
 		$name = function_exists('audit_user_name') ? audit_user_name() : '';
 		$uid = 0;

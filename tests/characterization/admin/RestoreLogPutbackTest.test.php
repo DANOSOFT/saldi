@@ -25,7 +25,9 @@ use PHPUnit\Framework\TestCase;
  * 20261124 CL/ASR Created.
  * 20261125 CL/ASR $db_type 'postgres'.
  * 20261218 CL/MMR SST-1113 The rows go in through restore_log_insert_rows() (includes/restoreLogKept.php); a second putback of
- *                 the same rows puts nothing in twice, also a row that got a new id the first time.
+ *                 the same rows puts nothing in twice, also a row that got a new id the first time. A row counts as one the
+ *                 backup has only with the same content: the same id, second and action with other details goes back with a
+ *                 new id. The real ifset() (includes/std_func.php); the SQL stub reads errors without a suppressed warning.
  */
 #[RunTestsInSeparateProcesses]
 final class RestoreLogPutbackTest extends TestCase
@@ -52,19 +54,20 @@ final class RestoreLogPutbackTest extends TestCase
         eval('
             function db_escape_string($s) { return pg_escape_string($GLOBALS["__rlp_conn"], (string) $s); }
             function db_select($q, $where = "") {
-                $r = @pg_query($GLOBALS["__rlp_conn"], $q);
-                if ($r === false) {
-                    throw new \RuntimeException(pg_last_error($GLOBALS["__rlp_conn"]) . " in: " . $q);
+                pg_send_query($GLOBALS["__rlp_conn"], $q);
+                $r = pg_get_result($GLOBALS["__rlp_conn"]);
+                if (in_array(pg_result_status($r), [PGSQL_BAD_RESPONSE, PGSQL_NONFATAL_ERROR, PGSQL_FATAL_ERROR], true)) {
+                    throw new \RuntimeException(pg_result_error($r) . " in: " . $q);
                 }
                 return $r;
             }
             function db_fetch_array($r) { return pg_fetch_assoc($r); }
             // On the page a failed write shows the error box and ends the request; here it fails the test.
             function db_modify($q, $where = "") { db_select($q, $where); return "0"; }
-            function ifset($a, $key = null, $default = null) { return (is_array($a) && isset($a[$key])) ? $a[$key] : $default; }
             // This session\'s TEMP schema only, as saldi_schema_filter() names the ledger\'s schema on the page.
             function saldi_schema_filter() { return " and table_schema = (select nspname from pg_namespace where oid = pg_my_temp_schema())"; }
         ');
+        require_once __DIR__ . '/../../../includes/std_func.php';
         require_once __DIR__ . '/../../../includes/restoreLogKept.php';
         eval(self::functionSource('restore_log_putback'));
 
@@ -76,9 +79,13 @@ final class RestoreLogPutbackTest extends TestCase
 
     private static function exec(string $sql): void
     {
-        if (@pg_query(self::$conn, $sql) === false) {
-            throw new \RuntimeException(pg_last_error(self::$conn) . " in: " . $sql);
-        }
+        db_select($sql);
+    }
+
+    /** A row of the restored backup's log, as restore_log_snapshot() reads it: the same entry as the backup has. */
+    private static function backupRow(int $id): array
+    {
+        return pg_fetch_assoc(pg_query(self::$conn, "SELECT * FROM audit_log WHERE id = $id"));
     }
 
     /** The restored backup's log: rows 1 to $max with their own ids, and the sequence where pg_dump leaves it. */
@@ -161,8 +168,8 @@ final class RestoreLogPutbackTest extends TestCase
         self::restoredBackup(3);
 
         $n = restore_log_putback([
-            self::kept(2, '2026-11-01 10:00:02', 'backup.2'),
-            self::kept(3, '2026-11-01 10:00:03', 'backup.3'),
+            self::backupRow(2),
+            self::backupRow(3),
             self::kept(4, '2026-11-20 09:00:00', 'kept.4'),
         ]);
 
@@ -197,6 +204,43 @@ final class RestoreLogPutbackTest extends TestCase
         self::assertSame(2, restore_log_putback($rows), 'two entries of the replaced log, not one twice');
         self::assertSame(0, restore_log_putback($rows));
         self::assertSame([1 => 'backup.1', 2 => 'backup.2', 3 => 'backup.3', 4 => 'same', 5 => 'same'], self::log());
+    }
+
+    public function test_the_same_id_second_and_action_with_other_details_is_another_entry(): void
+    {
+        // Codex SST-1113 r1: only id, second and action were compared, so this entry was taken for the backup's and lost.
+        self::boot();
+        self::restoredBackup(3);
+        $other = self::backupRow(2);
+        $other['detaljer'] = 'another entry';
+
+        self::assertSame(1, restore_log_putback([$other]));
+        self::assertSame([1 => 'backup.1', 2 => 'backup.2', 3 => 'backup.3', 4 => 'backup.2'], self::log(), 'it goes back with a new id');
+        self::assertSame(0, restore_log_putback([$other]), 'and only once');
+    }
+
+    public function test_a_stop_half_way_puts_equal_entries_back_one_for_one(): void
+    {
+        // Codex SST-1113 r1: two equal entries whose ids are taken; the second insert fails, the rows are put back again.
+        self::boot();
+        self::restoredBackup(2);
+        $rows = [
+            self::kept(1, '2026-11-20 09:00:00', 'same'),
+            self::kept(2, '2026-11-20 09:00:00', 'same'),
+        ];
+        self::exec("ALTER TABLE audit_log ADD CONSTRAINT stop_at_4 CHECK (id <> 4)");
+        try {
+            restore_log_putback($rows);
+            self::fail('the second insert should fail');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('stop_at_4', $e->getMessage());
+        }
+        self::assertSame([1 => 'backup.1', 2 => 'backup.2', 3 => 'same'], self::log(), 'one of the two is in');
+        self::exec("ALTER TABLE audit_log DROP CONSTRAINT stop_at_4");
+
+        self::assertSame(1, restore_log_putback($rows), 'the second one goes in now');
+        self::assertSame(0, restore_log_putback($rows), 'and a third time nothing');
+        self::assertSame([1 => 'backup.1', 2 => 'backup.2', 3 => 'same', 4 => 'same'], self::log());
     }
 
     /**
