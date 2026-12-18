@@ -2,6 +2,7 @@
 // 20261110 CDX/ASR Verify independent CRM rights, action denial, cross-module data isolation and calendar revocation.
 // 20261124 CL/ASR The tests get their database from TestDatabase (sqlFixture, TEMP tables only), so CI runs them without SALDI_CHAR_PG_DSN.
 // 20261218 CDX/ASR Reuse the shared fixture's temporary settings table.
+// 20261218 CDX/ASR Require CRM write permission before creating customer contact persons.
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -63,7 +64,7 @@ final class Permissions extends TestCase
         $this->levels(['crm.access' => $level, 'debitor.konti' => 'write', 'debitor.ordre' => 'write']);
         self::assertSame($mode, perm_enforcement_mode());
         // No input fields: reaching a business branch would warn or query; denial must happen first.
-        foreach (['save_lead', 'prepare_document', 'add_entry', 'reopen_many', 'close_old', 'update_entry',
+        foreach (['add_contact', 'save_lead', 'prepare_document', 'add_entry', 'reopen_many', 'close_old', 'update_entry',
             'set_owner', 'unset_owner', 'move_followups', 'unmove_followups', 'link_doc', 'unlink_doc',
             'starter', 'toggle_done', 'set_due', 'delete_entry', 'restore_entry', 'set_status',
             'save_deal', 'move_deal', 'restore_deal', 'delete_deal', 'save_meeting', 'send_invites',

@@ -38,6 +38,7 @@
 //                send_invites reads the meeting under its row locks and sends only the invitations it has; with none left it sends nothing.
 // 20261218 CDX/ASR Translate case-board guidance and invalidate cached CRM texts when keyed wording changes.
 // 20261218 CDX/ASR Serialize case transitions and keep revision-checked undo snapshots in the initiating session.
+// 20261218 CDX/ASR Create customer contact persons directly in CRM without converting leads or changing existing primary contacts.
 //
 // Data model (existing unless marked new):
 //   historik     konto_id (customer), ansat_id (our employee = owner), kontakt_id (customer's contact person, ansatte),
@@ -68,6 +69,7 @@
 
 require_once __DIR__ . '/crmPermissions.php';
 require_once __DIR__ . '/crmLeadFunctions.php';
+require_once __DIR__ . '/crmContactFunctions.php';
 
 if (!function_exists('crm_is_mysql')) {
 
@@ -593,6 +595,9 @@ function crm_texts(?int $lang = null): array
 		'crm.board.groups_help' => 'Hver gruppe bliver en tavle under Sager. Flytning og afslutning ændrer kun den valgte sag. Kundens status ændres kun, hvis du vælger det særskilt.',
 		'crm.board.starter_help' => 'Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling. Sager afsluttes som Vundet eller Tabt.',
 		'crm.board.stages_help' => 'Statusnavnene bruges også på debitorkortet, men sagens stadie og kundens status gemmes hver for sig. Rækkefølgen her er rækkefølgen på tavlen.',
+		'crm.contact.add' => 'Tilføj kontaktperson',
+		'crm.contact.created' => 'Kontaktperson oprettet',
+		'crm.contact.name_required' => 'Skriv et navn på kontaktpersonen.',
 	);
 	// The Danish texts are part of the key, so a reworded text is picked up without logging in again.
 	$cacheKey = 'crm_txt_permissions_' . $lang . '_' . md5(implode("\n", $ids) . "\n" . implode("\n", $keyed));
@@ -1960,6 +1965,9 @@ function crm_action(string $action, array $in): array
 	}
 	$me = (int) $ansat_id;
 	switch ($action) {
+		case 'add_contact':
+			return crm_add_contact($in);
+
 		case 'save_lead':
 			return crm_save_lead($in, $me);
 

@@ -1,4 +1,5 @@
 // 20261110 CDX/ASR CRM module access stays separate from financial links and calendar changes.
+// 20261218 CDX/ASR CRM writers create contacts directly while readers retain the separately authorized debtor shortcut.
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -71,7 +72,7 @@ test('read access to orders shows documents and turnover but does not reveal deb
   expect(await page.evaluate(() => window.crmAccessTest.documentAllowed(true))).toBe(true);
 });
 
-test('debtor read allows cards and balances; adding contacts needs debtor write independently of CRM write', async ({ page }) => {
+test('CRM contact creation is independent of debtor rights and preserves the legacy debtor shortcut', async ({ page }) => {
   await fixture(page, { canDebtorRead: true, canBalanceRead: true, canRevenueRead: true });
   await page.evaluate(() => window.crmAccessTest.drawer('ppl'));
   await expect(page.locator('#drawer a[href*="debitorkort.php"]')).toHaveCount(1);
@@ -80,6 +81,10 @@ test('debtor read allows cards and balances; adding contacts needs debtor write 
   await expect(page.locator('#drawer')).not.toContainText('+ Tilføj kontaktperson på debitorkortet');
   await page.evaluate(() => { window.crmAccessTest.update({ canDebtorWrite: true }); window.crmAccessTest.drawer('ppl'); });
   await expect(page.locator('#drawer')).toContainText('+ Tilføj kontaktperson på debitorkortet');
+  await expect(page.locator('#drawer [data-addcontact]')).toHaveCount(0);
+  await page.evaluate(() => { window.crmAccessTest.update({ canWrite: true, canDebtorRead: false, canDebtorWrite: false }); window.crmAccessTest.drawer('ppl'); });
+  await expect(page.locator('#drawer [data-addcontact]')).toHaveCount(2);
+  await expect(page.locator('#drawer a[href*="debitorkort.php"]')).toHaveCount(0);
 });
 
 test('read-only CRM can view an existing calendar link but cannot issue, rotate or disable it', async ({ page }) => {
