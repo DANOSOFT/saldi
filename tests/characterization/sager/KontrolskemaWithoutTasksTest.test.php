@@ -13,6 +13,7 @@
 //
 // History:
 // 20261218 CL/MMR SST-1179 Created.
+//                 Review: each case has its own saved form, the menu order is checked, and a new form must not read an unset chosen task.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 
@@ -26,8 +27,10 @@ final class KontrolskemaWithoutTasksTest extends CharacterizationTestCase
 	/** @var array<string, list<int>> rows this class created, per table. */
 	private static array $created = array('sager' => array(), 'opgaver' => array(), 'tjekliste' => array(), 'tjekskema' => array());
 	private static int $emptyCase = 0;
-	private static int $form = 0;
 	private static int $taskCase = 0;
+	private static int $taskId = 0;
+	/** @var array<int, int> the saved form (tjekskema) of each case, by case id */
+	private static array $forms = array();
 	private static int $checklist = 0;
 
 	public static function setUpBeforeClass(): void
@@ -41,11 +44,16 @@ final class KontrolskemaWithoutTasksTest extends CharacterizationTestCase
 			self::${$prop} = (int)$sag['id'];
 			self::$created['sager'][] = (int)$sag['id'];
 		}
-		$form = self::one("INSERT INTO tjekskema (tjekliste_id, sag_id, datotid, hvem) VALUES ($1, $2, '1765958400', 'chartest') RETURNING id", array(self::$checklist, self::$emptyCase));
-		self::$form = (int)$form['id'];
-		self::$created['tjekskema'][] = self::$form;
+		// each case has its own saved form; the one on the case with a task has that task chosen
+		foreach (array(self::$emptyCase => '', self::$taskCase => 'Opgave 1') as $sag => $opgNavn) {
+			$form = self::one("INSERT INTO tjekskema (tjekliste_id, sag_id, datotid, hvem, opg_navn) VALUES ($1, $2, '1765958400', 'chartest', $3) RETURNING id",
+				array(self::$checklist, $sag, $opgNavn));
+			self::$forms[$sag] = (int)$form['id'];
+			self::$created['tjekskema'][] = (int)$form['id'];
+		}
 		$task = self::one("INSERT INTO opgaver (assign_id, assign_to, nr, beskrivelse) VALUES ($1, 'sager', 1, $2) RETURNING id", array(self::$taskCase, self::TASK_TEXT));
-		self::$created['opgaver'][] = (int)$task['id'];
+		self::$taskId = (int)$task['id'];
+		self::$created['opgaver'][] = self::$taskId;
 	}
 
 	public static function tearDownAfterClass(): void
@@ -64,8 +72,13 @@ final class KontrolskemaWithoutTasksTest extends CharacterizationTestCase
 	/** @return array{status: int|false, html: string, warnings: list<string>} */
 	private function open(string $funktion, int $sag, bool $existingForm = false): array
 	{
-		$query = "funktion=$funktion&sag_id=$sag&sag_fase=1&tjek_id=" . self::$checklist . ($existingForm ? '&tjekskema_id=' . self::$form : '');
-		return $this->runChildJson('run_sager_page.php', array($query, CharacterizationEnv::sessionId()));
+		$query = "funktion=$funktion&sag_id=$sag&sag_fase=1&tjek_id=" . self::$checklist . ($existingForm ? '&tjekskema_id=' . self::$forms[$sag] : '');
+		$result = $this->runChildJson('run_sager_page.php', array($query, CharacterizationEnv::sessionId()));
+		if ($existingForm) {
+			// the page reloads the form by case, checklist and id, and writes the id it found into the form's address
+			$this->assertStringContainsString('tjekskema_id=' . self::$forms[$sag] . '"', $result['html'], 'the case\'s own form was loaded');
+		}
+		return $result;
 	}
 
 	/** @return array<string, array{0: string, 1: bool}> */
@@ -74,16 +87,26 @@ final class KontrolskemaWithoutTasksTest extends CharacterizationTestCase
 		return array(
 			'new control form' => array('kontrolskema', false),
 			'existing control form' => array('kontrolskema', true),
-			'work sheet' => array('arbejdsseddel', false),
+			'new work sheet' => array('arbejdsseddel', false),
+			'existing work sheet' => array('arbejdsseddel', true),
 		);
 	}
 
-	/** No warning from the task menu (a numeric task index read past the last task). */
+	/** No warning from the task menu (a task index past the last task, or no chosen task on a new form). */
 	private function assertNoMenuWarnings(array $result): void
 	{
-		$menu = array_filter($result['warnings'], static fn(string $w): bool => str_contains($w, 'kontrol_sager.php') && preg_match('/Undefined array key \\d+$/', $w) === 1);
+		$menu = array_filter($result['warnings'], static fn(string $w): bool => str_contains($w, 'kontrol_sager.php')
+			&& preg_match('/Undefined array key \\d+$|Undefined variable \\$opg_navn/', $w) === 1);
 		$this->assertSame(array(), array_values($menu), 'no warnings from the task menu');
 		$this->assertSame(1, substr_count($result['html'], '<option value="">&nbsp;</option>'), 'one empty choice in the task menu');
+	}
+
+	/** @return list<string> the values of the task menu's options, in order */
+	private static function menuValues(string $html): array
+	{
+		preg_match('/<select[^>]*name="opgave"[^>]*>(.*?)<\/select>/s', $html, $m);
+		preg_match_all('/<option[^>]*value="([^"]*)"/', $m[1] ?? '', $v);
+		return $v[1];
 	}
 
 	#[DataProvider('pages')]
@@ -107,5 +130,8 @@ final class KontrolskemaWithoutTasksTest extends CharacterizationTestCase
 		$this->assertStringNotContainsString('TypeError', $text);
 		$this->assertStringContainsString(self::TASK_TEXT, $result['html'], 'the case task is in the menu');
 		$this->assertNoMenuWarnings($result);
+		// a saved form with its task chosen lists that task first and the empty choice last; a new form starts empty
+		$expected = $existingForm ? array((string)self::$taskId, '') : array('', (string)self::$taskId);
+		$this->assertSame($expected, self::menuValues($result['html']));
 	}
 }
