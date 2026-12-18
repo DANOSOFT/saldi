@@ -1,0 +1,145 @@
+<?php
+// 20261218 CL/MMR SST-1190 Kreditor > Ordrer: the Kontonr search runs against real PostgreSQL tables with a supplier order whose kontonr is empty or has letters.
+//
+// Before, the fixed column was type number, so the grid searched round(ordrer.kontonr::numeric, 0) and the first such order stopped the whole search.
+// ordrer is built in a private schema on the shared SQL fixture database, with kontonr as text as in a customer database.
+namespace CreditorOrderKontonrSearchFixture {
+
+    final class Rec
+    {
+        /** @var \PgSql\Connection|null */
+        public static $connection = null;
+    }
+
+    function db_select($qtxt, $spor = '')
+    {
+        $result = pg_query(Rec::$connection, (string)$qtxt);
+        if ($result === false) {
+            throw new \RuntimeException('query failed: ' . pg_last_error(Rec::$connection));
+        }
+        return $result;
+    }
+
+    function db_fetch_array($result)
+    {
+        return pg_fetch_assoc($result);
+    }
+
+    function db_escape_string($text)
+    {
+        return pg_escape_string(Rec::$connection, (string)$text);
+    }
+
+    function findtekst($text, $sprogId = 1)
+    {
+        return substr((string)$text, strpos((string)$text, '|') + 1);
+    }
+}
+
+namespace Saldi\Tests\CreditorOrderKontonrSearch {
+
+    use CreditorOrderKontonrSearchFixture\Rec;
+    use PHPUnit\Framework\Attributes\DataProvider;
+    use PHPUnit\Framework\TestCase;
+
+    final class CreditorOrderKontonrSearchTest extends TestCase
+    {
+        private const LIST_PAGE = __DIR__ . '/../../../kreditor/ordreliste.php';
+        private const HELPER = __DIR__ . '/../../../includes/kreditorOrderFuncIncludes/creditorOrderKontonrSearch.php';
+        private const FIXTURE = 'CreditorOrderKontonrSearchFixture';
+
+        private string $schema = '';
+
+        protected function setUp(): void
+        {
+            require_once __DIR__ . '/../support/database/TestDatabase.php';
+            $reason = \TestDatabase::unavailableReason();
+            if ($reason !== null) {
+                self::markTestSkipped($reason);
+            }
+            $connection = \TestDatabase::connect(\TestDatabase::sqlFixture(static::class)->name());
+            $this->schema = 'kontonr_' . bin2hex(random_bytes(6));
+            pg_query($connection, 'CREATE SCHEMA ' . $this->schema);
+            pg_query($connection, 'SET search_path TO ' . $this->schema);
+            pg_query($connection, "SET statement_timeout = '15s'");
+            pg_query($connection, 'CREATE TABLE ordrer (id serial PRIMARY KEY, ordrenr integer, art varchar(2), status integer, kontonr varchar(30))');
+            pg_query($connection, "INSERT INTO ordrer (ordrenr, art, status, kontonr) VALUES
+                (1, 'KO', 1, '2000'), (2, 'KO', 1, '12000'), (3, 'KO', 1, 'K-77'), (4, 'KO', 1, ''), (5, 'KK', 2, '2000'),
+                (6, 'KO', 2, '20001'), (7, 'KO', 1, NULL), (8, 'DO', 1, '1500'), (9, 'KO', 1, 'O''Hara'), (10, 'KO', 1, ' 1500 ')");
+            Rec::$connection = $connection;
+            if (!function_exists('\\' . self::FIXTURE . '\\creditorOrderKontonrSearch')) {
+                $helper = file_get_contents(self::HELPER);
+                self::assertNotFalse($helper);
+                $helper = preg_replace('/^<\?php/', 'namespace ' . self::FIXTURE . ';', $helper);
+                eval($helper);
+            }
+        }
+
+        protected function tearDown(): void
+        {
+            if (Rec::$connection !== null) {
+                pg_query(Rec::$connection, 'DROP SCHEMA IF EXISTS ' . $this->schema . ' CASCADE');
+                pg_close(Rec::$connection);
+                Rec::$connection = null;
+            }
+        }
+
+        /** @return array<string, mixed> The fixed kontonr column as kreditor/ordreliste.php defines it. */
+        private static function kontonrColumn(): array
+        {
+            $src = file_get_contents(self::LIST_PAGE);
+            self::assertNotFalse($src);
+            $start = strpos($src, '    "kontonr" => array(');
+            self::assertNotFalse($start, 'the fixed kontonr column is gone');
+            $end = strpos($src, "\n    ),\n", $start);
+            $sprog_id = 1;
+            $columns = eval('namespace ' . self::FIXTURE . '; return array(' . substr($src, $start, $end + 7 - $start) . ');');
+            return $columns['kontonr'];
+        }
+
+        /** @return array<int, int> ordrenr of the supplier orders the list shows for the search term. */
+        private static function search(string $term): array
+        {
+            $column = self::kontonrColumn();
+            self::assertNotSame('number', $column['type'], 'kontonr is searched as a number (round(ordrer.kontonr::numeric, 0))');
+            self::assertArrayHasKey('generateSearch', $column, 'kontonr falls back to the grid default search, which casts to numeric');
+            // creditor_orderlist_grid.php passes the term through addslashes() first.
+            $where = $column['generateSearch']($column, addslashes($term));
+            $result = \CreditorOrderKontonrSearchFixture\db_select("SELECT ordrenr FROM ordrer WHERE (art = 'KO' OR art = 'KK') AND (status = 1 OR status = 2) AND $where ORDER BY ordrenr");
+            return array_map('intval', array_column(pg_fetch_all($result) ?: array(), 'ordrenr'));
+        }
+
+        /** @return array<string, array{0: string, 1: array<int, int>}> */
+        public static function searches(): array
+        {
+            return array(
+                'one account, as pre-filled from the creditor card' => array('2000', array(1, 5)),
+                'no near matches' => array('12000', array(2)),
+                'letters' => array('K-77', array(3)),
+                'apostrophe' => array("O'Hara", array(9)),
+                'range' => array('1000:2000', array(1, 5, 10)),
+                'range with semicolon' => array('2000;12000', array(1, 2, 5)),
+                'range with spaces' => array(' 12000 : 20001 ', array(2, 6)),
+                'no match' => array('99', array()),
+                'range without a match' => array('3:4', array()),
+            );
+        }
+
+        /**
+         * @param array<int, int> $expected
+         */
+        #[DataProvider('searches')]
+        public function testTheSearchDoesNotFailOnAnEmptyOrLetterKontonr(string $term, array $expected): void
+        {
+            self::assertSame($expected, self::search($term));
+        }
+
+        public function testTheColumnIsShownAsText(): void
+        {
+            $column = self::kontonrColumn();
+            self::assertSame('text', $column['type']);
+            self::assertSame('left', $column['align']);
+            self::assertSame('K-77', $column['valueGetter']('K-77', array(), $column));
+        }
+    }
+}

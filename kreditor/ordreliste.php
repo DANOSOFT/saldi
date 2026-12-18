@@ -1,5 +1,5 @@
 <?php
-// --- kreditor/ordreliste.php -----ver 5.1.1 ----2026-11-26---------
+// --- kreditor/ordreliste.php -----ver 5.1.1 ----2026-12-18---------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,7 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261125 CDX/NTR Let the shared grid prepare text once, preserving search highlighting and literal entities.
 // 20261126 CDX/NTR Render prepared numeric dropdown values without revalidating their highlight markup as a number.
+// 20261218 CL/MMR SST-1190 Kontonr is a text column with its own search: an exact match, and a range «1000:2000» is filtered in PHP, so an order with an empty kontonr or one with letters no longer stops the search with a database error.
 
 ob_start();
 @session_start();
@@ -58,6 +59,7 @@ include("../includes/std_func.php");
 include("../includes/udvaelg.php");
 include("../includes/topline_settings.php");
 include (get_relative()."includes/kreditorOrderFuncIncludes/creditor_orderlist_grid.php");
+require_once __DIR__ . '/../includes/kreditorOrderFuncIncludes/creditorOrderKontonrSearch.php';
 $valg = if_isset($_GET, NULL, 'valg');
 
 // Fetch ALL columns from the ordrer table (same as debitor/ordreliste.php)
@@ -371,11 +373,14 @@ $custom_columns = array(
         "field" => "kontonr",
         "headerName" => findtekst('804|Kontonr.', $sprog_id),
         "width" => "1",
-        "type" => "number",
+        "type" => "text",
         "align" => "left",
         "searchable" => true,
-        "decimalPrecision" => 0,
         "sqlOverride" => "ordrer.kontonr",
+        // ordrer.kontonr is text: no ::numeric cast, which fails on the first order with an empty kontonr or letters in it.
+        "generateSearch" => function ($column, $term) {
+            return creditorOrderKontonrSearch($term);
+        },
         "valueGetter" => function($value, $row, $column) {
             return $value;
         },
