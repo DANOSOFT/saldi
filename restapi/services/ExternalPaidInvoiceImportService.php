@@ -2,6 +2,7 @@
 // 20260716 CL/LH Added atomic, idempotent Stripe paid-invoice import service.
 // 20261027 CDX/MJ SST-876 Drain webshop retry updates after the caller-owned import transaction commits.
 // 20261217 CL/MMR SST-1177 insertOrderLines() escapes the line description: opret_ordrelinje() stores an item line's description as given, so an apostrophe stopped the import.
+// 20261218 CL/MMR SST-1177 The line description is escaped in prepareLines(), where its source is known: the request's text as typed input, the item's stored description with false (Saul's review).
 
 require_once __DIR__ . '/../core/ApiException.php';
 
@@ -411,7 +412,9 @@ class ExternalPaidInvoiceImportService
             $prepared[] = array(
                 'position' => $line['position'],
                 'sku' => $product['varenr'],
-                'description' => ($line['description'] !== '') ? $line['description'] : trim((string) $product['beskrivelse']),
+                // SST-1177 escaped here, where the source is known: the request's text is typed input (converted to the
+                // connection's encoding), the item's own description is read from the database (already in it, so false)
+                'description' => ($line['description'] !== '') ? $this->escape($line['description']) : db_escape_string(trim((string) $product['beskrivelse']), false),
                 'quantity' => $line['quantity'],
                 'quantityMilli' => $line['quantityMilli'],
                 'netOre' => $line['netOre'],
@@ -600,13 +603,13 @@ class ExternalPaidInvoiceImportService
     {
         for ($index = 0; $index < count($lines); $index++) {
             $line = $lines[$index];
-            # SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given (callers escape it)
+            # SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given; prepareLines() escaped it
             $result = opret_ordrelinje(
                 $orderId,
                 $line['productId'],
                 $line['sku'],
                 $line['quantity'],
-                $this->escape($line['description']),
+                $line['description'],
                 $line['unitPrice'],
                 0,
                 100,

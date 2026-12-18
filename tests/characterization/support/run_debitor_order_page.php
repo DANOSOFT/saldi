@@ -1,5 +1,5 @@
 <?php
-// tests/characterization/support/run_debitor_order_page.php
+// tests/characterization/support/run_debitor_order_page.php --- 2026-12-14
 //
 // Child-process runner for the sales order page, debitor/ordre.php, opened the
 // way a browser opens it: a GET with the order's id, or a POST of the order
@@ -22,10 +22,14 @@
 //           or the pages the order page's Fakturér hands over to, debitor/levering.php
 //           and debitor/bogfor.php (query "id=12&hurtigfakt=on"), or
 //           debitor/massefakt.php, bulk invoicing (query "valg=ordrer")
+//       5 = optional: the installation's charset, e.g. "LATIN9", to run the
+//           page as on such an installation (support/ConnectEncodingStream.php);
+//           without it the stack's own includes/connect.php decides
 //
 // Prints one JSON line on stdout:
 //   status   - the HTTP status the page set
-//   html     - what the page printed
+//   html     - what the page printed, as UTF-8: on a LATIN9 installation it is
+//              read as the ISO-8859-1 the page declares (includes/online.php)
 //   warnings - every PHP warning and notice the request raised, as
 //              "path:line: message" (path from the repository root), as
 //              run_kreditor_order_page.php reports them; deprecations apart.
@@ -37,15 +41,17 @@
 //                Or debitor/ret_genfakt.php, the subscription orders' line editor.
 // 20261117 CL/ASR Or debitor/genfakturer.php, for the subscription copy test (audit finding sales-F2).
 // 20261119 CL/ASR Or debitor/levering.php, debitor/bogfor.php and debitor/massefakt.php, for the reverse-charge invoicing tests (audit finding p1-sales-F1).
+// 20261214 CL/MMR SST-1100 A fifth argument runs the page as on a LATIN9 installation, as run_diverse_page.php does, for CustomerNotesEscapeTest.
 
 if ($argc < 3) {
-    fwrite(STDERR, "usage: php run_debitor_order_page.php <query string> <session_id> [body] [page]\n");
+    fwrite(STDERR, "usage: php run_debitor_order_page.php <query string> <session_id> [body] [page] [charset]\n");
     exit(2);
 }
 $chartestQuery = $argv[1];
 $chartestSessionId = $argv[2];
 $chartestBody = $argv[3] ?? '';
 $chartestPage = $argv[4] ?? 'debitor/ordre.php';
+$chartestEncode = $argv[5] ?? '';
 if (!in_array($chartestPage, ['debitor/ordre.php', 'finans/ordre.php', 'debitor/ret_genfakt.php', 'debitor/genfakturer.php',
     'debitor/levering.php', 'debitor/bogfor.php', 'debitor/massefakt.php'], true)) {
     fwrite(STDERR, "unknown page $chartestPage\n");
@@ -92,11 +98,14 @@ chdir(dirname(__DIR__, 3) . '/' . dirname($chartestPage)); // the page uses ../i
 
 ob_start();
 $chartestLevel = ob_get_level();
-$chartestReport = static function () use ($chartestLevel, &$chartestWarnings, &$chartestDeprecations): void {
+$chartestReport = static function () use ($chartestLevel, &$chartestWarnings, &$chartestDeprecations, $chartestEncode): void {
     while (ob_get_level() > $chartestLevel) {
         ob_end_flush();
     }
     $html = (string) ob_get_clean();
+    if ($chartestEncode !== '' && $chartestEncode !== 'UTF8') {
+        $html = mb_convert_encoding($html, 'UTF-8', 'ISO-8859-1'); // includes/online.php: the charset a non-UTF8 page declares
+    }
     if (getenv('SALDI_CHAR_DEBUG')) {
         fwrite(STDERR, $html . "\n" . implode("\n", array_merge($chartestWarnings, $chartestDeprecations)) . "\n");
     }
@@ -106,4 +115,8 @@ $chartestReport = static function () use ($chartestLevel, &$chartestWarnings, &$
 register_shutdown_function(static function () use ($chartestReport): void {
     register_shutdown_function($chartestReport);
 });
+if ($chartestEncode !== '') {
+    require_once __DIR__ . '/ConnectEncodingStream.php';
+    ConnectEncodingStream::register(dirname(__DIR__, 3) . '/includes/connect.php', $chartestEncode);
+}
 include __DIR__ . '/../../../' . $chartestPage;
