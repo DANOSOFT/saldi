@@ -18,10 +18,16 @@ namespace CaseResponsibleWageSlipSyncFixture {
         public static $connection = null;
         /** @var array<int, array{sql: string, rows: int}> */
         public static array $statements = array();
+        /** Record the statements without running them (the MySQL dialect is not valid PostgreSQL). */
+        public static bool $recordOnly = false;
     }
 
     function db_modify($qtxt, $spor = '')
     {
+        if (Rec::$recordOnly) {
+            Rec::$statements[] = array('sql' => (string)$qtxt, 'rows' => 0);
+            return true;
+        }
         $result = pg_query(Rec::$connection, (string)$qtxt);
         if ($result === false) {
             throw new \RuntimeException('query failed: ' . pg_last_error(Rec::$connection));
@@ -76,6 +82,7 @@ namespace Saldi\Tests\CaseResponsibleWageSlipSync {
             pg_query($connection, "INSERT INTO sager (id, sagsnr, ref) VALUES (12, '100', 'Anne'), (13, '101', 'Anne')");
             Rec::$connection = $connection;
             Rec::$statements = array();
+            Rec::$recordOnly = false;
         }
 
         /** The save branch of ret_sag() from «update sager» to its end, in the fixture namespace. */
@@ -99,16 +106,16 @@ namespace Saldi\Tests\CaseResponsibleWageSlipSync {
          * @param array<int, string> $posnr posted position numbers per contact row
          * @param array<int, string> $ansId posted contact ids per contact row
          */
-        private static function save(int $id, string $ref, string $table = 'update loen', array $posnr = array(), array $ansId = array()): array
+        private static function save(int $id, string $ref, string $table = 'update loen', array $posnr = array(), array $ansId = array(), string $dbType = 'postgresql'): array
         {
-            $code = 'namespace ' . self::FIXTURE . '; return function ($id, $ref, $posnr, $ans_id) {'
+            $code = 'namespace ' . self::FIXTURE . '; return function ($id, $ref, $posnr, $ans_id, $db_type) {'
                 . ' $sagsnr = "100"; $beskrivelse = $omfang = $udf_firmanavn = $udf_addr1 = $udf_addr2 = $udf_postnr = $udf_bynavn = "";'
                 . ' $kontakt = $status = $kunde_ref_nr = $planfraop = $plantilop = $planfraned = $plantilned = "";'
                 . ' $beregnopret = $beregntilbud = $beregner = $beregn_beskrivelse = ""; $sprog_id = 1; $ans_ant = count($posnr);'
                 . self::saveBlock() . ' };';
             $run = eval($code);
             Rec::$statements = array();
-            $run($id, pg_escape_string(Rec::$connection, $ref), $posnr, $ansId);
+            $run($id, pg_escape_string(Rec::$connection, $ref), $posnr, $ansId, $dbType);
             return array_values(array_filter(Rec::$statements, static fn (array $s): bool => stripos($s['sql'], $table) !== false));
         }
 
@@ -221,6 +228,46 @@ namespace Saldi\Tests\CaseResponsibleWageSlipSync {
             self::assertCount(1, $statements);
             self::assertStringContainsString("posnr = '3' where id = '5'", $statements[0]['sql']);
             self::assertSame('3', pg_fetch_result(pg_query(Rec::$connection, 'SELECT posnr FROM ansatte WHERE id = 5'), 0, 0));
+        }
+
+        /**
+         * MySQL's default utf8mb4 collation ignores letter case and accents, so the comparison is binary there and a
+         * correction from «anne» or «Anné» to «Anne» reaches the slips (Codex round 2). PostgreSQL compares exactly.
+         *
+         * @return array<string, array{string, string}>
+         */
+        public static function dialects(): array
+        {
+            return array(
+                'postgresql' => array('postgresql', "(sag_ref is null or sag_ref != 'Anne')"),
+                'mysql' => array('mysql', "(sag_ref is null or cast(sag_ref as binary) != cast('Anne' as binary))"),
+                'mysqli' => array('mysqli', "(sag_ref is null or cast(sag_ref as binary) != cast('Anne' as binary))"),
+            );
+        }
+
+        #[\PHPUnit\Framework\Attributes\DataProvider('dialects')]
+        public function testTheComparisonIsExactOnEachDatabase(string $dbType, string $condition): void
+        {
+            Rec::$recordOnly = true;
+
+            $statements = self::save(12, 'Anne', 'update loen', array(), array(), $dbType);
+
+            self::assertCount(1, $statements);
+            self::assertStringEndsWith("where sag_id = '12' and $condition", $statements[0]['sql']);
+        }
+
+        /** On PostgreSQL a correction of letter case or accents is written; a repeat writes nothing. */
+        public function testACaseOrAccentCorrectionIsWritten(): void
+        {
+            self::slips('INSERT INTO loen (sag_id, sag_ref) VALUES ($1, $2)', array(
+                array(12, 'anne'), array(12, 'Anné'), array(12, null), array(12, 'Anne'), array(13, 'anne'),
+            ));
+
+            $statements = self::save(12, 'Anne');
+
+            self::assertSame(3, $statements[0]['rows']);
+            self::assertSame(array(1 => 'Anne', 2 => 'Anne', 3 => 'Anne', 4 => 'Anne', 5 => 'anne'), self::refs());
+            self::assertSame(0, array_sum(array_column(self::save(12, 'Anne'), 'rows')));
         }
 
         public function testACaseWithoutSlipsSavesWithoutError(): void
