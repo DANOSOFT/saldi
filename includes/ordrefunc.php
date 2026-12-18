@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-08 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -210,6 +210,9 @@
 //                 The cast used to post the cost on account 1100; the base stopped on the database error.
 // 20261201 CL/MMR SST-1008 batchSalgAccountNumber() accepts «+1100» and «00000001100» like the database does, and «abc» is called invalid, not missing (Codex).
 // 20261208 CL/MMR SST-1008 bogfor() and batch_salg(): braces on the one-line bodies in the edited blocks, and the voucher include is anchored with __DIR__ (Codex).
+// 20261217 CL/MMR SST-1162 bogfor_nu() and forkontrolPosteringsbalance(): a line's VAT is calculated on its invoiced share (procent), as momsupdat() does.
+// 20261217 CL/MMR SST-1162 bogfor_nu(): the VAT comparison before posting counts a line like the posting (amount discount, invoiced share), so the step to the header VAT stays a few øre (Codex).
+// 20261217 CL/MMR SST-1162 bogfor_nu(): the step of the line VAT to the header VAT is made at once instead of one øre per pass, and the order id in its query is cast (Codex).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2645,19 +2648,29 @@ function forkontrolPosteringsbalance($id, $headerTotal, $valuta, $valutakurs)
 						($r['procent'] || $r['procent'] != '') ? $net[$y] = $linjesum * $r['procent'] / 100 : $net[$y] = $linjesum;
 						$net[$y] = afrund($net[$y], 3);
 					}
+					# 20261217 SST-1162 The VAT is calculated on the invoiced share of the line (procent), as the posting does.
+					if ($r['procent'] || $r['procent'] != '') {
+						$linjesum = $linjesum * $r['procent'] / 100;
+					}
 					# 20261119 A reverse-charge (omvbet) line carries no VAT, as bogfor_nu() posts it.
 					($r['momssats'] && !$r['momsfri'] && !$r['omvbet']) ? $vat[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $vat[$y] = 0;
 				} else {
 					for ($a = 1; $a <= $y; $a++) {
 						if ($konto[$a] == $r['bogf_konto'] && $vatkonto[$a] == $r['vat_account']) {
-							if ($r['rabatart'] == 'amount')
+							if ($r['rabatart'] == 'amount') {
 								$linjesum = $r['pris'] * $r['antal'] - ($r['rabat'] * $r['antal']);
-							else
+							} else {
 								$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100);
+							}
 							($r['procent'] || $r['procent'] != '') ? $net[$a] += $linjesum * $r['procent'] / 100 : $net[$a] += $linjesum;
 							$net[$a] = afrund($net[$a], 3);
-							if ($r['momssats'] && !$r['momsfri'] && !$r['omvbet'])
+							# 20261217 SST-1162 VAT on the invoiced share of the line, as above.
+							if ($r['procent'] || $r['procent'] != '') {
+								$linjesum = $linjesum * $r['procent'] / 100;
+							}
+							if ($r['momssats'] && !$r['momsfri'] && !$r['omvbet']) {
 								$vat[$a] += afrund($linjesum / 100 * $r['momssats'], 3);
+							}
 						}
 					}
 				}
@@ -2899,13 +2912,23 @@ function bogfor_nu($id, $kilde) {
 		else
 			$bilag = trim($fakturanr);
 		$udlign = 0;
-		$qtxt = "select pris,vat_price,antal,rabat,momssats,momsfri,omvbet,vat_account from ordrelinjer where ordre_id='$ordre_id' order by vat_account";
+		$qtxt = "select pris,vat_price,antal,rabat,rabatart,procent,momssats,momsfri,omvbet,vat_account from ordrelinjer where ordre_id='" . (int)$ordre_id . "' order by vat_account";
 		$q2 = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r2 = db_fetch_array($q2)) {
 			if ($r2['momssats'] && !$r2['momsfri'] && !($r2['omvbet'] && $art != 'PO')) { # 20261119 no VAT on a reverse-charge line of an invoice
-				if (!$r2['vat_account'])
+				if (!$r2['vat_account']) {
 					$r2['vat_account'] = $vatAccount[0]; # kan fjernes fra ver 3.7.6 
-				$lineTotal = afrund($r2['pris'] * $r2['antal'] - $r2['pris'] * $r2['antal'] * $r2['rabat'] / 100, 2);
+				}
+				# 20261217 SST-1162 The line is counted as the posting counts it: an amount discount per unit, and only the invoiced share (procent).
+				if ($r2['rabatart'] == 'amount') {
+					$lineTotal = $r2['pris'] * $r2['antal'] - $r2['rabat'] * $r2['antal'];
+				} else {
+					$lineTotal = $r2['pris'] * $r2['antal'] - $r2['pris'] * $r2['antal'] * $r2['rabat'] / 100;
+				}
+				if ($r2['procent'] || $r2['procent'] != '') {
+					$lineTotal = $lineTotal * $r2['procent'] / 100;
+				}
+				$lineTotal = afrund($lineTotal, 2);
 				$lineVat = afrund($lineTotal * $r2['momssats'] / 100, 2);
 				for ($v = 0; $v < count($vatAccount); $v++) {
 					if ($r2['vat_account'] == $vatAccount[$v]) {
@@ -3347,10 +3370,15 @@ function bogfor_nu($id, $kilde) {
 					} else {
 						$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100); #20140424b
 						($r['procent'] || $r['procent'] != '') ? $pris[$y] = $linjesum * $r['procent'] / 100 : $pris[$y] = $linjesum; #20140424b
-						if ($art == 'PO')
+						if ($art == 'PO') {
 							$pris[$y] = afrund($pris[$y], 3);
-						else
+						} else {
 							$pris[$y] = afrund($pris[$y], 3); #Afrunding tilfoejet 20090126 grundet diff i ordre 98 i saldi_104 -- 20110207 ændret til 2 decimaler ordre_id 1325 saldi_329
+						}
+					}
+					# 20261217 SST-1162 The VAT is calculated on the invoiced share of the line (procent), as the revenue and momsupdat() are.
+					if ($r['procent'] || $r['procent'] != '') {
+						$linjesum = $linjesum * $r['procent'] / 100;
 					}
 					# 20261119 A reverse-charge (omvbet) line of an invoice is posted without VAT; a POS sale posts as before.
 					($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO')) ? $linjemoms[$y] = afrund($linjesum / 100 * $r['momssats'], 3) : $linjemoms[$y] = 0; #20191127
@@ -3364,12 +3392,18 @@ function bogfor_nu($id, $kilde) {
 								$linjesum = $r['pris'] * $r['antal'] - ($r['pris'] * $r['antal'] * $r['rabat'] / 100); #20140424b
 							}
 							($r['procent'] || $r['procent'] != '') ? $pris[$a] += $linjesum * $r['procent'] / 100 : $pris[$a] += $linjesum; #20140424b
-							if ($art == 'PO')
+							if ($art == 'PO') {
 								$pris[$a] = afrund($pris[$a], 3);
-							else
+							} else {
 								$pris[$a] = afrund($pris[$a], 3); #Afrunding tilfoejet 20090126 grundet diff i ordre 98 i saldi_104 -- 20110207 ændret til 2 decimaler ordre_id 1325 saldi_329
-							if ($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO'))
+							}
+							# 20261217 SST-1162 VAT on the invoiced share of the line, as above.
+							if ($r['procent'] || $r['procent'] != '') {
+								$linjesum = $linjesum * $r['procent'] / 100;
+							}
+							if ($r['momssats'] && !$r['momsfri'] && !($r['omvbet'] && $art != 'PO')) {
 								$linjemoms[$a] += afrund($linjesum / 100 * $r['momssats'], 3);
+							}
 						}
 					}
 				}
@@ -3487,25 +3521,18 @@ function bogfor_nu($id, $kilde) {
 	}
 	$moms = afrund($moms, 2);
 	$lineVatTotal = afrund($lineVatTotal, 2);
-	while (count($vatAccount) && afrund($moms - $lineVatTotal, 2) >= 0.01) { #20190311 #20260824 Sawaneh JOB-056 count() da tom kontoliste ellers giver uendelig loekke
-		for ($v = 0; $v < count($vatAccount); $v++) {
-			if (afrund($moms - $lineVatTotal, 2) >= 0.01) {
-				$vatAmount[$v] += 0.01;
-				$lineVatTotal += 0.01;
-				$moms = afrund($moms, 2);
-				$lineVatTotal = afrund($lineVatTotal, 2);
-			}
+	# 20261217 SST-1162 The step to the header VAT is made at once: the same 0.01 per VAT account in turn as the loops
+	# (#20190311, JOB-056 count()) made, which took one pass per øre and minutes for a large difference.
+	$vatAccountCount = count($vatAccount);
+	$centDiff = (int)round(($moms - $lineVatTotal) * 100);
+	if ($vatAccountCount && $centDiff) {
+		$centsPerAccount = intdiv(abs($centDiff), $vatAccountCount);
+		$extraCents = abs($centDiff) % $vatAccountCount;
+		$centSign = ($centDiff > 0) ? 1 : -1;
+		for ($v = 0; $v < $vatAccountCount; $v++) {
+			$vatAmount[$v] += $centSign * ($centsPerAccount + (($v < $extraCents) ? 1 : 0)) / 100;
 		}
-	}
-	while (count($vatAccount) && afrund($lineVatTotal - $moms, 2) >= 0.01) { #20190311 #20260824 Sawaneh JOB-056 count()
-		for ($v = 0; $v < count($vatAccount); $v++) {
-			if (afrund($lineVatTotal - $moms, 2) >= 0.01) {
-				$vatAmount[$v] -= 0.01;
-				$lineVatTotal -= 0.01;
-				$moms = afrund($moms, 2);
-				$lineVatTotal = afrund($lineVatTotal, 2);
-			}
-		}
+		$lineVatTotal = afrund($lineVatTotal + $centDiff / 100, 2);
 	}
 	if (abs($moms - $lineVatTotal) >= 0.01) {
 		alert("Momsfejl $moms != $lineVatTotal");
