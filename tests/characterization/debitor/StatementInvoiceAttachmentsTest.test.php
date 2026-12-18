@@ -26,6 +26,7 @@
 //                 The next recipient is still sent (run_kontoprint_statement.php), and unticked is as before.
 // 20261218 CL/MMR SD-916 CodeRabbit: a DO with a negative open post comes along, and a payment row naming a settled credit note does not.
 //                 Invoices whose subfolder cannot be made are named while the statement goes on.
+//                 That test skips as root (the CI container), which ignores the folder's missing write access.
 
 use PHPUnit\Framework\TestCase;
 
@@ -199,9 +200,15 @@ final class StatementInvoiceAttachmentsTest extends TestCase
         $this->assertSame([['ordre_id' => self::$orders['negativeInvoice'], 'fakturanr' => '916005', 'art' => 'DO']], $invoices);
     }
 
-    /** When no invoice's subfolder can be made, every invoice is named as not made and the run ends normally. */
+    /**
+     * When no invoice's subfolder can be made, every invoice is named as not made and the run ends normally.
+     * The runner takes away write access with umask; root (the CI container) ignores it, so the test skips there.
+     */
     public function testInvoicesWhoseFolderCannotBeMadeAreNamedAndTheRunGoesOn(): void
     {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('root can write into a folder without write access, so the subfolder cannot be made to fail');
+        }
         self::setUpDatabase();
 
         $made = $this->runner('pdfs-readonly', self::$customerA);
