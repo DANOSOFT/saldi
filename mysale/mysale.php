@@ -49,6 +49,13 @@
 //                Coming back after the session ended (idle, or a phone that closed the browser) no longer asks for the password; «Log af» forgets it.
 //                The page's output is buffered, so the cookie can be sent after the page has started printing.
 //                Claude review: «Log af» from a page whose session has ended forgets the remembered sign-in too, before it answers 403.
+
+/**
+ * Injected by ../includes/connect.php, included below:
+ * @var string $sqhost
+ * @var string $squser
+ * @var string $sqpass
+ */
 @session_start();
 $s_id=session_id();
 header('Cache-Control: no-store, private');
