@@ -1,5 +1,5 @@
 <?php
-// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.12.11 ---
+// --- admin/vis_regnskaber.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -55,6 +55,7 @@
 //                 The off switch and the closed-status dot use --text-3 instead of --text-4. The design-system token values are unchanged.
 // 20261117 CDX/NTR Show the Admin Panel link only to master users with admin rights.
 // 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
+// 20261218 CDX/ASR Booking is inactive in the account list until an administrator explicitly grants it.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -227,14 +228,14 @@ if ($sort==$sort2) {
 
 $x=0;
 // The Booking column mirrors license_features (feature_key 'booking', edited in license_manager.php);
-// regnskab itself has no booking column. A regnskab without a row counts as licensed, matching
+// regnskab itself has no booking column. A regnskab without a row counts as disabled, matching
 // is_feature_licensed() in includes/license_func.php. The alias makes "order by booking" work.
 $qtxt = "SELECT 1 FROM information_schema.tables WHERE table_name = 'license_features'";
 if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-	$qtxt = "select regnskab.*, case when lf.id is null or (lf.enabled and (lf.expires_at is null or lf.expires_at >= current_date)) then 'on' else '' end as booking";
+	$qtxt = "select regnskab.*, case when lf.enabled and (lf.expires_at is null or lf.expires_at >= current_date) then 'on' else '' end as booking";
 	$qtxt.= " from regnskab left join license_features lf on lf.regnskab_id = regnskab.id and lf.feature_key = 'booking'";
 } else {
-	$qtxt = "select regnskab.*, 'on' as booking from regnskab";
+	$qtxt = "select regnskab.*, '' as booking from regnskab";
 }
 $qtxt.= " where regnskab.db != '$sqdb'";
 if (!$showClosed) $qtxt.= " and lukket != 'on'";

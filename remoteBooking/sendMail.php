@@ -1,5 +1,6 @@
 <?php
 // 20261210 CL/MMR SST-1045: The confirmation goes out only for a booking this visitor's session made through this page, as updateBooking in api.php asks (rental_booking_noted()); any other id is answered 403 before the booking is read.
+// 20261218 CDX/ASR Require the requested tenant to have booking enabled before sending a booking confirmation.
     $data = json_decode(file_get_contents('php://input'), true);
     $startDate = $data['start_date'];
     $endDate = $data['end_date'];
@@ -12,8 +13,10 @@
     include(__DIR__ . "/../includes/connect.php");
     include(__DIR__ . "/../includes/std_func.php");
     include_once(__DIR__ . "/../includes/publicTenantDb.php");
+    include_once(__DIR__ . "/../includes/bookingAccess.php");
     include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
-    $db = public_tenant_db($db);
+    $db = public_tenant_db($data['db'] ?? '');
+    require_booking_access(booking_enabled_for_database($db), true);
 
     $connection = db_connect($sqhost, $squser, $sqpass, $db);
     // Only a booking this visitor's session made through this page (createBooking in api.php recorded it there).

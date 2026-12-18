@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/debitor.php --- ver 5.1.1 --- 2026.11.10 ---
+// --- debitor/debitor.php --- ver 5.1.1 --- 2026.12.18 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -58,13 +58,14 @@
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
 // 20250415 LOE Updated some variables using if_isset and some clean up.
 // 20261110 CDX/ASR Route legacy CRM history before the debtor module gate.
+// 20261218 CDX/ASR Require an explicit booking licence for legacy booking navigation and view.
 
 if (strtolower((string) ($_GET['valg'] ?? '')) === 'historik') {
 	$crmLegacyTab = 'act';
 	require __DIR__ . '/../includes/crmLegacyRoute.php';
 }
 
-#ob_start();
+ob_start();
 @session_start();
 $s_id=session_id();
 
@@ -93,6 +94,7 @@ $firmanavn=NULL;
 $ansat_id = array();
 
 include("../includes/connect.php");
+require_once __DIR__ . '/../includes/bookingAccess.php';
 include("../includes/online.php");
 include("../includes/std_func.php");
 include("../includes/udvaelg.php");
@@ -104,6 +106,9 @@ $returside=if_isset($_GET,NULL,'returside');
 
 
 $valg= strtolower(if_isset($_GET,NULL,'valg'));
+if ($valg === 'rental') {
+	require_booking_access(is_feature_licensed('booking'));
+}
 // Route to separate files for historik and kommission
 if ($valg == 'historik') {
 	include('debitor_historik.php');

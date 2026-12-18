@@ -50,6 +50,7 @@
 // 20261116 CL/ASR mysale/api.php is asked for a booking from a session Mit salg signed in as the customer (mySaleSignIn()), as mysale/api.php?createBooking now books only for that customer.
 // 20261210 CL/MMR SST-999 Closed days in the period move the end one day on per day before the stand is checked: a moved end on a held or blocked day is refused (409), a free one is booked to the moved end.
 //                 Days are compared, not times: a booking from noon on a closed day counts that day too (Codex round 13).
+// 20261218 CDX/ASR PublicBookingDatabase now registers and explicitly licences the booking tenant.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -72,19 +73,6 @@ final class RemoteBookingOverlapTest extends CharacterizationTestCase
         $booking = PublicBookingDatabase::name('_ov_1');
         PublicBookingDatabase::create(static::class, $booking);
         self::$booking = $booking; // from here on tearDownAfterClass() drops it, whatever fails below
-        $master = CharacterizationEnv::connect(CharacterizationEnv::masterDb());
-        try {
-            // Registered like the test tenant, so the staff requests can open it.
-            CharacterizationEnv::rows(
-                $master,
-                "INSERT INTO regnskab (regnskab, dbhost, dbuser, db, version, sidst, brugerantal, posteringer, lukket, administrator)
-                 SELECT 'chartest_overlap', dbhost, dbuser, $1, version, sidst, brugerantal, 1000000, '', administrator
-                 FROM regnskab WHERE db = $2",
-                [$booking, CharacterizationEnv::testDb()]
-            );
-        } finally {
-            pg_close($master);
-        }
 
         $conn = CharacterizationEnv::connect($booking);
         try {

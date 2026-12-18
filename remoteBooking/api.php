@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- remoteBooking/api.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -57,6 +57,7 @@
 // 20261210 CL/MMR SST-999 createBooking moves the end one day on for every closed day in the period (rental_extend_for_closed_days()), before the stand is checked.
 //                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted.
 //
+// 20261218 CDX/ASR Require the requested tenant to have booking enabled before public booking access.
 
 
 $header = "nix";
@@ -64,11 +65,13 @@ $bg = "nix";
 include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
+include_once(__DIR__ . "/../includes/bookingAccess.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalClosedDays.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $db = public_tenant_db(ifset($_GET, "id", ""));
+require_booking_access(booking_enabled_for_database($db), true);
 include(__DIR__ . "/../includes/ordrefunc.php");
 
 $connection = db_connect($sqhost, $squser, $sqpass, $db);

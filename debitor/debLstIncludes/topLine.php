@@ -2,6 +2,7 @@
 //
 // 20250911 LOE Sets value of jobkort directly.
 // 20261113 CL/ASR The Hjælp cell is hidden (the top bar has Hjælp); it stays in the page for the tour.
+// 20261218 CDX/ASR Only display booking navigation with an explicit licence.
 
 include("../includes/oldDesign/header.php");
 include("../includes/topline_settings.php");
@@ -77,7 +78,7 @@ if ($valg == 'kommission') {
 	print "$icon_kommission ".findtekst('909|Kommission', $sprog_id)."</button></a></td>";
 }
 
-if ($menu != "S") {
+if ($menu != "S" && is_feature_licensed('booking')) {
 	print "<td>&nbsp;</td>";
 	print "<td width = '200px' align=center>";
 	print "<a href='../rental/index.php?vare'>";

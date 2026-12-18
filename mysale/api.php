@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- mysale/api.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- mysale/api.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -61,18 +61,21 @@
 // 20261210 CL/MMR SST-998: getAllDates sends the time zone the booking days are checked in (header X-Booking-Timezone), so the booking calendar reads the reservations' days the same way.
 // 20261210 CL/MMR SST-999 createBooking moves the end one day on for every closed day in the period (rental_extend_for_closed_days()), before the stand is checked.
 //                 The loop used strtotime() on rentalclosed.day, a unix time, so no closed day was ever counted; here the loop also ran over an earlier query, not rentalclosed.
+// 20261218 CDX/ASR Require the requested tenant to have booking enabled before public booking access.
 
 $header = "nix";
 $bg = "nix";
 include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/publicTenantDb.php");
+include_once(__DIR__ . "/../includes/bookingAccess.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalClosedDays.php");
 include_once(__DIR__ . "/../includes/stdFunc/rentalBookingCustomer.php");
 include_once(__DIR__ . "/shopLookup.php");
 include_once(__DIR__ . "/../includes/vibrantPayment.php");
 $db = public_tenant_db(ifset($_GET, "db", ""));
+require_booking_access(booking_enabled_for_database($db), true);
 include(__DIR__ . "/../includes/ordrefunc.php"); // opret_ordrelinje(), and levering() and bogfor() for fakturer_ordre()
 
 $connection = db_connect($sqhost, $squser, $sqpass, $db);

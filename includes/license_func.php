@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/license_func.php --- 2024-12-17 ---
+// --- includes/license_func.php --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -12,12 +12,15 @@
 // which is published by The Free Software Foundation; either in version 2
 // of this license or later version of your choice.
 //
-// Copyright (c) 2024 Saldi.dk ApS
+// Copyright (c) 2024-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // Feature licensing functions for controlling access to paid features
 //
 // IMPORTANT: This file must be included AFTER connect.php but BEFORE online.php
 // so that license data is loaded while still connected to the master database.
+// 20261218 CDX/ASR Booking defaults to disabled unless an administrator has granted it explicitly.
+
+require_once(__DIR__ . '/stdFunc/featureLicense.php');
 
 // Global cache for license data - loaded once when this file is included
 $GLOBALS['_license_cache'] = array();
@@ -54,7 +57,7 @@ function _load_license_cache() {
                 $GLOBALS['_license_cache'][$regnskab_id] = array();
             }
             
-            $enabled = $row['enabled'] && $row['enabled'] != 'f' && $row['enabled'] != '0';
+            $enabled = $row['enabled'] && $row['enabled'] !== 'f' && $row['enabled'] !== '0';
             
             // Check expiration
             if ($enabled && $row['expires_at']) {
@@ -78,23 +81,24 @@ _load_license_cache();
  * Check if a feature is licensed for the current regnskab (customer database)
  * 
  * @param string $feature_key The feature to check ('booking', 'lager', 'kreditor', etc.)
+ * @param int|null $regnskabId An explicitly resolved account id, or null for the authenticated account.
  * @return bool True if the feature is enabled and not expired
  */
-function is_feature_licensed($feature_key) {
+function is_feature_licensed($feature_key, $regnskabId = null) {
     global $db_id;
-    
-    // If no database context or cache not loaded, allow access (safety fallback)
-    if (!isset($db_id) || !$db_id || !$GLOBALS['_license_cache_loaded']) {
-        return true;
+    $accountId = $regnskabId ?? ($db_id ?? null);
+
+    // Booking needs an explicit grant, including when the account or licence cache is unavailable.
+    if (!$accountId || !$GLOBALS['_license_cache_loaded']) {
+        return feature_license_default_enabled($feature_key);
     }
     
     // Check cache
-    if (isset($GLOBALS['_license_cache'][$db_id][$feature_key])) {
-        return $GLOBALS['_license_cache'][$db_id][$feature_key];
+    if (isset($GLOBALS['_license_cache'][$accountId][$feature_key])) {
+        return $GLOBALS['_license_cache'][$accountId][$feature_key];
     }
     
-    // If no record exists in cache, feature is allowed (backwards compatibility)
-    return true;
+    return feature_license_default_enabled($feature_key);
 }
 
 /**

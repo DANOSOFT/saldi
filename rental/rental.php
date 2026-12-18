@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordreliste.php --- ver 5.1.1 --- 2026-11-23 ---
+// --- debitor/ordreliste.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -47,11 +47,13 @@
 // 20261116 CL/ASR The clean-up of expired holds keeps a hold whose order is invoiced (status 3 or more, or an invoice number) and ends its expiry (expiry_time NULL), instead of deleting the booking of an invoice.
 //                 Whether the order is invoiced is asked in SQL that PostgreSQL, MySQL and MariaDB run alike; the expiry is compared with TO_TIMESTAMP() as before.
 // 20261123 CL/ASR Integration: remoteBookingLink() builds the link on the scheme, host and port the page was opened on (20261105), with the account in ?db= (SST-992).
+// 20261218 CDX/ASR Require an explicit booking licence before booking access, loading it before online.php switches databases.
     @session_start();
     $s_id=session_id();
     $header = "nix";
     $bg = "nix";
-    include("../includes/connect.php");
+    include(__DIR__ . "/../includes/connect.php");
+    include_once(__DIR__ . "/../includes/bookingAccess.php");
     // The key and level follow the action (the GET name the booking pages call): booking work is debitor.konti and needs
     // write when it changes data, the booking settings are Salg settings, and the stored SMTP login and Vibrant key are
     // secrets, so reading or saving them needs write on E-mail / Integrationer.
@@ -71,7 +73,8 @@
     if ($permission_key !== 'debitor.konti' || array_intersect($rentalWriteActions, array_keys($_GET))) {
         $permission_level = 'write';
     }
-    include("../includes/online.php");
+    include(__DIR__ . "/../includes/online.php");
+    require_booking_access(is_feature_licensed('booking'), true);
     // A request that names a settings action and booking work as well needs both keys.
     if ($permission_key !== 'debitor.konti' && array_diff(array_intersect($rentalWriteActions, array_keys($_GET)), array_keys($rentalOwnKey))) {
         require_permission('debitor.konti', 'write');

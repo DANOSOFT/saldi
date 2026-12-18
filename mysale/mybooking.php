@@ -1,13 +1,17 @@
 <?php
+// 20261218 CDX/ASR Only open the booking page for a tenant whose administrator enabled booking.
     @session_start();
     $s_id=session_id();
     $id = $_GET['id'];
     $condition = $_GET['condition'];
-    include ('../includes/connect.php');
-    include ("../includes/std_func.php");
+    include (__DIR__ . '/../includes/connect.php');
+    include (__DIR__ . "/../includes/std_func.php");
     $query = db_select("SELECT db FROM mysale WHERE link = '" . db_escape_string((string)$id) . "'", __FILE__ . " linje " . __LINE__);
     $row = db_fetch_array($query);
-    $db = $row['db'];
+    $db = $row['db'] ?? null;
+    include_once(__DIR__ . '/../includes/bookingAccess.php');
+    $bookingAvailable = booking_enabled_for_database($db);
+    require_booking_access($bookingAvailable);
     $urlPrefix = "https://ssl8.saldi.dk/laja/mysale/mysale.php?id=";
 if (strpos($id, $urlPrefix) === 0) {
     // Remove the URL prefix

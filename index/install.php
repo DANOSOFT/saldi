@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//------------index/install.php----ver 5.1.1---2026-11-30---
+//------------index/install.php----ver 5.1.1---2026-12-18---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -54,6 +54,7 @@
 // 20261116 CL/MMR SST-984 regnskab gets the e-invoice counter invoices on fresh installs, so a webhook before the first login still counts.
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261130 CL/MMR SST-984 The invoices column uses DEFAULT 0 instead of DEFAULT(0), which older MySQL and MariaDB versions do not accept.
+// 20261218 CDX/ASR New installations create the master licence table without granting booking by default.
 
 session_start();
 ob_start(); //Starter output buffering
@@ -345,6 +346,8 @@ if (isset($_POST['opret'])){
 	operator_panel_schema();
 	include_once(__DIR__ . "/../includes/structure/partnerPanelSchema.php"); # the accountant panel's master tables (SD-816)
 	partner_panel_schema();
+	include_once(__DIR__ . "/../includes/structure/licenseFeaturesSchema.php");
+	license_features_schema();
 	$qtxt = "insert into settings(var_name,var_grp,var_value,var_description,user_id) values ";
 	$qtxt.= "('timezone','globals','Europe/Copenhagen','Global Timezone','0')";
 	db_modify($qtxt,__FILE__ . " linje " . __LINE__);

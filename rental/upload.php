@@ -6,13 +6,16 @@
 //                It goes to customer.txt with the other rows that are not imported, and so does a row whose period ends before it starts.
 //
     // get uploaded file
+// 20261218 CDX/ASR Require an explicit booking licence before booking access, loading it before online.php switches databases.
     @session_start();
     $s_id=session_id();
     $header = "nix";
     $bg = "nix";
-    include("../includes/connect.php");
+    include(__DIR__ . "/../includes/connect.php");
+    include_once(__DIR__ . "/../includes/bookingAccess.php");
     $permission_key = 'debitor.konti';
-    include("../includes/online.php");
+    include(__DIR__ . "/../includes/online.php");
+    require_booking_access(is_feature_licensed('booking'));
     include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
     if(isset($_POST["submit"])){
     $target_dir = "uploads/";
