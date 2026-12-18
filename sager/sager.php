@@ -60,6 +60,7 @@
 // 20261120 CL/MMR MB-158 «funktion» only selects one of the page's own views; any other value shows the case list.
 // 20261125 CL/MMR MB-158 «kontrolskema» is not a view: its function is commented out, so the value shows the case list instead of a fatal error.
 // 20261218 CL/MMR SST-942 akkordliste(): a case or task without approved wage slips shows «Ingen akkordliste» instead of a blank page (min() on an unset date list).
+//                 The case and task ids are read as integers before they reach the queries.
 
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
@@ -3851,16 +3852,16 @@ function akkordliste() {
 	global $regnaar;
 	global $sprog_id;
 
-	$id=if_isset($_GET['sag_id']);
-	$opg_id=if_isset($_POST['opg_id'])*1;
-	$opg_id2=if_isset($_POST['opg_id2'])*1;
+	$id = (int)ifset($_GET, 'sag_id', 0);
+	$opg_id = (int)ifset($_POST, 'opg_id', 0);
+	$opg_id2 = (int)ifset($_POST, 'opg_id2', 0);
 	if ($opg_id == $opg_id2) $opg_id2 = '0';
 	if ($opg_id == '0') $opg_id2 = '0';
 	$akkordfraSoeg=if_isset($_POST['akkordfraSoeg']);
 	$akkordtilSoeg=if_isset($_POST['akkordtilSoeg']);
 	if (!$akkordfraSoeg) $akkordfraSoeg=if_isset($_GET['akkordfraSoeg']);
 	if (!$akkordtilSoeg) $akkordtilSoeg=if_isset($_GET['akkordtilSoeg']);
-	if (!$opg_id) $opg_id=if_isset($_GET['opg_id']);
+	if (!$opg_id) $opg_id = (int)ifset($_GET, 'opg_id', 0);
 	//echo "sag_id: $id<br>";
 	//echo "opg_id: $opg_id<br>";
 	//echo "opg_id2: $opg_id2<br>";
@@ -4061,6 +4062,7 @@ function akkordliste() {
 		}
 	}
 	// Her hentes 'nr' og 'beskrivelse' fra opgaver til visning på akkordliste
+	$opg_nr = $opg_beskrivelse = $opg_nr2 = $opg_beskrivelse2 = '';
 	if ($opg_id) {
 		$r=db_fetch_array(db_select("SELECT * FROM opgaver WHERE assign_to = 'sager' AND id = '$opg_id'",__FILE__ . " linje " . __LINE__));
 		$opg_nr=$r['nr'];
