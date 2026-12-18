@@ -29,7 +29,8 @@
 // 20261218 CL/ASR Reads the item group, its sales account and the VAT rate of the fiscal year in use ($regnaar).
 //                 Without the year, the item group came from the first fiscal year and the account from the newest.
 //                 A ledger whose chart of accounts changed between two years showed and saved prices on the card without VAT, while the item list and orders added it.
-//                 A VAT-free group (box7) gives 0 also when box7 is NULL, and a missing group or rate gives 0 instead of NULL.
+//                 Only box7 'on' makes a group VAT-free, also when box7 is NULL, and a missing group or rate gives 0 instead of NULL.
+//                 Without a row for the year, the account comes from the newest year, not the highest id.
 
 function vatPercent($group) {
 	global $regnaar;
@@ -41,7 +42,7 @@ function vatPercent($group) {
 	if (!$r || $r['box7'] == 'on') return 0;
 	$accountNo = (int)$r['box4'];
 	$qtxt = "select moms from kontoplan where kontonr='$accountNo' ";
-	$qtxt.= "order by case when regnskabsaar='$year' then 0 else 1 end, id desc limit 1";
+	$qtxt.= "order by case when regnskabsaar='$year' then 0 else 1 end, regnskabsaar desc, id desc limit 1";
 	$r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
 	$vatType = substr($r['moms'] ?? '',0,1).'M';  #20230425
 	$vatCode = substr($r['moms'] ?? '',1);
