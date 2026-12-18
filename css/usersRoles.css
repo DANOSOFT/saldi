@@ -17,7 +17,8 @@
    20261111 CDX/ASR Use the user's chosen blue selection fill and accent from the role list and settings navigation, keeping sensitive headings readable.
    20261114 CL/ASR The column heading (Rettighed · Ingen adgang · Kun visning · Fuld adgang) is a light orange with dark text instead of the strong blue, to mark it as the
                    key row; a group's heading (Finans) is a clearer light blue, and its Sæt gruppens adgang row a quiet grey, so the three kinds of row read apart from the
-                   permission rows (owner, 14 Nov 2026). Mixed from the theme's amber, blue and text over the surface, so the dark theme follows. */
+                   permission rows (owner, 14 Nov 2026). Mixed from the theme's amber, blue and text over the surface, so the dark theme follows.
+   20261217 CL/MMR SD-914 The .ur-pw link rules are gone: Sæt ny adgangskode is a section of its own on the user card (.ur-card-section, css/usersPeople.css). */
 
 /* the page runs in quirks mode (online.php's HTML 4.01 doctype), where tables do not inherit the colour: black, not --sk-text */
 .sk .sk-table { color: var(--sk-text); }
@@ -64,8 +65,6 @@
 .sk .ur-checkrow > input { margin-top: 2px; }
 .sk .ur-checkrow b { display: block; font-weight: 500; }
 .sk .ur-checkrow small { display: block; margin-top: 2px; font-size: var(--sk-fs-s); line-height: 1.4; color: var(--sk-text-2); }
-.sk .ur-pw { margin: 0 0 12px; }
-.sk .ur-pw > summary { width: max-content; margin-bottom: 8px; color: var(--sk-link); font-size: var(--sk-fs-s); font-weight: 500; cursor: pointer; }
 .sk .ur-access { border: 1px solid var(--sk-border); border-radius: var(--sk-r); }
 .sk .sk-kv.ur-access > li:nth-last-child(1 of :not([hidden])) { border-bottom: 0; }
 .sk .sk-kv.ur-access > li > .ur-lv-none { color: var(--sk-text-3); font-weight: 400; }
