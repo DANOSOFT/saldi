@@ -23,27 +23,29 @@
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260930 CL/NTR Created from serialnumber.php so other pages can replace addslashes() in JavaScript strings.
-// 20261218 CL/MMR SST-1163 Legacy (LATIN9) text is read as Windows-1252, the charset the browser shows the ISO-8859-1 pages in, so € – ’ typed in the browser no longer become invisible control characters.
-//                 A caller with ISO-8859-15 text (the product lookup's search term) says so with $legacyEncoding.
+// 20261218 CL/MMR SST-1163 New optional $legacyEncoding: a caller whose LATIN9 text was typed in the browser (Windows-1252, € – ’ as 0x80 0x96 0x92) passes 'Windows-1252', so those characters no longer become invisible control characters.
+//                 The default stays ISO-8859-15, because catalogue text is stored that way (€ as 0xA4) and reaches many dialogs (Codex r2).
 
 if (!function_exists('jsString')) {
 	/**
 	 * Turns text into a quoted JavaScript string literal, including the surrounding double quotes.
 	 *
 	 * Legacy (non-UTF8) databases return single-byte text, which json_encode() rejects, so each part is
-	 * converted to UTF-8 on its own before the parts are concatenated. That text is read as Windows-1252:
-	 * the pages say ISO-8859-1, so the browser shows and sends Windows-1252 (€ is 0x80, – 0x96, ’ 0x92),
-	 * and findtekst() gives ISO-8859-1, which reads the same. Text deliberately stored as ISO-8859-15
-	 * (€ is 0xA4) needs $legacyEncoding = 'ISO-8859-15'. Non-ASCII characters are
+	 * converted to UTF-8 on its own before the parts are concatenated. A LATIN9 database holds text in two
+	 * single-byte charsets: what the browser typed is Windows-1252 (the pages say ISO-8859-1; € is 0x80,
+	 * – 0x96, ’ 0x92), while catalogue and price-list text is stored as ISO-8859-15 (€ is 0xA4). The bytes
+	 * cannot tell them apart, so the caller says which: the default is ISO-8859-15, and a caller whose parts
+	 * are browser text (with findtekst() translations, ISO-8859-1, which reads the same) passes 'Windows-1252'.
+	 * Non-ASCII characters are
 	 * emitted as \uXXXX escapes, so the output is ASCII and valid in either page charset.
 	 * < > & ' " are escaped too, so the literal cannot break out of a <script> block. Inside an
 	 * HTML attribute (e.g. onclick="...") also wrap the result in htmlspecialchars($js, ENT_QUOTES, 'UTF-8').
 	 *
 	 * @param string[] $parts          Text pieces, concatenated in order (translations, user data, separators).
-	 * @param string   $legacyEncoding The charset of the pieces on a non-UTF8 database; ignored on UTF8.
+	 * @param string   $legacyEncoding The charset of the pieces on a non-UTF8 database ('ISO-8859-15' or 'Windows-1252'); ignored on UTF8.
 	 * @return string The JavaScript string literal.
 	 */
-	function jsString(array $parts, $legacyEncoding = "Windows-1252") {
+	function jsString(array $parts, $legacyEncoding = "ISO-8859-15") {
 		global $db_encode;
 		$text = "";
 		foreach ($parts as $part) {

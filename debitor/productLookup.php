@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/productLookup.php --- ver 5.1.1 --- 2026-12-18 ---
+// --- debitor/productLookup.php --- ver 5.1.1 --- 2026-11-26 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -46,7 +46,6 @@
 // 20261126 CDX/NTR Render UTF-8 catalogue strings as entities on legacy pages and submit item numbers explicitly as UTF-8.
 // 20261126 CDX/NTR Keep creation responses free of classic-menu and stale-tenant output before status headers.
 // 20261126 CDX/NTR Decode browser search fields in their submitted charset and retain database-encoded order fallbacks.
-// 20261218 CL/MMR SST-1163 The automatic search tells jsString() that the search term is ISO-8859-15, as before, now that jsString() reads other LATIN9 text as Windows-1252.
 @session_start();
 $s_id = session_id();
 $priceListPost = $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['plVarenr']);
@@ -774,9 +773,7 @@ print "<script type=\"text/javascript\">
             }
         }
         // Match the order's item-number or description lookup, including its automatic grid search.
-        // On LATIN9 the term is ISO-8859-15 on both paths: externalPriceListDatabaseText() for browser input, and the
-        // database fallback holds item text that the catalogue stores as ISO-8859-15 (€ is 0xA4).
-        var findParam = " . (jsString(array((string) $find), 'ISO-8859-15') ?: '""') . ";
+        var findParam = " . (jsString(array((string) $find)) ?: '""') . ";
         if (findParam) {
             var searchInput = $('input[name=\"search[productLookup" . $id . "][" . ($fokus === 'beskrivelse' ? 'beskrivelse' : 'varenr') . "]\"]');
             if (searchInput.length && !searchInput.val()) {

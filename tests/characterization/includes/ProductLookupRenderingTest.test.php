@@ -4,7 +4,6 @@
 // 20261126 CDX/NTR Cover LATIN9 search text in the actual automatic-search script.
 // 20261126 CDX/NTR Decode both browser search fields as Windows-1252 on legacy pages while preserving database-encoded fallbacks.
 // 20261130 CL/MMR SST-1051 Post the item-number field under its rendered name (vare0) and check that an item number with an apostrophe or æøå reaches the lookup as typed.
-// 20261218 CL/MMR SST-1163 The automatic search keeps a catalogue item number stored as ISO-8859-15 (€ Š Œ Ž Ÿ) after jsString() reads other LATIN9 text as Windows-1252.
 
 use PHPUnit\Framework\TestCase;
 
@@ -81,9 +80,6 @@ final class ProductLookupRenderingTest extends TestCase
         try {
             $find = mb_convert_encoding('Pære €', 'ISO-8859-15', 'UTF-8');
             self::assertSame('Pære €', self::submitGrid('beskrivelse', $find)['search[productLookup11][beskrivelse]']);
-            // The order's database fallback with a catalogue item number (externalPriceList stores ISO-8859-15).
-            $find = mb_convert_encoding('P€ŠŒŽŸ', 'ISO-8859-15', 'UTF-8');
-            self::assertSame('P€ŠŒŽŸ', self::submitGrid('varenr', $find)['search[productLookup11][varenr]']);
         } finally {
             $GLOBALS['db_encode'] = $previous;
         }

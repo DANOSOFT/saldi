@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- lager/lister/serialnumber.php --- ver 5.1.1 --- 2026-11-13 ---
+// ---- lager/lister/serialnumber.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -40,6 +40,7 @@
 // 20261104 LOE MB-62 A read-only Items user may not rename or delete a serial number.
 //              The write icons are not drawn and a posted form is refused before either db_modify.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261218 CL/MMR SST-1163 The rename and delete dialogs read the serial number as Windows-1252 (typed in the browser), so € – ’ in it show instead of invisible characters on a LATIN9 regnskab.
 @session_start();
 $s_id = session_id();
 
@@ -349,11 +350,12 @@ ORDER BY
         if ($row['salgs_ordre'] == "") {
             // The three values below are JavaScript expressions placed inside double-quoted onclick
             // attributes: jsString() makes each a safe JS string literal, htmlspecialchars() makes
-            // the literal safe inside the HTML attribute.
+            // the literal safe inside the HTML attribute. A serial number is typed in the browser, so on a
+            // LATIN9 regnskab it is Windows-1252 (findtekst()'s ISO-8859-1 reads the same).
             $serienr       = $row['serienr'];
-            $renamePrompt  = htmlspecialchars(jsString(array(findtekst('4996|Hvad skal serienummeret omdøbes til?', $sprog_id), "\n", findtekst('1497|Serienummer', $sprog_id), ": ", $serienr)), ENT_QUOTES, 'UTF-8');
-            $renameConfirm = htmlspecialchars(jsString(array(findtekst('4997|Omdøb', $sprog_id), " ", $serienr, " ", findtekst('904|til', $sprog_id), " ")), ENT_QUOTES, 'UTF-8');
-            $deleteConfirm = htmlspecialchars(jsString(array(findtekst('1099|Slet', $sprog_id), " ", $serienr, "?")), ENT_QUOTES, 'UTF-8');
+            $renamePrompt  = htmlspecialchars(jsString(array(findtekst('4996|Hvad skal serienummeret omdøbes til?', $sprog_id), "\n", findtekst('1497|Serienummer', $sprog_id), ": ", $serienr), "Windows-1252"), ENT_QUOTES, 'UTF-8');
+            $renameConfirm = htmlspecialchars(jsString(array(findtekst('4997|Omdøb', $sprog_id), " ", $serienr, " ", findtekst('904|til', $sprog_id), " "), "Windows-1252"), ENT_QUOTES, 'UTF-8');
+            $deleteConfirm = htmlspecialchars(jsString(array(findtekst('1099|Slet', $sprog_id), " ", $serienr, "?"), "Windows-1252"), ENT_QUOTES, 'UTF-8');
 
             return <<<HTML
             <td class='filler-row'> <!-- Automatically gets removed on export -->
