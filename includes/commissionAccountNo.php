@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/commissionAccountNo.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- includes/commissionAccountNo.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,7 @@
 // ----------------------------------------------------------------------
 // 20261217 CL/MMR SST-1020 Created: reads the customer account number from a kommission item number (kbsil10000) and from a kommission settlement text («Afr: 10000 ...») with any number of digits.
 //                 5-digit customers work, and customer 1000 is never read from kbsil10000 or «Afr: 10000».
+// 20261218 CL/MMR SST-1020 commissionSettlementDebtor(): a bank line «Afr: N - Name» goes to debtor N only when that debtor exists and no creditor N could have been paid with it (CodeRabbit).
 
 if (!function_exists('commissionItemNoAccount')) {
 	/**
@@ -62,5 +63,40 @@ if (!function_exists('commissionSettlementAccount')) {
 			return $m[1];
 		}
 		return '';
+	}
+}
+
+if (!function_exists('commissionSettlementDebtor')) {
+	/**
+	 * The debtor a bank line with a kommission settlement text pays, for the bank import's automatic match.
+	 *
+	 * kreditor/betalinger.php writes the same «Afr: <account> - <name>» reference for a creditor payment as
+	 * debitor/betalinger.php does for a debtor, and the account numbers of debtors and creditors can be the same.
+	 * Only the settlement's own period form («Afr: 10000 01-11-26 - 30-11-26», Afregn kommission and
+	 * loppeafregning) is written for debtors alone. So the line goes to debtor <account> when that debtor exists and
+	 * either the text has the period form or no creditor has the same account number; otherwise it is left unmatched
+	 * for the user, rather than saved on a debtor it may not belong to.
+	 *
+	 * @param string|null $text Bank text.
+	 * @return string The debtor's account number, or '' when the line is not matched to a debtor.
+	 */
+	function commissionSettlementDebtor($text) {
+		$account = commissionSettlementAccount($text);
+		if ($account === '') {
+			return '';
+		}
+		$accountSql = db_escape_string($account);
+		$qtxt = "select id from adresser where art = 'D' and kontonr = '$accountSql'";
+		if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+			return '';
+		}
+		if (preg_match('/^Afr:\s*[0-9]+\s+[0-9]/', (string)$text)) {
+			return $account; # the settlement period follows the number: only debtors get it
+		}
+		$qtxt = "select id from adresser where art = 'K' and kontonr = '$accountSql'";
+		if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+			return ''; # a creditor payment from kreditor/betalinger.php reads the same
+		}
+		return $account;
 	}
 }

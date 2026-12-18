@@ -4,7 +4,7 @@
 //                        \__ \/ _ \| |_| | | |
 //                        |___/_/ \_|___|__/|_|
 //
-// --- finans/bankReconcile.php --- ver 5.1.1 --- 2026.12.17 ---
+// --- finans/bankReconcile.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -64,6 +64,7 @@
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261217 CL/MMR SST-1020 A bank line «Afr: 10000 ...» goes to debitor 10000: the account is all digits after «Afr:» (commissionSettlementAccount()), not 4.
+// 20261218 CL/MMR SST-1020 That debtor must exist, and «Afr: N - Name», which a creditor payment also has, is left unmatched when creditor N exists too (commissionSettlementDebtor(), CodeRabbit).
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -707,9 +708,9 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 						$faktura=$r['fakturanr'];
 						$debet=$r['kontonr']*1;
 						$d_type='D';
-					} elseif (commissionSettlementAccount($beskrivelse) !== '') { #20201107, 20261217
+					} elseif (commissionSettlementDebtor($beskrivelse) !== '') { #20201107, 20261217, 20261218
 						$d_type='D';
-						$debet=commissionSettlementAccount($beskrivelse);
+						$debet=commissionSettlementDebtor($beskrivelse);
 					} elseif (substr($beskrivelse,0,4)=='Afr:' && substr($beskrivelse,-8,1)=='-' && substr($beskrivelse,-5,1)=='-') { #20170608
 						list($tmp,$debet,$tmp)=explode(" ",$beskrivelse);
 						$d_type='D';

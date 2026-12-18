@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.17 ---
+// --- finans/bankimport.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -64,6 +64,7 @@
 // 20261210 CL/LH A refused «Importér» shows the preview again, so vis_data() keeps only known column names (bank_import_column_names()) for the form and the saved import settings (Codex round 3 on PR #1246).
 //                vis_data() prints every bank text, the posted splitter, «Vend», file name and voucher number as text.
 // 20261217 CL/MMR SST-1020 A bank line «Afr: 10000 ...» goes to debitor 10000: the account is all digits after «Afr:» (commissionSettlementAccount()), not 4.
+// 20261218 CL/MMR SST-1020 That debtor must exist, and «Afr: N - Name», which a creditor payment also has, is left unmatched when creditor N exists too (commissionSettlementDebtor(), CodeRabbit).
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -892,9 +893,9 @@ function flyt_data($kladde_id,$filnavn,$splitter,$feltnavn,$feltantal,$kontonr,$
 						$faktura=$r['fakturanr'];
 						$debet=(int)$r['kontonr'];
 						$d_type='D';
-					} elseif (commissionSettlementAccount($beskrivelse) !== '') { #20201107, 20261217
+					} elseif (commissionSettlementDebtor($beskrivelse) !== '') { #20201107, 20261217, 20261218
 						$d_type='D';
-						$debet=commissionSettlementAccount($beskrivelse);
+						$debet=commissionSettlementDebtor($beskrivelse);
 					} elseif (substr($beskrivelse,0,4)=='Afr:' && substr($beskrivelse,-8,1)=='-' && substr($beskrivelse,-5,1)=='-') { #20170608
 						list($tmp,$debet,$tmp)=explode(" ",$beskrivelse);
 						$d_type='D';
