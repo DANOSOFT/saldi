@@ -25,6 +25,7 @@
 // 20261217 CL/MMR SST-1020 Created: reads the customer account number from a kommission item number (kbsil10000) and from a kommission settlement text («Afr: 10000 ...») with any number of digits.
 //                 5-digit customers work, and customer 1000 is never read from kbsil10000 or «Afr: 10000».
 // 20261218 CL/MMR SST-1020 commissionSettlementDebtor(): a bank line «Afr: N - Name» goes to debtor N only when that debtor exists and no creditor N could have been paid with it (CodeRabbit).
+//                 Only a whole settlement period (both dates) counts as written for debtors alone (Codex).
 
 if (!function_exists('commissionItemNoAccount')) {
 	/**
@@ -72,10 +73,10 @@ if (!function_exists('commissionSettlementDebtor')) {
 	 *
 	 * kreditor/betalinger.php writes the same «Afr: <account> - <name>» reference for a creditor payment as
 	 * debitor/betalinger.php does for a debtor, and the account numbers of debtors and creditors can be the same.
-	 * Only the settlement's own period form («Afr: 10000 01-11-26 - 30-11-26», Afregn kommission and
-	 * loppeafregning) is written for debtors alone. So the line goes to debtor <account> when that debtor exists and
-	 * either the text has the period form or no creditor has the same account number; otherwise it is left unmatched
-	 * for the user, rather than saved on a debtor it may not belong to.
+	 * Only the settlement's own period form («Afr: 10000 01112026 - 30112026» from Afregn kommission, «Afr: 10000
+	 * 01-11-26 - 30-11-26») is written for debtors alone; it must have both dates. So the line goes to debtor
+	 * <account> when that debtor exists and either the text has the period form or no creditor has the same account
+	 * number; otherwise it is left unmatched for the user, rather than saved on a debtor it may not belong to.
 	 *
 	 * @param string|null $text Bank text.
 	 * @return string The debtor's account number, or '' when the line is not matched to a debtor.
@@ -90,8 +91,11 @@ if (!function_exists('commissionSettlementDebtor')) {
 		if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
 			return '';
 		}
-		if (preg_match('/^Afr:\s*[0-9]+\s+[0-9]/', (string)$text)) {
-			return $account; # the settlement period follows the number: only debtors get it
+		// A whole settlement period after the number (01-11-26 - 30-11-26, 01-11-2026 - 30-11-2026, or 01112026 - 30112026
+		// as Afregn kommission writes it): only debtors get it. A single digit or a year alone is not a period.
+		$date = '(?:[0-9]{1,2}-[0-9]{1,2}-(?:[0-9]{4}|[0-9]{2})|[0-9]{8}|[0-9]{6})';
+		if (preg_match('/^Afr:\s*[0-9]+\s+' . $date . '\s+-\s+' . $date . '(?:\s|\(|$)/', (string)$text)) {
+			return $account;
 		}
 		$qtxt = "select id from adresser where art = 'K' and kontonr = '$accountSql'";
 		if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
