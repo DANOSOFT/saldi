@@ -105,6 +105,20 @@ PHP);
         self::assertSame([], $page['warnings']);
     }
 
+    public function testAnActiveCaseWithoutAStartDateShowsTheChartForItsPlannedTasks(): void
+    {
+        $page = $this->render('', '', [[
+            'id' => '35', 'nr' => '2', 'status' => 'Montage', 'beskrivelse' => 'Demontage', 'omfang' => '', 'udf_firmanavn' => '',
+            'ref' => '', 'oprettet_af' => 'test', 'tidspkt' => '1762300000', 'kunde_ref' => '',
+            'opg_planfra' => '2026-11-12', 'opg_plantil' => '2026-11-13', 'opg_tilknyttil' => 'demontage',
+        ]]);
+        self::assertStringContainsString('<div id="ganttChart"></div>', $page['html'], 'the chart is drawn for the planned task');
+        self::assertStringContainsString('series: []}', $page['ganttData'], "the case's own row has no bar");
+        self::assertStringContainsString('start: new Date(2026,10,12), end: new Date(2026,10,13)', $page['ganttData']);
+        self::assertStringNotContainsString('new Date(,', $page['ganttData']);
+        self::assertSame([], $page['warnings'], 'no warning, also not the never-set $planfraned');
+    }
+
     public function testACaseWithPlanDatesKeepsItsBar(): void
     {
         $page = $this->render('2026-11-05', '2026-11-20', []);
@@ -128,9 +142,9 @@ PHP);
             'planfraop' => $from, 'plantilop' => $to,
         ];
         $tables = ["select * from sager where id='7'" => [$case], 'FROM opgaver' => $tasks];
-        // Warnings are collected, not shown. Two legacy notices are outside this ticket: $planfraned is never set
-        // (its line is commented out) and $opg_id only exists when the case has a planned task.
-        $legacy = ['Undefined variable $planfraned', 'Undefined variable $opg_id'];
+        // Warnings are collected, not shown. One legacy notice is outside this ticket: $opg_id only exists when the
+        // case has a planned task.
+        $legacy = ['Undefined variable $opg_id'];
         $script = '$GLOBALS["warnings"] = [];'
             . '$legacy = ' . var_export($legacy, true) . ';'
             . 'set_error_handler(static function ($severity, $message, $file, $line) use ($legacy) {'

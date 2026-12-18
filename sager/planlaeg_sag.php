@@ -1,6 +1,7 @@
 <?php
 // 20261110 CDX/NTR Use one Gantt save callback for valid identifiers and visible failed-save recovery.
 // 20261218 CL/MMR SST-956 A case without plan dates gets no bar instead of the invalid script new Date(,-1,).
+//                 The chart is also shown for a case without a start date when it has planned tasks (the never-set $planfraned is gone).
 	@session_start();	# Skal angives oeverst i filen??!!
 	$s_id=session_id();
 	
@@ -189,7 +190,7 @@
 	print "<div class=\"ganttcontent\">\n";
 	
 	//echo $ganttdata;
-	if ($status!='Beregning' && $status!='Tilbud' && $status!='Afsluttet' && ($planfraop || $planfraned)) {
+	if ($status!='Beregning' && $status!='Tilbud' && $status!='Afsluttet' && ($planfraop || $antal_opgaver > 0)) {
 		print "<div id=\"ganttChart\"></div>";
 		if (!$opg_id) {
 			print "<div style=\"text-align:center;\"><br><p style=\"font-size:14px;color:#cd3300;\">".findtekst('3230|Ingen aktive opgaver på sagen', $sprog_id)."!</p><p>".findtekst('3231|HUSK at vælge start- og slutdato på opgave, hvis den skal vises', $sprog_id)."</p></div>";
