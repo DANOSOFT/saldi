@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-17 ---
+//--- includes/ordrefunc.php ---ver 5.1.1 ----2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -215,6 +215,7 @@
 //                 The unused reads of the missing serienr and batch_kob_id columns and the unused counter are gone, and $diff starts at 0.
 //                 Its ids and fiscal year are cast and its text values escaped before they go into SQL, and its one-line if bodies have braces (Codex).
 //                 The quantity is copied as stored; the price calculation is unchanged (Morten 17/12).
+// 20261218 CL/MMR SST-1171 batch_kob(): the text values read from the database are escaped with db_escape_string(..., false), so a LATIN9 ledger keeps their bytes (Saul's review on #1447).
 
 include_once(__DIR__ . '/stdFunc/fefo.php'); # fefo_order_clause() - used by batch()
 require_once __DIR__ . '/sharedFile.php';
@@ -2358,9 +2359,10 @@ function batch_kob($id, $art)
 	global $regnaar;
 
 	# 20261217 ids and the fiscal year are cast, text values escaped before they go into SQL; prices are computed as before (SST-1171)
+	# 20261218 every text value here is read from the database, so it is escaped with false: a LATIN9 ledger keeps its bytes (SST-1171, Saul's review on #1447)
 	$id = (int)$id;
 	$regnaarSql = (int)$regnaar;
-	$fakturadateSql = db_escape_string((string)$fakturadate);
+	$fakturadateSql = db_escape_string((string)$fakturadate, false);
 
 	$r = db_fetch_array(db_select("select box6 from grupper where art = 'DIV' and kodenr = '3'", __FILE__ . " linje " . __LINE__));
 	$fifo = $r['box6'];
@@ -2370,13 +2372,13 @@ function batch_kob($id, $art)
 	while ($row = db_fetch_array($query)) {
 		$batch_id = (int)$row['id'];
 		$vare_id = (int)$row['vare_id'];
-		$antal = db_escape_string((string)$row['antal']); # copied as stored (numeric text), not through a float
+		$antal = db_escape_string((string)$row['antal'], false); # copied as stored (numeric text), not through a float
 		$linje_id = (int)$row['linje_id'];
 		$query2 = db_select("select id, pris, rabat, projekt, bogf_konto from ordrelinjer where id = $linje_id", __FILE__ . " linje " . __LINE__);
 		$row2 = db_fetch_array($query2);
 		$ordre_linje_id = (int)$row2['id'];
 		$bogf_konto = $row2['bogf_konto'];
-		$projekt = db_escape_string((string)$row2['projekt']); # 20261217 batch_kob has no projekt column; only used in SQL (SST-1171)
+		$projekt = db_escape_string((string)$row2['projekt'], false); # 20261217 batch_kob has no projekt column; only used in SQL (SST-1171)
 		$pris = $row2['pris'] - ($row2['pris'] * $row2['rabat'] / 100);
 		if ($row['pris']) {
 			$diff = $pris - $row['pris'];
@@ -2384,12 +2386,12 @@ function batch_kob($id, $art)
 		db_modify("update batch_kob set pris=$pris, fakturadate='$fakturadateSql' where id=$batch_id", __FILE__ . " linje " . __LINE__);
 		$query2 = db_select("select gruppe from varer where id = $vare_id", __FILE__ . " linje " . __LINE__);
 		$row2 = db_fetch_array($query2);
-		$gruppe = db_escape_string((string)$row2['gruppe']);
+		$gruppe = db_escape_string((string)$row2['gruppe'], false);
 		$query2 = db_select("select * from grupper where art='VG' and kodenr='$gruppe' and fiscal_year = '$regnaarSql'", __FILE__ . " linje " . __LINE__);
 		$row2 = db_fetch_array($query2);
 		$box1 = trim($row2['box1']);
-		$box2 = db_escape_string(trim($row2['box2']));
-		$box3 = db_escape_string(trim($row2['box3']));
+		$box2 = db_escape_string(trim($row2['box2']), false);
+		$box3 = db_escape_string(trim($row2['box3']), false);
 		$box4 = trim($row2['box4']);
 		$box8 = trim($row2['box8']);
 		$box9 = trim($row2['box9']);
@@ -2408,7 +2410,7 @@ function batch_kob($id, $art)
 		if ($bogf_konto) {
 			$box4 = $bogf_konto;
 		}
-		$box4 = db_escape_string((string)$box4);
+		$box4 = db_escape_string((string)$box4, false);
 		db_modify("update ordrelinjer set bogf_konto='$box4' where id=$ordre_linje_id", __FILE__ . " linje " . __LINE__);
 		if ($box9 == 'on' && $box1 && $box2) { # Batchkontrol og lagerværdi føres.
 			$pris = $pris - $diff;

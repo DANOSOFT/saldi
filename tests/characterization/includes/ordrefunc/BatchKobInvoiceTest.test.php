@@ -13,6 +13,8 @@
 // 20261217 CL/MMR SST-1171 Created.
 // 20261217 CL/MMR SST-1171 The item group's box3 is restored too, and the restore is checked (Codex).
 // 20261217 CL/MMR SST-1171 Large quantities on both stock paths are checked digit for digit; prices as before the fix, also at a half step (Codex, Morten).
+// 20261218 CL/MMR SST-1171 LATIN9 installation: a stored project whose bytes are also valid UTF-8 keeps them (Saul's review on #1447).
+//                 The 'box3 blank' data set is named for what it checks: the restore of a blank box3 (Saul).
 
 require_once __DIR__ . '/../../support/CharacterizationTestCase.php';
 
@@ -107,6 +109,36 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
     }
 
     /**
+     * @return array<string, array{0: string}> Project numbers whose LATIN9 bytes are also valid UTF-8: Æ§1 is C6 A7 31
+     *                                         (U+01A7 in UTF-8) and ÃŠble is C3 A6 62 6C 65 ("æble" in UTF-8).
+     */
+    public static function latin9ProjectsThatLookLikeUtf8(): array
+    {
+        return [
+            'C6 A7' => ['Æ§1'],
+            'C3 A6' => ['ÃŠble'],
+        ];
+    }
+
+    /**
+     * On a LATIN9 installation the order line's project is read in the connection's encoding. Escaped as typed input
+     * (db_escape_string() without false) it would be converted to Windows-1252; escaped with false both stock lines keep
+     * it exactly as stored.
+     */
+    #[DataProvider('latin9ProjectsThatLookLikeUtf8')]
+    public function test_the_stock_lines_keep_a_stored_latin9_project(string $project): void
+    {
+        [$sale, $lineId, $batchId, $item] = $this->saleWithBatchKobRow($project);
+
+        [$out] = $this->runBatchKobBefore2015($sale['id'], $item, 'box8', 'LATIN9');
+
+        $this->assertSame([], $out['diagnostics'], 'batch_kob() raises no PHP warnings or notices');
+        $lines = self::rows('SELECT projekt FROM ordrelinjer WHERE ordre_id = $1 AND posnr = -1', [$sale['id']]);
+        $this->assertCount(2, $lines, 'batch_kob() made the two stock lines');
+        $this->assertSame([$project, $project], array_column($lines, 'projekt'), 'both stock lines have the order line project as stored');
+    }
+
+    /**
      * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}>
      *         [stock path, quantity, line price, discount %, cost price, expected stock line and batch price], as numeric(15,3) text
      */
@@ -153,9 +185,10 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
      * back exactly and check that they are.
      *
      * @param array<string, mixed> $item
+     * @param string $charset The installation's charset (e.g. LATIN9), or '' for the stack's own.
      * @return array{0: array<string, mixed>, 1: string, 2: string} [runner answer, stock account, cost account]
      */
-    private function runBatchKobBefore2015(int $orderId, array $item, string $path): array
+    private function runBatchKobBefore2015(int $orderId, array $item, string $path, string $charset = ''): array
     {
         $where = "art = 'VG' AND kodenr = $1 AND fiscal_year = $2";
         $groupKey = [(string)$item['gruppe'], self::$regnaar];
@@ -177,7 +210,7 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
                 [...$groupKey, $stockAccount, $stockAccount, $costAccount, $path === 'box8' ? 'on' : '', $path === 'box9' ? 'on' : '']
             );
 
-            $out = $this->runChildJson('run_batch_kob.php', [$orderId, CharacterizationEnv::testDb(), 'DO']);
+            $out = $this->runChildJson('run_batch_kob.php', array_merge([$orderId, CharacterizationEnv::testDb(), 'DO'], $charset !== '' ? [$charset] : []));
         } finally {
             self::rows("UPDATE grupper SET box2 = $2 WHERE art = 'RA' AND kodenr = $1", [(string)self::$regnaar, $ra['box2']]);
             self::rows(
@@ -195,7 +228,7 @@ final class BatchKobInvoiceTest extends CharacterizationTestCase
     {
         return [
             'box3 as installed' => [false],
-            'box3 blank' => [true],
+            'box3 blank before the test, restored blank' => [true],
         ];
     }
 
