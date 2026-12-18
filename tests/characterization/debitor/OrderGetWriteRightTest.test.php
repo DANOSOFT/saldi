@@ -28,6 +28,7 @@
 // 20261210 CL/MMR MB-178 Merge with master's #1199: an order link with a numeric konto_id asks for write with or without fokus, and the expectations say so.
 //                 The check still decides for a konto_id that is not a number.
 // 20261210 CL/MMR MB-178 Review (Greptile): the text lookup stops the page only for an id that (int) reads as other than 0, in the helper and at the permission lines.
+// 20261218 CL/MMR MB-178 Merge with master: the one-line closures are arrow functions, so each line holds one statement (master's php-statements guardrail).
 
 declare(strict_types=1);
 
@@ -491,7 +492,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             foreach ($values as $id) {
                 foreach ($values as $ordreId) {
                     foreach ($numbers as $kundeordnr) {
-                        $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr), function ($v) { return $v !== null; });
+                        $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr), fn ($v) => $v !== null);
                         foreach (array(null, '4') as $sagId) {
                             $label = json_encode($get) . ' sag_id ' . var_export($sagId, true);
                             // The page's $sag_id is the request's sag_id, which the permission lines pass on to the helper.
@@ -783,7 +784,7 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
             foreach (array('7001', 'abc', '9999') as $id) {
                 foreach (array(null, '7002') as $ordreId) {
                     foreach (array(null, 'KO-77', 'none') as $kundeordnr) {
-                        $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr, 'konto_id' => '3'), function ($v) { return $v !== null; });
+                        $get = array_filter(array('id' => $id, 'ordre_id' => $ordreId, 'kundeordnr' => $kundeordnr, 'konto_id' => '3'), fn ($v) => $v !== null);
                         self::assertSame(!self::pageRawOrderId($get, null), $creates($get), (string) json_encode($get));
                         self::assertSame(!self::pageRawOrderId($get, '4'), $creates($get + array('sag_id' => '4')), json_encode($get) . ' sag_id 4');
                     }
@@ -966,8 +967,8 @@ namespace Saldi\Tests\DebtorOrderGetWriteRight {
                 eval($block);
                 return $permission_level;
             };
-            self::assertSame('write', $run(function () { return true; }));
-            self::assertNull($run(function () { return false; }));
+            self::assertSame('write', $run(fn () => true));
+            self::assertNull($run(fn () => false));
             self::assertNull($run('phpinfo'), 'a function name is never called');
             self::assertNull($run(null));
         }
