@@ -19,6 +19,8 @@
 // 20261202 CL/MMR SST-1031 The copy insert keeps the account number as text (Codex round 14).
 // 20261202 CL/MMR SST-1031 The DFM phone fallback escapes the account number in its update (CodeRabbit).
 // 20261202 CL/MMR SST-1031 The DFM update binds the account number instead (Codex round 20); PostgreSQL and MySQL placeholders.
+// 20261217 CL/MMR SST-1083 The DFM fallback ends at the include of dfm_consignment.php: the debug log that followed it is gone.
+//                 The include is now __DIR__-based (Codex round 1).
 
 declare(strict_types=1);
 
@@ -147,7 +149,7 @@ final class PhoneKontonrFallbackTest extends TestCase
 		$src = (string) file_get_contents(self::ORDRE);
 		$start = strpos($src, "if (empty(\$phone)) { #20210506");
 		self::assertNotFalse($start, 'DFM phone fallback not found in debitor/ordre.php');
-		$end = strpos($src, '// DEBUG: Log DFM credentials', $start);
+		$end = strpos($src, "include __DIR__ . '/func/dfm_consignment.php';", $start);
 		self::assertNotFalse($end, 'end of the DFM phone fallback not found');
 
 		eval('namespace ' . __NAMESPACE__ . '; ' . substr($src, $start, $end - $start));
