@@ -1,4 +1,4 @@
-// --- javascript/crm.js --- ver 5.1.1 --- 2026.12.07 ---
+// --- javascript/crm.js --- ver 5.1.1 --- 2026.12.18 ---
 // 20261020 ASR CRM redesign (debitor/crm.php) after prototype_crm.html v1.1. Draws the data the page embeds as JSON
 //              (#crm-data) and posts every change to crmApi.php, which answers with the whole dataset again.
 //              Every change can be undone from the message at the bottom (the inverse action is posted).
@@ -32,6 +32,7 @@
 //              (the server search's pick, openOutside()), so the page help reads the page again (javascript/saldi-help.js).
 // 20261207 CL/LH Undo of a meeting whose contact person was changed invites the first contact again when it was invited, since the change cancelled it (review #1199, ZaynSaul).
 //                The undo invites the colleagues only when the save did, not for a cancellation the contact change sent.
+// 20261218 CDX/ASR Show and move individual cases on boards independently of customer status, with stages selectable across boards.
 (function () {
 'use strict';
 
@@ -381,9 +382,8 @@ function renderFollow() {
 }
 
 /* ================= 2. pipeline ================= */
-// One board per status group (Salg, Kunder, Support): the cards are the customers, a drag changes the customer's
-// status. A customer's open deals are shown on the card (amount and count) and are kept in the customer drawer,
-// so there is one board per group and no separate deal board (Adam, 20/10).
+// One board per status group (Salg, Kunder, Support). Each card is an open case, placed by its own stage;
+// a customer can have several cases on different boards without changing its customer status.
 function boardGroup() {
 	if (!GROUPS.length) return {id: 0, n: t('Alle statusser'), s: ST_ORDER.slice(), won: '', lost: ''};
 	return GROUPS.find(g => String(g.id) === String(S.bgrp)) || GROUPS[0];
@@ -392,21 +392,22 @@ const ageDays = k => k ? -diff(k) : 0;
 const ageTxt = a => a < 1 ? t('ny') : a > 365 ? t('%s år', Math.floor(a / 365)) : t('%s d', a);
 const openDeals = cid => DEALS.filter(d => d.cid === cid && d.state === 'open');
 function cardSort(a, b) {
-	const da = openFor(a.id)[0], db = openFor(b.id)[0];
+	const da = openFor(a.cid)[0], db = openFor(b.cid)[0];
 	if (da && db) return da.due.localeCompare(db.due);
 	if (da) return -1; if (db) return 1;
-	return a.n.localeCompare(b.n, LOC);
+	return cust(a.cid).n.localeCompare(cust(b.cid).n, LOC) || a.t.localeCompare(b.t, LOC) || a.id - b.id;
 }
-function custCard(c) {
-	const nx = openFor(c.id)[0], n = nx ? diff(nx.due) : null, age = ageDays(c.stSince);
-	const deals = openDeals(c.id), sum = deals.reduce((a, d) => a + d.v, 0);
-	const invoiced = DATA.canOrderRead && deals.some(d => d.doc && d.doc.st >= 3);   // R32: an invoiced deal still open
-	return `<button type="button" class="crm-card" draggable="${DATA.canWrite}" data-card="${c.id}" data-open="${c.id}"${invoiced ? ' data-deal="1"' : ''}>
-		<span class="crm-card-1"><b>${esc(c.n)}</b>${sum ? `<span class="crm-val" title="${deals.map(d => esc(d.t)).join(', ')}">${num(sum)}</span>` : ''}</span>
-		<span class="crm-card-2">${invoiced ? `<span class="crm-inv">${t('Faktureret – markér vundet?')}</span>` : deals.length ? (deals.length === 1 ? esc(deals[0].t) : t('%s åbne sager', deals.length)) : c.ppl.length ? esc(c.ppl[0].n) + (c.ppl.length > 1 ? ` +${c.ppl.length - 1}` : '') : esc(c.by || c.nr)}</span>
+
+function dealCard(d) {
+	const c = cust(d.cid), nx = openFor(c.id)[0], n = nx ? diff(nx.due) : null, age = ageDays(d.since);
+	const invoiced = DATA.canOrderRead && d.doc && d.doc.st >= 3;   // R32: an invoiced case still open
+	return `<button type="button" class="crm-card" draggable="${DATA.canWrite}" data-card="${d.id}" data-editdeal="${d.id}">
+		<span class="crm-card-1"><b>${esc(c.n)}</b>${d.v ? `<span class="crm-val">${num(d.v)}</span>` : ''}</span>
+		<span class="crm-card-2">${esc(d.t)}</span>
+		${invoiced ? `<span class="crm-card-2 crm-inv">${t('Faktureret – markér vundet?')}</span>` : ''}
 		<span class="crm-card-3">${nx ? `<span class="crm-due${n < 0 ? ' crm-late' : n === 0 ? ' crm-today' : ''}" title="${esc(nx.note)}">${n < -1 ? fmt(nx.due) : rel(nx.due)}</span>` : `<span class="crm-nofu">${t('Ingen opfølgning')}</span>`}
-			<span>${esc(empFirst(c.own))}</span>
-			<span class="crm-age${age > 14 ? ' crm-stale' : ''}" title="${esc(t('I %s siden %s', stName(c.st), fmtY(c.stSince)))}">${ageTxt(age)}</span></span>
+			<span>${esc(empFirst(d.own))}</span>
+			<span class="crm-age${age > 14 ? ' crm-stale' : ''}" title="${esc(t('I %s siden %s', stName(d.st), fmtY(d.since)))}">${ageTxt(age)}</span></span>
 	</button>`;
 }
 // the status groups above the board: a segmented control (css/saldi-kit.css .sk-seg)
@@ -415,26 +416,31 @@ function renderPipe() {
 	const g = boardGroup();
 	const starter = !GROUPS.length && DATA.canWrite ? `<button type="button" class="sk-link" data-starter="1">${t('Start med en salgstavle')}</button> · <button type="button" class="sk-link" data-opengear="1">${t('Åbn tandhjulet')}</button>` : '';
 	if (!g.s.length) {
-		$('#v-pipe').innerHTML = (GROUPS.length > 1 ? `<div class="crm-pipebar">${boardSeg(g)}</div>` : '') + `<div class="sk-panel"><div class="sk-empty"><b>${t('Ingen statusser at vise')}</b>${t('Opsæt statusser og statusgrupper under tandhjulet.')}${starter ? `<br>${t('Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling, hvor Vundet giver status Kunde og Tabt giver status Tabt.')}<br>${starter}` : ''}</div></div>`;
+		$('#v-pipe').innerHTML = (GROUPS.length > 1 ? `<div class="crm-pipebar">${boardSeg(g)}</div>` : '') + `<div class="sk-panel"><div class="sk-empty"><b>${t('Ingen statusser at vise')}</b>${t('Opsæt statusser og statusgrupper under tandhjulet.')}${starter ? `<br>${t('Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling. Sager afsluttes som Vundet eller Tabt.')}<br>${starter}` : ''}</div></div>`;
 		return;
 	}
-	const base = C.filter(c => !c.closed && g.s.includes(c.st) && (!S.mine || custMine(c)) && custMatch(c) && (!S.noFu || !openFor(c.id).length));
-	const late = base.filter(c => { const nx = openFor(c.id)[0]; return nx && diff(nx.due) < 0; }).length;
-	const none = base.filter(c => !openFor(c.id).length).length;
-	const dealSum = base.reduce((a, c) => a + openDeals(c.id).reduce((x, d) => x + d.v, 0), 0);
-	const sum = t('%s kunder', `<b>${base.length}</b>`) + (dealSum ? ' · ' + t('åbne sager %s', `<b>${kr(dealSum)}</b>`) : '') + (late ? ` · <span class="crm-late">${t('%s med forsinket opfølgning', late)}</span>` : '') + (none || S.noFu ? ` · <button type="button" class="sk-link" data-nofu="1">${S.noFu ? t('Vis alle') : t('%s uden opfølgning', none)}</button>` : '');
+	const base = DEALS.filter(d => {
+		const c = cust(d.cid);
+		return d.state === 'open' && c && !c.closed && g.s.includes(d.st) && (!S.mine || dealMine(d))
+			&& (custMatch(c) || d.t.toLowerCase().includes(S.q.toLowerCase())) && (!S.noFu || !openFor(c.id).length);
+	});
+	const late = base.filter(d => { const nx = openFor(d.cid)[0]; return nx && diff(nx.due) < 0; }).length;
+	const none = base.filter(d => !openFor(d.cid).length).length;
+	const dealSum = base.reduce((a, d) => a + d.v, 0);
+	const sum = t('%s åbne sager', `<b>${base.length}</b>`) + (dealSum ? ' · ' + `<b>${kr(dealSum)}</b>` : '') + (late ? ` · <span class="crm-late">${t('%s med forsinket opfølgning', late)}</span>` : '') + (none || S.noFu ? ` · <button type="button" class="sk-link" data-nofu="1">${S.noFu ? t('Vis alle') : t('%s uden opfølgning', none)}</button>` : '');
 	const cols = g.s.map(id => {
-		const list = base.filter(c => c.st === id).sort(cardSort);
-		const colSum = list.reduce((a, c) => a + openDeals(c.id).reduce((x, d) => x + d.v, 0), 0);
+		const list = base.filter(d => d.st === id).sort(cardSort);
+		const colSum = list.reduce((a, d) => a + d.v, 0);
 		return `<div class="crm-col" data-col="${esc(id)}"><div class="crm-colh"><span class="sk-dot ${stTone(id)}"></span><span class="crm-coln">${esc(stName(id))}</span><span class="sk-n">${list.length}</span><span class="crm-colsum">${colSum ? kr(colSum) : ''}</span></div>
-			<div class="crm-cards">${list.map(custCard).join('')}</div></div>`; }).join('');
+			<div class="crm-cards">${list.map(dealCard).join('')}</div></div>`; }).join('');
 	$('#v-pipe').innerHTML = `<div class="crm-pipebar">
 			${GROUPS.length ? boardSeg(g) : ''}
 			<span class="crm-psum">${sum}</span>
 		</div>
-		${starter ? `<div class="sk-note sk-info"><div>${t('Ingen statusgrupper endnu.')} ${t('Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling, hvor Vundet giver status Kunde og Tabt giver status Tabt.')} ${starter}</div></div>` : ''}
+		${starter ? `<div class="sk-note sk-info"><div>${t('Ingen statusgrupper endnu.')} ${t('Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling. Sager afsluttes som Vundet eller Tabt.')} ${starter}</div></div>` : ''}
 		<div class="crm-board">${cols}</div>
-		<div class="crm-ends">${g.won ? `<div class="crm-end sk-ok" data-end="won">${t('Vundet')}<small>→ ${esc(stName(g.won))}</small></div>` : ''}${g.lost ? `<div class="crm-end sk-bad" data-end="lost">${t('Tabt')}<small>→ ${esc(stName(g.lost))}</small></div>` : ''}</div>`;
+		<div class="crm-ends"><div class="crm-end sk-ok" data-end="won">${t('Vundet')}</div><div class="crm-end sk-bad" data-end="lost">${t('Tabt')}</div></div>
+		<p class="crm-hint">${t('Tavlen viser sager. Kunder uden åbne sager findes under Kunder.')} <button type="button" class="sk-link" data-board-customers="1">${t('Kunder')}</button></p>`;
 }
 
 /* ================= 3. kalender ================= */
@@ -994,8 +1000,14 @@ function dealDocBox(deal, c) {
 	if (deal.state !== 'open' || !canDocument(c)) return '';
 	return `<div class="crm-docbox"><div class="crm-dd1"><span class="sk-faint">${t('Intet tilbud eller ordre til sagen endnu')}</span><span class="crm-ddl">${DATA.quick ? '' : `<a data-mkdoc="0" data-cid="${c.id}" data-deal="${deal.id}" href="${documentHref(c, false, deal.id)}">${t('Opret tilbud')}</a>`}<a data-mkdoc="1" data-cid="${c.id}" data-deal="${deal.id}" href="${documentHref(c, true, deal.id)}">${t('Opret ordre')}</a></span></div></div>`;
 }
-// Deal stages come from the group holding the deal's stage, else the first status group (Salg).
-const dealGroup = st => GROUPS.find(x => x.s.includes(st)) || GROUPS[0] || boardGroup();
+// Reuse the configured stages across all boards; keep an existing ungrouped stage selectable.
+const dealGroup = st => GROUPS.find(x => x.s.includes(st)) || GROUPS.find(x => x.s.length) || boardGroup();
+function dealStageOptions(stage) {
+	const groups = GROUPS.length ? GROUPS : [boardGroup()];
+	const option = id => `<option value="${esc(id)}" ${id === stage ? 'selected' : ''}>${esc(stName(id))}</option>`;
+	const current = groups.some(g => g.s.includes(stage)) ? '' : option(stage);
+	return current + groups.filter(g => g.s.length).map(g => `<optgroup label="${esc(g.n)}">${g.s.map(option).join('')}</optgroup>`).join('');
+}
 function dealDialog(deal, cid, stage) {
 	if (!deal && !dealGroup(stage).s.length) { toast(t('Opsæt statusser først (tandhjulet øverst til højre).')); return; }   // R27, empty setup
 	const go = c => {
@@ -1008,7 +1020,7 @@ function dealDialog(deal, cid, stage) {
 			<div class="sk-fields-2">
 				${F(t('Beløb (kr, ekskl. moms)'), `<input class="sk-input" id="dV" inputmode="decimal" value="${esc(fmtAmt(d.v))}" placeholder="0">`)}
 				${F(t('Forventet lukket'), `<input class="sk-input" id="dC" type="date" value="${esc(d.close || '')}">`)}
-				${F(t('Stadie'), `<select class="sk-input" id="dS" ${deal && deal.state !== 'open' ? 'disabled' : ''}>${(deal && !g.s.includes(d.st) ? [d.st] : []).concat(g.s).map(id => `<option value="${esc(id)}" ${id === d.st ? 'selected' : ''}>${esc(stName(id))}</option>`).join('')}</select>`)}
+				${F(t('Stadie'), `<select class="sk-input" id="dS" ${deal && deal.state !== 'open' ? 'disabled' : ''}>${dealStageOptions(d.st)}</select>`)}
 				${F(t('Ansvarlig'), `<select class="sk-input" id="dO">${(d.own && !EMP[d.own] ? [`<option value="${d.own}" selected>${t('(tidligere medarbejder)')}</option>`] : d.own ? [] : [`<option value="0" selected>${t('– vælg –')}</option>`]).concat(DATA.emps.map(e => `<option value="${e.id}" ${e.id === d.own ? 'selected' : ''}>${e.id === ME ? t('Mig') : esc(e.n)}</option>`)).join('') || '<option value="0">–</option>'}</select>`)}
 			</div>
 			${DATA.emps.length > 1 ? `<div class="sk-field"><span class="sk-field-lbl">${t('Kolleger på sagen')}</span><div class="crm-tokens" id="dW"></div></div>` : ''}
@@ -1033,10 +1045,12 @@ function dealDialog(deal, cid, stage) {
 		// Vundet/Tabt/markér vundet first save what was edited in the dialog, incl. "Brug beløbet" (R29)
 		const saveIfChanged = async () => {
 			const f = fields();
+			if (!f.t) { $('#dT').focus(); return false; }
 			if (f.v === null) { badAmount(); return false; }
-			if (f.t && (f.t !== deal.t || +f.v !== +deal.v || f.close !== (deal.close || '') || f.own !== deal.own || f.with.join() !== (deal.with || []).join())) {
+			if (f.t !== deal.t || +f.v !== +deal.v || f.close !== (deal.close || '') || f.own !== deal.own || f.with.join() !== (deal.with || []).join()) {
 				await api('save_deal', {id: deal.id, cid: c.id, t: f.t, v: f.v, st: f.st, close: f.close, own: f.own, with: f.with});
 			}
+			if (deal.state === 'open' && f.st !== deal.st) await api('move_deal', {id: deal.id, st: f.st});
 			return true;
 		};
 		if ($('#back')) $('#back').onclick = () => dealDialog(null, null, stage);
@@ -1064,11 +1078,7 @@ function dealDialog(deal, cid, stage) {
 				if (deal && deal.state === 'open' && f.st !== deal.st) await api('move_deal', {id: deal.id, st: f.st});
 			} catch (e) { btn.disabled = false; return; }
 			closeDlg();
-			const fresh = cust(c.id) || c;
-			// the customer is not in the column the deal was put in: offer the status, never set it (R27, R26)
-			const offBoard = f.st && fresh.st !== f.st && g.s.includes(f.st) && !isWon(f.st) && !isLost(f.st);
-			toast(deal ? t('Sagen er gemt') : t('Sag oprettet i %s', stName(f.st)), null,
-				offBoard ? {label: t('Kunden står ikke på tavlen – sæt status til %s', stName(f.st)), fn: () => setStatus(fresh, f.st)} : null);
+			toast(deal ? t('Sagen er gemt') : t('Sag oprettet i %s', stName(f.st)));
 		};
 		setTimeout(() => $('#dT').focus(), 30);
 	};
@@ -1257,33 +1267,28 @@ function snoozeMenu(hid, anchor) {
 	$('#snDate').onchange = e => go(e.target.value);
 	$('#snDate').onclick = e => e.stopPropagation();
 }
-// $extra overrides the default suggestion (a follow-up in a week) - the board uses it for the customer's open deals (R26, R28)
-async function setStatus(c, to, how, extra) {
+// Changing customer status is separate from changing a case's stage.
+async function setStatus(c, to, how) {
 	if (c.st === to) return;
 	const r = await api('set_status', {cid: c.id, status: to, how: how || ''});
 	const fresh = cust(c.id);
 	const suggest = to && !openFor(c.id).length && !isLost(to) && !isWon(to);
 	toast(`${c.n}: ${to ? stName(to) : t('ingen status')}${how ? ' (' + how + ')' : ''}`, () => api('set_status', {cid: c.id, status: r.from, remove: r.id}),
-		extra || (suggest ? {label: t('Opfølgning om 1 uge'), fn: async () => {
+		suggest ? {label: t('Opfølgning om 1 uge'), fn: async () => {
 			const due = roll(7);
 			await api('add_entry', {cid: c.id, type: 'note', to: 0, note: t('Følg op – %s', stName(to).toLowerCase()), due, owner: fresh.own || ME, close: []});
 			toast(t('Opfølgning sat til %s', fmt(due)));
-		}} : null));
+		}} : null);
 }
-// Drop on the board (R26, R28): a column offers to move the customer's open deals along; Vundet/Tabt offer to close them.
-function dropOnBoard(c, g, col, end) {
-	const deals = openDeals(c.id);
-	if (end) {
-		const to = end === 'won' ? g.won : g.lost, lbl = end === 'won' ? t('vundet') : t('tabt');
-		const extra = deals.length ? {label: deals.length === 1 ? t('Markér sagen som %s', lbl) : t('Markér %s åbne sager som %s', deals.length, lbl), fn: () => {
-			if (end === 'won') { deals.forEach(d => moveDeal(d, {state: 'won'}, t('vundet'))); return; }
-			lostDialog(deals.length === 1 ? deals[0] : {t: c.n}, reason => deals.forEach(d => moveDeal(d, {state: 'lost', reason}, t('tabt') + (reason ? ' – ' + reason : ''))));
-		}} : null;
-		return setStatus(c, to, lbl, extra);
+// A drop changes only this case; customer status and the customer's other cases remain independent.
+function dropOnBoard(d, g, col, end) {
+	if (!DATA.canWrite || d.state !== 'open' || !g.s.includes(d.st)) return;
+	if (end === 'won') return moveDeal(d, {state: 'won'}, t('vundet'));
+	if (end === 'lost') {
+		lostDialog(d, reason => moveDeal(d, {state: 'lost', reason}, t('tabt') + (reason ? ' – ' + reason : '')));
+		return;
 	}
-	const behind = deals.filter(d => d.st !== col);
-	const extra = behind.length ? {label: t('Flyt også sagen til %s', stName(col)), fn: () => behind.forEach(d => api('move_deal', {id: d.id, st: col}))} : null;
-	return setStatus(c, col, '', extra);
+	if (col !== d.st && g.s.includes(col)) return moveDeal(d, {st: col}, stName(col));
 }
 async function moveDeal(d, patch, label) {
 	const r = await api('move_deal', Object.assign({id: d.id}, patch));
@@ -1313,7 +1318,7 @@ function renderGroupEditor() {
 		${DATA.canWrite ? `<button type="button" class="${ib} crm-trash" data-dels="${i}" ${s.used ? 'disabled' : ''} title="${esc(s.used ? t('Bruges af %s kunder og sager – kan ikke slettes', s.used) : t('Slet status'))}" aria-label="${esc(t('Slet status'))}">${TRASH}</button>` : ''}</div>`).join('')
 		|| `<p class="crm-gear-n">${t('Der er ingen kundestatusser endnu.')}</p>`;
 	const opts = sel => '<option value="">–</option>' + SDRAFT.map(s => `<option value="${esc(s.id)}" ${s.id === sel ? 'selected' : ''}>${esc(sdName(s.id))}</option>`).join('');
-	$('#sgList').innerHTML = (!GDRAFT.length && !GROUPS.length && DATA.canWrite ? `<p class="crm-gear-n">${t('Ingen statusgrupper endnu.')} ${t('Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling, hvor Vundet giver status Kunde og Tabt giver status Tabt.')} <button type="button" class="sk-link" data-starter="1">${t('Start med en salgstavle')}</button></p>` : '')
+	$('#sgList').innerHTML = (!GDRAFT.length && !GROUPS.length && DATA.canWrite ? `<p class="crm-gear-n">${t('Ingen statusgrupper endnu.')} ${t('Forslag: en salgstavle med Henvendelse › Tilbud sendt › Forhandling. Sager afsluttes som Vundet eller Tabt.')} <button type="button" class="sk-link" data-starter="1">${t('Start med en salgstavle')}</button></p>` : '')
 		+ GDRAFT.map((g, i) => `<div class="sg crm-sg" data-i="${i}"><div class="crm-sgh"><input type="text" class="sk-input sk-input-sm" value="${esc(g.n)}" aria-label="${t('Gruppenavn')}" data-f="n" ${ro}>${arrows(i, GDRAFT.length, 'data-gup', 'data-gdown')}
 		${DATA.canWrite ? `<button type="button" class="${ib} crm-trash" data-delg="${i}" title="${esc(t('Slet gruppe'))}" aria-label="${esc(t('Slet gruppe'))}">${TRASH}</button>` : ''}</div>
 		<div class="crm-sgopts">${SDRAFT.map(s => `<label class="sk-check-lbl"><input type="checkbox" class="sk-check" data-st="${esc(s.id)}" ${g.s.includes(s.id) ? 'checked' : ''} ${ro}>${esc(sdName(s.id))}</label>`).join('')}</div>
@@ -1381,6 +1386,7 @@ document.addEventListener('click', e => {
 	if (!t.closest('.gear') && !t.closest('#toast')) gearOutside();
 	let b;
 	if ((b = t.closest('[data-tab]'))) { S.tab = b.dataset.tab; renderAll(); return; }
+	if (t.closest('[data-board-customers]')) { S.tab = 'cust'; S.grp = 'all'; S.stF = 'all'; renderGroups(); renderAll(); return; }
 	if ((b = t.closest('[data-tick]'))) { e.stopPropagation(); toggleDone(+b.dataset.tick, b.closest('.row')); return; }
 	if ((b = t.closest('[data-snooze]'))) { e.stopPropagation(); snoozeMenu(+b.dataset.snooze, b); return; }
 	if ((b = t.closest('[data-new]'))) { e.stopPropagation(); newFollowUp(b.dataset.new); return; }
@@ -1447,7 +1453,11 @@ function drawNewBtn() {
 	$('#newBtn').title = t(k) + ' (N)';
 }
 function newForTab() {
-	if (S.tab === 'pipe') dealDialog(null, null, null);
+	if (S.tab === 'pipe') {
+		const g = boardGroup();
+		if (!g.s.length) { toast(t('Opsæt statusser først (tandhjulet øverst til højre).')); return; }
+		dealDialog(null, null, g.s[0]);
+	}
 	else if (S.tab === 'cust') leadDialog();
 	else if (S.tab === 'act') newFollowUp(null, true);
 	else if (S.tab === 'cal') meetingDialog(null, null, S.calMode === 'week' && S.weekStart && diff(S.weekStart) > 0 ? S.weekStart : null);
@@ -1538,9 +1548,10 @@ $('#sgSave').onclick = async e => {
 	renderGroups(); $('#panel').classList.remove('open'); toast(t('Statusser og statusgrupper er gemt'));
 };
 
-/* træk og slip: kalender (opfølgninger) og tavle (kunder/sager) */
+/* træk og slip: kalender (opfølgninger) og tavle (sager) */
 let dragEv = null, dragCard = null;
 document.addEventListener('dragstart', e => {
+	if (!DATA.canWrite) { e.preventDefault(); return; }
 	const ev = e.target.closest && e.target.closest('[data-ev]'), card = e.target.closest && e.target.closest('[data-card]');
 	if (ev) { dragEv = +ev.dataset.ev; ev.classList.add('dragging'); }
 	else if (card) { dragCard = card.dataset.card; card.classList.add('dragging'); document.body.classList.add('carddrag'); }
@@ -1565,8 +1576,8 @@ document.addEventListener('drop', async e => {
 	if (dragCard === null) return;
 	const z = e.target.closest('[data-col],[data-end]'); if (!z) return; e.preventDefault();
 	const id = dragCard; dragCard = null; document.body.classList.remove('carddrag');
-	const g = boardGroup(), c = cust(+id); if (!c) return;
-	dropOnBoard(c, g, z.dataset.col, z.dataset.end);
+	const g = boardGroup(), d = DEALS.find(d => d.id === +id); if (!d) return;
+	dropOnBoard(d, g, z.dataset.col, z.dataset.end);
 });
 
 /* ================= start ================= */
