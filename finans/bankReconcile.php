@@ -38,6 +38,7 @@
 // 20261218 CL/SZ SST-880: Afstem bank shows each bank row next to the ledger row with the same date and amount (bankReconcilePairs()), not the one at the same position.
 //                A day booked in the reverse order of the bank file no longer pairs debits with credits.
 //                Removed the up/down arrows and the pos numbering: the page no longer writes transaktioner.pos.
+//                Both text columns are escaped in the tenant's charset, so æøå no longer empties a cell on a LATIN9 tenant.
 ini_set("auto_detect_line_endings", true);
 
 @session_start();
@@ -650,7 +651,7 @@ function vis_data($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 }
 function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 {
-	global $bgcolor, $bgcolor5;
+	global $bgcolor, $bgcolor5, $charset;
 	$kontonr = intval($kontonr);
 	$splitter = bankReconcileSplitter($splitter);
 	$fileLines = bankReconcileFileLines($filnavn, $vend);
@@ -715,7 +716,7 @@ function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 		print "<tr bgcolor = '$bg' >";
 		if ($bank) {
 			print "<td style='color:$txtcolor'>" . $bank['date'] . "</td>";
-			print "<td style='color:$txtcolor'>" . htmlspecialchars($bank['text'], ENT_QUOTES) . "</td>";
+			print "<td style='color:$txtcolor'>" . htmlspecialchars($bank['text'], ENT_QUOTES, $charset) . "</td>";
 			print "<td style='color:$txtcolor'>" . dkdecimal($bank['amount']) . "</td>";
 			print "<td style='color:$txtcolor'>" . dkdecimal($bank['saldo']) . "</td>";
 		} else {
@@ -724,7 +725,7 @@ function reconcile($filnavn, $splitter, $feltnavn, $feltantal, $kontonr, $vend)
 		if ($trans) {
 			$transSaldo += $trans['amount'];
 			print "<td style='color:$txtcolor'>" . $trans['date'] . "</td>";
-			print "<td style='color:$txtcolor'>" . htmlspecialchars((string)$trans['text'], ENT_QUOTES) . "</td>";
+			print "<td style='color:$txtcolor'>" . htmlspecialchars((string)$trans['text'], ENT_QUOTES, $charset) . "</td>";
 			print "<td align = 'right' style='color:$txtcolor'>" . dkdecimal($trans['amount']) . "</td>";
 			print "<td align = 'right' style='color:$txtcolor'>" . dkdecimal($transSaldo) . "</td>";
 			// The bank balance this ledger row is held against: its partner's, or for a leftover the day's last bank row's.

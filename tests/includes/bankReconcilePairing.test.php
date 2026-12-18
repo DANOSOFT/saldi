@@ -1,6 +1,7 @@
 <?php
 // 20261218 CL/SZ Created (SST-880): Afstem bank shows each bank row next to the ledger row with the same date and amount, whatever order the ledger rows were booked in.
 //                The ledger rows that match nothing are still shown, and the page writes nothing.
+//                On a LATIN9 tenant, æøå in either text column still shows (htmlspecialchars() needs the tenant's charset).
 
 declare(strict_types=1);
 
@@ -132,6 +133,18 @@ final class bankReconcilePairing extends TestCase
 		$nextDay = current(array_filter($rows, fn ($row) => strpos($row, '>Next day<') !== false));
 		$this->assertSame(2, substr_count($nextDay, '>Next day<'));
 		$this->assertStringContainsString('>1.052,00<', $nextDay);
+	}
+
+	/** A LATIN9 tenant gets its texts as ISO-8859-1 bytes; without the charset htmlspecialchars() returns an empty string. */
+	public function testLatin9TextsKeepTheirLetters(): void
+	{
+		$GLOBALS['charset'] = 'ISO-8859-1';
+		$GLOBALS['primo'] = 0;
+		$GLOBALS['ledger'] = [$this->ledgerRow(1, 1, '2026-09-23', "Gebyr \xe6\xf8\xe5", -60)];
+		$rows = $this->reconcileRows(["23-09-2026;K\xf8b \xe6\xf8\xe5;-60,00;-60,00"]);
+		$row = current(array_filter($rows, fn ($row) => strpos($row, '2026-09-23') !== false));
+		$this->assertStringContainsString(">Gebyr \xe6\xf8\xe5<", $row, 'Ledger text is empty');
+		$this->assertStringContainsString(">K\xf8b \xe6\xf8\xe5<", $row, 'Bank text is empty');
 	}
 
 	/** Two rows with the same amount on one date each get their own partner. */
