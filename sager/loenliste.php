@@ -43,6 +43,7 @@
 // 20261105 CL/LH The list is drawn to the end when a lookup finds nothing (no employees, case responsibles, cases or categories) instead of dying on count() of an unset list.
 //                Without a user group with the create/edit-case right, the responsible query is skipped instead of failing in implode().
 // 20261218 LOE SST-937 The slip dates are formatted through datotidTilTekst(), trimmed, so a text value such as a blank afregnet field cannot stop the list with a date() TypeError.
+// 20261218 LOE SST-937 (review) A date value of '0' prints empty as before, and the slip pages format the same four dates through datotidTilDatoOgTid().
 
 
 function loenliste() {
@@ -658,11 +659,11 @@ function loenliste() {
 					for ($i=0;$i<count($art_navn);$i++) {
 						if ($loen_art[$x]==$art_navn[$i]) $art=$art_alias[$i];	
 					}
-					$opr  = datotidTilTekst(trim((string)$oprettet[$x]));
-					$afs  = datotidTilTekst(trim((string)$afsluttet[$x]));
-					$godk = datotidTilTekst(trim((string)$godkendt[$x]));
-					$afv  = datotidTilTekst(trim((string)$afvist[$x]));
-					$afr  = datotidTilTekst(trim((string)$afregnet[$x]));
+					$opr  = ($oprettet[$x]) ? datotidTilTekst(trim((string)$oprettet[$x])) : '';
+					$afs  = ($afsluttet[$x]) ? datotidTilTekst(trim((string)$afsluttet[$x])) : '';
+					$godk = ($godkendt[$x]) ? datotidTilTekst(trim((string)$godkendt[$x])) : '';
+					$afv  = ($afvist[$x]) ? datotidTilTekst(trim((string)$afvist[$x])) : '';
+					$afr  = ($afregnet[$x]) ? datotidTilTekst(trim((string)$afregnet[$x])) : '';
 					$belob=dkdecimal($sum[$x]);
 					if ($afv) $color="red"; #20130729 Ombyttet med nedenstående da godkendte og derefter afviste sedler blev grønne
 					elseif ($godk) $color="green"; #20130729
