@@ -25,13 +25,13 @@ require_once __DIR__ . '/../support/CharacterizationTestCase.php';
  * What support/run_pos_item_scan.php reports for one varescan() call.
  *
  * @phpstan-type ScanResult array{
- *   fokus: string,  The field the screen puts the focus on (antal_ny, pris_ny, rabat_ny ...).
+ *   fokus: string, // The field the screen puts the focus on (antal_ny, pris_ny, rabat_ny ...).
  *   fields: array<string, array{
- *     type: string,          The input's type: text or hidden.
- *     value: string,         Its value.
- *     placeholder: ?string,  Its placeholder, or null when it has none.
- *   }>,  Every input on the entry line by name, the last one for a name that occurs twice (what PHP reads).
- *   returned: list<string>,  What varescan() returned: varenr, price and status.
+ *     type: string, // The input's type: text or hidden.
+ *     value: string, // Its value.
+ *     placeholder: ?string, // Its placeholder, or null when it has none.
+ *   }>, // Every input on the entry line by name, the last one for a name that occurs twice (what PHP reads).
+ *   returned: list<string>, // What varescan() returned: varenr, price and status.
  * }
  */
 final class PosZeroPriceLabelDiscountTest extends CharacterizationTestCase
