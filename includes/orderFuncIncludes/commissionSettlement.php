@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-//--- includes/orderFuncIncludes/commissionSettlement.php ---ver 5.1.1 ----2026-11-13 ---
+//--- includes/orderFuncIncludes/commissionSettlement.php ---ver 5.1.1 ----2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,9 @@
 // Copyright (c) 2003-2026 Danosoft ApS
 // -----------------------------------------------------------
 // 20261113 CDX/NTR SD-599: Extract the disabled commission entry point into its dedicated module.
+// 20261218 CL/MMR SST-1164: The disabled code reads the customer number after the shop code in characters (commissionItemNoAfterShopCode()), if it is brought back.
+
+require_once __DIR__ . '/../commissionShopCode.php';
 
 if (!function_exists('settleCommision')) {
 	/**
@@ -42,7 +45,10 @@ if (!function_exists('settleCommision')) {
 		$qtxt = "select * from ordrelinjer where ordre_id='$idOrder' and fast_db > 0 and (varenr like 'kb%' or varenr like 'kn%')";
 		$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
-			(is_numeric(substr($r['varenr'], 5))) ? $tmp = substr($r['varenr'], 5) : $tmp = NULL;
+			$tmp = commissionItemNoAfterShopCode($r['varenr']);
+			if (!is_numeric($tmp)) {
+				$tmp = NULL;
+			}
 			if ($tmp) {
 				if (in_array($tmp, $kundenr)) {
 					for ($k = 0; $k < count($kundenr); $k++) {
