@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/stdFunc/mobilepayWebhookSync.php --- patch 5.0.0 --- 2026-09-21 ---
+// --- includes/stdFunc/mobilepayWebhookSync.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,11 @@
 // 20260921 Sawaneh Those tests now exist: tests/characterization/includes/MobilepayWebhookSyncTest.test.php
 //                  against a local stub. They showed the body-less token POST stalling 1 s in libcurl;
 //                  it is sent with an empty body now.
+// 20261216 CL/MMR SST-1060 mobilepay_webhook_expected_url(), mobilepay_webhook_is_own() and mobilepay_webhook_delete_own() for delete_mobilepay_webhook.php.
+//                 Only the account's own webhook is deleted: scheme, host, port and path of the url built from the configured webhook_base_url, as the login reconciliation builds it, and exactly this db.
+//                 Without a valid https webhook_base_url nothing is sent to Vipps.
+//                 Codex review 2: a base url with a query, fragment or credentials is not valid either.
+// 20261217 CL/MMR SST-1060 Reject embedded whitespace and control characters in webhook_base_url before contacting Vipps.
 
 if (!function_exists('mobilepay_webhook_call')) {
 	/**
@@ -84,6 +89,143 @@ if (!function_exists('mobilepay_webhook_call')) {
 			'body'     => ($raw === false ? '' : (string)$raw),
 			'error'    => $err,
 		);
+	}
+}
+
+if (!function_exists('mobilepay_webhook_expected_url')) {
+	/**
+	 * The callback url this installation registers for one account, built as the login reconciliation builds it
+	 * (includes/opdat_5.0.php): the configured base url, never the request's host, which follows the Host header.
+	 *
+	 * @param string $baseUrl The account's settings value mobilepay/webhook_base_url.
+	 * @param string $db      The account's database name.
+	 * @return string|null The url, or null when the base url is not a plain https url with a host (no query, fragment,
+	 *                     credentials, whitespace or control characters) or db is empty.
+	 */
+	function mobilepay_webhook_expected_url($baseUrl, $db)
+	{
+		$baseUrl = trim((string)$baseUrl);
+		$parts   = $baseUrl !== '' ? parse_url($baseUrl) : false;
+		if (!is_array($parts) || empty($parts['host']) || strtolower($parts['scheme'] ?? '') !== 'https' || (string)$db === '') {
+			return null;
+		}
+		// The callback path and db are appended to the base, so a query, fragment or credentials in it would put them
+		// after a '?' or '#' and make another page on the host (e.g. other.php?db=...) look like this account's callback.
+		// parse_url() also accepts embedded spaces and control characters, which no real callback url contains.
+		if (isset($parts['query']) || isset($parts['fragment']) || isset($parts['user']) || isset($parts['pass'])
+			|| strpbrk($baseUrl, '?#@') !== false || preg_match('/[\x00-\x20\x7F]/', $baseUrl)) {
+			return null;
+		}
+		return rtrim($baseUrl, '/') . '/pos/debitor/payments/mobilepay/webhook_recive.php?db=' . $db;
+	}
+}
+
+if (!function_exists('mobilepay_webhook_is_own')) {
+	/**
+	 * Tells whether one entry of the webhook list is this installation's callback for one account.
+	 *
+	 * Several accounts and servers can share a MobilePay agreement, so the list can hold other accounts' webhooks.
+	 * An entry is ours only when its url has the scheme, host (case-insensitive), port and path of $expectedUrl and
+	 * its db argument is exactly $db: 'acme' must not match 'acme2', and a webhook for an account with the same name
+	 * on another host is not ours either.
+	 *
+	 * @param mixed  $webhook     One entry of the list body (untrusted input).
+	 * @param string $expectedUrl mobilepay_webhook_expected_url() for this account.
+	 * @param string $db          The account's database name.
+	 * @return bool True when the entry is this installation's callback for $db.
+	 */
+	function mobilepay_webhook_is_own($webhook, $expectedUrl, $db)
+	{
+		$db       = (string)$db;
+		$expected = parse_url((string)$expectedUrl);
+		if ($db === '' || !is_array($expected) || !isset($expected['host'], $expected['path'])
+			|| !is_array($webhook) || !isset($webhook['url']) || !is_string($webhook['url'])) {
+			return false;
+		}
+		$parts = parse_url($webhook['url']);
+		if (!is_array($parts) || !isset($parts['scheme'], $parts['host'], $parts['path'], $parts['query'])) {
+			return false;
+		}
+		$args = array();
+		parse_str($parts['query'], $args);
+		return strtolower($parts['scheme']) === strtolower((string)($expected['scheme'] ?? ''))
+			&& strtolower($parts['host']) === strtolower($expected['host'])
+			&& ($parts['port'] ?? null) === ($expected['port'] ?? null)
+			&& $parts['path'] === $expected['path']
+			&& isset($args['db']) && $args['db'] === $db;
+	}
+}
+
+if (!function_exists('mobilepay_webhook_delete_own')) {
+	/**
+	 * Deletes this account's own webhook(s) at Vipps and reports what happened; prints nothing.
+	 *
+	 * Nothing is sent to Vipps unless the configured base url gives an expected callback url. No DELETE is sent
+	 * when the list is empty, cannot be read or holds no webhook of this account.
+	 *
+	 * @param array $config Keys:
+	 *                      'apiBase'        Base url of the Vipps API, default 'https://api.vipps.no'.
+	 *                      'baseUrl'        The account's mobilepay/webhook_base_url setting.
+	 *                      'db'             The account's database name.
+	 *                      'clientId', 'clientSecret', 'subscriptionKey', 'msn'  Credentials.
+	 *                      'systemHeaders'  Extra Vipps-System-* headers sent with every call.
+	 * @return array{
+	 *   status: string,     'not_configured', 'not_reached', 'none' or 'done'.
+	 *   host: string,       Host of the expected callback url, '' when not configured.
+	 *   httpCode: int,      Status of the failed token or list call ('not_reached'), else 0.
+	 *   deleted: array,     One {url: string, ok: bool, httpCode: int} per DELETE sent ('done').
+	 * }
+	 */
+	function mobilepay_webhook_delete_own(array $config)
+	{
+		$config += array('apiBase' => 'https://api.vipps.no', 'systemHeaders' => array());
+		$result = array('status' => 'not_configured', 'host' => '', 'httpCode' => 0, 'deleted' => array());
+		$db = (string)$config['db'];
+		$expectedUrl = mobilepay_webhook_expected_url($config['baseUrl'], $db);
+		if ($expectedUrl === null) {
+			return $result;
+		}
+		$result['host'] = (string)parse_url($expectedUrl, PHP_URL_HOST);
+		$result['status'] = 'not_reached';
+		$base = rtrim((string)$config['apiBase'], '/');
+		$credentials = array(
+			'Client_id: ' . $config['clientId'],
+			'Client_secret: ' . $config['clientSecret'],
+			'Ocp-Apim-Subscription-Key: ' . $config['subscriptionKey'],
+			'Merchant-Serial-Number: ' . $config['msn'],
+		);
+
+		$token = mobilepay_webhook_call('POST', $base . '/accesstoken/get',
+			array_merge(array('Content-Type: application/json'), $credentials, $config['systemHeaders'], array('Content-Length: 0')));
+		$tokenBody = $token['ok'] ? json_decode($token['body'], true) : null;
+		if (!is_array($tokenBody) || !isset($tokenBody['access_token']) || !is_string($tokenBody['access_token']) || $tokenBody['access_token'] === '') {
+			$result['httpCode'] = $token['httpCode'];
+			return $result;
+		}
+		$headers = array_merge(array('Content-Type: application/json', 'Authorization: Bearer ' . $tokenBody['access_token']), $credentials, $config['systemHeaders']);
+
+		$list = mobilepay_webhook_call('GET', $base . '/webhooks/v1/webhooks', $headers);
+		$listBody = $list['ok'] ? json_decode($list['body'], true) : null;
+		if (!is_array($listBody) || !isset($listBody['webhooks']) || !is_array($listBody['webhooks'])) {
+			$result['httpCode'] = $list['httpCode'];
+			return $result;
+		}
+		$own = array();
+		foreach ($listBody['webhooks'] as $webhook) {
+			if (mobilepay_webhook_is_own($webhook, $expectedUrl, $db) && isset($webhook['id']) && is_scalar($webhook['id']) && (string)$webhook['id'] !== '') {
+				$own[] = $webhook;
+			}
+		}
+		if (!$own) {
+			$result['status'] = 'none';
+			return $result;
+		}
+		$result['status'] = 'done';
+		foreach ($own as $webhook) {
+			$delete = mobilepay_webhook_call('DELETE', $base . '/webhooks/v1/webhooks/' . rawurlencode((string)$webhook['id']), $headers);
+			$result['deleted'][] = array('url' => $webhook['url'], 'ok' => $delete['ok'], 'httpCode' => $delete['httpCode']);
+		}
+		return $result;
 	}
 }
 
