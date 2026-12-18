@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/dialogPref.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- index/dialogPref.php --- ver 5.1.1 --- 2026.12.18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -24,6 +24,7 @@
 // ----------------------------------------------------------------------
 // 20261114 ASR Created: "Vis ikke igen" in Saldi's message box (javascript/saldi-dialog.js), a POST of {key, hide} with the session's CSRF token.
 //              hide = true stores the key for the logged-in user (settings var_grp 'dialogs', user_id), false removes it again.
+// 20261218 CDX/NTR Store hidden questions under the shared external-session user ID in the current regnskab.
 /**
  * Injected by ../includes/connect.php and ../includes/online.php, included below:
  * @var int $bruger_id
@@ -47,10 +48,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || $token === '' || empty($_SE
 	print json_encode(array('ok' => false, 'error' => 'csrf'));
 	exit;
 }
-$brugerId = (int) $bruger_id;
+$brugerId = (int) ($bruger_id ?? 0);
 $in = json_decode((string) file_get_contents('php://input'), true);
 $key = (is_array($in) && isset($in['key'])) ? (string) $in['key'] : '';
-if ($brugerId <= 0 || !preg_match('/^[a-z0-9_.-]{1,40}$/', $key)) {
+if (($brugerId <= 0 && $brugerId !== -1) || !preg_match('/^[a-z0-9_.-]{1,40}$/', $key)) {
 	http_response_code(400);
 	print json_encode(array('ok' => false, 'error' => 'key'));
 	exit;
