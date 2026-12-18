@@ -1,15 +1,18 @@
 <?php
+// 20261218 CDX/ASR Require the requested tenant to have booking enabled before public booking access.
     $header = "nix";
     $bg = "nix";
     include(__DIR__ . "/../includes/connect.php");
     include(__DIR__ . "/../includes/std_func.php");
     include_once(__DIR__ . "/../includes/publicTenantDb.php");
+    include_once(__DIR__ . "/../includes/bookingAccess.php");
 
     $data = json_decode(file_get_contents('php://input'), true);
     $startDate = $data['start_date'];
     $endDate = $data['end_date'];
     $price = $data['price'];
     $db = public_tenant_db($data['db'] ?? '');
+    require_booking_access(booking_enabled_for_database($db), true);
     $bookingId = (int)($data['booking_id'] ?? 0);
     $user = (int)($data['user'] ?? 0);
 

@@ -1,14 +1,17 @@
 <?php
+// 20261218 CDX/ASR Require an explicit booking licence before booking access, loading it before online.php switches databases.
     @session_start();
     $s_id=session_id();
     $header = "nix";
     $bg = "nix";
-    include "../includes/connect.php";
+    include(__DIR__ . "/../includes/connect.php");
+    include_once(__DIR__ . "/../includes/bookingAccess.php");
     // Booking pages need the debtor key. The booking settings page (on the settings hub under Salg) needs the Salg settings key,
     // and Ekstern booking (SMTP login and Vibrant key) E-mail or Integrationer (QA round 2, 2026-11-03).
     $rentalPage = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
     $permission_key = ($rentalPage === 'settings.php') ? 'settings.sales' : (($rentalPage === 'remote.php') ? 'settings.email|settings.integrations' : 'debitor.konti');
-    include "../includes/online.php";
+    include(__DIR__ . "/../includes/online.php");
+    require_booking_access(is_feature_licensed('booking'));
     $query = db_select("SELECT box3 FROM grupper where  art = 'USET' and kodenr = '$bruger_id'", __FILE__ . " linje " . __LINE__);
     $res = db_fetch_array($query);
 ?>

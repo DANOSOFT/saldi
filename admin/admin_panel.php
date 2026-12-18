@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/admin_panel.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- admin/admin_panel.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -29,6 +29,7 @@
 // 20261124 CDX/NTR Use shared database compatibility helpers and the operator-panel structure include.
 // 20261124 CL/ASR Nulstil regnskab selects the ledger's database after db_connect(), which selects none on MySQL/MariaDB.
 // 20261208 CL/LH Nulstil regnskab ends a successful reset with a 303 redirect to this page (message in the session), so reloading the page no longer sends the reset again.
+// 20261218 CDX/ASR Booking starts disabled; the first admin toggle grants it explicitly.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -47,6 +48,7 @@ $title = "Admin Panel";
 include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php");
+require_once(__DIR__ . "/../includes/stdFunc/featureLicense.php");
 require_once __DIR__ . '/../includes/stdFunc/lastActivityDate.php';
 // The master database's pages do not get permissions.php from online.php.
 include_once __DIR__ . '/../includes/permissions.php';
@@ -398,27 +400,15 @@ if (isset($_GET['ajax_license_toggle']) && $_SERVER['REQUEST_METHOD'] === 'POST'
     header('Content-Type: application/json');
     $input = json_decode(file_get_contents('php://input'), true);
     $reg_id = (int)($input['regnskab_id'] ?? 0);
-    $feature = if_isset($input['feature_key'], '');
+    $feature = is_string($input['feature_key'] ?? null) ? $input['feature_key'] : '';
     
-    if (!$reg_id || !$feature) {
+    if (!$reg_id || !isset($available_features[$feature])) {
         echo json_encode(['error' => 'Mangler parametre']);
         exit;
     }
     
-    $qtxt = "SELECT id, enabled FROM license_features WHERE regnskab_id = $reg_id AND feature_key = '" . db_escape_string($feature) . "'";
-    $existing = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-    
-    if ($existing) {
-        $is_on = ($existing['enabled'] && $existing['enabled'] != 'f' && $existing['enabled'] != '0');
-        $new_state = $is_on ? 'false' : 'true';
-        $qtxt = "UPDATE license_features SET enabled = $new_state, updated_at = NOW() WHERE id = " . $existing['id'];
-        db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-        echo json_encode(['success' => true, 'new_state' => $new_state === 'true']);
-    } else {
-        $qtxt = "INSERT INTO license_features (regnskab_id, feature_key, enabled) VALUES ($reg_id, '" . db_escape_string($feature) . "', false)";
-        db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-        echo json_encode(['success' => true, 'new_state' => false]);
-    }
+    $enabled = feature_license_toggle($reg_id, $feature);
+    echo json_encode(['success' => true, 'new_state' => $enabled]);
     exit;
 }
 
@@ -1489,7 +1479,7 @@ $filter_regnskab = (int)if_isset($_GET['regnskab_id'], 0);
                     <input type="hidden" name="regnskab_id" value="<?php echo $filter_regnskab; ?>">
                     
                     <?php foreach ($available_features as $feature_key => $feature_name) { 
-                        $license = isset($licenses[$feature_key]) ? $licenses[$feature_key] : array('enabled' => true, 'expires_at' => null);
+                        $license = isset($licenses[$feature_key]) ? $licenses[$feature_key] : array('enabled' => feature_license_default_enabled($feature_key), 'expires_at' => null);
                         $is_enabled = $license['enabled'] && $license['enabled'] != 'f' && $license['enabled'] != '0';
                     ?>
                     <div class="feature-row">
@@ -1881,8 +1871,9 @@ $filter_regnskab = (int)if_isset($_GET['regnskab_id'], 0);
                 foreach ($available_features as $fk => $fn) {
                     $lic = isset($reg_licenses[$fk]) ? $reg_licenses[$fk] : null;
                     if (!$lic) {
-                        $status_class = 'license-on';
-                        $icon = '✓';
+                        $enabled = feature_license_default_enabled($fk);
+                        $status_class = $enabled ? 'license-on' : 'license-off';
+                        $icon = $enabled ? '✓' : '✗';
                     } else {
                         $is_on = $lic['enabled'] && $lic['enabled'] != 'f' && $lic['enabled'] != '0';
                         $is_exp = $lic['expires_at'] && strtotime($lic['expires_at']) < time();

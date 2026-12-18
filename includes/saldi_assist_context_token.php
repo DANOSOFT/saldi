@@ -1,4 +1,5 @@
 <?php
+// 20261218 CDX/ASR Assist advertises booking only when an administrator explicitly enabled its licence.
 /**
  * SALDI Assist: kontekst-token (referenceimplementation).
  *
@@ -185,14 +186,10 @@ function saldi_assist_context_token(
  * @return array<int,array<string,mixed>>
  */
 /**
- * Feature-noegler SALDI selv gater paa (is_feature_licensed i index/main.php,
- * includes/top_menu.php, index/menu.php). license_func.php tillader en feature
- * naar tabellen license_features ikke findes, eller naar der ikke er en raekke
- * for regnskabet ("backwards compatibility"), saa udstederen skal sende de
- * samme features som licenseret - ellers hedger chatbotten skaerme som SALDI
- * selv viser.
+ * Kun de gamle standardmoduler er licenseret uden en eksplicit raekke.
+ * Booking kraever en administratoraktivering, som is_feature_licensed().
  */
-const SALDI_ASSIST_DEFAULT_FEATURES = ['booking', 'kreditor', 'lager'];
+const SALDI_ASSIST_DEFAULT_FEATURES = ['kreditor', 'lager'];
 
 function saldi_assist_licence_rows($regnskab_id): array
 {
@@ -206,7 +203,7 @@ function saldi_assist_licence_rows($regnskab_id): array
     if (!is_numeric($regnskab_id) || (int)$regnskab_id < 0) {
         return array_values($defaults);
     }
-    // Samme eksistenstjek som license_func.php:37: uden tabellen er alt tilladt.
+    // Uden licenstabellen er kun standardmodulerne tilladt.
     $exists = @db_select(
         "SELECT 1 FROM information_schema.tables WHERE table_name = 'license_features'",
         __FILE__ . ' linje ' . __LINE__
