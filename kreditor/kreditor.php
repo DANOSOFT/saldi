@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---------------kreditor/kreditor.php---ver 5.1.1------2026-11-13----
+// ---------------kreditor/kreditor.php---ver 5.1.1------2026-12-06----
 // LICENS
 //
 // Dette program er fri software. Du kan gendistribuere det og / eller
@@ -37,6 +37,7 @@
 //
 #ob_start();
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261206 GEM/LH Removed unused getStatusOptions().
 @session_start();
 $s_id = session_id();
 
@@ -217,22 +218,6 @@ if (isset($_GET['search']['kreditor_list'])) {
 
 // Define the datagrid configuration
 
-
-// Get status options
-function getStatusOptions() {
-    $statuses = array();
-    $r = db_fetch_array(db_select("SELECT box3, box4 FROM grupper WHERE art='KredInfo'", __FILE__ . " line " . __LINE__));
-    if ($r) {
-        $status_id = explode(chr(9), $r['box3']);
-        $status_beskrivelse = explode(chr(9), $r['box4']);
-        for ($i = 0; $i < count($status_id); $i++) {
-            if ($status_beskrivelse[$i]) {
-                $statuses[] = $status_beskrivelse[$i];
-            }
-        }
-    }
-    return $statuses;
-}
 
 // Define the datagrid configuration
 $grid_data = array(

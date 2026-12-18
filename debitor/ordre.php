@@ -269,6 +269,7 @@
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
 // 20261210 CL/MMR SST-1031 Merge of master (SST-967): the print/send handler takes the case card's email raw, as it does the form email, so its update escapes it once.
 //                 The redirect of a general copy of an OT on a case checks the posted order against the case the page was admitted for (sag_workflow_order_ok()) before it reads it.
+// 20261215 CL/SS SST-821 Print (inline) passes this order and its returside to the print, so Tilbage after printing comes back to the order and from there to where it was opened (e.g. Kassespor).
 // 20261215 CL/SZ MB-233 Order lines are listed and copied by posnr, id: a quantity-discount line shares its item line's posnr and now always follows it.
 
 /**
@@ -3500,7 +3501,8 @@ if ((strstr($b_submit, "Udskriv")) || (strstr($b_submit, "Send"))) {
 		#    if ($udskriv_til!='historik') $udskriv_til='';
 		if ($popup) print "<BODY onLoad=\"JavaScript:window.open('$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer' ,'' ,',statusbar=no,menubar=no,titlebar=no,toolbar=no,scrollbars=yes,location=1');\">\n";
 		else {
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer\">\n";
+			$printReturside = urlencode("../debitor/ordre.php?id=$id" . ($returside ? "&returside=" . urlencode($returside) : ""));
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer&returside=$printReturside\">\n";
 		}
 	}
 }
@@ -4425,8 +4427,7 @@ function ordreside($id, $regnskab)
 	} elseif ($krediteret) {
 		sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr ( krediteret p&aring; KN nr: $krediteret )");
 	} else {
-		if ($returside == "ordreliste.php") sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
-		else sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
+		sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
 	}
 	// -- Stock-warning banner: sits between the title bar (rendered by sidehoved()) and the order form.
 	if ($id && function_exists('is_stock_warning_enabled') && is_stock_warning_enabled()) {

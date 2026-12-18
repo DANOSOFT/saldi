@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- finans/pbsm602import.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- finans/pbsm602import.php --- ver 5.1.1 --- 2026.12.15 ---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -34,6 +34,7 @@
 // 20260916 CDX/PHR Import active BS0603 mandates (0230), reject ambiguous customers and retain section dates.
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261215 CL/MMR SST-1147 'Flyt' on a file without payment lines (0297/0236) shows a message instead of a PHP 8 count() TypeError; vis_data() reads an empty folder without the same error.
 @session_start();
 $s_id=session_id();
 $css="../css/standard.css";
@@ -118,12 +119,13 @@ function vis_data($kladde_id, $bilag, $modkonto){
 	if ($modkonto) {
 		db_modify("update grupper set box14='$modkonto' where ART='KASKL' and kode='2' and kodenr='$bruger_id'",__FILE__ . " linje " . __LINE__);
 	} elseif ($r=db_fetch_array(db_select("select * from grupper where ART = 'KASKL' and kode='2' and kodenr='$bruger_id'",__FILE__ . " linje " . __LINE__))) {
-			$modkonto=if_isset($r['box14']);
-			#box1 - 3 bruges af import.php
+		$modkonto=if_isset($r['box14']);
+		#box1 - 3 bruges af import.php
 	} else {
 		db_modify ("insert into grupper (beskrivelse,art,kode,kodenr) values ('Kassekladdeimport','KASKL','2','$bruger_id')",__FILE__ . " linje " . __LINE__);
 	}
 	$feltantal = $linjeantal = $i = $y = 0;
+	$linje = $date = array();
 	$path = "../temp/$db/m602/";
 #	if (file_exists($path)) {
 	$files = glob($path.'/*');
@@ -191,7 +193,7 @@ function vis_data($kladde_id, $bilag, $modkonto){
 				$qtxt = "update adresser set pbs='',pbs_nr='' where id = '$accountId[$x]'";
 				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				$qtxt = "delete from pbs_kunder where kontonr = '$debitor[$y]'";
-			db_modify($qtxt,__FILE__ . " linje " . __LINE__);
+				db_modify($qtxt,__FILE__ . " linje " . __LINE__);
 				$deleteFromPBS[$y]=1;
 				$y++;
 			}
@@ -217,8 +219,8 @@ function vis_data($kladde_id, $bilag, $modkonto){
 				$qtxt = "select kontonr from ordrer where art = 'DO' and fakturanr = '$invoice[$y]' ";
 				$qtxt.= "and sum+moms = '$amount[$y]' and kontonr like '%$debitor[$y]%'";
 				if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-						$debitor[$y] = $r['kontonr'];
-						$found = 1;
+					$debitor[$y] = $r['kontonr'];
+					$found = 1;
 				}
 				if (!$found) {
 					$debitor[$y] = (int)substr($linje[$i],25,19);
@@ -278,7 +280,7 @@ function vis_data($kladde_id, $bilag, $modkonto){
 	
 #	array_multisort($date,$dato,$debitor,$beskrivelse,$belob);	
 	$linjebg=$bgcolor;
-	$d = $date[0];
+	$d = ifset($date, 0, '');
 	for ($x=0;$x<$linjeantal;$x++) {
 		($linjebg==$bgcolor)?$linjebg=$bgcolor5:$linjebg=$bgcolor;
 		if ($skriv_linje[$x]==1) {
@@ -314,63 +316,71 @@ function flyt_data($kladde_id, $bilag, $modkonto){
 		}
 		fclose ($fp);
 	}
+	$skriv_linje = $amount = $debitor = $beskrivelse = $date = array();
 	transaktion('begin');
 	for ($i=0;$i<count($linje);$i++) {
-#			$linje[$i]=trim(mb_convert_encoding($linje[$i], 'UTF-8', 'ISO-8859-1'));
-			if ($linje[$i] && substr($linje[$i],0,5)=='BS042') {
-				if (substr($linje[$i],13,4)=='0297') {
-					$skriv_linje[$y]=1;
-					$amount[$y]=substr($linje[$i],115,13)/100;
-					$invoice[$y]=substr($linje[$i],38,5);
-					$debitor[$y] = (int)substr($linje[$i],25,13);
-					$found = 0;
-					$qtxt = "select kontonr from ordrer where art = 'DO' and fakturanr = '$invoice[$y]' ";
-					$qtxt.= "and sum+moms = '$amount[$y]' and kontonr like '%$debitor[$y]%'";
-					if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-							$debitor[$y] = $r['kontonr'];
-							$found = 1;
-					}
-					if (!$found) {
-						$debitor[$y] = (int)substr($linje[$i],25,19);
-						$qtxt = "select kontonr from ordrer where art = 'DO' and kontonr = '$debitor[$y]' ";
-						$qtxt.= "and sum+moms = '$amount[$y]'";
-						if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-							$debitor[$y] = $r['kontonr'];
-							$found = 1;
-						}
-					}
-					if (!$found) {
-						$debitor[$y] = (int)substr($linje[$i],25,19);
-						$qtxt = "select kontonr from ordrer where art = 'DO' and kontonr = '$debitor[$y]' ";
-						if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
-							$debitor[$y] = $r['kontonr'];
-							$found = 1;
-						}
-					}
-					$beskrivelse[$y]="Indbetaling via FI kort. Kunde $debitor[$y]";
-					$beskrivelse[$y]="Indbetaling via FI kort. Kunde $debitor[$y]";
-					$date[$y]=usdate(substr($linje[$i],103,6));
-					if (!$amount[$y]) $skriv_linje[$y]=0;
-					list($aar,$maaned,$dag)=explode("-",$date[$y]);
-					if (checkdate($maaned,$dag,$aar)) $dato[$y]=dkdato($date[$y]);
-					else $skriv_linje[$y]=0;
-					if ($skriv_linje[$y]) $y++;
-				} elseif ($linje[$i] && substr($linje[$i],13,4)=='0236') {
-					$skriv_linje[$y]=1;
-					$debitor[$y]=substr($linje[$i],25,15)*1;
-					$beskrivelse[$y]="Indbetaling via BS. Kunde $debitor[$y]";
-					$date[$y]=usdate(substr($linje[$i],103,6));
-					$aftalenr[$y]==substr($linje[$i],40,9);
-					$amount[$y]=substr($linje[$i],115,13)/100;
-					if (!$amount[$y]) $skriv_linje[$y]=0;
-					list($aar,$maaned,$dag)=explode("-",$date[$y]);
-					if (checkdate($maaned,$dag,$aar)) $dato[$y]=dkdato($date[$y]);
-					else $skriv_linje[$y]=0;
-					if ($skriv_linje[$y]) $y++;
+#		$linje[$i]=trim(mb_convert_encoding($linje[$i], 'UTF-8', 'ISO-8859-1'));
+		if ($linje[$i] && substr($linje[$i],0,5)=='BS042') {
+			if (substr($linje[$i],13,4)=='0297') {
+				$skriv_linje[$y]=1;
+				$amount[$y]=substr($linje[$i],115,13)/100;
+				$invoice[$y]=substr($linje[$i],38,5);
+				$debitor[$y] = (int)substr($linje[$i],25,13);
+				$found = 0;
+				$qtxt = "select kontonr from ordrer where art = 'DO' and fakturanr = '$invoice[$y]' ";
+				$qtxt.= "and sum+moms = '$amount[$y]' and kontonr like '%$debitor[$y]%'";
+				if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+					$debitor[$y] = $r['kontonr'];
+					$found = 1;
 				}
+				if (!$found) {
+					$debitor[$y] = (int)substr($linje[$i],25,19);
+					$qtxt = "select kontonr from ordrer where art = 'DO' and kontonr = '$debitor[$y]' ";
+					$qtxt.= "and sum+moms = '$amount[$y]'";
+					if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+						$debitor[$y] = $r['kontonr'];
+						$found = 1;
+					}
+				}
+				if (!$found) {
+					$debitor[$y] = (int)substr($linje[$i],25,19);
+					$qtxt = "select kontonr from ordrer where art = 'DO' and kontonr = '$debitor[$y]' ";
+					if ($r = db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__))) {
+						$debitor[$y] = $r['kontonr'];
+						$found = 1;
+					}
+				}
+				$beskrivelse[$y]="Indbetaling via FI kort. Kunde $debitor[$y]";
+				$beskrivelse[$y]="Indbetaling via FI kort. Kunde $debitor[$y]";
+				$date[$y]=usdate(substr($linje[$i],103,6));
+				if (!$amount[$y]) $skriv_linje[$y]=0;
+				list($aar,$maaned,$dag)=explode("-",$date[$y]);
+				if (checkdate($maaned,$dag,$aar)) $dato[$y]=dkdato($date[$y]);
+				else $skriv_linje[$y]=0;
+				if ($skriv_linje[$y]) $y++;
+			} elseif ($linje[$i] && substr($linje[$i],13,4)=='0236') {
+				$skriv_linje[$y]=1;
+				$debitor[$y]=substr($linje[$i],25,15)*1;
+				$beskrivelse[$y]="Indbetaling via BS. Kunde $debitor[$y]";
+				$date[$y]=usdate(substr($linje[$i],103,6));
+				$aftalenr[$y]==substr($linje[$i],40,9);
+				$amount[$y]=substr($linje[$i],115,13)/100;
+				if (!$amount[$y]) $skriv_linje[$y]=0;
+				list($aar,$maaned,$dag)=explode("-",$date[$y]);
+				if (checkdate($maaned,$dag,$aar)) $dato[$y]=dkdato($date[$y]);
+				else $skriv_linje[$y]=0;
+				if ($skriv_linje[$y]) $y++;
 			}
 		}
+	}
 	$linjeantal=$y;
+	if (!$linjeantal) { # 20261215 No payment lines (0297/0236), e.g. a BS0603 file with mandate changes only
+		transaktion('commit');
+		print "<tr><td align=\"center\"><br>Filen indeholder ingen indbetalinger (FI-kort eller Betalingsservice), der kan flyttes til kassekladden.<br>";
+		print "&AElig;ndringer af betalingsaftaler i filen bliver behandlet, n&aring;r filen vises, og flyttes ikke til kassekladden.<br><br>";
+		print "<a href=\"kassekladde.php?kladde_id=$kladde_id\">Tilbage til kassekladden</a></td></tr>";
+		return;
+	}
 	$sum=0;
 	$d=$date[0];
 	if (count($skriv_linje)) {
