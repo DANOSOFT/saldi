@@ -6,7 +6,7 @@
 // debitor/debitor_kommission.php, the Kommission view itself, which the list's
 // top line links to directly.
 //
-// Both are legacy page scripts: they start a session, include
+// They are legacy page scripts: they start a session, include
 // connect/online/std_func at top level and print as they go, so they cannot be
 // included inside the PHPUnit process. This runner fills $_GET from the query
 // string the way the browser's GET does and includes the page with the
@@ -16,12 +16,13 @@
 // CharacterizationTestCase::runChild() reports as a crash.
 //
 // argv: 1 = session id (must match the seeded online row)
-//       2 = the page, from the repository root: debitor/debitor.php or
-//           debitor/debitor_kommission.php
+//       2 = the page, from the repository root: debitor/debitor.php,
+//           debitor/debitor_kommission.php or debitor/ordreliste.php
 //       3 = query string, e.g. "valg=kommission"
 //
 // History:
 // 20261121 CL/ASR Created for CommissionViewEntryPointsTest.
+// 20261218 CL/MMR SST-1189 Also runs debitor/ordreliste.php (the order and invoice lists).
 
 if ($argc < 4) {
     fwrite(STDERR, "usage: php run_debitor_list_page.php <session_id> <page> <query string>\n");
@@ -30,7 +31,7 @@ if ($argc < 4) {
 $chartestSessionId = $argv[1];
 $chartestPage = $argv[2];
 $chartestQuery = $argv[3];
-if (!in_array($chartestPage, ['debitor/debitor.php', 'debitor/debitor_kommission.php'], true)) {
+if (!in_array($chartestPage, ['debitor/debitor.php', 'debitor/debitor_kommission.php', 'debitor/ordreliste.php'], true)) {
     fwrite(STDERR, "unknown page $chartestPage\n");
     exit(2);
 }
