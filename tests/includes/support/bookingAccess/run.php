@@ -1,5 +1,9 @@
 <?php
 // 20261218 CDX/ASR Isolate booking entry scripts: only master licence/routing reads are allowed before a denial.
+// 20261218 CDX/ASR Model the authenticated tenant database and surface PHP diagnostics consistently with CI.
+
+error_reporting(E_ALL);
+ini_set('display_errors', 'stderr');
 
 $root = dirname(__DIR__, 4);
 $endpoint = $argv[1];
@@ -134,7 +138,7 @@ foreach (['includes/connect.php', 'includes/std_func.php', 'includes/ordrefunc.p
     }
     file_put_contents($temporary . '/' . $path, '<?php');
 }
-file_put_contents($temporary . '/includes/online.php', '<?php $masterConnection = false; $db_id = 902;');
+file_put_contents($temporary . '/includes/online.php', '<?php $masterConnection = false; $db_id = 902; $db = "fixture_7";');
 chdir(dirname($temporary . '/' . $endpoint));
 try {
     include $temporary . '/' . $endpoint;
