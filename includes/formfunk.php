@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formfunk.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- includes/formfunk.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -108,6 +108,7 @@
 //                 In the 'kontoudtog' mode a failed conversion step (nonzero exit status) returns a failure instead of the PDF path.
 //                 kontoprint() escapes the single account, name pattern and account type, and the name search uses str_replace() again.
 //                 With the box ticked kontoprint() sends nothing when the statement PDF failed (exit status, missing or empty file) or could not be attached.
+// 20261218 CL/MMR SD-916 formularprint() makes its print folder only when it is not there yet: statementInvoicePdfs() makes and checks the statement's own (CodeRabbit).
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -1214,7 +1215,9 @@ if (!function_exists('formularprint')) {
 				system("rm -r $mappe");
 			}
 		}
-		mkdir("$mappe", 0775);
+		if (!is_dir($mappe)) { # SD-916 statementInvoicePdfs() has made the statement's folder already
+			mkdir("$mappe", 0775);
+		}
 		if ($ordre_antal > 1) {
 			$printfilnavn = 'udskrift';
 			if ($formular <= 1)
