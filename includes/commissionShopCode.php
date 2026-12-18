@@ -24,6 +24,9 @@
 // ----------------------------------------------------------------------
 // 20261218 CL/MMR SST-1164 Created: the part of a kommission item number after the 2-character prefix and the 3-character shop code.
 //                 The 5 characters are counted in characters, so a shop code with æ, ø or å (2 bytes in UTF-8) is 3 characters, as the SQL pattern 'kb___' counts it.
+//                 The offset is CommissionItemNo::ACCOUNT_OFFSET (includes/constants, Codex).
+
+require_once __DIR__ . '/constants/CommissionItemNo.php';
 
 if (!function_exists('commissionItemNoAfterShopCode')) {
 	/**
@@ -41,8 +44,8 @@ if (!function_exists('commissionItemNoAfterShopCode')) {
 	function commissionItemNoAfterShopCode($itemNo) {
 		$itemNo = (string)$itemNo;
 		if (preg_match('//u', $itemNo) === 1) {
-			return (string)mb_substr($itemNo, 5, null, 'UTF-8');
+			return (string)mb_substr($itemNo, CommissionItemNo::ACCOUNT_OFFSET, null, 'UTF-8');
 		}
-		return (string)substr($itemNo, 5);
+		return (string)substr($itemNo, CommissionItemNo::ACCOUNT_OFFSET);
 	}
 }

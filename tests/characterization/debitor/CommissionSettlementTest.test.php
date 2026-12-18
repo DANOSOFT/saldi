@@ -54,6 +54,7 @@ use PHPUnit\Framework\TestCase;
  * 20261124 CL/ASR The tests get their database from TestDatabase (sqlFixture), so CI runs them without SALDI_CHAR_DSN.
  * 20261124 CL/ASR Fictive fixture names and numbers; no change to what the test checks.
  * 20261218 CL/MMR SST-1164 A shop code with æ, ø or å (2 bytes in UTF-8) is counted as one character: kbsøl1000 is seller 1000, and kbsø11000 too, not seller 11000.
+ *                 An account after the shop code that is not digits only (1e3, -12, 1.5) stops the settlement before anything is written, also when such a debtor exists (Codex).
  */
 #[RunTestsInSeparateProcesses]
 final class CommissionSettlementTest extends TestCase
@@ -810,5 +811,43 @@ final class CommissionSettlementTest extends TestCase
         ], $postings, 'seller 1000 gets the new and the used item');
         self::assertSame([['konto_nr' => '1000', 'amount' => '-157.500'], ['konto_nr' => '55555555', 'amount' => '-111.440']],
             self::rows("select konto_nr, amount from openpost order by konto_id"), 'no open post for debtor 11000');
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     */
+    public static function nonDigitAccount(): array
+    {
+        $cases = [];
+        foreach (['exponent' => '1e3', 'signed' => '-12', 'fractional' => '1.5', 'letters' => 'abc'] as $form => $account) {
+            foreach (self::payList() as $ticked => [$createPayList]) {
+                $cases["$form ($account), $ticked"] = [$account, $createPayList];
+            }
+        }
+        return $cases;
+    }
+
+    /**
+     * SST-1164 (Codex): an account number is digits only. An item number whose part after the shop code is not (here
+     * with a debtor whose kontonr is that very text) names no customer: the settlement stops with the missing-account
+     * alert, and nothing of it is written.
+     */
+    #[DataProvider('nonDigitAccount')]
+    public function test_an_account_after_the_shop_code_that_is_not_digits_stops_the_settlement(string $account, bool $createPayList): void
+    {
+        self::boot();
+        self::exec("INSERT INTO adresser (id, firmanavn, land, bank_reg, bank_konto, ean, betalingsbet, betalingsdage, kontonr, art, gruppe, cvrnr) VALUES
+            (1251, 'Karen Eksempel', 'Denmark', '3333', '0003333333', '', 'Netto', 8, '$account', 'D', 1, '')");
+        self::exec("UPDATE varer SET varenr = 'kbsøl$account' WHERE id = 8");
+        self::exec("UPDATE ordrelinjer SET varenr = 'kbsøl$account' WHERE id = 1080767");
+
+        $out = self::settle(true, $createPayList);
+
+        self::assertStringContainsString("Konto mangler for varenummer kbsøl$account.", $out);
+        self::assertSame([], self::rows("select kontonr, debet, kredit from transaktioner"), 'nothing is posted');
+        self::assertSame([], self::rows("select konto_id, amount from openpost"), 'no open post is made');
+        self::assertSame([], self::rows("select egen_ref, belob from betalinger"), 'no payment is made');
+        self::assertSame([], self::rows("select id from betalingsliste"), 'no payment list is made');
+        self::assertSame([], self::rows("select id from ordrer where settletime <> 0"), 'no bon is marked settled');
     }
 }

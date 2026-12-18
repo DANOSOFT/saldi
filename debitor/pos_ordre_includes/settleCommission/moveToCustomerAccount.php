@@ -47,6 +47,7 @@
 //                 The open post's refnr stays one of the customer's settled orders.
 // 20261211 CDX/NTR SST-1116 Defer customer commission for prior-year sales that are still awaiting posting.
 // 20261218 CL/MMR SST-1164 Read the customer number after the 3-character shop code counted in characters, so a shop code with æ, ø or å settles to the right customer.
+//                 A customer number that is not digits only stops the settlement with the missing-account alert, before anything is written (Codex).
 
 /**
  * Injected from the local scope of posbogfor() in ../../pos_ordre.php,
@@ -175,6 +176,11 @@ foreach ($customerShare as $custNo => $amount) {
 		continue;
 	}
 	$custNo = (string)$custNo;
+	if (!ctype_digit($custNo)) { # an account number is digits only: kbsøl1e3, kbsøl-12 or kbsøl1.5 names no customer
+		$txt = findtekst('commission.settle.customer_missing|Konto mangler for varenummer %s. Kommissionen er ikke afregnet.', $sprog_id);
+		alert(sprintf($txt, $customerItemNo[$custNo]));
+		return;
+	}
 	$qtxt = "select id, gruppe, firmanavn, bank_reg, bank_konto from adresser ";
 	$qtxt.= "where kontonr = '" . db_escape_string($custNo) . "' and art = 'D'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));

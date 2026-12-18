@@ -30,6 +30,7 @@
 // 20261109 CL/SS SST-919: Leave out sales already settled at the cash count (ordrer.settletime > 0); query in loppeafregningSalesQuery().
 // 20261110 CL/SS SST-919 review: Leave out only the lines the cash count settles, so a zero-cost line or a line with a NULL value on a settled order stays here.
 // 20261218 CL/MMR SST-1164 Count the first five characters of the item number in characters, so a shop code with æ, ø or å gives the right account.
+//                 The includes use __DIR__ (Codex).
 
 @session_start();
 $s_id=session_id();
@@ -38,10 +39,10 @@ $modulnr=12;
 $title="loppeafregning";
 $css="../css/standard.css";
 		
-include("../includes/connect.php");
-include("../includes/online.php");
-include("../includes/std_func.php");
-include("../includes/forfaldsdag.php");
+include(__DIR__ . "/../includes/connect.php");
+include(__DIR__ . "/../includes/online.php");
+include(__DIR__ . "/../includes/std_func.php");
+include(__DIR__ . "/../includes/forfaldsdag.php");
 require_once __DIR__ . '/../includes/commissionShopCode.php';
 
 /**
