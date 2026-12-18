@@ -27,8 +27,7 @@
 // 20250130 migrate utf8_en-/decode() to mb_convert_encoding
 // 20261103 CL/MMR SD-799 The "by" labels, the task names and the search suggestion labels follow the user's language.
 // 20261104 LOE SST-940 Format datotid through datotidTilTekst(), so a text date cannot stop the report.
-// 20261218 CL/MMR SST-958 Without a known «funktion» the page shows the control form list (kontrolseddelskemaliste), a view of this page,
-//                 instead of calling kontrolskemaliste(), which only exists in kontrolskemaer.php (HTTP 500).
+// 20261218 CL/MMR SST-958 Missing or unknown funktion now opens Kontrolsedler (kontrolseddelskemaliste) instead of calling the undefined kontrolskemaliste().
 
 	$bg     = "nix";
 	$header = 'nix';
