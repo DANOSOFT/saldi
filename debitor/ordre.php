@@ -274,7 +274,7 @@
 //                 fedex_label is set only when DFM saved a consignment (201), and the POST redirects (PRG) and shows the answer once after it.
 //                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
 //                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
-// 20261218 CL/MMR SD-665 An empty, blank or text Pos. on an order line counts as 0 again (PHP 7 behaviour), so Gem and Opslag no longer stop with «Unsupported operand types: string * int».
+// 20261218 CL/MMR SD-665 An empty, blank or text Pos. on an order line counts as 0 again (PHP 7 behaviour), so Gem and Opslag no longer stop with «Unsupported operand types: string * int»; the minus hint is read where it is shown, so it also appears for the first line.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -2594,13 +2594,16 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 				if ((!strpos($posnr_ny[$x], '+')) && ($id)) {
 					$posnr_ny[$x] = afrund($posnr_ny[$x], 0);
 					if ($posnr_ny[$x] >= 1) {
-						$alert = str_replace("'", "`", findtekst('1841|Hint! Du skal sætte tegnet - (minus) i feltet Pos for at slette en varelinje.', $sprog_id));
 						#						if ($varenr[$x]==$rvnr) $posnr_ny[$x]+=1000;
 						// Only update if linje_id is not empty (to avoid SQL errors with empty id)
 						if ($linje_id[$x]) {
 							db_modify("update ordrelinjer set posnr='$posnr_ny[$x]' where id='$linje_id[$x]'", __FILE__ . " linje " . __LINE__);
 						}
-					} else print "<BODY onLoad=\"javascript:alert('$alert')\">\n";
+					} else {
+						# SD-665 the hint text is read here, so an empty Pos. on the first line shows it too
+						$posHint = str_replace("'", "`", findtekst('1841|Hint! Du skal sætte tegnet - (minus) i feltet \'Pos\' for at slette en varelinje.', $sprog_id));
+						print "<BODY onLoad=\"javascript:alert('$posHint')\">\n";
+					}
 				}
 				if (!isset($projekt[$x])) $projekt[$x] = 0;
 				if (!isset($kdo[$x])) $kdo[$x] = NULL;
