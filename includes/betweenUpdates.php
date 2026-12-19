@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.10
+// --- includes/betweenUpdates.php --- ver 5.1.1 --- 2026.12.16
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -85,6 +85,7 @@
 // 20261124 CL/ASR The CRM's tables and columns are made by one login at a time (crm_ensure_schema() takes a lock); two first logins after a deploy ran the same ALTER and the second stopped on "already exists".
 //                 A login that finds them all takes no lock and runs no step (crm_schema_complete(): one look at the columns, one at the index).
 // 20261210 CL/MMR A company the roles migration left without an Administrator gets one once (perm_ensure_an_administrator(), flag permissions/admin_fallback).
+// 20261216 CL/MMR SST-1150: brugere.language_id is added where it is missing (includes/opdat_func/userLanguageColumn.php), so switching the language in the top bar and under Personlige indstillinger no longer stops with a database error.
 
 /**
  * Injected by includes/connect.php via the entry page that includes this file:
@@ -1084,5 +1085,11 @@ if (isset($GLOBALS['db'], $GLOBALS['sqdb'])) {
 	include_once(__DIR__ . '/structure/partnerPanelSchema.php');
 	partner_panel_schema();
 }
+
+// 20261216 CL/MMR SST-1150 brugere.language_id, the language a user chose in the top bar or under Personlige indstillinger.
+// Only the 4.0.3 update step added it, so a ledger created on a later version before admin/opret.php made the column never got it,
+// and saving the choice stopped with a database error. Existing users get Danish (1), as in the 4.0.3 step.
+require_once __DIR__ . '/opdat_func/userLanguageColumn.php';
+addUserLanguageColumn($db_type);
 
 ?>
