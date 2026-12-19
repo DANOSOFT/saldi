@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -----------------lager/lagerstatus.php--- ver 5.1.1 --- 2026-11-13 ----
+// -----------------lager/lagerstatus.php--- ver 5.1.1 --- 2026-12-18 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -79,6 +79,7 @@
 // MB-31 - one <input> per grid search column (see $lsSFields further down); every such box uses this
 // same markup.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261218 CL/MMR SST-1184 $lagervare/$batchvare start as empty arrays, so the report opens (empty) when no item group is stock-tracked instead of stopping with a TypeError.
 function lsSearchInput($name, $value) {
 	return "<input class='inputbox' type='text' name='lss_$name' value='" . htmlspecialchars((string)$value, ENT_QUOTES) . "' style='width:95%;box-sizing:border-box;'>";
 }
@@ -219,6 +220,7 @@ $lsPrintZStock = $zStock;
 $lsPrintShowClosed = $showClosed;
 
 $x=0;
+$lagervare = $batchvare = array(); // SST-1184 stays empty when no item group is stock-tracked; in_array() below needs an array
 $qtxt = "select kodenr, box9 from grupper where art = 'VG' and box8 = 'on' and fiscal_year = '$regnaar'";
 $q1= db_select($qtxt,__FILE__ . " linje " . __LINE__);
 while ($r1=db_fetch_array($q1)) {
