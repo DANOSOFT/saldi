@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordreliste.php -----ver 5.1.1 ----2026-11-25--------------
+// --- debitor/ordreliste.php -----ver 5.1.1 ----2026-12-18--------------
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -79,6 +79,7 @@
 // 20261001 SS Settings insert skipped when a parallel request already added the key (unique index on settings).
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261125 CDX/NTR Use the grid's escaped text and highlighting instead of escaping again in individual renderers.
+// 20261218 CL/MJ SST-1166 The totals bar prints once below the list instead of on top of rows on every sheet.
 @session_start();
 $s_id = session_id();
 
@@ -3211,6 +3212,15 @@ body {
 
     body {
         padding-bottom: 200px;
+    }
+}
+
+@media print {
+    #top-control-bar {
+        position: static;
+    }
+    body {
+        padding-bottom: 0;
     }
 }
 

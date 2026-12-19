@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/aaben_regnskab.php --- ver 5.1.1 --- 2026-12-11 ---
+// --- admin/aaben_regnskab.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,6 +48,7 @@
 // 20261211 CDX/NTR Resolve the accountant panel includes relative to this file.
 // 20261211 CDX/NTR Allow signed account row IDs, including the negative IDs reserved for test accounts.
 // 20261211 CDX/NTR Use the shared signed account ID parser.
+// 20261218 CL/MMR A ledger whose database is missing no longer links to restore.php (which refuses it with text 6933); the page shows text 6933 instead (SST-1061).
 
 @session_start();
 $s_id=session_id();
@@ -123,8 +124,8 @@ $tmp_db=$r['db'];
 if (!db_exists($tmp_db)) {
 	print "<center><br><br>";
 	print "<center>".findtekst('2690|Regnskab med ID', $sprog_id).": $tmp_db_id ".findtekst('1594|eksisterer ikke', $sprog_id)."<br><br>";
+	print findtekst('6933|Regnskabets database findes ikke. Opret regnskabet, før en sikkerhedskopi indlæses.', $sprog_id)."<br><br>";
 	print "<a href='vis_regnskaber.php'>".findtekst('2692|Tilbage til oversigt', $sprog_id)."</a><br><br>";
-	print "<a href='restore.php?db=$tmp_db'>".findtekst('1247|Indlæs sikkerhedskopi', $sprog_id)."</a><br><br>";
 	exit;
 } else {
 	$qtxt="select regnskabsaar from revisor where db_id = '$tmp_db_id' and brugernavn= '$brugernavn'";

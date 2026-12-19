@@ -8,8 +8,38 @@
 // 20261124 CL/LH The pool row and card editors post the stored account back with every save, so a stored suggestion the kontoplan doesn't have (the Saldi app stores its own unchecked) refused any edit of that row with 422.
 //                An account left as stored is saved as it is; only a changed account is checked (poolMetadataEditedAccount()).
 //                poolMetadataErrorText() says which field a refused save was refused for.
+// 20261217 CL/SS SST-854 A scan (AI scan, «Opdatér alle», the row's scan icon) no longer writes the vendor over a subject that is the user's own file name.
+//                poolFilenameIsGeneric() decides which names say nothing, for the upload's naming as well.
+//                Claude review: Scanned Document (iOS), IMG-…-WA… (WhatsApp on Android) and a screenshot time ending in AM/PM count too.
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
+
+/**
+ * Whether a file's own name says nothing about the document, so AI scan may name it after the vendor and the
+ * invoice date: empty, a scanner's, camera's or phone's name (scan, IMG_, DSC_, WhatsApp Image, Screenshot ...),
+ * a bare word like faktura, invoice or bilag with only numbers after it, only numbers, or a UUID. A name the user
+ * gave the file, such as DanlonFaktura-12514206 or Danløn gebyr, is not generic.
+ *
+ * @param string $name The file name without its extension.
+ * @return bool
+ */
+function poolFilenameIsGeneric($name) {
+	$name = trim(mb_strtolower((string)$name, 'UTF-8'));
+	if ($name === '') {
+		return true;
+	}
+	// Numbers and separators after the word; a time may read "at 10.15.00", "kl. 10.15.00" and end in AM/PM.
+	$rest = '[\s_\-.()\d]*(?:(?:at|kl)[\s_\-.()\d]+)?(?:[ap]m)?';
+	// Danish words also in the spelling an upload stores them in (poolUploadSanitizeFilename(): æ to ae).
+	$words = 'scanned[\s_]document|scan|scanned|scanning|skan|img|image|dsc|dscn|pxl|photo|foto|billede|screenshot|skærmbillede|skaermbillede|'
+		. 'whatsapp[\s_]image|document|dokument|doc|file|fil|faktura|invoice|bilag|kvittering|receipt|attachment|'
+		. 'vedhæftning|vedhaeftning|untitled|unavngivet|udskrift|print';
+	// A UUID may carry the _N a second upload of the same name gets (FileReservation::reserve()).
+	$uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:_\d+)?';
+	// WhatsApp on Android: IMG-20260130-WA0001.
+	$whatsapp = 'img-\d{8}-wa\d+';
+	return (bool)preg_match('/^(?:(?:' . $words . ')' . $rest . '|[\s_\-.()\d]+|' . $uuid . '|' . $whatsapp . ')$/u', $name);
+}
 
 /** @return bool Whether the metadata was explicitly accepted or corrected by a user. */
 function poolMetadataIsManual(array $row): bool {
@@ -93,10 +123,13 @@ function poolMetadataErrorText(Throwable $error, $languageId): string {
 
 /**
  * Persist metadata under a row lock. Manual requests must name the version shown to the user.
+ * A scan's subject (the vendor it read) does not replace a subject that is the user's own name for the file:
+ * the file's name without its extension, when that name is not generic (poolFilenameIsGeneric()).
  *
+ * @param bool $scan Whether the values come from an invoice scan rather than from the user.
  * @return array{success: bool, skipped: bool, version: string}
  */
-function poolMetadataSave(string $filename, array $input, bool $manual, ?string $version, int $year): array {
+function poolMetadataSave(string $filename, array $input, bool $manual, ?string $version, int $year, bool $scan = false): array {
 	if ($filename === '' || basename($filename) !== $filename || str_contains($filename, '\\')) {
 		throw new InvalidArgumentException('Invalid filename', 422);
 	}
@@ -116,6 +149,10 @@ function poolMetadataSave(string $filename, array $input, bool $manual, ?string 
 		if (!$manual && poolMetadataIsManual($row)) {
 			transaktion('commit');
 			return ['success' => true, 'skipped' => true, 'version' => $currentVersion];
+		}
+		$ownName = pathinfo($filename, PATHINFO_FILENAME);
+		if ($scan && trim((string)($row['subject'] ?? '')) === $ownName && !poolFilenameIsGeneric($ownName)) {
+			unset($input['subject']);
 		}
 		$fields = ['subject', 'account', 'amount', 'file_date', 'invoice_number', 'description', 'currency'];
 		$storedAccount = trim((string)($row['account'] ?? ''));
