@@ -1,5 +1,5 @@
 <?php
-// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.12.10 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,9 @@
 //                 Import & eksport also holds importer_debitor, exporter_debitor, importer_kreditor and exporter_kreditor; the import pages are named as the section links them.
 // 20261110 CDX/ASR Include the current CRM page in the shared breadcrumb map.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261209 CL/ASR Kontospecifikation is named by its own name (help.ksp.name), not by the first half of its heading (1196 "Specifikation for"), in the breadcrumb and on the back chip.
+//                 finans/journalDocuments.php has its entry: Finans / Kladdeliste / Kassekladde / Dokumenter til kladden.
+// 20261210 CL/ASR Momsperioder hangs under Indstillinger > Regnskabsår, where it is opened from: Indstillinger / Finans / Regnskabsår / Momsperioder.
 return array(
 	'modules' => array(
 		'finans'     => array('l' => '600|Finans', 'href' => ''),
@@ -50,6 +53,7 @@ return array(
 		'finans/kassekladde.php'               => array('m' => 'finans', 'l' => '1072|Kassekladde', 'p' => '/finans/kladdeliste.php'),
 		'finans/bogfor.php'                    => array('m' => 'finans', 'l' => '2209|Bogfør kassekladde', 'p' => '/finans/kassekladde.php'),
 		'finans/autoudlign.php'                => array('m' => 'finans', 'l' => '1066|Udlign', 'p' => '/finans/kassekladde.php'),
+		'finans/journalDocuments.php'          => array('m' => 'finans', 'l' => '5430|Dokumenter til kladden', 'p' => '/finans/kassekladde.php'),
 		'finans/hentordrer.php'                => array('m' => 'finans', 'l' => '|Hent ordrer', 'p' => '/finans/kassekladde.php'),
 		'finans/importer.php'                  => array('m' => 'finans', 'l' => '1074|Importer', 'p' => '/finans/kassekladde.php'),
 		'finans/bankimport.php'                => array('m' => 'finans', 'l' => '1391|Bankimport', 'p' => '/finans/importer.php'),
@@ -58,10 +62,11 @@ return array(
 		'finans/pbsm602import.php'             => array('m' => 'finans', 'l' => '|Importer til kassekladde', 'p' => '/finans/importer.php'),
 		'finans/pbswebimport.php'              => array('m' => 'finans', 'l' => '|Importer til kassekladde', 'p' => '/finans/importer.php'),
 		'finans/loppeafregning.php'            => array('m' => 'finans', 'l' => '|Loppeafregning', 'p' => '/finans/importer.php'),
-		'finans/moms_periode.php'              => array('m' => 'finans', 'l' => '3366|Momsperioder', 'p' => '/finans/kladdeliste.php'),
+		// Momsperioder is opened from Indstillinger > Regnskabsår (company.fiscal_years.vat_periods), as admin/backup.php is from Sikkerhedskopi.
+		'finans/moms_periode.php'              => array('m' => 'settings', 'l' => '3366|Momsperioder', 'p' => '/systemdata/settingsSection.php?s=company.fiscal_years'),
 		'finans/regnskab.php'                  => array('m' => 'finans', 'l' => '849|Regnskab', 'p' => ''),
 		'finans/budget.php'                    => array('m' => 'finans', 'l' => '1067|Budget', 'p' => '/finans/regnskab.php'),
-		'finans/kontospec.php'                 => array('m' => 'finans', 'l' => '1196|Specifikation for', 'p' => '/finans/regnskab.php'),
+		'finans/kontospec.php'                 => array('m' => 'finans', 'l' => 'help.ksp.name|Kontospecifikation', 'p' => '/finans/regnskab.php'),
 		'finans/rapport.php'                   => array('m' => 'finans', 'l' => '3359|Finansrapporter', 'p' => ''),
 		'finans/kontokort_standalone.php'      => array('m' => 'finans', 'l' => '2173|Rapport - kontokort', 'p' => '/finans/rapport.php'),
 		'finans/kontokort_moms_standalone.php' => array('m' => 'finans', 'l' => '516|Kontokort med moms', 'p' => '/finans/rapport.php'),

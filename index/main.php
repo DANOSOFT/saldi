@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/main.php --- ver 5.1.1 --- 2026-11-14 ---
+// ---- index/main.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -129,6 +129,8 @@
 // 20261114 ASR Saldi AI: closing the chat ends the conversation, Hjælp on an open chat minimises it and a dot says one is waiting (saldi-help.js ?v=14, saldi-help-qmark.js ?v=3); no "+ Ny chat".
 // 20261114 CL/ASR Page help for Brugere og roller (systemdata/usersRoles.php): saldi-help-settings.js ?v=8.
 // 20261114 CL/ASR topbar.css ?v=34 for the Kassesystem label on the PoS shortcut.
+// 20261209 CL/ASR The content frame starts empty (src="about:blank"): src="-" asked the server for index/- and got a 404 on most loads.
+//                 The frame's onLoad leaves the empty start page alone, so the title, the top bar and the hash are first set by the real page.
 @session_start();
 if (!isset($_SESSION['csrf_token'])) {
 	$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -445,6 +447,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
   <div class="home-content"<?= empty($topbar['helpPanel']) ? '' : ' data-saldi-assist-page' ?>>
     <iframe
       onLoad="
+      if (this.contentWindow.location.href === 'about:blank') return;
       document.title = 'Saldi - ' + this.contentWindow.document.title; 
       topbarSetDashState(this.contentWindow.location.pathname);
       topbarFrameLoaded(this.contentWindow);
@@ -454,7 +457,7 @@ if (substr($brugernavn, 0, 11) == "debitoripad") {
       trigger_iframe_load();
       stopLoading();
       content_finished_loading(this);"
-      id="iframe_a" src="-"
+      id="iframe_a" src="about:blank"
       name="iframe_a"
       title="Site"
       class="content-iframe"></iframe>
