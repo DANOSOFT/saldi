@@ -1,5 +1,5 @@
 <?php
-// --- includes/docsIncludes/poolUpload.php --- ver 5.0.0 --- 2026-10-06 ---
+// --- includes/docsIncludes/poolUpload.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,12 +27,16 @@
 //                 inside the pool, so the REST attachment listing can neither show nor delete it.
 // 20261005 CL/SZ SD-727 A duplicate that matches an archived row brings that row back to the list
 //                 (poolUploadRestoreIfArchived(), poolArchiveRestoreOnArrival(), kilde 'upload').
+// 20261217 CL/SS SST-854 AI scan names an upload <vendor>_<date> only when the file's own name says nothing (poolFilenameIsGeneric()).
+//                Any other file keeps its name, and its subject is that name, not the vendor.
+//                CodeRabbit on PR #1433: the name is judged as the pool stores it (a scanner's encoding and a doubled .pdf removed).
 
 require_once __DIR__ . '/../std_func.php';
 require_once __DIR__ . '/FileReservation.php';
 require_once __DIR__ . '/poolContentHash.php';
 require_once __DIR__ . '/poolAmountNormalizer.php';
 require_once __DIR__ . '/poolDateNormalizer.php';
+require_once __DIR__ . '/poolMetadata.php';
 
 /**
  * Prepare the pool table and both hash columns for browser/API entry points.
@@ -191,9 +195,10 @@ function poolUploadExtractedValue($data, $key, $fallback) {
  * @param string $path Saved document's absolute or relative path.
  * @param string $sourceHash Original upload SHA-256, or '' for an older file.
  * @param array|null $extracted Extracted invoice metadata.
+ * @param bool $subjectFromVendor Whether the subject is the extracted vendor; otherwise it is the file's name.
  * @return void
  */
-function poolUploadRegisterFile($path, $sourceHash = '', $extracted = null) {
+function poolUploadRegisterFile($path, $sourceHash = '', $extracted = null, $subjectFromVendor = true) {
 	global $db_type;
 	$filename = basename($path);
 	$contentHash = poolContentHashForFile($path);
@@ -206,7 +211,8 @@ function poolUploadRegisterFile($path, $sourceHash = '', $extracted = null) {
 	$normSql = $normAmount === null ? 'NULL' : db_escape_string((string)$normAmount);
 	$date = normalizeDateFormat((string) poolUploadExtractedValue($data, 'date', date('Y-m-d', filemtime($path))));
 	$currency = normalizePoolCurrency(poolUploadExtractedValue($data, 'currency', ''));
-	$values = array($filename, (string) poolUploadExtractedValue($data, 'vendor', pathinfo($filename, PATHINFO_FILENAME)), '', $amount,
+	$subject = $subjectFromVendor ? poolUploadExtractedValue($data, 'vendor', pathinfo($filename, PATHINFO_FILENAME)) : pathinfo($filename, PATHINFO_FILENAME);
+	$values = array($filename, (string) $subject, '', $amount,
 		$date, (string) poolUploadExtractedValue($data, 'invoiceNumber', ''), (string) poolUploadExtractedValue($data, 'description', ''),
 		$currency === null ? '' : $currency, $contentHash);
 	$values = array_map(function ($value) { return "'" . db_escape_string($value) . "'"; }, $values);
@@ -399,7 +405,8 @@ function poolUploadIngest($sourcePath, $filename, $poolDir, $autoExtract, $renam
 		}
 		$contentHash = poolContentHashForFile($storedPath);
 		$baseName = poolUploadSanitizeFilename(preg_replace('/\.pdf$/i', '', pathinfo($filename, PATHINFO_FILENAME)));
-		if ($renameFromInvoice && is_array($extracted)) {
+		$genericName = poolFilenameIsGeneric($baseName);
+		if ($renameFromInvoice && is_array($extracted) && $genericName) {
 			$vendor = poolUploadSanitizeFilename((string)(ifset($extracted, 'vendor', '')));
 			$date = poolUploadSanitizeFilename(normalizeDateFormat((string)(ifset($extracted, 'date', ''))));
 			$baseName = $vendor !== '' && $date !== '' ? $vendor . '_' . $date : ($vendor !== '' ? $vendor : ($date !== '' ? $date : $baseName));
@@ -426,7 +433,7 @@ function poolUploadIngest($sourcePath, $filename, $poolDir, $autoExtract, $renam
 			if (!copy($storedPath, $reservation->path())) {
 				throw new RuntimeException('Kunne ikke gemme bilaget i puljen.');
 			}
-			poolUploadRegisterFile($reservation->path(), $sourceHash, $extracted);
+			poolUploadRegisterFile($reservation->path(), $sourceHash, $extracted, $genericName);
 			$registered = true;
 		} finally {
 			fclose($lock);

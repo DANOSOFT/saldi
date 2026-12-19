@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/debitorkort.php --- ver 5.1.1 --- 2026-12-15 ---
+// --- debitor/debitorkort.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -155,6 +155,7 @@
 //                 The delivery-address save has its own transaction again, and the delete guard (account_has_entries()) stays.
 // 20261214 CL/SS SD-910 A customer with contacts and no kontotype gets Erhverv too, so the card shows its contacts, Hjemmeside and EAN-nr.
 // 20261215 CL/SS SD-910 That reload keeps returside, ordre_id and fokus, so Tilbage still goes back to the order.
+// 20261218 CL/MJ SST-1166 A printed invoice overview over several sheets no longer has the buttons on top of its last rows.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -3815,6 +3816,17 @@ document.addEventListener('DOMContentLoaded', function() {
 		overflow: hidden;
 	}
 
+	/* As flex columns these boxes end too early when the list takes several sheets, and the buttons land on its last rows */
+	@media print {
+		body,
+		.outer-datatable-wrapper,
+		.purchase-history-wrapper,
+		#datatable-wrapper-purchase_history,
+		#datatable-wrapper-purchase_history form,
+		#datatable-wrapper-purchase_history .datatable-search-wrapper {
+			display: block;
+		}
+	}
 
 </style>
 
