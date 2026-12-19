@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- kreditor/modtag.php --- ver 5.1.1 --- 2026.11.16 ---
+// --- kreditor/modtag.php --- ver 5.1.1 --- 2026.12.19 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -61,6 +61,11 @@
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
 // 20261116 CL/MMR SST-1010 The stock log takes the unescaped name online.php now provides, so no second lookup can fail.
 //                 Where that name is missing and the online row cannot be read either, no stock log line is written and the reason is logged.
+// 20261218 CL/MMR SST-1084 reservation(): the new lot's id comes from its own insert (db_insert_id()), not from a lookup on line, order, date, quantity and rest, which two receipts on the same day can share.
+//                 Only a placeholder lot (antal NULL) is taken over by the receipt; a lot that was really received is no longer overwritten, the receipt gets a new lot and the reservations on the old one still end.
+//                 Serial numbers move only when they are not on a lot yet (this receipt's). $batch_kob_id starts at 0 (no "Undefined variable" warning).
+// 20261219 CL/MMR SST-1084 reservation(): the placeholder lot is found whatever order the reservation rows come in, and every delivered sale the receipt counts (batch_salg_id > 0) ends, on whichever lot it points at, so a later receipt does not count it again.
+//                 A pending reservation is never deleted: only this purchase line's pending rows move onto the receipt's lot (a sale also reserved against another purchase line keeps that row), and the marker is cleared on the moved rows only.
 /**
  * Injected by ../includes/online.php, included below (unescaped user name of this session; set since #1033,
  * absent on older code, where the stock log reads the name from the online row instead):
@@ -74,6 +79,7 @@ $permission_key = 'kreditor.ordre';
 $permission_level = 'write';
 include(__DIR__ . '/../includes/online.php');
 include(__DIR__ . '/../includes/std_func.php');
+include_once(__DIR__ . '/../includes/database/compatibility.php'); // db_insert_id() for the new lot in reservation()
 
 $id = (int)($_GET['id'] ?? 0);
 if ($id <= 0) {
@@ -515,9 +521,9 @@ function reservation($linje_id, $leveres, $vare_id, $serienr,$lager) {
 	} 
 	$res_sum=0;
 	$y=0;
+	$batch_kob_id=0;
 	$query = db_select("select batch_kob_id, antal, batch_salg_id from reservation where linje_id=$linje_id",__FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($query)) {
-		$batch_kob_id=$row['batch_kob_id'];
 		if ($row['batch_salg_id']>0) {
 			$y++;
 			$res_antal[$y]=$row['antal'];
@@ -530,25 +536,37 @@ function reservation($linje_id, $leveres, $vare_id, $serienr,$lager) {
 	$_ol = db_fetch_array(db_select("select batch_due_date, batch_batch_no from ordrelinjer where id=$linje_id", __FILE__ . " linje " . __LINE__));
 	$_due_val = ($_ol && $_ol['batch_due_date'] !== null && $_ol['batch_due_date'] !== '') ? ",'" . db_escape_string($_ol['batch_due_date']) . "'" : ",NULL";
 	$_bno_val = ($_ol && $_ol['batch_batch_no'] !== null && $_ol['batch_batch_no'] !== '') ? ",'" . db_escape_string($_ol['batch_batch_no']) . "'" : ",NULL";
+	// Only a placeholder lot (antal NULL, made when a sale was delivered against the purchase line) that a reservation
+	// on this line points at becomes this receipt's lot, whatever order the reservation rows come in. A lot that was
+	// really received keeps its quantity, rest and expiry date, and this receipt gets a lot of its own (SST-1084).
+	$lot = db_fetch_array(db_select("select r.batch_kob_id from reservation r, batch_kob b where r.linje_id=$linje_id and b.id=r.batch_kob_id and b.antal is null order by r.batch_kob_id",__FILE__ . " linje " . __LINE__));
+	if ($lot) {
+		$batch_kob_id=(int)$lot['batch_kob_id'];
+	}
 	if (!$batch_kob_id) {
-		db_modify("insert into batch_kob(linje_id, ordre_id, vare_id, kobsdate, antal, rest, lager, due_date, batch_no) values ($linje_id, $id, $vare_id, '$levdate', $leveres, $rest, $lager $_due_val $_bno_val)",__FILE__ . " linje " . __LINE__);
-		$row = db_fetch_array(db_select("select id from batch_kob where linje_id=$linje_id and ordre_id=$id and kobsdate='$levdate' and	antal=$leveres and rest=$rest",__FILE__ . " linje " . __LINE__));
-		$batch_kob_id=$row['id'];
+		// The new lot's id comes from its own insert: two receipts on the same line and day can have the same quantity and rest.
+		$batch_kob_id = db_insert_id("insert into batch_kob(linje_id, ordre_id, vare_id, kobsdate, antal, rest, lager, due_date, batch_no) values ($linje_id, $id, $vare_id, '$levdate', $leveres, $rest, $lager $_due_val $_bno_val)",__FILE__ . " linje " . __LINE__);
 	}
 	else {
 		$_due_set = ($_ol && $_ol['batch_due_date'] !== null && $_ol['batch_due_date'] !== '') ? ",due_date='" . db_escape_string($_ol['batch_due_date']) . "'" : ",due_date=NULL";
 		$_bno_set = ($_ol && $_ol['batch_batch_no'] !== null && $_ol['batch_batch_no'] !== '') ? ",batch_no='" . db_escape_string($_ol['batch_batch_no']) . "'" : ",batch_no=NULL";
 		db_modify("update batch_kob set kobsdate='$levdate', ordre_id=$id, vare_id=$vare_id, antal=$leveres, rest=$rest $_due_set $_bno_set where id=$batch_kob_id",__FILE__ . " linje " . __LINE__);
 	}
-	db_modify("delete from reservation where batch_kob_id=$batch_kob_id and linje_id=$linje_id",__FILE__ . " linje " . __LINE__); 
+	// The delivered sales counted in $res_sum are fulfilled by this receipt, also when they point at an earlier, really
+	// received lot, so they end and the next receipt does not count them again. A pending reservation (batch_salg_id < 0)
+	// is never deleted here: it is moved onto this receipt's lot below.
+	db_modify("delete from reservation where linje_id=$linje_id and (batch_salg_id>0 or (batch_kob_id=$batch_kob_id and (batch_salg_id is null or batch_salg_id=0)))",__FILE__ . " linje " . __LINE__);
+	// Only this purchase line's pending rows move onto the receipt's lot: a sale line can also be reserved against
+	// another purchase line (same negative batch_salg_id), and that row waits for its own receipt.
 	$query = db_select("select batch_salg_id from reservation where linje_id=$linje_id and batch_salg_id<0",__FILE__ . " linje " . __LINE__);
 	while ($row = db_fetch_array($query)) {
-		db_modify("update reservation set linje_id=$row[batch_salg_id]*-1, batch_kob_id=$batch_kob_id where batch_salg_id=$row[batch_salg_id]",__FILE__ . " linje " . __LINE__); 
+		$pendingId = (int)$row['batch_salg_id'];
+		db_modify("update reservation set linje_id=-($pendingId), batch_kob_id=$batch_kob_id, batch_salg_id=0 where linje_id=$linje_id and batch_salg_id=$pendingId",__FILE__ . " linje " . __LINE__);
 	}
-	db_modify("update reservation set batch_salg_id = 0 where batch_kob_id =$batch_kob_id",__FILE__ . " linje " . __LINE__); 
 
 	if ($serienr) {
-		db_modify("update serienr set batch_kob_id=$batch_kob_id where kobslinje_id=$linje_id",__FILE__ . " linje " . __LINE__);
+		// Only this receipt's serial numbers (not yet on a lot); earlier receipts' numbers stay on their own lot.
+		db_modify("update serienr set batch_kob_id=$batch_kob_id where kobslinje_id=$linje_id and batch_kob_id=0",__FILE__ . " linje " . __LINE__);
 	}
 }
 
