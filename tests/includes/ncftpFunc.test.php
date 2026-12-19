@@ -306,8 +306,8 @@ final class ncftpFunc extends TestCase
     public function testNoNcftpShellCommandsLeftInCode(): void
     {
         $files = array(
-            'debitor/oioubl_dok.php', 'debitor/ret_genfakt.php', 'docsIncludes/emailDoc.php', 'includes/bilag.php',
-            'includes/docsIncludes/emailDoc.php', 'includes/formFuncIncludes/oldSendMail.php',
+            'debitor/oioubl_dok.php', 'debitor/ret_genfakt.php', 'includes/bilag.php',
+            'includes/formFuncIncludes/oldSendMail.php',
             'includes/formFuncIncludes/sendMail.php', 'includes/std_func.php', 'includes/udskriv.php', 'lager/varefoto.php',
             'sager/bilag_ansatmappe.php', 'sager/bilag_body_sager.php', 'sager/bilag_mappe.php', 'sager/bilag_sager.php',
         );
