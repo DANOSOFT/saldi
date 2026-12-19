@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/permissions.php --- ver 5.1.1 --- 2026.12.10 ---
+// ---- includes/permissions.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -52,9 +52,12 @@
 //                 On a LATIN9 connection, which stores each byte as a character, the cut counts bytes.
 // 20261210 CL/MMR perm_ensure_an_administrator(): a company the migration left without any active Administrator (no user held every legacy right) gives Administrator once to the active users whose role may manage users and roles.
 //                 One transaction under the role lock with its settings marker permissions/admin_fallback.
+// 20261214 CL/MMR SST-1141: The closed-user checks also read the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean) as closed.
+// 20261215 CL/MMR SST-1141 / SST-1146: the closed-user check is user_status_closed() (includes/userStatus.php), which reads text without case and surrounding spaces, as the conversion in includes/betweenUpdates.php does.
 
 include_once(__DIR__ . '/permissionRegistry.php');
 include_once(__DIR__ . '/roleTransactions.php');
+include_once(__DIR__ . '/userStatus.php');
 
 // ------------------------------------------------------------------ levels
 
@@ -1171,7 +1174,7 @@ function perm_ensure_an_administrator(): int
 		$hasAdmin = false;
 		$q = db_select("select * from brugere where role_id > 0 order by id", __FILE__ . " linje " . __LINE__);
 		while ($r = db_fetch_array($q)) {
-			if (array_key_exists('status', $r) && in_array($r['status'], array('f', false, '0', 0), true)) {
+			if (array_key_exists('status', $r) && user_status_closed($r['status'])) {
 				continue; // closed
 			}
 			if ((int) $r['role_id'] === $adminId) {
@@ -1242,7 +1245,7 @@ function perm_migration_summary_live(): array
 	$adminId = perm_role_id_by_key('administrator');
 	$q = db_select("select * from brugere where role_id > 0", __FILE__ . " linje " . __LINE__);
 	while ($r = db_fetch_array($q)) {
-		if (array_key_exists('status', $r) && in_array($r['status'], array('f', false, '0', 0), true)) {
+		if (array_key_exists('status', $r) && user_status_closed($r['status'])) {
 			continue; // closed
 		}
 		$out['total']++;

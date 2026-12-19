@@ -1,9 +1,12 @@
 <?php
-// --- includes/crmPermissions.php --- ver 5.1.1 --- 2026.11.10 ---
+// --- includes/crmPermissions.php --- ver 5.1.1 --- 2026.12.15 ---
 // Copyright (c) 2026 Danosoft ApS
 // 20261110 CDX/ASR Centralize strict CRM access, API read actions and live calendar-recipient checks.
+// 20261214 CL/MMR SST-1141: The CRM calendar feed and its recipient check also refuse a user whose status is the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean).
+// 20261215 CL/MMR SST-1141 / SST-1146: the closed-user check is user_status_closed() (includes/userStatus.php), which reads text without case and surrounding spaces, as the conversion in includes/betweenUpdates.php does.
 
 require_once __DIR__ . '/permissions.php';
+require_once __DIR__ . '/userStatus.php';
 
 /** CRM grants are independent of debtor access and enforced in both rollout modes. */
 function crm_can_read(): bool
@@ -46,7 +49,7 @@ function crm_order_link_token_valid(array $input): bool
  */
 function crm_user_can_read(int $id, array $user): bool
 {
-	if ($id <= 0 || in_array($user['status'] ?? null, array(false, 'f', 0, '0'), true)) {
+	if ($id <= 0 || user_status_closed($user['status'] ?? null)) {
 		return false;
 	}
 	$levels = perm_user_levels($id, (string) ($user['rettigheder'] ?? ''));

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- includes/userFunctions.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/userFunctions.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -35,7 +35,10 @@
 //                Saldi's own mail server on localhost no longer gets a login left in felt_2/felt_3, and the regnskab's own server gets the stamdata e-mail as sender, not kan_ikke_besvares@saldi.dk.
 // 20261110 CDX/ASR Serialize role assignments and admin removal; audit exact capability changes atomically.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261214 CL/MMR SST-1141: user_row_active(): the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean) counts as closed.
+// 20261215 CL/MMR SST-1141 / SST-1146: the closed-user check is user_status_closed() (includes/userStatus.php), which reads text without case and surrounding spaces, as the conversion in includes/betweenUpdates.php does.
 include_once(__DIR__ . '/permissions.php');
+include_once(__DIR__ . '/userStatus.php');
 
 /**
  * brugere.status: true/null = active, false = closed.
@@ -45,7 +48,7 @@ function user_row_active(array $row): bool
 	if (!array_key_exists('status', $row)) {
 		return true;
 	}
-	return !in_array($row['status'], array('f', false, '0', 0), true);
+	return !user_status_closed($row['status']);
 }
 
 function user_admin_role_id(): int

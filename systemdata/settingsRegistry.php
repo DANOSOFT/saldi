@@ -1,5 +1,5 @@
 <?php
-// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-11-14 ----
+// ----------------systemdata/settingsRegistry.php --- Settings search Phase 1 --- 2026-12-15 ----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -102,6 +102,8 @@
 // 20261110 CDX/ASR Improve role search aliases and name the shared people list and activity log clearly.
 // 20261114 CL/ASR Abonnement & konto is no longer found by 'nulstil regnskab' and 'reset': the reset moved to the admin panel.
 // 20261114 CL/ASR Integration: nor is the old kontoindstillinger page, which no longer offers Nulstil either.
+// 20261214 CL/MMR SST-1141: The G8 user check also reads the text 'false' (closed in an older ledger with a varchar status, before betweenUpdates.php makes it boolean) as closed.
+// 20261215 CL/MMR SST-1141 / SST-1146: the closed-user check is user_status_closed() (includes/userStatus.php), which reads text without case and surrounding spaces, as the conversion in includes/betweenUpdates.php does.
 
 if (!function_exists('getSettingsRegistry')) {
 	function getSettingsRegistry() {
@@ -591,10 +593,11 @@ if (!function_exists('settings_optional_modules')) {
 			}
 		}
 		if (isset($groups['users'])) {
+			include_once(__DIR__ . '/../includes/userStatus.php');
 			$n = 0;
 			$q = db_select("select status from brugere", __FILE__ . " linje " . __LINE__);
 			while ($r = db_fetch_array($q)) {
-				if (!in_array($r['status'], array('f', false, '0', 0), true)) {
+				if (!user_status_closed($r['status'])) {
 					$n++;
 				}
 			}
