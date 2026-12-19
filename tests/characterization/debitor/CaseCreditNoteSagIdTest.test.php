@@ -18,6 +18,7 @@
 // History:
 // 20261219 CL/MMR SST-1132 Created.
 // 20261219 CL/MMR SST-1132 Codex round 1: the credit note also gets datotid and the credited order's nr and tilbudnr; the case page's queries read it.
+// 20261219 CL/MMR SST-1132 Codex round 2: on an upgraded regnskab tilbudnr is text («81-04», includes/opdat_3.3.php); the credit note keeps it whole and the case page finds the credited invoice by it.
 
 declare(strict_types=1);
 
@@ -108,7 +109,7 @@ namespace {
         }
 
         /** An invoiced order on the case, with the case's numbers ($tilbudnr, $nr; null: none); its id. */
-        private static function invoiced(?int $tilbudnr, ?int $nr): int
+        private static function invoiced(int|string|null $tilbudnr, ?int $nr): int
         {
             return (int) self::one(
                 "INSERT INTO ordrer (ordrenr, konto_id, kontonr, firmanavn, art, status, ordredate, sag_id, tilbudnr, nr, datotid)"
@@ -166,13 +167,36 @@ namespace {
         public function test_the_case_page_reads_the_credit_note(): void
         {
             foreach ([[21, 3], [null, null]] as [$tilbudnr, $nr]) {
-                $note = $this->credit(random_int(8000000, 8999999), true, self::invoiced($tilbudnr, $nr));
+                $invoice = self::invoiced($tilbudnr, $nr);
+                $note = $this->credit(random_int(8000000, 8999999), true, $invoice);
                 $this->assertSame([(string) (int) $tilbudnr, (string) (int) $nr], [(string) $note['tilbudnr'], (string) $note['nr']], 'numbers of a credited order without them are 0, as a copy gets');
                 // sager/sager.php vis_sag: the case's open orders by datotid, then an invoice with the same tilbudnr
                 $listed = self::rows("select id from ordrer where sag_id = '" . self::CASE_ID . "' and status <= '2' and (art = 'DO' or art = 'DK') order by datotid");
                 $this->assertContains((string) $note['id'], array_map('strval', array_column($listed, 'id')), 'the case page lists the credit note');
                 $copy = pg_query(self::$tenant, "select * from ordrer where sag_id='" . self::CASE_ID . "' and status >= '3' and tilbudnr = '" . $note['tilbudnr'] . "'");
                 $this->assertNotFalse($copy, 'the case page\'s look for an invoice with the same tilbudnr runs: ' . pg_last_error(self::$tenant));
+                if ($tilbudnr !== null) {
+                    $this->assertContains((string) $invoice, array_map('strval', array_column(pg_fetch_all($copy) ?: [], 'id')), 'and finds the credited invoice');
+                }
+            }
+        }
+
+        public function test_a_text_tilbudnr_of_an_upgraded_regnskab_is_kept_whole(): void
+        {
+            // includes/opdat_3.3.php makes the column text, and opret_ordre() (includes/ordrefunc.php) numbers a case's quotes «81-04»;
+            // a fresh regnskab (includes/opretfunc.php) has it numeric. The change of type is undone with the transaction.
+            pg_query(self::$tenant, 'BEGIN');
+            try {
+                self::rows('ALTER TABLE ordrer ALTER COLUMN tilbudnr SET DATA TYPE text');
+                $invoice = self::invoiced('81-04', 4);
+                $note = $this->credit(random_int(8000000, 8999999), true, $invoice);
+
+                $this->assertSame(['81-04', '4'], [(string) $note['tilbudnr'], (string) $note['nr']], "the credited order's quote number, whole");
+                // sager/sager.php vis_sag: the invoice with the same tilbudnr is the credited one
+                $same = self::rows("select id from ordrer where sag_id = $1 and status >= '3' and tilbudnr = $2", [self::CASE_ID, $note['tilbudnr']]);
+                $this->assertSame([(string) $invoice], array_map('strval', array_column($same, 'id')));
+            } finally {
+                pg_query(self::$tenant, 'ROLLBACK');
             }
         }
 
