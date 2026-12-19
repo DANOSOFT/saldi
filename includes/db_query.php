@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-12-15--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-16--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -104,6 +104,7 @@
 // 20261130 CDX/NTR Honor opt-in query exceptions and allow metadata escaping without encoding conversion.
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
 // 20261215 CDX/NTR Clarify and clear the LIKE scanner's token context after quoted SQL operands.
+// 20261216 CL/MMR SST-1090 transaktion() returns whether the statement worked, so a caller can see a refused COMMIT.
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -774,6 +775,12 @@ if (!function_exists('db_num_fields')) {
 }
 
 if (!function_exists('transaktion')) {
+	/**
+	 * Runs a transaction statement (begin, commit, rollback) and keeps the nesting depth.
+	 *
+	 * @param string $qtext The statement.
+	 * @return bool Whether the database accepted it (SST-1090: a refused COMMIT is false); callers may ignore it.
+	 */
 	function transaktion($qtext){
 		global $brugernavn;
 		global $db_type;
@@ -799,7 +806,7 @@ if (!function_exists('transaktion')) {
 		} else {
 			$query = pg_query($connection, $qtext);
 		}
-
+		return $query !== false; #20261216 SST-1090 whether the statement worked, e.g. a COMMIT the database refused
 	}
 }
 
