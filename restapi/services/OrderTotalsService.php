@@ -7,6 +7,7 @@
 //                afrund() rounded 5.145 x 31.031 = 159.654495 to a kostpris of 159.655, where opening the order stores 159.654.
 // 20261124 CL/ASR A VAT-free or reverse-charge (omvbet) line has no VAT whatever its rate, as ordreside() has drawn it since 20261119.
 //                 It was an elseif, so such a line without a rate of its own (a Genfakturer copy, a Del ordre remainder) got the order's rate and its VAT.
+// 20261216 CL/MMR SST-1115 A POS rabatgruppe line's amount discount gets its VAT also when the line has a quantity discount, as the POS screen does now.
 
 /**
  * The totals an order screen stores in an order's header when it draws the order, computed from the stored lines.
@@ -276,7 +277,8 @@ class OrderTotalsService
      * - The lines are those with posnr >= 0 except the 'R' discount line and a tilfravalg 'L:' line, in the screen's
      *   order (sets first with sets shown, POS 2 box12; then rabatgruppe).
      * - A line's VAT rate is its own (0 when momsfri); its gross unit price is vat_price, or the net with VAT to øre
-     *   when vat_price is 0. The net unit price is rounded to øre.
+     *   when vat_price is 0. The net unit price is rounded to øre. An amount discount gets VAT unless the line has a
+     *   quantity discount (m_rabat) outside a rabatgruppe.
      * - The net adds antal x the net unit price less rabat % to øre, or with rabatart 'amount' antal x (price - 2 x
      *   rabat) to øre, or with a quantity discount (m_rabat, no rabatgruppe) antal x (price - m_rabat with VAT); the
      *   gross adds the same from the gross price, to 3 decimals.
@@ -331,7 +333,9 @@ class OrderTotalsService
                 $price = $vatPrice;
                 if ($mRabat) {
                     $mRabat += $mRabat / 100 * $rate;
-                } elseif ($line['rabatart'] == 'amount' && $rabat) {
+                }
+                // A rabatgruppe's amount discount is stored without VAT (settlePOS.php) even when the line has a quantity discount too
+                if ($line['rabatart'] == 'amount' && $rabat && (!$mRabat || $line['rabatgruppe'])) {
                     $rabat += $rabat / 100 * $rate;
                 }
             } else {

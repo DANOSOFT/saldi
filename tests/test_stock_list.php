@@ -1,11 +1,12 @@
 <?php
-// --- tests/test_stock_list.php --- 2026-10-27 ---
+// --- tests/test_stock_list.php --- 2026-12-06 ---
 // Copyright (c) 2026 Danosoft ApS
 // Licensed under the GNU General Public License, version 2 or later.
 // 20261027 LOE Cover MB-99: opening the stock list writes nothing, its sort and warehouse input cannot reach
 //                 SQL uncast, and a user without a warehouse gets a picker instead of being logged out.
 // 20261027 CL/LH Cover the #902 review: the balance sort sums the warehouse's variant rows and counts a
 //                missing balance as 0, the column shows that sum, and both run on a real PostgreSQL.
+// 20261206 GEM/LH Restrict test script to CLI execution.
 //
 //   php tests/test_stock_list.php
 //
@@ -13,6 +14,7 @@
 // SALDI_CHAR_DSN, SALDI_CHAR_PGUSER and SALDI_CHAR_PGPASS set, the page's own sort and stock SQL also
 // run against temporary tables (rolled back); without them those cases are skipped.
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $checks = 0;
 $failures = array();
 function stockCheck($condition, $description) {

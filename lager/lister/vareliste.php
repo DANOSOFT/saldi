@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- lager/lister/vareliste.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- lager/lister/vareliste.php --- ver 5.1.1 --- 2026.12.14 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -37,6 +37,7 @@
 // 20261026 LOE MB-65: assign module 9 so the Items right is consulted before the page opens.
 // 20260916 SS Declared $permission_key (roles & permissions, phase 3)
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261214 CL/SS MB-222 Vis udgået and the red row use item_is_closed() / item_closed_sql(): only '1' and the old 'on' are discontinued, as on the item card and at the POS.
 @session_start();
 $s_id = session_id();
 
@@ -44,6 +45,7 @@ $css = "../../css/standard.css?v=20";
 
 $include_start = microtime(true);
 include("../../includes/std_func.php");
+require_once __DIR__ . '/../../includes/stdFunc/itemClosed.php';
 include("../../includes/connect.php");
 $modulnr = 9;
 $permission_key = 'lager.varer';
@@ -506,7 +508,7 @@ $filters[] = array(
 #           "name" => findtekst('4991|Vis udgået', $sprog_id),
             "checked" => "checked",
             "sqlOn" => "",
-            "sqlOff" => "(v.lukket IS NULL OR v.lukket = '0' or v.lukket = '')",
+            "sqlOff" => "(not " . item_closed_sql('v.lukket') . ")",
         )
     )
 );
@@ -625,12 +627,7 @@ ORDER BY {{SORT}}
 ",
 
     'rowStyle' => function ($row) {
-        switch ($row['lukket']) {
-            case '1':
-                return "color: #f00;"; // Red
-            default:
-                return ""; // Yellow
-        }
+        return item_is_closed($row['lukket']) ? "color: #f00;" : "";
     },
     "columns" => $columns,
     "filters" => $filters,

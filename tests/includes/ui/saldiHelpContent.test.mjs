@@ -1,4 +1,4 @@
-// --- tests/includes/ui/saldiHelpContent.test.mjs --- ver 5.1.0 --- 2026.11.24
+// --- tests/includes/ui/saldiHelpContent.test.mjs --- ver 5.1.1 --- 2026.12.17
 // Copyright (c) 2026 Danosoft ApS. Licensed under the GNU General Public License, version 2 or later.
 //
 // The help panel's page content (javascript/saldi-help-content.js and the module files, doc/hjaelp_saldi_ai.md §4.4):
@@ -42,6 +42,7 @@
 // 20261115 CL/ASR Integration: master's MB-62 gives the read-only item card no Gem, Kopier or Leverandøropslag, and the
 //                 read-only Flyt vare page its heading and Beh. but no form.
 // 20261124 CL/ASR Fictive fixture names and numbers; no change to what the test checks.
+// 20261217 CL/MMR SD-914 The user card has Sæt ny adgangskode as its own section details#ur-pw, and BK3 rings its summary.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -5622,8 +5623,10 @@ test('S1 brugere og roller: the list, the card, a new login, the roles editor on
   // the user card, branch markup: Tofaktor folded under Sikkerhed rings the fold; with Stamdata shown BR3 rings the tab
   const card = ({ id = '7', write = true, own = false, closed = false, invited = false, fane = 'login' } = {}) => {
     const sec = new El('details', { class: 'ur-card-section' }).append(new El('summary'), new El('select', { id: 'ur-tfa', name: 'twofactor' }))
+    // Sæt ny adgangskode is its own section after Tofaktor, only on an existing user with write (SD-914)
+    const pw = write && id !== '0' ? [new El('details', { class: 'ur-card-section', id: 'ur-pw' }).append(new El('summary'), new El('input', { type: 'password', name: 'kode' }))] : []
     const form = new El('form', { id: 'ur-user-form' }).append(new El('input', { type: 'hidden', name: 'id', value: id }),
-      new El('select', { id: 'ur-role', name: 'role_id', ...(own || !write ? { disabled: '' } : {}) }), sec, new El('textarea', { id: 'ur-ip', name: 'ip_address' }))
+      new El('select', { id: 'ur-role', name: 'role_id', ...(own || !write ? { disabled: '' } : {}) }), sec, ...pw, new El('textarea', { id: 'ur-ip', name: 'ip_address' }))
     const foot = new El('div', { class: 'sk-drawer-f' }).append(closed ? new El('button', { form: 'ur-reopen-form' }) : new El('button', { id: 'ur-close-btn' }),
       invited ? new El('button', { form: 'ur-resend-form' }) : new El('button', { form: 'ur-reset-form' }))
     return new El('aside', { id: 'ur-drawer', 'data-fane': fane }).append(new El('button', { id: 'ur-tab-stamdata' }), new El('button', { id: 'ur-tab-login' }), form, ...(write ? [foot] : []))
@@ -5632,6 +5635,8 @@ test('S1 brugere og roller: the list, the card, a new login, the roles editor on
   eq([r.s.state, r.order.slice(0, 3), r.qs], ['bruger', ['BR3', 'BK2', 'BK4'], ['Q2', 'Q4', 'Q9']])
   assert.equal(P.tasks.BR3.show.target(r.c, r.s).getAttribute('id'), 'ur-role')
   assert.equal(P.tasks.BK4.show.target(r.c, r.s).tagName, 'SUMMARY', 'a closed fold: Vis mig rings its summary')
+  const bk3 = P.tasks.BK3.show.target(r.c, r.s)
+  assert.ok(bk3 && bk3.tagName === 'SUMMARY' && bk3.parent.getAttribute('id') === 'ur-pw', 'BK3 rings the summary of the section Sæt ny adgangskode')
   assert.equal(P.tasks.BK9.show.target(r.c, r.s).getAttribute('id'), 'ur-ip', 'master: the field is not folded')
   r = run(doc(list(), card({ fane: 'stamdata' })))
   assert.equal(P.tasks.BR3.show.target(r.c, r.s).getAttribute('id'), 'ur-tab-login')

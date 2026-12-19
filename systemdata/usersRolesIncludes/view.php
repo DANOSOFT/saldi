@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- systemdata/usersRolesIncludes/view.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- systemdata/usersRolesIncludes/view.php --- ver 5.1.1 --- 2026.12.17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -67,6 +67,8 @@
 // 20261114 CL/ASR The type Fakturering og kreditering (data.invoiced, data.credited) and their names.
 // 20261114 CL/ASR The user card's Tofaktor offers Fra, Kode på SMS and Kode på e-mail, with what each needs under it; three messages for a choice with nowhere to send the code.
 // 20261114 CL/ASR Under Sikkerhed the field follows the choice: Telefon for SMS, and for e-mail the card's E-mail (an unnamed copy kept equal to the field at the top).
+// 20261217 CL/MMR SD-914 The user card's section Sikkerhed is called Tofaktor (text 5928), and Sæt ny adgangskode is its own folded section between Tofaktor and Avanceret (details#ur-pw.ur-card-section).
+//                 It is shown as before only on an existing user with write; the fields and their names are unchanged.
 
 require_once __DIR__ . '/peopleAccess.php';
 
@@ -395,40 +397,41 @@ function ur_view_user_drawer(array $vm, callable $h, callable $t, callable $link
       </div>
       <?php ur_view_user_access($vm, $h, $t); ?>
       <details class="ur-card-section">
-        <summary><?= $t('people.security|Sikkerhed') ?> <span class="sk-muted" id="ur-tfa-status" data-on="<?= $t('people.tfa_on|Tofaktor er slået til') ?>" data-off="<?= $t('people.tfa_off|Tofaktor er slået fra') ?>"><?= $u['twofactor'] ? $t('people.tfa_on|Tofaktor er slået til') : $t('people.tfa_off|Tofaktor er slået fra') ?></span></summary>
-      <div class="sk-fields-2">
-        <div class="sk-field">
-          <label class="sk-field-lbl" for="ur-tfa"><?= $t('5928|Tofaktor') ?></label>
-          <?php
-          // One choice says both whether two-factor is on and how the code comes. On without a number or an address
-          // shows SMS, so Gem says what is missing instead of leaving a login nobody can finish.
-          $tfaShown = $u['twofactor'] ? ((isset($u['tfaMethod']) && $u['tfaMethod'] !== '') ? $u['tfaMethod'] : 'sms') : '';
-          ?>
-          <select class="sk-input" name="twofactor" id="ur-tfa"<?= $ro ?>>
-            <option value=""<?= $tfaShown === '' ? ' selected' : '' ?>><?= $t('5930|Fra') ?></option>
-            <option value="sms"<?= $tfaShown === 'sms' ? ' selected' : '' ?>><?= $t('people.tfa_sms|Kode på SMS') ?></option>
-            <option value="email"<?= $tfaShown === 'email' ? ' selected' : '' ?>><?= $t('people.tfa_email|Kode på e-mail') ?></option>
-          </select>
-          <span class="sk-field-help"><?= $t('people.tfa_help|SMS kræver et telefonnummer på brugeren, e-mail kræver en e-mail.') ?></span>
+        <summary><?= $t('5928|Tofaktor') ?> <span class="sk-muted" id="ur-tfa-status" data-on="<?= $t('people.tfa_on|Tofaktor er slået til') ?>" data-off="<?= $t('people.tfa_off|Tofaktor er slået fra') ?>"><?= $u['twofactor'] ? $t('people.tfa_on|Tofaktor er slået til') : $t('people.tfa_off|Tofaktor er slået fra') ?></span></summary>
+        <div class="sk-fields-2">
+          <div class="sk-field">
+            <label class="sk-field-lbl" for="ur-tfa"><?= $t('5928|Tofaktor') ?></label>
+            <?php
+            // One choice says both whether two-factor is on and how the code comes. On without a number or an address
+            // shows SMS, so Gem says what is missing instead of leaving a login nobody can finish.
+            $tfaShown = $u['twofactor'] ? ((isset($u['tfaMethod']) && $u['tfaMethod'] !== '') ? $u['tfaMethod'] : 'sms') : '';
+            ?>
+            <select class="sk-input" name="twofactor" id="ur-tfa"<?= $ro ?>>
+              <option value=""<?= $tfaShown === '' ? ' selected' : '' ?>><?= $t('5930|Fra') ?></option>
+              <option value="sms"<?= $tfaShown === 'sms' ? ' selected' : '' ?>><?= $t('people.tfa_sms|Kode på SMS') ?></option>
+              <option value="email"<?= $tfaShown === 'email' ? ' selected' : '' ?>><?= $t('people.tfa_email|Kode på e-mail') ?></option>
+            </select>
+            <span class="sk-field-help"><?= $t('people.tfa_help|SMS kræver et telefonnummer på brugeren, e-mail kræver en e-mail.') ?></span>
+          </div>
+          <div class="sk-field">
+            <label class="sk-field-lbl"><?= $t('5557|Status') ?></label>
+            <select class="sk-input" disabled><option><?= $isNew ? ($inviteNew ? $t('5778|Inviteret') : $t('5558|Aktiv')) : ($u['closed'] ? $t('5559|Lukket') : ($u['invited'] ? $t('5778|Inviteret') : $t('5558|Aktiv'))) ?></option></select>
+          </div>
         </div>
-        <div class="sk-field">
-          <label class="sk-field-lbl"><?= $t('5557|Status') ?></label>
-          <select class="sk-input" disabled><option><?= $isNew ? ($inviteNew ? $t('5778|Inviteret') : $t('5558|Aktiv')) : ($u['closed'] ? $t('5559|Lukket') : ($u['invited'] ? $t('5778|Inviteret') : $t('5558|Aktiv'))) ?></option></select>
+        <div class="sk-field" id="ur-tfa-phone"<?= $tfaShown === 'email' ? ' style="display:none"' : '' ?>>
+          <label class="sk-field-lbl" for="ur-tlf"><?= $t('37|Telefon') ?></label>
+          <input class="sk-input" type="tel" name="tlf" id="ur-tlf" maxlength="16" value="<?= $h($u['tlf']) ?>"<?= $ro ?>>
+          <span class="sk-field-help"><?= $t('5523|Bruges til tofaktor-koder') ?></span>
         </div>
-      </div>
-      <div class="sk-field" id="ur-tfa-phone"<?= $tfaShown === 'email' ? ' style="display:none"' : '' ?>>
-        <label class="sk-field-lbl" for="ur-tlf"><?= $t('37|Telefon') ?></label>
-        <input class="sk-input" type="tel" name="tlf" id="ur-tlf" maxlength="16" value="<?= $h($u['tlf']) ?>"<?= $ro ?>>
-        <span class="sk-field-help"><?= $t('5523|Bruges til tofaktor-koder') ?></span>
-      </div>
-      <?php // Code by e-mail goes to the card's E-mail: this copy has no name, javascript/usersPeople.js keeps it equal to #ur-email ?>
-      <div class="sk-field" id="ur-tfa-mail"<?= $tfaShown === 'email' ? '' : ' style="display:none"' ?>>
-        <label class="sk-field-lbl" for="ur-tfa-email"><?= $t('52|E-mail') ?></label>
-        <input class="sk-input" type="email" id="ur-tfa-email" value="<?= $h($u['email']) ?>"<?= $ro ?>>
-        <span class="sk-field-help"><?= $t('people.tfa_email_field|Koden sendes hertil. Det er samme e-mail som øverst på kortet.') ?></span>
-      </div>
+        <?php // Code by e-mail goes to the card's E-mail: this copy has no name, javascript/usersPeople.js keeps it equal to #ur-email ?>
+        <div class="sk-field" id="ur-tfa-mail"<?= $tfaShown === 'email' ? '' : ' style="display:none"' ?>>
+          <label class="sk-field-lbl" for="ur-tfa-email"><?= $t('52|E-mail') ?></label>
+          <input class="sk-input" type="email" id="ur-tfa-email" value="<?= $h($u['email']) ?>"<?= $ro ?>>
+          <span class="sk-field-help"><?= $t('people.tfa_email_field|Koden sendes hertil. Det er samme e-mail som øverst på kortet.') ?></span>
+        </div>
+      </details>
       <?php if (!$isNew && $vm['canWrite']) { ?>
-      <details class="ur-pw">
+      <details class="ur-card-section" id="ur-pw">
         <summary><?= $t('5935|Sæt ny adgangskode') ?></summary>
         <div class="sk-fields-2">
           <div class="sk-field"><label class="sk-field-lbl"><?= $t('324|Adgangskode') ?></label><input class="sk-input" type="password" name="kode" autocomplete="new-password" readonly data-nofill></div>
@@ -436,7 +439,6 @@ function ur_view_user_drawer(array $vm, callable $h, callable $t, callable $link
         </div>
       </details>
       <?php } ?>
-      </details>
       <details class="ur-card-section">
         <summary><?= $t('people.advanced|Avanceret') ?></summary>
       <?php if (!empty($vm['canOrg']) && ($vm['employees'] || $u['ansat_id'] > 0)) { ?>

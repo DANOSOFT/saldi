@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-08 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -223,6 +223,19 @@
 //                 A post without a date is handled like a missing rate too, instead of comparing with an empty date.
 //                 A post amount that is not a number (NaN) counts as 0, and a post rate that is not a number gives the no-rate alert, so the sum cannot stop the page.
 //                 All invoices without a usable rate are named in one alert after the page has loaded, instead of one onload per post where only the first was shown.
+// 20261118 CL/MMR SST-1031 An original quote (OT) on a case no longer shows the general "Kopier" button, only the case copy "Kopiér".
+//                 The general copy made a new OT on the same case with quote number 0 and no timestamp.
+//                 A new order on a case now gets datotid (creation time), and datotid is escaped in the insert.
+//                 The other values in that insert are escaped or cast.
+//                 City names from bynavn() and the account-card cvrnr, email, ean and institution are escaped where they are read, like the form values.
+//                 The delivery postcode is escaped once where it is read, and the delivery-address save no longer escapes lev_* twice.
+//                 $notes is escaped when it is read from the form (the same change as SST-1026), and the update no longer escapes it a second time.
+//                 In that order update (Gem) the form values that came in raw are escaped or cast as in the insert.
+//                 An email typed in the phone field and the stored debitoripad values in the Gem block are escaped like the form values they replace.
+//                 In the print/send handler phone and email stay raw through the 15-character limit and are escaped once in its update.
+//                 That update also escapes pbs and mail_fakt (they can come from the account card) after their 2-character clamp.
+//                 A general copy posted for an OT on a case (e.g. from a page opened before the update) is sent to the case copy, nothing is written.
+//                 The insert that creates an order from the account card escapes or casts its raw values the same way.
 // 20261124 LOE SST-967 The order's mail address is pinned at the two writes that run before the case card is read, so a request cannot set it.
 // 20261124 LOE SST-967 Copying a stored text, single or in a batch, needs the Ordre right; a save with no case card is refused; a credit reference must sit on an order of the case's customer.
 // 20261119 CL/ASR The credit-limit check on a foreign-currency order no longer stops the page on PHP 8.
@@ -240,15 +253,64 @@
 // 20261130 CL/MMR SST-1013 Credit limit: a post in a foreign currency without a positive rate (empty, 0, negative) gives the no-rate alert and adds 0.
 //                 Before, an empty or "0" rate was read as 100 and "0.00" silently added 0. Only a base-currency post defaults to 100 (CodeRabbit).
 // 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
+// 20261130 CL/MMR MB-178 The links that change an order by GET need write: vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost and godkendt=OK.
+//                 A link with konto_id that moves the order to another customer needs write too, also without fokus.
+//                 That check runs in online.php's permission gate (Codex round 1), so a refusal comes before any output.
+//                 The move itself only runs for a request the gate let through for write (Codex round 3).
 // 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
+// 20261201 CL/MMR MB-178 Codex round 12: the permission lines read the request with ifset(); std_func.php is included before them.
+// 20261201 CL/MMR MB-178 Codex round 13: the customer move reads the order and customer id with orderGetPositiveInt(), like the gate's check.
+//                 So a full-rights link with '+7001' moves the order as before.
+//                 The move's SQL uses those numbers and escapes the customer card values read raw (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr.
+// 20261201 CL/MMR MB-178 Codex round 14: the customer block reads both ids with orderGetPositiveInt() before its first SQL, also for the customer and afd lookups.
+//                 The lev_ branch does the same, as its update used the raw order id unquoted.
+//                 The user lookup escapes brugernavn, and the debtor-card redirect prints only the whole-number ids and an encoded fokus.
+//                 The permission lines and the block's key reads use ifset().
+// 20261201 CL/MMR MB-178 Codex round 15: the block reads konto_id and the order row's konto_id and ansat_id with ifset().
+// 20261201 CL/MMR MB-178 Codex round 16: a customer link that would fill in the customer details of an incomplete order needs write too (orderGetFillsInCustomer()).
+//                 The fill-in itself only runs for a request admitted for write, and its SQL uses the whole-number order id and escapes the raw customer card values.
+// 20261201 CL/MMR MB-178 Codex round 18: the request values for the customer links are read once at the permission lines and handed to the gate's check.
+//                 The customer move, the delivery-address update and the fill-in are named handlers in orderIncludes/orderCustomerActions.php.
+// 20261201 CL/MMR MB-178 Codex round 19: the gate's check returns false for a request online.php has dropped, and the customer actions use the fokus read at the permission lines.
+// 20261201 CL/MMR MB-178 Codex round 20: a list value of a request key read at the permission lines counts as missing, and the page's $fokus is that same value.
+// 20261201 CL/MMR MB-178 Codex round 24: the same holds for the keys that ask for write (funktion, vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost, godkendt).
+// 20261202 CL/MMR SST-1031 The account-card phone fallback (account number as phone) takes the raw account number from the card row, so it is escaped once where phone is written (Saul).
+//                 Its phone update runs only with an order id: Kopier clears the id, and the update on id = '' stopped the copy (Codex).
+//                 The copy/credit insert takes the account number as text from the card, escaped once; * 1 dropped leading zeros and cut 41'287 to 41 (Codex).
+//                 The DFM consignment's phone fallback in ordreside() binds the raw account number in its update; 41'287 broke the query (CodeRabbit).
+//                 Bound, not escaped, so a LATIN9 value is stored byte for byte, the same as the phone sent to DFM (Codex).
+//                 The copy guard's comment names the writes it runs before; the GET konto_id updates above it can still run first.
 // 20261203 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the credit note keeps the credited order's payments, turned in the Kred branch.
 //                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
+// 20261204 CL/MMR MB-178 Codex round 31: connect.php and online.php are included with __DIR__ in the edited block before the page output.
+//                 The request reads next to the page's $fokus line (ordre_id, sort, funktion, vis_kost, sprog) use ifset() instead of if_isset(), same values.
+// 20261204 CL/MMR MB-178 PR review: a text lookup link (ret_tekst with an id) stays a view link with tekst_id or tekst_sag_id, as tekstopslag() exits first.
+//                 A customer link whose kundeordnr matches no order needs write, as the page then creates an order. The card's pbs is trimmed again.
+//                 The user lookup and the order lock check escape the user name once ($brugernavn_raw), as online.php has escaped $brugernavn.
+// 20261204 CL/MMR MB-178 Codex round 35: a provenance block names where $brugernavn_raw comes from.
 // 20261204 CL/LH Merge of master into #1199: the credit-limit check of SST-1013 takes an order without a valuta as a kroner order (20261119), so its kroner invoices count in full instead of as posts without a rate.
+// 20261208 CL/MMR MB-178 Merge with SST-967: its case checks before the customer move and the fill-in are kept (the fill-in passes it to orderFillInCustomer()).
+//                 The customer block takes konto_id from $_GET again after online.php, where SST-967's case gate can set it for a new order.
+//                 The request values read at the permission lines include sag_id, as the page reads its id with (int) only without one.
 // 20261208 CL/LH Merge of master into #1199: a new order takes its id from the insert (SST-967); the CRM returside and deal link use that id.
+// 20261209 CL/LH MB-107 The order note box (Bemærkning til ordre) also shows without orderNoteEnabled when the notes hold a webshop warning for a line that was not created.
+//                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
+// 20261210 CL/MMR MB-178 Merge with master's #1199: an order link with a numeric konto_id asks for write with or without fokus, as on master; the check after online.php still decides for any other konto_id value.
+//                 The block after online.php keeps master's output buffer, its CRM deal check and its lead-account guard.
+// 20261210 CL/MMR MB-178 Review (Greptile): the text lookup exemption at the permission lines reads the id with (int), as the page does.
+// 20261210 CL/MMR SST-1031 Merge of master (SST-967): the print/send handler takes the case card's email raw, as it does the form email, so its update escapes it once.
+//                 The redirect of a general copy of an OT on a case checks the posted order against the case the page was admitted for (sag_workflow_order_ok()) before it reads it.
+// 20261215 CL/SS SST-821 Print (inline) passes this order and its returside to the print, so Tilbage after printing comes back to the order and from there to where it was opened (e.g. Kassespor).
+// 20261217 CL/MMR SST-1083 Opret fragtbrev til Danske Fragtmænd only runs on a POST, under a row lock on the order, and asks DFM nothing when the order already has a consignment.
+//                 fedex_label is set only when DFM saved a consignment (201), and the POST redirects (PRG) and shows the answer once after it.
+//                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
+//                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
+// 20261218 CL/MMR Merged master into MB-178.
 
 /**
  * Injected by ../includes/online.php, included below:
+ * @var string $brugernavn_raw (the user name as stored, not escaped)
  * @var int $sprog_id
  * @var string $charset
  */
@@ -279,17 +341,58 @@ $sletslut = $sletstart = 0;
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
 
 $modulnr = 5;
+// MB-178 std_func.php (ifset()) is loaded before the permission lines below, which read the request with it.
+include(__DIR__ . '/../includes/std_func.php');
 // GET links that change data need write: konto_id without an order id (or funktion opret_ordre / opret_ordre_kopi) creates an
 // order, and konto_id moves an existing order to that customer even without the optional fokus field.
-$ordreGetId = !empty($_GET['id']) || !empty($_GET['ordre_id']);
-if ((!$ordreGetId && (!empty($_GET['konto_id']) || in_array((string) (isset($_GET['funktion']) ? $_GET['funktion'] : ''), array('opret_ordre', 'opret_ordre_kopi'), true)))
-	|| ($ordreGetId && isset($_GET['konto_id']) && is_numeric($_GET['konto_id']))) {
+// MB-178 So do these links, whichever way the order is found (id, ordre_id or kundeordnr): vis_lev_addr shows or hides the
+// delivery address, an item pick (vare_id) removes the discount line, tekst_id and tekst_sag_id add a text line (with
+// slet_tekst, tekst_id deletes a standard text), updateOrderCost recalculates the cost, and godkendt=OK saves a card payment.
+// MB-178 The request values the permission lines, the gate's check and the customer links below use, read once here. A list
+// value (key[]=...) counts as missing, as the page drops every list value from $_GET further down and never acts on it.
+$orderLinkRequest = array();
+$orderRequestKeys = array('id', 'ordre_id', 'kundeordnr', 'konto_id', 'fokus', 'ret_tekst', 'funktion', 'vis_lev_addr', 'vare_id', 'tekst_id',
+	'tekst_sag_id', 'updateOrderCost', 'godkendt', 'sag_id');
+foreach ($orderRequestKeys as $requestKey) {
+	$requestValue = ifset($_GET, $requestKey);
+	$orderLinkRequest[$requestKey] = is_scalar($requestValue) ? (string) $requestValue : null;
+}
+$getId = ifset($orderLinkRequest, 'id');
+$getOrdreId = ifset($orderLinkRequest, 'ordre_id');
+$getKontoId = ifset($orderLinkRequest, 'konto_id');
+$getFokus = ifset($orderLinkRequest, 'fokus');
+$ordreGetId = $getId || $getOrdreId;
+// MB-178 konto_id with an order id and no fokus moves the order only when the customer differs (the case pages link to an
+// order with its own customer), and fills in the customer details only on an incomplete order without a firmanavn. A kundeordnr
+// that matches no order (and no ordre_id to fall back on) leaves the page without an order, and it then creates one for konto_id.
+// online.php runs this check once the company database is open and before any output. A numeric konto_id asks for write
+// below whatever this check finds, as on master; the check decides for the other values.
+if ($ordreGetId && $getKontoId && !$getFokus) {
+	$permission_level_check = function () use ($orderLinkRequest) {
+		// online.php empties $_GET when it drops the request (another company was opened in the meantime): nothing to check then.
+		if (!is_array($_GET)) {
+			return false;
+		}
+		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+		return orderGetMovesCustomer($orderLinkRequest) || orderGetFillsInCustomer($orderLinkRequest) || orderGetCreatesOrder($orderLinkRequest);
+	};
+}
+// MB-178 A text lookup link (ret_tekst with an id) shows the lookup and stops (tekstopslag() exits) before the text lines are
+// added, so tekst_id and tekst_sag_id ask for write only without it, as orderGetMovesCustomer() does for konto_id. The page
+// reads that id with (int), so an id that reads as 0 ('0.0', 'abc') is no lookup.
+$orderTextLookup = ifset($orderLinkRequest, 'ret_tekst') && (int) ifset($orderLinkRequest, 'id') !== 0;
+// vis_lev_addr and vare_id count when they are present at all (also '0'), the others when they are not empty.
+if ((!$ordreGetId && ($getKontoId || in_array(ifset($orderLinkRequest, 'funktion'), array('opret_ordre', 'opret_ordre_kopi'), true)))
+	|| ($ordreGetId && $getKontoId !== null && is_numeric($getKontoId))
+	|| ($ordreGetId && $getKontoId && $getFokus)
+	|| ifset($orderLinkRequest, 'vis_lev_addr') !== null || ifset($orderLinkRequest, 'vare_id') !== null
+	|| (!$orderTextLookup && (ifset($orderLinkRequest, 'tekst_id') || ifset($orderLinkRequest, 'tekst_sag_id')))
+	|| ifset($orderLinkRequest, 'updateOrderCost') || ifset($orderLinkRequest, 'godkendt') === 'OK') {
 	$permission_level = 'write';
 }
 
 $css = "../css/standard.css";
 #$css="../css/ordre.css";
-include("../includes/std_func.php");
 
 # SST-967 an offer or an order for a case is sag work, not the ledger, so this page may run on the craft
 # right ($sag_rettigheder[2], the one the Sager pages ask for) instead of the Ordre right. It only declares
@@ -334,6 +437,18 @@ unset($sst967_selector);
 ob_start();
 include(__DIR__ . '/../includes/connect.php');
 include(__DIR__ . '/../includes/online.php');
+// MB-178 online.php empties $_GET when it drops a request (another company was opened in the meantime); the customer link
+// values read above are dropped with it, so the customer actions below do not run either. SST-967's case gate in online.php
+// can set konto_id to the case's customer for a new order, so the customer block takes konto_id from $_GET again, as on master.
+if (!is_array($_GET)) {
+	$getKontoId = null;
+	$getFokus = null;
+} else {
+	$requestKontoId = ifset($_GET, 'konto_id');
+	if (is_scalar($requestKontoId)) {
+		$getKontoId = (string) $requestKontoId;
+	}
+}
 if (isset($_GET['crm_deal'])) {
 	require_permission('crm.access', 'write');
 	require_permission('debitor.ordre', 'write');
@@ -817,13 +932,13 @@ if ((isset($_POST['linjetekster'])) && ($id = (int) if_isset($_POST, NULL, 'id')
 	}
 }
 #$alert = findtekst(15)
-if (!$id) $id = if_isset($_GET['ordre_id']);
+if (!$id) $id = ifset($_GET, 'ordre_id');
 $id = (int) $id;
-$sort = if_isset($_GET, NULL, 'sort');
-$fokus     = if_isset($_GET, NULL, 'fokus');
-$b_submit  = if_isset($_GET, NULL, 'funktion');
-$vis_kost  = if_isset($_GET, NULL, 'vis_kost');
-$formularsprog = if_isset($_POST, NULL, 'sprog'); 
+$sort = ifset($_GET, 'sort');
+$fokus     = $getFokus; // MB-178 the fokus read at the permission lines (null for a list value or a dropped request)
+$b_submit  = ifset($_GET, 'funktion');
+$vis_kost  = ifset($_GET, 'vis_kost');
+$formularsprog = ifset($_POST, 'sprog');
 if ($sort && $fokus && $b_submit == 'vareOpslag') {
 	$qtxt = "update settings set var_value='$sort' where var_name='vareOpslag' and var_grp='deb_ordre' and user_id='$bruger_id'";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -1003,8 +1118,16 @@ if ($status < 3) {
 //     // print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id&returside=$returside\">\n";
 //     // exit;
 // }
-if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['konto_id'])) { # <- 2008.05.11  Bliver kaldt ved skift af kontonr for ordrern
-	$konto_id = $_GET['konto_id'];
+// MB-178 Whether the permission gate admitted this request for write (a POST, or a GET whose level became 'write' before or
+// inside online.php). The customer move and the fill-in below only write for such a request.
+$orderWriteAdmitted = (isset($permission_level) && $permission_level === 'write') || ifset($_SERVER, 'REQUEST_METHOD') === 'POST';
+if (!strstr((string) $getFokus, 'lev_') && is_numeric($getKontoId)) { # <- 2008.05.11  Bliver kaldt ved skift af kontonr for ordrern
+	// MB-178 The customer id and the order id are read as whole numbers with orderGetPositiveInt() before any SQL in this block,
+	// the same way as the permission gate's check, so the gate and the move always agree and only those numbers reach the SQL.
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	require_once __DIR__ . '/orderIncludes/orderCustomerActions.php';
+	$konto_id = orderGetPositiveInt($getKontoId);
+	$moveOrderId = orderGetPositiveInt($id);
 	$q = db_select("select * from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__);
 	if ($r = db_fetch_array($q)) {
 		$kontonr = $r['kontonr'];
@@ -1013,7 +1136,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 		$addr2 = db_escape_string($r['addr2']);
 		$postnr = trim($r['postnr']);
 		$bynavn = trim($r['bynavn']);
-		$pbs = trim(if_isset($r['pbs']), NULL);
+		$pbs = trim((string) ifset($r, 'pbs', ''));
 		if ($postnr && !$bynavn) $bynavn = bynavn($postnr);
 		$bynavn = db_escape_string($bynavn);
 		$postnr = db_escape_string($postnr);
@@ -1064,19 +1187,19 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 
 	if (!isset($afd)) $afd = 0;
 	if (!isset($ansat_navn)) $ansat_navn = NULL;
-	if (!$afd && $id) { #20150302+04
-		$r = db_fetch_array(db_select("select afd,ref from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__));
-		$afd = if_isset($r, NULL, 'afd');
+	if (!$afd && $moveOrderId) { #20150302+04
+		$r = db_fetch_array(db_select("select afd,ref from ordrer where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__));
+		$afd = ifset($r, 'afd');
 		if (!$afd) error_log("afd is not set for ordre ");
 	}
 
 	$current_user_afd = 0;
 	$current_user_navn = '';
 	$current_user_sprog = ''; // User's background setting
-	$qtxt = "select id,ansat_id from brugere where brugernavn = '$brugernavn'";
+	$qtxt = "select id,ansat_id from brugere where brugernavn = '" . db_escape_string((string) $brugernavn_raw) . "'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	if ($r && if_isset($r, NULL, 'ansat_id')) {
-		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . $r['ansat_id'] . "'", __FILE__ . " linje " . __LINE__));
+	if ($r && ifset($r, 'ansat_id')) {
+		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . (int) ifset($r, 'ansat_id') . "'", __FILE__ . " linje " . __LINE__));
 		if ($r2) {
 			$current_user_navn = $r2['navn'];
 			$current_user_afd = $r2['afd'];
@@ -1127,48 +1250,32 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 	} elseif ($konto_id) {
 		$alert1 = findtekst('1822|Debitoren er ikke tilknyttet en debitorgruppe', $sprog_id); #20210806
 		print "<BODY onLoad=\"javascript:alert('$alert1')\">\n";
-		print "<meta http-equiv=\"refresh\" content=\"0;URL=debitorkort.php?id=$konto_id&returside=../debitor/ordre.php&ordre_id=$id&fokus=$fokus?id=$id\">\n";
+		// MB-178 Only the whole-number ids and an encoded fokus reach the page (an empty order id stays empty).
+		$moveOrderIdText = $moveOrderId ? (string) $moveOrderId : '';
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=debitorkort.php?id=$konto_id&returside=../debitor/ordre.php&ordre_id=$moveOrderIdText&fokus=" . urlencode((string) $getFokus) . "?id=$moveOrderIdText\">\n";
 		exit;
 	}
 
-	if ($id) {
-		if ($id && !sag_workflow_order_ok($id)) {
-			sag_workflow_refuse();
-		}
-		$r = db_fetch_array(db_select("select konto_id from ordrer where id='$id'", __FILE__ . " linje " . __LINE__));
-		if ($konto_id && $r['konto_id'] != $konto_id) {
-			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='$kontonr',kundeordnr='$kundeordnr',";
-			$qtxt .= "firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',bynavn='$bynavn',";
-			$qtxt .= "land='$land',kontakt='$kontakt',lev_navn='$lev_navn',lev_addr1='$lev_addr1',";
-			$qtxt .= "lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_email='$lev_email',lev_land='$lev_land',";
-			$qtxt .= "lev_kontakt='$lev_kontakt',vis_lev_addr='$vis_lev_addr',betalingsdage='$betalingsdage',";
-			$qtxt .= "betalingsbet='$betalingsbet',cvrnr='$cvrnr',ean='$ean',momssats='$momssats',";
-			$qtxt .= "institution='$institution',email='$email',mail_fakt='$mail_fakt',phone='$phone',";
-			$qtxt .= "udskriv_til='$udskriv_til',notes='$notes',tidspkt='$tidspkt',pbs='$pbs',afd='$afd',restordre='0' ";
-			$qtxt .= "where id='$id'";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__); #20140112
-			if ($felt_1) db_modify("update ordrer set felt_1='$felt_1' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_2) db_modify("update ordrer set felt_2='$felt_2' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_3) db_modify("update ordrer set felt_3='$felt_3' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_4) db_modify("update ordrer set felt_4='$felt_4' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_5) db_modify("update ordrer set felt_5='$felt_5' where id = '$id'", __FILE__ . " linje " . __LINE__);
-		}
+	// SST-967 the order this request names is checked against the case that admitted the page before the move, as on master.
+	if ($id && !sag_workflow_order_ok($id)) {
+		sag_workflow_refuse();
 	}
-} elseif (strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['konto_id']) && $id) { # <- 2011.03.29
-	$konto_id = $_GET['konto_id'];
-	$q = db_select("select * from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__);
-	if ($r = db_fetch_array($q)) {
-		$lev_navn = db_escape_string($r['firmanavn']);
-		$lev_addr1 = db_escape_string($r['addr1']);
-		$lev_addr2 = db_escape_string($r['addr2']);
-		$lev_postnr = trim($r['postnr']);
-		$lev_bynavn = trim($r['bynavn']);
-		if ($lev_postnr && !$lev_bynavn) $lev_bynavn = bynavn($lev_postnr);
-		$lev_bynavn = db_escape_string($lev_bynavn);
-		$lev_postnr = db_escape_string($lev_postnr);
-		$lev_kontakt = db_escape_string($r['kontakt']);
-		$lev_land = db_escape_string($r['land']);
-		db_modify("update ordrer set lev_navn='$lev_navn',lev_addr1='$lev_addr1',lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_kontakt='$lev_kontakt', lev_land='$lev_land' where id=$id", __FILE__ . " linje " . __LINE__);
+	// MB-178 The customer move (another customer than the order has) is the named handler orderMoveToCustomer().
+	orderMoveToCustomer($moveOrderId, $konto_id, $orderWriteAdmitted, orderPickCustomerValues(get_defined_vars()));
+} elseif (strstr((string) $getFokus, 'lev_') && is_numeric($getKontoId) && $id) { # <- 2011.03.29
+	// MB-178 As in the block above: the ids reach the SQL only as whole numbers; the update is the named handler orderSetDeliveryCustomer().
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	require_once __DIR__ . '/orderIncludes/orderCustomerActions.php';
+	$konto_id = orderGetPositiveInt($getKontoId);
+	$delivery = orderSetDeliveryCustomer(orderGetPositiveInt($id), $konto_id);
+	if ($delivery) {
+		$lev_navn = (string) ifset($delivery, 'lev_navn', '');
+		$lev_addr1 = (string) ifset($delivery, 'lev_addr1', '');
+		$lev_addr2 = (string) ifset($delivery, 'lev_addr2', '');
+		$lev_postnr = (string) ifset($delivery, 'lev_postnr', '');
+		$lev_bynavn = (string) ifset($delivery, 'lev_bynavn', '');
+		$lev_kontakt = (string) ifset($delivery, 'lev_kontakt', '');
+		$lev_land = (string) ifset($delivery, 'lev_land', '');
 	}
 }
 if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
@@ -1240,29 +1347,26 @@ if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
 		}
 	}
 } elseif ($status < 3 && $id && $firmanavn) {
-	// The selected employee is independent of order ownership. Match on id only.
-	$query = db_select("select tidspkt,firmanavn from ordrer where id=$id", __FILE__ . " linje " . __LINE__);
-	if ($row = db_fetch_array($query)) {
-		if (!$row['firmanavn']) { # <- 2009.05.13 Eller overskrives v. kontaktopslag.
-			if (!$restordre) $restordre = 0; # 20201215
-			if ($id && !sag_workflow_order_ok($id)) {
-				sag_workflow_refuse();
-			}
-			$qtxt = "update ordrer set kontonr='$kontonr',kundeordnr='$kundeordnr',firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',";
-			$qtxt .= "postnr='$postnr',bynavn='$bynavn',land='$land',lev_navn='$lev_navn',lev_addr1='$lev_addr1',lev_addr2='$lev_addr2',";
-			$qtxt .= "lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_kontakt='$lev_kontakt',lev_land='$lev_land',lev_email='$lev_email',vis_lev_addr='$vis_lev_addr',";
-			$qtxt .= "felt_1='$felt_1',felt_2='$felt_2',felt_3='$felt_3',felt_4='$felt_4',felt_5='$felt_5',betalingsdage='$betalingsdage',";
-			$qtxt .= "betalingsbet='$betalingsbet',cvrnr='$cvrnr',ean='$ean',momssats='$momssats',institution='$institution',email='$email',";
-			$qtxt .= "mail_fakt='$mail_fakt',phone='$phone',udskriv_til='$udskriv_til',notes='$notes',tidspkt='$tidspkt',";
-			$qtxt .= "pbs='$pbs',afd='$afd',restordre='$restordre' where id='$id'";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+	// MB-178 The fill-in of an incomplete order is the named handler orderFillInCustomer(); the order id reaches the SQL only as a
+	// whole number. It returns null when the order does not exist.
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	require_once __DIR__ . '/orderIncludes/orderCustomerActions.php';
+	$fillOrderId = orderGetPositiveInt($id);
+	// SST-967 an order without a firmanavn is checked against the case that admitted the page before it is filled in, as on master.
+	$filled = orderFillInCustomer($fillOrderId, $orderWriteAdmitted, orderPickCustomerValues(get_defined_vars()), function () use ($id) {
+		if ($id && !sag_workflow_order_ok($id)) {
+			sag_workflow_refuse();
 		}
-	} else {
-		$query = db_select("select hvem from ordrer where id='$id' and hvem != '' and hvem != '$brugernavn'", __FILE__ . " linje " . __LINE__);
+	});
+	if ($filled && !$restordre) {
+		$restordre = 0; # 20201215
+	}
+	if ($filled === null) {
+		$query = db_select("select hvem from ordrer where id = '$fillOrderId' and hvem != '' and hvem != '" . db_escape_string((string) $brugernavn_raw) . "'", __FILE__ . " linje " . __LINE__);
 		$alert = findtekst('1823|Ordren er overtaget af', $sprog_id);
-		if (($row = db_fetch_array($query)) && $row['hvem']) {
-			print "<BODY onLoad=\"javascript:alert('$alert $row[hvem]')\">\n";
-		} elseif ($row['hvem']) {
+		if (($row = db_fetch_array($query)) && ifset($row, 'hvem')) {
+			print "<BODY onLoad=\"javascript:alert('$alert " . ifset($row, 'hvem') . "')\">\n";
+		} elseif (ifset($row, 'hvem')) {
 			$alert1 = findtekst('1824|Du er blevet smidt af', $sprog_id); #20210809
 			print "<BODY onLoad=\"javascript:alert('$alert1')\">\n";
 			print "<meta http-equiv=\"refresh\" content=\"0;URL=$returside\">\n";
@@ -1290,6 +1394,31 @@ if ($id && $status < 3 && isset($_GET['vare_id'])) {
 				gendan_saet($id);
 			}
 		}
+	}
+}
+# 20261118 SST-1031 a general copy of an original quote (OT) on a case, e.g. from an order form opened before
+# the button was hidden, goes to the case copy instead; checked on the stored order before the note, Gem and copy writes below
+# (20261202 SST-1031: the GET konto_id account and delivery-account updates above can still run first in a combined request)
+# Same precedence as the b_submit dispatch below: the copy button, or a posted b_submit with "Kopi" when no other named button is set.
+$copyRequested = !empty($_POST['copy']);
+if (!$copyRequested) {
+	$namedAction = false;
+	foreach (array('credit', 'delete', 'doInvoice', 'deliver', 'receive', 'lookUp', 'print', 'save', 'send') as $actionKey) {
+		if (!empty($_POST[$actionKey])) $namedAction = true;
+	}
+	$copyRequested = !$namedAction && strstr((string) ifset($_POST, 'b_submit', ''), 'Kopi');
+}
+if ($copyRequested) {
+	$copySourceId = (int)(ifset($_POST, 'id', 0) ?: $id);
+	if ($copySourceId && !sag_workflow_order_ok($copySourceId)) { # 20261210 SST-1031 SST-967: only an order of the admitted case
+		sag_workflow_refuse();
+	}
+	$r = $copySourceId ? db_fetch_array(db_select("select art, sag_id, konto_id from ordrer where id = '$copySourceId'", __FILE__ . " linje " . __LINE__)) : NULL;
+	if ($r && $r['art'] == 'OT' && (int)$r['sag_id']) {
+		$copyCaseId = (int)$r['sag_id'];
+		$copyAccountId = (int)$r['konto_id'];
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=../sager/sager.php?funktion=kopi_ordre&amp;sag_id=$copyCaseId&amp;konto_id=$copyAccountId&amp;ordre_id=$copySourceId&amp;returside=ordre\">\n";
+		exit;
 	}
 }
 if (isset($_POST['orderNoteText']) && $id) {
@@ -1326,12 +1455,10 @@ if (($b_submit || isset($_POST['udskriv_til'])) && $id = $_POST['id']) {
 	$sum = if_isset($_POST, NULL, 'sum');
 
 	$phone = trim($_POST['phone']);
-	$phone = str_replace(' ', '', $phone);
-	$phone = db_escape_string($phone);
+	$phone = str_replace(' ', '', $phone); # 20261118 SST-1031 escaped once in the update below, after the length limit
 
 	$email = trim($_POST['email']);
 	$email = str_replace(' ', '', $email);
-	$email = db_escape_string($email);
 	if (substr($email, 0, 11) == "debitoripad") {
 		$q = db_select("select email, firmanavn, phone, addr1, postnr, bynavn from ordrer where id='" . (int)if_isset($_GET, 0, 'id') . "'", __FILE__ . " linje " . __LINE__);
 		$r = db_fetch_array($q);
@@ -1400,11 +1527,11 @@ if (($b_submit || isset($_POST['udskriv_til'])) && $id = $_POST['id']) {
 		if (!$wf_card) {
 			sag_workflow_refuse();
 		}
-		$email = db_escape_string($wf_card['email']);
+		$email = (string) $wf_card['email']; # 20261210 SST-1031 raw like the form email here; escaped once in the update below
 		$mail_fakt = $wf_card['mailfakt'];
 		unset($wf_card);
 	}
-	$qtxt = "update ordrer set sprog = '$formularsprog', email='$email',mail_fakt='$mail_fakt',phone='$phone',pbs='$pbs',";
+	$qtxt = "update ordrer set sprog = '$formularsprog', email='" . db_escape_string((string) $email) . "',mail_fakt='" . db_escape_string((string) $mail_fakt) . "',phone='" . db_escape_string((string) $phone) . "',pbs='" . db_escape_string((string) $pbs) . "',";
 	$qtxt .= "udskriv_til='$udskriv_til',  mail_bilag='$mail_bilag',ean='$ean' where id='$id'";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 	if ($genfakt && $genfakt != '-') db_modify("update ordrer set nextfakt='" . usdate($genfakt) . "' where id='$id'", __FILE__ . " linje " . __LINE__);
@@ -1486,14 +1613,14 @@ if ($b_submit) {
 	$bynavn = isset($_POST['bynavn']) ? trim($_POST['bynavn']) : '';
 
 	if ($postnr && !$bynavn) $bynavn = bynavn($postnr);
-	else $bynavn = db_escape_string($bynavn);
+	$bynavn = db_escape_string((string) $bynavn); # 20261118 SST-1031 also the bynavn() result
 	$postnr = db_escape_string($postnr);
 	$land = db_escape_string(trim($_POST['land']));
 	$email = db_escape_string(trim($_POST['email']));
 	$phone = if_isset($_POST['phone']);
 
 	if (strpos($phone, '@') && !$email) {
-		$email = $phone;
+		$email = db_escape_string((string) $phone); # 20261118 SST-1031 escaped like the email field
 		$phone = '';
 	}
 	if (strlen($phone) > 15) {
@@ -1503,12 +1630,13 @@ if ($b_submit) {
 	if (substr($email, 0, 11) == "debitoripad") {
 		$q = db_select("select email, firmanavn, phone, addr1, postnr, bynavn from ordrer where id='" . (int)if_isset($_GET, 0, 'id') . "'", __FILE__ . " linje " . __LINE__);
 		$r = db_fetch_array($q);
-		$email = $r["email"];
+		# 20261118 SST-1031 escaped like the form values they replace; phone is escaped where it is used
+		$email = db_escape_string((string) $r["email"]);
 		$phone = $r["phone"];
-		$firmanavn = $r["firmanavn"];
-		$addr1 = $r["addr1"];
-		$postnr = $r["postnr"];
-		$bynavn = $r["bynavn"];
+		$firmanavn = db_escape_string((string) $r["firmanavn"]);
+		$addr1 = db_escape_string((string) $r["addr1"]);
+		$postnr = db_escape_string((string) $r["postnr"]);
+		$bynavn = db_escape_string((string) $r["bynavn"]);
 	}
 
 	$ean = isset($_POST['ean']) ? db_escape_string(trim($_POST['ean'])) : ''; // Default value if not set
@@ -1526,7 +1654,8 @@ if ($b_submit) {
 
 
 	if ($lev_postnr && !$lev_bynavn) $lev_bynavn = bynavn($lev_postnr);
-	else $lev_bynavn = db_escape_string($lev_bynavn);
+	$lev_bynavn = db_escape_string((string) $lev_bynavn); # 20261118 SST-1031 escaped once here, also the bynavn() result,
+	$lev_postnr = db_escape_string((string) $lev_postnr); # as on the account-card path; the queries below use them as they are
 	$lev_kontakt = if_isset($_POST, NULL, 'lev_kontakt') ? db_escape_string(trim($_POST['lev_kontakt'])) : '';
 	$vis_lev_addr = if_isset($_POST, NULL, 'vis_lev_addr');
 	if ($vis_lev_addr != 'on') $vis_lev_addr = ''; // ordrer.vis_lev_addr er varchar(2) ('on'/''): 'off' fra gemt brugerindstilling overflow'er og vaelter hele ordre-opdateringen
@@ -2246,19 +2375,21 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 		$kontakt = db_escape_string($row['kontakt']);
 		$betalingsdage = $row['betalingsdage'];
 		$betalingsbet = $row['betalingsbet'];
-		$cvrnr = $row['cvrnr'];
+		$cvrnr = db_escape_string((string) $row['cvrnr']); # 20261118 SST-1031 escaped like the form values
 		$notes = db_escape_string($row['notes']);
 		if (empty($phone)) $phone = $row['tlf']; //added by CA for DFM consignment 20210219 dfm_
 		if (empty($phone)) {
 			$r_div2 = db_fetch_array(db_select("select box5 from grupper WHERE art = 'DIV' and kodenr='2'", __FILE__ . " linje " . __LINE__));
 			if ($r_div2['box5'] === "on") {
-				$phone = $kontonr;
-				db_modify("update ordrer set phone = '$phone' where id = '$id'", __FILE__ . " linje " . __LINE__); #20210506
+				$phone = (string) $row['kontonr']; # 20261202 SST-1031 raw like tlf above ($kontonr is already escaped); escaped once where phone is written
+				if ((int) $id > 0) { # 20261202 SST-1031 a copy has no order id yet (Kopier clears it); its insert below stores the phone
+					db_modify("update ordrer set phone = '" . db_escape_string($phone) . "' where id = '" . (int) $id . "'", __FILE__ . " linje " . __LINE__); #20210506
+				}
 			}
 		}
-		$email = $row['email'];
-		$ean = $row['ean'];
-		$institution = $row['institution'];
+		$email = db_escape_string((string) $row['email']);
+		$ean = db_escape_string((string) $row['ean']);
+		$institution = db_escape_string((string) $row['institution']);
 		$mail_fakt = $row['mailfakt'];
 		$gruppe = $row['gruppe'];
 
@@ -2341,9 +2472,9 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 		$qtxt .= ") VALUES (";
 		$qtxt .= "'$ordrenr', '$konto_id', '$kontonr', '$kundeordnr', '$firmanavn', '$addr1', '$addr2', '$postnr', ";
 		$qtxt .= "'$bynavn', '$land', '$kontakt', '$lev_firmanavn', '$lev_addr1', '$lev_addr2', '$lev_postnr', ";
-		$qtxt .= "'$lev_bynavn', '$lev_kontakt', '$lev_land', '$lev_email', '$betalingsdage', '$betalingsbet', ";
-		$qtxt .= "'$cvrnr', '$ean', '$institution', '$email', '$mail_fakt', '$phone', '$notes', '$art', '$ordredate', ";
-		$qtxt .= "'$momssats', $status, '" . db_escape_string((string) $ref) . "','" . db_escape_string((string) $performed_by) . "', '$lev_adr', '$valuta', '$masterprojekt', '$formularsprog', '$pbs', '$afd', ";
+		$qtxt .= "'$lev_bynavn', '$lev_kontakt', '$lev_land', '$lev_email', '" . (int) $betalingsdage . "', '" . db_escape_string((string) $betalingsbet) . "', ";
+		$qtxt .= "'$cvrnr', '$ean', '$institution', '$email', '" . db_escape_string((string) $mail_fakt) . "', '" . db_escape_string((string) $phone) . "', '$notes', '" . db_escape_string((string) $art) . "', '$ordredate', ";
+		$qtxt .= "'" . (float) $momssats . "', " . (int) $status . ", '" . db_escape_string((string) $ref) . "','" . db_escape_string((string) $performed_by) . "', '" . db_escape_string((string) $lev_adr) . "', '" . db_escape_string((string) $valuta) . "', '" . db_escape_string((string) $masterprojekt) . "', '" . db_escape_string((string) $formularsprog) . "', '" . db_escape_string((string) $pbs) . "', '$afd', ";
 		$qtxt .= "'0', '$felt_1', '$felt_2', '$felt_3', '$felt_4', '$felt_5', '$vis_lev_addr', '$nyOmvbet')";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 
@@ -2956,12 +3087,12 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 				$qtxt .= "kontakt_tlf='$kontakt_tlf',lev_navn='$lev_navn',lev_addr1='$lev_addr1',lev_addr2='$lev_addr2',";
 				$qtxt .= "lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_email='$lev_email',lev_land='$lev_land',lev_kontakt='$lev_kontakt',vis_lev_addr='$vis_lev_addr',";
 				$qtxt .= "felt_1='$felt_1',felt_2='$felt_2',felt_3='$felt_3',felt_4='$felt_4',felt_5='$felt_5',";
-				$qtxt .= "betalingsdage='$betalingsdage',betalingsbet='$betalingsbet',cvrnr='$cvrnr',momssats='$momssats',";
-				$qtxt .= "procenttillag='$procenttillag',ean='$ean',institution='$institution',email='$email',mail_fakt='$mail_fakt',";
-				$qtxt .= "phone='$phone',udskriv_til='$udskriv_til',notes='$notes', ";
+				$qtxt .= "betalingsdage='" . (int) $betalingsdage . "',betalingsbet='" . db_escape_string((string) $betalingsbet) . "',cvrnr='$cvrnr',momssats='" . (float) $momssats . "',";
+				$qtxt .= "procenttillag='$procenttillag',ean='$ean',institution='$institution',email='$email',mail_fakt='" . db_escape_string((string) $mail_fakt) . "',";
+				$qtxt .= "phone='" . db_escape_string((string) $phone) . "',udskriv_til='$udskriv_til',notes='$notes', ";
 				$qtxt .= "ordredate='$ordredate',status='$status',ref='" . db_escape_string((string) $ref) . "',";
-				$qtxt .= "fakturanr='$fakturanr',lev_adr='$lev_adr',performed_by='" . db_escape_string((string) $performed_by) . "',tidspkt='$tidspkt',projekt='$projekt[0]',";
-				$qtxt .= "sprog='$formularsprog',pbs='$pbs',afd='$afd',restordre='$restordre',mail_subj='$mail_subj',mail_text='$mail_text' $tmp ";
+				$qtxt .= "fakturanr='" . db_escape_string((string) $fakturanr) . "',lev_adr='" . db_escape_string((string) $lev_adr) . "',performed_by='" . db_escape_string((string) $performed_by) . "',tidspkt='$tidspkt',projekt='" . db_escape_string((string) $projekt[0]) . "',";
+				$qtxt .= "sprog='" . db_escape_string((string) $formularsprog) . "',pbs='" . db_escape_string((string) $pbs) . "',afd='$afd',restordre='$restordre',mail_subj='$mail_subj',mail_text='$mail_text' $tmp ";
 				$qtxt .= "where id=$id";
 				db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 				if ($vis_saet && $afd && !$felt_5) { #20180316
@@ -3014,6 +3145,7 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 	// ------------------------------------------------------------------
 	// Save/update delivery address based on company name + account_id
 	// ------------------------------------------------------------------
+	# 20261118 SST-1031 the lev_* values are escaped where they are read (form and account card), so not again here
 	if (($b_submit == 'Gem' || $b_submit == 'save') && $id && $konto_id) {
 		// Only proceed if essential fields are filled
 		if (!empty($lev_navn) && !empty($lev_addr1) && !empty($lev_postnr) && !empty($lev_bynavn)) {
@@ -3027,20 +3159,20 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			// Look for existing address with same account_id and company_name
 			$qtxt_find = "SELECT id FROM delivery_addresses 
 						WHERE account_id = '" . db_escape_string($konto_id) . "'
-							AND company_name = '" . db_escape_string($lev_navn) . "'
+							AND company_name = '" . $lev_navn . "'
 						LIMIT 1";
 			$existing = db_fetch_array(db_select($qtxt_find, __FILE__ . " L " . __LINE__));
 			
 			if ($existing) {
 				// Update the existing row with current values
 				$qtxt_update = "UPDATE delivery_addresses SET
-									address_line1 = '" . db_escape_string($lev_addr1) . "',
-									address_line2 = '" . db_escape_string($lev_addr2) . "',
-									postal_code   = '" . db_escape_string($lev_postnr) . "',
-									city          = '" . db_escape_string($lev_bynavn) . "',
-									country       = '" . db_escape_string($lev_land) . "',
-									contact_name  = '" . db_escape_string($lev_kontakt) . "',
-									email         = '" . db_escape_string($lev_email) . "',
+									address_line1 = '" . $lev_addr1 . "',
+									address_line2 = '" . $lev_addr2 . "',
+									postal_code   = '" . $lev_postnr . "',
+									city          = '" . $lev_bynavn . "',
+									country       = '" . $lev_land . "',
+									contact_name  = '" . $lev_kontakt . "',
+									email         = '" . $lev_email . "',
 									is_primary    = 't'
 								WHERE id = " . (int)$existing['id'];
 				db_modify($qtxt_update, __FILE__ . " L " . __LINE__);
@@ -3051,14 +3183,14 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 								postal_code, city, country, contact_name, email, is_primary, sort_order)
 								VALUES (
 									'" . db_escape_string($konto_id) . "',
-									'" . db_escape_string($lev_navn) . "',
-									'" . db_escape_string($lev_addr1) . "',
-									'" . db_escape_string($lev_addr2) . "',
-									'" . db_escape_string($lev_postnr) . "',
-									'" . db_escape_string($lev_bynavn) . "',
-									'" . db_escape_string($lev_land) . "',
-									'" . db_escape_string($lev_kontakt) . "',
-									'" . db_escape_string($lev_email) . "',
+									'" . $lev_navn . "',
+									'" . $lev_addr1 . "',
+									'" . $lev_addr2 . "',
+									'" . $lev_postnr . "',
+									'" . $lev_bynavn . "',
+									'" . $lev_land . "',
+									'" . $lev_kontakt . "',
+									'" . $lev_email . "',
 									't', 0)";
 				db_modify($qtxt_insert, __FILE__ . " L " . __LINE__); 
 			}
@@ -3125,7 +3257,7 @@ if ((strstr($b_submit, 'Kopi')) || (strstr($b_submit, 'Kred'))) {
 	if ((!$id) && ($konto_id)) {
 		$qtxt = "select kontonr from adresser where id='$konto_id'"; #20160217
 		$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-		$kontonr = $r['kontonr'] * 1;
+		$kontonr = db_escape_string((string) ifset($r, 'kontonr', '')); # 20261202 SST-1031 text as on the card (* 1 turned 0041287 into 41287 and 41'287 into 41); escaped once for the insert and the lookup below
 
 		$ordrenr = get_next_order_number('DO');
 
@@ -3137,6 +3269,7 @@ if ((strstr($b_submit, 'Kopi')) || (strstr($b_submit, 'Kred'))) {
 			$valutakurs = 100;
 		}
 		$nr = (int)if_isset($nr, 0);
+		if ($sag_id && !(int)$datotid) $datotid = date('U'); # 20261118 SST-1031 case pages show and sort orders by datotid
 		$qtxt = "insert into ordrer";
 		$qtxt .= "(ordrenr,konto_id,kontonr,kundeordnr,firmanavn,addr1,addr2,postnr,bynavn,land,kontakt,lev_navn,";
 		$qtxt .= "lev_addr1,lev_addr2,lev_postnr,lev_bynavn,lev_kontakt,lev_email,lev_land,betalingsdage,betalingsbet,cvrnr,ean,institution,";
@@ -3144,10 +3277,10 @@ if ((strstr($b_submit, 'Kopi')) || (strstr($b_submit, 'Kred'))) {
 		$qtxt .= "pbs,afd,restordre,procenttillag,sag_id,sagsnr,tilbudnr,datotid,nr,returside,omvbet,felt_1,felt_2,felt_3,felt_4,felt_5)";
 		$qtxt .= " values ";
 		$qtxt .= "($ordrenr,'$konto_id','$kontonr','$kundeordnr','$firmanavn','$addr1','$addr2','$postnr','$bynavn','$land','$kontakt',";
-		$qtxt .= "'$lev_navn','$lev_addr1','$lev_addr2','$lev_postnr','$lev_bynavn','$lev_kontakt','$lev_email','$lev_land','$betalingsdage','$betalingsbet',";
-		$qtxt .= "'$cvrnr','$ean','$institution','$email','$mail_fakt','$phone','$notes','$art','$ordredate','$momssats','$status','" . db_escape_string((string) $ref) . "','" . db_escape_string((string) $performed_by) . "','$lev_adr',";
-		$qtxt .= "'$valuta','$projekt[0]','$formularsprog','$pbs',".($afd==""?"NULL":"'$afd'").",'0','$procenttillag',".($sag_id==""?"NULL":"'$sag_id'").",".($sagsnr==""?"NULL":"'$sagsnr'").",".($tilbudnr==""?"NULL":"'$tilbudnr'").",'$datotid',";
-		$qtxt .= "".($nr==""?"NULL":"'$nr'").",'$returside','$omkunde',";
+		$qtxt .= "'$lev_navn','$lev_addr1','$lev_addr2','$lev_postnr','$lev_bynavn','$lev_kontakt','$lev_email','$lev_land','" . (int) $betalingsdage . "','" . db_escape_string((string) $betalingsbet) . "',";
+		$qtxt .= "'$cvrnr','$ean','$institution','$email','" . db_escape_string((string) $mail_fakt) . "','" . db_escape_string((string) $phone) . "','$notes','" . db_escape_string((string) $art) . "','$ordredate','" . (float) $momssats . "','" . (int) $status . "','" . db_escape_string((string) $ref) . "','" . db_escape_string((string) $performed_by) . "','" . db_escape_string((string) $lev_adr) . "',";
+		$qtxt .= "'" . db_escape_string((string) $valuta) . "','" . db_escape_string((string) $projekt[0]) . "','" . db_escape_string((string) $formularsprog) . "','" . db_escape_string((string) $pbs) . "',".($afd==""?"NULL":"'" . (int) $afd . "'").",'0','$procenttillag',".($sag_id==""?"NULL":"'$sag_id'").",".($sagsnr==""?"NULL":"'$sagsnr'").",".($tilbudnr==""?"NULL":"'$tilbudnr'").",'" . db_escape_string((string) $datotid) . "',";
+		$qtxt .= "".($nr==""?"NULL":"'$nr'").",'$returside','" . db_escape_string((string) $omkunde) . "',";
 		($art == 'PO') ? $qtxt .= "'','','','','')" : $qtxt .= "'$felt_1','$felt_2','$felt_3','$felt_4','$felt_5')"; #20191004
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 		$qtxt = "select id from ordrer where kontonr='$kontonr' and ordredate='$ordredate' order by id desc";
@@ -3447,7 +3580,8 @@ if ((strstr($b_submit, "Udskriv")) || (strstr($b_submit, "Send"))) {
 		#    if ($udskriv_til!='historik') $udskriv_til='';
 		if ($popup) print "<BODY onLoad=\"JavaScript:window.open('$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer' ,'' ,',statusbar=no,menubar=no,titlebar=no,toolbar=no,scrollbars=yes,location=1');\">\n";
 		else {
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer\">\n";
+			$printReturside = urlencode("../debitor/ordre.php?id=$id" . ($returside ? "&returside=" . urlencode($returside) : ""));
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer&returside=$printReturside\">\n";
 		}
 	}
 }
@@ -4049,8 +4183,16 @@ function ordreside($id, $regnskab)
 			gls_label($gls_user, $gls_pass, $gls_id, $gls_ctId, $ordrenr, $kundeordnr, $firmanavn, $addr1, $postnr, $bynavn, $land, $email, $lev_navn, $lev_addr1, $lev_postnr, $lev_bynavn, $lev_land, $kontakt, $tGrossWeight);
 		}
 		// Fedex label setup
-		if (isset($_REQUEST['dfm_go'])) {
-			db_modify("update ordrer set fedex_label = true where id = '$id'", __FILE__ . " linje " . __LINE__);
+		# 20261217 SST-1083 Only a POST asks Danske Fragtmænd (DFM) for a consignment, and only while the order, locked until
+		# the answer is saved, has none: a double click, a refresh or a second tab waits for the first and then asks nothing.
+		$dfm_post = ifset($_SERVER, 'REQUEST_METHOD') === 'POST' && isset($_POST['dfm_go']);
+		$dfm_has_consignment = false;
+		if ($dfm_post) {
+			transaktion('begin');
+			$dfm_lock = db_fetch_array(db_select("select consignmentid from ordrer where id = '$id' for update", __FILE__ . " linje " . __LINE__));
+			$dfm_has_consignment = trim((string) ifset($dfm_lock, 'consignmentid', '')) !== '';
+		}
+		if ($dfm_post && !$dfm_has_consignment) {
 			$tGrossWeight = 1;
 			
 			// Initialize pickup address variables
@@ -4062,7 +4204,7 @@ function ordreside($id, $regnskab)
 			while ($r = db_fetch_array($q)) {
 				if (!isset($r['var_name'])) continue;
 				$var_name = $r['var_name'];
-				$var_value = if_isset($r, NULL, 'var_value');
+				$var_value = ifset($r, 'var_value');
 
 				switch ($var_name) {
 					case 'dfm_id':
@@ -4105,7 +4247,7 @@ function ordreside($id, $regnskab)
 			}
 			
 			// Fetch pickup address based on selected group_id (new multi-address system)
-			$selected_pickup_group = if_isset($_POST['dfm_pickup_group_id'], 0);
+			$selected_pickup_group = intval(ifset($_POST, 'dfm_pickup_group_id', 0));
 			if ($selected_pickup_group > 0) {
 				$qtxt = "select var_name, var_value from settings where var_grp='DFM_Pickup' and group_id='$selected_pickup_group'";
 				$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
@@ -4165,8 +4307,8 @@ function ordreside($id, $regnskab)
 			}
 
 
-			$form_prodcode = if_isset($_POST['form_prodcode']);
-			$form_gooddes = if_isset($_POST['form_gooddes']);
+			$form_prodcode = ifset($_POST, 'form_prodcode'); # an unchecked checkbox (private delivery) posts no key
+			$form_gooddes = ifset($_POST, 'form_gooddes');
 
 			if (empty($form_prodcode)) {
 				$dfm_prodcode = "DayB";
@@ -4183,18 +4325,15 @@ function ordreside($id, $regnskab)
 			}
 			if (empty($phone)) { #20210506
 				$phone = $kontonr;
-				db_modify("update ordrer set phone = '$kontonr' where id = '$id'", __FILE__ . " linje " . __LINE__);
+				# 20261202 SST-1031 kontonr is raw here (CodeRabbit): bound, not escaped, so it is stored byte for byte as it was read
+				# (an apostrophe, LATIN9 bytes) and stays the same as the phone sent to DFM; placeholders as standardOrderText.php
+				global $db_type;
+				$phoneSql = ($db_type == 'mysql' || $db_type == 'mysqli') ? 'update ordrer set phone = ? where id = ?' : 'update ordrer set phone = $1 where id = $2';
+				db_modify($phoneSql, __FILE__ . " linje " . __LINE__, false, array((string) $kontonr, (int) $id));
 			}
-			
-			// DEBUG: Log DFM credentials being used for this consignment
-			$debug_log = "/var/www/html/pblm/temp/debug_dfm_credentials.txt";
-			$log_msg = date('Y-m-d H:i:s') . " - Order ID: $id - Pickup Group: " . (isset($selected_pickup_group) ? $selected_pickup_group : 'Global/First') . "\n";
-			$log_msg .= "DFM ID: $dfm_id, User: $dfm_user, Pass: " . (!empty($dfm_pass) ? '***' : '') . ", Agree: $dfm_agree, Hub: $dfm_hub\n";
-			$log_msg .= "Pickup Addr: $dfm_pickup_addr, Name1: $dfm_pickup_name1, Town: $dfm_pickup_town\n";
-			$log_msg .= "--------------------------------------------------\n";
-			file_put_contents($debug_log, $log_msg, FILE_APPEND);
 
-			include "func/dfm_consignment.php";
+			include __DIR__ . '/func/dfm_consignment.php';
+			ob_start(); # what dfm_consignment() prints is shown with its answer after the redirect below
 			$dfm_go = dfm_consignment(
 				$konto_id,
 				$firmanavn,
@@ -4239,6 +4378,28 @@ function ordreside($id, $regnskab)
 				$dfm_pickup_town,
 				$dfm_pickup_zipcode
 			);
+			$dfm_output = ob_get_clean();
+			# dfm_consignment() saves the consignment number only on DFM's 201 answer; only then is the label made
+			$dfm_saved = db_fetch_array(db_select("select consignmentid from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__));
+			if (trim((string) ifset($dfm_saved, 'consignmentid', '')) !== '') {
+				db_modify("update ordrer set fedex_label = true where id = '$id'", __FILE__ . " linje " . __LINE__);
+			}
+			$_SESSION['dfm_go'][$id] = array('output' => $dfm_output, 'result' => $dfm_go);
+		}
+		if ($dfm_post) {
+			transaktion('commit');
+			# Post/Redirect/Get: a refresh of the page that follows repeats the GET, not the POST
+			$dfm_back = "ordre.php?id=$id";
+			$dfm_returside = nav_sanitize_returside(ifset($_GET, 'returside'));
+			if ($dfm_returside) $dfm_back .= '&returside=' . urlencode($dfm_returside);
+			if ($isPopupRequest) $dfm_back .= '&popup=1';
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=" . htmlspecialchars($dfm_back, ENT_QUOTES) . "\">\n";
+			exit;
+		}
+		if (isset($_SESSION['dfm_go'][$id])) { # the answer to the POST above, shown once
+			print $_SESSION['dfm_go'][$id]['output'];
+			$dfm_go = $_SESSION['dfm_go'][$id]['result'];
+			unset($_SESSION['dfm_go'][$id]);
 		}
 
 		if (if_isset($row, false, 'nextfakt')) {
@@ -4368,8 +4529,7 @@ function ordreside($id, $regnskab)
 	} elseif ($krediteret) {
 		sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr ( krediteret p&aring; KN nr: $krediteret )");
 	} else {
-		if ($returside == "ordreliste.php") sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
-		else sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
+		sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
 	}
 	// -- Stock-warning banner: sits between the title bar (rendered by sidehoved()) and the order form.
 	if ($id && function_exists('is_stock_warning_enabled') && is_stock_warning_enabled()) {
@@ -5144,8 +5304,10 @@ function ordreside($id, $regnskab)
 		print "<table width=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody><tr>\n"; #Tabel 2.5.2 ->
 
 		$qtxt = "select var_value from settings where var_name='orderNoteEnabled'";
-		if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-			if ($r['var_value']) {
+		# MB-107 a webshop line that was not created leaves a warning in the notes; it shows without the setting
+		$webshopWarning = db_fetch_array(db_select("select id from ordrer where id='$id' and notes like '%linjen blev ikke oprettet%'", __FILE__ . " linje " . __LINE__));
+		if (($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) || $webshopWarning) {
+			if ($webshopWarning || $r['var_value']) {
 				$qtxt = "select notes from ordrer where id='$id'";
 				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				$orderNoteText = $r['notes'];
@@ -5154,7 +5316,7 @@ function ordreside($id, $regnskab)
 				print "<title='" . findtekst('1713|Udvid tekstfeltet ved at hive i hjørnet', $sprog_id) . "'>";
 				print "<a href='#nav'><span style='color:$color'>" . findtekst('1712|Bemærkning til ordre', $sprog_id) . "</span></a><br />\n";
 				print "<div class='expandable' id='nav'>";
-				print "<textarea rows='3'cols='100' name='orderNoteText' onchange='javascript:this.form.submit()'>" . $orderNoteText . "</textarea>";
+				print "<textarea rows='3'cols='100' name='orderNoteText' onchange='javascript:this.form.submit()'>" . htmlspecialchars((string)$orderNoteText, ENT_QUOTES, $charset) . "</textarea>";
 				print "</div>\n";
 				print "</div>\n";
 			}
@@ -6875,8 +7037,10 @@ function ordreside($id, $regnskab)
 		print "<table width=\"100%\" border=\"0\" cellspacing=\"0\" cellpadding=\"0\"><tbody><tr>\n"; # Tabel 4.5.2 ->
 
 		$qtxt = "select var_value from settings where var_name='orderNoteEnabled'";
-		if ($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-			if ($r['var_value']) {
+		# MB-107 a webshop line that was not created leaves a warning in the notes; it shows without the setting
+		$webshopWarning = db_fetch_array(db_select("select id from ordrer where id='$id' and notes like '%linjen blev ikke oprettet%'", __FILE__ . " linje " . __LINE__));
+		if (($r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) || $webshopWarning) {
+			if ($webshopWarning || $r['var_value']) {
 				$qtxt = "select notes from ordrer where id='$id'";
 				$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
 				$orderNoteText = $r['notes'];
@@ -6884,7 +7048,7 @@ function ordreside($id, $regnskab)
 				print "<div class='textareaBeholder'>";
 				print "<a href='#nav'><span title='" . findtekst('1713|Udvid tekstfeltet ved at hive i hjørnet', $sprog_id) . "' style='color:$color; font-weight:bold;'>" . findtekst('1712|Bemærkning til ordre', $sprog_id) . "</span></a><br />\n";
 				print "<div class='expandable' id='nav'><div class='textwrapper'>";
-				print "<textarea rows='3' style='width:100%;' name='orderNoteText'>" . $orderNoteText . "</textarea>";
+				print "<textarea rows='3' style='width:100%;' name='orderNoteText'>" . htmlspecialchars((string)$orderNoteText, ENT_QUOTES, $charset) . "</textarea>";
 				print "</div>\n";
 				print "</div>\n";
 				print "</div>\n";
@@ -7009,7 +7173,8 @@ function ordreside($id, $regnskab)
 
 				print "<td align=\"center\" width=$width><input type=\"submit\" class=\"button gray medium\" style=\"width:75px; border-radius: 4px;\" value=\"$txt\" name=\"$b_name\" $tmp title=\"$tekst2\" onclick=\"javascript:docChange = false;\"></td>\n";
 			}
-			if ($art != 'DK') print "<td align=\"center\"><input type=\"submit\" class=\"button gray medium\" style=\"width:75px; border-radius: 4px;\" value=\"" . findtekst('1100|Kopier', $sprog_id) . "\" name=\"copy\" title=\"" . findtekst('1459|Kopiér til ny ordre med samme indhold', $sprog_id) . "\"></td>\n";
+			# 20261118 SST-1031 an OT on a case is copied with the case copy below; the general copy made a broken OT on the same case
+			if ($art != 'DK' && !($art == 'OT' && $sag_id)) print "<td align=\"center\"><input type=\"submit\" class=\"button gray medium\" style=\"width:75px; border-radius: 4px;\" value=\"" . findtekst('1100|Kopier', $sprog_id) . "\" name=\"copy\" title=\"" . findtekst('1459|Kopiér til ny ordre med samme indhold', $sprog_id) . "\"></td>\n";
 			$txt = findtekst('2375|Sæt', $sprog_id);
 			if ($status < 3 && !$betalt && $vis_saet && $konto_id) {
 				print "<td align=\"center\" width=$width><input type=\"button\" class=\"button gray medium\" style=\"width:75px; border-radius: 4px;\" value=\"$txt\" name=\"ret_saet\" title=\"" . findtekst('1498|Klik her for at oprette eller rette i varesæt', $sprog_id) . "\" onclick=\"jacascript:window.location.href='saetpris.php?id=$id'\"></td>\n";

@@ -1,9 +1,11 @@
 <?php
-// --- tests/test_cash_count_snapshot.php --- patch 5.0.0 --- 2026.09.07 ---
+// --- tests/test_cash_count_snapshot.php --- ver 5.1.1 --- 2026.12.06 ---
 // Copyright (c) 2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20260908 CDX/LH Verify that transaction-time rejection returns to recalculation.
 // 20260909 CL/NTR Use the real if_isset from std_func instead of a two-argument stub.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once(__DIR__ . '/../debitor/pos_ordre_includes/boxCountMethods/cashCountSnapshot.php');
 
 function checkCashCount($condition, $message) {

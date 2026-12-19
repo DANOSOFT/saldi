@@ -27,7 +27,7 @@
 // 20260923 CL/NTR The non-JSON fallback no longer echoes the raw error/alert text to the
 //             client (CodeRabbit); it now sends a short random ref id and logs the full
 //             reason against that same id, so the incident can still be found in the log.
-
+//
 // 20260914 CDX/LH Share atomic metadata saves and reject stale confirmations.
 // 20260930 CL/SZ SST-777 (CodeRabbit): an automatic save right after upload always 409'd
 //             because the pool_files row didn't exist yet (syncPuljeFilesToDatabase() only
@@ -42,7 +42,11 @@
 // 20261004 LOE Register automatic-save fallback rows with a stored-file hash.
 // 20261006 CL/SZ SD-717 (CodeRabbit) $brugernavn was escaped here and again by audit_log_write(), which double-escaped a name
 //             with an apostrophe (audit_log.brugernavn stored '' where the name had a single '). Kept raw; only escaped at the query below.
-
+// 20261124 CL/LH A refused save answers with the field it was refused for (poolMetadataErrorText()), not the general text.
+// 20261130 CL/MMR SST-930 (CodeRabbit) With activeOnly=1, 'extract' answers archived: true for an archived document before it starts.
+// 20261208 CL/MMR SST-930 (Codex) action, poolFile and activeOnly are read with ifset().
+// 20261217 CL/SS SST-854 A save from a scan (vendorScan=1) tells poolMetadataSave() so, which keeps a subject that is the user's own file name.
+//
 // Set JSON response header FIRST
 header('Content-Type: application/json');
 
@@ -178,8 +182,10 @@ function extractInvoiceMatchVendorUnsafe(array $identity) {
 
 
 // Get action and poolFile from POST
-$action = isset($_POST['action']) ? $_POST['action'] : '';
-$poolFile = isset($_POST['poolFile']) ? $_POST['poolFile'] : '';
+$action = ifset($_POST, 'action', '');
+$poolFile = ifset($_POST, 'poolFile', '');
+// SST-930: activeOnly=1 is sent by poolReadDocuments(), not by the row's scan icon
+$activeOnly = ifset($_POST, 'activeOnly', '') === '1';
 
 if (!is_string($poolFile) || $poolFile === '') {
 	echo json_encode(['success' => false, 'error' => 'Ingen fil angivet']);
@@ -231,6 +237,28 @@ if (!file_exists($filePath)) {
 			break;
 		}
 	}
+}
+
+/**
+ * Answers archived: true and ends the request when the document is archived (SST-930, activeOnly=1).
+ * It runs before the extract starts; the save has no archive check.
+ *
+ * @param string $poolFile The document's file name in the pool folder.
+ * @return void Returns when the document is not archived.
+ */
+function extractInvoiceRefuseArchived(string $poolFile) {
+	require_once __DIR__ . '/poolArchive.php';
+	$archived = db_fetch_array(db_select(
+		"SELECT id FROM pool_files WHERE filename = '" . db_escape_string($poolFile) . "' AND NOT (" . poolArchiveActiveSql() . ")",
+		__FILE__ . ' line ' . __LINE__
+	));
+	if ($archived) {
+		echo json_encode(['success' => false, 'archived' => true, 'error' => 'Arkiveret: ' . $poolFile], JSON_INVALID_UTF8_SUBSTITUTE);
+		exit;
+	}
+}
+if ($action === 'extract' && $activeOnly) {
+	extractInvoiceRefuseArchived($poolFile);
 }
 
 // Action: extract - Call the invoice extraction API
@@ -324,7 +352,7 @@ if ($action === 'save') {
 			}
 		}
 
-		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar);
+		$result = poolMetadataSave($poolFile, $input, $manual, $version, $regnaar, ($_POST['vendorScan'] ?? '') === '1');
 
 		// Vendor identity is only (re)matched when the caller is one of the scanning paths
 		// (vendorScan=1); a plain metadata save/correction leaves the vendor_* columns
@@ -369,12 +397,9 @@ if ($action === 'save') {
 		$result['vendor'] = $vendorMatch;
 		echo json_encode($result, JSON_INVALID_UTF8_SUBSTITUTE);
 	} catch (RuntimeException | InvalidArgumentException $error) {
-		$status = $error->getCode() === 409 ? 409 : 422;
-		http_response_code($status);
-		$message = $status === 409
-			? findtekst('5253|Dokumentet er ændret. Genindlæs det før du gemmer.', $sprog_id)
-			: findtekst('5254|Kontrollér konto, beløb og dato. Ingen ændringer er gemt.', $sprog_id);
-		echo json_encode(['success' => false, 'error' => $message]);
+		http_response_code($error->getCode() === 409 ? 409 : 422);
+		// jsString() turns a legacy (ISO-8859) database's text into JSON, where json_encode() gives false
+		echo '{"success":false,"error":' . jsString([poolMetadataErrorText($error, $sprog_id)]) . '}';
 	}
 	exit;
 }

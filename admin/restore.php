@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/restore.php --- ver 5.1.1 --- 2026-12-15 ---
+// --- admin/restore.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -98,6 +98,7 @@
 // 20261209 CL/MMR psql starts the import in the ledger's client encoding (restore_psql_import() with PGCLIENTENCODING), so the calibration messages come in the encoding they are read in even when the environment sets another; a backup that changes client_encoding later is read with the same severity words (restore_psql_error_message()), so its debug or notice messages are not counted as errors.
 // 20261215 CL/MMR When psql ends with an exit status other than 0, its error output goes to the server log even when no line of it is an error in the backup (psql could not connect, for one).
 // 20261215 CL/MMR When the restore fails after psql has run (psql's exit status, or no version in the restored data), the failure message also shows the errors psql reported, as the error page would (RestoreImportFailure, restore_psql_errors_failure_html()).
+// 20261218 CL/MMR ?db[]= (a db value that is not a string) is refused with 403 before it is used, without the PHP warning "Array to string conversion" (SST-1061).
 @session_start();
 $s_id=session_id();
 ini_set('display_errors',0);
@@ -124,7 +125,10 @@ include_once(__DIR__ . "/../includes/restoreDumpCheck.php"); // the check of a P
 include("../includes/online.php");
 
 if ($adminRestore) {
-	$tmpDb = (string) $_GET['db'];
+	if (!is_string($_GET['db'])) {
+		restore_deny(findtekst('6932|Adgang nægtet', $sprog_id));
+	}
+	$tmpDb = $_GET['db'];
 	$r = NULL;
 	if ($db === $sqdb && $tmpDb !== $sqdb && preg_match('/^[A-Za-z0-9_]+$/', $tmpDb)) {
 		$r = db_fetch_array(db_select("select id, regnskab from regnskab where db = '" . db_escape_string($tmpDb) . "'", __FILE__ . " linje " . __LINE__));

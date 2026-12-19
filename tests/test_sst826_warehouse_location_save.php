@@ -20,6 +20,7 @@
 //
 // Run:  php tests/test_sst826_warehouse_location_save.php
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $checks = 0;
 $failures = array();
 
