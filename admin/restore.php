@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- admin/restore.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- admin/restore.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -80,6 +80,7 @@
 // 20261124 CL/ASR The activity log rows that keep their id go back first; a row whose id the backup has gets a new id after them.
 //                 Drawn first, a new id could be one a row still to come had, and its insert stopped the page before the restore was done.
 // 20261125 CL/ASR The activity log's id sequence is set on every $db_type but mysql/mysqli: includes/online.php sets 'postgres' where connect.php names none, and the rows that get a new id collided there.
+// 20261218 CL/MMR ?db[]= (a db value that is not a string) is refused with 403 before it is used, without the PHP warning "Array to string conversion" (SST-1061).
 @session_start();
 $s_id=session_id();
 ini_set('display_errors',0);
@@ -105,7 +106,10 @@ include_once("../includes/restorePending.php"); // RESTORE_PENDING_TTL (30 minut
 include("../includes/online.php");
 
 if ($adminRestore) {
-	$tmpDb = (string) $_GET['db'];
+	if (!is_string($_GET['db'])) {
+		restore_deny(findtekst('6932|Adgang nægtet', $sprog_id));
+	}
+	$tmpDb = $_GET['db'];
 	$r = NULL;
 	if ($db === $sqdb && $tmpDb !== $sqdb && preg_match('/^[A-Za-z0-9_]+$/', $tmpDb)) {
 		$r = db_fetch_array(db_select("select id, regnskab from regnskab where db = '" . db_escape_string($tmpDb) . "'", __FILE__ . " linje " . __LINE__));

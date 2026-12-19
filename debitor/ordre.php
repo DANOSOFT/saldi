@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-10 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -253,8 +253,28 @@
 // 20261130 CL/MMR SST-1013 Credit limit: a post in a foreign currency without a positive rate (empty, 0, negative) gives the no-rate alert and adds 0.
 //                 Before, an empty or "0" rate was read as 100 and "0.00" silently added 0. Only a base-currency post defaults to 100 (CodeRabbit).
 // 20261130 CL/MMR SST-1051 The item lookup redirects read the item-number field by its real name (vare0, not varenr0), so an item number with an apostrophe reaches the lookup as typed instead of SQL-escaped (ABC'1, not ABC''1).
+// 20261130 CL/MMR MB-178 The links that change an order by GET need write: vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost and godkendt=OK.
+//                 A link with konto_id that moves the order to another customer needs write too, also without fokus.
+//                 That check runs in online.php's permission gate (Codex round 1), so a refusal comes before any output.
+//                 The move itself only runs for a request the gate let through for write (Codex round 3).
 // 20261201 CL/MMR SST-1013 The no-rate alert names each invoice once and skips posts without an invoice number (Saul/Hugin).
 //                 The historical-rate lookup joins valuta.gruppe with nr_cast(grupper.kodenr), like the order-currency lookup.
+// 20261201 CL/MMR MB-178 Codex round 12: the permission lines read the request with ifset(); std_func.php is included before them.
+// 20261201 CL/MMR MB-178 Codex round 13: the customer move reads the order and customer id with orderGetPositiveInt(), like the gate's check.
+//                 So a full-rights link with '+7001' moves the order as before.
+//                 The move's SQL uses those numbers and escapes the customer card values read raw (kontonr, betalingsdage, betalingsbet, mailfakt, tlf, pbs) and kundeordnr.
+// 20261201 CL/MMR MB-178 Codex round 14: the customer block reads both ids with orderGetPositiveInt() before its first SQL, also for the customer and afd lookups.
+//                 The lev_ branch does the same, as its update used the raw order id unquoted.
+//                 The user lookup escapes brugernavn, and the debtor-card redirect prints only the whole-number ids and an encoded fokus.
+//                 The permission lines and the block's key reads use ifset().
+// 20261201 CL/MMR MB-178 Codex round 15: the block reads konto_id and the order row's konto_id and ansat_id with ifset().
+// 20261201 CL/MMR MB-178 Codex round 16: a customer link that would fill in the customer details of an incomplete order needs write too (orderGetFillsInCustomer()).
+//                 The fill-in itself only runs for a request admitted for write, and its SQL uses the whole-number order id and escapes the raw customer card values.
+// 20261201 CL/MMR MB-178 Codex round 18: the request values for the customer links are read once at the permission lines and handed to the gate's check.
+//                 The customer move, the delivery-address update and the fill-in are named handlers in orderIncludes/orderCustomerActions.php.
+// 20261201 CL/MMR MB-178 Codex round 19: the gate's check returns false for a request online.php has dropped, and the customer actions use the fokus read at the permission lines.
+// 20261201 CL/MMR MB-178 Codex round 20: a list value of a request key read at the permission lines counts as missing, and the page's $fokus is that same value.
+// 20261201 CL/MMR MB-178 Codex round 24: the same holds for the keys that ask for write (funktion, vis_lev_addr, vare_id, tekst_id, tekst_sag_id, updateOrderCost, godkendt).
 // 20261202 CL/MMR SST-1031 The account-card phone fallback (account number as phone) takes the raw account number from the card row, so it is escaped once where phone is written (Saul).
 //                 Its phone update runs only with an order id: Kopier clears the id, and the update on id = '' stopped the copy (Codex).
 //                 The copy/credit insert takes the account number as text from the card, escaped once; * 1 dropped leading zeros and cut 41'287 to 41 (Codex).
@@ -263,15 +283,34 @@
 //                 The copy guard's comment names the writes it runs before; the GET konto_id updates above it can still run first.
 // 20261203 CL/MMR SST-1018 When the account card fills in a credit note's empty company name, the credit note keeps the credited order's payments, turned in the Kred branch.
 //                 The card's Ekstrafelt 2 and 4 (or the empty value when their labels differ from Ordrefelt 2 and 4) are no longer copied over them. This replaces the 20261130 sign change of the copied fields (Saul).
+// 20261204 CL/MMR MB-178 Codex round 31: connect.php and online.php are included with __DIR__ in the edited block before the page output.
+//                 The request reads next to the page's $fokus line (ordre_id, sort, funktion, vis_kost, sprog) use ifset() instead of if_isset(), same values.
+// 20261204 CL/MMR MB-178 PR review: a text lookup link (ret_tekst with an id) stays a view link with tekst_id or tekst_sag_id, as tekstopslag() exits first.
+//                 A customer link whose kundeordnr matches no order needs write, as the page then creates an order. The card's pbs is trimmed again.
+//                 The user lookup and the order lock check escape the user name once ($brugernavn_raw), as online.php has escaped $brugernavn.
+// 20261204 CL/MMR MB-178 Codex round 35: a provenance block names where $brugernavn_raw comes from.
 // 20261204 CL/LH Merge of master into #1199: the credit-limit check of SST-1013 takes an order without a valuta as a kroner order (20261119), so its kroner invoices count in full instead of as posts without a rate.
+// 20261208 CL/MMR MB-178 Merge with SST-967: its case checks before the customer move and the fill-in are kept (the fill-in passes it to orderFillInCustomer()).
+//                 The customer block takes konto_id from $_GET again after online.php, where SST-967's case gate can set it for a new order.
+//                 The request values read at the permission lines include sag_id, as the page reads its id with (int) only without one.
 // 20261208 CL/LH Merge of master into #1199: a new order takes its id from the insert (SST-967); the CRM returside and deal link use that id.
 // 20261209 CL/LH MB-107 The order note box (Bemærkning til ordre) also shows without orderNoteEnabled when the notes hold a webshop warning for a line that was not created.
 //                The note is HTML-escaped in its textarea, as the webshop now writes shop text into it.
+// 20261210 CL/MMR MB-178 Merge with master's #1199: an order link with a numeric konto_id asks for write with or without fokus, as on master; the check after online.php still decides for any other konto_id value.
+//                 The block after online.php keeps master's output buffer, its CRM deal check and its lead-account guard.
+// 20261210 CL/MMR MB-178 Review (Greptile): the text lookup exemption at the permission lines reads the id with (int), as the page does.
 // 20261210 CL/MMR SST-1031 Merge of master (SST-967): the print/send handler takes the case card's email raw, as it does the form email, so its update escapes it once.
 //                 The redirect of a general copy of an OT on a case checks the posted order against the case the page was admitted for (sag_workflow_order_ok()) before it reads it.
+// 20261215 CL/SS SST-821 Print (inline) passes this order and its returside to the print, so Tilbage after printing comes back to the order and from there to where it was opened (e.g. Kassespor).
+// 20261217 CL/MMR SST-1083 Opret fragtbrev til Danske Fragtmænd only runs on a POST, under a row lock on the order, and asks DFM nothing when the order already has a consignment.
+//                 fedex_label is set only when DFM saved a consignment (201), and the POST redirects (PRG) and shows the answer once after it.
+//                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
+//                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
+// 20261218 CL/MMR Merged master into MB-178.
 
 /**
  * Injected by ../includes/online.php, included below:
+ * @var string $brugernavn_raw (the user name as stored, not escaped)
  * @var int $sprog_id
  * @var string $charset
  */
@@ -302,17 +341,58 @@ $sletslut = $sletstart = 0;
 require_once dirname(__DIR__, 1) . '/includes/assist/RecordRules.php';
 
 $modulnr = 5;
+// MB-178 std_func.php (ifset()) is loaded before the permission lines below, which read the request with it.
+include(__DIR__ . '/../includes/std_func.php');
 // GET links that change data need write: konto_id without an order id (or funktion opret_ordre / opret_ordre_kopi) creates an
 // order, and konto_id moves an existing order to that customer even without the optional fokus field.
-$ordreGetId = !empty($_GET['id']) || !empty($_GET['ordre_id']);
-if ((!$ordreGetId && (!empty($_GET['konto_id']) || in_array((string) (isset($_GET['funktion']) ? $_GET['funktion'] : ''), array('opret_ordre', 'opret_ordre_kopi'), true)))
-	|| ($ordreGetId && isset($_GET['konto_id']) && is_numeric($_GET['konto_id']))) {
+// MB-178 So do these links, whichever way the order is found (id, ordre_id or kundeordnr): vis_lev_addr shows or hides the
+// delivery address, an item pick (vare_id) removes the discount line, tekst_id and tekst_sag_id add a text line (with
+// slet_tekst, tekst_id deletes a standard text), updateOrderCost recalculates the cost, and godkendt=OK saves a card payment.
+// MB-178 The request values the permission lines, the gate's check and the customer links below use, read once here. A list
+// value (key[]=...) counts as missing, as the page drops every list value from $_GET further down and never acts on it.
+$orderLinkRequest = array();
+$orderRequestKeys = array('id', 'ordre_id', 'kundeordnr', 'konto_id', 'fokus', 'ret_tekst', 'funktion', 'vis_lev_addr', 'vare_id', 'tekst_id',
+	'tekst_sag_id', 'updateOrderCost', 'godkendt', 'sag_id');
+foreach ($orderRequestKeys as $requestKey) {
+	$requestValue = ifset($_GET, $requestKey);
+	$orderLinkRequest[$requestKey] = is_scalar($requestValue) ? (string) $requestValue : null;
+}
+$getId = ifset($orderLinkRequest, 'id');
+$getOrdreId = ifset($orderLinkRequest, 'ordre_id');
+$getKontoId = ifset($orderLinkRequest, 'konto_id');
+$getFokus = ifset($orderLinkRequest, 'fokus');
+$ordreGetId = $getId || $getOrdreId;
+// MB-178 konto_id with an order id and no fokus moves the order only when the customer differs (the case pages link to an
+// order with its own customer), and fills in the customer details only on an incomplete order without a firmanavn. A kundeordnr
+// that matches no order (and no ordre_id to fall back on) leaves the page without an order, and it then creates one for konto_id.
+// online.php runs this check once the company database is open and before any output. A numeric konto_id asks for write
+// below whatever this check finds, as on master; the check decides for the other values.
+if ($ordreGetId && $getKontoId && !$getFokus) {
+	$permission_level_check = function () use ($orderLinkRequest) {
+		// online.php empties $_GET when it drops the request (another company was opened in the meantime): nothing to check then.
+		if (!is_array($_GET)) {
+			return false;
+		}
+		require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+		return orderGetMovesCustomer($orderLinkRequest) || orderGetFillsInCustomer($orderLinkRequest) || orderGetCreatesOrder($orderLinkRequest);
+	};
+}
+// MB-178 A text lookup link (ret_tekst with an id) shows the lookup and stops (tekstopslag() exits) before the text lines are
+// added, so tekst_id and tekst_sag_id ask for write only without it, as orderGetMovesCustomer() does for konto_id. The page
+// reads that id with (int), so an id that reads as 0 ('0.0', 'abc') is no lookup.
+$orderTextLookup = ifset($orderLinkRequest, 'ret_tekst') && (int) ifset($orderLinkRequest, 'id') !== 0;
+// vis_lev_addr and vare_id count when they are present at all (also '0'), the others when they are not empty.
+if ((!$ordreGetId && ($getKontoId || in_array(ifset($orderLinkRequest, 'funktion'), array('opret_ordre', 'opret_ordre_kopi'), true)))
+	|| ($ordreGetId && $getKontoId !== null && is_numeric($getKontoId))
+	|| ($ordreGetId && $getKontoId && $getFokus)
+	|| ifset($orderLinkRequest, 'vis_lev_addr') !== null || ifset($orderLinkRequest, 'vare_id') !== null
+	|| (!$orderTextLookup && (ifset($orderLinkRequest, 'tekst_id') || ifset($orderLinkRequest, 'tekst_sag_id')))
+	|| ifset($orderLinkRequest, 'updateOrderCost') || ifset($orderLinkRequest, 'godkendt') === 'OK') {
 	$permission_level = 'write';
 }
 
 $css = "../css/standard.css";
 #$css="../css/ordre.css";
-include("../includes/std_func.php");
 
 # SST-967 an offer or an order for a case is sag work, not the ledger, so this page may run on the craft
 # right ($sag_rettigheder[2], the one the Sager pages ask for) instead of the Ordre right. It only declares
@@ -357,6 +437,18 @@ unset($sst967_selector);
 ob_start();
 include(__DIR__ . '/../includes/connect.php');
 include(__DIR__ . '/../includes/online.php');
+// MB-178 online.php empties $_GET when it drops a request (another company was opened in the meantime); the customer link
+// values read above are dropped with it, so the customer actions below do not run either. SST-967's case gate in online.php
+// can set konto_id to the case's customer for a new order, so the customer block takes konto_id from $_GET again, as on master.
+if (!is_array($_GET)) {
+	$getKontoId = null;
+	$getFokus = null;
+} else {
+	$requestKontoId = ifset($_GET, 'konto_id');
+	if (is_scalar($requestKontoId)) {
+		$getKontoId = (string) $requestKontoId;
+	}
+}
 if (isset($_GET['crm_deal'])) {
 	require_permission('crm.access', 'write');
 	require_permission('debitor.ordre', 'write');
@@ -840,13 +932,13 @@ if ((isset($_POST['linjetekster'])) && ($id = (int) if_isset($_POST, NULL, 'id')
 	}
 }
 #$alert = findtekst(15)
-if (!$id) $id = if_isset($_GET['ordre_id']);
+if (!$id) $id = ifset($_GET, 'ordre_id');
 $id = (int) $id;
-$sort = if_isset($_GET, NULL, 'sort');
-$fokus     = if_isset($_GET, NULL, 'fokus');
-$b_submit  = if_isset($_GET, NULL, 'funktion');
-$vis_kost  = if_isset($_GET, NULL, 'vis_kost');
-$formularsprog = if_isset($_POST, NULL, 'sprog'); 
+$sort = ifset($_GET, 'sort');
+$fokus     = $getFokus; // MB-178 the fokus read at the permission lines (null for a list value or a dropped request)
+$b_submit  = ifset($_GET, 'funktion');
+$vis_kost  = ifset($_GET, 'vis_kost');
+$formularsprog = ifset($_POST, 'sprog');
 if ($sort && $fokus && $b_submit == 'vareOpslag') {
 	$qtxt = "update settings set var_value='$sort' where var_name='vareOpslag' and var_grp='deb_ordre' and user_id='$bruger_id'";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
@@ -1026,8 +1118,16 @@ if ($status < 3) {
 //     // print "<meta http-equiv=\"refresh\" content=\"0;URL=ordre.php?id=$id&returside=$returside\">\n";
 //     // exit;
 // }
-if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['konto_id'])) { # <- 2008.05.11  Bliver kaldt ved skift af kontonr for ordrern
-	$konto_id = $_GET['konto_id'];
+// MB-178 Whether the permission gate admitted this request for write (a POST, or a GET whose level became 'write' before or
+// inside online.php). The customer move and the fill-in below only write for such a request.
+$orderWriteAdmitted = (isset($permission_level) && $permission_level === 'write') || ifset($_SERVER, 'REQUEST_METHOD') === 'POST';
+if (!strstr((string) $getFokus, 'lev_') && is_numeric($getKontoId)) { # <- 2008.05.11  Bliver kaldt ved skift af kontonr for ordrern
+	// MB-178 The customer id and the order id are read as whole numbers with orderGetPositiveInt() before any SQL in this block,
+	// the same way as the permission gate's check, so the gate and the move always agree and only those numbers reach the SQL.
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	require_once __DIR__ . '/orderIncludes/orderCustomerActions.php';
+	$konto_id = orderGetPositiveInt($getKontoId);
+	$moveOrderId = orderGetPositiveInt($id);
 	$q = db_select("select * from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__);
 	if ($r = db_fetch_array($q)) {
 		$kontonr = $r['kontonr'];
@@ -1036,7 +1136,7 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 		$addr2 = db_escape_string($r['addr2']);
 		$postnr = trim($r['postnr']);
 		$bynavn = trim($r['bynavn']);
-		$pbs = trim(if_isset($r['pbs']), NULL);
+		$pbs = trim((string) ifset($r, 'pbs', ''));
 		if ($postnr && !$bynavn) $bynavn = bynavn($postnr);
 		$bynavn = db_escape_string($bynavn);
 		$postnr = db_escape_string($postnr);
@@ -1087,19 +1187,19 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 
 	if (!isset($afd)) $afd = 0;
 	if (!isset($ansat_navn)) $ansat_navn = NULL;
-	if (!$afd && $id) { #20150302+04
-		$r = db_fetch_array(db_select("select afd,ref from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__));
-		$afd = if_isset($r, NULL, 'afd');
+	if (!$afd && $moveOrderId) { #20150302+04
+		$r = db_fetch_array(db_select("select afd,ref from ordrer where id = '$moveOrderId'", __FILE__ . " linje " . __LINE__));
+		$afd = ifset($r, 'afd');
 		if (!$afd) error_log("afd is not set for ordre ");
 	}
 
 	$current_user_afd = 0;
 	$current_user_navn = '';
 	$current_user_sprog = ''; // User's background setting
-	$qtxt = "select id,ansat_id from brugere where brugernavn = '$brugernavn'";
+	$qtxt = "select id,ansat_id from brugere where brugernavn = '" . db_escape_string((string) $brugernavn_raw) . "'";
 	$r = db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__));
-	if ($r && if_isset($r, NULL, 'ansat_id')) {
-		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . $r['ansat_id'] . "'", __FILE__ . " linje " . __LINE__));
+	if ($r && ifset($r, 'ansat_id')) {
+		$r2 = db_fetch_array(db_select("select navn,afd from ansatte where id = '" . (int) ifset($r, 'ansat_id') . "'", __FILE__ . " linje " . __LINE__));
 		if ($r2) {
 			$current_user_navn = $r2['navn'];
 			$current_user_afd = $r2['afd'];
@@ -1150,48 +1250,32 @@ if (!strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['kon
 	} elseif ($konto_id) {
 		$alert1 = findtekst('1822|Debitoren er ikke tilknyttet en debitorgruppe', $sprog_id); #20210806
 		print "<BODY onLoad=\"javascript:alert('$alert1')\">\n";
-		print "<meta http-equiv=\"refresh\" content=\"0;URL=debitorkort.php?id=$konto_id&returside=../debitor/ordre.php&ordre_id=$id&fokus=$fokus?id=$id\">\n";
+		// MB-178 Only the whole-number ids and an encoded fokus reach the page (an empty order id stays empty).
+		$moveOrderIdText = $moveOrderId ? (string) $moveOrderId : '';
+		print "<meta http-equiv=\"refresh\" content=\"0;URL=debitorkort.php?id=$konto_id&returside=../debitor/ordre.php&ordre_id=$moveOrderIdText&fokus=" . urlencode((string) $getFokus) . "?id=$moveOrderIdText\">\n";
 		exit;
 	}
 
-	if ($id) {
-		if ($id && !sag_workflow_order_ok($id)) {
-			sag_workflow_refuse();
-		}
-		$r = db_fetch_array(db_select("select konto_id from ordrer where id='$id'", __FILE__ . " linje " . __LINE__));
-		if ($konto_id && $r['konto_id'] != $konto_id) {
-			$qtxt = "update ordrer set konto_id='$konto_id',kontonr='$kontonr',kundeordnr='$kundeordnr',";
-			$qtxt .= "firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',postnr='$postnr',bynavn='$bynavn',";
-			$qtxt .= "land='$land',kontakt='$kontakt',lev_navn='$lev_navn',lev_addr1='$lev_addr1',";
-			$qtxt .= "lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_email='$lev_email',lev_land='$lev_land',";
-			$qtxt .= "lev_kontakt='$lev_kontakt',vis_lev_addr='$vis_lev_addr',betalingsdage='$betalingsdage',";
-			$qtxt .= "betalingsbet='$betalingsbet',cvrnr='$cvrnr',ean='$ean',momssats='$momssats',";
-			$qtxt .= "institution='$institution',email='$email',mail_fakt='$mail_fakt',phone='$phone',";
-			$qtxt .= "udskriv_til='$udskriv_til',notes='$notes',tidspkt='$tidspkt',pbs='$pbs',afd='$afd',restordre='0' ";
-			$qtxt .= "where id='$id'";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__); #20140112
-			if ($felt_1) db_modify("update ordrer set felt_1='$felt_1' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_2) db_modify("update ordrer set felt_2='$felt_2' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_3) db_modify("update ordrer set felt_3='$felt_3' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_4) db_modify("update ordrer set felt_4='$felt_4' where id = '$id'", __FILE__ . " linje " . __LINE__);
-			if ($felt_5) db_modify("update ordrer set felt_5='$felt_5' where id = '$id'", __FILE__ . " linje " . __LINE__);
-		}
+	// SST-967 the order this request names is checked against the case that admitted the page before the move, as on master.
+	if ($id && !sag_workflow_order_ok($id)) {
+		sag_workflow_refuse();
 	}
-} elseif (strstr($fokus, 'lev_') && isset($_GET['konto_id']) && is_numeric($_GET['konto_id']) && $id) { # <- 2011.03.29
-	$konto_id = $_GET['konto_id'];
-	$q = db_select("select * from adresser where id = '$konto_id'", __FILE__ . " linje " . __LINE__);
-	if ($r = db_fetch_array($q)) {
-		$lev_navn = db_escape_string($r['firmanavn']);
-		$lev_addr1 = db_escape_string($r['addr1']);
-		$lev_addr2 = db_escape_string($r['addr2']);
-		$lev_postnr = trim($r['postnr']);
-		$lev_bynavn = trim($r['bynavn']);
-		if ($lev_postnr && !$lev_bynavn) $lev_bynavn = bynavn($lev_postnr);
-		$lev_bynavn = db_escape_string($lev_bynavn);
-		$lev_postnr = db_escape_string($lev_postnr);
-		$lev_kontakt = db_escape_string($r['kontakt']);
-		$lev_land = db_escape_string($r['land']);
-		db_modify("update ordrer set lev_navn='$lev_navn',lev_addr1='$lev_addr1',lev_addr2='$lev_addr2',lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_kontakt='$lev_kontakt', lev_land='$lev_land' where id=$id", __FILE__ . " linje " . __LINE__);
+	// MB-178 The customer move (another customer than the order has) is the named handler orderMoveToCustomer().
+	orderMoveToCustomer($moveOrderId, $konto_id, $orderWriteAdmitted, orderPickCustomerValues(get_defined_vars()));
+} elseif (strstr((string) $getFokus, 'lev_') && is_numeric($getKontoId) && $id) { # <- 2011.03.29
+	// MB-178 As in the block above: the ids reach the SQL only as whole numbers; the update is the named handler orderSetDeliveryCustomer().
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	require_once __DIR__ . '/orderIncludes/orderCustomerActions.php';
+	$konto_id = orderGetPositiveInt($getKontoId);
+	$delivery = orderSetDeliveryCustomer(orderGetPositiveInt($id), $konto_id);
+	if ($delivery) {
+		$lev_navn = (string) ifset($delivery, 'lev_navn', '');
+		$lev_addr1 = (string) ifset($delivery, 'lev_addr1', '');
+		$lev_addr2 = (string) ifset($delivery, 'lev_addr2', '');
+		$lev_postnr = (string) ifset($delivery, 'lev_postnr', '');
+		$lev_bynavn = (string) ifset($delivery, 'lev_bynavn', '');
+		$lev_kontakt = (string) ifset($delivery, 'lev_kontakt', '');
+		$lev_land = (string) ifset($delivery, 'lev_land', '');
 	}
 }
 if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
@@ -1263,29 +1347,26 @@ if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
 		}
 	}
 } elseif ($status < 3 && $id && $firmanavn) {
-	// The selected employee is independent of order ownership. Match on id only.
-	$query = db_select("select tidspkt,firmanavn from ordrer where id=$id", __FILE__ . " linje " . __LINE__);
-	if ($row = db_fetch_array($query)) {
-		if (!$row['firmanavn']) { # <- 2009.05.13 Eller overskrives v. kontaktopslag.
-			if (!$restordre) $restordre = 0; # 20201215
-			if ($id && !sag_workflow_order_ok($id)) {
-				sag_workflow_refuse();
-			}
-			$qtxt = "update ordrer set kontonr='$kontonr',kundeordnr='$kundeordnr',firmanavn='$firmanavn',addr1='$addr1',addr2='$addr2',";
-			$qtxt .= "postnr='$postnr',bynavn='$bynavn',land='$land',lev_navn='$lev_navn',lev_addr1='$lev_addr1',lev_addr2='$lev_addr2',";
-			$qtxt .= "lev_postnr='$lev_postnr',lev_bynavn='$lev_bynavn',lev_kontakt='$lev_kontakt',lev_land='$lev_land',lev_email='$lev_email',vis_lev_addr='$vis_lev_addr',";
-			$qtxt .= "felt_1='$felt_1',felt_2='$felt_2',felt_3='$felt_3',felt_4='$felt_4',felt_5='$felt_5',betalingsdage='$betalingsdage',";
-			$qtxt .= "betalingsbet='$betalingsbet',cvrnr='$cvrnr',ean='$ean',momssats='$momssats',institution='$institution',email='$email',";
-			$qtxt .= "mail_fakt='$mail_fakt',phone='$phone',udskriv_til='$udskriv_til',notes='$notes',tidspkt='$tidspkt',";
-			$qtxt .= "pbs='$pbs',afd='$afd',restordre='$restordre' where id='$id'";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+	// MB-178 The fill-in of an incomplete order is the named handler orderFillInCustomer(); the order id reaches the SQL only as a
+	// whole number. It returns null when the order does not exist.
+	require_once __DIR__ . '/orderIncludes/orderGetMovesCustomer.php';
+	require_once __DIR__ . '/orderIncludes/orderCustomerActions.php';
+	$fillOrderId = orderGetPositiveInt($id);
+	// SST-967 an order without a firmanavn is checked against the case that admitted the page before it is filled in, as on master.
+	$filled = orderFillInCustomer($fillOrderId, $orderWriteAdmitted, orderPickCustomerValues(get_defined_vars()), function () use ($id) {
+		if ($id && !sag_workflow_order_ok($id)) {
+			sag_workflow_refuse();
 		}
-	} else {
-		$query = db_select("select hvem from ordrer where id='$id' and hvem != '' and hvem != '$brugernavn'", __FILE__ . " linje " . __LINE__);
+	});
+	if ($filled && !$restordre) {
+		$restordre = 0; # 20201215
+	}
+	if ($filled === null) {
+		$query = db_select("select hvem from ordrer where id = '$fillOrderId' and hvem != '' and hvem != '" . db_escape_string((string) $brugernavn_raw) . "'", __FILE__ . " linje " . __LINE__);
 		$alert = findtekst('1823|Ordren er overtaget af', $sprog_id);
-		if (($row = db_fetch_array($query)) && $row['hvem']) {
-			print "<BODY onLoad=\"javascript:alert('$alert $row[hvem]')\">\n";
-		} elseif ($row['hvem']) {
+		if (($row = db_fetch_array($query)) && ifset($row, 'hvem')) {
+			print "<BODY onLoad=\"javascript:alert('$alert " . ifset($row, 'hvem') . "')\">\n";
+		} elseif (ifset($row, 'hvem')) {
 			$alert1 = findtekst('1824|Du er blevet smidt af', $sprog_id); #20210809
 			print "<BODY onLoad=\"javascript:alert('$alert1')\">\n";
 			print "<meta http-equiv=\"refresh\" content=\"0;URL=$returside\">\n";
@@ -3499,7 +3580,8 @@ if ((strstr($b_submit, "Udskriv")) || (strstr($b_submit, "Send"))) {
 		#    if ($udskriv_til!='historik') $udskriv_til='';
 		if ($popup) print "<BODY onLoad=\"JavaScript:window.open('$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer' ,'' ,',statusbar=no,menubar=no,titlebar=no,toolbar=no,scrollbars=yes,location=1');\">\n";
 		else {
-			print "<meta http-equiv=\"refresh\" content=\"0;URL=$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer\">\n";
+			$printReturside = urlencode("../debitor/ordre.php?id=$id" . ($returside ? "&returside=" . urlencode($returside) : ""));
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=$ps_fil?id=$id&formular=$formular&udskriv_til=$udskriv_til&lagervarer=$lagervarer&returside=$printReturside\">\n";
 		}
 	}
 }
@@ -4101,8 +4183,16 @@ function ordreside($id, $regnskab)
 			gls_label($gls_user, $gls_pass, $gls_id, $gls_ctId, $ordrenr, $kundeordnr, $firmanavn, $addr1, $postnr, $bynavn, $land, $email, $lev_navn, $lev_addr1, $lev_postnr, $lev_bynavn, $lev_land, $kontakt, $tGrossWeight);
 		}
 		// Fedex label setup
-		if (isset($_REQUEST['dfm_go'])) {
-			db_modify("update ordrer set fedex_label = true where id = '$id'", __FILE__ . " linje " . __LINE__);
+		# 20261217 SST-1083 Only a POST asks Danske Fragtmænd (DFM) for a consignment, and only while the order, locked until
+		# the answer is saved, has none: a double click, a refresh or a second tab waits for the first and then asks nothing.
+		$dfm_post = ifset($_SERVER, 'REQUEST_METHOD') === 'POST' && isset($_POST['dfm_go']);
+		$dfm_has_consignment = false;
+		if ($dfm_post) {
+			transaktion('begin');
+			$dfm_lock = db_fetch_array(db_select("select consignmentid from ordrer where id = '$id' for update", __FILE__ . " linje " . __LINE__));
+			$dfm_has_consignment = trim((string) ifset($dfm_lock, 'consignmentid', '')) !== '';
+		}
+		if ($dfm_post && !$dfm_has_consignment) {
 			$tGrossWeight = 1;
 			
 			// Initialize pickup address variables
@@ -4114,7 +4204,7 @@ function ordreside($id, $regnskab)
 			while ($r = db_fetch_array($q)) {
 				if (!isset($r['var_name'])) continue;
 				$var_name = $r['var_name'];
-				$var_value = if_isset($r, NULL, 'var_value');
+				$var_value = ifset($r, 'var_value');
 
 				switch ($var_name) {
 					case 'dfm_id':
@@ -4157,7 +4247,7 @@ function ordreside($id, $regnskab)
 			}
 			
 			// Fetch pickup address based on selected group_id (new multi-address system)
-			$selected_pickup_group = if_isset($_POST['dfm_pickup_group_id'], 0);
+			$selected_pickup_group = intval(ifset($_POST, 'dfm_pickup_group_id', 0));
 			if ($selected_pickup_group > 0) {
 				$qtxt = "select var_name, var_value from settings where var_grp='DFM_Pickup' and group_id='$selected_pickup_group'";
 				$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);
@@ -4217,8 +4307,8 @@ function ordreside($id, $regnskab)
 			}
 
 
-			$form_prodcode = if_isset($_POST['form_prodcode']);
-			$form_gooddes = if_isset($_POST['form_gooddes']);
+			$form_prodcode = ifset($_POST, 'form_prodcode'); # an unchecked checkbox (private delivery) posts no key
+			$form_gooddes = ifset($_POST, 'form_gooddes');
 
 			if (empty($form_prodcode)) {
 				$dfm_prodcode = "DayB";
@@ -4241,16 +4331,9 @@ function ordreside($id, $regnskab)
 				$phoneSql = ($db_type == 'mysql' || $db_type == 'mysqli') ? 'update ordrer set phone = ? where id = ?' : 'update ordrer set phone = $1 where id = $2';
 				db_modify($phoneSql, __FILE__ . " linje " . __LINE__, false, array((string) $kontonr, (int) $id));
 			}
-			
-			// DEBUG: Log DFM credentials being used for this consignment
-			$debug_log = "/var/www/html/pblm/temp/debug_dfm_credentials.txt";
-			$log_msg = date('Y-m-d H:i:s') . " - Order ID: $id - Pickup Group: " . (isset($selected_pickup_group) ? $selected_pickup_group : 'Global/First') . "\n";
-			$log_msg .= "DFM ID: $dfm_id, User: $dfm_user, Pass: " . (!empty($dfm_pass) ? '***' : '') . ", Agree: $dfm_agree, Hub: $dfm_hub\n";
-			$log_msg .= "Pickup Addr: $dfm_pickup_addr, Name1: $dfm_pickup_name1, Town: $dfm_pickup_town\n";
-			$log_msg .= "--------------------------------------------------\n";
-			file_put_contents($debug_log, $log_msg, FILE_APPEND);
 
-			include "func/dfm_consignment.php";
+			include __DIR__ . '/func/dfm_consignment.php';
+			ob_start(); # what dfm_consignment() prints is shown with its answer after the redirect below
 			$dfm_go = dfm_consignment(
 				$konto_id,
 				$firmanavn,
@@ -4295,6 +4378,28 @@ function ordreside($id, $regnskab)
 				$dfm_pickup_town,
 				$dfm_pickup_zipcode
 			);
+			$dfm_output = ob_get_clean();
+			# dfm_consignment() saves the consignment number only on DFM's 201 answer; only then is the label made
+			$dfm_saved = db_fetch_array(db_select("select consignmentid from ordrer where id = '$id'", __FILE__ . " linje " . __LINE__));
+			if (trim((string) ifset($dfm_saved, 'consignmentid', '')) !== '') {
+				db_modify("update ordrer set fedex_label = true where id = '$id'", __FILE__ . " linje " . __LINE__);
+			}
+			$_SESSION['dfm_go'][$id] = array('output' => $dfm_output, 'result' => $dfm_go);
+		}
+		if ($dfm_post) {
+			transaktion('commit');
+			# Post/Redirect/Get: a refresh of the page that follows repeats the GET, not the POST
+			$dfm_back = "ordre.php?id=$id";
+			$dfm_returside = nav_sanitize_returside(ifset($_GET, 'returside'));
+			if ($dfm_returside) $dfm_back .= '&returside=' . urlencode($dfm_returside);
+			if ($isPopupRequest) $dfm_back .= '&popup=1';
+			print "<meta http-equiv=\"refresh\" content=\"0;URL=" . htmlspecialchars($dfm_back, ENT_QUOTES) . "\">\n";
+			exit;
+		}
+		if (isset($_SESSION['dfm_go'][$id])) { # the answer to the POST above, shown once
+			print $_SESSION['dfm_go'][$id]['output'];
+			$dfm_go = $_SESSION['dfm_go'][$id]['result'];
+			unset($_SESSION['dfm_go'][$id]);
 		}
 
 		if (if_isset($row, false, 'nextfakt')) {
@@ -4424,8 +4529,7 @@ function ordreside($id, $regnskab)
 	} elseif ($krediteret) {
 		sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr ( krediteret p&aring; KN nr: $krediteret )");
 	} else {
-		if ($returside == "ordreliste.php") sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
-		else sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
+		sidehoved($id, "$returside", "", "", "$kundeordre $ordrenr - $temp");
 	}
 	// -- Stock-warning banner: sits between the title bar (rendered by sidehoved()) and the order form.
 	if ($id && function_exists('is_stock_warning_enabled') && is_stock_warning_enabled()) {

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- payments/mobilepay/mobilepay.php --- ver 5.1.1 --- 2026.11.13 ---
+// --- systemdata/sys_div_func_includes/delete_mobilepay_webhook.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -30,20 +30,34 @@
 #print '<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400&display=swap" rel="stylesheet">';
 #print '</head>';
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261216 CL/MMR SST-1060 Deletes only this account's own webhook, not the first one in the agreement's list, which can be another account's (mobilepay_webhook_delete_own()).
+//                 Ownership comes from the configured webhook_base_url, as in the login reconciliation, never from the request's host.
+//                 Without that setting, with an empty list, no match or a failed call nothing is deleted and the page says why; the result is shown after every call is done.
+/**
+ * Injected by ../../includes/connect.php (and includes/version.php through it), included below:
+ * @var string $db_encode
+ * @var string $version
+ */
+/**
+ * Injected by ../../includes/online.php, included below:
+ * @var string $db
+ * @var int $sprog_id
+ */
 @session_start();
 $s_id = session_id();
 
-include ("../../includes/connect.php");
+include(__DIR__ . "/../../includes/connect.php");
 $permission_key = 'system.indstillinger';
-include ("../../includes/online.php");
-include ("../../includes/std_func.php");
+include(__DIR__ . "/../../includes/online.php");
+include(__DIR__ . "/../../includes/std_func.php");
 // 20261018 Sawaneh Review 2 (PR #803): deletes the webhooks at Vipps - integrations write, by POST with the session's token.
 if (function_exists('require_permission')) {
 	require_permission('settings.integrations', 'write');
 }
 perm_require_post_csrf(false);
-include ("../../includes/stdFunc/dkDecimal.php");
-include ("../../includes/stdFunc/usDecimal.php");
+include(__DIR__ . "/../../includes/stdFunc/dkDecimal.php");
+include(__DIR__ . "/../../includes/stdFunc/usDecimal.php");
+include_once(__DIR__ . "/../../includes/stdFunc/mobilepayWebhookSync.php");
 
 $css = "../../../css/flatpay.css";
 
@@ -57,133 +71,41 @@ $q=db_select("select var_value from settings where var_name = 'MSN' AND var_grp 
 $MSN = db_fetch_array($q)[0];
 
 
-# #########################################################
-# 
-# Get auth token
-# 
-# #########################################################
-$url = 'https://api.vipps.no/accesstoken/get';
+$q = db_select("select var_value from settings where var_name = 'webhook_base_url' AND var_grp = 'mobilepay'",__FILE__ . " linje " . __LINE__);
+$webhookBaseUrl = (string)(db_fetch_array($q)['var_value'] ?? '');
 
-$headers = array(
-    'Content-Type: application/json',
-    "Client_id: $client_id",
-    "Client_secret: $client_secret",
-    "Ocp-Apim-Subscription-Key: $subscription",
-    "Merchant-Serial-Number: $MSN",
-    'Vipps-System-Name: Saldi',
-    "Vipps-System-Version: $version",
-    "Vipps-System-Plugin-Name: Saldi $db",
-    "Vipps-System-Plugin-Version: $version",
-    'Content-Length: 0'
-);
+$result = mobilepay_webhook_delete_own(array(
+	'baseUrl'         => $webhookBaseUrl,
+	'db'              => $db,
+	'clientId'        => $client_id,
+	'clientSecret'    => $client_secret,
+	'subscriptionKey' => $subscription,
+	'msn'             => $MSN,
+	'systemHeaders'   => array(
+		'Vipps-System-Name: Saldi',
+		"Vipps-System-Version: $version",
+		"Vipps-System-Plugin-Name: Saldi $db",
+		"Vipps-System-Plugin-Version: $version",
+	),
+));
 
-$ch = curl_init($url);
-
-curl_setopt($ch, CURLOPT_POST, 1);
-curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-
-$response = curl_exec($ch);
-
-if ($response === false) {
-    // Handle curl error
-    $error = curl_error($ch);
-    echo "Curl error: " . $error;
+# Every call is done; only the result is shown from here
+$messages = array();
+if ($result['status'] === 'not_configured') {
+	$messages[] = findtekst('settings.mobilepay_webhook.not_configured|Der er ikke angivet en webadresse til MobilePay-webhooken for dette regnskab (indstillingen webhook_base_url), så det kan ikke afgøres, hvilken webhook der er regnskabets egen. Der er ikke slettet noget.', $sprog_id);
+} elseif ($result['status'] === 'not_reached') {
+	$messages[] = sprintf(findtekst('settings.mobilepay_webhook.not_reached|MobilePay kunne ikke nås, eller listen over webhooks kunne ikke hentes (svar %s). Der er ikke slettet noget.', $sprog_id), $result['httpCode']);
+} elseif ($result['status'] === 'none') {
+	$messages[] = sprintf(findtekst('settings.mobilepay_webhook.none|Der er ingen MobilePay-webhook for dette regnskab på %s. Der er ikke slettet noget.', $sprog_id), $result['host']);
 } else {
-    // Process response
-    $response = json_decode($response, true);
-    $accessToken = $response["access_token"];
-}
-
-curl_close($ch);
-
-
-
-# Get webhooks
-$url = 'https://api.vipps.no/webhooks/v1/webhooks';
-
-$headers = array(
-    'Content-Type: application/json',
-    "Authorization: Bearer $accessToken",
-    "Client_id: $client_id",
-    "Client_secret: $client_secret",
-    "Ocp-Apim-Subscription-Key: $subscription",
-    "Merchant-Serial-Number: $MSN",
-    'Vipps-System-Name: Saldi',
-    "Vipps-System-Version: $version",
-    "Vipps-System-Plugin-Name: Saldi $db",
-    "Vipps-System-Plugin-Version: $version",
-);
-
-$ch = curl_init($url);
-
-curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-
-$response = curl_exec($ch);
-$status_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
-if ($response === false) {
-	// Handle curl error
-	$error = curl_error($ch);
-	echo "Curl error: " . $error;
-} else {
-	// Process response
-	#echo "Response: " . $response . "\n";
-	#echo "Status Code: " . $status_code . "\n";
-	if ($status_code === 200) {
-		$data = json_decode($response, true);
-	} else {
-		echo "Failed";
-		exit;
+	foreach ($result['deleted'] as $deleted) {
+		$messages[] = $deleted['ok']
+			? sprintf(findtekst('settings.mobilepay_webhook.deleted|MobilePay-webhooken %s er slettet.', $sprog_id), $deleted['url'])
+			: sprintf(findtekst('settings.mobilepay_webhook.delete_failed|MobilePay-webhooken %s kunne ikke slettes (svar %s).', $sprog_id), $deleted['url'], $deleted['httpCode']);
 	}
 }
-
-$webhookid =  $data["webhooks"][0]["id"];
-
-curl_close($ch);
-
-
-# Delete webhooks
-$url = "https://api.vipps.no/webhooks/v1/webhooks/$webhookid";
-
-$headers = array(
-    'Content-Type: application/json',
-    "Authorization: Bearer $accessToken",
-    "Client_id: $client_id",
-    "Client_secret: $client_secret",
-    "Ocp-Apim-Subscription-Key: $subscription",
-    "Merchant-Serial-Number: $MSN",
-    'Vipps-System-Name: Saldi',
-    "Vipps-System-Version: $version",
-    "Vipps-System-Plugin-Name: Saldi $db",
-    "Vipps-System-Plugin-Version: $version",
-);
-
-$ch = curl_init($url);
-
-curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "DELETE");
-curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-
-$response = curl_exec($ch);
-$status_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
-if ($response === false) {
-	// Handle curl error
-	$error = curl_error($ch);
-	echo "Curl error: " . $error;
-} else {
-	// Process response
-	echo "Response: " . $response . "\n";
-	echo "Status Code: " . $status_code . "\n";
-	if ($status_code === 201) {
-		$data = json_decode($response, true);
-print_r($data);
-		exit;
-	}
+$pageCharset = ($db_encode == 'UTF8') ? 'UTF-8' : 'ISO-8859-1'; # as includes/online.php declares it
+foreach ($messages as $message) {
+	print '<p>' . htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, $pageCharset) . "</p>\n";
 }
-
-curl_close($ch);
-
 ?>

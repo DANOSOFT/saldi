@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-11-30 ---
+// --- includes/formFuncIncludes/sendMail.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,8 +38,18 @@
 // 20261111 CL/LH An order mail attaches every document on the order (documents table, or the old bilag_<id> files), not only the first.
 //                Ported from PHR's change on the Stillads install (5 Aug 2026).
 // 20261130 CL/MMR SST-1052 The old FTP fallback fetches the attachment with ncftpRun() (no shell) and renames it in PHP.
+// 20261217 CL/MMR SD-916 send_mails() takes further PDFs to attach, used for the open invoices sent with an account statement.
+//                 The mail check file and the PHPMailer autoloader are included through __DIR__ (same files as before).
+//                 With further attachments it sends nothing and returns STATEMENT_NOT_ATTACHED when the main document cannot be attached.
 
-function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr) {
+/**
+ * Sends a document by mail with PHPMailer.
+ *
+ * @param array<int, array{path: string, name: string}>|null $extraAttachments SD-916 further PDFs to attach,
+ *        such as the open invoices sent with an account statement. An array (also an empty one) also means the
+ *        document in $filnavn must be attached: if it cannot be, nothing is sent and 'STATEMENT_NOT_ATTACHED' returned.
+ */
+function send_mails($ordre_id,$filnavn,$email,$mailsprog,$form_nr,$subjekt,$mailtext,$mailbilag,$mailnr,$extraAttachments = NULL) {
 print "<!--function send_mails start-->";
 	global $charset;
 	global $db,$db_id,$deb_valuta,$deb_valutakurs;
@@ -301,7 +311,7 @@ print "<!--function send_mails start-->";
 	}
 	$tidspkt=date('U');
 	if (file_exists("../temp/$db/mailchk.php")) {
-		include ("../temp/$db/mailchk.php");
+		include (__DIR__ . "/../../temp/$db/mailchk.php");
 		if ($ordre_id == $chkOid && $email == $chkMail && $subjekt == $chkSubj && $filnavn == $chkFil && $tidspkt < $chkTid+30) {
 			alert("Vent 30 sekunder inden du sender samme mail igen");
 			return;
@@ -330,7 +340,7 @@ print "<!--function send_mails start-->";
 			$chk[$x]=$line;
 		}
 	}
-	require_once "../../vendor/autoload.php"; //PHPMailer Object
+	require_once __DIR__ . "/../../../vendor/autoload.php"; //PHPMailer Object
 	$mail = new  PHPMailer\PHPMailer\PHPMailer();
 	$mail->SMTPOptions = array( 
 	'ssl' => array( 
@@ -373,9 +383,16 @@ print "<!--function send_mails start-->";
 
 	$mail->WordWrap = 50;  // set word wrap
 #	$mail->AddAttachment("$mappe/mailtext.html");
-	$mail->AddAttachment("$filnavn","$fakturanavn","base64","application/pdf");      // attachment
+	$primaryAttached = $mail->AddAttachment("$filnavn","$fakturanavn","base64","application/pdf");      // attachment
+	if (is_array($extraAttachments) && !$primaryAttached) {
+		// SD-916 A statement with invoices: without the statement itself nothing is sent; the caller says so.
+		return('STATEMENT_NOT_ATTACHED');
+	}
 	foreach ($documentAttachments as $documentAttachment) {
 		$mail->AddAttachment($documentAttachment['path'], $documentAttachment['name']);
+	}
+	foreach ((array)$extraAttachments as $extraAttachment) {
+		$mail->AddAttachment($extraAttachment['path'], $extraAttachment['name'], 'base64', 'application/pdf');
 	}
 	if ($mailbilag) $mail->AddAttachment("../temp/$db/$mailbilag","$mailbilag","base64","application/pdf");      // attachment
 	if ($mail_bilag) $mail->AddAttachment("../logolib/$db_id/$bilag.pdf","$bilagnavn.pdf"); // kun hvis checkbox er 'on'.

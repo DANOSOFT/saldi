@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/db_query.php ---ver 5.1.1 ----2026-12-16--------------
+// --- includes/db_query.php ---ver 5.1.1 ----2026-12-17--------------
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -105,6 +105,7 @@
 // 20261201 CDX/NTR Preserve connection-aware input conversion alongside the explicit metadata encoding bypass.
 // 20261215 CDX/NTR Clarify and clear the LIKE scanner's token context after quoted SQL operands.
 // 20261216 CL/MMR SST-1090 transaktion() returns whether the statement worked, so a caller can see a refused COMMIT.
+// 20261217 CL/MMR SST-1058 tbl_exists(): on PostgreSQL a missing table returns 0 without reading a field of the empty result (a refused POST printed a warning on an administration database without audit_log). Same line as SD-831 (PR #1139).
 require_once __DIR__ . '/sharedFile.php';
 
 if (!function_exists('get_relative')) {
@@ -911,7 +912,7 @@ if (!function_exists('tbl_exists')) {
 		} else {
 			$qtxt="SELECT tablename FROM pg_tables where tablename='$table'";
 			$r=db_fetch_array(db_select($qtxt,__FILE__ . " linje " . __LINE__));
-			($r['tablename'])?$tbl_exists=1:$tbl_exists=0;
+			($r && $r['tablename'])?$tbl_exists=1:$tbl_exists=0;
 		}
 		return($tbl_exists);
 	}
