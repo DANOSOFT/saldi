@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loen.php --- ver 5.1.1 --- 2026-11-24 ---
+// --- sager/loen.php --- ver 5.1.1 --- 2026-12-11 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -124,6 +124,8 @@
 // 20261113 LOE SST-969 The approver check runs after the route is chosen and before output, so the dispatch test can lift the selection.
 // 20261124 CDX/NTR Name the payroll-rates permission with the documented Sager enum.
 // 20261124 CDX/NTR Use documented integer permission constants directly.
+// 20261211 CL/ASR The wage-slip list and the wage slip use the phone's width, because the hours are entered on site.
+//                 The other Løn pages keep the 1024 px desktop width.
 
 @session_start();
 $s_id = session_id();
@@ -212,12 +214,14 @@ if ($funktion == 'satser' && !substr((string)$sag_rettigheder, SagerPermission::
 	exit;
 }
 
+# The workers enter their hours on a phone: the list and the slip follow its width (css/stillads.css, .st-m).
+$viewport = in_array($funktion, ['loenliste', 'ret_loen'], true) ? 'width=device-width, initial-scale=1' : 'width=1024';
 print "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http://www.w3.org/TR/html4/loose.dtd\">
 	<html>
 		<head>
 			<meta http-equiv=\"X-UA-Compatible\" content=\"IE=10\">
 			<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">
-			<meta name=\"viewport\" content=\"width=1024\">
+			<meta name=\"viewport\" content=\"$viewport\">
 			<link rel=\"stylesheet\" type=\"text/css\" href=\"../css/main.css\">
 			<link rel=\"stylesheet\" type=\"text/css\" href=\"../css/form.css\">
 			<link rel=\"stylesheet\" type=\"text/css\" href=\"../css/search.css\">

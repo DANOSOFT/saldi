@@ -1,0 +1,637 @@
+/* Stillads pages – the stilladssystem.dk look.
+ * Loaded by includes/stilladsAppbar.php after the page's own main.css / main_tilbud.css.
+ * Everything is scoped under body.st (set by the top bar), so pages outside the stillads module are not touched.
+ * 20261211 CL/ASR First version: top bar, breadcrumb row, left menu, panels, lists, search rows, buttons, inputs, pager,
+ *                 the case page, the Løn list, control forms, the menu pages and the wage slip. Only the Løn list and
+ *                 the wage slip have a phone layout (body.st-m); the other pages are made for a computer.
+ * 20261212 CL/ASR The note form's heading fields and editor stay inside the panel, and "Find sag" can be seen.
+ *                 A green page button in the breadcrumb row ("Alle opgaver" on the planning page) keeps white text.
+ *                 The breadcrumb row, the left menu and a list's head stay in view under the top bar while the rows scroll.
+ *                 A list's head is its search box or toolbar, pager, column header and filter row.
+ *                 List rows are lower (26 px instead of 41 px), so more of them fit on the screen.
+ *                 The header row of Overtid og løn pr. sag gets the data cells' padding, so its titles no longer touch.
+ *                 Lists and the case page's tables have zebra rows again, as in Saldi, and a light blue row under the mouse.
+ *                 Modules, fields and lists follow the new Saldi design (asr_bf): 6 px module corners with a frame and soft shadow, 4 px fields and buttons, a header band with dark column names, the filter row in that band and figures of one width.
+ *                 The current page in the pager is marked with a red line, like the open tab, instead of a filled square.
+ *                 The panel beside the left menu starts after the menu by its own margin.
+ *                 Firefox no longer makes a list's search box wider than the panel when the window is made wider.
+ *                 The search box over a list is one compact row: small labels over fields sized to their content, the search button and the advanced search link right after them.
+ *                 "Slet sortering" and "Vælg antal viste linjer" stand in the pager row as quiet controls, or at the right end of the search row on a list without a pager.
+ * 20261213 CL/ASR Text with data (lists, fields, figures, labels, buttons) is set in Inter, as in Saldi.
+ *                 Outfit is kept for what orients: the top bar, the left menu, the breadcrumb, headings and the choices on a menu page.
+ *                 Form labels on the customer and employee cards are 13 px in a wider column, so "Kundeansvarlig" and "Medarbejdernr." no longer run into their fields.
+ *                 A field with a checkbox after it (E-mail/brug) keeps the checkbox on its line.
+ *                 The case page's texts keep their page widths again, so a long task description is cut with "…" instead of pushing the table out of its panel.
+ *                 From 1280 px names, references and file names on the case page get room for a whole name.
+ *                 On the phone the Løn list shows "Slet sortering", the only way there to clear a case filter remembered from "Til akkordsedler".
+ * 20261214 CL/ASR Fixes found on a demo regnskab with fuller data:
+ *                 the case page's Noter head looks like the other heads, and "Vis alle N linjer" lines up with the cell text;
+ *                 a list of 50 rows or fewer has no empty band under its last row (its empty pager is hidden again, as on master);
+ *                 the open tab's red line shows under it again (the tabs' scrolling clipped it);
+ *                 on the control forms the status choice lies over its coloured cell again and the fields stay inside their cells;
+ *                 "Postnr. & by" stays on one line on the customer and employee cards, and empty error messages no longer double a row;
+ *                 the wage slip's amount fields hold "1.432,94"; Lønafregning's head words no longer run together;
+ *                 Akkordlister has no panel inside its panel; Nyt skema and Medarbejdermappe get the menu pages' spacing;
+ *                 a task name in the planning charts fits its row, and their date bar stays under the top bar and the crumb trail.
+ *                 The lines (rows, sections, frames) are darker: the owner could hardly see them.
+ *                 The cards (customer, contact person, employee, case information) use the panel's width: their two 379 px
+ *                 columns from the 828 px classic form now share it, and a field fills its column.
+ *                 The same goes for the task, the case's contact person and the user groups; the task's three "Vis som" choices stand on one line.
+ *                 A list filtered from its search row shows its count after the search button and keeps its zebra and its hover.
+ *                 On the phone the Løn list has no empty band over its first card when all slips fit on one page.
+ *                 While a list is filtered, "Slet sortering" has no loose divider in front of it.
+ */
+@font-face{font-family:"Outfit";src:url("fonts/Outfit-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Oswald";src:url("fonts/Oswald-Variable.woff2") format("woff2");font-weight:200 700;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/Inter-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/Inter-Medium.woff2") format("woff2");font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/Inter-SemiBold.woff2") format("woff2");font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("fonts/Inter-Bold.woff2") format("woff2");font-weight:700;font-style:normal;font-display:swap}
+
+:root{
+	--st-red:#c52120; --st-red-dark:#9f1918; --st-red-soft:#fbeaea;
+	--st-yellow:#fbc21a; --st-yellow-soft:#fff6d9;
+	--st-steel:#15191e; --st-steel-2:#232931; --st-steel-3:#2e3640;
+	--st-ink:#15191e; --st-ink-2:#4d545e; --st-ink-3:#6c737d; --st-ink-4:#9aa1aa;
+	--st-ground:#eef0f2; --st-panel:#ffffff; --st-panel-2:#f6f7f8;
+	--st-line:#c3c9d1; --st-line-2:#d0d5dc; --st-hover:#e6eef7;
+	--st-edge:#b5bdc7; --st-edge-head:#c3c9d1; --st-field:#c4cad2; --st-zebra:#f1f3f6;
+	--st-green:#1f8a4c; --st-amber:#e0a100; --st-blue:#2f6db5; --st-purple:#7a4fc0; --st-brown:#8a5a2b;
+	/* Inter for the data, as in Saldi; Outfit for what orients (bar, menu, breadcrumb, headings); Oswald for the big signs */
+	--st-font:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+	--st-font-head:"Outfit",system-ui,-apple-system,"Segoe UI",sans-serif;
+	--st-font-sign:"Oswald","Arial Narrow",sans-serif;
+	--st-r:6px; --st-r-sm:4px;
+	--st-shadow:0 1px 2px rgba(21,25,30,.08),0 4px 12px rgba(21,25,30,.06);
+	--st-focus:0 0 0 3px rgba(251,194,26,.6);
+	--st-bar-h:59px;
+}
+
+/* ---------- top bar ---------- */
+.st-appbar{position:sticky;top:0;z-index:900;background:var(--st-steel);color:#fff;border-bottom:3px solid var(--st-yellow);font:14px/1.4 var(--st-font-head);-webkit-font-smoothing:antialiased}
+.st-appbar-in{display:flex;align-items:center;gap:20px;height:56px;padding:0 20px;max-width:1480px;margin:0 auto;box-sizing:border-box}
+.st-brand{display:flex;align-items:center;flex:none;outline:none;border-radius:4px}
+.st-brand img{height:24px;width:auto;display:block}
+.st-tabs{display:flex;align-self:stretch;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0}
+/* the nav reaches over the bar's 3 px yellow rule, so the active tab's red line under it is not clipped by the overflow */
+.st-tabs{padding-bottom:3px;margin-bottom:-3px}
+.st-tabs::-webkit-scrollbar{display:none}
+.st-tab{position:relative;display:flex;align-items:center;padding:0 14px;color:rgba(255,255,255,.72) !important;text-decoration:none !important;font-weight:500;font-size:14.5px;white-space:nowrap;outline:none}
+.st-tab:hover{color:#fff !important;background:rgba(255,255,255,.05)}
+.st-tab[aria-current=page]{color:#fff !important}
+.st-tab[aria-current=page]::after{content:"";position:absolute;left:10px;right:10px;bottom:-3px;height:3px;background:var(--st-red)}
+.st-tab-regnskab::after{content:"";display:inline-block;width:11px;height:11px;margin-left:6px;opacity:.6;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 5h5v5M19 5l-8 8M17 14v5H5V7h5'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 5h5v5M19 5l-8 8M17 14v5H5V7h5'/%3E%3C/svg%3E") center/contain no-repeat}
+.st-tab:focus-visible,.st-brand:focus-visible,.st-user summary:focus-visible{box-shadow:inset 0 0 0 2px var(--st-yellow)}
+.st-user{position:relative;flex:none}
+.st-user summary{display:flex;align-items:center;gap:8px;list-style:none;cursor:pointer;padding:4px 6px;border-radius:8px;outline:none;color:#fff}
+.st-user summary::-webkit-details-marker{display:none}
+.st-user summary:hover{background:rgba(255,255,255,.07)}
+.st-avatar{width:30px;height:30px;border-radius:50%;background:var(--st-yellow);color:var(--st-steel);display:grid;place-items:center;font-weight:600;font-size:12.5px}
+.st-user-name{font-size:13.5px;color:rgba(255,255,255,.88);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-user-menu{position:absolute;right:0;top:44px;min-width:230px;background:#fff;color:var(--st-ink);border:1px solid var(--st-line);border-radius:10px;box-shadow:0 12px 32px -10px rgba(21,25,30,.3);padding:6px}
+.st-user-who{padding:8px 10px 10px;border-bottom:1px solid var(--st-line-2);margin-bottom:4px;font-size:13px;color:var(--st-ink-3)}
+.st-user-who b{display:block;color:var(--st-ink);font-weight:600;font-size:14px}
+.st-logout{display:block;padding:8px 10px;border-radius:6px;text-decoration:none !important;color:var(--st-red) !important;font-weight:500}
+.st-logout:hover{background:var(--st-panel-2)}
+
+/* ---------- page ---------- */
+html{height:auto}
+/* a field that gets focus (the order screen scrolls to its last line) is not hidden behind the sticky bar */
+html:has(> body.st){scroll-padding-top:calc(var(--st-sticky-h, 59px) + 12px)}
+
+/* pages without a doctype run in quirks mode, where tables do not inherit the font */
+.st table,.st th,.st td{font-family:var(--st-font)}
+body.st{margin:0;background:var(--st-ground);font:14px/1.45 var(--st-font);color:var(--st-ink);height:auto;-webkit-font-smoothing:antialiased}
+.st p{font-size:inherit;line-height:inherit}
+/* headings orient, so they keep the stillads font; the buttons in them are data controls */
+.st h1,.st h2,.st h3,.st h4,.st h5,.st tr.st-sec-title td > p > b{font-family:var(--st-font-head)}
+.st :is(h1,h2,h3,h4,h5) :is(.button,a.button,input,select){font-family:var(--st-font)}
+.st #wrapper{width:auto;max-width:1480px;margin:0 auto;padding:0 20px 40px;background:transparent;height:auto;box-sizing:border-box;display:flow-root}
+.st #menubarholder,.st #headerHolder,.st #header{display:none}
+.st a{color:inherit}
+.st .link a{color:var(--st-ink)}
+
+/* page buttons from the menu (Medarbejdermappe, planning sort/view) */
+.st .st-pageactions{display:flex;justify-content:flex-end;gap:8px;padding:12px 0 0}
+.st .st-pageactions .headerLft{float:none}
+.st .st-pageactions .headerLft p{display:none}
+.st #breadcrumb li.st-pa{float:right;display:flex;gap:8px;align-items:center;padding:0 0 0 8px}
+.st #breadcrumb li.st-pa .headerLft{float:none;display:inline-flex}
+.st #breadcrumb li.st-pa .headerLft p{display:none}
+.st #breadcrumb li.st-pa .headerMM,.st #breadcrumb li.st-pa .button{margin:0;float:none}
+.st #breadcrumb li.st-pa a.button{display:inline-flex;padding:0 12px;line-height:1;color:var(--st-ink) !important;text-decoration:none}
+.st #breadcrumb li.st-pa a.button:hover{text-decoration:none}
+.st #breadcrumb li.st-pa a.button.green{color:#fff !important}
+
+/* breadcrumb row */
+.st #breadcrumbbar{margin:0;padding:12px 0 10px}
+.st #breadcrumb{font:13px/34px var(--st-font-head);height:auto;min-height:34px;color:var(--st-ink-3);overflow:visible;display:flow-root}
+.st #breadcrumb li{padding-left:0;line-height:34px}
+.st #breadcrumb li + li{padding-left:8px}
+.st #breadcrumb a{background-image:none;padding-right:0;color:var(--st-ink-2);text-decoration:none}
+.st #breadcrumb a:hover{color:var(--st-ink);text-decoration:underline}
+.st #breadcrumb li:not([style*="float"]):not(.st-pa) > a::after{content:"/";display:inline-block;margin-left:8px;color:var(--st-ink-4);text-decoration:none}
+.st #breadcrumb li:not([style*="float"]):not(.st-pa):last-child,.st #breadcrumb li:not([style*="float"]):not(.st-pa):not(:has(a)){color:var(--st-ink);font-weight:500}
+.st #breadcrumb img.home{margin:0;width:16px;height:16px;vertical-align:-3px;opacity:.75}
+.st #breadcrumb li[style*="float"]{font-size:13px !important;color:var(--st-ink-2) !important;padding-left:8px}
+.st #breadcrumb img{vertical-align:middle}
+
+/* Ret status switch */
+.st .onoffswitch{width:34px;margin:7px 0 0 0}
+.st .onoffswitch-label{border:0;border-radius:20px;height:20px;background:#c9ced4;transition:background .15s}
+.st .onoffswitch-inner{display:none}
+.st .onoffswitch-switch{width:16px;height:16px;top:2px;bottom:auto;right:auto;left:2px;border:0;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}
+.st .onoffswitch-checkbox:checked + .onoffswitch-label{background:var(--st-steel)}
+.st .onoffswitch-checkbox:checked + .onoffswitch-label .onoffswitch-switch{left:16px;right:auto}
+
+/* left menu */
+.st #leftmenuholder{width:212px;margin-right:16px;float:left;position:sticky;top:calc(var(--st-bar-h) + 12px)}
+.st .leftmenu{width:auto;float:none;font-family:var(--st-font-head);font-size:13.5px;line-height:1.3;padding:6px;margin:0 0 12px;border:1px solid var(--st-edge);border-radius:var(--st-r);background:var(--st-panel);box-shadow:var(--st-shadow);box-sizing:border-box}
+.st .leftmenuhead{text-align:left;font-weight:600;font-size:12.5px;color:var(--st-ink-3);background:transparent;padding:6px 10px;margin:0}
+.st .leftmenuhead a{color:var(--st-ink-3);text-decoration:none}
+.st .leftmenu ul{margin:0;padding:0}
+.st .leftmenu li a{padding:7px 10px;border-radius:6px;color:var(--st-ink-2)}
+.st .leftmenu li a:hover,.st .leftmenu li a:active{color:var(--st-ink);background:var(--st-panel-2)}
+.st .leftmenu li a.st-create{color:var(--st-red);font-weight:500}
+.st .leftmenu li a.st-create::before{content:"+";display:inline-block;width:14px;margin-right:4px;font-weight:600;font-size:16px;line-height:1}
+.st .leftmenu li a.st-on{background:var(--st-ground);color:var(--st-ink);font-weight:600;box-shadow:inset 3px 0 0 var(--st-red)}
+.st .leftmenu hr{background:var(--st-line-2);color:var(--st-line-2);margin:6px 8px}
+.st .leftmenu li hr{margin:6px 2px}
+
+/* main panel */
+.st .maincontent{float:none;width:auto;display:flow-root;background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding-bottom:6px;margin-bottom:16px}
+/* The panel keeps clear of the floated menu by its own margin (212 px menu + 16 px gap). Left to float avoidance, Firefox lays out the search box for the full width when the window is resized. */
+.st #leftmenuholder ~ .maincontent{margin-left:228px}
+.st .content{width:auto;padding:12px 16px;box-sizing:border-box}
+.st .maincontent hr{background:var(--st-line-2);color:var(--st-line-2)}
+.st .content hr{background:var(--st-line);color:var(--st-line);margin:10px 0}
+
+/* buttons */
+.st .button,.st input.button,.st a.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;min-height:30px;padding:0 12px;box-sizing:border-box;border-radius:var(--st-r-sm);border:1px solid var(--st-field);background:#fff;background-image:none;color:var(--st-ink) !important;font:500 13px/1 var(--st-font);text-shadow:none;box-shadow:none;text-decoration:none !important;cursor:pointer;white-space:nowrap;filter:none;vertical-align:middle}
+.st .button:hover{border-color:var(--st-ink-4);background:var(--st-panel-2);background-image:none;color:var(--st-ink) !important}
+.st .button:active{position:static;top:auto;background:var(--st-ground)}
+.st .button:focus-visible{outline:none;box-shadow:var(--st-focus);border-color:var(--st-steel)}
+.st .button.green{background:var(--st-steel);border-color:var(--st-steel);color:#fff !important}
+.st .button.green:hover{background:var(--st-steel-3);border-color:var(--st-steel-3);color:#fff !important}
+.st .button.rosy,.st .button.red{color:var(--st-red) !important}
+
+/* inputs */
+.st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]),.st:not(:where(.st-ext)) select,.st:not(:where(.st-ext)) textarea{font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);border:1px solid var(--st-field);border-radius:var(--st-r-sm);background-color:#fff}
+/* form labels (form.css .left, 90 px) at 13 px as in Saldi, in a column that fits the longest: 7 + 98 + 252 px of a 359 px row;
+   the employee card's Stamkort table labels follow, so its fields start under the ones above */
+.st:not(.st-ext) .row > .left{width:98px;font-size:13px}
+.st:not(.st-ext) td.leftTableCell{width:87px;font-size:13px}
+/* a field with its checkbox after it (E-mail/brug) stays on one line: Inter's wider space would push the checkbox under the field */
+.st:not(.st-ext) .row > .right:has(> input[type=checkbox]:last-child){white-space:nowrap}
+/* content-box and little padding: many fields have a fixed pixel width meant for their content (hours, postcodes) */
+.st:not(:where(.st-ext)) input[type=text],.st:not(:where(.st-ext)) input[type=password],.st:not(:where(.st-ext)) input[type=number],.st:not(:where(.st-ext)) input[type=email],.st:not(:where(.st-ext)) input[type=tel],.st:not(:where(.st-ext)) input:not([type]){box-sizing:content-box;min-height:28px;padding:0 5px}
+.st:not(:where(.st-ext)) select{box-sizing:border-box;min-height:30px;padding:0 4px}
+.st:not(:where(.st-ext)) textarea{padding:6px 8px}
+/* control forms (kontrol_sager.php): the status choice lies invisibly over its green/yellow/red cell as in main.css,
+   and the fields fit their cells (the old fields relied on 2-3 px padding and negative margins) */
+.st select.kontrol_status{background:transparent;border:0;border-radius:0;padding:0 8px}
+.st:not(:where(.st-ext)) table.kontrolskema textarea{box-sizing:border-box;max-width:100%;margin:-2px 0;min-height:30px;padding:5px 8px}
+/* "Stillads til" keeps its old height now that its padding counts in it */
+.st:not(:where(.st-ext)) table.kontrolskema textarea.kontrolskema_tegning{height:89px}
+/* postnr + by share one 242 px field column: with the fields' 5 px padding the town gives back the 8 px it gained, so it stays on the line */
+.st:not(:where(.st-ext)) .row > .right > input.textSmall + input.textMediumLarge.textSpace{width:162px}
+/* the red message after a full-width field holds only a space when there is no error: it no longer wraps under the field and doubles the row */
+.st:not(.st-ext) .row > .right > input.text + i{margin-left:-8px}
+/* cards (customer, contact person, employee, case information): the classic form is two 379 px columns in 828 px, which left
+   the right part of the panel empty. On a computer the two columns share the panel's width, a field fills its column
+   (up to 460 px), and the rows across both columns (Bemærkning, Stamkort, the contact list, the buttons) run the full width */
+@media screen and (min-width:901px){
+	.st:not(.st-ext) .content form > div[style*="width:379px"]{width:calc(50% - 24px) !important;margin-right:0 !important}
+	.st:not(.st-ext) .content form > div[style*="width:379px"][style*="margin-right:70px"]{margin-right:48px !important}
+	.st:not(.st-ext) .content form > div[style*="width:828px"],.st:not(.st-ext) .content form > .contentkontakt{width:100% !important;box-sizing:border-box}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > [class^=content][style*="808px"]{width:auto !important}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row{display:flex;align-items:flex-start}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .left{flex:0 0 auto}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right{float:none;flex:1 1 auto;width:auto;min-width:0;max-width:460px}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > input.text,
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > select[style*="194px"]{width:100% !important;box-sizing:border-box}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right:has(> input.textSmall + input.textMediumLarge),
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right:has(> input.textMediumLargeX + input[type=checkbox]){display:flex;align-items:center;gap:8px}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > input.textSmall + input.textMediumLarge.textSpace,
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right:has(> input.textMediumLargeX + input[type=checkbox]) > input.textMediumLargeX{flex:1 1 auto;width:auto;min-width:0;margin:0;box-sizing:border-box}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > input.textSmall{flex:0 0 auto;margin:0}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right:has(> textarea){max-width:none}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right > textarea{width:100% !important;min-width:0 !important;max-width:none !important;box-sizing:border-box}
+	/* the task's "Vis som" row holds two label/field pairs, the second label blank: its three choices stand on one line */
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row > .right + .left{display:none}
+	.st:not(.st-ext) .content form > div[style*="px"] > [class^=content] > .row:has(> .right + .left) > .right{flex:0 0 auto;width:auto}
+	/* the employee card's Stamkort (label | field | 81 px spacer | label | field): labels as wide as the card's own (98 px), the two field
+	   cells share the rest, and a 68 px spacer puts the second label column where the right column's labels start (the middle + 34 px).
+	   A table cell treats a calc() that mixes % and px as auto, so the widths are reached this way */
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.leftTableCell{width:98px}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.rightTableCell{width:auto}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td[style*="width:81px"]{width:68px !important}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.rightTableCell > input.text,.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.rightTableCell > select{width:100% !important;box-sizing:border-box}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td[colspan] > textarea{width:100%;min-width:0 !important;max-width:none !important;box-sizing:border-box}
+	/* with no field types set up a row is only label | spacer | label: the second label takes the right half, its text where the right column's starts */
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.leftTableCell:first-child + td[style*="width:81px"]{width:auto !important}
+	.st:not(.st-ext) .content form > div[style*="width:828px"] > .contentB > table[style*="table-layout:fixed"] td.leftTableCell:first-child + td[style*="width:81px"] + td.leftTableCell{width:50%;box-sizing:border-box;padding-left:41px}
+	/* the contact list's columns share its width in their old proportions (50 / 170 / 120 / 120 / 250 px) */
+	.st:not(.st-ext) .contentkontakt{width:auto}
+	.st:not(.st-ext) .contentkontakt ul li{display:flex;align-items:center}
+	.st:not(.st-ext) .contentkontakt ul li > a{display:flex;flex:1 1 0;min-width:0;margin:0;padding:0}
+	.st:not(.st-ext) .contentkontakt span.pos{flex:0 0 50px}
+	.st:not(.st-ext) .contentkontakt span.kontakt{flex:17 1 0;width:auto}
+	.st:not(.st-ext) .contentkontakt span.lokal,.st:not(.st-ext) .contentkontakt span.mobil{flex:12 1 0;width:auto}
+	.st:not(.st-ext) .contentkontakt span.email{flex:25 1 0;width:auto}
+}
+.st input:focus,.st select:focus,.st textarea:focus{outline:none;border-color:var(--st-steel);box-shadow:var(--st-focus)}
+.st input[type=checkbox],.st input[type=radio]{accent-color:var(--st-steel)}
+
+/* search rows above the lists */
+.st .contentsoeg,.st .contentsoegh{width:auto;padding:10px 16px 2px;box-sizing:border-box}
+.st .contentsoeg table,.st .contentsoegh table{width:100% !important;border:0;border-collapse:separate;border-spacing:8px 0;margin:0 -8px;background:transparent}
+.st .contentsoeg table th,.st .contentsoegh table th{background:transparent !important;border:0 !important;border-radius:0 !important;text-align:left;font-weight:600;font-size:12.5px;color:var(--st-ink-2);padding:0 0 4px}
+.st .contentsoeg table td,.st .contentsoegh table td{background:transparent !important;border:0 !important;border-radius:0 !important;padding:0 0 8px}
+.st .contentsoeg table td input.textinput,.st .contentsoegh table td input.textinput{width:100%;box-sizing:border-box;min-height:30px;padding:0 8px}
+.st .contentsoeg th.link a{font-weight:500;text-decoration:none;color:var(--st-ink-2)}
+.st .contentsoeg th.link a:hover{text-decoration:underline}
+/* The search box over a list: one compact row (owner 12/12). Small labels over fields as wide as their content
+   needs, then the search button and the advanced search link (moved there by stillads.js). The sort reset and the
+   line count stand in the pager row (.st-listtools). */
+.st .maincontent > .contentsoeg{margin:0;padding:10px 16px 12px;border-bottom:1px solid var(--st-line-2)}
+.st .maincontent > .contentsoeg table{width:auto !important;max-width:100%;margin:0;border-collapse:collapse;border-spacing:0}
+.st .maincontent > .contentsoeg table th{width:auto;padding:0 8px 3px 0;font-size:12px;font-weight:600;color:var(--st-ink-3);white-space:nowrap}
+.st .maincontent > .contentsoeg table td{width:auto;padding:0 8px 0 0;vertical-align:middle;text-align:left;white-space:nowrap}
+/* a field's cell gets the width, the field fills it, so a narrow window shrinks the fields instead of overflowing */
+.st .maincontent > .contentsoeg table td:has(> input.textinput){width:150px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name*="nr"]){width:96px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name$="_dato"]){width:108px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name$="_af"]){width:84px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name*="navn"]){width:210px}
+.st .maincontent > .contentsoeg table td:has(> input.textinput[name*="adresse"]),.st .maincontent > .contentsoeg table td:has(> input.textinput[name$="beskrivelse"]){width:260px}
+.st .maincontent > .contentsoeg table td input.button{margin-left:4px}
+.st .maincontent > .contentsoeg a.st-searchlink{margin-left:16px;font-size:13px;font-weight:500;color:var(--st-ink-2);text-decoration:none}
+.st .maincontent > .contentsoeg a.st-searchlink:hover{color:var(--st-ink);text-decoration:underline}
+.st #paging_container .info_text:empty{display:none}
+.st .st-listtools{float:left;display:flex;align-items:center;gap:10px;height:34px;padding-right:16px;font-size:13px;color:var(--st-ink-3)}
+.st .st-listtools::before{content:"";width:1px;height:16px;background:var(--st-line)}
+.st #paging_container .info_text:empty + .st-listtools{padding-left:10px}
+.st #paging_container .info_text:empty + .st-listtools::before{display:none}
+.st .st-listtools a.button{height:26px;min-height:26px;padding:0 6px;border-color:transparent;background:transparent;color:var(--st-ink-2) !important;font-weight:500;box-shadow:none}
+.st .st-listtools a.button:hover{background:var(--st-panel-2);border-color:var(--st-line)}
+.st .st-listtools label{display:flex;align-items:center;gap:6px;margin-left:6px;white-space:nowrap}
+.st .st-listtools select{width:auto !important;min-width:64px;height:26px;min-height:26px;font-size:13px}
+.st .maincontent > .contentsoeg.st-tools-in{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 20px}
+.st .contentsoeg > .st-listtools{float:none;height:30px;margin-left:auto;padding:0}
+.st .contentsoeg > .st-listtools::before{display:none}
+
+/* pager (jquery.pajinate) */
+.st #paging_container{position:relative}
+.st .info_text{color:var(--st-ink-3);font-size:13px}
+.st .page_navigation{display:flex;align-items:center;gap:2px}
+/* a list of 50 rows or fewer has no pager: its empty box under the rows would leave a blank band under the last row */
+.st :is(.contentkunde,.contentkundesager) ~ .page_navigation.abort_small_list{display:none}
+/* the customer card's case list: an empty pager text no longer floats beside the column head and pushes the rows out of line */
+.st #paging_container_sager > .info_text:empty{display:none}
+.st .page_navigation a{min-width:30px;height:30px;box-sizing:border-box;padding:0 6px;border:1px solid transparent;border-radius:6px;background:transparent !important;color:var(--st-ink-2) !important;font-size:13px;display:inline-flex !important;align-items:center;justify-content:center;text-decoration:none;margin:0;float:none}
+.st .page_navigation a[style*="none"]{display:none !important}
+.st .page_navigation a:hover{background:var(--st-panel-2) !important}
+.st .page_navigation a.active_page{background:transparent !important;color:var(--st-ink) !important;font-weight:700;border-radius:0;box-shadow:inset 0 -2px 0 var(--st-red)}
+.st .page_navigation a.no_more{opacity:.35;cursor:default}
+.st .page_navigation .ellipse{color:var(--st-ink-4)}
+
+/* list header and rows (lists built from <ul><li> with fixed-width spans; stillads.js turns the widths into proportions) */
+.st .contentkundehead,.st .contentkundesearch,.st .contentkunde,.st .contentkundesager{width:auto}
+.st .contentkundehead{background:var(--st-panel-2);border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-edge-head)}
+/* the filter row sits in the same grey band as the column names, with one line under both */
+.st .contentkundehead:has(+ .contentkundesearch){border-bottom:0}
+.st .contentkundehead ul,.st .contentkunde ul,.st .contentkundesager ul{margin:0;padding:0}
+.st .contentkundehead ul li{padding:0 16px;display:flex;align-items:center;min-height:30px}
+.st .contentkundehead a,.st .contentkundehead span{background-image:none !important;border:0 !important;padding:0 8px 0 0 !important;margin:0 !important;font-weight:700;font-size:12.5px;color:var(--st-ink);text-decoration:none !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+.st .contentkundehead a:hover{color:var(--st-ink)}
+.st .contentkundehead a.asc,.st .contentkundehead a.desc{color:var(--st-ink)}
+.st .contentkundehead a.asc::after{content:" ▲";color:var(--st-red);font-size:9px}
+.st .contentkundehead a.desc::after{content:" ▼";color:var(--st-red);font-size:9px}
+.st .contentkunde ul li,.st .contentkundesager ul li{padding:0 16px;background:#fff !important;border-bottom:1px solid var(--st-line-2);font-size:13px;font-variant-numeric:tabular-nums}
+/* zebra as in Saldi: every other row a light grey, the first row white */
+.st .contentkunde ul li:nth-child(even),.st .contentkundesager ul li:nth-child(even){background:var(--st-zebra) !important}
+/* a list filtered from its search row (stillads.js liveFilter): the rows left keep the zebra, the page links and range give way
+   to the count after the search button, and the suggestions under a search field wait while the list has rows for it */
+.st #paging_container.st-filtering .paging_content > li{background:#fff !important}
+.st #paging_container.st-filtering .paging_content > li.st-alt{background:var(--st-zebra) !important}
+.st #paging_container.st-filtering .paging_content > li:hover{background:var(--st-hover) !important}
+.st #paging_container.st-filtering .page_navigation,.st #paging_container.st-filtering .info_text{display:none !important}
+/* the count before the list tools is hidden while filtering, so their divider goes too (as on a list without a count) */
+.st #paging_container.st-filtering .st-listtools{padding-left:10px}
+.st #paging_container.st-filtering .st-listtools::before{display:none}
+.st .st-filtercount{margin-left:14px;font-size:12.5px;color:var(--st-ink-3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.st .st-filtercount:empty{display:none}
+body.st-ac-hide .ac_results{display:none !important}
+.st .contentkunde ul li:last-child,.st .contentkundesager ul li:last-child{border-bottom:0}
+.st .contentkunde ul li:hover,.st .contentkundesager ul li:hover{background:var(--st-hover) !important;color:inherit}
+.st .contentkunde a,.st .contentkundesager a{float:none;display:flex;align-items:center;min-height:25px;padding:0;margin:0;color:var(--st-ink);background:transparent !important}
+.st .contentkunde a:hover,.st .contentkundesager a:hover{color:var(--st-ink);background:transparent !important}
+.st .contentkunde ul li span,.st .contentkundesager ul li span{display:block;float:none;border:0 !important;padding:0 8px 0 0 !important;margin:0 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+.st .contentkunde ul li span.felt01,.st .contentkundesager ul li span.felt01{font-weight:600;font-variant-numeric:tabular-nums}
+.st li.st-row{display:flex !important;align-items:center}
+.st li.st-row[style*="none"]{display:none !important}
+.st li.st-row > a{min-width:0}
+.st .contentkundestatussager{display:flex;align-items:center;min-width:0}
+
+/* control forms: the OK / Fejl / Kritisk counts as small pills instead of 16 px squares (an empty count is hidden) */
+.st .contentkunde ul li span.felt08:has(> span.contentkundestatus){display:flex;align-items:center;gap:4px}
+.st .contentkunde ul li span.contentkundestatus{float:none;display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:24px;height:20px;margin:0 !important;padding:0 7px !important;border-radius:10px;box-sizing:border-box;font-size:12px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;overflow:visible}
+.st .contentkunde ul li span.contentkundestatus:not([style*="background"]){display:none}
+.st .contentkunde ul li span.contentkundestatus[style*="green"]{background:#e2f2e8 !important;color:var(--st-green) !important}
+.st .contentkunde ul li span.contentkundestatus[style*="yellow"]{background:#fdf1cc !important;color:#7a5a00 !important}
+.st .contentkunde ul li span.contentkundestatus[style*="red"]{background:#fbe3e3 !important;color:var(--st-red) !important}
+
+/* status as a dot + text (stillads.js sets data-st from the status text) */
+.st [data-st]{color:var(--st-ink) !important}
+.st [data-st]::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px;background:var(--st-ink-4)}
+.st [data-st=tilbud]::before{background:var(--st-blue)}
+.st [data-st=ordrebekraeftelse]::before{background:var(--st-purple)}
+.st [data-st=montage]::before{background:var(--st-red)}
+.st [data-st=godkendt]::before{background:var(--st-green)}
+.st [data-st=afmeldt]::before{background:var(--st-amber)}
+.st [data-st=drivgods]::before{background:var(--st-brown)}
+.st [data-st=afsluttet]::before{background:var(--st-steel)}
+.st [data-st=tom]::before{display:none}
+
+/* ---------- pager row and list toolbar ---------- */
+.st #paging_container .info_text{float:left;padding:0 16px;line-height:34px}
+.st #paging_container .page_navigation{float:right;padding:2px 16px;background:transparent !important}
+.st #paging_container > .contentkundehead,.st #paging_container > .contentkundesearch,.st #paging_container > .contentkunde,.st .st-listhead > .contentkundehead,.st .st-listhead > .contentkundesearch{clear:both}
+.st .maincontent > form > div[style*="height:25px"]{height:auto !important;padding:8px 16px 0 !important;background:transparent !important;display:flex;align-items:center;gap:10px}
+.st .maincontent > form > div[style*="height:25px"] > span{width:auto !important;float:none !important}
+.st .maincontent > form > div[style*="height:25px"] > div{float:none !important;margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--st-ink-3);font-size:13px}
+.st .maincontent > form > div[style*="height:25px"] > div p{float:none !important;margin:0}
+
+/* column filter row under the list header (Løn) */
+.st .contentkundesearch{background:var(--st-panel-2) !important;border-bottom:1px solid var(--st-edge-head) !important}
+.st .contentkundesearch ul{margin:0;padding:0}
+.st .contentkundesearch ul li{display:flex;align-items:center;padding:3px 16px}
+.st .contentkundesearch ul li div{border:0 !important;margin:0 !important;padding:0 8px 0 0 !important;display:flex;align-items:center;gap:6px}
+.st .contentkundesearch ul li div > div{float:none !important;margin:0 !important;padding:0 !important}
+.st .contentkundesearch input.textinputloen,.st .contentkundesearch select{width:100% !important;min-width:0;height:24px;min-height:24px;box-sizing:border-box;font-size:12.5px}
+.st .contentkundesearch input.button{width:auto !important;flex:none;height:24px;min-height:24px}
+
+/* Løn rows: the state as a dot, the date in Godk./Afv. in the state's colour */
+.st #things > li[data-loen] span{color:var(--st-ink) !important}
+.st #things > li[data-loen]{position:relative}
+.st #things > li[data-loen]::before{content:"";position:absolute;left:5px;top:50%;width:8px;height:8px;margin-top:-4px;border-radius:50%;box-sizing:border-box;border:1.5px solid var(--st-ink-4)}
+.st #things > li[data-loen=godkendt]::before{background:var(--st-green);border-color:var(--st-green)}
+.st #things > li[data-loen=afvist]::before{background:var(--st-red);border-color:var(--st-red)}
+.st #things > li[data-loen=godkendt] span.felt05{color:var(--st-green) !important;font-weight:500}
+.st #things > li[data-loen=afvist] span.felt05{color:var(--st-red) !important;font-weight:500}
+.st .contentsoeg form > div[style*="height:25px"]{height:auto !important;padding:2px 0 6px !important;display:flex;align-items:center;gap:10px}
+.st .contentsoeg form > div[style*="height:25px"] > span{width:auto !important;float:none !important}
+.st .contentsoeg form > div[style*="height:25px"] > div{float:none !important;margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--st-ink-3);font-size:13px}
+.st .contentsoeg form > div[style*="height:25px"] p{float:none !important;margin:0}
+
+/* ---------- case page (sager.php?funktion=vis_sag and other tableSager pages) ---------- */
+.st .vissaghoved{background:transparent;border:0;padding:2px 0 14px;margin:0 0 4px;border-bottom:1px solid var(--st-line-2);height:auto}
+.st .vissaghoved a{color:var(--st-ink);text-decoration:none;background:transparent;padding:0;border:0;margin:0}
+.st .vissaghoved a:hover{color:var(--st-ink);text-decoration:none}
+.st .vissaghoved a:hover span{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+.st .vissaghoved span.tableSagerEllipsis{display:block;width:auto !important;max-width:none !important;font:500 24px/1.2 var(--st-font-sign);letter-spacing:.005em;white-space:normal}
+.st table.tableSager{width:100% !important;max-width:100%;border-collapse:collapse}
+.st table.tableSager td{font-size:13.5px;vertical-align:middle}
+.st table.tableSager td p{margin:0;font-size:13.5px;line-height:1.4}
+.st table.tableSager td p b{font-weight:600}
+.st table.tableSager > tbody > tr > td > p > b:only-child{font-weight:600}
+.st table.tableSager h4{font-size:15px;font-weight:600;margin:0;color:var(--st-ink) !important}
+.st table.tableSager tr[style*="f2f2f2"]{background:var(--st-panel-2) !important}
+/* the Noter head is printed as a lightgray row, not .tableSagerHead: it gets the same look */
+.st table.tableSager tr[style*="lightgray"]{background:transparent !important}
+.st .tableSagerHead td,.st table.tableSager tr[style*="lightgray"] > td{background:var(--st-panel-2);height:30px;border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-edge-head)}
+.st .tableSagerHead td p,.st table.tableSager tr[style*="lightgray"] > td p{font-size:12.5px !important;font-weight:700;color:var(--st-ink)}
+.st .tableSagerHead td:first-child,.st table.tableSager tr[style*="lightgray"] > td:first-child,.st .tableSagerZebra td:first-child{padding-left:10px}
+.st .tableSagerZebra tr td{background:transparent;height:27px;border-bottom:1px solid var(--st-line-2);font-variant-numeric:tabular-nums}
+.st .tableSagerZebra tr:nth-child(even) td{background:var(--st-zebra)}
+.st .tableSagerZebra tr:hover td{background:var(--st-hover)}
+.st .tableSagerZebra td a{color:var(--st-ink);font-weight:500;text-decoration:none}
+.st .tableSagerZebra td a:hover{text-decoration:underline}
+.st td > .tableSagerEllipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The page's own widths stay (a long task description of 418 px is cut with "…" instead of pushing the table out of the
+   panel). From 1280 px names and references (80, 118 px) and file names and note titles (120 px) get room for a whole
+   name; even with every such cell full the case table stays inside the panel there. */
+@media (min-width:1280px){
+	.st td > .tableSagerEllipsis:is([style*="max-width:80px"],[style*="max-width:118px"]){max-width:150px !important}
+	.st td > .tableSagerEllipsis[style*="max-width:120px"]{max-width:180px !important}
+}
+.st table.tableSager td hr{background:transparent;color:transparent;margin:6px 0;height:0}
+.st table.tableSager td.tableSagerBorder,.st .tableSagerBorder{border-top:0;padding:10px 0 4px}
+.st tr.st-sec-title td{padding-top:18px;padding-bottom:8px}
+.st tr.st-sec-title td > p > b{font-size:15px;font-weight:600;color:var(--st-ink)}
+.st tr.st-sec-title td > p{display:inline}
+.st .st-sec-actions{float:right;display:inline-flex;gap:8px}
+.st .st-sec-count{display:inline-block;margin-left:8px;font-size:12px;color:var(--st-ink-3);background:var(--st-panel-2);border:1px solid var(--st-line-2);border-radius:20px;padding:0 8px;font-weight:500;vertical-align:1px}
+.st tr.st-hidden{display:none}
+.st .tableSagerZebra tr.st-more td{padding:8px 0 4px 0;border-bottom:0 !important;background:transparent !important}
+.st tr.st-more .button{padding:0 9px;border-color:transparent;color:var(--st-ink-2) !important}
+.st tr.st-more .button:hover{background:var(--st-panel-2)}
+
+/* the case head: more air between rows; "Sagens omkostninger" as a section title instead of a grey bar */
+.st tbody.st-casehead > tr > td{padding-top:4px;padding-bottom:4px}
+.st tbody.st-casehead > tr[style*="f2f2f2"]{background:transparent !important}
+.st tbody.st-casehead > tr[style*="f2f2f2"] > td{border-top:1px solid var(--st-line-2);border-bottom:1px solid var(--st-line-2)}
+.st .sagensomkostninger td{padding-top:20px !important}
+.st .sagensomkostninger td a{display:inline;font-family:var(--st-font-head);background:transparent;color:var(--st-ink);font-size:15px;font-weight:600;text-decoration:none;padding:0;pointer-events:none;cursor:default}
+
+/* economy block on the case */
+.st .tableOmkostninger{border:1px solid var(--st-line-2) !important;border-radius:8px;border-collapse:separate !important;border-spacing:0;overflow:hidden;margin:8px 0 0}
+.st .tableOmkostninger > tbody > tr > td{border-right:1px solid var(--st-line-2) !important;padding:0}
+.st .tableOmkostninger > tbody > tr > td:last-child{border-right:0 !important}
+.st .tableOmkostninger02{font-size:13px}
+.st .tableOmkostninger02 th{text-align:left;font-size:12.5px;font-weight:600;color:var(--st-ink-3);padding:10px 14px 6px;border-bottom:0}
+.st .tableOmkostninger02 td{padding:3px 14px;color:var(--st-ink-2)}
+.st .tableOmkostninger02 tr:last-child td{padding-bottom:10px}
+.st .tableOmkostninger02 td span{font-weight:600;font-size:14px;font-variant-numeric:tabular-nums}
+.st .tableOmkostningerBorder{border-top:1px solid var(--st-line-2) !important}
+.st .tableOmkostninger03{border-top:0;font-size:13.5px;margin:6px 0 0}
+.st .tableOmkostninger03 td{padding:8px 14px;color:var(--st-ink-2)}
+.st .tableOmkostninger03 td span{font-weight:600;font-size:15px;font-variant-numeric:tabular-nums}
+
+/* attachment row icons: edit (was a green +) and delete (was a red ×) */
+.st a.cross,.st a.xmark{display:inline-block;width:28px;height:28px;border-radius:6px;background:transparent !important;background-image:none !important;position:relative;opacity:.35;transition:opacity .12s}
+.st tr:hover a.cross,.st tr:hover a.xmark,.st a.cross:focus-visible,.st a.xmark:focus-visible{opacity:1}
+.st a.cross:hover,.st a.xmark:hover{background:var(--st-panel-2) !important}
+.st a.cross::before,.st a.xmark::before{content:"";position:absolute;inset:6px;background:var(--st-ink-2)}
+.st a.xmark::before{background:var(--st-red)}
+.st a.cross::before{-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h4L19 9l-4-4L4 16v4Z'/%3E%3Cpath d='m13.5 6.5 4 4'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h4L19 9l-4-4L4 16v4Z'/%3E%3Cpath d='m13.5 6.5 4 4'/%3E%3C/svg%3E") center/contain no-repeat}
+.st a.xmark::before{-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 7h15M10 11v6M14 11v6M6.5 7l1 13h9l1-13M9.5 7V4.5h5V7'/%3E%3C/svg%3E") center/contain no-repeat}
+
+/* ---------- pages on main_tilbud.css: the menus (Planlægning, Certificering, Medarbejdermappe), folders, planning ---------- */
+.st #wrapper2{width:auto;max-width:1480px;margin:0 auto;padding:0 20px 40px;background:transparent;height:auto;box-sizing:border-box;display:flow-root}
+.st #wrapper2 p,.st .maincontentLarge p{font-size:13.5px;line-height:1.45}
+/* planning charts: a name of two lines fits its 31 px row, a longer one ends in … */
+.st div.ganttview-vtheader-item-name{font-size:13px;line-height:15px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* their date bar, pinned by the page while scrolling, lies under the top bar and the crumb trail (stillads.js places it) */
+.st div.ganttview-hzheader.stuck,.st div.ganttview-vtheader-top.stuck3{z-index:55}
+.st div.ganttview-vtheader-top.stuck3{top:var(--st-head-top,0px)}
+.st table.dataTable{float:none;font-family:var(--st-font);font-size:13.5px;color:var(--st-ink);background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);border-collapse:separate;border-spacing:0;margin:0 0 16px}
+.st table.dataTable thead th{background:var(--st-panel-2);background-image:none;font-size:12.5px;font-weight:600;color:var(--st-ink-2);border-bottom:1px solid var(--st-line);text-align:left}
+.st table.dataTable thead th a{color:var(--st-ink-2);text-decoration:none}
+/* a table list whose header is its first row of th (Overtid og løn pr. sag): the header cells get the data cells' padding */
+.st .maincontent table.dataTable > tbody > tr:first-child > th{padding:5px 7px}
+/* Akkordlister: the table only lays out the page inside the panel, so it gets no frame of its own */
+.st .maincontent form#akkordliste > table#dataTable.dataTable{background:transparent;border:0;border-radius:0;box-shadow:none;margin:0}
+.st #wrapper2 > table.dataTable > tbody > tr > td,
+.st #wrapper2 > .maincontentLargeHolder > table.dataTable:has(> tbody > tr > td > table.kontrolskema_liste) > tbody > tr > td{padding:20px 16px 24px}
+.st .maincontentLargeHolder{padding:0 0 16px}
+.st .maincontentLarge{float:none;display:flow-root;background:var(--st-panel);border:1px solid var(--st-edge);border-radius:var(--st-r);box-shadow:var(--st-shadow);padding:16px}
+.st .maincontentLarge h3{font:500 22px/1.2 var(--st-font-sign);color:var(--st-ink);margin:4px 0 0}
+
+/* a menu page: the title and one row per choice, the whole row clickable (stillads.js) */
+.st #wrapper2 .dataTable > tbody > tr > td > table[width="500"]{width:min(560px,100%) !important;margin:0 auto}
+.st table.kontrolskema_liste{border:0 !important;padding:0;border-collapse:collapse}
+.st table.kontrolskema_liste h4{font:500 22px/1.2 var(--st-font-sign);color:var(--st-ink);margin:0;text-align:left}
+.st table.kontrolskema_liste > tbody:first-child td{text-align:left;padding:0 0 12px}
+.st table.kontrolskema_liste > tbody:first-child tr:has(> td > br:only-child){display:none}
+.st table.kontrolskema_liste .dataTableZebra tr,.st table.kontrolskema_liste .dataTableZebra tr:nth-child(even){background:transparent}
+.st table.kontrolskema_liste .dataTableZebra td{padding:9px 10px;font-family:var(--st-font-head);border-top:1px solid var(--st-line-2) !important;font-size:14px;font-weight:500;color:var(--st-ink)}
+.st table.kontrolskema_liste .dataTableZebra tr:last-child td{border-bottom:1px solid var(--st-line-2)}
+.st table.kontrolskema_liste .dataTableZebra tr.st-link{cursor:pointer}
+.st table.kontrolskema_liste .dataTableZebra tr.st-link:hover td{background:var(--st-hover)}
+.st #wrapper2 .dataTable .contentsoeg{max-width:560px;margin:0 auto 8px;padding:0}
+.st #wrapper2 .dataTable .contentsoeg table{width:calc(100% + 16px) !important;margin:0 -8px}
+.st #wrapper2 .dataTable .contentsoeg + table[width="500"] td{padding:0}
+.st #wrapper2 .dataTable table[width="500"] + table.kontrolskema_liste{margin-top:28px}
+
+/* Dagbog › note: the heading fields and the editor use the panel's width (the page centres them in 595 px tables) */
+.st .maincontent form:has(#dagbog) table{width:100% !important;margin-left:0 !important}
+.st .maincontent form:has(#dagbog) .contentsoegh table{width:calc(100% + 16px) !important;margin:0 -8px !important}
+.st .maincontent form:has(#dagbog) .tox-tinymce{width:100% !important}
+
+/* ---------- the wage slip ---------- */
+.st .akkordTable input[type=text],.st .akkordTableListe input[type=text]{font-size:12.5px;padding:0 3px;font-variant-numeric:tabular-nums}
+/* the slip's 50 px amount fields hold a four-digit amount with decimals in Inter */
+.st .akkordTable input.alignRight[style*="width:50px"]{width:64px !important}
+/* Lønafregning: row text 13 px, air between the head's words, and the table no longer held to the old 828 px column */
+.st table.loenafregning{font-size:13px}
+.st table.loenafregning td{padding:0 4px}
+.st .content div[style*="828px"]:has(table.loenafregning){float:none !important;width:auto !important}
+.st .content.link h3{margin:10px 0}
+.st .content.link h3 a#aTag{display:inline-flex;font-family:var(--st-font);align-items:center;height:32px;padding:0 12px;border:1px solid var(--st-line);border-radius:var(--st-r-sm);background:#fff;font-size:13.5px;font-weight:500;color:var(--st-ink);text-decoration:none}
+.st .content.link h3 a#aTag:hover{background:var(--st-panel-2)}
+
+/* the slip's save button is the main action */
+.st form[name=loen] input.button[name=gem]{background:var(--st-steel);border-color:var(--st-steel);color:#fff !important}
+.st form[name=loen] input.button[name=gem]:hover{background:var(--st-steel-3);border-color:var(--st-steel-3)}
+
+/* ---------- the head stays in view: only the rows scroll ----------
+ * The top bar is sticky everywhere. On a computer screen the breadcrumb row sticks under it, the left menu next to
+ * the list, and a list's own head under the breadcrumb row: stillads.js marks those pieces .st-sticky, gives each its
+ * top and sets --st-head-top (top bar + breadcrumb row) and --st-sticky-h (all of it). A table list keeps its header row. */
+@media (min-width:901px) and (min-height:600px){
+	.st #breadcrumbbar{position:sticky;top:var(--st-bar-h);z-index:60;background:var(--st-ground)}
+	.st #leftmenuholder{top:var(--st-head-top, calc(var(--st-bar-h) + 56px));z-index:20}
+	.st .st-sticky{position:sticky;z-index:40;background:var(--st-panel)}
+	.st .st-sticky-first{border-radius:calc(var(--st-r) - 1px) calc(var(--st-r) - 1px) 0 0}
+	.st .st-sticky-first.st-stuck{border-radius:0}
+	.st .st-listhead{display:flow-root;clear:both}
+	.st #ui-datepicker-div{z-index:100 !important}
+	.st .maincontent table.dataTable > tbody > tr:first-child > th{position:sticky;top:var(--st-head-top, calc(var(--st-bar-h) + 56px));z-index:30;background:var(--st-panel-2);box-shadow:inset 0 -1px 0 var(--st-line)}
+}
+
+/* ---------- phone: only a page with a device-width viewport gets .st-m (the Løn list and the wage slip) ---------- */
+@media (max-width:900px){
+	/* the bar: brand and user on the first line, the tabs scroll on the second */
+	.st-m .st-appbar-in{flex-wrap:wrap;height:auto;gap:0 12px;padding:0 12px}
+	.st-m .st-brand{height:46px}
+	.st-m .st-brand img{height:20px}
+	.st-m .st-user{margin-left:auto}
+	.st-m .st-user-name{display:none}
+	.st-m .st-tabs{order:3;flex:0 0 calc(100% + 24px);box-sizing:border-box;margin:0 -12px;padding:0 4px;height:42px;border-top:1px solid rgba(255,255,255,.08)}
+	.st-m .st-tab{padding:0 12px;font-size:14px}
+	.st-m .st-tab[aria-current=page]::after{bottom:0}
+	/* a worker with only Løn has one tab: no row for it (the brand opens the list) */
+	.st-m .st-tabs:has(> .st-tab:only-child){display:none}
+	.st-m input[type=text],.st-m input:not([type]),.st-m select,.st-m textarea{font-size:16px}
+
+	.st-m #wrapper{padding:0 12px 24px}
+	.st-m #breadcrumbbar{padding:8px 0 6px}
+	.st-m #breadcrumb li.st-pa a.button{height:34px}
+
+	/* the left menu as a row of chips */
+	.st-m #leftmenuholder{float:none;width:auto;position:static;margin:0 -12px 10px}
+	.st-m .leftmenu{background:transparent;border:0;box-shadow:none;padding:0;margin:0}
+	.st-m .leftmenuhead{display:none}
+	.st-m .leftmenu ul{display:flex;gap:6px;overflow-x:auto;padding:2px 12px;scrollbar-width:none}
+	.st-m .leftmenu ul::-webkit-scrollbar{display:none}
+	.st-m .leftmenu li:has(> hr){display:none}
+	.st-m .leftmenu li a{white-space:nowrap;border:1px solid var(--st-line);background:#fff;border-radius:18px;padding:8px 13px;font-size:14px}
+	.st-m .leftmenu li a.st-create{background:var(--st-red);border-color:var(--st-red);color:#fff !important}
+	.st-m .leftmenu li a.st-on{box-shadow:none;background:var(--st-steel);border-color:var(--st-steel);color:#fff}
+	.st-m .maincontent,.st-m #leftmenuholder ~ .maincontent{margin:0}
+	.st-m .content{padding:12px}
+
+	/* the list: one card per slip; the column header, the filters and the sort row are left out */
+	.st-m #paging_container > .contentkundehead,.st-m #paging_container > .contentkundesearch,.st-m .st-listhead > .contentkundehead,.st-m .st-listhead > .contentkundesearch,.st-m .maincontent > form > div[style*="height:25px"],.st-m .st-listtools > label{display:none}
+	/* "Slet sortering" stays: it also clears a case filter remembered from "Til akkordsedler" */
+	.st-m .st-listtools{float:none;height:auto;padding:4px 8px 0}
+	.st-m .st-listtools::before{display:none}
+	.st-m #paging_container .info_text{float:none;line-height:20px;padding:12px 14px 0}
+	.st-m #paging_container .page_navigation{float:none;flex-wrap:wrap;padding:6px 10px}
+	/* all slips fit on one page (abort_small_list): the pager is empty, so it leaves no band between "Slet sortering" and the first card */
+	.st-m #paging_container .page_navigation.abort_small_list{display:none}
+	.st-m #things > li[data-loen]{padding:12px 14px 12px 26px}
+	.st-m #things > li[data-loen]::before{left:11px;top:19px;margin-top:0}
+	.st-m #things > li[data-loen] > a{display:grid !important;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 10px;min-height:0}
+	.st-m #things > li[data-loen] > a > span{flex:none !important;width:auto !important;text-align:left !important;padding:0 !important}
+	.st-m #things > li[data-loen] span.felt01{grid-area:1 / 1}
+	.st-m #things > li[data-loen] span.felt02{grid-area:1 / 2;color:var(--st-ink-3) !important}
+	.st-m #things > li[data-loen] span.felt11{grid-area:1 / 3;font-weight:600;text-align:right !important}
+	.st-m #things > li[data-loen] span.felt07{grid-area:2 / 1 / 3 / 4}
+	.st-m #things > li[data-loen] span.felt08{grid-area:3 / 1 / 4 / 3;color:var(--st-ink-3) !important;font-size:13px}
+	.st-m #things > li[data-loen] span.felt05{grid-area:3 / 3;font-size:13px;text-align:right !important}
+	.st-m #things > li[data-loen] span:is(.felt03,.felt04,.felt06,.felt09,.felt10){display:none}
+
+	/* the slip: one field per line, full width */
+	.st-m .contentA{width:auto !important;padding:0}
+	.st-m .contentA .row{display:flex;flex-wrap:wrap;gap:6px 8px;margin:0 0 12px;min-height:0}
+	.st-m .contentA .row > .clear{display:none}
+	.st-m .contentA .leftSmall{flex:0 0 100%;width:auto;float:none;padding:0;font-size:13px;font-weight:600;color:var(--st-ink-2)}
+	.st-m .contentA .row > [class^=right]{float:none;width:auto;flex:1 1 110px;min-width:0;padding:0}
+	.st-m .contentA .row > .rightNoWidth:not(:has(select, input, textarea)){flex:0 0 100%;color:var(--st-ink-3);font-size:13px}
+	.st-m .contentA .row > .rightNoWidth:has(> p:empty){display:none}
+	.st-m .contentA .row > .rightNoWidth p{margin:0}
+	.st-m .contentA input[type=text],.st-m .contentA select,.st-m .contentA textarea{width:100% !important;box-sizing:border-box;min-height:42px}
+	.st-m .content > table[width="780"]{width:100% !important;margin:4px 0 0}
+	.st-m .content > table[width="780"] tr{display:block}
+	.st-m .content > table[width="780"] td{display:inline-block;padding:1px 10px 1px 0}
+
+	/* the slip's tables: one card per line (stillads.js labels the cells) */
+	.st-m table.st-cards:not([style*="none"]){display:block !important;width:100% !important}
+	.st-m table.st-cards thead{display:none}
+	.st-m table.st-cards tbody{display:block}
+	.st-m table.st-cards tbody tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px;padding:12px;margin:0 0 10px;border:1px solid var(--st-line) !important;border-radius:10px;background:#fff !important}
+	.st-m table.st-cards td{display:block;padding:0 !important;border:0 !important;text-align:left !important;min-width:0;width:auto !important}
+	.st-m table.st-cards td[data-label]::before{content:attr(data-label);display:block;font-size:11.5px;font-weight:600;color:var(--st-ink-3);margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+	.st-m table.st-cards td.st-wide,.st-m table.st-cards td.st-title{grid-column:1 / -1}
+	.st-m table.st-cards td.st-title{font-size:15px;font-weight:600}
+	.st-m table.st-cards td.st-name{order:-1;font-size:15px;font-weight:600}
+	.st-m table.st-cards td.st-name::before{display:none !important}
+	.st-m table.akkordTableListe.st-cards tbody tr{gap:6px 8px;padding:10px 12px}
+	.st-m table.akkordTableListe.st-cards input[type=text]{height:36px}
+	.st-m .st-notes p{margin:0;font-size:13.5px}
+	.st-m table.st-cards td.st-half{grid-column:span 2}
+	.st-m table.st-cards td.st-blank{display:none}
+	.st-m table.st-cards tbody tr.st-total{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding:9px 2px;margin:0;border:0 !important;border-bottom:1px solid var(--st-line-2) !important;border-radius:0;background:transparent !important;font-variant-numeric:tabular-nums}
+	.st-m table.st-cards tr.st-total td.st-title{flex:1 1 auto;font-size:14px}
+	.st-m table.st-cards tr.st-total td[data-label]::before{display:inline;margin:0 5px 0 0;font-weight:500}
+	.st-m table.st-cards input[type=text]{width:100% !important;box-sizing:border-box;height:42px;font-size:16px !important;padding:0 8px}
+	.st-m table.st-cards input[type=checkbox]{width:22px;height:22px;margin:8px 0}
+	.st-m .content.link h3 a#aTag{height:42px;font-size:15px}
+
+	/* the slip's buttons stay at the bottom of the screen */
+	.st-m form[name=loen] .content.printDisplayNone{position:sticky;bottom:0;z-index:5;background:#fff;border-top:1px solid var(--st-line);margin:0 -1px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-radius:0 0 var(--st-r) var(--st-r)}
+	.st-m form[name=loen] .content.printDisplayNone hr{display:none}
+	.st-m form[name=loen] .content.printDisplayNone .contentA{display:flex;flex-wrap:wrap;gap:8px}
+	.st-m form[name=loen] .content.printDisplayNone .contentA p{flex:0 0 100%;margin:0;font-size:13px}
+	.st-m form[name=loen] .content.printDisplayNone .button{flex:1 1 0;height:44px;font-size:16px;margin:0 !important}
+}
+
+@media print{
+	.st-appbar,.st .st-pageactions,.st #leftmenuholder{display:none !important}
+	body.st{background:#fff}
+	.st .maincontent{border:0;box-shadow:none}
+	.st #leftmenuholder ~ .maincontent{margin-left:0}
+}
