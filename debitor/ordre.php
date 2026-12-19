@@ -308,6 +308,7 @@
 //                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
 // 20261218 CL/MMR Merged master into MB-178.
 // 20261219 CL/MMR SST-1132 Kredit through the case exception (SST-967) gives the credit note the case's sag_id, so it stands on the case and the same user can open it again.
+//                 It also gets its creation time (datotid) and the credited order's nr and tilbudnr, as a copy on the case does, so the case page dates and names it (Codex round 1).
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -2463,6 +2464,15 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 			$kredRow = db_fetch_array(db_select("select omvbet from ordrer where id = '" . (int)$kred_ord_id . "'", __FILE__ . " linje " . __LINE__));
 			if ($kredRow && $kredRow['omvbet']) $nyOmvbet = 'on';
 		}
+		# SST-1132 a credit note taken through the case exception stands on the case page, which shows and sorts the
+		# case's orders by datotid and names them by nr and tilbudnr: it gets its creation time and the credited
+		# order's numbers, as a copy on the case does (the Kopier insert further down).
+		$caseColumns = $caseValues = '';
+		if ($sst967_inherit_header) {
+			$caseSource = $kred_ord_id ? db_fetch_array(db_select("select tilbudnr, nr from ordrer where id = '" . (int)$kred_ord_id . "'", __FILE__ . " linje " . __LINE__)) : false;
+			$caseColumns = ", sag_id, tilbudnr, nr, datotid";
+			$caseValues = ", '" . (int) $sag_workflow_case_id . "', '" . (int) ifset($caseSource, 'tilbudnr', 0) . "', '" . (int) ifset($caseSource, 'nr', 0) . "', '" . date('U') . "'";
+		}
 		$qtxt = "INSERT INTO ordrer (";
 		$qtxt .= "ordrenr, konto_id, kontonr, kundeordnr, firmanavn, addr1, addr2, postnr, ";
 		$qtxt .= "bynavn, land, kontakt, lev_navn, lev_addr1, lev_addr2, lev_postnr, ";
@@ -2472,7 +2482,7 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 		$qtxt .= "felt_1, felt_2, felt_3, felt_4, felt_5, vis_lev_addr, omvbet";
 		# SST-1132 a credit note taken through the case exception belongs to that case, as an order created from the
 		# case does (SST-967): without it the case gate refuses the credit note the next time it is opened.
-		$qtxt .= $sst967_inherit_header ? ", sag_id" : "";
+		$qtxt .= $caseColumns;
 		$qtxt .= ") VALUES (";
 		$qtxt .= "'$ordrenr', '$konto_id', '$kontonr', '$kundeordnr', '$firmanavn', '$addr1', '$addr2', '$postnr', ";
 		$qtxt .= "'$bynavn', '$land', '$kontakt', '$lev_firmanavn', '$lev_addr1', '$lev_addr2', '$lev_postnr', ";
@@ -2480,7 +2490,7 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 		$qtxt .= "'$cvrnr', '$ean', '$institution', '$email', '" . db_escape_string((string) $mail_fakt) . "', '" . db_escape_string((string) $phone) . "', '$notes', '" . db_escape_string((string) $art) . "', '$ordredate', ";
 		$qtxt .= "'" . (float) $momssats . "', " . (int) $status . ", '" . db_escape_string((string) $ref) . "','" . db_escape_string((string) $performed_by) . "', '" . db_escape_string((string) $lev_adr) . "', '" . db_escape_string((string) $valuta) . "', '" . db_escape_string((string) $masterprojekt) . "', '" . db_escape_string((string) $formularsprog) . "', '" . db_escape_string((string) $pbs) . "', '$afd', ";
 		$qtxt .= "'0', '$felt_1', '$felt_2', '$felt_3', '$felt_4', '$felt_5', '$vis_lev_addr', '$nyOmvbet'";
-		$qtxt .= $sst967_inherit_header ? ", '" . (int) $sag_workflow_case_id . "'" : "";
+		$qtxt .= $caseValues;
 		$qtxt .= ")";
 		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
 
