@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// -----------lager/minmaxstock.php------------ver 5.0.0-------2026.10.22----
+// -----------lager/minmaxstock.php------------ver 5.1.1-------2026.12.06----
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -26,6 +26,7 @@
 // 20260729 LOE Initiated some variables to array, and guarded against unset groups and items to avoid warnings and errors.
 // 20261022 CL/NTR "Luk" link: build the return query with http_build_query() and print the href quoted and HTML-escaped (XSS via vgrp & co.).
 //                 afd is cast to int and vgrp/vnr/vname escaped before they go into SQL; GET reads use ifset().
+// 20261206 GEM/LH Extracted min/max reorder calculation into lager/minmaxstockHelper.php.
 
 @session_start();
 $s_id=session_id();
@@ -39,11 +40,12 @@ $vk_kost=NULL;
 include("../includes/connect.php");
 include("../includes/online.php");
 include("../includes/std_func.php"); 
-
+include(__DIR__ . "/minmaxstockHelper.php");
 
 $vGr = array();
-$stk = array();
-$stock = array();
+$warehouses = array();
+$items = array();
+$stockRows = array();
 
 $afd = (int)ifset($_GET, 'afd', 0);
 $vgrp = ifset($_GET, 'vgrp');
@@ -51,11 +53,6 @@ $vnr = ifset($_GET, 'vnr');
 $vname = ifset($_GET, 'vname');
 
 $itemId = array();
-$itemNo = array();
-$itemGrp = array();
-$itemMin = array();
-$itemMax = array();
-$itemDescription = array();
 
 if ($popup) {
 	$returside = "../includes/luk.php";
@@ -96,17 +93,13 @@ while ($r = db_fetch_array($q)) {
 	$vGrDescription[$x]=$r['beskrivelse'];
 	$x++;
 }
-$x=0;
 $qtxt = "select kodenr,beskrivelse from grupper where art = 'LG' ";
 if ($afd) $qtxt.= "and kodenr='$afd' ";
 $qtxt.= "order by kodenr";
 $q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 while ($r = db_fetch_array($q)) {
-	$stk[$x]=$r['kodenr'];
-	$stkDescription[$x]=$r['beskrivelse'];
-	$x++;
+	$warehouses[] = array('kodenr' => $r['kodenr'], 'beskrivelse' => $r['beskrivelse']);
 }
-$x=0;
 $qtxt = "select id,varenr,beskrivelse,min_lager,max_lager,gruppe from varer where lukket != 'on' and min_lager > '0' ";
 if ($vnr && $vnr != '*') {
 	$vnr=db_escape_string(str_replace('*','%',$vnr));
@@ -122,28 +115,17 @@ $qtxt.= "order by gruppe, varenr";
 $q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 while ($r = db_fetch_array($q)) {
 	if (in_array($r['gruppe'],$vGr)) {
-		$itemId[$x]=$r['id'];
-		$itemNo[$x]=$r['varenr'];
-		$itemGrp[$x]=$r['gruppe'];
-		$itemMin[$x]=$r['min_lager']*1;
-		$itemMax[$x]=$r['max_lager']*1;
-		$itemDescription[$x]=$r['beskrivelse'];
-		$x++;
+		$itemId[] = $r['id'];
+		$items[] = $r;
 	}
 }
-$x=0;
 $qtxt = "select * from lagerstatus ";
 if ($afd) $qtxt.= "where lager = '$afd' ";
 $qtxt.= "order by vare_id,variant_id,lager";
 $q=db_select($qtxt,__FILE__ . " linje " . __LINE__);
 while ($r = db_fetch_array($q)) {
 	if (in_array($r['vare_id'],$itemId)) {
-		$location[$x]=$r['lok1'];
-		$stockItemId[$x]=$r['vare_id'];
-		$variant_id[$x]=$r['variant_id'];
-		$stockNo[$x]=$r['lager'];
-		$stock[$x]=$r['beholdning'];
-		$x++;
+		$stockRows[] = $r;
 	}
 }
 $bgc=$bgcolor2;
@@ -153,39 +135,21 @@ print "<tr bgcolor='$bgc'><td>Afd</td><td>Varenr</td><td>Beskrivelse</td><td wid
 print "<td width='80px' align='center'>Min</td><td width='80px' align='center'>Max</td>";
 print "<td width='80px' align='center'>Køb</td><tr>";
 fwrite($fp,"Afd;Varenr;Beskrivelse;Beholdning;Min;Max;".mb_convert_encoding('Køb', 'ISO-8859-1', 'UTF-8')."\n");
-if (empty($vGr) || empty($itemGrp)) {
+if (empty($vGr) || empty($items)) {
 	print "<tr><td colspan='7' align='center'>".findtekst('1685|Item does not belong to any item group - check item and settings!',$sprog_id)."</td></tr>";
-} elseif (empty($stk)) {
+} elseif (empty($warehouses)) {
 	print "<tr><td colspan='7' align='center'>No stock locations match the selected department!</td></tr>"; //to be translated by Sors at a later time.
-} elseif (empty($stock)) {
+} elseif (empty($stockRows)) {
 	print "<tr><td colspan='7' align='center'>No stock data found for the selected filters!</td></tr>";
 }
-for ($a=0;$a<count($vGr);$a++) {
-	if (in_array($vGr[$a],$itemGrp)) {
-		$stocksum = 0; // initialize per group
-		for ($b=0;$b<count($itemId);$b++) {
-			for ($c=0;$c<count($stk);$c++) {
-				for ($d=0;$d<count($stock);$d++) {
-				if ($stk[$c]==$stockNo[$d] && $itemId[$b]==$stockItemId[$d]) $stocksum+=$stock[$d];
-					$min=$itemMin[$b];
-					if ($db=='bizsys_49') $min++;
-					if ($itemId[$b]==$stockItemId[$d] && $stockNo[$d]==$stk[$c] && $itemMin[$b]>0 && $itemMax[$b]>0 
-					&& $itemGrp[$b]==$vGr[$a] && $min >= $stock[$d]) {
-						if (!isset($stock[$d])) $stock[$d]=0;
-						($bgc==$bgcolor)?$bgc=$bgcolor2:$bgc=$bgcolor;
-						print "<tr bgcolor='$bgc'>";
-						print "<td>$stkDescription[$c]</td><td>$itemNo[$b]</td><td>$itemDescription[$b]</td>";
-						fwrite($fp,"$stkDescription[$c];".mb_convert_encoding($itemNo[$b], 'ISO-8859-1', 'UTF-8').";".mb_convert_encoding($itemDescription[$b], 'ISO-8859-1', 'UTF-8').";");
-						print "<td align='right'>". dkdecimal($stock[$d]) ."</td><td align='right'>". dkdecimal($itemMin[$b]) ."</td>";
-						fwrite($fp,dkdecimal($stock[$d]) .";". dkdecimal($itemMin[$b]) .";");
-						print "<td align='right'>". dkdecimal($itemMax[$b]) ."</td><td align='right'>". dkdecimal($itemMax[$b]-$stock[$d]) ." </td>";
-						fwrite($fp,dkdecimal($itemMax[$b]) .";". dkdecimal($itemMax[$b]-$stock[$d]) ."\n");
-						print "</tr>\n";
-					}
-				}
-			}
-		}
-	}
+foreach (minmaxstock_calculate_rows($vGr, $items, $warehouses, $stockRows, $db) as $row) {
+	($bgc == $bgcolor) ? $bgc = $bgcolor2 : $bgc = $bgcolor;
+	print "<tr bgcolor='$bgc'>";
+	print "<td>{$row['warehouse']}</td><td>{$row['varenr']}</td><td>{$row['beskrivelse']}</td>";
+	print "<td align='right'>{$row['stock_dk']}</td><td align='right'>{$row['min_dk']}</td>";
+	print "<td align='right'>{$row['max_dk']}</td><td align='right'>{$row['buy_dk']} </td>";
+	print "</tr>\n";
+	fwrite($fp, $row['csv_line']);
 }
 fclose ($fp);
 print "</tbody></table></td></tr>";

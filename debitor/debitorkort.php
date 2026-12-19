@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/debitorkort.php --- ver 5.1.1 --- 2026-11-14 ---
+// --- debitor/debitorkort.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -153,6 +153,9 @@
 // 20261114 CL/ASR Merge of master: this card's stale-save check is master's MB-82 alone (recordHash, debitorkortIncludes/staleSave.php), as the owner decided.
 //                 The testlab's card version is taken out again: account_card_begin_save(), card_version, its card transaction and the Kundetype written before the form.
 //                 The delivery-address save has its own transaction again, and the delete guard (account_has_entries()) stays.
+// 20261214 CL/SS SD-910 A customer with contacts and no kontotype gets Erhverv too, so the card shows its contacts, Hjemmeside and EAN-nr.
+// 20261215 CL/SS SD-910 That reload keeps returside, ordre_id and fokus, so Tilbage still goes back to the order.
+// 20261218 CL/MJ SST-1166 A printed invoice overview over several sheets no longer has the buttons on top of its last rows.
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -2573,11 +2576,17 @@ if(false !== $y2){
 ###########
 
 
-if ((!$kontotype && !$_private && !isset($an_id))) { //insert erhverv as default if not set in adresser table
+if (!$kontotype && (!$_private || isset($an_id))) { //insert erhverv as default if not set in adresser table; a customer with contacts can't be privat
 
 	db_modify("UPDATE adresser SET kontotype = 'erhverv' WHERE id = '$id' ", __FILE__ . " linje " . __LINE__);
 	$kontotype = 'erhverv';
-	print "<meta http-equiv='refresh' content='0;url=debitorkort.php?id=$id'>";
+	$reloadQuery = http_build_query(array_filter([
+		'id'        => $id,
+		'returside' => nav_sanitize_returside($_GET['returside']),
+		'ordre_id'  => $_GET['ordre_id'],
+		'fokus'     => $_GET['fokus'],
+	], fn($value) => $value !== null && $value !== ''));
+	print "<meta http-equiv='refresh' content='0;url=debitorkort.php?$reloadQuery'>";
 } elseif (($kontotype && $_private) && !isset($an_id)) {
 
 	db_modify("UPDATE adresser SET kontotype = 'privat' WHERE id = '$id' ", __FILE__ . " linje " . __LINE__);
@@ -3807,6 +3816,17 @@ document.addEventListener('DOMContentLoaded', function() {
 		overflow: hidden;
 	}
 
+	/* As flex columns these boxes end too early when the list takes several sheets, and the buttons land on its last rows */
+	@media print {
+		body,
+		.outer-datatable-wrapper,
+		.purchase-history-wrapper,
+		#datatable-wrapper-purchase_history,
+		#datatable-wrapper-purchase_history form,
+		#datatable-wrapper-purchase_history .datatable-search-wrapper {
+			display: block;
+		}
+	}
 
 </style>
 

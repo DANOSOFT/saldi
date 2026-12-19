@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/signupIncludes/signupFunc.php --- ver 5.1.0 --- 2026-11-02 ---
+// --- includes/signupIncludes/signupFunc.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -60,6 +60,8 @@
 //                 The CVR cache is written with an upsert, and IPv4-mapped client addresses count as their IPv4 address.
 //                 A CVR number is looked up with master's cvrLookupCompany() (Datafordeleren, the server's key, no daily quota); cvrapi.dk only searches names,
 //                 with master's User-Agent and refusal pause, and an ended company is not found by either.
+// 20261214 CL/ASR The trial is 14 days unless the trial_days setting says otherwise (was 30), as the website says.
+// 20261216 CL/ASR The trial is 30 days again unless the trial_days setting says otherwise, as the rest of the web says (owner).
 
 /** @var string $sqhost  from includes/connect.php */
 /** @var string $squser  from includes/connect.php */

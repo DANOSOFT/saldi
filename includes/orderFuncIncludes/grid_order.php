@@ -19,8 +19,10 @@
 //                 open on focus as well as hover (same change as includes/grid.php).
 // 20261125 CDX/NTR Escape text and dropdown cells with the same helper as the general and supplier-order grids.
 // 20261126 CDX/NTR Preserve LATIN9 display text and search terms through shared text preparation.
+// 20261218 CL/MJ SST-1166 The print rules come from grid/printStyle.php, so a printed list has all the rows of the page shown.
 
 include_once(__DIR__ . '/../grid/text.php');
+include_once(__DIR__ . '/../grid/printStyle.php');
 
 /** 
  * Extracts values from a specific column in a multi-dimensional array.
@@ -2418,6 +2420,7 @@ function render_search_style() {
 
     </style>
 STYLE;
+    echo grid_print_style();
 }
 
 /**

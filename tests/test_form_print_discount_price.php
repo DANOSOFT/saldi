@@ -1,5 +1,7 @@
 <?php
 // 20260915 CDX/PHR Preserve real discount amounts when printing without a stored set price.
+// 20261206 GEM/LH Restrict test script to CLI execution.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 set_error_handler(function ($severity, $message) { throw new RuntimeException($message); });
 $source = file_get_contents(__DIR__ . '/../includes/formfunk.php');

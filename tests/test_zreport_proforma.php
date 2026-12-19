@@ -7,8 +7,10 @@
 //                 The Z-report's row lock makes a second Z-report and the real proformaCount() writer wait (Codex verification round 2).
 //                 A register without a counter row gets one before the lock, so a first proforma print cannot slip past two Z-reports (Codex round 3).
 // 20261027 CL/NTR SST-897 Cleanup rolls back open transactions, closes the second connection and the writer before dropping the schema, and keeps the original failure (CodeRabbit, PR #894).
+// 20261206 GEM/LH Restrict test script to CLI execution.
 // Run with SALDI_CHAR_PGHOST / PGPORT / PGUSER / PGPASS / PGDATABASE (all prefixed SALDI_CHAR_).
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 error_reporting(E_ALL);
 // A failing query raises a PHP warning; turning it into an exception stops the test the way
 // the live page stops on its generic database error alert.
