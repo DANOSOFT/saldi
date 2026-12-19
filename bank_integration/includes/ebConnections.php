@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- bank_integration/includes/ebConnections.php --- ver 5.1.1 --- 2026-11-19 ---
+// --- bank_integration/includes/ebConnections.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -42,6 +42,7 @@
 // 20261118 CL/LH Disconnecting an account (Afbryd, or left out of a renewal) clears its old fetch error, which promised an automatic retry.
 // 20261119 CL/LH The feed lists each day in the bank's own order (day_position), then lines without a balance newest stored first, as before.
 // 20261119 CL/LH A secondary identity no longer joins two accounts whose account numbers differ: Nordea gives both accounts of one agreement the same "other" identifier, and a consent sharing only the second account took over the first account's row. Checked on the primary match too.
+// 20261218 LOE SST-1158 The feed list also reads bank_transactions.not_seen_at for the imported-line hint.
 
 require_once __DIR__ . '/ebSync.php';
 
@@ -461,7 +462,7 @@ function ebListTransactions(int $accountId, string $reviewState, int $limit = 20
         throw new EbUserError(ebT(findtekst('bank.feed.unknown_filter|Ukendt filter.', ebLang())));
     }
     return ebRows('SELECT t.id, t.account_id, t.booking_date, t.value_date, t.date_override, t.transaction_date, t.amount, t.currency, t.description,
-        t.counterparty, t.bank_reference, t.review_state, t.review_reason, t.identical_group, t.changed_payload, t.link_id,
+        t.counterparty, t.bank_reference, t.review_state, t.review_reason, t.identical_group, t.changed_payload, t.link_id, t.not_seen_at,
         l.bilag, l.kladde_id, l.kassekladde_id, l.disposition FROM bank_transactions t LEFT JOIN bank_import_links l ON l.id=t.link_id
         WHERE t.account_id=' . (int)$accountId . ' AND t.review_state=' . ebSql($reviewState)
         . (ebDate($from) === null ? '' : ' AND COALESCE(t.date_override, t.booking_date)>=' . ebSql($from))
