@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-17 ---
+// --- debitor/ordre.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -274,6 +274,9 @@
 //                 fedex_label is set only when DFM saved a consignment (201), and the POST redirects (PRG) and shows the answer once after it.
 //                 The DFM credentials are no longer logged to a fixed debug file outside the regnskab.
 //                 The block reads the posted pickup group as an integer and its optional fields with ifset(), and includes dfm_consignment.php from __DIR__.
+// 20261217 CL/MMR SST-1177 The Porto line on a new order escapes the item's description: opret_ordrelinje() stores an item line's description as given, so an apostrophe lost the line.
+//                 The Porto item number from the settings is escaped before the item lookup (Codex review).
+// 20261218 CL/MMR SST-1177 The Porto item number and the item's description are read from the database, so they are escaped with db_escape_string(..., false): a LATIN9 installation keeps their bytes (Saul's review).
 
 /**
  * Injected by ../includes/online.php, included below:
@@ -1235,9 +1238,11 @@ if (!$id && $konto_id && $kontonr && !strstr($b_submit, 'Opslag')) {
 	if ($sku != null && $sst967_inserted_id) {
 		# SST-967 the line goes on the order the insert returned. Without that id there is no proof which order
 		# this request created - the order number is not unique - so the Porto line is skipped instead.
+		$sku = db_escape_string((string) $sku, false); # SST-1177 the setting is stored text, already in the connection's encoding
 		$query = db_select("select * from varer where varenr='$sku' or varenr_alias='$sku' or stregkode='$sku' limit 1", __FILE__ . " linje " . __LINE__);
 		$vare = db_fetch_array($query);
-		opret_ordrelinje($sst967_inserted_id, $vare["id"], $vare["varenr"], 1, $vare["beskrivelse"], $vare["salgspris"], 0, 0, "DO", "", "", "", "", "", "", "", "", "", "", "", "");
+		# SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given (callers escape it)
+		opret_ordrelinje($sst967_inserted_id, $vare["id"], $vare["varenr"], 1, db_escape_string((string) $vare["beskrivelse"], false), $vare["salgspris"], 0, 0, "DO", "", "", "", "", "", "", "", "", "", "", "", "");
 	}
 
 	if ($sst967_inserted_id) {
@@ -2408,9 +2413,11 @@ if (($status < 3 || strstr($b_submit, "Kopi") || strstr($b_submit, "Kred")) && $
 		if ($sku != null) {
 			$query = db_select("select id from ordrer where ordrenr='$ordrenr' and art='DO' limit 1", __FILE__ . " linje " . __LINE__);
 			$ordre = db_fetch_array($query);
+			$sku = db_escape_string((string) $sku, false); # SST-1177 the setting is stored text, already in the connection's encoding
 			$query = db_select("select * from varer where varenr='$sku' or varenr_alias='$sku' or stregkode='$sku' limit 1", __FILE__ . " linje " . __LINE__);
 			$vare = db_fetch_array($query);
-			opret_ordrelinje($ordre["id"], $vare["id"], $vare["varenr"], 1, $vare["beskrivelse"], $vare["salgspris"], 0, 0, "DO", "", "", "", "", "", "", "", "", "", "", "", "");
+			# SST-1177 opret_ordrelinje() puts an item line's description into its INSERT as given (callers escape it)
+			opret_ordrelinje($ordre["id"], $vare["id"], $vare["varenr"], 1, db_escape_string((string) $vare["beskrivelse"], false), $vare["salgspris"], 0, 0, "DO", "", "", "", "", "", "", "", "", "", "", "", "");
 		}
 
 		$query = db_select("select id from ordrer where kontonr='$kontonr' and ordredate='$ordredate' order by id desc", __FILE__ . " linje " . __LINE__);
