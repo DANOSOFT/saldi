@@ -1,5 +1,5 @@
 <?php
-// --- includes/docsIncludes/moveDoc.php -----ver 5.1.1 ----2026-11-10---
+// --- includes/docsIncludes/moveDoc.php -----ver 5.1.1 ----2026-12-10---
 //                           LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -23,6 +23,20 @@
 // 20230724 LOE made some modifications to include alert also
 // 20240305 PHR Varioous corrections
 // 20261110 CDX/ASR Require an exact tenant/source/document match before touching files.
+// 20261210 CL/MMR SST-1097 The move back to the pool holds the pool ingestion lock (poolUploadLock()) and writes the pool_files row before the file moves, idempotent on the filename.
+//                 A folder sync between the move and the INSERT made the INSERT fail on the unique filename key and left the journal row pointing at a moved file.
+// 20261210 CL/MMR SST-1097 Codex round 6: on PostgreSQL the INSERT names ON CONFLICT (filename) only when a key can serve it, so a session that logged in before the login repair moves the document as before.
+// 20261210 CL/MMR SST-1097 Codex round 7: on PostgreSQL the check and the INSERT run under LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE instead, so neither another writer nor the login repair's key can come in between.
+//                 The pool_files table is looked for in the regnskab's own schema (DATABASE() on MySQL/MariaDB, where 'public' never matched and the move added no pool row).
+// 20261210 CL/MMR SST-1097 Codex round 8: BEGIN and COMMIT go through db_modify(), so a refused COMMIT stops before the file moves; the added row is read back before the move.
+// 20261210 CL/MMR SST-1097 Codex round 9: the pool row is read back whenever the table exists, also when the INSERT reported no row, and the move stops without it.
+// 20261210 CL/MMR SST-1097 Codex round 10: without a pool_files table (or when that lookup fails) the move stops before the file moves.
+// 20261210 CL/MMR SST-1097 Codex round 11: on PostgreSQL the read-back runs inside the locked transaction, before the COMMIT, so a lock queued behind it cannot hold the move up; the cleanup after a failed rename has its own lock_timeout.
+//                 Every refusal after the pool lock is taken releases it before the message.
+// 20261210 CL/MMR SST-1097 Codex round 12: on PostgreSQL the row is read once more after the COMMIT (a deferred trigger can remove it there), in its own transaction with lock_timeout.
+// 20261210 CL/MMR SST-1097 Codex round 13: a source that is gone (after the lock, or by the rename) or a failed rename is a failed move; only the row this request added is removed, by its id.
+// 20261210 CL/MMR SST-1097 Codex round 14: on PostgreSQL the rename happens inside the locked transaction, after SET CONSTRAINTS ALL IMMEDIATE and the read-back, and the COMMIT comes last.
+//                 Any stop before it rolls the row back with the file at its source; if the COMMIT fails, the file goes back. No read after the COMMIT, so no row can be left without its file.
 
 
 
@@ -83,52 +97,143 @@ if ($moveDoc) {
 	}
 	$new = $poolRoot . '/' . basename($fileName);
 
-	// Move the actual file to pulje
-	if (file_exists($moveDoc) && !file_exists($new)) {
-		$moveResult = rename($moveDoc, $new);
-		if (!$moveResult) {
-			echo '<script type="text/javascript">';
-			echo "alert('Kunne ikke flytte filen til pulje.');";
-			echo "window.history.back();";
-			echo '</script>';
-			exit;
-		}
-	} elseif (file_exists($new)) {
+	// SST-1097: the move and the pool_files row happen under the pool ingestion lock that upload, folder sync and the
+	// REST attachment take (poolUploadLock()), so a folder sync can no longer register the moved file between the
+	// rename and the INSERT; with the unique filename key that INSERT stopped the page and left the journal row behind.
+	// The lock is released when this request ends (every exit below ends it).
+	require_once __DIR__ . '/poolUpload.php';
+	try {
+		$movePoolLock = poolUploadLock($poolRoot);
+	} catch (RuntimeException $e) {
+		echo '<script type="text/javascript">';
+		echo "alert('Kunne ikke flytte filen til pulje.');";
+		echo "window.history.back();";
+		echo '</script>';
+		exit;
+	}
+
+	// SST-1097: a source another request removed meanwhile (e.g. Slet) is not moved; checked again at the rename.
+	if (!file_exists($moveDoc)) {
+		fclose($movePoolLock);
+		echo '<script type="text/javascript">';
+		echo "alert('Kunne ikke flytte filen til pulje.');";
+		echo "window.history.back();";
+		echo '</script>';
+		exit;
+	}
+	if (file_exists($new)) {
 		// File already exists in pulje
+		fclose($movePoolLock);
 		echo '<script type="text/javascript">';
 		echo "alert('Filen findes allerede i pulje.');";
 		echo "window.history.back();";
 		echo '</script>';
 		exit;
 	}
-	
-	// Insert into pool_files database table
-	$qtxt = "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'pool_files'";
-	if (db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-		$baseName = pathinfo($fileName, PATHINFO_FILENAME);
-		$fileDate = date("Y-m-d H:i:s");
-		
-		// Check if entry already exists
-		$qtxt = "SELECT id FROM pool_files WHERE filename = '". db_escape_string($fileName) ."'";
-		if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-			// MB-42: the hash is stored here too, so no writer leaves content_sha256 NULL and the
-			// pool can recognise this bilag if the same file arrives again under another name.
-			$moveContentHash = poolContentHashColumnExists() ? poolContentHashForFile($new) : '';
-			$moveContentHashColumn = ($moveContentHash) ? ', content_sha256' : '';
-			$moveContentHashSql = ($moveContentHash) ? ", '" . db_escape_string($moveContentHash) . "'" : '';
-			$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, file_date, invoice_number, description" . $moveContentHashColumn . ") VALUES (
-				'". db_escape_string($fileName) ."',
-				'". db_escape_string($baseName) ."',
-				'',
-				'',
-				'". db_escape_string($fileDate) ."',
-				'',
-				''" . $moveContentHashSql . "
-			)";
-			db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+
+	// SST-1097: the pool row is written and confirmed first, and the journal row is only removed after the file has moved.
+	// Every refusal below releases the pool lock and shows the same message; nothing is moved or kept half-done.
+	$moveInTransaction = false;
+	$moveRefuse = static function () use (&$movePoolLock, &$moveInTransaction) {
+		if ($moveInTransaction) {
+			// The row this attempt wrote goes away at once; the file is still at its source.
+			db_modify("ROLLBACK", __FILE__ . " linje " . __LINE__);
+			$moveInTransaction = false;
 		}
+		if (is_resource($movePoolLock)) {
+			fclose($movePoolLock);
+		}
+		echo '<script type="text/javascript">';
+		echo "alert('Kunne ikke flytte filen til pulje.');";
+		echo "window.history.back();";
+		echo '</script>';
+		exit;
+	};
+	$movePoolRowAdded = false;
+	// SST-1097: the table is looked for in this regnskab's own schema (MySQL/MariaDB: the database, not 'public'), so a
+	// MySQL regnskab gets its pool row too. Without the table (or when the lookup fails) the pool could neither register
+	// nor list the file, so the move is refused.
+	$moveMysql = in_array($db_type, array('mysql', 'mysqli'), true);
+	$moveSchema = $moveMysql ? 'DATABASE()' : 'current_schema()';
+	$qtxt = "SELECT table_name FROM information_schema.tables WHERE table_schema = $moveSchema AND table_name = 'pool_files'";
+	if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+		$moveRefuse();
 	}
-	
+	$baseName = pathinfo($fileName, PATHINFO_FILENAME);
+	$fileDate = date("Y-m-d H:i:s");
+	// MB-42: the hash is stored here too, so no writer leaves content_sha256 NULL and the
+	// pool can recognise this bilag if the same file arrives again under another name.
+	// SST-1097: hashed from the source before the table lock below, so the lock covers only the statements.
+	$moveContentHash = poolContentHashColumnExists() ? poolContentHashForFile($moveDoc) : '';
+	$moveContentHashColumn = ($moveContentHash) ? ', content_sha256' : '';
+	$moveContentHashSql = ($moveContentHash) ? ", '" . db_escape_string($moveContentHash) . "'" : '';
+	if ($moveMysql) {
+		// A row another writer added meanwhile is kept, as in poolUploadRegisterFile(); the clause needs no key.
+		$moveConflict = ' ON DUPLICATE KEY UPDATE id = id';
+	} else {
+		// SST-1097: on PostgreSQL the check, the INSERT, the read-back and the rename all happen in one transaction that
+		// holds pool_files in SHARE ROW EXCLUSIVE mode: no other session can add a row (also writers outside the pool lock,
+		// e.g. poolCapture.php) and the login repair cannot add the unique filename key in between, so the plain INSERT
+		// works with or without the key. lock_timeout bounds every wait in it; any stop before the COMMIT rolls the row
+		// back with the file still at its source. BEGIN and COMMIT go through db_modify(), which stops on a refused
+		// statement (transaktion() does not check the COMMIT).
+		$moveConflict = '';
+		db_modify("BEGIN", __FILE__ . " linje " . __LINE__);
+		$moveInTransaction = true;
+		db_modify("SET LOCAL lock_timeout = '15s'", __FILE__ . " linje " . __LINE__);
+		db_modify("LOCK TABLE pool_files IN SHARE ROW EXCLUSIVE MODE", __FILE__ . " linje " . __LINE__);
+	}
+
+	// Check if entry already exists
+	$qtxt = "SELECT id FROM pool_files WHERE filename = '". db_escape_string($fileName) ."'";
+	if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
+		$qtxt = "INSERT INTO pool_files (filename, subject, account, amount, file_date, invoice_number, description" . $moveContentHashColumn . ") VALUES (
+			'". db_escape_string($fileName) ."',
+			'". db_escape_string($baseName) ."',
+			'',
+			'',
+			'". db_escape_string($fileDate) ."',
+			'',
+			''" . $moveContentHashSql . "
+		)" . $moveConflict;
+		$movePoolRowAdded = ((int)db_modify($qtxt, __FILE__ . " linje " . __LINE__, false, null, true) > 0);
+	}
+	if (!$moveMysql) {
+		// SST-1097: deferred constraints and constraint triggers run now instead of at the COMMIT, so whatever they do
+		// (refuse the row, remove it) is seen by the read-back below while the move can still stop.
+		db_modify("SET CONSTRAINTS ALL IMMEDIATE", __FILE__ . " linje " . __LINE__);
+	}
+	// SST-1097: a pool row for the file (this request's or another writer's) must be there, also when the INSERT was
+	// accepted without writing a row. Read under the move's own table lock, so nothing queued behind it can hold it up.
+	$movePoolRow = db_fetch_array(db_select("SELECT id FROM pool_files WHERE filename = '" . db_escape_string($fileName) . "'", __FILE__ . " linje " . __LINE__));
+	if (!$movePoolRow) {
+		$moveRefuse();
+	}
+
+	// Move the actual file to pulje. SST-1097: a source that is gone by now (removed by another request) or a rename
+	// that fails is a failed move. PostgreSQL: the exit rolls the row back. MySQL/MariaDB (no transaction): only the row
+	// this request added is removed again, by its id, and other writers' rows are kept.
+	if (!file_exists($moveDoc) || !rename($moveDoc, $new)) {
+		if ($moveMysql && $movePoolRowAdded) {
+			db_modify("DELETE FROM pool_files WHERE id = " . (int)$movePoolRow['id'], __FILE__ . " linje " . __LINE__);
+		}
+		$moveRefuse();
+	}
+	if (!$moveMysql) {
+		// SST-1097: should the COMMIT itself fail (db_modify() then ends the request and PostgreSQL drops the row), the
+		// file goes back to its source, so the journal row and the file still match.
+		$moveCommitted = false;
+		register_shutdown_function(static function () use (&$moveCommitted, $moveDoc, $new) {
+			if (!$moveCommitted && file_exists($new) && !file_exists($moveDoc)) {
+				rename($new, $moveDoc);
+			}
+		});
+		db_modify("COMMIT", __FILE__ . " linje " . __LINE__);
+		$moveCommitted = true;
+		$moveInTransaction = false;
+	}
+	fclose($movePoolLock);
+
 	// Call the extraction API to get invoice data
 	$extractionSuccess = false;
 	$puljePath = dirname($new);

@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- includes/opretfunc.php --- ver 5.1.1 --- 2026-12-07 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -43,6 +43,8 @@
 // 20261105 CL/LH betalinger gets openpost_id, the open post a payment pays, as includes/betweenUpdates.php adds it on existing accounts.
 // 20261110 CDX/NTR Release 5.1.1: create tekst_key and its lookup index for new tenants.
 // 20261117 CL/ASR kassekladde gets ompost_id, the posted line a line written by Tilbagefør reverses, as includes/betweenUpdates.php adds it on existing accounts.
+// 20261207 CL/MMR SST-1097 A new regnskab's pool_files gets the current schema (as poolUploadEnsureSchema()): norm_amount, manually_edited, source_sha256, the vendor_* columns, the norm_amount index and, on PostgreSQL, a unique filename.
+//                 Without the unique filename every upload to the Bilagspulje stopped (ON CONFLICT (filename)), and the file stayed in the pulje folder without a row; same code as SD-815 (PR #1110), taken out so the fix does not wait for it.
 
 /**
  * Create a new regnskab: a master `regnskab` row plus a full dedicated tenant
@@ -622,10 +624,19 @@ if ($db_type=="mysql" or $db_type=="mysqli") {
 
 	db_modify("CREATE TABLE stockmovement ($id_column, vareid integer, beholdning integer, PRIMARY KEY (id))", __FILE__ . " linje " . __LINE__);
 
-	$qtxt = "CREATE TABLE pool_files ($id_column, filename varchar(255), subject text, account varchar(50), ";
-	$qtxt.= "amount varchar(50), file_date varchar(50), updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP, ";
-	$qtxt.= "invoice_number varchar(100), description text, currency varchar(10), content_sha256 char(64), PRIMARY KEY (id))";
+	// SD-815: the schema the pool writers expect (poolUploadEnsureSchema(), includes/opdat_func/ensurePoolFilesSchema.php).
+	$qtxt = "CREATE TABLE pool_files ($id_column, filename varchar(255) NOT NULL, subject text, account varchar(50), ";
+	$qtxt.= "amount varchar(50), norm_amount numeric(15,3), file_date varchar(50), updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP, ";
+	$qtxt.= "invoice_number varchar(100), description text, manually_edited boolean NOT NULL DEFAULT false, currency varchar(10), ";
+	$qtxt.= "content_sha256 char(64), source_sha256 char(64), vendor_name text, vendor_cvr varchar(20), vendor_iban varchar(40), ";
+	$qtxt.= "vendor_konto_id integer, vendor_score numeric(4,3), vendor_match varchar(10), PRIMARY KEY (id))";
 	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+	// SST-1097: PostgreSQL only, where ON CONFLICT (filename) needs it. On MySQL/MariaDB a full utf8mb4 varchar(255) key
+	// can exceed the 767-byte limit of ROW_FORMAT=COMPACT and stop the new regnskab; ON DUPLICATE KEY works without it.
+	if ($db_type != "mysql" && $db_type != "mysqli") {
+		db_modify("CREATE UNIQUE INDEX pool_files_filename_uidx ON pool_files (filename)", __FILE__ . " linje " . __LINE__);
+	}
+	db_modify("CREATE INDEX idx_pool_files_norm_amount ON pool_files (norm_amount)", __FILE__ . " linje " . __LINE__);
 
 	db_modify("CREATE TABLE kontakt_emails ($id_column, konto_id integer NOT NULL, email varchar(255) NOT NULL, email_type varchar(50) DEFAULT '', PRIMARY KEY (id))", __FILE__ . " linje " . __LINE__);
 
