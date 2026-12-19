@@ -183,7 +183,6 @@ Pages that included `includes/online.php` without setting `$modulnr` were given 
 | sager/bilag_ansatmappe.php | `any` | auto (directory/filename rule) |
 | sager/bilag_mappe.php | `any` | auto (directory/filename rule) |
 | sager/bilag_sager.php | `any` | auto (directory/filename rule) |
-| sager/enhedssum.php | `any` | auto (directory/filename rule) |
 | sager/view_bilag_sager.php | `any` | auto (directory/filename rule) |
 | soapserver/addorderline.php | `any` | auto (directory/filename rule) |
 | soapserver/invoice.php | `any` | auto (directory/filename rule) |
