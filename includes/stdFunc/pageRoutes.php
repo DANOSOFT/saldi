@@ -1,5 +1,5 @@
 <?php
-// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.11.13 ---
+// ---- includes/stdFunc/pageRoutes.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -27,6 +27,7 @@
 //                 Import & eksport also holds importer_debitor, exporter_debitor, importer_kreditor and exporter_kreditor; the import pages are named as the section links them.
 // 20261110 CDX/ASR Include the current CRM page in the shared breadcrumb map.
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261215 CL/MMR systemdata/remoteSupport.php (Fjernsupport) has no module level: it is opened from the user menu, not from Indstillinger.
 return array(
 	'modules' => array(
 		'finans'     => array('l' => '600|Finans', 'href' => ''),
@@ -195,6 +196,7 @@ return array(
 		// settings hub: the four groups and the sections other settings pages hang under (settingsSection.php and settings.php print their own trail)
 		// module 'settings' (no entry in 'modules'): the trail starts at the hub itself, Indstillinger / group / row / page, so Indstillinger stays a link
 		'systemdata/settings.php' => array('m' => 'settings', 'l' => '122|Indstillinger', 'p' => ''),
+		'systemdata/remoteSupport.php' => array('m' => '', 'l' => '8532|Fjernsupport (SaldiDesk)', 'p' => ''),
 		'systemdata/settings.php?g=virksomhed' => array('m' => 'settings', 'l' => '5669|Virksomhed', 'p' => '/systemdata/settings.php', 'q' => array('g' => 'virksomhed')),
 		'systemdata/settings.php?g=finans' => array('m' => 'settings', 'l' => '600|Finans', 'p' => '/systemdata/settings.php', 'q' => array('g' => 'finans')),
 		'systemdata/settings.php?g=salg' => array('m' => 'settings', 'l' => '5544|Salg', 'p' => '/systemdata/settings.php', 'q' => array('g' => 'salg')),
