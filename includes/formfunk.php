@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- includes/formfunk.php --- ver 5.1.1 --- 2026-11-17 ---
+// --- includes/formfunk.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -101,6 +101,7 @@
 #use PHPMailer\PHPMailer\PHPMailer;
 #use PHPMailer\PHPMailer\Exception; 
 // 20261113 CDX/NTR Align the file header with the release version and history conventions.
+// 20261216 CL/SZ MB-234 With a samlet pris (set prices shown) the lines are read by posnr, then id, so a delivery note prints the item line, not its quantity discount line.
 
 require_once __DIR__ . '/formFuncIncludes/htmlStyle.php';
 require_once __DIR__ . '/formFuncIncludes/htmlLayoutVersion.php';
@@ -1791,7 +1792,7 @@ if (!function_exists('formularprint')) {
 						$qtxt = "select * from ordrelinjer where ordre_id = '$ordre_id[$o]' and samlevare != 'on' ";
 						if ($rabatvarenr)
 							$qtxt .= "and varenr != '$rabatvarenr' ";
-						$qtxt .= "order by posnr";
+						$qtxt .= "order by posnr,id";
 					} else
 						$qtxt = "select * from ordrelinjer where ordre_id = '$ordre_id[$o]' order by posnr,id";
 					$q = db_select($qtxt, __FILE__ . " linje " . __LINE__);

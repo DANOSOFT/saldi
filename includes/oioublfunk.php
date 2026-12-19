@@ -1,5 +1,5 @@
 <?php
-// --- includes/oioublfunk.php --- ver 5.1.1 --- 2026-12-06 ---
+// --- includes/oioublfunk.php --- ver 5.1.1 --- 2026-12-16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -41,6 +41,7 @@
 // 20260820 Sawaneh Invoices include an extra IBAN/SWIFT payment means when IBAN
 //                  is filled in under Systemdata/Stamdata (foreign e-invoices)
 // 20261206 GEM/LH Anchor forfaldsdag.php include on __DIR__ and remove six unused OIOUBL helper functions.
+// 20261216 CL/SZ MB-234 The lines are read by posnr, then id, so a quantity discount line comes after its item line.
 
 $oioxmlubl="OIOUBL";
 
@@ -319,7 +320,7 @@ function oioubldoc_faktura ($l_ordreid="", $l_doktype="faktura", $l_testdoc="") 
 # Ordrelinjer
 	$tjeksum=0;
 	$posnr=0; #20150922
-	$query = db_select("select * from ordrelinjer where ordre_id = $l_ordreid order by posnr",__FILE__ . " linje " . __LINE__);
+	$query = db_select("select * from ordrelinjer where ordre_id = $l_ordreid order by posnr,id",__FILE__ . " linje " . __LINE__);
 	while ($r_linje = db_fetch_array($query)) {
 		$posnr++; #20150922
 		if ($db_encode!="UTF8") {
