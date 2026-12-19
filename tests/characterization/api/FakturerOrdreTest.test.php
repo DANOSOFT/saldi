@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 //                api/rest_api.php put saldi_ordre_id and fakturadate into its SQL as sent, so fakturadate "2026-11-08', status=3 WHERE id='4711' -- " marked the order invoiced without posting it.
 //                It now refuses an id that is not digits only and a date that is not YYYY-MM-DD before any query; the booking copies cast the id, and all three escape the stored tidspkt.
 // 20261115 CL/ASR Integration: stub shopSyncDrainQueue() in the fixture namespace; master's SST-876 calls it after the commit in all three copies, and the global one reaches the real database.
+// 20261210 CL/MMR SST-913: stub sharedFileOpen(), booking_header_matches_lines() and booking_invoice_matches_payment(), which the booking copies of fakturer_ordre() now call; the header and the paid amount match, so only the paid amount in felt_2 decides as before.
 final class FakturerOrdreTest extends TestCase
 {
     private const ROOT = __DIR__ . '/../../..';
@@ -345,6 +346,19 @@ final class FakturerOrdreTest extends TestCase
         function shopSyncDrainQueue(...$args) {
             Db::$calls[] = 'drain';
             return 0;
+        }
+        // SST-913: the booking copies open their log with sharedFileOpen() and check the header against its lines and the
+        // invoice against the amount paid through the payment link (includes/vibrantPayment.php). Both match here.
+        function sharedFileOpen($path, $mode) {
+            return \fopen('php://memory', 'w+');
+        }
+        function booking_header_matches_lines($orderId) {
+            Db::$calls[] = 'header check';
+            return 'OK';
+        }
+        function booking_invoice_matches_payment($orderId) {
+            Db::$calls[] = 'paid amount check';
+            return 'OK';
         }
 
         PHP;

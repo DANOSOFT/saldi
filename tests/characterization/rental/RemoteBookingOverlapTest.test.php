@@ -50,6 +50,10 @@
 // 20261116 CL/ASR mysale/api.php is asked for a booking from a session Mit salg signed in as the customer (mySaleSignIn()), as mysale/api.php?createBooking now books only for that customer.
 // 20261210 CL/MMR SST-999 Closed days in the period move the end one day on per day before the stand is checked: a moved end on a held or blocked day is refused (409), a free one is booked to the moved end.
 //                 Days are compared, not times: a booking from noon on a closed day counts that day too (Codex round 13).
+// 20261219 CL/MMR SST-1122 createBooking takes only days written YYYY-MM-DD: a day that does not exist, another format or a time of day is answered 400 with no hold.
+//                 The noon cases of SST-999 are such requests now; the booking pages send days only, and rental_extend_for_closed_days() keeps its own noon cases (RentalClosedDaysTest).
+//                 A hold that cannot be written is answered with a JSON error and leaves nothing behind, and the stand can be booked afterwards.
+//                 Year 0000 is answered 400 too: PHP reads it, but the order's dates in PostgreSQL do not take it, so it left a hold without an order (Codex round 1).
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -478,7 +482,6 @@ final class RemoteBookingOverlapTest extends CharacterizationTestCase
             "the lab's request, inside the hold"                            => ['stand', '2026-12-01', '2026-12-08'],
             'around the whole hold'                                         => ['stand', '2026-11-21', '2026-12-12'],
             'from the day the hold ends, a day the calendar does not offer' => ['stand', '2026-12-05', '2026-12-12'],
-            'from noon on the day the hold ends'                            => ['stand', '2026-12-05 12:00', '2026-12-12 12:00'],
             'on days the stand is blocked'                                  => ['stand', '2026-12-24', '2026-12-31'],
             'up to the day a staff booking starts'                          => ['staff', '2026-11-21', '2026-11-28'],
             'from the day a staff booking ends'                             => ['staff', '2026-12-05', '2026-12-12'],
@@ -545,7 +548,6 @@ final class RemoteBookingOverlapTest extends CharacterizationTestCase
         return self::onEveryEndpoint([
             'a closed day moves the end onto the first day of the hold' => ['stand', '2026-11-21', '2026-11-27', '2026-11-24'],
             'two closed days move the end onto the first day of the block' => ['stand', '2026-12-11', '2026-12-18', '2026-12-12,2026-12-13'],
-            'from noon on a closed first day, the end moves onto the hold' => ['stand', '2026-11-21 12:00', '2026-11-27 12:00', '2026-11-21'],
         ]);
     }
 
@@ -566,7 +568,6 @@ final class RemoteBookingOverlapTest extends CharacterizationTestCase
     {
         return self::onEveryEndpoint([
             'a closed day inside the period'        => ['2026-12-11', '2026-12-18', '2026-12-15', '2026-12-19'],
-            'from noon on a closed first day'       => ['2026-12-11 12:00', '2026-12-18 12:00', '2026-12-11', '2026-12-19 12:00'],
         ]);
     }
 
@@ -590,6 +591,61 @@ final class RemoteBookingOverlapTest extends CharacterizationTestCase
         }
         $this->assertNotNull($order, "an order line «{$line}»");
         $this->assertSame(substr($end, 0, 10), substr((string) $order['nextfakt'], 0, 10));
+    }
+
+    /** @return array<string, list<string>> a period on the free stand, its days not written YYYY-MM-DD or not existing */
+    public static function periodsNotWrittenAsDays(): array
+    {
+        return self::onEveryEndpoint([
+            'a first day that does not exist (30 February)' => ['2027-02-30', '2027-03-05'],
+            'a last day that does not exist (31 April)'     => ['2027-04-24', '2027-04-31'],
+            'year 0000'                                     => ['0000-01-01', '0000-01-02'],
+            'year 0000, its leap day'                       => ['0000-02-29', '0000-03-01'],
+            'days written DD/MM/YYYY'                       => ['11/12/2026', '18/12/2026'],
+            'days with a time of day'                       => ['2026-12-11 12:00', '2026-12-18 12:00'],
+            'relative days'                                 => ['tomorrow', '+8 days'],
+            'no days'                                       => ['', ''],
+        ]);
+    }
+
+    #[DataProvider('periodsNotWrittenAsDays')]
+    public function test_a_period_not_written_as_days_is_refused_without_a_hold_or_an_order(string $script, string $param, string $from, string $to): void
+    {
+        $before = self::counts();
+
+        $res = $this->book($script, $param, self::$fixture['other'], $from, $to);
+
+        $this->assertSame(400, $res['status'], "$script answered: " . $res['body']);
+        $this->assertSame(['error' => 'Invalid booking'], json_decode(trim($res['body']), true), "$script answered: " . $res['body']);
+        $this->assertSame($before, self::counts(), 'no hold and no order for days that are not days');
+    }
+
+    #[DataProvider('endpoints')]
+    public function test_a_hold_that_cannot_be_written_is_answered_in_json_and_leaves_nothing(string $script, string $param): void
+    {
+        $before = self::counts();
+        $conn = CharacterizationEnv::connect(self::$booking);
+        try {
+            // The write of the hold fails as a full disk or a lost column would: the database refuses the insert.
+            CharacterizationEnv::rows($conn, "CREATE FUNCTION chartest_refuse_hold() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'chartest: the hold cannot be written'; END \$\$");
+            CharacterizationEnv::rows($conn, 'CREATE TRIGGER chartest_refuse_hold BEFORE INSERT ON rentalperiod FOR EACH ROW EXECUTE FUNCTION chartest_refuse_hold()');
+            try {
+                $res = $this->book($script, $param, self::$fixture['other'], '2026-12-01', '2026-12-08');
+            } finally {
+                CharacterizationEnv::rows($conn, 'DROP TRIGGER chartest_refuse_hold ON rentalperiod');
+                CharacterizationEnv::rows($conn, 'DROP FUNCTION chartest_refuse_hold()');
+            }
+        } finally {
+            pg_close($conn);
+        }
+
+        $this->assertSame(500, $res['status'], "$script answered: " . $res['body']);
+        $this->assertSame(['error' => 'The booking could not be saved'], json_decode(trim($res['body']), true), "$script answers JSON only; it said: " . $res['body']);
+        $this->assertSame($before, self::counts(), 'no half hold and no order');
+
+        $again = $this->book($script, $param, self::$fixture['other'], '2026-12-01', '2026-12-08');
+        $this->assertNotContains($again['status'], [400, 409, 500], "the stand's lock ended with the failed write; $script answered: " . $again['body']);
+        $this->assertSame([['2026-12-01', '2026-12-08']], self::bookedDays(self::$fixture['other']));
     }
 
     #[DataProvider('endpoints')]

@@ -56,6 +56,7 @@
 //                 An approval of an order invoiced elsewhere clears the hold's expiry too, and rental/rental.php keeps an expired hold whose order is invoiced (status 3, or status 2 with an invoice number) and removes the other expired ones.
 // 20261208 CL/LH Merge of master into #1199: approvals pay through a loopback Vibrant (support/VibrantMock.php), as updateBooking approves only a payment Vibrant confirms (SST-841).
 //                A refused invoice leaves the paid booking approved (no expiry), as master's update_booking_payment() retries it later.
+// 20261217 CL/MMR SST-913 Review (CodeRabbit, PR #971): createBooking for an item whose group has no sales account (no item line) answers 500 and leaves no hold and no order.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -737,6 +738,65 @@ final class BookingOrderVatTest extends CharacterizationTestCase
         $this->assertSame($before, $after, 'nothing else is written');
         $this->assertLessThan(3, (int) $after['order']['status'], 'the order is not invoiced');
         $this->assertSame('', trim((string) $after['order']['fakturanr']), 'the order has no invoice number');
+    }
+
+    #[DataProvider('publicScripts')]
+    public function test_a_booking_whose_item_line_cannot_be_written_is_not_made(string $script): void
+    {
+        // opret_ordrelinje() writes no item line when the item's group has no sales account; such an order could be neither
+        // paid nor invoiced, so createBooking answers an error and the stand stays free.
+        $groups = [];
+        $conn = CharacterizationEnv::connect(self::$booking);
+        try {
+            $groups = CharacterizationEnv::rows(
+                $conn,
+                "SELECT g.id, g.box4 FROM grupper g JOIN varer v ON g.art = 'VG' AND CAST(g.kodenr AS text) = CAST(v.gruppe AS text) WHERE v.varenr = $1",
+                [self::$fixture['sku']]
+            );
+            $this->assertNotEmpty($groups, "the fixture's item group");
+            $ordersBefore = (int) CharacterizationEnv::one($conn, 'SELECT count(*) AS n FROM ordrer')['n'];
+            foreach ($groups as $group) {
+                CharacterizationEnv::rows($conn, "UPDATE grupper SET box4 = '' WHERE id = $1", [$group['id']]);
+            }
+        } finally {
+            pg_close($conn);
+        }
+        try {
+            $customer = self::$fixture['customer'];
+            $visitor = self::visitor($script);
+            if ($script === 'remoteBooking/api.php') {
+                $customer = rental_booking_customer_issue($visitor['session'], self::$booking, $customer);
+            }
+            $body = json_encode([
+                'start_date' => '2027-03-01',
+                'end_date' => '2027-03-08',
+                'weeks' => 1,
+                'item_id' => self::$fixture['stand'],
+                'cust_id' => $customer,
+                'sku' => self::$fixture['sku'],
+                'unit' => 'stk',
+            ]);
+            $res = $this->runChildJson('run_public_booking_api.php', [$script, 'createBooking&' . self::param($script) . '=' . rawurlencode(self::$booking), $body, $visitor['sid'], json_encode($visitor['session'])]);
+        } finally {
+            $conn = CharacterizationEnv::connect(self::$booking);
+            try {
+                foreach ($groups as $group) {
+                    CharacterizationEnv::rows($conn, 'UPDATE grupper SET box4 = $1 WHERE id = $2', [$group['box4'], $group['id']]);
+                }
+            } finally {
+                pg_close($conn);
+            }
+        }
+
+        $this->assertSame(500, $res['status'], 'createBooking answered: ' . $res['body']);
+        $this->assertSame(['error' => 'The booking could not be created'], json_decode(trim($res['body']), true), 'JSON only, without a booking id');
+        $conn = CharacterizationEnv::connect(self::$booking);
+        try {
+            $this->assertSame([], CharacterizationEnv::rows($conn, 'SELECT id FROM rentalperiod'), 'no hold is left on the stand');
+            $this->assertSame($ordersBefore, (int) CharacterizationEnv::one($conn, 'SELECT count(*) AS n FROM ordrer')['n'], 'the order without its item line is removed');
+        } finally {
+            pg_close($conn);
+        }
     }
 
     #[DataProvider('publicScripts')]
