@@ -56,6 +56,7 @@
 //                 An approval of an order invoiced elsewhere clears the hold's expiry too, and rental/rental.php keeps an expired hold whose order is invoiced (status 3, or status 2 with an invoice number) and removes the other expired ones.
 // 20261208 CL/LH Merge of master into #1199: approvals pay through a loopback Vibrant (support/VibrantMock.php), as updateBooking approves only a payment Vibrant confirms (SST-841).
 //                A refused invoice leaves the paid booking approved (no expiry), as master's update_booking_payment() retries it later.
+// 20261217 CL/SS SST-946 The clean-up of expired holds takes the orders of the holds it removes along; the staff-page test expects that.
 
 require_once __DIR__ . '/../support/CharacterizationTestCase.php';
 require_once __DIR__ . '/support/PublicBookingDatabase.php';
@@ -640,8 +641,8 @@ final class BookingOrderVatTest extends CharacterizationTestCase
     /**
      * rental/rental.php removes the holds that have expired on every request of the staff page (cleanUpExpiredBookings()).
      * A hold whose order was invoiced while it waited, by staff or by an approval that stopped before it ended the
-     * expiry, is a booking: it stays and no longer expires. The other expired holds go as before, and their orders stay
-     * as they are. A hold that has not expired stays as it is.
+     * expiry, is a booking: it stays and no longer expires. The other expired holds go, and since SST-946 they take their
+     * orders along; the other orders stay as they are. A hold that has not expired stays as it is.
      */
     public function test_the_staff_page_keeps_an_expired_hold_whose_order_is_invoiced(): void
     {
@@ -701,7 +702,12 @@ final class BookingOrderVatTest extends CharacterizationTestCase
             foreach (['not expired', 'invoiced, not expired'] as $name) {
                 $this->assertSame($before[$holds[$name]], $after[$holds[$name]] ?? null, "the hold $name has not expired and stays as it is");
             }
-            $this->assertSame($ordersBefore, $readOrders(), 'the orders stay as they are');
+            $gone = [];
+            foreach (['not invoiced', 'with an empty invoice number'] as $name) {
+                $gone[] = $before[$holds[$name]]['order_id'];
+            }
+            $kept = array_values(array_filter($ordersBefore, static fn (array $order): bool => !in_array($order['id'], $gone, true)));
+            $this->assertSame($kept, $readOrders(), 'SST-946: the orders of the removed holds go with them, the others stay as they are');
         } finally {
             if ($orders !== []) { // the invoice numbers made here are not left to the later approvals
                 CharacterizationEnv::rows($conn, 'DELETE FROM ordrer WHERE id = ANY($1::int[])', ['{' . implode(',', $orders) . '}']);

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- debitor/ordreliste.php --- ver 5.1.1 --- 2026-11-23 ---
+// --- debitor/ordreliste.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -47,6 +47,8 @@
 // 20261116 CL/ASR The clean-up of expired holds keeps a hold whose order is invoiced (status 3 or more, or an invoice number) and ends its expiry (expiry_time NULL), instead of deleting the booking of an invoice.
 //                 Whether the order is invoiced is asked in SQL that PostgreSQL, MySQL and MariaDB run alike; the expiry is compared with TO_TIMESTAMP() as before.
 // 20261123 CL/ASR Integration: remoteBookingLink() builds the link on the scheme, host and port the page was opened on (20261105), with the account in ?db= (SST-992).
+// 20261217 CL/SS SST-946 The clean-up of expired holds is booking_cleanup_expired_holds() (includes/vibrantPayment.php): a hold with a payment bound goes only when Vibrant says it failed or was cancelled, or when it is still unpaid an hour after the expiry; a paid one is kept.
+//                A deleted hold takes its order and the order's lines along.
     @session_start();
     $s_id=session_id();
     $header = "nix";
@@ -78,6 +80,7 @@
     }
     include_once("../includes/stdFunc/ensureTableAndColumns.php");
     include_once(__DIR__ . "/../includes/stdFunc/rentalPeriodTaken.php");
+    include_once(__DIR__ . "/../includes/vibrantPayment.php");
 
     // "Brug adgangskode" (SST-850): true when no password protection applies or this session has
     // entered the current password. The unlock marker is bound to the stored hash, so enabling or
@@ -150,23 +153,11 @@
     }
 
     // This function is for external booking only "IT IS NOT FOR DELETING BOOKINGS THAT ARE OLD"
-    // A hold whose order is invoiced (status 3 or more, or an invoice number) is a booking: it is kept and no longer
-    // expires. Its order was invoiced while the hold waited, by staff or by an approval that stopped before it ended the expiry.
+    // booking_cleanup_expired_holds() keeps a hold whose order is invoiced and ends its expiry, and asks Vibrant before it
+    // deletes a hold with a payment bound. A deleted hold takes its order along.
     function cleanUpExpiredBookings(){
-        $currentTime = time();
-        $currentTimeFormatted = date('Y-m-d H:i:s', $currentTime); // Format current time as a string
-    
-        // TO_TIMESTAMP() is PostgreSQL's, as before. On MariaDB before 10.10 the bare timestamp column (includes/opretfunc.php)
-        // gets the time of each insert and update, so a comparison MariaDB also runs would remove the staff bookings there.
-        $expired = "expiry_time < TO_TIMESTAMP('$currentTimeFormatted', 'YYYY-MM-DD HH24:MI:SS')";
-        $invoiced = "EXISTS (SELECT 1 FROM ordrer WHERE ordrer.id = rentalperiod.order_id AND rentalperiod.order_id > 0"
-            . " AND (ordrer.status >= 3 OR TRIM(ordrer.fakturanr) <> ''))"; // ordrer.fakturanr is a text column
-        db_modify("UPDATE rentalperiod SET expiry_time = NULL WHERE $expired AND $invoiced", __FILE__ . " linje " . __LINE__);
-        $query = "
-            DELETE FROM rentalperiod
-            WHERE $expired AND NOT $invoiced
-        ";
-        db_modify($query, __FILE__ . " linje " . __LINE__);
+        global $db;
+        booking_cleanup_expired_holds($db, time());
     }
     
     cleanUpExpiredBookings();
