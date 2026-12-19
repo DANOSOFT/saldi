@@ -1,4 +1,4 @@
-// ---- javascript/saldi-help-settings.js --- ver 5.1.0 --- 2026.11.14 ---
+// ---- javascript/saldi-help-settings.js --- ver 5.1.1 --- 2026.12.17 ---
 // Copyright (c) 2026 Danosoft ApS. Licensed under the GNU General Public License, version 2 or later.
 //
 // The help panel's page knowledge for Indstillinger (window.SaldiHelpContent.pages, doc/hjaelp_saldi_ai.md §3.2, §4,
@@ -36,6 +36,7 @@
 // 20261114 CL/ASR Brugere og roller (systemdata/usersRoles.php, group sbrugere): the people list, the user card, a new login, an
 //                 employee without a login, the roles editor, a new role, the audit log and the refusal card, with tasks, field
 //                 help and page questions; selectors accept both master's markup and the roles branch's.
+// 20261217 CL/MMR SD-914 BK3 (Sæt en ny adgangskode selv) rings the summary of the card's own section details#ur-pw.
 (function () {
   'use strict';
 
@@ -748,8 +749,8 @@
   //   classic (:324-327); #ur-role disabled for the own card, the last administrator or without write (:381); the
   //   footer .sk-drawer-f only with write (:443), with #ur-close-btn, Genåbn/Send invitation igen/Nulstil adgangskode as
   //   button[form=ur-reopen-form|ur-resend-form|ur-reset-form] (:450-461); Behold nuværende button[form=ur-confirm-keep]
-  //   (:350); the invitation link .ur-note-col input[readonly] (:330-335); #ur-tfa, #ur-tlf, #ur-ip, #ur-ansat, details.ur-pw;
-  //   on the branch some sit in folded details.ur-card-section (Sikkerhed, Avanceret), so Vis mig rings the fold's summary
+  //   (:350); the invitation link .ur-note-col input[readonly] (:330-335); #ur-tfa, #ur-tlf, #ur-ip, #ur-ansat, details#ur-pw;
+  //   on the branch some sit in folded details.ur-card-section (Tofaktor, Sæt ny adgangskode, Avanceret), so Vis mig rings the fold's summary
   //   while it is closed. Tabs #ur-tab-stamdata/#ur-tab-login and the drawer's data-fane (people.php ur_people_card_head(),
   //   switched in place by javascript/usersPeople.js setFane()), Se log a.ur-plog.
   // - employee without a login: .ur-give with .ur-give-acts (Inviter som bruger, Opret login med adgangskode) only with
@@ -875,7 +876,7 @@
     BR10: s1urTask('BR10', 2, s1urOnly(['liste', 'bruger', 'roller', 'nyRolle'], ['a.st-menu-row[href*="tab=log"]'])),
     BR11: s1urTask('BR11', 3, s1urOnly(['liste'], ['#ur-status-filter']), 'field'),
     BK2: s1urTask('BK2', 3, s1urOnly(S1_UR_CARD, ['button[form="ur-reset-form"]'])),
-    BK3: s1urTask('BK3', 2, s1urOnly(S1_UR_CARD, ['details.ur-pw summary'])),
+    BK3: s1urTask('BK3', 2, s1urOnly(S1_UR_CARD, ['details#ur-pw > summary'])),
     BK4: s1urTask('BK4', 3, s1urOnly(S1_UR_CARD, ['#ur-tfa']), 'field'),
     BK6: s1urTask('BK6', 2, s1urOnly(S1_UR_CARD, ['button[form="ur-reopen-form"]'])),
     BK7: s1urTask('BK7', 3, s1urOnly(S1_UR_CARD, ['button[form="ur-resend-form"]'])),
