@@ -81,6 +81,7 @@
 // 20261125 CDX/NTR Use the grid's escaped text and highlighting instead of escaping again in individual renderers.
 // 20261218 CL/MMR SST-1189 Filtering Betalingsbet. no longer stops the invoice list: the column reads o.betalingsbet.
 //                 Adresser also has betalingsbet, and the exact-match sort named it without a table.
+// 20261218 CL/MJ SST-1166 The totals bar prints once below the list instead of on top of rows on every sheet.
 @session_start();
 $s_id = session_id();
 
@@ -3214,6 +3215,15 @@ body {
 
     body {
         padding-bottom: 200px;
+    }
+}
+
+@media print {
+    #top-control-bar {
+        position: static;
+    }
+    body {
+        padding-bottom: 0;
     }
 }
 
