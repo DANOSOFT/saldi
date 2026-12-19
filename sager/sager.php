@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/sager.php --- ver 5.1.1 --- 2026-11-25 ---
+// --- sager/sager.php --- ver 5.1.1 --- 2026-12-18 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -59,6 +59,7 @@
 //                Without a user group with the create/edit-case right, the responsible query is skipped instead of failing in implode().
 // 20261120 CL/MMR MB-158 «funktion» only selects one of the page's own views; any other value shows the case list.
 // 20261125 CL/MMR MB-158 «kontrolskema» is not a view: its function is commented out, so the value shows the case list instead of a fatal error.
+// 20261218 CL/MMR SST-953 The piecework datepicker script only runs on the page that has its date fields, so the other Sager pages no longer log «Cannot read properties of undefined (reading 'split')».
 
 @session_start();	# Skal angives oeverst i filen??!!
 $s_id=session_id();
@@ -397,7 +398,10 @@ print "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\" \"http:/
 		$(document).ready(function() {
 				
 				//var eventDates = ['2016/10/10', '2016/10/11', '2016/11/18', '2016/12/08'];
-				
+
+				// Kun akkordlisten har datofelterne; de andre sider springer koden over
+				if (!$(\"#uniqueDates\").length) return;
+
 				var uniqueDates = $(\"#uniqueDates\").val();
 				var dateArray = uniqueDates.split(\",\");
 				
