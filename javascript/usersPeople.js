@@ -16,6 +16,7 @@
 // 20261110 CDX/ASR Keep unsaved login changes after cancelled permission previews and protect refresh/navigation.
 // 20261114 CL/ASR The card's Tofaktor has three values (off, SMS, e-mail): the status line says on for any of the two ways.
 // 20261114 CL/ASR Under Sikkerhed the field follows the choice: Telefon for SMS, the card's e-mail for e-mail, and the two e-mail inputs stay equal.
+// 20261217 CL/MMR SD-914 Comment: the section is called Tofaktor now.
 (function () {
 	'use strict';
 	var cfg = window.UR_PEOPLE || {};
@@ -66,7 +67,7 @@
 	if (tfaPick && tfaStatus) {
 		tfaPick.addEventListener('change', function () { tfaStatus.textContent = tfaPick.value !== '' ? tfaStatus.dataset.on : tfaStatus.dataset.off; });
 	}
-	// Under Sikkerhed the field follows the choice: Telefon for SMS, E-mail for e-mail. The e-mail there is an unnamed
+	// Under Tofaktor the field follows the choice: Telefon for SMS, E-mail for e-mail. The e-mail there is an unnamed
 	// copy of the card's E-mail at the top (the one that is saved), so both inputs always hold the same address.
 	var tfaPhone = document.getElementById('ur-tfa-phone'), tfaMail = document.getElementById('ur-tfa-mail');
 	if (tfaPick && tfaPhone && tfaMail) {

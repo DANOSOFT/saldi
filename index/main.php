@@ -5,7 +5,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- index/main.php --- ver 5.1.1 --- 2026-11-14 ---
+// ---- index/main.php --- ver 5.1.1 --- 2026-12-17 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -129,6 +129,7 @@
 // 20261114 ASR Saldi AI: closing the chat ends the conversation, Hjælp on an open chat minimises it and a dot says one is waiting (saldi-help.js ?v=14, saldi-help-qmark.js ?v=3); no "+ Ny chat".
 // 20261114 CL/ASR Page help for Brugere og roller (systemdata/usersRoles.php): saldi-help-settings.js ?v=8.
 // 20261114 CL/ASR topbar.css ?v=34 for the Kassesystem label on the PoS shortcut.
+// 20261217 CL/MMR SD-914 saldi-help-settings.js ?v=9: BK3 rings the user card's own section Sæt ny adgangskode.
 @session_start();
 if (!isset($_SESSION['csrf_token'])) {
 	$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -1465,7 +1466,7 @@ $assistWidgetUrl = saldi_assist_widget_url((string)getenv('SALDI_ASSIST_WIDGET_U
 <script src="../javascript/saldi-help-debitor.js?v=8"></script>
 <script src="../javascript/saldi-help-kreditor.js?v=5"></script>
 <script src="../javascript/saldi-help-lager.js?v=5"></script>
-<script src="../javascript/saldi-help-settings.js?v=8"></script>
+<script src="../javascript/saldi-help-settings.js?v=9"></script>
 <script src="../javascript/saldi-help-state.js?v=4"></script>
 <script src="../javascript/saldi-help.js?v=14"></script>
 <script src="../javascript/saldi-help-qmark.js?v=3"></script>
