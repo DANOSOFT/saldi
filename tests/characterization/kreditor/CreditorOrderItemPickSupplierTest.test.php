@@ -9,6 +9,10 @@
 // 20261119 CL/MMR SST-1041 Codex round 6: the Enter-path message shows the typed number, not the SQL-escaped one.
 // 20261119 CL/MMR SST-1041 Review (CodeRabbit): the pick sends the supplier row id (vare_lev_id), not the number.
 // 20261119 CL/MMR SST-1041 Codex review round: the write check and the vare_id branch read the order id the same way; a non-numeric id is refused.
+// 20261130 CL/MMR MB-178 An item pick on an existing order needs write as well.
+// 20261201 CL/MMR MB-178 Codex round 18: the lifted code runs with the real ifset() from includes/std_func.php instead of a stub.
+// 20261203 CL/MMR MB-178 Codex round 28: kreditor/ordre.php prints nothing before online.php, so a refused item pick can answer 403.
+// 20261204 CL/MMR MB-178 Codex round 30: the page includes online.php with __DIR__, and the check looks for that include.
 namespace CreditorOrderItemPickFixture {
 
     final class Rec
@@ -65,18 +69,15 @@ namespace CreditorOrderItemPickFixture {
         $parts = explode('|', (string)$key, 2);
         return $parts[1] ?? $parts[0];
     }
-
-    /** Same contract as includes/std_func.php ifset() for the array cases the lifted code uses. */
-    function ifset($arrayOrVar, $key = null, $default = null)
-    {
-        return is_array($arrayOrVar) && array_key_exists($key, $arrayOrVar) ? $arrayOrVar[$key] : $default;
-    }
 }
 
 namespace Saldi\Tests\CreditorOrderItemPick {
 
     use CreditorOrderItemPickFixture\Rec;
     use PHPUnit\Framework\TestCase;
+
+    // The lifted code calls the real ifset() (doc/ai/convention_ifset.md: require it, never stub it).
+    require_once __DIR__ . '/../../../includes/std_func.php';
 
     final class CreditorOrderItemPickSupplierTest extends TestCase
     {
@@ -100,7 +101,7 @@ namespace Saldi\Tests\CreditorOrderItemPick {
             $end = strpos($src, $before, $at);
             self::assertNotFalse($end, "the block no longer reaches \"$before\"");
             $block = substr($src, $at, $end - $at);
-            foreach (array('db_select', 'db_fetch_array', 'db_escape_string', 'transaktion', 'noSupplierForItemAlert', 'findtekst', 'ifset') as $fn) {
+            foreach (array('db_select', 'db_fetch_array', 'db_escape_string', 'transaktion', 'noSupplierForItemAlert', 'findtekst') as $fn) {
                 $block = preg_replace('/(?<![\w\\\\>$])(?<!function )' . $fn . '\(/', '\\' . self::FIXTURE . '\\' . $fn . '(', $block);
             }
             return $block;
@@ -289,7 +290,30 @@ namespace Saldi\Tests\CreditorOrderItemPick {
                 self::assertSame('write', $this->declaredLevel(array('id' => $odd, 'vare_id' => '887')), "id '$odd' is a new order for the vare_id branch, so it needs write");
             }
             self::assertSame('write', $this->declaredLevel(array('id' => array('1'), 'vare_id' => '887')), 'an array id is no order id');
-            self::assertNull($this->declaredLevel(array('id' => '169791', 'vare_id' => '887')), 'an existing order stays as before');
+            self::assertSame('write', $this->declaredLevel(array('id' => '169791', 'vare_id' => '887')), 'MB-178: a pick on an existing order adds a line, so it needs write too');
+        }
+
+        /**
+         * MB-178 Codex round 28: a refusal from online.php's permission gate can only answer 403 while no output has been sent.
+         * With PHP output buffering off, anything the page prints before it includes online.php leaves a refused item pick at 200.
+         * So the source before that include holds no inline HTML, no closing tag and no echo or print.
+         * Codex round 30: the include is anchored with __DIR__, as the block before the page output was edited.
+         */
+        public function testNothingIsPrintedBeforeThePermissionGate(): void
+        {
+            $src = (string) file_get_contents(__DIR__ . '/../../../kreditor/ordre.php');
+            $gate = strpos($src, "include(__DIR__ . '/../includes/online.php');");
+            self::assertNotFalse($gate, 'online.php is no longer included with __DIR__');
+            $printing = array(T_INLINE_HTML, T_CLOSE_TAG, T_ECHO, T_PRINT, T_OPEN_TAG_WITH_ECHO);
+            $found = array();
+            foreach (token_get_all(substr($src, 0, (int) $gate)) as $token) {
+                if (is_array($token) && in_array($token[0], $printing, true)) {
+                    $found[] = token_name($token[0]) . ' on line ' . $token[2];
+                }
+            }
+            self::assertSame(array(), $found, 'kreditor/ordre.php prints before online.php');
+            self::assertNotFalse(strpos($src, 'function serienummer(linje_id, antal)', (int) $gate), 'the serienummer() script is still on the page, after online.php');
+            self::assertNotFalse(strpos($src, '<script src="../javascript/confirmclose.js"></script>', (int) $gate));
         }
 
         /**
