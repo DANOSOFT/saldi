@@ -13,6 +13,8 @@ use PHPUnit\Framework\TestCase;
 //                 The transfer locks the case, then the akkordafregning (the order of Afvis and Godkend), then the slips in id order,
 //                 so two transfers on one case and a transfer against Afvis or Godkend cannot deadlock.
 //                 The source is read with LF line endings, so the test also runs on a CRLF checkout (CodeRabbit).
+// 20261110 CDX/NTR SST-980 Assert stored transfer protection at runtime through the shared authorization policy.
+// 20261215 CDX/NTR Check the shared eligibility predicate and placement of the roster transfer.
 #[RunTestsInSeparateProcesses]
 final class AkkordTransferLockTest extends TestCase
 {
@@ -42,7 +44,7 @@ final class AkkordTransferLockTest extends TestCase
             function db_select($q, $where = "") { $GLOBALS["__queries"][] = $q; return count($GLOBALS["__queries"]); }
             function db_fetch_array($q) { return false; }
         ');
-        foreach (['akkDyrtidMedDatoSql', 'akkDyrtidListeSql', 'akkDyrtidLaas', 'akkDyrtidUdenDato'] as $name) {
+        foreach (['akkDyrtidMedDatoSql', 'akkDyrtidOpenStatusSql', 'akkDyrtidListeSql', 'akkDyrtidLaas', 'akkDyrtidUdenDato'] as $name) {
             self::lift($name);
         }
     }
@@ -52,7 +54,6 @@ final class AkkordTransferLockTest extends TestCase
         self::boot();
         akkDyrtidLaas(151071, 12708, 14897);
         self::assertCount(3, $GLOBALS['__queries']);
-        // two transfers on one case run one after the other: the transfer UPDATE also takes slips on the case's other tasks
         self::assertSame("select id from sager where id='12708' for update", $GLOBALS['__queries'][0]);
         // Afvis and Godkend lock the akkordafregning before its slips; the transfer must use the same order
         self::assertSame("select id from loen where id='151071' for update", $GLOBALS['__queries'][1]);
@@ -99,7 +100,7 @@ final class AkkordTransferLockTest extends TestCase
         $src = self::source();
         $lock = strpos($src, 'akkDyrtidLaas($id, $sag_id, $opg_id);');
         $check = strpos($src, '&& akkDyrtidUdenDato($id, $sag_id, $opg_id)) {');
-        $sweep = strpos($src, "update loen set afsluttet='\$afsluttet',afsluttet_af='\$afsluttet_af',master_id='\$id'");
+        $sweep = strpos($src, 'akkDyrtidTransfer($id, $sag_id, $opg_id, $afsluttet, $afsluttet_af, $transferRoster);');
         self::assertNotFalse($lock, 'the transfer no longer locks the listed Dyrtid slips');
         self::assertNotFalse($check, 'the transfer no longer checks the listed Dyrtid slips for a date');
         self::assertNotFalse($sweep, 'the transfer UPDATE of the Dyrtid slips is gone');
@@ -109,17 +110,11 @@ final class AkkordTransferLockTest extends TestCase
 
     public function testASlipTransferredAfterItsFormWasOpenedIsNotSavedOver(): void
     {
-        $src = self::source();
-        $read = strpos($src, "select afvist, afvist_af, afsluttet, afsluttet_af from loen where id='\" . (int)\$id . \"' for update\"");
-        $refuse = strpos($src, "if (trim((string)\$r['afsluttet']) && !trim((string)ifset(\$_POST, 'afsluttet', ''))) {");
-        $save = strpos($src, "\$qtxt = \"update loen set art='\$loen_art'");
-        self::assertNotFalse($read, 'the save no longer reads and locks the stored transfer state');
-        self::assertNotFalse($refuse, 'the save no longer refuses a slip transferred after its form was opened');
-        self::assertNotFalse($save, 'the slip UPDATE is gone');
-        self::assertLessThan($refuse, $read);
-        self::assertLessThan($save, $refuse, 'the refusal must come before the slip is written');
-        $exit = strpos($src, 'exit;', $refuse);
-        self::assertNotFalse($exit);
-        self::assertLessThan($save, $exit, 'the refusal must stop before the slip is written');
+        require_once(__DIR__ . '/../../../sager/loenIncludes/loenAccess.php');
+        $stored = ['afsluttet' => '1700000000', 'godkendt' => '', 'afregnet' => '', 'afvist' => ''];
+        foreach (['gem', 'afslut', 'slet'] as $action) {
+            self::assertFalse(loenMayChange($stored, true, false, $action));
+            self::assertFalse(loenMayChange($stored, true, true, $action));
+        }
     }
 }

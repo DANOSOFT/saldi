@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// ---- systemdata/usersRoles.php --- ver 5.1.1 --- 2026.11.14 ---
+// ---- systemdata/usersRoles.php --- ver 5.1.1 --- 2026.12.15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -48,6 +48,7 @@
 // 20261114 CL/ASR The activity log's type filter has Data (data.%: changes to varer, adresser and kontoplan, includes/dataAudit.php).
 // 20261114 CL/ASR The type filter Fakturering og kreditering (data.invoiced, data.credited).
 // 20261114 CL/ASR The card's Tofaktor is Fra, Kode på SMS or Kode på e-mail (includes/twoFactor.php). SMS without a phone number and e-mail without an e-mail are refused (msg=tfa_phone, tfa_email, tfa_contact).
+// 20261215 CDX/NTR SST-980 Move wage-slip ownership in the same transaction as the tenant login rename.
 
 /**
  * Injected by ../includes/connect.php and ../includes/online.php, included below:
@@ -73,6 +74,7 @@ include(__DIR__ . "/../includes/connect.php");
 include(__DIR__ . "/../includes/online.php");
 include(__DIR__ . "/../includes/std_func.php");
 include_once(__DIR__ . "/../includes/userFunctions.php");
+require_once __DIR__ . '/../includes/wageSlipOwnership.php';
 include_once(__DIR__ . "/../includes/twoFactor.php");
 include_once(__DIR__ . "/../includes/roleManagement.php");
 include_once(__DIR__ . "/settingsRegistry.php");
@@ -322,7 +324,7 @@ function ur_save_user_locked(array $post, int $selfId, int $regnaar, array &$inv
 		return $back . '&msg=duplicate';
 	}
 
-	$current = ($id > 0) ? db_fetch_array(db_select("select role_id, rettigheder from brugere where id = $id", __FILE__ . " linje " . __LINE__)) : null;
+	$current = ($id > 0) ? db_fetch_array(db_select("select brugernavn, role_id, rettigheder from brugere where id = $id for update", __FILE__ . " linje " . __LINE__)) : null;
 	if ($current && $id !== $selfId && !user_may_manage($current)) {
 		return $back . '&msg=above';
 	}
@@ -369,7 +371,8 @@ function ur_save_user_locked(array $post, int $selfId, int $regnaar, array &$inv
 			$qtxt .= ", kode = '" . db_escape_string(saldikrypt($id, $kode)) . "'";
 		}
 		$qtxt .= " where id = $id";
-		db_modify($qtxt, __FILE__ . " linje " . __LINE__);
+		perm_write($qtxt);
+		renameWageSlipOwner((string)($current['brugernavn'] ?? ''), $navn);
 		audit_log('user.updated', $navn . ($kode !== '' ? ' (ny adgangskode)' : ''), 'bruger', (string) $id);
 	}
 	if ($id > 0 && in_array($tfaChoice, array('sms', 'email'), true)) {

@@ -4,7 +4,7 @@
 //               \__ \/ _ \| |_| |) | | _ | |) |  <
 //               |___/_/ \_|___|___/|_||_||___/|_\_\
 //
-// --- sager/loen.php --- ver 5.1.1 --- 2026-11-24 ---
+// --- sager/loen.php --- ver 5.1.1 --- 2026-12-15 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -124,9 +124,15 @@
 // 20261113 LOE SST-969 The approver check runs after the route is chosen and before output, so the dispatch test can lift the selection.
 // 20261124 CDX/NTR Name the payroll-rates permission with the documented Sager enum.
 // 20261124 CDX/NTR Use documented integer permission constants directly.
+// 20261210 CDX/NTR Buffer the wage-slip editor until it can set the HTTP response status.
+// 20261215 CDX/NTR SST-980 Let login finish the piecework schema update before opening the wage page.
 
 @session_start();
 $s_id = session_id();
+$bufferWageSlip = ($_GET['funktion'] ?? null) === 'ret_loen';
+if ($bufferWageSlip) {
+	ob_start();
+}
 
 /*
 ini_set("log_errors", 1);
@@ -152,30 +158,18 @@ include("../includes/online.php");
 include("../includes/std_func.php");
 include_once(__DIR__ . '/sagerIncludes/sagerTxt.php');
 require_once(__DIR__ . '/../includes/constants/SagerPermission.php');
+require_once __DIR__ . '/../includes/structure/loenEnhederSchema.php';
+
+if (loen_enheder_schema_state()['missing']) {
+	if (!headers_sent()) {
+		http_response_code(503);
+	}
+	print '<p>' . htmlspecialchars(findtekst_utf8('salary.schema_pending|Lønsedlerne er midlertidigt utilgængelige. Log ud og ind igen, og prøv igen.', $sprog_id), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>';
+	exit;
+}
 include("loenliste.php");
 include('loenIncludes/footer.php');
 include("../includes/topline_settings.php");
-
-
-$qtxt = "SELECT table_name FROM information_schema.columns WHERE table_name='loen_enheder' and column_name = 'op_70'";
-if (!db_fetch_array(db_select($qtxt, __FILE__ . " linje " . __LINE__))) {
-	$qtxt = "ALTER TABLE loen_enheder ADD COLUMN op_30 numeric(15,3)";
-	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	$qtxt = "ALTER TABLE loen_enheder ADD COLUMN ned_30 numeric(15,3)";
-	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	$qtxt = "ALTER TABLE loen_enheder ADD COLUMN op_70 numeric(15,3)";
-	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	$qtxt = "ALTER TABLE loen_enheder ADD COLUMN ned_70 numeric(15,3)";
-	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	$qtxt = "ALTER TABLE loen_enheder ADD COLUMN op_100 numeric(15,3)";
-	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	$qtxt = "ALTER TABLE loen_enheder ADD COLUMN ned_100 numeric(15,3)";
-	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	$qtxt = "ALTER TABLE loen_enheder ADD COLUMN op_160 numeric(15,3)";
-	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-	$qtxt = "ALTER TABLE loen_enheder ADD COLUMN ned_160 numeric(15,3)";
-	db_modify($qtxt, __FILE__ . " linje " . __LINE__);
-}
 
 $r = db_fetch_array(db_select("select * from grupper where art = 'loen'", __FILE__ . " linje " . __LINE__));
 list($overtid_50pct, $overtid_100pct) = explode(chr(9), $r['box8']);
@@ -315,6 +309,9 @@ print "</div><!-- end of leftmenuholder -->
 
 				<div class='maincontent'>";
 $funktion();
+if ($bufferWageSlip) {
+	ob_end_flush();
+}
 print "</div><!-- end of maincontent -->
 
 		</div><!-- end of wrapper -->
