@@ -123,7 +123,7 @@ print "<title>".findtekst('2783|Stillads', $sprog_id)."</title>
                 <div class=\"leftmenu\">
                     <div class=\"leftmenuhead\">".findtekst('812|Tilbud', $sprog_id).":</div>
                     <ul>
-                        <li><a href=\"sager.php?function=vis_sag&amp;sag_id=$id\">".findtekst('2813|Tilbage til sag', $sprog_id)."</a></li>
+                        <li><a href=\"sager.php?funktion=vis_sag&amp;sag_id=$id\">".findtekst('2813|Tilbage til sag', $sprog_id)."</a></li>
                         <li><a href=\"template_list.php?sag_id=$id\">".findtekst('3241|Opret/ret skabeloner', $sprog_id)."</a></li>
                     </ul>
                 </div><!-- end of leftmenu -->
