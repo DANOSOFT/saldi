@@ -1,6 +1,6 @@
 <?php
-
-// --- mysale/signuop.php --- lap 4.0.6 --- 2022.08.19---
+//
+// --- api/quickpay/signup.php --- ver 5.1.1 --- 2026.12.17---
 /// LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -16,9 +16,11 @@
 // but WITHOUT ANY KIND OF CLAIM OR WARRANTY.
 // See GNU General Public License for more details.
 //
-// Copyright (c) 2003-2022 saldi.dk aps
+// Copyright (c) 2003-2026 Danosoft ApS
 // ----------------------------------------------------------------------
 // 20220819 phr copied from/api/kortbetaling.php
+// 20261216 CL/MMR SST-1155 The order id from the address is read as a number, and the account name is written into the generated payment files as a PHP string literal and URL-encoded in the form addresses.
+// 20261217 CL/MMR SST-1155 Review: A missing order id in the address no longer raises a PHP warning.
 
 $afd=$alert=$betingelser=$brugernavn=$medlemsnr=$ordre_id=$password=$posnr='';
 
@@ -185,7 +187,7 @@ if (!$alert) {
 	$r = db_fetch_array(db_select("select * from grupper where art = 'DIV' and kodenr = '5'",__FILE__ . " linje " . __LINE__));
 	$merchant_id=trim($r['box4']);$md5secret=trim($r['box5']);
 
-	if ($ordre_id=if_isset($_GET['ordre_id'])) {
+	if ($ordre_id = (int)ifset($_GET, 'ordre_id', 0)) {
 		$r = db_fetch_array(db_select("select * from ordrer where id = '$ordre_id'",__FILE__ . " linje " . __LINE__));
 		$konto_id=$r['konto_id'];
 		$kontonr=$r['kontonr'];
@@ -220,7 +222,7 @@ if (!$alert) {
 		$x++;
 	}
 	print "<table><tbody>";
-	print "<form name=\"kortbetaling\" action=\"kortbetaling.php?regnskab=$regnskab\" method=\"post\">";
+	print "<form name=\"kortbetaling\" action=\"kortbetaling.php?regnskab=" . urlencode((string)$regnskab) . "\" method=\"post\">";
 	print "<tr><td colspan=\"2\"><big><b>Udfyld personlige oplysninger</b></big></td></tr>\n";
 	if ($metode=='PBS') print "<tr><td colspan=\"2\"><b>Tilmelding til fast støtte via betalingsservice</b></td></tr>\n";
 	else print "<tr><td colspan=\"2\"><b>Tilmelding til støtte en gang</b></td></tr>\n";
@@ -324,7 +326,7 @@ function kortbetaling($regnskab,$ordernumber,$ordre_id,$sum,$kontakt,$cvrnr,$fir
 	fwrite($fp, "include(\"../includes/connect.php\");\n");
 	fwrite($fp, "include(\"../includes/std_func.php\");\n");
 	fwrite($fp, "include(\"bet_func.php\");\n");
-	fwrite($fp, "$"."svar=logon("."$"."s_id,'".$regnskab."',"."$"."brugernavn,"."$"."password,"."$"."sqhost,"."$"."squser,"."$"."sqpass,"."$"."sqdb);\n");
+	fwrite($fp, "$"."svar=logon("."$"."s_id,".var_export((string)$regnskab, true).","."$"."brugernavn,"."$"."password,"."$"."sqhost,"."$"."squser,"."$"."sqpass,"."$"."sqdb);\n");
 	$txt="Betalt med kreditkort";
 	$txt=db_escape_string($txt);
 	fwrite($fp, "db_modify(".'"'."update ordrelinjer set beskrivelse = '".$txt."' where vare_id = '0' and ordre_id = '".$ordre_id."' and beskrivelse = '$korttxt'\",__FILE__ . \" linje \" . __LINE__);\n");
@@ -392,7 +394,7 @@ function kortbetaling($regnskab,$ordernumber,$ordre_id,$sum,$kontakt,$cvrnr,$fir
 	print "<tr><td>Accepterer <span onmouseover=\"return overlib('$spantekst', WIDTH=800);\" onmouseout=\"return nd();\"><a onMouseOver=\"this.style.cursor = 'pointer'\" onClick=\"javascript:betingelser=window.open(https://loppeklubben.dk/handelsbetingelser/','betingelser','left=10,top=10,width=400,height=400,scrollbars=1,resizable=1');betingelser.focus();\"><u>betingelser</u></a></span></td>\n";
 	print "<td colspan= \"1\" align=\"right\"><input type=\"checkbox\" name=\"betingelser\" $betingelser></td></tr>";
 	print "<tr><td colspan=\"2\"><input style=\"width:100%\" type=\"submit\" value=\"Gå til betaling\" /><td></tr></form>";
-	print "<form action=\"kortbetaling.php?regnskab=$regnskab&ordre_id=$ordre_id&ordernumber=$ordernumber\" method=\"post\">";#
+	print "<form action=\"kortbetaling.php?regnskab=" . urlencode((string)$regnskab) . "&ordre_id=$ordre_id&ordernumber=$ordernumber\" method=\"post\">";#
 	print "<tr><td colspan=\"2\"><input style=\"width:100%\" type=\"submit\" name='fortryd' value=\"_Fortryd\" /><td></tr></form>";
 	print "</tbody></table>";
 #	<input type=\"submit\" value=\"Open Quickpay payment window\" />";
@@ -454,7 +456,7 @@ function quickpay($regnskab,$ordernumber,$ordre_id,$sum,$kontakt,$cvrnr,$firmana
 	fwrite($fp, "include(\"../includes/connect.php\");\n");
 	fwrite($fp, "include(\"../includes/std_func.php\");\n");
 	fwrite($fp, "include(\"bet_func.php\");\n");
-	fwrite($fp, "$"."svar=logon("."$"."s_id,'".$regnskab."',"."$"."brugernavn,"."$"."password,"."$"."sqhost,"."$"."squser,"."$"."sqpass,"."$"."sqdb);\n");
+	fwrite($fp, "$"."svar=logon("."$"."s_id,".var_export((string)$regnskab, true).","."$"."brugernavn,"."$"."password,"."$"."sqhost,"."$"."squser,"."$"."sqpass,"."$"."sqdb);\n");
 	$txt="Betalt med kreditkort";
 	$txt=db_escape_string($txt);
 	fwrite($fp, "db_modify(".'"'."update ordrelinjer set beskrivelse = '".$txt."' where vare_id = '0' and ordre_id = '".$ordre_id."' and beskrivelse = '$korttxt'\",__FILE__ . \" linje \" . __LINE__);\n");
@@ -537,7 +539,7 @@ function quickpay($regnskab,$ordernumber,$ordre_id,$sum,$kontakt,$cvrnr,$firmana
 	print "<tr><td>Accepterer <span onmouseover=\"return overlib('$spantekst', WIDTH=800);\" onmouseout=\"return nd();\"><a onMouseOver=\"this.style.cursor = 'pointer'\" onClick=\"javascript:betingelser=window.open('https://loppeklubben.dk/handelsbetingelser/','betingelser','left=10,top=10,width=400,height=400,scrollbars=1,resizable=1');betingelser.focus();\"><u>betingelser</u></a></span></td>\n";
 	print "<td colspan= \"1\" align=\"right\"><input type=\"checkbox\" name=\"betingelser\" $betingelser></td></tr>";
 	print "<tr><td colspan=\"2\"><input style=\"width:100%\" type=\"submit\" value=\"Gå til betaling\" /><td></tr></form>";
-	print "<form action=\"kortbetaling.php?regnskab=$regnskab&ordre_id=$ordre_id&ordernumber=$ordernumber\" method=\"post\">";#
+	print "<form action=\"kortbetaling.php?regnskab=" . urlencode((string)$regnskab) . "&ordre_id=$ordre_id&ordernumber=$ordernumber\" method=\"post\">";#
 	print "<tr><td colspan=\"2\"><input style=\"width:100%\" type=\"submit\" name='fortryd' value=\"For tryd\" /><td></tr></form>";
 	print "</tbody></table>";
 #	<input type=\"submit\" value=\"Open Quickpay payment window\" />";
