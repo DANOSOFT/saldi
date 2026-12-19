@@ -255,8 +255,8 @@
 //                 The item number, ialt, the picked item's lager and fast_db are read with ifset() instead of if_isset(), so a missing vare0 no longer warns.
 // 20261217 CL/MMR SST-1159 Opening an order without a delivery address no longer stops with «column "shop_id" does not exist» on a database whose ordrer table has no shop_id column.
 //                 There no order counts as a webshop order, so the delivery fields are filled as on any other order.
-// 20261219 CL/MMR SST-1176 A variant picked in the item lookup (?vare_id=..&vsc=<variant barcode>) prefills the new line from the picked item, the variant's text and its own price,
-//                 as opret_ordrelinje() saves it on Gem; no reads from an empty lookup and no item group query with an empty kodenr (SQL error on prices incl. VAT).
+// 20261219 CL/MMR SST-1176 A variant picked in the item lookup (?vare_id=..&vsc=<variant barcode>) prefills the new line from the picked item, the variant's text and its own price, as opret_ordrelinje() saves it on Gem.
+//                 The prefill no longer reads from an empty lookup or queries the item group with an empty kodenr (SQL error on prices incl. VAT).
 //                 The VAT-free check reads box7 from its own result ($r, was the unset $r2).
 
 /**
