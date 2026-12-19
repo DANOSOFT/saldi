@@ -1,5 +1,5 @@
 <?php
-// ---- includes/settings/rowHooks.php --- ver 5.1.1 --- 2026.12.04 ---
+// ---- includes/settings/rowHooks.php --- ver 5.1.1 --- 2026.12.16 ---
 // LICENSE
 //
 // This program is free software. You can redistribute it and / or
@@ -38,6 +38,8 @@
 // 20261119 CL/ASR A new fiscal year no longer copies last year's warehouse rows (grupper art 'LG'), as the year card has not since SST-829, so a warehouse no longer gets a second row per year (p1-yearend-F2).
 //                 Its carry runs under the opening-balance carry's lock, taken before the transaction, so a carry in another session is waited for (p1-pos-close-R1).
 // 20261204 CL/LH Merge of master into #1199: Opret places the new year's opening with the signature of the merged includes/updateFollowingOpeningBalances.php.
+// 20261216 CL/ASR Slet med data is offered again for a year with stock movements, as before the settings redesign (owner 16 Dec 2026, replaces decision 22 (4)).
+//                 The delete keeps batch_kob and batch_salg, so stock is unchanged, and customers can delete orders and personal data older than five years (GDPR).
 include_once(__DIR__ . '/virtualStorage.php');
 
 // ---------------------------------------------------------------- fiscal years (grupper art RA)
@@ -105,6 +107,11 @@ function settings_fiscal_year_usage(array $row): array
 /**
  * Why the oldest year may not be deleted with its data yet ('' when it may): five years after its end, oldest first,
  * closed for posting, nobody's active year (old regnskabsaar.php rules plus audit F15).
+ *
+ * Stock movements do not keep a year: deleteFinancialYear() leaves batch_kob and batch_salg as they are (its re-basing
+ * stays off), so stock and cost prices do not change, and the rows hold no personal data. The year's orders, postings
+ * and open items must be deletable once the five years of the Bogføringslov have passed, as the customer's personal
+ * data in them has to go then (GDPR).
  */
 function settings_fy_archive_refusal(array $raw): string
 {
@@ -129,15 +136,6 @@ function settings_fy_archive_refusal(array $raw): string
 	$n = settings_fy_count("select count(*) as n from brugere where " . db_cast('regnskabsaar', 'text') . " = '$k'");
 	if ($n) {
 		return sprintf(st_txt(6567), $n);
-	}
-	// Decision 22 (2026-10-09): stock re-basing after a delete has no rule yet, so a year with stock movements stays.
-	list($s, $e) = settings_fy_dates($raw);
-	$s = db_escape_string((string) $s);
-	$e = db_escape_string((string) $e);
-	$moves = settings_fy_count("select count(*) as n from batch_kob where (fakturadate between '$s' and '$e') or (fakturadate is null and kobsdate between '$s' and '$e')")
-		+ settings_fy_count("select count(*) as n from batch_salg where (fakturadate between '$s' and '$e') or (fakturadate is null and salgsdate between '$s' and '$e')");
-	if ($moves) {
-		return sprintf(st_txt(7023), $moves);
 	}
 	return '';
 }
